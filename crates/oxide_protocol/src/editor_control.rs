@@ -53,7 +53,18 @@ pub mod methods {
     /// `{ "panel", "window"?: "main" | id, "next_to"?: panel,
     ///   "zone"?: "center" | "left" | "right" | "top" | "bottom" }`.
     pub const PANEL_DOCK: &str = "panel.dock";
+    /// `{ "panel" }`: chiude il pannello, come la X della sua scheda.
+    pub const PANEL_CLOSE: &str = "panel.close";
     pub const LAYOUT_RESET: &str = "layout.reset";
+    /// Apre o chiude il cassetto dell'Output Log (come un click sul pulsante
+    /// della barra di stato). Se l'Output Log è nel layout, lo mostra lì.
+    pub const DRAWER_OUTPUT_LOG_TOGGLE: &str = "drawer.output_log.toggle";
+    /// `{ "fraction": 0..1 }`: altezza del cassetto rispetto alla finestra
+    /// (poi limitata a 120 px minimo e all'80% massimo).
+    pub const DRAWER_OUTPUT_LOG_SET_HEIGHT: &str = "drawer.output_log.set_height";
+    /// Come il pulsante "Dock in Layout" del cassetto: l'Output Log torna nel
+    /// dock, sotto il viewport.
+    pub const DRAWER_OUTPUT_LOG_DOCK: &str = "drawer.output_log.dock";
     /// `{ "window": <id> | <panel>, "x"?, "y"? }`: come rilasciare una
     /// finestra flottante trascinata fino al punto `x, y` dello schermo (pixel
     /// fisici; senza, il centro della finestra principale). I suoi pannelli si
@@ -99,7 +110,11 @@ pub mod methods {
         (PANEL_SHOW, r#"{ "panel": "viewport" | "outliner" | "details" | "output_log" }"#),
         (PANEL_FLOAT, r#"{ "panel", "x"?: px, "y"?: px }"#),
         (PANEL_DOCK, r#"{ "panel", "window"?: "main" | <id>, "next_to"?: <panel>, "zone"?: "center" | "left" | "right" | "top" | "bottom" }"#),
+        (PANEL_CLOSE, r#"{ "panel": <panel> }"#),
         (LAYOUT_RESET, "{}"),
+        (DRAWER_OUTPUT_LOG_TOGGLE, "{}"),
+        (DRAWER_OUTPUT_LOG_SET_HEIGHT, r#"{ "fraction": number }"#),
+        (DRAWER_OUTPUT_LOG_DOCK, "{}"),
         (WINDOW_DROP, r#"{ "window": <id> | <panel>, "x"?: px, "y"?: px }"#),
         (ENTITIES, "{}"),
         (SELECT, r#"{ "entity": <id> | null } | { "name": string }"#),

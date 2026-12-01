@@ -69,6 +69,10 @@ impl Render for OutputLogPanel {
             self.scroll.scroll_to_item(count - 1, ScrollStrategy::Bottom);
         }
         let session = Session::global(cx);
+        // Chi guarda l'Output Log ha visto gli avvisi e gli errori arrivati
+        // fin qui: il pulsante della barra di stato smette di segnalarli.
+        let counts = session.read(cx).log.problem_counts();
+        crate::workspace::OutputDrawer::global(cx).update(cx, |drawer, _| drawer.mark_seen(counts));
 
         let filter = |id: &'static str, label: &'static str, level: Level, current: Level| {
             ui::tool_button(id, tr(label), current == level, {
