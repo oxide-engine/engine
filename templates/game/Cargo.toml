@@ -1,0 +1,29 @@
+# Generato dal template di OxideEngine (`oxide-dev new`).
+# I segnaposto tra doppie graffe vengono sostituiti alla creazione del progetto.
+
+[package]
+name = "{{name}}"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Il gioco è un progetto a sé, anche se creato dentro un altro workspace.
+[workspace]
+
+[features]
+# Hotpatching dei sistemi con `dx serve --hot-patch` (vedi la documentazione).
+hotpatching = ["oxide_runtime/hotpatching"]
+
+[dependencies]
+oxide_runtime = { path = "{{oxide_runtime_path}}" }
+# Stessa versione dell'engine: serve ai derive (`Component`, `Reflect`), che
+# cercano il crate `bevy` tra le dipendenze dirette del gioco.
+bevy = "{{bevy_version}}"
+
+# Come nell'engine: il codice del gioco si ricompila in fretta, le dipendenze
+# girano ottimizzate.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

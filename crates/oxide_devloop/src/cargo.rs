@@ -1,0 +1,189 @@
+//! Compilazione del gioco con `cargo build --message-format=json`.
+
+use crate::diagnostics::{self, Diagnostic};
+use anyhow::{Context as _, Result, bail};
+use serde_json::Value;
+use std::io::{BufRead as _, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+/// Un progetto di gioco: un crate Cargo con un binario.
+#[derive(Debug, Clone)]
+pub struct Project {
+    /// Cartella che contiene il `Cargo.toml` del gioco.
+    pub dir: PathBuf,
+    pub manifest: PathBuf,
+    /// Cartella da cui cargo lancia rustc: base dei percorsi relativi nella diagnostica.
+    pub workspace_root: PathBuf,
+    pub target_dir: PathBuf,
+}
+
+impl Project {
+    pub fn open(dir: impl AsRef<Path>, target_dir: Option<PathBuf>) -> Result<Self> {
+        let dir = std::path::absolute(dir.as_ref())?;
+        let manifest = dir.join("Cargo.toml");
+        if !manifest.is_file() {
+            bail!("{} non contiene un Cargo.toml", dir.display());
+        }
+        let metadata = Command::new("cargo")
+            .args(["metadata", "--no-deps", "--format-version", "1", "--manifest-path"])
+            .arg(&manifest)
+            .stderr(Stdio::inherit())
+            .output()
+            .context("impossibile eseguire cargo metadata")?;
+        if !metadata.status.success() {
+            bail!("cargo metadata è fallito per {}", manifest.display());
+        }
+        let metadata: Value = serde_json::from_slice(&metadata.stdout)?;
+        let path = |key: &str| metadata.get(key).and_then(Value::as_str).map(PathBuf::from);
+        let workspace_root = path("workspace_root").context("cargo metadata: manca workspace_root")?;
+        let target_dir = match target_dir {
+            Some(dir) => std::path::absolute(dir)?,
+            None => path("target_directory").context("cargo metadata: manca target_directory")?,
+        };
+        Ok(Self {
+            dir,
+            manifest,
+            workspace_root,
+            target_dir,
+        })
+    }
+
+    /// Cartella di lavoro dell'orchestratore (copie dell'eseguibile, snapshot).
+    pub fn devloop_dir(&self) -> PathBuf {
+        self.target_dir.join("oxide-dev")
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct BuildOptions {
+    pub features: Vec<String>,
+    pub release: bool,
+    /// Il binario da costruire quando il pacchetto ne ha più di uno.
+    pub bin: Option<String>,
+}
+
+/// Cosa succede durante una build, in ordine.
+#[derive(Debug, Clone)]
+pub enum BuildEvent {
+    /// Una riga di avanzamento di cargo (`Compiling ...`).
+    Progress(String),
+    Diagnostic(Diagnostic),
+}
+
+#[derive(Debug, Clone)]
+pub struct BuildOutcome {
+    pub success: bool,
+    /// L'eseguibile del gioco, se la build è riuscita.
+    pub executable: Option<PathBuf>,
+    pub diagnostics: Vec<Diagnostic>,
+    pub duration: Duration,
+}
+
+impl BuildOutcome {
+    pub fn errors(&self) -> impl Iterator<Item = &Diagnostic> {
+        self.diagnostics
+            .iter()
+            .filter(|d| matches!(d.level, diagnostics::Level::Error | diagnostics::Level::Ice))
+    }
+}
+
+pub fn build(project: &Project, options: &BuildOptions, mut on_event: impl FnMut(BuildEvent)) -> Result<BuildOutcome> {
+    let started = Instant::now();
+    let mut command = Command::new("cargo");
+    command
+        .args(["build", "--message-format=json", "--color", "never", "--manifest-path"])
+        .arg(&project.manifest)
+        .arg("--target-dir")
+        .arg(&project.target_dir)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if options.release {
+        command.arg("--release");
+    }
+    if !options.features.is_empty() {
+        command.arg("--features").arg(options.features.join(","));
+    }
+    if let Some(bin) = &options.bin {
+        command.arg("--bin").arg(bin);
+    }
+    let mut child = command.spawn().context("impossibile avviare cargo")?;
+
+    // stderr ha solo l'avanzamento in testo libero: lo si inoltra da un thread
+    // a parte per non bloccare cargo se il buffer si riempie.
+    let stderr = child.stderr.take().expect("stderr è piped");
+    let (progress_tx, progress_rx) = std::sync::mpsc::channel();
+    let stderr_thread = std::thread::spawn(move || {
+        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            if progress_tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+
+    let mut diagnostics = Vec::new();
+    let mut executable = None;
+    let mut success = false;
+    let manifest = normalize(&project.manifest);
+    let stdout = child.stdout.take().expect("stdout è piped");
+    for line in BufReader::new(stdout).lines() {
+        let line = line?;
+        for progress in progress_rx.try_iter() {
+            on_event(BuildEvent::Progress(progress));
+        }
+        let Ok(message) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        match message.get("reason").and_then(Value::as_str) {
+            Some("compiler-message") => {
+                let package = message.get("package_id").and_then(Value::as_str);
+                if let Some(diagnostic) = message
+                    .get("message")
+                    .and_then(|m| diagnostics::parse_compiler_message(m, package, &project.workspace_root))
+                    .filter(|d| !diagnostics::is_noise(d))
+                {
+                    on_event(BuildEvent::Diagnostic(diagnostic.clone()));
+                    diagnostics.push(diagnostic);
+                }
+            }
+            Some("compiler-artifact") => {
+                let is_ours = message
+                    .get("manifest_path")
+                    .and_then(Value::as_str)
+                    .is_some_and(|m| normalize(Path::new(m)) == manifest);
+                let is_bin = message
+                    .pointer("/target/kind")
+                    .and_then(Value::as_array)
+                    .is_some_and(|kinds| kinds.iter().any(|k| k == "bin"));
+                if is_ours
+                    && is_bin
+                    && let Some(path) = message.get("executable").and_then(Value::as_str)
+                {
+                    executable = Some(PathBuf::from(path));
+                }
+            }
+            Some("build-finished") => {
+                success = message.get("success").and_then(Value::as_bool).unwrap_or(false);
+            }
+            _ => {}
+        }
+    }
+    let status = child.wait()?;
+    let _ = stderr_thread.join();
+    for progress in progress_rx.try_iter() {
+        on_event(BuildEvent::Progress(progress));
+    }
+    let success = success && status.success();
+    Ok(BuildOutcome {
+        success,
+        executable: executable.filter(|_| success),
+        diagnostics,
+        duration: started.elapsed(),
+    })
+}
+
+/// Confronto di percorsi Windows: maiuscole e separatori non contano.
+fn normalize(path: &Path) -> String {
+    path.to_string_lossy().replace('/', "\\").to_lowercase()
+}

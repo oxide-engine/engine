@@ -9,6 +9,7 @@
 
 pub mod assets;
 pub mod diagnostics;
+pub mod hot_restart;
 pub mod primitives;
 pub mod scene;
 
@@ -20,6 +21,7 @@ use oxide_remote::OxideRemotePlugin;
 
 pub use oxide_remote::EditorOnly;
 pub use primitives::{BaseColor, Shape};
+pub use hot_restart::{HotRestartPlugin, HotRestartPolicy};
 
 /// I plugin di Bevy più quelli dell'engine. Lo stesso eseguibile gira sia da
 /// solo sia dentro l'editor: la differenza la fanno gli argomenti di avvio.
@@ -56,6 +58,7 @@ impl PluginGroup for OxidePlugins {
             .add(scene::register(OxideRemotePlugin::new(launch)))
             .add(OxideCorePlugin)
             .add(diagnostics::DebugPanicPlugin)
+            .add(HotRestartPlugin)
     }
 }
 

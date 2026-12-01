@@ -5,6 +5,8 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod devloop;
+
 /// Va incrementato a ogni modifica incompatibile dei messaggi.
 ///
 /// - 1: `oxide.hello`, `oxide.viewport.set_bounds`.

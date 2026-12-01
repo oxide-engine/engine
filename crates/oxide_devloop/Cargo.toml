@@ -1,0 +1,20 @@
+[package]
+name = "oxide_devloop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Ciclo di sviluppo dei giochi Oxide: build, diagnostica, hot-restart. Non dipende da Bevy."
+
+[[bin]]
+name = "oxide-dev"
+path = "src/bin/oxide-dev.rs"
+
+[dependencies]
+oxide_protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+ureq.workspace = true
+notify = "9"
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
