@@ -43,7 +43,7 @@ fn run() -> anyhow::Result<ExitCode> {
     let target = target.unwrap_or_else(|| ".".into());
     let manifest = if target.is_dir() { target.join("Cargo.toml") } else { target };
 
-    let report = package(PackageOptions { manifest, out_dir, zip, assets: None })?;
+    let report = package(PackageOptions { out_dir, zip, ..PackageOptions::new(manifest) })?;
 
     let mb = |b: u64| b as f64 / (1024.0 * 1024.0);
     println!();

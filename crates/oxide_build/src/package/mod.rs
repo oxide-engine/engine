@@ -62,6 +62,17 @@ pub struct PackageOptions {
     /// Il sistema asset. Default: [`CopyDirPackager`] sulla cartella indicata
     /// in configurazione. Qui la Fase 2 passa il packager dell'asset database.
     pub assets: Option<Box<dyn AssetPackager>>,
+    /// Riceve i passi del packaging e il testo degli errori e avvisi del
+    /// compilatore. Default: stderr. L'editor può mostrarli nella sua UI.
+    /// L'avanzamento di cargo (`Compiling ...`) va comunque su stderr.
+    pub progress: Option<Box<dyn Fn(&str)>>,
+}
+
+impl PackageOptions {
+    /// Opzioni di default per il gioco con questo `Cargo.toml`.
+    pub fn new(manifest: impl Into<PathBuf>) -> Self {
+        Self { manifest: manifest.into(), out_dir: None, zip: true, assets: None, progress: None }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -98,6 +109,8 @@ pub struct Timings {
 
 pub fn package(options: PackageOptions) -> anyhow::Result<PackageReport> {
     let start = Instant::now();
+    let progress = options.progress.unwrap_or_else(|| Box::new(|msg: &str| eprintln!("{msg}")));
+    let step = |what: &str| progress(&format!("[oxide-package] {what}"));
     let game = cargo::GamePackage::locate(&options.manifest)?;
     game.check_dist_profile()?;
     let config = PackageConfig::load_or_default(&game.dir)?;
@@ -117,6 +130,7 @@ pub fn package(options: PackageOptions) -> anyhow::Result<PackageReport> {
         package: &game,
         binary: &binary,
         features: &config.build.features,
+        on_diagnostic: &|rendered: &str| progress(rendered.trim_end()),
         link_args: vec![
             // Applicazione GUI: Windows non apre una console. Il punto di
             // ingresso resta quello del CRT che chiama `main`.
@@ -142,7 +156,7 @@ pub fn package(options: PackageOptions) -> anyhow::Result<PackageReport> {
         Box::new(CopyDirPackager { source, ..Default::default() })
     });
     step(&format!("asset ({})", assets.name()));
-    let asset_report = assets.package(&AssetContext { game_dir: &game.dir, dist_dir: &dist_dir })?;
+    let asset_report = assets.package(&AssetContext { game_dir: &game.dir, dist_dir: &dist_dir, product: &product })?;
 
     step("licenze di terze parti");
     let licenses = licenses::write_third_party(&game, &product.name, &dist_dir.join(LICENSES_FILE))?;
@@ -194,10 +208,6 @@ pub fn package(options: PackageOptions) -> anyhow::Result<PackageReport> {
     };
     std::fs::write(out_dir.join(REPORT_FILE), serde_json::to_vec_pretty(&report)?)?;
     Ok(report)
-}
-
-fn step(what: &str) {
-    eprintln!("[oxide-package] {what}");
 }
 
 fn dir_size(dir: &Path) -> std::io::Result<u64> {

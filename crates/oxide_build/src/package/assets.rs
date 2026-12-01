@@ -7,24 +7,32 @@
 //!
 //! # Aggancio della Fase 2
 //!
-//! La Fase 2 (`oxide_project`, `oxide_build::import`) ha un asset database con
-//! GUID e dipendenze e una cartella di processati con `manifest.json`. Il suo
-//! packager implementerà questo trait così:
+//! Riferimento: `docs/asset-pipeline.md` (branch della Fase 2), §1, §6 e §7.
+//! La Fase 2 ha un asset database con GUID e dipendenze (`oxide_project`) e
+//! una cartella di processati con `manifest.json`. Il suo packager
+//! implementerà questo trait così:
 //!
-//! 1. apre il `Project` che contiene `ctx.game_dir`;
-//! 2. prende le radici da `[package].roots` di `oxide.toml` e ne calcola la
-//!    chiusura con `AssetDatabase::closure`;
-//! 3. si assicura che l'import sia aggiornato (`import::import`);
-//! 4. scrive in `ctx.dist_dir` l'archivio finale (blob + manifest) nel
-//!    formato che il runtime legge, e restituisce un [`AssetReport`].
+//! 1. `Project::discover(ctx.game_dir)`: il crate del gioco sta in `Source/`
+//!    dentro il progetto, quindi si risale fino a `oxide.toml`;
+//! 2. radici da `[package].roots`, chiusura con `AssetDatabase::closure`;
+//! 3. scan e import aggiornati, così il manifest copre tutta la chiusura;
+//! 4. scrive in `ctx.dist_dir` l'archivio unico `<gioco>.oxpak` (header
+//!    `OXPK`, blob allineati a 4 KiB, TOC in coda = il `Manifest` con
+//!    intervalli al posto dei blob), usando `ctx.product` per il nome;
+//! 5. restituisce un [`AssetReport`] con numero di voci e byte scritti.
 //!
-//! [`super::PackageOptions::assets`] permette di passarlo al posto di quello di
-//! default, senza altre modifiche al packaging.
+//! L'archivio resta separato dall'eseguibile (§7): si firma l'exe una volta
+//! e si patchano i dati da soli, con archivi aggiuntivi per patch e DLC.
+//!
+//! `oxide package` in `oxide_cli` lo passa in [`super::PackageOptions::assets`]
+//! al posto di [`CopyDirPackager`], senza altre modifiche al packaging.
 
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use serde::Serialize;
+
+use super::config::ProductInfo;
 
 /// Dove scrivere e da dove partire.
 pub struct AssetContext<'a> {
@@ -32,6 +40,9 @@ pub struct AssetContext<'a> {
     pub game_dir: &'a Path,
     /// Cartella di distribuzione, quella che contiene l'eseguibile.
     pub dist_dir: &'a Path,
+    /// Nome, versione ed eseguibile del prodotto, per esempio per chiamare
+    /// l'archivio `<eseguibile>.oxpak`.
+    pub product: &'a ProductInfo,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -119,6 +130,10 @@ fn copy_tree(from: &Path, to: &Path, report: &mut AssetReport) -> anyhow::Result
 mod tests {
     use super::*;
 
+    fn product() -> ProductInfo {
+        ProductInfo::resolve(&Default::default(), Path::new("."), "gioco", "0.1.0")
+    }
+
     #[test]
     fn copia_ricorsiva_ed_esclusioni() {
         let root = std::env::temp_dir().join(format!("oxide-assets-test-{}", std::process::id()));
@@ -132,7 +147,8 @@ mod tests {
         std::fs::write(game.join("assets/.gitkeep"), "").unwrap();
         std::fs::write(game.join("assets/a.txt.meta"), "").unwrap();
 
-        let ctx = AssetContext { game_dir: &game, dist_dir: &dist };
+        let product = product();
+        let ctx = AssetContext { game_dir: &game, dist_dir: &dist, product: &product };
         let report = CopyDirPackager::default().package(&ctx).unwrap();
         assert_eq!(report.files, 2);
         assert_eq!(report.bytes, 7);
@@ -145,7 +161,8 @@ mod tests {
     #[test]
     fn senza_cartella_nessun_errore() {
         let dir = std::env::temp_dir();
-        let ctx = AssetContext { game_dir: Path::new("Z:/non/esiste"), dist_dir: &dir };
+        let product = product();
+        let ctx = AssetContext { game_dir: Path::new("Z:/non/esiste"), dist_dir: &dir, product: &product };
         let report = CopyDirPackager::default().package(&ctx).unwrap();
         assert_eq!(report.files, 0);
     }

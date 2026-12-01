@@ -161,6 +161,8 @@ pub struct BuildRequest<'a> {
     pub features: &'a [String],
     /// Argomenti per il linker, solo per il binario finale.
     pub link_args: Vec<String>,
+    /// Riceve il testo di errori e avvisi, come lo stamperebbe rustc.
+    pub on_diagnostic: &'a dyn Fn(&str),
 }
 
 /// Esegue la build. L'avanzamento di cargo (`Compiling ...`) passa su stderr
@@ -194,10 +196,10 @@ pub fn build(request: &BuildRequest<'_>) -> anyhow::Result<BuildOutput> {
         match msg["reason"].as_str() {
             Some("compiler-message") => {
                 if let Some(diag) = parse_diagnostic(&msg) {
-                    // Gli avvisi delle dipendenze sono rumore: cargo li tace già
-                    // per i pacchetti del registro, qui restano quelli del workspace.
+                    // cargo tace già gli avvisi dei crate del registro
+                    // (--cap-lints): qui arrivano quelli del workspace.
                     if diag.level == "error" || diag.level == "warning" {
-                        eprint!("{}", diag.rendered);
+                        (request.on_diagnostic)(&diag.rendered);
                     }
                     diagnostics.push(diag);
                 }
