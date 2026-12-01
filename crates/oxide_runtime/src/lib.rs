@@ -12,6 +12,10 @@ use bevy::prelude::*;
 use oxide_protocol::LaunchArgs;
 use oxide_remote::OxideRemotePlugin;
 
+pub mod hot_restart;
+
+pub use hot_restart::{HotRestartPlugin, HotRestartPolicy};
+
 /// I plugin di Bevy più quelli dell'engine. Lo stesso eseguibile gira sia da
 /// solo sia dentro l'editor: la differenza la fanno gli argomenti di avvio.
 pub struct OxidePlugins {
@@ -42,5 +46,6 @@ impl PluginGroup for OxidePlugins {
                 ..default()
             })
             .add(OxideRemotePlugin { launch })
+            .add(HotRestartPlugin)
     }
 }

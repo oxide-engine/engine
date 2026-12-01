@@ -5,6 +5,8 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod devloop;
+
 /// Va incrementato a ogni modifica incompatibile dei messaggi.
 pub const PROTOCOL_VERSION: u32 = 1;
 
