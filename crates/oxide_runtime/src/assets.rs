@@ -75,6 +75,14 @@ impl ProjectAssetsPlugin {
     /// `OXIDE_PROJECT`, `<eseguibile>.oxpak` accanto all'eseguibile (il gioco
     /// distribuito), infine il progetto che contiene la cartella corrente.
     pub fn from_env() -> anyhow::Result<Self> {
+        Self::from_env_or(None)
+    }
+
+    /// Come [`from_env`](Self::from_env), ma prima della cartella corrente prova
+    /// `dev_project`. Un gioco ci passa `option_env!("OXIDE_PROJECT")`: la build
+    /// di sviluppo trova il progetto anche quando la lancia l'editor senza
+    /// argomenti, mentre quella distribuita usa comunque il suo `.oxpak`.
+    pub fn from_env_or(dev_project: Option<&str>) -> anyhow::Result<Self> {
         let args: Vec<String> = std::env::args().collect();
         let arg = |name: &str| {
             args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).map(PathBuf::from)
@@ -90,6 +98,9 @@ impl ProjectAssetsPlugin {
             if shipped.is_file() {
                 return Self::open_pack(&shipped);
             }
+        }
+        if let Some(root) = dev_project {
+            return Self::open(Path::new(root));
         }
         Self::open(&std::env::current_dir()?)
     }
