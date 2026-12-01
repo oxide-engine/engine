@@ -495,9 +495,11 @@ fn read_component(client: &BrpClient, entity: u64, component: &str) -> Result<Va
         "world.get_components",
         Some(json!({ "entity": entity, "components": [component], "strict": true })),
     )?;
+    // Con `strict: true` il BRP restituisce direttamente la mappa
+    // componente → valore; con `strict: false` la avvolge in `components`.
     result
-        .get("components")
-        .and_then(|components| components.get(component))
+        .get(component)
+        .or_else(|| result.get("components").and_then(|components| components.get(component)))
         .cloned()
         .with_context(|| format!("entity {entity} has no readable {component}"))
 }
