@@ -8,6 +8,7 @@
 //! Opzioni: `--curtains` aggiunge le tende, `--candles` le 10k candele,
 //! `--exit-after <s>` chiude da solo dopo il caricamento (per le misure),
 //! `--no-gltf-lights` ignora le luci dei glTF (le 10k candele ne hanno una a testa),
+//! `--oxide-pack <file>` legge da un archivio scritto da `oxide pack`,
 //! `--raw` carica le sorgenti PNG di `Content` invece dei processati (confronto).
 //! Stampa il tempo di caricamento e gli FPS medi senza vsync.
 
@@ -63,7 +64,8 @@ fn main() -> AppExit {
     let plugins = OxidePlugins::new("Oxide Sponza").build();
     let plugins = if flag("--raw") {
         // Loader di Bevy direttamente sulle sorgenti: PNG 4K senza mip.
-        let content = assets.content_dir().to_string_lossy().into_owned();
+        let content = assets.content_dir().expect("--raw richiede un progetto, non un .oxpak");
+        let content = content.to_string_lossy().into_owned();
         plugins.set(AssetPlugin { file_path: content, ..default() })
     } else {
         plugins.add_before::<AssetPlugin>(assets)

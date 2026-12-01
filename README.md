@@ -54,7 +54,7 @@ cargo run --release -p oxide_cli -- new N:\OxideProjects\Prova
 cargo run --release -p oxide_cli -- import --project N:\OxideProjects\Prova
 ```
 
-Le sorgenti vanno in `Content/`; `oxide import` scrive i processati in `.oxide/imported/`. Un gioco li legge aggiungendo `oxide_runtime::assets::ProjectAssetsPlugin` prima di `AssetPlugin`; l'esempio `sponza` di `oxide_runtime` lo mostra.
+Le sorgenti vanno in `Content/`; `oxide import` scrive i processati in `.oxide/imported/`, `oxide pack` l'archivio `.oxpak` con le sole radici di `[package] roots` e le loro dipendenze, `oxide package` il gioco distribuito completo (eseguibile e archivio). Un gioco li legge aggiungendo `oxide_runtime::assets::ProjectAssetsPlugin` prima di `AssetPlugin`; l'esempio `sponza` di `oxide_runtime` lo mostra.
 
 ## Regole
 
