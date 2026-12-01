@@ -55,6 +55,8 @@ pub struct Settings {
     pub font_size: f32,
     pub language: String,
     pub text_antialiasing: TextAntialiasing,
+    /// Altezza del cassetto dell'Output Log, come frazione della finestra.
+    pub output_drawer_height: f32,
 }
 
 impl Default for Settings {
@@ -63,6 +65,7 @@ impl Default for Settings {
             font_size: DEFAULT_FONT_SIZE,
             language: i18n::DEFAULT_LANGUAGE.to_owned(),
             text_antialiasing: TextAntialiasing::default(),
+            output_drawer_height: crate::workspace::drawer::DEFAULT_FRACTION,
         }
     }
 }
@@ -74,6 +77,11 @@ impl Settings {
             self.font_size = DEFAULT_FONT_SIZE;
         }
         self.font_size = self.font_size.round().clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
+        if !self.output_drawer_height.is_finite() {
+            self.output_drawer_height = crate::workspace::drawer::DEFAULT_FRACTION;
+        }
+        // I limiti in pixel li applica il cassetto, che conosce la finestra.
+        self.output_drawer_height = self.output_drawer_height.clamp(0.05, crate::workspace::drawer::MAX_FRACTION);
         self
     }
 

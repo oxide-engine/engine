@@ -160,6 +160,17 @@ impl Render for ViewportPanel {
                                     && connected
                                     && !cx.has_active_drag()
                                     && !Workspace::overlay_blocks_viewport(window_id, cx);
+                                // Il cassetto dell'Output Log copre il fondo della finestra:
+                                // il gioco si restringe alla parte che resta scoperta, così
+                                // si vede sia il viewport sia il cassetto.
+                                let mut bounds = bounds;
+                                let mut visible = visible;
+                                if let Some(top) = crate::workspace::OutputDrawer::cover_top(window, cx)
+                                    && top < bounds.bottom()
+                                {
+                                    bounds.size.height = (top - bounds.origin.y).max(px(0.));
+                                    visible &= bounds.size.height > px(16.);
+                                }
                                 viewport.update(hwnd, bounds, window.scale_factor(), visible);
                             },
                             |_, _, _, _| {},
