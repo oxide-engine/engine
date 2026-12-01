@@ -111,6 +111,12 @@ fn run() -> anyhow::Result<()> {
             for warning in &report.warnings {
                 println!("attenzione: {warning}");
             }
+            for (path, merge) in &report.lights_merged {
+                println!(
+                    "luci: {path}: {} luci puntiformi accorpate in {} (celle da {} m)",
+                    merge.before, merge.after, merge.cell
+                );
+            }
             println!(
                 "import: {} texture processate, {} dalla cache, {} non referenziate saltate, {} glTF, {} luci spente rimosse",
                 report.textures_processed,

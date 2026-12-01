@@ -48,6 +48,10 @@ pub struct ImportSection {
     /// Lato massimo delle texture processate. Le sorgenti restano intatte.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_texture_size: Option<u32>,
+    /// Luci puntiformi per glTF oltre le quali l'import le accorpa in una
+    /// griglia (default 256).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_point_lights: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
