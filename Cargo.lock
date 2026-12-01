@@ -7099,6 +7099,7 @@ name = "oxide_editor"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "gpui-base",
  "gpui-component",
  "gpui-pre",
  "gpui-pre-platform",
