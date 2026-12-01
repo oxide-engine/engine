@@ -46,7 +46,11 @@ impl EditorWindow {
             }),
             cx.observe_window_bounds(window, move |_, window, cx| {
                 let bounds = window.window_bounds();
-                Workspace::global(cx).update(cx, |this, _| this.report_bounds(window_id, bounds));
+                Workspace::global(cx).update(cx, |this, cx| {
+                    if this.report_bounds(window_id, bounds) {
+                        this.on_window_moved(window_id, cx);
+                    }
+                });
             }),
         ];
         if main {
