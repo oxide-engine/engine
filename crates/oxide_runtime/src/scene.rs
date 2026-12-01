@@ -98,7 +98,10 @@ pub fn serialize(world: &mut World) -> Result<(String, SceneSaved), String> {
 /// confonde il rendering. I componenti del gioco e dell'engine si salvano tutti.
 const BEVY_AUTHORING_COMPONENTS: &[&str] = &[
     "bevy_ecs::name::Name",
+    // Entrambi i lati della gerarchia: scrivendo una scena Bevy salta gli
+    // hook delle relazioni, quindi `Children` non si ricostruisce da `ChildOf`.
     "bevy_ecs::hierarchy::ChildOf",
+    "bevy_ecs::hierarchy::Children",
     "bevy_transform::components::transform::Transform",
     "bevy_camera::visibility::Visibility",
     "bevy_camera::components::Camera3d",

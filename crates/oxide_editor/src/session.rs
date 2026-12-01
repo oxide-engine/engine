@@ -277,6 +277,11 @@ impl Session {
             };
             self.log.editor(Level::Error, format!("Il gioco è terminato ({reason}). Usa \"Riavvia gioco\" per ripartire."));
             self.state = GameState::Exited(reason);
+            // Il mondo che si vedeva non esiste più.
+            self.entities.clear();
+            self.selected = None;
+            self.details = None;
+            self.undo.clear();
             self.game = None;
             self.client = None;
             self.viewport.set_client(None);

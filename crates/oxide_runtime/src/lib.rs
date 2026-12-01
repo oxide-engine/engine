@@ -118,6 +118,11 @@ mod tests {
                 ("Cube".to_owned(), Vec3::new(1.0, 2.0, 3.0), Some(0.8), false),
             ]
         );
+        // Anche il lato del genitore: senza, la propagazione di trasformazioni
+        // e visibilità non raggiunge i figli.
+        let (cube, children) = target.query::<(&Name, &Children)>().single(&target).unwrap();
+        assert_eq!(cube.as_str(), "Cube");
+        assert_eq!(children.len(), 1);
         let shape = target.query::<&Shape>().single(&target).unwrap();
         assert_eq!(*shape, Shape::Cuboid { size: Vec3::splat(2.0) });
     }
