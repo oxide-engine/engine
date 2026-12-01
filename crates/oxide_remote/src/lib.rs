@@ -84,7 +84,8 @@ impl Plugin for OxideRemotePlugin {
                 parent_hwnd,
                 attached_to: None,
                 bounds: None,
-                visible: true,
+                // Nascosta finché l'editor non dice dove metterla.
+                visible: false,
                 applied: None,
             })
             .add_systems(Update, sync_host_window)
@@ -130,6 +131,7 @@ fn set_viewport_bounds(In(params): In<Option<Value>>, host: Option<ResMut<Editor
     let bounds: ViewportBounds = parse_params(params)?;
     let mut host = host.ok_or_else(not_hosted)?;
     host.bounds = Some(bounds);
+    host.visible = true;
     Ok(Value::Null)
 }
 
@@ -158,7 +160,10 @@ fn sync_host_window(
     };
 
     let parent = host.parent_hwnd;
-    if host.attached_to != Some(parent) || host_window::current_parent(hwnd) != Some(parent) {
+    // Si ri-aggancia solo quando l'editor chiede un genitore diverso. Se il
+    // genitore cambia da fuori (l'editor salva il gioco prima di chiudere una
+    // finestra flottante) non lo si riporta indietro.
+    if host.attached_to != Some(parent) {
         let first_time = host.attached_to.is_none();
         match host_window::attach(hwnd, parent) {
             Ok(()) => {
@@ -174,25 +179,34 @@ fn sync_host_window(
                 std::process::exit(1);
             }
             Err(err) => {
-                // La finestra flottante può essere già chiusa: si resta dove si
-                // è e si aspetta il prossimo `attach`.
+                // La finestra flottante può essere già chiusa: l'editor in quel
+                // caso sposta prima il gioco nella finestra principale. Si
+                // adotta il genitore attuale e si aspetta il prossimo `attach`.
                 warn!("riaggancio a {parent:#x} fallito: {err}");
-                host.parent_hwnd = host.attached_to.unwrap_or(parent);
+                let current = host_window::current_parent(hwnd);
+                host.parent_hwnd = current.or(host.attached_to).unwrap_or(parent);
+                host.attached_to = current.or(host.attached_to);
                 return;
             }
         }
     }
 
     host_window::ensure_child_style(hwnd);
-    let Some(bounds) = host.bounds else {
-        return;
-    };
-    let wanted = (bounds, host.visible);
+    // Finché l'editor non dice dove metterla, la finestra sta fuori vista con
+    // la sua dimensione iniziale.
+    let bounds = host.bounds.unwrap_or(ViewportBounds {
+        x: 0,
+        y: 0,
+        width: window.physical_width(),
+        height: window.physical_height(),
+    });
+    let shown = host.visible && host.bounds.is_some();
+    let wanted = (bounds, shown);
     if host.applied != Some(wanted) {
-        host_window::set_bounds(hwnd, bounds);
+        host_window::place(hwnd, bounds, shown);
         host.applied = Some(wanted);
     }
-    // winit può rimostrare la finestra quando cambia stato: lo si riapplica
-    // ogni frame, costa una chiamata.
-    host_window::set_shown(hwnd, host.visible);
+    if window.visible {
+        host_window::ensure_shown(hwnd);
+    }
 }
