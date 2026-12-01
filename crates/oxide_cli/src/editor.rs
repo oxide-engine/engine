@@ -9,6 +9,10 @@
 //! oxide editor help                                   # elenco dei metodi
 //! ```
 //!
+//! Senza `--port` si usa `OXIDE_EDITOR_CONTROL_PORT`, poi il file di discovery
+//! (l'ultimo editor avviato sulla macchina). Con più editor aperti, per esempio
+//! più agenti in parallelo, ognuno fissi la sua porta con la variabile.
+//!
 //! Con `chiave=valore` il valore si legge come JSON quando è valido, altrimenti
 //! come stringa: `oxide editor entity.select name=Cube`,
 //! `oxide editor entity.set_field entity=42 component=… path=.translation.x value=2.5`.
@@ -114,7 +118,11 @@ fn launch(editor: Option<PathBuf>, game: Option<PathBuf>, port: Option<u16>, tim
     if !editor.exists() {
         bail!("editor non trovato in {}: usa --editor", editor.display());
     }
-    let port = match port {
+    // Con più editor aperti (più agenti sulla stessa macchina) conviene fissare
+    // la porta in OXIDE_EDITOR_CONTROL_PORT: launch e le chiamate successive
+    // usano quella invece del file di discovery condiviso.
+    let env_port = std::env::var(ENV_CONTROL_PORT).ok().and_then(|value| value.parse().ok());
+    let port = match port.or(env_port) {
         Some(port) => port,
         None => std::net::TcpListener::bind(("127.0.0.1", 0))?.local_addr()?.port(),
     };
