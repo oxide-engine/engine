@@ -17,6 +17,8 @@
 //! calcola con Win32 dalla posizione del cursore sullo schermo.
 
 mod layout;
+mod tabs;
+mod titlebar;
 mod window;
 
 pub use window::EditorWindow;
@@ -175,8 +177,10 @@ impl Workspace {
         };
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
+            // Niente barra di Windows: la testata la disegna l'editor (titlebar.rs).
             titlebar: Some(TitlebarOptions {
                 title: Some(title.into()),
+                appears_transparent: true,
                 ..Default::default()
             }),
             ..Default::default()
@@ -184,10 +188,18 @@ impl Workspace {
         let mut created: Option<(Entity<DockArea>, isize)> = None;
         let handle = cx
             .open_window(options, |window, cx| {
-                let (area, skin) = DockSkin::dock_area(id, Some(DOCK_VERSION), window, cx);
-                // Come in Unreal: ogni gruppo mostra sempre le sue schede, con la X.
-                skin.set_panel_style(PanelStyle::TabBar, cx);
-                skin.set_close_button_visible(true, cx);
+                let mut skin = None;
+                let area = cx.new(|cx| {
+                    let inner = DockSkin::new(cx);
+                    skin = Some(inner.clone());
+                    DockArea::new(id, Some(DOCK_VERSION), window, cx)
+                        .with_renderer(std::rc::Rc::new(tabs::OxideDockSkin::new(inner)))
+                });
+                // Come in Unreal: ogni gruppo mostra sempre le sue schede. Va
+                // impostato dopo la costruzione: la skin ridisegna l'area.
+                if let Some(skin) = skin {
+                    skin.set_panel_style(PanelStyle::TabBar, cx);
+                }
                 area.update(cx, |area, cx| match content {
                     WindowContent::Default => area.set_center(default_layout(cx), window, cx),
                     WindowContent::Saved(state) => {
@@ -311,6 +323,12 @@ impl Workspace {
         if self.hover.is_some_and(|hover| hover.window == entry.id) {
             self.hover = None;
         }
+    }
+
+    /// La X dell'ultima scheda di una finestra flottante chiude la finestra.
+    pub fn close_window(&mut self, id: WindowId, cx: &mut Context<Self>) {
+        self.close_floating(id, cx);
+        self.save_now(cx);
     }
 
     /// L'utente ha chiuso una finestra flottante dalla sua X.
@@ -580,8 +598,8 @@ impl Workspace {
             .unwrap_or(size(px(640.), px(420.)));
         let window_size = size(
             panel_size.width.max(px(320.)),
-            // Spazio per la barra del titolo e per quella delle schede.
-            panel_size.height.max(px(200.)) + px(70.),
+            // Spazio per la testata e per la barra delle schede.
+            panel_size.height.max(px(200.)) + px(64.),
         );
         let origin = point(px(screen.0 as f32 / scale - 60.), px(screen.1 as f32 / scale - 20.));
         let _ = from.handle.update(cx, |_, window, cx| {

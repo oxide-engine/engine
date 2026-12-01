@@ -24,6 +24,10 @@ fn main() {
     gpui_platform::application().run(|cx: &mut App| {
         gpui_component::init(cx);
         Theme::change(ThemeMode::Dark, None, cx);
+        // Interfaccia in Roboto, come Unreal; i log restano in un font monospaziato.
+        let theme = Theme::global_mut(cx);
+        theme.font_family = "Roboto".into();
+        theme.mono_font_family = "Consolas".into();
         actions::init(cx);
 
         let session = Session::init(cx);

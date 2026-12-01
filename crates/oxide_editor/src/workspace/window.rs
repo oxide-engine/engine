@@ -1,7 +1,7 @@
 //! Il contenuto di ogni finestra dell'editor: il dock e, nella finestra
 //! principale, la barra dei menu e quella di stato.
 
-use super::Workspace;
+use super::{Workspace, titlebar};
 use crate::actions;
 use crate::panels::PanelKind;
 use crate::session::Session;
@@ -138,24 +138,17 @@ impl EditorWindow {
 
     fn render_menu_bar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let menus = self.menus(cx);
-        let mut bar = div()
-            .flex()
-            .items_center()
-            .h(px(26.))
-            .px_1()
-            .bg(rgb(0x1c1c1c))
-            .border_b_1()
-            .border_color(rgb(ui::BORDER))
-            .text_sm();
+        let mut bar = div().flex().items_center().h_full().text_sm();
         for (index, (title, entries)) in menus.into_iter().enumerate() {
             let open = self.open_menu == Some(index);
             let mut button = div()
                 .id(("menu", index))
                 .relative()
-                .px_2()
-                .py(px(3.))
+                .px_3()
+                .py(px(4.))
                 .rounded(px(3.))
                 .cursor_pointer()
+                .text_color(rgb(0xc8c8c8))
                 .when(open, |this| this.bg(rgb(0x3a3a3a)))
                 .hover(|this| this.bg(rgb(0x333333)))
                 .child(title)
@@ -171,7 +164,7 @@ impl EditorWindow {
                 }));
             if open {
                 button = button.child(
-                    div().absolute().top(px(24.)).left_0().child(deferred(
+                    div().absolute().top(px(26.)).left_0().child(deferred(
                         anchored().child(self.render_menu_list(entries, cx)),
                     )),
                 );
@@ -226,6 +219,66 @@ impl EditorWindow {
             });
         }
         list.into_any_element()
+    }
+
+    /// La testata della finestra principale, come in Unreal: logo a sinistra,
+    /// menu sulla prima riga, scheda della scena sulla seconda, pulsanti della
+    /// finestra in alto a destra. Tutto lo spazio vuoto trascina la finestra.
+    fn render_header(&mut self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let session = Session::global(cx);
+        let state = session.read(cx);
+        let scene = state
+            .scene_path
+            .as_ref()
+            .and_then(|path| path.file_name())
+            .map(|name| name.to_string_lossy().trim_end_matches(".scn.ron").to_owned())
+            .unwrap_or_else(|| "Senza titolo".to_owned());
+        let game = state.state.label();
+        div()
+            .flex()
+            .flex_shrink_0()
+            .bg(rgb(0x151515))
+            .border_b_1()
+            .border_color(rgb(ui::BORDER))
+            .child(titlebar::logo())
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .h(px(titlebar::ROW_HEIGHT))
+                            .child(self.render_menu_bar(cx))
+                            .child(titlebar::drag_area("header-drag-top"))
+                            .child(titlebar::window_controls(window)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_end()
+                            .h(px(titlebar::ROW_HEIGHT))
+                            .child(titlebar::document_tab(scene))
+                            .child(titlebar::drag_area("header-drag-bottom"))
+                            .child(div().px_3().text_xs().text_color(rgb(ui::TEXT_DIM)).child(game)),
+                    ),
+            )
+    }
+
+    /// La testata di una finestra flottante: solo trascinamento e pulsanti.
+    fn render_floating_header(&self, window: &Window) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .h(px(titlebar::ROW_HEIGHT))
+            .bg(rgb(0x151515))
+            .child(div().pl_3().text_xs().text_color(rgb(ui::TEXT_DIM)).window_control_area(gpui::WindowControlArea::Drag).child("Oxide Editor"))
+            .child(titlebar::drag_area("floating-drag"))
+            .child(titlebar::window_controls(window))
     }
 
     fn render_status_bar(&self, cx: &App) -> impl IntoElement {
@@ -312,7 +365,9 @@ impl Render for EditorWindow {
                 move |event, _, cx| workspace.update(cx, |this, cx| this.on_tab_drag_move(window_id, event, cx))
             })
             .child(listeners)
-            .when(self.main, |this| this.child(self.render_menu_bar(cx)))
+            .font_family(gpui_component::Theme::global(cx).font_family.clone())
+            .when(self.main, |this| this.child(self.render_header(window, cx)))
+            .when(!self.main, |this| this.child(self.render_floating_header(window)))
             .child(div().flex_1().min_h(px(0.)).child(self.area.clone()))
             .when(self.main, |this| this.child(self.render_status_bar(cx)))
             .when_some(hover, |this, hover| {
