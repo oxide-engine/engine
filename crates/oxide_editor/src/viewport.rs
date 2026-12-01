@@ -100,6 +100,18 @@ impl ViewportSync {
         }
     }
 
+    /// Chiede al gioco di agganciarsi a `parent_hwnd`, nascosto. Serve prima
+    /// di chiudere la finestra che lo ospita: solo il gioco può spostare la
+    /// propria finestra.
+    pub fn park(&self, parent_hwnd: isize) {
+        let bounds = self.last.lock().unwrap().map(|state| state.bounds).unwrap_or_default();
+        self.send(ViewportAttach {
+            parent_hwnd,
+            bounds,
+            visible: false,
+        });
+    }
+
     fn send(&self, state: ViewportAttach) {
         let mut last = self.last.lock().unwrap();
         if *last != Some(state) {

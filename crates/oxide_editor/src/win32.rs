@@ -1,5 +1,5 @@
 //! Le poche chiamate Win32 che GPUI non espone: dove sta il cursore, quale
-//! finestra c'è sotto, e lo spostamento d'emergenza della finestra di gioco.
+//! finestra c'è sotto, le finestre del gioco ospitate in una nostra finestra, le catture.
 
 use gpui::Window;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -10,7 +10,7 @@ use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumChildWindows, GA_ROOT, GetAncestor, GetClientRect, GetCursorPos, GetParent, GetWindowThreadProcessId, SWP_NOACTIVATE,
-    SWP_NOSIZE, SWP_NOZORDER, SetParent, SetWindowPos, WindowFromPoint,
+    SWP_NOSIZE, SWP_NOZORDER, SetWindowPos, WindowFromPoint,
 };
 use windows::core::BOOL;
 
@@ -104,43 +104,51 @@ pub fn scale_factor(window: isize) -> f32 {
     if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 }
 }
 
-/// Prima di distruggere una finestra dell'editor sposta le finestre figlie di
-/// altri processi (il gioco) nella finestra `rescue_to`, fuori vista:
-/// distruggere il genitore distruggerebbe anche loro.
-pub fn rescue_foreign_children(window: isize, rescue_to: isize) {
-    let mut foreign: Vec<isize> = Vec::new();
+/// Le finestre figlie dirette di `window` che appartengono ad altri processi
+/// (il gioco).
+///
+/// L'editor non può spostarle da sé: `SetParent` chiamata da un processo
+/// diverso da quello che possiede la finestra fallisce senza errore (il
+/// genitore resta quello di prima). Può solo chiedere al gioco di spostarsi
+/// e aspettare che lo faccia; vedi `Workspace::close_floating`.
+pub fn foreign_children(window: isize) -> Vec<isize> {
+    let mut all: Vec<isize> = Vec::new();
     unsafe extern "system" fn collect(child: HWND, data: LPARAM) -> BOOL {
         // SAFETY: `data` è il puntatore al Vec passato sotto, vivo per tutta
         // l'enumerazione.
-        let foreign = unsafe { &mut *(data.0 as *mut Vec<isize>) };
-        foreign.push(child.0 as isize);
+        let all = unsafe { &mut *(data.0 as *mut Vec<isize>) };
+        all.push(child.0 as isize);
         BOOL(1)
     }
-    // SAFETY: il callback rispetta la firma richiesta e `foreign` vive più
+    // SAFETY: il callback rispetta la firma richiesta e `all` vive più
     // dell'enumerazione, che è sincrona.
     unsafe {
-        let _ = EnumChildWindows(Some(hwnd(window)), Some(collect), LPARAM(&mut foreign as *mut _ as isize));
+        let _ = EnumChildWindows(Some(hwnd(window)), Some(collect), LPARAM(&mut all as *mut _ as isize));
     }
     let own_process = std::process::id();
-    for child in foreign {
-        let child_hwnd = hwnd(child);
-        // SAFETY: chiamate su finestre esistenti; se nel frattempo sono
-        // sparite falliscono senza effetti.
-        unsafe {
-            // Solo le figlie dirette: le nipoti seguono il loro genitore.
-            if GetParent(child_hwnd).ok().map(|parent| parent.0 as isize) != Some(window) {
-                continue;
-            }
+    all.into_iter()
+        .filter(|child| is_child_of(*child, window))
+        .filter(|child| {
             let mut process = 0u32;
-            GetWindowThreadProcessId(child_hwnd, Some(&mut process));
-            if process == own_process {
-                continue;
-            }
-            let _ = SetParent(child_hwnd, Some(hwnd(rescue_to)));
-            // Fuori vista ma non nascosta: una finestra nascosta non riceve
-            // ridisegni e Bevy smetterebbe di aggiornarsi.
-            let _ = SetWindowPos(child_hwnd, None, -20000, -20000, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-        }
+            // SAFETY: lettura su una finestra esistente; se è sparita il pid resta 0.
+            unsafe { GetWindowThreadProcessId(hwnd(*child), Some(&mut process)) };
+            process != 0 && process != own_process
+        })
+        .collect()
+}
+
+/// `child` esiste ed è figlia diretta di `parent`.
+pub fn is_child_of(child: isize, parent: isize) -> bool {
+    // SAFETY: solo letture; con handle non validi falliscono.
+    unsafe { GetParent(hwnd(child)).ok().map(|current| current.0 as isize) == Some(parent) }
+}
+
+/// Sposta una finestra di questo processo fuori dallo schermo senza
+/// nasconderla: le figlie di altri processi continuano a ridisegnarsi.
+pub fn move_off_screen(window: isize) {
+    // SAFETY: `window` è una finestra di questo processo.
+    unsafe {
+        let _ = SetWindowPos(hwnd(window), None, -32000, -32000, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
 }
 
