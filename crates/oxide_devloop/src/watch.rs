@@ -16,12 +16,13 @@ pub struct SourceWatcher {
 impl SourceWatcher {
     pub fn new(project_dir: &Path, extra: &[PathBuf]) -> Result<Self> {
         let (tx, changes) = channel();
+        let root = project_dir.to_path_buf();
         let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
             let Ok(event) = event else { return };
             if !matches!(event.kind, EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)) {
                 return;
             }
-            for path in event.paths.into_iter().filter(|p| is_source(p)) {
+            for path in event.paths.into_iter().filter(|p| is_source(&root, p)) {
                 let _ = tx.send(path);
             }
         })?;
@@ -78,8 +79,11 @@ impl SourceWatcher {
     }
 }
 
-fn is_source(path: &Path) -> bool {
-    let in_target = path.components().any(|c| c.as_os_str() == "target");
+/// Conta solo il percorso relativo al progetto: il progetto stesso può stare
+/// dentro una cartella `target` di qualcun altro.
+fn is_source(root: &Path, path: &Path) -> bool {
+    let relative = path.strip_prefix(root).unwrap_or(path);
+    let in_target = relative.components().any(|c| c.as_os_str() == "target");
     let ext = path.extension().and_then(|e| e.to_str());
     !in_target && matches!(ext, Some("rs" | "toml"))
 }
@@ -90,9 +94,12 @@ mod tests {
 
     #[test]
     fn filters_sources() {
-        assert!(is_source(Path::new("C:/g/src/main.rs")));
-        assert!(is_source(Path::new("C:/g/Cargo.toml")));
-        assert!(!is_source(Path::new("C:/g/src/main.rs~")));
-        assert!(!is_source(Path::new("C:/g/target/debug/build/x/out.rs")));
+        let root = Path::new("C:/g");
+        assert!(is_source(root, Path::new("C:/g/src/main.rs")));
+        assert!(is_source(root, Path::new("C:/g/Cargo.toml")));
+        assert!(!is_source(root, Path::new("C:/g/src/main.rs~")));
+        assert!(!is_source(root, Path::new("C:/g/target/debug/build/x/out.rs")));
+        let nested = Path::new("C:/e/target/games/demo");
+        assert!(is_source(nested, Path::new("C:/e/target/games/demo/src/rotator.rs")));
     }
 }
