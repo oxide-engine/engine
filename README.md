@@ -27,6 +27,8 @@ L'editor avvia `sandbox.exe` dalla sua stessa cartella e lo mostra nel pannello 
 | `oxide_remote` | Lato Bevy del collegamento: Bevy Remote Protocol, metodi `oxide.*`, aggancio della finestra al viewport. |
 | `oxide_editor` | L'editor GPUI. |
 | `sandbox` | Gioco di prova. |
+| `oxide_devloop` | Ciclo di sviluppo dei giochi: build, diagnostica strutturata, hot-restart; binario `oxide-dev`. Non dipende da Bevy. Vedi [docs/gameplay.md](docs/gameplay.md). |
+| `templates/game` | Template di un nuovo gioco (`oxide-dev new`). |
 
 Editor e gioco sono processi separati. L'editor passa al gioco il proprio HWND e una porta (`--oxide-parent-hwnd`, `--oxide-brp-port`). Il gioco rende la sua finestra figlia di quella dell'editor. L'editor poi comunica via BRP su `127.0.0.1` per i bounds del viewport e per leggere e modificare il mondo. Il gioco sta in un Job Object di Windows, quindi termina con l'editor anche se questo crasha.
 
