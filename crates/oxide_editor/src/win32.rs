@@ -5,8 +5,8 @@ use gpui::Window;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::ffi::c_void;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT};
-use windows::Win32::Graphics::Gdi::ClientToScreen;
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::Graphics::Gdi::{ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint};
+use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumChildWindows, GA_ROOT, GetAncestor, GetClientRect, GetCursorPos, GetParent, GetWindowThreadProcessId, SWP_NOACTIVATE,
@@ -68,6 +68,33 @@ pub fn client_rect(window: isize) -> Option<(i32, i32, i32, i32)> {
 pub fn left_button_down() -> bool {
     // SAFETY: nessuna precondizione.
     unsafe { GetAsyncKeyState(i32::from(VK_LBUTTON.0)) as u16 & 0x8000 != 0 }
+}
+
+/// Fattore di scala di sistema: GPUI esprime le coordinate delle finestre in
+/// pixel logici a questa scala.
+pub fn system_scale_factor() -> f32 {
+    // SAFETY: nessuna precondizione.
+    let dpi = unsafe { GetDpiForSystem() };
+    if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 }
+}
+
+/// L'area di lavoro (lo schermo senza la barra delle applicazioni) del
+/// monitor più vicino al punto, in pixel fisici: `(sinistra, alto, destra, basso)`.
+pub fn work_area_near(x: i32, y: i32) -> Option<(i32, i32, i32, i32)> {
+    // SAFETY: con MONITOR_DEFAULTTONEAREST il monitor esiste sempre; `info`
+    // è inizializzato con la sua dimensione come chiede l'API.
+    unsafe {
+        let monitor = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+            return None;
+        }
+        let area = info.rcWork;
+        Some((area.left, area.top, area.right, area.bottom))
+    }
 }
 
 /// Fattore di scala della finestra (1,25 su uno schermo a 120 DPI).

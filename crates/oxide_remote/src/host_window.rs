@@ -58,7 +58,7 @@ pub fn ensure_child_style(child: isize) {
         SetWindowLongPtrW(child, GWL_STYLE, wanted as isize);
         let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
         if let Err(err) = SetWindowPos(child, None, 0, 0, 0, 0, flags) {
-            bevy::log::warn!("aggiornamento dello stile del viewport fallito: {err}");
+            bevy::log::warn!("updating the viewport window style failed: {err}");
         }
     }
 }
@@ -77,7 +77,7 @@ pub fn set_bounds(child: isize, bounds: ViewportBounds) {
         )
     };
     if let Err(err) = result {
-        bevy::log::warn!("SetWindowPos sul viewport fallita: {err}");
+        bevy::log::warn!("SetWindowPos on the viewport failed: {err}");
     }
 }
 

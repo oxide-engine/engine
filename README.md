@@ -36,9 +36,11 @@ Il layout è a schede agganciabili, come in Unreal Engine:
 
 - si trascina una scheda per riordinarla, spostarla in un altro gruppo o su un bordo (nuovo split);
 - trascinata fuori dalla finestra diventa una finestra flottante; trascinata sopra un'altra finestra dell'editor ci si riaggancia (al centro come scheda, sui bordi come split);
-- il layout di tutte le finestre si salva in `%APPDATA%\OxideEngine\editor_layout.json` e si ripristina all'avvio; **Finestra › Reimposta layout** torna a quello predefinito, e il menu Finestra riapre i pannelli chiusi.
+- il layout di tutte le finestre si salva in `%APPDATA%\OxideEngine\editor_layout.json` e si ripristina all'avvio; **Window › Reset Layout** torna a quello predefinito, e il menu Window riapre i pannelli chiusi.
 
 Pannelli: **Viewport** (Play/Pausa, modalità del gizmo, riavvio del gioco), **Outliner** (gerarchia `ChildOf`), **Details** (inspector generato dallo schema di reflection), **Output Log**.
+
+L'interfaccia è in inglese, con supporto per altre lingue (`crates/oxide_editor/src/i18n.rs`: il testo inglese è la chiave, una lingua è una tabella JSON di traduzioni). Per ora non ci sono traduzioni. Il font è Roboto 3 (SIL OFL 1.1, in `crates/oxide_editor/assets/fonts`), incorporato nell'eseguibile. **Edit › Editor Preferences…** imposta dimensione del font (11–18 px), lingua e antialiasing del testo (scala di grigi, ClearType o quello di sistema), salvati in `%APPDATA%\OxideEngine\editor_settings.json`.
 
 Nel viewport, come in Unreal: click per selezionare, tasto destro tenuto + WASD/Q/E per volare (rotellina per la velocità, Shift per correre), W/E/R per spostare, ruotare, scalare col gizmo. Ctrl+Z/Ctrl+Y annullano e ripetono, Ctrl+S salva la scena, Ctrl+O la apre, Alt+P avvia o ferma la simulazione (nell'editor il gioco parte in pausa).
 

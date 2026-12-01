@@ -18,7 +18,7 @@
 
 mod layout;
 mod tabs;
-mod titlebar;
+pub mod titlebar;
 mod window;
 
 pub use window::EditorWindow;
@@ -166,6 +166,9 @@ impl Workspace {
         cx: &mut App,
     ) -> Option<WindowEntry> {
         let bounds = bounds.unwrap_or_else(|| Bounds::centered(None, size(px(1440.), px(900.)), cx));
+        // Una finestra staccata vicino al bordo, o salvata su un monitor che
+        // non c'è più, deve restare tutta visibile.
+        let bounds = keep_on_screen(bounds);
         let (id, title) = if main {
             ("main".to_owned(), "Oxide Editor".to_owned())
         } else {
@@ -679,6 +682,23 @@ impl Workspace {
     pub fn save_now(&mut self, cx: &mut Context<Self>) {
         self.save_if_changed(cx);
     }
+}
+
+/// La finestra dentro l'area di lavoro del monitor su cui cade il suo centro.
+fn keep_on_screen(bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+    let scale = win32::system_scale_factor();
+    let center = bounds.center();
+    let Some((left, top, right, bottom)) =
+        win32::work_area_near((f32::from(center.x) * scale) as i32, (f32::from(center.y) * scale) as i32)
+    else {
+        return bounds;
+    };
+    let logical = |value: i32| px(value as f32 / scale);
+    let area = Bounds::new(
+        point(logical(left), logical(top)),
+        size(logical(right - left), logical(bottom - top)),
+    );
+    layout::fit_inside(bounds, area)
 }
 
 /// Il layout predefinito, come quello di Unreal: viewport al centro con

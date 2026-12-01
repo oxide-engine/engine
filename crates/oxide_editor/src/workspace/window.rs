@@ -3,6 +3,7 @@
 
 use super::{Workspace, titlebar};
 use crate::actions;
+use crate::i18n::{tr, trf};
 use crate::panels::PanelKind;
 use crate::session::Session;
 use crate::ui;
@@ -76,12 +77,12 @@ impl EditorWindow {
         }
     }
 
-    fn menus(&self, cx: &App) -> Vec<(&'static str, Vec<MenuEntry>)> {
+    fn menus(&self, cx: &App) -> Vec<(SharedString, Vec<MenuEntry>)> {
         let session = Session::global(cx);
         let state = session.read(cx);
         let workspace = Workspace::global(cx);
-        let item = |label: &str, shortcut: Option<&'static str>, enabled: bool, action: MenuAction| MenuEntry::Item {
-            label: label.to_owned().into(),
+        let item = |label: &'static str, shortcut: Option<&'static str>, enabled: bool, action: MenuAction| MenuEntry::Item {
+            label: tr(label),
             shortcut,
             checked: false,
             enabled,
@@ -92,15 +93,17 @@ impl EditorWindow {
         };
 
         let file = vec![
-            item("Apri scena…", Some("Ctrl+O"), true, dispatch(Box::new(actions::OpenScene))),
-            item("Salva scena", Some("Ctrl+S"), true, dispatch(Box::new(actions::SaveScene))),
-            item("Salva scena con nome…", None, true, dispatch(Box::new(actions::SaveSceneAs))),
+            item("Open Scene…", Some("Ctrl+O"), true, dispatch(Box::new(actions::OpenScene))),
+            item("Save Scene", Some("Ctrl+S"), true, dispatch(Box::new(actions::SaveScene))),
+            item("Save Scene As…", None, true, dispatch(Box::new(actions::SaveSceneAs))),
             MenuEntry::Separator,
-            item("Esci", None, true, dispatch(Box::new(actions::Quit))),
+            item("Exit", None, true, dispatch(Box::new(actions::Quit))),
         ];
         let edit = vec![
-            item("Annulla", Some("Ctrl+Z"), state.undo.can_undo(), dispatch(Box::new(actions::Undo))),
-            item("Ripeti", Some("Ctrl+Y"), state.undo.can_redo(), dispatch(Box::new(actions::Redo))),
+            item("Undo", Some("Ctrl+Z"), state.undo.can_undo(), dispatch(Box::new(actions::Undo))),
+            item("Redo", Some("Ctrl+Y"), state.undo.can_redo(), dispatch(Box::new(actions::Redo))),
+            MenuEntry::Separator,
+            item("Editor Preferences…", None, true, dispatch(Box::new(actions::OpenPreferences))),
         ];
         let mut windows: Vec<MenuEntry> = PanelKind::ALL
             .into_iter()
@@ -116,12 +119,12 @@ impl EditorWindow {
             })
             .collect();
         windows.push(MenuEntry::Separator);
-        windows.push(item("Reimposta layout", None, true, dispatch(Box::new(actions::ResetLayout))));
+        windows.push(item("Reset Layout", None, true, dispatch(Box::new(actions::ResetLayout))));
         let game = vec![
-            item(if state.paused { "Play" } else { "Pausa" }, Some("Alt+P"), state.state.is_connected(), dispatch(Box::new(actions::TogglePlay))),
-            item("Riavvia gioco", None, true, dispatch(Box::new(actions::RestartGame))),
+            item(if state.paused { "Play" } else { "Pause" }, Some("Alt+P"), state.state.is_connected(), dispatch(Box::new(actions::TogglePlay))),
+            item("Restart Game", None, true, dispatch(Box::new(actions::RestartGame))),
         ];
-        vec![("File", file), ("Modifica", edit), ("Finestra", windows), ("Gioco", game)]
+        vec![(tr("File"), file), (tr("Edit"), edit), (tr("Window"), windows), (tr("Game"), game)]
     }
 
     fn set_menu(&mut self, menu: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
@@ -232,7 +235,7 @@ impl EditorWindow {
             .as_ref()
             .and_then(|path| path.file_name())
             .map(|name| name.to_string_lossy().trim_end_matches(".scn.ron").to_owned())
-            .unwrap_or_else(|| "Senza titolo".to_owned());
+            .unwrap_or_else(|| tr("Untitled").to_string());
         let game = state.state.label();
         div()
             .flex()
@@ -293,13 +296,13 @@ impl EditorWindow {
         };
         let selection = state
             .selected
-            .map(|id| format!("Selezione: {}", state.display_name(id)))
-            .unwrap_or_else(|| "Nessuna selezione".to_owned());
+            .map(|id| trf("Selected: {name}", &[("name", &state.display_name(id))]))
+            .unwrap_or_else(|| tr("Nothing selected").to_string());
         let scene = state
             .scene_path
             .as_ref()
-            .map(|path| format!("Scena: {}", path.display()))
-            .unwrap_or_else(|| "Scena non salvata".to_owned());
+            .map(|path| trf("Scene: {path}", &[("path", &path.display())]))
+            .unwrap_or_else(|| tr("Scene not saved").to_string());
         div()
             .flex()
             .items_center()
@@ -316,13 +319,15 @@ impl EditorWindow {
             .child(div().text_color(rgb(ui::TEXT)).child(selection))
             .child(div().flex_1())
             .child(scene)
-            .child(if state.paused { "Simulazione in pausa" } else { "Simulazione in corso" })
+            .child(if state.paused { tr("Simulation paused") } else { tr("Simulation running") })
     }
 }
 
 impl Render for EditorWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let window_id = window.window_handle().window_id();
+        // La dimensione del font delle preferenze scala tutto il testo.
+        window.set_rem_size(px(crate::settings::Settings::global(cx).rem_size()));
         let workspace = Workspace::global(cx);
         let hover = workspace.read(cx).hover_for(window_id);
 
@@ -365,7 +370,7 @@ impl Render for EditorWindow {
                 move |event, _, cx| workspace.update(cx, |this, cx| this.on_tab_drag_move(window_id, event, cx))
             })
             .child(listeners)
-            .font_family(gpui_component::Theme::global(cx).font_family.clone())
+            .font_family(crate::settings::UI_FONT)
             .when(self.main, |this| this.child(self.render_header(window, cx)))
             .when(!self.main, |this| this.child(self.render_floating_header(window)))
             .child(div().flex_1().min_h(px(0.)).child(self.area.clone()))

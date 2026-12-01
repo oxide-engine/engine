@@ -129,7 +129,7 @@ pub fn save(world: &mut World, path: &Path) -> Result<SceneSaved, String> {
         std::fs::create_dir_all(dir).map_err(|err| format!("{}: {err}", dir.display()))?;
     }
     std::fs::write(path, text).map_err(|err| format!("{}: {err}", path.display()))?;
-    info!("scena salvata in {} ({} entità)", path.display(), saved.entities);
+    info!("scene saved to {} ({} entities)", path.display(), saved.entities);
     Ok(saved)
 }
 
@@ -165,7 +165,7 @@ pub fn load(world: &mut World, path: &Path) -> Result<SceneLoaded, String> {
     scene
         .write_to_world(world, &mut entity_map)
         .map_err(|err| err.to_string())?;
-    info!("scena caricata da {} ({} entità)", path.display(), scene.entities.len());
+    info!("scene loaded from {} ({} entities)", path.display(), scene.entities.len());
     Ok(SceneLoaded {
         entities: scene.entities.len(),
     })

@@ -6,6 +6,7 @@
 //! cambia. Ogni chiamata BRP gira sul background executor: il thread
 //! dell'interfaccia non aspetta mai la rete.
 
+use crate::i18n::{tr, trf};
 use crate::brp::{self, BrpClient, EntityComponents, EntityRow};
 use crate::game_process::{GameProcess, OutputLine, default_game_executable};
 use crate::log::{Level, LogBuffer};
@@ -36,14 +37,14 @@ pub enum GameState {
 impl GameState {
     pub fn label(&self) -> SharedString {
         match self {
-            Self::NotStarted => "Gioco non avviato".into(),
-            Self::Starting => "Avvio del gioco…".into(),
-            Self::Connected => "Connesso".into(),
+            Self::NotStarted => tr("Game not started"),
+            Self::Starting => tr("Starting game…"),
+            Self::Connected => tr("Connected"),
             Self::Incompatible(version) => {
-                format!("Protocollo incompatibile: editor {PROTOCOL_VERSION}, gioco {version}").into()
+                trf("Incompatible protocol: editor {editor}, game {game}", &[("editor", &PROTOCOL_VERSION), ("game", version)]).into()
             }
-            Self::Exited(reason) => format!("Gioco terminato: {reason}").into(),
-            Self::Failed(reason) => format!("Errore: {reason}").into(),
+            Self::Exited(reason) => trf("Game exited: {reason}", &[("reason", reason)]).into(),
+            Self::Failed(reason) => trf("Error: {reason}", &[("reason", reason)]).into(),
         }
     }
 
@@ -182,7 +183,7 @@ impl Session {
         let (sender, receiver) = mpsc::channel();
         match GameProcess::spawn(&executable, self.main_hwnd, sender) {
             Ok(game) => {
-                self.log.editor(Level::Info, format!("Avvio di {} (porta BRP {})", executable.display(), game.brp_port));
+                self.log.editor(Level::Info, trf("Starting {path} (BRP port {port})", &[("path", &executable.display()), ("port", &game.brp_port)]));
                 let client = Arc::new(BrpClient::new(game.brp_port));
                 // Il viewport può già dire al gioco dove mettersi: il thread
                 // ritenta finché il gioco non risponde.
@@ -248,7 +249,7 @@ impl Session {
                 }
                 this.state = GameState::Connected;
                 this.failures = 0;
-                this.log.editor(Level::Info, "Connesso al gioco");
+                this.log.editor(Level::Info, tr("Connected to the game").to_string());
                 // Il runtime parte con la simulazione in pausa.
                 this.paused = true;
                 this.refresh_entities(cx);
@@ -271,11 +272,11 @@ impl Session {
             && let Some(status) = game.exit_status()
         {
             let reason = match status.code() {
-                Some(0) => "uscito normalmente".to_owned(),
-                Some(code) => format!("codice di uscita {code:#x}"),
-                None => "terminato".to_owned(),
+                Some(0) => tr("exited normally").to_string(),
+                Some(code) => trf("exit code {code}", &[("code", &format!("{code:#x}"))]),
+                None => tr("terminated").to_string(),
             };
-            self.log.editor(Level::Error, format!("Il gioco è terminato ({reason}). Usa \"Riavvia gioco\" per ripartire."));
+            self.log.editor(Level::Error, trf("The game exited ({reason}). Use \"Restart Game\" to start it again.", &[("reason", &reason)]));
             self.state = GameState::Exited(reason);
             // Il mondo che si vedeva non esiste più.
             self.entities.clear();
@@ -331,7 +332,7 @@ impl Session {
         // Qualche errore isolato è normale (il gioco è occupato); tanti di
         // fila vogliono dire che il collegamento è perso: si ritenta.
         if self.failures == 10 && self.game.is_some() {
-            self.log.editor(Level::Warn, format!("Collegamento perso ({err:#}), riconnessione…"));
+            self.log.editor(Level::Warn, trf("Connection lost ({error}), reconnecting…", &[("error", &format!("{err:#}"))]));
             self.connect(cx);
             cx.notify();
         }
@@ -350,7 +351,7 @@ impl Session {
         }
         for edit in poll.transform_edits {
             self.undo.record(Edit {
-                label: "Trasforma col gizmo".into(),
+                label: "Gizmo transform".into(),
                 entity: edit.entity,
                 component: brp::TRANSFORM.into(),
                 path: String::new(),
@@ -393,7 +394,7 @@ impl Session {
                         }
                         cx.notify();
                     }
-                    Err(err) => this.log.editor(Level::Warn, format!("Lettura delle entità fallita: {err:#}")),
+                    Err(err) => this.log.editor(Level::Warn, trf("Reading entities failed: {error}", &[("error", &format!("{err:#}"))])),
                 }
             })
             .ok();
@@ -448,7 +449,7 @@ impl Session {
         self.selected = entity;
         self.details = None;
         self.refresh_details(cx);
-        self.run_brp("Selezione", cx, move |client| client.select(entity), |_, _, _| {});
+        self.run_brp("Selection", cx, move |client| client.select(entity), |_, _, _| {});
         cx.notify();
     }
 
@@ -461,7 +462,7 @@ impl Session {
         then: impl FnOnce(&mut Self, R, &mut Context<Self>) + 'static,
     ) {
         let Some(client) = self.client.clone() else {
-            self.log.editor(Level::Warn, format!("{what}: il gioco non è connesso"));
+            self.log.editor(Level::Warn, trf("{what}: the game is not connected", &[("what", &tr(what))]));
             cx.notify();
             return;
         };
@@ -475,7 +476,7 @@ impl Session {
                 match result {
                     Ok(value) => then(this, value, cx),
                     Err(err) => {
-                        this.log.editor(Level::Error, format!("{what}: {err:#}"));
+                        this.log.editor(Level::Error, format!("{}: {err:#}", tr(what)));
                         cx.notify();
                     }
                 }
@@ -490,7 +491,7 @@ impl Session {
     pub fn edit_field(&mut self, edit: Edit, cx: &mut Context<Self>) {
         let (entity, component, path, value) = (edit.entity, edit.component.clone(), edit.path.clone(), edit.after.clone());
         self.run_brp(
-            "Modifica",
+            "Edit",
             cx,
             move |client| client.write_field(entity, &component, &path, value),
             move |this, (), cx| {
@@ -503,20 +504,20 @@ impl Session {
 
     pub fn undo(&mut self, cx: &mut Context<Self>) {
         if let Some((label, write)) = self.undo.undo() {
-            self.apply_history(format!("Annulla: {label}"), write, cx);
+            self.apply_history(trf("Undo: {label}", &[("label", &label)]), write, cx);
         }
     }
 
     pub fn redo(&mut self, cx: &mut Context<Self>) {
         if let Some((label, write)) = self.undo.redo() {
-            self.apply_history(format!("Ripeti: {label}"), write, cx);
+            self.apply_history(trf("Redo: {label}", &[("label", &label)]), write, cx);
         }
     }
 
     fn apply_history(&mut self, label: String, write: Write, cx: &mut Context<Self>) {
         self.log.editor(Level::Info, label);
         self.run_brp(
-            "Annulla/Ripeti",
+            "Undo/Redo",
             cx,
             move |client| client.write_field(write.entity, &write.component, &write.path, write.value),
             |this, (), cx| {
@@ -529,7 +530,7 @@ impl Session {
 
     pub fn set_paused(&mut self, paused: bool, cx: &mut Context<Self>) {
         self.paused = paused;
-        self.run_brp("Simulazione", cx, move |client| client.set_paused(paused), |_, _, _| {});
+        self.run_brp("Simulation", cx, move |client| client.set_paused(paused), |_, _, _| {});
         cx.notify();
     }
 
@@ -542,15 +543,15 @@ impl Session {
     pub fn save_scene(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let text = path.to_string_lossy().into_owned();
         self.run_brp(
-            "Salvataggio della scena",
+            "Saving the scene",
             cx,
             move |client| client.save_scene(&text),
             move |this, saved, cx| {
-                this.log.editor(Level::Info, format!("Scena salvata in {} ({} entità)", path.display(), saved.entities));
+                this.log.editor(Level::Info, trf("Scene saved to {path} ({count} entities)", &[("path", &path.display()), ("count", &saved.entities)]));
                 if !saved.skipped_components.is_empty() {
                     this.log.editor(
                         Level::Warn,
-                        format!("Componenti non serializzabili, non salvati: {}", saved.skipped_components.join(", ")),
+                        trf("Components that cannot be serialized were not saved: {names}", &[("names", &saved.skipped_components.join(", "))]),
                     );
                 }
                 this.scene_path = Some(path);
@@ -562,11 +563,11 @@ impl Session {
     pub fn load_scene(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let text = path.to_string_lossy().into_owned();
         self.run_brp(
-            "Caricamento della scena",
+            "Loading the scene",
             cx,
             move |client| client.load_scene(&text),
             move |this, loaded, cx| {
-                this.log.editor(Level::Info, format!("Scena caricata da {} ({} entità)", path.display(), loaded.entities));
+                this.log.editor(Level::Info, trf("Scene loaded from {path} ({count} entities)", &[("path", &path.display()), ("count", &loaded.entities)]));
                 this.scene_path = Some(path);
                 // Le entità di prima non esistono più.
                 this.undo.clear();

@@ -137,6 +137,18 @@ pub fn drop_zone(bounds: Bounds<Pixels>, at: Point<Pixels>) -> Option<Placement>
         .map(|(_, placement)| placement)
 }
 
+/// Sposta (e se serve rimpicciolisce) una finestra perché stia tutta dentro
+/// l'area `area`. Tutto in pixel logici.
+pub fn fit_inside(bounds: Bounds<Pixels>, area: Bounds<Pixels>) -> Bounds<Pixels> {
+    let width = bounds.size.width.min(area.size.width);
+    let height = bounds.size.height.min(area.size.height);
+    let max_x = area.origin.x + area.size.width - width;
+    let max_y = area.origin.y + area.size.height - height;
+    let x = bounds.origin.x.max(area.origin.x).min(max_x);
+    let y = bounds.origin.y.max(area.origin.y).min(max_y);
+    Bounds::new(point(x, y), size(width, height))
+}
+
 /// Il rettangolo da evidenziare per una zona di drop.
 pub fn zone_rect(bounds: Bounds<Pixels>, zone: Option<Placement>) -> Bounds<Pixels> {
     let half_w = bounds.size.width / 2.;
@@ -206,6 +218,17 @@ mod tests {
         };
         let text = serde_json::to_string(&layout).unwrap();
         assert_eq!(serde_json::from_str::<LayoutFile>(&text).unwrap(), layout);
+    }
+
+    #[test]
+    fn windows_are_kept_inside_the_screen() {
+        let screen = Bounds::new(point(px(0.), px(0.)), size(px(1000.), px(800.)));
+        // Sporge a destra e in basso: si sposta.
+        let moved = fit_inside(Bounds::new(point(px(900.), px(700.)), size(px(300.), px(200.))), screen);
+        assert_eq!(moved, Bounds::new(point(px(700.), px(600.)), size(px(300.), px(200.))));
+        // Più grande dello schermo: si rimpicciolisce.
+        let shrunk = fit_inside(Bounds::new(point(px(-50.), px(10.)), size(px(1200.), px(300.))), screen);
+        assert_eq!(shrunk, Bounds::new(point(px(0.), px(10.)), size(px(1000.), px(300.))));
     }
 
     #[test]

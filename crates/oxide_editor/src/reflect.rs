@@ -245,7 +245,7 @@ fn enum_kind(schema: &Schema, type_schema: Option<&Value>, path: &str, map: &Map
         .iter()
         .find(|candidate| candidate.get("shortPath").and_then(Value::as_str) == Some(variant.as_str()))?;
     let header = Field {
-        label: "Variante".to_owned(),
+        label: crate::i18n::tr("Variant").to_string(),
         path: String::new(),
         kind: FieldKind::ReadOnly(variant.clone()),
         raw: Value::Null,

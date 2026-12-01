@@ -4,10 +4,13 @@
 mod actions;
 mod brp;
 mod game_process;
+mod i18n;
 mod log;
 mod panels;
+mod preferences;
 mod reflect;
 mod session;
+mod settings;
 mod ui;
 mod undo;
 mod viewport;
@@ -24,10 +27,8 @@ fn main() {
     gpui_platform::application().run(|cx: &mut App| {
         gpui_component::init(cx);
         Theme::change(ThemeMode::Dark, None, cx);
-        // Interfaccia in Roboto, come Unreal; i log restano in un font monospaziato.
-        let theme = Theme::global_mut(cx);
-        theme.font_family = "Roboto".into();
-        theme.mono_font_family = "Consolas".into();
+        // Font incorporati, lingua, dimensione del testo, antialiasing.
+        settings::init(cx);
         actions::init(cx);
 
         let session = Session::init(cx);
@@ -38,6 +39,10 @@ fn main() {
             return;
         };
         session.update(cx, |session, cx| session.start(main_hwnd, cx));
+        // Per lo sviluppo: apre subito le preferenze.
+        if std::env::var_os("OXIDE_OPEN_PREFERENCES").is_some() {
+            preferences::open(cx);
+        }
         cx.activate(true);
     });
 }

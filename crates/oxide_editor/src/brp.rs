@@ -60,7 +60,7 @@ impl BrpClient {
         let mut response = self.agent.post(&self.url).send_json(&request)?;
         let reply: Value = response.body_mut().with_config().limit(64 * 1024 * 1024).read_json()?;
         if let Some(error) = reply.get("error") {
-            let message = error.get("message").and_then(Value::as_str).unwrap_or("errore sconosciuto");
+            let message = error.get("message").and_then(Value::as_str).unwrap_or("unknown error");
             bail!("{method}: {message}");
         }
         Ok(reply.get("result").cloned().unwrap_or(Value::Null))

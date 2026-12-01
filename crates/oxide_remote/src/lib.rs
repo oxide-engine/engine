@@ -103,7 +103,7 @@ fn hello(In(_): In<Option<Value>>) -> BrpResult {
 
 /// Legge i parametri di un metodo BRP.
 pub fn parse_params<T: DeserializeOwned>(params: Option<Value>) -> Result<T, BrpError> {
-    let value = params.ok_or_else(|| invalid_params("mancano i parametri"))?;
+    let value = params.ok_or_else(|| invalid_params("missing parameters"))?;
     serde_json::from_value(value).map_err(|err| invalid_params(err.to_string()))
 }
 
@@ -124,7 +124,7 @@ pub fn internal_error(message: impl Into<String>) -> BrpError {
 }
 
 fn not_hosted() -> BrpError {
-    internal_error("il gioco non è stato avviato dall'editor")
+    internal_error("the game was not started by the editor")
 }
 
 fn set_viewport_bounds(In(params): In<Option<Value>>, host: Option<ResMut<EditorHost>>) -> BrpResult {
@@ -170,19 +170,19 @@ fn sync_host_window(
                 host.attached_to = Some(parent);
                 host.applied = None;
                 window.visible = true;
-                info!("finestra di gioco agganciata alla finestra dell'editor {parent:#x}");
+                info!("game window attached to editor window {parent:#x}");
             }
             Err(err) if first_time => {
                 // Senza editor non c'è nessuno a cui mostrarsi: meglio uscire che
                 // restare un processo invisibile.
-                error!("impossibile agganciare la finestra all'editor: {err}");
+                error!("cannot attach the game window to the editor: {err}");
                 std::process::exit(1);
             }
             Err(err) => {
                 // La finestra flottante può essere già chiusa: l'editor in quel
                 // caso sposta prima il gioco nella finestra principale. Si
                 // adotta il genitore attuale e si aspetta il prossimo `attach`.
-                warn!("riaggancio a {parent:#x} fallito: {err}");
+                warn!("re-attaching to {parent:#x} failed: {err}");
                 let current = host_window::current_parent(hwnd);
                 host.parent_hwnd = current.or(host.attached_to).unwrap_or(parent);
                 host.attached_to = current.or(host.attached_to);
