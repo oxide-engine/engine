@@ -1,0 +1,11 @@
+[package]
+name = "oxide_runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bevy.workspace = true
+oxide_protocol.workspace = true
+oxide_remote.workspace = true

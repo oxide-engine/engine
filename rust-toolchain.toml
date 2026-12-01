@@ -1,0 +1,4 @@
+[toolchain]
+# gpui-pre 0.3.15 usa API stabilizzate dopo la 1.99.
+channel = "1.100.1"
+targets = ["x86_64-pc-windows-msvc"]
