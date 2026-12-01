@@ -64,7 +64,7 @@ Content/ (sorgente)  ──scan──▶  assets.json (GUID, hash, dipendenze)
 - Il **ruolo di una texture** si deduce dai materiali glTF che la usano (base color → sRGB, alpha se il materiale è MASK/BLEND; normal → BC5; metallic-roughness/occlusion → lineare). Il sidecar può forzarlo.
 - Si processano solo le texture **referenziate**: in Sponza 80 su 147, le altre sono mappe separate che il glTF non usa.
 - Il **percorso logico** del processato è quello della sorgente (le texture cambiano estensione in `.ktx2`). Il gioco carica `main_sponza/NewSponza_Main_glTF_003.gltf#Scene0` e il manifest dice in quale blob si trova.
-- L'import gira in parallelo (rayon) dentro `oxide_build`, che non linka Bevy. Lo usano sia la CLI sia l'editor.
+- L'import gira in parallelo (rayon) dentro `oxide_import`, che non linka Bevy. Lo usano sia la CLI sia l'editor.
 
 ## 4. Rapporto con l'AssetProcessor di Bevy 0.20
 
@@ -113,9 +113,18 @@ TOC      manifest: percorso logico → (offset, dimensione, compressione, hash)
 - Il TOC è lo stesso `Manifest` di oggi con `blob` sostituito da un intervallo: il lettore del runtime cambia backend, non interfaccia.
 - Archivio separato dall'eseguibile (non appeso all'`.exe`): si firma l'eseguibile una volta e si patchano i dati da soli.
 
+**Divisione dei crate.** `oxide_import` produce i processati e il manifest; `oxide_build` (Fase 4) compila il gioco e scrive l'archivio. `oxide_build` definisce il trait `AssetPackager`; lo implementa un adattatore sopra `oxide_project` + `oxide_import`, così `oxide_build` non dipende dal formato del database:
+
+1. `oxide import` (o l'adattatore, prima di impacchettare) porta il manifest allo stato attuale;
+2. l'insieme da spedire è `AssetDatabase::closure(roots)` sulle radici di `[package] roots`, filtrato sulle voci del `Manifest` la cui `source` è in quell'insieme;
+3. per ogni voce l'adattatore restituisce (percorso logico, file blob in `.oxide/imported`, dimensione, se è già compresso: sì per `.ktx2`);
+4. `oxide_build` scrive blob e TOC; il `ManifestReader` del runtime legge lo stesso TOC dall'archivio.
+
+Il trait conviene che lavori su (percorso logico → sorgente dei byte) e non su file sparsi: è esattamente la forma del `Manifest`.
+
 ## 8. L'editor e il database
 
-L'editor linka `oxide_project` e `oxide_build` (nessuno dei due dipende da Bevy):
+L'editor linka `oxide_project` e `oxide_import` (nessuno dei due dipende da Bevy):
 - legge `.oxide/assets.json` e i sidecar direttamente, senza chiedere nulla al gioco;
 - lancia scan e import in un thread suo e mostra il report;
 - quando cambia il manifest, manda al gioco via BRP un metodo `oxide.assets_changed` con i percorsi logici cambiati; il gioco ricarica il manifest e chiama `reload`.

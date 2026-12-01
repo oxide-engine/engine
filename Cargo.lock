@@ -6485,25 +6485,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "oxide_build"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "blake3",
- "ctt",
- "image",
- "oxide_project",
- "rayon",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "oxide_cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "oxide_build",
+ "oxide_import",
  "oxide_project",
  "serde_json",
 ]
@@ -6521,6 +6507,20 @@ dependencies = [
  "serde_json",
  "ureq",
  "windows 0.61.3",
+]
+
+[[package]]
+name = "oxide_import"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "ctt",
+ "image",
+ "oxide_project",
+ "rayon",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

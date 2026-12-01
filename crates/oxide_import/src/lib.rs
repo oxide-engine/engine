@@ -1,4 +1,5 @@
-//! Build degli asset: import (sorgenti → processati) e, più avanti, packaging.
+//! Import degli asset: dalle sorgenti in `Content` ai processati in `.oxide/imported`.
+//! Il packaging del gioco distribuito non sta qui ma in `oxide_build`.
 //!
 //! Non dipende da Bevy: produce file che i loader di Bevy leggono già (glTF e
 //! KTX2), così il runtime non ha bisogno di loader nostri.
