@@ -22,6 +22,7 @@ pub mod guid;
 pub mod kind;
 pub mod manifest;
 pub mod meta;
+pub mod pack;
 pub mod project;
 
 pub use db::{AssetDatabase, AssetRecord, ScanReport};

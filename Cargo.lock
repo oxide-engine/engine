@@ -6501,6 +6501,7 @@ name = "oxide_cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "oxide_build",
  "oxide_import",
  "oxide_project",
  "serde_json",
@@ -6529,6 +6530,7 @@ dependencies = [
  "blake3",
  "ctt",
  "image",
+ "oxide_build",
  "oxide_project",
  "rayon",
  "serde",

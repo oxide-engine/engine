@@ -1,6 +1,6 @@
 # Progetto e pipeline degli asset
 
-Stato: decisioni della Fase 2. Il prototipo implementa i punti 1–6; i punti 7–9 sono il piano per le Fasi 4 e 5.
+Stato: decisioni della Fase 2. Il prototipo implementa i punti 1–6 e l'archivio del punto 7 (senza compressione per voce); i punti 8–9 sono il piano.
 
 ## 1. Progetto
 
@@ -113,14 +113,17 @@ TOC      manifest: percorso logico → (offset, dimensione, compressione, hash)
 - Il TOC è lo stesso `Manifest` di oggi con `blob` sostituito da un intervallo: il lettore del runtime cambia backend, non interfaccia.
 - Archivio separato dall'eseguibile (non appeso all'`.exe`): si firma l'eseguibile una volta e si patchano i dati da soli.
 
-**Divisione dei crate.** `oxide_import` produce i processati e il manifest; `oxide_build` (Fase 4) compila il gioco e scrive l'archivio. `oxide_build` definisce il trait `AssetPackager`; lo implementa un adattatore sopra `oxide_project` + `oxide_import`, così `oxide_build` non dipende dal formato del database:
+**Implementato.**
+- Formato: `oxide_project::pack` (`write_pack`, `PackReader`), usato sia da chi scrive sia dal runtime. Il TOC è JSON; le voci sono salvate senza compressione aggiuntiva (i KTX2 sono già zstd; i frame zstd per glTF e `.bin` arrivano con lo streaming).
+- Divisione dei crate: `oxide_import` produce processati e manifest; `oxide_build` (Fase 4) compila il gioco e chiede gli asset al trait `AssetPackager`. Lo implementa `oxide_import::OxpakPackager`, così `oxide_build` non conosce il database:
+  1. trova il progetto risalendo dalla cartella del gioco (`Source/<gioco>/`) fino a `oxide.toml`;
+  2. fa scan e import, così il manifest è aggiornato;
+  3. prende `AssetDatabase::closure` delle radici di `[package] roots` e tiene le voci del manifest la cui `source` sta nella chiusura;
+  4. scrive `<eseguibile>.oxpak` nella cartella di distribuzione.
+- Runtime: `ProjectAssetsPlugin::from_env` usa, nell'ordine, `--oxide-pack <file>`, `--oxide-project`, `OXIDE_PROJECT`, poi `<eseguibile>.oxpak` accanto all'exe. Il gioco distribuito quindi non ha bisogno di argomenti.
+- CLI: `oxide pack` scrive solo l'archivio in `Build/`; `oxide package` fa il packaging completo della Fase 4 con questo packager.
 
-1. `oxide import` (o l'adattatore, prima di impacchettare) porta il manifest allo stato attuale;
-2. l'insieme da spedire è `AssetDatabase::closure(roots)` sulle radici di `[package] roots`, filtrato sulle voci del `Manifest` la cui `source` è in quell'insieme;
-3. per ogni voce l'adattatore restituisce (percorso logico, file blob in `.oxide/imported`, dimensione, se è già compresso: sì per `.ktx2`);
-4. `oxide_build` scrive blob e TOC; il `ManifestReader` del runtime legge lo stesso TOC dall'archivio.
-
-Il trait conviene che lavori su (percorso logico → sorgente dei byte) e non su file sparsi: è esattamente la forma del `Manifest`.
+Sponza (radici: sala principale e tende): 84 voci, 549 MiB, scritto in 1,2 s; 70 asset esclusi (candele e texture non usate). Caricamento dall'archivio ≈ 1,0 s, uguale alla cartella dei processati.
 
 ## 8. L'editor e il database
 

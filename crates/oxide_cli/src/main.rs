@@ -6,14 +6,18 @@
 //! oxide import  [--project <cartella>] [--force] [--quality ultrafast|veryfast|fast|basic|slow|veryslow]
 //! oxide assets  [--project <cartella>] [--json]
 //! oxide deps <percorso in Content> [--project <cartella>]
+//! oxide pack    [--project <cartella>] [--out <file.oxpak>]
+//! oxide package [--project <cartella>] [--game <cartella o Cargo.toml>] [--no-zip]
 //! ```
 
 use std::path::PathBuf;
 use std::time::Instant;
 
 use anyhow::{Context, bail};
+use oxide_build::package::{PackageOptions, package};
 use oxide_import::import::Quality;
-use oxide_import::{ImportOptions, import};
+use oxide_import::package::PACK_EXTENSION;
+use oxide_import::{ImportOptions, OxpakPackager, import, pack_project};
 use oxide_project::{AssetDatabase, Project, ScanReport};
 
 fn main() {
@@ -36,7 +40,7 @@ impl Args {
         while let Some(arg) = raw.next() {
             if let Some(name) = arg.strip_prefix("--") {
                 let value = match name {
-                    "force" | "json" => None,
+                    "force" | "json" | "no-zip" => None,
                     _ => raw.next(),
                 };
                 flags.push((name.to_owned(), value));
@@ -96,11 +100,7 @@ fn run() -> anyhow::Result<()> {
             let (db, report) = AssetDatabase::scan(&project)?;
             db.save(&project)?;
             print_scan(&report, started.elapsed().as_secs_f64());
-            let options = ImportOptions {
-                quality: parse_quality(args.value("quality").unwrap_or("basic"))?,
-                force: args.flag("force"),
-            };
-            let report = import(&project, &db, &options)?;
+            let report = import(&project, &db, &import_options(&args)?)?;
             for warning in &report.warnings {
                 println!("attenzione: {warning}");
             }
@@ -156,9 +156,81 @@ fn run() -> anyhow::Result<()> {
                 println!("usato da: {}", db.get(user).unwrap().path);
             }
         }
+        "pack" => {
+            let project = args.project()?;
+            let out = args.value("out").map(PathBuf::from).unwrap_or_else(|| {
+                project.output_dir().join(format!("{}.{PACK_EXTENSION}", project.config.project.name))
+            });
+            let summary = pack_project(&project, &out, &import_options(&args)?)?;
+            for warning in &summary.warnings {
+                println!("attenzione: {warning}");
+            }
+            println!(
+                "pack: {} voci, {:.1} MiB in {} ({} asset nella chiusura, {} esclusi), import {:.1} s, scrittura {:.1} s",
+                summary.stats.entries,
+                mib(summary.stats.file_size),
+                out.display(),
+                summary.closure,
+                summary.excluded,
+                summary.import_time.as_secs_f64(),
+                summary.write_time.as_secs_f64(),
+            );
+        }
+        "package" => {
+            let project = args.project()?;
+            let game = match args.value("game") {
+                Some(game) => PathBuf::from(game),
+                None => find_game_manifest(&project)?,
+            };
+            let manifest = if game.is_dir() { game.join("Cargo.toml") } else { game };
+            let packager = OxpakPackager {
+                project: Some(project.root.clone()),
+                import: import_options(&args)?,
+            };
+            let report = package(PackageOptions {
+                out_dir: Some(project.output_dir()),
+                zip: !args.flag("no-zip"),
+                assets: Some(Box::new(packager)),
+                ..PackageOptions::new(manifest)
+            })?;
+            println!("{} {}", report.product.name, report.product.version);
+            println!("  cartella   {} ({:.1} MiB)", report.dist_dir.display(), mib(report.sizes.dist_dir));
+            println!("  eseguibile {} ({:.1} MiB)", report.executable.display(), mib(report.sizes.executable));
+            if let (Some(zip), Some(size)) = (&report.zip, report.sizes.zip) {
+                println!("  zip        {} ({:.1} MiB)", zip.display(), mib(size));
+            }
+            println!("  asset      {}", report.assets.summary);
+            println!("  tempo      {:.0} s", report.timings.total_s);
+        }
         other => bail!("comando sconosciuto: {other}"),
     }
     Ok(())
+}
+
+fn import_options(args: &Args) -> anyhow::Result<ImportOptions> {
+    Ok(ImportOptions {
+        quality: parse_quality(args.value("quality").unwrap_or("basic"))?,
+        force: args.flag("force"),
+    })
+}
+
+/// Il crate del gioco: l'unico `Source/*/Cargo.toml` del progetto.
+fn find_game_manifest(project: &Project) -> anyhow::Result<PathBuf> {
+    let source = project.root.join("Source");
+    let mut found = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(&source) {
+        for entry in entries.flatten() {
+            let manifest = entry.path().join("Cargo.toml");
+            if manifest.is_file() {
+                found.push(manifest);
+            }
+        }
+    }
+    match found.len() {
+        1 => Ok(found.pop().unwrap()),
+        0 => bail!("nessun crate di gioco in {}: indica --game", source.display()),
+        _ => bail!("più crate in {}: indica --game", source.display()),
+    }
 }
 
 fn print_scan(report: &ScanReport, seconds: f64) {
