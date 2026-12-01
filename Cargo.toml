@@ -16,6 +16,7 @@ bevy = "0.20.1"
 # GPUI: solo oxide_editor. La revisione è quella richiesta da gpui-component 0.12.
 gpui = { package = "gpui-pre", version = "=0.3.15" }
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.15" }
+gpui-component = "=0.12.0"
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

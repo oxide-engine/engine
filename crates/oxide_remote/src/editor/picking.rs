@@ -1,0 +1,59 @@
+//! Selezione col click nel viewport: un raycast dalla camera dell'editor.
+
+use super::{EditorCamera, EditorOnly, EditorState, gizmo::GizmoDrag};
+use bevy::ecs::system::SystemParam;
+use bevy::picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings, RayCastVisibility};
+use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
+
+#[derive(SystemParam)]
+pub struct Picker<'w, 's> {
+    ray_cast: MeshRayCast<'w, 's>,
+    camera: Query<'w, 's, (&'static Camera, &'static GlobalTransform), With<EditorCamera>>,
+    window: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
+    editor_only: Query<'w, 's, (), With<EditorOnly>>,
+    parents: Query<'w, 's, &'static ChildOf>,
+}
+
+impl Picker<'_, '_> {
+    /// `physical` è in pixel fisici dall'angolo del viewport, come lo manda l'editor.
+    pub fn pick(&mut self, physical: Vec2) -> Option<Entity> {
+        let scale = self.window.single().map(Window::scale_factor).unwrap_or(1.0);
+        self.pick_logical(physical / scale)
+    }
+
+    pub fn pick_logical(&mut self, logical: Vec2) -> Option<Entity> {
+        let (camera, camera_transform) = self.camera.single().ok()?;
+        let ray = camera.viewport_to_world(camera_transform, logical).ok()?;
+        let editor_only = &self.editor_only;
+        let parents = &self.parents;
+        // Un'entità dell'editor, o figlia di una, non si seleziona.
+        let filter = |entity: Entity| {
+            editor_only.get(entity).is_err()
+                && !parents.iter_ancestors(entity).any(|ancestor| editor_only.get(ancestor).is_ok())
+        };
+        let settings = MeshRayCastSettings::default()
+            .with_visibility(RayCastVisibility::VisibleInView)
+            .with_filter(&filter);
+        self.ray_cast.cast_ray(ray, &settings).first().map(|(entity, _)| *entity)
+    }
+}
+
+/// Click sinistro nel viewport (che non sia sul gizmo né a camera in volo):
+/// seleziona quello che c'è sotto il cursore, o niente.
+pub fn click_to_select(
+    buttons: Res<ButtonInput<MouseButton>>,
+    window: Query<&Window, With<PrimaryWindow>>,
+    drag: Res<GizmoDrag>,
+    mut state: ResMut<EditorState>,
+    mut picker: Picker,
+) {
+    if !buttons.just_pressed(MouseButton::Left) || buttons.pressed(MouseButton::Right) || drag.is_active() {
+        return;
+    }
+    let Some(cursor) = window.single().ok().and_then(Window::cursor_position) else {
+        return;
+    };
+    let hit = picker.pick_logical(cursor);
+    state.select(hit);
+}
