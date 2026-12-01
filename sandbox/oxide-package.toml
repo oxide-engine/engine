@@ -1,0 +1,13 @@
+# Packaging di sandbox con `oxide-package`. Formato provvisorio: quando la
+# Fase 2 fissa `oxide.toml`, questi campi passano nella sua sezione [package].
+
+[product]
+name = "Oxide Sandbox"
+publisher = "OxideEngine"
+description = "Gioco di prova di OxideEngine"
+copyright = "© 2026 OxideEngine"
+icon = "packaging/icon.ico"
+
+[build]
+binary = "sandbox"
+assets = "assets"

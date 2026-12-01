@@ -1,0 +1,268 @@
+//! Build di distribuzione via cargo, con diagnostica strutturata.
+//!
+//! Comando, in sostanza:
+//!
+//! ```text
+//! cargo rustc --manifest-path <gioco>/Cargo.toml --bin <bin> --profile dist
+//!       --target x86_64-pc-windows-msvc --message-format json
+//!       -- -C link-arg=/SUBSYSTEM:WINDOWS -C link-arg=/ENTRY:mainCRTStartup
+//!          -C link-arg=/MANIFEST:NO -C link-arg=<risorse.res>
+//! ```
+//!
+//! con `CARGO_ENCODED_RUSTFLAGS=-Ctarget-feature=+crt-static`.
+//!
+//! - Gli argomenti dopo `--` valgono solo per il binario finale: sottosistema
+//!   GUI (niente console) e risorse si ottengono senza toccare `main.rs`.
+//! - `+crt-static` invece deve valere per tutto il grafo (anche per il codice
+//!   C compilato dagli script di build), quindi passa da RUSTFLAGS. Con
+//!   `--target` esplicito RUSTFLAGS non tocca script di build e proc-macro, e
+//!   l'output va in `target/x86_64-pc-windows-msvc/dist`, separato dalle build
+//!   di sviluppo che così non vengono invalidate.
+
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, bail};
+use serde::{Deserialize, Serialize};
+
+pub const TARGET: &str = "x86_64-pc-windows-msvc";
+pub const PROFILE: &str = "dist";
+
+/// Il pacchetto cargo del gioco, letto da `cargo metadata`.
+#[derive(Clone, Debug)]
+pub struct GamePackage {
+    pub name: String,
+    pub version: String,
+    pub id: String,
+    pub manifest_path: PathBuf,
+    pub dir: PathBuf,
+    pub binaries: Vec<String>,
+    pub workspace_root: PathBuf,
+    pub target_dir: PathBuf,
+}
+
+#[derive(Deserialize)]
+struct Metadata {
+    packages: Vec<MetaPackage>,
+    workspace_root: PathBuf,
+    target_directory: PathBuf,
+}
+
+#[derive(Deserialize)]
+struct MetaPackage {
+    name: String,
+    version: String,
+    id: String,
+    manifest_path: PathBuf,
+    targets: Vec<MetaTarget>,
+}
+
+#[derive(Deserialize)]
+struct MetaTarget {
+    name: String,
+    kind: Vec<String>,
+}
+
+impl GamePackage {
+    /// `manifest` è il `Cargo.toml` del gioco.
+    pub fn locate(manifest: &Path) -> anyhow::Result<Self> {
+        let output = Command::new(cargo())
+            .args(["metadata", "--format-version", "1", "--no-deps", "--manifest-path"])
+            .arg(manifest)
+            .stderr(Stdio::inherit())
+            .output()
+            .context("avvio di cargo metadata")?;
+        if !output.status.success() {
+            bail!("cargo metadata è fallito per {}", manifest.display());
+        }
+        let meta: Metadata = serde_json::from_slice(&output.stdout).context("output di cargo metadata")?;
+        let manifest = std::fs::canonicalize(manifest)?;
+        let package = meta
+            .packages
+            .into_iter()
+            .find(|p| std::fs::canonicalize(&p.manifest_path).is_ok_and(|m| m == manifest))
+            .with_context(|| format!("{} non è un pacchetto del workspace", manifest.display()))?;
+        let binaries = package
+            .targets
+            .iter()
+            .filter(|t| t.kind.iter().any(|k| k == "bin"))
+            .map(|t| t.name.clone())
+            .collect();
+        Ok(Self {
+            dir: package.manifest_path.parent().unwrap().to_owned(),
+            name: package.name,
+            version: package.version,
+            id: package.id,
+            manifest_path: package.manifest_path,
+            binaries,
+            workspace_root: meta.workspace_root,
+            target_dir: meta.target_directory,
+        })
+    }
+
+    /// Il binario da costruire: quello indicato, o l'unico del pacchetto.
+    pub fn pick_binary(&self, wanted: Option<&str>) -> anyhow::Result<String> {
+        match wanted {
+            Some(name) if self.binaries.iter().any(|b| b == name) => Ok(name.to_owned()),
+            Some(name) => bail!("il pacchetto {} non ha un binario {name}", self.name),
+            None => match self.binaries.as_slice() {
+                [only] => Ok(only.clone()),
+                [] => bail!("il pacchetto {} non ha binari", self.name),
+                many => bail!("il pacchetto {} ha più binari ({}): indicane uno", self.name, many.join(", ")),
+            },
+        }
+    }
+
+    /// Il profilo `dist` deve stare nel `Cargo.toml` radice del workspace:
+    /// cargo ignora i profili dichiarati nei pacchetti membri.
+    pub fn check_dist_profile(&self) -> anyhow::Result<()> {
+        let path = self.workspace_root.join("Cargo.toml");
+        let text = std::fs::read_to_string(&path)?;
+        let doc: toml::Table = toml::from_str(&text).with_context(|| format!("{} non valido", path.display()))?;
+        let has = doc.get("profile").and_then(|p| p.get(PROFILE)).is_some();
+        if !has {
+            bail!(
+                "manca [profile.{PROFILE}] in {}. Aggiungi per esempio:\n\n\
+                 [profile.{PROFILE}]\ninherits = \"release\"\nlto = \"thin\"\ncodegen-units = 1\npanic = \"abort\"\n",
+                path.display()
+            );
+        }
+        Ok(())
+    }
+}
+
+/// Un messaggio del compilatore, già separato per livello e posizione.
+#[derive(Clone, Debug, Serialize)]
+pub struct Diagnostic {
+    pub level: String,
+    pub message: String,
+    /// `file:riga:colonna` dello span principale, se c'è.
+    pub location: Option<String>,
+    pub package: String,
+    /// Il testo che rustc stamperebbe a terminale.
+    #[serde(skip)]
+    pub rendered: String,
+}
+
+#[derive(Debug)]
+pub struct BuildOutput {
+    pub executable: PathBuf,
+    /// Il `.pdb`: non va distribuito, serve a simbolizzare i crash report.
+    pub pdb: Option<PathBuf>,
+    pub duration: Duration,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+pub struct BuildRequest<'a> {
+    pub package: &'a GamePackage,
+    pub binary: &'a str,
+    pub features: &'a [String],
+    /// Argomenti per il linker, solo per il binario finale.
+    pub link_args: Vec<String>,
+}
+
+/// Esegue la build. L'avanzamento di cargo (`Compiling ...`) passa su stderr
+/// così com'è; i messaggi di rustc vengono raccolti e restituiti.
+pub fn build(request: &BuildRequest<'_>) -> anyhow::Result<BuildOutput> {
+    let mut cmd = Command::new(cargo());
+    cmd.args(["rustc", "--manifest-path"])
+        .arg(&request.package.manifest_path)
+        .args(["--bin", request.binary, "--profile", PROFILE, "--target", TARGET])
+        .args(["--message-format", "json-diagnostic-rendered-ansi"]);
+    if !request.features.is_empty() {
+        cmd.args(["--features", &request.features.join(",")]);
+    }
+    cmd.arg("--");
+    for arg in &request.link_args {
+        cmd.arg("-C").arg(format!("link-arg={arg}"));
+    }
+    // Separatore di CARGO_ENCODED_RUSTFLAGS: 0x1f.
+    cmd.env("CARGO_ENCODED_RUSTFLAGS", "-Ctarget-feature=+crt-static");
+    cmd.env_remove("RUSTFLAGS");
+    cmd.stdout(Stdio::piped()).stderr(Stdio::inherit());
+
+    let start = Instant::now();
+    let mut child = cmd.spawn().context("avvio di cargo rustc")?;
+    let stdout = child.stdout.take().unwrap();
+    let mut diagnostics = Vec::new();
+    let mut executable = None;
+    for line in BufReader::new(stdout).lines() {
+        let line = line?;
+        let Ok(msg) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
+        match msg["reason"].as_str() {
+            Some("compiler-message") => {
+                if let Some(diag) = parse_diagnostic(&msg) {
+                    // Gli avvisi delle dipendenze sono rumore: cargo li tace già
+                    // per i pacchetti del registro, qui restano quelli del workspace.
+                    if diag.level == "error" || diag.level == "warning" {
+                        eprint!("{}", diag.rendered);
+                    }
+                    diagnostics.push(diag);
+                }
+            }
+            Some("compiler-artifact") if msg["package_id"].as_str() == Some(&request.package.id) => {
+                if let Some(exe) = msg["executable"].as_str() {
+                    executable = Some(PathBuf::from(exe));
+                }
+            }
+            _ => {}
+        }
+    }
+    let status = child.wait()?;
+    let duration = start.elapsed();
+    if !status.success() {
+        let errors = diagnostics.iter().filter(|d| d.level == "error").count();
+        bail!("la build di distribuzione è fallita ({errors} errori)");
+    }
+    let executable = executable.context("cargo non ha riportato l'eseguibile prodotto")?;
+    let pdb = executable.with_extension("pdb");
+    Ok(BuildOutput { pdb: pdb.is_file().then_some(pdb), executable, duration, diagnostics })
+}
+
+fn parse_diagnostic(msg: &serde_json::Value) -> Option<Diagnostic> {
+    let inner = &msg["message"];
+    let level = inner["level"].as_str()?.to_owned();
+    let location = inner["spans"].as_array().and_then(|spans| {
+        spans.iter().find(|s| s["is_primary"].as_bool() == Some(true)).map(|s| {
+            format!(
+                "{}:{}:{}",
+                s["file_name"].as_str().unwrap_or("?"),
+                s["line_start"].as_u64().unwrap_or(0),
+                s["column_start"].as_u64().unwrap_or(0)
+            )
+        })
+    });
+    Some(Diagnostic {
+        level,
+        message: inner["message"].as_str().unwrap_or_default().to_owned(),
+        location,
+        package: msg["package_id"].as_str().unwrap_or_default().to_owned(),
+        rendered: inner["rendered"].as_str().unwrap_or_default().to_owned(),
+    })
+}
+
+fn cargo() -> PathBuf {
+    std::env::var_os("CARGO").map(PathBuf::from).unwrap_or_else(|| "cargo".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn diagnostica_da_json() {
+        let msg: serde_json::Value = serde_json::from_str(
+            r#"{"reason":"compiler-message","package_id":"path+file:///x#sandbox@0.1.0",
+                "message":{"level":"warning","message":"unused variable: `a`","rendered":"warning: ...\n",
+                "spans":[{"is_primary":false,"file_name":"b.rs","line_start":1,"column_start":1},
+                         {"is_primary":true,"file_name":"src/main.rs","line_start":7,"column_start":9}]}}"#,
+        )
+        .unwrap();
+        let diag = parse_diagnostic(&msg).unwrap();
+        assert_eq!(diag.level, "warning");
+        assert_eq!(diag.location.as_deref(), Some("src/main.rs:7:9"));
+        assert_eq!(diag.message, "unused variable: `a`");
+    }
+}
