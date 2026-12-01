@@ -1,0 +1,216 @@
+//! I pannelli dell'editor. Ognuno esiste una volta sola: il dock lo sposta
+//! fra gruppi e finestre, chiuderlo lo toglie dal layout ma non lo distrugge,
+//! e il menu Finestra lo rimette dentro.
+
+use gpui::{App, AppContext as _, Bounds, Entity, Global, IntoElement, Pixels, Styled as _, Window, WindowId, canvas};
+use gpui_component::dock::{BasePanelView, DockArea, PanelId, panel_handle, register_panel};
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Instant;
+
+pub mod details;
+pub mod outliner;
+pub mod output_log;
+pub mod viewport;
+
+pub use details::DetailsPanel;
+pub use outliner::OutlinerPanel;
+pub use output_log::OutputLogPanel;
+pub use viewport::ViewportPanel;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PanelKind {
+    Viewport,
+    Outliner,
+    Details,
+    OutputLog,
+}
+
+impl PanelKind {
+    pub const ALL: [PanelKind; 4] = [Self::Viewport, Self::Outliner, Self::Details, Self::OutputLog];
+
+    /// Nome nel layout salvato. Una volta scelto non si cambia.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Viewport => "oxide.viewport",
+            Self::Outliner => "oxide.outliner",
+            Self::Details => "oxide.details",
+            Self::OutputLog => "oxide.output_log",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Viewport => "Viewport",
+            Self::Outliner => "Outliner",
+            Self::Details => "Details",
+            Self::OutputLog => "Output Log",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.name() == name)
+    }
+}
+
+/// I pannelli, creati una volta all'avvio.
+pub struct Panels {
+    pub viewport: Entity<ViewportPanel>,
+    pub outliner: Entity<OutlinerPanel>,
+    pub details: Entity<DetailsPanel>,
+    pub output_log: Entity<OutputLogPanel>,
+}
+
+impl Global for Panels {}
+
+impl Panels {
+    pub fn init(cx: &mut App) {
+        let panels = Panels {
+            viewport: cx.new(ViewportPanel::new),
+            outliner: cx.new(OutlinerPanel::new),
+            details: cx.new(DetailsPanel::new),
+            output_log: cx.new(OutputLogPanel::new),
+        };
+        cx.set_global(panels);
+        cx.set_global(PanelBounds::default());
+        // Il dock ricostruisce i pannelli di un layout salvato per nome: qui
+        // il "costruttore" restituisce sempre l'unica istanza.
+        for kind in PanelKind::ALL {
+            register_panel(cx, kind.name(), move |_, _, cx| Panels::handle(kind, cx));
+        }
+    }
+
+    pub fn handle(kind: PanelKind, cx: &App) -> Arc<dyn BasePanelView> {
+        let panels = cx.global::<Panels>();
+        match kind {
+            PanelKind::Viewport => panel_handle(panels.viewport.clone()),
+            PanelKind::Outliner => panel_handle(panels.outliner.clone()),
+            PanelKind::Details => panel_handle(panels.details.clone()),
+            PanelKind::OutputLog => panel_handle(panels.output_log.clone()),
+        }
+    }
+
+    pub fn id(kind: PanelKind, cx: &App) -> PanelId {
+        let panels = cx.global::<Panels>();
+        let entity_id = match kind {
+            PanelKind::Viewport => panels.viewport.entity_id(),
+            PanelKind::Outliner => panels.outliner.entity_id(),
+            PanelKind::Details => panels.details.entity_id(),
+            PanelKind::OutputLog => panels.output_log.entity_id(),
+        };
+        PanelId::from(entity_id)
+    }
+
+    pub fn kind_of(id: PanelId, cx: &App) -> Option<PanelKind> {
+        PanelKind::ALL.into_iter().find(|kind| Self::id(*kind, cx) == id)
+    }
+
+    /// Toglie il pannello da un'area (che gli notifica la rimozione).
+    pub fn remove_from(kind: PanelKind, area: &mut DockArea, window: &mut Window, cx: &mut gpui::Context<DockArea>) {
+        let panels = cx.global::<Panels>();
+        match kind {
+            PanelKind::Viewport => {
+                let panel = panels.viewport.clone();
+                area.remove_panel(panel, window, cx)
+            }
+            PanelKind::Outliner => {
+                let panel = panels.outliner.clone();
+                area.remove_panel(panel, window, cx)
+            }
+            PanelKind::Details => {
+                let panel = panels.details.clone();
+                area.remove_panel(panel, window, cx)
+            }
+            PanelKind::OutputLog => {
+                let panel = panels.output_log.clone();
+                area.remove_panel(panel, window, cx)
+            }
+        }
+    }
+}
+
+/// Dove è stato disegnato per l'ultima volta il contenuto di ogni pannello.
+/// Serve a capire su quale pannello cade una scheda trascinata da un'altra
+/// finestra (GPUI non consegna il trascinamento alla finestra di arrivo).
+#[derive(Default)]
+pub struct PanelBounds {
+    entries: HashMap<PanelKind, (WindowId, Bounds<Pixels>, Instant)>,
+}
+
+impl Global for PanelBounds {}
+
+impl PanelBounds {
+    /// Il pannello disegnato più di recente sotto `point` nella finestra
+    /// `window`. Le schede non attive non vengono disegnate, quindi vince
+    /// quella visibile del gruppo.
+    pub fn panel_at(cx: &App, window: WindowId, point: gpui::Point<Pixels>) -> Option<(PanelKind, Bounds<Pixels>)> {
+        cx.global::<PanelBounds>()
+            .entries
+            .iter()
+            .filter(|(_, (id, bounds, _))| *id == window && bounds.contains(&point))
+            .max_by_key(|(_, (_, _, at))| *at)
+            .map(|(kind, (_, bounds, _))| (*kind, *bounds))
+    }
+
+    pub fn of(cx: &App, kind: PanelKind) -> Option<(WindowId, Bounds<Pixels>)> {
+        cx.global::<PanelBounds>().entries.get(&kind).map(|(window, bounds, _)| (*window, *bounds))
+    }
+}
+
+/// Elemento invisibile che registra i bounds del pannello che lo contiene.
+pub fn bounds_tracker(kind: PanelKind) -> impl IntoElement {
+    canvas(
+        move |bounds, window, cx| {
+            let window_id = window.window_handle().window_id();
+            cx.global_mut::<PanelBounds>()
+                .entries
+                .insert(kind, (window_id, bounds, Instant::now()));
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+/// Implementa la parte di presentazione comune a tutti i pannelli.
+macro_rules! panel_presentation {
+    ($ty:ty, $kind:expr) => {
+        impl gpui::EventEmitter<gpui_component::dock::PanelEvent> for $ty {}
+
+        impl gpui::Focusable for $ty {
+            fn focus_handle(&self, _: &gpui::App) -> gpui::FocusHandle {
+                self.focus.clone()
+            }
+        }
+
+        impl gpui_component::dock::Panel for $ty {
+            fn tab_name(&self, _: &gpui::App) -> Option<gpui::SharedString> {
+                Some($kind.title().into())
+            }
+
+            fn title(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+                $kind.title()
+            }
+
+            fn dropdown_menu(
+                &mut self,
+                menu: gpui_component::menu::PopupMenu,
+                window: &mut gpui::Window,
+                cx: &mut gpui::Context<Self>,
+            ) -> gpui_component::menu::PopupMenu {
+                // Il menu della scheda può finire sopra il viewport: la finestra
+                // di gioco si nasconde finché resta aperto.
+                crate::workspace::Workspace::note_popup_opened(window, cx);
+                menu
+            }
+
+            fn inner_padding(&self, _: &gpui::App) -> bool {
+                false
+            }
+        }
+    };
+}
+
+pub(crate) use panel_presentation;

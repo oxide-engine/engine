@@ -6,7 +6,7 @@ use raw_window_handle::RawWindowHandle;
 use std::ffi::c_void;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GWL_STYLE, GetParent, GetWindowLongPtrW, IsWindow, IsWindowVisible, SW_HIDE, SW_SHOWNA, SWP_FRAMECHANGED,
+    GWL_STYLE, GetParent, GetWindowLongPtrW, IsWindow, IsWindowVisible, SW_SHOWNA, SWP_FRAMECHANGED,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetParent, SetWindowLongPtrW,
     SetWindowPos, ShowWindow, WS_CAPTION, WS_CHILD, WS_CLIPSIBLINGS, WS_POPUP, WS_THICKFRAME,
 };
@@ -81,13 +81,32 @@ pub fn set_bounds(child: isize, bounds: ViewportBounds) {
     }
 }
 
-/// Mostra o nasconde la finestra nativa senza passare da winit: così Bevy
-/// continua a girare e a rispondere al BRP anche mentre è nascosta.
-pub fn set_shown(child: isize, shown: bool) {
+/// Mostra o nasconde la finestra di gioco.
+///
+/// "Nascosta" vuol dire spostata fuori dall'area visibile del genitore, non
+/// `SW_HIDE`: una finestra nascosta non riceve più richieste di ridisegno, e
+/// Bevy (che aggiorna il mondo a ogni ridisegno) si fermerebbe smettendo di
+/// rispondere anche al BRP. Così il gioco continua a girare e la dimensione
+/// della superficie non cambia.
+pub fn place(child: isize, bounds: ViewportBounds, shown: bool) {
+    if shown {
+        set_bounds(child, bounds);
+    } else {
+        let hidden = ViewportBounds {
+            x: -(bounds.width.max(1) as i32) - 4096,
+            y: -(bounds.height.max(1) as i32) - 4096,
+            ..bounds
+        };
+        set_bounds(child, hidden);
+    }
+}
+
+/// La finestra non deve restare nascosta da `SW_HIDE` (vedi [`place`]).
+pub fn ensure_shown(child: isize) {
     // SAFETY: `child` è la finestra viva di questo processo.
     unsafe {
-        if IsWindowVisible(hwnd(child)).as_bool() != shown {
-            let _ = ShowWindow(hwnd(child), if shown { SW_SHOWNA } else { SW_HIDE });
+        if !IsWindowVisible(hwnd(child)).as_bool() {
+            let _ = ShowWindow(hwnd(child), SW_SHOWNA);
         }
     }
 }
