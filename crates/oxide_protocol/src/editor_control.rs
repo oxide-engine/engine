@@ -54,6 +54,11 @@ pub mod methods {
     ///   "zone"?: "center" | "left" | "right" | "top" | "bottom" }`.
     pub const PANEL_DOCK: &str = "panel.dock";
     pub const LAYOUT_RESET: &str = "layout.reset";
+    /// `{ "window": <id> | <panel>, "x"?, "y"? }`: come rilasciare una
+    /// finestra flottante trascinata fino al punto `x, y` dello schermo (pixel
+    /// fisici; senza, il centro della finestra principale). I suoi pannelli si
+    /// agganciano lì e la finestra si chiude.
+    pub const WINDOW_DROP: &str = "window.drop";
 
     /// Entità del mondo di gioco (id, nome, genitore).
     pub const ENTITIES: &str = "entity.list";
@@ -95,6 +100,7 @@ pub mod methods {
         (PANEL_FLOAT, r#"{ "panel", "x"?: px, "y"?: px }"#),
         (PANEL_DOCK, r#"{ "panel", "window"?: "main" | <id>, "next_to"?: <panel>, "zone"?: "center" | "left" | "right" | "top" | "bottom" }"#),
         (LAYOUT_RESET, "{}"),
+        (WINDOW_DROP, r#"{ "window": <id> | <panel>, "x"?: px, "y"?: px }"#),
         (ENTITIES, "{}"),
         (SELECT, r#"{ "entity": <id> | null } | { "name": string }"#),
         (COMPONENTS, r#"{ "entity": <id> }"#),

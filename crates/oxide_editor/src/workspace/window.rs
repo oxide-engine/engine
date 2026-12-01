@@ -64,10 +64,12 @@ impl EditorWindow {
                 // Chiudere la finestra principale chiude l'editor (e il gioco).
                 workspace.update(cx, |this, cx| this.save_now(cx));
                 cx.defer(|cx| cx.quit());
+                true
             } else {
-                workspace.update(cx, |this, cx| this.floating_closed_by_user(window_id, window, cx));
+                // Se il gioco è ancora dentro questa finestra la chiusura
+                // aspetta che se ne vada (vedi `Workspace::retire`).
+                workspace.update(cx, |this, cx| this.floating_closed_by_user(window_id, window, cx))
             }
-            true
         });
         Self {
             area,
