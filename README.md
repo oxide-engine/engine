@@ -39,6 +39,7 @@ Produce in `target\package\` la cartella di distribuzione (eseguibile senza cons
 | `oxide_cli` | Il comando `oxide`: `new`, `scan`, `import`, `assets`, `deps`, `pack`, `package`. |
 | `oxide_build` | Packaging Windows (`package`) e binario `oxide-package`. Non dipende da Bevy. |
 | `sandbox` | Gioco di prova. |
+| `games/sponza` | Intel New Sponza in tre varianti (tasti 1/2/3): base, tende, 10k candele. Asset da un progetto Oxide esterno al repo (vedi `docs/asset-pipeline.md`). |
 | `oxide_devloop` | Ciclo di sviluppo dei giochi: build, diagnostica strutturata, hot-restart; binario `oxide-dev`. Non dipende da Bevy. Vedi [docs/gameplay.md](docs/gameplay.md). |
 | `templates/game` | Template di un nuovo gioco (`oxide-dev new`). |
 

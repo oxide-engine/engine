@@ -61,6 +61,7 @@ Content/ (sorgente)  ──scan──▶  assets.json (GUID, hash, dipendenze)
 
 - La **chiave della cache** è l'hash di (hash sorgente, impostazioni effettive, versione dell'importer). Rinominare una sorgente non ricompila nulla; cambiare un'impostazione rifà solo gli asset toccati; cambiare `TEXTURE_PIPELINE_VERSION` rifà le texture. Il blob di un glTF è indirizzato dal JSON prodotto, quindi non ha bisogno di versione.
 - **Luci senza `range`**: il glTF lo permette e Bevy usa 20 m. L'import scrive la distanza a cui l'illuminamento scende sotto 0,1 lux (`√(I/0,1)` con I in candele), così il clustering può scartarle.
+- **Budget di luci puntiformi** (`[import] max_point_lights`, default 256 per glTF): oltre il budget l'import le accorpa in una griglia (cella da 0,5 m che raddoppia finché si sta nel budget). Ogni cella diventa una luce nel baricentro pesato, con intensità sommata e colore medio; i nodi rimasti vuoti escono dalla gerarchia, così non diventano entità.
 - Il **ruolo di una texture** si deduce dai materiali glTF che la usano (base color → sRGB, alpha se il materiale è MASK/BLEND; normal → BC5; metallic-roughness/occlusion → lineare). Il sidecar può forzarlo.
 - Si processano solo le texture **referenziate**: in Sponza 80 su 147, le altre sono mappe separate che il glTF non usa.
 - Il **percorso logico** del processato è quello della sorgente (le texture cambiano estensione in `.ktx2`). Il gioco carica `main_sponza/NewSponza_Main_glTF_003.gltf#Scene0` e il manifest dice in quale blob si trova.
@@ -123,7 +124,7 @@ TOC      manifest: percorso logico → (offset, dimensione, compressione, hash)
 - Runtime: `ProjectAssetsPlugin::from_env` usa, nell'ordine, `--oxide-pack <file>`, `--oxide-project`, `OXIDE_PROJECT`, poi `<eseguibile>.oxpak` accanto all'exe. Il gioco distribuito quindi non ha bisogno di argomenti.
 - CLI: `oxide pack` scrive solo l'archivio in `Build/`; `oxide package` fa il packaging completo della Fase 4 con questo packager.
 
-Sponza (radici: sala principale e tende): 84 voci, 549 MiB, scritto in 1,2 s; 70 asset esclusi (candele e texture non usate). Caricamento dall'archivio ≈ 1,0 s, uguale alla cartella dei processati.
+Sponza con le sole radici sala principale e tende: 84 voci, 549 MiB, scritto in 1,2 s; 70 asset esclusi (candele e texture non usate). Caricamento dall'archivio ≈ 1,0 s, uguale alla cartella dei processati. Il gioco `games/sponza` ha come radici tutte e tre le varianti.
 
 ## 8. L'editor e il database
 
@@ -158,11 +159,31 @@ Sorgenti: glTF di `main_sponza`, `pkg_a_curtains`, `pkg_d_10k_candles` (Y-up, me
 | Luci | 24 luci con intensità 0 (unità perse dall'esportatore) | rimosse all'import; la luce la mette la scena |
 | `COLOR_0` | su 59 primitive, sempre bianco: 16 B/vertice inutili | da togliere all'import (da fare) |
 | Draw call | 405 primitive, ogni mesh usata una volta | accettabile; batching non necessario ora |
-| Candele | una sola mesh da 19,5 M triangoli in 3 primitive + 10 000 luci puntiformi da 1 cd senza `range` | geometria ok così; le luci sono il problema (sotto) |
+| Candele | una sola mesh da 19,5 M triangoli in 3 primitive (~1 950 per candela) + 10 000 luci puntiformi da 1 cd senza `range` | geometria non istanziata; luci accorpate all'import (sotto) |
 
 **Blender non serve.** Per main e tende tutti i problemi trovati si risolvono nella pipeline, che vale per ogni asset futuro.
 
-Le candele, misurate, dicono un'altra cosa rispetto alle attese. La geometria non è un problema: 19,5 M triangoli fusi in 3 draw call girano a 98 FPS insieme al resto della scena. Il problema sono le 10 000 luci: 5 FPS con il range di default di Bevy (20 m), 7–9 FPS con il range calcolato all'import, perché in quel volume ci sono comunque centinaia di luci per cluster. Il forward clustered non è la tecnica giusta per questa scena: servono luci emissive campionate (Solari/ReSTIR, Fase 5) o illuminazione precalcolata. Istanziare le candele (in Blender o con un passo di import che riconosce le parti identiche, magari usando le posizioni delle luci) ridurrebbe i 650 MB di buffer a pochi KB, ma non cambierebbe gli FPS. Lo facciamo quando arrivano i meshlet, non a mano.
+**Le candele, misurate.** Con le 10 000 luci originali: 5 FPS con il range di default di Bevy (20 m), 7–9 FPS con il range calcolato. Ci sono comunque centinaia di luci per cluster.
+
+- **Luci: accorpate nella pipeline.** Con il budget di 256 l'import le riduce a 75, con celle da 4 m: la variante con le candele passa a ~75 FPS. L'energia luminosa resta la stessa e nello stesso posto; si perde il tremolio delle singole fiammelle, che a 1 cd l'una con l'esposizione da luce solare non si vede. Per una scena da notte la strada giusta resta campionare le fiammelle emissive (Solari/ReSTIR, Fase 5).
+- **Geometria: non istanziata.** Le draw call sono già 3, il minimo possibile: istanziare non le ridurrebbe e lascerebbe identico il costo per vertice. Risparmierebbe solo memoria (618 MiB di buffer) e richiederebbe di spezzare la mesh fusa riconoscendo le parti uguali. Senza luci, le candele fanno ~109 FPS contro ~220 di Sponza base: il costo sono i 19,5 M triangoli di oggetti piccoli, cioè serve LOD. Quello arriva con i meshlet (§9), che fanno anche da istanziazione.
+
+### Il gioco Sponza
+
+`games/sponza` carica le tre varianti dallo stesso progetto e le cambia a runtime: tasti 1/2/3, oppure la risorsa riflessa `sponza::ActiveVariant` via BRP (dall'editor con `oxide editor game.brp method=world.mutate_resources …`). Una parte si carica la prima volta che serve e poi resta in memoria: tornare a una variante già vista è solo un cambio di visibilità. Lo stesso eseguibile trova gli asset con `--oxide-project`, `OXIDE_PROJECT` (anche fissato alla compilazione, per quando lo lancia l'editor) o `OxideSponza.oxpak` accanto a sé.
+
+Misure (`sponza.exe --bench`, release, 1600×900, senza vsync; macchina condivisa con altre build, ripetute due volte):
+
+| Variante | Caricamento la prima volta | FPS medi | p99 |
+|---|---|---|---|
+| 1 Sponza | 0,85–1,65 s | 210–240 (114–118 con 13 build in parallelo) | 4,9–6,2 ms |
+| 2 + tende (sopra la 1 già caricata) | 0,18–0,39 s | 214–223 | 5,5–5,9 ms |
+| 3 + candele (sopra la 1 già caricata) | 1,1–2,7 s | 74–77 | 17,6 ms |
+| di nuovo 1 (parti già in memoria) | 0,00 s | 198–202 | 5,9–6,2 ms |
+
+Distribuzione: `oxide package --project N:\OxideProjects\Sponza --game games/sponza --no-zip` produce `OxideSponza.exe` (63,7 MiB) e `OxideSponza.oxpak` (86 voci, 1,17 GiB, tutte e tre le varianti; 68 asset esclusi) in 5,5 min di build `dist`. Spostata in una cartella temporanea e lanciata senza argomenti, carica dall'archivio con gli stessi tempi: 0,8 s la variante 1, 0,2 s le tende, 1,0–1,3 s le candele; 200–208 FPS la variante 1. In una prima passata le varianti 1 e 2 erano fisse a 60 FPS: un limite esterno alla finestra, sparito ripetendo la misura.
+
+Dopo essere passati dalle candele la variante 1 perde ~10–15% anche se le candele sono nascoste. Le luci nascoste non entrano nel clustering di Bevy, quindi resta da capire cosa costi: memoria residente o preparazione delle mesh nascoste. È da indagare.
 
 ### Numeri misurati
 
