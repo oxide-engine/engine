@@ -18,6 +18,14 @@ L'editor avvia `sandbox.exe` dalla sua stessa cartella e lo mostra nel pannello 
 .\target\debug\sandbox.exe
 ```
 
+## Packaging
+
+```powershell
+cargo run -p oxide_build --bin oxide-package -- sandbox
+```
+
+Produce in `target\package\` la cartella di distribuzione (eseguibile senza console, `assets\`, `THIRD_PARTY_LICENSES.txt`), il suo zip, i `.pdb` per i crash report e `package-report.json`. I metadati (nome, editore, icona) si leggono da `oxide-package.toml` nella cartella del gioco. Serve il Windows SDK per `rc.exe`. Il gioco impacchettato scrive il log in `%LOCALAPPDATA%\<titolo>\logs\`.
+
 ## Struttura
 
 | Crate | Ruolo |
@@ -28,7 +36,8 @@ L'editor avvia `sandbox.exe` dalla sua stessa cartella e lo mostra nel pannello 
 | `oxide_editor` | L'editor GPUI. |
 | `oxide_project` | Formato del progetto (`oxide.toml`), database degli asset con GUID e dipendenze, manifest dei processati. Né Bevy né GPUI. |
 | `oxide_import` | Import degli asset (texture in KTX2 BCn con `ctt`, glTF riscritti verso i KTX2). Niente Bevy. Il packaging sta in `oxide_build` (Fase 4). |
-| `oxide_cli` | Il comando `oxide`: `new`, `scan`, `import`, `assets`, `deps`. |
+| `oxide_cli` | Il comando `oxide`: `new`, `scan`, `import`, `assets`, `deps`, `pack`, `package`. |
+| `oxide_build` | Packaging Windows (`package`) e binario `oxide-package`. Non dipende da Bevy. |
 | `sandbox` | Gioco di prova. |
 
 Editor e gioco sono processi separati. L'editor passa al gioco il proprio HWND e una porta (`--oxide-parent-hwnd`, `--oxide-brp-port`). Il gioco rende la sua finestra figlia di quella dell'editor. L'editor poi comunica via BRP su `127.0.0.1` per i bounds del viewport e per leggere e modificare il mondo. Il gioco sta in un Job Object di Windows, quindi termina con l'editor anche se questo crasha.
