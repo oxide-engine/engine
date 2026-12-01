@@ -1,0 +1,187 @@
+# Progetto e pipeline degli asset
+
+Stato: decisioni della Fase 2. Il prototipo implementa i punti 1–6 e l'archivio del punto 7 (senza compressione per voce); i punti 8–9 sono il piano.
+
+## 1. Progetto
+
+```text
+MioGioco/
+  oxide.toml        configurazione, in git
+  Content/          sorgenti + sidecar .oxmeta, in git
+  Source/           crate Rust del gioco (Fase 3)
+  .oxide/           cache locale, mai in git
+    assets.json     database (rigenerabile)
+    imported/       blob processati + manifest.json
+  Build/            output di `oxide package`
+```
+
+```toml
+[project]
+name = "Sponza"
+format = 1                    # versione del formato di oxide.toml
+
+[content]
+dir = "Content"
+
+[import]
+max_texture_size = 2048       # le sorgenti restano a piena risoluzione
+
+[package]
+roots = ["main_sponza/NewSponza_Main_glTF_003.gltf"]
+output = "Build"
+```
+
+TOML perché è quello di Cargo: chi scrive il gameplay in Rust lo conosce già. `oxide new` crea anche il `.gitignore` per `.oxide/` e `Build/`.
+
+## 2. Identità degli asset
+
+**GUID in un sidecar `<file>.oxmeta` accanto alla sorgente.** Non usiamo un registro centrale.
+
+- Il GUID viaggia con il file: rinomina o sposta nell'editor = sposta anche il sidecar, nessun riferimento si rompe. Funziona anche con il merge di git, dove un registro centrale genererebbe conflitti a ogni asset aggiunto.
+- Spostamento fatto fuori dall'editor (Esplora risorse, git): la scansione trova un sidecar orfano e una sorgente senza sidecar con lo **stesso hash BLAKE3**. Il GUID viene riattaccato e il vecchio sidecar cancellato.
+- Copia di sorgente e sidecar insieme: due file con lo stesso GUID; il secondo in ordine di percorso riceve un GUID nuovo.
+- Il sidecar contiene solo GUID e impostazioni scelte a mano (`[texture] role`, `max_size`). Hash, date e dipendenze stanno in `.oxide/assets.json`, che è cache: cancellarlo costa solo un nuovo hash dei file (3,6 GB in 1,7 s su Sponza).
+- Estensione `.oxmeta`, non `.meta`: l'`AssetServer` di Bevy cerca `.meta` RON accanto agli asset e li interpreterebbe.
+
+I riferimenti *nostri* (scene, materiali, prefab Oxide) useranno il GUID. I riferimenti *interni ai formati sorgente* (l'URI di una texture in un glTF) restano percorsi: se si sposta una texture fuori dall'editor il glTF si rompe, e lo segnaliamo come dipendenza mancante. Quando lo spostamento lo fa l'editor, l'editor riscrive anche quegli URI.
+
+## 3. Pipeline di import
+
+```text
+Content/ (sorgente)  ──scan──▶  assets.json (GUID, hash, dipendenze)
+                     ──import─▶ .oxide/imported/<chiave>.<ext> + manifest.json
+```
+
+| Sorgente | Processato |
+|---|---|
+| glTF + `.bin` | glTF con URI immagini riscritti in `.ktx2`, luci a intensità 0 rimosse, `range` calcolato per le luci che non lo hanno; `.bin` identico |
+| PNG / JPEG | KTX2, BC7 (colore/dati) o BC5 (normal), mip completi, supercompressione zstd |
+| HDR / EXR | copiato (BC6H e cubemap: da fare) |
+| FBX, USD | non supportati: si convertono a glTF fuori dall'engine (Blender) finché non serve davvero |
+
+- La **chiave della cache** è l'hash di (hash sorgente, impostazioni effettive, versione dell'importer). Rinominare una sorgente non ricompila nulla; cambiare un'impostazione rifà solo gli asset toccati; cambiare `TEXTURE_PIPELINE_VERSION` rifà le texture. Il blob di un glTF è indirizzato dal JSON prodotto, quindi non ha bisogno di versione.
+- **Luci senza `range`**: il glTF lo permette e Bevy usa 20 m. L'import scrive la distanza a cui l'illuminamento scende sotto 0,1 lux (`√(I/0,1)` con I in candele), così il clustering può scartarle.
+- Il **ruolo di una texture** si deduce dai materiali glTF che la usano (base color → sRGB, alpha se il materiale è MASK/BLEND; normal → BC5; metallic-roughness/occlusion → lineare). Il sidecar può forzarlo.
+- Si processano solo le texture **referenziate**: in Sponza 80 su 147, le altre sono mappe separate che il glTF non usa.
+- Il **percorso logico** del processato è quello della sorgente (le texture cambiano estensione in `.ktx2`). Il gioco carica `main_sponza/NewSponza_Main_glTF_003.gltf#Scene0` e il manifest dice in quale blob si trova.
+- L'import gira in parallelo (rayon) dentro `oxide_import`, che non linka Bevy. Lo usano sia la CLI sia l'editor.
+
+## 4. Rapporto con l'AssetProcessor di Bevy 0.20
+
+**Non usiamo l'`AssetProcessor` di Bevy come motore della pipeline. Usiamo i suoi pezzi.**
+
+Perché no:
+1. L'`AssetProcessor` gira dentro una `App` Bevy. Editor e CLI non linkano Bevy.
+2. Identità per percorso: rinominare un file lo fa rielaborare e rompe i riferimenti. Noi abbiamo il GUID.
+3. Processa ogni PNG da solo. Che sia una normal map lo sa solo il loader glTF, a tempo di caricamento (`is_srgb` passato via `load_builder().with_settings`). Con l'`AssetProcessor` le normal map verrebbero compresse come sRGB, a meno di scrivere a mano un `.meta` RON per ogni immagine.
+4. L'output mantiene `foo.png` con dentro un KTX2 e un `.meta` che lo reindirizza. Il packaging avrebbe comunque bisogno di un suo indice.
+
+Cosa riusiamo:
+- **Loader**: glTF e KTX2+zstd di Bevy leggono i nostri processati senza codice nostro (feature `3d` di Bevy: `ktx2` e `zstd_rust` sono già dentro).
+- **`AssetSource`/`AssetReader`**: `oxide_runtime::assets::ProjectAssetsPlugin` registra un lettore che risolve i percorsi logici con il manifest. Lo stesso lettore leggerà il pacchetto.
+- **`ctt`**: è il compressore del `CompressedImageSaver` di Bevy 0.20, alla stessa versione (0.5), con le stesse scelte (BC7/BC5, mip Lanczos3 e Triangle per le normal, KTX2 zstd).
+- **Meshlet**: `MeshletMesh::from_mesh` e il formato `.meshlet_mesh` di `bevy_pbr` (vedi punto 9).
+
+Se un passo di import richiede Bevy, lo esegue un processo worker che linka il runtime (`oxide_runtime`, binario `oxide_worker`): job JSON su stdin, risultati su stdout. Resta valida la regola che editor e CLI non linkano Bevy.
+
+## 5. Compressione texture
+
+- Desktop Windows: **BC7** per colore e dati (sRGB per il colore), **BC5** per le normal (Z ricostruita nello shader: `StandardMaterial` attiva `TWO_COMPONENT_NORMAL_MAP` da solo con un formato a 2 canali), **BC6H** per HDR (da fare). Niente Basis/UASTC: serve solo dove i formati GPU variano, e noi siamo solo Windows.
+- Contenitore **KTX2 con zstd**, mip completi generati all'import. Il loader KTX2 di Bevy carica direttamente; nessun transcoding a runtime.
+- `max_texture_size` nel progetto e `max_size` per texture. Per Sponza 2048: 80 texture 4K passano da ~1,7 GB di VRAM (BC7 4K con mip) a ~0,45 GB.
+- Qualità `basic` di ctt di default; `oxide import --quality slow` per le build finali.
+
+## 6. Grafo delle dipendenze
+
+Nel database ogni record ha `dependencies: [GUID]`, risolte alla scansione (per i glTF: buffer e immagini esterni). Da qui:
+- **Packaging**: `closure(roots)` = radici in `[package] roots` più tutto ciò da cui dipendono. In Sponza il glTF principale porta con sé 73 asset; le 67 texture inutilizzate restano fuori.
+- **Hot reload**: `dependents(guid)` dice quali processati rifare quando cambia una sorgente (cambia un PNG → si rifà solo il suo KTX2; cambia il ruolo nel glTF → si rifanno le texture coinvolte). Il manifest nuovo elenca i percorsi logici cambiati e il gioco chiama `AssetServer::reload` su quelli.
+- Riferimenti mancanti: restano nel record (`missing`) e l'import li segnala.
+
+## 7. Pacchetto del gioco distribuito (Fase 4)
+
+**Un archivio unico `<gioco>.oxpak` accanto all'eseguibile.** Archivi aggiuntivi solo per patch e DLC, montati in ordine: l'ultimo vince.
+
+```text
+header   magic "OXPK", versione, offset e dimensione del TOC
+blob...  ognuno allineato a 4 KiB
+TOC      manifest: percorso logico → (offset, dimensione, compressione, hash)
+```
+
+- Accesso diretto: il file è mappato in memoria, il TOC sta in coda e si legge all'avvio. Allineamento a 4 KiB per letture non bufferizzate e, più avanti, DirectStorage.
+- Compressione per voce: KTX2 è già zstd e si salva così com'è; glTF e `.bin` in **frame zstd da 256 KiB** con tabella dei frame, così una lettura parziale (streaming dei meshlet) decomprime solo i frame che servono.
+- Il TOC è lo stesso `Manifest` di oggi con `blob` sostituito da un intervallo: il lettore del runtime cambia backend, non interfaccia.
+- Archivio separato dall'eseguibile (non appeso all'`.exe`): si firma l'eseguibile una volta e si patchano i dati da soli.
+
+**Implementato.**
+- Formato: `oxide_project::pack` (`write_pack`, `PackReader`), usato sia da chi scrive sia dal runtime. Il TOC è JSON; le voci sono salvate senza compressione aggiuntiva (i KTX2 sono già zstd; i frame zstd per glTF e `.bin` arrivano con lo streaming).
+- Divisione dei crate: `oxide_import` produce processati e manifest; `oxide_build` (Fase 4) compila il gioco e chiede gli asset al trait `AssetPackager`. Lo implementa `oxide_import::OxpakPackager`, così `oxide_build` non conosce il database:
+  1. trova il progetto risalendo dalla cartella del gioco (`Source/<gioco>/`) fino a `oxide.toml`;
+  2. fa scan e import, così il manifest è aggiornato;
+  3. prende `AssetDatabase::closure` delle radici di `[package] roots` e tiene le voci del manifest la cui `source` sta nella chiusura;
+  4. scrive `<eseguibile>.oxpak` nella cartella di distribuzione.
+- Runtime: `ProjectAssetsPlugin::from_env` usa, nell'ordine, `--oxide-pack <file>`, `--oxide-project`, `OXIDE_PROJECT`, poi `<eseguibile>.oxpak` accanto all'exe. Il gioco distribuito quindi non ha bisogno di argomenti.
+- CLI: `oxide pack` scrive solo l'archivio in `Build/`; `oxide package` fa il packaging completo della Fase 4 con questo packager.
+
+Sponza (radici: sala principale e tende): 84 voci, 549 MiB, scritto in 1,2 s; 70 asset esclusi (candele e texture non usate). Caricamento dall'archivio ≈ 1,0 s, uguale alla cartella dei processati.
+
+## 8. L'editor e il database
+
+L'editor linka `oxide_project` e `oxide_import` (nessuno dei due dipende da Bevy):
+- legge `.oxide/assets.json` e i sidecar direttamente, senza chiedere nulla al gioco;
+- lancia scan e import in un thread suo e mostra il report;
+- quando cambia il manifest, manda al gioco via BRP un metodo `oxide.assets_changed` con i percorsi logici cambiati; il gioco ricarica il manifest e chiama `reload`.
+
+Il gioco non è mai il proprietario del database: legge solo il manifest. La CLI espone lo stesso database con `oxide assets --json` e `oxide deps <percorso>` per strumenti esterni.
+
+## 9. Meshlet per Nanite (Fase 5, non implementato)
+
+Diventa un **passo di import per mesh**, attivato per asset o per cartella (`[mesh] virtual_geometry = true` nel sidecar):
+
+1. dal glTF processato si estraggono le primitive (`POSITION`, `NORMAL`, `TEXCOORD_0`, triangoli indicizzati: è l'input richiesto da `MeshletMesh::from_mesh`);
+2. il worker Bevy genera il `MeshletMesh` (gerarchia di cluster e LOD) con un fattore di quantizzazione unico per progetto, così mesh adiacenti non hanno crepe;
+3. il blob `.meshlet_mesh` va in cache con la sua chiave e il glTF processato lo referenzia in un'estensione nostra (`OXIDE_meshlet`), letta da un loader in `oxide_render`.
+
+I dati per lo streaming (pagine di cluster) sono il motivo dei frame zstd indipendenti nel pacchetto. Le candele di Sponza (sotto) sono il caso di prova naturale.
+
+## Caso di prova: Intel New Sponza
+
+Sorgenti: glTF di `main_sponza`, `pkg_a_curtains`, `pkg_d_10k_candles` (Y-up, metri, generati da Babylon per 3ds Max e da Blender).
+
+| Aspetto | Stato | Decisione |
+|---|---|---|
+| Assi e scala | glTF Y-up, metri (atrio ~36×36 m) | niente da fare |
+| Normali e tangenti | presenti su tutte le 405 primitive | niente da fare |
+| Texture | 72 + 8 PNG 4096², ORM già impacchettate (`Roughness…Metalness`: G roughness, B metallic) | KTX2 BC7/BC5 a 2048 nell'import |
+| Alpha | nessuna foglia; un decal BLEND; le tende sono opache | ruolo ColorAlpha solo per MASK/BLEND |
+| Vetri | `glass` e `lamp_glass` esportati opachi e neri: trasmissione persa | override di materiale (da fare), non Blender |
+| Luci | 24 luci con intensità 0 (unità perse dall'esportatore) | rimosse all'import; la luce la mette la scena |
+| `COLOR_0` | su 59 primitive, sempre bianco: 16 B/vertice inutili | da togliere all'import (da fare) |
+| Draw call | 405 primitive, ogni mesh usata una volta | accettabile; batching non necessario ora |
+| Candele | una sola mesh da 19,5 M triangoli in 3 primitive + 10 000 luci puntiformi da 1 cd senza `range` | geometria ok così; le luci sono il problema (sotto) |
+
+**Blender non serve.** Per main e tende tutti i problemi trovati si risolvono nella pipeline, che vale per ogni asset futuro.
+
+Le candele, misurate, dicono un'altra cosa rispetto alle attese. La geometria non è un problema: 19,5 M triangoli fusi in 3 draw call girano a 98 FPS insieme al resto della scena. Il problema sono le 10 000 luci: 5 FPS con il range di default di Bevy (20 m), 7–9 FPS con il range calcolato all'import, perché in quel volume ci sono comunque centinaia di luci per cluster. Il forward clustered non è la tecnica giusta per questa scena: servono luci emissive campionate (Solari/ReSTIR, Fase 5) o illuminazione precalcolata. Istanziare le candele (in Blender o con un passo di import che riconosce le parti identiche, magari usando le posizioni delle luci) ridurrebbe i 650 MB di buffer a pochi KB, ma non cambierebbe gli FPS. Lo facciamo quando arrivano i meshlet, non a mano.
+
+### Numeri misurati
+
+Ryzen 9 5950X, RTX 4080, Vulkan, build release, finestra 1600×900, senza vsync.
+
+| Misura | Valore |
+|---|---|
+| Prima scansione (154 file, 3,6 GB di hash BLAKE3) | 1,7 s |
+| Scansione successiva (niente cambiato) | 0,1 s |
+| Import completo: 80 texture 4K → KTX2 2048 BC7/BC5 con mip, 3 glTF, buffer | 9,4–9,8 s |
+| Import con cache valida | 0,1 s |
+| Texture processate (80) | 345 MiB su disco, contro 2,1 GiB di PNG sorgente |
+| Processati totali (con i `.bin`, di cui 618 MiB delle candele) | 1,19 GiB |
+| Caricamento Sponza dalla richiesta, processato | 1,3–1,5 s |
+| Caricamento Sponza dalla richiesta, PNG sorgente (`--raw`) | 9,9–10,2 s |
+| Avvio del renderer (Vulkan) prima delle richieste | ~2–3 s |
+| FPS Sponza (3,7 M triangoli, 405 primitive, sole con ombre a cascata, SMAA) | 120–125 |
+| FPS Sponza + tende | 111 |
+| FPS Sponza + tende + candele, senza luci glTF (≈25 M triangoli) | 98 |
+| FPS Sponza + tende + candele con le 10 000 luci | 5 (range 20 m) / 7–9 (range calcolato) |
+
+Gli FPS di Sponza processata e non processata sono uguali (~120): a questa risoluzione il collo di bottiglia non è la banda delle texture. La differenza dei processati sta nel caricamento (7× più veloce) e nella VRAM (texture BC7 a 2048 con mip ≈ 0,45 GB, contro ≈ 5 GB per gli stessi PNG 4K caricati da Bevy in RGBA8, per di più senza mip).

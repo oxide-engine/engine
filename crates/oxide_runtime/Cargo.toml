@@ -13,3 +13,6 @@ serde.workspace = true
 serde_json.workspace = true
 # Stessa versione usata da bevy_world_serialization per le scene.
 ron = "0.12"
+oxide_project.workspace = true
+anyhow.workspace = true
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_System_Diagnostics_Debug", "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "Win32_UI_WindowsAndMessaging"] }

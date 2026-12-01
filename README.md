@@ -18,6 +18,14 @@ L'editor avvia `sandbox.exe` dalla sua stessa cartella e lo mostra nel pannello 
 .\target\debug\sandbox.exe
 ```
 
+## Packaging
+
+```powershell
+cargo run -p oxide_build --bin oxide-package -- sandbox
+```
+
+Produce in `target\package\` la cartella di distribuzione (eseguibile senza console, `assets\`, `THIRD_PARTY_LICENSES.txt`), il suo zip, i `.pdb` per i crash report e `package-report.json`. I metadati (nome, editore, icona) si leggono da `oxide-package.toml` nella cartella del gioco. Serve il Windows SDK per `rc.exe`. Il gioco impacchettato scrive il log in `%LOCALAPPDATA%\<titolo>\logs\`.
+
 ## Struttura
 
 | Crate | Ruolo |
@@ -26,6 +34,10 @@ L'editor avvia `sandbox.exe` dalla sua stessa cartella e lo mostra nel pannello 
 | `oxide_runtime` | `OxidePlugins`: ciò che un gioco aggiunge alla sua `App`. Scene (`scene`) e primitive serializzabili (`Shape`, `BaseColor`). |
 | `oxide_remote` | Lato Bevy del collegamento: Bevy Remote Protocol, metodi `oxide.*`, aggancio della finestra al viewport, strumenti dell'editor nel mondo di gioco (camera, picking, gizmo). |
 | `oxide_editor` | L'editor GPUI, con il dock di `gpui-component`. |
+| `oxide_project` | Formato del progetto (`oxide.toml`), database degli asset con GUID e dipendenze, manifest dei processati. Né Bevy né GPUI. |
+| `oxide_import` | Import degli asset (texture in KTX2 BCn con `ctt`, glTF riscritti verso i KTX2). Niente Bevy. Il packaging sta in `oxide_build` (Fase 4). |
+| `oxide_cli` | Il comando `oxide`: `new`, `scan`, `import`, `assets`, `deps`, `pack`, `package`. |
+| `oxide_build` | Packaging Windows (`package`) e binario `oxide-package`. Non dipende da Bevy. |
 | `sandbox` | Gioco di prova. |
 
 Editor e gioco sono processi separati. L'editor passa al gioco il proprio HWND e una porta (`--oxide-parent-hwnd`, `--oxide-brp-port`). Il gioco rende la sua finestra figlia di quella dell'editor. L'editor poi comunica via BRP su `127.0.0.1` per posizione e visibilità del viewport e per leggere e modificare il mondo. Il gioco sta in un Job Object di Windows, quindi termina con l'editor anche se questo crasha. Il suo stdout e stderr finiscono nell'Output Log.
@@ -47,6 +59,20 @@ Nel viewport, come in Unreal: click per selezionare, tasto destro tenuto + WASD/
 Le scene sono file `.scn.ron` (un `DynamicWorld` di Bevy). Solo il modulo `oxide_runtime::scene` conosce il formato.
 
 GPUI su Windows non sa disegnare sopra una finestra nativa: durante un trascinamento di schede o con un menu aperto la finestra di gioco si nasconde e resta un segnaposto.
+
+## Asset
+
+Il design è in [docs/asset-pipeline.md](docs/asset-pipeline.md). In breve:
+
+```powershell
+cargo run --release -p oxide_cli -- new N:\OxideProjects\Prova
+```
+
+```powershell
+cargo run --release -p oxide_cli -- import --project N:\OxideProjects\Prova
+```
+
+Le sorgenti vanno in `Content/`; `oxide import` scrive i processati in `.oxide/imported/`, `oxide pack` l'archivio `.oxpak` con le sole radici di `[package] roots` e le loro dipendenze, `oxide package` il gioco distribuito completo (eseguibile e archivio). Un gioco li legge aggiungendo `oxide_runtime::assets::ProjectAssetsPlugin` prima di `AssetPlugin`; l'esempio `sponza` di `oxide_runtime` lo mostra.
 
 ## Regole
 

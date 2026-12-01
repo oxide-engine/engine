@@ -1,0 +1,17 @@
+[package]
+name = "oxide_import"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+oxide_project.workspace = true
+oxide_build.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+ctt = "0.5"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "hdr", "rayon"] }
+rayon = "1"
+blake3 = "1"
