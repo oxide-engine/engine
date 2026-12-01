@@ -1,0 +1,5 @@
+oxide new <cartella> [--name <nome>]
+oxide scan    [--project <cartella>]
+oxide import  [--project <cartella>] [--force] [--quality ultrafast|veryfast|fast|basic|slow|veryslow]
+oxide assets  [--project <cartella>] [--json]
+oxide deps <percorso in Content> [--project <cartella>]

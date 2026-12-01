@@ -26,6 +26,8 @@ windows = "0.61"
 oxide_protocol = { path = "crates/oxide_protocol" }
 oxide_runtime = { path = "crates/oxide_runtime" }
 oxide_remote = { path = "crates/oxide_remote" }
+oxide_project = { path = "crates/oxide_project" }
+oxide_build = { path = "crates/oxide_build" }
 
 # Il nostro codice resta veloce da ricompilare, le dipendenze girano ottimizzate.
 [profile.dev]

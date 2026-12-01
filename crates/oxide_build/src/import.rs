@@ -1,0 +1,392 @@
+//! Import: dalle sorgenti in `Content` ai processati in `.oxide/imported`.
+//!
+//! - Texture PNG/JPEG → KTX2 BCn con mip e supercompressione zstd, via `ctt`
+//!   (lo stesso compressore del `CompressedImageSaver` di Bevy 0.20). Il ruolo
+//!   (colore, alpha, normal, lineare) arriva dai materiali glTF che la usano.
+//! - glTF → stesso JSON con gli URI delle immagini riscritti in `.ktx2` e le
+//!   luci a intensità zero rimosse. I `.bin` restano identici.
+//! - HDR → copiati così come sono.
+//!
+//! Ogni processato è un blob il cui nome è l'hash di (sorgente, impostazioni,
+//! versione della pipeline): rinominare una sorgente non costa nulla, cambiare
+//! un'impostazione rifà solo ciò che serve.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, bail};
+use oxide_project::gltf;
+use oxide_project::manifest::MANIFEST_FILE;
+use oxide_project::{
+    AssetDatabase, AssetGuid, AssetKind, AssetRecord, Manifest, ManifestEntry, Project,
+    TextureRole,
+};
+use rayon::prelude::*;
+use serde_json::Value;
+
+pub use ctt::Quality;
+
+/// Cambia quando cambia l'output della pipeline: invalida tutta la cache.
+pub const PIPELINE_VERSION: u32 = 1;
+
+#[derive(Clone, Debug)]
+pub struct ImportOptions {
+    pub quality: ctt::Quality,
+    /// Ignora la cache e rifà tutto.
+    pub force: bool,
+}
+
+impl Default for ImportOptions {
+    fn default() -> Self {
+        Self { quality: ctt::Quality::Basic, force: false }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ImportReport {
+    pub textures_processed: usize,
+    pub textures_cached: usize,
+    /// Texture non usate da nessun glTF: non vengono processate.
+    pub textures_unreferenced: usize,
+    pub gltf_processed: usize,
+    pub lights_removed: usize,
+    pub source_bytes: u64,
+    pub output_bytes: u64,
+    pub texture_time: Duration,
+    pub total_time: Duration,
+    pub warnings: Vec<String>,
+}
+
+/// Impostazioni effettive di una texture: entrano nella chiave della cache.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct TextureJob {
+    role: TextureRole,
+    max_size: Option<u32>,
+}
+
+pub fn import(
+    project: &Project,
+    db: &AssetDatabase,
+    options: &ImportOptions,
+) -> anyhow::Result<ImportReport> {
+    let start = Instant::now();
+    let content = project.content_dir();
+    let imported = project.imported_dir();
+    std::fs::create_dir_all(&imported)?;
+    let mut report = ImportReport::default();
+    let mut manifest = Manifest::new();
+
+    // 1. Ruolo di ogni texture, raccolto da tutti i glTF che la usano.
+    let mut documents = Vec::new();
+    let mut roles: HashMap<AssetGuid, TextureRole> = HashMap::new();
+    for record in db.assets.values().filter(|r| r.kind == AssetKind::Gltf) {
+        let bytes = std::fs::read(content.join(&record.path))?;
+        if bytes.starts_with(b"glTF") {
+            report.warnings.push(format!("{}: GLB non ancora supportato, saltato", record.path));
+            continue;
+        }
+        let doc = gltf::parse_document(&bytes).with_context(|| record.path.clone())?;
+        for (image, role) in gltf::image_roles(&doc) {
+            let Some(uri) = doc["images"][image]["uri"].as_str() else { continue };
+            let target = gltf::resolve_uri(&record.path, uri);
+            if let Some(texture) = db.by_path(&target) {
+                roles
+                    .entry(texture.guid)
+                    .and_modify(|r| *r = gltf::stronger(*r, role))
+                    .or_insert(role);
+            }
+        }
+        for missing in &record.missing {
+            report.warnings.push(format!("{}: riferimento mancante {missing}", record.path));
+        }
+        documents.push((record, doc));
+    }
+
+    // 2. Texture, in parallelo.
+    let texture_start = Instant::now();
+    let jobs: Vec<(&AssetRecord, TextureJob)> = db
+        .assets
+        .values()
+        .filter(|r| r.kind == AssetKind::Texture)
+        .filter_map(|record| {
+            let settings = record.texture.clone().unwrap_or_default();
+            let role = settings.role.or_else(|| roles.get(&record.guid).copied())?;
+            let max_size = settings.max_size.or(project.config.import.max_texture_size);
+            Some((record, TextureJob { role, max_size }))
+        })
+        .collect();
+    report.textures_unreferenced =
+        db.assets.values().filter(|r| r.kind == AssetKind::Texture).count() - jobs.len();
+
+    let processed = AtomicUsize::new(0);
+    let source_bytes = AtomicU64::new(0);
+    let results: Vec<anyhow::Result<(String, ManifestEntry)>> = jobs
+        .par_iter()
+        .map(|(record, job)| {
+            let key = cache_key(&[
+                &record.hash,
+                &format!("{job:?}"),
+                &format!("{:?}", options.quality),
+            ]);
+            let blob = format!("{key}.ktx2");
+            let out = imported.join(&blob);
+            if options.force || !out.is_file() {
+                let source = std::fs::read(content.join(&record.path))?;
+                source_bytes.fetch_add(source.len() as u64, Ordering::Relaxed);
+                let ktx2 = compress_texture(&source, job, options.quality)
+                    .with_context(|| format!("compressione di {}", record.path))?;
+                write_atomic(&out, &ktx2)?;
+                processed.fetch_add(1, Ordering::Relaxed);
+            }
+            let size = std::fs::metadata(&out)?.len();
+            let logical = with_extension(&record.path, "ktx2");
+            Ok((logical, ManifestEntry { source: record.guid, blob, size }))
+        })
+        .collect();
+    for result in results {
+        let (logical, entry) = result?;
+        manifest.entries.insert(logical, entry);
+    }
+    report.textures_processed = processed.into_inner();
+    report.textures_cached = jobs.len() - report.textures_processed;
+    report.source_bytes += source_bytes.into_inner();
+    report.texture_time = texture_start.elapsed();
+
+    // 3. glTF riscritti e i loro buffer.
+    for (record, mut doc) in documents {
+        report.lights_removed += rewrite_gltf(&mut doc);
+        let json = serde_json::to_vec(&doc)?;
+        let blob = format!("{}.gltf", cache_key(&[blake3::hash(&json).to_hex().as_str()]));
+        let out = imported.join(&blob);
+        if !out.is_file() {
+            write_atomic(&out, &json)?;
+        }
+        manifest.entries.insert(
+            record.path.clone(),
+            ManifestEntry { source: record.guid, blob, size: json.len() as u64 },
+        );
+        report.gltf_processed += 1;
+
+        for dep in record.dependencies.iter().filter_map(|guid| db.get(*guid)) {
+            if dep.kind == AssetKind::Buffer {
+                let entry = copy_blob(&content, &imported, dep, options.force, &mut report)?;
+                manifest.entries.insert(dep.path.clone(), entry);
+            }
+        }
+    }
+
+    // 4. HDR: copiati.
+    for record in db.assets.values().filter(|r| r.kind == AssetKind::HdrTexture) {
+        let entry = copy_blob(&content, &imported, record, options.force, &mut report)?;
+        manifest.entries.insert(record.path.clone(), entry);
+    }
+
+    report.output_bytes = manifest.entries.values().map(|e| e.size).sum();
+    manifest.write(&imported.join(MANIFEST_FILE))?;
+    report.total_time = start.elapsed();
+    Ok(report)
+}
+
+fn cache_key(parts: &[&str]) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(&PIPELINE_VERSION.to_le_bytes());
+    for part in parts {
+        hasher.update(part.as_bytes());
+        hasher.update(&[0]);
+    }
+    // 128 bit bastano e tengono corti i nomi dei file.
+    hasher.finalize().to_hex()[..32].to_owned()
+}
+
+fn with_extension(path: &str, ext: &str) -> String {
+    match path.rsplit_once('.') {
+        Some((stem, _)) if !stem.ends_with('/') => format!("{stem}.{ext}"),
+        _ => format!("{path}.{ext}"),
+    }
+}
+
+fn copy_blob(
+    content: &Path,
+    imported: &Path,
+    record: &AssetRecord,
+    force: bool,
+    report: &mut ImportReport,
+) -> anyhow::Result<ManifestEntry> {
+    let ext = record.path.rsplit_once('.').map_or("bin", |(_, e)| e).to_ascii_lowercase();
+    let blob = format!("{}.{ext}", &record.hash[..32]);
+    let out = imported.join(&blob);
+    if force || !out.is_file() {
+        let tmp = out.with_extension("tmp");
+        std::fs::copy(content.join(&record.path), &tmp)?;
+        std::fs::rename(&tmp, &out)?;
+        report.source_bytes += record.size;
+    }
+    Ok(ManifestEntry { source: record.guid, blob, size: record.size })
+}
+
+fn write_atomic(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+/// Riscrive il glTF processato. Restituisce il numero di luci tolte.
+fn rewrite_gltf(doc: &mut Value) -> usize {
+    if let Some(images) = doc["images"].as_array_mut() {
+        for image in images {
+            let Some(uri) = image["uri"].as_str() else { continue };
+            if uri.starts_with("data:") {
+                continue;
+            }
+            image["uri"] = Value::String(with_extension(uri, "ktx2"));
+            if let Some(object) = image.as_object_mut() {
+                object.remove("mimeType");
+            }
+        }
+    }
+
+    // Gli esportatori a volte perdono le unità fotometriche e scrivono
+    // intensità 0: luci spente che costano comunque nel clustering.
+    let dead: Vec<bool> = doc["extensions"]["KHR_lights_punctual"]["lights"]
+        .as_array()
+        .map(|lights| lights.iter().map(|l| l["intensity"].as_f64() == Some(0.0)).collect())
+        .unwrap_or_default();
+    let mut removed = 0;
+    if let Some(nodes) = doc["nodes"].as_array_mut() {
+        for node in nodes {
+            let Some(light) = node["extensions"]["KHR_lights_punctual"]["light"].as_u64() else {
+                continue;
+            };
+            if dead.get(light as usize) == Some(&true) {
+                node["extensions"].as_object_mut().unwrap().remove("KHR_lights_punctual");
+                removed += 1;
+            }
+        }
+    }
+    removed
+}
+
+/// Decodifica, eventualmente riduce, e comprime in KTX2.
+fn compress_texture(
+    source: &[u8],
+    job: &TextureJob,
+    quality: ctt::Quality,
+) -> anyhow::Result<Vec<u8>> {
+    let decoded = image::load_from_memory(source)?;
+    let mut rgba = decoded.to_rgba8();
+    if let Some(max) = job.max_size {
+        let (w, h) = rgba.dimensions();
+        if w.max(h) > max {
+            let scale = max as f32 / w.max(h) as f32;
+            let (nw, nh) = (((w as f32 * scale) as u32).max(1), ((h as f32 * scale) as u32).max(1));
+            rgba = image::imageops::resize(&rgba, nw, nh, image::imageops::FilterType::Triangle);
+        }
+    }
+    let (width, height) = rgba.dimensions();
+
+    // ctt vuole il formato UNORM: la variante sRGB la ricava dallo spazio colore.
+    use ctt::{AlphaMode, ColorSpace, Format};
+    let (input_format, color_space, target, alpha) = match job.role {
+        TextureRole::Color => {
+            (Format::R8G8B8A8_SRGB, ColorSpace::Srgb, Format::BC7_UNORM_BLOCK, AlphaMode::Opaque)
+        }
+        TextureRole::ColorAlpha => {
+            (Format::R8G8B8A8_SRGB, ColorSpace::Srgb, Format::BC7_UNORM_BLOCK, AlphaMode::Straight)
+        }
+        TextureRole::Linear => {
+            (Format::R8G8B8A8_UNORM, ColorSpace::Linear, Format::BC7_UNORM_BLOCK, AlphaMode::Opaque)
+        }
+        TextureRole::Normal => {
+            (Format::R8G8B8A8_UNORM, ColorSpace::Linear, Format::BC5_UNORM_BLOCK, AlphaMode::Opaque)
+        }
+    };
+    let image = ctt::Image {
+        surfaces: vec![vec![ctt::Surface {
+            data: rgba.into_raw(),
+            width,
+            height,
+            depth: 1,
+            stride: width * 4,
+            slice_stride: 0,
+            format: input_format,
+            color_space,
+            alpha,
+        }]],
+        kind: ctt::TextureKind::Texture2D,
+    };
+    let settings = ctt::ConvertSettings {
+        format: Some(ctt::TargetFormat::Compressed {
+            format: target,
+            encoder: ctt::encoders::Encoder::Auto,
+        }),
+        container: ctt::Container::ktx2_zstd(0),
+        quality,
+        output_color_space: None,
+        output_alpha: Some(alpha),
+        allow_discarding_alpha: job.role == TextureRole::Normal,
+        swizzle: None,
+        mipmap: true,
+        mipmap_count: None,
+        mipmap_filter: if job.role == TextureRole::Normal {
+            ctt::MipmapFilter::Triangle
+        } else {
+            ctt::MipmapFilter::Lanczos3
+        },
+    };
+    match ctt::convert(image, settings)? {
+        ctt::PipelineOutput::Encoded(bytes) => Ok(bytes),
+        ctt::PipelineOutput::Raw(_) => bail!("ctt ha restituito un'immagine non codificata"),
+    }
+}
+
+/// Statistiche per la CLI: quanti asset per tipo e quanto pesano.
+pub fn summarize(db: &AssetDatabase) -> BTreeMap<AssetKind, (usize, u64)> {
+    let mut out = BTreeMap::new();
+    for record in db.assets.values() {
+        let entry = out.entry(record.kind).or_insert((0, 0));
+        entry.0 += 1;
+        entry.1 += record.size;
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn riscrittura_gltf() {
+        let mut doc: Value = serde_json::from_str(
+            r#"{
+              "images": [{"uri": "textures/a.png", "mimeType": "image/png"}, {"uri": "data:x"}],
+              "extensions": {"KHR_lights_punctual": {"lights": [{"type":"point","intensity":0.0},{"type":"spot","intensity":5.0}]}},
+              "nodes": [
+                {"extensions": {"KHR_lights_punctual": {"light": 0}}},
+                {"extensions": {"KHR_lights_punctual": {"light": 1}}}
+              ]
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(rewrite_gltf(&mut doc), 1);
+        assert_eq!(doc["images"][0]["uri"], "textures/a.ktx2");
+        assert!(doc["images"][0].get("mimeType").is_none());
+        assert_eq!(doc["images"][1]["uri"], "data:x");
+        assert!(doc["nodes"][0]["extensions"].get("KHR_lights_punctual").is_none());
+        assert!(doc["nodes"][1]["extensions"].get("KHR_lights_punctual").is_some());
+    }
+
+    #[test]
+    fn compressione_normal_map() {
+        let mut png = Vec::new();
+        let img = image::RgbaImage::from_pixel(64, 64, image::Rgba([128, 128, 255, 255]));
+        img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let job = TextureJob { role: TextureRole::Normal, max_size: Some(32) };
+        let ktx2 = compress_texture(&png, &job, ctt::Quality::UltraFast).unwrap();
+        assert_eq!(&ktx2[..12], b"\xABKTX 20\xBB\r\n\x1A\n");
+        // vkFormat subito dopo l'identificatore: BC5 UNORM.
+        assert_eq!(u32::from_le_bytes(ktx2[12..16].try_into().unwrap()), 141);
+    }
+}
