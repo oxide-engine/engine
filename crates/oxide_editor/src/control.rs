@@ -1,0 +1,648 @@
+//! Server di controllo esterno: la CLI (`oxide editor …`) e gli agenti AI
+//! pilotano l'editor da qui. Il contratto è in
+//! [`oxide_protocol::editor_control`].
+//!
+//! Un thread accetta le richieste HTTP. Ogni richiesta passa al thread UI come
+//! [`Job`]: lì si legge o si cambia lo stato dell'editor. Il lavoro lento
+//! (chiamate BRP al gioco, catture) torna al thread del server come
+//! [`Step::Offload`], così l'interfaccia non si blocca mai; un eventuale
+//! seguito ([`After`]) torna poi al thread UI per aggiornare lo stato.
+
+use crate::brp::BrpClient;
+use crate::log::{Level, LogEntry, Source};
+use crate::panels::{PanelBounds, PanelKind, Panels};
+use crate::session::Session;
+use crate::undo::Edit;
+use crate::win32;
+use crate::workspace::{self, Workspace};
+use anyhow::{Context as _, Result, anyhow, bail};
+use gpui::{App, Bounds, Pixels, WindowId, point, px};
+use oxide_protocol::editor_control::{CONTROL_VERSION, Discovery, ENV_CONTROL_PORT, discovery_path, methods};
+use oxide_protocol::{GizmoMode, PROTOCOL_VERSION};
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
+use std::time::Duration;
+
+/// Seguito sul thread UI dopo un lavoro in background riuscito.
+type After = Box<dyn FnOnce(&Value, &mut App) + Send>;
+
+enum Step {
+    Done(Value),
+    Offload {
+        work: Box<dyn FnOnce() -> Result<Value> + Send>,
+        after: Option<After>,
+    },
+}
+
+enum Job {
+    Request {
+        method: String,
+        params: Value,
+        reply: SyncSender<Result<Step>>,
+    },
+    After {
+        after: After,
+        value: Value,
+        done: SyncSender<()>,
+    },
+}
+
+/// Quanto aspetta una richiesta che il thread UI la prenda in carico.
+const UI_TIMEOUT: Duration = Duration::from_secs(15);
+/// Ogni quanto il thread UI guarda se ci sono richieste.
+const POLL: Duration = Duration::from_millis(10);
+
+pub fn start(cx: &mut App) {
+    let port = std::env::var(ENV_CONTROL_PORT).ok().and_then(|value| value.parse().ok()).unwrap_or(0);
+    let server = match tiny_http::Server::http(("127.0.0.1", port)) {
+        Ok(server) => server,
+        Err(err) => {
+            log_editor(Level::Error, format!("Editor control server failed to start: {err}"), cx);
+            return;
+        }
+    };
+    let port = server.server_addr().to_ip().map(|addr| addr.port()).unwrap_or(port);
+    if let Err(err) = write_discovery(port) {
+        log_editor(Level::Warn, format!("Cannot write the editor control discovery file: {err:#}"), cx);
+    }
+    log_editor(Level::Info, format!("Editor control listening on 127.0.0.1:{port}"), cx);
+
+    let (jobs, receiver) = mpsc::channel::<Job>();
+    let spawned = std::thread::Builder::new()
+        .name("oxide-editor-control".into())
+        .spawn(move || serve(server, jobs));
+    if let Err(err) = spawned {
+        log_editor(Level::Error, format!("Editor control thread failed: {err}"), cx);
+        return;
+    }
+    pump(receiver, cx);
+}
+
+fn write_discovery(port: u16) -> Result<()> {
+    let path = discovery_path().context("LOCALAPPDATA is not set")?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let discovery = Discovery {
+        pid: std::process::id(),
+        port,
+        control_version: CONTROL_VERSION,
+    };
+    std::fs::write(&path, serde_json::to_vec_pretty(&discovery)?)?;
+    Ok(())
+}
+
+fn log_editor(level: Level, text: String, cx: &mut App) {
+    Session::global(cx).update(cx, |session, cx| {
+        session.log.editor(level, text);
+        cx.notify();
+    });
+}
+
+/// Sul thread UI: esegue i job in arrivo.
+fn pump(receiver: Receiver<Job>, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor().timer(POLL).await;
+            loop {
+                let job = match receiver.try_recv() {
+                    Ok(job) => job,
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => return,
+                };
+                cx.update(|cx| match job {
+                    Job::Request { method, params, reply } => {
+                        let _ = reply.send(dispatch(&method, params, cx));
+                    }
+                    Job::After { after, value, done } => {
+                        after(&value, cx);
+                        let _ = done.send(());
+                    }
+                });
+            }
+        }
+    })
+    .detach();
+}
+
+// ---- Thread del server ---------------------------------------------------
+
+fn serve(server: tiny_http::Server, jobs: Sender<Job>) {
+    for mut request in server.incoming_requests() {
+        let mut body = String::new();
+        let response = match request.as_reader().read_to_string(&mut body) {
+            Ok(_) => handle_body(&body, &jobs),
+            Err(err) => rpc_error(Value::Null, -32700, &err.to_string()),
+        };
+        let header = tiny_http::Header::from_bytes("Content-Type", "application/json").expect("header valido");
+        let reply = tiny_http::Response::from_string(response.to_string()).with_header(header);
+        let _ = request.respond(reply);
+    }
+}
+
+fn handle_body(body: &str, jobs: &Sender<Job>) -> Value {
+    let request: Value = match serde_json::from_str(body) {
+        Ok(value) => value,
+        Err(err) => return rpc_error(Value::Null, -32700, &format!("invalid JSON: {err}")),
+    };
+    let id = request.get("id").cloned().unwrap_or(Value::Null);
+    let Some(method) = request.get("method").and_then(Value::as_str) else {
+        return rpc_error(id, -32600, "missing method");
+    };
+    let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
+    match run(method, params, jobs) {
+        Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
+        Err(err) => rpc_error(id, -32000, &format!("{err:#}")),
+    }
+}
+
+fn rpc_error(id: Value, code: i64, message: &str) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
+}
+
+fn run(method: &str, params: Value, jobs: &Sender<Job>) -> Result<Value> {
+    let (reply, answer) = mpsc::sync_channel(1);
+    jobs.send(Job::Request {
+        method: method.to_owned(),
+        params,
+        reply,
+    })
+    .map_err(|_| anyhow!("the editor is shutting down"))?;
+    let step = answer.recv_timeout(UI_TIMEOUT).map_err(|_| anyhow!("the editor did not answer in time"))??;
+    match step {
+        Step::Done(value) => Ok(value),
+        Step::Offload { work, after } => {
+            let value = work()?;
+            if let Some(after) = after {
+                let (done, finished) = mpsc::sync_channel(1);
+                jobs.send(Job::After {
+                    after,
+                    value: value.clone(),
+                    done,
+                })
+                .map_err(|_| anyhow!("the editor is shutting down"))?;
+                let _ = finished.recv_timeout(UI_TIMEOUT);
+            }
+            Ok(value)
+        }
+    }
+}
+
+// ---- Thread UI -------------------------------------------------------------
+
+fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
+    let session = Session::global(cx);
+    let workspace = Workspace::global(cx);
+    let done = |value: Value| Ok(Step::Done(value));
+    match method {
+        methods::HELP => done(json!({
+            "control_version": CONTROL_VERSION,
+            "methods": methods::ALL.iter().map(|(name, params)| json!({ "method": name, "params": params })).collect::<Vec<_>>(),
+        })),
+        methods::STATUS => {
+            let s = session.read(cx);
+            done(json!({
+                "control_version": CONTROL_VERSION,
+                "protocol_version": PROTOCOL_VERSION,
+                "game": {
+                    "state": s.state.label().to_string(),
+                    "connected": s.state.is_connected(),
+                    "brp_port": s.brp_port(),
+                },
+                "paused": s.paused,
+                "gizmo_mode": gizmo_name(s.gizmo_mode),
+                "scene_path": s.scene_path,
+                "selected": s.selected,
+                "entities": s.entities.len(),
+                "can_undo": s.undo.can_undo(),
+                "can_redo": s.undo.can_redo(),
+                "log_lines": s.log.len(),
+                "windows": workspace.read(cx).windows().len(),
+            }))
+        }
+        methods::WINDOWS => done(windows_json(cx)),
+        methods::SCREENSHOT => {
+            let hwnd = target_hwnd(params.get("window"), cx)?;
+            let path = match params.get("path").and_then(Value::as_str) {
+                Some(path) => PathBuf::from(path),
+                None => default_screenshot_path(),
+            };
+            Ok(Step::Offload {
+                work: Box::new(move || {
+                    let (width, height) = win32::capture_png(hwnd, &path)?;
+                    Ok(json!({ "path": path, "width": width, "height": height }))
+                }),
+                after: None,
+            })
+        }
+        methods::QUIT => {
+            workspace.update(cx, |workspace, cx| workspace.save_now(cx));
+            // Si chiude dopo aver risposto.
+            cx.spawn(async move |cx| {
+                cx.background_executor().timer(Duration::from_millis(200)).await;
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+            done(json!("quitting"))
+        }
+
+        methods::PANEL_SHOW => {
+            let panel = panel_param(&params, "panel")?;
+            workspace.update(cx, |workspace, cx| workspace.show_panel(panel, cx));
+            done(windows_json(cx))
+        }
+        methods::PANEL_FLOAT => {
+            let panel = panel_param(&params, "panel")?;
+            let source = workspace
+                .read(cx)
+                .locate(panel, cx)
+                .with_context(|| format!("panel {} is not open", panel.name()))?;
+            let screen = match (params.get("x").and_then(Value::as_i64), params.get("y").and_then(Value::as_i64)) {
+                (Some(x), Some(y)) => (x as i32, y as i32),
+                _ => {
+                    let main = workspace.read(cx).main_entry().map(|entry| entry.hwnd).unwrap_or(source.hwnd);
+                    let (x, y) = win32::client_origin(main).unwrap_or((100, 100));
+                    (x + 160, y + 160)
+                }
+            };
+            Workspace::tear_off(&workspace, panel, source.id, screen, cx);
+            done(windows_json(cx))
+        }
+        methods::PANEL_DOCK => {
+            let panel = panel_param(&params, "panel")?;
+            let source = workspace
+                .read(cx)
+                .locate(panel, cx)
+                .with_context(|| format!("panel {} is not open", panel.name()))?;
+            let next_to = match params.get("next_to") {
+                Some(Value::String(_)) => Some(panel_param(&params, "next_to")?),
+                _ => None,
+            };
+            let target = match (params.get("window"), next_to) {
+                (Some(window), _) => window_id(window, cx)?,
+                (None, Some(other)) => PanelBounds::of(cx, other)
+                    .map(|(window, _)| window)
+                    .with_context(|| format!("panel {} is not visible", other.name()))?,
+                (None, None) => workspace.read(cx).main_entry().map(|entry| entry.id).context("no main window")?,
+            };
+            if target == source.id {
+                bail!("the panel is already in that window: move it within a window by dragging its tab");
+            }
+            let zone = params.get("zone").and_then(Value::as_str).unwrap_or("center");
+            let over = match next_to {
+                Some(other) => {
+                    let (window, bounds) = PanelBounds::of(cx, other).with_context(|| format!("panel {} is not visible", other.name()))?;
+                    if window != target {
+                        bail!("panel {} is not in the target window", other.name());
+                    }
+                    Some((other, bounds, zone_point(bounds, zone)?))
+                }
+                None => None,
+            };
+            workspace.update(cx, |workspace, cx| workspace.dock_into(panel, source.id, target, over, cx));
+            done(windows_json(cx))
+        }
+        methods::LAYOUT_RESET => {
+            workspace.update(cx, |workspace, cx| workspace.reset_layout(cx));
+            done(windows_json(cx))
+        }
+
+        methods::ENTITIES => {
+            let s = session.read(cx);
+            done(Value::Array(
+                s.entities
+                    .iter()
+                    .map(|row| json!({ "id": row.id, "name": row.name, "parent": row.parent }))
+                    .collect(),
+            ))
+        }
+        methods::SELECT => {
+            let entity = match (params.get("entity"), params.get("name").and_then(Value::as_str)) {
+                (_, Some(name)) => Some(
+                    session
+                        .read(cx)
+                        .entities
+                        .iter()
+                        .find(|row| row.name.as_deref() == Some(name))
+                        .map(|row| row.id)
+                        .with_context(|| format!("no entity named {name:?}"))?,
+                ),
+                (Some(Value::Null), None) | (None, None) => None,
+                (Some(value), None) => Some(value.as_u64().context("entity must be an id")?),
+            };
+            session.update(cx, |session, cx| session.select(entity, cx));
+            done(json!({ "selected": entity }))
+        }
+        methods::COMPONENTS => {
+            let entity = u64_param(&params, "entity")?;
+            let client = client(cx)?;
+            Ok(Step::Offload {
+                work: Box::new(move || {
+                    let components = client.entity_components(entity)?;
+                    Ok(json!({
+                        "entity": entity,
+                        "components": components.values.into_iter().collect::<serde_json::Map<_, _>>(),
+                        "unreadable": components.unreadable.into_iter().map(|(k, v)| (k, Value::String(v))).collect::<serde_json::Map<_, _>>(),
+                    }))
+                }),
+                after: None,
+            })
+        }
+        methods::SET_FIELD => {
+            let entity = u64_param(&params, "entity")?;
+            let component = str_param(&params, "component")?.to_owned();
+            let path = params.get("path").and_then(Value::as_str).unwrap_or("").to_owned();
+            let value = params.get("value").cloned().context("missing value")?;
+            let client = client(cx)?;
+            let (component_after, component_undo) = (component.clone(), component.clone());
+            Ok(Step::Offload {
+                work: Box::new(move || {
+                    // L'annulla lavora sull'intero componente: prima e dopo si
+                    // leggono dal gioco, così vale per qualsiasi percorso.
+                    let before = read_component(&client, entity, &component)?;
+                    client.write_field(entity, &component, &path, value)?;
+                    let after = read_component(&client, entity, &component_after)?;
+                    Ok(json!({ "entity": entity, "component": component_after, "before": before, "after": after }))
+                }),
+                after: Some(Box::new(move |value: &Value, cx: &mut App| {
+                    let edit = Edit {
+                        label: format!("Set {}", short_type(&component_undo)),
+                        entity,
+                        component: component_undo,
+                        path: String::new(),
+                        before: value["before"].clone(),
+                        after: value["after"].clone(),
+                    };
+                    Session::global(cx).update(cx, |session, cx| {
+                        session.undo.record(edit);
+                        session.refresh_details(cx);
+                        cx.notify();
+                    });
+                })),
+            })
+        }
+
+        methods::UNDO => {
+            session.update(cx, |session, cx| session.undo(cx));
+            done(json!({ "can_undo": session.read(cx).undo.can_undo() }))
+        }
+        methods::REDO => {
+            session.update(cx, |session, cx| session.redo(cx));
+            done(json!({ "can_redo": session.read(cx).undo.can_redo() }))
+        }
+        methods::SIMULATION => {
+            let paused = params.get("paused").and_then(Value::as_bool).context("missing paused")?;
+            session.update(cx, |session, cx| session.set_paused(paused, cx));
+            done(json!({ "paused": paused }))
+        }
+        methods::GIZMO => {
+            let mode = match str_param(&params, "mode")? {
+                "translate" => GizmoMode::Translate,
+                "rotate" => GizmoMode::Rotate,
+                "scale" => GizmoMode::Scale,
+                other => bail!("unknown gizmo mode {other:?}"),
+            };
+            session.update(cx, |session, cx| session.set_gizmo_mode(mode, cx));
+            done(json!({ "gizmo_mode": gizmo_name(mode) }))
+        }
+        methods::RESTART_GAME => {
+            session.update(cx, |session, cx| session.restart(cx));
+            done(json!("restarting"))
+        }
+        methods::BRP => {
+            let method = str_param(&params, "method")?.to_owned();
+            let brp_params = params.get("params").cloned();
+            let client = client(cx)?;
+            Ok(Step::Offload {
+                work: Box::new(move || client.call(&method, brp_params)),
+                after: None,
+            })
+        }
+
+        methods::SCENE_SAVE => {
+            let path = PathBuf::from(str_param(&params, "path")?);
+            let client = client(cx)?;
+            let text = path.to_string_lossy().into_owned();
+            Ok(Step::Offload {
+                work: Box::new(move || Ok(serde_json::to_value(client.save_scene(&text)?)?)),
+                after: Some(Box::new(move |value: &Value, cx: &mut App| {
+                    Session::global(cx).update(cx, |session, cx| {
+                        session.log.editor(Level::Info, format!("Scene saved to {} ({value})", path.display()));
+                        session.scene_path = Some(path);
+                        cx.notify();
+                    });
+                })),
+            })
+        }
+        methods::SCENE_LOAD => {
+            let path = PathBuf::from(str_param(&params, "path")?);
+            let client = client(cx)?;
+            let text = path.to_string_lossy().into_owned();
+            Ok(Step::Offload {
+                work: Box::new(move || Ok(serde_json::to_value(client.load_scene(&text)?)?)),
+                after: Some(Box::new(move |value: &Value, cx: &mut App| {
+                    Session::global(cx).update(cx, |session, cx| {
+                        session.log.editor(Level::Info, format!("Scene loaded from {} ({value})", path.display()));
+                        session.scene_path = Some(path);
+                        session.undo.clear();
+                        session.selected = None;
+                        session.details = None;
+                        session.refresh_entities(cx);
+                        cx.notify();
+                    });
+                })),
+            })
+        }
+
+        methods::LOG => {
+            let since = params.get("since").and_then(Value::as_u64).unwrap_or(0) as usize;
+            let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(200) as usize;
+            let min_level = match params.get("min_level").and_then(Value::as_str) {
+                Some(name) => parse_level(name)?,
+                None => Level::Trace,
+            };
+            let s = session.read(cx);
+            let total = s.log.len();
+            let lines: Vec<Value> = (since.min(total)..total)
+                .filter_map(|index| s.log.get(index).map(|entry| (index, entry)))
+                .filter(|(_, entry)| entry.level >= min_level)
+                .take(limit)
+                .map(|(index, entry)| log_json(index, entry))
+                .collect();
+            done(json!({ "next": total, "lines": lines }))
+        }
+        methods::LOG_CLEAR => {
+            session.update(cx, |session, cx| session.clear_log(cx));
+            done(json!("cleared"))
+        }
+        other => bail!("unknown method {other:?}; see editor.help"),
+    }
+}
+
+fn client(cx: &App) -> Result<Arc<BrpClient>> {
+    let session = Session::global(cx);
+    let session = session.read(cx);
+    if !session.state.is_connected() {
+        bail!("the game is not connected ({})", session.state.label());
+    }
+    session.client().context("the game is not running")
+}
+
+fn read_component(client: &BrpClient, entity: u64, component: &str) -> Result<Value> {
+    let result = client.call(
+        "world.get_components",
+        Some(json!({ "entity": entity, "components": [component], "strict": true })),
+    )?;
+    result
+        .get("components")
+        .and_then(|components| components.get(component))
+        .cloned()
+        .with_context(|| format!("entity {entity} has no readable {component}"))
+}
+
+fn windows_json(cx: &App) -> Value {
+    let workspace = Workspace::global(cx);
+    let workspace = workspace.read(cx);
+    Value::Array(
+        workspace
+            .windows()
+            .iter()
+            .map(|entry| {
+                let panels: Vec<&str> = workspace::area_panels(entry.area.read(cx))
+                    .into_iter()
+                    .filter_map(|id| Panels::kind_of(id, cx))
+                    .map(PanelKind::name)
+                    .collect();
+                json!({
+                    "id": entry.id.as_u64(),
+                    "main": entry.main,
+                    "hwnd": entry.hwnd,
+                    "maximized": entry.maximized,
+                    "bounds": entry.bounds.map(bounds_json),
+                    "client_rect": win32::client_rect(entry.hwnd).map(|(x, y, w, h)| json!([x, y, w, h])),
+                    "panels": panels,
+                })
+            })
+            .collect(),
+    )
+}
+
+fn bounds_json(bounds: Bounds<Pixels>) -> Value {
+    json!({
+        "x": f32::from(bounds.origin.x),
+        "y": f32::from(bounds.origin.y),
+        "width": f32::from(bounds.size.width),
+        "height": f32::from(bounds.size.height),
+    })
+}
+
+/// Punto di drop per una zona del pannello `bounds` (coordinate della finestra).
+fn zone_point(bounds: Bounds<Pixels>, zone: &str) -> Result<gpui::Point<Pixels>> {
+    let (fx, fy) = match zone {
+        "center" => (0.5, 0.5),
+        "left" => (0.05, 0.5),
+        "right" => (0.95, 0.5),
+        "top" => (0.5, 0.05),
+        "bottom" => (0.5, 0.95),
+        other => bail!("unknown zone {other:?}"),
+    };
+    Ok(point(
+        bounds.origin.x + px(f32::from(bounds.size.width) * fx),
+        bounds.origin.y + px(f32::from(bounds.size.height) * fy),
+    ))
+}
+
+/// `"main"`, l'id di una finestra o il nome di un pannello (la sua finestra).
+fn target_hwnd(window: Option<&Value>, cx: &App) -> Result<isize> {
+    let workspace = Workspace::global(cx);
+    let workspace = workspace.read(cx);
+    match window {
+        None => workspace.main_entry().map(|entry| entry.hwnd).context("no main window"),
+        Some(Value::String(name)) if name != "main" => {
+            let panel = parse_panel(name)?;
+            workspace
+                .locate(panel, cx)
+                .map(|entry| entry.hwnd)
+                .with_context(|| format!("panel {name} is not open"))
+        }
+        Some(value) => {
+            let id = window_id(value, cx)?;
+            workspace.entry(id).map(|entry| entry.hwnd).context("no such window")
+        }
+    }
+}
+
+fn window_id(value: &Value, cx: &App) -> Result<WindowId> {
+    let workspace = Workspace::global(cx);
+    let workspace = workspace.read(cx);
+    match value {
+        Value::String(name) if name == "main" => workspace.main_entry().map(|entry| entry.id).context("no main window"),
+        Value::Number(number) => {
+            let id = WindowId::from(number.as_u64().context("window id must be a positive integer")?);
+            workspace.entry(id).map(|entry| entry.id).context("no such window")
+        }
+        _ => bail!("window must be \"main\" or a window id from editor.windows"),
+    }
+}
+
+fn parse_panel(name: &str) -> Result<PanelKind> {
+    let normalized = name.trim().to_lowercase().replace([' ', '-'], "_");
+    PanelKind::ALL
+        .into_iter()
+        .find(|kind| kind.name() == normalized || kind.name().trim_start_matches("oxide.") == normalized)
+        .with_context(|| format!("unknown panel {name:?}: viewport, outliner, details, output_log"))
+}
+
+fn panel_param(params: &Value, key: &str) -> Result<PanelKind> {
+    parse_panel(str_param(params, key)?)
+}
+
+fn str_param<'a>(params: &'a Value, key: &str) -> Result<&'a str> {
+    params.get(key).and_then(Value::as_str).with_context(|| format!("missing string parameter {key:?}"))
+}
+
+fn u64_param(params: &Value, key: &str) -> Result<u64> {
+    params.get(key).and_then(Value::as_u64).with_context(|| format!("missing integer parameter {key:?}"))
+}
+
+fn gizmo_name(mode: GizmoMode) -> &'static str {
+    match mode {
+        GizmoMode::Translate => "translate",
+        GizmoMode::Rotate => "rotate",
+        GizmoMode::Scale => "scale",
+    }
+}
+
+fn parse_level(name: &str) -> Result<Level> {
+    Ok(match name {
+        "trace" => Level::Trace,
+        "debug" => Level::Debug,
+        "info" => Level::Info,
+        "warn" => Level::Warn,
+        "error" => Level::Error,
+        other => bail!("unknown level {other:?}"),
+    })
+}
+
+fn log_json(index: usize, entry: &LogEntry) -> Value {
+    json!({
+        "index": index,
+        "level": format!("{:?}", entry.level).to_lowercase(),
+        "source": match entry.source { Source::Game => "game", Source::Editor => "editor" },
+        "text": entry.text,
+    })
+}
+
+fn short_type(path: &str) -> &str {
+    path.rsplit("::").next().unwrap_or(path)
+}
+
+fn default_screenshot_path() -> PathBuf {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis())
+        .unwrap_or_default();
+    std::env::temp_dir().join(format!("oxide-editor-{stamp}.png"))
+}

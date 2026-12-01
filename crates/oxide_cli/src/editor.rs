@@ -1,0 +1,167 @@
+//! `oxide editor …`: pilota un editor aperto attraverso il suo server di
+//! controllo (vedi `oxide_protocol::editor_control`). Pensato sia per le
+//! persone sia per gli agenti AI: l'output è sempre JSON.
+//!
+//! ```text
+//! oxide editor launch [--editor <exe>] [--game <exe>] [--port <n>] [--timeout <s>]
+//! oxide editor wait   [--timeout <s>]                 # finché il gioco è connesso
+//! oxide editor <metodo> [<json> | chiave=valore …] [--port <n>]
+//! oxide editor help                                   # elenco dei metodi
+//! ```
+//!
+//! Con `chiave=valore` il valore si legge come JSON quando è valido, altrimenti
+//! come stringa: `oxide editor entity.select name=Cube`,
+//! `oxide editor entity.set_field entity=42 component=… path=.translation.x value=2.5`.
+
+use anyhow::{Context, Result, bail};
+use oxide_protocol::editor_control::{CONTROL_VERSION, Discovery, ENV_CONTROL_PORT, discovery_path, methods};
+use serde_json::{Map, Value, json};
+use std::path::PathBuf;
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+pub fn run(args: Vec<String>) -> Result<()> {
+    let mut port: Option<u16> = None;
+    let mut timeout = Duration::from_secs(120);
+    let mut editor: Option<PathBuf> = None;
+    let mut game: Option<PathBuf> = None;
+    let mut rest = Vec::new();
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--port" => port = Some(args.next().context("--port vuole un numero")?.parse()?),
+            "--timeout" => timeout = Duration::from_secs_f64(args.next().context("--timeout vuole i secondi")?.parse()?),
+            "--editor" => editor = Some(args.next().context("--editor vuole un percorso")?.into()),
+            "--game" => game = Some(args.next().context("--game vuole un percorso")?.into()),
+            _ => rest.push(arg),
+        }
+    }
+    let Some(command) = rest.first().cloned() else {
+        bail!("manca il metodo: prova `oxide editor help`");
+    };
+    let result = match command.as_str() {
+        "launch" => launch(editor, game, port, timeout)?,
+        "wait" => wait_connected(port, timeout)?,
+        "help" => call(port, methods::HELP, json!({}))?,
+        method => call(port, method, params(&rest[1..])?)?,
+    };
+    println!("{}", serde_json::to_string_pretty(&result)?);
+    Ok(())
+}
+
+fn params(args: &[String]) -> Result<Value> {
+    match args {
+        [] => Ok(json!({})),
+        [single] if single.trim_start().starts_with('{') => {
+            serde_json::from_str(single).context("i parametri non sono un oggetto JSON valido")
+        }
+        pairs => {
+            let mut map = Map::new();
+            for pair in pairs {
+                let (key, value) = pair.split_once('=').with_context(|| format!("atteso chiave=valore, trovato {pair:?}"))?;
+                let value = serde_json::from_str(value).unwrap_or_else(|_| Value::String(value.to_owned()));
+                map.insert(key.to_owned(), value);
+            }
+            Ok(Value::Object(map))
+        }
+    }
+}
+
+fn discovered_port() -> Result<u16> {
+    if let Some(port) = std::env::var(ENV_CONTROL_PORT).ok().and_then(|value| value.parse().ok()) {
+        return Ok(port);
+    }
+    let path = discovery_path().context("LOCALAPPDATA non è impostata")?;
+    let text = std::fs::read_to_string(&path)
+        .with_context(|| format!("nessun editor aperto ({} non esiste): avvialo con `oxide editor launch`", path.display()))?;
+    let discovery: Discovery = serde_json::from_str(&text)?;
+    if discovery.control_version != CONTROL_VERSION {
+        bail!(
+            "l'editor parla la versione di controllo {}, questa CLI la {CONTROL_VERSION}",
+            discovery.control_version
+        );
+    }
+    Ok(discovery.port)
+}
+
+pub fn call(port: Option<u16>, method: &str, params: Value) -> Result<Value> {
+    let port = match port {
+        Some(port) => port,
+        None => discovered_port()?,
+    };
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(60)))
+        .build()
+        .into();
+    let request = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
+    let mut response = agent
+        .post(&format!("http://127.0.0.1:{port}"))
+        .send_json(&request)
+        .with_context(|| format!("l'editor non risponde sulla porta {port}"))?;
+    let reply: Value = response.body_mut().read_json()?;
+    if let Some(error) = reply.get("error") {
+        bail!("{method}: {}", error.get("message").and_then(Value::as_str).unwrap_or("errore"));
+    }
+    Ok(reply.get("result").cloned().unwrap_or(Value::Null))
+}
+
+/// Avvia l'editor su una porta nota e aspetta che risponda.
+fn launch(editor: Option<PathBuf>, game: Option<PathBuf>, port: Option<u16>, timeout: Duration) -> Result<Value> {
+    let editor = match editor {
+        Some(path) => path,
+        None => std::env::current_exe()?.with_file_name("oxide_editor.exe"),
+    };
+    if !editor.exists() {
+        bail!("editor non trovato in {}: usa --editor", editor.display());
+    }
+    let port = match port {
+        Some(port) => port,
+        None => std::net::TcpListener::bind(("127.0.0.1", 0))?.local_addr()?.port(),
+    };
+    let mut command = Command::new(&editor);
+    command.env(ENV_CONTROL_PORT, port.to_string());
+    if let Some(dir) = editor.parent() {
+        command.current_dir(dir);
+    }
+    if let Some(game) = game {
+        command.arg(game);
+    }
+    let child = command.spawn().with_context(|| format!("impossibile avviare {}", editor.display()))?;
+    let started = Instant::now();
+    loop {
+        if let Ok(status) = call(Some(port), methods::STATUS, json!({})) {
+            return Ok(json!({ "pid": child.id(), "port": port, "status": status }));
+        }
+        if started.elapsed() > timeout {
+            bail!("l'editor non ha risposto entro {:?}", timeout);
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+/// Aspetta che il gioco dentro l'editor sia connesso.
+fn wait_connected(port: Option<u16>, timeout: Duration) -> Result<Value> {
+    let started = Instant::now();
+    loop {
+        let status = call(port, methods::STATUS, json!({}))?;
+        if status["game"]["connected"].as_bool() == Some(true) {
+            return Ok(status);
+        }
+        if started.elapsed() > timeout {
+            bail!("il gioco non si è connesso entro {:?}: {}", timeout, status["game"]["state"]);
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn key_value_params_parse_json_or_string() {
+        let value = params(&["entity=42".into(), "name=Cube".into(), "value=[1,2]".into()]).unwrap();
+        assert_eq!(value, json!({ "entity": 42, "name": "Cube", "value": [1, 2] }));
+        assert_eq!(params(&[r#"{"a":true}"#.into()]).unwrap(), json!({ "a": true }));
+    }
+}

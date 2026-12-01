@@ -3,6 +3,7 @@
 
 mod actions;
 mod brp;
+mod control;
 mod game_process;
 mod i18n;
 mod log;
@@ -39,6 +40,8 @@ fn main() {
             return;
         };
         session.update(cx, |session, cx| session.start(main_hwnd, cx));
+        // Controllo esterno per CLI e agenti AI (`oxide editor …`).
+        control::start(cx);
         // Per lo sviluppo: apre subito le preferenze.
         if std::env::var_os("OXIDE_OPEN_PREFERENCES").is_some() {
             preferences::open(cx);

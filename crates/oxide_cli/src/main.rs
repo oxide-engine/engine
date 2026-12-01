@@ -8,6 +8,7 @@
 //! oxide deps <percorso in Content> [--project <cartella>]
 //! oxide pack    [--project <cartella>] [--out <file.oxpak>]
 //! oxide package [--project <cartella>] [--game <cartella o Cargo.toml>] [--no-zip]
+//! oxide editor  <metodo> [<json> | chiave=valore …]   (vedi `editor.rs`)
 //! ```
 
 use std::path::PathBuf;
@@ -19,6 +20,8 @@ use oxide_import::import::Quality;
 use oxide_import::package::PACK_EXTENSION;
 use oxide_import::{ImportOptions, OxpakPackager, import, pack_project};
 use oxide_project::{AssetDatabase, Project, ScanReport};
+
+mod editor;
 
 fn main() {
     if let Err(error) = run() {
@@ -71,6 +74,10 @@ fn run() -> anyhow::Result<()> {
         println!("{}", include_str!("usage.txt"));
         return Ok(());
     };
+    // I parametri di `editor` sono JSON o chiave=valore: niente parsing dei flag.
+    if command == "editor" {
+        return editor::run(raw.collect());
+    }
     let args = Args::parse(raw);
     match command.as_str() {
         "new" => {
