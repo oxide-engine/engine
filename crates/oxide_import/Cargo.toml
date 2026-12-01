@@ -1,5 +1,5 @@
 [package]
-name = "oxide_build"
+name = "oxide_import"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

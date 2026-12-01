@@ -12,8 +12,8 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use anyhow::{Context, bail};
-use oxide_build::import::Quality;
-use oxide_build::{ImportOptions, import};
+use oxide_import::import::Quality;
+use oxide_import::{ImportOptions, import};
 use oxide_project::{AssetDatabase, Project, ScanReport};
 
 fn main() {
@@ -135,7 +135,7 @@ fn run() -> anyhow::Result<()> {
                         record.path
                     );
                 }
-                for (kind, (count, bytes)) in oxide_build::import::summarize(&db) {
+                for (kind, (count, bytes)) in oxide_import::import::summarize(&db) {
                     println!("{kind:?}: {count} file, {:.1} MiB", mib(bytes));
                 }
             }

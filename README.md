@@ -27,7 +27,7 @@ L'editor avvia `sandbox.exe` dalla sua stessa cartella e lo mostra nel pannello 
 | `oxide_remote` | Lato Bevy del collegamento: Bevy Remote Protocol, metodi `oxide.*`, aggancio della finestra al viewport. |
 | `oxide_editor` | L'editor GPUI. |
 | `oxide_project` | Formato del progetto (`oxide.toml`), database degli asset con GUID e dipendenze, manifest dei processati. Né Bevy né GPUI. |
-| `oxide_build` | Import degli asset (texture in KTX2 BCn con `ctt`, glTF riscritti); più avanti il packaging. Niente Bevy. |
+| `oxide_import` | Import degli asset (texture in KTX2 BCn con `ctt`, glTF riscritti verso i KTX2). Niente Bevy. Il packaging sta in `oxide_build` (Fase 4). |
 | `oxide_cli` | Il comando `oxide`: `new`, `scan`, `import`, `assets`, `deps`. |
 | `sandbox` | Gioco di prova. |
 
