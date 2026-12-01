@@ -7,6 +7,8 @@
 //! App::new().add_plugins(OxidePlugins::new("Il mio gioco")).run();
 //! ```
 
+pub mod assets;
+
 use bevy::app::PluginGroupBuilder;
 use bevy::prelude::*;
 use oxide_protocol::LaunchArgs;

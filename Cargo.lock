@@ -6557,7 +6557,9 @@ dependencies = [
 name = "oxide_runtime"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "bevy",
+ "oxide_project",
  "oxide_protocol",
  "oxide_remote",
 ]
