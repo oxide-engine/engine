@@ -14,7 +14,7 @@ use crate::panels::{PanelBounds, PanelKind, Panels};
 use crate::session::Session;
 use crate::undo::Edit;
 use crate::win32;
-use crate::workspace::{self, Workspace};
+use crate::workspace::{self, OutputDrawer, Workspace};
 use anyhow::{Context as _, Result, anyhow, bail};
 use gpui::{App, Bounds, Pixels, WindowId, point, px};
 use oxide_protocol::editor_control::{CONTROL_VERSION, Discovery, ENV_CONTROL_PORT, discovery_path, methods};
@@ -255,10 +255,13 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
         }
         methods::PANEL_FLOAT => {
             let panel = panel_param(&params, "panel")?;
-            let source = workspace
-                .read(cx)
-                .locate(panel, cx)
-                .with_context(|| format!("panel {} is not open", panel.name()))?;
+            // Un pannello fuori dal dock (nel cassetto, o chiuso) si stacca
+            // aprendo una finestra nuova.
+            let Some(source) = workspace.read(cx).locate(panel, cx) else {
+                OutputDrawer::global(cx).update(cx, |drawer, cx| drawer.set_open(false, cx));
+                Workspace::float_panel(&workspace, panel, cx);
+                return done(windows_json(cx));
+            };
             let screen = match (params.get("x").and_then(Value::as_i64), params.get("y").and_then(Value::as_i64)) {
                 (Some(x), Some(y)) => (x as i32, y as i32),
                 _ => {
@@ -330,6 +333,24 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                 .context("there is no other editor window at that point")?;
             workspace.update(cx, |workspace, cx| workspace.drop_window(source, target, cx));
             done(windows_json(cx))
+        }
+        methods::DRAWER_OUTPUT_LOG_DOCK => {
+            OutputDrawer::dock_in_layout(cx);
+            done(drawer_json(cx))
+        }
+        methods::PANEL_CLOSE => {
+            let panel = panel_param(&params, "panel")?;
+            workspace.update(cx, |workspace, cx| workspace.close_panel(panel, cx));
+            done(windows_json(cx))
+        }
+        methods::DRAWER_OUTPUT_LOG_TOGGLE => {
+            OutputDrawer::toggle(cx);
+            done(drawer_json(cx))
+        }
+        methods::DRAWER_OUTPUT_LOG_SET_HEIGHT => {
+            let fraction = params.get("fraction").and_then(Value::as_f64).context("missing \"fraction\"")?;
+            OutputDrawer::set_fraction(fraction as f32, cx);
+            done(drawer_json(cx))
         }
         methods::LAYOUT_RESET => {
             workspace.update(cx, |workspace, cx| workspace.reset_layout(cx));
@@ -529,6 +550,16 @@ fn read_component(client: &BrpClient, entity: u64, component: &str) -> Result<Va
         .or_else(|| result.get("components").and_then(|components| components.get(component)))
         .cloned()
         .with_context(|| format!("entity {entity} has no readable {component}"))
+}
+
+fn drawer_json(cx: &App) -> Value {
+    let drawer = OutputDrawer::global(cx);
+    let workspace = Workspace::global(cx);
+    json!({
+        "open": drawer.read(cx).is_open(),
+        "height_fraction": crate::settings::Settings::global(cx).output_drawer_height,
+        "docked": workspace.read(cx).locate(PanelKind::OutputLog, cx).is_some(),
+    })
 }
 
 fn windows_json(cx: &App) -> Value {

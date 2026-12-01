@@ -16,11 +16,13 @@
 //! le altre finestre non ricevono eventi. Per questo il punto di arrivo si
 //! calcola con Win32 dalla posizione del cursore sullo schermo.
 
+pub mod drawer;
 mod layout;
 mod tabs;
 pub mod titlebar;
 mod window;
 
+pub use drawer::OutputDrawer;
 pub use window::EditorWindow;
 
 use crate::panels::{PanelBounds, PanelKind, Panels};
@@ -293,6 +295,62 @@ impl Workspace {
                 area.add_panel_view(Panels::handle(kind, cx), DockPlacement::Center, None, window, cx);
             });
         });
+    }
+
+    /// Stacca il pannello in una finestra flottante al centro della finestra
+    /// principale: dal dock se è lì, altrimenti (cassetto, o chiuso) aprendo
+    /// una finestra nuova.
+    pub fn float_panel(this: &Entity<Self>, kind: PanelKind, cx: &mut App) {
+        let main = this.read(cx).main_entry().cloned();
+        let screen = main
+            .as_ref()
+            .and_then(|main| win32::client_rect(main.hwnd))
+            .map(|(x, y, width, height)| (x + width / 3, y + height / 4))
+            .unwrap_or((200, 200));
+        if let Some(source) = this.read(cx).locate(kind, cx) {
+            Self::tear_off(this, kind, source.id, screen, cx);
+            return;
+        }
+        let scale = main.map(|main| win32::scale_factor(main.hwnd)).unwrap_or(1.);
+        let origin = point(px(screen.0 as f32 / scale), px(screen.1 as f32 / scale));
+        Self::open_window(this, false, Some(Bounds::new(origin, size(px(720.), px(360.)))), WindowContent::Panel(kind), cx);
+    }
+
+    /// Rimette il pannello nella finestra principale, in un gruppo nuovo sotto
+    /// il viewport (dove Unreal tiene l'Output Log); senza viewport, nel primo
+    /// gruppo.
+    pub fn dock_below_viewport(&mut self, kind: PanelKind, cx: &mut Context<Self>) {
+        if self.locate(kind, cx).is_some() {
+            self.show_panel(kind, cx);
+            return;
+        }
+        let Some(main) = self.main_entry().cloned() else { return };
+        let id = Panels::id(kind, cx);
+        let viewport = Panels::id(PanelKind::Viewport, cx);
+        let _ = main.handle.update(cx, |_, window, cx| {
+            main.area.update(cx, |area, cx| {
+                area.add_panel_view(Panels::handle(kind, cx), DockPlacement::Center, None, window, cx);
+                if let Some(node) = find_group(area, viewport) {
+                    let target = InsertTarget::Split {
+                        node,
+                        placement: gpui_component::Placement::Bottom,
+                        size: Some(px(240.)),
+                    };
+                    area.move_panel(id, target, window, cx);
+                }
+                area.select_panel(id, window, cx);
+            });
+        });
+    }
+
+    /// Chiude il pannello, come la X della sua scheda. Una finestra flottante
+    /// rimasta vuota si chiude.
+    pub fn close_panel(&mut self, kind: PanelKind, cx: &mut Context<Self>) {
+        let Some(entry) = self.locate(kind, cx) else { return };
+        let _ = entry.handle.update(cx, |_, window, cx| {
+            entry.area.update(cx, |area, cx| Panels::remove_from(kind, area, window, cx));
+        });
+        self.close_if_empty(entry.id, cx);
     }
 
     /// Chiude le finestre flottanti e rimette il layout predefinito.

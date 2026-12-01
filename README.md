@@ -57,6 +57,8 @@ Pannelli: **Viewport** (Play/Pausa, modalità del gizmo, riavvio del gioco), **O
 
 L'interfaccia è in inglese, con supporto per altre lingue (`crates/oxide_editor/src/i18n.rs`: il testo inglese è la chiave, una lingua è una tabella JSON di traduzioni). Per ora non ci sono traduzioni. Il font è Roboto 3 (SIL OFL 1.1, in `crates/oxide_editor/assets/fonts`), incorporato nell'eseguibile. **Edit › Editor Preferences…** imposta dimensione del font (11–18 px), lingua e antialiasing del testo (scala di grigi, ClearType o quello di sistema), salvati in `%APPDATA%\OxideEngine\editor_settings.json`.
 
+Il pulsante **Output Log** in fondo alla barra di stato apre il log come cassetto che sale dal basso, come il drawer della console di Unreal. Si chiude con un altro click, con Esc o cliccando fuori, e l'altezza si cambia trascinandone il bordo superiore. Il doppio click stacca il log in una finestra. Se l'Output Log è già nel layout, il pulsante lo porta in primo piano; "Dock in Layout" lo rimette sotto il viewport. Un pallino segnala avvisi o errori non ancora visti. Mentre il cassetto copre il viewport, il gioco si restringe alla parte scoperta.
+
 Nel viewport, come in Unreal: click per selezionare, tasto destro tenuto + WASD/Q/E per volare (rotellina per la velocità, Shift per correre), W/E/R per spostare, ruotare, scalare col gizmo. Ctrl+Z/Ctrl+Y annullano e ripetono, Ctrl+S salva la scena, Ctrl+O la apre, Alt+P avvia o ferma la simulazione (nell'editor il gioco parte in pausa).
 
 Le scene sono file `.scn.ron` (un `DynamicWorld` di Bevy). Solo il modulo `oxide_runtime::scene` conosce il formato.

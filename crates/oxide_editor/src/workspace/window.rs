@@ -1,6 +1,7 @@
 //! Il contenuto di ogni finestra dell'editor: il dock e, nella finestra
 //! principale, la barra dei menu e quella di stato.
 
+use super::drawer::{self, OutputDrawer};
 use super::{Workspace, titlebar};
 use crate::actions;
 use crate::i18n::{tr, trf};
@@ -8,7 +9,7 @@ use crate::panels::PanelKind;
 use crate::session::Session;
 use crate::ui;
 use gpui::{
-    AnyElement, App, Context, DispatchPhase, Entity, MouseDownEvent, MouseUpEvent, SharedString, Subscription, Window,
+    AnyElement, App, Context, DispatchPhase, Entity, MouseDownEvent, MouseMoveEvent, MouseUpEvent, SharedString, Subscription, Window,
     anchored, canvas, deferred, div, prelude::*, px, rgb,
 };
 use gpui_component::dock::{DockArea, DockEvent, DragPanel};
@@ -57,6 +58,7 @@ impl EditorWindow {
         if main {
             subscriptions.push(cx.observe(&Session::global(cx), |_, _, cx| cx.notify()));
             subscriptions.push(cx.observe(&Workspace::global(cx), |_, _, cx| cx.notify()));
+            subscriptions.push(cx.observe(&OutputDrawer::global(cx), |_, _, cx| cx.notify()));
         }
         window.on_window_should_close(cx, move |window, cx| {
             let workspace = Workspace::global(cx);
@@ -309,7 +311,8 @@ impl EditorWindow {
             .flex()
             .items_center()
             .gap_3()
-            .h(px(22.))
+            .h(px(drawer::STATUS_BAR_HEIGHT))
+            .flex_shrink_0()
             .px_2()
             .bg(rgb(0x1c1c1c))
             .border_t_1()
@@ -322,6 +325,77 @@ impl EditorWindow {
             .child(div().flex_1())
             .child(scene)
             .child(if state.paused { tr("Simulation paused") } else { tr("Simulation running") })
+            .child(output_log_button(cx))
+    }
+
+    /// Il cassetto dell'Output Log, sopra il contenuto e appoggiato alla barra di stato.
+    fn render_drawer(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let drawer = OutputDrawer::global(cx);
+        if drawer.read(cx).is_animating() {
+            window.request_animation_frame();
+        }
+        let window_height = f32::from(window.viewport_size().height);
+        let full = drawer::clamp_height(crate::settings::Settings::global(cx).output_drawer_height, window_height);
+        let height = full * drawer.read(cx).progress();
+        let panel = cx.global::<crate::panels::Panels>().output_log.clone();
+        let close_drawer = drawer.clone();
+        div()
+            .id("output-log-drawer")
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom(px(drawer::STATUS_BAR_HEIGHT))
+            .h(px(height))
+            .overflow_hidden()
+            .occlude()
+            .flex()
+            .flex_col()
+            .bg(rgb(ui::PANEL_BG))
+            .border_t_2()
+            .border_color(rgb(ui::ACCENT))
+            .rounded_t(px(6.))
+            .shadow_lg()
+            .on_mouse_down_out(move |_, _, cx| close_drawer.update(cx, |drawer, cx| drawer.close_by_click(cx)))
+            .child(
+                // Bordo superiore: trascinandolo si cambia l'altezza.
+                div()
+                    .id("output-log-drawer-resize")
+                    .absolute()
+                    .top(px(-3.))
+                    .left_0()
+                    .right_0()
+                    .h(px(8.))
+                    .cursor_row_resize()
+                    .on_mouse_down(gpui::MouseButton::Left, {
+                        let drawer = drawer.clone();
+                        move |_, _, cx| {
+                            cx.stop_propagation();
+                            drawer.update(cx, |drawer, _| drawer.resizing = true);
+                        }
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .h(px(30.))
+                    .flex_shrink_0()
+                    .bg(rgb(ui::HEADER_BG))
+                    .rounded_t(px(6.))
+                    .text_sm()
+                    .child(tr("Output Log"))
+                    .child(div().flex_1())
+                    .child(ui::tool_button("drawer-dock", tr("Dock in Layout"), false, |_, _, cx| {
+                        OutputDrawer::dock_in_layout(cx)
+                    }))
+                    .child(ui::tool_button("drawer-close", "✕", false, {
+                        let drawer = drawer.clone();
+                        move |_, _, cx| drawer.update(cx, |drawer, cx| drawer.set_open(false, cx))
+                    })),
+            )
+            .child(div().flex_1().min_h(px(0.)).child(panel))
     }
 }
 
@@ -377,6 +451,24 @@ impl Render for EditorWindow {
             .when(!self.main, |this| this.child(self.render_floating_header(window)))
             .child(div().flex_1().min_h(px(0.)).child(self.area.clone()))
             .when(self.main, |this| this.child(self.render_status_bar(cx)))
+            .when(self.main && OutputDrawer::global(cx).read(cx).is_visible(), |this| {
+                this.child(self.render_drawer(window, cx))
+            })
+            .when(self.main && OutputDrawer::global(cx).read(cx).resizing, |this| {
+                this.cursor_row_resize()
+                    .on_mouse_move(|event: &MouseMoveEvent, window, cx| {
+                        let height = f32::from(window.viewport_size().height);
+                        let bottom = height - drawer::STATUS_BAR_HEIGHT;
+                        let fraction = (bottom - f32::from(event.position.y)) / height.max(1.);
+                        OutputDrawer::set_fraction(fraction, cx);
+                    })
+                    .on_mouse_up(gpui::MouseButton::Left, |_, _, cx| {
+                        OutputDrawer::global(cx).update(cx, |drawer, cx| {
+                            drawer.resizing = false;
+                            cx.notify();
+                        });
+                    })
+            })
             .when_some(hover, |this, hover| {
                 this.child(
                     div()
@@ -391,4 +483,54 @@ impl Render for EditorWindow {
                 )
             })
     }
+}
+
+/// Il pulsante "Output Log" in fondo alla barra di stato: click per il
+/// cassetto, doppio click per staccarlo in una finestra. Un pallino segnala
+/// avvisi (giallo) o errori (rosso) non ancora visti.
+fn output_log_button(cx: &App) -> impl IntoElement {
+    let drawer = OutputDrawer::global(cx);
+    let open = drawer.read(cx).is_open();
+    let counts = Session::global(cx).read(cx).log.problem_counts();
+    let (warnings, errors) = drawer.read(cx).unseen(counts);
+    let badge = match (warnings, errors) {
+        (_, errors) if errors > 0 => Some((ui::ERROR, errors)),
+        (warnings, _) if warnings > 0 => Some((ui::WARN, warnings)),
+        _ => None,
+    };
+    div()
+        .id("output-log-button")
+        .flex()
+        .items_center()
+        .gap_1()
+        .h(px(20.))
+        .px_2()
+        .rounded(px(3.))
+        .cursor_pointer()
+        .text_color(rgb(if open { 0xffffff } else { ui::TEXT }))
+        .border_1()
+        .border_color(rgb(if open { ui::ACCENT } else { 0x3a3a3a }))
+        .bg(rgb(if open { 0x1d3d5e } else { 0x262626 }))
+        .hover(|this| this.bg(rgb(0x3a3a3a)))
+        .child("▤")
+        .child(tr("Output Log"))
+        .children(badge.map(|(color, count)| {
+            div()
+                .min_w(px(16.))
+                .h(px(14.))
+                .px_1()
+                .rounded_full()
+                .bg(rgb(color))
+                .text_color(rgb(0x111111))
+                .text_size(px(10.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(if count > 99 { "99+".to_owned() } else { count.to_string() })
+        }))
+        .tooltip(|window, cx| {
+            gpui_component::tooltip::Tooltip::new(tr("Click: open or close the Output Log drawer. Double-click: open it in its own window."))
+                .build(window, cx)
+        })
+        .on_click(|event, _, cx| OutputDrawer::on_button_click(event.click_count(), cx))
 }
