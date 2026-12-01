@@ -35,15 +35,29 @@ pub struct LogBuffer {
     /// Cresce a ogni riga aggiunta, anche quando le vecchie vengono scartate:
     /// la console lo usa per sapere se deve scorrere in fondo.
     revision: u64,
+    /// Avvisi ed errori arrivati dall'avvio (non calano con `clear`): il
+    /// pulsante dell'Output Log li confronta con quelli già visti.
+    warnings: u64,
+    errors: u64,
 }
 
 impl LogBuffer {
     pub fn push(&mut self, entry: LogEntry) {
+        match entry.level {
+            Level::Warn => self.warnings += 1,
+            Level::Error => self.errors += 1,
+            _ => {}
+        }
         if self.entries.len() == CAPACITY {
             self.entries.pop_front();
         }
         self.entries.push_back(entry);
         self.revision += 1;
+    }
+
+    /// `(avvisi, errori)` dall'avvio.
+    pub fn problem_counts(&self) -> (u64, u64) {
+        (self.warnings, self.errors)
     }
 
     pub fn push_game_line(&mut self, stream: Stream, raw: &str) {

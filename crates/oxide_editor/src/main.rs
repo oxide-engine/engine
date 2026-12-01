@@ -34,6 +34,7 @@ fn main() {
 
         let session = Session::init(cx);
         Panels::init(cx);
+        workspace::OutputDrawer::init(cx);
         let Some(main_hwnd) = Workspace::init(cx) else {
             eprintln!("impossibile aprire la finestra dell'editor");
             cx.quit();
