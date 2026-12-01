@@ -1,28 +1,39 @@
-//! Tiene la finestra di gioco allineata al pannello viewport dell'editor.
+//! Tiene la finestra di gioco allineata al pannello viewport dell'editor,
+//! anche quando il pannello passa da una finestra all'altra.
 
 use crate::brp::BrpClient;
 use gpui::{Bounds, Pixels};
-use oxide_protocol::ViewportBounds;
+use oxide_protocol::{ViewportAttach, ViewportBounds};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-/// Riceve i bounds a ogni layout e li inoltra al gioco da un thread dedicato,
-/// così il disegno dell'interfaccia non aspetta mai la rete.
+enum Message {
+    State(ViewportAttach),
+    /// Il gioco è stato riavviato: nuovo client, e lo stato va rimandato.
+    Client(Option<Arc<BrpClient>>),
+}
+
+/// Riceve lo stato voluto del viewport (finestra ospite, posizione,
+/// visibilità) e lo inoltra al gioco da un thread dedicato, così il disegno
+/// dell'interfaccia non aspetta mai la rete.
 #[derive(Clone)]
 pub struct ViewportSync {
-    last: Arc<Mutex<Option<ViewportBounds>>>,
-    sender: Sender<ViewportBounds>,
+    last: Arc<Mutex<Option<ViewportAttach>>>,
+    sender: Sender<Message>,
 }
 
 impl ViewportSync {
-    pub fn new(client: Arc<BrpClient>) -> Self {
-        let (sender, receiver) = mpsc::channel::<ViewportBounds>();
+    pub fn new() -> Self {
+        let (sender, receiver) = mpsc::channel::<Message>();
+        let last = Arc::new(Mutex::new(None::<ViewportAttach>));
+        let thread_last = last.clone();
         thread::Builder::new()
             .name("oxide-viewport-sync".into())
             .spawn(move || {
-                let mut pending: Option<ViewportBounds> = None;
+                let mut client: Option<Arc<BrpClient>> = None;
+                let mut pending: Option<ViewportAttach> = None;
                 loop {
                     // Con un invio fallito in sospeso (il gioco non è ancora
                     // pronto) si riprova a intervalli; altrimenti si aspetta.
@@ -31,30 +42,41 @@ impl ViewportSync {
                         None => receiver.recv().map_err(|_| RecvTimeoutError::Disconnected),
                     };
                     match received {
-                        Ok(bounds) => pending = Some(bounds),
+                        Ok(Message::State(state)) => pending = Some(state),
+                        Ok(Message::Client(new_client)) => {
+                            client = new_client;
+                            pending = *thread_last.lock().unwrap();
+                        }
                         Err(RecvTimeoutError::Timeout) => {}
                         Err(RecvTimeoutError::Disconnected) => return,
                     }
                     // Durante un resize arrivano molti valori: conta solo l'ultimo.
-                    while let Ok(bounds) = receiver.try_recv() {
-                        pending = Some(bounds);
+                    while let Ok(message) = receiver.try_recv() {
+                        match message {
+                            Message::State(state) => pending = Some(state),
+                            Message::Client(new_client) => {
+                                client = new_client;
+                                pending = *thread_last.lock().unwrap();
+                            }
+                        }
                     }
-                    if let Some(bounds) = pending
-                        && client.set_viewport_bounds(bounds).is_ok()
+                    if let (Some(state), Some(client)) = (pending, &client)
+                        && client.attach_viewport(state).is_ok()
                     {
                         pending = None;
                     }
                 }
             })
             .expect("impossibile avviare il thread del viewport");
-        Self {
-            last: Arc::new(Mutex::new(None)),
-            sender,
-        }
+        Self { last, sender }
     }
 
-    /// Da chiamare a ogni layout del pannello viewport.
-    pub fn update(&self, bounds: Bounds<Pixels>, scale_factor: f32) {
+    pub fn set_client(&self, client: Option<Arc<BrpClient>>) {
+        let _ = self.sender.send(Message::Client(client));
+    }
+
+    /// Da chiamare a ogni disegno del pannello viewport.
+    pub fn update(&self, parent_hwnd: isize, bounds: Bounds<Pixels>, scale_factor: f32, visible: bool) {
         let physical = |value: Pixels| (f32::from(value) * scale_factor).round();
         let bounds = ViewportBounds {
             x: physical(bounds.origin.x) as i32,
@@ -62,11 +84,28 @@ impl ViewportSync {
             width: physical(bounds.size.width).max(1.0) as u32,
             height: physical(bounds.size.height).max(1.0) as u32,
         };
+        self.send(ViewportAttach {
+            parent_hwnd,
+            bounds,
+            visible,
+        });
+    }
+
+    /// Nasconde la finestra di gioco lasciandola dov'è (scheda non visibile,
+    /// pannello chiuso).
+    pub fn hide(&self) {
+        let last = *self.last.lock().unwrap();
+        if let Some(state) = last {
+            self.send(ViewportAttach { visible: false, ..state });
+        }
+    }
+
+    fn send(&self, state: ViewportAttach) {
         let mut last = self.last.lock().unwrap();
-        if *last != Some(bounds) {
-            *last = Some(bounds);
+        if *last != Some(state) {
+            *last = Some(state);
             // Fallisce solo se il thread è morto: non c'è nulla da recuperare qui.
-            let _ = self.sender.send(bounds);
+            let _ = self.sender.send(Message::State(state));
         }
     }
 }
