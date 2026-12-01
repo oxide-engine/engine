@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 pub mod devloop;
+pub mod editor_control;
 
 /// Va incrementato a ogni modifica incompatibile dei messaggi.
 ///

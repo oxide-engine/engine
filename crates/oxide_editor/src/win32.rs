@@ -143,3 +143,79 @@ pub fn rescue_foreign_children(window: isize, rescue_to: isize) {
         }
     }
 }
+
+/// Cattura la finestra (anche se coperta, con il contenuto DirectX e le
+/// finestre figlie del gioco) e la salva in PNG. Restituisce la dimensione in
+/// pixel fisici. Va chiamata fuori dal thread UI: `PrintWindow` aspetta che la
+/// finestra si ridisegni.
+pub fn capture_png(window: isize, path: &std::path::Path) -> anyhow::Result<(u32, u32)> {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Graphics::Gdi::{
+        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleBitmap, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC,
+        DeleteObject, GetDC, GetDIBits, ReleaseDC, SelectObject,
+    };
+    use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow};
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+
+    /// `PW_RENDERFULLCONTENT`: include il contenuto composto da DirectX.
+    const PW_RENDERFULLCONTENT: u32 = 2;
+
+    let target = hwnd(window);
+    let mut rect = RECT::default();
+    // SAFETY: tutte le risorse GDI create qui vengono rilasciate prima di uscire.
+    let pixels = unsafe {
+        GetWindowRect(target, &mut rect)?;
+        let (width, height) = (rect.right - rect.left, rect.bottom - rect.top);
+        anyhow::ensure!(width > 0 && height > 0, "the window has no area");
+        let screen = GetDC(None);
+        let memory = CreateCompatibleDC(Some(screen));
+        let bitmap = CreateCompatibleBitmap(screen, width, height);
+        let previous = SelectObject(memory, bitmap.into());
+        let printed = PrintWindow(target, memory, PRINT_WINDOW_FLAGS(PW_RENDERFULLCONTENT)).as_bool();
+        let mut info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                // Negativo: righe dall'alto in basso.
+                biHeight: -height,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut pixels = vec![0u8; (width * height * 4) as usize];
+        SelectObject(memory, previous);
+        let lines = GetDIBits(
+            memory,
+            bitmap,
+            0,
+            height as u32,
+            Some(pixels.as_mut_ptr().cast()),
+            &mut info,
+            DIB_RGB_COLORS,
+        );
+        let _ = DeleteObject(bitmap.into());
+        let _ = DeleteDC(memory);
+        ReleaseDC(None, screen);
+        anyhow::ensure!(printed, "PrintWindow failed");
+        anyhow::ensure!(lines == height, "GetDIBits failed");
+        (width as u32, height as u32, pixels)
+    };
+    let (width, height, mut pixels) = pixels;
+    // BGRA → RGBA opaco.
+    for pixel in pixels.chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+        pixel[3] = 255;
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let file = std::io::BufWriter::new(std::fs::File::create(path)?);
+    let mut encoder = png::Encoder::new(file, width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.write_header()?.write_image_data(&pixels)?;
+    Ok((width, height))
+}

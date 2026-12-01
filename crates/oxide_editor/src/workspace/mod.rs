@@ -237,7 +237,12 @@ impl Workspace {
         self.windows.iter().find(|entry| entry.id == id)
     }
 
-    fn main_entry(&self) -> Option<&WindowEntry> {
+    /// Le finestre aperte, la principale per prima.
+    pub fn windows(&self) -> &[WindowEntry] {
+        &self.windows
+    }
+
+    pub(crate) fn main_entry(&self) -> Option<&WindowEntry> {
         self.windows.iter().find(|entry| entry.main)
     }
 
@@ -545,7 +550,7 @@ impl Workspace {
     }
 
     /// Sposta il pannello da una finestra all'altra, nel punto indicato.
-    fn dock_into(
+    pub(crate) fn dock_into(
         &mut self,
         panel: PanelKind,
         source: WindowId,
@@ -589,7 +594,7 @@ impl Workspace {
     }
 
     /// Stacca il pannello in una nuova finestra flottante sotto il cursore.
-    fn tear_off(this: &Entity<Self>, panel: PanelKind, source: WindowId, screen: (i32, i32), cx: &mut App) {
+    pub(crate) fn tear_off(this: &Entity<Self>, panel: PanelKind, source: WindowId, screen: (i32, i32), cx: &mut App) {
         let Some(from) = this.read(cx).entry(source).cloned() else { return };
         // Una finestra flottante con un solo pannello è già "staccata": la si sposta.
         if !from.main && area_panels(&from.area.read(cx)).len() == 1 {
@@ -722,7 +727,7 @@ fn default_layout(cx: &App) -> DockLayout {
 
 const PLACEMENTS: [DockPlacement; 4] = [DockPlacement::Center, DockPlacement::Left, DockPlacement::Right, DockPlacement::Bottom];
 
-fn area_panels(area: &DockArea) -> Vec<PanelId> {
+pub(crate) fn area_panels(area: &DockArea) -> Vec<PanelId> {
     PLACEMENTS
         .iter()
         .filter_map(|placement| area.layout(*placement))

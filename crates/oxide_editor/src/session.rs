@@ -584,6 +584,15 @@ impl Session {
         cx.notify();
     }
 
+    /// Il client BRP del gioco attuale, se il processo è partito.
+    pub fn client(&self) -> Option<Arc<BrpClient>> {
+        self.client.clone()
+    }
+
+    pub fn brp_port(&self) -> Option<u16> {
+        self.game.as_ref().map(|game| game.brp_port)
+    }
+
     pub fn display_name(&self, entity: u64) -> String {
         self.entities
             .iter()
