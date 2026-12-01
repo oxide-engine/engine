@@ -6,7 +6,11 @@
 use serde::{Deserialize, Serialize};
 
 /// Va incrementato a ogni modifica incompatibile dei messaggi.
-pub const PROTOCOL_VERSION: u32 = 1;
+///
+/// - 1: `oxide.hello`, `oxide.viewport.set_bounds`.
+/// - 2: aggancio a un HWND qualsiasi (finestre flottanti), visibilità del
+///   viewport, picking, selezione, gizmo, simulazione e scene.
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// Porta BRP (HTTP su localhost) usata quando l'editor non ne indica una.
 pub const DEFAULT_BRP_PORT: u16 = 15702;
@@ -16,8 +20,28 @@ pub mod methods {
     /// Nessun parametro. Risponde con [`super::Hello`].
     pub const HELLO: &str = "oxide.hello";
     /// Parametri: [`super::ViewportBounds`]. Sposta e ridimensiona la finestra
-    /// di gioco dentro la finestra dell'editor.
+    /// di gioco dentro la finestra che la ospita in quel momento.
     pub const VIEWPORT_SET_BOUNDS: &str = "oxide.viewport.set_bounds";
+    /// Parametri: [`super::ViewportAttach`]. Rende la finestra di gioco figlia
+    /// di `parent_hwnd` (se non lo è già), la posiziona e la mostra o nasconde.
+    /// Serve quando il viewport passa in una finestra flottante.
+    pub const VIEWPORT_ATTACH: &str = "oxide.viewport.attach";
+    /// Parametri: [`super::PickRequest`]. Raycast dalla camera dell'editor.
+    /// Risponde con [`super::PickResult`] e aggiorna la selezione del runtime.
+    pub const PICK: &str = "oxide.pick";
+    /// Parametri: [`super::Selection`]. La selezione decisa dall'editor.
+    pub const EDITOR_SELECT: &str = "oxide.editor.select";
+    /// Nessun parametro. Risponde con [`super::EditorPoll`]: quello che è
+    /// successo nel viewport (selezione, modifiche col gizmo) dall'ultima volta.
+    pub const EDITOR_POLL: &str = "oxide.editor.poll";
+    /// Parametri: [`super::GizmoMode`].
+    pub const GIZMO_SET_MODE: &str = "oxide.gizmo.set_mode";
+    /// Parametri: [`super::Simulation`]. Mette in pausa o riprende il tempo di gioco.
+    pub const SIMULATION_SET: &str = "oxide.simulation.set";
+    /// Parametri: [`super::ScenePath`]. Risponde con [`super::SceneSaved`].
+    pub const SCENE_SAVE: &str = "oxide.scene.save";
+    /// Parametri: [`super::ScenePath`]. Risponde con [`super::SceneLoaded`].
+    pub const SCENE_LOAD: &str = "oxide.scene.load";
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -26,13 +50,103 @@ pub struct Hello {
 }
 
 /// Rettangolo del viewport in pixel fisici, relativo all'area client della
-/// finestra dell'editor.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+/// finestra che lo ospita.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct ViewportBounds {
     pub x: i32,
     pub y: i32,
     pub width: u32,
     pub height: u32,
+}
+
+/// Dove deve stare la finestra di gioco.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ViewportAttach {
+    /// Finestra dell'editor (principale o flottante) che ospita il viewport.
+    pub parent_hwnd: isize,
+    pub bounds: ViewportBounds,
+    /// Falso quando qualcosa dell'editor deve comparire sopra il viewport
+    /// (trascinamenti, menu) o quando la scheda del viewport non è visibile.
+    pub visible: bool,
+}
+
+/// Coordinate in pixel fisici, relative all'angolo del viewport.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct PickRequest {
+    pub x: f32,
+    pub y: f32,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PickResult {
+    /// L'entità colpita, nel formato bit di `Entity` usato dal BRP.
+    pub entity: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct Selection {
+    pub entity: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum GizmoMode {
+    #[default]
+    Translate,
+    Rotate,
+    Scale,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Simulation {
+    pub paused: bool,
+}
+
+/// Un `Transform` in forma neutra, senza dipendere da Bevy.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct TransformData {
+    pub translation: [f32; 3],
+    /// Quaternione `[x, y, z, w]`.
+    pub rotation: [f32; 4],
+    pub scale: [f32; 3],
+}
+
+/// Una modifica fatta nel viewport (col gizmo), che l'editor registra nel
+/// suo log di comandi per poterla annullare.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct TransformEdit {
+    pub entity: u64,
+    pub before: TransformData,
+    pub after: TransformData,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct EditorPoll {
+    /// Cresce a ogni cambio di selezione fatto nel viewport.
+    pub selection_revision: u64,
+    pub selected: Option<u64>,
+    pub transform_edits: Vec<TransformEdit>,
+    pub gizmo_mode: GizmoMode,
+    pub paused: bool,
+    /// Cresce quando cambia l'insieme delle entità (spawn, despawn, gerarchia,
+    /// caricamento di una scena): l'editor allora rilegge l'outliner.
+    pub world_revision: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ScenePath {
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SceneSaved {
+    pub entities: usize,
+    /// Componenti non serializzabili, lasciati fuori dal file.
+    pub skipped_components: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SceneLoaded {
+    pub entities: usize,
 }
 
 /// Argomenti con cui l'editor avvia il processo di gioco.
@@ -97,5 +211,28 @@ mod tests {
     fn launch_args_ignore_unknown() {
         let parsed = LaunchArgs::parse(["--fullscreen".to_owned(), "--oxide-brp-port".to_owned(), "x".to_owned()]);
         assert_eq!(parsed, LaunchArgs::default());
+    }
+
+    #[test]
+    fn messages_round_trip_through_json() {
+        let attach = ViewportAttach {
+            parent_hwnd: 0x00ab_cdef,
+            bounds: ViewportBounds { x: 10, y: 20, width: 640, height: 480 },
+            visible: false,
+        };
+        let json = serde_json::to_value(attach).unwrap();
+        assert_eq!(serde_json::from_value::<ViewportAttach>(json).unwrap(), attach);
+
+        let poll = EditorPoll {
+            selected: Some(4_294_966_830),
+            transform_edits: vec![TransformEdit {
+                entity: 7,
+                before: TransformData { translation: [0.0; 3], rotation: [0.0, 0.0, 0.0, 1.0], scale: [1.0; 3] },
+                after: TransformData { translation: [1.0, 0.0, 0.0], rotation: [0.0, 0.0, 0.0, 1.0], scale: [1.0; 3] },
+            }],
+            ..EditorPoll::default()
+        };
+        let json = serde_json::to_string(&poll).unwrap();
+        assert_eq!(serde_json::from_str::<EditorPoll>(&json).unwrap(), poll);
     }
 }

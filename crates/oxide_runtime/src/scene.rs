@@ -1,0 +1,182 @@
+//! Salvataggio e caricamento delle scene.
+//!
+//! È l'unico punto dell'engine che conosce il formato: un `DynamicWorld` di
+//! Bevy (il vecchio `DynamicScene`, rinominato in Bevy 0.20) scritto in RON,
+//! con estensione `.scn.ron`. L'editor chiede solo "salva qui" e "carica da
+//! qui" attraverso `oxide.scene.save` e `oxide.scene.load`.
+//!
+//! Cosa entra in una scena: le entità con un `Transform` che non sono
+//! dell'editor ([`EditorOnly`]), con i loro componenti riflessi. Di Bevy si
+//! salvano solo i componenti che descrivono la scena (vedi
+//! [`BEVY_AUTHORING_COMPONENTS`]): il resto si ricostruisce da solo. I
+//! componenti che non si possono serializzare (per esempio gli handle di asset
+//! creati a runtime) restano fuori e vengono elencati.
+
+use bevy::ecs::entity::EntityHashMap;
+use bevy::prelude::*;
+use bevy::reflect::serde::TypedReflectSerializer;
+use bevy::reflect::{PartialReflect, TypeRegistry};
+use bevy::remote::BrpResult;
+use bevy::world_serialization::serde::WorldDeserializer;
+use bevy::world_serialization::{DynamicWorld, DynamicWorldBuilder};
+use oxide_protocol::{SceneLoaded, SceneSaved, ScenePath, methods};
+use oxide_remote::{EditorOnly, OxideRemotePlugin, internal_error, parse_params};
+use serde::de::DeserializeSeed;
+use serde_json::Value;
+use std::path::Path;
+
+/// Estensione dei file di scena.
+pub const SCENE_EXTENSION: &str = "scn.ron";
+
+pub(crate) fn register(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
+    plugin
+        .with_method(methods::SCENE_SAVE, save_method)
+        .with_method(methods::SCENE_LOAD, load_method)
+}
+
+fn save_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let request: ScenePath = parse_params(params)?;
+    let saved = save(world, Path::new(&request.path)).map_err(|err| internal_error(format!("{err:#}")))?;
+    serde_json::to_value(saved).map_err(|err| internal_error(err.to_string()))
+}
+
+fn load_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let request: ScenePath = parse_params(params)?;
+    let loaded = load(world, Path::new(&request.path)).map_err(|err| internal_error(format!("{err:#}")))?;
+    serde_json::to_value(loaded).map_err(|err| internal_error(err.to_string()))
+}
+
+/// Le entità che appartengono alla scena.
+fn scene_entities(world: &mut World) -> Vec<Entity> {
+    world
+        .query_filtered::<Entity, (With<Transform>, Without<EditorOnly>)>()
+        .iter(world)
+        .collect()
+}
+
+/// Serializza la scena corrente in RON.
+pub fn serialize(world: &mut World) -> Result<(String, SceneSaved), String> {
+    let entities = scene_entities(world);
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    let registry = registry.read();
+    let mut scene = DynamicWorldBuilder::from_world(world, &registry)
+        .deny_all_resources()
+        .extract_entities(entities.into_iter())
+        .build();
+
+    let mut skipped = Vec::new();
+    for entity in &mut scene.entities {
+        entity.components.retain(|component| {
+            if !is_authoring(component.reflect_type_path()) {
+                return false;
+            }
+            let keep = is_serializable(component.as_ref(), &registry);
+            if !keep {
+                let name = component.reflect_type_path().to_owned();
+                if !skipped.contains(&name) {
+                    skipped.push(name);
+                }
+            }
+            keep
+        });
+    }
+    skipped.sort();
+    let text = scene.serialize(&registry).map_err(|err| err.to_string())?;
+    Ok((
+        text,
+        SceneSaved {
+            entities: scene.entities.len(),
+            skipped_components: skipped,
+        },
+    ))
+}
+
+/// Dei componenti di Bevy si salvano solo quelli che descrivono la scena.
+/// Gli altri sono stato calcolato (frustum, cascate, entità visibili,
+/// parametri di rendering della camera) o arrivano da soli come componenti
+/// richiesti: salvarli scriverebbe uno stato vecchio che al caricamento
+/// confonde il rendering. I componenti del gioco e dell'engine si salvano tutti.
+const BEVY_AUTHORING_COMPONENTS: &[&str] = &[
+    "bevy_ecs::name::Name",
+    "bevy_ecs::hierarchy::ChildOf",
+    "bevy_transform::components::transform::Transform",
+    "bevy_camera::visibility::Visibility",
+    "bevy_camera::components::Camera3d",
+    "bevy_camera::components::Camera2d",
+    "bevy_camera::projection::Projection",
+    "bevy_light::directional_light::DirectionalLight",
+    "bevy_light::point_light::PointLight",
+    "bevy_light::spot_light::SpotLight",
+    "bevy_light::cascade::CascadeShadowConfig",
+];
+
+fn is_authoring(type_path: &str) -> bool {
+    !type_path.starts_with("bevy_") || BEVY_AUTHORING_COMPONENTS.contains(&type_path)
+}
+
+fn is_serializable(component: &dyn PartialReflect, registry: &TypeRegistry) -> bool {
+    ron::to_string(&TypedReflectSerializer::new(component, registry)).is_ok()
+}
+
+pub fn save(world: &mut World, path: &Path) -> Result<SceneSaved, String> {
+    let (text, saved) = serialize(world)?;
+    if let Some(dir) = path.parent()
+        && !dir.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(dir).map_err(|err| format!("{}: {err}", dir.display()))?;
+    }
+    std::fs::write(path, text).map_err(|err| format!("{}: {err}", path.display()))?;
+    info!("scena salvata in {} ({} entità)", path.display(), saved.entities);
+    Ok(saved)
+}
+
+/// Legge una scena da testo RON.
+pub fn deserialize(world: &World, text: &str) -> Result<DynamicWorld, String> {
+    let registry = world.resource::<AppTypeRegistry>().read();
+    let mut asset_server = world.get_resource::<AssetServer>().cloned();
+    let mut no_assets = NoAssets;
+    let load_from_path: &mut dyn bevy::asset::LoadFromPath = match asset_server.as_mut() {
+        Some(server) => server,
+        None => &mut no_assets,
+    };
+    let mut deserializer = ron::de::Deserializer::from_str(text).map_err(|err| err.to_string())?;
+    WorldDeserializer {
+        type_registry: &registry,
+        load_from_path,
+    }
+    .deserialize(&mut deserializer)
+    .map_err(|err| err.to_string())
+}
+
+/// Sostituisce la scena corrente con quella nel file.
+pub fn load(world: &mut World, path: &Path) -> Result<SceneLoaded, String> {
+    let text = std::fs::read_to_string(path).map_err(|err| format!("{}: {err}", path.display()))?;
+    let scene = deserialize(world, &text)?;
+    for entity in scene_entities(world) {
+        // Le figlie possono essere già sparite con il genitore.
+        if let Ok(entity) = world.get_entity_mut(entity) {
+            entity.despawn();
+        }
+    }
+    let mut entity_map = EntityHashMap::default();
+    scene
+        .write_to_world(world, &mut entity_map)
+        .map_err(|err| err.to_string())?;
+    info!("scena caricata da {} ({} entità)", path.display(), scene.entities.len());
+    Ok(SceneLoaded {
+        entities: scene.entities.len(),
+    })
+}
+
+/// Senza `AssetServer` (nei test) gli handle per percorso non si possono creare.
+struct NoAssets;
+
+impl bevy::asset::LoadFromPath for NoAssets {
+    fn load_from_path_erased(
+        &mut self,
+        _type_id: std::any::TypeId,
+        path: bevy::asset::AssetPath<'static>,
+    ) -> bevy::asset::UntypedHandle {
+        panic!("la scena chiede l'asset {path}, ma non c'è un AssetServer")
+    }
+}

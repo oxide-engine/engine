@@ -2,49 +2,93 @@
 //!
 //! Espone il Bevy Remote Protocol su HTTP locale, aggiunge i metodi `oxide.*`
 //! e, quando il gioco è avviato dall'editor, aggancia la finestra di gioco
-//! come finestra figlia dentro quella dell'editor.
+//! come finestra figlia di una finestra dell'editor. In quel caso attiva anche
+//! gli strumenti dell'editor che vivono nel mondo di gioco (vedi [`editor`]).
 
 use bevy::ecs::system::NonSendMarker;
 use bevy::prelude::*;
 use bevy::remote::http::RemoteHttpPlugin;
 use bevy::remote::{BrpError, BrpResult, RemotePlugin, error_codes};
 use bevy::window::{PrimaryWindow, RawHandleWrapper};
-use oxide_protocol::{DEFAULT_BRP_PORT, Hello, LaunchArgs, PROTOCOL_VERSION, ViewportBounds, methods};
+use oxide_protocol::{
+    DEFAULT_BRP_PORT, Hello, LaunchArgs, PROTOCOL_VERSION, ViewportAttach, ViewportBounds, methods,
+};
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+pub mod editor;
 mod host_window;
 
+pub use editor::EditorOnly;
+
+type MethodRegistration = Box<dyn FnOnce(RemotePlugin) -> RemotePlugin + Send + Sync>;
+
 pub struct OxideRemotePlugin {
-    pub launch: LaunchArgs,
+    launch: LaunchArgs,
+    /// Metodi `oxide.*` aggiunti da altri crate del runtime (per esempio le scene).
+    extra_methods: std::sync::Mutex<Vec<MethodRegistration>>,
+}
+
+impl OxideRemotePlugin {
+    pub fn new(launch: LaunchArgs) -> Self {
+        Self {
+            launch,
+            extra_methods: std::sync::Mutex::new(Vec::new()),
+        }
+    }
+
+    /// Aggiunge un metodo BRP eseguito sul mondo principale.
+    pub fn with_method<M: 'static>(
+        self,
+        name: &'static str,
+        handler: impl IntoSystem<In<Option<Value>>, BrpResult, M> + Send + Sync + 'static,
+    ) -> Self {
+        self.extra_methods
+            .lock()
+            .unwrap()
+            .push(Box::new(move |plugin: RemotePlugin| plugin.with_method_main(name, handler)));
+        self
+    }
 }
 
 /// Presente solo quando il gioco gira dentro l'editor.
 #[derive(Resource)]
 struct EditorHost {
+    /// La finestra dell'editor che deve ospitare il gioco.
     parent_hwnd: isize,
-    attached: bool,
+    /// La finestra a cui il gioco è agganciato davvero, se lo è.
+    attached_to: Option<isize>,
     /// Ultimi bounds chiesti dall'editor; possono arrivare prima dell'aggancio.
     bounds: Option<ViewportBounds>,
+    visible: bool,
+    /// Lo stato già applicato alla finestra nativa, per non ripetere chiamate Win32.
+    applied: Option<(ViewportBounds, bool)>,
 }
 
 impl Plugin for OxideRemotePlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(
-            RemotePlugin::default()
-                .with_method_main(methods::HELLO, hello)
-                .with_method_main(methods::VIEWPORT_SET_BOUNDS, set_viewport_bounds),
-        )
-        .add_plugins(
+        let mut remote = RemotePlugin::default()
+            .with_method_main(methods::HELLO, hello)
+            .with_method_main(methods::VIEWPORT_SET_BOUNDS, set_viewport_bounds)
+            .with_method_main(methods::VIEWPORT_ATTACH, attach_viewport);
+        remote = editor::register_methods(remote);
+        for register in self.extra_methods.lock().unwrap().drain(..) {
+            remote = register(remote);
+        }
+        app.add_plugins(remote).add_plugins(
             RemoteHttpPlugin::default().with_port(self.launch.brp_port.unwrap_or(DEFAULT_BRP_PORT)),
         );
 
         if let Some(parent_hwnd) = self.launch.parent_hwnd {
             app.insert_resource(EditorHost {
                 parent_hwnd,
-                attached: false,
+                attached_to: None,
                 bounds: None,
+                visible: true,
+                applied: None,
             })
-            .add_systems(Update, attach_to_editor);
+            .add_systems(Update, sync_host_window)
+            .add_plugins(editor::EditorToolsPlugin);
         }
     }
 }
@@ -56,33 +100,13 @@ fn hello(In(_): In<Option<Value>>) -> BrpResult {
     .expect("Hello è sempre serializzabile"))
 }
 
-fn set_viewport_bounds(
-    In(params): In<Option<Value>>,
-    host: Option<ResMut<EditorHost>>,
-    window: Query<&RawHandleWrapper, With<PrimaryWindow>>,
-) -> BrpResult {
-    let bounds: ViewportBounds = params
-        .ok_or_else(|| invalid_params("mancano i parametri"))
-        .and_then(|value| serde_json::from_value(value).map_err(|err| invalid_params(err.to_string())))?;
-
-    let Some(mut host) = host else {
-        return Err(BrpError {
-            code: error_codes::INTERNAL_ERROR,
-            message: "il gioco non è stato avviato dall'editor".to_owned(),
-            data: None,
-        });
-    };
-    host.bounds = Some(bounds);
-    if host.attached
-        && let Ok(handle) = window.single()
-        && let Some(hwnd) = host_window::hwnd_of(handle)
-    {
-        host_window::set_bounds(hwnd, bounds);
-    }
-    Ok(Value::Null)
+/// Legge i parametri di un metodo BRP.
+pub fn parse_params<T: DeserializeOwned>(params: Option<Value>) -> Result<T, BrpError> {
+    let value = params.ok_or_else(|| invalid_params("mancano i parametri"))?;
+    serde_json::from_value(value).map_err(|err| invalid_params(err.to_string()))
 }
 
-fn invalid_params(message: impl Into<String>) -> BrpError {
+pub fn invalid_params(message: impl Into<String>) -> BrpError {
     BrpError {
         code: error_codes::INVALID_PARAMS,
         message: message.into(),
@@ -90,10 +114,38 @@ fn invalid_params(message: impl Into<String>) -> BrpError {
     }
 }
 
-/// Appena la finestra nativa esiste la rende figlia della finestra dell'editor,
-/// poi ne mantiene lo stile. `NonSendMarker` tiene il sistema sul thread che
+pub fn internal_error(message: impl Into<String>) -> BrpError {
+    BrpError {
+        code: error_codes::INTERNAL_ERROR,
+        message: message.into(),
+        data: None,
+    }
+}
+
+fn not_hosted() -> BrpError {
+    internal_error("il gioco non è stato avviato dall'editor")
+}
+
+fn set_viewport_bounds(In(params): In<Option<Value>>, host: Option<ResMut<EditorHost>>) -> BrpResult {
+    let bounds: ViewportBounds = parse_params(params)?;
+    let mut host = host.ok_or_else(not_hosted)?;
+    host.bounds = Some(bounds);
+    Ok(Value::Null)
+}
+
+fn attach_viewport(In(params): In<Option<Value>>, host: Option<ResMut<EditorHost>>) -> BrpResult {
+    let attach: ViewportAttach = parse_params(params)?;
+    let mut host = host.ok_or_else(not_hosted)?;
+    host.parent_hwnd = attach.parent_hwnd;
+    host.bounds = Some(attach.bounds);
+    host.visible = attach.visible;
+    Ok(Value::Null)
+}
+
+/// Tiene la finestra nativa allineata a quanto chiesto dall'editor: genitore,
+/// posizione, visibilità. `NonSendMarker` tiene il sistema sul thread che
 /// possiede la finestra.
-fn attach_to_editor(
+fn sync_host_window(
     mut host: ResMut<EditorHost>,
     mut window: Query<(&RawHandleWrapper, &mut Window), With<PrimaryWindow>>,
     _main_thread: NonSendMarker,
@@ -104,24 +156,43 @@ fn attach_to_editor(
     let Some(hwnd) = host_window::hwnd_of(handle) else {
         return;
     };
-    if host.attached {
-        host_window::ensure_child_style(hwnd);
-        return;
-    }
-    match host_window::attach(hwnd, host.parent_hwnd) {
-        Ok(()) => {
-            if let Some(bounds) = host.bounds {
-                host_window::set_bounds(hwnd, bounds);
+
+    let parent = host.parent_hwnd;
+    if host.attached_to != Some(parent) || host_window::current_parent(hwnd) != Some(parent) {
+        let first_time = host.attached_to.is_none();
+        match host_window::attach(hwnd, parent) {
+            Ok(()) => {
+                host.attached_to = Some(parent);
+                host.applied = None;
+                window.visible = true;
+                info!("finestra di gioco agganciata alla finestra dell'editor {parent:#x}");
             }
-            window.visible = true;
-            host.attached = true;
-            info!("finestra di gioco agganciata all'editor");
-        }
-        Err(err) => {
-            // Senza editor non c'è nessuno a cui mostrarsi: meglio uscire che
-            // restare un processo invisibile.
-            error!("impossibile agganciare la finestra all'editor: {err}");
-            std::process::exit(1);
+            Err(err) if first_time => {
+                // Senza editor non c'è nessuno a cui mostrarsi: meglio uscire che
+                // restare un processo invisibile.
+                error!("impossibile agganciare la finestra all'editor: {err}");
+                std::process::exit(1);
+            }
+            Err(err) => {
+                // La finestra flottante può essere già chiusa: si resta dove si
+                // è e si aspetta il prossimo `attach`.
+                warn!("riaggancio a {parent:#x} fallito: {err}");
+                host.parent_hwnd = host.attached_to.unwrap_or(parent);
+                return;
+            }
         }
     }
+
+    host_window::ensure_child_style(hwnd);
+    let Some(bounds) = host.bounds else {
+        return;
+    };
+    let wanted = (bounds, host.visible);
+    if host.applied != Some(wanted) {
+        host_window::set_bounds(hwnd, bounds);
+        host.applied = Some(wanted);
+    }
+    // winit può rimostrare la finestra quando cambia stato: lo si riapplica
+    // ogni frame, costa una chiamata.
+    host_window::set_shown(hwnd, host.visible);
 }

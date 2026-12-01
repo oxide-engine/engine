@@ -1,14 +1,14 @@
-//! Win32: finestra di gioco come figlia della finestra dell'editor.
+//! Win32: finestra di gioco come figlia di una finestra dell'editor.
 
 use bevy::window::RawHandleWrapper;
-use raw_window_handle::RawWindowHandle;
 use oxide_protocol::ViewportBounds;
+use raw_window_handle::RawWindowHandle;
 use std::ffi::c_void;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GWL_STYLE, GetWindowLongPtrW, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_NOZORDER, SetParent,
-    SetWindowLongPtrW, SetWindowPos, WS_CAPTION, WS_CHILD, WS_CLIPSIBLINGS, WS_POPUP, WS_THICKFRAME,
+    GWL_STYLE, GetParent, GetWindowLongPtrW, IsWindow, IsWindowVisible, SW_HIDE, SW_SHOWNA, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetParent, SetWindowLongPtrW,
+    SetWindowPos, ShowWindow, WS_CAPTION, WS_CHILD, WS_CLIPSIBLINGS, WS_POPUP, WS_THICKFRAME,
 };
 
 pub fn hwnd_of(handle: &RawHandleWrapper) -> Option<isize> {
@@ -22,12 +22,25 @@ fn hwnd(raw: isize) -> HWND {
     HWND(raw as *mut c_void)
 }
 
+/// Rende `child` figlia di `parent`. Si può richiamare per spostarla in
+/// un'altra finestra (per esempio una finestra flottante dell'editor).
 pub fn attach(child: isize, parent: isize) -> windows::core::Result<()> {
     // SAFETY: `child` è la finestra viva di questo processo; `parent` arriva
-    // dall'editor e, se non è più valido, SetParent fallisce senza altri effetti.
-    unsafe { SetParent(hwnd(child), Some(hwnd(parent)))? };
+    // dall'editor e, se non è più valido, le chiamate falliscono senza altri effetti.
+    unsafe {
+        if !IsWindow(Some(hwnd(parent))).as_bool() {
+            return Err(windows::core::Error::from_win32());
+        }
+        SetParent(hwnd(child), Some(hwnd(parent)))?;
+    }
     ensure_child_style(child);
     Ok(())
+}
+
+/// La finestra a cui `child` è agganciata ora, se c'è.
+pub fn current_parent(child: isize) -> Option<isize> {
+    // SAFETY: `child` è la finestra viva di questo processo.
+    unsafe { GetParent(hwnd(child)).ok().map(|parent| parent.0 as isize) }
 }
 
 /// winit ricalcola lo stile della finestra a ogni cambio di stato (per esempio
@@ -65,5 +78,16 @@ pub fn set_bounds(child: isize, bounds: ViewportBounds) {
     };
     if let Err(err) = result {
         bevy::log::warn!("SetWindowPos sul viewport fallita: {err}");
+    }
+}
+
+/// Mostra o nasconde la finestra nativa senza passare da winit: così Bevy
+/// continua a girare e a rispondere al BRP anche mentre è nascosta.
+pub fn set_shown(child: isize, shown: bool) {
+    // SAFETY: `child` è la finestra viva di questo processo.
+    unsafe {
+        if IsWindowVisible(hwnd(child)).as_bool() != shown {
+            let _ = ShowWindow(hwnd(child), if shown { SW_SHOWNA } else { SW_HIDE });
+        }
     }
 }

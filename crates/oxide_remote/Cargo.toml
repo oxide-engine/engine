@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 bevy = { workspace = true, features = ["bevy_remote"] }
 oxide_protocol.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 raw-window-handle = "0.6"
 windows = { workspace = true, features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
