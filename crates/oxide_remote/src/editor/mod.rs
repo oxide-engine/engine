@@ -107,7 +107,7 @@ pub fn register_methods(remote: RemotePlugin) -> RemotePlugin {
 }
 
 fn editor_state(state: Option<ResMut<EditorState>>) -> Result<ResMut<EditorState>, bevy::remote::BrpError> {
-    state.ok_or_else(|| crate::internal_error("strumenti dell'editor non attivi"))
+    state.ok_or_else(|| crate::internal_error("editor tools are not active"))
 }
 
 fn to_json(value: impl serde::Serialize) -> BrpResult {

@@ -44,7 +44,7 @@ impl GameProcess {
     /// Avvia il gioco agganciato a `parent_hwnd`. Ogni riga che scrive arriva
     /// su `output`, da due thread dedicati.
     pub fn spawn(executable: &Path, parent_hwnd: isize, output: Sender<OutputLine>) -> Result<Self> {
-        let job = KillOnCloseJob::new().context("creazione del job object")?;
+        let job = KillOnCloseJob::new().context("cannot create the job object")?;
         let brp_port = free_local_port()?;
         let launch = LaunchArgs {
             parent_hwnd: Some(parent_hwnd),
@@ -59,10 +59,10 @@ impl GameProcess {
             .env("NO_COLOR", "1")
             .creation_flags(CREATE_NO_WINDOW)
             .spawn()
-            .with_context(|| format!("impossibile avviare {}", executable.display()))?;
+            .with_context(|| format!("cannot start {}", executable.display()))?;
         if let Err(err) = job.assign(&child) {
             let _ = child.kill();
-            return Err(err).context("assegnazione del gioco al job object");
+            return Err(err).context("cannot assign the game to its job object");
         }
         if let Some(stdout) = child.stdout.take() {
             forward_lines(stdout, Stream::Stdout, output.clone());
@@ -153,7 +153,7 @@ pub fn default_game_executable() -> Result<PathBuf> {
         return Ok(PathBuf::from(path));
     }
     let editor = std::env::current_exe()?;
-    let dir = editor.parent().context("l'editor non ha una cartella")?;
+    let dir = editor.parent().context("the editor executable has no folder")?;
     Ok(dir.join("sandbox.exe"))
 }
 

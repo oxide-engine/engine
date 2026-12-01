@@ -1,5 +1,6 @@
 //! Outliner: la gerarchia delle entità (genitori e figli di Bevy, da `ChildOf`).
 
+use crate::i18n::{tr, trf};
 use super::{PanelKind, bounds_tracker, panel_presentation};
 use crate::brp::{EntityRow, entity_label};
 use crate::session::Session;
@@ -95,7 +96,8 @@ impl Render for OutlinerPanel {
                 .id(("outliner-row", id))
                 .flex()
                 .items_center()
-                .h(px(22.))
+                .min_h(px(22.))
+                .py(px(2.))
                 .pl(px(6. + row.depth as f32 * 14.))
                 .pr_2()
                 .text_sm()
@@ -147,9 +149,9 @@ impl Render for OutlinerPanel {
                     .border_color(rgb(ui::BORDER))
                     .text_xs()
                     .text_color(rgb(ui::TEXT_DIM))
-                    .child("Etichetta")
+                    .child(tr("Item Label"))
                     .child(div().flex_1())
-                    .child(format!("{count} entità")),
+                    .child(trf("{count} entities", &[("count", &count)])),
             )
             .child(
                 div()

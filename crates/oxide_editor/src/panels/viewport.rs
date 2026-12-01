@@ -6,6 +6,7 @@
 //! un trascinamento di schede o con un menu aperto, la finestra di gioco si
 //! nasconde e al suo posto resta un segnaposto.
 
+use crate::i18n::tr;
 use super::{PanelKind, bounds_tracker, panel_presentation};
 use crate::session::Session;
 use crate::ui;
@@ -41,7 +42,7 @@ impl ViewportPanel {
 
         let mode_button = |id: &'static str, label: &'static str, button_mode: GizmoMode| {
             let session = session.clone();
-            ui::tool_button(id, label, mode == button_mode, move |_, _, cx| {
+            ui::tool_button(id, tr(label), mode == button_mode, move |_, _, cx| {
                 session.update(cx, |session, cx| session.set_gizmo_mode(button_mode, cx));
             })
         };
@@ -57,14 +58,14 @@ impl ViewportPanel {
             .border_color(rgb(ui::BORDER))
             .child({
                 let session = session.clone();
-                ui::tool_button("play", if paused { "▶ Play" } else { "⏸ Pausa" }, !paused, move |_, _, cx| {
+                ui::tool_button("play", if paused { tr("▶ Play") } else { tr("⏸ Pause") }, !paused, move |_, _, cx| {
                     session.update(cx, |session, cx| session.set_paused(!paused, cx));
                 })
             })
             .child(div().w(px(8.)))
-            .child(mode_button("gizmo-move", "Sposta (W)", GizmoMode::Translate))
-            .child(mode_button("gizmo-rotate", "Ruota (E)", GizmoMode::Rotate))
-            .child(mode_button("gizmo-scale", "Scala (R)", GizmoMode::Scale))
+            .child(mode_button("gizmo-move", "Move (W)", GizmoMode::Translate))
+            .child(mode_button("gizmo-rotate", "Rotate (E)", GizmoMode::Rotate))
+            .child(mode_button("gizmo-scale", "Scale (R)", GizmoMode::Scale))
             .child(div().flex_1())
             .child(
                 div()
@@ -80,7 +81,7 @@ impl ViewportPanel {
             )
             .child({
                 let session = session.clone();
-                ui::tool_button("restart", "Riavvia gioco", false, move |_, _, cx| {
+                ui::tool_button("restart", tr("Restart Game"), false, move |_, _, cx| {
                     session.update(cx, |session, cx| session.restart(cx));
                 })
             })
@@ -120,7 +121,7 @@ impl Render for ViewportPanel {
         let placeholder: SharedString = if !connected {
             session.read(cx).state.label()
         } else if blocked {
-            "Viewport in pausa mentre l'editor mostra qualcosa sopra".into()
+            tr("Viewport paused while the editor shows something on top")
         } else {
             "".into()
         };

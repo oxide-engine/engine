@@ -1,6 +1,7 @@
 //! Comandi dell'editor, con le loro scorciatoie. I menu li invocano come
 //! azioni, così menu e tastiera passano dallo stesso codice.
 
+use crate::i18n::tr;
 use crate::session::Session;
 use crate::workspace::Workspace;
 use gpui::{App, KeyBinding, PathPromptOptions, actions};
@@ -8,7 +9,7 @@ use std::path::PathBuf;
 
 actions!(
     oxide_editor,
-    [Undo, Redo, OpenScene, SaveScene, SaveSceneAs, ResetLayout, RestartGame, TogglePlay, Quit]
+    [Undo, Redo, OpenScene, SaveScene, SaveSceneAs, ResetLayout, RestartGame, TogglePlay, OpenPreferences, Quit]
 );
 
 pub fn init(cx: &mut App) {
@@ -36,6 +37,7 @@ pub fn init(cx: &mut App) {
         cx.quit();
     });
     cx.on_action(|_: &OpenScene, cx| open_scene(cx));
+    cx.on_action(|_: &OpenPreferences, cx| crate::preferences::open(cx));
     cx.on_action(|_: &SaveScene, cx| {
         let path = Session::global(cx).read(cx).scene_path.clone();
         match path {
@@ -62,7 +64,7 @@ fn open_scene(cx: &mut App) {
         files: true,
         directories: false,
         multiple: false,
-        prompt: Some("Apri scena".into()),
+        prompt: Some(tr("Open Scene")),
     });
     let session = Session::global(cx);
     cx.spawn(async move |cx| {
@@ -78,7 +80,7 @@ fn open_scene(cx: &mut App) {
 fn save_scene_as(cx: &mut App) {
     let dir = scenes_dir(cx);
     let _ = std::fs::create_dir_all(&dir);
-    let receiver = cx.prompt_for_new_path(&dir, Some("scena.scn.ron"));
+    let receiver = cx.prompt_for_new_path(&dir, Some("scene.scn.ron"));
     let session = Session::global(cx);
     cx.spawn(async move |cx| {
         if let Ok(Ok(Some(path))) = receiver.await {

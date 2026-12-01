@@ -6,6 +6,7 @@
 //! Ogni modifica passa da [`Session::edit_field`], che la scrive nel gioco e la
 //! registra per l'annulla.
 
+use crate::i18n::{tr, trf};
 use super::{PanelKind, bounds_tracker, panel_presentation};
 use crate::brp;
 use crate::reflect::{self, Field, FieldKind, Schema};
@@ -171,12 +172,13 @@ impl DetailsPanel {
             entity,
             component: component.to_owned(),
             path: field.path.clone(),
-            label: format!("{} › {}", short(component), if field.label.is_empty() { "valore" } else { &field.label }),
+            label: format!("{} › {}", short(component), if field.label.is_empty() { "value" } else { &field.label }),
             raw: field.raw.clone(),
             slot,
             text,
         };
         let label = field.label.clone();
+        let value_label = tr("value").to_string();
 
         let editor: AnyElement = match &field.kind {
             FieldKind::Float(value) => {
@@ -306,7 +308,7 @@ impl DetailsPanel {
             .items_center()
             .min_h(px(24.))
             .pr_2()
-            .child(row_label(if label.is_empty() { "valore" } else { &label }, depth))
+            .child(row_label(if label.is_empty() { &value_label } else { &label }, depth))
             .child(div().flex().flex_1().min_w(px(0.)).child(editor))
             .into_any_element()
     }
@@ -399,10 +401,10 @@ impl Render for DetailsPanel {
         let mut body = div().flex().flex_col();
         match (selected, details) {
             (None, _) => {
-                body = body.child(empty_message("Seleziona un'entità nell'Outliner o nel Viewport."));
+                body = body.child(empty_message(tr("Select an entity in the Outliner or in the Viewport.")));
             }
             (Some(_), None) => {
-                body = body.child(empty_message("Lettura dei componenti…"));
+                body = body.child(empty_message(tr("Reading components…")));
             }
             (Some(entity), Some(components)) => {
                 let mut values = components.values;
@@ -424,7 +426,7 @@ impl Render for DetailsPanel {
                             .py_2()
                             .text_xs()
                             .text_color(rgb(ui::TEXT_DIM))
-                            .child(format!("Non leggibili via BRP: {}", names.join(", "))),
+                            .child(trf("Not readable over BRP: {names}", &[("names", &names.join(", "))])),
                     );
                 }
             }
@@ -449,7 +451,7 @@ impl Render for DetailsPanel {
                     .border_b_1()
                     .border_color(rgb(ui::BORDER))
                     .text_sm()
-                    .child(name.unwrap_or_else(|| "Nessuna selezione".to_owned())),
+                    .child(name.unwrap_or_else(|| tr("Nothing selected").to_string())),
             )
             .child(
                 div()
@@ -476,7 +478,7 @@ impl DetailsPanel {
         // `collapsed` contiene le sezioni il cui stato è stato invertito a mano.
         let collapsed = derived != self.collapsed.contains(component);
         let title = if derived {
-            format!("{} (calcolato)", short(component))
+            trf("{name} (computed)", &[("name", &short(component))])
         } else {
             short(component).to_owned()
         };
@@ -528,7 +530,7 @@ fn read_only(field: Field) -> Field {
     Field { kind, ..field }
 }
 
-fn empty_message(text: &'static str) -> impl IntoElement {
+fn empty_message(text: SharedString) -> impl IntoElement {
     div().p_3().text_sm().text_color(rgb(ui::TEXT_DIM)).child(text)
 }
 

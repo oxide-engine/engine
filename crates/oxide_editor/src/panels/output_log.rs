@@ -1,5 +1,6 @@
 //! Output Log: l'output del processo di gioco e i messaggi dell'editor.
 
+use crate::i18n::{tr, trf};
 use super::{PanelKind, bounds_tracker, panel_presentation};
 use crate::log::{Level, Source};
 use crate::session::Session;
@@ -70,7 +71,7 @@ impl Render for OutputLogPanel {
         let session = Session::global(cx);
 
         let filter = |id: &'static str, label: &'static str, level: Level, current: Level| {
-            ui::tool_button(id, label, current == level, {
+            ui::tool_button(id, tr(label), current == level, {
                 let this = cx.entity();
                 move |_, _, cx| this.update(cx, |this, cx| {
                     this.min_level = level;
@@ -102,9 +103,9 @@ impl Render for OutputLogPanel {
                         div()
                             .id(("log-line", offset))
                             .px_2()
-                            .h(px(18.))
+                            .h(gpui::rems(1.15))
                             .text_xs()
-                            .font_family("Consolas")
+                            .font_family(crate::settings::MONO_FONT)
                             .text_color(rgb(color))
                             .whitespace_nowrap()
                             .overflow_hidden()
@@ -136,19 +137,19 @@ impl Render for OutputLogPanel {
                     .bg(rgb(ui::HEADER_BG))
                     .border_b_1()
                     .border_color(rgb(ui::BORDER))
-                    .child(filter("log-all", "Tutto", Level::Trace, self.min_level))
+                    .child(filter("log-all", "All", Level::Trace, self.min_level))
                     .child(filter("log-info", "Info+", Level::Info, self.min_level))
-                    .child(filter("log-warn", "Avvisi+", Level::Warn, self.min_level))
-                    .child(filter("log-error", "Errori", Level::Error, self.min_level))
+                    .child(filter("log-warn", "Warnings+", Level::Warn, self.min_level))
+                    .child(filter("log-error", "Errors", Level::Error, self.min_level))
                     .child(div().w(px(8.)))
-                    .child(ui::tool_button("log-editor", "Messaggi editor", self.show_editor, {
+                    .child(ui::tool_button("log-editor", tr("Editor messages"), self.show_editor, {
                         let this = cx.entity();
                         move |_, _, cx| this.update(cx, |this, cx| {
                             this.show_editor = !this.show_editor;
                             cx.notify();
                         })
                     }))
-                    .child(ui::tool_button("log-follow", "Segui", self.follow, {
+                    .child(ui::tool_button("log-follow", tr("Follow"), self.follow, {
                         let this = cx.entity();
                         move |_, _, cx| this.update(cx, |this, cx| {
                             this.follow = !this.follow;
@@ -156,8 +157,8 @@ impl Render for OutputLogPanel {
                         })
                     }))
                     .child(div().flex_1())
-                    .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(format!("{count} righe")))
-                    .child(ui::tool_button("log-clear", "Pulisci", false, move |_, _, cx| {
+                    .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(trf("{count} lines", &[("count", &count)])))
+                    .child(ui::tool_button("log-clear", tr("Clear"), false, move |_, _, cx| {
                         session.update(cx, |session, cx| session.clear_log(cx));
                     })),
             )

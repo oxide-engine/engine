@@ -100,7 +100,7 @@ mod tests {
 
     fn edit(path: &str, before: Value, after: Value) -> Edit {
         Edit {
-            label: "Modifica".into(),
+            label: "Edit".into(),
             entity: 1,
             component: "T".into(),
             path: path.into(),

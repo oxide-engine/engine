@@ -135,7 +135,7 @@ impl TabGroupRenderer for OxideTabs {
 
         for (ix, panel) in group.panels().iter().enumerate() {
             let id = panel.panel_id(cx);
-            let title = Panels::kind_of(id, cx).map(PanelKind::title).unwrap_or("Pannello");
+            let title = crate::i18n::tr(Panels::kind_of(id, cx).map(PanelKind::title).unwrap_or("Panel"));
             let selected = ix == active;
             let closable = group.is_panel_closable(id, cx);
             // L'ultima scheda di una finestra flottante chiude la finestra.
@@ -181,7 +181,7 @@ impl TabGroupRenderer for OxideTabs {
                 .text_sm()
                 .text_color(rgb(if selected { 0xffffff } else { 0x9a9a9a }))
                 .child(tab_shape(selected))
-                .child(div().relative().child(title))
+                .child(div().relative().child(title.clone()))
                 .child(close)
                 .on_click({
                     let group = group.clone();
@@ -193,7 +193,7 @@ impl TabGroupRenderer for OxideTabs {
                     cx.stop_propagation();
                     drag.set_drag_offset(offset);
                     drag.set_preview_size(gpui::size(px(160.), px(TAB_HEIGHT)));
-                    cx.new(|_| TabPreview { title })
+                    cx.new(|_| TabPreview { title: title.clone() })
                 });
             }
             if droppable {
@@ -285,7 +285,7 @@ fn card_path(bounds: Bounds<Pixels>) -> Option<gpui::Path> {
 
 /// Quello che segue il cursore mentre si trascina una scheda.
 struct TabPreview {
-    title: &'static str,
+    title: gpui::SharedString,
 }
 
 impl Render for TabPreview {
@@ -301,7 +301,7 @@ impl Render for TabPreview {
             .text_color(rgb(0xffffff))
             .opacity(0.9)
             .child(tab_shape(true))
-            .child(div().relative().child(self.title))
+            .child(div().relative().child(self.title.clone()))
     }
 }
 
