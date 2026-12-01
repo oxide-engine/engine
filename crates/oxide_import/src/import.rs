@@ -53,6 +53,8 @@ pub struct ImportReport {
     pub textures_unreferenced: usize,
     pub gltf_processed: usize,
     pub lights_removed: usize,
+    /// glTF le cui luci puntiformi sono state accorpate: (percorso, risultato).
+    pub lights_merged: Vec<(String, crate::lights::LightMerge)>,
     pub source_bytes: u64,
     pub output_bytes: u64,
     pub texture_time: Duration,
@@ -158,6 +160,10 @@ pub fn import(
     // 3. glTF riscritti e i loro buffer.
     for (record, mut doc) in documents {
         report.lights_removed += rewrite_gltf(&mut doc);
+        let budget = project.config.import.max_point_lights.unwrap_or(DEFAULT_POINT_LIGHT_BUDGET);
+        if let Some(merge) = crate::lights::merge_point_lights(&mut doc, budget as usize, MIN_LUX) {
+            report.lights_merged.push((record.path.clone(), merge));
+        }
         let json = serde_json::to_vec(&doc)?;
         let blob = format!("{}.gltf", cache_key(&[blake3::hash(&json).to_hex().as_str()]));
         let out = imported.join(&blob);
@@ -236,6 +242,9 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 
 /// Illuminamento sotto cui una luce senza `range` smette di contare.
 const MIN_LUX: f64 = 0.1;
+
+/// Luci puntiformi per glTF oltre le quali si accorpano (`[import] max_point_lights`).
+pub const DEFAULT_POINT_LIGHT_BUDGET: u32 = 256;
 
 /// Riscrive il glTF processato. Restituisce il numero di luci tolte.
 fn rewrite_gltf(doc: &mut Value) -> usize {

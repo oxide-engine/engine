@@ -5,6 +5,7 @@
 //! KTX2), così il runtime non ha bisogno di loader nostri.
 
 pub mod import;
+pub mod lights;
 pub mod package;
 
 pub use import::{ImportOptions, ImportReport, import};
