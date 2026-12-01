@@ -8,8 +8,10 @@
 //! ```
 
 pub mod assets;
+pub mod diagnostics;
 
 use bevy::app::PluginGroupBuilder;
+use bevy::log::LogPlugin;
 use bevy::prelude::*;
 use oxide_protocol::LaunchArgs;
 use oxide_remote::OxideRemotePlugin;
@@ -30,8 +32,11 @@ impl PluginGroup for OxidePlugins {
     fn build(self) -> PluginGroupBuilder {
         let launch = LaunchArgs::from_env();
         let hosted = launch.parent_hwnd.is_some();
+        // Prima di LogPlugin: il layer del file deve trovare il file già aperto.
+        diagnostics::init(&self.title, hosted);
         DefaultPlugins
             .build()
+            .set(LogPlugin { custom_layer: diagnostics::file_layer, ..default() })
             .set(WindowPlugin {
                 primary_window: Some(Window {
                     title: self.title,
@@ -44,5 +49,6 @@ impl PluginGroup for OxidePlugins {
                 ..default()
             })
             .add(OxideRemotePlugin { launch })
+            .add(diagnostics::DebugPanicPlugin)
     }
 }

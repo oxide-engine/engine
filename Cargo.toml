@@ -35,3 +35,18 @@ opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 3
+
+# Distribuzione: lo usa `oxide-package` (crate oxide_build). Rispetto a release:
+# - LTO thin e una sola codegen unit: eseguibile più piccolo e veloce, build più lenta;
+# - panic = "abort": niente tabelle di unwind. L'hook di oxide_runtime scrive
+#   comunque il crash report, perché gira prima dell'abort;
+# - debug = "line-tables-only" e strip = "none": con MSVC i simboli stanno nel .pdb,
+#   non nell'eseguibile, quindi `strip` non lo rimpicciolisce ma toglierebbe il .pdb
+#   che serve a simbolizzare i crash report. Il .pdb resta fuori dalla distribuzione.
+[profile.dist]
+inherits = "release"
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+debug = "line-tables-only"
+strip = "none"
