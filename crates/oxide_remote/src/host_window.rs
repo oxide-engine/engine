@@ -1,14 +1,14 @@
-//! Win32: finestra di gioco come figlia della finestra dell'editor.
+//! Win32: finestra di gioco come figlia di una finestra dell'editor.
 
 use bevy::window::RawHandleWrapper;
-use raw_window_handle::RawWindowHandle;
 use oxide_protocol::ViewportBounds;
+use raw_window_handle::RawWindowHandle;
 use std::ffi::c_void;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GWL_STYLE, GetWindowLongPtrW, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_NOZORDER, SetParent,
-    SetWindowLongPtrW, SetWindowPos, WS_CAPTION, WS_CHILD, WS_CLIPSIBLINGS, WS_POPUP, WS_THICKFRAME,
+    GWL_STYLE, GetParent, GetWindowLongPtrW, IsWindow, IsWindowVisible, SW_SHOWNA, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetParent, SetWindowLongPtrW,
+    SetWindowPos, ShowWindow, WS_CAPTION, WS_CHILD, WS_CLIPSIBLINGS, WS_POPUP, WS_THICKFRAME,
 };
 
 pub fn hwnd_of(handle: &RawHandleWrapper) -> Option<isize> {
@@ -22,12 +22,25 @@ fn hwnd(raw: isize) -> HWND {
     HWND(raw as *mut c_void)
 }
 
+/// Rende `child` figlia di `parent`. Si può richiamare per spostarla in
+/// un'altra finestra (per esempio una finestra flottante dell'editor).
 pub fn attach(child: isize, parent: isize) -> windows::core::Result<()> {
     // SAFETY: `child` è la finestra viva di questo processo; `parent` arriva
-    // dall'editor e, se non è più valido, SetParent fallisce senza altri effetti.
-    unsafe { SetParent(hwnd(child), Some(hwnd(parent)))? };
+    // dall'editor e, se non è più valido, le chiamate falliscono senza altri effetti.
+    unsafe {
+        if !IsWindow(Some(hwnd(parent))).as_bool() {
+            return Err(windows::core::Error::from_win32());
+        }
+        SetParent(hwnd(child), Some(hwnd(parent)))?;
+    }
     ensure_child_style(child);
     Ok(())
+}
+
+/// La finestra a cui `child` è agganciata ora, se c'è.
+pub fn current_parent(child: isize) -> Option<isize> {
+    // SAFETY: `child` è la finestra viva di questo processo.
+    unsafe { GetParent(hwnd(child)).ok().map(|parent| parent.0 as isize) }
 }
 
 /// winit ricalcola lo stile della finestra a ogni cambio di stato (per esempio
@@ -45,7 +58,7 @@ pub fn ensure_child_style(child: isize) {
         SetWindowLongPtrW(child, GWL_STYLE, wanted as isize);
         let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
         if let Err(err) = SetWindowPos(child, None, 0, 0, 0, 0, flags) {
-            bevy::log::warn!("aggiornamento dello stile del viewport fallito: {err}");
+            bevy::log::warn!("updating the viewport window style failed: {err}");
         }
     }
 }
@@ -64,6 +77,36 @@ pub fn set_bounds(child: isize, bounds: ViewportBounds) {
         )
     };
     if let Err(err) = result {
-        bevy::log::warn!("SetWindowPos sul viewport fallita: {err}");
+        bevy::log::warn!("SetWindowPos on the viewport failed: {err}");
+    }
+}
+
+/// Mostra o nasconde la finestra di gioco.
+///
+/// "Nascosta" vuol dire spostata fuori dall'area visibile del genitore, non
+/// `SW_HIDE`: una finestra nascosta non riceve più richieste di ridisegno, e
+/// Bevy (che aggiorna il mondo a ogni ridisegno) si fermerebbe smettendo di
+/// rispondere anche al BRP. Così il gioco continua a girare e la dimensione
+/// della superficie non cambia.
+pub fn place(child: isize, bounds: ViewportBounds, shown: bool) {
+    if shown {
+        set_bounds(child, bounds);
+    } else {
+        let hidden = ViewportBounds {
+            x: -(bounds.width.max(1) as i32) - 4096,
+            y: -(bounds.height.max(1) as i32) - 4096,
+            ..bounds
+        };
+        set_bounds(child, hidden);
+    }
+}
+
+/// La finestra non deve restare nascosta da `SW_HIDE` (vedi [`place`]).
+pub fn ensure_shown(child: isize) {
+    // SAFETY: `child` è la finestra viva di questo processo.
+    unsafe {
+        if !IsWindowVisible(hwnd(child)).as_bool() {
+            let _ = ShowWindow(hwnd(child), SW_SHOWNA);
+        }
     }
 }

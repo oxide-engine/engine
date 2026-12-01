@@ -1,9 +1,11 @@
 //! Gioco di prova: un cubo che ruota. Serve a esercitare editor e runtime.
 
 use bevy::prelude::*;
-use oxide_runtime::OxidePlugins;
+use oxide_runtime::{BaseColor, OxidePlugins, Shape};
 
-#[derive(Component)]
+/// Rotazione continua attorno a Y, in radianti al secondo.
+#[derive(Component, Reflect, Default)]
+#[reflect(Component, Default)]
 struct Spin(f32);
 
 fn main() {
@@ -14,22 +16,26 @@ fn main() {
         .run();
 }
 
-fn setup(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-) {
-    commands.spawn((
-        Name::new("Cube"),
-        Spin(0.8),
-        Mesh3d(meshes.add(Cuboid::new(1.0, 1.0, 1.0))),
-        MeshMaterial3d(materials.add(Color::srgb(0.9, 0.45, 0.2))),
-        Transform::from_xyz(0.0, 0.5, 0.0),
-    ));
+fn setup(mut commands: Commands) {
+    commands
+        .spawn((
+            Name::new("Cube"),
+            Spin(0.8),
+            Shape::Cuboid { size: Vec3::ONE },
+            BaseColor(Color::srgb(0.9, 0.45, 0.2)),
+            Transform::from_xyz(0.0, 0.5, 0.0),
+        ))
+        .with_child((
+            Name::new("Antenna"),
+            Shape::Sphere { radius: 0.15 },
+            BaseColor(Color::srgb(0.3, 0.8, 1.0)),
+            Transform::from_xyz(0.0, 0.75, 0.0),
+        ));
     commands.spawn((
         Name::new("Ground"),
-        Mesh3d(meshes.add(Plane3d::default().mesh().size(8.0, 8.0))),
-        MeshMaterial3d(materials.add(Color::srgb(0.25, 0.27, 0.3))),
+        Shape::Plane { size: Vec2::splat(8.0) },
+        BaseColor(Color::srgb(0.25, 0.27, 0.3)),
+        Transform::default(),
     ));
     commands.spawn((
         Name::new("Sun"),

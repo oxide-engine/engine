@@ -12,6 +12,12 @@ use bevy::prelude::*;
 use oxide_protocol::LaunchArgs;
 use oxide_remote::OxideRemotePlugin;
 
+pub mod primitives;
+pub mod scene;
+
+pub use oxide_remote::EditorOnly;
+pub use primitives::{BaseColor, Shape};
+
 /// I plugin di Bevy più quelli dell'engine. Lo stesso eseguibile gira sia da
 /// solo sia dentro l'editor: la differenza la fanno gli argomenti di avvio.
 pub struct OxidePlugins {
@@ -41,6 +47,83 @@ impl PluginGroup for OxidePlugins {
                 }),
                 ..default()
             })
-            .add(OxideRemotePlugin { launch })
+            .add(scene::register(OxideRemotePlugin::new(launch)))
+            .add(OxideCorePlugin)
+    }
+}
+
+/// I tipi e i sistemi dell'engine che non dipendono dall'editor.
+pub struct OxideCorePlugin;
+
+impl Plugin for OxideCorePlugin {
+    fn build(&self, app: &mut App) {
+        app.add_plugins(primitives::plugin);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::ecs::entity::EntityHashMap;
+
+    #[derive(Component, Reflect, Default, PartialEq, Debug)]
+    #[reflect(Component, Default)]
+    struct Spin(f32);
+
+    fn world() -> World {
+        let mut app = App::new();
+        app.add_plugins(TransformPlugin);
+        app.register_type::<Spin>()
+            .register_type::<Shape>()
+            .register_type::<BaseColor>()
+            .register_type::<Name>()
+            .register_type::<EditorOnly>();
+        std::mem::take(app.world_mut())
+    }
+
+    #[test]
+    fn scene_round_trip_keeps_entities_hierarchy_and_values() {
+        let mut source = world();
+        let parent = source
+            .spawn((
+                Name::new("Cube"),
+                Transform::from_xyz(1.0, 2.0, 3.0),
+                Shape::Cuboid { size: Vec3::splat(2.0) },
+                BaseColor(Color::srgb(1.0, 0.5, 0.0)),
+                Spin(0.8),
+            ))
+            .id();
+        source.spawn((Name::new("Child"), Transform::from_xyz(0.0, 1.0, 0.0), ChildOf(parent)));
+        source.spawn((Name::new("Editor Camera"), Transform::default(), EditorOnly));
+
+        let (text, saved) = scene::serialize(&mut source).unwrap();
+        assert_eq!(saved.entities, 2, "la camera dell'editor non va salvata");
+
+        let mut target = world();
+        let scene = scene::deserialize(&target, &text).unwrap();
+        scene.write_to_world(&mut target, &mut EntityHashMap::default()).unwrap();
+
+        let mut query = target.query::<(&Name, &Transform, Option<&Spin>, Option<&ChildOf>)>();
+        let mut rows: Vec<_> = query
+            .iter(&target)
+            .map(|(name, transform, spin, child_of)| {
+                (name.as_str().to_owned(), transform.translation, spin.map(|s| s.0), child_of.is_some())
+            })
+            .collect();
+        rows.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(
+            rows,
+            vec![
+                ("Child".to_owned(), Vec3::new(0.0, 1.0, 0.0), None, true),
+                ("Cube".to_owned(), Vec3::new(1.0, 2.0, 3.0), Some(0.8), false),
+            ]
+        );
+        // Anche il lato del genitore: senza, la propagazione di trasformazioni
+        // e visibilità non raggiunge i figli.
+        let (cube, children) = target.query::<(&Name, &Children)>().single(&target).unwrap();
+        assert_eq!(cube.as_str(), "Cube");
+        assert_eq!(children.len(), 1);
+        let shape = target.query::<&Shape>().single(&target).unwrap();
+        assert_eq!(*shape, Shape::Cuboid { size: Vec3::splat(2.0) });
     }
 }

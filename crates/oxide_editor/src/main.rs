@@ -1,36 +1,48 @@
 //! Editor di Oxide. Non dipende da Bevy: parla con il processo di gioco
-//! attraverso `oxide_protocol`.
+//! attraverso `oxide_protocol` e il Bevy Remote Protocol.
 
+mod actions;
 mod brp;
 mod game_process;
-mod shell;
+mod i18n;
+mod log;
+mod panels;
+mod preferences;
+mod reflect;
+mod session;
+mod settings;
+mod ui;
+mod undo;
 mod viewport;
+mod win32;
+mod workspace;
 
-use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
-use shell::EditorShell;
+use gpui::App;
+use gpui_component::{Theme, ThemeMode};
+use panels::Panels;
+use session::Session;
+use workspace::Workspace;
 
 fn main() {
     gpui_platform::application().run(|cx: &mut App| {
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
-                cx.quit();
-            }
-        })
-        .detach();
+        gpui_component::init(cx);
+        Theme::change(ThemeMode::Dark, None, cx);
+        // Font incorporati, lingua, dimensione del testo, antialiasing.
+        settings::init(cx);
+        actions::init(cx);
 
-        let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("Oxide Editor".into()),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            },
-            |window, cx| cx.new(|cx| EditorShell::new(window, cx)),
-        )
-        .expect("impossibile aprire la finestra dell'editor");
+        let session = Session::init(cx);
+        Panels::init(cx);
+        let Some(main_hwnd) = Workspace::init(cx) else {
+            eprintln!("impossibile aprire la finestra dell'editor");
+            cx.quit();
+            return;
+        };
+        session.update(cx, |session, cx| session.start(main_hwnd, cx));
+        // Per lo sviluppo: apre subito le preferenze.
+        if std::env::var_os("OXIDE_OPEN_PREFERENCES").is_some() {
+            preferences::open(cx);
+        }
         cx.activate(true);
     });
 }

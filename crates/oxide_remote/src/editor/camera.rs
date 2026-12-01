@@ -1,0 +1,92 @@
+//! Camera dell'editor a volo libero, in stile Unreal: tasto destro tenuto
+//! premuto per guardarsi intorno, WASD per muoversi, Q/E per scendere e
+//! salire, rotellina (col destro premuto) per cambiare velocità.
+
+use super::EditorOnly;
+use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
+use bevy::prelude::*;
+
+#[derive(Component)]
+pub struct EditorCamera {
+    yaw: f32,
+    pitch: f32,
+    speed: f32,
+}
+
+const LOOK_SENSITIVITY: f32 = 0.004;
+const MIN_SPEED: f32 = 0.5;
+const MAX_SPEED: f32 = 200.0;
+
+/// La camera dell'editor parte da dove guarda la camera del gioco, se c'è.
+pub fn spawn_editor_camera(mut commands: Commands, cameras: Query<&Transform, (With<Camera>, Without<EditorCamera>)>) {
+    let start = cameras
+        .iter()
+        .next()
+        .copied()
+        .unwrap_or_else(|| Transform::from_xyz(-4.0, 3.0, 6.0).looking_at(Vec3::ZERO, Vec3::Y));
+    let (yaw, pitch, _) = start.rotation.to_euler(EulerRot::YXZ);
+    commands.spawn((
+        Name::new("Editor Camera"),
+        EditorOnly,
+        EditorCamera { yaw, pitch, speed: 5.0 },
+        Camera3d::default(),
+        // Sopra le camere del gioco, nel caso una di esse resti attiva.
+        Camera {
+            order: 100,
+            ..default()
+        },
+        start,
+    ));
+}
+
+/// Nell'editor si guarda la scena dalla camera dell'editor: quelle del gioco
+/// restano nel mondo (e nelle scene salvate) ma non disegnano.
+pub fn keep_game_cameras_inactive(mut cameras: Query<&mut Camera, Without<EditorCamera>>) {
+    for mut camera in &mut cameras {
+        if camera.is_active {
+            camera.is_active = false;
+        }
+    }
+}
+
+pub fn fly(
+    time: Res<Time<Real>>,
+    buttons: Res<ButtonInput<MouseButton>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    motion: Res<AccumulatedMouseMotion>,
+    scroll: Res<AccumulatedMouseScroll>,
+    mut camera: Query<(&mut Transform, &mut EditorCamera)>,
+) {
+    let Ok((mut transform, mut camera)) = camera.single_mut() else {
+        return;
+    };
+    if !buttons.pressed(MouseButton::Right) {
+        return;
+    }
+
+    camera.yaw -= motion.delta.x * LOOK_SENSITIVITY;
+    camera.pitch = (camera.pitch - motion.delta.y * LOOK_SENSITIVITY).clamp(-1.54, 1.54);
+    transform.rotation = Quat::from_euler(EulerRot::YXZ, camera.yaw, camera.pitch, 0.0);
+
+    if scroll.delta.y != 0.0 {
+        camera.speed = (camera.speed * 1.2_f32.powf(scroll.delta.y.signum())).clamp(MIN_SPEED, MAX_SPEED);
+    }
+
+    let mut direction = Vec3::ZERO;
+    let forward = transform.forward().as_vec3();
+    let right = transform.right().as_vec3();
+    for (key, axis) in [
+        (KeyCode::KeyW, forward),
+        (KeyCode::KeyS, -forward),
+        (KeyCode::KeyD, right),
+        (KeyCode::KeyA, -right),
+        (KeyCode::KeyE, Vec3::Y),
+        (KeyCode::KeyQ, -Vec3::Y),
+    ] {
+        if keys.pressed(key) {
+            direction += axis;
+        }
+    }
+    let boost = if keys.pressed(KeyCode::ShiftLeft) { 3.0 } else { 1.0 };
+    transform.translation += direction.normalize_or_zero() * camera.speed * boost * time.delta_secs();
+}
