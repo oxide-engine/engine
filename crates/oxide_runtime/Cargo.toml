@@ -9,3 +9,5 @@ publish.workspace = true
 bevy.workspace = true
 oxide_protocol.workspace = true
 oxide_remote.workspace = true
+oxide_project.workspace = true
+anyhow.workspace = true

@@ -28,8 +28,9 @@ use serde_json::Value;
 
 pub use ctt::Quality;
 
-/// Cambia quando cambia l'output della pipeline: invalida tutta la cache.
-pub const PIPELINE_VERSION: u32 = 1;
+/// Cambia quando cambia la compressione delle texture: invalida i loro blob.
+/// I glTF non ne hanno bisogno, il loro blob è indirizzato dal JSON prodotto.
+pub const TEXTURE_PIPELINE_VERSION: u32 = 1;
 
 #[derive(Clone, Debug)]
 pub struct ImportOptions {
@@ -191,7 +192,7 @@ pub fn import(
 
 fn cache_key(parts: &[&str]) -> String {
     let mut hasher = blake3::Hasher::new();
-    hasher.update(&PIPELINE_VERSION.to_le_bytes());
+    hasher.update(&TEXTURE_PIPELINE_VERSION.to_le_bytes());
     for part in parts {
         hasher.update(part.as_bytes());
         hasher.update(&[0]);
@@ -233,9 +234,13 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Illuminamento sotto cui una luce senza `range` smette di contare.
+const MIN_LUX: f64 = 0.1;
+
 /// Riscrive il glTF processato. Restituisce il numero di luci tolte.
 fn rewrite_gltf(doc: &mut Value) -> usize {
-    if let Some(images) = doc["images"].as_array_mut() {
+    // Attenzione: `doc["chiave"]` in contesto mutabile inserisce `null` se manca.
+    if let Some(images) = doc.get_mut("images").and_then(Value::as_array_mut) {
         for image in images {
             let Some(uri) = image["uri"].as_str() else { continue };
             if uri.starts_with("data:") {
@@ -248,14 +253,28 @@ fn rewrite_gltf(doc: &mut Value) -> usize {
         }
     }
 
+    // Luci puntiformi e spot senza `range`: Bevy userebbe 20 m per tutte e il
+    // clustering non scarterebbe nulla. Il raggio diventa la distanza a cui
+    // l'illuminamento scende sotto MIN_LUX (intensità glTF in candele: E = I / d²).
+    let lights = doc
+        .get_mut("extensions")
+        .and_then(|e| e.get_mut("KHR_lights_punctual"))
+        .and_then(|e| e.get_mut("lights"))
+        .and_then(Value::as_array_mut);
+    let mut dead = Vec::new();
+    for light in lights.into_iter().flatten() {
+        let intensity = light["intensity"].as_f64().unwrap_or(1.0);
+        dead.push(intensity == 0.0);
+        let punctual = matches!(light["type"].as_str(), Some("point" | "spot"));
+        if punctual && intensity > 0.0 && light.get("range").is_none() {
+            let range = (intensity / MIN_LUX).sqrt().clamp(0.25, 100.0);
+            light["range"] = serde_json::json!(range);
+        }
+    }
     // Gli esportatori a volte perdono le unità fotometriche e scrivono
     // intensità 0: luci spente che costano comunque nel clustering.
-    let dead: Vec<bool> = doc["extensions"]["KHR_lights_punctual"]["lights"]
-        .as_array()
-        .map(|lights| lights.iter().map(|l| l["intensity"].as_f64() == Some(0.0)).collect())
-        .unwrap_or_default();
     let mut removed = 0;
-    if let Some(nodes) = doc["nodes"].as_array_mut() {
+    if let Some(nodes) = doc.get_mut("nodes").and_then(Value::as_array_mut) {
         for node in nodes {
             let Some(light) = node["extensions"]["KHR_lights_punctual"]["light"].as_u64() else {
                 continue;
@@ -362,7 +381,7 @@ mod tests {
         let mut doc: Value = serde_json::from_str(
             r#"{
               "images": [{"uri": "textures/a.png", "mimeType": "image/png"}, {"uri": "data:x"}],
-              "extensions": {"KHR_lights_punctual": {"lights": [{"type":"point","intensity":0.0},{"type":"spot","intensity":5.0}]}},
+              "extensions": {"KHR_lights_punctual": {"lights": [{"type":"point","intensity":0.0},{"type":"spot","intensity":5.0},{"type":"point","intensity":1.0,"range":7.0}]}},
               "nodes": [
                 {"extensions": {"KHR_lights_punctual": {"light": 0}}},
                 {"extensions": {"KHR_lights_punctual": {"light": 1}}}
@@ -376,6 +395,16 @@ mod tests {
         assert_eq!(doc["images"][1]["uri"], "data:x");
         assert!(doc["nodes"][0]["extensions"].get("KHR_lights_punctual").is_none());
         assert!(doc["nodes"][1]["extensions"].get("KHR_lights_punctual").is_some());
+        let lights = &doc["extensions"]["KHR_lights_punctual"]["lights"];
+        assert!((lights[1]["range"].as_f64().unwrap() - 50f64.sqrt()).abs() < 1e-9);
+        assert_eq!(lights[2]["range"], 7.0);
+    }
+
+    #[test]
+    fn riscrittura_senza_immagini_non_aggiunge_chiavi() {
+        let mut doc: Value = serde_json::from_str(r#"{"asset": {"version": "2.0"}}"#).unwrap();
+        assert_eq!(rewrite_gltf(&mut doc), 0);
+        assert_eq!(doc, serde_json::json!({"asset": {"version": "2.0"}}));
     }
 
     #[test]

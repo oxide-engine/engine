@@ -26,9 +26,26 @@ L'editor avvia `sandbox.exe` dalla sua stessa cartella e lo mostra nel pannello 
 | `oxide_runtime` | `OxidePlugins`: ciò che un gioco aggiunge alla sua `App`. |
 | `oxide_remote` | Lato Bevy del collegamento: Bevy Remote Protocol, metodi `oxide.*`, aggancio della finestra al viewport. |
 | `oxide_editor` | L'editor GPUI. |
+| `oxide_project` | Formato del progetto (`oxide.toml`), database degli asset con GUID e dipendenze, manifest dei processati. Né Bevy né GPUI. |
+| `oxide_build` | Import degli asset (texture in KTX2 BCn con `ctt`, glTF riscritti); più avanti il packaging. Niente Bevy. |
+| `oxide_cli` | Il comando `oxide`: `new`, `scan`, `import`, `assets`, `deps`. |
 | `sandbox` | Gioco di prova. |
 
 Editor e gioco sono processi separati. L'editor passa al gioco il proprio HWND e una porta (`--oxide-parent-hwnd`, `--oxide-brp-port`). Il gioco rende la sua finestra figlia di quella dell'editor. L'editor poi comunica via BRP su `127.0.0.1` per i bounds del viewport e per leggere e modificare il mondo. Il gioco sta in un Job Object di Windows, quindi termina con l'editor anche se questo crasha.
+
+## Asset
+
+Il design è in [docs/asset-pipeline.md](docs/asset-pipeline.md). In breve:
+
+```powershell
+cargo run --release -p oxide_cli -- new N:\OxideProjects\Prova
+```
+
+```powershell
+cargo run --release -p oxide_cli -- import --project N:\OxideProjects\Prova
+```
+
+Le sorgenti vanno in `Content/`; `oxide import` scrive i processati in `.oxide/imported/`. Un gioco li legge aggiungendo `oxide_runtime::assets::ProjectAssetsPlugin` prima di `AssetPlugin`; l'esempio `sponza` di `oxide_runtime` lo mostra.
 
 ## Regole
 
