@@ -312,6 +312,24 @@ impl DetailsPanel {
     }
 }
 
+/// Componenti calcolati da Bevy: si mostrano chiusi e in sola lettura,
+/// come le proprietà avanzate di Unreal.
+const DERIVED: &[&str] = &[
+    "bevy_transform::components::global_transform::GlobalTransform",
+    "bevy_transform::components::transform::TransformTreeChanged",
+    "bevy_ecs::hierarchy::Children",
+    "bevy_camera::primitives::Aabb",
+    "bevy_camera::primitives::Frustum",
+    "bevy_camera::primitives::CascadesFrusta",
+    "bevy_camera::visibility::InheritedVisibility",
+    "bevy_camera::visibility::ViewVisibility",
+    "bevy_camera::visibility::VisibilityClass",
+    "bevy_camera::visibility::VisibleEntities",
+    "bevy_camera::visibility::CascadesVisibleEntities",
+    "bevy_light::cascade::Cascades",
+    "bevy_pbr::prepass::PreviousGlobalTransform",
+];
+
 fn short(type_path: &str) -> &str {
     // `bevy_transform::components::transform::Transform` → `Transform`;
     // i parametri generici restano interi.
@@ -454,8 +472,14 @@ impl DetailsPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let collapsed = self.collapsed.contains(component);
-        let title = short(component).to_owned();
+        let derived = DERIVED.contains(&component);
+        // `collapsed` contiene le sezioni il cui stato è stato invertito a mano.
+        let collapsed = derived != self.collapsed.contains(component);
+        let title = if derived {
+            format!("{} (calcolato)", short(component))
+        } else {
+            short(component).to_owned()
+        };
         let toggle_key = component.to_owned();
         let header = div()
             .id(SharedString::from(format!("component-{component}")))
@@ -480,11 +504,28 @@ impl DetailsPanel {
 
         let mut section = div().flex().flex_col().child(header);
         if !collapsed {
-            let field = reflect::build_field(schema, Some(component), "", "", value);
+            let mut field = reflect::build_field(schema, Some(component), "", "", value);
+            if derived {
+                field = read_only(field);
+            }
             section = section.child(div().py_1().child(self.render_field(entity, component, &field, 0, window, cx)));
         }
         section
     }
+}
+
+/// Lo stesso campo con tutti i valori in sola lettura.
+fn read_only(field: Field) -> Field {
+    let kind = match field.kind {
+        FieldKind::Group(children) => FieldKind::Group(children.into_iter().map(read_only).collect()),
+        FieldKind::ReadOnly(text) => FieldKind::ReadOnly(text),
+        FieldKind::Float(value) => FieldKind::ReadOnly(format_float(value)),
+        FieldKind::Vector { values, .. } => {
+            FieldKind::ReadOnly(values.iter().map(|v| format_float(*v)).collect::<Vec<_>>().join("  "))
+        }
+        _ => FieldKind::ReadOnly(field.raw.to_string()),
+    };
+    Field { kind, ..field }
 }
 
 fn empty_message(text: &'static str) -> impl IntoElement {

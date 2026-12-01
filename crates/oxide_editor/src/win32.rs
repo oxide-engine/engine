@@ -7,8 +7,9 @@ use std::ffi::c_void;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumChildWindows, GA_ROOT, GetAncestor, GetCursorPos, GetParent, GetWindowThreadProcessId, SWP_NOACTIVATE,
+    EnumChildWindows, GA_ROOT, GetAncestor, GetClientRect, GetCursorPos, GetParent, GetWindowThreadProcessId, SWP_NOACTIVATE,
     SWP_NOSIZE, SWP_NOZORDER, SetParent, SetWindowPos, WindowFromPoint,
 };
 use windows::core::BOOL;
@@ -52,6 +53,21 @@ pub fn client_origin(window: isize) -> Option<(i32, i32)> {
     // SAFETY: `window` è una finestra di questo processo; `point` è valido.
     unsafe { ClientToScreen(hwnd(window), &mut point).ok().ok()? };
     Some((point.x, point.y))
+}
+
+/// L'area client della finestra in pixel fisici di schermo: `(x, y, larghezza, altezza)`.
+pub fn client_rect(window: isize) -> Option<(i32, i32, i32, i32)> {
+    let (x, y) = client_origin(window)?;
+    let mut rect = Default::default();
+    // SAFETY: `window` è una finestra di questo processo; `rect` è valido.
+    unsafe { GetClientRect(hwnd(window), &mut rect).ok()? };
+    Some((x, y, rect.right - rect.left, rect.bottom - rect.top))
+}
+
+/// Il tasto sinistro del mouse è premuto adesso (anche fuori dalle nostre finestre).
+pub fn left_button_down() -> bool {
+    // SAFETY: nessuna precondizione.
+    unsafe { GetAsyncKeyState(i32::from(VK_LBUTTON.0)) as u16 & 0x8000 != 0 }
 }
 
 /// Fattore di scala della finestra (1,25 su uno schermo a 120 DPI).

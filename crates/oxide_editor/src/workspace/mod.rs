@@ -80,6 +80,8 @@ pub struct Workspace {
     hover: Option<Hover>,
     /// Finestre con un menu o un popup aperto, e da quando.
     popups: HashMap<WindowId, Instant>,
+    /// La finestra flottante che l'utente sta trascinando per la barra del titolo.
+    moving: Option<WindowId>,
     last_saved: Option<String>,
 }
 
@@ -115,6 +117,7 @@ impl Workspace {
                 drag: None,
                 hover: None,
                 popups: HashMap::new(),
+                moving: None,
                 last_saved: None,
             }
         });
@@ -227,19 +230,20 @@ impl Workspace {
         self.hover.filter(|hover| hover.window == window)
     }
 
-    pub fn report_bounds(&mut self, window: WindowId, bounds: WindowBounds) {
-        if let Some(entry) = self.windows.iter_mut().find(|entry| entry.id == window) {
-            match bounds {
-                WindowBounds::Windowed(bounds) => {
-                    entry.bounds = Some(bounds);
-                    entry.maximized = false;
-                }
-                WindowBounds::Maximized(bounds) | WindowBounds::Fullscreen(bounds) => {
-                    entry.bounds = Some(bounds);
-                    entry.maximized = true;
-                }
-            }
-        }
+    /// Registra la nuova posizione; `true` se la finestra si è spostata senza
+    /// cambiare dimensione (un trascinamento, non un ridimensionamento).
+    pub fn report_bounds(&mut self, window: WindowId, bounds: WindowBounds) -> bool {
+        let Some(entry) = self.windows.iter_mut().find(|entry| entry.id == window) else {
+            return false;
+        };
+        let (new, maximized) = match bounds {
+            WindowBounds::Windowed(bounds) => (bounds, false),
+            WindowBounds::Maximized(bounds) | WindowBounds::Fullscreen(bounds) => (bounds, true),
+        };
+        let moved = entry.bounds.is_some_and(|old| old.size == new.size && old.origin != new.origin);
+        entry.bounds = Some(new);
+        entry.maximized = maximized;
+        moved && !maximized
     }
 
     // ---- Pannelli -------------------------------------------------------
@@ -389,6 +393,107 @@ impl Workspace {
             }
             cx.refresh_windows();
         });
+    }
+
+    /// Una finestra si è spostata. Se è flottante e il tasto sinistro è
+    /// premuto, l'utente la sta trascinando: come in Unreal, rilasciandola sopra
+    /// un'altra finestra dell'editor i suoi pannelli ci si agganciano. (Il dock
+    /// non lascia trascinare l'ultima scheda di un'area, quindi per una finestra
+    /// con una sola scheda è anche l'unico modo di riportarla indietro.)
+    pub fn on_window_moved(&mut self, id: WindowId, cx: &mut Context<Self>) {
+        if self.moving.is_some() || !win32::left_button_down() {
+            return;
+        }
+        if self.entry(id).is_none_or(|entry| entry.main) {
+            return;
+        }
+        self.moving = Some(id);
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(30)).await;
+                let keep_going = this
+                    .update(cx, |this: &mut Workspace, cx| this.track_window_move(id, cx))
+                    .unwrap_or(false);
+                if !keep_going {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn track_window_move(&mut self, id: WindowId, cx: &mut Context<Self>) -> bool {
+        let target = self.target_under_cursor(id, cx);
+        if win32::left_button_down() {
+            let hover = target.map(|(window, over)| Hover {
+                window,
+                rect: match over {
+                    Some((_, bounds, at)) => layout::zone_rect(bounds, layout::drop_zone(bounds, at)),
+                    None => self
+                        .entry(window)
+                        .and_then(|entry| entry.bounds)
+                        .map(|bounds| Bounds::new(point(px(0.), px(0.)), bounds.size))
+                        .unwrap_or_default(),
+                },
+            });
+            if hover != self.hover {
+                let previous = self.hover;
+                self.hover = hover;
+                for window in [previous.map(|h| h.window), hover.map(|h| h.window)].into_iter().flatten() {
+                    self.refresh_window(window, cx);
+                }
+            }
+            return true;
+        }
+        // Rilasciata.
+        self.moving = None;
+        if let Some(hover) = self.hover.take() {
+            self.refresh_window(hover.window, cx);
+        }
+        if let Some((window, over)) = target {
+            let Some(entry) = self.entry(id).cloned() else { return false };
+            let mut panels: Vec<PanelKind> = area_panels(&entry.area.read(cx))
+                .into_iter()
+                .filter_map(|panel| Panels::kind_of(panel, cx))
+                .collect();
+            // Il primo va dove indica il cursore, gli altri accanto a lui come schede.
+            if let Some(first) = panels.first().copied() {
+                self.dock_into(first, id, window, over, cx);
+                panels.remove(0);
+                let beside = PanelBounds::of(cx, first).map(|(_, bounds)| (first, bounds, bounds.center()));
+                for panel in panels {
+                    self.dock_into(panel, id, window, beside, cx);
+                }
+            }
+            self.close_if_empty(id, cx);
+            cx.refresh_windows();
+        }
+        false
+    }
+
+    /// La finestra dell'editor (diversa da `exclude`) sotto il cursore, con il
+    /// pannello su cui cadrebbe un drop. Guarda i rettangoli delle finestre
+    /// invece di `WindowFromPoint`, perché sotto il cursore c'è proprio la
+    /// finestra trascinata.
+    fn target_under_cursor(
+        &self,
+        exclude: WindowId,
+        cx: &App,
+    ) -> Option<(WindowId, Option<(PanelKind, Bounds<Pixels>, Point<Pixels>)>)> {
+        let (x, y) = win32::cursor_position()?;
+        // Le flottanti stanno di solito sopra la principale: si guardano per prime.
+        let mut candidates: Vec<&WindowEntry> = self.windows.iter().filter(|entry| entry.id != exclude).collect();
+        candidates.sort_by_key(|entry| !entry.main);
+        candidates.into_iter().rev().find_map(|entry| {
+            let (ox, oy, width, height) = win32::client_rect(entry.hwnd)?;
+            if x < ox || y < oy || x >= ox + width || y >= oy + height {
+                return None;
+            }
+            let scale = win32::scale_factor(entry.hwnd);
+            let local = point(px((x - ox) as f32 / scale), px((y - oy) as f32 / scale));
+            let over = PanelBounds::panel_at(cx, entry.id, local).map(|(kind, bounds)| (kind, bounds, local));
+            Some((entry.id, over))
+        })
     }
 
     fn drop_target(&self, source: WindowId, cx: &App) -> DropTarget {

@@ -129,6 +129,22 @@ fn build_kind(schema: &Schema, type_path: Option<&str>, path: &str, value: &Valu
         return color;
     }
 
+    // Un newtype (`BaseColor(Color)`) si mostra come il suo unico campo. Può
+    // arrivare avvolto in un array di un elemento (reflection) o no (serde).
+    if matches!(kind, "TupleStruct" | "Tuple")
+        && matches!(value, Value::Object(_) | Value::Array(_))
+        && let Some(items) = type_schema.and_then(|s| s.get("prefixItems")).and_then(Value::as_array)
+        && items.len() == 1
+    {
+        let inner = match value {
+            Value::Array(values) if values.len() == 1 => &values[0],
+            other => other,
+        };
+        let inner_type = type_ref(&items[0]).map(str::to_owned);
+        let child = build_field(schema, inner_type.as_deref(), "", &format!("{path}.0"), inner);
+        return FieldKind::Group(vec![child]);
+    }
+
     match value {
         Value::Bool(value) => FieldKind::Bool(*value),
         Value::Number(number) => {
@@ -171,11 +187,6 @@ fn build_kind(schema: &Schema, type_path: Option<&str>, path: &str, value: &Valu
                         .and_then(Value::as_array)
                         .map(|items| items.iter().map(|item| type_ref(item).map(str::to_owned)).collect())
                         .unwrap_or_default();
-                    // Un newtype (`BaseColor(Color)`) si mostra come il suo unico campo.
-                    if items.len() == 1 {
-                        let child = build_field(schema, item_types.first().cloned().flatten().as_deref(), "", &format!("{path}.0"), &items[0]);
-                        return FieldKind::Group(vec![child]);
-                    }
                     let children = items
                         .iter()
                         .enumerate()
@@ -465,6 +476,15 @@ mod tests {
         let updated = color_with_channel(&children[0].raw, "green", 0.0).unwrap();
         assert_eq!(updated, json!({ "Srgba": { "red": 1.0, "green": 0.0, "blue": 0.25, "alpha": 1.0 } }));
         assert_eq!(color_preview(variant, channels), Some([1.0, 0.5, 0.25, 1.0]));
+    }
+
+    #[test]
+    fn newtype_without_array_is_flattened_too() {
+        let value = json!({ "Srgba": { "red": 1.0, "green": 0.5, "blue": 0.25, "alpha": 1.0 } });
+        let field = build_field(&schema(), Some("BaseColor"), "BaseColor", "", &value);
+        let FieldKind::Group(children) = field.kind else { panic!() };
+        assert_eq!(children[0].path, ".0");
+        assert!(matches!(children[0].kind, FieldKind::Color { .. }));
     }
 
     #[test]
