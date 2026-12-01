@@ -178,9 +178,57 @@ fn panic_report(
     let _ = writeln!(out, "Posizione:   {location}");
     let _ = writeln!(out, "Messaggio:   {message}");
     let _ = writeln!(out);
-    let _ = writeln!(out, "Backtrace (i simboli si risolvono con il .pdb conservato al packaging):");
-    let _ = writeln!(out, "{backtrace}");
+    // Il .pdb non si distribuisce, quindi sul campo std non risolve i nomi.
+    // Modulo e offset invece bastano per risolverli dopo, con il .pdb
+    // conservato al packaging (WinDbg: `ln OxideSandbox+0x1234`).
+    let _ = writeln!(out, "Stack (modulo+offset, da risolvere con il .pdb della stessa build):");
+    for (i, frame) in raw_frames().iter().enumerate() {
+        let _ = writeln!(out, "  {i:>2}: {frame}");
+    }
+    let text = backtrace.to_string();
+    if text.lines().any(|l| l.contains("::")) {
+        let _ = writeln!(out, "\nBacktrace simbolico:\n{text}");
+    }
     out
+}
+
+/// Indirizzi di ritorno dello stack corrente, come `modulo+0xoffset`.
+fn raw_frames() -> Vec<String> {
+    use windows::Win32::Foundation::HMODULE;
+    use windows::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace;
+    use windows::Win32::System::LibraryLoader::{
+        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, GetModuleFileNameW,
+        GetModuleHandleExW,
+    };
+    use windows::core::PCWSTR;
+
+    let mut ips = [std::ptr::null_mut(); 62];
+    // SAFETY: il buffer è valido e la sua lunghezza è quella passata.
+    let count = unsafe { RtlCaptureStackBackTrace(0, &mut ips, None) } as usize;
+    ips[..count]
+        .iter()
+        .map(|&ip| {
+            let mut module = HMODULE::default();
+            // SAFETY: con FROM_ADDRESS il "nome" è un indirizzo qualsiasi del
+            // modulo; UNCHANGED_REFCOUNT evita di dover chiamare FreeLibrary.
+            let found = unsafe {
+                GetModuleHandleExW(
+                    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                    PCWSTR(ip as *const u16),
+                    &mut module,
+                )
+            };
+            if found.is_err() {
+                return format!("{ip:p}");
+            }
+            let mut buf = [0u16; 260];
+            // SAFETY: modulo valido appena ottenuto, buffer della lunghezza passata.
+            let len = unsafe { GetModuleFileNameW(Some(module), &mut buf) } as usize;
+            let path = String::from_utf16_lossy(&buf[..len]);
+            let name = path.rsplit('\\').next().unwrap_or(&path).to_owned();
+            format!("{name}+{:#x}", ip as usize - module.0 as usize)
+        })
+        .collect()
 }
 
 fn local_timestamp() -> String {
