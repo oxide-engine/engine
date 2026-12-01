@@ -304,6 +304,33 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
             workspace.update(cx, |workspace, cx| workspace.dock_into(panel, source.id, target, over, cx));
             done(windows_json(cx))
         }
+        methods::WINDOW_DROP => {
+            let source = match params.get("window").context("missing \"window\"")? {
+                // Il nome di un pannello indica la finestra che lo contiene.
+                Value::String(name) if name != "main" => {
+                    let panel = parse_panel(name)?;
+                    workspace.read(cx).locate(panel, cx).with_context(|| format!("panel {name} is not open"))?.id
+                }
+                window => window_id(window, cx)?,
+            };
+            if workspace.read(cx).entry(source).is_none_or(|entry| entry.main) {
+                bail!("only a floating window can be dropped onto another window");
+            }
+            let screen = match (params.get("x").and_then(Value::as_i64), params.get("y").and_then(Value::as_i64)) {
+                (Some(x), Some(y)) => (x as i32, y as i32),
+                _ => {
+                    let main = workspace.read(cx).main_entry().map(|entry| entry.hwnd).context("no main window")?;
+                    let (x, y, width, height) = win32::client_rect(main).context("main window not found")?;
+                    (x + width / 2, y + height / 2)
+                }
+            };
+            let target = workspace
+                .read(cx)
+                .target_at(source, screen, cx)
+                .context("there is no other editor window at that point")?;
+            workspace.update(cx, |workspace, cx| workspace.drop_window(source, target, cx));
+            done(windows_json(cx))
+        }
         methods::LAYOUT_RESET => {
             workspace.update(cx, |workspace, cx| workspace.reset_layout(cx));
             done(windows_json(cx))

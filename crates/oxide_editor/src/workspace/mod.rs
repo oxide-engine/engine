@@ -98,6 +98,8 @@ enum WindowContent {
 }
 
 const SAVE_INTERVAL: Duration = Duration::from_secs(1);
+/// Quanto si aspetta che il gioco lasci una finestra che sta per chiudersi.
+const GUEST_TIMEOUT: Duration = Duration::from_secs(3);
 
 impl Workspace {
     /// Apre le finestre dal layout salvato (o quello predefinito) e restituisce
@@ -307,30 +309,55 @@ impl Workspace {
     }
 
     /// Chiude una finestra flottante. Prima i suoi pannelli escono dal dock
-    /// (il viewport si nasconde) e il gioco, se è lì, viene spostato nella
-    /// finestra principale: chiudere la finestra lo distruggerebbe.
+    /// (il viewport si nasconde); poi, se il gioco è ancora lì dentro, gli si
+    /// chiede di spostarsi nella finestra principale e la si distrugge solo
+    /// quando l'ha fatto: distruggere il genitore distruggerebbe anche la
+    /// finestra del gioco, e Bevy smetterebbe di aggiornarsi.
     fn close_floating(&mut self, id: WindowId, cx: &mut Context<Self>) {
         let Some(entry) = self.entry(id).cloned() else { return };
         if entry.main {
             return;
         }
-        self.windows.retain(|candidate| candidate.id != id);
-        self.release_window(&entry, cx);
-        let _ = entry.handle.update(cx, |_, window, cx| {
-            clear_area(&entry.area, window, cx);
-            window.remove_window();
-        });
+        let _ = entry.handle.update(cx, |_, window, cx| clear_area(&entry.area, window, cx));
+        if self.retire(&entry, cx) {
+            let _ = entry.handle.update(cx, |_, window, _| window.remove_window());
+        }
         cx.notify();
     }
 
-    fn release_window(&mut self, entry: &WindowEntry, _cx: &mut Context<Self>) {
-        if let Some(main) = self.main_entry() {
-            win32::rescue_foreign_children(entry.hwnd, main.hwnd);
-        }
+    /// Toglie la finestra dal workspace. `true` se si può distruggere subito;
+    /// altrimenti la distruzione è già programmata per quando il gioco se ne
+    /// sarà andato.
+    fn retire(&mut self, entry: &WindowEntry, cx: &mut Context<Self>) -> bool {
+        self.windows.retain(|candidate| candidate.id != entry.id);
         self.popups.remove(&entry.id);
         if self.hover.is_some_and(|hover| hover.window == entry.id) {
             self.hover = None;
         }
+        let guests = win32::foreign_children(entry.hwnd);
+        let Some(main_hwnd) = self.main_entry().map(|main| main.hwnd) else {
+            return true;
+        };
+        if guests.is_empty() {
+            return true;
+        }
+        // Il viewport, se è stato agganciato altrove, si ridisegnerà lì e il
+        // gioco seguirà quella richiesta, più recente di questa.
+        crate::session::Session::global(cx).read(cx).viewport.park(main_hwnd);
+        win32::move_off_screen(entry.hwnd);
+        let handle = entry.handle;
+        let floating = entry.hwnd;
+        cx.spawn(async move |_, cx| {
+            let started = Instant::now();
+            while guests.iter().any(|guest| win32::is_child_of(*guest, floating))
+                && started.elapsed() < GUEST_TIMEOUT
+            {
+                cx.background_executor().timer(Duration::from_millis(20)).await;
+            }
+            let _ = handle.update(cx, |_, window, _| window.remove_window());
+        })
+        .detach();
+        false
     }
 
     /// La X dell'ultima scheda di una finestra flottante chiude la finestra.
@@ -339,13 +366,14 @@ impl Workspace {
         self.save_now(cx);
     }
 
-    /// L'utente ha chiuso una finestra flottante dalla sua X.
-    pub fn floating_closed_by_user(&mut self, id: WindowId, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(entry) = self.entry(id).cloned() else { return };
-        self.windows.retain(|candidate| candidate.id != id);
-        self.release_window(&entry, cx);
+    /// L'utente ha chiuso una finestra flottante dalla sua X. `true` se la
+    /// finestra si può chiudere subito.
+    pub fn floating_closed_by_user(&mut self, id: WindowId, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(entry) = self.entry(id).cloned() else { return true };
         clear_area(&entry.area, window, cx);
+        let now = self.retire(&entry, cx);
         self.save_now(cx);
+        now
     }
 
     /// Una finestra flottante rimasta senza pannelli si chiude.
@@ -476,25 +504,37 @@ impl Workspace {
         if let Some(hover) = self.hover.take() {
             self.refresh_window(hover.window, cx);
         }
-        if let Some((window, over)) = target {
-            let Some(entry) = self.entry(id).cloned() else { return false };
-            let mut panels: Vec<PanelKind> = area_panels(&entry.area.read(cx))
-                .into_iter()
-                .filter_map(|panel| Panels::kind_of(panel, cx))
-                .collect();
-            // Il primo va dove indica il cursore, gli altri accanto a lui come schede.
-            if let Some(first) = panels.first().copied() {
-                self.dock_into(first, id, window, over, cx);
-                panels.remove(0);
-                let beside = PanelBounds::of(cx, first).map(|(_, bounds)| (first, bounds, bounds.center()));
-                for panel in panels {
-                    self.dock_into(panel, id, window, beside, cx);
-                }
-            }
-            self.close_if_empty(id, cx);
-            cx.refresh_windows();
+        if let Some(target) = target {
+            self.drop_window(id, target, cx);
         }
         false
+    }
+
+    /// Una finestra flottante rilasciata sopra un'altra finestra dell'editor:
+    /// i suoi pannelli ci si agganciano e lei si chiude. Il primo pannello va
+    /// dove indica `over` (il pannello e il punto sotto il cursore), gli altri
+    /// accanto a lui come schede.
+    pub fn drop_window(
+        &mut self,
+        id: WindowId,
+        (window, over): (WindowId, Option<(PanelKind, Bounds<Pixels>, Point<Pixels>)>),
+        cx: &mut Context<Self>,
+    ) {
+        let Some(entry) = self.entry(id).cloned() else { return };
+        let mut panels: Vec<PanelKind> = area_panels(&entry.area.read(cx))
+            .into_iter()
+            .filter_map(|panel| Panels::kind_of(panel, cx))
+            .collect();
+        if let Some(first) = panels.first().copied() {
+            self.dock_into(first, id, window, over, cx);
+            panels.remove(0);
+            let beside = PanelBounds::of(cx, first).map(|(_, bounds)| (first, bounds, bounds.center()));
+            for panel in panels {
+                self.dock_into(panel, id, window, beside, cx);
+            }
+        }
+        self.close_if_empty(id, cx);
+        cx.refresh_windows();
     }
 
     /// La finestra dell'editor (diversa da `exclude`) sotto il cursore, con il
@@ -506,7 +546,17 @@ impl Workspace {
         exclude: WindowId,
         cx: &App,
     ) -> Option<(WindowId, Option<(PanelKind, Bounds<Pixels>, Point<Pixels>)>)> {
-        let (x, y) = win32::cursor_position()?;
+        self.target_at(exclude, win32::cursor_position()?, cx)
+    }
+
+    /// Come [`Self::target_under_cursor`], per un punto qualsiasi dello schermo
+    /// (pixel fisici).
+    pub fn target_at(
+        &self,
+        exclude: WindowId,
+        (x, y): (i32, i32),
+        cx: &App,
+    ) -> Option<(WindowId, Option<(PanelKind, Bounds<Pixels>, Point<Pixels>)>)> {
         // Le flottanti stanno di solito sopra la principale: si guardano per prime.
         let mut candidates: Vec<&WindowEntry> = self.windows.iter().filter(|entry| entry.id != exclude).collect();
         candidates.sort_by_key(|entry| !entry.main);
