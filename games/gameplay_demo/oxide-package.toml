@@ -1,0 +1,11 @@
+# Packaging con `oxide package` / `oxide-package`.
+
+[product]
+name = "Gameplay Demo"
+publisher = "OxideEngine"
+description = "Piccolo gioco dimostrativo di OxideEngine"
+copyright = "© 2026 OxideEngine"
+icon = "packaging/icon.ico"
+
+[build]
+binary = "gameplay_demo"
