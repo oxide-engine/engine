@@ -89,6 +89,9 @@ pub struct Workspace {
     /// La finestra flottante che l'utente sta trascinando per la barra del titolo.
     moving: Option<WindowId>,
     last_saved: Option<String>,
+    /// Falso finché la splash di avvio è aperta: le finestre si creano
+    /// nascoste e compaiono tutte insieme con [`Workspace::reveal`].
+    revealed: bool,
 }
 
 struct GlobalWorkspace(Entity<Workspace>);
@@ -107,8 +110,10 @@ const GUEST_TIMEOUT: Duration = Duration::from_secs(3);
 
 impl Workspace {
     /// Apre le finestre dal layout salvato (o quello predefinito) e restituisce
-    /// l'HWND della finestra principale.
-    pub fn init(cx: &mut App) -> Option<isize> {
+    /// l'HWND della finestra principale. Con `visible` falso restano nascoste
+    /// (dietro la splash) fino a [`Workspace::reveal`]; il gioco si aggancia
+    /// comunque alla finestra principale.
+    pub fn init(visible: bool, cx: &mut App) -> Option<isize> {
         let workspace = cx.new(|cx| {
             cx.spawn(async move |this, cx| {
                 loop {
@@ -127,14 +132,38 @@ impl Workspace {
                 popups: HashMap::new(),
                 moving: None,
                 last_saved: None,
+                revealed: visible,
             }
         });
         cx.set_global(GlobalWorkspace(workspace.clone()));
-        Self::restore(&workspace, cx)
+        let main = Self::restore(&workspace, cx);
+        workspace.update(cx, |workspace, cx| workspace.add_asset_panels_once(cx));
+        main
     }
 
     pub fn global(cx: &App) -> Entity<Workspace> {
         cx.global::<GlobalWorkspace>().0.clone()
+    }
+
+    /// `None` finché non c'è un progetto aperto (si vede il Project Browser).
+    pub fn try_global(cx: &App) -> Option<Entity<Workspace>> {
+        cx.try_global::<GlobalWorkspace>().map(|global| global.0.clone())
+    }
+
+    /// Mostra le finestre aperte nascoste da `init`: prima le flottanti, poi
+    /// la principale, che resta in primo piano. GPUI ricorda posizione e stato
+    /// massimizzato chiesti mentre erano nascoste.
+    pub fn reveal(cx: &mut App) {
+        let Some(workspace) = Self::try_global(cx) else { return };
+        if workspace.read(cx).revealed {
+            return;
+        }
+        workspace.update(cx, |this, _| this.revealed = true);
+        let mut windows = workspace.read(cx).windows.clone();
+        windows.sort_by_key(|entry| entry.main);
+        for entry in windows {
+            let _ = entry.handle.update(cx, |_, window, _| window.activate_window());
+        }
     }
 
     /// Le finestre si aprono fuori da `update`: il loro primo disegno legge
@@ -184,6 +213,7 @@ impl Workspace {
             });
             (format!("floating-{n}"), "Oxide Editor".to_owned())
         };
+        let visible = this.read(cx).revealed;
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             // Niente barra di Windows: la testata la disegna l'editor (titlebar.rs).
@@ -192,6 +222,8 @@ impl Workspace {
                 appears_transparent: true,
                 ..Default::default()
             }),
+            show: visible,
+            focus: visible,
             ..Default::default()
         };
         let mut created: Option<(Entity<DockArea>, isize)> = None;
@@ -321,6 +353,32 @@ impl Workspace {
     /// Rimette il pannello nella finestra principale, in un gruppo nuovo sotto
     /// il viewport (dove Unreal tiene l'Output Log); senza viewport, nel primo
     /// gruppo.
+    /// Un layout salvato prima che esistessero Content Browser e Import
+    /// Settings li riceve una volta sola; poi, se l'utente li chiude, restano chiusi.
+    pub fn add_asset_panels_once(&mut self, cx: &mut Context<Self>) {
+        if crate::settings::Settings::global(cx).content_panels_added {
+            return;
+        }
+        if self.locate(PanelKind::ContentBrowser, cx).is_none() {
+            self.dock_below_viewport(PanelKind::ContentBrowser, cx);
+        }
+        if self.locate(PanelKind::ImportSettings, cx).is_none()
+            && let Some(main) = self.main_entry().cloned()
+        {
+            let id = Panels::id(PanelKind::ImportSettings, cx);
+            let details = Panels::id(PanelKind::Details, cx);
+            let _ = main.handle.update(cx, |_, window, cx| {
+                main.area.update(cx, |area, cx| {
+                    area.add_panel_view(Panels::handle(PanelKind::ImportSettings, cx), DockPlacement::Center, None, window, cx);
+                    if let Some(node) = find_group(area, details) {
+                        area.move_panel(id, InsertTarget::Tabs { node, ix: None, activate: false }, window, cx);
+                    }
+                });
+            });
+        }
+        crate::settings::update(cx, |settings| settings.content_panels_added = true);
+    }
+
     pub fn dock_below_viewport(&mut self, kind: PanelKind, cx: &mut Context<Self>) {
         if self.locate(kind, cx).is_some() {
             self.show_panel(kind, cx);
@@ -823,18 +881,23 @@ fn keep_on_screen(bounds: Bounds<Pixels>) -> Bounds<Pixels> {
 /// l'Output Log sotto, Outliner e Details a destra.
 fn default_layout(cx: &App) -> DockLayout {
     let tabs = |kind: PanelKind| DockLayout::tabs().panel_view(Panels::handle(kind, cx), cx);
+    let pair = |first: PanelKind, second: PanelKind| {
+        DockLayout::tabs().panel_view(Panels::handle(first, cx), cx).panel_view(Panels::handle(second, cx), cx).active_index(0)
+    };
+    // Come Unreal: Content Browser sotto il viewport (con l'Output Log in una
+    // scheda accanto), Import Settings accanto a Details.
     DockLayout::h_split()
         .child(
             DockLayout::v_split()
                 .child(tabs(PanelKind::Viewport), None)
-                .child(tabs(PanelKind::OutputLog), Some(px(220.))),
+                .child(pair(PanelKind::ContentBrowser, PanelKind::OutputLog), Some(px(280.))),
             None,
         )
         .child(
             DockLayout::v_split()
                 .child(tabs(PanelKind::Outliner), Some(px(300.)))
-                .child(tabs(PanelKind::Details), None),
-            Some(px(380.)),
+                .child(pair(PanelKind::Details, PanelKind::ImportSettings), None),
+            Some(px(400.)),
         )
 }
 

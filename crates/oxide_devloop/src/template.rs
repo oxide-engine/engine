@@ -67,6 +67,17 @@ pub fn instantiate(new: &NewGame) -> Result<String> {
     Ok(name)
 }
 
+/// Un progetto Oxide completo: il gioco dal template più `oxide.toml` e
+/// `Content/` nella stessa cartella. È quello che fanno `oxide new` e il
+/// pulsante New del Project Browser dell'editor.
+pub fn create_project(new: &NewGame) -> Result<oxide_project::Project> {
+    instantiate(new)?;
+    let name = new.title.clone().unwrap_or_else(|| {
+        new.dir.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| "Game".into())
+    });
+    oxide_project::Project::create(&new.dir, &name)
+}
+
 /// Un nome di cartella reso valido come nome di crate.
 fn crate_name(folder: &str) -> String {
     let mut name: String = folder
@@ -106,6 +117,25 @@ mod tests {
     fn crate_names() {
         assert_eq!(crate_name("My Game"), "my_game");
         assert_eq!(crate_name("3d-demo"), "game_3d_demo");
+    }
+
+    #[test]
+    fn creates_a_project_with_its_game() {
+        let dir = std::env::temp_dir().join(format!("oxide-template-project-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let project = create_project(&NewGame {
+            dir: dir.join("Space Game"),
+            name: None,
+            title: None,
+            engine_root: engine_root_from_build().unwrap(),
+        })
+        .unwrap();
+        assert_eq!(project.name(), "Space Game");
+        assert_eq!(project.game_dir().unwrap(), dir.join("Space Game"));
+        assert!(project.content_dir().is_dir());
+        let ignore = std::fs::read_to_string(dir.join("Space Game/.gitignore")).unwrap();
+        assert!(ignore.contains("/.oxide/"), "{ignore}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

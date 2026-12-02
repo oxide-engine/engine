@@ -7,7 +7,7 @@ use std::io::{BufRead, BufReader, Read};
 use std::net::TcpListener;
 use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::Sender;
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
@@ -43,14 +43,20 @@ pub struct GameProcess {
 impl GameProcess {
     /// Avvia il gioco agganciato a `parent_hwnd`. Ogni riga che scrive arriva
     /// su `output`, da due thread dedicati.
-    pub fn spawn(executable: &Path, parent_hwnd: isize, output: Sender<OutputLine>) -> Result<Self> {
+    /// `project` è la cartella del progetto Oxide, passata al gioco come
+    /// `OXIDE_PROJECT`: il runtime ci trova gli asset processati.
+    pub fn spawn(executable: &Path, project: Option<&Path>, parent_hwnd: isize, output: Sender<OutputLine>) -> Result<Self> {
         let job = KillOnCloseJob::new().context("cannot create the job object")?;
         let brp_port = free_local_port()?;
         let launch = LaunchArgs {
             parent_hwnd: Some(parent_hwnd),
             brp_port: Some(brp_port),
         };
-        let mut child = Command::new(executable)
+        let mut command = Command::new(executable);
+        if let Some(project) = project {
+            command.env("OXIDE_PROJECT", project);
+        }
+        let mut child = command
             .args(launch.to_args())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -144,17 +150,6 @@ impl Drop for KillOnCloseJob {
         // SAFETY: l'handle è nostro e viene chiuso una sola volta.
         let _ = unsafe { CloseHandle(self.0) };
     }
-}
-
-/// Il gioco da avviare: il primo argomento dell'editor oppure, in mancanza,
-/// `sandbox.exe` accanto all'eseguibile dell'editor.
-pub fn default_game_executable() -> Result<PathBuf> {
-    if let Some(path) = std::env::args_os().nth(1) {
-        return Ok(PathBuf::from(path));
-    }
-    let editor = std::env::current_exe()?;
-    let dir = editor.parent().context("the editor executable has no folder")?;
-    Ok(dir.join("sandbox.exe"))
 }
 
 fn free_local_port() -> Result<u16> {

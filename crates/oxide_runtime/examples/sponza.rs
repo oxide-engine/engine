@@ -19,7 +19,7 @@ use bevy::light::CascadeShadowConfigBuilder;
 use bevy::prelude::*;
 use bevy::window::{PresentMode, PrimaryWindow};
 use oxide_runtime::OxidePlugins;
-use oxide_runtime::assets::ProjectAssetsPlugin;
+use oxide_runtime::assets::{ProjectAssetsPlugin, use_project_assets};
 
 const MAIN: &str = "main_sponza/NewSponza_Main_glTF_003.gltf";
 const CURTAINS: &str = "pkg_a_curtains/NewSponza_Curtains_glTF.gltf";
@@ -66,9 +66,9 @@ fn main() -> AppExit {
         // Loader di Bevy direttamente sulle sorgenti: PNG 4K senza mip.
         let content = assets.content_dir().expect("--raw richiede un progetto, non un .oxpak");
         let content = content.to_string_lossy().into_owned();
-        plugins.set(AssetPlugin { file_path: content, ..default() })
+        use_project_assets(plugins, None).set(AssetPlugin { file_path: content, ..default() })
     } else {
-        plugins.add_before::<AssetPlugin>(assets)
+        use_project_assets(plugins, Some(assets))
     };
 
     let started = Instant::now();

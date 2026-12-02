@@ -8,7 +8,8 @@
 
 use crate::i18n::{tr, trf};
 use crate::brp::{self, BrpClient, EntityComponents, EntityRow};
-use crate::game_process::{GameProcess, OutputLine, default_game_executable};
+use crate::game_process::{GameProcess, OutputLine};
+use crate::project::ProjectState;
 use crate::log::{Level, LogBuffer};
 use crate::reflect::Schema;
 use crate::undo::{Command, Edit, Group, UndoLog};
@@ -27,6 +28,10 @@ use std::time::{Duration, Instant};
 #[derive(Debug, Clone, PartialEq)]
 pub enum GameState {
     NotStarted,
+    /// Compilazione del gioco del progetto: l'ultima riga di cargo.
+    Building(String),
+    /// Compilato, aspetta che finisca il primo import degli asset.
+    WaitingForAssets,
     Starting,
     Connected,
     /// Il gioco risponde ma parla un'altra versione del protocollo.
@@ -40,6 +45,9 @@ impl GameState {
     pub fn label(&self) -> SharedString {
         match self {
             Self::NotStarted => tr("Game not started"),
+            Self::Building(step) if step.is_empty() => tr("Building game…"),
+            Self::Building(step) => trf("Building game: {step}", &[("step", step)]).into(),
+            Self::WaitingForAssets => tr("Waiting for the asset import…"),
             Self::Starting => tr("Starting game…"),
             Self::Connected => tr("Connected"),
             Self::Incompatible(version) => {
@@ -60,16 +68,47 @@ impl GameState {
     }
 }
 
+/// A che punto è il caricamento del gioco: lo mostra la splash di avvio.
+/// Ricomincia da `Game` a ogni (ri)avvio del gioco.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Loading {
+    /// Con un progetto: cargo compila il gioco.
+    Building,
+    /// Compilato: si aspetta la fine del primo import degli asset.
+    Assets,
+    /// Processo avviato, si aspetta che risponda al BRP.
+    Game,
+    /// Il gioco risponde: si legge lo schema di reflection.
+    Reflection,
+    /// Collegato: si leggono le entità della scena.
+    Scene,
+    /// La scena è nell'editor.
+    Done,
+}
+
 /// I componenti dell'entità selezionata, come li ha letti l'ultima richiesta.
 pub struct Details {
     pub entity: u64,
     pub components: EntityComponents,
 }
 
+/// Un messaggio dal thread che compila il gioco.
+enum BuildMessage {
+    Progress(String),
+    Diagnostic(Level, String),
+    Done(Result<PathBuf, String>),
+}
+
 pub struct Session {
-    executable: Option<PathBuf>,
+    /// Eseguibile indicato a mano (`--game`): niente build.
+    pub game_override: Option<PathBuf>,
+    /// La compilazione in corso, con la generazione che l'ha chiesta.
+    build: Option<(u64, Receiver<BuildMessage>)>,
+    /// Compilato, da lanciare appena finisce il primo import.
+    pending_launch: Option<PathBuf>,
     main_hwnd: isize,
     pub state: GameState,
+    pub loading: Loading,
     game: Option<GameProcess>,
     client: Option<Arc<BrpClient>>,
     /// Cresce a ogni avvio: i task di un processo precedente si fermano da soli.
@@ -117,12 +156,14 @@ const STATS_REFRESH: Duration = Duration::from_millis(1000);
 
 impl Session {
     pub fn init(cx: &mut App) -> Entity<Session> {
-        let executable = default_game_executable();
         let session = cx.new(|cx| {
             let mut session = Self {
-                executable: executable.as_ref().ok().cloned(),
+                game_override: None,
+                build: None,
+                pending_launch: None,
                 main_hwnd: 0,
                 state: GameState::NotStarted,
+                loading: Loading::Game,
                 game: None,
                 client: None,
                 generation: 0,
@@ -152,9 +193,6 @@ impl Session {
                 last_details: Instant::now(),
                 failures: 0,
             };
-            if let Err(err) = &executable {
-                session.state = GameState::Failed(format!("{err:#}"));
-            }
             session.start_ticking(cx);
             session
         });
@@ -184,10 +222,30 @@ impl Session {
         self.restart(cx);
     }
 
+    /// Riavvia il gioco: con un progetto lo ricompila prima (come "Compile"
+    /// in Unreal), con `--game` rilancia l'eseguibile.
     pub fn restart(&mut self, cx: &mut Context<Self>) {
-        let Some(executable) = self.executable.clone() else {
+        self.stop_game();
+        self.build = None;
+        self.pending_launch = None;
+        if let Some(executable) = self.game_override.clone() {
+            self.launch(executable, cx);
             return;
-        };
+        }
+        let game_dir = ProjectState::global(cx).read(cx).current.as_ref().map(|open| open.game_dir.clone());
+        match game_dir {
+            Some(Ok(dir)) => self.start_build(dir, cx),
+            Some(Err(err)) => {
+                self.state = GameState::Failed(err.clone());
+                self.log.editor(Level::Error, err);
+            }
+            None => self.state = GameState::NotStarted,
+        }
+        cx.notify();
+    }
+
+    /// Ferma il gioco e dimentica il suo mondo.
+    fn stop_game(&mut self) {
         // Il vecchio processo (se c'è) muore qui: `Drop` lo termina.
         self.game = None;
         self.client = None;
@@ -205,9 +263,32 @@ impl Session {
         self.poll_in_flight = false;
         self.details_in_flight = false;
         self.failures = 0;
+    }
 
+    /// Compila il crate del gioco in un thread di lavoro; le righe di cargo e
+    /// la diagnostica arrivano all'Output Log.
+    fn start_build(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
         let (sender, receiver) = mpsc::channel();
-        match GameProcess::spawn(&executable, self.main_hwnd, sender) {
+        self.build = Some((self.generation, receiver));
+        self.state = GameState::Building(String::new());
+        self.loading = Loading::Building;
+        self.log.editor(Level::Info, trf("Building the game in {path}…", &[("path", &dir.display())]));
+        let spawned = std::thread::Builder::new().name("oxide-game-build".into()).spawn(move || {
+            let result = build_game(&dir, &sender).map_err(|err| format!("{err:#}"));
+            let _ = sender.send(BuildMessage::Done(result));
+        });
+        if let Err(err) = spawned {
+            self.state = GameState::Failed(err.to_string());
+        }
+        cx.notify();
+    }
+
+    fn launch(&mut self, executable: PathBuf, cx: &mut Context<Self>) {
+        self.stop_game();
+        let project = ProjectState::global(cx).read(cx).root().map(PathBuf::from);
+        self.loading = Loading::Game;
+        let (sender, receiver) = mpsc::channel();
+        match GameProcess::spawn(&executable, project.as_deref(), self.main_hwnd, sender) {
             Ok(game) => {
                 self.log.editor(Level::Info, trf("Starting {path} (BRP port {port})", &[("path", &executable.display()), ("port", &game.brp_port)]));
                 let client = Arc::new(BrpClient::new(game.brp_port));
@@ -252,6 +333,15 @@ impl Session {
                 }
             };
             let compatible = hello.protocol_version == PROTOCOL_VERSION;
+            if compatible {
+                this.update(cx, |this, cx| {
+                    if this.generation == generation {
+                        this.loading = Loading::Reflection;
+                        cx.notify();
+                    }
+                })
+                .ok();
+            }
             let schema = if compatible {
                 let client = client.clone();
                 Some(cx.background_executor().spawn(async move { client.registry_schema() }).await)
@@ -274,6 +364,7 @@ impl Session {
                     None => {}
                 }
                 this.state = GameState::Connected;
+                this.loading = Loading::Scene;
                 this.failures = 0;
                 this.log.editor(Level::Info, tr("Connected to the game").to_string());
                 // Il runtime parte con la simulazione in pausa.
@@ -287,7 +378,14 @@ impl Session {
     }
 
     fn tick(&mut self, cx: &mut Context<Self>) {
-        let mut changed = false;
+        let mut changed = self.drain_build(cx);
+        if let Some(executable) = self.pending_launch.clone()
+            && ProjectState::global(cx).read(cx).current.as_ref().is_none_or(|open| open.imported)
+        {
+            self.pending_launch = None;
+            self.launch(executable, cx);
+            changed = true;
+        }
         if let Some(output) = &self.output {
             while let Ok(line) = output.try_recv() {
                 self.log.push_game_line(line.stream, &line.text);
@@ -445,6 +543,11 @@ impl Session {
             this.update(cx, |this, cx| {
                 if this.generation != generation {
                     return;
+                }
+                // La prima lettura, riuscita o no, chiude il caricamento.
+                if this.loading == Loading::Scene {
+                    this.loading = Loading::Done;
+                    cx.notify();
                 }
                 match result {
                     Ok(entities) => {
@@ -621,6 +724,151 @@ impl Session {
             .find(|row| row.id == entity)
             .and_then(|row| row.name.clone())
             .unwrap_or_else(|| brp::entity_label(entity))
+    }
+}
+
+/// Nel thread di build: `cargo build` del crate in `dir`.
+fn build_game(dir: &std::path::Path, sender: &mpsc::Sender<BuildMessage>) -> Result<PathBuf> {
+    use oxide_devloop::cargo::{self, BuildEvent};
+    let project = cargo::Project::open(dir, None)?;
+    let outcome = cargo::build(&project, &cargo::BuildOptions::default(), |event| {
+        let message = match event {
+            BuildEvent::Progress(line) => BuildMessage::Progress(line.trim().to_owned()),
+            BuildEvent::Diagnostic(diagnostic) => {
+                let level = match diagnostic.level {
+                    oxide_devloop::Level::Error | oxide_devloop::Level::Ice => Level::Error,
+                    oxide_devloop::Level::Warning => Level::Warn,
+                    _ => Level::Info,
+                };
+                BuildMessage::Diagnostic(level, diagnostic.one_line())
+            }
+        };
+        let _ = sender.send(message);
+    })?;
+    if !outcome.success {
+        anyhow::bail!("{} compile errors (see the Output Log)", outcome.errors().count());
+    }
+    let executable = outcome.executable.ok_or_else(|| anyhow::anyhow!("cargo did not produce an executable"))?;
+    let _ = sender.send(BuildMessage::Progress(format!(
+        "Built {} in {:.1} s",
+        executable.display(),
+        outcome.duration.as_secs_f64()
+    )));
+    Ok(executable)
+}
+
+/// Build del gioco, hot reload e asset del progetto.
+impl Session {
+    /// Righe della build in corso; a build finita lancia il gioco (o aspetta l'import).
+    fn drain_build(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some((generation, receiver)) = &self.build else { return false };
+        if *generation != self.generation {
+            self.build = None;
+            return false;
+        }
+        let mut changed = false;
+        let mut done = None;
+        while let Ok(message) = receiver.try_recv() {
+            changed = true;
+            match message {
+                BuildMessage::Progress(line) if line.is_empty() => {}
+                BuildMessage::Progress(line) => {
+                    self.log.editor(Level::Info, format!("cargo: {line}"));
+                    self.state = GameState::Building(line);
+                }
+                BuildMessage::Diagnostic(level, text) => self.log.editor(level, text),
+                BuildMessage::Done(result) => done = Some(result),
+            }
+        }
+        if let Some(result) = done {
+            self.build = None;
+            match result {
+                Ok(executable) => {
+                    let ready = ProjectState::global(cx).read(cx).current.as_ref().is_none_or(|open| open.imported);
+                    if ready {
+                        self.launch(executable, cx);
+                    } else {
+                        self.state = GameState::WaitingForAssets;
+                        self.loading = Loading::Assets;
+                        self.pending_launch = Some(executable);
+                    }
+                }
+                Err(err) => {
+                    self.log.editor(Level::Error, trf("Game build failed: {error}", &[("error", &err)]));
+                    self.state = GameState::Failed(tr("build failed").to_string());
+                }
+            }
+        }
+        changed
+    }
+
+    /// `true` mentre il gioco si compila o aspetta gli asset.
+    pub fn is_building(&self) -> bool {
+        self.build.is_some() || self.pending_launch.is_some()
+    }
+
+    /// Hot reload: il gioco rilegge il manifest e ricarica gli asset cambiati.
+    pub fn reload_assets(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
+        if !self.state.is_connected() {
+            return;
+        }
+        let count = paths.len();
+        self.run_brp(
+            "Hot reload",
+            cx,
+            move |client| client.reload_assets(&paths),
+            move |this, reloaded, cx| {
+                if reloaded.reloaded.is_empty() {
+                    this.log.editor(
+                        Level::Info,
+                        trf("Hot reload: {count} outputs changed, none loaded by the game yet", &[("count", &count)]),
+                    );
+                } else {
+                    let list = reloaded.reloaded.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
+                    let more = reloaded.reloaded.len().saturating_sub(5);
+                    let list = if more > 0 { format!("{list} (+{more})") } else { list };
+                    this.log.editor(
+                        Level::Info,
+                        trf("Hot reload: {count} assets reloaded in the game ({list})", &[
+                            ("count", &reloaded.reloaded.len()),
+                            ("list", &list),
+                        ]),
+                    );
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    /// Mette nella scena un asset del progetto (trascinato dal Content
+    /// Browser), con annulla. `viewport` è il punto di rilascio da 0 a 1.
+    pub fn spawn_asset(&mut self, path: String, viewport: Option<[f32; 2]>, position: Option<[f32; 3]>, cx: &mut Context<Self>) {
+        if self.playing {
+            self.log.editor(Level::Warn, tr("Stop Play In Editor before placing assets").to_string());
+            cx.notify();
+            return;
+        }
+        let label = trf("Place {name}", &[("name", &crate::project::file_name(&path))]);
+        let request = oxide_protocol::editing::SpawnAsset { path, viewport, position, name: None };
+        self.run_brp(
+            "Place Asset",
+            cx,
+            move |client| {
+                let id = client.spawn_asset(&request)?;
+                let group = client.serialize_entities(&[id])?;
+                Ok((id, group))
+            },
+            move |this, (id, group), cx| {
+                this.undo.record(Command::Spawned {
+                    label,
+                    group: Group { data: group.data, roots: group.roots },
+                    created: vec![id],
+                });
+                this.log.editor(Level::Info, trf("Placed entity {id}", &[("id", &id)]));
+                this.refresh_entities(cx);
+                this.set_selection(vec![id], cx);
+            },
+        );
     }
 }
 

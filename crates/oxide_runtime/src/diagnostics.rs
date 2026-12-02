@@ -53,6 +53,12 @@ pub(crate) fn init(title: &str, hosted: bool) {
     }
 }
 
+/// Cartella dei dati per utente del gioco: `%LOCALAPPDATA%\<titolo>`
+/// (senza `LOCALAPPDATA`, la cartella corrente).
+pub fn user_data_dir(title: &str) -> PathBuf {
+    std::env::var_os("LOCALAPPDATA").map_or_else(|| PathBuf::from("."), |base| PathBuf::from(base).join(sanitize(title)))
+}
+
 /// Cartella dei log per questo gioco, se ricavabile.
 pub fn log_dir(title: &str) -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("OXIDE_LOG_DIR") {

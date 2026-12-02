@@ -96,6 +96,8 @@ impl Plugin for OxidePhysicsPlugin {
             .init_resource::<PhysicsSettings>()
             .add_plugins((components::plugin, character::plugin))
             .add_systems(PreUpdate, apply_settings)
+            // Teletrasporti: vedi `reset_easing_on_teleport`.
+            .add_systems(RunFixedMainLoop, reset_easing_on_teleport.in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop))
             .add_systems(FixedFirst, follow_fixed_timestep);
         // Il disegno di debug serve i gizmo, che mancano nelle app senza
         // rendering (test, server).
@@ -120,6 +122,29 @@ fn configure_rayon() {
     let threads = if logical >= 8 { logical / 2 } else { logical };
     // Fallisce solo se il pool esiste già (un secondo `App` nello stesso processo).
     let _ = rayon::ThreadPoolBuilder::new().num_threads(threads).build_global();
+}
+
+/// Un corpo interpolato spostato dal gioco in `Update` (nuova partita,
+/// rinascita, caricamento) deve restare dove l'ha messo. La libreria
+/// d'interpolazione se ne accorge solo dopo il passo fisso, e intanto
+/// `FixedFirst` rimette la posizione di fine interpolazione: il teletrasporto
+/// andrebbe perso. Qui, prima del passo, si azzera l'interpolazione dei corpi
+/// lontani dal segmento che stavano percorrendo. Gli spostamenti piccoli (per
+/// esempio solo la rotazione scritta dal gameplay) non contano.
+fn reset_easing_on_teleport(mut bodies: Query<(&Transform, &mut bevy_transform_interpolation::TranslationEasingState)>) {
+    for (transform, mut easing) in &mut bodies {
+        let (Some(start), Some(end)) = (easing.start, easing.end) else { continue };
+        let segment = end - start;
+        let t = if segment.length_squared() > 0.0 {
+            ((transform.translation - start).dot(segment) / segment.length_squared()).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        if transform.translation.distance(start + segment * t) > character::TELEPORT_DISTANCE {
+            easing.start = None;
+            easing.end = None;
+        }
+    }
 }
 
 /// Rapier fa un passo lungo quanto il passo fisso di Bevy, anche se il gioco lo cambia.

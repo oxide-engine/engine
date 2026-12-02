@@ -94,6 +94,7 @@ impl Default for HotRestartPolicy {
         Self {
             include: [Transform::type_path(), Visibility::type_path()]
                 .into_iter()
+                .chain(gameplay_types())
                 .map(str::to_owned)
                 .collect(),
             exclude: HashSet::new(),
@@ -104,6 +105,15 @@ impl Default for HotRestartPolicy {
                 .collect(),
         }
     }
+}
+
+/// Lo stato di partita, AI e navigazione del gameplay framework è stato di
+/// gioco anche se vive in un crate dell'engine.
+fn gameplay_types() -> impl Iterator<Item = &'static str> {
+    #[cfg(feature = "gameplay")]
+    return oxide_gameplay::hot_restart_type_paths().into_iter();
+    #[cfg(not(feature = "gameplay"))]
+    std::iter::empty()
 }
 
 /// I tipi interni del motore di fisica sono "engine" anche se non lo dice il nome.
