@@ -66,10 +66,12 @@ pub enum FacetDebugView {
     Overdraw,
     /// Blu: cluster disegnati dalla seconda passata di occlusione.
     OcclusionPass,
+    /// Una tinta per pagina (streaming).
+    Pages,
 }
 
 impl FacetDebugView {
-    pub const ALL: [FacetDebugView; 10] = [
+    pub const ALL: [FacetDebugView; 11] = [
         Self::Shaded,
         Self::Triangles,
         Self::Clusters,
@@ -80,6 +82,7 @@ impl FacetDebugView {
         Self::RasterMode,
         Self::Overdraw,
         Self::OcclusionPass,
+        Self::Pages,
     ];
 
     pub(crate) fn mode(self) -> u32 {
@@ -99,6 +102,7 @@ impl FacetDebugView {
             Self::RasterMode => "raster_mode",
             Self::Overdraw => "overdraw",
             Self::OcclusionPass => "occlusion_pass",
+            Self::Pages => "pages",
         }
     }
 
@@ -143,6 +147,10 @@ impl Plugin for FacetPlugin {
             .init_resource::<render::ExtractedInstances>()
             .init_resource::<render::FacetViewBufferCache>()
             .init_resource::<render::FacetReadbacks>()
+            .init_resource::<render::StreamingFeedback>()
+            .insert_resource(render::PoolSize(
+                arg_value("--facet-pool-mib").and_then(|v| v.parse().ok()).unwrap_or(256),
+            ))
             .init_resource::<render::FacetCounters>()
             .insert_resource(LogCounters(std::env::args().any(|a| a == "--facet-stats")))
             .insert_resource(render::CpuCut(std::env::args().any(|a| a == "--facet-cpu-cut")))
@@ -165,6 +173,10 @@ impl Plugin for FacetPlugin {
                 Render,
                 (
                     render::prepare_meshes.in_set(RenderSystems::PrepareResources),
+                    render::update_streaming
+                        .in_set(RenderSystems::PrepareResources)
+                        .after(render::prepare_meshes)
+                        .before(render::prepare_views),
                     render::prepare_views
                         .in_set(RenderSystems::PrepareResources)
                         .after(render::prepare_meshes)
