@@ -4,7 +4,7 @@
 //! salvataggio, preservando le entità con un `Name`).
 
 use bevy::prelude::*;
-use oxide_runtime::OxidePlugins;
+use oxide_runtime::{BaseColor, OxidePlugins, Shape};
 use oxide_runtime::audio::prelude::*;
 use oxide_runtime::renderer::materials::ShaderMaterial;
 use oxide_runtime::renderer::vfx::ParticleEffect;
@@ -21,12 +21,11 @@ fn main() {
         .run();
 }
 
-fn setup(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-) {
+fn setup(mut commands: Commands) {
     // Il `Name` è l'identità con cui l'hot-restart ritrova l'entità dopo il riavvio.
+    // Forme e colori sono componenti di dati (`Shape`, `BaseColor`): una mesh
+    // creata con `meshes.add(...)` non si salva nelle scene e, ricaricata la
+    // scena, l'entità resterebbe senza mesh.
     // Il materiale è uno shader del Content (`Content/shaders/pulse.wesl`):
     // modificandolo con l'editor aperto, il cubo cambia subito.
     // Il cubo ronza piano (`Content/audio/hum.wav`, audio spaziale): il volume
@@ -34,7 +33,7 @@ fn setup(
     commands.spawn((
         Name::new("Cube"),
         Rotator { speed: 1.0 },
-        Mesh3d(meshes.add(Cuboid::new(1.0, 1.0, 1.0))),
+        Shape::Cuboid { size: Vec3::ONE },
         ShaderMaterial {
             shader: "shaders/pulse.wesl".into(),
             base_color: Color::srgb(0.9, 0.45, 0.2),
@@ -47,8 +46,9 @@ fn setup(
     ));
     commands.spawn((
         Name::new("Ground"),
-        Mesh3d(meshes.add(Plane3d::default().mesh().size(8.0, 8.0))),
-        MeshMaterial3d(materials.add(Color::srgb(0.25, 0.27, 0.3))),
+        Shape::Plane { size: Vec2::splat(8.0) },
+        BaseColor(Color::srgb(0.25, 0.27, 0.3)),
+        Transform::default(),
     ));
     // Un falò: tre effetti di particelle del Content (`Content/effects/*.oxfx`).
     // Si modificano dal pannello Particles dell'editor o nel file, dal vivo.
