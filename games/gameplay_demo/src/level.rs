@@ -163,12 +163,12 @@ fn spawn_level(mut commands: Commands) {
     commands.spawn((Name::new("Player Start"), PlayerStart::default(), Transform::from_translation(PLAYER_SPAWN)));
     let spawn = PLAYER_SPAWN;
     let player = Player::default();
-    commands.spawn((
-        Name::new("Player"),
-        Shape::Cuboid { size: Vec3::new(0.8, 1.0, 0.8) },
-        BaseColor(Color::srgb(0.2, 0.6, 1.0)),
-        player_bundle(player),
-    ));
+    // Il manichino animato (vedi `anim.rs`) dentro la capsula del controller.
+    commands
+        .spawn((Name::new("Player"), Visibility::default(), player_bundle(player), crate::anim::player_animation()))
+        .with_children(|player| {
+            player.spawn(crate::anim::player_model());
+        });
 
     for (index, at) in COINS.into_iter().enumerate() {
         commands.spawn((
