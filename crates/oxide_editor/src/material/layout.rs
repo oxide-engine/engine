@@ -243,6 +243,9 @@ mod tests {
     #[test]
     fn comments_and_reroutes() {
         let mut graph = MaterialGraph::new_material();
+        // Material Output fuori dal riquadro.
+        let out = graph.output_node().unwrap().id;
+        graph.node_mut(out).unwrap().pos = [600., 600.];
         let reroute = graph.add_node(nodes::REROUTE, [100., 100.]);
         let inside_node = graph.add_node("constant", [-180., -140.]);
         graph.comments.push(Comment { id: NodeId(90), title: "Group".into(), pos: [-200., -200.], size: [300., 200.], color: [0.2; 3] });

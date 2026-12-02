@@ -59,7 +59,7 @@ impl MaterialInstance {
     }
 
     pub fn to_ron(&self) -> String {
-        let config = ron::ser::PrettyConfig::new().struct_names(false).compact_arrays(true);
+        let config = ron::ser::PrettyConfig::new().struct_names(false).compact_arrays(true).new_line("\n".to_owned());
         ron::ser::to_string_pretty(self, config).expect("un'istanza si serializza sempre")
     }
 }
