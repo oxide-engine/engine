@@ -569,7 +569,7 @@ pub(crate) fn prepare_meshes(
         mapped_at_creation: false,
     });
     for (word, data) in streaming.root_uploads() {
-        queue.write_buffer(&pages, word as u64 * 4, bytemuck::cast_slice(data));
+        queue.write_buffer(&pages, word as u64 * 4, bytemuck::cast_slice(&data));
     }
     let mut info = Vec::new();
     let mut nodes: Vec<GpuSlot> = Vec::new();
@@ -658,9 +658,18 @@ pub(crate) fn update_streaming(
     let (requests, usage) = words.split_at(request_words);
     let installed = streaming.update(requests, usage);
     let changed = !installed.is_empty() || streaming.stats.evicted > 0;
+    let mut failed = Vec::new();
     for page in installed {
-        let (word, data) = streaming.upload(page);
-        queue.write_buffer(&buffers.pages, word as u64 * 4, bytemuck::cast_slice(data));
+        match streaming.upload(page) {
+            Ok((word, data)) => queue.write_buffer(&buffers.pages, word as u64 * 4, bytemuck::cast_slice(&data)),
+            Err(error) => {
+                warn!("Facet: lettura della pagina {} della mesh {} fallita: {error}", page.1, page.0);
+                failed.push(page);
+            }
+        }
+    }
+    for page in failed {
+        streaming.fail(page);
     }
     if changed {
         queue.write_buffer(&buffers.page_table, 0, bytemuck::cast_slice(&streaming.page_table));
@@ -927,8 +936,17 @@ pub(crate) fn prepare_views(
                 let lod = LodView { position: local, lod_scale, near: 1e-3 };
                 let Some(streaming) = gpu.streaming.as_ref() else { continue };
                 let resident = streaming.resident(mesh as usize);
-                let selection =
-                    residency::select(&gpu_mesh.data, |p| asset.page_words(gpu_mesh.index, p), resident, &lod);
+                // Le pagine residenti in memoria CPU per la traversata di riferimento.
+                let words: Vec<Vec<u32>> = (0..gpu_mesh.data.pages.len() as u32)
+                    .map(|p| {
+                        if resident[p as usize] {
+                            asset.page_words(gpu_mesh.index, p).map(|w| w.into_owned()).unwrap_or_default()
+                        } else {
+                            Vec::new()
+                        }
+                    })
+                    .collect();
+                let selection = residency::select(&gpu_mesh.data, |p| &words[p as usize], resident, &lod);
                 for (page, cluster) in selection.clusters {
                     visible.push([instance, streaming.page_word(mesh as usize, page), cluster, 0]);
                 }

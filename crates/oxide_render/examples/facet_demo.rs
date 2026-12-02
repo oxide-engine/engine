@@ -31,7 +31,7 @@ fn build(mesh: dag::SourceMesh, name: &str) -> FacetAsset {
     let h = hierarchy::build(&dag);
     let precision = encode::effective_precision(&mesh, encode::DEFAULT_POSITION_PRECISION);
     let e = encode::encode(name, &mesh, &dag, &h, precision);
-    FacetAsset { meshes: vec![Arc::new(e.mesh)], streaming: Arc::new(e.streaming) }
+    FacetAsset::in_memory(vec![Arc::new(e.mesh)], e.streaming)
 }
 
 #[derive(Component)]
