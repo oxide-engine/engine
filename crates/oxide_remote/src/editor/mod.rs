@@ -31,6 +31,15 @@ pub use camera::EditorCamera;
 #[reflect(Component, Default)]
 pub struct EditorOnly;
 
+/// Entità create da un'istanza di asset (i nodi di un glTF): appartengono
+/// all'asset, non alla scena. L'outliner non le mostra, le scene non le
+/// salvano (le ricrea l'istanza) e un click nel viewport seleziona l'istanza.
+#[derive(Component, Reflect, Clone, Copy)]
+#[reflect(Component)]
+pub struct AssetPart {
+    pub instance: Entity,
+}
+
 /// Stato dell'editor lato runtime.
 #[derive(Resource, Default)]
 pub struct EditorState {

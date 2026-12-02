@@ -19,7 +19,7 @@ use serde_json::Value;
 pub mod editor;
 mod host_window;
 
-pub use editor::EditorOnly;
+pub use editor::{AssetPart, EditorOnly};
 
 type MethodRegistration = Box<dyn FnOnce(RemotePlugin) -> RemotePlugin + Send + Sync>;
 

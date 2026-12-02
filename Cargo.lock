@@ -7778,6 +7778,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "oxide_build",
+ "oxide_devloop",
  "oxide_import",
  "oxide_project",
  "oxide_protocol",
@@ -7791,6 +7792,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "notify",
+ "oxide_project",
  "oxide_protocol",
  "serde",
  "serde_json",
@@ -7807,6 +7809,11 @@ dependencies = [
  "gpui-component",
  "gpui-pre",
  "gpui-pre-platform",
+ "image",
+ "notify",
+ "oxide_devloop",
+ "oxide_import",
+ "oxide_project",
  "oxide_protocol",
  "png 0.17.16",
  "raw-window-handle",

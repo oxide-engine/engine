@@ -12,7 +12,10 @@ use crate::session::Session;
 use crate::ui;
 use crate::win32;
 use crate::workspace::Workspace;
-use gpui::{Context, FocusHandle, SharedString, Window, canvas, div, prelude::*, px, rgb};
+use super::content_browser::{self, DraggedAsset};
+use gpui::{Bounds, Context, FocusHandle, Pixels, SharedString, Window, canvas, div, prelude::*, px, rgb};
+use std::cell::Cell;
+use std::rc::Rc;
 use gpui_component::dock::{BasePanel, TabGroup};
 use oxide_protocol::GizmoMode;
 use oxide_protocol::editing::{Snap, ViewMode};
@@ -20,6 +23,9 @@ use oxide_protocol::editing::{Snap, ViewMode};
 pub struct ViewportPanel {
     focus: FocusHandle,
     active: bool,
+    /// Dove sta la finestra del gioco (coordinate della finestra dell'editor):
+    /// serve a tradurre il punto di rilascio di un asset.
+    game_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
 impl ViewportPanel {
@@ -29,6 +35,7 @@ impl ViewportPanel {
         Self {
             focus: cx.focus_handle(),
             active: true,
+            game_bounds: Rc::new(Cell::new(None)),
         }
     }
 
@@ -213,8 +220,11 @@ impl Render for ViewportPanel {
         let connected = session.read(cx).state.is_connected();
         let window_id = window.window_handle().window_id();
         let blocked = Workspace::overlay_blocks_viewport(window_id, cx);
+        let dragging_asset = content_browser::asset_drag_active(cx);
         let placeholder: SharedString = if !connected {
             session.read(cx).state.label()
+        } else if dragging_asset {
+            tr("Drop the asset here to place it in the level")
         } else if blocked {
             tr("Viewport paused while the editor shows something on top")
         } else {
@@ -222,6 +232,8 @@ impl Render for ViewportPanel {
         };
         let viewport = session.read(cx).viewport.clone();
         let active = self.active;
+        let game_bounds = self.game_bounds.clone();
+        let drop_bounds = self.game_bounds.clone();
         let playing = session.read(cx).playing;
 
         div()
@@ -245,6 +257,30 @@ impl Render for ViewportPanel {
                     .text_color(rgb(ui::TEXT_DIM))
                     .text_sm()
                     .child(placeholder)
+                    // Un asset del Content Browser rilasciato qui entra nella scena
+                    // nel punto sotto il cursore.
+                    .drag_over::<DraggedAsset>(|style, _, _, _| style.border_2().border_color(rgb(ui::ACCENT)))
+                    .on_drop(move |asset: &DraggedAsset, window, cx| {
+                        let point = drop_bounds.get().map(|bounds| {
+                            let mouse = window.mouse_position();
+                            let x = f32::from(mouse.x - bounds.origin.x) / f32::from(bounds.size.width).max(1.);
+                            let y = f32::from(mouse.y - bounds.origin.y) / f32::from(bounds.size.height).max(1.);
+                            [x.clamp(0., 1.), y.clamp(0., 1.)]
+                        });
+                        let path = asset.path.clone();
+                        let placeable = asset.kind == oxide_project::AssetKind::Gltf;
+                        Session::global(cx).update(cx, |session, cx| {
+                            if placeable {
+                                session.spawn_asset(path, point, None, cx);
+                            } else {
+                                session.log.editor(
+                                    crate::log::Level::Warn,
+                                    crate::i18n::trf("{path}: only glTF scenes can be placed in the level", &[("path", &path)]),
+                                );
+                                cx.notify();
+                            }
+                        });
+                    })
                     .child(bounds_tracker(PanelKind::Viewport))
                     .child(
                         canvas(
@@ -258,6 +294,7 @@ impl Render for ViewportPanel {
                                     && connected
                                     && !cx.has_active_drag()
                                     && !Workspace::overlay_blocks_viewport(window_id, cx);
+                                game_bounds.set(Some(bounds));
                                 let mut bounds = bounds;
                                 if playing {
                                     let inset = px(PLAYING_BORDER);

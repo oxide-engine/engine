@@ -134,9 +134,12 @@ impl SplashView {
             }
         };
         let (from, to, label) = match loading {
-            Loading::Game => (0.05, 0.55, tr("Starting the game…")),
-            Loading::Reflection => (0.55, 0.75, tr("Reading reflection data…")),
-            Loading::Scene => (0.75, 0.95, tr("Loading the scene…")),
+            // La compilazione può durare minuti: la riga di cargo dice a che punto è.
+            Loading::Building => (0.02, 0.45, session.state.label()),
+            Loading::Assets => (0.45, 0.5, tr("Importing assets…")),
+            Loading::Game => (0.5, 0.7, tr("Starting the game…")),
+            Loading::Reflection => (0.7, 0.8, tr("Reading reflection data…")),
+            Loading::Scene => (0.8, 0.95, tr("Loading the scene…")),
             Loading::Done => (1., 1., tr("Ready")),
         };
         // Dentro un passo l'obiettivo si avvicina alla fine senza mai arrivarci:
@@ -177,7 +180,10 @@ impl Render for SplashView {
         }
         let done = self.shown >= 1. && elapsed >= MIN_TIME;
         let failed = self.problem_since.is_some_and(|since| now - since >= PROBLEM_TIME);
-        if done || failed || elapsed >= MAX_TIME {
+        // Mentre si compila il gioco il tempo massimo non conta: la splash si
+        // chiude a gioco pronto o all'errore di compilazione.
+        let building = Session::global(cx).read(cx).is_building();
+        if done || failed || (elapsed >= MAX_TIME && !building) {
             self.finish(window, cx);
         } else {
             window.request_animation_frame();
