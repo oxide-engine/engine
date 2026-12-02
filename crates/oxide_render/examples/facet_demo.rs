@@ -94,7 +94,7 @@ fn setup(
         Mesh3d(meshes.add(Plane3d::default().mesh().size(80.0, 80.0))),
         MeshMaterial3d(materials.add(Color::srgb(0.3, 0.35, 0.3))),
     ));
-    commands.spawn((DirectionalLight { illuminance: 8000.0, ..default() }, Transform::from_xyz(3.0, 8.0, 2.0).looking_at(Vec3::ZERO, Vec3::Y)));
+    commands.spawn((DirectionalLight { illuminance: 8000.0, shadow_maps_enabled: true, ..default() }, Transform::from_xyz(3.0, 8.0, 2.0).looking_at(Vec3::ZERO, Vec3::Y)));
     commands.spawn((Camera3d::default(), Msaa::Off, Transform::from_xyz(2.5, 2.4, 4.5).looking_at(Vec3::new(0.0, 0.8, -1.0), Vec3::Y)));
 }
 

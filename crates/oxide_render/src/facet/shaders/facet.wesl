@@ -563,6 +563,11 @@ fn material_fragment(in: MaterialVertexOutput) -> GBuffer {
         + decode_normal(page, c, tri.z) * b.z;
     var n = normalize((m * vec4(n_local, 0.0)).xyz);
     let world = p0 * b.x + p1 * b.y + p2 * b.z;
+    // Due facce (nessun culling): sul retro del triangolo la normale si
+    // ribalta prima della normal map, come per i materiali double_sided di Bevy.
+    if dot(cross(p1 - p0, p2 - p0), view.world_position - world) < 0.0 {
+        n = -n;
+    }
     if (material.flags & MATERIAL_NORMAL_TEXTURE) != 0u {
         let e1 = p1 - p0;
         let e2 = p2 - p0;
@@ -583,10 +588,6 @@ fn material_fragment(in: MaterialVertexOutput) -> GBuffer {
             }
             n = normalize(t * tn.x + bt * tn.y + n * tn.z);
         }
-    }
-    // Due facce: dal retro la normale guarda la vista.
-    if dot(n, view.world_position - world) < 0.0 {
-        n = -n;
     }
 
     var flags = DEFERRED_MESH_FLAGS_SHADOW_RECEIVER_BIT;
