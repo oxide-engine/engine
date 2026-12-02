@@ -5,7 +5,7 @@
 
 import bevy_render::view::View;
 import package::patina::shaders::sdf_scene::{
-    trace_mesh_sdf, MeshSdfHit, trace_global_sdf, shade_global_hit, sample_surface_cache,
+    trace_mesh_sdf, MeshSdfHit, trace_global_sdf, shade_global_hit, sample_surface_cache, global_voxel_size,
     cull_slice, cull_cell, cull_objects,
 };
 @if(HARDWARE_RT)
@@ -142,7 +142,7 @@ fn trace(@builtin(global_invocation_id) id: vec3<u32>) {
         radiance = select(vec3(0.0), s.lighting, s.weight > 0.0);
         distance = best.t;
     } else {
-        let global = trace_global_sdf(origin, dir, max(params.values.y - 0.1, 0.0), params.values.z);
+        let global = trace_global_sdf(origin, dir, max(params.values.y - 0.1, 2.0 * global_voxel_size(0u)), params.values.z);
         if global.hit {
             let shaded = shade_global_hit(global.clipmap, origin + dir * global.t, global.normal);
             radiance = select(vec3(0.0), shaded.rgb, shaded.w > 0.0);

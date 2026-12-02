@@ -9,7 +9,7 @@ use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::core_pipeline::upscaling::upscaling;
 use bevy::core_pipeline::{FullscreenShader, prepass::ViewPrepassTextures};
 use bevy::prelude::*;
-use bevy::render::render_resource::binding_types::{
+use bevy::render::render_resource::binding_types::{texture_3d, 
     storage_buffer_read_only_sized, texture_2d, texture_depth_2d, uniform_buffer,
 };
 use bevy::render::render_resource::*;
@@ -23,6 +23,7 @@ use super::gather::GatherTextures;
 use super::sdf_gpu::{SdfCullGrid, SdfGpu};
 use super::settings::Patina;
 use super::hardware_rt::HardwareRtStatus;
+use super::translucency_volume::TranslucencyVolume;
 use super::radiance_cache::{RadianceCache, RadianceCachePipelines};
 use super::surface_cache::CardCaptureCamera;
 use bevy::core_pipeline::prepass::DeferredPrepass;
@@ -32,6 +33,7 @@ struct VisualizeDummies {
     cull: BindGroup,
     texture: TextureView,
     buffer: Buffer,
+    volume: TextureView,
 }
 
 impl VisualizeDummies {
@@ -61,7 +63,19 @@ impl VisualizeDummies {
             })
             .create_view(&TextureViewDescriptor::default());
         let probes = buffer("patina_visualize_dummy_probes", BufferUsages::STORAGE, &[0u8; 32]);
-        Self { cull, texture, buffer: probes }
+        let volume = device
+            .create_texture(&TextureDescriptor {
+                label: Some("patina_visualize_dummy_volume"),
+                size: Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D3,
+                format: TextureFormat::Rgba16Float,
+                usage: TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&TextureViewDescriptor::default());
+        Self { cull, texture, buffer: probes, volume }
     }
 }
 use crate::visualize::{ActiveVisualization, VisualizationRegistry};
@@ -108,6 +122,7 @@ fn shader_mode(mode: Visualization) -> Option<u32> {
         Visualization::RadianceCache => 27,
         Visualization::RadianceCacheAtlas => 28,
         Visualization::RtCompare => 29,
+        Visualization::TranslucencyVolume => 30,
         _ => return None,
     })
 }
@@ -175,6 +190,12 @@ pub(super) fn build(app: &mut App) {
     ] {
         registry.register(mode, GROUP_RADIANCE_CACHE, label, description);
     }
+    registry.register(
+        Visualization::TranslucencyVolume,
+        GROUP_PATINA,
+        "Translucency Volume",
+        "Froxel volume of indirect light for fog and translucency: average radiance of the froxel at the visible depth",
+    );
     registry.register(
         Visualization::RtCompare,
         GROUP_HARDWARE_RT,
@@ -279,6 +300,8 @@ fn init_pipeline(
                 texture_2d(TextureSampleType::Float { filterable: false }),
                 storage_buffer_read_only_sized(false, None),
                 texture_2d(TextureSampleType::Float { filterable: false }),
+                // Volume per traslucidi e nebbia (F8).
+                texture_3d(TextureSampleType::Float { filterable: false }),
             ),
         ),
     );
@@ -328,6 +351,7 @@ fn patina_visualize(
         Option<&SdfCullGrid>,
         Option<&GatherTextures>,
         Option<&RadianceCache>,
+        Option<&TranslucencyVolume>,
     )>,
     pipeline: Option<Res<VisualizePipeline>>,
     radiance_cache: Option<ResMut<RadianceCachePipelines>>,
@@ -338,7 +362,7 @@ fn patina_visualize(
     active: Res<ActiveVisualization>,
     mut ctx: RenderContext,
 ) {
-    let (target, prepass, view_offset, pipeline_id, cull, gather, cache) = view.into_inner();
+    let (target, prepass, view_offset, pipeline_id, cull, gather, cache, volume) = view.into_inner();
     let Some(mut radiance_cache) = radiance_cache else { return };
     let (Some(scene), Some(global)) = (&sdf.scene_bind_group, &sdf.global_bind_group) else {
         return;
@@ -389,6 +413,7 @@ fn patina_visualize(
             probe_radiance,
             probes.as_entire_binding(),
             reflections,
+            volume.map(|v| v.ambient_view()).unwrap_or(&dummies.volume),
         )),
     );
 
