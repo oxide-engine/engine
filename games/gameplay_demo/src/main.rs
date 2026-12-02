@@ -1,10 +1,13 @@
-//! Gameplay Demo: raccogli tutte le monete dell'arena senza farti prendere dai
-//! nemici rossi. Creato con `oxide-dev new` dal template di OxideEngine.
+//! Gameplay Demo: raccogli tutte le monete dell'arena senza farti prendere
+//! dalle guardie rosse e dal cacciatore viola. Usa tutto il gameplay framework
+//! di Oxide (`oxide_runtime::gameplay`): azioni di input rimappabili, menu e
+//! pausa sopra gli stati di gioco, salvataggi, navmesh e behavior tree.
 //!
-//! - `game.rs`: regole (movimento, collisioni, monete, nemici, vittoria e sconfitta);
+//! - `game.rs`: regole (movimento, monete, guardie con macchina a stati, vite);
+//! - `hunter.rs`: il cacciatore (navmesh + behavior tree da RON);
 //! - `level.rs`: entità del livello e camera che segue il giocatore;
-//! - `input.rs`: tastiera e gamepad;
-//! - `ui.rs`: punteggio e messaggi.
+//! - `input.rs`: azioni e contesti di input;
+//! - `ui.rs`: HUD e menu (in inglese).
 //!
 //! Sviluppo con hot-restart: `oxide-dev run games/gameplay_demo`.
 
@@ -12,6 +15,7 @@ use bevy::prelude::*;
 use oxide_runtime::OxidePlugins;
 
 mod game;
+mod hunter;
 mod input;
 mod level;
 mod ui;
@@ -19,6 +23,6 @@ mod ui;
 fn main() {
     App::new()
         .add_plugins(OxidePlugins::new("Gameplay Demo"))
-        .add_plugins((game::GameRulesPlugin, level::plugin, input::plugin, ui::plugin))
+        .add_plugins((game::GameRulesPlugin, hunter::plugin, level::plugin, input::plugin, ui::plugin))
         .run();
 }
