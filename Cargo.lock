@@ -7945,6 +7945,7 @@ dependencies = [
  "oxide_project",
  "oxide_protocol",
  "oxide_remote",
+ "oxide_render",
  "ron",
  "serde",
  "serde_json",

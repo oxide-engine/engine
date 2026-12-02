@@ -79,6 +79,8 @@ impl PluginGroup for OxidePlugins {
             .add(oxide_physics::OxidePhysicsPlugin);
         #[cfg(feature = "gameplay")]
         let plugins = plugins.add(oxide_gameplay::OxideGameplayPlugin).add(GameplayPathsPlugin { title });
+        #[cfg(feature = "render")]
+        let plugins = plugins.add(oxide_render::facet::FacetPlugin);
         // Gli asset del progetto, se il progetto è indicato (l'editor imposta
         // OXIDE_PROJECT; il gioco distribuito ha il suo `.oxpak`). Un gioco
         // può sostituirlo con `assets::use_project_assets`.
