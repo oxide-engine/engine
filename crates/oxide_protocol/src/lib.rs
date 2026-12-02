@@ -97,6 +97,11 @@ pub struct ViewportAttach {
     /// qualcosa sopra, come il cassetto dell'Output Log. `None`: tutto visibile.
     #[serde(default)]
     pub clip_height: Option<u32>,
+    /// Un rettangolo (x, y, larghezza, altezza in pixel fisici, relativi al
+    /// viewport) da ritagliare: lì l'editor mostra un menu sopra il gioco, che
+    /// resta visibile tutto attorno. `None`: nessun buco.
+    #[serde(default)]
+    pub hole: Option<[i32; 4]>,
 }
 
 /// Coordinate in pixel fisici, relative all'angolo del viewport.
@@ -273,6 +278,7 @@ mod tests {
             bounds: ViewportBounds { x: 10, y: 20, width: 640, height: 480 },
             visible: false,
             clip_height: Some(300),
+            hole: Some([10, 20, 200, 300]),
         };
         let json = serde_json::to_value(attach).unwrap();
         assert_eq!(serde_json::from_value::<ViewportAttach>(json).unwrap(), attach);

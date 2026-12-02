@@ -151,7 +151,11 @@ pub fn run(id: &str, cx: &mut App) -> bool {
     match find(id) {
         Some(command) => {
             let action = (command.action)();
-            cx.dispatch_action(action.as_ref());
+            // Rimandata a fine evento: chiamata dal click su una voce di menu
+            // (o dalla palette) la finestra attiva è già in aggiornamento, e
+            // `dispatch_action` fallirebbe in silenzio provando ad aggiornarla
+            // di nuovo (File › Open Project e Edit › Preferences non si aprivano).
+            cx.defer(move |cx| cx.dispatch_action(action.as_ref()));
             true
         }
         None => false,

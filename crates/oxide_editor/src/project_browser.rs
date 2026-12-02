@@ -173,23 +173,36 @@ impl ProjectBrowser {
     }
 
     fn open_from_disk(&mut self, cx: &mut Context<Self>) {
+        // Un selettore di file, come per il .uproject di Unreal: si sceglie
+        // l'`oxide.toml` del progetto. Su Windows lo stesso dialogo non può
+        // scegliere sia file sia cartelle (con le cartelle diventa un
+        // selettore di sole cartelle).
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: true,
-            directories: true,
+            directories: false,
             multiple: false,
-            prompt: Some(tr("Open Project (oxide.toml)")),
+            prompt: Some(tr("Open Project")),
         });
         cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = receiver.await
-                && let Some(path) = paths.into_iter().next()
-            {
-                let _ = this.update(cx, |this, cx| {
-                    if let Err(err) = crate::enter_project(&path, None, cx) {
-                        this.error = Some(format!("{err:#}"));
-                        cx.notify();
+            let result = receiver.await;
+            let _ = this.update(cx, |this, cx| {
+                let path = match result {
+                    Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                    Ok(Ok(None)) => None,
+                    // Prima gli errori del dialogo si perdevano: ora si vedono.
+                    Ok(Err(err)) => {
+                        this.error = Some(trf("Cannot show the file picker: {error}", &[("error", &format!("{err:#}"))]));
+                        None
                     }
-                });
-            }
+                    Err(_) => None,
+                };
+                if let Some(path) = path
+                    && let Err(err) = crate::enter_project(&path, None, cx)
+                {
+                    this.error = Some(format!("{err:#}"));
+                }
+                cx.notify();
+            });
         })
         .detach();
     }

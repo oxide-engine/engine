@@ -85,7 +85,7 @@ pub struct Workspace {
     drag: Option<TabDrag>,
     hover: Option<Hover>,
     /// Finestre con un menu o un popup aperto, e da quando.
-    popups: HashMap<WindowId, Instant>,
+    popups: HashMap<WindowId, Popup>,
     /// La finestra flottante che l'utente sta trascinando per la barra del titolo.
     moving: Option<WindowId>,
     last_saved: Option<String>,
@@ -93,6 +93,33 @@ pub struct Workspace {
     /// nascoste e compaiono tutte insieme con [`Workspace::reveal`].
     revealed: bool,
 }
+
+/// Un menu o popup aperto in una finestra.
+struct Popup {
+    since: Instant,
+    /// Dove sta, in coordinate della finestra: misurato (menu della barra) o
+    /// stimato dalla posizione del mouse (menu di `gpui-component`).
+    rect: Option<Bounds<Pixels>>,
+    measured: bool,
+}
+
+/// Che cosa c'è sopra il viewport di una finestra.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ViewportOverlay {
+    None,
+    /// Un menu: il gioco resta visibile tranne in questo rettangolo.
+    Hole(Bounds<Pixels>),
+    /// Qualcosa di grande (palette dei comandi, trascinamento di un pannello,
+    /// popup senza posizione nota): la finestra del gioco si nasconde.
+    Hide,
+}
+
+/// Spazio che si lascia libero per un menu di `gpui-component`, di cui non si
+/// conosce la posizione: una fascia verticale attorno al punto del click
+/// (quanto a sinistra, quanto a destra). Il menu può aprirsi verso l'alto o
+/// verso il basso a seconda dello spazio, quindi la fascia è alta quanto la
+/// finestra.
+const ESTIMATED_MENU: (f32, f32) = (220., 340.);
 
 struct GlobalWorkspace(Entity<Workspace>);
 
@@ -866,10 +893,29 @@ impl Workspace {
     /// nasconde finché non si chiude.
     pub fn note_popup_opened(window: &mut Window, cx: &mut App) {
         let id = window.window_handle().window_id();
+        let mouse = window.mouse_position();
+        let height = window.viewport_size().height;
+        let rect = Bounds::new(point(mouse.x - px(ESTIMATED_MENU.0), px(0.)), size(px(ESTIMATED_MENU.0 + ESTIMATED_MENU.1), height));
         Self::global(cx).update(cx, |this, _| {
-            this.popups.insert(id, Instant::now());
+            this.popups.insert(id, Popup { since: Instant::now(), rect: Some(rect), measured: false });
         });
         window.refresh();
+    }
+
+    /// Il menu della barra si misura mentre si disegna: il buco nel gioco è
+    /// esattamente il menu. Ridisegna la finestra se il rettangolo cambia.
+    pub fn note_popup_bounds(window: &mut Window, bounds: Bounds<Pixels>, cx: &mut App) {
+        let id = window.window_handle().window_id();
+        let changed = Self::global(cx).update(cx, |this, _| {
+            let popup = this.popups.entry(id).or_insert(Popup { since: Instant::now(), rect: None, measured: true });
+            let changed = popup.rect != Some(bounds) || !popup.measured;
+            popup.rect = Some(bounds);
+            popup.measured = true;
+            changed
+        });
+        if changed {
+            window.refresh();
+        }
     }
 
     pub fn popup_closed(&mut self, id: WindowId, cx: &mut Context<Self>) {
@@ -881,19 +927,33 @@ impl Workspace {
     /// Un click in una finestra con un popup aperto lo chiude (lo fanno i
     /// menu di `gpui-component`); il click che l'ha aperto non conta.
     pub fn on_mouse_down(&mut self, id: WindowId, cx: &mut Context<Self>) {
-        if self.popups.get(&id).is_some_and(|since| since.elapsed() > Duration::from_millis(150)) {
+        if self.popups.get(&id).is_some_and(|popup| popup.since.elapsed() > Duration::from_millis(150)) {
             // Il menu sta gestendo questo click: si ridisegna dopo.
             let workspace = cx.entity();
             cx.defer(move |cx| workspace.update(cx, |this, cx| this.popup_closed(id, cx)));
         }
     }
 
-    pub fn overlay_blocks_viewport(window: WindowId, cx: &App) -> bool {
+    /// Che cosa copre il viewport della finestra. Un menu lascia il gioco
+    /// visibile attorno a sé; la palette dei comandi e i trascinamenti dei
+    /// pannelli lo nascondono.
+    pub fn viewport_overlay(window: WindowId, cx: &App) -> ViewportOverlay {
         let this = Self::global(cx).read(cx);
-        this.popups.contains_key(&window)
-            || this.hover.is_some_and(|hover| hover.window == window)
+        let big = this.hover.is_some_and(|hover| hover.window == window)
             // La palette dei comandi copre la finestra principale.
-            || (CommandPaletteState::is_open(cx) && this.main_entry().is_some_and(|main| main.id == window))
+            || (CommandPaletteState::is_open(cx) && this.main_entry().is_some_and(|main| main.id == window));
+        if big {
+            return ViewportOverlay::Hide;
+        }
+        match this.popups.get(&window) {
+            None => ViewportOverlay::None,
+            Some(Popup { rect: Some(rect), .. }) => ViewportOverlay::Hole(*rect),
+            Some(_) => ViewportOverlay::Hide,
+        }
+    }
+
+    pub fn overlay_blocks_viewport(window: WindowId, cx: &App) -> bool {
+        Self::viewport_overlay(window, cx) == ViewportOverlay::Hide
     }
 
     // ---- Salvataggio -----------------------------------------------------

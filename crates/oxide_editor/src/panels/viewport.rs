@@ -49,8 +49,6 @@ impl ViewportPanel {
         let snap = state.snap;
         let view_mode = state.view_mode;
         let view_modes = state.view_modes.clone();
-        let status: SharedString = state.state.label();
-        let problem = state.state.is_problem();
         let stats = state.stats.map(|stats| {
             let fps = stats.fps.map(|fps| format!("{fps:.0} FPS")).unwrap_or_else(|| "– FPS".to_owned());
             let frame = stats.frame_time.map(|ms| format!("{ms:.1} ms")).unwrap_or_default();
@@ -156,18 +154,7 @@ impl ViewportPanel {
                         .child(tr("PLAYING")),
                 )
             })
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(if problem {
-                        ui::ERROR
-                    } else if connected {
-                        ui::OK
-                    } else {
-                        ui::WARN
-                    }))
-                    .child(status),
-            )
+            // Lo stato del gioco sta nella barra di stato, in un posto solo.
             .child({
                 let session = session.clone();
                 ui::tool_button("restart", tr("Restart Game"), false, move |_, _, cx| {
@@ -293,10 +280,15 @@ impl Render for ViewportPanel {
                                 // Lo stato va ricalcolato a ogni disegno: il
                                 // pannello può essere appena passato in un'altra
                                 // finestra, o un trascinamento può essere appena finito.
+                                let overlay = Workspace::viewport_overlay(window_id, cx);
                                 let visible = active
                                     && connected
                                     && !cx.has_active_drag()
-                                    && !Workspace::overlay_blocks_viewport(window_id, cx);
+                                    && overlay != crate::workspace::ViewportOverlay::Hide;
+                                let hole = match overlay {
+                                    crate::workspace::ViewportOverlay::Hole(rect) => Some(rect),
+                                    _ => None,
+                                };
                                 game_bounds.set(Some(bounds));
                                 let mut bounds = bounds;
                                 if playing {
@@ -310,7 +302,7 @@ impl Render for ViewportPanel {
                                 // in Unreal: il gioco tiene la sua dimensione e viene solo
                                 // ritagliato dove c'è il cassetto.
                                 let clip = crate::workspace::OutputDrawer::cover_top(window, cx).filter(|top| *top < bounds.bottom());
-                                viewport.update(hwnd, bounds, window.scale_factor(), visible, clip);
+                                viewport.update(hwnd, bounds, window.scale_factor(), visible, clip, hole);
                             },
                             |_, _, _, _| {},
                         )
