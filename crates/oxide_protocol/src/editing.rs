@@ -192,6 +192,29 @@ pub enum ViewMode {
     Lit,
     Unlit,
     Wireframe,
+    /// Un visualizer del renderer (buffer intermedi di Patina, Facet, …).
+    Visualize(crate::visualization::Visualization),
+}
+
+impl ViewMode {
+    /// Il nome usato dalla control API: `lit`, `unlit`, `wireframe` o l'id del visualizer.
+    pub fn name(self) -> &'static str {
+        match self {
+            ViewMode::Lit => "lit",
+            ViewMode::Unlit => "unlit",
+            ViewMode::Wireframe => "wireframe",
+            ViewMode::Visualize(mode) => mode.id(),
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "lit" => Some(ViewMode::Lit),
+            "unlit" => Some(ViewMode::Unlit),
+            "wireframe" => Some(ViewMode::Wireframe),
+            other => crate::visualization::Visualization::from_id(other).map(ViewMode::Visualize),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]

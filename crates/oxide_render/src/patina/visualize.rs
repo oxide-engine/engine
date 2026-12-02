@@ -1,0 +1,286 @@
+//! I visualizer di Patina: una passata a schermo intero, dopo il post-processing
+//! e prima dell'upscaling, che sostituisce l'immagine con il buffer scelto.
+//!
+//! Gira dopo il tonemapping, quindi scrive valori lineari già in [0, 1] (colori di
+//! debug, non luce). Il nome del modo e delle tile della Overview li disegna
+//! un'etichetta UI nel mondo principale.
+
+use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
+use bevy::core_pipeline::upscaling::upscaling;
+use bevy::core_pipeline::{FullscreenShader, prepass::ViewPrepassTextures};
+use bevy::prelude::*;
+use bevy::render::render_resource::binding_types::{
+    texture_2d, texture_depth_2d, uniform_buffer,
+};
+use bevy::render::render_resource::*;
+use bevy::render::renderer::{RenderContext, ViewQuery};
+use bevy::render::view::{ViewTarget, ViewUniform, ViewUniformOffset, ViewUniforms};
+use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
+use bevy::asset::{embedded_asset, load_embedded_asset};
+use oxide_protocol::visualization::Visualization;
+
+use super::sdf_gpu::{SdfCullGrid, SdfGpu};
+use super::settings::Patina;
+use crate::visualize::{ActiveVisualization, VisualizationRegistry};
+
+const GROUP_GBUFFER: &str = "Patina · G-Buffer";
+const GROUP_SDF: &str = "Patina · Distance Fields";
+const GROUP_PATINA: &str = "Patina";
+
+/// I modi che questa passata sa disegnare e il loro indice nello shader.
+fn shader_mode(mode: Visualization) -> Option<u32> {
+    Some(match mode {
+        Visualization::PatinaOverview => 0,
+        Visualization::GBufferBaseColor => 1,
+        Visualization::GBufferNormal => 2,
+        Visualization::GBufferRoughness => 3,
+        Visualization::GBufferMetallic => 4,
+        Visualization::GBufferEmissive => 5,
+        Visualization::GBufferDepth => 6,
+        Visualization::MeshSdf => 7,
+        Visualization::GlobalSdf => 8,
+        Visualization::SdfCullGrid => 9,
+        _ => return None,
+    })
+}
+
+/// Le etichette delle tile della Overview, riga per riga (3 × 2).
+const OVERVIEW_TILES: [&str; 6] = ["Final", "Base Color", "Normal", "Roughness", "Emissive", "Depth"];
+
+pub(super) fn build(app: &mut App) {
+    embedded_asset!(app, "shaders/visualize.wesl");
+    app.init_resource::<VisualizationRegistry>();
+    let mut registry = app.world_mut().resource_mut::<VisualizationRegistry>();
+    registry.register(
+        Visualization::PatinaOverview,
+        GROUP_PATINA,
+        "Overview",
+        "Grid of the main Patina buffers, like Unreal's Lumen Overview",
+    );
+    for (mode, label, description) in [
+        (Visualization::GBufferBaseColor, "Base Color", "Material base color from the deferred G-buffer"),
+        (Visualization::GBufferNormal, "Normal", "World-space normal from the G-buffer, mapped to RGB"),
+        (Visualization::GBufferRoughness, "Roughness", "Perceptual roughness from the G-buffer"),
+        (Visualization::GBufferMetallic, "Metallic", "Metallic from the G-buffer"),
+        (Visualization::GBufferEmissive, "Emissive", "Emissive radiance, compressed with x/(1+x)"),
+        (Visualization::GBufferDepth, "Depth", "Linear view depth on a log scale (0.1 m to 1 km)"),
+    ] {
+        registry.register(mode, GROUP_GBUFFER, label, description);
+    }
+    for (mode, label, description) in [
+        (Visualization::MeshSdf, "Mesh SDF", "Camera rays traced against the per-mesh distance fields only; hue per object"),
+        (Visualization::GlobalSdf, "Global SDF", "Camera rays traced against the global distance field clipmaps; hue per clipmap"),
+        (Visualization::SdfCullGrid, "SDF Cull Grid", "Objects per froxel of the mesh SDF cull grid at the visible depth (heatmap, 0 to 32)"),
+    ] {
+        registry.register(mode, GROUP_SDF, label, description);
+    }
+    app.add_systems(Update, update_labels);
+
+    let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
+        return;
+    };
+    render_app
+        .init_resource::<SpecializedRenderPipelines<VisualizePipeline>>()
+        .add_systems(RenderStartup, init_pipeline.after(super::sdf_gpu::init_sdf_gpu))
+        .add_systems(Render, prepare_pipelines.in_set(RenderSystems::Prepare))
+        .add_systems(Core3d, patina_visualize.after(Core3dSystems::PostProcess).before(upscaling));
+}
+
+pub(super) fn finish(_app: &mut App) {}
+
+#[derive(Clone, Copy, ShaderType)]
+struct VisualizeParams {
+    mode: u32,
+    _pad0: u32,
+    _pad1: u32,
+    _pad2: u32,
+}
+
+#[derive(Resource)]
+struct VisualizePipeline {
+    layout: BindGroupLayoutDescriptor,
+    sdf_layouts: [BindGroupLayoutDescriptor; 3],
+    shader: Handle<Shader>,
+    fullscreen: FullscreenShader,
+}
+
+impl SpecializedRenderPipeline for VisualizePipeline {
+    type Key = TextureFormat;
+
+    fn specialize(&self, format: Self::Key) -> RenderPipelineDescriptor {
+        RenderPipelineDescriptor {
+            label: Some("patina_visualize".into()),
+            layout: vec![
+                self.layout.clone(),
+                self.sdf_layouts[0].clone(),
+                self.sdf_layouts[1].clone(),
+                self.sdf_layouts[2].clone(),
+            ],
+            vertex: self.fullscreen.to_vertex_state(),
+            fragment: Some(FragmentState {
+                shader: self.shader.clone(),
+                targets: vec![Some(ColorTargetState { format, blend: None, write_mask: ColorWrites::ALL })],
+                ..default()
+            }),
+            ..default()
+        }
+    }
+}
+
+fn init_pipeline(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    sdf: Res<SdfGpu>,
+    fullscreen: Res<FullscreenShader>,
+) {
+    let layout = BindGroupLayoutDescriptor::new(
+        "patina_visualize_layout",
+        &BindGroupLayoutEntries::sequential(
+            ShaderStages::FRAGMENT,
+            (
+                uniform_buffer::<ViewUniform>(true),
+                texture_2d(TextureSampleType::Uint),
+                texture_depth_2d(),
+                texture_2d(TextureSampleType::Float { filterable: false }),
+                uniform_buffer::<VisualizeParams>(false),
+            ),
+        ),
+    );
+    commands.insert_resource(VisualizePipeline {
+        layout,
+        sdf_layouts: [sdf.scene_layout.clone(), sdf.global_layout.clone(), sdf.cull_layout.clone()],
+        shader: load_embedded_asset!(asset_server.as_ref(), "shaders/visualize.wesl"),
+        fullscreen: fullscreen.clone(),
+    });
+}
+
+#[derive(Component)]
+struct VisualizePipelineId(CachedRenderPipelineId);
+
+fn prepare_pipelines(
+    mut commands: Commands,
+    pipeline_cache: Res<PipelineCache>,
+    mut pipelines: ResMut<SpecializedRenderPipelines<VisualizePipeline>>,
+    pipeline: Option<Res<VisualizePipeline>>,
+    active: Res<ActiveVisualization>,
+    views: Query<(Entity, &ViewTarget), With<Patina>>,
+) {
+    let Some(pipeline) = pipeline else { return };
+    for (entity, target) in &views {
+        if active.0.and_then(shader_mode).is_none() {
+            commands.entity(entity).remove::<VisualizePipelineId>();
+            continue;
+        }
+        let id = pipelines.specialize(&pipeline_cache, &pipeline, target.main_texture_format());
+        commands.entity(entity).insert(VisualizePipelineId(id));
+    }
+}
+
+fn patina_visualize(
+    view: ViewQuery<(&ViewTarget, &ViewPrepassTextures, &ViewUniformOffset, &VisualizePipelineId, &SdfCullGrid)>,
+    pipeline: Option<Res<VisualizePipeline>>,
+    sdf: Res<SdfGpu>,
+    pipeline_cache: Res<PipelineCache>,
+    view_uniforms: Res<ViewUniforms>,
+    active: Res<ActiveVisualization>,
+    mut ctx: RenderContext,
+) {
+    let (target, prepass, view_offset, pipeline_id, cull) = view.into_inner();
+    let (Some(scene), Some(global)) = (&sdf.scene_bind_group, &sdf.global_bind_group) else {
+        return;
+    };
+    let (Some(pipeline), Some(mode)) = (pipeline, active.0.and_then(shader_mode)) else {
+        return;
+    };
+    let Some(render_pipeline) = pipeline_cache.get_render_pipeline(pipeline_id.0) else {
+        return;
+    };
+    let (Some(view_binding), Some(gbuffer), Some(depth)) =
+        (view_uniforms.uniforms.binding(), prepass.deferred_view(), prepass.depth_only_view())
+    else {
+        return;
+    };
+
+    let device = ctx.render_device().clone();
+    let params = device.create_buffer_with_data(&BufferInitDescriptor {
+        label: Some("patina_visualize_params"),
+        // `VisualizeParams`: quattro u32.
+        contents: &[mode, 0u32, 0, 0].iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>(),
+        usage: BufferUsages::UNIFORM,
+    });
+    let post_process = target.post_process_write();
+    let bind_group = device.create_bind_group(
+        "patina_visualize_bind_group",
+        &pipeline_cache.get_bind_group_layout(&pipeline.layout),
+        &BindGroupEntries::sequential((view_binding, gbuffer, depth, post_process.source, params.as_entire_binding())),
+    );
+
+    let mut pass = ctx.command_encoder().begin_render_pass(&RenderPassDescriptor {
+        label: Some("patina_visualize"),
+        color_attachments: &[Some(RenderPassColorAttachment {
+            view: post_process.destination,
+            depth_slice: None,
+            resolve_target: None,
+            ops: Operations::default(),
+        })],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    });
+    pass.set_pipeline(render_pipeline);
+    pass.set_bind_group(0, &bind_group, &[view_offset.offset]);
+    pass.set_bind_group(1, scene, &[]);
+    pass.set_bind_group(2, global, &[]);
+    pass.set_bind_group(3, &cull.bind_group, &[]);
+    pass.draw(0..3, 0..1);
+}
+
+/// Etichetta in sovrimpressione con il nome del visualizer (e delle tile
+/// della Overview).
+#[derive(Component)]
+struct VisualizeLabel;
+
+fn update_labels(
+    mut commands: Commands,
+    active: Res<ActiveVisualization>,
+    registry: Res<VisualizationRegistry>,
+    labels: Query<Entity, With<VisualizeLabel>>,
+    mut shown: Local<Option<Visualization>>,
+) {
+    let current = active.0.filter(|mode| shader_mode(*mode).is_some());
+    if *shown == current {
+        return;
+    }
+    *shown = current;
+    for entity in &labels {
+        commands.entity(entity).despawn();
+    }
+    let Some(mode) = current else { return };
+    let label = |text: String, left: f32, top: f32| {
+        (
+            VisualizeLabel,
+            Name::new("Patina Visualizer Label"),
+            Text::new(text),
+            TextFont { font_size: FontSize::Px(14.0), ..default() },
+            TextColor(Color::WHITE),
+            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6)),
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Percent(left),
+                top: Val::Percent(top),
+                margin: UiRect::all(Val::Px(6.0)),
+                padding: UiRect::axes(Val::Px(4.0), Val::Px(1.0)),
+                ..default()
+            },
+        )
+    };
+    if mode == Visualization::PatinaOverview {
+        for (index, name) in OVERVIEW_TILES.iter().enumerate() {
+            let (column, row) = (index % 3, index / 3);
+            commands.spawn(label((*name).to_owned(), column as f32 * 100.0 / 3.0, row as f32 * 50.0));
+        }
+    } else if let Some(info) = registry.modes().iter().find(|info| info.id == mode) {
+        commands.spawn(label(format!("{} · {}", info.group, info.label), 0.0, 0.0));
+    }
+}

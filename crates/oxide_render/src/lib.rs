@@ -1,8 +1,46 @@
-//! Rendering di Oxide.
+//! Il renderer di Oxide sopra Bevy.
 //!
 //! - [`facet`]: geometria virtualizzata (cluster, DAG di LOD, streaming).
+//! - [`patina`]: illuminazione globale dinamica e riflessioni.
+//! - [`visualize`]: i visualizer del viewport (buffer intermedi), condivisi da
+//!   tutti i sottosistemi del renderer.
 //!
-//! Con `default-features = false` il crate non dipende da Bevy e offre solo
-//! `facet::core`: lo usano l'import degli asset, la CLI e l'editor.
+//! Con `default-features = false` il crate non dipende da Bevy e offre solo i
+//! nuclei CPU (`facet::core`, `patina::core`): li usano l'import degli asset,
+//! la CLI e l'editor.
 
 pub mod facet;
+pub mod patina;
+#[cfg(feature = "bevy")]
+pub mod visualize;
+
+#[cfg(feature = "bevy")]
+pub use plugin::OxideRenderPlugin;
+
+#[cfg(feature = "bevy")]
+mod plugin {
+    use bevy::prelude::*;
+
+    /// Tutto il renderer di Oxide: i visualizer, Facet e Patina.
+    pub struct OxideRenderPlugin {
+        /// Materiali opachi deferred per tutte le camere (serve a Patina). Si
+        /// spegne con l'argomento `--oxide-forward`, per confronto.
+        pub deferred_by_default: bool,
+    }
+
+    impl Default for OxideRenderPlugin {
+        fn default() -> Self {
+            Self { deferred_by_default: !std::env::args().any(|arg| arg == "--oxide-forward") }
+        }
+    }
+
+    impl Plugin for OxideRenderPlugin {
+        fn build(&self, app: &mut App) {
+            app.add_plugins((
+                crate::visualize::VisualizePlugin,
+                crate::facet::FacetPlugin,
+                crate::patina::PatinaPlugin { deferred_by_default: self.deferred_by_default },
+            ));
+        }
+    }
+}
