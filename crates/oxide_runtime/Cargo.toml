@@ -6,7 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-default = ["physics", "gameplay"]
+default = ["physics", "gameplay", "render"]
 # Fisica (crate oxide_physics, motore Avian). Vedi docs/physics.md.
 physics = ["dep:oxide_physics"]
 # Gameplay framework (crate oxide_gameplay): input, stati, salvataggi, navmesh,
@@ -16,6 +16,8 @@ gameplay = ["physics", "dep:oxide_gameplay"]
 # Hotpatching dei sistemi con `subsecond` (richiede la CLI `dx` di Dioxus).
 # Vedi docs/gameplay.md.
 hotpatching = ["bevy/hotpatching"]
+# Rendering di Oxide (crate oxide_render): geometria virtualizzata Facet.
+render = ["dep:oxide_render"]
 
 [dependencies]
 bevy = { workspace = true, features = ["bevy_remote"] }
@@ -28,5 +30,6 @@ ron = "0.12"
 oxide_project.workspace = true
 oxide_physics = { workspace = true, optional = true }
 oxide_gameplay = { workspace = true, optional = true }
+oxide_render = { workspace = true, optional = true, features = ["bevy"] }
 anyhow.workspace = true
 windows = { workspace = true, features = ["Win32_Foundation", "Win32_System_Diagnostics_Debug", "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "Win32_UI_WindowsAndMessaging"] }
