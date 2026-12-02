@@ -5,6 +5,7 @@
 
 use bevy::prelude::*;
 use oxide_runtime::OxidePlugins;
+use oxide_runtime::audio::prelude::*;
 use oxide_runtime::renderer::materials::ShaderMaterial;
 
 mod rotator;
@@ -27,6 +28,8 @@ fn setup(
     // Il `Name` è l'identità con cui l'hot-restart ritrova l'entità dopo il riavvio.
     // Il materiale è uno shader del Content (`Content/shaders/pulse.wesl`):
     // modificandolo con l'editor aperto, il cubo cambia subito.
+    // Il cubo ronza piano (`Content/audio/hum.wav`, audio spaziale): il volume
+    // cala allontanandosi e il suono si sposta fra le orecchie girando la camera.
     commands.spawn((
         Name::new("Cube"),
         Rotator { speed: 1.0 },
@@ -38,6 +41,7 @@ fn setup(
             params1: Vec4::new(0.2, 0.8, 1.0, 1.0),
             ..default()
         },
+        AudioEmitter { looping: true, volume_db: -12.0, max_distance: 12.0, ..AudioEmitter::new("audio/hum.wav") },
         Transform::from_xyz(0.0, 0.5, 0.0),
     ));
     commands.spawn((

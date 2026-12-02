@@ -7,6 +7,8 @@
 //! - `hunter.rs`: il cacciatore (navmesh + behavior tree da RON);
 //! - `level.rs`: entità del livello e camera che segue il giocatore;
 //! - `input.rs`: azioni e contesti di input;
+//! - `sounds.rs`: musica, passi, monete, colpi e il ronzio del cacciatore
+//!   (`oxide_runtime::audio`, mixer in `Content/audio/main.oxmixer`);
 //! - `ui.rs`: HUD e menu (in inglese).
 //!
 //! Sviluppo con hot-restart: `oxide-dev run games/gameplay_demo`.
@@ -18,11 +20,12 @@ mod game;
 mod hunter;
 mod input;
 mod level;
+mod sounds;
 mod ui;
 
 fn main() {
     App::new()
         .add_plugins(OxidePlugins::new("Gameplay Demo"))
-        .add_plugins((game::GameRulesPlugin, hunter::plugin, level::plugin, input::plugin, ui::plugin))
+        .add_plugins((game::GameRulesPlugin, hunter::plugin, level::plugin, input::plugin, ui::plugin, sounds::plugin))
         .run();
 }
