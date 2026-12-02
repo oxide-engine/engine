@@ -200,6 +200,16 @@ fn spawn_level(mut commands: Commands) {
         ));
     }
 
+    // Il santuario: vicino compare il prompt, `interact` (E) ridà una vita.
+    commands.spawn((
+        Name::new("Shrine"),
+        crate::combat::Shrine::default(),
+        Shape::Cylinder { radius: 0.45, height: 0.6 },
+        BaseColor(Color::srgb(0.3, 0.85, 0.75)),
+        Transform::from_xyz(0.0, 0.3, 4.0),
+        Saveable::default(),
+    ));
+
     // Il cacciatore: navmesh e behavior tree. Fa il giro degli angoli.
     let corners = [Vec3::new(-8.0, 0.0, 8.0), Vec3::new(-8.0, 0.0, -8.0), Vec3::new(8.0, 0.0, -8.0), Vec3::new(8.0, 0.0, 8.0)];
     commands.spawn((

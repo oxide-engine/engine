@@ -1,0 +1,20 @@
+// Fine partita standard (Oxide): si apre entrando in GameState::MatchOver.
+(
+    on_back: [ToMenu],
+    root: (
+        id: "match_over",
+        class: ["screen", "dim"],
+        children: [(
+            id: "card",
+            class: ["card"],
+            children: [
+                (id: "won", kind: Text(text: "@match.won"), class: ["title"], style: (color: "good"), bind: [(to: Visible, path: "MatchState.result", equals: "Won")]),
+                (id: "lost", kind: Text(text: "@match.lost"), class: ["title"], style: (color: "danger"), bind: [(to: Visible, path: "MatchState.result", equals: "Won", not: true)]),
+                (id: "score", kind: Text(), class: ["subtitle"], bind: [(to: Text, path: "MatchState.score", format: "@match.score")]),
+                (id: "time", kind: Text(), class: ["subtitle"], bind: [(to: Text, path: "MatchState.elapsed_secs", format: "@match.time")]),
+                (id: "again", kind: Button(text: "@match.again"), class: ["menu_button", "primary"], on_click: [StartMatch], focus: true),
+                (id: "main_menu", kind: Button(text: "@match.main_menu"), class: ["menu_button"], on_click: [ToMenu]),
+            ],
+        )],
+    ),
+)

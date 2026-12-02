@@ -199,6 +199,9 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
     if let Some(step) = crate::control_assets::dispatch(method, &params, cx) {
         return step;
     }
+    if let Some(step) = crate::control_ui::dispatch(method, &params, cx) {
+        return step;
+    }
     let session = Session::global(cx);
     let workspace = Workspace::try_global(cx)
         .context("no project is open (the Project Browser is showing): use project.open or project.new")?;

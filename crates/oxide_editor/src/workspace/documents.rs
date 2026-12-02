@@ -390,6 +390,9 @@ impl Workspace {
             DocumentKind::Asset(path, kind) => {
                 asset_document::discard_draft(path);
                 asset_document::remember_layout(&doc.area, *kind, cx);
+                if *kind == oxide_project::AssetKind::Ui {
+                    crate::ui_editor::UiEditorState::close(path, cx);
+                }
             }
             DocumentKind::Tool(kind) => {
                 if let Some(host) = &host {
