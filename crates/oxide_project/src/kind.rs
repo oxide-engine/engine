@@ -10,7 +10,8 @@ pub enum AssetKind {
     Buffer,
     /// Immagine LDR (PNG, JPEG): diventa KTX2 BCn.
     Texture,
-    /// Immagine HDR (`.hdr`, `.exr`): per ora copiata così com'è.
+    /// Immagine HDR (`.hdr`, `.exr`) o già pronta per la GPU (`.ktx2`, come
+    /// le cubemap del bake delle probe): copiata così com'è.
     HdrTexture,
 }
 
@@ -22,7 +23,7 @@ impl AssetKind {
             "gltf" | "glb" => Self::Gltf,
             "bin" => Self::Buffer,
             "png" | "jpg" | "jpeg" => Self::Texture,
-            "hdr" | "exr" => Self::HdrTexture,
+            "hdr" | "exr" | "ktx2" => Self::HdrTexture,
             _ => return None,
         })
     }

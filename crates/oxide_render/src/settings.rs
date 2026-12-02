@@ -401,7 +401,14 @@ fn global_settings<'a>(settings: &'a Query<(Entity, &RenderSettings), Without<Ca
     settings.iter().min_by_key(|(entity, _)| *entity).map(|(_, s)| s)
 }
 
-type CameraQuery<'w, 's> = Query<'w, 's, (Entity, Option<&'static RenderSettings>, Option<&'static Msaa>), With<Camera3d>>;
+/// Le camere interne (bake delle probe, cattura delle card) restano fuori:
+/// vogliono la luce senza post-processing.
+type CameraQuery<'w, 's> = Query<
+    'w,
+    's,
+    (Entity, Option<&'static RenderSettings>, Option<&'static Msaa>),
+    (With<Camera3d>, Without<RenderInternal>, Without<crate::patina::surface_cache::PatinaInternal>),
+>;
 
 /// Le impostazioni che valgono per ogni camera 3D: le sue o le globali.
 fn resolved<'a>(
