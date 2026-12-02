@@ -608,6 +608,7 @@ fn row_label(label: &str, depth: usize) -> impl IntoElement {
         .text_xs()
         .text_color(rgb(ui::TEXT_DIM))
         .overflow_hidden()
+        .text_ellipsis()
         .whitespace_nowrap()
         .child(label.to_owned())
 }
