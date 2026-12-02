@@ -179,12 +179,14 @@ impl EditorWindow {
         game.push(command("play.stop", state.playing));
         game.push(MenuEntry::Separator);
         game.push(command("game.restart", true));
+        let help = vec![command("help.shortcuts", true), MenuEntry::Separator, command("help.about", true)];
         vec![
             (tr("File"), file),
             (tr("Edit"), edit),
             (tr("Add"), add),
             (tr("Window"), windows),
             (tr("Game"), game),
+            (tr("Help"), help),
         ]
     }
 
