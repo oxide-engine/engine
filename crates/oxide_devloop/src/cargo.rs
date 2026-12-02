@@ -58,24 +58,24 @@ impl Project {
         let dir = std::path::absolute(dir.as_ref())?;
         let manifest = dir.join("Cargo.toml");
         if !manifest.is_file() {
-            bail!("{} non contiene un Cargo.toml", dir.display());
+            bail!("{} has no Cargo.toml", dir.display());
         }
         let metadata = Command::new("cargo")
             .args(["metadata", "--no-deps", "--format-version", "1", "--manifest-path"])
             .arg(&manifest)
             .output()
-            .context("impossibile eseguire cargo metadata")?;
+            .context("could not run cargo metadata")?;
         if !metadata.status.success() {
             // Senza console (editor) lo stderr ereditato andrebbe perso: lo riportiamo nell'errore.
             let stderr = String::from_utf8_lossy(&metadata.stderr);
-            bail!("cargo metadata è fallito per {}: {}", manifest.display(), stderr.trim());
+            bail!("cargo metadata failed for {}: {}", manifest.display(), stderr.trim());
         }
         let metadata: Value = serde_json::from_slice(&metadata.stdout)?;
         let path = |key: &str| metadata.get(key).and_then(Value::as_str).map(PathBuf::from);
-        let workspace_root = path("workspace_root").context("cargo metadata: manca workspace_root")?;
+        let workspace_root = path("workspace_root").context("cargo metadata: workspace_root is missing")?;
         let target_dir = match target_dir {
             Some(dir) => std::path::absolute(dir)?,
-            None => path("target_directory").context("cargo metadata: manca target_directory")?,
+            None => path("target_directory").context("cargo metadata: target_directory is missing")?,
         };
         // I giochi dentro il workspace dell'engine (games/*) usano già la sua
         // build-dir; quelli fuori (progetti creati dal template) la condividono.
@@ -157,7 +157,7 @@ pub fn build(project: &Project, options: &BuildOptions, mut on_event: impl FnMut
     if let Some(bin) = &options.bin {
         command.arg("--bin").arg(bin);
     }
-    let mut child = command.spawn().context("impossibile avviare cargo")?;
+    let mut child = command.spawn().context("could not start cargo")?;
 
     // stderr ha solo l'avanzamento in testo libero: lo si inoltra da un thread
     // a parte per non bloccare cargo se il buffer si riempie.

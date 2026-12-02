@@ -71,11 +71,11 @@ pub fn write_pack<'a>(
         writer.write_all(&vec![0; padding as usize])?;
         position += padding;
         let mut source = File::open(input.file)
-            .with_context(|| format!("apertura di {}", input.file.display()))?;
+            .with_context(|| format!("opening {}", input.file.display()))?;
         let size = std::io::copy(&mut source, &mut writer)?;
         let entry = PackEntry { source: input.source, offset: position, size };
         if index.entries.insert(input.path.to_owned(), entry).is_some() {
-            bail!("percorso duplicato nel pacchetto: {}", input.path);
+            bail!("duplicate path in the package: {}", input.path);
         }
         position += size;
         stats.entries += 1;
@@ -110,18 +110,18 @@ pub struct PackReader {
 
 impl PackReader {
     pub fn open(path: &Path) -> anyhow::Result<Self> {
-        let mut file = File::open(path).with_context(|| format!("apertura di {}", path.display()))?;
+        let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
         let mut header = [0u8; HEADER_SIZE as usize];
-        file.read_exact(&mut header).context("pacchetto troncato")?;
-        ensure!(&header[..4] == PACK_MAGIC, "{} non è un .oxpak", path.display());
+        file.read_exact(&mut header).context("truncated package")?;
+        ensure!(&header[..4] == PACK_MAGIC, "{} is not an .oxpak", path.display());
         let version = u32::from_le_bytes(header[4..8].try_into().unwrap());
-        ensure!(version == PACK_VERSION, "versione del pacchetto {version} non supportata");
+        ensure!(version == PACK_VERSION, "unsupported package version {version}");
         let toc_offset = u64::from_le_bytes(header[8..16].try_into().unwrap());
         let toc_size = u64::from_le_bytes(header[16..24].try_into().unwrap());
         let mut toc = vec![0; toc_size as usize];
         file.seek(SeekFrom::Start(toc_offset))?;
-        file.read_exact(&mut toc).context("TOC troncato")?;
-        let index = serde_json::from_slice(&toc).context("TOC non valido")?;
+        file.read_exact(&mut toc).context("truncated TOC")?;
+        let index = serde_json::from_slice(&toc).context("invalid TOC")?;
         Ok(Self { file, index })
     }
 

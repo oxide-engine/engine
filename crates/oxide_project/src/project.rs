@@ -112,7 +112,7 @@ impl Project {
     pub fn create(root: &Path, name: &str) -> anyhow::Result<Self> {
         let file = root.join(PROJECT_FILE);
         if file.exists() {
-            bail!("esiste già un progetto in {}", root.display());
+            bail!("a project already exists in {}", root.display());
         }
         std::fs::create_dir_all(root)?;
         let config = ProjectConfig {
@@ -149,15 +149,15 @@ impl Project {
                 return Self::open(dir);
             }
         }
-        bail!("nessun {PROJECT_FILE} in {} o nelle cartelle superiori", start.display())
+        bail!("no {PROJECT_FILE} in {} or its parent folders", start.display())
     }
 
     pub fn open(root: &Path) -> anyhow::Result<Self> {
         let file = root.join(PROJECT_FILE);
         let text =
-            std::fs::read_to_string(&file).with_context(|| format!("lettura di {}", file.display()))?;
+            std::fs::read_to_string(&file).with_context(|| format!("reading {}", file.display()))?;
         let config: ProjectConfig =
-            toml::from_str(&text).with_context(|| format!("{} non valido", file.display()))?;
+            toml::from_str(&text).with_context(|| format!("invalid {}", file.display()))?;
         Ok(Self { root: root.to_owned(), config })
     }
 
@@ -203,7 +203,7 @@ impl Project {
         if let Some(dir) = &self.config.game.dir {
             let dir = self.root.join(dir);
             if !dir.join("Cargo.toml").is_file() {
-                bail!("[game] dir = {:?}: {} non contiene un Cargo.toml", self.config.game.dir.as_deref().unwrap_or(""), dir.display());
+                bail!("[game] dir = {:?}: {} has no Cargo.toml", self.config.game.dir.as_deref().unwrap_or(""), dir.display());
             }
             return Ok(dir);
         }
@@ -221,10 +221,10 @@ impl Project {
         match found.len() {
             1 => Ok(found.pop().unwrap()),
             0 => bail!(
-                "nessun crate di gioco per {}: serve un Cargo.toml nella radice, in Source/<gioco> o [game] dir in {PROJECT_FILE}",
+                "no game crate for {}: it needs a Cargo.toml in the project folder, in Source/<game>, or [game] dir in {PROJECT_FILE}",
                 self.root.display()
             ),
-            _ => bail!("più crate in {}: indica quale con [game] dir in {PROJECT_FILE}", source.display()),
+            _ => bail!("several crates in {}: choose one with [game] dir in {PROJECT_FILE}", source.display()),
         }
     }
 }
