@@ -24,6 +24,15 @@ pub enum AssetKind {
     /// Effetto di particelle (`.oxfx`, RON): copiato così com'è, ricaricato a
     /// caldo dal gioco quando cambia.
     Effect,
+    /// Documento della UI di gioco (`.oxui`, RON): albero di widget, stili,
+    /// binding. Copiato così com'è, ricaricato a caldo dal gioco.
+    Ui,
+    /// Tema della UI (`.oxtheme`, RON): colori, font, classi di stile.
+    UiTheme,
+    /// Tabella di stringhe di una lingua (`.oxloc`, RON).
+    Locale,
+    /// Font (`.ttf`, `.otf`): copiato così com'è.
+    Font,
     /// Scena salvata dall'editor (`.scn.ron`): un livello, che si apre nel
     /// viewport con un doppio click nel Content Browser.
     Scene,
@@ -45,6 +54,10 @@ impl AssetKind {
             "ogg" | "wav" | "flac" | "mp3" => Self::Audio,
             "oxmixer" => Self::AudioMixer,
             "oxfx" => Self::Effect,
+            "oxui" => Self::Ui,
+            "oxtheme" => Self::UiTheme,
+            "oxloc" => Self::Locale,
+            "ttf" | "otf" => Self::Font,
             _ => return None,
         })
     }

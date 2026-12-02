@@ -58,6 +58,12 @@ pub fn save_draft(path: &str, cx: &mut App) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Mette (o sostituisce) la bozza di un asset: il documento risulta
+/// modificato finché non si salva o si butta. La usa il UI Editor.
+pub fn set_draft(path: &str, text: String) {
+    DRAFTS.with(|drafts| drafts.borrow_mut().insert(path.to_owned(), text));
+}
+
 /// Butta la bozza.
 pub fn discard_draft(path: &str) {
     DRAFTS.with(|drafts| drafts.borrow_mut().remove(path));
@@ -96,6 +102,11 @@ pub fn register(cx: &mut App) {
 /// Riempie il dock di un documento: il layout salvato per il tipo, se c'è,
 /// altrimenti Preview a sinistra e Details a destra.
 pub fn fill_area(area: &Entity<DockArea>, path: &str, kind: AssetKind, window: &mut Window, cx: &mut App) {
+    // I documenti della UI hanno il loro editor (Hierarchy, anteprima, proprietà).
+    if kind == AssetKind::Ui {
+        super::ui_editor::fill_area(area, path, window, cx);
+        return;
+    }
     let saved = crate::settings::Settings::global(cx)
         .document_layouts
         .get(project::kind_key(kind))
@@ -382,7 +393,14 @@ fn preview<T: 'static>(path: &str, cx: &mut Context<T>) -> AnyElement {
                 .into_any_element(),
             None => message(tr("Preview not available yet.")),
         },
-        AssetKind::Shader | AssetKind::Effect | AssetKind::AudioMixer | AssetKind::Scene => source_view(&source),
+        AssetKind::Shader
+        | AssetKind::Effect
+        | AssetKind::AudioMixer
+        | AssetKind::Scene
+        | AssetKind::Ui
+        | AssetKind::UiTheme
+        | AssetKind::Locale => source_view(&source),
+        AssetKind::Font => message(tr("Font used by the game UI: themes and styles refer to it by path.")),
         AssetKind::Audio => {
             let playing = crate::audio_preview::now_playing().is_some_and(|now| now.path == record.path);
             if playing {

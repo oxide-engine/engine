@@ -1,0 +1,22 @@
+// Barra della vita sopra le guardie (UI nel mondo). `self:` è la guardia:
+// la radice UI è un suo figlio.
+(
+    root: (
+        id: "enemy_bar",
+        style: (direction: Column, align: Center, gap: "2px"),
+        children: [
+            (
+                id: "stunned",
+                kind: Text(text: "@hud.stunned"),
+                style: (color: "accent", font: "bold", font_size: 18),
+                bind: [(to: Visible, path: "self:Stunned.secs")],
+            ),
+            (
+                id: "health",
+                kind: ProgressBar(min: 0, max: 3),
+                style: (width: "96px", height: "12px", radius: "6px", accent: "danger", track: "#000000c0", border: "1px", border_color: "#ffffff60"),
+                bind: [(path: "self:Health.current"), (to: Max, path: "self:Health.max")],
+            ),
+        ],
+    ),
+)
