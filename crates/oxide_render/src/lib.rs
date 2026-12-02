@@ -20,6 +20,8 @@ pub mod probes;
 #[cfg(feature = "bevy")]
 pub mod settings;
 #[cfg(feature = "bevy")]
+pub mod vfx;
+#[cfg(feature = "bevy")]
 pub mod visualize;
 
 #[cfg(feature = "bevy")]
@@ -49,6 +51,7 @@ mod plugin {
                 crate::settings::RenderSettingsPlugin,
                 crate::decals::DecalPlugin,
                 crate::materials::CustomMaterialPlugin,
+                crate::vfx::VfxPlugin,
                 crate::probes::ProbePlugin,
                 crate::facet::FacetPlugin,
                 crate::patina::PatinaPlugin { deferred_by_default: self.deferred_by_default },

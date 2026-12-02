@@ -130,6 +130,10 @@ pub fn create(world: &mut World, kind: EntityKind, parent: Option<Entity>) -> En
             #[cfg(feature = "audio")]
             entity.insert(oxide_audio::AudioEmitter::default());
         }
+        EntityKind::ParticleEffect => {
+            #[cfg(feature = "render")]
+            entity.insert(oxide_render::vfx::ParticleEffect::default());
+        }
     }
     let id = entity.id();
     if let Some(parent) = parent {

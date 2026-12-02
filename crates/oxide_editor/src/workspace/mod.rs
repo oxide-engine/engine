@@ -141,6 +141,7 @@ impl Workspace {
             workspace.add_asset_panels_once(cx);
             workspace.add_render_panels_once(cx);
             workspace.add_audio_panel_once(cx);
+            workspace.add_particles_panel_once(cx);
         });
         main
     }
@@ -429,6 +430,28 @@ impl Workspace {
             });
         }
         crate::settings::update(cx, |settings| settings.audio_panel_added = true);
+    }
+
+    /// Particles, una volta sola, come scheda accanto a Details.
+    pub fn add_particles_panel_once(&mut self, cx: &mut Context<Self>) {
+        if crate::settings::Settings::global(cx).particles_panel_added {
+            return;
+        }
+        if self.locate(PanelKind::Particles, cx).is_none()
+            && let Some(main) = self.main_entry().cloned()
+        {
+            let details = Panels::id(PanelKind::Details, cx);
+            let id = Panels::id(PanelKind::Particles, cx);
+            let _ = main.handle.update(cx, |_, window, cx| {
+                main.area.update(cx, |area, cx| {
+                    area.add_panel_view(Panels::handle(PanelKind::Particles, cx), DockPlacement::Center, None, window, cx);
+                    if let Some(node) = find_group(area, details) {
+                        area.move_panel(id, InsertTarget::Tabs { node, ix: None, activate: false }, window, cx);
+                    }
+                });
+            });
+        }
+        crate::settings::update(cx, |settings| settings.particles_panel_added = true);
     }
 
     pub fn dock_below_viewport(&mut self, kind: PanelKind, cx: &mut Context<Self>) {
@@ -958,6 +981,7 @@ fn default_layout(cx: &App) -> DockLayout {
                         .panel_view(Panels::handle(PanelKind::ImportSettings, cx), cx)
                         .panel_view(Panels::handle(PanelKind::RenderSettings, cx), cx)
                         .panel_view(Panels::handle(PanelKind::Lights, cx), cx)
+                        .panel_view(Panels::handle(PanelKind::Particles, cx), cx)
                         .active_index(0),
                     None,
                 ),

@@ -637,6 +637,32 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                 after: None,
             })
         }
+        methods::VFX_LIST => {
+            let client = client(cx)?;
+            Ok(Step::Offload { work: Box::new(move || client.call(oxide_protocol::vfx::methods::STATE, None)), after: None })
+        }
+        methods::VFX_RESTART => {
+            let client = client(cx)?;
+            let entity = params.get("entity").and_then(Value::as_u64).context("entity required")?;
+            Ok(Step::Offload {
+                work: Box::new(move || {
+                    client.call(oxide_protocol::vfx::methods::RESTART, Some(serde_json::json!({ "entity": entity })))
+                }),
+                after: None,
+            })
+        }
+        methods::VFX_SAVE => {
+            let client = client(cx)?;
+            let entity = params.get("entity").and_then(Value::as_u64).context("entity required")?;
+            let path = params.get("path").and_then(Value::as_str).map(str::to_owned);
+            Ok(Step::Offload {
+                work: Box::new(move || {
+                    let request = serde_json::to_value(oxide_protocol::vfx::SaveEffect { entity, path })?;
+                    client.call(oxide_protocol::vfx::methods::SAVE, Some(request))
+                }),
+                after: None,
+            })
+        }
         methods::RENDER_BAKE_PROBE => {
             let client = client(cx)?;
             let entity = params.get("entity").and_then(Value::as_u64).context("entity required")?;
@@ -912,7 +938,7 @@ fn parse_panel(name: &str) -> Result<PanelKind> {
         .into_iter()
         .find(|kind| kind.name() == normalized || kind.name().trim_start_matches("oxide.") == normalized)
         .with_context(|| {
-            format!("unknown panel {name:?}: viewport, outliner, details, output_log, content_browser, import_settings, render_settings, lights, audio_mixer")
+            format!("unknown panel {name:?}: viewport, outliner, details, output_log, content_browser, import_settings, render_settings, lights, audio_mixer, particles")
         })
 }
 
