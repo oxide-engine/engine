@@ -36,12 +36,22 @@ pub struct AudioMixer {
     pub path: String,
     /// Modifiche fatte dal vivo (editor, gioco) non ancora salvate.
     pub dirty: bool,
+    /// Volumi del giocatore (impostazioni del gioco), lineari da 0 a 1, per
+    /// nome del bus. Si moltiplicano al volume del bus senza cambiarlo: non
+    /// finiscono nel `.oxmixer` e non lo rendono da salvare.
+    pub user_volumes: HashMap<String, f32>,
     pub(crate) handle: Option<Handle<MixerAsset>>,
 }
 
 impl Default for AudioMixer {
     fn default() -> Self {
-        Self { config: MixerConfig::default(), path: oxide_protocol::audio::DEFAULT_MIXER.to_owned(), dirty: false, handle: None }
+        Self {
+            config: MixerConfig::default(),
+            path: oxide_protocol::audio::DEFAULT_MIXER.to_owned(),
+            dirty: false,
+            user_volumes: HashMap::new(),
+            handle: None,
+        }
     }
 }
 
@@ -138,6 +148,7 @@ pub(crate) struct BusTrack {
     effects: Vec<EffectHandle>,
     applied: Option<BusConfig>,
     applied_silenced: bool,
+    applied_user: f32,
     paused: bool,
 }
 
@@ -161,8 +172,13 @@ fn tween() -> Tween {
     Tween { duration: std::time::Duration::from_secs_f32(TWEEN_SECS), ..Default::default() }
 }
 
-fn fader_db(bus: &BusConfig, silenced: bool) -> f32 {
-    if bus.muted || silenced { Decibels::SILENCE.0 } else { bus.volume_db.clamp(-60.0, 12.0) }
+fn fader_db(bus: &BusConfig, silenced: bool, user: f32) -> f32 {
+    if bus.muted || silenced || user <= 0.001 {
+        Decibels::SILENCE.0
+    } else {
+        // Il volume del giocatore (lineare) si somma in decibel.
+        (bus.volume_db + 20.0 * user.min(1.0).log10()).clamp(-60.0, 12.0)
+    }
 }
 
 impl MixerTracks {
@@ -176,7 +192,7 @@ impl MixerTracks {
     }
 
     /// Porta le tracce alla configurazione. `true` se sono state ricostruite.
-    pub fn sync(&mut self, manager: &mut Manager, config: &MixerConfig, game_paused: bool) -> bool {
+    pub fn sync(&mut self, manager: &mut Manager, config: &MixerConfig, user: &HashMap<String, f32>, game_paused: bool) -> bool {
         let shape = shape_of(config);
         let rebuilt = shape != self.shape || self.buses.is_empty();
         if rebuilt {
@@ -186,13 +202,15 @@ impl MixerTracks {
         let silenced = config.silenced_by_solo();
         for (bus, track) in config.buses.iter().zip(self.buses.iter_mut()) {
             let silent = silenced.contains(&bus.name);
-            if track.applied.as_ref() != Some(bus) || track.applied_silenced != silent {
-                track.fader.set_volume(fader_db(bus, silent), tween());
+            let gain = user.get(&bus.name).copied().unwrap_or(1.0);
+            if track.applied.as_ref() != Some(bus) || track.applied_silenced != silent || track.applied_user != gain {
+                track.fader.set_volume(fader_db(bus, silent, gain), tween());
                 for (effect, handle) in bus.effects.iter().zip(track.effects.iter_mut()) {
                     apply_effect(effect, handle);
                 }
                 track.applied = Some(bus.clone());
                 track.applied_silenced = silent;
+                track.applied_user = gain;
             }
             let pause = bus.pause_with_game && game_paused;
             if pause != track.paused {
@@ -214,7 +232,7 @@ impl MixerTracks {
         for bus in &config.buses {
             let mut builder = TrackBuilder::new().sub_track_capacity(512).sound_capacity(256);
             let effects = bus.effects.iter().map(|effect| add_effect(&mut builder, effect)).collect();
-            let fader = builder.add_effect(VolumeControlBuilder::new(Decibels(fader_db(bus, false))));
+            let fader = builder.add_effect(VolumeControlBuilder::new(Decibels(fader_db(bus, false, 1.0))));
             let meter = Arc::new(Meter::default());
             builder.add_effect(MeterBuilder(meter.clone()));
             let parent = bus.parent.as_deref().and_then(|p| self.index(p));
@@ -231,6 +249,7 @@ impl MixerTracks {
                     effects,
                     applied: None,
                     applied_silenced: false,
+                    applied_user: 1.0,
                     paused: false,
                 }),
                 Err(err) => {

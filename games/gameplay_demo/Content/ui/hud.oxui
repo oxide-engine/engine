@@ -1,0 +1,65 @@
+// HUD della demo: monete, vite (barra), tempo, cattura, prompt del
+// santuario, avvisi e aiuto. I valori arrivano da Score, MatchState,
+// GameMode e Hud (combat.rs) con i binding.
+(
+    root: (
+        id: "hud",
+        class: ["hud"],
+        style: (direction: Column, justify: SpaceBetween),
+        children: [
+            (
+                id: "top",
+                class: ["row"],
+                style: (justify: SpaceBetween, align: Start, width: "100%"),
+                children: [
+                    (class: ["column"], style: (gap: "4px"), children: [
+                        (id: "coins", kind: Text(), class: ["hud_stat"], bind: [(to: Text, path: "Score.collected", format: "@hud.coins")]),
+                        (
+                            id: "caught",
+                            kind: Text(text: "@hud.caught"),
+                            class: ["hud_text"],
+                            style: (color: "danger", font: "bold"),
+                            bind: [(to: Visible, path: "MatchState.respawn_in")],
+                        ),
+                    ]),
+                    (class: ["column"], style: (align: End, gap: "6px"), children: [
+                        (class: ["row"], style: (gap: "10px"), children: [
+                            (kind: Text(text: "@hud.health"), class: ["hud_text"]),
+                            (
+                                id: "lives",
+                                kind: ProgressBar(min: 0, max: 3),
+                                style: (width: "180px", height: "18px", radius: "9px", accent: "good"),
+                                bind: [(path: "MatchState.lives_left"), (to: Max, path: "GameMode.lives")],
+                            ),
+                        ]),
+                        (id: "time", kind: Text(), class: ["hud_text"], bind: [(to: Text, path: "Hud.time_left", format: "@hud.time")]),
+                    ]),
+                ],
+            ),
+            (
+                id: "bottom",
+                class: ["column"],
+                style: (align: Center, width: "100%", gap: "10px"),
+                children: [
+                    (
+                        id: "toast",
+                        kind: Text(),
+                        class: ["hud_text"],
+                        style: (color: "accent"),
+                        bind: [(to: Text, path: "Hud.toast"), (to: Visible, path: "Hud.toast")],
+                    ),
+                    (
+                        id: "prompt",
+                        class: ["prompt", "row"],
+                        bind: [(to: Visible, path: "Hud.prompt")],
+                        children: [
+                            (id: "prompt_key", kind: KeyBinding(action: "interact"), class: ["small"]),
+                            (id: "prompt_text", kind: Text(), bind: [(to: Text, path: "Hud.prompt")]),
+                        ],
+                    ),
+                    (id: "hint", kind: Text(text: "@hud.hint"), class: ["hint"]),
+                ],
+            ),
+        ],
+    ),
+)
