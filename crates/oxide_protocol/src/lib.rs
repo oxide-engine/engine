@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 pub mod devloop;
+pub mod editing;
 pub mod editor_control;
 
 /// Va incrementato a ogni modifica incompatibile dei messaggi.
@@ -13,7 +14,9 @@ pub mod editor_control;
 /// - 1: `oxide.hello`, `oxide.viewport.set_bounds`.
 /// - 2: aggancio a un HWND qualsiasi (finestre flottanti), visibilità del
 ///   viewport, picking, selezione, gizmo, simulazione e scene.
-pub const PROTOCOL_VERSION: u32 = 2;
+/// - 3: Play-In-Editor, selezione multipla, operazioni sulle entità
+///   ([`editing`]), snapping, modi di vista, statistiche.
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// Porta BRP (HTTP su localhost) usata quando l'editor non ne indica una.
 pub const DEFAULT_BRP_PORT: u16 = 15702;
@@ -86,9 +89,14 @@ pub struct PickResult {
     pub entity: Option<u64>,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct Selection {
+    /// L'entità principale (quella del gizmo e del pannello Details).
     pub entity: Option<u64>,
+    /// Tutta la selezione, principale compresa (ultima). Vuota con un solo
+    /// elemento: vale `entity`.
+    #[serde(default)]
+    pub entities: Vec<u64>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -133,6 +141,19 @@ pub struct EditorPoll {
     /// Cresce quando cambia l'insieme delle entità (spawn, despawn, gerarchia,
     /// caricamento di una scena): l'editor allora rilegge l'outliner.
     pub world_revision: u64,
+    /// Tutta la selezione del viewport, principale compresa (ultima).
+    #[serde(default)]
+    pub selection: Vec<u64>,
+    /// Play-In-Editor in corso.
+    #[serde(default)]
+    pub playing: bool,
+    /// Cresce a ogni Play e a ogni Stop: le entità di prima non esistono più.
+    #[serde(default)]
+    pub play_revision: u64,
+    #[serde(default)]
+    pub snap: editing::Snap,
+    #[serde(default)]
+    pub view_mode: editing::ViewMode,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
