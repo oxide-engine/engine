@@ -33,6 +33,8 @@ pub use oxide_physics as physics;
 pub use oxide_render as renderer;
 #[cfg(feature = "gameplay")]
 pub use oxide_gameplay as gameplay;
+#[cfg(feature = "audio")]
+pub use oxide_audio as audio;
 
 /// I plugin di Bevy più quelli dell'engine. Lo stesso eseguibile gira sia da
 /// solo sia dentro l'editor: la differenza la fanno gli argomenti di avvio.
@@ -61,6 +63,8 @@ impl PluginGroup for OxidePlugins {
         let remote = oxide_gameplay::register_methods(remote);
         #[cfg(feature = "render")]
         let remote = render::register(remote);
+        #[cfg(feature = "audio")]
+        let remote = oxide_audio::register_methods(remote);
         let plugins = DefaultPlugins
             .build()
             .set(LogPlugin { custom_layer: diagnostics::file_layer, ..default() })
@@ -87,6 +91,13 @@ impl PluginGroup for OxidePlugins {
         let plugins = plugins.add(render::RenderGluePlugin);
         #[cfg(feature = "gameplay")]
         let plugins = plugins.add(oxide_gameplay::OxideGameplayPlugin).add(GameplayPathsPlugin { title });
+        // L'audio di Oxide prende il posto di quello di Bevy: due uscite sulla
+        // scheda audio e due loader per gli stessi file non servono.
+        #[cfg(feature = "audio")]
+        let plugins = plugins
+            .disable::<bevy::audio::AudioPlugin>()
+            .add(oxide_audio::OxideAudioPlugin::default())
+            .add(AudioContentPlugin);
         // Gli asset del progetto, se il progetto è indicato (l'editor imposta
         // OXIDE_PROJECT; il gioco distribuito ha il suo `.oxpak`). Un gioco
         // può sostituirlo con `assets::use_project_assets`.
@@ -116,6 +127,22 @@ impl Plugin for GameplayPathsPlugin {
         if !app.world().contains_resource::<oxide_gameplay::input::BindingsFile>() {
             app.insert_resource(oxide_gameplay::input::BindingsFile(base.join("input.ron")));
         }
+    }
+}
+
+/// Il Content del progetto per l'audio: dove salvare il mixer e quali file ci sono.
+#[cfg(feature = "audio")]
+struct AudioContentPlugin;
+
+#[cfg(feature = "audio")]
+impl Plugin for AudioContentPlugin {
+    fn build(&self, _app: &mut App) {}
+
+    fn finish(&self, app: &mut App) {
+        let Some(assets) = app.world().get_resource::<assets::ProjectAssets>().cloned() else { return };
+        let content_dir = assets.content_dir().map(std::path::Path::to_path_buf);
+        let exists = std::sync::Arc::new(move |logical: &str| assets.contains(logical));
+        app.insert_resource(oxide_audio::AudioContent { content_dir, exists: Some(exists) });
     }
 }
 

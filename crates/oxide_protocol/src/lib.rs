@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod audio;
 pub mod devloop;
 pub mod editing;
 pub mod editor_control;

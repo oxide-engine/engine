@@ -6,7 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-default = ["physics", "gameplay", "render"]
+default = ["physics", "gameplay", "render", "audio"]
 # Fisica (crate oxide_physics, motore Rapier). Vedi docs/physics.md.
 physics = ["dep:oxide_physics"]
 # Gameplay framework (crate oxide_gameplay): input, stati, salvataggi, navmesh,
@@ -16,6 +16,9 @@ gameplay = ["physics", "dep:oxide_gameplay"]
 # Renderer di Oxide (crate oxide_render): Facet, Patina e i visualizer del viewport.
 # Vedi docs/patina-plan.md.
 render = ["dep:oxide_render"]
+# Audio (crate oxide_audio, motore kira): emitter spaziali, mixer a bus,
+# effetti. Sostituisce l'audio di Bevy (rodio). Vedi docs/audio.md.
+audio = ["dep:oxide_audio"]
 # Hotpatching dei sistemi con `subsecond` (richiede la CLI `dx` di Dioxus).
 # Vedi docs/gameplay.md.
 hotpatching = ["bevy/hotpatching"]
@@ -32,5 +35,6 @@ ron = "0.12"
 oxide_project.workspace = true
 oxide_physics = { workspace = true, optional = true }
 oxide_gameplay = { workspace = true, optional = true }
+oxide_audio = { workspace = true, optional = true }
 anyhow.workspace = true
 windows = { workspace = true, features = ["Win32_Foundation", "Win32_System_Diagnostics_Debug", "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "Win32_UI_WindowsAndMessaging"] }
