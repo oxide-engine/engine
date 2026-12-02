@@ -4,6 +4,10 @@
 //! Un materiale è un uniform con i parametri e cinque texture (colore,
 //! metallic/roughness, normal, emissive, occlusion); se una texture manca si
 //! lega quella bianca di ripiego e il bit corrispondente resta spento.
+//!
+//! Alpha mask: il raster (che non ha i bind group dei materiali) scarta i
+//! pixel sotto soglia leggendo [`GpuAlphaMaterial`] per slot e la texture del
+//! colore da una binding array di [`MAX_ALPHA_TEXTURES`] elementi.
 
 use std::collections::HashMap;
 
@@ -13,7 +17,9 @@ use bevy::pbr::{MeshMaterial3d, StandardMaterial};
 use bevy::prelude::*;
 use bevy::render::Extract;
 use bevy::render::render_asset::RenderAssets;
-use bevy::render::render_resource::binding_types::{sampler, texture_2d, uniform_buffer_sized};
+use bevy::render::render_resource::binding_types::{
+    sampler, storage_buffer_read_only_sized, texture_2d, uniform_buffer_sized,
+};
 use bevy::render::render_resource::*;
 use bevy::render::renderer::RenderDevice;
 use bevy::render::texture::{FallbackImage, GpuImage};
@@ -44,12 +50,36 @@ struct GpuMaterial {
     _pad: [u32; 2],
 }
 
+/// Texture di colore distinte dei materiali con alpha mask in un frame
+/// (`binding_array` nel raster): oltre, l'alpha viene solo dal colore base.
+pub(crate) const MAX_ALPHA_TEXTURES: u32 = 256;
+
+/// Nessuna texture (per [`GpuAlphaMaterial::texture`]).
+const NO_TEXTURE: u32 = u32::MAX;
+
+/// `AlphaMaterial` in `facet.wesl` (48 byte): ciò che serve al raster per il test alpha.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct GpuAlphaMaterial {
+    uv_x: [f32; 2],
+    uv_y: [f32; 2],
+    uv_offset: [f32; 2],
+    /// Zero o negativa: materiale opaco, nessun test.
+    cutoff: f32,
+    base_alpha: f32,
+    /// Indice nella binding array, o [`NO_TEXTURE`].
+    texture: u32,
+    _pad: [u32; 3],
+}
+
 /// Ciò che serve di un `StandardMaterial`, estratto nel render world.
 #[derive(Clone, Debug)]
 pub(crate) struct ExtractedMaterial {
     params: GpuMaterial,
     /// Colore, metallic/roughness, normal, emissive, occlusion.
     textures: [Option<AssetId<Image>>; 5],
+    /// Soglia dell'alpha mask (`AlphaMode::Mask`).
+    alpha_cutoff: Option<f32>,
 }
 
 impl ExtractedMaterial {
@@ -85,6 +115,14 @@ impl ExtractedMaterial {
                 m.emissive_texture.as_ref().map(|h| h.id()),
                 m.occlusion_texture.as_ref().map(|h| h.id()),
             ],
+            // Facet non disegna trasparenze: chi arriva fin qui con un
+            // materiale trasparente (`alpha_blend_as_mask` all'import) è un
+            // ritaglio, disegnato come alpha mask a 0,5.
+            alpha_cutoff: match m.alpha_mode {
+                AlphaMode::Opaque => None,
+                AlphaMode::Mask(cutoff) => Some(cutoff),
+                _ => Some(0.5),
+            },
         }
     }
 
@@ -125,6 +163,9 @@ pub(crate) struct FacetMaterials {
     index: HashMap<InstanceMaterial, u32>,
     pub(crate) bind_groups: Vec<BindGroup>,
     sampler: Option<Sampler>,
+    /// Gruppo 1 del raster: test alpha per slot e texture del colore (sempre
+    /// [`MAX_ALPHA_TEXTURES`], le libere con quella di ripiego).
+    pub(crate) alpha: Option<BindGroup>,
 }
 
 impl FacetMaterials {
@@ -161,6 +202,25 @@ pub(crate) fn material_layout() -> BindGroupLayoutDescriptor {
     )
 }
 
+/// Gruppo 1 del raster (hardware, software, ombre): alpha mask.
+pub(crate) fn alpha_layout() -> BindGroupLayoutDescriptor {
+    BindGroupLayoutDescriptor::new(
+        "facet_alpha_layout",
+        &BindGroupLayoutEntries::with_indices(
+            ShaderStages::VERTEX_FRAGMENT.union(ShaderStages::COMPUTE),
+            (
+                (30, storage_buffer_read_only_sized(false, None)),
+                (
+                    31,
+                    texture_2d(TextureSampleType::Float { filterable: true })
+                        .count(std::num::NonZero::new(MAX_ALPHA_TEXTURES).unwrap()),
+                ),
+                (32, sampler(SamplerBindingType::Filtering)),
+            ),
+        ),
+    )
+}
+
 /// Bind group dei materiali in uso (dopo `prepare_views`, che assegna gli indici).
 pub(crate) fn prepare_material_bind_groups(
     mut materials: ResMut<FacetMaterials>,
@@ -189,6 +249,75 @@ pub(crate) fn prepare_material_bind_groups(
         })
         .clone();
     let layout = pipeline_cache.get_bind_group_layout(pipelines.material_layout());
+
+    // Test alpha del raster: un elemento per slot (almeno uno), texture distinte.
+    let mut alpha_views: Vec<TextureView> = Vec::new();
+    let mut alpha_index: HashMap<AssetId<Image>, u32> = HashMap::new();
+    let mut overflow = false;
+    let mut alpha: Vec<GpuAlphaMaterial> = materials
+        .slots
+        .iter()
+        .map(|slot| {
+            let material = slot.and_then(|id| extracted.0.get(&id));
+            let opaque = GpuAlphaMaterial {
+                uv_x: [1.0, 0.0],
+                uv_y: [0.0, 1.0],
+                uv_offset: [0.0; 2],
+                cutoff: -1.0,
+                base_alpha: 1.0,
+                texture: NO_TEXTURE,
+                _pad: [0; 3],
+            };
+            let Some((m, cutoff)) = material.and_then(|m| Some((m, m.alpha_cutoff?))) else { return opaque };
+            let texture = match m.textures[0].and_then(|id| Some((id, images.get(id)?))) {
+                Some((id, image)) => match alpha_index.get(&id) {
+                    Some(&i) => i,
+                    None if (alpha_views.len() as u32) < MAX_ALPHA_TEXTURES => {
+                        alpha_views.push(image.texture_view.clone());
+                        alpha_index.insert(id, alpha_views.len() as u32 - 1);
+                        alpha_views.len() as u32 - 1
+                    }
+                    None => {
+                        overflow = true;
+                        NO_TEXTURE
+                    }
+                },
+                None => NO_TEXTURE,
+            };
+            GpuAlphaMaterial {
+                uv_x: m.params.uv_x,
+                uv_y: m.params.uv_y,
+                uv_offset: m.params.uv_offset,
+                cutoff,
+                base_alpha: m.params.base_color[3],
+                texture,
+                _pad: [0; 3],
+            }
+        })
+        .collect();
+    if overflow {
+        warn_once!("Facet: più di {MAX_ALPHA_TEXTURES} texture con alpha mask in un frame, le altre usano solo il colore base");
+    }
+    if alpha.is_empty() {
+        alpha.push(bytemuck::Zeroable::zeroed());
+    }
+    alpha_views.resize(MAX_ALPHA_TEXTURES as usize, fallback.d2.texture_view.clone());
+    let alpha_buffer = device.create_buffer_with_data(&BufferInitDescriptor {
+        label: Some("facet_alpha_materials"),
+        contents: bytemuck::cast_slice(&alpha),
+        usage: BufferUsages::STORAGE,
+    });
+    let alpha_views: Vec<&WgpuTextureView> = alpha_views.iter().map(|v| &**v).collect();
+    materials.alpha = Some(device.create_bind_group(
+        "facet_alpha",
+        &pipeline_cache.get_bind_group_layout(pipelines.alpha_layout()),
+        &BindGroupEntries::with_indices((
+            (30, alpha_buffer.as_entire_binding()),
+            (31, &alpha_views[..]),
+            (32, &sampler),
+        )),
+    ));
+
     materials.bind_groups = materials
         .slots
         .iter()
@@ -244,5 +373,6 @@ mod tests {
     #[test]
     fn dimensione_del_materiale() {
         assert_eq!(size_of::<super::GpuMaterial>(), 80);
+        assert_eq!(size_of::<super::GpuAlphaMaterial>(), 48);
     }
 }

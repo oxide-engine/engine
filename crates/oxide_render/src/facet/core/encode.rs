@@ -98,8 +98,10 @@ impl ClusterLayout {
         (self.vertices.len() * stride).div_ceil(32) + 1
     }
 
-    fn words(&self) -> usize {
-        CLUSTER_HEADER_WORDS + self.position_words() + self.vertices.len() * 2 + self.local_indices.len()
+    /// Parole del cluster in pagina; `colors`: una parola in più per vertice.
+    fn words(&self, colors: bool) -> usize {
+        let per_vertex = if colors { 3 } else { 2 };
+        CLUSTER_HEADER_WORDS + self.position_words() + self.vertices.len() * per_vertex + self.local_indices.len()
     }
 }
 
@@ -136,7 +138,7 @@ pub fn encode(name: &str, source: &SourceMesh, dag: &Dag, hierarchy: &Hierarchy,
     let mut leaf_location = std::collections::HashMap::new();
     for &(start, count) in &leaves {
         let members = &hierarchy.clusters[start as usize..(start + count) as usize];
-        let words: usize = members.iter().map(|&c| layouts[c as usize].words()).sum();
+        let words: usize = members.iter().map(|&c| layouts[c as usize].words(!source.colors.is_empty())).sum();
         let full = pages.last().is_none_or(|p| p.len() + members.len() > MAX_PAGE_CLUSTERS);
         if full || used + words > page_words {
             pages.push(Vec::new());
@@ -325,6 +327,19 @@ fn write_page(
             words.push(unorm(rel(0)) | unorm(rel(1)) << 16);
         }
 
+        // Colori per vertice (se la mesh li ha): RGBA8 lineare, una parola.
+        let color_offset = if source.colors.is_empty() {
+            0
+        } else {
+            let offset = words.len() as u32;
+            let unorm8 = |x: f32| (x.clamp(0.0, 1.0) * 255.0).round() as u32;
+            for &v in &layout.vertices {
+                let c = source.colors[v as usize];
+                words.push(unorm8(c[0]) | unorm8(c[1]) << 8 | unorm8(c[2]) << 16 | unorm8(c[3]) << 24);
+            }
+            offset
+        };
+
         // Indici.
         let index_offset = words.len() as u32;
         for t in &layout.local_indices {
@@ -345,7 +360,7 @@ fn write_page(
             generating_group: cluster.generating_group,
             group: cluster.group,
             aabb_min: cluster.aabb.min.to_array(),
-            _pad0: 0,
+            color_offset,
             aabb_max: cluster.aabb.max.to_array(),
             _pad1: 0,
             uv_min,

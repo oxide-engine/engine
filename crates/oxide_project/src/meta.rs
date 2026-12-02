@@ -94,11 +94,19 @@ pub struct GltfSettings {
     /// scrive accanto al glTF i blob `.facet` e `.facet_pages`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub virtual_geometry: Option<bool>,
+    /// Con `virtual_geometry`: le primitive con materiali `BLEND` entrano in
+    /// Facet come alpha mask a 0,5 (Facet non disegna trasparenze). Serve al
+    /// fogliame esportato da Fab, che è un ritaglio marcato `BLEND`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alpha_blend_as_mask: Option<bool>,
 }
 
 impl GltfSettings {
     pub fn is_empty(&self) -> bool {
-        self.merge_point_lights.is_none() && self.max_point_lights.is_none() && self.virtual_geometry.is_none()
+        self.merge_point_lights.is_none()
+            && self.max_point_lights.is_none()
+            && self.virtual_geometry.is_none()
+            && self.alpha_blend_as_mask.is_none()
     }
 }
 
