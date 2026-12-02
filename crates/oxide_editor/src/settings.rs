@@ -69,6 +69,9 @@ pub struct Settings {
     /// Il Content Browser e Import Settings sono già stati aggiunti a un
     /// layout salvato prima che esistessero: se l'utente li chiude, restano chiusi.
     pub content_panels_added: bool,
+    /// Render Settings e Lights già aggiunti a un layout salvato prima che
+    /// esistessero (come `content_panels_added`).
+    pub render_panels_added: bool,
     /// La splash all'avvio. `--nosplash` la salta per un solo avvio.
     pub show_splash: bool,
 }
@@ -95,6 +98,7 @@ impl Default for Settings {
             keybindings: Default::default(),
             recent_projects: Vec::new(),
             content_panels_added: false,
+            render_panels_added: false,
             show_splash: true,
         }
     }
