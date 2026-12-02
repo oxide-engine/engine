@@ -5,6 +5,12 @@
 
 import bevy_render::view::View;
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
+import bevy_pbr::deferred::types::{
+    pack_24bit_normal_and_flags, pack_unorm4x8_, DEFERRED_FLAGS_UNLIT_BIT, DEFERRED_FLAGS_FOG_ENABLED_BIT,
+    DEFERRED_MESH_FLAGS_SHADOW_RECEIVER_BIT,
+};
+import bevy_pbr::render::rgb9e5::vec3_to_rgb9e5_;
+import bevy_render::utils::octahedral_encode;
 
 struct Instance {
     world_from_local: mat4x4<f32>,
@@ -373,4 +379,228 @@ fn resolve(in: FullscreenVertexOutput) -> ResolveOutput {
         color = vec3(0.72, 0.70, 0.66) * (0.18 + 0.82 * lambert);
     }
     return ResolveOutput(vec4(color, 1.0), depth);
+}
+
+// ---------------------------------------------------------------------------
+// Materiali nel G-buffer deferred di Bevy (M7). Tre passate:
+// 1. `resolve_depth`: la profondità di Facet nella depth della vista, dove vince.
+// 2. `resolve_material`: per i pixel di Facet rimasti visibili, l'indice del
+//    materiale (+1) come profondità in una texture a parte.
+// 3. `material_vertex` / `material_fragment`: per ogni materiale un triangolo
+//    a schermo intero alla profondità del suo indice, con test Equal: solo i
+//    suoi pixel ricostruiscono gli attributi e scrivono il G-buffer, che poi
+//    illumina la passata di luce deferred di Bevy.
+
+/// Profondità della vista (dopo `resolve_depth`), per `resolve_material`.
+@group(0) @binding(26) var view_depth: texture_depth_2d;
+
+/// `GpuMaterial` in `material.rs`.
+struct Material {
+    base_color: vec4<f32>,
+    emissive: vec4<f32>,
+    /// Trasformazione delle UV: colonne x, y e traslazione.
+    uv_x: vec2<f32>,
+    uv_y: vec2<f32>,
+    uv_offset: vec2<f32>,
+    metallic: f32,
+    roughness: f32,
+    reflectance: f32,
+    flags: u32,
+    _pad0: u32,
+    _pad1: u32,
+}
+
+const MATERIAL_BASE_TEXTURE: u32 = 1u;
+const MATERIAL_METALLIC_ROUGHNESS_TEXTURE: u32 = 2u;
+const MATERIAL_NORMAL_TEXTURE: u32 = 4u;
+const MATERIAL_EMISSIVE_TEXTURE: u32 = 8u;
+const MATERIAL_OCCLUSION_TEXTURE: u32 = 16u;
+const MATERIAL_UNLIT: u32 = 32u;
+const MATERIAL_FLIP_NORMAL_Y: u32 = 64u;
+const MATERIAL_TWO_COMPONENT_NORMAL: u32 = 128u;
+const MATERIAL_FOG: u32 = 256u;
+
+@group(1) @binding(0) var<uniform> material: Material;
+@group(1) @binding(1) var base_color_texture: texture_2d<f32>;
+@group(1) @binding(2) var metallic_roughness_texture: texture_2d<f32>;
+@group(1) @binding(3) var normal_texture: texture_2d<f32>;
+@group(1) @binding(4) var emissive_texture: texture_2d<f32>;
+@group(1) @binding(5) var occlusion_texture: texture_2d<f32>;
+@group(1) @binding(6) var material_sampler: sampler;
+
+@fragment
+fn resolve_depth(in: FullscreenVertexOutput) -> @builtin(frag_depth) f32 {
+    let vis = textureLoad(visbuffer_read, vec2<u32>(in.position.xy)).r;
+    let depth_bits = u32(vis >> 32u);
+    if depth_bits == 0u {
+        discard;
+    }
+    return bitcast<f32>(depth_bits);
+}
+
+@fragment
+fn resolve_material(in: FullscreenVertexOutput) -> @builtin(frag_depth) f32 {
+    let pixel = vec2<u32>(in.position.xy);
+    let vis = textureLoad(visbuffer_read, pixel).r;
+    let depth_bits = u32(vis >> 32u);
+    // Coperto da una mesh più vicina: il G-buffer lì è suo.
+    if depth_bits == 0u || bitcast<f32>(depth_bits) < textureLoad(view_depth, pixel, 0) {
+        discard;
+    }
+    let item = visible[u32(vis & 0xfffffffflu) >> 7u];
+    return f32(instances[item.x]._pad0 + 1u) / 65535.0;
+}
+
+struct MaterialVertexOutput {
+    @builtin(position) position: vec4<f32>,
+}
+
+/// Triangolo a schermo intero alla profondità del materiale `immediates.a`.
+@vertex
+fn material_vertex(@builtin(vertex_index) vertex: u32) -> MaterialVertexOutput {
+    let uv = vec2<f32>(f32(vertex >> 1u), f32(vertex & 1u)) * 2.0;
+    let z = f32(immediates.a + 1u) / 65535.0;
+    return MaterialVertexOutput(vec4(uv * vec2(2.0, -2.0) + vec2(-1.0, 1.0), z, 1.0));
+}
+
+struct GBuffer {
+    @location(0) deferred: vec4<u32>,
+    @location(1) lighting_pass_id: u32,
+}
+
+/// Coordinate baricentriche del punto di `ndc` sul piano del triangolo
+/// (prospetticamente corrette: interseca il raggio della vista).
+fn barycentrics(ndc: vec2<f32>, p0: vec3<f32>, p1: vec3<f32>, p2: vec3<f32>) -> vec3<f32> {
+    let near = view.world_from_clip * vec4(ndc, 1.0, 1.0);
+    let far = view.world_from_clip * vec4(ndc, 1e-6, 1.0);
+    let origin = near.xyz / near.w;
+    let direction = far.xyz / far.w - origin;
+    let e0 = p1 - p0;
+    let e1 = p2 - p0;
+    let n = cross(e0, e1);
+    let t = dot(p0 - origin, n) / dot(direction, n);
+    let p = origin + direction * t - p0;
+    let d00 = dot(e0, e0);
+    let d01 = dot(e0, e1);
+    let d11 = dot(e1, e1);
+    let d20 = dot(p, e0);
+    let d21 = dot(p, e1);
+    let denom = d00 * d11 - d01 * d01;
+    let v = (d11 * d20 - d01 * d21) / denom;
+    let w = (d00 * d21 - d01 * d20) / denom;
+    return vec3(1.0 - v - w, v, w);
+}
+
+fn decode_uv(page: u32, c: u32, vertex: u32) -> vec2<f32> {
+    let t = pages[page + pages[c + 2u] + vertex * 2u + 1u];
+    let uv_min = vec2(bitcast<f32>(pages[c + 28u]), bitcast<f32>(pages[c + 29u]));
+    let uv_scale = vec2(bitcast<f32>(pages[c + 30u]), bitcast<f32>(pages[c + 31u]));
+    return uv_min + vec2(f32(t & 0xffffu), f32(t >> 16u)) / 65535.0 * uv_scale;
+}
+
+@fragment
+fn material_fragment(in: MaterialVertexOutput) -> GBuffer {
+    let pixel = vec2<u32>(in.position.xy);
+    let vis = textureLoad(visbuffer_read, pixel).r;
+    let packed = u32(vis & 0xfffffffflu);
+    let item = visible[packed >> 7u];
+    let triangle = packed & 127u;
+    let page = item.y;
+    let c = cluster_base(page, item.z);
+    let instance = instances[item.x];
+    let grid = meshes[instance.mesh].grid;
+    let tri = triangle_indices(page, c, triangle);
+    let m = instance.world_from_local;
+    let p0 = (m * vec4(decode_position(page, c, tri.x, grid), 1.0)).xyz;
+    let p1 = (m * vec4(decode_position(page, c, tri.y, grid), 1.0)).xyz;
+    let p2 = (m * vec4(decode_position(page, c, tri.z, grid), 1.0)).xyz;
+
+    // Baricentriche nel pixel e nei vicini: le differenze danno le derivate
+    // delle UV per il livello di mip.
+    let size = view.viewport.zw;
+    let ndc = vec2(in.position.x / size.x * 2.0 - 1.0, 1.0 - in.position.y / size.y * 2.0);
+    let step = vec2(2.0 / size.x, -2.0 / size.y);
+    let b = barycentrics(ndc, p0, p1, p2);
+    let bx = barycentrics(ndc + vec2(step.x, 0.0), p0, p1, p2);
+    let by = barycentrics(ndc + vec2(0.0, step.y), p0, p1, p2);
+    let uv0 = decode_uv(page, c, tri.x);
+    let uv1 = decode_uv(page, c, tri.y);
+    let uv2 = decode_uv(page, c, tri.z);
+    let raw_uv = uv0 * b.x + uv1 * b.y + uv2 * b.z;
+    let raw_ddx = uv0 * bx.x + uv1 * bx.y + uv2 * bx.z - raw_uv;
+    let raw_ddy = uv0 * by.x + uv1 * by.y + uv2 * by.z - raw_uv;
+    let uv_matrix = mat2x2<f32>(material.uv_x, material.uv_y);
+    let uv = uv_matrix * raw_uv + material.uv_offset;
+    let ddx = uv_matrix * raw_ddx;
+    let ddy = uv_matrix * raw_ddy;
+
+    var base_color = material.base_color;
+    if (material.flags & MATERIAL_BASE_TEXTURE) != 0u {
+        base_color *= textureSampleGrad(base_color_texture, material_sampler, uv, ddx, ddy);
+    }
+    var metallic = material.metallic;
+    var roughness = material.roughness;
+    if (material.flags & MATERIAL_METALLIC_ROUGHNESS_TEXTURE) != 0u {
+        let mr = textureSampleGrad(metallic_roughness_texture, material_sampler, uv, ddx, ddy);
+        metallic *= mr.b;
+        roughness *= mr.g;
+    }
+    var emissive = material.emissive.rgb;
+    if (material.flags & MATERIAL_EMISSIVE_TEXTURE) != 0u {
+        emissive *= textureSampleGrad(emissive_texture, material_sampler, uv, ddx, ddy).rgb;
+    }
+    var occlusion = 1.0;
+    if (material.flags & MATERIAL_OCCLUSION_TEXTURE) != 0u {
+        occlusion = textureSampleGrad(occlusion_texture, material_sampler, uv, ddx, ddy).r;
+    }
+
+    // Normale interpolata, poi normal map nello spazio tangente del triangolo.
+    let n_local = decode_normal(page, c, tri.x) * b.x + decode_normal(page, c, tri.y) * b.y
+        + decode_normal(page, c, tri.z) * b.z;
+    var n = normalize((m * vec4(n_local, 0.0)).xyz);
+    let world = p0 * b.x + p1 * b.y + p2 * b.z;
+    if (material.flags & MATERIAL_NORMAL_TEXTURE) != 0u {
+        let e1 = p1 - p0;
+        let e2 = p2 - p0;
+        let duv1 = uv1 - uv0;
+        let duv2 = uv2 - uv0;
+        let r = duv1.x * duv2.y - duv2.x * duv1.y;
+        if abs(r) > 1e-12 {
+            var t = (e1 * duv2.y - e2 * duv1.y) / r;
+            var bt = (e2 * duv1.x - e1 * duv2.x) / r;
+            t = normalize(t - n * dot(n, t));
+            bt = normalize(bt - n * dot(n, bt) - t * dot(t, bt));
+            var tn = textureSampleGrad(normal_texture, material_sampler, uv, ddx, ddy).rgb * 2.0 - 1.0;
+            if (material.flags & MATERIAL_TWO_COMPONENT_NORMAL) != 0u {
+                tn.z = sqrt(max(1.0 - tn.x * tn.x - tn.y * tn.y, 0.0));
+            }
+            if (material.flags & MATERIAL_FLIP_NORMAL_Y) != 0u {
+                tn.y = -tn.y;
+            }
+            n = normalize(t * tn.x + bt * tn.y + n * tn.z);
+        }
+    }
+    // Due facce: dal retro la normale guarda la vista.
+    if dot(n, view.world_position - world) < 0.0 {
+        n = -n;
+    }
+
+    var flags = DEFERRED_MESH_FLAGS_SHADOW_RECEIVER_BIT;
+    if (material.flags & MATERIAL_FOG) != 0u {
+        flags |= DEFERRED_FLAGS_FOG_ENABLED_BIT;
+    }
+    var color_word = pack_unorm4x8_(vec4(pow(base_color.rgb, vec3(1.0 / 2.2)), roughness));
+    if (material.flags & MATERIAL_UNLIT) != 0u {
+        flags |= DEFERRED_FLAGS_UNLIT_BIT;
+        color_word = pack_unorm4x8_(vec4(0.0, 0.0, 0.0, roughness));
+        emissive = base_color.rgb;
+    }
+    let props = pack_unorm4x8_(vec4(material.reflectance, metallic, occlusion, 0.0));
+    let deferred = vec4(
+        color_word,
+        vec3_to_rgb9e5_(emissive),
+        props,
+        pack_24bit_normal_and_flags(octahedral_encode(n), flags),
+    );
+    return GBuffer(deferred, 1u);
 }
