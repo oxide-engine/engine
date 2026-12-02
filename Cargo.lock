@@ -7962,6 +7962,7 @@ dependencies = [
  "bevy",
  "bytemuck",
  "glam 0.33.12",
+ "ktx2",
  "meshopt",
  "oxide_protocol",
  "rayon",
