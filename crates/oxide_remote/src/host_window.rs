@@ -124,6 +124,13 @@ pub fn set_clip(child: isize, width: u32, height: Option<u32>) {
     }
 }
 
+/// Vera se la finestra e tutti i suoi antenati sono visibili: una figlia di un
+/// genitore nascosto non compare e non riceve ridisegni.
+pub fn is_visible(window: isize) -> bool {
+    // SAFETY: `IsWindowVisible` accetta qualunque HWND, anche non più valido.
+    unsafe { IsWindowVisible(hwnd(window)).as_bool() }
+}
+
 /// La finestra non deve restare nascosta da `SW_HIDE` (vedi [`place`]).
 pub fn ensure_shown(child: isize) {
     // SAFETY: `child` è la finestra viva di questo processo.

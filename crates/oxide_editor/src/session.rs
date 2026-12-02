@@ -60,6 +60,20 @@ impl GameState {
     }
 }
 
+/// A che punto è il caricamento del gioco: lo mostra la splash di avvio.
+/// Ricomincia da `Game` a ogni (ri)avvio del gioco.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Loading {
+    /// Processo avviato, si aspetta che risponda al BRP.
+    Game,
+    /// Il gioco risponde: si legge lo schema di reflection.
+    Reflection,
+    /// Collegato: si leggono le entità della scena.
+    Scene,
+    /// La scena è nell'editor.
+    Done,
+}
+
 /// I componenti dell'entità selezionata, come li ha letti l'ultima richiesta.
 pub struct Details {
     pub entity: u64,
@@ -70,6 +84,7 @@ pub struct Session {
     executable: Option<PathBuf>,
     main_hwnd: isize,
     pub state: GameState,
+    pub loading: Loading,
     game: Option<GameProcess>,
     client: Option<Arc<BrpClient>>,
     /// Cresce a ogni avvio: i task di un processo precedente si fermano da soli.
@@ -123,6 +138,7 @@ impl Session {
                 executable: executable.as_ref().ok().cloned(),
                 main_hwnd: 0,
                 state: GameState::NotStarted,
+                loading: Loading::Game,
                 game: None,
                 client: None,
                 generation: 0,
@@ -205,6 +221,7 @@ impl Session {
         self.poll_in_flight = false;
         self.details_in_flight = false;
         self.failures = 0;
+        self.loading = Loading::Game;
 
         let (sender, receiver) = mpsc::channel();
         match GameProcess::spawn(&executable, self.main_hwnd, sender) {
@@ -252,6 +269,15 @@ impl Session {
                 }
             };
             let compatible = hello.protocol_version == PROTOCOL_VERSION;
+            if compatible {
+                this.update(cx, |this, cx| {
+                    if this.generation == generation {
+                        this.loading = Loading::Reflection;
+                        cx.notify();
+                    }
+                })
+                .ok();
+            }
             let schema = if compatible {
                 let client = client.clone();
                 Some(cx.background_executor().spawn(async move { client.registry_schema() }).await)
@@ -274,6 +300,7 @@ impl Session {
                     None => {}
                 }
                 this.state = GameState::Connected;
+                this.loading = Loading::Scene;
                 this.failures = 0;
                 this.log.editor(Level::Info, tr("Connected to the game").to_string());
                 // Il runtime parte con la simulazione in pausa.
@@ -445,6 +472,11 @@ impl Session {
             this.update(cx, |this, cx| {
                 if this.generation != generation {
                     return;
+                }
+                // La prima lettura, riuscita o no, chiude il caricamento.
+                if this.loading == Loading::Scene {
+                    this.loading = Loading::Done;
+                    cx.notify();
                 }
                 match result {
                     Ok(entities) => {

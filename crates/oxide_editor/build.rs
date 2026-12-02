@@ -1,0 +1,81 @@
+//! Incorpora l'icona di OxideEngine (`assets/brand/oxide.ico`) nell'eseguibile
+//! dell'editor come risorsa 1: la usano Esplora risorse, la barra delle
+//! applicazioni e GPUI, che la carica per le sue finestre.
+//!
+//! Il `.rc` si compila con `rc.exe` del Windows SDK, cercato come fa il
+//! packaging (`oxide_build::package::resources::find_rc`): `OXIDE_RC`, il PATH,
+//! poi il Windows 10/11 SDK più recente. Senza `rc.exe` l'editor si compila lo
+//! stesso, solo senza icona.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn main() {
+    let icon = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets").join("brand").join("oxide.ico");
+    println!("cargo:rerun-if-changed={}", icon.display());
+    println!("cargo:rerun-if-env-changed=OXIDE_RC");
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows")
+        || std::env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc")
+    {
+        return;
+    }
+    if let Err(err) = embed_icon(&icon) {
+        println!("cargo:warning=icona dell'editor non incorporata: {err}");
+    }
+}
+
+fn embed_icon(icon: &Path) -> Result<(), String> {
+    let rc = find_rc().ok_or("rc.exe non trovato (installa il Windows SDK o imposta OXIDE_RC)")?;
+    let out = PathBuf::from(std::env::var("OUT_DIR").map_err(|err| err.to_string())?);
+    let script = out.join("editor.rc");
+    let res = out.join("editor.res");
+    let path = icon.display().to_string().replace('\\', "\\\\");
+    std::fs::write(&script, format!("1 ICON \"{path}\"\n")).map_err(|err| err.to_string())?;
+    let output = Command::new(&rc)
+        .arg("/nologo")
+        .arg("/fo")
+        .arg(&res)
+        .arg(&script)
+        .output()
+        .map_err(|err| format!("{}: {err}", rc.display()))?;
+    if !output.status.success() {
+        return Err(format!(
+            "rc.exe è fallito: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    // Il linker MSVC accetta il .res come un qualunque input.
+    println!("cargo:rustc-link-arg-bins={}", res.display());
+    Ok(())
+}
+
+fn find_rc() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("OXIDE_RC") {
+        return Some(PathBuf::from(path));
+    }
+    if let Some(paths) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&paths) {
+            let candidate = dir.join("rc.exe");
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    let roots = [std::env::var_os("ProgramFiles(x86)"), std::env::var_os("ProgramFiles")];
+    let mut best: Option<(Vec<u32>, PathBuf)> = None;
+    for root in roots.into_iter().flatten() {
+        let bin = PathBuf::from(root).join("Windows Kits").join("10").join("bin");
+        let Ok(entries) = std::fs::read_dir(&bin) else { continue };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let version: Option<Vec<u32>> = name.split('.').map(|part| part.parse().ok()).collect();
+            let Some(version) = version.filter(|parts| parts.len() == 4) else { continue };
+            let candidate = entry.path().join("x64").join("rc.exe");
+            if candidate.is_file() && best.as_ref().is_none_or(|(v, _)| version > *v) {
+                best = Some((version, candidate));
+            }
+        }
+    }
+    best.map(|(_, path)| path)
+}

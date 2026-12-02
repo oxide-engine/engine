@@ -3,6 +3,7 @@
 
 mod actions;
 mod brp;
+mod cli;
 mod control;
 mod game_process;
 mod i18n;
@@ -12,6 +13,7 @@ mod preferences;
 mod reflect;
 mod session;
 mod settings;
+mod splash;
 mod ui;
 mod undo;
 mod viewport;
@@ -36,7 +38,11 @@ fn main() {
         Panels::init(cx);
         workspace::OutputDrawer::init(cx);
         workspace::CommandPaletteState::init(cx);
-        let Some(main_hwnd) = Workspace::init(cx) else {
+        // La splash si apre per prima; le finestre dell'editor intanto restano
+        // nascoste e le mostra lei quando la scena è caricata.
+        let wants_splash = settings::Settings::global(cx).show_splash && !cli::get().no_splash;
+        let splash = wants_splash && splash::open(cx);
+        let Some(main_hwnd) = Workspace::init(!splash, cx) else {
             eprintln!("impossibile aprire la finestra dell'editor");
             cx.quit();
             return;
@@ -46,6 +52,7 @@ fn main() {
         control::start(cx);
         // Per lo sviluppo: apre subito le preferenze.
         if std::env::var_os("OXIDE_OPEN_PREFERENCES").is_some() {
+            Workspace::reveal(cx);
             preferences::open(cx);
         }
         cx.activate(true);

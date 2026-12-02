@@ -16,6 +16,9 @@ pub const DEFAULT_FONT_SIZE: f32 = 14.;
 pub const UI_FONT: &str = "Roboto";
 /// Il font dei log.
 pub const MONO_FONT: &str = "Consolas";
+/// Il font del marchio (la scritta "OxideEngine"), incorporato: la splash lo
+/// usa per versione e stato.
+pub const BRAND_FONT: &str = "Lato";
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub enum TextAntialiasing {
@@ -61,6 +64,8 @@ pub struct Settings {
     /// Una stringa vuota toglie la scorciatoia; un comando assente usa la
     /// predefinita.
     pub keybindings: std::collections::BTreeMap<String, String>,
+    /// La splash all'avvio. `--nosplash` la salta per un solo avvio.
+    pub show_splash: bool,
 }
 
 impl Default for Settings {
@@ -71,6 +76,7 @@ impl Default for Settings {
             text_antialiasing: TextAntialiasing::default(),
             output_drawer_height: crate::workspace::drawer::DEFAULT_FRACTION,
             keybindings: Default::default(),
+            show_splash: true,
         }
     }
 }
@@ -137,9 +143,10 @@ pub fn init(cx: &mut App) {
         include_bytes!("../assets/fonts/Roboto-Italic.ttf").as_slice().into(),
         include_bytes!("../assets/fonts/Roboto-Medium.ttf").as_slice().into(),
         include_bytes!("../assets/fonts/Roboto-Bold.ttf").as_slice().into(),
+        include_bytes!("../assets/fonts/Lato-Regular.ttf").as_slice().into(),
     ];
     if let Err(err) = cx.text_system().add_fonts(fonts) {
-        eprintln!("impossibile caricare Roboto: {err}");
+        eprintln!("impossibile caricare i font incorporati: {err}");
     }
     let settings = read();
     apply(&settings, cx);
@@ -190,6 +197,7 @@ mod tests {
         let settings: Settings = serde_json::from_str(r#"{ "font_size": 12 }"#).unwrap();
         assert_eq!(settings.language, "en");
         assert_eq!(settings.text_antialiasing, TextAntialiasing::Grayscale);
+        assert!(settings.show_splash);
     }
 
     #[test]
