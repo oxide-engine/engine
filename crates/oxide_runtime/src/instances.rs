@@ -37,8 +37,27 @@ pub struct AssetInstance {
 /// Distanza dalla camera dell'editor quando il punto di rilascio non tocca nulla.
 const FALLBACK_DISTANCE: f32 = 5.0;
 
+/// Una scena glTF istanziata dal gioco con `WorldAssetRoot` di Bevy. Serve
+/// a riconoscerla (l'editor le dà l'icona di scena) anche dopo il
+/// Play-In-Editor, che non rimette `WorldAssetRoot` per non istanziarla due
+/// volte, e nelle scene salvate.
+#[derive(Component, Reflect, Clone, Debug, Default, PartialEq)]
+#[reflect(Component, Default)]
+pub struct ImportedScene;
+
 pub(crate) fn plugin(app: &mut App) {
-    app.add_systems(PostUpdate, instantiate).add_observer(mark_parts);
+    app.register_type::<ImportedScene>()
+        .add_systems(PostUpdate, (instantiate, mark_imported_scenes))
+        .add_observer(mark_parts);
+}
+
+fn mark_imported_scenes(
+    mut commands: Commands,
+    roots: Query<Entity, (Added<bevy::world_serialization::WorldAssetRoot>, Without<ImportedScene>)>,
+) {
+    for root in &roots {
+        commands.entity(root).insert(ImportedScene);
+    }
 }
 
 pub(crate) fn register(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
