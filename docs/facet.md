@@ -117,5 +117,5 @@ Streaming:
 - Materiali: solo opachi, niente alpha mask né colori per vertice (quelle primitive restano mesh normali); niente motion vector né normal prepass per i pixel di Facet (TAA, SSAO).
 - Streaming: le pagine si leggono a intervalli da disco o `.oxpak` (lettore del runtime, `FacetPageSource`) nel thread di render, al più 128 pagine per frame; mancano la lettura asincrona e il prefetch. Le mesh originali delle primitive sostituite vengono liberate: su Sponza con le candele Facet usa 1,6 GB di working set contro 2,0 delle mesh normali.
 - Ombre: LOD della camera principale, nessuna occlusione, solo raster hardware.
-- Viste di debug nell'editor: arrivano con il framework delle visualizzazioni comune a Patina (`ViewMode::Visualize`, id `facet.<nome>`, metodo `oxide.view.modes`); i nomi sono già quelli di `FacetDebugView::name()`.
+- Viste di debug: registrate nel framework comune dei visualizer (`facet.<nome>`): menu Visualize dell'editor, `viewport.view_mode`, `--oxide-view facet.clusters`. `--facet-view` resta per Facet usato senza il runtime.
 - Compressione delle pagine su disco (zstd per pagina), compute shade binning, mesh shader.
