@@ -317,7 +317,7 @@ impl Render for ImportSettingsPanel {
                     .child(match record.kind {
                         AssetKind::Texture => texture_settings(open, record),
                         AssetKind::Gltf => gltf_settings(open, record),
-                        AssetKind::HdrTexture | AssetKind::Buffer => div()
+                        AssetKind::HdrTexture | AssetKind::Buffer | AssetKind::Shader => div()
                             .px_3()
                             .pt_3()
                             .text_sm()
