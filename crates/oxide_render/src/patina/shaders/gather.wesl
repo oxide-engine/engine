@@ -7,9 +7,15 @@ import package::patina::shaders::sdf_scene::{
     trace_mesh_sdf, MeshSdfHit, trace_global_sdf, shade_global_hit, sample_surface_cache,
     cull_slice, cull_cell, cull_objects,
 };
+import package::patina::shaders::radiance_cache_lookup::{
+    radiance_cache_level, radiance_cache_min_distance, sample_radiance_cache,
+};
+@if(HARDWARE_RT)
+import package::patina::shaders::hardware_rt::{hw_trace, hw_shade};
 
 struct GatherParams {
-    // x, y: probe per asse; z: frame; w: 1 se il composite mostra lo split screen.
+    // x, y: probe per asse; z: frame; w: ray tracing hardware (0 no, 1 sì,
+    // 2 solo la metà destra dello schermo, per `rt_compare`).
     size: vec4<u32>,
     // x: pre-esposizione; y: distanza delle mesh SDF; z: distanza massima; w: peso del frame nuovo.
     values: vec4<f32>,
@@ -93,12 +99,27 @@ fn place(@builtin(global_invocation_id) id: vec3<u32>) {
 }
 
 // Radianza lungo un raggio del probe (R07-07): mesh SDF del suo froxel fino alla
-// distanza delle mesh, poi global SDF, poi cielo. Luce dalla surface cache.
+// distanza delle mesh, poi global SDF, poi radiance cache, poi cielo. Luce
+// dalla surface cache.
 fn trace_radiance(probe: Probe, dir: vec3<f32>) -> vec3<f32> {
     let packed = bitcast<u32>(probe.normal.w);
     let pixel = vec2(packed & 0xFFFFu, packed >> 16u);
     let origin = probe.position.xyz + probe.normal.xyz * 0.05;
-    let mesh_distance = params.values.y;
+    // Con la radiance cache il raggio si ferma a circa due celle (§2.4):
+    // il resto lo copre la cache. Stessa clipmap scelta dalla marcatura.
+    let level = radiance_cache_level(probe.position.xyz);
+    var max_distance = params.values.z;
+    if level >= 0 {
+        max_distance = min(radiance_cache_min_distance(level), max_distance);
+    }
+    @if(HARDWARE_RT)
+    {
+        let screen = textureDimensions(depth_buffer);
+        if params.size.w == 1u || (params.size.w == 2u && pixel.x >= screen.x / 2u) {
+            return trace_radiance_hw(probe.position.xyz, origin, dir, level, max_distance);
+        }
+    }
+    let mesh_distance = min(params.values.y, max_distance);
     let cell = cull_cell(pixel, cull_slice(probe.position.w));
     var best = MeshSdfHit(false, mesh_distance, vec3(0.0), 0u, 0u);
     for (var i = 0u; i < min(cell.y, 64u); i++) {
@@ -111,10 +132,45 @@ fn trace_radiance(probe: Probe, dir: vec3<f32>) -> vec3<f32> {
         let s = sample_surface_cache(best.object, origin + dir * best.t, best.normal, 0.2);
         return select(vec3(0.0), s.lighting, s.weight > 0.0);
     }
-    let global = trace_global_sdf(origin, dir, max(mesh_distance - 0.1, 0.0), params.values.z);
+    let global = trace_global_sdf(origin, dir, max(mesh_distance - 0.1, 0.0), max_distance);
     if global.hit {
         let shaded = shade_global_hit(global.clipmap, origin + dir * global.t, global.normal);
         return select(vec3(0.0), shaded.rgb, shaded.w > 0.0);
+    }
+    if level >= 0 {
+        let cached = sample_radiance_cache(level, probe.position.xyz, dir);
+        if cached.w > 0.0 {
+            return cached.rgb;
+        }
+        // Probe ancora vuoti: il raggio continua fino in fondo.
+        let far = trace_global_sdf(origin, dir, max_distance, params.values.z);
+        if far.hit {
+            let shaded = shade_global_hit(far.clipmap, origin + dir * far.t, far.normal);
+            return select(vec3(0.0), shaded.rgb, shaded.w > 0.0);
+        }
+    }
+    return params.sky.rgb * params.values.x;
+}
+
+// Lo stesso raggio contro la TLAS (F7): hit hardware fino alla consegna alla
+// radiance cache, poi la cache, poi il resto del raggio.
+@if(HARDWARE_RT)
+fn trace_radiance_hw(probe_position: vec3<f32>, origin: vec3<f32>, dir: vec3<f32>, level: i32, max_distance: f32) -> vec3<f32> {
+    let near = hw_trace(origin, dir, 0.0, max_distance);
+    if near.hit {
+        let shaded = hw_shade(near);
+        return select(vec3(0.0), shaded.rgb, shaded.w > 0.0);
+    }
+    if level >= 0 {
+        let cached = sample_radiance_cache(level, probe_position, dir);
+        if cached.w > 0.0 {
+            return cached.rgb;
+        }
+        let far = hw_trace(origin, dir, max_distance, params.values.z);
+        if far.hit {
+            let shaded = hw_shade(far);
+            return select(vec3(0.0), shaded.rgb, shaded.w > 0.0);
+        }
     }
     return params.sky.rgb * params.values.x;
 }

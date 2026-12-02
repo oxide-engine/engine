@@ -66,6 +66,13 @@ pub struct PatinaSettings {
     pub cached_lighting_pre_exposure_ev: f32,
     /// `gi.TraceDistanceScale`: scala tutte le distanze dei raggi (scalabilità).
     pub trace_distance_scale: f32,
+    /// `gi.ScreenProbeGather.RadianceCache`: il final gather traccia solo fino a
+    /// due celle e prende il resto dalla radiance cache.
+    pub radiance_cache: bool,
+    /// `gi.HardwareRayTracing`: i raggi attraversano la TLAS con le ray query
+    /// invece delle distance field, se la GPU lo permette (R01-04). Spento di
+    /// default: richiede una copia RT di ogni mesh.
+    pub hardware_ray_tracing: bool,
 }
 
 impl Default for PatinaSettings {
@@ -74,6 +81,8 @@ impl Default for PatinaSettings {
             lighting_data_format: LightingDataFormat::default(),
             cached_lighting_pre_exposure_ev: 4.0,
             trace_distance_scale: 1.0,
+            radiance_cache: true,
+            hardware_ray_tracing: false,
         }
     }
 }

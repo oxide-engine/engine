@@ -8,9 +8,11 @@ import package::patina::shaders::sdf_scene::{
     trace_mesh_sdf, MeshSdfHit, trace_global_sdf, shade_global_hit, sample_surface_cache,
     cull_slice, cull_cell, cull_objects,
 };
+@if(HARDWARE_RT)
+import package::patina::shaders::hardware_rt::{hw_trace, hw_shade};
 
 struct ReflectionParams {
-    // x: frame.
+    // x: frame; y: ray tracing hardware (0 no, 1 sì, 2 metà destra).
     counts: vec4<u32>,
     // x: pre-esposizione; y: distanza delle mesh SDF; z: distanza massima; w: roughness massima.
     values: vec4<f32>,
@@ -112,16 +114,30 @@ fn trace(@builtin(global_invocation_id) id: vec3<u32>) {
     let origin = p + n * 0.05;
     let linear_depth = view.clip_from_view[3][2] / depth;
     let cell = cull_cell(vec2<u32>(pixel), cull_slice(linear_depth));
+    var radiance = params.sky.rgb * params.values.x;
+    var distance = params.values.z;
+    var hardware = false;
+    @if(HARDWARE_RT)
+    {
+        hardware = params.counts.y == 1u || (params.counts.y == 2u && u32(pixel.x) >= size.x / 2u);
+        if hardware {
+            let hit = hw_trace(origin, dir, 0.0, params.values.z);
+            if hit.hit {
+                let shaded = hw_shade(hit);
+                radiance = select(vec3(0.0), shaded.rgb, shaded.w > 0.0);
+                distance = hit.t;
+            }
+        }
+    }
     var best = MeshSdfHit(false, params.values.y, vec3(0.0), 0u, 0u);
-    for (var i = 0u; i < min(cell.y, 64u); i++) {
+    for (var i = 0u; i < select(min(cell.y, 64u), 0u, hardware); i++) {
         let hit = trace_mesh_sdf(cull_objects[cell.x + i], origin, dir, best.t);
         if hit.hit && hit.t < best.t {
             best = hit;
         }
     }
-    var radiance = params.sky.rgb * params.values.x;
-    var distance = params.values.z;
-    if best.hit {
+    if hardware {
+    } else if best.hit {
         let s = sample_surface_cache(best.object, origin + dir * best.t, best.normal, 0.2);
         radiance = select(vec3(0.0), s.lighting, s.weight > 0.0);
         distance = best.t;
