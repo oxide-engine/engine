@@ -55,10 +55,18 @@ pub enum EntityKind {
     PointLight,
     SpotLight,
     Camera,
+    /// Impostazioni di rendering globali (post-processing, cielo, nebbia).
+    RenderSettings,
+    /// Scatola di nebbia volumetrica.
+    FogVolume,
+    /// Reflection probe (volume con cubemap, da bake).
+    ReflectionProbe,
+    /// Decal proiettato sulle superfici.
+    Decal,
 }
 
 impl EntityKind {
-    pub const ALL: [EntityKind; 10] = [
+    pub const ALL: [EntityKind; 14] = [
         Self::Empty,
         Self::Cube,
         Self::Sphere,
@@ -69,6 +77,10 @@ impl EntityKind {
         Self::PointLight,
         Self::SpotLight,
         Self::Camera,
+        Self::RenderSettings,
+        Self::FogVolume,
+        Self::ReflectionProbe,
+        Self::Decal,
     ];
 
     /// Il nome inglese, usato anche come nome della nuova entità.
@@ -84,6 +96,10 @@ impl EntityKind {
             Self::PointLight => "Point Light",
             Self::SpotLight => "Spot Light",
             Self::Camera => "Camera",
+            Self::RenderSettings => "Render Settings",
+            Self::FogVolume => "Fog Volume",
+            Self::ReflectionProbe => "Reflection Probe",
+            Self::Decal => "Decal",
         }
     }
 
@@ -100,6 +116,10 @@ impl EntityKind {
             Self::PointLight => "point_light",
             Self::SpotLight => "spot_light",
             Self::Camera => "camera",
+            Self::RenderSettings => "render_settings",
+            Self::FogVolume => "fog_volume",
+            Self::ReflectionProbe => "reflection_probe",
+            Self::Decal => "decal",
         }
     }
 

@@ -31,6 +31,11 @@ pub use camera::EditorCamera;
 #[reflect(Component, Default)]
 pub struct EditorOnly;
 
+/// Layer di render dei gizmo e della griglia dell'editor: li vede solo la
+/// camera dell'editor, non quelle del gioco né le camere interne del
+/// renderer (bake delle reflection probe, cattura delle card).
+pub const EDITOR_RENDER_LAYER: usize = 31;
+
 /// Entità create da un'istanza di asset (i nodi di un glTF): appartengono
 /// all'asset, non alla scena. L'outliner non le mostra, le scene non le
 /// salvano (le ricrea l'istanza) e un click nel viewport seleziona l'istanza.

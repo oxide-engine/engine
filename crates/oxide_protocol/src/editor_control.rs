@@ -23,7 +23,11 @@ use std::path::PathBuf;
 ///   `content_browser` e `import_settings`.
 /// - 4: visualizer del renderer: `viewport.view_mode` accetta anche gli id
 ///   `patina.*`/`facet.*`; `viewport.view_modes` li elenca.
-pub const CONTROL_VERSION: u32 = 4;
+/// - 5: rendering della scena: `render.state`, `render.ensure_settings`,
+///   `render.bake_probe`, `lights.list`; pannelli `render_settings` e
+///   `lights`; `entity.create` accetta `render_settings`, `fog_volume`,
+///   `reflection_probe`, `decal`.
+pub const CONTROL_VERSION: u32 = 5;
 
 /// Variabile d'ambiente con cui si fissa la porta del server di controllo.
 /// Senza, l'editor sceglie una porta libera.
@@ -56,7 +60,7 @@ pub mod methods {
     pub const QUIT: &str = "editor.quit";
 
     /// `{ "panel": "viewport" | "outliner" | "details" | "output_log" |
-    ///   "content_browser" | "import_settings" }`.
+    ///   "content_browser" | "import_settings" | "render_settings" | "lights" }`.
     pub const PANEL_SHOW: &str = "panel.show";
     /// `{ "panel", "x"?, "y"? }`: stacca il pannello in una finestra flottante
     /// (coordinate schermo in pixel fisici).
@@ -149,6 +153,18 @@ pub mod methods {
     pub const VIEWPORT_VIEW_MODES: &str = "viewport.view_modes";
     /// Nessun parametro: FPS, tempo di frame, entità.
     pub const VIEWPORT_STATS: &str = "viewport.stats";
+    /// Nessun parametro: camere, impostazioni globali, luci, probe, decal,
+    /// volumi di nebbia e ultimo bake (`oxide_protocol::render::RenderState`).
+    /// I valori si cambiano con `entity.set_field` sui componenti.
+    pub const RENDER_STATE: &str = "render.state";
+    /// `{ "camera"?: <id> }`: l'entità con le impostazioni di rendering della
+    /// scena (creata se manca) o della camera (componente aggiunto se manca).
+    /// Risponde `{ "entity": <id> }`.
+    pub const RENDER_ENSURE_SETTINGS: &str = "render.ensure_settings";
+    /// `{ "entity": <id> }`: bake della reflection probe in `Content/probes`.
+    pub const RENDER_BAKE_PROBE: &str = "render.bake_probe";
+    /// Nessun parametro: le luci della scena (tipo, intensità, colore, ombre, sole).
+    pub const LIGHTS_LIST: &str = "lights.list";
     /// Nessun parametro: i comandi dell'editor con le scorciatoie in vigore.
     pub const COMMANDS: &str = "command.list";
     /// `{ "command": id }`: esegue un comando come da menu o palette.
@@ -208,7 +224,7 @@ pub mod methods {
         (WINDOWS, "{}"),
         (SCREENSHOT, r#"{ "path"?: string, "window"?: "main" | <id> | <panel> }"#),
         (QUIT, "{}"),
-        (PANEL_SHOW, r#"{ "panel": "viewport" | "outliner" | "details" | "output_log" }"#),
+        (PANEL_SHOW, r#"{ "panel": "viewport" | "outliner" | "details" | "output_log" | "content_browser" | "import_settings" | "render_settings" | "lights" }"#),
         (PANEL_FLOAT, r#"{ "panel", "x"?: px, "y"?: px }"#),
         (PANEL_DOCK, r#"{ "panel", "window"?: "main" | <id>, "next_to"?: <panel>, "zone"?: "center" | "left" | "right" | "top" | "bottom" }"#),
         (PANEL_CLOSE, r#"{ "panel": <panel> }"#),
@@ -248,6 +264,11 @@ pub mod methods {
         (VIEWPORT_SNAP, r#"{ "translate"?: m | null, "rotate"?: deg | null, "scale"?: n | null }"#),
         (VIEWPORT_VIEW_MODE, r#"{ "mode": "lit" | "unlit" | "wireframe" }"#),
         (VIEWPORT_STATS, "{}"),
+        (VIEWPORT_VIEW_MODES, "{}"),
+        (RENDER_STATE, "{}"),
+        (RENDER_ENSURE_SETTINGS, r#"{ "camera"?: <id> }"#),
+        (RENDER_BAKE_PROBE, r#"{ "entity": <id> }"#),
+        (LIGHTS_LIST, "{}"),
         (COMMANDS, "{}"),
         (COMMAND_RUN, r#"{ "command": <id from command.list> }"#),
         (COMMAND_PALETTE, r#"{ "open"?: bool }"#),
