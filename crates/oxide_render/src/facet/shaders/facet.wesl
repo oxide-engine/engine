@@ -8,10 +8,22 @@ import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
 
 struct Instance {
     world_from_local: mat4x4<f32>,
+    local_from_world: mat4x4<f32>,
     mesh: u32,
     _pad0: u32,
     _pad1: u32,
     _pad2: u32,
+}
+
+struct MeshInfo {
+    grid: i32,
+    root_node: u32,
+    page_table: u32,
+    group_bits: u32,
+    aabb_min: vec3<f32>,
+    node_offset: u32,
+    aabb_max: vec3<f32>,
+    _pad: u32,
 }
 
 struct Immediates {
@@ -23,8 +35,7 @@ struct Immediates {
 /// Cluster da disegnare: (istanza, prima parola della pagina, cluster nella pagina, 0).
 @group(0) @binding(1) var<storage, read> visible: array<vec4<u32>>;
 @group(0) @binding(2) var<storage, read> instances: array<Instance>;
-/// Per mesh: x = precisione della griglia delle posizioni.
-@group(0) @binding(3) var<storage, read> meshes: array<vec4<i32>>;
+@group(0) @binding(3) var<storage, read> meshes: array<MeshInfo>;
 @group(0) @binding(4) var visbuffer_atomic: texture_storage_2d<r64uint, atomic>;
 @group(0) @binding(5) var<uniform> view: View;
 @group(0) @binding(6) var visbuffer_read: texture_storage_2d<r64uint, read>;
@@ -116,7 +127,7 @@ fn raster_vertex(@builtin(instance_index) index: u32, @builtin(vertex_index) ver
     }
     let corner = triangle_indices(page, c, triangle)[vertex % 3u];
     let instance = instances[item.x];
-    let local = decode_position(page, c, corner, meshes[instance.mesh].x);
+    let local = decode_position(page, c, corner, meshes[instance.mesh].grid);
     let world = instance.world_from_local * vec4(local, 1.0);
     return RasterOutput(view.clip_from_world * world, (index << 7u) | triangle);
 }
@@ -197,7 +208,7 @@ fn resolve(in: FullscreenVertexOutput) -> ResolveOutput {
         // Ombreggiatura provvisoria finché non c'è il materiale: normale
         // interpolata con le baricentriche del punto del pixel sul triangolo.
         let instance = instances[item.x];
-        let grid = meshes[instance.mesh].x;
+        let grid = meshes[instance.mesh].grid;
         let tri = triangle_indices(page, c, triangle);
         let m = instance.world_from_local;
         let p0 = (m * vec4(decode_position(page, c, tri.x, grid), 1.0)).xyz;

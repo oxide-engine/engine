@@ -1,9 +1,12 @@
-//! Lato render world di Facet (fase M3).
+//! Lato render world di Facet.
 //!
-//! - Tutte le pagine degli asset caricati stanno in un unico buffer di parole.
-//! - Ogni frame, per ogni vista, il taglio del DAG si sceglie su CPU con
-//!   [`residency::select`] (in M4 lo farà la GPU) e i cluster scelti vanno in
-//!   una lista.
+//! - Tutte le pagine degli asset caricati stanno in un unico buffer di parole;
+//!   gerarchie, tabelle delle pagine e bit di disponibilità dei gruppi in buffer
+//!   affiancati (lo streaming di M8 cambierà solo la residenza).
+//! - Culling (M4): passate compute su istanze, gerarchia livello per livello e
+//!   cluster scelgono il taglio del DAG sulla GPU e riempiono la lista dei
+//!   visibili e gli argomenti del draw indiretto. Con `--facet-cpu-cut` il
+//!   taglio lo sceglie invece la CPU ([`residency::select`]): serve a confrontare.
 //! - Raster hardware: un'istanza per cluster scrive nel visibility buffer a
 //!   64 bit con `atomicMax` (profondità nei bit alti, cluster e triangolo nei bassi).
 //! - Resolve: una passata a schermo intero scrive profondità e colore nella
@@ -20,7 +23,9 @@ use bevy::math::{Affine3A, Mat4, UVec2};
 use bevy::prelude::*;
 use bevy::render::Extract;
 use bevy::render::camera::ExtractedCamera;
-use bevy::render::render_resource::binding_types::{storage_buffer_read_only_sized, texture_storage_2d, uniform_buffer};
+use bevy::render::render_resource::binding_types::{
+    storage_buffer_read_only_sized, storage_buffer_sized, texture_storage_2d, uniform_buffer,
+};
 use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
 use bevy::render::texture::{CachedTexture, TextureCache};
@@ -30,16 +35,30 @@ use bevy::render::view::{
 
 use super::asset::{FacetAsset, FacetMesh3d};
 use super::core::cut::LodView;
-use super::core::format::MeshData;
+use super::core::format::{GpuSlot, MeshData};
 use super::core::residency;
 use super::{FacetDebugView, FacetStats};
 
-/// Cluster per istanza di disegno del raster hardware: 128 triangoli × 3.
+/// Vertici per istanza del raster hardware: 128 triangoli × 3.
 const RASTER_VERTICES: u32 = 128 * 3;
+
+// Capacità e layout degli argomenti: devono coincidere con `cull.wesl`.
+const MAX_LEVELS: u32 = 32;
+const NODE_CAPACITY: u64 = 1 << 20;
+const LEAF_CAPACITY: u64 = 1 << 20;
+const VISIBLE_CAPACITY: u64 = 1 << 21;
+const ARGS_LEAVES: u32 = 128;
+const ARGS_DRAW: u32 = 132;
+const ARGS_WORDS: usize = 140;
 
 pub(crate) fn register_shaders(app: &mut App) {
     embedded_asset!(app, "shaders/facet.wesl");
+    embedded_asset!(app, "shaders/cull.wesl");
 }
+
+/// Taglio scelto dalla CPU invece che dalla GPU (`--facet-cpu-cut`), per confronto.
+#[derive(Resource, Clone, Copy, Default)]
+pub(crate) struct CpuCut(pub bool);
 
 // ---------------------------------------------------------------------------
 // Pipeline.
@@ -49,8 +68,13 @@ pub(crate) struct FacetPipelines {
     raster_layout: BindGroupLayoutDescriptor,
     resolve_layout: BindGroupLayoutDescriptor,
     clear_layout: BindGroupLayoutDescriptor,
+    cull_layout: BindGroupLayoutDescriptor,
     clear: CachedComputePipelineId,
     raster: CachedRenderPipelineId,
+    cull_instances: CachedComputePipelineId,
+    cull_nodes: CachedComputePipelineId,
+    cull_clusters: CachedComputePipelineId,
+    cull_finish: CachedComputePipelineId,
     resolve: HashMap<TextureFormat, CachedRenderPipelineId>,
     shader: Handle<Shader>,
     fullscreen: VertexState,
@@ -69,16 +93,18 @@ pub(crate) fn init_pipelines(
         return;
     }
     let shader = load_embedded_asset!(asset_server.as_ref(), "shaders/facet.wesl");
-    let storage = || storage_buffer_read_only_sized(false, None);
+    let cull_shader = load_embedded_asset!(asset_server.as_ref(), "shaders/cull.wesl");
+    let read = || storage_buffer_read_only_sized(false, None);
+    let write = || storage_buffer_sized(false, None);
     let raster_layout = BindGroupLayoutDescriptor::new(
         "facet_raster_layout",
         &BindGroupLayoutEntries::with_indices(
             STAGES,
             (
-                (0, storage()),
-                (1, storage()),
-                (2, storage()),
-                (3, storage()),
+                (0, read()),
+                (1, read()),
+                (2, read()),
+                (3, read()),
                 (4, texture_storage_2d(TextureFormat::R64Uint, StorageTextureAccess::Atomic)),
                 (5, uniform_buffer::<ViewUniform>(true)),
             ),
@@ -89,10 +115,10 @@ pub(crate) fn init_pipelines(
         &BindGroupLayoutEntries::with_indices(
             STAGES,
             (
-                (0, storage()),
-                (1, storage()),
-                (2, storage()),
-                (3, storage()),
+                (0, read()),
+                (1, read()),
+                (2, read()),
+                (3, read()),
                 (5, uniform_buffer::<ViewUniform>(true)),
                 (6, texture_storage_2d(TextureFormat::R64Uint, StorageTextureAccess::ReadOnly)),
             ),
@@ -105,14 +131,41 @@ pub(crate) fn init_pipelines(
             ((7, texture_storage_2d(TextureFormat::R64Uint, StorageTextureAccess::WriteOnly)),),
         ),
     );
-    let clear = pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
-        label: Some("facet_clear".into()),
-        layout: vec![clear_layout.clone()],
-        immediate_size: 8,
-        shader: shader.clone(),
-        entry_point: Some("clear".into()),
-        ..default()
-    });
+    let cull_layout = BindGroupLayoutDescriptor::new(
+        "facet_cull_layout",
+        &BindGroupLayoutEntries::with_indices(
+            ShaderStages::COMPUTE,
+            (
+                (0, read()),
+                (2, read()),
+                (3, read()),
+                (5, uniform_buffer::<ViewUniform>(true)),
+                (8, read()),
+                (9, read()),
+                (10, read()),
+                (11, write()),
+                (12, write()),
+                (13, write()),
+                (14, write()),
+                (15, write()),
+            ),
+        ),
+    );
+    let compute = |label: &'static str, layout: &BindGroupLayoutDescriptor, shader: &Handle<Shader>, entry: &'static str| {
+        pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
+            label: Some(label.into()),
+            layout: vec![layout.clone()],
+            immediate_size: 8,
+            shader: shader.clone(),
+            entry_point: Some(entry.into()),
+            ..default()
+        })
+    };
+    let clear = compute("facet_clear", &clear_layout, &shader, "clear");
+    let cull_instances = compute("facet_cull_instances", &cull_layout, &cull_shader, "cull_instances");
+    let cull_nodes = compute("facet_cull_nodes", &cull_layout, &cull_shader, "cull_nodes");
+    let cull_clusters = compute("facet_cull_clusters", &cull_layout, &cull_shader, "cull_clusters");
+    let cull_finish = compute("facet_cull_finish", &cull_layout, &cull_shader, "finish");
     let raster = pipeline_cache.queue_render_pipeline(RenderPipelineDescriptor {
         label: Some("facet_raster_hardware".into()),
         layout: vec![raster_layout.clone()],
@@ -134,8 +187,13 @@ pub(crate) fn init_pipelines(
         raster_layout,
         resolve_layout,
         clear_layout,
+        cull_layout,
         clear,
         raster,
+        cull_instances,
+        cull_nodes,
+        cull_clusters,
+        cull_finish,
         resolve: HashMap::new(),
         shader,
         fullscreen: fullscreen.to_vertex_state(),
@@ -175,18 +233,43 @@ impl FacetPipelines {
 /// Una mesh Facet caricata in GPU.
 struct GpuMesh {
     asset: AssetId<FacetAsset>,
+    /// Indice della mesh nell'asset.
+    index: u32,
     data: Arc<MeshData>,
     /// Per pagina, la prima parola nel buffer delle pagine.
     page_words: Vec<u32>,
+}
+
+/// Info per mesh negli shader (48 byte, `MeshInfo` in WGSL).
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct GpuMeshInfo {
+    grid: i32,
+    root_node: u32,
+    page_table: u32,
+    group_bits: u32,
+    aabb_min: [f32; 3],
+    node_offset: u32,
+    aabb_max: [f32; 3],
+    _pad: u32,
 }
 
 #[derive(Resource, Default)]
 pub(crate) struct FacetGpuMeshes {
     assets: HashMap<AssetId<FacetAsset>, (FacetAsset, u32)>,
     meshes: Vec<GpuMesh>,
-    pages: Option<Buffer>,
-    mesh_info: Option<Buffer>,
+    buffers: Option<MeshBuffers>,
+    /// Livelli della gerarchia più profonda: quante passate di `cull_nodes`.
+    depth: u32,
     dirty: bool,
+}
+
+struct MeshBuffers {
+    pages: Buffer,
+    mesh_info: Buffer,
+    nodes: Buffer,
+    page_table: Buffer,
+    group_bits: Buffer,
 }
 
 pub(crate) fn extract_assets(
@@ -242,7 +325,19 @@ pub(crate) fn extract_instances(
     commands.insert_resource(debug.as_deref().copied().unwrap_or_default());
 }
 
-/// Ricostruisce il buffer delle pagine quando cambiano gli asset.
+fn hierarchy_depth(data: &MeshData) -> u32 {
+    fn walk(data: &MeshData, node: u32) -> u32 {
+        1 + data.nodes[node as usize]
+            .iter()
+            .filter(|s| !s.is_empty() && !s.is_leaf())
+            .map(|s| walk(data, s.child))
+            .max()
+            .unwrap_or(0)
+    }
+    walk(data, data.root_node)
+}
+
+/// Ricostruisce i buffer delle mesh quando cambiano gli asset.
 pub(crate) fn prepare_meshes(mut gpu: ResMut<FacetGpuMeshes>, device: Res<RenderDevice>, queue: Res<RenderQueue>) {
     if !gpu.dirty {
         return;
@@ -256,13 +351,13 @@ pub(crate) fn prepare_meshes(mut gpu: ResMut<FacetGpuMeshes>, device: Res<Render
     for id in &ids {
         let (asset, first) = gpu.assets.get_mut(id).unwrap();
         *first = gpu.meshes.len() as u32;
-        for data in &asset.meshes {
+        for (index, data) in asset.meshes.iter().enumerate() {
             let mut page_words = Vec::with_capacity(data.pages.len());
             for page in &data.pages {
                 page_words.push(total_words as u32);
                 total_words += page.bytes as usize / 4;
             }
-            gpu.meshes.push(GpuMesh { asset: *id, data: data.clone(), page_words });
+            gpu.meshes.push(GpuMesh { asset: *id, index: index as u32, data: data.clone(), page_words });
         }
     }
     let pages = device.create_buffer(&BufferDescriptor {
@@ -271,26 +366,55 @@ pub(crate) fn prepare_meshes(mut gpu: ResMut<FacetGpuMeshes>, device: Res<Render
         usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
+    let mut info = Vec::new();
+    let mut nodes: Vec<GpuSlot> = Vec::new();
+    let mut page_table: Vec<u32> = Vec::new();
+    let mut group_bits: Vec<u32> = Vec::new();
+    gpu.depth = 0;
     for mesh in &gpu.meshes {
-        let (asset, first) = &gpu.assets[&mesh.asset];
-        let index = gpu.meshes.iter().position(|m| std::ptr::eq(m, mesh)).unwrap() as u32 - first;
+        let (asset, _) = &gpu.assets[&mesh.asset];
         for (p, &word) in mesh.page_words.iter().enumerate() {
-            queue.write_buffer(&pages, word as u64 * 4, bytemuck::cast_slice(asset.page_words(index, p as u32)));
+            queue.write_buffer(&pages, word as u64 * 4, bytemuck::cast_slice(asset.page_words(mesh.index, p as u32)));
         }
+        let data = &mesh.data;
+        info.push(GpuMeshInfo {
+            grid: data.position_precision,
+            root_node: data.root_node,
+            page_table: page_table.len() as u32,
+            group_bits: group_bits.len() as u32,
+            aabb_min: data.aabb_min,
+            node_offset: (nodes.len() / 4) as u32,
+            aabb_max: data.aabb_max,
+            _pad: 0,
+        });
+        nodes.extend(data.nodes.iter().flatten());
+        // Tutto residente finché non arriva lo streaming.
+        page_table.extend_from_slice(&mesh.page_words);
+        let groups = data.group_page_ranges.len();
+        group_bits.extend(std::iter::repeat_n(u32::MAX, groups.div_ceil(32)));
+        gpu.depth = gpu.depth.max(hierarchy_depth(data));
     }
-    let info: Vec<[i32; 4]> = gpu.meshes.iter().map(|m| [m.data.position_precision, 0, 0, 0]).collect();
-    gpu.mesh_info = Some(device.create_buffer_with_data(&BufferInitDescriptor {
-        label: Some("facet_mesh_info"),
-        contents: bytemuck::cast_slice(if info.is_empty() { &[[0i32; 4]] } else { &info }),
-        usage: BufferUsages::STORAGE,
-    }));
-    gpu.pages = Some(pages);
+    let storage = |label: &'static str, bytes: &[u8]| {
+        device.create_buffer_with_data(&BufferInitDescriptor {
+            label: Some(label),
+            contents: if bytes.is_empty() { &[0; 16] } else { bytes },
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+        })
+    };
+    gpu.buffers = Some(MeshBuffers {
+        mesh_info: storage("facet_mesh_info", bytemuck::cast_slice(&info)),
+        nodes: storage("facet_nodes", bytemuck::cast_slice(&nodes)),
+        page_table: storage("facet_page_table", bytemuck::cast_slice(&page_table)),
+        group_bits: storage("facet_group_bits", bytemuck::cast_slice(&group_bits)),
+        pages,
+    });
     let triangles: u64 = gpu.meshes.iter().map(|m| m.data.source_triangles).sum();
     info!(
-        "Facet: {} mesh in GPU, {:.1} M triangoli sorgente, pagine {:.1} MiB",
+        "Facet: {} mesh in GPU, {:.1} M triangoli sorgente, pagine {:.1} MiB, gerarchia profonda {}",
         gpu.meshes.len(),
         triangles as f64 / 1e6,
-        total_words as f64 * 4.0 / (1024.0 * 1024.0)
+        total_words as f64 * 4.0 / (1024.0 * 1024.0),
+        gpu.depth
     );
 }
 
@@ -301,19 +425,58 @@ pub(crate) fn prepare_meshes(mut gpu: ResMut<FacetGpuMeshes>, device: Res<Render
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct GpuInstance {
     world_from_local: [[f32; 4]; 4],
+    local_from_world: [[f32; 4]; 4],
     mesh: u32,
     _pad: [u32; 3],
 }
 
+/// Buffer di una vista che restano da un frame all'altro.
+struct ViewBuffers {
+    queue_a: Buffer,
+    queue_b: Buffer,
+    leaves: Buffer,
+    visible: Buffer,
+    args: Buffer,
+    /// Copia di `args` usata come argomento indiretto: lo stesso buffer non può
+    /// essere storage e indiretto nella stessa dispatch.
+    indirect: Buffer,
+}
+
+impl ViewBuffers {
+    fn new(device: &RenderDevice) -> Self {
+        let buffer = |label: &'static str, size: u64, extra: BufferUsages| {
+            device.create_buffer(&BufferDescriptor {
+                label: Some(label),
+                size,
+                usage: BufferUsages::STORAGE | BufferUsages::COPY_DST | extra,
+                mapped_at_creation: false,
+            })
+        };
+        Self {
+            queue_a: buffer("facet_node_queue_a", NODE_CAPACITY * 8, BufferUsages::empty()),
+            queue_b: buffer("facet_node_queue_b", NODE_CAPACITY * 8, BufferUsages::empty()),
+            leaves: buffer("facet_leaves", LEAF_CAPACITY * 16, BufferUsages::empty()),
+            visible: buffer("facet_visible", VISIBLE_CAPACITY * 16, BufferUsages::empty()),
+            args: buffer("facet_args", ARGS_WORDS as u64 * 4, BufferUsages::COPY_SRC),
+            indirect: buffer("facet_indirect", ARGS_WORDS as u64 * 4, BufferUsages::INDIRECT),
+        }
+    }
+}
+
+#[derive(Resource, Default)]
+pub(crate) struct FacetViewBufferCache(HashMap<Entity, ViewBuffers>);
+
 #[derive(Component)]
 pub(crate) struct FacetViewResources {
-    visible: Buffer,
     instances: Buffer,
-    count: u32,
+    instance_count: u32,
     visbuffer: CachedTexture,
     dummy: CachedTexture,
     size: UVec2,
     format: TextureFormat,
+    cpu_cut: bool,
+    args: Buffer,
+    indirect: Buffer,
 }
 
 #[derive(Component)]
@@ -321,9 +484,25 @@ pub(crate) struct FacetViewBindGroups {
     raster: BindGroup,
     resolve: BindGroup,
     clear: BindGroup,
+    cull: BindGroup,
 }
 
-/// Taglio CPU per ogni vista e risorse di vista.
+/// Argomenti iniziali di ogni frame: dispatch vuote con y = z = 1, draw da
+/// [`RASTER_VERTICES`] vertici e nessuna istanza.
+fn initial_args(cpu_count: Option<u32>) -> [u32; ARGS_WORDS] {
+    let mut args = [0u32; ARGS_WORDS];
+    for level in 0..=MAX_LEVELS as usize {
+        // I livelli e le foglie (ARGS_LEAVES = 4 · MAX_LEVELS).
+        args[level * 4 + 1] = 1;
+        args[level * 4 + 2] = 1;
+    }
+    let draw = ARGS_DRAW as usize;
+    args[draw] = RASTER_VERTICES;
+    args[draw + 1] = cpu_count.unwrap_or(0);
+    args
+}
+
+/// Risorse di vista; con `--facet-cpu-cut` anche il taglio scelto su CPU.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn prepare_views(
     mut commands: Commands,
@@ -331,11 +510,13 @@ pub(crate) fn prepare_views(
     instances: Res<ExtractedInstances>,
     gpu: Res<FacetGpuMeshes>,
     device: Res<RenderDevice>,
+    queue: Res<RenderQueue>,
     mut texture_cache: ResMut<TextureCache>,
+    mut cache: ResMut<FacetViewBufferCache>,
+    cpu_cut: Res<CpuCut>,
     mut stats: ResMut<FacetStats>,
 ) {
     let mut frame_stats = FacetStats::default();
-    // Istanze che puntano a mesh in GPU.
     let mut gpu_instances = Vec::new();
     let mut resolved = Vec::new();
     for instance in &instances.0 {
@@ -347,44 +528,48 @@ pub(crate) fn prepare_views(
         resolved.push((gpu_instances.len() as u32, mesh, instance.world_from_local));
         gpu_instances.push(GpuInstance {
             world_from_local: Mat4::from(instance.world_from_local).to_cols_array_2d(),
+            local_from_world: Mat4::from(instance.world_from_local.inverse()).to_cols_array_2d(),
             mesh,
             _pad: [0; 3],
         });
     }
+    let mut seen = Vec::new();
     for (entity, view, target, msaa) in &views {
-        if msaa.is_some_and(|m| m.samples() > 1) || resolved.is_empty() {
+        if msaa.is_some_and(|m| m.samples() > 1) || resolved.is_empty() || gpu.buffers.is_none() {
             commands.entity(entity).remove::<FacetViewResources>();
             continue;
         }
+        seen.push(entity);
+        let buffers = cache.0.entry(entity).or_insert_with(|| ViewBuffers::new(&device));
         let size = view.viewport.zw();
-        let lod_scale = 0.5 * view.clip_from_view.y_axis.y * size.y as f32;
-        let camera = view.world_from_view.translation();
-        let mut visible: Vec<[u32; 4]> = Vec::new();
-        for &(instance, mesh, world_from_local) in &resolved {
-            let gpu_mesh = &gpu.meshes[mesh as usize];
-            let (asset, first) = &gpu.assets[&gpu_mesh.asset];
-            let index = mesh - first;
-            // Nello spazio della mesh: con scala uniforme le distanze e gli
-            // errori scalano insieme e l'errore proiettato non cambia.
-            let local = world_from_local.inverse().transform_point3(camera);
-            let lod = LodView { position: local, lod_scale, near: 1e-3 };
-            let resident = vec![true; gpu_mesh.data.pages.len()];
-            let selection = residency::select(&gpu_mesh.data, |p| asset.page_words(index, p), &resident, &lod);
-            for (page, cluster) in selection.clusters {
-                visible.push([instance, gpu_mesh.page_words[page as usize], cluster, 0]);
+
+        let mut cpu_count = None;
+        if cpu_cut.0 {
+            let lod_scale = 0.5 * view.clip_from_view.y_axis.y * size.y as f32;
+            let camera = view.world_from_view.translation();
+            let mut visible: Vec<[u32; 4]> = Vec::new();
+            for &(instance, mesh, world_from_local) in &resolved {
+                let gpu_mesh = &gpu.meshes[mesh as usize];
+                let (asset, _) = &gpu.assets[&gpu_mesh.asset];
+                // Nello spazio della mesh: con scala uniforme le distanze e gli
+                // errori scalano insieme e l'errore proiettato non cambia.
+                let local = world_from_local.inverse().transform_point3(camera);
+                let lod = LodView { position: local, lod_scale, near: 1e-3 };
+                let resident = vec![true; gpu_mesh.data.pages.len()];
+                let selection =
+                    residency::select(&gpu_mesh.data, |p| asset.page_words(gpu_mesh.index, p), &resident, &lod);
+                for (page, cluster) in selection.clusters {
+                    visible.push([instance, gpu_mesh.page_words[page as usize], cluster, 0]);
+                }
             }
+            visible.truncate(VISIBLE_CAPACITY as usize);
+            queue.write_buffer(&buffers.visible, 0, bytemuck::cast_slice(&visible));
+            frame_stats.clusters += visible.len() as u64;
+            cpu_count = Some(visible.len() as u32);
         }
+        queue.write_buffer(&buffers.args, 0, bytemuck::cast_slice(&initial_args(cpu_count)));
         frame_stats.views += 1;
-        frame_stats.clusters += visible.len() as u64;
-        let count = visible.len() as u32;
-        if visible.is_empty() {
-            visible.push([0; 4]);
-        }
-        let visible = device.create_buffer_with_data(&BufferInitDescriptor {
-            label: Some("facet_visible_clusters"),
-            contents: bytemuck::cast_slice(&visible),
-            usage: BufferUsages::STORAGE,
-        });
+
         let instances = device.create_buffer_with_data(&BufferInitDescriptor {
             label: Some("facet_instances"),
             contents: bytemuck::cast_slice(&gpu_instances),
@@ -412,42 +597,48 @@ pub(crate) fn prepare_views(
         );
         let dummy = texture("facet_raster_dummy", TextureFormat::R8Uint, TextureUsages::RENDER_ATTACHMENT);
         commands.entity(entity).insert(FacetViewResources {
-            visible,
             instances,
-            count,
+            instance_count: gpu_instances.len() as u32,
             visbuffer,
             dummy,
             size,
             format: target.main_texture_format(),
+            cpu_cut: cpu_cut.0,
+            args: buffers.args.clone(),
+            indirect: buffers.indirect.clone(),
         });
     }
+    cache.0.retain(|e, _| seen.contains(e));
     *stats = frame_stats;
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn prepare_bind_groups(
     mut commands: Commands,
     views: Query<(Entity, &FacetViewResources)>,
     gpu: Res<FacetGpuMeshes>,
+    cache: Res<FacetViewBufferCache>,
     pipelines: Option<ResMut<FacetPipelines>>,
     pipeline_cache: Res<PipelineCache>,
     view_uniforms: Res<ViewUniforms>,
     device: Res<RenderDevice>,
 ) {
-    let (Some(mut pipelines), Some(pages), Some(mesh_info), Some(view_binding)) =
-        (pipelines, gpu.pages.as_ref(), gpu.mesh_info.as_ref(), view_uniforms.uniforms.binding())
+    let (Some(mut pipelines), Some(mesh), Some(view_binding)) =
+        (pipelines, gpu.buffers.as_ref(), view_uniforms.uniforms.binding())
     else {
         return;
     };
     for (entity, resources) in &views {
+        let Some(buffers) = cache.0.get(&entity) else { continue };
         pipelines.resolve_pipeline(&pipeline_cache, resources.format);
         let raster = device.create_bind_group(
             "facet_raster",
             &pipeline_cache.get_bind_group_layout(&pipelines.raster_layout),
             &BindGroupEntries::with_indices((
-                (0, pages.as_entire_binding()),
-                (1, resources.visible.as_entire_binding()),
+                (0, mesh.pages.as_entire_binding()),
+                (1, buffers.visible.as_entire_binding()),
                 (2, resources.instances.as_entire_binding()),
-                (3, mesh_info.as_entire_binding()),
+                (3, mesh.mesh_info.as_entire_binding()),
                 (4, &resources.visbuffer.default_view),
                 (5, view_binding.clone()),
             )),
@@ -456,10 +647,10 @@ pub(crate) fn prepare_bind_groups(
             "facet_resolve",
             &pipeline_cache.get_bind_group_layout(&pipelines.resolve_layout),
             &BindGroupEntries::with_indices((
-                (0, pages.as_entire_binding()),
-                (1, resources.visible.as_entire_binding()),
+                (0, mesh.pages.as_entire_binding()),
+                (1, buffers.visible.as_entire_binding()),
                 (2, resources.instances.as_entire_binding()),
-                (3, mesh_info.as_entire_binding()),
+                (3, mesh.mesh_info.as_entire_binding()),
                 (5, view_binding.clone()),
                 (6, &resources.visbuffer.default_view),
             )),
@@ -469,13 +660,32 @@ pub(crate) fn prepare_bind_groups(
             &pipeline_cache.get_bind_group_layout(&pipelines.clear_layout),
             &BindGroupEntries::with_indices(((7, &resources.visbuffer.default_view),)),
         );
-        commands.entity(entity).insert(FacetViewBindGroups { raster, resolve, clear });
+        let cull = device.create_bind_group(
+            "facet_cull",
+            &pipeline_cache.get_bind_group_layout(&pipelines.cull_layout),
+            &BindGroupEntries::with_indices((
+                (0, mesh.pages.as_entire_binding()),
+                (2, resources.instances.as_entire_binding()),
+                (3, mesh.mesh_info.as_entire_binding()),
+                (5, view_binding.clone()),
+                (8, mesh.nodes.as_entire_binding()),
+                (9, mesh.page_table.as_entire_binding()),
+                (10, mesh.group_bits.as_entire_binding()),
+                (11, buffers.queue_a.as_entire_binding()),
+                (12, buffers.queue_b.as_entire_binding()),
+                (13, buffers.leaves.as_entire_binding()),
+                (14, buffers.visible.as_entire_binding()),
+                (15, buffers.args.as_entire_binding()),
+            )),
+        );
+        commands.entity(entity).insert(FacetViewBindGroups { raster, resolve, clear, cull });
     }
 }
 
 // ---------------------------------------------------------------------------
 // Passate.
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn main_pass(
     view: ViewQuery<(
         &ExtractedCamera,
@@ -487,24 +697,70 @@ pub(crate) fn main_pass(
     )>,
     pipelines: Option<Res<FacetPipelines>>,
     pipeline_cache: Res<PipelineCache>,
+    gpu: Res<FacetGpuMeshes>,
     debug: Res<FacetDebugView>,
     mut ctx: RenderContext,
 ) {
     let (camera, target, depth, view_offset, resources, bind_groups) = view.into_inner();
     let Some(pipelines) = pipelines else { return };
     let Some(&resolve_id) = pipelines.resolve.get(&resources.format) else { return };
-    let (Some(clear), Some(raster), Some(resolve)) = (
+    let (
+        Some(clear),
+        Some(raster),
+        Some(resolve),
+        Some(cull_instances),
+        Some(cull_nodes),
+        Some(cull_clusters),
+        Some(cull_finish),
+    ) = (
         pipeline_cache.get_compute_pipeline(pipelines.clear),
         pipeline_cache.get_render_pipeline(pipelines.raster),
         pipeline_cache.get_render_pipeline(resolve_id),
-    ) else {
+        pipeline_cache.get_compute_pipeline(pipelines.cull_instances),
+        pipeline_cache.get_compute_pipeline(pipelines.cull_nodes),
+        pipeline_cache.get_compute_pipeline(pipelines.cull_clusters),
+        pipeline_cache.get_compute_pipeline(pipelines.cull_finish),
+    )
+    else {
         return;
     };
-    if resources.count == 0 {
-        return;
-    }
 
     ctx.command_encoder().push_debug_group("facet");
+    // Gli argomenti scritti dalle passate di culling diventano indiretti con
+    // una copia: un buffer non può essere storage e indiretto nella stessa dispatch.
+    let sync_indirect = |ctx: &mut RenderContext| {
+        ctx.command_encoder().copy_buffer_to_buffer(&resources.args, 0, &resources.indirect, 0, None);
+    };
+    if !resources.cpu_cut {
+        let cull_pass = |ctx: &mut RenderContext,
+                         pipeline: &ComputePipeline,
+                         immediates: [u32; 2],
+                         dispatch: &dyn Fn(&mut ComputePass)| {
+            let mut pass = ctx
+                .command_encoder()
+                .begin_compute_pass(&ComputePassDescriptor { label: Some("facet_cull"), timestamp_writes: None });
+            pass.set_bind_group(0, &bind_groups.cull, &[view_offset.offset]);
+            pass.set_pipeline(pipeline);
+            pass.set_immediates(0, bytemuck::bytes_of(&immediates));
+            dispatch(&mut pass);
+        };
+        cull_pass(&mut ctx, cull_instances, [0, resources.instance_count], &|pass| {
+            pass.dispatch_workgroups(resources.instance_count.div_ceil(64), 1, 1);
+        });
+        for level in 0..gpu.depth.min(MAX_LEVELS) {
+            sync_indirect(&mut ctx);
+            cull_pass(&mut ctx, cull_nodes, [level, 0], &|pass| {
+                pass.dispatch_workgroups_indirect(&resources.indirect, level as u64 * 16);
+            });
+        }
+        sync_indirect(&mut ctx);
+        cull_pass(&mut ctx, cull_clusters, [0, 0], &|pass| {
+            pass.dispatch_workgroups_indirect(&resources.indirect, ARGS_LEAVES as u64 * 4);
+            pass.set_pipeline(cull_finish);
+            pass.dispatch_workgroups(1, 1, 1);
+        });
+    }
+    sync_indirect(&mut ctx);
     {
         let mut pass = ctx
             .command_encoder()
@@ -530,7 +786,7 @@ pub(crate) fn main_pass(
         });
         pass.set_render_pipeline(raster);
         pass.set_bind_group(0, &bind_groups.raster, &[view_offset.offset]);
-        pass.draw(0..RASTER_VERTICES, 0..resources.count);
+        pass.draw_indirect(&resources.indirect, ARGS_DRAW as u64 * 4);
     }
     {
         let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
@@ -550,4 +806,15 @@ pub(crate) fn main_pass(
         pass.draw(0..3, 0..1);
     }
     ctx.command_encoder().pop_debug_group();
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn layout_degli_argomenti() {
+        assert_eq!(super::ARGS_LEAVES, super::MAX_LEVELS * 4);
+        assert!(super::ARGS_WORDS as u32 >= super::ARGS_DRAW + 8);
+        assert_eq!(size_of::<super::GpuMeshInfo>(), 48);
+        assert_eq!(size_of::<super::GpuInstance>(), 144);
+    }
 }

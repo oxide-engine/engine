@@ -124,6 +124,8 @@ impl Plugin for FacetPlugin {
         render_app
             .init_resource::<render::FacetGpuMeshes>()
             .init_resource::<render::ExtractedInstances>()
+            .init_resource::<render::FacetViewBufferCache>()
+            .insert_resource(render::CpuCut(std::env::args().any(|a| a == "--facet-cpu-cut")))
             .init_resource::<FacetStats>()
             .init_resource::<FacetDebugView>()
             .add_systems(RenderStartup, (probe_support, render::init_pipelines).chain())
