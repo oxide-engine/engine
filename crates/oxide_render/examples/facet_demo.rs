@@ -99,6 +99,11 @@ fn setup(
     let camera = commands
         .spawn((Camera3d::default(), Msaa::Off, Transform::from_xyz(2.5, 2.4, 4.5).looking_at(Vec3::new(0.0, 0.8, -1.0), Vec3::Y)))
         .id();
+    // `--taa`: TAA di Bevy, che legge i motion vector (con `--facet-deferred`
+    // anche quelli scritti da Facet).
+    if std::env::args().any(|a| a == "--taa") {
+        commands.entity(camera).insert(bevy::anti_alias::taa::TemporalAntiAliasing::default());
+    }
     // `--ortho`: camera ortografica (come quelle di cattura delle card di Patina).
     if std::env::args().any(|a| a == "--ortho") {
         commands.entity(camera).insert(Projection::Orthographic(OrthographicProjection {
