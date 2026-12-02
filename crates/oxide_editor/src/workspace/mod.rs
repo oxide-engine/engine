@@ -16,6 +16,7 @@
 //! le altre finestre non ricevono eventi. Per questo il punto di arrivo si
 //! calcola con Win32 dalla posizione del cursore sullo schermo.
 
+pub mod documents;
 pub mod drawer;
 mod layout;
 mod palette;
@@ -51,6 +52,8 @@ pub struct WindowEntry {
     /// Ultima posizione nota, aggiornata quando la finestra si sposta.
     pub bounds: Option<Bounds<Pixels>>,
     pub maximized: bool,
+    /// Una finestra che ospita un documento staccato.
+    pub document: Option<documents::DocumentId>,
 }
 
 /// Una scheda trascinata, finché il mouse non viene rilasciato.
@@ -92,6 +95,11 @@ pub struct Workspace {
     /// Falso finché la splash di avvio è aperta: le finestre si creano
     /// nascoste e compaiono tutte insieme con [`Workspace::reveal`].
     revealed: bool,
+    /// I documenti aperti, nell'ordine della barra (vedi `documents.rs`).
+    documents: Vec<documents::Document>,
+    /// Il documento mostrato nella finestra principale; `None`: la scena.
+    active_document: Option<documents::DocumentId>,
+    next_document: documents::DocumentId,
 }
 
 /// Un menu o popup aperto in una finestra.
@@ -129,6 +137,7 @@ enum WindowContent {
     Default,
     Saved(DockAreaState),
     Panel(PanelKind),
+    Document(documents::DocumentKind),
 }
 
 const SAVE_INTERVAL: Duration = Duration::from_secs(1);
@@ -160,6 +169,9 @@ impl Workspace {
                 moving: None,
                 last_saved: None,
                 revealed: visible,
+                documents: Vec::new(),
+                active_document: None,
+                next_document: 1,
             }
         });
         cx.set_global(GlobalWorkspace(workspace.clone()));
@@ -261,18 +273,11 @@ impl Workspace {
         let mut created: Option<(Entity<DockArea>, isize)> = None;
         let handle = cx
             .open_window(options, |window, cx| {
-                let mut skin = None;
-                let area = cx.new(|cx| {
-                    let inner = DockSkin::new(cx);
-                    skin = Some(inner.clone());
-                    DockArea::new(id, Some(DOCK_VERSION), window, cx)
-                        .with_renderer(std::rc::Rc::new(tabs::OxideDockSkin::new(inner)))
-                });
-                // Come in Unreal: ogni gruppo mostra sempre le sue schede. Va
-                // impostato dopo la costruzione: la skin ridisegna l'area.
-                if let Some(skin) = skin {
-                    skin.set_panel_style(PanelStyle::TabBar, cx);
-                }
+                let area = new_area(id, window, cx);
+                let document = match &content {
+                    WindowContent::Document(kind) => Some(kind.clone()),
+                    _ => None,
+                };
                 area.update(cx, |area, cx| match content {
                     WindowContent::Default => area.set_center(default_layout(cx), window, cx),
                     WindowContent::Saved(state) => {
@@ -283,7 +288,11 @@ impl Workspace {
                     WindowContent::Panel(kind) => {
                         area.set_center(DockLayout::tabs().panel_view(Panels::handle(kind, cx), cx), window, cx)
                     }
+                    WindowContent::Document(_) => {}
                 });
+                if let Some(kind) = &document {
+                    documents::fill(&area, kind, window, cx);
+                }
                 created = Some((area.clone(), win32::hwnd_of(window).unwrap_or_default()));
                 let view = cx.new(|cx| EditorWindow::new(area, main, window, cx));
                 cx.new(|cx| Root::new(view, window, cx))
@@ -298,6 +307,7 @@ impl Workspace {
             main,
             bounds: Some(bounds),
             maximized: false,
+            document: None,
         };
         this.update(cx, |this, _| this.windows.push(entry.clone()));
         Some(entry)
@@ -357,6 +367,11 @@ impl Workspace {
 
     /// Come [`Self::show_panel`], subito: per chi non è dentro un evento di una finestra (control API).
     pub fn show_panel_now(&mut self, kind: PanelKind, cx: &mut Context<Self>) {
+        // Uno strumento diventato documento: si porta davanti il documento.
+        if let Some(document) = self.document_with_panel(kind, cx) {
+            self.focus_document(Some(document), cx);
+            return;
+        }
         let id = Panels::id(kind, cx);
         if let Some(entry) = self.locate(kind, cx) {
             let _ = entry.handle.update(cx, |_, window, cx| {
@@ -592,6 +607,11 @@ impl Workspace {
 
     /// La X dell'ultima scheda di una finestra flottante chiude la finestra.
     pub fn close_window(&mut self, id: WindowId, cx: &mut Context<Self>) {
+        // La finestra di un documento staccato: si chiude il documento.
+        if let Some(document) = self.document_of_window(id) {
+            self.close_document(document, cx);
+            return;
+        }
         self.close_floating(id, cx);
         self.save_now(cx);
     }
@@ -599,6 +619,12 @@ impl Workspace {
     /// L'utente ha chiuso una finestra flottante dalla sua X. `true` se la
     /// finestra si può chiudere subito.
     pub fn floating_closed_by_user(&mut self, id: WindowId, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // La X di un documento staccato chiude il documento.
+        if let Some(document) = self.document_of_window(id) {
+            let workspace = cx.entity();
+            cx.defer(move |cx| workspace.update(cx, |this, cx| this.close_document(document, cx)));
+            return false;
+        }
         let Some(entry) = self.entry(id).cloned() else { return true };
         clear_area(&entry.area, window, cx);
         let now = self.retire(&entry, cx);
@@ -609,7 +635,7 @@ impl Workspace {
     /// Una finestra flottante rimasta senza pannelli si chiude.
     pub fn close_if_empty(&mut self, id: WindowId, cx: &mut Context<Self>) {
         let Some(entry) = self.entry(id) else { return };
-        if entry.main || !area_panels(&entry.area.read(cx)).is_empty() {
+        if entry.main || entry.document.is_some() || !area_panels(&entry.area.read(cx)).is_empty() {
             return;
         }
         self.close_floating(id, cx);
@@ -978,7 +1004,7 @@ impl Workspace {
         let floating = self
             .windows
             .iter()
-            .filter(|entry| !entry.main && !area_panels(&entry.area.read(cx)).is_empty())
+            .filter(|entry| !entry.main && entry.document.is_none() && !area_panels(&entry.area.read(cx)).is_empty())
             .map(entry_layout)
             .collect();
         let file = LayoutFile {
@@ -1074,6 +1100,22 @@ fn find_group(area: &DockArea, panel: PanelId) -> Option<gpui_component::dock::N
         .iter()
         .filter_map(|placement| area.layout(*placement))
         .find_map(|tree| tree.find_panel_node(panel))
+}
+
+/// Un dock nuovo con la skin dell'editor, dentro `window`.
+pub(crate) fn new_area(id: String, window: &mut Window, cx: &mut App) -> Entity<DockArea> {
+    let mut skin = None;
+    let area = cx.new(|cx| {
+        let inner = DockSkin::new(cx);
+        skin = Some(inner.clone());
+        DockArea::new(id, Some(DOCK_VERSION), window, cx).with_renderer(std::rc::Rc::new(tabs::OxideDockSkin::new(inner)))
+    });
+    // Come in Unreal: ogni gruppo mostra sempre le sue schede. Va impostato
+    // dopo la costruzione: la skin ridisegna l'area.
+    if let Some(skin) = skin {
+        skin.set_panel_style(PanelStyle::TabBar, cx);
+    }
+    area
 }
 
 /// Toglie tutti i pannelli da un'area (che glielo notifica).

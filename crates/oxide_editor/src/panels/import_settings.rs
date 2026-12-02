@@ -37,7 +37,7 @@ impl ImportSettingsPanel {
     }
 }
 
-fn section(title: SharedString) -> impl IntoElement {
+pub(crate) fn section(title: SharedString) -> impl IntoElement {
     div()
         .px_3()
         .pt_3()
@@ -48,7 +48,7 @@ fn section(title: SharedString) -> impl IntoElement {
         .child(title.to_uppercase())
 }
 
-fn row(label: SharedString, control: impl IntoElement) -> impl IntoElement {
+pub(crate) fn row(label: SharedString, control: impl IntoElement) -> impl IntoElement {
     div()
         .flex()
         .items_center()
@@ -59,7 +59,7 @@ fn row(label: SharedString, control: impl IntoElement) -> impl IntoElement {
         .child(div().flex().flex_wrap().gap_1().flex_1().child(control))
 }
 
-fn info(label: SharedString, value: String) -> impl IntoElement {
+pub(crate) fn info(label: SharedString, value: String) -> impl IntoElement {
     row(label, div().text_sm().child(value))
 }
 
@@ -85,7 +85,7 @@ fn change_project(change: impl FnOnce(&mut oxide_project::project::ImportSection
     }
 }
 
-fn mib(bytes: u64) -> String {
+pub(crate) fn mib(bytes: u64) -> String {
     if bytes >= 1024 * 1024 {
         format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0))
     } else {
@@ -93,7 +93,7 @@ fn mib(bytes: u64) -> String {
     }
 }
 
-fn texture_settings(open: &OpenProject, record: &AssetRecord) -> AnyElement {
+pub(crate) fn texture_settings(open: &OpenProject, record: &AssetRecord) -> AnyElement {
     let settings = record.texture.clone().unwrap_or_default();
     let detected = open.roles.get(&record.guid).copied();
     let project_max = open.project.config.import.max_texture_size;
@@ -156,7 +156,7 @@ fn texture_settings(open: &OpenProject, record: &AssetRecord) -> AnyElement {
         .into_any_element()
 }
 
-fn gltf_settings(open: &OpenProject, record: &AssetRecord) -> AnyElement {
+pub(crate) fn gltf_settings(open: &OpenProject, record: &AssetRecord) -> AnyElement {
     let settings = record.gltf.clone().unwrap_or_default();
     let project_budget = open.project.config.import.max_point_lights.unwrap_or(DEFAULT_POINT_LIGHT_BUDGET);
     let path = record.path.clone();
