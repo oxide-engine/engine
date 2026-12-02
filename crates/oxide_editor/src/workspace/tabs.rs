@@ -143,6 +143,11 @@ impl TabGroupRenderer for OxideTabs {
                     _ => "Panel",
                 }
             }));
+            let icon_name = Panels::kind_of(id, cx).map(PanelKind::icon).unwrap_or_else(|| match panel.panel_name(cx) {
+                crate::panels::asset_document::PREVIEW_NAME => "visualize",
+                crate::panels::asset_document::DETAILS_NAME => "details",
+                _ => "document",
+            });
             let selected = ix == active;
             let closable = group.is_panel_closable(id, cx);
             // L'ultima scheda di una finestra flottante chiude la finestra.
@@ -188,7 +193,15 @@ impl TabGroupRenderer for OxideTabs {
                 .text_sm()
                 .text_color(rgb(if selected { 0xffffff } else { 0x9a9a9a }))
                 .child(tab_shape(selected))
-                .child(div().relative().child(title.clone()))
+                .child(
+                    div()
+                        .relative()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(crate::icons::icon(icon_name, if selected { 0xe8e8e8 } else { 0x8a8a8a }, 13.))
+                        .child(title.clone()),
+                )
                 .child(close)
                 .on_click({
                     let group = group.clone();

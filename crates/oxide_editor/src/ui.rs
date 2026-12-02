@@ -51,6 +51,30 @@ pub fn tool_button(
         .on_click(on_click)
 }
 
+/// Pulsante della barra con un'icona e, se c'è, un'etichetta. Le icone a
+/// colori (Move/Rotate/Scale) restano come sono, le altre prendono il colore
+/// del testo.
+pub fn icon_button(
+    id: impl Into<ElementId>,
+    icon: &str,
+    label: Option<SharedString>,
+    active: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let picture: gpui::AnyElement = if crate::icons::is_colored(icon) {
+        crate::icons::image(icon, 14.).into_any_element()
+    } else {
+        crate::icons::icon(icon, if active { 0xffffff } else { 0xc8c8c8 }, 13.).into_any_element()
+    };
+    tool_button(id, "", active, on_click).flex().items_center().gap_1().child(picture).children(label)
+}
+
+/// Un tooltip con un testo, per `.tooltip(...)`.
+pub fn tooltip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
+    let text = text.into();
+    move |window, cx| gpui_component::tooltip::Tooltip::new(text.clone()).build(window, cx)
+}
+
 pub fn with_alpha(color: u32, alpha: f32) -> Hsla {
     let mut color: Hsla = rgb(color).into();
     color.a = alpha;

@@ -1,0 +1,276 @@
+//! Il menu Help: "Keyboard Shortcuts" (tutte le scorciatoie, per area, lette
+//! dalla stessa tabella dei comandi personalizzabili, quindi sempre
+//! aggiornate) e "About OxideEngine" (marchio, versione, crediti).
+//!
+//! Sono finestre a sé, come le Editor Preferences: se sono già aperte
+//! vengono portate in primo piano.
+
+use crate::actions;
+use crate::i18n::{tr, trf};
+use crate::ui;
+use crate::workspace::{display_keystroke, titlebar};
+use gpui::{
+    AnyElement, App, AppContext as _, Bounds, Context, Global, Image, ImageFormat, IntoElement, ObjectFit, Render, SharedString,
+    TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, div, img, prelude::*, px, rgb, size,
+};
+use gpui_component::Root;
+use std::sync::Arc;
+
+struct OpenShortcuts(WindowHandle<Root>);
+impl Global for OpenShortcuts {}
+
+struct OpenAbout(WindowHandle<Root>);
+impl Global for OpenAbout {}
+
+fn window_options(title: SharedString, width: f32, height: f32, cx: &App) -> WindowOptions {
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(width), px(height)), cx))),
+        titlebar: Some(TitlebarOptions { title: Some(title), appears_transparent: true, ..Default::default() }),
+        ..Default::default()
+    }
+}
+
+/// La testata delle finestre di Help: icona, titolo, trascinamento, pulsanti.
+fn header(icon: &'static str, title: SharedString, id: &'static str, window: &Window) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .h(px(titlebar::ROW_HEIGHT))
+        .bg(rgb(0x151515))
+        .child(div().pl_3().flex().items_center().child(crate::icons::icon(icon, ui::TEXT_DIM, 14.)))
+        .child(div().pl_2().text_sm().child(title))
+        .child(titlebar::drag_area(id))
+        .child(titlebar::window_controls(window))
+}
+
+// ---- Keyboard Shortcuts ---------------------------------------------------
+
+pub fn open_shortcuts(cx: &mut App) {
+    if let Some(handle) = cx.try_global::<OpenShortcuts>().map(|open| open.0)
+        && handle.update(cx, |_, window, _| window.activate_window()).is_ok()
+    {
+        return;
+    }
+    let opened = cx.open_window(window_options(tr("Keyboard Shortcuts"), 640., 720., cx), |window, cx| {
+        let view = cx.new(|_| ShortcutsView);
+        cx.new(|cx| Root::new(view, window, cx))
+    });
+    if let Ok(handle) = opened {
+        cx.set_global(OpenShortcuts(handle));
+    }
+}
+
+/// Le scorciatoie fisse del viewport (le gestisce il gioco, non la tabella).
+const VIEWPORT_KEYS: &[(&str, &str)] = &[
+    ("Right mouse button + move", "Look around (fly camera)"),
+    ("Right mouse button + W / A / S / D", "Fly forward, left, back, right"),
+    ("Right mouse button + Q / E", "Fly down / up"),
+    ("Right mouse button + mouse wheel", "Change fly speed"),
+    ("Shift (while flying)", "Fly faster"),
+    ("Left click", "Select"),
+    ("Ctrl + left click", "Add to or remove from the selection"),
+    ("W / E / R (game window focused)", "Move / Rotate / Scale gizmo"),
+];
+
+struct ShortcutsView;
+
+impl Render for ShortcutsView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        window.set_rem_size(px(crate::settings::Settings::global(cx).rem_size()));
+        // Aree nell'ordine della tabella dei comandi.
+        let mut categories: Vec<&'static str> = Vec::new();
+        for command in actions::COMMANDS {
+            if !categories.contains(&command.category) {
+                categories.push(command.category);
+            }
+        }
+        // Help in fondo, come nel menu.
+        categories.sort_by_key(|category| *category == "Help");
+        let mut body = div().id("shortcuts-body").flex_1().min_h(px(0.)).overflow_y_scroll().flex().flex_col().pb_4();
+        for category in categories {
+            let rows: Vec<AnyElement> = actions::COMMANDS
+                .iter()
+                .filter(|command| command.category == category)
+                .filter_map(|command| {
+                    let key = actions::keystroke_for(command, cx)?;
+                    Some(shortcut_row(tr(command.label), display_keystroke(&key).into()))
+                })
+                .collect();
+            if rows.is_empty() {
+                continue;
+            }
+            body = body.child(section(tr(category))).children(rows);
+        }
+        body = body.child(section(tr("Viewport (mouse)")));
+        for (keys, what) in VIEWPORT_KEYS {
+            body = body.child(shortcut_row(tr(what), tr(keys)));
+        }
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(rgb(ui::PANEL_BG))
+            .text_color(rgb(ui::TEXT))
+            .font_family(crate::settings::UI_FONT)
+            .child(header("keyboard", tr("Keyboard Shortcuts"), "shortcuts-drag", window))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_4()
+                    .py_2()
+                    .border_b_1()
+                    .border_color(rgb(ui::BORDER))
+                    .text_xs()
+                    .text_color(rgb(ui::TEXT_DIM))
+                    .child(div().flex_1().child(tr("Shortcuts in effect, including the ones you customized.")))
+                    .child(ui::icon_button("shortcuts-customize", "appearance", Some(tr("Customize…")), false, |_, _, cx| {
+                        crate::preferences::open(cx);
+                    })),
+            )
+            .child(body)
+    }
+}
+
+fn section(title: SharedString) -> impl IntoElement {
+    div()
+        .px_4()
+        .pt_4()
+        .pb_1()
+        .text_xs()
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .text_color(rgb(ui::TEXT_DIM))
+        .child(title.to_uppercase())
+}
+
+fn shortcut_row(label: SharedString, keys: SharedString) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .mx_2()
+        .px_2()
+        .py(px(5.))
+        .rounded(px(3.))
+        .hover(|this| this.bg(rgb(0x2c2c2c)))
+        .child(div().flex_1().text_sm().child(label))
+        .child(
+            div()
+                .px_2()
+                .py(px(1.))
+                .rounded(px(3.))
+                .border_1()
+                .border_color(rgb(0x4a4a4a))
+                .bg(rgb(0x1e1e1e))
+                .text_xs()
+                .font_family(crate::settings::MONO_FONT)
+                .child(keys),
+        )
+        .into_any_element()
+}
+
+// ---- About ------------------------------------------------------------------
+
+pub fn open_about(cx: &mut App) {
+    if let Some(handle) = cx.try_global::<OpenAbout>().map(|open| open.0)
+        && handle.update(cx, |_, window, _| window.activate_window()).is_ok()
+    {
+        return;
+    }
+    let opened = cx.open_window(window_options(tr("About OxideEngine"), 640., 520., cx), |window, cx| {
+        let wordmark = Arc::new(Image::from_bytes(ImageFormat::Png, include_bytes!("../assets/brand/wordmark.png").to_vec()));
+        let view = cx.new(|_| AboutView { wordmark });
+        cx.new(|cx| Root::new(view, window, cx))
+    });
+    if let Ok(handle) = opened {
+        cx.set_global(OpenAbout(handle));
+    }
+}
+
+/// "Version 0.1.0 (Debug)" o "(Release)", come nella splash.
+pub fn version_label() -> String {
+    let build = if cfg!(debug_assertions) { "Debug" } else { "Release" };
+    trf("Version {version} ({build})", &[("version", &env!("CARGO_PKG_VERSION")), ("build", &build)])
+}
+
+/// Librerie e risorse di terzi, con licenza e sito.
+const CREDITS: &[(&str, &str, &str)] = &[
+    ("Bevy", "MIT / Apache-2.0", "https://bevy.org"),
+    ("GPUI", "Apache-2.0", "https://www.gpui.rs"),
+    ("gpui-component", "Apache-2.0", "https://github.com/longbridge/gpui-component"),
+    ("Lucide icons", "ISC", "https://lucide.dev"),
+    ("Roboto", "Apache-2.0", "https://fonts.google.com/specimen/Roboto"),
+    ("Lato", "SIL Open Font License", "https://www.latofonts.com"),
+];
+
+struct AboutView {
+    wordmark: Arc<Image>,
+}
+
+impl Render for AboutView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        window.set_rem_size(px(crate::settings::Settings::global(cx).rem_size()));
+        let versions = [
+            ("Bevy", env!("OXIDE_BEVY_VERSION")),
+            ("GPUI", env!("OXIDE_GPUI_VERSION")),
+            ("gpui-component", env!("OXIDE_GPUI_COMPONENT_VERSION")),
+        ];
+        let mut credits = div().flex().flex_col().gap_1();
+        for (index, (name, license, url)) in CREDITS.iter().enumerate() {
+            let link = SharedString::from(*url);
+            credits = credits.child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .text_xs()
+                    .child(div().w(px(140.)).flex_shrink_0().text_color(rgb(ui::TEXT)).child(*name))
+                    .child(div().w(px(150.)).flex_shrink_0().text_color(rgb(ui::TEXT_DIM)).child(*license))
+                    .child(
+                        div()
+                            .id(("credit-link", index))
+                            .text_color(rgb(ui::ACCENT))
+                            .cursor_pointer()
+                            .hover(|this| this.underline())
+                            .child(*url)
+                            .on_click(move |_, _, cx| cx.open_url(&link)),
+                    ),
+            );
+        }
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(rgb(0x121110))
+            .text_color(rgb(ui::TEXT))
+            .font_family(crate::settings::UI_FONT)
+            .child(header("info", tr("About OxideEngine"), "about-drag", window))
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_3()
+                    .px_6()
+                    .pt_6()
+                    .child(img(self.wordmark.clone()).w(px(360.)).h(px(72.)).object_fit(ObjectFit::Contain))
+                    .child(div().text_sm().text_color(rgb(0x8a817a)).child(version_label()))
+                    .child(
+                        div().flex().gap_4().text_xs().text_color(rgb(ui::TEXT_DIM)).children(
+                            versions.iter().map(|(name, version)| div().child(format!("{name} {version}"))),
+                        ),
+                    )
+                    .child(div().w_full().h(px(1.)).my_2().bg(rgb(0x2a2522)))
+                    .child(div().w_full().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("Built with")))
+                    .child(div().w_full().child(credits)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .p_3()
+                    .child(ui::tool_button("about-close", tr("Close"), false, |_, window, _| window.remove_window())),
+            )
+    }
+}

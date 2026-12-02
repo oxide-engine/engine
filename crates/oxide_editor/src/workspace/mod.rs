@@ -26,7 +26,7 @@ mod window;
 
 pub use drawer::OutputDrawer;
 pub use palette::CommandPaletteState;
-pub use window::EditorWindow;
+pub use window::{EditorWindow, display_keystroke};
 
 use crate::panels::{PanelBounds, PanelKind, Panels};
 use crate::win32;
