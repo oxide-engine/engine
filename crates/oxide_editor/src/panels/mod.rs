@@ -266,6 +266,22 @@ impl PanelBounds {
     }
 }
 
+/// L'ultima lettura dal gioco non è arrivata (gioco lento o occupato): il
+/// pannello mostra ancora l'ultimo stato valido e riprova da solo.
+pub fn stale_badge() -> impl IntoElement {
+    use gpui::{ParentElement as _, StatefulInteractiveElement as _, InteractiveElement as _};
+    gpui::div()
+        .id("stale-badge")
+        .px_2()
+        .py(gpui::px(1.))
+        .text_xs()
+        .text_color(gpui::rgb(crate::ui::TEXT_DIM))
+        .child(crate::i18n::tr("⟳ Waiting for the game… (showing the last state)"))
+        .tooltip(crate::ui::tooltip(crate::i18n::tr(
+            "The game did not answer in time (it may be slow or loading). The panel keeps the last state it read and retries.",
+        )))
+}
+
 /// Elemento invisibile che registra i bounds del pannello che lo contiene.
 pub fn bounds_tracker(kind: PanelKind) -> impl IntoElement {
     canvas(
