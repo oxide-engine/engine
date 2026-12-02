@@ -12,6 +12,7 @@ use gpui::{
     AnyElement, App, Context, DispatchPhase, Entity, MouseDownEvent, MouseMoveEvent, MouseUpEvent, SharedString, Subscription, Window,
     anchored, canvas, deferred, div, prelude::*, px, rgb,
 };
+use super::documents::{DocumentId, DocumentKind};
 use gpui_component::dock::{DockArea, DockEvent, DragPanel};
 use std::rc::Rc;
 
@@ -20,6 +21,8 @@ type MenuAction = Rc<dyn Fn(&mut Window, &mut App)>;
 enum MenuEntry {
     Item {
         label: SharedString,
+        /// Icona da `icons.rs`, a sinistra dell'etichetta.
+        icon: Option<&'static str>,
         shortcut: Option<SharedString>,
         checked: bool,
         enabled: bool,
@@ -64,10 +67,10 @@ impl EditorWindow {
         window.on_window_should_close(cx, move |window, cx| {
             let workspace = Workspace::global(cx);
             if main {
-                // Chiudere la finestra principale chiude l'editor (e il gioco).
-                workspace.update(cx, |this, cx| this.save_now(cx));
-                cx.defer(|cx| cx.quit());
-                true
+                // Chiudere la finestra principale chiude l'editor (e il gioco),
+                // chiedendo prima dei documenti con modifiche non salvate.
+                workspace.update(cx, |this, cx| this.request_quit(cx));
+                false
             } else {
                 // Se il gioco è ancora dentro questa finestra la chiusura
                 // aspetta che se ne vada (vedi `Workspace::retire`).
@@ -94,6 +97,7 @@ impl EditorWindow {
             let def = actions::find(id).expect("comando registrato");
             MenuEntry::Item {
                 label: tr(def.label),
+                icon: command_icon(id),
                 shortcut: actions::keystroke_for(def, cx).map(|key| display_keystroke(&key).into()),
                 checked: false,
                 enabled,
@@ -153,6 +157,7 @@ impl EditorWindow {
                 let workspace = workspace.clone();
                 MenuEntry::Item {
                     label: tr(kind.title()),
+                    icon: Some(kind.icon()),
                     shortcut: None,
                     checked: workspace.read(cx).locate(kind, cx).is_some(),
                     enabled: true,
@@ -174,12 +179,14 @@ impl EditorWindow {
         game.push(command("play.stop", state.playing));
         game.push(MenuEntry::Separator);
         game.push(command("game.restart", true));
+        let help = vec![command("help.shortcuts", true), MenuEntry::Separator, command("help.about", true)];
         vec![
             (tr("File"), file),
             (tr("Edit"), edit),
             (tr("Add"), add),
             (tr("Window"), windows),
             (tr("Game"), game),
+            (tr("Help"), help),
         ]
     }
 
@@ -260,6 +267,7 @@ impl EditorWindow {
                 MenuEntry::Separator => div().my_1().h(px(1.)).bg(rgb(0x3a3a3a)).into_any_element(),
                 MenuEntry::Item {
                     label,
+                    icon,
                     shortcut,
                     checked,
                     enabled,
@@ -274,6 +282,9 @@ impl EditorWindow {
                     .when(enabled, |this| this.cursor_pointer().hover(|this| this.bg(rgb(ui::SELECTED))))
                     .when(!enabled, |this| this.text_color(rgb(0x666666)))
                     .child(div().w(px(12.)).child(if checked { "✓" } else { "" }))
+                    .child(div().w(px(16.)).flex().items_center().children(icon.map(|icon| {
+                        crate::icons::icon(icon, if enabled { 0xb8b8b8 } else { 0x555555 }, 14.)
+                    })))
                     .child(div().flex_1().child(label))
                     .children(shortcut.map(|shortcut| div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(shortcut)))
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -333,23 +344,136 @@ impl EditorWindow {
                             .flex()
                             .items_end()
                             .h(px(titlebar::ROW_HEIGHT))
-                            .child(titlebar::document_tab(scene))
+                            .child(self.render_document_bar(scene, cx))
                             .child(titlebar::drag_area("header-drag-bottom")),
                     ),
             )
     }
 
     /// La testata di una finestra flottante: solo trascinamento e pulsanti.
-    fn render_floating_header(&self, window: &Window) -> impl IntoElement {
+    /// Per un documento staccato: il suo titolo e il pulsante per riagganciarlo.
+    fn render_floating_header(&self, window: &Window, cx: &App) -> impl IntoElement {
+        let window_id = window.window_handle().window_id();
+        let workspace = Workspace::global(cx);
+        let document = workspace
+            .read(cx)
+            .document_of_window(window_id)
+            .and_then(|id| workspace.read(cx).document(id).map(|doc| (id, doc.title(), doc.kind.clone())));
+        let title: SharedString = match &document {
+            Some((_, title, _)) => title.clone(),
+            None => "Oxide Editor".into(),
+        };
         div()
             .flex()
             .flex_shrink_0()
             .items_center()
+            .gap_2()
             .h(px(titlebar::ROW_HEIGHT))
             .bg(rgb(0x151515))
-            .child(div().pl_3().text_xs().text_color(rgb(ui::TEXT_DIM)).window_control_area(gpui::WindowControlArea::Drag).child("Oxide Editor"))
+            .when_some(document.as_ref().map(|(_, _, kind)| document_icon(kind)), |this, icon| this.child(div().pl_3().child(icon.0)))
+            .child(div().pl_3().text_xs().text_color(rgb(ui::TEXT_DIM)).window_control_area(gpui::WindowControlArea::Drag).child(title))
+            .when_some(document.map(|(id, _, _)| id), |this, id| {
+                this.child(ui::tool_button("document-attach", tr("⇱ Attach to Editor"), false, move |_, _, cx| {
+                    let workspace = Workspace::global(cx);
+                    cx.defer(move |cx| workspace.update(cx, |this, cx| this.attach_document(id, cx)));
+                }))
+            })
             .child(titlebar::drag_area("floating-drag"))
             .child(titlebar::window_controls(window))
+    }
+
+    /// La barra dei documenti, come in Unreal: la scena e gli editor aperti.
+    /// Le schede si riordinano trascinandole; una scheda del dock rilasciata
+    /// qui diventa un documento.
+    fn render_document_bar(&self, scene: String, cx: &mut Context<Self>) -> impl IntoElement {
+        let workspace = Workspace::global(cx);
+        let active = workspace.read(cx).active_document();
+        let docs: Vec<(DocumentId, SharedString, DocumentIcon)> = workspace
+            .read(cx)
+            .documents()
+            .iter()
+            .filter(|doc| doc.window.is_none())
+            .map(|doc| {
+                let title = if workspace.read(cx).document_dirty(doc.id) { format!("{} ●", doc.title()).into() } else { doc.title() };
+                (doc.id, title, document_icon(&doc.kind))
+            })
+            .collect();
+        let mut bar = div()
+            .id("document-bar")
+            .flex()
+            .items_end()
+            .gap_px()
+            .h_full()
+            .drag_over::<DragPanel>(|style, _, _, _| style.bg(ui::with_alpha(ui::ACCENT, 0.25)))
+            .on_drop::<DragPanel>(|drag, _, cx| {
+                // Una scheda del dock (Output Log, Content Browser…) diventa un documento.
+                if let Some(kind) = crate::panels::Panels::kind_of(drag.panel(), cx) {
+                    let workspace = Workspace::global(cx);
+                    cx.defer(move |cx| {
+                        workspace.update(cx, |this, cx| {
+                            this.open_tool_document(kind, cx);
+                        })
+                    });
+                }
+            });
+        bar = bar.child(
+            document_tab(
+                "document-scene",
+                crate::icons::icon("scene", crate::icons::SCENE_COLOR, 14.).into_any_element(),
+                scene.into(),
+                active.is_none(),
+                crate::icons::SCENE_COLOR,
+            )
+            .on_click(|_, _, cx| Workspace::global(cx).update(cx, |this, cx| this.focus_document(None, cx)))
+            .on_drop::<DocumentDrag>(|drag, _, cx| {
+                let id = drag.id;
+                let first = Workspace::global(cx).read(cx).documents().first().map(|doc| doc.id);
+                Workspace::global(cx).update(cx, |this, cx| this.move_document(id, first, cx));
+            }),
+        );
+        for (id, title, icon) in docs {
+            let close = div()
+                .id(("document-close", id as usize))
+                .px_1()
+                .rounded(px(3.))
+                .text_xs()
+                .text_color(rgb(ui::TEXT_DIM))
+                .hover(|this| this.bg(rgb(0x444444)).text_color(rgb(0xffffff)))
+                .child("✕")
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    let workspace = Workspace::global(cx);
+                    cx.defer(move |cx| workspace.update(cx, |this, cx| this.request_close_document(id, cx)));
+                });
+            let detach = div()
+                .id(("document-detach", id as usize))
+                .px_1()
+                .rounded(px(3.))
+                .text_xs()
+                .text_color(rgb(ui::TEXT_DIM))
+                .hover(|this| this.bg(rgb(0x444444)).text_color(rgb(0xffffff)))
+                .child("⧉")
+                .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new(tr("Open in its own window")).build(window, cx))
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    let workspace = Workspace::global(cx);
+                    cx.defer(move |cx| Workspace::detach_document(&workspace, id, None, cx));
+                });
+            let preview_title = title.clone();
+            bar = bar.child(
+                document_tab(("document-tab", id as usize), icon.0, title, active == Some(id), icon.1)
+                    .child(detach)
+                    .child(close)
+                    .on_click(move |_, _, cx| Workspace::global(cx).update(cx, |this, cx| this.focus_document(Some(id), cx)))
+                    .on_drag(DocumentDrag { id, title: preview_title }, |drag, _, _, cx| cx.new(|_| drag.clone()))
+                    .drag_over::<DocumentDrag>(|style, _, _, _| style.border_l_2().border_color(rgb(ui::ACCENT)))
+                    .on_drop::<DocumentDrag>(move |drag, _, cx| {
+                        let moved = drag.id;
+                        Workspace::global(cx).update(cx, |this, cx| this.move_document(moved, Some(id), cx));
+                    }),
+            );
+        }
+        bar
     }
 
     fn render_status_bar(&self, cx: &App) -> impl IntoElement {
@@ -384,9 +508,10 @@ impl EditorWindow {
             .text_xs()
             .text_color(rgb(ui::TEXT_DIM))
             .child(game_status(cx, color))
-            .child(div().text_color(rgb(ui::TEXT)).child(selection))
+            .child(div().flex_shrink_0().text_color(rgb(ui::TEXT)).child(selection))
             .child(div().flex_1())
-            .child(scene)
+            // Il percorso della scena può essere lungo: si accorcia con "…".
+            .child(div().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(scene))
             .child(output_log_button(cx))
     }
 
@@ -510,8 +635,13 @@ impl Render for EditorWindow {
             .child(listeners)
             .font_family(crate::settings::UI_FONT)
             .when(self.main, |this| this.child(self.render_header(window, cx)))
-            .when(!self.main, |this| this.child(self.render_floating_header(window)))
-            .child(div().flex_1().min_h(px(0.)).child(self.area.clone()))
+            .when(!self.main, |this| this.child(self.render_floating_header(window, cx)))
+            // Nella finestra principale: il dock del documento attivo, o della scena.
+            .child(div().flex_1().min_h(px(0.)).child(if self.main {
+                workspace.read(cx).main_document_area().unwrap_or_else(|| self.area.clone())
+            } else {
+                self.area.clone()
+            }))
             .when(self.main, |this| this.child(self.render_status_bar(cx)))
             .when(self.main && super::CommandPaletteState::is_open(cx), |this| {
                 this.child(super::CommandPaletteState::render(window, cx))
@@ -640,6 +770,78 @@ fn game_status(cx: &App, color: u32) -> impl IntoElement {
         .child(div().size(px(8.)).rounded_full().bg(rgb(color)))
         .child(div().text_color(rgb(ui::TEXT)).child(label))
         .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(detail.clone()).build(window, cx))
+}
+
+/// L'icona dei comandi che ne hanno una, nei menu.
+fn command_icon(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "file.open_project" => "project-browser",
+        "file.import_assets" => "import-settings",
+        "file.open_scene" | "file.save_scene" | "file.save_scene_as" => "scene",
+        "edit.preferences" => "appearance",
+        "add.empty" => "empty",
+        "add.cube" | "add.sphere" | "add.plane" | "add.cylinder" | "add.capsule" => "mesh",
+        "add.directional_light" => "light-directional",
+        "add.point_light" => "light-point",
+        "add.spot_light" => "light-spot",
+        "add.camera" => "camera",
+        "window.command_palette" => "keyboard",
+        "play.toggle" => "play",
+        "play.stop" => "stop",
+        "game.restart" => "restart",
+        "help.shortcuts" => "keyboard",
+        "help.about" => "info",
+        _ => return None,
+    })
+}
+
+/// Una scheda della barra dei documenti trascinata per riordinarla.
+#[derive(Clone)]
+struct DocumentDrag {
+    id: DocumentId,
+    title: SharedString,
+}
+
+impl Render for DocumentDrag {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().px_2().py_1().rounded(px(3.)).bg(rgb(ui::SELECTED)).text_sm().text_color(rgb(0xffffff)).child(self.title.clone())
+    }
+}
+
+/// Icona e colore di un documento.
+struct DocumentIcon(AnyElement, u32);
+
+fn document_icon(kind: &DocumentKind) -> DocumentIcon {
+    match kind {
+        DocumentKind::Asset(_, asset) => {
+            DocumentIcon(crate::panels::content_browser::kind_icon_small(*asset), crate::panels::content_browser::kind_color(*asset))
+        }
+        DocumentKind::Tool(panel) => DocumentIcon(crate::icons::icon(panel.icon(), 0xb8b8b8, 14.).into_any_element(), ui::ACCENT),
+    }
+}
+
+/// Una scheda della barra dei documenti; quella attiva ha il bordo in alto
+/// del colore del documento.
+fn document_tab(id: impl Into<gpui::ElementId>, icon: AnyElement, title: SharedString, active: bool, color: u32) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap_2()
+        .h(px(titlebar::ROW_HEIGHT - 2.))
+        .mt(px(2.))
+        .px_3()
+        .min_w(px(120.))
+        .rounded_t(px(4.))
+        .cursor_pointer()
+        .bg(rgb(if active { ui::PANEL_BG } else { 0x1c1c1c }))
+        .border_t_2()
+        .border_color(rgb(if active { color } else { 0x1c1c1c }))
+        .text_sm()
+        .text_color(rgb(if active { ui::TEXT } else { ui::TEXT_DIM }))
+        .hover(|this| this.text_color(rgb(ui::TEXT)))
+        .child(icon)
+        .child(title)
 }
 
 /// `ctrl-shift-d` → `Ctrl+Shift+D`, come si scrive nei menu di Windows.

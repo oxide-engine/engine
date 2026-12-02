@@ -6,7 +6,7 @@
 use super::editor::{Drag, MaterialEditor, MenuEntry, short_value, type_color};
 use super::fields::swatch_color;
 use super::layout::{self, COMMENT_HANDLE, COMMENT_TITLE, HEADER, PADDING, PIN_RADIUS, REROUTE, ROW, THUMBNAIL};
-use crate::i18n::{tr, trf};
+use crate::i18n::{tr, tr_dyn, trf};
 use crate::ui;
 use gpui::{AnyElement, Bounds, Context, PathBuilder, Pixels, Point, SharedString, Window, canvas, div, fill, point, prelude::*, px, rgb, size};
 use gpui_component::Sizable as _;
@@ -54,7 +54,7 @@ fn node_title(node: &Node) -> String {
         }
         "constant" => node.props.get("value").map(short_value).unwrap_or_else(|| "Constant".to_owned()),
         _ if def.is_some_and(|def| def.parameter.is_some()) => node.prop_text("name").unwrap_or("Parameter").to_owned(),
-        _ => def.map_or_else(|| format!("? {}", node.kind), |def| tr(def.title).to_string()),
+        _ => def.map_or_else(|| format!("? {}", node.kind), |def| tr_dyn(def.title).to_string()),
     }
 }
 
@@ -292,7 +292,7 @@ impl MaterialEditor {
                             .text_size(px(11. * zoom))
                             .overflow_hidden()
                             .whitespace_nowrap()
-                            .child(SharedString::from(tr(&pin.label).to_string()))
+                            .child(SharedString::from(tr_dyn(&pin.label).to_string()))
                             .children(hint.map(|hint| div().text_color(rgb(if required { ui::ERROR } else { 0x707070 })).child(hint))),
                     );
                 }
@@ -307,7 +307,7 @@ impl MaterialEditor {
                             .items_center()
                             .text_size(px(11. * zoom))
                             .whitespace_nowrap()
-                            .child(SharedString::from(tr(label).to_string())),
+                            .child(SharedString::from(tr_dyn(label).to_string())),
                     );
                 }
             }
@@ -443,7 +443,7 @@ impl MaterialEditor {
         let header: Option<SharedString> = menu.wire.as_ref().map(|(pin, output)| {
             if *output {
                 let ty = self.doc.output_type(pin).map_or("value", PinType::label);
-                trf("Nodes that accept {type}", &[("type", &tr(ty))]).into()
+                trf("Nodes that accept {type}", &[("type", &tr_dyn(ty))]).into()
             } else {
                 trf("Nodes that can feed '{pin}'", &[("pin", &pin.pin)]).into()
             }
@@ -455,7 +455,7 @@ impl MaterialEditor {
             // Senza ricerca le voci sono raggruppate per categoria.
             if !searching && entry.category() != category {
                 category = entry.category().to_owned();
-                list = list.child(div().px_2().pt_1().text_xs().text_color(rgb(0x6f6f6f)).child(tr(&category)));
+                list = list.child(div().px_2().pt_1().text_xs().text_color(rgb(0x6f6f6f)).child(tr_dyn(&category)));
             }
             let picked = entry.clone();
             list = list.child(
@@ -471,8 +471,8 @@ impl MaterialEditor {
                     .when(index == selected, |row| row.bg(rgb(ui::SELECTED)).text_color(rgb(0xffffff)))
                     .when(index != selected, |row| row.hover(|row| row.bg(rgb(ui::ROW_HOVER))))
                     .child(div().w(px(8.)).h(px(8.)).flex_none().rounded_full().bg(rgb(category_color(entry.category()))))
-                    .child(div().flex_none().child(tr(&entry.title())))
-                    .when(searching, |row| row.child(div().flex_1().overflow_hidden().whitespace_nowrap().text_color(rgb(0x7a7a7a)).child(tr(entry.category()))))
+                    .child(div().flex_none().child(tr_dyn(&entry.title())))
+                    .when(searching, |row| row.child(div().flex_1().overflow_hidden().whitespace_nowrap().text_color(rgb(0x7a7a7a)).child(tr_dyn(entry.category()))))
                     .on_click(cx.listener(move |this, _, window, cx| this.pick_menu_entry(picked.clone(), window, cx))),
             );
         }
@@ -498,13 +498,13 @@ impl MaterialEditor {
             // I click dentro il menu non arrivano al canvas.
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(gpui::MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+            .on_scroll(|_, _, cx| cx.stop_propagation())
             .on_mouse_down_out(cx.listener(|this, _, window, cx| this.close_menu(window, cx)))
             .children(header.map(|text| div().px_2().pt_1().text_xs().text_color(rgb(ui::ACCENT)).child(text)))
             .child(div().p_2().child(Input::new(&menu.search).xsmall()))
             .child(list)
             .children(description.map(|text| {
-                div().px_2().py_1().border_t_1().border_color(rgb(0x3a3a3a)).text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr(&text))
+                div().px_2().py_1().border_t_1().border_color(rgb(0x3a3a3a)).text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr_dyn(&text))
             }))
             .into_any_element()
     }

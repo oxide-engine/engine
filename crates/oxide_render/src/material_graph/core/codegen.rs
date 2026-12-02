@@ -1061,7 +1061,7 @@ pub fn validate(graph: &MaterialGraph, lib: &dyn FunctionLibrary) -> Validation 
         functions: HashMap::new(),
     };
     let frame = Frame { graph, prefix: String::new(), args: None, blame: None };
-    let mut error = |shared: &mut Shared<'_>, node: Option<NodeId>, pin: Option<&str>, message: String| {
+    let error = |shared: &mut Shared<'_>, node: Option<NodeId>, pin: Option<&str>, message: String| {
         shared.push(Diagnostic { node, pin: pin.map(str::to_owned), severity: Severity::Error, message });
     };
 

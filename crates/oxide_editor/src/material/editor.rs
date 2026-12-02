@@ -16,16 +16,15 @@ use super::fields::{self, FieldEdit, FieldHost, Fields};
 use super::layout::{self, Hit};
 use super::preview::{self, Preview, PreviewHost, PreviewSource};
 use crate::actions;
-use crate::i18n::{tr, trf};
+use crate::i18n::{tr, tr_dyn, trf};
 use crate::project::ProjectState;
 use crate::session::Session;
 use crate::ui;
 use gpui::{
     AnyElement, App, Bounds, ClipboardItem, Context, DispatchPhase, Entity, FocusHandle, Focusable, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, Render, ScrollWheelEvent, SharedString, Subscription, Window, canvas, div, point, prelude::*, px, rgb,
+    Pixels, Point, Render, ScrollEvent, SharedString, Subscription, Window, canvas, div, point, prelude::*, px, rgb,
 };
-use gpui_component::Sizable as _;
-use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::input::{InputEvent, InputState};
 use oxide_protocol::material as protocol;
 use oxide_render::material_graph::core::codegen::Severity;
 use oxide_render::material_graph::core::nodes::{self, NodeDef, PropKind};
@@ -55,7 +54,6 @@ pub enum Target {
     CommentTitle(NodeId),
     MaskThreshold,
     Description,
-    NodeSearch,
     PaletteSearch,
 }
 
@@ -166,6 +164,7 @@ pub struct MaterialEditor {
     /// L'ultimo punto del mouse sul canvas, nel grafo (dove si incolla).
     pub(super) cursor: layout::Point,
     ron: (u64, String),
+    window: Option<gpui::WindowId>,
     _observers: Vec<Subscription>,
 }
 
@@ -206,6 +205,7 @@ impl MaterialEditor {
             needs_frame: true,
             cursor: [0., 0.],
             ron: (u64::MAX, String::new()),
+            window: None,
             _observers: observers,
         }
     }
@@ -257,7 +257,18 @@ impl MaterialEditor {
         };
         let Some((origin, extent)) = layout::bounds_of(&self.doc.graph, &self.doc.pins, ids.into_iter()) else { return };
         let margin = 60.;
-        let zoom = ((width - margin * 2.) / extent[0].max(1.)).min((height - margin * 2.) / extent[1].max(1.)).clamp(MIN_ZOOM, 1.);
+        let fit = ((width - margin * 2.) / extent[0].max(1.)).min((height - margin * 2.) / extent[1].max(1.));
+        // Tutto il grafo, ma non così lontano da non leggere più i nodi: un
+        // grafo grande si apre leggibile, centrato su Material Output.
+        let zoom = fit.clamp(if selection_only { MIN_ZOOM } else { 0.5 }, 1.);
+        let (origin, extent) = if zoom > fit + 0.001 && !selection_only {
+            match self.doc.graph.output_node().map(|node| node.pos) {
+                Some(pos) => ([pos[0] - (width / zoom) * 0.7, pos[1] - (height / zoom) * 0.4], [width / zoom, height / zoom]),
+                None => (origin, extent),
+            }
+        } else {
+            (origin, extent)
+        };
         self.zoom = zoom;
         self.pan = [width * 0.5 - (origin[0] + extent[0] * 0.5) * zoom, height * 0.5 - (origin[1] + extent[1] * 0.5) * zoom];
         self.needs_frame = false;
@@ -277,9 +288,11 @@ impl MaterialEditor {
 
     // ----- salvataggio e dal vivo -----------------------------------------
 
-    pub fn save(&mut self, cx: &mut Context<Self>) {
+    /// Salva il grafo nel suo file. `false` se la scrittura fallisce.
+    pub fn save(&mut self, cx: &mut Context<Self>) -> bool {
         match self.doc.save() {
             Ok(()) => {
+                super::set_dirty(&self.doc.path, false, cx);
                 let errors = self.doc.errors();
                 if errors > 0 {
                     self.toast(trf("Saved with {count} error(s): the game shows the error material", &[("count", &errors)]), true, cx);
@@ -289,9 +302,19 @@ impl MaterialEditor {
                 // Il watcher del progetto reimporta il file e il gioco lo ricarica.
                 let path = self.doc.path.clone();
                 ProjectState::global(cx).update(cx, |state, cx| state.reimport(vec![path], cx));
+                true
             }
-            Err(error) => self.toast(trf("Cannot save: {error}", &[("error", &error)]), true, cx),
+            Err(error) => {
+                self.toast(trf("Cannot save: {error}", &[("error", &error)]), true, cx);
+                false
+            }
         }
+    }
+
+    /// Torna al file com'era all'ultimo salvataggio (si può annullare).
+    pub fn revert(&mut self, cx: &mut Context<Self>) {
+        self.doc.revert();
+        self.toast(tr("Reverted to the saved file"), false, cx);
     }
 
     /// Manda al gioco il grafo com'è ora, al posto del file (se "Live" è acceso).
@@ -364,14 +387,14 @@ impl MaterialEditor {
 
     fn undo(&mut self, cx: &mut Context<Self>) {
         match self.doc.undo() {
-            Some(label) => self.toast(trf("Undo: {label}", &[("label", &tr(&label))]), false, cx),
+            Some(label) => self.toast(trf("Undo: {label}", &[("label", &tr_dyn(&label))]), false, cx),
             None => cx.notify(),
         }
     }
 
     fn redo(&mut self, cx: &mut Context<Self>) {
         match self.doc.redo() {
-            Some(label) => self.toast(trf("Redo: {label}", &[("label", &tr(&label))]), false, cx),
+            Some(label) => self.toast(trf("Redo: {label}", &[("label", &tr_dyn(&label))]), false, cx),
             None => cx.notify(),
         }
     }
@@ -550,7 +573,7 @@ impl MaterialEditor {
         if let (Some((wire, output)), Some(pin)) = (menu.wire, pin) {
             let result = if output { self.doc.connect(wire, PinRef::new(node, &pin)) } else { self.doc.connect(PinRef::new(node, &pin), wire) };
             if let Err(problem) = result {
-                self.toast(tr(&problem), true, cx);
+                self.toast(tr_dyn(&problem), true, cx);
             }
             // Il nodo nasce con il pin collegato sotto il cursore.
             if let Some(position) = self.doc.graph.node(node).and_then(|n| layout::pin_position(n, self.doc.pins.get(&node)?, &pin, !output)) {
@@ -658,7 +681,11 @@ impl MaterialEditor {
         // Doppio click su una chiamata a funzione: apre la funzione.
         let function = self.doc.graph.node(id).filter(|node| node.kind == nodes::FUNCTION_CALL).and_then(|node| node.prop_text("function")).map(str::to_owned);
         if let Some(path) = function.filter(|path| !path.trim().is_empty()) {
-            cx.defer(move |cx| crate::panels::asset_editor::open_asset(path, cx));
+            cx.defer(move |cx| {
+                crate::workspace::Workspace::global(cx).update(cx, |workspace, cx| {
+                    workspace.open_asset_document(path, cx);
+                })
+            });
         }
     }
 
@@ -743,7 +770,7 @@ impl MaterialEditor {
                         let target = PinRef::new(node, &pin);
                         let result = if output { self.doc.connect(from, target) } else { self.doc.connect(target, from) };
                         if let Err(problem) = result {
-                            self.toast(tr(&problem), true, cx);
+                            self.toast(tr_dyn(&problem), true, cx);
                         }
                         self.doc.discard_checkpoint_if_unchanged();
                     }
@@ -760,7 +787,7 @@ impl MaterialEditor {
         cx.notify();
     }
 
-    fn canvas_scroll(&mut self, event: &ScrollWheelEvent, cx: &mut Context<Self>) {
+    fn canvas_scroll(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
         let delta = f32::from(event.delta.pixel_delta(px(20.)).y);
         if delta == 0. {
             return;
@@ -803,7 +830,10 @@ impl MaterialEditor {
             .bg(rgb(ui::HEADER_BG))
             .border_b_1()
             .border_color(rgb(ui::BORDER))
-            .child(button("mat-save", if dirty { tr("● Save") } else { tr("Save") }, dirty, cx, |this, _, cx| this.save(cx)))
+            .child(button("mat-save", if dirty { tr("● Save") } else { tr("Save") }, dirty, cx, |this, _, cx| {
+                this.save(cx);
+            }))
+            .child(button("mat-revert", tr("Revert"), false, cx, |this, _, cx| this.revert(cx)).when(!dirty, |b| b.opacity(0.45)))
             .child(button("mat-undo", tr("↶ Undo"), false, cx, |this, _, cx| this.undo(cx)).when(!self.doc.can_undo(), |b| b.opacity(0.45)))
             .child(button("mat-redo", tr("↷ Redo"), false, cx, |this, _, cx| this.redo(cx)).when(!self.doc.can_redo(), |b| b.opacity(0.45)))
             .child(div().w(px(1.)).h(px(16.)).mx_1().bg(rgb(0x444444)))
@@ -908,7 +938,7 @@ impl MaterialEditor {
                     let target = target(0);
                     row = row.child(ui::tool_button(
                         SharedString::from(format!("matchoice|{key}|{index}")),
-                        tr(choice),
+                        tr_dyn(choice),
                         current == choice,
                         cx.listener(move |this, _, window, cx| this.apply_field(&target, FieldEdit::Text((*choice).to_owned()), false, window, cx)),
                     ));
@@ -977,14 +1007,14 @@ impl MaterialEditor {
         };
         let def = nodes::find(&node.kind);
         let title = def.map_or(node.kind.as_str(), |def| def.title);
-        body = body.child(Self::section(tr(title).to_string().into()));
+        body = body.child(Self::section(tr_dyn(title).to_string().into()));
         if let Some(def) = def {
-            body = body.child(div().px_2().py_1().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr(def.description)));
+            body = body.child(div().px_2().py_1().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr_dyn(def.description)));
         }
         // Errori e avvisi del nodo.
         for diagnostic in self.doc.validation.errors_of(node.id) {
             let color = if diagnostic.severity == Severity::Error { ui::ERROR } else { ui::WARN };
-            body = body.child(div().mx_2().my(px(2.)).px_2().py_1().rounded(px(3.)).bg(ui::with_alpha(color, 0.15)).text_xs().text_color(rgb(color)).child(tr(&diagnostic.message)));
+            body = body.child(div().mx_2().my(px(2.)).px_2().py_1().rounded(px(3.)).bg(ui::with_alpha(color, 0.15)).text_xs().text_color(rgb(color)).child(tr_dyn(&diagnostic.message)));
         }
         if node.kind == nodes::MATERIAL_OUTPUT {
             body = body.child(self.settings_rows(window, cx));
@@ -1020,7 +1050,7 @@ impl MaterialEditor {
                     window,
                     cx,
                 );
-                body = body.child(Self::row(tr(prop.label), editor));
+                body = body.child(Self::row(tr_dyn(prop.label), editor));
             }
         }
         // Valori dei pin non collegati.
@@ -1048,7 +1078,7 @@ impl MaterialEditor {
                 window,
                 cx,
             );
-            inputs = inputs.child(Self::row(tr(&pin.label), editor));
+            inputs = inputs.child(Self::row(tr_dyn(&pin.label), editor));
         }
         if any_input {
             body = body.child(Self::section(tr("Unconnected Inputs"))).child(inputs);
@@ -1080,7 +1110,7 @@ impl MaterialEditor {
         for mode in BlendMode::ALL {
             blend = blend.child(ui::tool_button(
                 SharedString::from(format!("mat-blend-{}", mode.label())),
-                tr(mode.label()),
+                tr_dyn(mode.label()),
                 settings.blend == mode,
                 cx.listener(move |this, _, _, cx| {
                     this.doc.edit("Blend Mode", |graph| graph.settings.blend = mode);
@@ -1092,7 +1122,7 @@ impl MaterialEditor {
         for model in ShadingModel::ALL {
             shading = shading.child(ui::tool_button(
                 SharedString::from(format!("mat-shading-{}", model.label())),
-                tr(model.label()),
+                tr_dyn(model.label()),
                 settings.shading == model,
                 cx.listener(move |this, _, _, cx| {
                     this.doc.edit("Shading Model", |graph| graph.settings.shading = model);
@@ -1135,7 +1165,7 @@ impl MaterialEditor {
         for (key, label) in preview::MESHES {
             meshes = meshes.child(ui::tool_button(
                 SharedString::from(format!("mat-mesh-{key}")),
-                tr(label),
+                tr_dyn(label),
                 self.preview.mesh == key,
                 cx.listener(move |this, _, _, cx| {
                     this.preview.set_mesh(key);
@@ -1175,7 +1205,7 @@ impl MaterialEditor {
                             cx.notify();
                         }),
                     )
-                    .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
+                    .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
                         cx.stop_propagation();
                         this.preview.zoom(f32::from(event.delta.pixel_delta(px(20.)).y) / 40.);
                         cx.notify();
@@ -1285,7 +1315,10 @@ impl MaterialEditor {
                 );
             }
         }
-        body.child(div().p_2().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("⚑ static switch: changing it recompiles the shader."))).into_any_element()
+        body.when(parameters.iter().any(|parameter| parameter.is_static), |body| {
+            body.child(div().p_2().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("⚑ static switch: changing it recompiles the shader.")))
+        })
+        .into_any_element()
     }
 
     fn palette_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -1296,7 +1329,7 @@ impl MaterialEditor {
         let mut categories: Vec<&str> = nodes::CATEGORIES.to_vec();
         categories.retain(|category| entries.iter().any(|entry| entry.category() == *category));
         for category in categories {
-            body = body.child(Self::section(tr(category)));
+            body = body.child(Self::section(tr_dyn(category)));
             for (index, entry) in entries.iter().filter(|entry| entry.category() == category).enumerate() {
                 let picked = entry.clone();
                 body = body.child(
@@ -1311,8 +1344,8 @@ impl MaterialEditor {
                         .cursor_pointer()
                         .hover(|row| row.bg(rgb(ui::ROW_HOVER)))
                         .child(div().w(px(8.)).h(px(8.)).flex_none().rounded_full().bg(rgb(super::canvas::category_color(category))))
-                        .child(div().flex_none().child(tr(&entry.title())))
-                        .child(div().flex_1().overflow_hidden().whitespace_nowrap().text_color(rgb(0x6a6a6a)).child(tr(&entry.description())))
+                        .child(div().flex_none().child(tr_dyn(&entry.title())))
+                        .child(div().flex_1().overflow_hidden().whitespace_nowrap().text_color(rgb(0x6a6a6a)).child(tr_dyn(&entry.description())))
                         .on_click(cx.listener(move |this, _, _, cx| this.add_from_palette(picked.clone(), cx))),
                 );
             }
@@ -1350,8 +1383,8 @@ impl MaterialEditor {
                     .border_color(rgb(0x2c2c2c))
                     .cursor_pointer()
                     .hover(|row| row.bg(rgb(ui::ROW_HOVER)))
-                    .child(div().text_xs().text_color(rgb(color)).child(format!("{} {}", if diagnostic.severity == Severity::Error { "✕" } else { "⚠" }, tr(&title))))
-                    .child(div().text_xs().text_color(rgb(ui::TEXT)).child(tr(&diagnostic.message)))
+                    .child(div().text_xs().text_color(rgb(color)).child(format!("{} {}", if diagnostic.severity == Severity::Error { "✕" } else { "⚠" }, tr_dyn(&title))))
+                    .child(div().text_xs().text_color(rgb(ui::TEXT)).child(tr_dyn(&diagnostic.message)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(node) = node {
                             this.reveal(node, cx);
@@ -1454,7 +1487,6 @@ impl FieldHost for MaterialEditor {
                     self.palette_query = text;
                 }
             }
-            Target::NodeSearch => {}
         }
         cx.notify();
     }
@@ -1512,9 +1544,17 @@ impl Focusable for MaterialEditor {
 
 impl Render for MaterialEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // In un'altra finestra (documento staccato) le caselle di testo si rifanno.
+        let window_id = window.window_handle().window_id();
+        if self.window != Some(window_id) {
+            self.window = Some(window_id);
+            self.fields = Fields::default();
+            self.menu = None;
+        }
         if self.needs_frame {
             self.frame(false);
         }
+        super::set_dirty(&self.doc.path, self.doc.is_dirty(), cx);
         preview::tick(self, window, cx);
         self.push_live(cx);
         // Le caselle dei nodi non più selezionati si buttano.
@@ -1558,7 +1598,9 @@ impl Render for MaterialEditor {
                 this.doc.selection.clear();
                 cx.notify();
             }))
-            .on_action(cx.listener(|this, _: &actions::SaveScene, _, cx| this.save(cx)))
+            .on_action(cx.listener(|this, _: &actions::SaveScene, _, cx| {
+                this.save(cx);
+            }))
             .on_action(cx.listener(|this, _: &actions::GraphAddNode, window, cx| {
                 let origin = this.canvas.get().origin;
                 let at = this.to_screen(this.cursor);
@@ -1616,7 +1658,7 @@ impl Render for MaterialEditor {
                                     this.cursor = this.to_graph(event.position);
                                 }
                             }))
-                            .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| this.canvas_scroll(event, cx)))
+                            .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| this.canvas_scroll(event, cx)))
                             .child(graph_canvas),
                     )
                     .child(side),

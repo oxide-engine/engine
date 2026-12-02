@@ -125,15 +125,18 @@
         pos: (60.0, -440.0),
     ), (
         id: 18,
-        kind: "local_position",
+        kind: "tex_coord",
         pos: (-1240.0, 560.0),
+        props: {
+            "channel": Text("UV 0"),
+        },
     ), (
         id: 19,
         kind: "split",
         pos: (-980.0, 560.0),
     ), (
         id: 20,
-        kind: "saturate",
+        kind: "one_minus",
         pos: (-720.0, 600.0),
     ), (
         id: 21,
@@ -327,7 +330,7 @@
     ), (
         from: (
             node: 18,
-            pin: "out",
+            pin: "uv",
         ),
         to: (
             node: 19,

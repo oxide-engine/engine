@@ -17,10 +17,15 @@ use gpui::{
     Window, canvas, div, point, prelude::*, px, rgb,
 };
 use gpui_base::ResizeHandleContext;
+use gpui_component::button::ButtonVariants as _;
+use gpui_component::menu::DropdownMenu as _;
 use gpui_component::dock::{
     DockAreaRenderer, DockContext, DockPlacement, DockSkin, DragPanel, DropIndicator, NodeId, PanelState,
     TabGroupContext, TabGroupRenderer,
 };
+use gpui::{ScrollHandle, SharedString};
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -46,6 +51,7 @@ impl OxideDockSkin {
     pub fn new(inner: Rc<DockSkin>) -> Self {
         let tabs = Rc::new(OxideTabs {
             inner: inner.tab_group_renderer(),
+            scroll: Default::default(),
         });
         Self { inner, tabs }
     }
@@ -92,6 +98,9 @@ impl DockAreaRenderer for OxideDockSkin {
 
 struct OxideTabs {
     inner: Rc<dyn TabGroupRenderer>,
+    /// Lo scorrimento delle schede di ogni gruppo, e l'ultima scheda attiva
+    /// portata in vista: con più schede di quante ne stanno, la barra scorre.
+    scroll: RefCell<HashMap<u64, (ScrollHandle, Option<usize>)>>,
 }
 
 impl TabGroupRenderer for OxideTabs {
@@ -123,19 +132,47 @@ impl TabGroupRenderer for OxideTabs {
         let droppable = group.is_droppable();
         let node = group.node();
 
+        // Le schede scorrono in orizzontale (rotellina) quando non ci stanno; la
+        // scheda attiva viene portata in vista quando cambia.
+        let scroll = {
+            let mut handles = self.scroll.borrow_mut();
+            let (handle, shown) = handles.entry(node.as_u64()).or_default();
+            if *shown != Some(active) {
+                *shown = Some(active);
+                handle.scroll_to_item(active);
+            }
+            handle.clone()
+        };
         let mut bar = div()
             .id(("tab-bar", node.as_u64()))
             .flex()
             .items_end()
-            .flex_shrink_0()
-            .h(px(TAB_HEIGHT + 4.))
+            .flex_1()
+            .min_w(px(0.))
+            .h_full()
             .pl_1()
-            .bg(rgb(BAR_BG))
-            .overflow_hidden();
+            .overflow_x_scroll()
+            .track_scroll(&scroll);
+        let mut titles: Vec<(SharedString, &'static str)> = Vec::new();
 
         for (ix, panel) in group.panels().iter().enumerate() {
             let id = panel.panel_id(cx);
-            let title = crate::i18n::tr(Panels::kind_of(id, cx).map(PanelKind::title).unwrap_or("Panel"));
+            // I pannelli dei documenti degli asset non sono fra i pannelli fissi.
+            let title = crate::i18n::tr(Panels::kind_of(id, cx).map(PanelKind::title).unwrap_or_else(|| {
+                match panel.panel_name(cx) {
+                    crate::panels::asset_document::PREVIEW_NAME => "Preview",
+                    crate::panels::asset_document::DETAILS_NAME => "Details",
+                    crate::material::PANEL_NAME => "Graph",
+                    _ => "Panel",
+                }
+            }));
+            let icon_name = Panels::kind_of(id, cx).map(PanelKind::icon).unwrap_or_else(|| match panel.panel_name(cx) {
+                crate::panels::asset_document::PREVIEW_NAME => "visualize",
+                crate::panels::asset_document::DETAILS_NAME => "details",
+                crate::material::PANEL_NAME => "material",
+                _ => "document",
+            });
+            titles.push((title.clone(), icon_name));
             let selected = ix == active;
             let closable = group.is_panel_closable(id, cx);
             // L'ultima scheda di una finestra flottante chiude la finestra.
@@ -173,6 +210,7 @@ impl TabGroupRenderer for OxideTabs {
                 .id(("tab", ix))
                 .group("tab")
                 .relative()
+                .flex_shrink_0()
                 .flex()
                 .items_center()
                 .h(px(TAB_HEIGHT))
@@ -181,7 +219,15 @@ impl TabGroupRenderer for OxideTabs {
                 .text_sm()
                 .text_color(rgb(if selected { 0xffffff } else { 0x9a9a9a }))
                 .child(tab_shape(selected))
-                .child(div().relative().child(title.clone()))
+                .child(
+                    div()
+                        .relative()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(crate::icons::icon(icon_name, if selected { 0xe8e8e8 } else { 0x8a8a8a }, 13.))
+                        .child(title.clone()),
+                )
                 .child(close)
                 .on_click({
                     let group = group.clone();
@@ -208,7 +254,7 @@ impl TabGroupRenderer for OxideTabs {
         }
 
         // Spazio vuoto dopo le schede: ci si lascia cadere una scheda in fondo.
-        let mut rest = div().id("tab-bar-rest").flex_1().h_full();
+        let mut rest = div().id("tab-bar-rest").flex_1().min_w(px(24.)).h_full();
         if droppable {
             rest = rest
                 .drag_over::<DragPanel>(|this, _, _, _| this.bg(ui::with_alpha(ui::ACCENT, 0.2)))
@@ -220,7 +266,37 @@ impl TabGroupRenderer for OxideTabs {
                     }
                 });
         }
-        bar.child(rest).into_any_element()
+        let bar = bar.child(rest);
+        // "▾": l'elenco di tutte le schede del gruppo, anche quelle fuori vista.
+        let list = {
+            let group = group.clone();
+            gpui_component::button::Button::new(("tab-list", node.as_u64()))
+                .label("▾")
+                .ghost()
+                .compact()
+                .dropdown_menu(move |mut menu, window, cx| {
+                    crate::workspace::Workspace::note_popup_opened(window, cx);
+                    for (ix, (title, icon)) in titles.iter().enumerate() {
+                        let group = group.clone();
+                        menu = menu.item(
+                            gpui_component::menu::PopupMenuItem::new(title.clone())
+                                .when(ix != active, |item| item.icon(crate::icons::component(icon)))
+                                .checked(ix == active)
+                                .on_click(move |_, window, cx| group.select_tab(ix, window, cx)),
+                        );
+                    }
+                    menu
+                })
+        };
+        div()
+            .flex()
+            .items_end()
+            .flex_shrink_0()
+            .h(px(TAB_HEIGHT + 4.))
+            .bg(rgb(BAR_BG))
+            .child(bar)
+            .when(count > 1, |this| this.child(div().flex_shrink_0().h_full().flex().items_center().px_1().child(list)))
+            .into_any_element()
     }
 }
 

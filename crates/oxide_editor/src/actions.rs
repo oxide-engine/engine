@@ -26,6 +26,8 @@ actions!(
         TogglePlay,
         Stop,
         OpenPreferences,
+        ShowShortcuts,
+        ShowAbout,
         Quit,
         Duplicate,
         Delete,
@@ -58,6 +60,10 @@ actions!(
         ViewLit,
         ViewUnlit,
         ViewWireframe,
+        GraphAddNode,
+        GraphFrame,
+        GraphComment,
+        GraphNodePreview,
     ]
 );
 
@@ -102,6 +108,8 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("edit.select_all", "Select All", "Edit", Some("ctrl-a"), SelectAll),
     command!("edit.select_none", "Select None", "Edit", None, SelectNone),
     command!("edit.preferences", "Editor Preferences…", "Edit", None, OpenPreferences),
+    command!("help.shortcuts", "Keyboard Shortcuts", "Help", Some("f1"), ShowShortcuts),
+    command!("help.about", "About OxideEngine", "Help", None, ShowAbout),
     command!("add.empty", "Add Empty Actor", "Add", None, AddEmpty),
     command!("add.cube", "Add Cube", "Add", None, AddCube),
     command!("add.sphere", "Add Sphere", "Add", None, AddSphere),
@@ -130,6 +138,12 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("window.command_palette", "Command Palette", "Window", Some("ctrl-p"), CommandPalette),
     command!("window.output_log", "Output Log", "Window", Some("ctrl-space"), ToggleOutputLog),
     command!("window.reset_layout", "Reset Layout", "Window", None, ResetLayout),
+    // Editor dei materiali a grafo: valgono con il grafo a fuoco. Lì Undo,
+    // Redo, Copy, Paste, Duplicate, Delete, Select All e Save agiscono sul grafo.
+    command!("graph.add_node", "Material Graph: Add Node", "Material Graph", Some("tab"), GraphAddNode),
+    command!("graph.frame", "Material Graph: Frame Selection", "Material Graph", Some("f"), GraphFrame),
+    command!("graph.comment", "Material Graph: Add Comment", "Material Graph", Some("c"), GraphComment),
+    command!("graph.node_preview", "Material Graph: Toggle Node Preview", "Material Graph", Some("p"), GraphNodePreview),
 ];
 
 pub fn find(id: &str) -> Option<&'static CommandDef> {
@@ -226,16 +240,15 @@ pub fn init(cx: &mut App) {
     });
     cx.on_action(move |_: &Stop, cx| session(cx).update(cx, |session, cx| session.stop(cx)));
     cx.on_action(|_: &ResetLayout, cx| Workspace::global(cx).update(cx, |this, cx| this.reset_layout(cx)));
-    cx.on_action(|_: &Quit, cx| {
-        Workspace::global(cx).update(cx, |this, cx| this.save_now(cx));
-        cx.quit();
-    });
+    cx.on_action(|_: &Quit, cx| Workspace::global(cx).update(cx, |this, cx| this.request_quit(cx)));
     cx.on_action(|_: &OpenScene, cx| open_scene(cx));
     cx.on_action(|_: &OpenProject, cx| crate::project_browser::open(cx));
     cx.on_action(|_: &ImportAssets, cx| {
         crate::project::ProjectState::global(cx).update(cx, |state, cx| state.import_all(tr("File menu").to_string(), cx))
     });
     cx.on_action(|_: &OpenPreferences, cx| crate::preferences::open(cx));
+    cx.on_action(|_: &ShowShortcuts, cx| crate::help::open_shortcuts(cx));
+    cx.on_action(|_: &ShowAbout, cx| crate::help::open_about(cx));
     cx.on_action(|_: &SaveScene, cx| {
         let path = Session::global(cx).read(cx).scene_path.clone();
         match path {

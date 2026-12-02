@@ -276,11 +276,11 @@ pub fn foliage() -> MaterialGraph {
     let color = b.node("multiply", 60.0, -440.0);
     b.link(tint, "rgb", color, "a").link(shade, "out", color, "b").link(color, "out", out, "base_color");
 
-    // Vento: la base (y locale 0) resta ferma, la cima oscilla.
-    let local = b.node("local_position", -1240.0, 560.0);
+    // Vento: la base della foglia (V = 1 nelle UV) resta ferma, la cima oscilla.
+    let wind_uv = b.node("tex_coord", -1240.0, 560.0);
     let split = b.node("split", -980.0, 560.0);
-    b.link(local, "out", split, "value");
-    let anchor = b.node("saturate", -720.0, 600.0);
+    b.link(wind_uv, "uv", split, "value");
+    let anchor = b.node("one_minus", -720.0, 600.0);
     b.link(split, "y", anchor, "value");
     let direction = b.node("vector3_parameter", -720.0, 760.0);
     b.prop(direction, "name", text("Wind Direction")).prop(direction, "group", text("Wind")).prop(direction, "default", Value::Vec3([1.0, 0.0, 0.3]));

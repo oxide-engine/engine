@@ -121,7 +121,11 @@ impl OpenProject {
                     parent == folder
                 };
                 in_folder
-                    && kind.is_none_or(|kind| record.kind == kind)
+                    // Il filtro "Materials" mostra anche istanze e funzioni.
+                    && kind.is_none_or(|kind| {
+                        record.kind == kind
+                            || (kind == AssetKind::Material && matches!(record.kind, AssetKind::MaterialInstance | AssetKind::MaterialFunction))
+                    })
                     && (text.is_empty() || record.path.to_lowercase().contains(&text))
             })
             .collect();

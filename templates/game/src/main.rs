@@ -6,6 +6,7 @@
 use bevy::prelude::*;
 use oxide_runtime::{BaseColor, OxidePlugins, Shape};
 use oxide_runtime::audio::prelude::*;
+use oxide_runtime::renderer::material_graph::GraphMaterial;
 use oxide_runtime::renderer::materials::ShaderMaterial;
 use oxide_runtime::renderer::vfx::ParticleEffect;
 
@@ -44,11 +45,35 @@ fn setup(mut commands: Commands) {
         AudioEmitter { looping: true, volume_db: -12.0, max_distance: 12.0, ..AudioEmitter::new("audio/hum.wav") },
         Transform::from_xyz(0.0, 0.5, 0.0),
     ));
+    // I materiali a grafo del Content (`Content/materials/*.oxmat`): doppio
+    // click nel Content Browser per aprirli nell'editor a nodi; le modifiche
+    // si vedono subito qui. Il pavimento è pietra con albedo e normal map
+    // triplanari (niente UV).
     commands.spawn((
         Name::new("Ground"),
         Shape::Plane { size: Vec2::splat(8.0) },
-        BaseColor(Color::srgb(0.25, 0.27, 0.3)),
+        GraphMaterial::new("materials/stone.oxmat"),
         Transform::default(),
+    ));
+    // Lava emissiva animata, la sua istanza blu, un cristallo (funzione di
+    // materiale), acqua trasparente e una foglia ritagliata mossa dal vento.
+    let sphere = Shape::Sphere { radius: 0.45 };
+    commands.spawn((Name::new("Lava"), sphere, GraphMaterial::new("materials/lava.oxmat"), Transform::from_xyz(-2.4, 0.45, 1.2)));
+    commands.spawn((Name::new("Blue Lava"), sphere, GraphMaterial::new("materials/lava_blue.oxmatinst"), Transform::from_xyz(-1.3, 0.45, 1.9)));
+    commands.spawn((Name::new("Crystal"), sphere, GraphMaterial::new("materials/crystal.oxmat"), Transform::from_xyz(-0.2, 0.45, 2.3)));
+    commands.spawn((Name::new("Mossy Rock"), sphere, GraphMaterial::new("materials/stone_mossy.oxmatinst"), Transform::from_xyz(0.9, 0.45, 2.3)));
+    commands.spawn((
+        Name::new("Water"),
+        Shape::Plane { size: Vec2::splat(2.2) },
+        GraphMaterial::new("materials/water.oxmat"),
+        Transform::from_xyz(-2.4, 0.12, -1.6),
+    ));
+    commands.spawn((
+        Name::new("Leaf"),
+        Shape::Plane { size: Vec2::new(0.9, 1.4) },
+        GraphMaterial::new("materials/foliage.oxmat"),
+        // In piedi: la base (V = 1 nelle UV) resta ferma, la cima oscilla.
+        Transform::from_xyz(1.9, 0.7, 1.4).with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)),
     ));
     // Un falò: tre effetti di particelle del Content (`Content/effects/*.oxfx`).
     // Si modificano dal pannello Particles dell'editor o nel file, dal vivo.

@@ -84,9 +84,9 @@
         kind: "scalar_parameter",
         pos: (220.0, 360.0),
         props: {
-            "default": Float(0.5),
+            "default": Float(0.25),
             "group": Text("Waves"),
-            "max": Float(3.0),
+            "max": Float(1.0),
             "min": Float(0.0),
             "name": Text("Wave Strength"),
         },

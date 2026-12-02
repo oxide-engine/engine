@@ -69,22 +69,3 @@ pub fn logo() -> impl IntoElement {
         .child(gpui::img(mark).size(px(36.)))
 }
 
-/// La scheda del documento aperto (la scena), sotto i menu come in Unreal.
-pub fn document_tab(title: String) -> impl IntoElement {
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .h(px(ROW_HEIGHT - 2.))
-        .mt(px(2.))
-        .px_3()
-        .min_w(px(160.))
-        .rounded_t(px(4.))
-        .bg(rgb(ui::PANEL_BG))
-        .border_t_2()
-        // La scheda della scena aperta: icona e bordo nel colore delle scene.
-        .border_color(rgb(crate::icons::SCENE_COLOR))
-        .text_sm()
-        .child(crate::icons::icon("scene", crate::icons::SCENE_COLOR, 14.))
-        .child(title)
-}

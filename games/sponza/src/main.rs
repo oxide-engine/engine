@@ -41,8 +41,8 @@ struct Variant {
 
 const VARIANTS: [Variant; 3] = [
     Variant { key: KeyCode::Digit1, name: "Sponza", parts: &[MAIN] },
-    Variant { key: KeyCode::Digit2, name: "Sponza con le tende", parts: &[MAIN, CURTAINS] },
-    Variant { key: KeyCode::Digit3, name: "Sponza con le 10k candele", parts: &[MAIN, CANDLES] },
+    Variant { key: KeyCode::Digit2, name: "Sponza with curtains", parts: &[MAIN, CURTAINS] },
+    Variant { key: KeyCode::Digit3, name: "Sponza with 10k candles", parts: &[MAIN, CANDLES] },
 ];
 
 fn main() -> AppExit {
@@ -244,15 +244,15 @@ fn update_hud(
         *frames = 0;
     }
     let state = match selection.load_time {
-        Some(seconds) => format!("pronta in {seconds:.2} s"),
-        None => format!("caricamento... {:.1} s", selection.since.elapsed().as_secs_f32()),
+        Some(seconds) => format!("ready in {seconds:.2} s"),
+        None => format!("loading... {:.1} s", selection.since.elapsed().as_secs_f32()),
     };
     let mut lines = String::new();
     for (index, variant) in VARIANTS.iter().enumerate() {
         let marker = if index == selection.active { ">" } else { " " };
         lines.push_str(&format!("{marker} {}  {}\n", index + 1, variant.name));
     }
-    hud.0 = format!("{lines}{state}   {:.0} FPS\nWASD/QE, tasto destro per guardare", *shown);
+    hud.0 = format!("{lines}{state}   {:.0} FPS\nWASD/QE to move, hold right mouse button to look", *shown);
 }
 
 fn fly_camera(
