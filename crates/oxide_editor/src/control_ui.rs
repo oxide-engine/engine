@@ -100,6 +100,16 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
             state.update(cx, |state, cx| state.redo(cx)).map_err(|err| anyhow!(err))?;
             Ok(tree(&state, cx))
         })(),
+        methods::UI_SAVE => (|| {
+            let state = state(params, cx)?;
+            state.update(cx, |state, cx| state.save(cx)).map_err(|err| anyhow!(err))?;
+            Ok(tree(&state, cx))
+        })(),
+        methods::UI_REVERT => (|| {
+            let state = state(params, cx)?;
+            state.update(cx, |state, cx| state.revert(cx)).map_err(|err| anyhow!(err))?;
+            Ok(tree(&state, cx))
+        })(),
         methods::UI_PREVIEW => (|| {
             let state = state(params, cx)?;
             if let Some(language) = params.get("language") {
