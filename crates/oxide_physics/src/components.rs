@@ -226,12 +226,13 @@ fn sync_bodies(mut commands: Commands, bodies: Query<(Entity, &RigidBody, Has<Ch
         entity.remove::<(TransformInterpolation, TranslationInterpolation)>();
         // Il rendering gira a frequenza libera, la fisica a passo fisso: i
         // corpi che si muovono vengono interpolati fra gli ultimi due passi.
-        // Dei personaggi solo la posizione: l'orientamento è del gameplay.
+        // I personaggi no: con l'interpolazione attiva (app completa, cioè dopo
+        // `App::finish`) il controller di Rapier perde circa il 40% dello
+        // spostamento a ogni passo (6 m/s diventano ~3,7). Finché non si trova
+        // il punto esatto dell'interazione fra bevy_rapier e l'interpolazione
+        // si preferisce la velocità giusta alla fluidità.
         match (body, character) {
-            (RigidBody::Static, _) => {}
-            (_, true) => {
-                entity.insert(TranslationInterpolation);
-            }
+            (RigidBody::Static, _) | (_, true) => {}
             (_, false) => {
                 entity.insert(TransformInterpolation);
             }

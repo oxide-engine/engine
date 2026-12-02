@@ -239,8 +239,10 @@ Resta agganciato al suolo in discesa entro `snap_distance`. Applica gravità
 e salto. Spinge i corpi dinamici con una "massa" `push_mass` (80 kg di
 default). `CharacterState` dice se è a terra, la normale del suolo e la
 velocità effettiva. Sotto c'è il `KinematicCharacterController` di Rapier.
-L'interpolazione di un personaggio tocca solo la posizione, così
-l'orientamento resta del gameplay.
+I personaggi non sono interpolati: con l'interpolazione attiva nell'app
+completa (dopo `App::finish`) il controller perdeva circa il 40% dello
+spostamento (6 m/s diventavano ~3,7). Trovato e misurato dal gameplay
+framework; la causa esatta fra bevy_rapier e l'interpolazione resta da capire.
 
 ### Passo fisso e interpolazione
 
@@ -248,7 +250,13 @@ La fisica gira nel `FixedUpdate` di Bevy, 64 Hz di default. Il passo di Rapier
 segue `Time<Fixed>` anche se il gioco lo cambia. I corpi dinamici e cinematici
 hanno l'interpolazione di `bevy_transform_interpolation` fra gli ultimi due
 passi, quindi il rendering a frequenza libera è fluido. Un `Transform`
-cambiato in `Update` è un teletrasporto: non viene interpolato.
+cambiato in `Update` è un teletrasporto: non viene interpolato. Vale anche per
+i personaggi: il controller riparte dalla posizione nuova invece di riportarli
+dov'erano (nuova partita, rinascita, caricamento di un salvataggio).
+
+Attenzione nei test: `App::update` da solo non chiama `App::finish`, e
+l'interpolazione si completa lì. Per riprodurre il gioco vero, chiamare
+`app.finish(); app.cleanup();` prima del primo `update`.
 
 ### Scene e hot-restart
 

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 pub mod devloop;
 pub mod editing;
 pub mod editor_control;
+pub mod gameplay;
 
 /// Va incrementato a ogni modifica incompatibile dei messaggi.
 ///

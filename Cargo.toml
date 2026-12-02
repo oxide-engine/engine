@@ -10,7 +10,7 @@ publish = false
 
 [workspace.dependencies]
 # Bevy: fissato qui e solo qui. Possono dipenderne soltanto
-# oxide_runtime, oxide_remote, oxide_render e oxide_physics.
+# oxide_runtime, oxide_remote, oxide_render, oxide_physics e oxide_gameplay.
 bevy = "0.20.1"
 
 # GPUI: solo oxide_editor. La revisione è quella richiesta da gpui-component 0.12.
@@ -34,6 +34,7 @@ oxide_import = { path = "crates/oxide_import" }
 oxide_build = { path = "crates/oxide_build" }
 oxide_devloop = { path = "crates/oxide_devloop" }
 oxide_physics = { path = "crates/oxide_physics" }
+oxide_gameplay = { path = "crates/oxide_gameplay" }
 
 # Il nostro codice resta veloce da ricompilare, le dipendenze girano ottimizzate.
 [profile.dev]

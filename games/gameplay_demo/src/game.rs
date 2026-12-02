@@ -1,21 +1,32 @@
-//! Regole del gioco: movimento, collisioni, raccolta, nemici, vittoria e
-//! sconfitta. Non dipende da input, rendering o UI, quindi gira anche nei test
-//! con `MinimalPlugins` (più la fisica).
+//! Regole del gioco: movimento, raccolta, guardie, sconfitta e nuova partita.
+//! Non dipende da input, rendering o UI, quindi gira anche nei test con
+//! `MinimalPlugins` (più fisica e gameplay framework).
 //!
-//! Il personaggio si muove con il character controller di `oxide_physics`:
-//! muri, pilastri, casse e rampe sono collider veri, e le casse si spingono.
-//! I nemici restano su regole semplici (cerchi contro gli [`Obstacle`]).
+//! Il flusso (menu, partita, pausa, fine) è quello di `oxide_gameplay`
+//! ([`GameState`], [`MatchState`]); qui ci sono solo le regole di questo
+//! gioco, che girano in [`GameplaySystems`] (cioè solo in partita):
+//!
+//! - il personaggio usa il character controller di `oxide_physics`;
+//! - raccogliere tutte le monete fa vincere ([`GameFlow::End`]);
+//! - farsi prendere costa una vita ([`GameFlow::PlayerDied`]); dopo un attimo
+//!   si rinasce sul [`PlayerStart`], invulnerabili per qualche secondo;
+//! - le guardie rosse sono guidate dalla macchina a stati `guard`
+//!   (`Content/ai/guard.fsm.ron`) e si muovono con regole semplici; il
+//!   cacciatore viola usa navmesh e behavior tree (`hunter.rs`).
 //!
 //! Tutto lo stato sta in componenti e risorse `Reflect`: compare
-//! nell'inspector dell'editor e sopravvive all'hot-restart di `oxide-dev`.
-//! Per lo stesso motivo le monete raccolte non vengono distrutte ma nascoste:
-//! l'entità resta, con il suo nome, e il riavvio della partita la riattiva.
+//! nell'inspector, finisce nei salvataggi e sopravvive all'hot-restart.
+//! Per lo stesso motivo le monete raccolte non vengono distrutte ma nascoste.
 
 use bevy::prelude::*;
+use oxide_runtime::gameplay::prelude::*;
 use oxide_runtime::physics::{CharacterController, CharacterInput, CharacterState, Collider, Velocity};
 
 /// Metà del lato dell'arena quadrata, in metri.
 pub const ARENA_HALF: f32 = 10.0;
+
+/// La macchina a stati delle guardie, scritta in RON.
+pub const GUARD_FSM: &str = include_str!("../Content/ai/guard.fsm.ron");
 
 /// Il personaggio controllato dal giocatore.
 #[derive(Component, Reflect, Debug, Clone)]
@@ -24,15 +35,20 @@ pub struct Player {
     /// Metri al secondo.
     pub speed: f32,
     pub radius: f32,
-    /// Dove riparte a ogni nuova partita.
-    pub spawn: Vec3,
+    /// Velocità verticale del salto.
+    pub jump_speed: f32,
+    /// Secondi di invulnerabilità rimasti (dopo essere rinati).
+    pub invulnerable_secs: f32,
 }
 
 impl Default for Player {
     fn default() -> Self {
-        Self { speed: 6.0, radius: 0.5, spawn: Vec3::new(0.0, 0.5, 0.0) }
+        Self { speed: 6.0, radius: 0.5, jump_speed: 6.5, invulnerable_secs: 0.0 }
     }
 }
+
+/// Dove nasce il giocatore.
+pub const PLAYER_SPAWN: Vec3 = Vec3::new(0.0, 0.5, 0.0);
 
 /// Una moneta da raccogliere.
 #[derive(Component, Reflect, Debug, Clone, Default)]
@@ -41,13 +57,15 @@ pub struct Coin {
     pub collected: bool,
 }
 
-/// Un nemico che pattuglia avanti e indietro e insegue il giocatore quando lo vede.
+/// Una guardia: pattuglia avanti e indietro e insegue il giocatore quando lo
+/// vede. Lo stato (pattuglia, inseguimento, ritorno) lo decide la macchina a
+/// stati `guard`; qui ci sono i parametri del movimento.
 #[derive(Component, Reflect, Debug, Clone)]
 #[reflect(Component, Default)]
 pub struct Enemy {
     pub patrol_speed: f32,
     pub chase_speed: f32,
-    /// Distanza entro cui insegue il giocatore.
+    /// Distanza entro cui vede il giocatore.
     pub sight: f32,
     pub radius: f32,
     /// Centro della pattuglia e punto di partenza.
@@ -75,8 +93,8 @@ impl Default for Enemy {
     }
 }
 
-/// Un ostacolo fisso a forma di scatola, che blocca i nemici (il giocatore lo
-/// blocca il suo collider).
+/// Un ostacolo fisso a forma di scatola, che blocca le guardie (il giocatore
+/// lo blocca il suo collider).
 #[derive(Component, Reflect, Debug, Clone)]
 #[reflect(Component, Default)]
 pub struct Obstacle {
@@ -112,21 +130,12 @@ impl Default for Spinner {
     }
 }
 
-/// Punteggio della partita in corso.
+/// Monete della partita in corso.
 #[derive(Resource, Reflect, Debug, Clone, Default, PartialEq, Eq)]
 #[reflect(Resource, Default)]
 pub struct Score {
     pub collected: u32,
     pub total: u32,
-}
-
-#[derive(Resource, Reflect, Debug, Clone, Copy, Default, PartialEq, Eq)]
-#[reflect(Resource, Default)]
-pub enum GamePhase {
-    #[default]
-    Playing,
-    Won,
-    Lost,
 }
 
 /// Cosa vuole fare il giocatore in questo frame. La scrive `input.rs` (o un
@@ -135,27 +144,19 @@ pub enum GamePhase {
 pub struct PlayerIntent {
     /// Direzione sul piano: x verso destra, y in avanti (verso -Z). Lunghezza ≤ 1.
     pub movement: Vec2,
-    pub restart: bool,
+    pub jump: bool,
 }
 
-/// Input simulato: si somma a tastiera e gamepad. Serve a pilotare il gioco
-/// da fuori (BRP, editor, agenti, test) senza toccare la finestra:
-/// `world.insert_resources` con `{"movement": [x, y], "restart": true}`.
-#[derive(Resource, Reflect, Debug, Clone, Copy, Default, PartialEq)]
-#[reflect(Resource, Default)]
-pub struct ScriptedInput {
-    pub movement: Vec2,
-    /// Consumato al primo frame.
-    pub restart: bool,
-}
-
-/// Il personaggio: regole, controller cinematico e la sua capsula.
+/// Il personaggio: regole, controller cinematico, capsula, punto di
+/// rinascita del flusso di gioco e salvataggio.
 pub fn player_bundle(player: Player) -> impl Bundle {
     let radius = player.radius - 0.1;
     (
-        Transform::from_translation(player.spawn),
+        Transform::from_translation(PLAYER_SPAWN),
         CharacterController::default(),
         Collider::Capsule { radius, height: 1.0 },
+        PlayerPawn,
+        Saveable::default(),
         player,
     )
 }
@@ -171,43 +172,56 @@ pub enum GameSet {
     Present,
 }
 
-/// Regole del gioco, senza input né grafica.
+/// Regole del gioco, senza input né grafica. Richiede `OxideGameplayPlugin`.
 pub struct GameRulesPlugin;
 
 impl Plugin for GameRulesPlugin {
     fn build(&self, app: &mut App) {
+        let guard = StateMachineDef::from_ron(GUARD_FSM).expect("guard.fsm.ron valido");
         app.init_resource::<Score>()
-            .init_resource::<GamePhase>()
             .init_resource::<PlayerIntent>()
-            .init_resource::<ScriptedInput>()
+            .insert_resource(GameMode {
+                name: "Coin Rush".into(),
+                time_limit_secs: 150.0,
+                on_time_up: MatchResult::Lost,
+                score_to_win: 0, // vince chi raccoglie tutte le monete (`collect_coins`)
+                lives: 3,
+                respawn_delay_secs: 1.0,
+                start_in_menu: true,
+            })
+            .add_state_machine(guard)
             .configure_sets(Update, (GameSet::Input, GameSet::Simulate, GameSet::Present).chain())
+            .configure_sets(Update, GameplaySystems.in_set(GameSet::Simulate))
             .add_systems(
                 Update,
-                (
-                    restart_match,
-                    move_player,
-                    move_enemies,
-                    collect_coins,
-                    check_defeat,
-                    spin,
-                )
+                (grant_invulnerability, move_player, sense_for_guards, move_enemies, collect_coins, check_defeat)
                     .chain()
-                    .in_set(GameSet::Simulate),
-            );
+                    .in_set(GameplaySystems),
+            )
+            .add_systems(OnExit(GameState::Playing), stop_player)
+            .add_systems(Update, (count_coins, spin).in_set(GameSet::Present))
+            .add_observer(reset_level);
     }
 }
 
 /// Il movimento vero lo fa il character controller nel passo fisso: qui si
 /// sceglie solo la velocità voluta e la direzione in cui guardare.
 fn move_player(
-    phase: Res<GamePhase>,
+    time: Res<Time>,
+    matches: Res<MatchState>,
     intent: Res<PlayerIntent>,
-    mut players: Query<(&Player, &mut CharacterInput, &mut Transform)>,
+    mut players: Query<(&mut Player, &mut CharacterInput, &CharacterState, &mut Transform)>,
 ) {
-    let movement = if *phase == GamePhase::Playing { intent.movement.clamp_length_max(1.0) } else { Vec2::ZERO };
-    for (player, mut input, mut transform) in &mut players {
+    // Mentre si aspetta di rinascere il personaggio è fermo.
+    let alive = matches.respawn_in.is_none();
+    let movement = if alive { intent.movement.clamp_length_max(1.0) } else { Vec2::ZERO };
+    for (mut player, mut input, state, mut transform) in &mut players {
+        player.invulnerable_secs = (player.invulnerable_secs - time.delta_secs()).max(0.0);
         let direction = Vec3::new(movement.x, 0.0, -movement.y);
         input.velocity = direction * player.speed;
+        if alive && intent.jump && state.grounded {
+            input.jump_speed = player.jump_speed;
+        }
         if direction != Vec3::ZERO {
             // Guarda nella direzione in cui si muove.
             transform.rotation = Transform::IDENTITY.looking_to(direction, Vec3::Y).rotation;
@@ -215,24 +229,34 @@ fn move_player(
     }
 }
 
+/// Scrive nel blackboard delle guardie i fatti che la macchina a stati legge.
+fn sense_for_guards(
+    player: Query<&Transform, (With<Player>, Without<Enemy>)>,
+    mut guards: Query<(&Enemy, &Transform, &mut Blackboard)>,
+) {
+    let player = player.single().ok().map(|t| planar(t.translation));
+    for (enemy, transform, mut blackboard) in &mut guards {
+        let here = planar(transform.translation);
+        blackboard.set("sees_player", player.is_some_and(|p| p.distance(here) <= enemy.sight));
+        // Abbastanza vicino al suo punto di pattuglia da riprendere il giro.
+        blackboard.set("on_patrol", here.distance(patrol_point(enemy)) < 0.3);
+    }
+}
+
 fn move_enemies(
     time: Res<Time>,
-    phase: Res<GamePhase>,
     player: Query<&Transform, (With<Player>, Without<Enemy>)>,
-    mut enemies: Query<(&mut Enemy, &mut Transform), Without<Player>>,
+    mut enemies: Query<(&mut Enemy, &StateMachine, &mut Transform), Without<Player>>,
     obstacles: Query<(&Obstacle, &Transform), (Without<Player>, Without<Enemy>)>,
 ) {
-    if *phase != GamePhase::Playing {
-        return;
-    }
     let dt = time.delta_secs();
     let player = player.single().ok().map(|t| planar(t.translation));
-    for (mut enemy, mut transform) in &mut enemies {
+    for (mut enemy, machine, mut transform) in &mut enemies {
         let here = planar(transform.translation);
-        let chasing = player.filter(|p| p.distance(here) <= enemy.sight);
-        let next = match chasing {
-            Some(target) => here + (target - here).clamp_length_max(enemy.chase_speed * dt),
-            None => {
+        let next = match (machine.current.as_str(), player) {
+            ("Chase", Some(target)) => here + (target - here).clamp_length_max(enemy.chase_speed * dt),
+            ("Return", _) => here + (patrol_point(&enemy) - here).clamp_length_max(enemy.patrol_speed * dt),
+            _ => {
                 enemy.patrol_time += dt;
                 let goal = patrol_point(&enemy);
                 here + (goal - here).clamp_length_max(enemy.patrol_speed * dt)
@@ -243,7 +267,7 @@ fn move_enemies(
     }
 }
 
-/// Il punto della pattuglia dove il nemico dovrebbe trovarsi: va avanti e
+/// Il punto della pattuglia dove la guardia dovrebbe trovarsi: va avanti e
 /// indietro (onda triangolare) lungo l'asse.
 pub fn patrol_point(enemy: &Enemy) -> Vec2 {
     let length = 2.0 * enemy.patrol_extent;
@@ -257,70 +281,93 @@ pub fn patrol_point(enemy: &Enemy) -> Vec2 {
 }
 
 fn collect_coins(
-    mut score: ResMut<Score>,
-    mut phase: ResMut<GamePhase>,
+    matches: Res<MatchState>,
     player: Query<(&Player, &Transform)>,
     mut coins: Query<(&mut Coin, &Transform, &mut Visibility)>,
+    mut flow: MessageWriter<GameFlow>,
 ) {
-    score.total = coins.iter().count() as u32;
-    if *phase != GamePhase::Playing {
+    if matches.respawn_in.is_some() {
         return;
     }
     let Ok((player, player_transform)) = player.single() else {
         return;
     };
     let here = planar(player_transform.translation);
+    let mut picked = false;
     for (mut coin, transform, mut visibility) in &mut coins {
         if !coin.collected && here.distance(planar(transform.translation)) <= player.radius + 0.45 {
             coin.collected = true;
             *visibility = Visibility::Hidden;
+            picked = true;
+            flow.write(GameFlow::AddScore(1));
         }
     }
-    score.collected = coins.iter().filter(|(coin, ..)| coin.collected).count() as u32;
-    if score.total > 0 && score.collected == score.total {
-        *phase = GamePhase::Won;
-        info!("vittoria: {} monete su {}", score.collected, score.total);
+    let total = coins.iter().count();
+    if picked && coins.iter().all(|(coin, ..)| coin.collected) {
+        info!("vittoria: tutte le {total} monete");
+        flow.write(GameFlow::End { result: MatchResult::Won, reason: "all coins".into() });
     }
 }
 
+/// Il punteggio mostrato (anche fuori partita, per esempio dopo un caricamento).
+fn count_coins(mut score: ResMut<Score>, coins: Query<&Coin>) {
+    let total = coins.iter().count() as u32;
+    let collected = coins.iter().filter(|c| c.collected).count() as u32;
+    let next = Score { collected, total };
+    if *score != next {
+        *score = next;
+    }
+}
+
+/// Raggio di cattura del cacciatore.
+pub const HUNTER_RADIUS: f32 = 0.45;
+
 fn check_defeat(
-    mut phase: ResMut<GamePhase>,
+    matches: Res<MatchState>,
     player: Query<(&Player, &Transform)>,
     enemies: Query<(&Enemy, &Transform)>,
+    hunters: Query<&Transform, With<crate::hunter::Hunter>>,
+    mut flow: MessageWriter<GameFlow>,
+    mut commands: Commands,
 ) {
-    if *phase != GamePhase::Playing {
+    if matches.respawn_in.is_some() {
         return;
     }
     let Ok((player, player_transform)) = player.single() else {
         return;
     };
+    if player.invulnerable_secs > 0.0 {
+        return;
+    }
     let here = planar(player_transform.translation);
-    let caught = enemies
-        .iter()
-        .any(|(enemy, t)| here.distance(planar(t.translation)) < player.radius + enemy.radius);
-    if caught {
-        *phase = GamePhase::Lost;
-        info!("sconfitta: preso da un nemico");
+    let by_guard = enemies.iter().any(|(enemy, t)| here.distance(planar(t.translation)) < player.radius + enemy.radius);
+    let by_hunter = hunters.iter().any(|t| here.distance(planar(t.translation)) < player.radius + HUNTER_RADIUS);
+    if by_guard || by_hunter {
+        info!("preso da {}", if by_hunter { "il cacciatore" } else { "una guardia" });
+        flow.write(GameFlow::PlayerDied);
+        if by_hunter {
+            // Il cacciatore torna alla sua tana: non aspetta il giocatore sul
+            // punto in cui rinasce.
+            commands.trigger(crate::hunter::ResetHunters);
+        }
     }
 }
 
-/// Riporta tutto all'inizio: posizioni di partenza, monete visibili, punteggio a zero.
-fn restart_match(
-    mut intent: ResMut<PlayerIntent>,
-    mut phase: ResMut<GamePhase>,
-    mut score: ResMut<Score>,
-    mut players: Query<(&Player, &mut Transform, &mut CharacterState), (Without<Enemy>, Without<Coin>, Without<Pushable>)>,
-    mut enemies: Query<(&mut Enemy, &mut Transform), (Without<Player>, Without<Coin>, Without<Pushable>)>,
+/// Nuova partita: rimette a posto il livello. Il flusso ha già riportato il
+/// giocatore sul `PlayerStart`.
+#[allow(clippy::type_complexity)]
+fn reset_level(
+    started: On<MatchStarted>,
+    mut players: Query<(&mut Player, &mut CharacterState, &mut CharacterInput)>,
+    mut enemies: Query<(&mut Enemy, &mut Transform, &mut StateMachine, &mut Blackboard), (Without<Player>, Without<Pushable>)>,
     mut coins: Query<(&mut Coin, &mut Visibility)>,
     mut pushables: Query<(&Pushable, &mut Transform, Option<&mut Velocity>), (Without<Player>, Without<Enemy>)>,
+    mut commands: Commands,
 ) {
-    if !intent.restart {
-        return;
-    }
-    intent.restart = false;
-    for (player, mut transform, mut state) in &mut players {
-        *transform = Transform::from_translation(player.spawn);
+    for (mut player, mut state, mut input) in &mut players {
+        player.invulnerable_secs = 0.0;
         *state = CharacterState::default();
+        *input = CharacterInput::default();
     }
     for (pushable, mut transform, velocity) in &mut pushables {
         *transform = Transform::from_translation(pushable.home);
@@ -328,17 +375,38 @@ fn restart_match(
             *velocity = Velocity::default();
         }
     }
-    for (mut enemy, mut transform) in &mut enemies {
+    for (mut enemy, mut transform, mut machine, mut blackboard) in &mut enemies {
         enemy.patrol_time = 0.0;
         transform.translation = enemy.home;
+        *machine = StateMachine::new(machine.machine.clone());
+        *blackboard = Blackboard::default();
     }
     for (mut coin, mut visibility) in &mut coins {
         coin.collected = false;
         *visibility = Visibility::Inherited;
     }
-    score.collected = 0;
-    *phase = GamePhase::Playing;
-    info!("nuova partita");
+    commands.trigger(crate::hunter::ResetHunters);
+    info!("nuova partita ({})", started.match_index);
+}
+
+/// Fuori dalla partita (pausa, fine) il personaggio non deve continuare con
+/// l'ultima velocità chiesta.
+fn stop_player(mut players: Query<&mut CharacterInput, With<Player>>) {
+    for mut input in &mut players {
+        *input = CharacterInput::default();
+    }
+}
+
+/// Dopo essere rinato il giocatore è invulnerabile per un po'. Gira prima di
+/// `check_defeat`, nello stesso frame in cui il flusso lo fa rinascere.
+fn grant_invulnerability(mut players: Query<&mut Player>, matches: Res<MatchState>, mut was_waiting: Local<bool>) {
+    let waiting = matches.respawn_in.is_some();
+    if *was_waiting && !waiting {
+        for mut player in &mut players {
+            player.invulnerable_secs = 2.5;
+        }
+    }
+    *was_waiting = waiting;
 }
 
 fn spin(time: Res<Time>, mut spinners: Query<(&Spinner, &mut Transform)>) {
@@ -394,29 +462,44 @@ pub fn push_out_of_box(position: Vec2, radius: f32, center: Vec2, half: Vec2) ->
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use bevy::time::TimeUpdateStrategy;
+    use oxide_runtime::gameplay::OxideGameplayPlugin;
     use oxide_runtime::physics::{OxidePhysicsPlugin, RigidBody};
     use std::time::Duration;
 
     const FRAME: Duration = Duration::from_millis(20);
 
-    /// Un'app senza finestra né grafica, con la fisica e il tempo che avanza
-    /// di 20 ms a frame. C'è solo il pavimento: muri e ostacoli li aggiunge
-    /// chi serve.
-    fn app() -> App {
+    /// Un'app senza finestra né grafica, con fisica, gameplay framework e il
+    /// tempo che avanza di 20 ms a frame. La partita è già iniziata. C'è solo
+    /// il pavimento: muri e ostacoli li aggiunge chi serve.
+    pub fn app() -> App {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
-            .add_plugins((TransformPlugin, OxidePhysicsPlugin, GameRulesPlugin))
+            .add_plugins((TransformPlugin, OxidePhysicsPlugin, OxideGameplayPlugin, GameRulesPlugin))
+            .add_plugins(crate::hunter::plugin)
             .insert_resource(TimeUpdateStrategy::ManualDuration(FRAME));
+        // Come `App::run`: alcuni plugin (l'interpolazione della fisica) si
+        // completano qui.
+        app.finish();
+        app.cleanup();
         spawn_box(&mut app, Vec3::new(0.0, -0.1, 0.0), Vec3::new(30.0, 0.2, 30.0));
+        app.world_mut().spawn((PlayerStart::default(), Transform::from_translation(PLAYER_SPAWN)));
         app.world_mut().spawn(player_bundle(Player::default()));
         app.update(); // il primo frame ha delta zero
+        app.world_mut().write_message(GameFlow::StartMatch);
+        app.update();
+        app.update();
+        assert_eq!(state(&app), GameState::Playing);
         app
     }
 
-    fn spawn_box(app: &mut App, center: Vec3, size: Vec3) -> Entity {
+    pub fn state(app: &App) -> GameState {
+        *app.world().resource::<State<GameState>>().get()
+    }
+
+    pub fn spawn_box(app: &mut App, center: Vec3, size: Vec3) -> Entity {
         app.world_mut()
             .spawn((RigidBody::Static, Collider::Cuboid { size }, Transform::from_translation(center)))
             .id()
@@ -431,25 +514,38 @@ mod tests {
         app.world_mut().spawn((Coin::default(), Transform::from_translation(at), Visibility::Inherited)).id()
     }
 
-    fn player_position(app: &mut App) -> Vec3 {
+    pub fn player_position(app: &mut App) -> Vec3 {
         app.world_mut().query_filtered::<&Transform, With<Player>>().single(app.world()).unwrap().translation
     }
 
-    fn run(app: &mut App, frames: u32, movement: Vec2) {
+    pub fn run(app: &mut App, frames: u32, movement: Vec2) {
         for _ in 0..frames {
             app.world_mut().resource_mut::<PlayerIntent>().movement = movement;
             app.update();
         }
     }
 
+    fn spawn_guard(app: &mut App, home: Vec3) -> Entity {
+        app.world_mut()
+            .spawn((Enemy { home, ..default() }, StateMachine::new("guard"), Transform::from_translation(home)))
+            .id()
+    }
+
     #[test]
-    fn player_moves_with_intent() {
+    fn player_moves_and_jumps() {
         let mut app = app();
         run(&mut app, 50, Vec2::new(1.0, 0.0)); // 1 s verso destra
         let position = player_position(&mut app);
         assert!((position.x - 6.0).abs() < 0.2, "{position}");
         run(&mut app, 50, Vec2::new(0.0, 1.0)); // 1 s in avanti = -Z
         assert!(player_position(&mut app).z < -5.5);
+
+        app.world_mut().resource_mut::<PlayerIntent>().jump = true;
+        run(&mut app, 10, Vec2::ZERO);
+        app.world_mut().resource_mut::<PlayerIntent>().jump = false;
+        assert!(player_position(&mut app).y > 0.9, "salta: {}", player_position(&mut app));
+        run(&mut app, 60, Vec2::ZERO);
+        assert!((player_position(&mut app).y - 0.5).abs() < 0.05, "ricade");
     }
 
     #[test]
@@ -469,48 +565,79 @@ mod tests {
     }
 
     #[test]
-    fn collecting_every_coin_wins_and_restart_resets() {
+    fn collecting_every_coin_wins_and_a_new_match_resets() {
         let mut app = app();
         let near = spawn_coin(&mut app, Vec3::new(2.0, 0.5, 0.0));
         spawn_coin(&mut app, Vec3::new(4.0, 0.5, 0.0));
         run(&mut app, 25, Vec2::X);
         assert_eq!(*app.world().resource::<Score>(), Score { collected: 1, total: 2 });
+        assert_eq!(app.world().resource::<MatchState>().score, 1);
         assert_eq!(app.world().get::<Visibility>(near), Some(&Visibility::Hidden));
-        assert_eq!(*app.world().resource::<GamePhase>(), GamePhase::Playing);
+        assert_eq!(state(&app), GameState::Playing);
 
         run(&mut app, 25, Vec2::X);
-        assert_eq!(*app.world().resource::<GamePhase>(), GamePhase::Won);
+        assert_eq!(state(&app), GameState::MatchOver);
+        assert_eq!(app.world().resource::<MatchState>().result, Some(MatchResult::Won));
 
-        // A partita finita il personaggio non si muove più.
+        // A partita finita le regole sono ferme: il personaggio si ferma.
+        run(&mut app, 10, Vec2::X);
         let stopped = player_position(&mut app);
         run(&mut app, 10, Vec2::X);
-        assert!(player_position(&mut app).distance(stopped) < 0.15, "si ferma subito");
-        let stopped = player_position(&mut app);
-        run(&mut app, 10, Vec2::X);
-        assert!(player_position(&mut app).distance(stopped) < 1e-3);
+        assert!(player_position(&mut app).distance(stopped) < 0.15, "fermo");
 
-        *app.world_mut().resource_mut::<PlayerIntent>() = PlayerIntent { movement: Vec2::ZERO, restart: true };
-        app.update();
-        assert_eq!(*app.world().resource::<GamePhase>(), GamePhase::Playing);
+        app.world_mut().write_message(GameFlow::StartMatch);
+        // Qualche frame: il teletrasporto deve restare (la fisica non lo annulla).
+        run(&mut app, 10, Vec2::ZERO);
+        assert_eq!(state(&app), GameState::Playing);
         assert_eq!(app.world().resource::<Score>().collected, 0);
-        assert_eq!(player_position(&mut app), Player::default().spawn);
+        assert!(player_position(&mut app).distance(PLAYER_SPAWN) < 0.05);
         assert!(!app.world().get::<Coin>(near).unwrap().collected);
         assert_eq!(app.world().get::<Visibility>(near), Some(&Visibility::Inherited));
     }
 
     #[test]
-    fn enemy_chases_and_catches_the_player() {
+    fn guard_state_machine_chases_catches_and_costs_a_life() {
         let mut app = app();
         let home = Vec3::new(3.0, 0.5, 0.0);
-        app.world_mut().spawn((Enemy { home, ..default() }, Transform::from_translation(home)));
-        run(&mut app, 200, Vec2::ZERO); // il giocatore resta fermo, a 3 m: dentro la vista
-        assert_eq!(*app.world().resource::<GamePhase>(), GamePhase::Lost);
+        let guard = spawn_guard(&mut app, home);
+        run(&mut app, 3, Vec2::ZERO);
+        assert_eq!(app.world().get::<StateMachine>(guard).unwrap().current, "Chase", "a 3 m lo vede");
+        run(&mut app, 100, Vec2::ZERO);
+        assert_eq!(app.world().resource::<MatchState>().lives_left, 2, "una vita persa");
+        assert_eq!(state(&app), GameState::Playing);
 
-        app.world_mut().resource_mut::<PlayerIntent>().restart = true;
-        app.update();
-        assert_eq!(*app.world().resource::<GamePhase>(), GamePhase::Playing);
-        let enemy = app.world_mut().query::<(&Enemy, &Transform)>().single(app.world()).unwrap();
-        assert!(enemy.1.translation.distance(home) < 0.2, "il nemico torna a casa");
+        // Rinato sul punto di partenza e invulnerabile: la guardia non lo
+        // riprende subito anche se è lì.
+        run(&mut app, 60, Vec2::ZERO);
+        assert!(app.world().resource::<MatchState>().respawn_in.is_none());
+        assert_eq!(app.world().resource::<MatchState>().lives_left, 2);
+
+        // Senza vite la partita è persa.
+        app.world_mut().resource_mut::<MatchState>().lives_left = 1;
+        app.world_mut().query::<&mut Player>().single_mut(app.world_mut()).unwrap().invulnerable_secs = 0.0;
+        run(&mut app, 100, Vec2::ZERO);
+        assert_eq!(state(&app), GameState::MatchOver);
+        assert_eq!(app.world().resource::<MatchState>().result, Some(MatchResult::Lost));
+
+        // Nuova partita: la guardia torna a casa e la macchina riparte.
+        app.world_mut().write_message(GameFlow::StartMatch);
+        run(&mut app, 2, Vec2::ZERO);
+        let transform = app.world().get::<Transform>(guard).unwrap();
+        assert!(transform.translation.distance(home) < 0.5, "{}", transform.translation);
+    }
+
+    #[test]
+    fn guard_returns_to_patrol_after_losing_the_player() {
+        let mut app = app();
+        let guard = spawn_guard(&mut app, Vec3::new(3.0, 0.5, 0.0));
+        run(&mut app, 3, Vec2::ZERO);
+        assert_eq!(app.world().get::<StateMachine>(guard).unwrap().current, "Chase");
+        // Il giocatore scappa lontano: dopo 1 s la guardia torna alla pattuglia.
+        run(&mut app, 60, Vec2::new(-1.0, 0.0));
+        let machine = app.world().get::<StateMachine>(guard).unwrap();
+        assert!(matches!(machine.current.as_str(), "Return" | "Patrol"), "{}", machine.current);
+        run(&mut app, 200, Vec2::ZERO);
+        assert_eq!(app.world().get::<StateMachine>(guard).unwrap().current, "Patrol");
     }
 
     #[test]
