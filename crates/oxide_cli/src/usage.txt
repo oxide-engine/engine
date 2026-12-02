@@ -3,6 +3,7 @@ oxide scan    [--project <cartella>]
 oxide import  [--project <cartella>] [--force] [--quality ultrafast|veryfast|fast|basic|slow|veryslow]
 oxide assets  [--project <cartella>] [--json]
 oxide deps <percorso in Content> [--project <cartella>]
+oxide facet <glTF in Content> [--project <cartella>]
 oxide pack    [--project <cartella>] [--out <file.oxpak>]
 oxide package [--project <cartella>] [--game <cartella o Cargo.toml>] [--no-zip]
 oxide editor launch [--project <cartella> | --game <exe>]  |  oxide editor wait  |  oxide editor help

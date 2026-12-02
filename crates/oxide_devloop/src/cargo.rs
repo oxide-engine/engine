@@ -29,11 +29,12 @@ impl Project {
         let metadata = Command::new("cargo")
             .args(["metadata", "--no-deps", "--format-version", "1", "--manifest-path"])
             .arg(&manifest)
-            .stderr(Stdio::inherit())
             .output()
             .context("impossibile eseguire cargo metadata")?;
         if !metadata.status.success() {
-            bail!("cargo metadata è fallito per {}", manifest.display());
+            // Senza console (editor) lo stderr ereditato andrebbe perso: lo riportiamo nell'errore.
+            let stderr = String::from_utf8_lossy(&metadata.stderr);
+            bail!("cargo metadata è fallito per {}: {}", manifest.display(), stderr.trim());
         }
         let metadata: Value = serde_json::from_slice(&metadata.stdout)?;
         let path = |key: &str| metadata.get(key).and_then(Value::as_str).map(PathBuf::from);

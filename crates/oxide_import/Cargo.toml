@@ -15,3 +15,4 @@ ctt = "0.5"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "hdr", "rayon"] }
 rayon = "1"
 blake3 = "1"
+oxide_render.workspace = true

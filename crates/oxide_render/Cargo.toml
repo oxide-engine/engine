@@ -7,12 +7,23 @@ publish.workspace = true
 
 [features]
 default = ["bevy"]
-# Plugin, passate GPU e shader. Senza, restano solo i nuclei CPU (`patina::core`,
-# e in futuro `facet::core`) che usa anche la pipeline degli asset.
+# Plugin, passate GPU e shader. Senza questa feature restano solo i nuclei CPU
+# (`facet::core`, `patina::core`: builder, formato, riferimenti CPU), usati da
+# oxide_import, CLI ed editor che non linkano Bevy.
 bevy = ["dep:bevy", "dep:oxide_protocol"]
 
 [dependencies]
 bevy = { workspace = true, optional = true }
 oxide_protocol = { workspace = true, optional = true }
+# Stessa versione di glam usata da Bevy 0.20.
+glam = "0.33"
+bytemuck = { version = "1", features = ["derive", "extern_crate_alloc"] }
+# meshoptimizer 1.3: cluster, semplificazione con vertici bloccati,
+# partizione dei cluster in gruppi.
+meshopt = "=0.7.0"
 rayon = "1"
-bytemuck = { version = "1", features = ["derive"] }
+thiserror = "2"
+
+[[example]]
+name = "facet_probe"
+required-features = ["bevy"]

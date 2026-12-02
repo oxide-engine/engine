@@ -138,7 +138,61 @@ impl Plugin for ProjectAssetsPlugin {
             AssetSourceBuilder::new(move || Box::new(ManifestReader { backend: backend.clone() })),
         );
         app.insert_resource(ProjectAssets { backend: self.backend.clone(), versions: Default::default() });
+        #[cfg(feature = "render")]
+        app.insert_resource(facet_sources(&self.backend)).insert_resource(oxide_render::facet::FacetPageSource(
+            std::sync::Arc::new(ProjectPageReader { backend: self.backend.clone() }),
+        ));
     }
+}
+
+/// Letture a intervalli per le pagine di streaming di Facet: dal blob nella
+/// cartella dei processati o dalla voce dell'`.oxpak`, senza caricare il file.
+#[cfg(feature = "render")]
+struct ProjectPageReader {
+    backend: Backend,
+}
+
+#[cfg(feature = "render")]
+impl oxide_render::facet::FacetPageReader for ProjectPageReader {
+    fn read_range(&self, path: &str, offset: u64, len: u64) -> std::io::Result<Vec<u8>> {
+        let logical = strip_version(path);
+        let not_found = || std::io::Error::new(std::io::ErrorKind::NotFound, logical.to_owned());
+        match &self.backend {
+            Backend::Loose { imported, manifest } => {
+                let blob = {
+                    let manifest = manifest.read().map_err(|_| std::io::Error::other("manifest"))?;
+                    manifest.get(logical).ok_or_else(not_found)?.blob.clone()
+                };
+                let file = std::fs::File::open(imported.join(blob))?;
+                let mut bytes = vec![0; len as usize];
+                let mut done = 0;
+                while done < bytes.len() {
+                    let n = std::os::windows::fs::FileExt::seek_read(&file, &mut bytes[done..], offset + done as u64)?;
+                    if n == 0 {
+                        return Err(std::io::ErrorKind::UnexpectedEof.into());
+                    }
+                    done += n;
+                }
+                Ok(bytes)
+            }
+            Backend::Pack(pack) => pack.read_range(pack.get(logical).ok_or_else(not_found)?, offset, len),
+        }
+    }
+}
+
+/// glTF che l'import ha convertito anche in geometria virtualizzata: le loro
+/// primitive le disegna Facet.
+#[cfg(feature = "render")]
+fn facet_sources(backend: &Backend) -> oxide_render::facet::FacetSources {
+    let paths: Vec<String> = match backend {
+        Backend::Loose { manifest, .. } => {
+            manifest.read().map(|m| m.entries.keys().cloned().collect()).unwrap_or_default()
+        }
+        Backend::Pack(pack) => pack.index().entries.keys().cloned().collect(),
+    };
+    oxide_render::facet::FacetSources(
+        paths.iter().filter_map(|p| p.strip_suffix(".facet")).map(str::to_owned).collect(),
+    )
 }
 
 /// Mette `plugin` al posto del `ProjectAssetsPlugin` che `OxidePlugins` può
