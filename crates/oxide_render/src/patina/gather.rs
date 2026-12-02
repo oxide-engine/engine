@@ -100,7 +100,7 @@ impl GatherTextures {
 }
 
 #[derive(Resource)]
-struct GatherPipelines {
+pub(super) struct GatherPipelines {
     layout: BindGroupLayoutDescriptor,
     place: CachedComputePipelineId,
     trace: CachedComputePipelineId,
@@ -352,7 +352,7 @@ fn prepare_gather(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn patina_gather(
+pub(super) fn patina_gather(
     view: ViewQuery<(
         &ViewPrepassTextures,
         &ViewUniformOffset,
