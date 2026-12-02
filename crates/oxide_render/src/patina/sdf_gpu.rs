@@ -465,19 +465,7 @@ impl SdfGpu {
                 }
             }
         }
-        for (i, slot) in slots.iter().enumerate() {
-            let origin = Origin3d {
-                x: (slot % ATLAS_BRICKS[0]) * BRICK_SIZE,
-                y: ((slot / ATLAS_BRICKS[0]) % ATLAS_BRICKS[1]) * BRICK_SIZE,
-                z: (slot / (ATLAS_BRICKS[0] * ATLAS_BRICKS[1])) * BRICK_SIZE,
-            };
-            queue.write_texture(
-                TexelCopyTextureInfo { texture: &atlas, mip_level: 0, origin, aspect: TextureAspect::All },
-                &sdf.brick_data[i * 512..(i + 1) * 512],
-                TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(BRICK_SIZE), rows_per_image: Some(BRICK_SIZE) },
-                Extent3d { width: BRICK_SIZE, height: BRICK_SIZE, depth_or_array_layers: BRICK_SIZE },
-            );
-        }
+        upload_bricks(queue, &atlas, &slots, &sdf.brick_data);
         let offset = self.indirection.len() as u32;
         self.indirection.extend(sdf.indirection.iter().map(|&local| {
             if local == u32::MAX { u32::MAX } else { slots[local as usize] }
@@ -511,6 +499,57 @@ impl SdfGpu {
     }
 }
 
+/// Copia i brick nell'atlas: i brick con slot consecutivi nella stessa riga
+/// dell'atlas diventano una sola copia. Un `write_texture` per brick (512 byte)
+/// con Sponza erano decine di migliaia di copie in un frame; con il validation
+/// layer delle build debug il frame durava minuti.
+fn upload_bricks(queue: &RenderQueue, atlas: &Texture, slots: &[u32], data: &[u8]) {
+    const BRICK_BYTES: usize = (BRICK_SIZE * BRICK_SIZE * BRICK_SIZE) as usize;
+    let side = BRICK_SIZE as usize;
+    let mut start = 0;
+    while start < slots.len() {
+        let row = slots[start] / ATLAS_BRICKS[0];
+        let mut end = start + 1;
+        while end < slots.len() && slots[end] == slots[end - 1] + 1 && slots[end] / ATLAS_BRICKS[0] == row {
+            end += 1;
+        }
+        let run = end - start;
+        // Da [brick][z][y][x] a [z][y][brick][x].
+        let mut packed = vec![0u8; run * BRICK_BYTES];
+        for b in 0..run {
+            let brick = &data[(start + b) * BRICK_BYTES..(start + b + 1) * BRICK_BYTES];
+            for z in 0..side {
+                for y in 0..side {
+                    let source = (z * side + y) * side;
+                    let target = (z * side + y) * side * run + b * side;
+                    packed[target..target + side].copy_from_slice(&brick[source..source + side]);
+                }
+            }
+        }
+        let slot = slots[start];
+        let origin = Origin3d {
+            x: (slot % ATLAS_BRICKS[0]) * BRICK_SIZE,
+            y: ((slot / ATLAS_BRICKS[0]) % ATLAS_BRICKS[1]) * BRICK_SIZE,
+            z: (slot / (ATLAS_BRICKS[0] * ATLAS_BRICKS[1])) * BRICK_SIZE,
+        };
+        queue.write_texture(
+            TexelCopyTextureInfo { texture: atlas, mip_level: 0, origin, aspect: TextureAspect::All },
+            &packed,
+            TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(run as u32 * BRICK_SIZE),
+                rows_per_image: Some(BRICK_SIZE),
+            },
+            Extent3d { width: run as u32 * BRICK_SIZE, height: BRICK_SIZE, depth_or_array_layers: BRICK_SIZE },
+        );
+        start = end;
+    }
+}
+
+/// Brick caricati nell'atlas per frame: la libreria che arriva tutta insieme
+/// dalla cache su disco si distribuisce su più frame.
+const BRICKS_PER_FRAME: usize = 65_536;
+
 fn prepare_sdf_scene(
     mut gpu: ResMut<SdfGpu>,
     snapshot: Option<Res<SdfSceneSnapshot>>,
@@ -536,16 +575,28 @@ fn prepare_sdf_scene(
         for id in stale {
             gpu.remove_mesh(id);
         }
+        let mut budget = BRICKS_PER_FRAME;
+        let mut complete = true;
         for (id, data) in &snapshot.meshes {
-            if !gpu.meshes.contains_key(id) {
-                gpu.add_mesh(&queue, *id, &data.sdf);
+            if gpu.meshes.contains_key(id) {
+                continue;
             }
+            let count = data.sdf.brick_count();
+            if count > budget && budget < BRICKS_PER_FRAME {
+                complete = false;
+                continue;
+            }
+            budget = budget.saturating_sub(count);
+            gpu.add_mesh(&queue, *id, &data.sdf);
         }
         let assets = bytemuck::cast_slice(&gpu.assets).to_vec();
         upload(&device, &queue, &mut gpu.assets_buffer, "patina_sdf_assets", &assets);
         let indirection = bytemuck::cast_slice(&gpu.indirection).to_vec();
         upload(&device, &queue, &mut gpu.indirection_buffer, "patina_sdf_indirection", &indirection);
-        gpu.library_revision = snapshot.library_revision;
+        // Se il budget non è bastato si riprende al frame dopo.
+        if complete {
+            gpu.library_revision = snapshot.library_revision;
+        }
         gpu.scene_bind_group = None;
         scene_changed = true;
     }
@@ -774,13 +825,10 @@ fn prepare_sdf_scene(
             contents: bytemuck::cast_slice(flat),
             usage: BufferUsages::STORAGE,
         });
+        // La fetta avanza solo quando `compose_global_sdf` l'ha davvero composta:
+        // all'avvio pipeline e bind group possono non essere pronti, e una
+        // clipmap segnata valida senza composizione restava vuota per sempre.
         gpu.pending_compose = Some((index, params_buffer, ranges_buffer, objects_buffer));
-        if slab + 1 >= COMPOSE_SLABS {
-            gpu.clipmaps[index].valid = true;
-            gpu.composing = None;
-        } else {
-            gpu.composing = Some((index, slab + 1));
-        }
     }
 
     let mut info = GpuGlobalInfo::zeroed();
@@ -860,7 +908,12 @@ fn prepare_sdf_bind_groups(
     }
 }
 
-pub(super) fn compose_global_sdf(gpu: Res<SdfGpu>, device: Res<RenderDevice>, queue: Res<RenderQueue>, pipeline_cache: Res<PipelineCache>) {
+pub(super) fn compose_global_sdf(
+    mut gpu: ResMut<SdfGpu>,
+    device: Res<RenderDevice>,
+    queue: Res<RenderQueue>,
+    pipeline_cache: Res<PipelineCache>,
+) {
     let (Some((_, _, _, _)), Some(compose), Some(scene), Some(pipeline)) = (
         &gpu.pending_compose,
         &gpu.compose_bind_group,
@@ -879,6 +932,14 @@ pub(super) fn compose_global_sdf(gpu: Res<SdfGpu>, device: Res<RenderDevice>, qu
         pass.dispatch_workgroups(groups, groups, groups / COMPOSE_SLABS);
     }
     queue.submit([encoder.finish()]);
+    if let Some((index, slab)) = gpu.composing {
+        if slab + 1 >= COMPOSE_SLABS {
+            gpu.clipmaps[index].valid = true;
+            gpu.composing = None;
+        } else {
+            gpu.composing = Some((index, slab + 1));
+        }
+    }
 }
 
 #[repr(C)]
