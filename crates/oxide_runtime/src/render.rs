@@ -10,6 +10,7 @@ use oxide_remote::EditorOnly;
 use oxide_remote::OxideRemotePlugin;
 use oxide_remote::editor::EditorState;
 use oxide_render::patina::Patina;
+use oxide_render::patina::surface_cache::PatinaInternal;
 use oxide_render::visualize::{ActiveVisualization, VisualizationRegistry};
 use serde_json::Value;
 
@@ -22,7 +23,8 @@ pub struct RenderGluePlugin;
 impl Plugin for RenderGluePlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(oxide_render::OxideRenderPlugin::default())
-            .add_systems(PostUpdate, (follow_editor_view_mode, patina_on_editor_camera));
+            .add_systems(PostUpdate, (follow_editor_view_mode, patina_on_editor_camera))
+            .add_systems(PreUpdate, hide_internal_entities);
     }
 }
 
@@ -49,7 +51,7 @@ fn follow_editor_view_mode(state: Option<Res<EditorState>>, mut active: ResMut<A
 fn patina_on_editor_camera(
     mut commands: Commands,
     game: Query<&Patina, (With<Camera3d>, Without<EditorOnly>)>,
-    editor: Query<(Entity, Option<&Patina>), (With<Camera3d>, With<EditorOnly>)>,
+    editor: Query<(Entity, Option<&Patina>), (With<Camera3d>, With<EditorOnly>, Without<PatinaInternal>)>,
 ) {
     let source = game.iter().next();
     for (camera, current) in &editor {
@@ -62,5 +64,13 @@ fn patina_on_editor_camera(
             }
             _ => {}
         }
+    }
+}
+
+/// Le entità interne del renderer (camere di cattura delle card) non sono del
+/// gioco: niente Outliner, niente scene salvate.
+fn hide_internal_entities(mut commands: Commands, internal: Query<Entity, (With<PatinaInternal>, Without<EditorOnly>)>) {
+    for entity in &internal {
+        commands.entity(entity).insert(EditorOnly);
     }
 }

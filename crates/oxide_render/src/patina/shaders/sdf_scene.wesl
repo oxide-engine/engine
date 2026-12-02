@@ -153,6 +153,139 @@ fn trace_mesh_sdf(object_index: u32, origin_world: vec3<f32>, dir_world: vec3<f3
     return result;
 }
 
+// ---- Surface cache (group 1, binding 5..9) ----------------------------------
+
+struct Card {
+    // xyz: centro (spazio della mesh); w: direzione 0..5.
+    center_direction: vec4<f32>,
+    extent: vec4<f32>,
+    // Rettangolo dell'atlas: x, y, w, h; h = 0 se non catturata.
+    atlas: vec4<u32>,
+};
+
+@group(1) @binding(5) var<storage, read> cards: array<Card>;
+@group(1) @binding(6) var cache_albedo: texture_2d<f32>;
+@group(1) @binding(7) var cache_normal: texture_2d<f32>;
+@group(1) @binding(8) var cache_emissive: texture_2d<f32>;
+@group(1) @binding(9) var cache_depth: texture_2d<f32>;
+
+// Assi di una card nello spazio della mesh: y è Z (o Y per le card lungo Z),
+// z la normale uscente, x = y × z (come `cards::direction_axes`).
+fn card_axes(direction: u32) -> mat3x3<f32> {
+    let axis = direction / 2u;
+    let sign = select(-1.0, 1.0, (direction & 1u) == 1u);
+    var z = vec3(0.0);
+    z[axis] = sign;
+    let y = select(vec3(0.0, 0.0, 1.0), vec3(0.0, 1.0, 0.0), axis == 2u);
+    return mat3x3(cross(y, z), y, z);
+}
+
+struct CacheSample {
+    albedo: vec3<f32>,
+    emissive: vec3<f32>,
+    // Normale dalla cache, nel mondo.
+    normal: vec3<f32>,
+    depth: f32,
+    weight: f32,
+    // Indice della card con il peso maggiore (per i visualizer).
+    best_card: u32,
+};
+
+// Campionamento della surface cache a un hit (cap. 03 §8, R03-21/22): card
+// scelte con la normale, pesi bilineari per la coerenza di profondità.
+// `bias` in metri.
+fn sample_surface_cache(object_index: u32, p_world: vec3<f32>, n_world: vec3<f32>, min_bias: f32) -> CacheSample {
+    var result = CacheSample(vec3(0.0), vec3(0.0), vec3(0.0), 0.0, 0.0, 0xFFFFFFFFu);
+    let object = sdf_objects[object_index];
+    // Gli hit delle mesh SDF stanno entro circa un voxel dalla superficie: il bias
+    // non può essere più piccolo (le mesh grandi hanno voxel grandi). Nello
+    // spazio della mesh, come le card.
+    let voxel = sdf_assets[object.info.x].volume_min_voxel.w;
+    let bias = max(min_bias / max(object.scale.x, 1e-6), voxel);
+    let first = object.info.y;
+    let count = object.info.z;
+    let p = (object.world_to_volume * vec4(p_world, 1.0)).xyz;
+    // Le normali vanno nello spazio della mesh con la trasposta di volume_to_world.
+    let n = normalize((transpose(object.volume_to_world) * vec4(n_world, 0.0)).xyz);
+    var best = 0.0;
+    for (var i = 0u; i < count; i++) {
+        let card = cards[first + i];
+        if card.atlas.w == 0u {
+            continue;
+        }
+        let axes = card_axes(u32(card.center_direction.w));
+        let facing = dot(n, axes[2]);
+        if facing <= 0.0 {
+            continue;
+        }
+        let axis_weight = facing * facing;
+        let q = p - card.center_direction.xyz;
+        let local = vec3(dot(q, axes[0]), dot(q, axes[1]), dot(q, axes[2]));
+        let extent = card.extent.xyz;
+        if any(abs(local) > extent + vec3(0.5 * bias)) {
+            continue;
+        }
+        let uv = clamp(vec2(local.x / extent.x * 0.5 + 0.5, 0.5 - local.y / extent.y * 0.5), vec2(0.0), vec2(1.0));
+        let size = vec2<f32>(card.atlas.zw);
+        // Coordinate nel rettangolo, senza uscire dalla card (R03-22).
+        let coord = clamp(uv * size, vec2(0.5), size - 0.5 - 1.0 / 512.0) - 0.5;
+        let base = vec2<i32>(floor(coord));
+        let f = coord - floor(coord);
+        let hit_depth = 0.5 - 0.5 * local.z / extent.z;
+        let threshold = bias / (2.0 * extent.z);
+        let falloff = 0.25 * threshold;
+        var albedo = vec3(0.0);
+        var emissive = vec3(0.0);
+        var normal = vec2(0.0);
+        var depth = 0.0;
+        var texel_weight = 0.0;
+        for (var k = 0u; k < 4u; k++) {
+            let o = vec2<i32>(i32(k & 1u), i32(k >> 1u));
+            let t = vec2<i32>(card.atlas.xy) + clamp(base + o, vec2(0), vec2<i32>(card.atlas.zw) - 1);
+            let bilinear = select(1.0 - f.x, f.x, o.x == 1) * select(1.0 - f.y, f.y, o.y == 1);
+            let d = textureLoad(cache_depth, t, 0).r;
+            var visibility = 0.0;
+            if d < 1.0 {
+                visibility = 1.0 - saturate((abs(hit_depth - d) - threshold) / max(falloff, 1e-5));
+            }
+            let w = bilinear * visibility;
+            if w > 0.0 {
+                let a = textureLoad(cache_albedo, t, 0).rgb;
+                albedo += a * a * w;
+                emissive += textureLoad(cache_emissive, t, 0).rgb * w;
+                normal += (textureLoad(cache_normal, t, 0).xy * 2.0 - 1.0) * w;
+                depth += d * w;
+                texel_weight += w;
+            }
+        }
+        if texel_weight <= 0.0 {
+            continue;
+        }
+        let card_weight = axis_weight * texel_weight;
+        let inv = 1.0 / texel_weight;
+        let nxy = normal * inv;
+        let n_card = vec3(nxy, sqrt(max(1.0 - dot(nxy, nxy), 0.0001)));
+        let n_local = axes[0] * n_card.x + axes[1] * n_card.y + axes[2] * n_card.z;
+        result.albedo += albedo * inv * card_weight;
+        result.emissive += emissive * inv * card_weight;
+        result.normal += normalize((object.volume_to_world * vec4(n_local, 0.0)).xyz) * card_weight;
+        result.depth += depth * inv * card_weight;
+        result.weight += card_weight;
+        if card_weight > best {
+            best = card_weight;
+            result.best_card = first + i;
+        }
+    }
+    if result.weight > 0.0 {
+        let inv = 1.0 / result.weight;
+        result.albedo *= inv;
+        result.emissive *= inv;
+        result.normal = normalize(result.normal);
+        result.depth *= inv;
+    }
+    return result;
+}
+
 // ---- Global SDF (group 2) --------------------------------------------------
 
 struct GlobalSdfInfo {

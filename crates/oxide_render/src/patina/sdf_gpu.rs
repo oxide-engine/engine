@@ -15,7 +15,7 @@ use bevy::prelude::*;
 use bevy::render::camera::ExtractedCamera;
 use bevy::render::extract_resource::ExtractResourcePlugin;
 use bevy::render::render_resource::binding_types::{
-    sampler, storage_buffer_read_only_sized, texture_3d, texture_storage_3d, uniform_buffer_sized,
+    sampler, storage_buffer_read_only_sized, texture_2d, texture_3d, texture_storage_3d, uniform_buffer_sized,
 };
 use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderAdapter, RenderDevice, RenderQueue};
@@ -27,6 +27,8 @@ use super::core::mesh_sdf::{BRICK_SIZE, BRICK_UNIQUE, MeshSdf};
 use super::core::units;
 use super::sdf::SdfSceneSnapshot;
 use super::settings::Patina;
+use super::surface_cache::SurfaceCacheSnapshot;
+use super::surface_cache_gpu::SurfaceCacheGpu;
 
 /// Brick dell'atlas per asse (8 campioni per lato ciascuno): 512×512×256 texel R8.
 pub const ATLAS_BRICKS: [u32; 3] = [64, 64, 32];
@@ -74,6 +76,17 @@ struct GpuComposeParams {
     info: [u32; 4],
 }
 
+/// Una card della surface cache, per istanza (spazio della mesh).
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct GpuCard {
+    /// xyz: centro; w: direzione (0..5).
+    center_direction: [f32; 4],
+    extent: [f32; 4],
+    /// Rettangolo dell'atlas: x, y, w, h; h = 0 se la card non è catturata.
+    atlas: [u32; 4],
+}
+
 struct GpuMesh {
     asset: u32,
     bricks: Vec<u32>,
@@ -117,7 +130,11 @@ pub struct SdfGpu {
     assets_buffer: Buffer,
     indirection_buffer: Buffer,
     objects_buffer: Buffer,
+    cards_buffer: Buffer,
     objects: Vec<CpuObject>,
+    surface_revision: u64,
+    /// Il bind group della scena usa gli atlas veri della surface cache.
+    scene_has_atlases: bool,
     library_revision: u64,
     instances_revision: u64,
     pub global_format: TextureFormat,
@@ -207,6 +224,12 @@ pub(super) fn init_sdf_gpu(
                 storage_buffer_read_only_sized(false, None),
                 storage_buffer_read_only_sized(false, None),
                 storage_buffer_read_only_sized(false, None),
+                // Surface cache: card, albedo, normale, emissivo, profondità.
+                storage_buffer_read_only_sized(false, None),
+                texture_2d(TextureSampleType::Float { filterable: false }),
+                texture_2d(TextureSampleType::Float { filterable: false }),
+                texture_2d(TextureSampleType::Float { filterable: false }),
+                texture_2d(TextureSampleType::Float { filterable: false }),
             ),
         ),
     );
@@ -309,7 +332,10 @@ pub(super) fn init_sdf_gpu(
         assets_buffer: storage_buffer(&device, "patina_sdf_assets", 1024),
         indirection_buffer: storage_buffer(&device, "patina_sdf_indirection", 1024),
         objects_buffer: storage_buffer(&device, "patina_sdf_objects", 1024),
+        cards_buffer: storage_buffer(&device, "patina_surface_cache_cards", 1024),
         objects: Vec::new(),
+        surface_revision: 0,
+        scene_has_atlases: false,
         library_revision: 0,
         instances_revision: 0,
         global_format,
@@ -448,6 +474,7 @@ impl SdfGpu {
 fn prepare_sdf_scene(
     mut gpu: ResMut<SdfGpu>,
     snapshot: Option<Res<SdfSceneSnapshot>>,
+    surface: Option<Res<SurfaceCacheSnapshot>>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
     views: Query<&ExtractedView, (With<Patina>, With<Camera3d>)>,
@@ -463,14 +490,15 @@ fn prepare_sdf_scene(
 
     if gpu.library_revision != snapshot.library_revision {
         gpu.ensure_atlas(&device);
-        let wanted: HashMap<AssetId<Mesh>, &std::sync::Arc<MeshSdf>> = snapshot.meshes.iter().map(|(id, sdf)| (*id, sdf)).collect();
+        let wanted: HashMap<AssetId<Mesh>, &std::sync::Arc<super::sdf::MeshData>> =
+            snapshot.meshes.iter().map(|(id, data)| (*id, data)).collect();
         let stale: Vec<AssetId<Mesh>> = gpu.meshes.keys().filter(|id| !wanted.contains_key(*id)).copied().collect();
         for id in stale {
             gpu.remove_mesh(id);
         }
-        for (id, sdf) in &snapshot.meshes {
+        for (id, data) in &snapshot.meshes {
             if !gpu.meshes.contains_key(id) {
-                gpu.add_mesh(&queue, *id, sdf);
+                gpu.add_mesh(&queue, *id, &data.sdf);
             }
         }
         let assets = bytemuck::cast_slice(&gpu.assets).to_vec();
@@ -482,7 +510,11 @@ fn prepare_sdf_scene(
         scene_changed = true;
     }
 
-    if scene_changed || gpu.instances_revision != snapshot.instances_revision {
+    let surface_revision = surface.as_ref().map(|s| s.revision).unwrap_or(0);
+    let instances_changed = scene_changed || gpu.instances_revision != snapshot.instances_revision;
+    if instances_changed || gpu.surface_revision != surface_revision {
+        gpu.surface_revision = surface_revision;
+        let mut cards: Vec<GpuCard> = Vec::new();
         let mut objects = Vec::with_capacity(snapshot.instances.len());
         let mut cpu = Vec::with_capacity(snapshot.instances.len());
         for instance in &snapshot.instances {
@@ -510,11 +542,26 @@ fn prepare_sdf_scene(
             }
             let center = m.transform_point3((min + max) * 0.5);
             let radius = ((max - min) * 0.5 * scale).length();
+            let first_card = cards.len() as u32;
+            if let Some(list) = surface.as_ref().and_then(|s| s.cards.get(&instance.entity)) {
+                for (card, state) in list {
+                    let atlas = match (state.rect, state.captured) {
+                        (Some(r), true) => [r.x, r.y, r.w, r.h],
+                        _ => [0, 0, 0, 0],
+                    };
+                    cards.push(GpuCard {
+                        center_direction: [card.center[0], card.center[1], card.center[2], card.direction as f32],
+                        extent: [card.extent[0], card.extent[1], card.extent[2], 0.0],
+                        atlas,
+                    });
+                }
+            }
+            let card_count = cards.len() as u32 - first_card;
             objects.push(GpuObject {
                 world_to_volume: m.inverse().to_cols_array(),
                 volume_to_world: m.to_cols_array(),
                 sphere: [center.x, center.y, center.z, radius],
-                info: [mesh.asset, 0, 0, 0],
+                info: [mesh.asset, first_card, card_count, 0],
                 scale: [scale.min_element(), scale.max_element(), 0.0, 0.0],
             });
             cpu.push(CpuObject { center, radius, world_min, world_max });
@@ -523,10 +570,26 @@ fn prepare_sdf_scene(
         if upload(&device, &queue, &mut gpu.objects_buffer, "patina_sdf_objects", &bytes) {
             gpu.scene_bind_group = None;
         }
+        if bevy::log::tracing::enabled!(bevy::log::Level::TRACE) {
+            let captured = cards.iter().filter(|c| c.atlas[3] > 0).count();
+            let max_x = cards.iter().map(|c| c.atlas[0] + c.atlas[2]).max().unwrap_or(0);
+            let max_y = cards.iter().map(|c| c.atlas[1] + c.atlas[3]).max().unwrap_or(0);
+            trace!(
+                "patina gpu: {} oggetti, {} card, {captured} catturate, rect fino a {max_x}×{max_y}",
+                objects.len(),
+                cards.len()
+            );
+        }
+        let card_bytes = bytemuck::cast_slice(&cards).to_vec();
+        if upload(&device, &queue, &mut gpu.cards_buffer, "patina_surface_cache_cards", &card_bytes) {
+            gpu.scene_bind_group = None;
+        }
         gpu.objects = cpu;
-        gpu.instances_revision = snapshot.instances_revision;
-        for clipmap in &mut gpu.clipmaps {
-            clipmap.dirty = true;
+        if instances_changed {
+            gpu.instances_revision = snapshot.instances_revision;
+            for clipmap in &mut gpu.clipmaps {
+                clipmap.dirty = true;
+            }
         }
     }
 
@@ -621,10 +684,21 @@ fn prepare_sdf_scene(
     queue.write_buffer(&gpu.global_info, 0, bytemuck::bytes_of(&info));
 }
 
-fn prepare_sdf_bind_groups(mut gpu: ResMut<SdfGpu>, device: Res<RenderDevice>, pipeline_cache: Res<PipelineCache>) {
+fn prepare_sdf_bind_groups(
+    mut gpu: ResMut<SdfGpu>,
+    surface: Option<Res<SurfaceCacheGpu>>,
+    device: Res<RenderDevice>,
+    pipeline_cache: Res<PipelineCache>,
+) {
     let gpu = gpu.as_mut();
+    let Some(surface) = surface else { return };
+    if surface.has_atlases() != gpu.scene_has_atlases {
+        gpu.scene_has_atlases = surface.has_atlases();
+        gpu.scene_bind_group = None;
+    }
     if gpu.scene_bind_group.is_none() {
         let atlas = gpu.atlas.as_ref().map(|(_, view)| view).unwrap_or(&gpu.dummy_3d);
+        let [albedo, normal, emissive, depth] = surface.views();
         gpu.scene_bind_group = Some(device.create_bind_group(
             "patina_sdf_scene",
             &pipeline_cache.get_bind_group_layout(&gpu.scene_layout),
@@ -634,6 +708,11 @@ fn prepare_sdf_bind_groups(mut gpu: ResMut<SdfGpu>, device: Res<RenderDevice>, p
                 gpu.assets_buffer.as_entire_binding(),
                 gpu.indirection_buffer.as_entire_binding(),
                 gpu.objects_buffer.as_entire_binding(),
+                gpu.cards_buffer.as_entire_binding(),
+                albedo,
+                normal,
+                emissive,
+                depth,
             )),
         ));
     }

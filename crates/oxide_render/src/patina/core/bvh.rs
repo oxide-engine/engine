@@ -96,6 +96,8 @@ pub struct TriangleBvh {
     triangles: Vec<[u32; 3]>,
     order: Vec<u32>,
     nodes: Vec<Node>,
+    /// I vertici dei triangoli nell'ordine delle foglie: accesso contiguo nei raggi.
+    leaf_vertices: Vec<[Vec3; 3]>,
 }
 
 const LEAF_SIZE: usize = 4;
@@ -112,12 +114,14 @@ impl TriangleBvh {
             order: (0..triangles.len() as u32).collect(),
             triangles,
             nodes: Vec::new(),
+            leaf_vertices: Vec::new(),
         };
         if !bvh.triangles.is_empty() {
             let centroids: Vec<Vec3> = bvh.triangles.iter().map(|t| bvh.centroid(t)).collect();
             let count = bvh.order.len();
             bvh.nodes.reserve(2 * count / LEAF_SIZE + 1);
             bvh.build(&centroids, 0, count);
+            bvh.leaf_vertices = bvh.order.iter().map(|&t| bvh.triangle(t)).collect();
         }
         bvh
     }
@@ -252,6 +256,121 @@ impl TriangleBvh {
             }
         }
     }
+}
+
+/// Intersezione di un raggio con la mesh.
+#[derive(Clone, Copy, Debug)]
+pub struct RayHit {
+    pub t: f32,
+    pub triangle: u32,
+}
+
+impl TriangleBvh {
+    /// Il primo triangolo colpito con `t` in `(t_min, t_max)`, saltando `skip`.
+    pub fn ray_closest(&self, origin: Vec3, dir: Vec3, t_min: f32, t_max: f32, skip: u32) -> Option<RayHit> {
+        if self.nodes.is_empty() {
+            return None;
+        }
+        let inv = [1.0 / dir[0], 1.0 / dir[1], 1.0 / dir[2]];
+        let mut best: Option<RayHit> = None;
+        let mut limit = t_max;
+        // Pila sullo stack: niente allocazioni per raggio.
+        let mut stack = [0u32; 96];
+        let mut top = 1usize;
+        while top > 0 {
+            top -= 1;
+            let index = stack[top];
+            let node = &self.nodes[index as usize];
+            if node.count > 0 {
+                let first = node.first as usize;
+                for slot in first..first + node.count as usize {
+                    let tri = self.order[slot];
+                    if tri == skip {
+                        continue;
+                    }
+                    let [a, b, c] = self.leaf_vertices[slot];
+                    if let Some(t) = ray_triangle(origin, dir, a, b, c)
+                        && t > t_min
+                        && t < limit
+                    {
+                        limit = t;
+                        best = Some(RayHit { t, triangle: tri });
+                    }
+                }
+                continue;
+            }
+            let left = index + 1;
+            let right = node.right;
+            let tl = ray_box_entry(origin, inv, &self.nodes[left as usize].bounds, t_min, limit);
+            let tr = ray_box_entry(origin, inv, &self.nodes[right as usize].bounds, t_min, limit);
+            // Prima il figlio più vicino (in cima alla pila).
+            match (tl, tr) {
+                (Some(l), Some(r)) => {
+                    if top + 2 > stack.len() {
+                        continue;
+                    }
+                    let (near, far) = if l <= r { (left, right) } else { (right, left) };
+                    stack[top] = far;
+                    stack[top + 1] = near;
+                    top += 2;
+                }
+                (Some(_), None) if top < stack.len() => {
+                    stack[top] = left;
+                    top += 1;
+                }
+                (None, Some(_)) if top < stack.len() => {
+                    stack[top] = right;
+                    top += 1;
+                }
+                _ => {}
+            }
+        }
+        best
+    }
+}
+
+/// Ingresso del raggio nel box entro `(t_min, t_max)`, se lo attraversa.
+fn ray_box_entry(origin: Vec3, inv: Vec3, bounds: &Aabb, t_min: f32, t_max: f32) -> Option<f32> {
+    let mut near = t_min;
+    let mut far = t_max;
+    for i in 0..3 {
+        let t0 = (bounds.min[i] - origin[i]) * inv[i];
+        let t1 = (bounds.max[i] - origin[i]) * inv[i];
+        let (lo, hi) = if t0 < t1 { (t0, t1) } else { (t1, t0) };
+        if !lo.is_nan() {
+            near = near.max(lo);
+        }
+        if !hi.is_nan() {
+            far = far.min(hi);
+        }
+        if near > far {
+            return None;
+        }
+    }
+    Some(near)
+}
+
+/// Möller–Trumbore, a doppia faccia.
+pub fn ray_triangle(origin: Vec3, dir: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Option<f32> {
+    let e1 = sub(b, a);
+    let e2 = sub(c, a);
+    let p = cross(dir, e2);
+    let det = dot(e1, p);
+    if det.abs() < 1e-12 {
+        return None;
+    }
+    let inv_det = 1.0 / det;
+    let s = sub(origin, a);
+    let u = dot(s, p) * inv_det;
+    if !(0.0..=1.0).contains(&u) {
+        return None;
+    }
+    let q = cross(s, e1);
+    let v = dot(dir, q) * inv_det;
+    if v < 0.0 || u + v > 1.0 {
+        return None;
+    }
+    Some(dot(e2, q) * inv_det)
 }
 
 /// Punto più vicino a `p` sul triangolo `abc` (Ericson, Real-Time Collision Detection 5.1.5).
