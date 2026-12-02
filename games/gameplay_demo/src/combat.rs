@@ -215,7 +215,8 @@ mod tests {
     #[test]
     fn jumping_on_a_guard_stuns_it_and_knocks_it_out_at_zero() {
         let mut app = app();
-        let home = Vec3::new(0.0, 0.55, 0.0);
+        // Lontano dal punto in cui nasce il giocatore.
+        let home = Vec3::new(4.0, 0.55, 0.0);
         let guard = app
             .world_mut()
             .spawn((Enemy { home, patrol_speed: 0.0, sight: 0.0, ..default() }, StateMachine::new("guard"), Transform::from_translation(home)))
@@ -224,7 +225,7 @@ mod tests {
         assert_eq!(guard_health(&mut app, guard), (3.0, 0.0), "le guardie nascono con la salute piena");
         // Il giocatore sopra la guardia (come a metà di un salto).
         let player = app.world_mut().query_filtered::<Entity, With<Player>>().single(app.world()).unwrap();
-        app.world_mut().get_mut::<Transform>(player).unwrap().translation = Vec3::new(0.0, 1.4, 0.0);
+        app.world_mut().get_mut::<Transform>(player).unwrap().translation = Vec3::new(4.0, 1.4, 0.0);
         app.update();
         let (health, stun) = guard_health(&mut app, guard);
         assert_eq!(health, 2.0);

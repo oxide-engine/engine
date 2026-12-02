@@ -349,7 +349,9 @@ pub(crate) fn check_defeat(
     }
     let here = planar(player_transform.translation);
     let by_guard = enemies.iter().any(|(enemy, t, stunned)| {
-        !crate::combat::is_stunned(stunned) && here.distance(planar(t.translation)) < player.radius + enemy.radius
+        // Sopra la testa della guardia non si viene presi: è il salto che la stordisce.
+        let above = player_transform.translation.y > t.translation.y + enemy.radius * 0.9;
+        !crate::combat::is_stunned(stunned) && !above && here.distance(planar(t.translation)) < player.radius + enemy.radius
     });
     let by_hunter = hunters.iter().any(|t| here.distance(planar(t.translation)) < player.radius + HUNTER_RADIUS);
     if by_guard || by_hunter {
