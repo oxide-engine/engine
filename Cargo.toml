@@ -34,6 +34,7 @@ oxide_import = { path = "crates/oxide_import" }
 oxide_build = { path = "crates/oxide_build" }
 oxide_devloop = { path = "crates/oxide_devloop" }
 oxide_physics = { path = "crates/oxide_physics" }
+oxide_render = { path = "crates/oxide_render", default-features = false }
 oxide_gameplay = { path = "crates/oxide_gameplay" }
 
 # Il nostro codice resta veloce da ricompilare, le dipendenze girano ottimizzate.
