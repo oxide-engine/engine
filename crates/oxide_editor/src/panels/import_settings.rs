@@ -56,11 +56,37 @@ pub(crate) fn row(label: SharedString, control: impl IntoElement) -> impl IntoEl
         .px_3()
         .py(px(3.))
         .child(div().w(px(130.)).flex_shrink_0().text_sm().text_color(rgb(ui::TEXT_DIM)).child(label))
-        .child(div().flex().flex_wrap().gap_1().flex_1().child(control))
+        .child(div().flex().flex_wrap().gap_1().flex_1().min_w(px(0.)).child(control))
 }
 
+/// Una riga di sola lettura. Un valore lungo (GUID, percorsi) finisce con
+/// "…", mostra tutto nel tooltip e si copia con il tasto destro.
 pub(crate) fn info(label: SharedString, value: String) -> impl IntoElement {
-    row(label, div().text_sm().child(value))
+    let id = SharedString::from(format!("info-{label}"));
+    let tip = value.clone();
+    let copy = value.clone();
+    row(
+        label,
+        div()
+            .id(id)
+            .flex_1()
+            .min_w(px(0.))
+            .overflow_hidden()
+            .text_ellipsis()
+            .whitespace_nowrap()
+            .text_sm()
+            .child(value)
+            .tooltip(crate::ui::tooltip(format!("{tip}
+
+{}", tr("Right-click to copy"))))
+            .on_mouse_down(gpui::MouseButton::Right, move |_, _, cx| {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy.clone()));
+                Session::global(cx).update(cx, |session, cx| {
+                    session.log.editor(Level::Info, trf("Copied to the clipboard: {value}", &[("value", &copy)]));
+                    cx.notify();
+                });
+            }),
+    )
 }
 
 /// Cambia l'`.oxmeta` dell'asset e reimporta; un errore finisce nell'Output Log.

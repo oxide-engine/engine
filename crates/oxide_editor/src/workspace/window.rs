@@ -505,9 +505,10 @@ impl EditorWindow {
             .text_xs()
             .text_color(rgb(ui::TEXT_DIM))
             .child(game_status(cx, color))
-            .child(div().text_color(rgb(ui::TEXT)).child(selection))
+            .child(div().flex_shrink_0().text_color(rgb(ui::TEXT)).child(selection))
             .child(div().flex_1())
-            .child(scene)
+            // Il percorso della scena può essere lungo: si accorcia con "…".
+            .child(div().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(scene))
             .child(output_log_button(cx))
     }
 
