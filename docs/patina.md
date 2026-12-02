@@ -37,7 +37,7 @@ screenshot automatici.
 
 | Id | Fase | Mostra |
 |---|---|---|
-| `patina.overview` | F0/F2 | Griglia 3×2: immagine finale, base color, normali, global SDF, albedo della surface cache, card |
+| `patina.overview` | F0–F4 | Griglia 3×2: immagine finale, indiretta diffusa, screen probe, global SDF, card, scena di Patina |
 | `patina.gbuffer.*` | F0 | Un canale del G-buffer: `base_color`, `normal`, `roughness`, `metallic`, `emissive`, `depth` |
 | `patina.mesh_sdf` | F1 | Raggi della camera contro i soli distance field delle mesh, colore per oggetto |
 | `patina.global_sdf` | F1 | Raggi della camera contro le clipmap del global SDF, colore per clipmap |
@@ -47,6 +47,10 @@ screenshot automatici.
 | `patina.surface_cache.coverage` | F2 | Giallo: oggetto senza card; rosa: card presenti ma nessun campione valido (R09-33) |
 | `patina.surface_cache.resolution` | F2 | Texel della card dominante, da 8 (blu) a 128 (rosso) |
 | `patina.surface_cache.direct` / `.indirect` / `.final` | F3 | Luce diretta, radiosity e luce finale della cache sulla scena proxy |
+| `patina.indirect_diffuse` | F4 | Irradianza indiretta del final gather, prima dell'albedo |
+| `patina.screen_probes` | F4 | Posizioni dei probe: verdi i validi, rossi i non validi |
+| `patina.screen_probe_radiance` | F4 | La radianza tracciata 8×8 di ogni probe, come atlas |
+| `patina.compare` | F4 | Split screen: a sinistra senza la luce indiretta di Patina, a destra con |
 | `patina.scene` | F3 | La scena come la vedono i raggi della GI: luce finale della cache sulle mesh SDF |
 | `patina.surface_cache.atlas` | F2 | L'atlas fisico: a sinistra l'albedo, a destra la profondità salvata, griglia delle pagine |
 
@@ -293,6 +297,54 @@ Differenze dalla specifica e limiti:
 - **Niente dithering** delle scritture a bassa precisione (R04-22).
 - **Niente resample** della luce quando una card cambia risoluzione (R04-24):
   la card riparte da zero.
+
+## F4 — Final gather e composite (fatta, semplificata)
+
+Cosa c'è (`patina::gather`, shader `gather.wesl` e `composite.wesl`):
+- **Probe**:
+  - uno per tile di 16×16 pixel, con un jitter comune che cambia ogni frame
+    su 8 posizioni (R07-01);
+  - posizione e normale dal G-buffer;
+  - niente probe adattivi (R07-02/03).
+- **Raggi**:
+  - 8×8 per probe su un ottaedro equi-area, con jitter per probe e frame;
+  - le direzioni sotto la superficie si riflettono nell'emisfero;
+  - catena di trace (R07-07): mesh SDF del froxel del probe (cull grid di F1)
+    fino a 1,8 m, poi global SDF fino a 100 m, poi cielo;
+  - radianza dagli hit con la luce finale della surface cache (F3);
+  - limite d'intensità dei raggi.
+- **SH L1 per probe** (R07-11, che chiede L2), interpolazione per pixel dei 4
+  probe vicini con peso bilineare × peso di piano `exp2(-10000 (d/z)²)` (R07-04)
+  e ripiego senza peso di piano.
+- **Accumulo temporale** con i motion vector del prepass e rifiuto della storia
+  quando la profondità cambia di più del 10% (R07-16), peso 0,1 del frame nuovo.
+- **Composite** dopo il deferred lighting di Bevy e prima della passata opaca:
+  somma additiva `irradianza × colore diffuso / π`, riportata dalla
+  pre-esposizione fissa all'esposizione della vista; niente sui materiali unlit
+  (R01-23).
+- Le camere Patina ricevono `AmbientLight { brightness: 0 }`: la luce
+  ambiente costante di Bevy si toglie, la sostituisce il gather (il cielo entra
+  dai raggi).
+- `patina_test --timing` scrive i tempi GPU delle passate nel log.
+
+Verifica su `patina_test`:
+- `compare` e Lit contro `--no-patina`: con Patina le facce in ombra delle scatole
+  della Cornell prendono il verde e il rosso delle pareti e la luce segue
+  l'occlusione. Senza, l'ambiente costante di Bevy dà un grigio uniforme.
+- `indirect_diffuse`: irradianza liscia con il colore delle pareti sulle scatole.
+- GPU: final gather 0,15 ms a 1600×900 (RTX 4080, `--timing`). Non misurate le
+  passate della surface cache e del global SDF: girano con encoder propri fuori
+  dal grafo di Bevy.
+
+Differenze e limiti:
+- **Niente screen trace** sul depth buffer (R07-07, primo stadio): i dettagli
+  sotto la risoluzione delle mesh SDF non fanno ombra.
+- **Niente importance sampling** (R07-06), filtro spaziale tra probe (R07-10),
+  radiance cache (F5), speculare ruvida (R07-14) né AO a corto raggio (F4 del
+  piano, R09-01…10).
+- **SH L1 invece di L2.**
+- Con il sole molto forte di `patina_test` la differenza nelle ombre profonde è
+  piccola.
 
 Problemi a parte, non di Patina:
 - Nei Megascans l'import non produce le texture `_H` (altezza) che il glTF
