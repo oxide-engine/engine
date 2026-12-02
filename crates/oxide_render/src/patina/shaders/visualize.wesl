@@ -19,6 +19,13 @@ struct VisualizeParams {
 @group(0) @binding(2) var depth_buffer: texture_depth_2d;
 @group(0) @binding(3) var source: texture_2d<f32>;
 @group(0) @binding(4) var<uniform> params: VisualizeParams;
+@group(0) @binding(5) var gather_irradiance: texture_2d<f32>;
+@group(0) @binding(6) var probe_radiance: texture_2d<f32>;
+struct ScreenProbe {
+    position: vec4<f32>,
+    normal: vec4<f32>,
+};
+@group(0) @binding(7) var<storage, read> screen_probes: array<ScreenProbe>;
 
 const MODE_OVERVIEW: u32 = 0u;
 const MODE_BASE_COLOR: u32 = 1u;
@@ -42,6 +49,47 @@ const MODE_CACHE_DIRECT: u32 = 18u;
 const MODE_CACHE_INDIRECT: u32 = 19u;
 const MODE_CACHE_FINAL: u32 = 20u;
 const MODE_SCENE: u32 = 21u;
+const MODE_INDIRECT_DIFFUSE: u32 = 22u;
+const MODE_SCREEN_PROBES: u32 = 23u;
+const MODE_SCREEN_PROBE_RADIANCE: u32 = 24u;
+
+fn visualize_gather(mode: u32, pixel: vec2<i32>) -> vec3<f32> {
+    let size = vec2<u32>(textureDimensions(depth_buffer));
+    if mode == MODE_INDIRECT_DIFFUSE {
+        if textureLoad(depth_buffer, pixel, 0) <= 0.0 {
+            return sky_pattern(pixel);
+        }
+        return show_lighting(textureLoad(gather_irradiance, pixel, 0).rgb / 3.14159265);
+    }
+    if mode == MODE_SCREEN_PROBE_RADIANCE {
+        // L'atlas dei probe (8×8 texel ciascuno) è metà dello schermo: si raddoppia.
+        let atlas = vec2<i32>(textureDimensions(probe_radiance));
+        let t = pixel / 2;
+        if any(t >= atlas) {
+            return vec3(0.02);
+        }
+        return show_lighting(textureLoad(probe_radiance, t, 0).rgb);
+    }
+    // Screen probes: un punto per probe sopra la base color attenuata.
+    let probes = (size + 15u) / 16u;
+    let tile = vec2<u32>(pixel) / 16u;
+    let probe = screen_probes[tile.y * probes.x + tile.x];
+    let g = textureLoad(gbuffer, pixel, 0);
+    var color = pow(unpack4x8unorm(g.x).rgb, vec3(2.2)) * 0.3;
+    if textureLoad(depth_buffer, pixel, 0) <= 0.0 {
+        color = sky_pattern(pixel);
+    }
+    let packed = bitcast<u32>(probe.normal.w);
+    let probe_pixel = vec2<f32>(f32(packed & 0xFFFFu), f32(packed >> 16u));
+    if probe.position.w > 0.0 && distance(vec2<f32>(pixel), probe_pixel) < 2.5 {
+        return vec3(0.1, 1.0, 0.2);
+    }
+    let center = vec2<f32>(tile * 16u + 8u);
+    if probe.position.w <= 0.0 && distance(vec2<f32>(pixel), center) < 2.0 {
+        return vec3(1.0, 0.1, 0.1);
+    }
+    return color;
+}
 
 // Luce pre-esposta della cache → colore visibile: si toglie la pre-esposizione
 // fissa, si applica l'esposizione della vista e un tonemapping semplice.
@@ -304,6 +352,9 @@ fn visualize_surface_cache(mode: u32, pixel: vec2<i32>) -> vec3<f32> {
 }
 
 fn visualize_mode(mode: u32, pixel: vec2<i32>) -> vec3<f32> {
+    if mode >= MODE_INDIRECT_DIFFUSE {
+        return visualize_gather(mode, pixel);
+    }
     if mode >= MODE_CARD_PLACEMENT {
         return visualize_surface_cache(mode, pixel);
     }
@@ -370,11 +421,11 @@ fn fragment(in: FullscreenInput) -> @location(0) vec4<f32> {
     var color: vec3<f32>;
     switch tile {
         case 0u: { color = textureLoad(source, sample_pixel, 0).rgb; }
-        case 1u: { color = visualize_mode(MODE_BASE_COLOR, sample_pixel); }
-        case 2u: { color = visualize_mode(MODE_NORMAL, sample_pixel); }
+        case 1u: { color = visualize_mode(MODE_INDIRECT_DIFFUSE, sample_pixel); }
+        case 2u: { color = visualize_mode(MODE_SCREEN_PROBES, sample_pixel); }
         case 3u: { color = visualize_mode(MODE_GLOBAL_SDF, sample_pixel); }
-        case 4u: { color = visualize_mode(MODE_CACHE_ALBEDO, sample_pixel); }
-        default: { color = visualize_mode(MODE_CARD_PLACEMENT, sample_pixel); }
+        case 4u: { color = visualize_mode(MODE_CARD_PLACEMENT, sample_pixel); }
+        default: { color = visualize_mode(MODE_SCENE, sample_pixel); }
     }
     return vec4(color, 1.0);
 }

@@ -23,8 +23,16 @@ const MEGASCANS: &[(&str, Vec3, f32)] = &[
 
 fn main() -> AppExit {
     let bench = std::env::args().any(|a| a == "--bench");
-    App::new()
-        .add_plugins(OxidePlugins::new("Patina Test"))
+    let mut app = App::new();
+    app.add_plugins(OxidePlugins::new("Patina Test"));
+    // `--timing`: tempi GPU delle passate nel log (RenderDiagnosticsPlugin).
+    if std::env::args().any(|a| a == "--timing") {
+        app.add_plugins((
+            bevy::render::diagnostic::RenderDiagnosticsPlugin,
+            bevy::diagnostic::LogDiagnosticsPlugin::default(),
+        ));
+    }
+    app
         .insert_resource(GlobalAmbientLight { brightness: 300.0, ..default() })
         .insert_resource(Bench { enabled: bench, ..default() })
         .add_systems(Startup, setup)
