@@ -53,6 +53,7 @@ mod plugin {
                 crate::settings::RenderSettingsPlugin,
                 crate::decals::DecalPlugin,
                 crate::materials::CustomMaterialPlugin,
+                crate::material_graph::MaterialGraphPlugin,
                 crate::vfx::VfxPlugin,
                 crate::probes::ProbePlugin,
                 crate::facet::FacetPlugin,

@@ -6,5 +6,8 @@ oxide deps <percorso in Content> [--project <cartella>]
 oxide facet <glTF in Content> [--project <cartella>]
 oxide pack    [--project <cartella>] [--out <file.oxpak>]
 oxide package [--project <cartella>] [--game <cartella o Cargo.toml>] [--no-zip]
+oxide material new <file.oxmat|.oxmatfn|.oxmatinst> [--parent <materiale>]
+oxide material check <file> [--project <cartella>] [--json]   |   oxide material wesl <file> [--body]
+oxide material nodes [--json|--markdown]   |   oxide material examples <cartella Content> [--force]
 oxide editor launch [--project <cartella> | --game <exe>]  |  oxide editor wait  |  oxide editor help
 oxide editor <metodo> [<json> | chiave=valore ...] [--port <n>]

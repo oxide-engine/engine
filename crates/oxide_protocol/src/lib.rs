@@ -10,6 +10,7 @@ pub mod devloop;
 pub mod editing;
 pub mod editor_control;
 pub mod gameplay;
+pub mod material;
 pub mod render;
 pub mod vfx;
 pub mod visualization;
@@ -30,7 +31,9 @@ pub mod visualization;
 /// - 7: effetti di particelle ([`vfx`]): stato, riavvio, salvataggio.
 /// - 8: audio ([`audio`]): stato, bus, effetti, mixer, emitter, clip;
 ///   `EntityKind::AudioEmitter`.
-pub const PROTOCOL_VERSION: u32 = 8;
+/// - 9: materiali a grafo ([`material`]): stato, grafo dal vivo, anteprima
+///   renderizzata dal gioco, assegnazione a una mesh.
+pub const PROTOCOL_VERSION: u32 = 9;
 
 /// Porta BRP (HTTP su localhost) usata quando l'editor non ne indica una.
 pub const DEFAULT_BRP_PORT: u16 = 15702;

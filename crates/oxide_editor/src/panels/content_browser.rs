@@ -157,6 +157,7 @@ impl ContentBrowserPanel {
             .child(filter_button("filter-all", "All", None))
             .child(filter_button("filter-scene", "Scenes", Some(AssetKind::Scene)))
             .child(filter_button("filter-gltf", "glTF", Some(AssetKind::Gltf)))
+            .child(filter_button("filter-material", "Materials", Some(AssetKind::Material)))
             .child(filter_button("filter-texture", "Textures", Some(AssetKind::Texture)))
             .child(filter_button("filter-hdr", "HDR", Some(AssetKind::HdrTexture)))
             .child(filter_button("filter-shader", "Shaders", Some(AssetKind::Shader)))
@@ -463,6 +464,9 @@ pub fn kind_color(kind: AssetKind) -> u32 {
         AssetKind::AudioMixer => 0xb48ae6,
         AssetKind::Effect => 0xe0a03f,
         AssetKind::Scene => crate::icons::SCENE_COLOR,
+        AssetKind::Material => 0x5fc98f,
+        AssetKind::MaterialInstance => 0x8fd6b0,
+        AssetKind::MaterialFunction => 0x4fb3bf,
     }
 }
 
@@ -477,13 +481,25 @@ fn kind_glyph(kind: AssetKind) -> &'static str {
         AssetKind::AudioMixer => "≡",
         AssetKind::Effect => "✦",
         AssetKind::Scene => "▣",
+        AssetKind::Material | AssetKind::MaterialInstance | AssetKind::MaterialFunction => "●",
+    }
+}
+
+/// L'icona SVG del tipo, per quelli che ne hanno una (gli altri usano un glifo).
+pub fn kind_svg(kind: AssetKind) -> Option<&'static str> {
+    match kind {
+        AssetKind::Scene => Some("scene"),
+        AssetKind::Material => Some("material"),
+        AssetKind::MaterialInstance => Some("material-instance"),
+        AssetKind::MaterialFunction => Some("material-function"),
+        _ => None,
     }
 }
 
 /// Icona del tipo nelle schede dell'Asset Editor.
 pub fn kind_icon_small(kind: AssetKind) -> AnyElement {
     match kind {
-        AssetKind::Scene => crate::icons::icon("scene", kind_color(kind), 13.).into_any_element(),
+        _ if kind_svg(kind).is_some() => crate::icons::icon(kind_svg(kind).unwrap_or("scene"), kind_color(kind), 13.).into_any_element(),
         _ => div().text_xs().text_color(rgb(kind_color(kind))).child(kind_glyph(kind)).into_any_element(),
     }
 }
@@ -491,7 +507,7 @@ pub fn kind_icon_small(kind: AssetKind) -> AnyElement {
 /// Icona del tipo nell'intestazione dell'Asset Editor.
 pub fn kind_icon_large(kind: AssetKind) -> AnyElement {
     match kind {
-        AssetKind::Scene => crate::icons::icon("scene", kind_color(kind), 36.).into_any_element(),
+        _ if kind_svg(kind).is_some() => crate::icons::icon(kind_svg(kind).unwrap_or("scene"), kind_color(kind), 36.).into_any_element(),
         _ => div().w(px(40.)).text_size(px(32.)).text_color(rgb(kind_color(kind))).child(kind_glyph(kind)).into_any_element(),
     }
 }
@@ -507,9 +523,10 @@ fn kind_icon(kind: AssetKind, loading: bool) -> impl IntoElement {
         AssetKind::AudioMixer => "≡",
         AssetKind::Effect => "✦",
         AssetKind::Scene => "▣",
+        AssetKind::Material | AssetKind::MaterialInstance | AssetKind::MaterialFunction => "●",
     };
     let picture: AnyElement = match kind {
-        AssetKind::Scene => crate::icons::icon("scene", kind_color(kind), 44.).into_any_element(),
+        _ if kind_svg(kind).is_some() => crate::icons::icon(kind_svg(kind).unwrap_or("scene"), kind_color(kind), 44.).into_any_element(),
         _ => div().text_size(px(36.)).text_color(rgb(kind_color(kind))).child(glyph).into_any_element(),
     };
     div()

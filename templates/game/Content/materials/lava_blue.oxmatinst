@@ -1,0 +1,9 @@
+(
+    version: 1,
+    parent: "materials/lava.oxmat",
+    overrides: {
+        "Flow Speed": Float(0.3),
+        "Glow Dark": Color((0.02, 0.1, 0.7, 1.0)),
+        "Glow Hot": Color((0.3, 0.75, 1.0, 1.0)),
+    },
+)
