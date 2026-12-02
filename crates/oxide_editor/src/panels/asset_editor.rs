@@ -76,12 +76,30 @@ pub fn open_asset(path: String, cx: &mut App) {
 }
 
 /// Apre una scena del Content nel livello, come il doppio click su una mappa
-/// in Unreal.
-pub fn open_scene_in_level(path: &str, cx: &mut App) {
+/// in Unreal. Con modifiche non salvate chiede prima conferma.
+pub fn open_scene_in_level(path: &str, window: &mut Window, cx: &mut App) {
     let Some(file) = ProjectState::global(cx).read(cx).current.as_ref().map(|open| open.content_dir().join(path)) else {
         return;
     };
-    Session::global(cx).update(cx, |session, cx| session.load_scene(file, cx));
+    let session = Session::global(cx);
+    if !session.read(cx).has_unsaved_changes() {
+        session.update(cx, |session, cx| session.load_scene(file, cx));
+        return;
+    }
+    let name = project::file_name(path).to_owned();
+    let answer = window.prompt(
+        gpui::PromptLevel::Warning,
+        &tr("The current scene has unsaved changes."),
+        Some(&trf("Open {name} and discard them?", &[("name", &name)])),
+        &[gpui::PromptButton::ok(tr("Discard and Open")), gpui::PromptButton::cancel(tr("Cancel"))],
+        cx,
+    );
+    cx.spawn(async move |cx| {
+        if answer.await == Ok(0) {
+            let _ = session.update(cx, |session, cx| session.load_scene(file, cx));
+        }
+    })
+    .detach();
 }
 
 panel_presentation!(AssetEditorPanel, PanelKind::AssetEditor);
@@ -244,8 +262,8 @@ fn actions(kind: AssetKind, path: &str, source: PathBuf, cx: &mut Context<AssetE
     match kind {
         AssetKind::Scene => {
             let path = path_owned.clone();
-            row = row.child(ui::tool_button("asset-open-level", tr("Open in Level"), false, move |_, _, cx| {
-                open_scene_in_level(&path, cx);
+            row = row.child(ui::tool_button("asset-open-level", tr("Open in Level"), false, move |_, window, cx| {
+                open_scene_in_level(&path, window, cx);
             }));
         }
         AssetKind::Gltf => {

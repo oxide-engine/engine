@@ -151,6 +151,8 @@ pub struct Session {
     pub gizmo_mode: GizmoMode,
     pub viewport: ViewportSync,
     pub scene_path: Option<PathBuf>,
+    /// `undo.changes()` all'ultimo salvataggio o caricamento della scena.
+    saved_changes: u64,
     /// Revisioni lette dall'ultimo poll del runtime.
     runtime_selection_revision: u64,
     play_revision: Option<u64>,
@@ -202,6 +204,7 @@ impl Session {
                 gizmo_mode: GizmoMode::Translate,
                 viewport: ViewportSync::new(),
                 scene_path: None,
+                saved_changes: 0,
                 runtime_selection_revision: 0,
                 play_revision: None,
                 last_stats: Instant::now(),
@@ -726,9 +729,15 @@ impl Session {
                     );
                 }
                 this.scene_path = Some(path);
+                this.saved_changes = this.undo.changes();
                 cx.notify();
             },
         );
+    }
+
+    /// Ci sono modifiche alla scena non ancora salvate.
+    pub fn has_unsaved_changes(&self) -> bool {
+        self.undo.changes() != self.saved_changes
     }
 
     pub fn load_scene(&mut self, path: PathBuf, cx: &mut Context<Self>) {
@@ -740,6 +749,7 @@ impl Session {
             move |this, loaded, cx| {
                 this.log.editor(Level::Info, trf("Scene loaded from {path} ({count} entities)", &[("path", &path.display()), ("count", &loaded.entities)]));
                 this.scene_path = Some(path);
+                this.saved_changes = this.undo.changes();
                 // Le entità di prima non esistono più.
                 this.forget_world(cx);
                 cx.notify();

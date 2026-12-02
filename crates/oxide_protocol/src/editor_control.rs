@@ -201,6 +201,7 @@ pub mod methods {
     /// `{ "path": <content path> }`: apre l'asset come il doppio click del
     /// Content Browser (una scheda dell'Asset Editor; una scena nel livello).
     /// `{ "close": <content path> }` chiude la scheda. Risponde con le schede.
+    /// Una scena con modifiche non salvate nel livello vuole `"force": true`.
     pub const ASSET_OPEN: &str = "asset.open";
     /// Nessun parametro: gli effetti di particelle (`[{ entity, name, effect, playing }]`).
     /// I valori si cambiano con `entity.set_field` su `ParticleEffect`
@@ -326,7 +327,7 @@ pub mod methods {
         (AUDIO_PLAY, r#"{ "clip": <content path>, "bus"?: <bus>, "position"?: [x, y, z], "volume_db"?: dB, "looping"?: bool }"#),
         (AUDIO_STOP, "{}"),
         (AUDIO_PREVIEW, r#"{ "path": <content path> } | { "stop": true }"#),
-        (ASSET_OPEN, r#"{ "path": <content path> } | { "close": <content path> }"#),
+        (ASSET_OPEN, r#"{ "path": <content path>, "force"?: bool } | { "close": <content path> }"#),
         (VFX_LIST, "{}"),
         (VFX_RESTART, r#"{ "entity": <id> }"#),
         (VFX_SAVE, r#"{ "entity": <id>, "path"?: <content path .oxfx> }"#),

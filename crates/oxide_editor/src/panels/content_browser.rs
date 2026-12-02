@@ -345,16 +345,22 @@ impl ContentBrowserPanel {
                             state.selected = Some(selected);
                             cx.notify();
                         });
-                        // Click singolo: si seleziona (un suono si ascolta solo con ▶).
-                        // Doppio click: la scheda dell'asset nell'Asset Editor; una
-                        // scena si apre nel livello, come una mappa in Unreal.
-                        if event.click_count() == 2 {
-                            match kind {
-                                AssetKind::Scene => super::asset_editor::open_scene_in_level(&path, cx),
-                                _ => super::asset_editor::open_asset(path.clone(), cx),
+                        // Click singolo: si seleziona, e un suono parte in anteprima
+                        // (un altro click singolo lo ferma). Doppio click: la scheda
+                        // dell'asset nell'Asset Editor, senza toccare l'anteprima
+                        // partita con il primo click; una scena si apre nel livello.
+                        match event.click_count() {
+                            1 if kind == AssetKind::Audio => {
+                                if let Some(source) = source.clone() {
+                                    crate::audio_preview::toggle(&path, source);
+                                }
                             }
+                            2 => match kind {
+                                AssetKind::Scene => super::asset_editor::open_scene_in_level(&path, window, cx),
+                                _ => super::asset_editor::open_asset(path.clone(), cx),
+                            },
+                            _ => {}
                         }
-                        let _ = window;
                     })
                     .on_drag(drag, move |drag: &DraggedAsset, _, _, cx| {
                         let thumbnail = preview_thumb.clone();

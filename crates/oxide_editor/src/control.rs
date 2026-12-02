@@ -208,7 +208,7 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
 
         methods::PANEL_SHOW => {
             let panel = panel_param(&params, "panel")?;
-            workspace.update(cx, |workspace, cx| workspace.show_panel(panel, cx));
+            workspace.update(cx, |workspace, cx| workspace.show_panel_now(panel, cx));
             done(windows_json(cx))
         }
         methods::PANEL_FLOAT => {
@@ -718,7 +718,20 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                     open.record(&path).with_context(|| format!("no asset {path:?} in Content"))?.kind
                 };
                 if kind == oxide_project::AssetKind::Scene {
-                    crate::panels::asset_editor::open_scene_in_level(&path, cx);
+                    // Senza finestre da cui chiedere: con modifiche non salvate serve force.
+                    let session = crate::session::Session::global(cx);
+                    let force = params.get("force").and_then(Value::as_bool) == Some(true);
+                    if session.read(cx).has_unsaved_changes() && !force {
+                        bail!("the current scene has unsaved changes: save it or pass force=true");
+                    }
+                    let file = crate::project::ProjectState::global(cx)
+                        .read(cx)
+                        .current
+                        .as_ref()
+                        .context("no project open")?
+                        .content_dir()
+                        .join(&path);
+                    session.update(cx, |session, cx| session.load_scene(file, cx));
                 } else {
                     crate::panels::asset_editor::open_asset(path, cx);
                 }
@@ -832,6 +845,7 @@ pub(crate) fn short_status(cx: &App) -> Value {
         "entities": s.entities.len(),
         "can_undo": s.undo.can_undo(),
         "can_redo": s.undo.can_redo(),
+        "unsaved_changes": s.has_unsaved_changes(),
         "log_lines": s.log.len(),
         "windows": Workspace::try_global(cx).map_or(0, |workspace| workspace.read(cx).windows().len()),
     })
