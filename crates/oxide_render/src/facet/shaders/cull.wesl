@@ -99,6 +99,12 @@ struct Immediates {
 @group(0) @binding(23) var<storage, read_write> post_instances: array<u32>;
 @group(0) @binding(24) var<storage, read_write> post_slots: array<vec2<u32>>;
 @group(0) @binding(25) var<storage, read_write> post_clusters: array<vec4<u32>>;
+/// Streaming: richieste di pagine mancanti. [0] = quante, poi per richiesta
+/// (mesh, pagina, priorità come bit di un f32 positivo).
+@group(0) @binding(27) var<storage, read_write> requests: array<atomic<u32>>;
+/// Streaming: per pagina (indice globale come nella tabella delle pagine)
+/// l'ultimo frame in cui la traversata l'ha usata.
+@group(0) @binding(28) var<storage, read_write> page_usage: array<u32>;
 
 var<immediate> immediates: Immediates;
 
@@ -123,6 +129,7 @@ const NODE_CAPACITY: u32 = 1048576u;
 const LEAF_CAPACITY: u32 = 1048576u;
 const VISIBLE_CAPACITY: u32 = 2097152u;
 const POST_CAPACITY: u32 = 1048576u;
+const REQUEST_CAPACITY: u32 = 16384u;
 /// La lista dei visibili ha due metà: raster software dal fondo verso l'alto,
 /// hardware dalla cima verso il basso.
 const HALF_CAPACITY: u32 = 1048576u;
@@ -315,11 +322,21 @@ fn visit_slot(instance_index: u32, global_slot: u32, level: u32, test_lod_and_fr
         }
         return;
     }
-    let page = page_table[mesh.page_table + (slot.child & ~LEAF_BIT)];
+    let page_index = slot.child & ~LEAF_BIT;
+    let page = page_table[mesh.page_table + page_index];
     if page == NONE {
-        // Pagina non residente: la richiesta di streaming arriva in M8.
+        // Pagina non residente: la si chiede, con priorità l'errore proiettato
+        // che si voleva raffinare. Intanto i genitori fanno da foglie di streaming.
+        let index = atomicAdd(&requests[0], 1u);
+        if index < REQUEST_CAPACITY {
+            let priority = projected(slot.max_parent_error, slot.parent_sphere, local_camera(instance));
+            atomicStore(&requests[1u + index * 3u], instance.mesh);
+            atomicStore(&requests[2u + index * 3u], page_index);
+            atomicStore(&requests[3u + index * 3u], bitcast<u32>(min(priority, 1e30)));
+        }
         return;
     }
+    page_usage[mesh.page_table + page_index] = view.frame_count;
     let index = atomicAdd(&args[ARGS_LEAVES + 3u], 1u);
     if index >= LEAF_CAPACITY {
         atomicAdd(&args[ARGS_OVERFLOW + 1u], 1u);
