@@ -9,6 +9,7 @@ pub mod devloop;
 pub mod editing;
 pub mod editor_control;
 pub mod gameplay;
+pub mod render;
 pub mod visualization;
 
 /// Va incrementato a ogni modifica incompatibile dei messaggi.
@@ -22,7 +23,9 @@ pub mod visualization;
 ///   (`oxide.asset.spawn`) e ricarica dopo un reimport (`oxide.asset.reload`).
 /// - 5: visualizer del renderer: `ViewMode::Visualize` e l'elenco dei modi
 ///   disponibili (`oxide.view.modes`, vedi [`visualization`]).
-pub const PROTOCOL_VERSION: u32 = 5;
+/// - 6: rendering della scena: stato per i pannelli Render Settings e Lights
+///   e bake delle reflection probe ([`render`]).
+pub const PROTOCOL_VERSION: u32 = 6;
 
 /// Porta BRP (HTTP su localhost) usata quando l'editor non ne indica una.
 pub const DEFAULT_BRP_PORT: u16 = 15702;

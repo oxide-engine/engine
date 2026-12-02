@@ -12,6 +12,10 @@
 pub mod facet;
 pub mod patina;
 #[cfg(feature = "bevy")]
+pub mod decals;
+#[cfg(feature = "bevy")]
+pub mod probes;
+#[cfg(feature = "bevy")]
 pub mod settings;
 #[cfg(feature = "bevy")]
 pub mod visualize;
@@ -41,6 +45,8 @@ mod plugin {
             app.add_plugins((
                 crate::visualize::VisualizePlugin,
                 crate::settings::RenderSettingsPlugin,
+                crate::decals::DecalPlugin,
+                crate::probes::ProbePlugin,
                 crate::facet::FacetPlugin,
                 crate::patina::PatinaPlugin { deferred_by_default: self.deferred_by_default },
             ));
