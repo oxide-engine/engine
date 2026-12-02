@@ -92,7 +92,7 @@ profilo `release`.
 | rapier | queries | 20000 | 16 | 6.216 | 6.227 | 7.031 | 161 | 1.979 | 4.77 | solver iterations 4 |
 | rapier | queries | 20000 | 32 | 5.968 | 5.930 | 6.653 | 168 | 1.695 | 4.65 | solver iterations 4 |
 
-Prova di parità: i default dei due motori sono diversi (Avian 6 sottopassi,
+Prova di parità (`bench.ps1 -Engines avian -Scenes pile -Extra "--substeps 4"`): i default dei due motori sono diversi (Avian 6 sottopassi,
 Rapier 4 iterazioni del solver). Con Avian a 4 sottopassi (`--substeps 4`) la
 scena `pile` fa 46,8 ms a 1 thread e 22,8 ms a 16 thread. Non cambia niente: il
 tempo di Avian non sta nel solver.
@@ -276,11 +276,16 @@ dallo snapshot dell'hot-restart, perché si ricostruiscono dai nostri.
   chiama così:
 
   ```powershell
-  oxide editor game.brp '{\"method\": \"oxide.physics.debug_draw\", \"params\": {\"enabled\": true}}'
+  oxide editor game.brp '{"method": "oxide.physics.debug_draw", "params": {"enabled": true}}'
   ```
 
   Passa per il metodo di controllo `game.brp`, la chiamata BRP grezza al
   gioco.
+
+  Limite noto: Rapier crea i suoi collider nel primo passo fisso. Un gioco
+  avviato dall'editor parte in pausa, quindi fino al primo Play il debug draw
+  non ha niente da disegnare. Dopo, anche in pausa, mostra lo stato
+  dell'ultimo passo.
 - **Inspector**: tutti i componenti sopra, più `PhysicsSettings` (risorsa) e lo
   stato del character controller. Si vedono anche i componenti di Rapier: sono
   dettagli interni, da non modificare.
@@ -293,3 +298,15 @@ casse e una palla sono dinamiche: si spingono camminandoci contro e tornano al
 loro posto a ogni nuova partita (`Pushable`). I nemici seguono ancora le loro
 regole semplici. I test del gioco girano con la fisica vera (`MinimalPlugins`
 più `OxidePhysicsPlugin`) e coprono anche il gradino e la spinta di una cassa.
+
+Verifica nell'editor (porta di controllo propria, `oxide editor launch --game
+target/debug/gameplay_demo.exe`):
+
+- `entity.components` su "Crate 1" mostra i nostri `RigidBody`, `Collider`,
+  `Mass` e `PhysicsMaterial` accanto ai componenti tradotti di Rapier. In
+  pausa `ReadMassProperties` resta a zero: nessun passo di fisica.
+- `oxide.physics.debug_draw` risponde `{"enabled": true}`. Dopo Play i
+  contorni dei collider compaiono nel viewport (`editor.screenshot
+  window=viewport`).
+- Con `ScriptedInput` il personaggio cammina verso la cassa e la spinge da
+  (2, 2) a (2,9, 3,0), restando a terra (y = 0,51, cioè l'offset di 1 cm).
