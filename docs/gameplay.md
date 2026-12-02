@@ -26,6 +26,20 @@ i derive (`Component`, `Reflect`) cercano il crate `bevy` tra le dipendenze
 dirette. Un test di `oxide_devloop` verifica che `template::BEVY_VERSION`
 corrisponda a `[workspace.dependencies]`.
 
+### Build condivisa tra i progetti
+
+Quando l'editor o `oxide-dev` compilano un gioco che sta fuori dal workspace
+dell'engine, usano la `build-dir` dell'engine (letta con `cargo metadata`) al
+posto di quella del progetto. Stessi profili e stesso `Cargo.lock` vogliono dire
+stesse unità di compilazione: Bevy e le altre dipendenze già compilate per
+l'editor si riusano, e la prima build di un progetto nuovo compila solo il gioco.
+L'eseguibile finisce comunque nel `target/` del progetto.
+
+- `OXIDE_GAMES_BUILD_DIR` sceglie un'altra cartella condivisa.
+- Se `CARGO_BUILD_BUILD_DIR` è già impostata, vince lei.
+- I giochi in `games/*` sono nel workspace dell'engine e non cambiano.
+- Due build nello stesso momento si aspettano a vicenda (lock di cargo).
+
 ## Convenzione per i componenti
 
 ```rust
