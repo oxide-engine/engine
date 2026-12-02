@@ -210,7 +210,9 @@ pub mod methods {
     /// livello, `force` se ci sono modifiche) o `{ "panel": <name> }` fa di uno
     /// strumento un documento.
     pub const DOCUMENT_OPEN: &str = "document.open";
-    /// `{ "id" | "path" | "panel" }`: chiude il documento (uno strumento torna nel dock).
+    /// `{ "id" | "path" | "panel", "save"?: bool, "discard"?: bool }`: chiude il
+    /// documento (uno strumento torna nel dock dove stava). Con modifiche non
+    /// salvate serve `save` o `discard`.
     pub const DOCUMENT_CLOSE: &str = "document.close";
     /// `{ "id" | "path" | "panel" }`: porta davanti il documento; `id: 0` è la scena.
     pub const DOCUMENT_FOCUS: &str = "document.focus";
@@ -348,7 +350,7 @@ pub mod methods {
         (ASSET_OPEN, r#"{ "path": <content path>, "force"?: bool } | { "close": <content path> }"#),
         (DOCUMENT_LIST, "{}"),
         (DOCUMENT_OPEN, r#"{ "path": <content path>, "force"?: bool } | { "panel": <panel name> }"#),
-        (DOCUMENT_CLOSE, r#"{ "id": <document id> } | { "path": <content path> } | { "panel": <panel name> }"#),
+        (DOCUMENT_CLOSE, r#"{ "id": <document id> } | { "path": <content path> } | { "panel": <panel name> }, "save"?: bool, "discard"?: bool"#),
         (DOCUMENT_FOCUS, r#"{ "id": <document id, 0 = scene> } | { "path" } | { "panel" }"#),
         (DOCUMENT_DETACH, r#"{ "id" } | { "path" } | { "panel" }"#),
         (DOCUMENT_ATTACH, r#"{ "id" } | { "path" } | { "panel" }"#),
