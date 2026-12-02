@@ -51,14 +51,18 @@ struct PreferencesView {
     shortcuts: HashMap<&'static str, (Entity<InputState>, Subscription)>,
 }
 
-fn section(title: SharedString) -> impl IntoElement {
+fn section(icon: &'static str, title: SharedString) -> impl IntoElement {
     div()
+        .flex()
+        .items_center()
+        .gap_2()
         .px_4()
         .pt_4()
         .pb_1()
         .text_xs()
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(rgb(ui::TEXT_DIM))
+        .child(crate::icons::icon(icon, ui::TEXT_DIM, 13.))
         .child(title.to_uppercase())
 }
 
@@ -179,7 +183,7 @@ impl Render for PreferencesView {
                     .flex_1()
                     .overflow_y_scroll()
                     .pb_4()
-                    .child(section(tr("Appearance")))
+                    .child(section("appearance", tr("Appearance")))
                     .child(row(
                         tr("Font size"),
                         Some(trf("Interface text, from {min} to {max} px", &[("min", &MIN_FONT_SIZE), ("max", &MAX_FONT_SIZE)])),
@@ -191,15 +195,15 @@ impl Render for PreferencesView {
                         Some(tr("Grayscale is the smoothest").to_string()),
                         antialiasing.into_any_element(),
                     ))
-                    .child(section(tr("Startup")))
+                    .child(section("startup", tr("Startup")))
                     .child(row(
                         tr("Show splash screen"),
                         Some(tr("Skip it once with --nosplash").to_string()),
                         splash.into_any_element(),
                     ))
-                    .child(section(tr("Region & Language")))
+                    .child(section("language", tr("Region & Language")))
                     .child(row(tr("Editor language"), None, languages.into_any_element()))
-                    .child(section(tr("Keyboard Shortcuts")))
+                    .child(section("keyboard", tr("Keyboard Shortcuts")))
                     .child(self.render_shortcuts(window, cx)),
             )
             .child(

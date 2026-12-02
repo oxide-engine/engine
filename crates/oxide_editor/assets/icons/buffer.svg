@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>buffer</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M6 14 C6 10.686 8.686 8 12 8 L52 8 C55.314 8 58 10.686 58 14 C58 17.314 55.314 20 52 20 L12 20 C8.686 20 6 17.314 6 14 Z M6 32 C6 28.686 8.686 26 12 26 L52 26 C55.314 26 58 28.686 58 32 C58 35.314 55.314 38 52 38 L12 38 C8.686 38 6 35.314 6 32 Z M6 50 C6 46.686 8.686 44 12 44 L52 44 C55.314 44 58 46.686 58 50 C58 53.314 55.314 56 52 56 L12 56 C8.686 56 6 53.314 6 50 Z" fill="#ffffff"/>
+  </g>
+</svg>

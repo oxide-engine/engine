@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>pause</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M14 11 C14 9.343 15.343 8 17 8 L24 8 C25.657 8 27 9.343 27 11 L27 53 C27 54.657 25.657 56 24 56 L17 56 C15.343 56 14 54.657 14 53 Z M37 11 C37 9.343 38.343 8 40 8 L47 8 C48.657 8 50 9.343 50 11 L50 53 C50 54.657 48.657 56 47 56 L40 56 C38.343 56 37 54.657 37 53 Z" fill="#ffffff"/>
+  </g>
+</svg>
