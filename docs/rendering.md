@@ -1,4 +1,4 @@
-# Rendering: impostazioni, cielo, nebbia, decal, probe
+# Rendering: impostazioni, cielo, nebbia, decal, probe, materiali
 
 Il resto del renderer di Oxide oltre a Facet (geometria) e Patina (illuminazione globale): post-processing, cielo, nebbia. Tutto passa da componenti di dati salvati nella scena e modificabili dall'editor; il codice è in `crates/oxide_render/src/settings.rs`.
 
@@ -65,6 +65,26 @@ Un volume (cubo 1×1×1 scalato dal `Transform`): le superfici dentro prendono r
 
 Limiti: le camere del bake vedono anche i gizmo dell'editor (la griglia); niente parallasse né fusione fra probe oltre a ciò che fa Bevy.
 
+## Materiali custom (`ShaderMaterial`)
+
+Uno shader WESL o WGSL del Content che estende `StandardMaterial` (`crates/oxide_render/src/materials.rs`).
+
+- Il componente `ShaderMaterial` va su un'entità con `Mesh3d`. Contiene:
+  - `shader`: percorso nel Content, per esempio `shaders/pulse.wesl`;
+  - i parametri del materiale di base: colore, texture, metallic, roughness, emissive;
+  - quattro `Vec4` liberi (`params0..3`) e una `texture` per lo shader.
+- Diventa un `ExtendedMaterial<StandardMaterial, OxideShader>` al posto del `MeshMaterial3d<StandardMaterial>`. Tolto il componente, la mesh torna a uno `StandardMaterial` con gli stessi parametri di base.
+- Lo shader sostituisce il fragment di `StandardMaterial` nella passata forward e nel G-buffer deferred. I prepass di sola profondità, normali e ombre restano quelli di base. Va scritto come il `pbr.wesl` di Bevy:
+  1. `pbr_input_from_standard_material`;
+  2. le modifiche;
+  3. `deferred_output` nel ramo `@if(PREPASS_PIPELINE)`, altrimenti `apply_pbr_lighting` e `main_pass_post_lighting_processing`.
+- I dati arrivano dalla libreria `oxide_render::shaders::material`: `oxide_material.params0..3`, `oxide_texture`, `oxide_sampler` e `time()`. `time()` serve perché nel prepass `mesh_view_bindings::globals` non esiste: lì `globals` sta in un altro binding.
+- Lo shader si sceglie a runtime: la chiave della pipeline porta un indice in un registro degli shader, perché Bevy vuole una chiave `Copy`. Finché il file non è caricato, o se non compila, si vede il materiale di base.
+- **Hot reload**: i `.wesl` e `.wgsl` del Content sono asset di tipo `Shader`, copiati all'import (filtro "Shaders" nel Content Browser). Salvando il file con l'editor aperto, il watcher reimporta, il gioco ricarica l'asset e Bevy ricompila le pipeline.
+- Facet usa solo `StandardMaterial`: su una mesh di Facet il componente lascia il materiale di base (avviso nel log).
+
+Il template di `oxide new` ha l'esempio `Content/shaders/pulse.wesl` (strisce luminose che salgono), usato dal cubo in `src/main.rs`.
+
 ## Verifiche
 
 Nell'editor (porta 17821, control API: `component.add`, `entity.set_field`, `editor.screenshot`):
@@ -80,5 +100,6 @@ Nell'editor (porta 17821, control API: `component.add`, `entity.set_field`, `edi
 | FacetTest (Megascans): bake di una probe da 256² | KTX2 da 3 MiB in `Content/probes`; facce continue lungo i bordi, cielo in alto e suolo in basso (`docs/rendering/probe-cubemap.png`); dopo l'import e il ricaricamento della scena Bevy genera la mappa filtrata dal file |
 | Sponza: forward decal con una texture del Content | sul pavimento |
 | `facet_demo --facet-deferred --decal` | il decal sulla sfera di Facet, tagliato dove non c'è superficie (`docs/rendering/decal-su-facet.png`) |
+| Progetto nuovo dal template (`oxide new`), aperto nell'editor | il cubo con le strisce dello shader del Content, in deferred; salvando `pulse.wesl` con le strisce rosse cambia subito, senza riavviare il gioco (`docs/rendering/materiale-custom-hot-reload.png`) |
 
 Nota: un primo tentativo mandava in panico Bevy (`atmosphere/environment.rs`): la sonda d'ambiente dell'atmosfera era sulla camera prima che il pianeta fosse estratto. Ora il pianeta si crea prima e i componenti dell'atmosfera vanno sulla camera dal frame dopo.

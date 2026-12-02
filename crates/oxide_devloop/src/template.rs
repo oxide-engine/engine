@@ -14,6 +14,7 @@ const FILES: &[(&str, &str)] = &[
     ("rust-toolchain.toml", include_str!("../../../templates/game/rust-toolchain.toml")),
     ("src/main.rs", include_str!("../../../templates/game/src/main.rs")),
     ("src/rotator.rs", include_str!("../../../templates/game/src/rotator.rs")),
+    ("Content/shaders/pulse.wesl", include_str!("../../../templates/game/Content/shaders/pulse.wesl")),
 ];
 
 #[derive(Debug, Clone)]
