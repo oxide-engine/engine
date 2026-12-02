@@ -32,6 +32,7 @@ Produce in `target\package\` la cartella di distribuzione (eseguibile senza cons
 |---|---|
 | `oxide_protocol` | Messaggi e argomenti di avvio condivisi da editor e gioco. Non dipende né da Bevy né da GPUI. |
 | `oxide_runtime` | `OxidePlugins`: ciò che un gioco aggiunge alla sua `App`. Scene (`scene`) e primitive serializzabili (`Shape`, `BaseColor`). |
+| `oxide_physics` | Fisica (Rapier sotto, nascosto): `RigidBody`, `Collider`, materiali, sensori, layer, `PhysicsQuery` per raycast/shape cast/overlap, `CharacterController` cinematico, debug draw (`oxide.physics.debug_draw`). Vedi [docs/physics.md](docs/physics.md). |
 | `oxide_remote` | Lato Bevy del collegamento: Bevy Remote Protocol, metodi `oxide.*`, aggancio della finestra al viewport, strumenti dell'editor nel mondo di gioco (camera, picking, gizmo). |
 | `oxide_editor` | L'editor GPUI, con il dock di `gpui-component`. |
 | `oxide_project` | Formato del progetto (`oxide.toml`), database degli asset con GUID e dipendenze, manifest dei processati. Né Bevy né GPUI. |
@@ -81,7 +82,7 @@ Le sorgenti vanno in `Content/`; `oxide import` scrive i processati in `.oxide/i
 
 ## Regole
 
-- Bevy si dichiara solo in `[workspace.dependencies]` e lo usano solo `oxide_runtime`, `oxide_remote` e (in futuro) `oxide_render`. L'editor non linka mai Bevy.
+- Bevy si dichiara solo in `[workspace.dependencies]` e lo usano solo `oxide_runtime`, `oxide_remote`, `oxide_physics` e (in futuro) `oxide_render`. L'editor non linka mai Bevy.
 - GPUI lo usa solo `oxide_editor`, alla versione esatta richiesta da `gpui-component`.
 - Una modifica incompatibile ai messaggi incrementa `PROTOCOL_VERSION`. Editor e gioco con versioni diverse si rifiutano di lavorare insieme.
 - Il toolchain Rust è fissato in `rust-toolchain.toml`. `gpui-pre` 0.3.15 richiede almeno la 1.100.
