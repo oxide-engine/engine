@@ -99,6 +99,11 @@ pub struct GltfSettings {
     /// fogliame esportato da Fab, che è un ritaglio marcato `BLEND`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alpha_blend_as_mask: Option<bool>,
+    /// Con `virtual_geometry`: Facet ignora `COLOR_0`. Serve al fogliame Fab,
+    /// dove i colori per vertice sono dati dello shader di Unreal (vento,
+    /// maschere) e non una tinta. Vale per le primitive disegnate da Facet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ignore_vertex_colors: Option<bool>,
 }
 
 impl GltfSettings {
@@ -107,6 +112,7 @@ impl GltfSettings {
             && self.max_point_lights.is_none()
             && self.virtual_geometry.is_none()
             && self.alpha_blend_as_mask.is_none()
+            && self.ignore_vertex_colors.is_none()
     }
 }
 

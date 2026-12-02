@@ -162,7 +162,7 @@ Il gioco non è mai il proprietario del database: legge solo il manifest. La CLI
 
 Un **passo di import per glTF**, attivato nel sidecar con `[gltf] virtual_geometry = true`. Non serve un worker Bevy: il builder (`oxide_render::facet::core`) non dipende da Bevy e gira dentro `oxide_import`.
 
-1. Si leggono le primitive triangolari dal glTF e dai suoi `.bin`: `POSITION`, `NORMAL`, `TEXCOORD_0`, `COLOR_0` e indici. Senza normali se ne calcolano di lisce. Le primitive con materiali `BLEND` restano mesh normali, salvo `[gltf] alpha_blend_as_mask = true` (fogliame Fab, ritagliato ma marcato `BLEND`): allora entrano come alpha mask.
+1. Si leggono le primitive triangolari dal glTF e dai suoi `.bin`: `POSITION`, `NORMAL`, `TEXCOORD_0`, `COLOR_0` e indici. Senza normali se ne calcolano di lisce. Le primitive con materiali `BLEND` restano mesh normali, salvo `[gltf] alpha_blend_as_mask = true` (fogliame Fab, ritagliato ma marcato `BLEND`): allora entrano come alpha mask. `ignore_vertex_colors = true` scarta `COLOR_0` (lo stesso fogliame lo usa per dati dello shader di Unreal).
 2. Per ogni primitiva si costruiscono il DAG di cluster, la gerarchia e le pagine, su una griglia di posizioni unica per progetto (`[import] facet_position_precision`), così mesh adiacenti non hanno crepe.
 3. Escono due blob, indirizzati per (sorgente, buffer, precisione, versione della pipeline):
    - `<glTF>.facet`: gerarchia, tabelle e pagine radice, caricato dall'`AssetServer`;
