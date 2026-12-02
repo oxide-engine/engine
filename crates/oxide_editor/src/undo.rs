@@ -129,6 +129,10 @@ pub struct UndoLog {
     undone: Vec<Command>,
     /// Un annulla o ripeti è in corso: il prossimo aspetta.
     busy: bool,
+    /// Cresce a ogni modifica, annulla o ripeti (anche dopo `clear`): la
+    /// sessione lo confronta con il valore al salvataggio per sapere se ci
+    /// sono modifiche non salvate.
+    changes: u64,
 }
 
 /// Oltre questo numero di passi i più vecchi si dimenticano.
@@ -141,6 +145,7 @@ impl UndoLog {
             return;
         }
         self.undone.clear();
+        self.changes += 1;
         if self.done.len() == LIMIT {
             self.done.remove(0);
         }
@@ -159,6 +164,7 @@ impl UndoLog {
 
     pub fn finish_undo(&mut self, command: Command) {
         self.busy = false;
+        self.changes += 1;
         self.undone.push(command);
     }
 
@@ -173,6 +179,7 @@ impl UndoLog {
 
     pub fn finish_redo(&mut self, command: Command) {
         self.busy = false;
+        self.changes += 1;
         self.done.push(command);
     }
 
@@ -194,6 +201,10 @@ impl UndoLog {
         for command in self.done.iter_mut().chain(self.undone.iter_mut()) {
             command.remap(map);
         }
+    }
+
+    pub fn changes(&self) -> u64 {
+        self.changes
     }
 
     pub fn can_undo(&self) -> bool {

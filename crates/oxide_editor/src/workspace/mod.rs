@@ -346,7 +346,17 @@ impl Workspace {
 
     /// Menu Finestra: mostra il pannello se è aperto, altrimenti lo rimette
     /// nella finestra principale.
+    /// Porta davanti il pannello, aggiungendolo alla finestra principale se
+    /// manca. Rimandato a fine evento: chiamato dal click su un elemento di
+    /// una finestra (doppio click nel Content Browser, pulsanti), aggiornarla
+    /// subito fallirebbe in silenzio perché è già in aggiornamento.
     pub fn show_panel(&mut self, kind: PanelKind, cx: &mut Context<Self>) {
+        let this = cx.entity();
+        cx.defer(move |cx| this.update(cx, |this, cx| this.show_panel_now(kind, cx)));
+    }
+
+    /// Come [`Self::show_panel`], subito: per chi non è dentro un evento di una finestra (control API).
+    pub fn show_panel_now(&mut self, kind: PanelKind, cx: &mut Context<Self>) {
         let id = Panels::id(kind, cx);
         if let Some(entry) = self.locate(kind, cx) {
             let _ = entry.handle.update(cx, |_, window, cx| {
