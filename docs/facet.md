@@ -79,6 +79,7 @@ Streaming:
 | `--facet-pool-mib <n>` | pool delle pagine di streaming (default 256) |
 | `--facet-deferred` | rende deferred le camere 3D (G-buffer e luce di Bevy) |
 | `--facet-off` | mesh normali anche dove c'è Facet, per confrontare |
+| `--facet-fallback` | mesh di ripiego al posto delle originali (vista "Evaluate") |
 | `--facet-cpu-cut` | taglio scelto dalla CPU invece che dalla GPU |
 | `--facet-raster sw\|hw` | solo raster software o solo hardware |
 | `--facet-no-occlusion` | occlusione spenta |
@@ -117,5 +118,4 @@ Streaming:
 - Streaming: le pagine vengono dalla memoria (il `.facet_pages` è caricato intero), quindi si risparmia VRAM ma non RAM. Mancano la lettura a intervalli da disco o `.oxpak` e il prefetch.
 - Ombre: LOD della camera principale, nessuna occlusione, solo raster hardware.
 - Viste di debug nell'editor: arrivano con il framework delle visualizzazioni comune a Patina (`ViewMode::Visualize`, id `facet.<nome>`, metodo `oxide.view.modes`); i nomi sono già quelli di `FacetDebugView::name()`.
-- Mesh di ripiego dal taglio del DAG per ray tracing e per i percorsi non-cluster (serve anche a Patina).
 - Compressione delle pagine su disco (zstd per pagina), compute shade binning, mesh shader.
