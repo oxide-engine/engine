@@ -41,6 +41,8 @@ pub fn spawn_editor_camera(
             order: 100,
             ..default()
         },
+        // La scena (layer 0) più i gizmo e la griglia dell'editor.
+        bevy::camera::visibility::RenderLayers::from_layers(&[0, super::EDITOR_RENDER_LAYER]),
         start,
     ));
 }

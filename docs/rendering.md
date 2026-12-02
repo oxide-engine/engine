@@ -63,7 +63,7 @@ Un volume (cubo 1×1×1 scalato dal `Transform`): le superfici dentro prendono r
 
 `oxide.render.state` riporta l'ultimo bake (finito, errore).
 
-Limiti: le camere del bake vedono anche i gizmo dell'editor (la griglia); niente parallasse né fusione fra probe oltre a ciò che fa Bevy.
+I gizmo e la griglia dell'editor stanno sul render layer 31 (`oxide_remote::editor::EDITOR_RENDER_LAYER`), visto solo dalla camera dell'editor: il bake (e le camere del gioco) non li vedono. Limiti: niente parallasse né fusione fra probe oltre a ciò che fa Bevy.
 
 ## Materiali custom (`ShaderMaterial`)
 
