@@ -24,6 +24,8 @@ use oxide_remote::OxideRemotePlugin;
 pub use oxide_remote::EditorOnly;
 pub use primitives::{BaseColor, Shape};
 pub use hot_restart::{HotRestartPlugin, HotRestartPolicy};
+#[cfg(feature = "physics")]
+pub use oxide_physics as physics;
 
 /// I plugin di Bevy più quelli dell'engine. Lo stesso eseguibile gira sia da
 /// solo sia dentro l'editor: la differenza la fanno gli argomenti di avvio.
@@ -43,7 +45,10 @@ impl PluginGroup for OxidePlugins {
         let hosted = launch.parent_hwnd.is_some();
         // Prima di LogPlugin: il layer del file deve trovare il file già aperto.
         diagnostics::init(&self.title, hosted);
-        DefaultPlugins
+        let remote = play::register(editing::register(scene::register(OxideRemotePlugin::new(launch))));
+        #[cfg(feature = "physics")]
+        let remote = oxide_physics::register_methods(remote);
+        let plugins = DefaultPlugins
             .build()
             .set(LogPlugin { custom_layer: diagnostics::file_layer, ..default() })
             .set(WindowPlugin {
@@ -57,10 +62,15 @@ impl PluginGroup for OxidePlugins {
                 }),
                 ..default()
             })
-            .add(play::register(editing::register(scene::register(OxideRemotePlugin::new(launch)))))
+            .add(remote)
             .add(OxideCorePlugin)
             .add(diagnostics::DebugPanicPlugin)
-            .add(HotRestartPlugin)
+            .add(HotRestartPlugin);
+        #[cfg(feature = "physics")]
+        let plugins = plugins
+            .set(bevy::app::TaskPoolPlugin { task_pool_options: oxide_physics::task_pool_options() })
+            .add(oxide_physics::OxidePhysicsPlugin);
+        plugins
     }
 }
 
