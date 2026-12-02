@@ -50,7 +50,7 @@ fn setup(
     // Si modificano dal pannello Particles dell'editor o nel file, dal vivo.
     let effect = |path: &str| ParticleEffect { effect: path.into(), ..default() };
     commands
-        .spawn((Name::new("Campfire"), Transform::from_xyz(2.0, 0.0, -1.0)))
+        .spawn((Name::new("Campfire"), Transform::from_xyz(2.0, 0.0, -1.0), Visibility::default()))
         .with_children(|campfire| {
             campfire.spawn((Name::new("Fire"), effect("effects/fire.oxfx"), Transform::from_xyz(0.0, 0.05, 0.0)));
             campfire.spawn((Name::new("Smoke"), effect("effects/smoke.oxfx"), Transform::from_xyz(0.0, 0.9, 0.0)));

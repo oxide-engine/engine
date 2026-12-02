@@ -90,7 +90,10 @@ fn vfx_save_method(
     if !path.ends_with(".oxfx") {
         return Err(invalid_params("il file di un effetto finisce in .oxfx"));
     }
-    let file = content.join(&path);
+    if path.split('/').any(|part| part.is_empty() || part == "." || part == ".." || part.contains(':')) {
+        return Err(invalid_params("il percorso deve restare dentro il Content"));
+    }
+    let file = path.split('/').fold(content.to_path_buf(), |file, part| file.join(part));
     write_effect(&file, &effect.definition).map_err(|err| BrpError::internal(format!("{}: {err}", file.display())))?;
     effect.effect = path.clone();
     serde_json::to_value(oxide_protocol::vfx::SavedEffect { path, file: file.display().to_string() }).map_err(BrpError::internal)
