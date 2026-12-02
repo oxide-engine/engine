@@ -30,6 +30,7 @@ use oxide_protocol::visualization::Visualization;
 
 use super::core::units;
 use super::lighting::PatinaLights;
+use super::radiance_cache::{RadianceCache, RadianceCachePipelines};
 use super::sdf_gpu::{SdfCullGrid, SdfGpu};
 use super::settings::{Patina, PatinaSettings};
 use crate::visualize::ActiveVisualization;
@@ -121,7 +122,10 @@ pub(super) fn build(app: &mut App) {
     let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
     render_app
         .init_resource::<CompositePipelines>()
-        .add_systems(RenderStartup, init_gather.after(super::sdf_gpu::init_sdf_gpu))
+        .add_systems(
+            RenderStartup,
+            init_gather.after(super::sdf_gpu::init_sdf_gpu).after(super::radiance_cache::init_radiance_cache),
+        )
         .add_systems(Render, prepare_gather.in_set(RenderSystems::PrepareResources))
         .add_systems(
             Core3d,
@@ -146,6 +150,7 @@ fn init_gather(
     pipeline_cache: Res<PipelineCache>,
     fullscreen: Res<FullscreenShader>,
     sdf: Res<SdfGpu>,
+    radiance_cache: Res<RadianceCachePipelines>,
 ) {
     let layout = BindGroupLayoutDescriptor::new(
         "patina_gather",
@@ -169,7 +174,13 @@ fn init_gather(
     let pipeline = |entry: &'static str| {
         pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
             label: Some(format!("patina_gather_{entry}").into()),
-            layout: vec![layout.clone(), sdf.scene_layout.clone(), sdf.global_layout.clone(), sdf.cull_layout.clone()],
+            layout: vec![
+                layout.clone(),
+                sdf.scene_layout.clone(),
+                sdf.global_layout.clone(),
+                sdf.cull_layout.clone(),
+                radiance_cache.lookup_layout.clone(),
+            ],
             shader: shader.clone(),
             entry_point: Some(entry.into()),
             ..default()
@@ -310,8 +321,9 @@ fn prepare_gather(
 
 #[allow(clippy::too_many_arguments)]
 fn patina_gather(
-    view: ViewQuery<(&ViewPrepassTextures, &ViewUniformOffset, &GatherTextures, &SdfCullGrid)>,
+    view: ViewQuery<(&ViewPrepassTextures, &ViewUniformOffset, &GatherTextures, &SdfCullGrid, Option<&RadianceCache>)>,
     pipelines: Option<Res<GatherPipelines>>,
+    radiance_cache: Option<ResMut<RadianceCachePipelines>>,
     pipeline_cache: Res<PipelineCache>,
     view_uniforms: Res<ViewUniforms>,
     sdf: Res<SdfGpu>,
@@ -319,8 +331,8 @@ fn patina_gather(
     settings: Option<Res<PatinaSettings>>,
     mut ctx: RenderContext,
 ) {
-    let (prepass, view_offset, gather, cull) = view.into_inner();
-    let Some(pipelines) = pipelines else { return };
+    let (prepass, view_offset, gather, cull, cache) = view.into_inner();
+    let (Some(pipelines), Some(mut radiance_cache)) = (pipelines, radiance_cache) else { return };
     let (Some(place), Some(trace), Some(integrate)) = (
         pipeline_cache.get_compute_pipeline(pipelines.place),
         pipeline_cache.get_compute_pipeline(pipelines.trace),
@@ -370,24 +382,52 @@ fn patina_gather(
         )),
     );
     let size = gather.size;
+    // Radiance cache: l'update tra il piazzamento e il trace degli screen probe,
+    // il lookup (group 4) nel trace.
+    let screen_probe_count = gather.probes.x * gather.probes.y;
+    let update = cache.and_then(|cache| {
+        radiance_cache
+            .prepare_update(&device, &pipeline_cache, cache, &gather.probe_buffer, screen_probe_count)
+            .map(|update| (cache, update))
+    });
+    let lookup = match cache {
+        Some(cache) => radiance_cache.lookup_bind_group(&device, &pipeline_cache, cache),
+        None => radiance_cache.dummy_lookup(&device, &pipeline_cache).clone(),
+    };
     let diagnostics = ctx.diagnostic_recorder();
     let diagnostics = diagnostics.as_deref();
-    let mut pass = ctx
-        .command_encoder()
-        .begin_compute_pass(&ComputePassDescriptor { label: Some("patina_final_gather"), timestamp_writes: None });
-    let span = diagnostics.pass_span(&mut pass, "patina_final_gather");
-    for (pipeline, groups) in [
-        (place, UVec3::new(gather.probes.x.div_ceil(8), gather.probes.y.div_ceil(8), 1)),
-        (trace, UVec3::new(gather.probes.x, gather.probes.y, 1)),
-        (integrate, UVec3::new(size.x.div_ceil(8), size.y.div_ceil(8), 1)),
-    ] {
-        pass.set_pipeline(pipeline);
+    let bind_all = |pass: &mut ComputePass| {
         pass.set_bind_group(0, &bind_group, &[view_offset.offset]);
         pass.set_bind_group(1, scene, &[]);
         pass.set_bind_group(2, global, &[]);
         pass.set_bind_group(3, &cull.bind_group, &[]);
-        pass.dispatch_workgroups(groups.x, groups.y, groups.z);
+        pass.set_bind_group(4, &lookup, &[]);
+    };
+    {
+        let mut pass = ctx
+            .command_encoder()
+            .begin_compute_pass(&ComputePassDescriptor { label: Some("patina_screen_probe_place"), timestamp_writes: None });
+        pass.set_pipeline(place);
+        bind_all(&mut pass);
+        pass.dispatch_workgroups(gather.probes.x.div_ceil(8), gather.probes.y.div_ceil(8), 1);
     }
+    if let Some((cache, update)) = &update {
+        let mut pass = ctx
+            .command_encoder()
+            .begin_compute_pass(&ComputePassDescriptor { label: Some("patina_radiance_cache"), timestamp_writes: None });
+        let span = diagnostics.pass_span(&mut pass, "patina_radiance_cache");
+        radiance_cache.record_update(&mut pass, &pipeline_cache, update, cache, scene, global);
+        span.end(&mut pass);
+    }
+    let mut pass = ctx
+        .command_encoder()
+        .begin_compute_pass(&ComputePassDescriptor { label: Some("patina_final_gather"), timestamp_writes: None });
+    let span = diagnostics.pass_span(&mut pass, "patina_final_gather");
+    pass.set_pipeline(trace);
+    bind_all(&mut pass);
+    pass.dispatch_workgroups(gather.probes.x, gather.probes.y, 1);
+    pass.set_pipeline(integrate);
+    pass.dispatch_workgroups(size.x.div_ceil(8), size.y.div_ceil(8), 1);
     span.end(&mut pass);
     drop(pass);
 
