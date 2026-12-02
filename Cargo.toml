@@ -72,3 +72,22 @@ codegen-units = 1
 panic = "abort"
 debug = "line-tables-only"
 strip = "none"
+
+# Development, come la configurazione di Unreal: quella che l'editor usa per
+# il gioco. Ottimizzata (il gioco gira a velocità vera nel viewport) ma ancora
+# veloce da ricompilare: build incrementale, solo le tabelle delle righe come
+# informazioni di debug, niente debug-assertions. Debug resta `dev`, Release
+# `release`; si sceglie in Editor Preferences o con `[game] profile` in oxide.toml.
+[profile.development]
+inherits = "dev"
+opt-level = 2
+debug = "line-tables-only"
+debug-assertions = false
+overflow-checks = false
+incremental = true
+
+[profile.development.package."*"]
+opt-level = 3
+
+[profile.development.package.oxide_render]
+opt-level = 3
