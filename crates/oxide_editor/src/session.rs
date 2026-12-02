@@ -1274,6 +1274,10 @@ impl Session {
                 if this.generation == generation
                     && let Ok(stats) = result
                 {
+                    // Il timeout delle chiamate segue la velocità del gioco.
+                    if let (Some(client), Some(ms)) = (this.client.as_ref(), stats.frame_time) {
+                        client.set_frame_time(ms);
+                    }
                     this.stats = Some(stats);
                     cx.notify();
                 }

@@ -146,8 +146,10 @@ pub enum EntityIcon {
 }
 
 impl EntityIcon {
-    /// In ordine di precedenza: la prima che l'entità ha vince (una camera
-    /// con una mesh figlia resta una camera).
+    /// In ordine di precedenza: la prima che l'entità ha vince. Prima i tipi
+    /// "principali" (camera, luci, volumi, decal, mesh), poi quelli che di
+    /// solito si aggiungono a un oggetto (suono, particelle): un cubo con un
+    /// Audio Emitter resta un cubo, con il suono come badge accanto al nome.
     pub const DETECTED: [EntityIcon; 13] = [
         Self::Camera,
         Self::DirectionalLight,
@@ -157,11 +159,11 @@ impl EntityIcon {
         Self::FogVolume,
         Self::ReflectionProbe,
         Self::Decal,
-        Self::AudioEmitter,
-        Self::Particles,
         Self::UiRoot,
-        Self::Scene,
         Self::Mesh,
+        Self::Particles,
+        Self::AudioEmitter,
+        Self::Scene,
     ];
 
     /// Nomi brevi dei componenti che identificano il tipo: lo schema di
@@ -271,6 +273,19 @@ pub fn detection_types(type_paths: impl Iterator<Item = String>) -> Vec<(EntityI
     out
 }
 
+/// Gli altri tipi riconosciuti oltre a quello dell'icona, per i badge.
+pub fn extras(found: &[EntityIcon], primary: EntityIcon) -> Vec<EntityIcon> {
+    let mut out: Vec<EntityIcon> = Vec::new();
+    for kind in EntityIcon::DETECTED {
+        // Un decal ha anche componenti di mesh interni: non si contano.
+        let implied = kind == EntityIcon::Mesh && primary == EntityIcon::Decal;
+        if kind != primary && !implied && found.contains(&kind) && !out.contains(&kind) {
+            out.push(kind);
+        }
+    }
+    out
+}
+
 /// Il tipo di un'entità dati i componenti trovati (`has`) e se ha figli.
 pub fn classify(found: &[EntityIcon], has_children: bool) -> EntityIcon {
     EntityIcon::DETECTED
@@ -309,6 +324,10 @@ mod tests {
         );
         let kinds: Vec<EntityIcon> = types.iter().map(|(kind, _)| *kind).collect();
         assert_eq!(kinds, vec![EntityIcon::Camera, EntityIcon::PointLight, EntityIcon::Mesh]);
+        // Il cubo del template ha anche un Audio Emitter: resta una mesh, il suono è un badge.
+        let cube = [EntityIcon::AudioEmitter, EntityIcon::Mesh];
+        assert_eq!(classify(&cube, false), EntityIcon::Mesh);
+        assert_eq!(extras(&cube, EntityIcon::Mesh), vec![EntityIcon::AudioEmitter]);
         assert_eq!(classify(&[EntityIcon::Mesh, EntityIcon::Camera], false), EntityIcon::Camera);
         assert_eq!(classify(&[], true), EntityIcon::Group);
         assert_eq!(classify(&[], false), EntityIcon::Empty);
