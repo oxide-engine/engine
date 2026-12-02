@@ -54,6 +54,10 @@ const FLAG_RESET: u32 = 1;
 const FLAG_ENABLED: u32 = 2;
 /// I probe si tracciano con le ray query (F7).
 const FLAG_HARDWARE: u32 = 4;
+/// Istanza a irradiance field (qualità Low): TMin 0 e SH di irradianza.
+const FLAG_IRRADIANCE: u32 = 8;
+/// vec4 per probe nel buffer delle SH (r, g, b, validità).
+const SH_STRIDE: u64 = 4;
 
 const TEXELS: u32 = GRID * GRID * GRID * CLIPMAPS as u32;
 
@@ -89,6 +93,8 @@ pub struct RadianceCache {
     free_list: Buffer,
     records: Buffer,
     trace_list: Buffer,
+    /// SH di irradianza e validità per probe (gather a irradiance field).
+    probe_sh: Buffer,
     trace_atlas: TextureView,
     depth_atlas: TextureView,
     final_atlas: TextureView,
@@ -98,6 +104,8 @@ pub struct RadianceCache {
     lighting_key: u64,
     enabled: bool,
     reset: bool,
+    /// Istanza a irradiance field (qualità Low).
+    field: bool,
     /// L'update del frame non è partito (pipeline non pronte, gather saltato):
     /// il frame dopo la cache riparte da zero, perché le clipmap del frame
     /// precedente non sono quelle con cui la GPU ha lavorato.
@@ -112,6 +120,8 @@ pub struct RadianceCachePipelines {
     trace_layout: BindGroupLayoutDescriptor,
     filter_layout: BindGroupLayoutDescriptor,
     border_layout: BindGroupLayoutDescriptor,
+    irradiance_layout: BindGroupLayoutDescriptor,
+    irradiance: CachedComputePipelineId,
     clear: CachedComputePipelineId,
     reset: CachedComputePipelineId,
     mark: CachedComputePipelineId,
@@ -128,13 +138,13 @@ pub struct RadianceCachePipelines {
     sampler: Sampler,
     /// Lookup vuoto (cache spenta) per le viste senza cache.
     dummy: Option<BindGroup>,
-    dummy_resources: (Buffer, Buffer, Buffer, TextureView),
+    dummy_resources: (Buffer, Buffer, Buffer, TextureView, Buffer),
 }
 
 impl RadianceCachePipelines {
     pub fn dummy_lookup(&mut self, device: &RenderDevice, pipeline_cache: &PipelineCache) -> &BindGroup {
         if self.dummy.is_none() {
-            let (params, indirection, records, atlas) = &self.dummy_resources;
+            let (params, indirection, records, atlas, sh) = &self.dummy_resources;
             self.dummy = Some(device.create_bind_group(
                 "patina_radiance_cache_lookup_dummy",
                 &pipeline_cache.get_bind_group_layout(&self.lookup_layout),
@@ -144,6 +154,7 @@ impl RadianceCachePipelines {
                     records.as_entire_binding(),
                     atlas,
                     &self.sampler,
+                    sh.as_entire_binding(),
                 )),
             ));
         }
@@ -160,6 +171,7 @@ impl RadianceCachePipelines {
                 cache.records.as_entire_binding(),
                 &cache.final_atlas,
                 &self.sampler,
+                cache.probe_sh.as_entire_binding(),
             )),
         )
     }
@@ -196,6 +208,7 @@ pub(super) fn init_radiance_cache(
                 read(),
                 texture_2d(TextureSampleType::Float { filterable: true }),
                 sampler(SamplerBindingType::Filtering),
+                read(),
             ),
         ),
     );
@@ -247,6 +260,13 @@ pub(super) fn init_radiance_cache(
             ),
         ),
     );
+    let irradiance_layout = BindGroupLayoutDescriptor::new(
+        "patina_radiance_cache_irradiance",
+        &BindGroupLayoutEntries::sequential(
+            ShaderStages::COMPUTE,
+            (uniform_buffer_sized(false, None), read(), unfilterable(), unfilterable(), read(), storage()),
+        ),
+    );
     let shader = load_embedded_asset!(asset_server.as_ref(), "shaders/radiance_cache.wesl");
     let pipeline_with = |layout: Vec<BindGroupLayoutDescriptor>, entry: &'static str, defs: Vec<&'static str>| {
         pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
@@ -283,6 +303,7 @@ pub(super) fn init_radiance_cache(
     });
     let filter = pipeline(vec![filter_layout.clone()], "filter_probe", "PASS_FILTER");
     let border = pipeline(vec![border_layout.clone()], "border", "PASS_BORDER");
+    let irradiance = pipeline(vec![irradiance_layout.clone()], "irradiance", "PASS_IRRADIANCE");
 
     let sampler = device.create_sampler(&SamplerDescriptor {
         label: Some("patina_radiance_cache_sampler"),
@@ -302,6 +323,7 @@ pub(super) fn init_radiance_cache(
         dummy_buffer("patina_radiance_cache_dummy_indirection", BufferUsages::STORAGE, &[0xFF; 16]),
         dummy_buffer("patina_radiance_cache_dummy_records", BufferUsages::STORAGE, &[0; 16]),
         atlas(&device, "patina_radiance_cache_dummy_atlas", UVec2::ONE, TextureFormat::Rgba16Float),
+        dummy_buffer("patina_radiance_cache_dummy_sh", BufferUsages::STORAGE, &[0; 64]),
     );
     commands.insert_resource(RadianceCachePipelines {
         lookup_layout,
@@ -317,6 +339,8 @@ pub(super) fn init_radiance_cache(
         trace_layout,
         filter_layout,
         border_layout,
+        irradiance_layout,
+        irradiance,
         trace,
         trace_hw,
         filter,
@@ -361,6 +385,7 @@ impl RadianceCache {
             free_list: buffer("patina_radiance_cache_free_list", MAX_PROBES as u64 * 4, BufferUsages::STORAGE),
             records: buffer("patina_radiance_cache_records", MAX_PROBES as u64 * 16, BufferUsages::STORAGE),
             trace_list: buffer("patina_radiance_cache_traces", MAX_TRACES as u64 * 4, BufferUsages::STORAGE),
+            probe_sh: buffer("patina_radiance_cache_probe_sh", MAX_PROBES as u64 * SH_STRIDE * 16, BufferUsages::STORAGE),
             trace_atlas: atlas(
                 device,
                 "patina_radiance_cache_trace_atlas",
@@ -390,6 +415,7 @@ impl RadianceCache {
             lighting_key: 0,
             enabled: false,
             reset: true,
+            field: false,
             skipped: std::sync::atomic::AtomicBool::new(false),
         }
     }
@@ -417,7 +443,7 @@ fn prepare_radiance_cache(
     mut views: Query<(Entity, &ExtractedView, &Patina, Option<&mut RadianceCache>)>,
 ) {
     let pre_exposure = settings.as_ref().map(|s| s.cached_lighting_pre_exposure()).unwrap_or(1.0 / 16.0);
-    let enabled = settings.as_ref().is_none_or(|s| s.radiance_cache);
+    let enabled_setting = settings.as_ref().is_none_or(|s| s.radiance_cache);
     let trace_scale = settings.as_ref().map(|s| s.trace_distance_scale).unwrap_or(1.0);
     let key = lighting_key(lights.as_deref(), pre_exposure);
     // Le ray query servono anche la TLAS e la pipeline: se mancano al momento
@@ -428,21 +454,29 @@ fn prepare_radiance_cache(
             commands.entity(entity).insert(RadianceCache::new(&device));
             continue;
         };
+        // Low usa la cache come irradiance field: serve anche se spenta.
+        let field = patina.quality == super::settings::PatinaQuality::Low;
+        let enabled = enabled_setting || field;
+        // Il cambio di configurazione (TMin, SH) svuota la cache.
+        let field_changed = cache.field != field;
+        cache.field = field;
         let origin = view.world_from_view.translation();
         let clipmaps: [Vec4; CLIPMAPS] = std::array::from_fn(|level| clipmap_corner(origin, level).extend(cell_size(level)));
         // Spenta: niente update; alla riaccensione riparte da zero.
         let skipped = cache.skipped.swap(false, std::sync::atomic::Ordering::Relaxed);
-        cache.reset = cache.previous.is_none() || cache.lighting_key != key || !cache.enabled || skipped;
+        cache.reset = cache.previous.is_none() || cache.lighting_key != key || !cache.enabled || skipped || field_changed;
         cache.enabled = enabled;
         cache.lighting_key = key;
         cache.frame += 1;
         let previous = cache.previous.unwrap_or(clipmaps);
         cache.previous = Some(clipmaps);
         let speed = patina.scene_lighting_update_speed.clamp(0.5, 4.0);
-        let budget = if cache.reset { MAX_TRACES } else { (TRACE_BUDGET * speed) as u32 };
+        let epic = if patina.quality == super::settings::PatinaQuality::Epic { 2.0 } else { 1.0 };
+        let budget = if cache.reset { MAX_TRACES } else { ((TRACE_BUDGET * speed * epic) as u32).min(MAX_TRACES) };
         let flags = if cache.reset { FLAG_RESET } else { 0 }
             | if enabled { FLAG_ENABLED } else { 0 }
-            | if hardware_rt { FLAG_HARDWARE } else { 0 };
+            | if hardware_rt { FLAG_HARDWARE } else { 0 }
+            | if field { FLAG_IRRADIANCE } else { 0 };
         let params = GpuCacheParams {
             clipmaps: clipmaps.map(|c| c.to_array()),
             previous: previous.map(|c| c.to_array()),
@@ -462,6 +496,7 @@ pub struct RadianceCacheUpdate {
     trace: BindGroup,
     filter: BindGroup,
     border: BindGroup,
+    irradiance: BindGroup,
     screen_probes: u32,
     reset: bool,
 }
@@ -529,6 +564,18 @@ impl RadianceCachePipelines {
                     &cache.final_atlas,
                 )),
             ),
+            irradiance: device.create_bind_group(
+                "patina_radiance_cache_irradiance",
+                &layout(&self.irradiance_layout),
+                &BindGroupEntries::sequential((
+                    cache.params.as_entire_binding(),
+                    cache.trace_list.as_entire_binding(),
+                    &cache.temp_atlas,
+                    &cache.depth_atlas,
+                    cache.records.as_entire_binding(),
+                    cache.probe_sh.as_entire_binding(),
+                )),
+            ),
             screen_probes: screen_probe_count,
             reset: cache.reset,
         })
@@ -560,6 +607,7 @@ impl RadianceCachePipelines {
             Some(trace),
             Some(filter),
             Some(border),
+            Some(irradiance),
         ) = (
             get(self.clear),
             get(self.reset),
@@ -572,6 +620,7 @@ impl RadianceCachePipelines {
             get(self.trace),
             get(self.filter),
             get(self.border),
+            get(self.irradiance),
         )
         else {
             return false;
@@ -614,6 +663,9 @@ impl RadianceCachePipelines {
         pass.dispatch_workgroups_indirect(&cache.state, 0);
         pass.set_pipeline(border);
         pass.set_bind_group(0, &update.border, &[]);
+        pass.dispatch_workgroups_indirect(&cache.state, 0);
+        pass.set_pipeline(irradiance);
+        pass.set_bind_group(0, &update.irradiance, &[]);
         pass.dispatch_workgroups_indirect(&cache.state, 0);
         true
     }

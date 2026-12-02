@@ -34,7 +34,7 @@ use super::hardware_rt::HardwareRtStatus;
 use super::radiance_cache::{RadianceCache, RadianceCachePipelines};
 use bevy::solari::scene::RaytracingSceneBindings;
 use super::sdf_gpu::{SdfCullGrid, SdfGpu};
-use super::settings::{Patina, PatinaSettings};
+use super::settings::{Patina, PatinaQuality, PatinaSettings};
 use crate::visualize::ActiveVisualization;
 
 pub const PROBE_TILE: u32 = 16;
@@ -108,6 +108,8 @@ struct GatherPipelines {
     trace_hw: Option<CachedComputePipelineId>,
     reflect_trace_hw: Option<CachedComputePipelineId>,
     integrate: CachedComputePipelineId,
+    /// Gather a irradiance field (qualità Low).
+    integrate_field: CachedComputePipelineId,
     reflect_layouts: [BindGroupLayoutDescriptor; 2],
     reflect_trace: CachedComputePipelineId,
     reflect_resolve: CachedComputePipelineId,
@@ -291,6 +293,7 @@ fn init_gather(
         place: pipeline("place"),
         trace: pipeline("trace"),
         integrate: pipeline("integrate"),
+        integrate_field: pipeline("integrate_field"),
         layout,
         composite_layout,
         composite_shader: load_embedded_asset!(asset_server.as_ref(), "shaders/composite.wesl"),
@@ -350,7 +353,14 @@ fn prepare_gather(
 
 #[allow(clippy::too_many_arguments)]
 fn patina_gather(
-    view: ViewQuery<(&ViewPrepassTextures, &ViewUniformOffset, &GatherTextures, &SdfCullGrid, Option<&RadianceCache>)>,
+    view: ViewQuery<(
+        &ViewPrepassTextures,
+        &ViewUniformOffset,
+        &GatherTextures,
+        &SdfCullGrid,
+        Option<&RadianceCache>,
+        &Patina,
+    )>,
     pipelines: Option<Res<GatherPipelines>>,
     radiance_cache: Option<ResMut<RadianceCachePipelines>>,
     pipeline_cache: Res<PipelineCache>,
@@ -363,12 +373,14 @@ fn patina_gather(
     active: Res<ActiveVisualization>,
     mut ctx: RenderContext,
 ) {
-    let (prepass, view_offset, gather, cull, cache) = view.into_inner();
+    let (prepass, view_offset, gather, cull, cache, patina) = view.into_inner();
+    let quality = patina.quality;
     let (Some(pipelines), Some(mut radiance_cache)) = (pipelines, radiance_cache) else { return };
+    let integrate_id = if quality == PatinaQuality::Low { pipelines.integrate_field } else { pipelines.integrate };
     let (Some(place), Some(trace), Some(integrate)) = (
         pipeline_cache.get_compute_pipeline(pipelines.place),
         pipeline_cache.get_compute_pipeline(pipelines.trace),
-        pipeline_cache.get_compute_pipeline(pipelines.integrate),
+        pipeline_cache.get_compute_pipeline(integrate_id),
     ) else {
         return;
     };
@@ -394,7 +406,13 @@ fn patina_gather(
     let trace_scale = settings.as_ref().map(|s| s.trace_distance_scale).unwrap_or(1.0);
     let params = GpuGatherParams {
         size: [gather.probes.x, gather.probes.y, frame, rt_mode],
-        values: [pre_exposure, units::MESH_SDF_TRACE_DISTANCE, 100.0 * trace_scale, HISTORY_WEIGHT],
+        // Medium e Low: niente mesh SDF, solo global SDF (R01-29 c).
+        values: [
+            pre_exposure,
+            if quality >= PatinaQuality::High { units::MESH_SDF_TRACE_DISTANCE } else { 0.0 },
+            100.0 * trace_scale,
+            HISTORY_WEIGHT,
+        ],
         sky: lights.map(|l| l.sky).unwrap_or_default(),
     };
     let device = ctx.render_device().clone();
@@ -466,20 +484,27 @@ fn patina_gather(
         .begin_compute_pass(&ComputePassDescriptor { label: Some("patina_final_gather"), timestamp_writes: None });
     let span = diagnostics.pass_span(&mut pass, "patina_final_gather");
     bind_all(&mut pass);
-    match (rt_mode, trace_hw, rt_group) {
-        (1 | 2, Some(trace_hw), Some(rt)) => {
-            pass.set_pipeline(trace_hw);
-            pass.set_bind_group(5, rt, &[]);
+    // Low: niente raggi degli screen probe, l'irradianza viene dalla cache.
+    if quality != PatinaQuality::Low {
+        match (rt_mode, trace_hw, rt_group) {
+            (1 | 2, Some(trace_hw), Some(rt)) => {
+                pass.set_pipeline(trace_hw);
+                pass.set_bind_group(5, rt, &[]);
+            }
+            _ => pass.set_pipeline(trace),
         }
-        _ => pass.set_pipeline(trace),
+        pass.dispatch_workgroups(gather.probes.x, gather.probes.y, 1);
     }
-    pass.dispatch_workgroups(gather.probes.x, gather.probes.y, 1);
     pass.set_pipeline(integrate);
     pass.dispatch_workgroups(size.x.div_ceil(8), size.y.div_ceil(8), 1);
     span.end(&mut pass);
     drop(pass);
 
     // Riflessioni: raggi a metà risoluzione, poi ricostruzione e accumulo.
+    // Da Medium in giù niente raggi: il composite usa la speculare ruvida.
+    if quality < PatinaQuality::High {
+        return;
+    }
     let (Some(reflect_trace), Some(reflect_resolve)) = (
         pipeline_cache.get_compute_pipeline(pipelines.reflect_trace),
         pipeline_cache.get_compute_pipeline(pipelines.reflect_resolve),
@@ -553,7 +578,7 @@ fn patina_gather(
 
 #[allow(clippy::too_many_arguments)]
 fn patina_composite(
-    view: ViewQuery<(&ViewTarget, &ViewPrepassTextures, &ViewUniformOffset, &GatherTextures)>,
+    view: ViewQuery<(&ViewTarget, &ViewPrepassTextures, &ViewUniformOffset, &GatherTextures, &Patina)>,
     pipelines: Option<Res<GatherPipelines>>,
     mut composite_pipelines: ResMut<CompositePipelines>,
     pipeline_cache: Res<PipelineCache>,
@@ -562,7 +587,9 @@ fn patina_composite(
     settings: Option<Res<PatinaSettings>>,
     mut ctx: RenderContext,
 ) {
-    let (target, prepass, view_offset, gather) = view.into_inner();
+    let (target, prepass, view_offset, gather, patina) = view.into_inner();
+    // Senza raggi di riflessione (Medium, Low) la speculare è tutta ruvida.
+    let max_roughness = if patina.quality >= PatinaQuality::High { MAX_ROUGHNESS_TO_TRACE } else { 0.0 };
     let Some(pipelines) = pipelines else { return };
     let format = target.main_texture_format();
     let id = *composite_pipelines.0.entry(format).or_insert_with(|| {
@@ -595,7 +622,7 @@ fn patina_composite(
     let pre_exposure = settings.map(|s| s.cached_lighting_pre_exposure()).unwrap_or(1.0 / 16.0);
     let compare = active.0 == Some(Visualization::PatinaCompare);
     let params =
-        GpuCompositeParams { flags: [compare as u32, 0, 0, 0], values: [pre_exposure, MAX_ROUGHNESS_TO_TRACE, 0.0, 0.0] };
+        GpuCompositeParams { flags: [compare as u32, 0, 0, 0], values: [pre_exposure, max_roughness, 0.0, 0.0] };
     let device = ctx.render_device().clone();
     let params_buffer = device.create_buffer_with_data(&BufferInitDescriptor {
         label: Some("patina_composite_params"),
