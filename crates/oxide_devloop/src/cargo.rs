@@ -17,6 +17,40 @@ pub struct Project {
     /// Cartella da cui cargo lancia rustc: base dei percorsi relativi nella diagnostica.
     pub workspace_root: PathBuf,
     pub target_dir: PathBuf,
+    /// Cartella dei file intermedi (`build-dir` di cargo) da usare al posto di
+    /// quella del progetto: per i giochi fuori dal workspace dell'engine è quella
+    /// dell'engine, così Bevy e le altre dipendenze si compilano una volta sola
+    /// per tutti i progetti. `None`: quella che cargo sceglie da sé.
+    pub build_dir: Option<PathBuf>,
+}
+
+/// Variabile d'ambiente che forza la cartella di build condivisa dei giochi.
+pub const ENV_GAMES_BUILD_DIR: &str = "OXIDE_GAMES_BUILD_DIR";
+
+/// La cartella di build condivisa dai giochi: `OXIDE_GAMES_BUILD_DIR` se c'è,
+/// altrimenti la `build-dir` del workspace dell'engine (letta una volta con
+/// `cargo metadata`). Il template ha gli stessi profili e lo stesso `Cargo.lock`
+/// dell'engine, quindi le dipendenze già compilate per l'editor si riusano.
+fn shared_build_dir() -> Option<PathBuf> {
+    static SHARED: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    SHARED
+        .get_or_init(|| {
+            if let Some(dir) = std::env::var_os(ENV_GAMES_BUILD_DIR) {
+                return Some(PathBuf::from(dir));
+            }
+            let engine = crate::template::engine_root_from_build()?;
+            let output = Command::new("cargo")
+                .args(["metadata", "--no-deps", "--format-version", "1", "--manifest-path"])
+                .arg(engine.join("Cargo.toml"))
+                .output()
+                .ok()?;
+            if !output.status.success() {
+                return None;
+            }
+            let metadata: Value = serde_json::from_slice(&output.stdout).ok()?;
+            metadata.get("build_directory").and_then(Value::as_str).map(PathBuf::from)
+        })
+        .clone()
 }
 
 impl Project {
@@ -43,11 +77,19 @@ impl Project {
             Some(dir) => std::path::absolute(dir)?,
             None => path("target_directory").context("cargo metadata: manca target_directory")?,
         };
+        // I giochi dentro il workspace dell'engine (games/*) usano già la sua
+        // build-dir; quelli fuori (progetti creati dal template) la condividono.
+        let in_engine = crate::template::engine_root_from_build()
+            .and_then(|engine| std::fs::canonicalize(engine).ok())
+            .zip(std::fs::canonicalize(&workspace_root).ok())
+            .is_some_and(|(engine, root)| engine == root);
+        let build_dir = if in_engine { None } else { shared_build_dir() };
         Ok(Self {
             dir,
             manifest,
             workspace_root,
             target_dir,
+            build_dir,
         })
     }
 
@@ -100,6 +142,12 @@ pub fn build(project: &Project, options: &BuildOptions, mut on_event: impl FnMut
         .arg(&project.target_dir)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    // Chi ha già scelto una build-dir esplicita (variabile d'ambiente) la tiene.
+    if let Some(dir) = &project.build_dir
+        && std::env::var_os("CARGO_BUILD_BUILD_DIR").is_none()
+    {
+        command.env("CARGO_BUILD_BUILD_DIR", dir);
+    }
     if options.release {
         command.arg("--release");
     }
