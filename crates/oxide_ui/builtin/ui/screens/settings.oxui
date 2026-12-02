@@ -1,0 +1,101 @@
+// Impostazioni standard (Oxide): video, audio, comandi (rimappatura salvata
+// nei binding del giocatore) e lingua. I valori sono in `GameSettings` e si
+// applicano subito; Indietro li salva su disco.
+(
+    on_back: [SaveSettings, Close],
+    root: (
+        id: "settings",
+        class: ["screen", "dim"],
+        children: [(
+            id: "card",
+            class: ["card", "wide_card"],
+            style: (align: Stretch),
+            children: [
+                (id: "title", kind: Text(text: "@settings.title"), class: ["title"]),
+                (
+                    id: "tabs",
+                    kind: Tabs(tabs: ["@settings.tab.video", "@settings.tab.audio", "@settings.tab.controls", "@settings.tab.language"]),
+                    style: (min_height: "330px"),
+                    children: [
+                        (id: "video", class: ["column"], children: [
+                            (class: ["setting_row"], children: [
+                                (kind: Text(text: "@settings.resolution"), class: ["setting_label"]),
+                                (id: "resolution", kind: Dropdown(source: "@resolutions"), bind: [(path: "GameSettings.video.resolution", write: true)], focus: true),
+                            ]),
+                            (class: ["setting_row"], children: [
+                                (kind: Text(text: "@settings.fullscreen"), class: ["setting_label"]),
+                                (id: "fullscreen", kind: Toggle(), bind: [(path: "GameSettings.video.fullscreen", write: true)]),
+                            ]),
+                            (class: ["setting_row"], children: [
+                                (kind: Text(text: "@settings.vsync"), class: ["setting_label"]),
+                                (id: "vsync", kind: Toggle(), bind: [(path: "GameSettings.video.vsync", write: true)]),
+                            ]),
+                            (class: ["setting_row"], children: [
+                                (kind: Text(text: "@settings.quality"), class: ["setting_label"]),
+                                (id: "quality", kind: Dropdown(source: "@quality"), bind: [(path: "GameSettings.video.quality", write: true)]),
+                            ]),
+                            (class: ["setting_row"], children: [
+                                (kind: Text(text: "@settings.ui_scale"), class: ["setting_label"]),
+                                (id: "ui_scale", kind: Slider(min: 0.5, max: 2, step: 0.1), bind: [(path: "GameSettings.video.ui_scale", write: true)]),
+                            ]),
+                        ]),
+                        (id: "audio", class: ["column"], children: [
+                            (class: ["setting_row"], children: [
+                                (kind: Text(text: "@settings.master"), class: ["setting_label"]),
+                                (id: "master", kind: Slider(min: 0, max: 1, step: 0.05), bind: [(path: "GameSettings.audio.master", write: true)]),
+                            ]),
+                            (class: ["setting_row"], children: [
+                                (kind: Text(text: "@settings.music"), class: ["setting_label"]),
+                                (id: "music", kind: Slider(min: 0, max: 1, step: 0.05), bind: [(path: "GameSettings.audio.music", write: true)]),
+                            ]),
+                            (class: ["setting_row"], children: [
+                                (kind: Text(text: "@settings.sfx"), class: ["setting_label"]),
+                                (id: "sfx", kind: Slider(min: 0, max: 1, step: 0.05), bind: [(path: "GameSettings.audio.sfx", write: true)]),
+                            ]),
+                            (class: ["setting_row"], children: [
+                                (kind: Text(text: "@settings.voice"), class: ["setting_label"]),
+                                (id: "voice", kind: Slider(min: 0, max: 1, step: 0.05), bind: [(path: "GameSettings.audio.voice", write: true)]),
+                            ]),
+                            (class: ["setting_row"], children: [
+                                (kind: Text(text: "@settings.ui_sounds"), class: ["setting_label"]),
+                                (id: "ui_volume", kind: Slider(min: 0, max: 1, step: 0.05), bind: [(path: "GameSettings.audio.ui", write: true)]),
+                            ]),
+                        ]),
+                        (id: "controls", class: ["column"], children: [
+                            (kind: Text(text: "@settings.controls.hint"), class: ["hint"]),
+                            (
+                                id: "actions",
+                                kind: List(source: "InputMap.actions"),
+                                style: (max_height: "250px", width: "100%"),
+                                children: [(
+                                    class: ["setting_row"],
+                                    // Solo i tasti singoli, fuori dal contesto della UI.
+                                    bind: [
+                                        (to: Visible, path: "item.kind", equals: "Button"),
+                                        (to: Visible, path: "item.context", equals: "ui", not: true),
+                                    ],
+                                    children: [
+                                        (kind: Text(text: "@action.{item.name}"), class: ["setting_label"]),
+                                        (kind: KeyBinding(action: "{item.name}", slot: 0)),
+                                        (kind: KeyBinding(action: "{item.name}", slot: 1)),
+                                    ],
+                                )],
+                            ),
+                            (id: "reset", kind: Button(text: "@settings.controls.reset"), class: ["small"], on_click: [ResetBindings]),
+                        ]),
+                        (id: "language_page", class: ["column"], children: [
+                            (class: ["setting_row"], children: [
+                                (kind: Text(text: "@settings.language"), class: ["setting_label"]),
+                                (id: "language", kind: Dropdown(source: "@languages"), bind: [(path: "GameSettings.language", write: true)]),
+                            ]),
+                            (kind: Text(text: "@settings.language.hint"), class: ["hint"]),
+                        ]),
+                    ],
+                ),
+                (class: ["button_row"], children: [
+                    (id: "back", kind: Button(text: "@settings.back"), on_click: [SaveSettings, Close]),
+                ]),
+            ],
+        )],
+    ),
+)

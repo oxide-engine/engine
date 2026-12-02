@@ -162,6 +162,7 @@ impl ContentBrowserPanel {
             .child(filter_button("filter-shader", "Shaders", Some(AssetKind::Shader)))
             .child(filter_button("filter-audio", "Audio", Some(AssetKind::Audio)))
             .child(filter_button("filter-effect", "Effects", Some(AssetKind::Effect)))
+            .child(filter_button("filter-ui", "UI", Some(AssetKind::Ui)))
             .child(filter_button("filter-buffer", "Buffers", Some(AssetKind::Buffer)))
             .child(div().flex_1())
             .child(div().text_xs().text_color(rgb(if busy.is_some() { ui::WARN } else { ui::TEXT_DIM })).child(status))
@@ -463,6 +464,10 @@ pub fn kind_color(kind: AssetKind) -> u32 {
         AssetKind::AudioMixer => 0xb48ae6,
         AssetKind::Effect => 0xe0a03f,
         AssetKind::Scene => crate::icons::SCENE_COLOR,
+        AssetKind::Ui => 0x4fc1c9,
+        AssetKind::UiTheme => 0x7fb7d4,
+        AssetKind::Locale => 0xa0b46a,
+        AssetKind::Font => 0xc9c9c9,
     }
 }
 
@@ -477,6 +482,10 @@ fn kind_glyph(kind: AssetKind) -> &'static str {
         AssetKind::AudioMixer => "≡",
         AssetKind::Effect => "✦",
         AssetKind::Scene => "▣",
+        AssetKind::Ui => "▤",
+        AssetKind::UiTheme => "◐",
+        AssetKind::Locale => "Aa",
+        AssetKind::Font => "F",
     }
 }
 
@@ -507,6 +516,10 @@ fn kind_icon(kind: AssetKind, loading: bool) -> impl IntoElement {
         AssetKind::AudioMixer => "≡",
         AssetKind::Effect => "✦",
         AssetKind::Scene => "▣",
+        AssetKind::Ui => "▤",
+        AssetKind::UiTheme => "◐",
+        AssetKind::Locale => "Aa",
+        AssetKind::Font => "F",
     };
     let picture: AnyElement = match kind {
         AssetKind::Scene => crate::icons::icon("scene", kind_color(kind), 44.).into_any_element(),
