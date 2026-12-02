@@ -56,33 +56,43 @@ impl ViewportPanel {
             format!("{fps} · {frame} · {} ent{draws}", stats.entities)
         });
 
-        let mode_button = |id: &'static str, label: &'static str, button_mode: GizmoMode| {
+        // Gizmo: solo l'icona con gli assi colorati; nome e scorciatoia in vigore
+        // (anche se personalizzata) nel tooltip.
+        let mode_button = |id: &'static str, icon: &'static str, label: &'static str, command: &'static str, button_mode: GizmoMode| {
             let session = session.clone();
-            ui::tool_button(id, tr(label), mode == button_mode, move |_, _, cx| {
+            let key = crate::actions::find(command)
+                .and_then(|def| crate::actions::keystroke_for(def, cx))
+                .map(|key| crate::workspace::display_keystroke(&key));
+            let tip = match key {
+                Some(key) => format!("{} ({key})", tr(label)),
+                None => tr(label).to_string(),
+            };
+            ui::icon_button(id, icon, None, mode == button_mode, move |_, _, cx| {
                 session.update(cx, |session, cx| session.set_gizmo_mode(button_mode, cx));
             })
+            .tooltip(ui::tooltip(tip))
         };
-        let view_button = |id: &'static str, label: &'static str, button_mode: ViewMode| {
+        let view_button = |id: &'static str, icon: &'static str, label: &'static str, button_mode: ViewMode| {
             let session = session.clone();
-            ui::tool_button(id, tr(label), view_mode == button_mode, move |_, _, cx| {
+            ui::icon_button(id, icon, Some(tr(label)), view_mode == button_mode, move |_, _, cx| {
                 session.update(cx, |session, cx| session.set_view_mode(button_mode, cx));
             })
         };
         // Snap come in Unreal: un click accende o spegne, la freccia cambia passo.
-        let snap_control = |id: &'static str, icon: &'static str, value: Option<f32>, steps: &'static [f32], unit: &'static str, set: fn(&mut Snap, Option<f32>)| {
+        let snap_control = |id: &'static str, icon: &'static str, tip: &'static str, value: Option<f32>, steps: &'static [f32], unit: &'static str, set: fn(&mut Snap, Option<f32>)| {
             let current = value.unwrap_or(steps[steps.len() / 2]);
-            let text = format!("{icon} {}{unit}", trim_number(current));
+            let text: SharedString = format!("{}{unit}", trim_number(current)).into();
             let toggle_session = session.clone();
             let cycle_session = session.clone();
             div()
                 .flex()
-                .child(ui::tool_button(id, text, value.is_some(), move |_, _, cx| {
+                .child(ui::icon_button(id, icon, Some(text), value.is_some(), move |_, _, cx| {
                     toggle_session.update(cx, |session, cx| {
                         let mut snap = session.snap;
                         set(&mut snap, if value.is_some() { None } else { Some(current) });
                         session.set_snap(snap, cx);
                     })
-                }))
+                }).tooltip(ui::tooltip(tr(tip))))
                 .child(ui::tool_button(SharedString::from(format!("{id}-step")), "▾", false, move |_, _, cx| {
                     cycle_session.update(cx, |session, cx| {
                         let next = steps.iter().copied().find(|step| *step > current + 1e-4).unwrap_or(steps[0]);
@@ -106,12 +116,12 @@ impl ViewportPanel {
             // Play / Pausa / Stop, come la barra di Unreal.
             .child({
                 let session = session.clone();
-                let label = match (playing, paused) {
-                    (false, _) => tr("▶ Play"),
-                    (true, true) => tr("▶ Resume"),
-                    (true, false) => tr("⏸ Pause"),
+                let (icon, label) = match (playing, paused) {
+                    (false, _) => ("play", tr("Play")),
+                    (true, true) => ("play", tr("Resume")),
+                    (true, false) => ("pause", tr("Pause")),
                 };
-                ui::tool_button("play", label, playing && !paused, move |_, _, cx| {
+                ui::icon_button("play", icon, Some(label), playing && !paused, move |_, _, cx| {
                     session.update(cx, |session, cx| {
                         if playing {
                             session.set_paused(!paused, cx);
@@ -124,22 +134,22 @@ impl ViewportPanel {
             })
             .when(playing, |this| {
                 let session = session.clone();
-                this.child(ui::tool_button("stop", tr("■ Stop"), false, move |_, _, cx| {
+                this.child(ui::icon_button("stop", "stop", Some(tr("Stop")), false, move |_, _, cx| {
                     session.update(cx, |session, cx| session.stop(cx));
                 }))
             })
             .child(div().w(px(8.)))
-            .child(mode_button("gizmo-move", "Move (W)", GizmoMode::Translate))
-            .child(mode_button("gizmo-rotate", "Rotate (E)", GizmoMode::Rotate))
-            .child(mode_button("gizmo-scale", "Scale (R)", GizmoMode::Scale))
+            .child(mode_button("gizmo-move", "move", "Move", "viewport.translate", GizmoMode::Translate))
+            .child(mode_button("gizmo-rotate", "rotate", "Rotate", "viewport.rotate", GizmoMode::Rotate))
+            .child(mode_button("gizmo-scale", "scale", "Scale", "viewport.scale", GizmoMode::Scale))
             .child(div().w(px(8.)))
-            .child(snap_control("snap-move", "⊞", snap.translate, &TRANSLATE_STEPS, " m", |snap, value| snap.translate = value))
-            .child(snap_control("snap-rotate", "∠", snap.rotate, &ROTATE_STEPS, "°", |snap, value| snap.rotate = value))
-            .child(snap_control("snap-scale", "⤢", snap.scale, &SCALE_STEPS, "", |snap, value| snap.scale = value))
+            .child(snap_control("snap-move", "snap-grid", "Grid snap (move)", snap.translate, &TRANSLATE_STEPS, " m", |snap, value| snap.translate = value))
+            .child(snap_control("snap-rotate", "snap-angle", "Angle snap (rotate)", snap.rotate, &ROTATE_STEPS, "°", |snap, value| snap.rotate = value))
+            .child(snap_control("snap-scale", "snap-scale", "Scale snap", snap.scale, &SCALE_STEPS, "", |snap, value| snap.scale = value))
             .child(div().w(px(8.)))
-            .child(view_button("view-lit", "Lit", ViewMode::Lit))
-            .child(view_button("view-unlit", "Unlit", ViewMode::Unlit))
-            .child(view_button("view-wireframe", "Wireframe", ViewMode::Wireframe))
+            .child(view_button("view-lit", "lit", "Lit", ViewMode::Lit))
+            .child(view_button("view-unlit", "unlit", "Unlit", ViewMode::Unlit))
+            .child(view_button("view-wireframe", "wireframe", "Wireframe", ViewMode::Wireframe))
             .child(visualize_menu(session.clone(), view_mode, &view_modes))
             .child(div().flex_1())
             .children(stats.map(|stats| div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(stats)))
@@ -157,7 +167,7 @@ impl ViewportPanel {
             // Lo stato del gioco sta nella barra di stato, in un posto solo.
             .child({
                 let session = session.clone();
-                ui::tool_button("restart", tr("Restart Game"), false, move |_, _, cx| {
+                ui::icon_button("restart", "restart", Some(tr("Restart Game")), false, move |_, _, cx| {
                     session.update(cx, |session, cx| session.restart(cx));
                 })
             })
@@ -339,6 +349,7 @@ fn visualize_menu(
     };
     let tree = std::rc::Rc::new(VisualizeNode::build(modes));
     Button::new("view-visualize")
+        .icon(crate::icons::component("visualize"))
         .label(label)
         .xsmall()
         .selected(matches!(view_mode, ViewMode::Visualize(_)))
@@ -346,10 +357,12 @@ fn visualize_menu(
             // Il menu scende sopra la finestra di gioco: lì va ritagliata.
             Workspace::note_popup_opened(window, cx);
             let current = session.read(cx).view_mode;
-            for (label, mode) in [("Lit", ViewMode::Lit), ("Unlit", ViewMode::Unlit), ("Wireframe", ViewMode::Wireframe)] {
+            for (label, icon, mode) in [("Lit", "lit", ViewMode::Lit), ("Unlit", "unlit", ViewMode::Unlit), ("Wireframe", "wireframe", ViewMode::Wireframe)] {
                 let session = session.clone();
                 menu = menu.item(
+                    // La voce attiva mostra la spunta al posto dell'icona.
                     PopupMenuItem::new(tr(label))
+                        .when(current != mode, |item| item.icon(crate::icons::component(icon)))
                         .checked(current == mode)
                         .on_click(move |_, _, cx| session.update(cx, |session, cx| session.set_view_mode(mode, cx))),
                 );
@@ -416,7 +429,20 @@ impl VisualizeNode {
             let label = if child.contains(current) { format!("● {name}") } else { name.clone() };
             let node = self.clone();
             let session = session.clone();
-            menu = menu.submenu(label, window, cx, move |menu, window, cx| {
+            // Icone dei sottosistemi e dei gruppi principali.
+            let icon = match name.as_str() {
+                "Facet" => Some("facet"),
+                "Patina" => Some("patina"),
+                "G-Buffer" => Some("texture"),
+                "Distance Fields" => Some("snap-grid"),
+                "Surface Cache" => Some("buffer"),
+                "Final Gather" | "Radiance Cache" => Some("light-point"),
+                "Reflections" => Some("probe"),
+                "Hardware RT" => Some("visualize"),
+                _ => None,
+            }
+            .map(crate::icons::component);
+            menu = menu.submenu_with_icon(icon, label, window, cx, move |menu, window, cx| {
                 let child = std::rc::Rc::new(node.children[index].1.shallow_clone());
                 let current = session.read(cx).view_mode;
                 child.fill(menu, session.clone(), current, window, cx)

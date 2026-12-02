@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>snap-grid</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M6 10 C6 7.791 7.791 6 10 6 L22 6 L27 6 L37 6 L42 6 L54 6 C56.209 6 58 7.791 58 10 L58 22 L58 27 L58 37 L58 42 L58 54 C58 56.209 56.209 58 54 58 L42 58 L37 58 L27 58 L22 58 L10 58 C7.791 58 6 56.209 6 54 L6 42 L6 37 L6 27 L6 22 Z M11 11 L11 22 L22 22 L22 11 Z M27 11 L27 22 L37 22 L37 11 Z M42 11 L42 22 L53 22 L53 11 Z M11 27 L11 37 L22 37 L22 27 Z M27 27 L27 37 L37 37 L37 27 Z M42 27 L42 37 L53 37 L53 27 Z M11 42 L11 53 L22 53 L22 42 Z M27 42 L27 53 L37 53 L37 42 Z M42 42 L42 53 L53 53 L53 42 Z" fill="#ffffff"/>
+  </g>
+</svg>

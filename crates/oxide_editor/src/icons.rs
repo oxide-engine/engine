@@ -25,11 +25,49 @@ const ICONS: &[(&str, &[u8])] = &[
     ("group", include_bytes!("../assets/icons/group.svg")),
     ("empty", include_bytes!("../assets/icons/empty.svg")),
     ("particles", include_bytes!("../assets/icons/particles.svg")),
+    ("ui", include_bytes!("../assets/icons/ui.svg")),
+    ("font", include_bytes!("../assets/icons/font.svg")),
     ("audio", include_bytes!("../assets/icons/audio.svg")),
     ("decal", include_bytes!("../assets/icons/decal.svg")),
     ("probe", include_bytes!("../assets/icons/probe.svg")),
     ("fog", include_bytes!("../assets/icons/fog.svg")),
     ("render-settings", include_bytes!("../assets/icons/render-settings.svg")),
+    // Interfaccia: pannelli, tipi di asset, toolbar, menu (icons-ui.ps1).
+    ("viewport", include_bytes!("../assets/icons/viewport.svg")),
+    ("outliner", include_bytes!("../assets/icons/outliner.svg")),
+    ("details", include_bytes!("../assets/icons/details.svg")),
+    ("content-browser", include_bytes!("../assets/icons/content-browser.svg")),
+    ("output-log", include_bytes!("../assets/icons/output-log.svg")),
+    ("import-settings", include_bytes!("../assets/icons/import-settings.svg")),
+    ("audio-mixer", include_bytes!("../assets/icons/audio-mixer.svg")),
+    ("document", include_bytes!("../assets/icons/document.svg")),
+    ("project-browser", include_bytes!("../assets/icons/project-browser.svg")),
+    ("folder", include_bytes!("../assets/icons/folder.svg")),
+    ("texture", include_bytes!("../assets/icons/texture.svg")),
+    ("hdr", include_bytes!("../assets/icons/hdr.svg")),
+    ("shader", include_bytes!("../assets/icons/shader.svg")),
+    ("buffer", include_bytes!("../assets/icons/buffer.svg")),
+    ("play", include_bytes!("../assets/icons/play.svg")),
+    ("pause", include_bytes!("../assets/icons/pause.svg")),
+    ("stop", include_bytes!("../assets/icons/stop.svg")),
+    ("restart", include_bytes!("../assets/icons/restart.svg")),
+    ("move", include_bytes!("../assets/icons/move.svg")),
+    ("rotate", include_bytes!("../assets/icons/rotate.svg")),
+    ("scale", include_bytes!("../assets/icons/scale.svg")),
+    ("snap-grid", include_bytes!("../assets/icons/snap-grid.svg")),
+    ("snap-angle", include_bytes!("../assets/icons/snap-angle.svg")),
+    ("snap-scale", include_bytes!("../assets/icons/snap-scale.svg")),
+    ("lit", include_bytes!("../assets/icons/lit.svg")),
+    ("unlit", include_bytes!("../assets/icons/unlit.svg")),
+    ("wireframe", include_bytes!("../assets/icons/wireframe.svg")),
+    ("visualize", include_bytes!("../assets/icons/visualize.svg")),
+    ("facet", include_bytes!("../assets/icons/facet.svg")),
+    ("patina", include_bytes!("../assets/icons/patina.svg")),
+    ("appearance", include_bytes!("../assets/icons/appearance.svg")),
+    ("startup", include_bytes!("../assets/icons/startup.svg")),
+    ("language", include_bytes!("../assets/icons/language.svg")),
+    ("keyboard", include_bytes!("../assets/icons/keyboard.svg")),
+    ("info", include_bytes!("../assets/icons/info.svg")),
 ];
 
 const PREFIX: &str = "icons/oxide/";
@@ -57,9 +95,30 @@ impl AssetSource for EditorAssets {
     }
 }
 
+/// Il percorso di un'icona per la sorgente delle risorse.
+pub fn path(name: &str) -> SharedString {
+    SharedString::from(format!("{PREFIX}{name}.svg"))
+}
+
 /// Un'icona colorata, `size` pixel logici di lato.
 pub fn icon(name: &str, color: u32, size: f32) -> impl IntoElement {
-    svg().path(SharedString::from(format!("{PREFIX}{name}.svg"))).size(px(size)).flex_none().text_color(rgb(color))
+    svg().path(path(name)).size(px(size)).flex_none().text_color(rgb(color))
+}
+
+/// Un'icona con i suoi colori (Move/Rotate/Scale, con gli assi): si disegna
+/// come immagine, non come maschera.
+pub fn image(name: &str, size: f32) -> impl IntoElement {
+    gpui::img(path(name)).size(px(size)).flex_none()
+}
+
+/// L'icona per i componenti di `gpui-component` (menu, pulsanti).
+pub fn component(name: &str) -> gpui_component::Icon {
+    gpui_component::Icon::default().path(path(name))
+}
+
+/// Le icone a colori: le altre sono maschere a un colore.
+pub fn is_colored(name: &str) -> bool {
+    matches!(name, "move" | "rotate" | "scale")
 }
 
 /// Il tipo di un'entità dell'Outliner, dedotto dai suoi componenti.

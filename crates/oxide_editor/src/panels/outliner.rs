@@ -442,7 +442,14 @@ impl Render for OutlinerPanel {
                     Some((renamed, input)) if *renamed == id => {
                         div().flex_1().child(Input::new(input).xsmall()).into_any_element()
                     }
-                    _ => div().flex_1().child(row.label.clone()).into_any_element(),
+                    _ => div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .whitespace_nowrap()
+                        .child(row.label.clone())
+                        .into_any_element(),
                 };
                 let guides = tree_guides(&row);
                 div()

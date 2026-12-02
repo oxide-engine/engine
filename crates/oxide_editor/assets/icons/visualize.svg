@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>visualize</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M2 32 C14 12 50 12 62 32 C50 52 14 52 2 32 Z M32 19 C24.82 19 19 24.82 19 32 C19 39.18 24.82 45 32 45 C39.18 45 45 39.18 45 32 C45 24.82 39.18 19 32 19 Z M25 32 C25 28.134 28.134 25 32 25 C35.866 25 39 28.134 39 32 C39 35.866 35.866 39 32 39 C28.134 39 25 35.866 25 32 Z" fill="#ffffff"/>
+  </g>
+</svg>

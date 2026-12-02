@@ -78,6 +78,9 @@ pub struct Settings {
     pub particles_panel_added: bool,
     /// La splash all'avvio. `--nosplash` la salta per un solo avvio.
     pub show_splash: bool,
+    /// Il layout del dock dei documenti degli asset, per tipo (`texture`,
+    /// `gltf`…), come lo salva `gpui-component`.
+    pub document_layouts: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -106,6 +109,7 @@ impl Default for Settings {
             audio_panel_added: false,
             particles_panel_added: false,
             show_splash: true,
+            document_layouts: Default::default(),
         }
     }
 }

@@ -18,6 +18,7 @@ mod cli;
 mod control;
 mod control_assets;
 mod game_process;
+mod help;
 mod i18n;
 mod icons;
 mod log;
