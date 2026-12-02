@@ -37,7 +37,7 @@ screenshot automatici.
 
 | Id | Fase | Mostra |
 |---|---|---|
-| `patina.overview` | F0/F2 | Griglia 3×2: immagine finale, base color, normali, global SDF, albedo della surface cache, card |
+| `patina.overview` | F0–F4 | Griglia 3×2: immagine finale, indiretta diffusa, screen probe, global SDF, card, scena di Patina |
 | `patina.gbuffer.*` | F0 | Un canale del G-buffer: `base_color`, `normal`, `roughness`, `metallic`, `emissive`, `depth` |
 | `patina.mesh_sdf` | F1 | Raggi della camera contro i soli distance field delle mesh, colore per oggetto |
 | `patina.global_sdf` | F1 | Raggi della camera contro le clipmap del global SDF, colore per clipmap |
@@ -46,6 +46,14 @@ screenshot automatici.
 | `patina.surface_cache.albedo` / `.normal` / `.emissive` / `.depth` | F2 | La scena proxy (raggi contro le mesh SDF) ombreggiata da un canale della surface cache |
 | `patina.surface_cache.coverage` | F2 | Giallo: oggetto senza card; rosa: card presenti ma nessun campione valido (R09-33) |
 | `patina.surface_cache.resolution` | F2 | Texel della card dominante, da 8 (blu) a 128 (rosso) |
+| `patina.surface_cache.direct` / `.indirect` / `.final` | F3 | Luce diretta, radiosity e luce finale della cache sulla scena proxy |
+| `patina.indirect_diffuse` | F4 | Irradianza indiretta del final gather, prima dell'albedo |
+| `patina.screen_probes` | F4 | Posizioni dei probe: verdi i validi, rossi i non validi |
+| `patina.screen_probe_radiance` | F4 | La radianza tracciata 8×8 di ogni probe, come atlas |
+| `patina.reflections` | F6 | Riflessioni tracciate, prima della BRDF speculare |
+| `patina.reflection_rays` | F6 | Verde: pixel con raggi di riflessione; blu: speculare ruvida dal gather |
+| `patina.compare` | F4 | Split screen: a sinistra senza la luce indiretta di Patina, a destra con |
+| `patina.scene` | F3 | La scena come la vedono i raggi della GI: luce finale della cache sulle mesh SDF |
 | `patina.surface_cache.atlas` | F2 | L'atlas fisico: a sinistra l'albedo, a destra la profondità salvata, griglia delle pagine |
 
 Gli id sono nell'enum `oxide_protocol::visualization::Visualization`. Il gioco
@@ -238,6 +246,152 @@ Differenze e limiti (da rivedere):
 - **Soglia di visibilità delle card a 4 texel**: la specifica non dà il default.
 - Tempo di bake delle card: da secondi a minuti per le mesh da 100 000+ triangoli
   al primo avvio; poi dalla cache.
+
+## F3 — Luce della surface cache (fatta, semplificata)
+
+Cosa c'è (`patina::lighting`, shader `lighting.wesl`):
+- **Atlas di luce** accanto a quelli dei materiali:
+  - diretta: irradianza, RGBA16F;
+  - indiretta: irradianza in rgb9e5 dentro un R32Uint, che si può leggere e
+    scrivere nella stessa passata per l'accumulo;
+  - finale: radianza, RGBA16F;
+  - tutti con la pre-esposizione fissa `2^-4` (R04-01).
+- **Luce diretta** per texel (R04-08…12):
+  - luci direzionali, puntiformi e spot di Bevy, con le unità di Bevy (lux;
+    lumen → candela) e la finestra del raggio d'azione;
+  - ombre tracciate sul global SDF, origine spostata lungo normale e luce come
+    R04-12, bias di un voxel della clipmap più fine. Nessuna shadow map
+    (R04-11).
+- **Radiosity** (R04-15…20):
+  - un probe per blocco 4×4 texel, 16 raggi con distribuzione a coseno (uno
+    per texel del blocco);
+  - hit ombreggiati con la luce finale della cache del frame prima;
+  - mancati: cielo, cioè `GlobalAmbientLight` come radianza;
+  - limite d'intensità dei raggi;
+  - accumulo temporale `1/(1+n)` con n ≤ 4 per tile.
+- **Composizione** `(diretta + indiretta) · albedo/π + emissivo`, albedo
+  limitato a 0,99, valori finiti (R04-21).
+- **Hit del global SDF → surface cache.** La griglia di oggetti 16³ costruita per
+  comporre ogni clipmap ora resta sulla GPU. A un hit si campionano gli oggetti
+  della cella entro due voxel (come l'object grid della specifica, §5.5).
+- **Lavoro ammortizzato**: 2048 tile (1/32 dell'atlas) per frame, a rotazione
+  sulle tile delle card catturate. Rimbalzi multipli dal feedback della luce
+  finale (R04-23).
+
+Verifica (screenshot su `patina_test`):
+- `surface_cache.direct`: ombre della Cornell box e del container sul terreno, la
+  luce puntiforme dentro la Cornell, la scogliera illuminata dal sole.
+- `surface_cache.indirect`: verde della parete destra sul terreno fuori dalla
+  box, rosso all'interno, rimbalzo arancione della scogliera.
+- `scene`: la scena proxy illuminata, come la vedono i raggi.
+
+Differenze dalla specifica e limiti:
+- **Un solo budget e rotazione semplice** invece dell'istogramma di priorità a 16
+  bucket e dei due budget separati (R04-02…05).
+- **Probe senza SH** (R04-19): ogni texel prende l'irradianza media del suo
+  blocco 4×4, quindi si vedono blocchi; niente filtro spaziale tra probe
+  (R04-18).
+- **Ombre sul global SDF** (voxel da 26 cm): sulle superfici molto irregolari
+  (scogliere) restano macchie a blocchi di auto-ombra. Le mesh SDF darebbero ombre
+  più precise vicino alle superfici.
+- **Niente tile shadow mask** né ottimizzazioni 2×2 (R04-10, R04-13); niente
+  light function, IES né rect light.
+- **Niente dithering** delle scritture a bassa precisione (R04-22).
+- **Niente resample** della luce quando una card cambia risoluzione (R04-24):
+  la card riparte da zero.
+
+## F4 — Final gather e composite (fatta, semplificata)
+
+Cosa c'è (`patina::gather`, shader `gather.wesl` e `composite.wesl`):
+- **Probe**:
+  - uno per tile di 16×16 pixel, con un jitter comune che cambia ogni frame
+    su 8 posizioni (R07-01);
+  - posizione e normale dal G-buffer;
+  - niente probe adattivi (R07-02/03).
+- **Raggi**:
+  - 8×8 per probe su un ottaedro equi-area, con jitter per probe e frame;
+  - le direzioni sotto la superficie si riflettono nell'emisfero;
+  - catena di trace (R07-07): mesh SDF del froxel del probe (cull grid di F1)
+    fino a 1,8 m, poi global SDF fino a 100 m, poi cielo;
+  - radianza dagli hit con la luce finale della surface cache (F3);
+  - limite d'intensità dei raggi.
+- **SH L1 per probe** (R07-11, che chiede L2), interpolazione per pixel dei 4
+  probe vicini con peso bilineare × peso di piano `exp2(-10000 (d/z)²)` (R07-04)
+  e ripiego senza peso di piano.
+- **Accumulo temporale** con i motion vector del prepass e rifiuto della storia
+  quando la profondità cambia di più del 10% (R07-16), peso 0,1 del frame nuovo.
+- **Composite** dopo il deferred lighting di Bevy e prima della passata opaca:
+  somma additiva `irradianza × colore diffuso / π`, riportata dalla
+  pre-esposizione fissa all'esposizione della vista; niente sui materiali unlit
+  (R01-23).
+- Le camere Patina ricevono `AmbientLight { brightness: 0 }`: la luce
+  ambiente costante di Bevy si toglie, la sostituisce il gather (il cielo entra
+  dai raggi).
+- `patina_test --timing` scrive i tempi GPU delle passate nel log.
+
+Verifica su `patina_test`:
+- `compare` e Lit contro `--no-patina`: con Patina le facce in ombra delle scatole
+  della Cornell prendono il verde e il rosso delle pareti e la luce segue
+  l'occlusione. Senza, l'ambiente costante di Bevy dà un grigio uniforme.
+- `indirect_diffuse`: irradianza liscia con il colore delle pareti sulle scatole.
+- GPU: final gather 0,15 ms a 1600×900 (RTX 4080, `--timing`). Non misurate le
+  passate della surface cache e del global SDF: girano con encoder propri fuori
+  dal grafo di Bevy.
+
+Differenze e limiti:
+- **Niente screen trace** sul depth buffer (R07-07, primo stadio): i dettagli
+  sotto la risoluzione delle mesh SDF non fanno ombra.
+- **Niente importance sampling** (R07-06), filtro spaziale tra probe (R07-10),
+  radiance cache (F5), speculare ruvida (R07-14) né AO a corto raggio (F4 del
+  piano, R09-01…10).
+- **SH L1 invece di L2.**
+- Con il sole molto forte di `patina_test` la differenza nelle ombre profonde è
+  piccola.
+
+## F6 — Riflessioni (parziale)
+
+F5 (radiance cache) è saltata per ora: serve soprattutto alle prestazioni dei
+raggi lunghi, e il gather costa già poco.
+
+Cosa c'è (`reflections.wesl`, nel sistema del gather):
+- **Raggi dedicati** sui pixel con roughness sotto 0,4
+  (`gi.Reflections.MaxRoughnessToTrace`):
+  - uno per blocco 2×2, con il pixel tracciato che ruota ogni frame (R08-05);
+  - direzione da un campione GGX della normale, specchio esatto sotto 0,001
+    (R08-06);
+  - catena mesh SDF → global SDF → cielo con la luce della surface cache;
+  - limite d'intensità.
+- **Ricostruzione** a piena risoluzione dai raggi validi vicini e accumulo
+  temporale con riproiezione (peso 0,25).
+- **Composite speculare.** Le riflessioni sotto la roughness massima e la
+  speculare ruvida sopra, approssimata con l'irradianza / π, si mescolano con
+  la dissolvenza di 0,1 (R08-01). Il risultato si moltiplica per la BRDF
+  ambientale approssimata di Karis, con F0 dalla reflectance e dal metallic
+  del G-buffer (R08-23).
+- `patina_test` ha ora un pavimento lucido e una sfera cromata.
+
+Verifica:
+- La sfera cromata riflette terreno, cielo e i bordi rosso/verde della Cornell.
+  Senza Patina, e senza environment map, sarebbe nera fuori dai riflessi
+  delle luci.
+- `compare`: a sinistra le facce in ombra delle scatole sono nere, a destra
+  hanno la luce indiretta.
+
+- Il pavimento lucido riflette la parete rossa, le scatole e il verde della
+  Cornell box, anche nell'immagine Lit.
+
+**Problema trovato e risolto.** Il pavimento all'inizio rifletteva solo la luce
+del terreno. Il terreno di 80 m ha una mesh SDF grossolana (voxel 0,67 m) e i
+raggi, partiti 5 cm sopra, lo "colpivano" subito con il bias costante. Ora
+l'espansione della superficie cresce con la distanza dall'origine (R05-06),
+come chiede la specifica. Questo toglie le auto-intersezioni anche ai probe
+del gather.
+
+Differenze dalla specifica:
+- niente resolve con i pesi BRDF dei vicini (R08-17);
+- niente denoiser spaziale né clamp di vicinato in YCoCg (R08-19…22);
+- niente riflessioni dell'acqua né dei traslucidi (R08-03);
+- niente hit lighting (R08-13).
 
 Problemi a parte, non di Patina:
 - Nei Megascans l'import non produce le texture `_H` (altezza) che il glTF

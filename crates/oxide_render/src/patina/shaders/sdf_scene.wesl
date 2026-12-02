@@ -128,7 +128,10 @@ fn trace_mesh_sdf(object_index: u32, origin_world: vec3<f32>, dir_world: vec3<f3
         let p = o + d * t;
         let distance = sample_mesh_sdf(asset_index, p);
         result.steps = step + 1u;
-        if distance < bias {
+        // Espansione della superficie che cresce con la distanza dall'origine
+        // (R05-06): un raggio che parte da una superficie non la colpisce subito.
+        let expand = bias * saturate(t / (2.0 * bias));
+        if distance < expand {
             result.hit = true;
             break;
         }
@@ -168,6 +171,34 @@ struct Card {
 @group(1) @binding(7) var cache_normal: texture_2d<f32>;
 @group(1) @binding(8) var cache_emissive: texture_2d<f32>;
 @group(1) @binding(9) var cache_depth: texture_2d<f32>;
+// Luce della surface cache (cap. 04), pre-esposta. Nelle passate che scrivono
+// un atlas di luce, quel binding è un segnaposto.
+@group(1) @binding(10) var cache_direct: texture_2d<f32>;
+@group(1) @binding(11) var cache_indirect: texture_2d<u32>;
+@group(1) @binding(12) var cache_final: texture_2d<f32>;
+
+// ---- rgb9e5 (luce indiretta in un u32) ----------------------------------------
+
+fn rgb9e5_to_vec3(v: u32) -> vec3<f32> {
+    let exponent = i32(extractBits(v, 27u, 5u)) - 15 - 9;
+    let scale = exp2(f32(exponent));
+    return vec3(f32(extractBits(v, 0u, 9u)), f32(extractBits(v, 9u, 9u)), f32(extractBits(v, 18u, 9u))) * scale;
+}
+
+fn vec3_to_rgb9e5(rgb_in: vec3<f32>) -> u32 {
+    let max_value = 65408.0;
+    let rgb = clamp(rgb_in, vec3(0.0), vec3(max_value));
+    let max_channel = max(max(rgb.r, rgb.g), rgb.b);
+    var exp_shared = max(-15 - 1, i32(floor(log2(max(max_channel, 1e-30))))) + 1 + 15;
+    var scale = exp2(f32(exp_shared - 15 - 9));
+    let max_mantissa = u32(floor(max_channel / scale + 0.5));
+    if max_mantissa == 512u {
+        scale *= 2.0;
+        exp_shared += 1;
+    }
+    let m = vec3<u32>(floor(rgb / scale + 0.5));
+    return (u32(max(exp_shared, 0)) << 27u) | (m.b << 18u) | (m.g << 9u) | m.r;
+}
 
 // Assi di una card nello spazio della mesh: y è Z (o Y per le card lungo Z),
 // z la normale uscente, x = y × z (come `cards::direction_axes`).
@@ -183,6 +214,10 @@ fn card_axes(direction: u32) -> mat3x3<f32> {
 struct CacheSample {
     albedo: vec3<f32>,
     emissive: vec3<f32>,
+    // Luce finale, diretta e indiretta (pre-esposte).
+    lighting: vec3<f32>,
+    direct: vec3<f32>,
+    indirect: vec3<f32>,
     // Normale dalla cache, nel mondo.
     normal: vec3<f32>,
     depth: f32,
@@ -195,7 +230,7 @@ struct CacheSample {
 // scelte con la normale, pesi bilineari per la coerenza di profondità.
 // `bias` in metri.
 fn sample_surface_cache(object_index: u32, p_world: vec3<f32>, n_world: vec3<f32>, min_bias: f32) -> CacheSample {
-    var result = CacheSample(vec3(0.0), vec3(0.0), vec3(0.0), 0.0, 0.0, 0xFFFFFFFFu);
+    var result = CacheSample(vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), 0.0, 0.0, 0xFFFFFFFFu);
     let object = sdf_objects[object_index];
     // Gli hit delle mesh SDF stanno entro circa un voxel dalla superficie: il bias
     // non può essere più piccolo (le mesh grandi hanno voxel grandi). Nello
@@ -236,6 +271,9 @@ fn sample_surface_cache(object_index: u32, p_world: vec3<f32>, n_world: vec3<f32
         let falloff = 0.25 * threshold;
         var albedo = vec3(0.0);
         var emissive = vec3(0.0);
+        var lighting = vec3(0.0);
+        var direct = vec3(0.0);
+        var indirect = vec3(0.0);
         var normal = vec2(0.0);
         var depth = 0.0;
         var texel_weight = 0.0;
@@ -253,6 +291,9 @@ fn sample_surface_cache(object_index: u32, p_world: vec3<f32>, n_world: vec3<f32
                 let a = textureLoad(cache_albedo, t, 0).rgb;
                 albedo += a * a * w;
                 emissive += textureLoad(cache_emissive, t, 0).rgb * w;
+                lighting += textureLoad(cache_final, t, 0).rgb * w;
+                direct += textureLoad(cache_direct, t, 0).rgb * w;
+                indirect += rgb9e5_to_vec3(textureLoad(cache_indirect, t, 0).r) * w;
                 normal += (textureLoad(cache_normal, t, 0).xy * 2.0 - 1.0) * w;
                 depth += d * w;
                 texel_weight += w;
@@ -268,6 +309,9 @@ fn sample_surface_cache(object_index: u32, p_world: vec3<f32>, n_world: vec3<f32
         let n_local = axes[0] * n_card.x + axes[1] * n_card.y + axes[2] * n_card.z;
         result.albedo += albedo * inv * card_weight;
         result.emissive += emissive * inv * card_weight;
+        result.lighting += lighting * inv * card_weight;
+        result.direct += direct * inv * card_weight;
+        result.indirect += indirect * inv * card_weight;
         result.normal += normalize((object.volume_to_world * vec4(n_local, 0.0)).xyz) * card_weight;
         result.depth += depth * inv * card_weight;
         result.weight += card_weight;
@@ -280,6 +324,9 @@ fn sample_surface_cache(object_index: u32, p_world: vec3<f32>, n_world: vec3<f32
         let inv = 1.0 / result.weight;
         result.albedo *= inv;
         result.emissive *= inv;
+        result.lighting *= inv;
+        result.direct *= inv;
+        result.indirect *= inv;
         result.normal = normalize(result.normal);
         result.depth *= inv;
     }
@@ -298,6 +345,44 @@ struct GlobalSdfInfo {
 @group(2) @binding(0) var global_sdf: texture_3d<f32>;
 @group(2) @binding(1) var global_sampler: sampler;
 @group(2) @binding(2) var<uniform> global_info: GlobalSdfInfo;
+// Griglia di oggetti di ogni clipmap (16³ celle): (primo, numero) e indici.
+@group(2) @binding(3) var<storage, read> global_grid_cells: array<u32>;
+@group(2) @binding(4) var<storage, read> global_grid_objects: array<u32>;
+
+const GLOBAL_GRID_CELLS: u32 = 16u;
+
+// Radianza della surface cache a un hit del global SDF (cap. 05 §5.5): gli
+// oggetti della cella della clipmap vicini al punto (entro due voxel) si
+// campionano e si mediano per peso. `w` = peso totale (0 = nessun campione).
+fn shade_global_hit(clipmap: u32, p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
+    let uvw = global_uvw(clipmap, p);
+    if any(uvw < vec3(0.0)) || any(uvw >= vec3(1.0)) {
+        return vec4(0.0);
+    }
+    let cell = min(vec3<u32>(uvw * f32(GLOBAL_GRID_CELLS)), vec3(GLOBAL_GRID_CELLS - 1u));
+    let index = clipmap * GLOBAL_GRID_CELLS * GLOBAL_GRID_CELLS * GLOBAL_GRID_CELLS
+        + (cell.z * GLOBAL_GRID_CELLS + cell.y) * GLOBAL_GRID_CELLS + cell.x;
+    let first = global_grid_cells[index * 2u];
+    let count = min(global_grid_cells[index * 2u + 1u], 24u);
+    let voxel = global_voxel_size(clipmap);
+    var radiance = vec3(0.0);
+    var weight = 0.0;
+    for (var i = 0u; i < count; i++) {
+        let object = global_grid_objects[first + i];
+        if object_distance(object, p) > 2.0 * voxel {
+            continue;
+        }
+        let s = sample_surface_cache(object, p, n, voxel);
+        if s.weight > 0.0 {
+            radiance += s.lighting * s.weight;
+            weight += s.weight;
+        }
+    }
+    if weight > 0.0 {
+        radiance /= weight;
+    }
+    return vec4(radiance, weight);
+}
 
 fn global_voxel_size(clipmap: u32) -> f32 {
     return 2.0 * global_info.clipmaps[clipmap].w / global_info.params.x;

@@ -1,0 +1,531 @@
+//! Final gather a screen probe e composite (cap. 07 e cap. 01 §1.5),
+//! versione semplificata: vedi `docs/patina.md`.
+//!
+//! Per vista: probe ogni 16×16 pixel, 64 raggi ciascuno (mesh SDF vicine, poi
+//! global SDF, poi cielo; luce dalla surface cache), SH L1, interpolazione per
+//! pixel e accumulo temporale. Il composite somma l'irradianza × colore diffuso
+//! alla scena dopo la luce diretta di Bevy.
+
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use bevy::asset::{embedded_asset, load_embedded_asset};
+use bevy::core_pipeline::FullscreenShader;
+use bevy::core_pipeline::core_3d::main_opaque_pass_3d;
+use bevy::core_pipeline::prepass::ViewPrepassTextures;
+use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
+use bevy::light::AmbientLight;
+use bevy::pbr::deferred::deferred_lighting;
+use bevy::prelude::*;
+use bevy::render::camera::ExtractedCamera;
+use bevy::render::render_resource::binding_types::{
+    storage_buffer_sized, texture_2d, texture_depth_2d, texture_storage_2d, uniform_buffer, uniform_buffer_sized,
+};
+use bevy::render::render_resource::*;
+use bevy::render::diagnostic::RecordDiagnostics;
+use bevy::render::renderer::{RenderContext, RenderDevice, ViewQuery};
+use bevy::render::view::{ViewTarget, ViewUniform, ViewUniformOffset, ViewUniforms};
+use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
+use bytemuck::{Pod, Zeroable};
+use oxide_protocol::visualization::Visualization;
+
+use super::core::units;
+use super::lighting::PatinaLights;
+use super::sdf_gpu::{SdfCullGrid, SdfGpu};
+use super::settings::{Patina, PatinaSettings};
+use crate::visualize::ActiveVisualization;
+
+pub const PROBE_TILE: u32 = 16;
+/// Peso del frame nuovo nell'accumulo temporale.
+const HISTORY_WEIGHT: f32 = 0.1;
+/// Roughness sotto cui si tracciano riflessioni dedicate (`gi.Reflections.MaxRoughnessToTrace`).
+pub const MAX_ROUGHNESS_TO_TRACE: f32 = 0.4;
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct GpuReflectionParams {
+    counts: [u32; 4],
+    values: [f32; 4],
+    sky: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct GpuGatherParams {
+    size: [u32; 4],
+    values: [f32; 4],
+    sky: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct GpuCompositeParams {
+    flags: [u32; 4],
+    values: [f32; 4],
+}
+
+/// Risorse del final gather di una vista.
+#[derive(Component)]
+pub struct GatherTextures {
+    size: UVec2,
+    probes: UVec2,
+    probe_buffer: Buffer,
+    sh_buffer: Buffer,
+    pub probe_radiance: (Texture, TextureView),
+    history: [(Texture, TextureView); 2],
+    /// Riflessioni: raggi a metà risoluzione e storia a piena risoluzione.
+    reflection_rays: (Texture, TextureView),
+    reflection_history: [(Texture, TextureView); 2],
+    frame: AtomicU32,
+}
+
+impl GatherTextures {
+    /// L'irradianza indiretta di questo frame (dopo il gather).
+    pub fn irradiance_view(&self) -> &TextureView {
+        let frame = self.frame.load(Ordering::Relaxed);
+        &self.history[(frame as usize + 1) % 2].1
+    }
+
+    pub fn probe_buffer(&self) -> &Buffer {
+        &self.probe_buffer
+    }
+
+    /// Le riflessioni di questo frame (dopo la ricostruzione).
+    pub fn reflections_view(&self) -> &TextureView {
+        let frame = self.frame.load(Ordering::Relaxed);
+        &self.reflection_history[(frame as usize + 1) % 2].1
+    }
+}
+
+#[derive(Resource)]
+struct GatherPipelines {
+    layout: BindGroupLayoutDescriptor,
+    place: CachedComputePipelineId,
+    trace: CachedComputePipelineId,
+    integrate: CachedComputePipelineId,
+    reflect_layouts: [BindGroupLayoutDescriptor; 2],
+    reflect_trace: CachedComputePipelineId,
+    reflect_resolve: CachedComputePipelineId,
+    composite_layout: BindGroupLayoutDescriptor,
+    composite_shader: Handle<Shader>,
+    fullscreen: FullscreenShader,
+}
+
+#[derive(Resource, Default)]
+struct CompositePipelines(bevy::platform::collections::HashMap<TextureFormat, CachedRenderPipelineId>);
+
+pub(super) fn build(app: &mut App) {
+    embedded_asset!(app, "shaders/gather.wesl");
+    embedded_asset!(app, "shaders/composite.wesl");
+    embedded_asset!(app, "shaders/reflections.wesl");
+    app.add_systems(PostUpdate, no_ambient_on_patina_cameras);
+    let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
+    render_app
+        .init_resource::<CompositePipelines>()
+        .add_systems(RenderStartup, init_gather.after(super::sdf_gpu::init_sdf_gpu))
+        .add_systems(Render, prepare_gather.in_set(RenderSystems::PrepareResources))
+        .add_systems(
+            Core3d,
+            (
+                patina_gather.after(Core3dSystems::Prepass).before(Core3dSystems::MainPass),
+                patina_composite.after(deferred_lighting).before(main_opaque_pass_3d),
+            ),
+        );
+}
+
+/// La luce ambiente di Bevy è costante: con Patina la luce indiretta arriva
+/// dal gather. Una camera Patina senza `AmbientLight` propria la riceve a zero.
+fn no_ambient_on_patina_cameras(mut commands: Commands, cameras: Query<Entity, (With<Patina>, Without<AmbientLight>)>) {
+    for camera in &cameras {
+        commands.entity(camera).insert(AmbientLight { brightness: 0.0, ..default() });
+    }
+}
+
+fn init_gather(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    pipeline_cache: Res<PipelineCache>,
+    fullscreen: Res<FullscreenShader>,
+    sdf: Res<SdfGpu>,
+) {
+    let layout = BindGroupLayoutDescriptor::new(
+        "patina_gather",
+        &BindGroupLayoutEntries::sequential(
+            ShaderStages::COMPUTE,
+            (
+                uniform_buffer::<ViewUniform>(true),
+                uniform_buffer_sized(false, None),
+                texture_depth_2d(),
+                texture_2d(TextureSampleType::Uint),
+                texture_2d(TextureSampleType::Float { filterable: false }),
+                storage_buffer_sized(false, None),
+                storage_buffer_sized(false, None),
+                texture_storage_2d(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly),
+                texture_2d(TextureSampleType::Float { filterable: false }),
+                texture_storage_2d(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly),
+            ),
+        ),
+    );
+    let shader = load_embedded_asset!(asset_server.as_ref(), "shaders/gather.wesl");
+    let pipeline = |entry: &'static str| {
+        pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
+            label: Some(format!("patina_gather_{entry}").into()),
+            layout: vec![layout.clone(), sdf.scene_layout.clone(), sdf.global_layout.clone(), sdf.cull_layout.clone()],
+            shader: shader.clone(),
+            entry_point: Some(entry.into()),
+            ..default()
+        })
+    };
+    let reflect_common = || {
+        (
+            uniform_buffer::<ViewUniform>(true),
+            uniform_buffer_sized(false, None),
+            texture_depth_2d(),
+            texture_2d(TextureSampleType::Uint),
+            texture_2d(TextureSampleType::Float { filterable: false }),
+        )
+    };
+    let reflect_trace_layout = BindGroupLayoutDescriptor::new(
+        "patina_reflections_trace",
+        &BindGroupLayoutEntries::sequential(
+            ShaderStages::COMPUTE,
+            {
+                let c = reflect_common();
+                (c.0, c.1, c.2, c.3, c.4, texture_storage_2d(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly))
+            },
+        ),
+    );
+    let reflect_resolve_layout = BindGroupLayoutDescriptor::new(
+        "patina_reflections_resolve",
+        &BindGroupLayoutEntries::sequential(
+            ShaderStages::COMPUTE,
+            {
+                let c = reflect_common();
+                (
+                    c.0,
+                    c.1,
+                    c.2,
+                    c.3,
+                    c.4,
+                    texture_2d(TextureSampleType::Float { filterable: false }),
+                    texture_2d(TextureSampleType::Float { filterable: false }),
+                    texture_storage_2d(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly),
+                )
+            },
+        ),
+    );
+    let reflections_shader = load_embedded_asset!(asset_server.as_ref(), "shaders/reflections.wesl");
+    let reflect_pipeline = |layout: &BindGroupLayoutDescriptor, entry: &'static str, def: &'static str, scene: bool| {
+        let mut layouts = vec![layout.clone()];
+        if scene {
+            layouts.extend([sdf.scene_layout.clone(), sdf.global_layout.clone(), sdf.cull_layout.clone()]);
+        }
+        pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
+            label: Some(format!("patina_reflections_{entry}").into()),
+            layout: layouts,
+            shader: reflections_shader.clone(),
+            shader_defs: vec![def.into()],
+            entry_point: Some(entry.into()),
+            ..default()
+        })
+    };
+    let reflect_trace = reflect_pipeline(&reflect_trace_layout, "trace", "PASS_TRACE", true);
+    let reflect_resolve = reflect_pipeline(&reflect_resolve_layout, "resolve", "PASS_RESOLVE", false);
+    let composite_layout = BindGroupLayoutDescriptor::new(
+        "patina_composite",
+        &BindGroupLayoutEntries::sequential(
+            ShaderStages::FRAGMENT,
+            (
+                uniform_buffer::<ViewUniform>(true),
+                uniform_buffer_sized(false, None),
+                texture_2d(TextureSampleType::Uint),
+                texture_depth_2d(),
+                texture_2d(TextureSampleType::Float { filterable: false }),
+                texture_2d(TextureSampleType::Float { filterable: false }),
+            ),
+        ),
+    );
+    commands.insert_resource(GatherPipelines {
+        reflect_layouts: [reflect_trace_layout, reflect_resolve_layout],
+        reflect_trace,
+        reflect_resolve,
+        place: pipeline("place"),
+        trace: pipeline("trace"),
+        integrate: pipeline("integrate"),
+        layout,
+        composite_layout,
+        composite_shader: load_embedded_asset!(asset_server.as_ref(), "shaders/composite.wesl"),
+        fullscreen: fullscreen.clone(),
+    });
+}
+
+fn storage_texture(device: &RenderDevice, label: &'static str, size: UVec2) -> (Texture, TextureView) {
+    let texture = device.create_texture(&TextureDescriptor {
+        label: Some(label),
+        size: Extent3d { width: size.x.max(1), height: size.y.max(1), depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: TextureFormat::Rgba16Float,
+        usage: TextureUsages::TEXTURE_BINDING | TextureUsages::STORAGE_BINDING,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&TextureViewDescriptor::default());
+    (texture, view)
+}
+
+fn prepare_gather(
+    mut commands: Commands,
+    device: Res<RenderDevice>,
+    views: Query<(Entity, &ExtractedCamera, Option<&GatherTextures>), With<Patina>>,
+) {
+    for (entity, camera, existing) in &views {
+        let Some(size) = camera.physical_viewport_size else { continue };
+        if existing.is_some_and(|g| g.size == size) {
+            continue;
+        }
+        let probes = UVec2::new(size.x.div_ceil(PROBE_TILE), size.y.div_ceil(PROBE_TILE));
+        let count = (probes.x * probes.y) as u64;
+        let buffer = |label: &'static str, bytes: u64| {
+            device.create_buffer(&BufferDescriptor { label: Some(label), size: bytes, usage: BufferUsages::STORAGE, mapped_at_creation: false })
+        };
+        commands.entity(entity).insert(GatherTextures {
+            size,
+            probes,
+            probe_buffer: buffer("patina_screen_probes", count * 32),
+            sh_buffer: buffer("patina_screen_probe_sh", count * 48),
+            probe_radiance: storage_texture(&device, "patina_screen_probe_radiance", probes * 8),
+            history: [
+                storage_texture(&device, "patina_gather_history_a", size),
+                storage_texture(&device, "patina_gather_history_b", size),
+            ],
+            reflection_rays: storage_texture(&device, "patina_reflection_rays", (size + UVec2::ONE) / 2),
+            reflection_history: [
+                storage_texture(&device, "patina_reflection_history_a", size),
+                storage_texture(&device, "patina_reflection_history_b", size),
+            ],
+            frame: AtomicU32::new(0),
+        });
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn patina_gather(
+    view: ViewQuery<(&ViewPrepassTextures, &ViewUniformOffset, &GatherTextures, &SdfCullGrid)>,
+    pipelines: Option<Res<GatherPipelines>>,
+    pipeline_cache: Res<PipelineCache>,
+    view_uniforms: Res<ViewUniforms>,
+    sdf: Res<SdfGpu>,
+    lights: Option<Res<PatinaLights>>,
+    settings: Option<Res<PatinaSettings>>,
+    mut ctx: RenderContext,
+) {
+    let (prepass, view_offset, gather, cull) = view.into_inner();
+    let Some(pipelines) = pipelines else { return };
+    let (Some(place), Some(trace), Some(integrate)) = (
+        pipeline_cache.get_compute_pipeline(pipelines.place),
+        pipeline_cache.get_compute_pipeline(pipelines.trace),
+        pipeline_cache.get_compute_pipeline(pipelines.integrate),
+    ) else {
+        return;
+    };
+    let (Some(view_binding), Some(depth), Some(gbuffer), Some(motion)) = (
+        view_uniforms.uniforms.binding(),
+        prepass.depth_only_view(),
+        prepass.deferred_view(),
+        prepass.motion_vectors_view(),
+    ) else {
+        return;
+    };
+    let (Some(scene), Some(global)) = (&sdf.scene_bind_group, &sdf.global_bind_group) else { return };
+    let frame = gather.frame.fetch_add(1, Ordering::Relaxed) + 1;
+    let pre_exposure = settings.as_ref().map(|s| s.cached_lighting_pre_exposure()).unwrap_or(1.0 / 16.0);
+    let trace_scale = settings.as_ref().map(|s| s.trace_distance_scale).unwrap_or(1.0);
+    let params = GpuGatherParams {
+        size: [gather.probes.x, gather.probes.y, frame, 0],
+        values: [pre_exposure, units::MESH_SDF_TRACE_DISTANCE, 100.0 * trace_scale, HISTORY_WEIGHT],
+        sky: lights.map(|l| l.sky).unwrap_or_default(),
+    };
+    let device = ctx.render_device().clone();
+    let params_buffer = device.create_buffer_with_data(&BufferInitDescriptor {
+        label: Some("patina_gather_params"),
+        contents: bytemuck::bytes_of(&params),
+        usage: BufferUsages::UNIFORM,
+    });
+    // Scrive nella storia di indice (frame % 2), legge l'altra.
+    let (read, write) = (&gather.history[frame as usize % 2].1, &gather.history[(frame as usize + 1) % 2].1);
+    let bind_group = device.create_bind_group(
+        "patina_gather",
+        &pipeline_cache.get_bind_group_layout(&pipelines.layout),
+        &BindGroupEntries::sequential((
+            view_binding,
+            params_buffer.as_entire_binding(),
+            depth,
+            gbuffer,
+            motion,
+            gather.probe_buffer.as_entire_binding(),
+            gather.sh_buffer.as_entire_binding(),
+            &gather.probe_radiance.1,
+            read,
+            write,
+        )),
+    );
+    let size = gather.size;
+    let diagnostics = ctx.diagnostic_recorder();
+    let diagnostics = diagnostics.as_deref();
+    let mut pass = ctx
+        .command_encoder()
+        .begin_compute_pass(&ComputePassDescriptor { label: Some("patina_final_gather"), timestamp_writes: None });
+    let span = diagnostics.pass_span(&mut pass, "patina_final_gather");
+    for (pipeline, groups) in [
+        (place, UVec3::new(gather.probes.x.div_ceil(8), gather.probes.y.div_ceil(8), 1)),
+        (trace, UVec3::new(gather.probes.x, gather.probes.y, 1)),
+        (integrate, UVec3::new(size.x.div_ceil(8), size.y.div_ceil(8), 1)),
+    ] {
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, &bind_group, &[view_offset.offset]);
+        pass.set_bind_group(1, scene, &[]);
+        pass.set_bind_group(2, global, &[]);
+        pass.set_bind_group(3, &cull.bind_group, &[]);
+        pass.dispatch_workgroups(groups.x, groups.y, groups.z);
+    }
+    span.end(&mut pass);
+    drop(pass);
+
+    // Riflessioni: raggi a metà risoluzione, poi ricostruzione e accumulo.
+    let (Some(reflect_trace), Some(reflect_resolve)) = (
+        pipeline_cache.get_compute_pipeline(pipelines.reflect_trace),
+        pipeline_cache.get_compute_pipeline(pipelines.reflect_resolve),
+    ) else {
+        return;
+    };
+    let reflection_params = GpuReflectionParams {
+        counts: [frame, 0, 0, 0],
+        values: [pre_exposure, units::MESH_SDF_TRACE_DISTANCE, 100.0 * trace_scale, MAX_ROUGHNESS_TO_TRACE],
+        sky: params.sky,
+    };
+    let reflection_buffer = device.create_buffer_with_data(&BufferInitDescriptor {
+        label: Some("patina_reflection_params"),
+        contents: bytemuck::bytes_of(&reflection_params),
+        usage: BufferUsages::UNIFORM,
+    });
+    let view_binding = view_uniforms.uniforms.binding().expect("controllato sopra");
+    let trace_group = device.create_bind_group(
+        "patina_reflections_trace",
+        &pipeline_cache.get_bind_group_layout(&pipelines.reflect_layouts[0]),
+        &BindGroupEntries::sequential((
+            view_binding.clone(),
+            reflection_buffer.as_entire_binding(),
+            depth,
+            gbuffer,
+            motion,
+            &gather.reflection_rays.1,
+        )),
+    );
+    let (read, write) =
+        (&gather.reflection_history[frame as usize % 2].1, &gather.reflection_history[(frame as usize + 1) % 2].1);
+    let resolve_group = device.create_bind_group(
+        "patina_reflections_resolve",
+        &pipeline_cache.get_bind_group_layout(&pipelines.reflect_layouts[1]),
+        &BindGroupEntries::sequential((
+            view_binding,
+            reflection_buffer.as_entire_binding(),
+            depth,
+            gbuffer,
+            motion,
+            &gather.reflection_rays.1,
+            read,
+            write,
+        )),
+    );
+    let half = (size + UVec2::ONE) / 2;
+    let mut pass = ctx
+        .command_encoder()
+        .begin_compute_pass(&ComputePassDescriptor { label: Some("patina_reflections"), timestamp_writes: None });
+    let span = diagnostics.pass_span(&mut pass, "patina_reflections");
+    pass.set_pipeline(reflect_trace);
+    pass.set_bind_group(0, &trace_group, &[view_offset.offset]);
+    pass.set_bind_group(1, scene, &[]);
+    pass.set_bind_group(2, global, &[]);
+    pass.set_bind_group(3, &cull.bind_group, &[]);
+    pass.dispatch_workgroups(half.x.div_ceil(8), half.y.div_ceil(8), 1);
+    pass.set_pipeline(reflect_resolve);
+    pass.set_bind_group(0, &resolve_group, &[view_offset.offset]);
+    pass.dispatch_workgroups(size.x.div_ceil(8), size.y.div_ceil(8), 1);
+    span.end(&mut pass);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn patina_composite(
+    view: ViewQuery<(&ViewTarget, &ViewPrepassTextures, &ViewUniformOffset, &GatherTextures)>,
+    pipelines: Option<Res<GatherPipelines>>,
+    mut composite_pipelines: ResMut<CompositePipelines>,
+    pipeline_cache: Res<PipelineCache>,
+    view_uniforms: Res<ViewUniforms>,
+    active: Res<ActiveVisualization>,
+    settings: Option<Res<PatinaSettings>>,
+    mut ctx: RenderContext,
+) {
+    let (target, prepass, view_offset, gather) = view.into_inner();
+    let Some(pipelines) = pipelines else { return };
+    let format = target.main_texture_format();
+    let id = *composite_pipelines.0.entry(format).or_insert_with(|| {
+        pipeline_cache.queue_render_pipeline(RenderPipelineDescriptor {
+            label: Some("patina_composite".into()),
+            layout: vec![pipelines.composite_layout.clone()],
+            vertex: pipelines.fullscreen.to_vertex_state(),
+            fragment: Some(FragmentState {
+                shader: pipelines.composite_shader.clone(),
+                targets: vec![Some(ColorTargetState {
+                    format,
+                    // Additivo: la luce indiretta si somma a quella diretta.
+                    blend: Some(BlendState {
+                        color: BlendComponent { src_factor: BlendFactor::One, dst_factor: BlendFactor::One, operation: BlendOperation::Add },
+                        alpha: BlendComponent { src_factor: BlendFactor::Zero, dst_factor: BlendFactor::One, operation: BlendOperation::Add },
+                    }),
+                    write_mask: ColorWrites::ALL,
+                })],
+                ..default()
+            }),
+            ..default()
+        })
+    });
+    let Some(render_pipeline) = pipeline_cache.get_render_pipeline(id) else { return };
+    let (Some(view_binding), Some(depth), Some(gbuffer)) =
+        (view_uniforms.uniforms.binding(), prepass.depth_only_view(), prepass.deferred_view())
+    else {
+        return;
+    };
+    let pre_exposure = settings.map(|s| s.cached_lighting_pre_exposure()).unwrap_or(1.0 / 16.0);
+    let compare = active.0 == Some(Visualization::PatinaCompare);
+    let params =
+        GpuCompositeParams { flags: [compare as u32, 0, 0, 0], values: [pre_exposure, MAX_ROUGHNESS_TO_TRACE, 0.0, 0.0] };
+    let device = ctx.render_device().clone();
+    let params_buffer = device.create_buffer_with_data(&BufferInitDescriptor {
+        label: Some("patina_composite_params"),
+        contents: bytemuck::bytes_of(&params),
+        usage: BufferUsages::UNIFORM,
+    });
+    let bind_group = device.create_bind_group(
+        "patina_composite",
+        &pipeline_cache.get_bind_group_layout(&pipelines.composite_layout),
+        &BindGroupEntries::sequential((
+            view_binding,
+            params_buffer.as_entire_binding(),
+            gbuffer,
+            depth,
+            gather.irradiance_view(),
+            gather.reflections_view(),
+        )),
+    );
+    let mut pass = ctx.command_encoder().begin_render_pass(&RenderPassDescriptor {
+        label: Some("patina_composite"),
+        color_attachments: &[Some(target.get_color_attachment())],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    });
+    pass.set_pipeline(render_pipeline);
+    pass.set_bind_group(0, &bind_group, &[view_offset.offset]);
+    pass.draw(0..3, 0..1);
+}
