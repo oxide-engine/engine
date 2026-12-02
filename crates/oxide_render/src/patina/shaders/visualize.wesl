@@ -26,6 +26,7 @@ struct ScreenProbe {
     normal: vec4<f32>,
 };
 @group(0) @binding(7) var<storage, read> screen_probes: array<ScreenProbe>;
+@group(0) @binding(8) var reflection_texture: texture_2d<f32>;
 
 const MODE_OVERVIEW: u32 = 0u;
 const MODE_BASE_COLOR: u32 = 1u;
@@ -52,9 +53,22 @@ const MODE_SCENE: u32 = 21u;
 const MODE_INDIRECT_DIFFUSE: u32 = 22u;
 const MODE_SCREEN_PROBES: u32 = 23u;
 const MODE_SCREEN_PROBE_RADIANCE: u32 = 24u;
+const MODE_REFLECTIONS: u32 = 25u;
+const MODE_REFLECTION_RAYS: u32 = 26u;
 
 fn visualize_gather(mode: u32, pixel: vec2<i32>) -> vec3<f32> {
     let size = vec2<u32>(textureDimensions(depth_buffer));
+    if mode == MODE_REFLECTIONS || mode == MODE_REFLECTION_RAYS {
+        if textureLoad(depth_buffer, pixel, 0) <= 0.0 {
+            return sky_pattern(pixel);
+        }
+        if mode == MODE_REFLECTIONS {
+            return show_lighting(textureLoad(reflection_texture, pixel, 0).rgb);
+        }
+        let roughness = unpack4x8unorm(textureLoad(gbuffer, pixel, 0).x).a;
+        let traced = saturate((0.4 - roughness) / 0.1);
+        return mix(vec3(0.1, 0.2, 0.9), vec3(0.1, 0.9, 0.2), traced) * (0.4 + 0.6 * traced);
+    }
     if mode == MODE_INDIRECT_DIFFUSE {
         if textureLoad(depth_buffer, pixel, 0) <= 0.0 {
             return sky_pattern(pixel);

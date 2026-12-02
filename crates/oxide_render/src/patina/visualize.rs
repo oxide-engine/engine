@@ -28,6 +28,7 @@ const GROUP_GBUFFER: &str = "Patina · G-Buffer";
 const GROUP_SDF: &str = "Patina · Distance Fields";
 const GROUP_CACHE: &str = "Patina · Surface Cache";
 const GROUP_GATHER: &str = "Patina · Final Gather";
+const GROUP_REFLECTIONS: &str = "Patina · Reflections";
 const GROUP_PATINA: &str = "Patina";
 
 /// I modi che questa passata sa disegnare e il loro indice nello shader.
@@ -58,6 +59,8 @@ fn shader_mode(mode: Visualization) -> Option<u32> {
         Visualization::IndirectDiffuse => 22,
         Visualization::ScreenProbes => 23,
         Visualization::ScreenProbeRadiance => 24,
+        Visualization::Reflections => 25,
+        Visualization::ReflectionRays => 26,
         _ => return None,
     })
 }
@@ -113,6 +116,12 @@ pub(super) fn build(app: &mut App) {
         (Visualization::ScreenProbeRadiance, "Screen Probe Radiance", "The 8x8 traced radiance of every screen probe, as an atlas"),
     ] {
         registry.register(mode, GROUP_GATHER, label, description);
+    }
+    for (mode, label, description) in [
+        (Visualization::Reflections, "Reflections", "Traced reflections (pixels below the max roughness), before the specular BRDF"),
+        (Visualization::ReflectionRays, "Reflection Rays", "Green: pixels with traced reflection rays; blue: rough specular from the final gather; mix in between"),
+    ] {
+        registry.register(mode, GROUP_REFLECTIONS, label, description);
     }
     registry.register(
         Visualization::PatinaCompare,
@@ -199,6 +208,7 @@ fn init_pipeline(
                 texture_2d(TextureSampleType::Float { filterable: false }),
                 texture_2d(TextureSampleType::Float { filterable: false }),
                 storage_buffer_read_only_sized(false, None),
+                texture_2d(TextureSampleType::Float { filterable: false }),
             ),
         ),
     );
@@ -277,6 +287,7 @@ fn patina_visualize(
             gather.irradiance_view(),
             &gather.probe_radiance.1,
             gather.probe_buffer().as_entire_binding(),
+            gather.reflections_view(),
         )),
     );
 

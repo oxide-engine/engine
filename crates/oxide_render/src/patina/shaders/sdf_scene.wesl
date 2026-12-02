@@ -128,7 +128,10 @@ fn trace_mesh_sdf(object_index: u32, origin_world: vec3<f32>, dir_world: vec3<f3
         let p = o + d * t;
         let distance = sample_mesh_sdf(asset_index, p);
         result.steps = step + 1u;
-        if distance < bias {
+        // Espansione della superficie che cresce con la distanza dall'origine
+        // (R05-06): un raggio che parte da una superficie non la colpisce subito.
+        let expand = bias * saturate(t / (2.0 * bias));
+        if distance < expand {
             result.hit = true;
             break;
         }
