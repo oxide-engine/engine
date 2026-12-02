@@ -243,11 +243,15 @@ fn snapshot(
         snapshot.meshes = library.ready().map(|(id, sdf)| (id, sdf.clone())).collect();
         snapshot.library_revision = library.revision;
     }
-    let current: Vec<SdfInstance> = instances
+    let mut current: Vec<SdfInstance> = instances
         .iter()
         .filter(|(_, mesh, _, visibility)| visibility.get() && library.get(mesh.id()).is_some())
         .map(|(entity, mesh, transform, _)| SdfInstance { entity, mesh: mesh.id(), world_from_local: transform.to_matrix() })
         .collect();
+    // Ordine stabile: l'ordine della query cambia quando un'entità cambia
+    // archetipo (per esempio per il RenderLayers delle catture), e non deve
+    // sembrare una scena nuova.
+    current.sort_unstable_by_key(|instance| instance.entity);
     if current != snapshot.instances {
         snapshot.instances = current;
         snapshot.instances_revision += 1;
