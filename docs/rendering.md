@@ -85,6 +85,32 @@ Uno shader WESL o WGSL del Content che estende `StandardMaterial` (`crates/oxide
 
 Il template di `oxide new` ha l'esempio `Content/shaders/pulse.wesl` (strisce luminose che salgono), usato dal cubo in `src/main.rs`.
 
+## Nell'editor
+
+**Pannello Render Settings** (scheda accanto a Details):
+- in alto si sceglie dove: *Scene* (l'entità "Render Settings" senza camera, per tutte le camere) o una camera del gioco (● = ha impostazioni sue);
+- *+ Create Scene Settings* / *+ Override on This Camera* creano il componente;
+- il corpo è l'inspector del componente `RenderSettings`: stesso editor di campi del Details, con annulla, salvato con la scena;
+- in fondo: *+ Fog Volume*, *+ Reflection Probe*, *+ Decal*, e l'elenco delle probe con *Bake*.
+
+**Pannello Lights**: tutte le luci (tipo, intensità in lux o lumen, colore, ombre, quale fa da sole del cielo); cliccando una luce la si seleziona e se ne modificano qui sotto `DirectionalLight`/`PointLight`/`SpotLight` e le cascate. *+ Directional*, *+ Point*, *+ Spot* le aggiungono.
+
+Entrambi leggono `oxide.render.state` a intervalli. L'inspector "fissato" è il `DetailsPanel` in modalità `pinned`: un'entità e un filtro di componenti, letti da sé via BRP.
+
+Menu **Add** e `entity.create`: anche `render_settings`, `fog_volume`, `reflection_probe`, `decal`.
+
+**Control API** (versione 5):
+
+| Metodo | Parametri | Risposta |
+|---|---|---|
+| `render.state` | — | camere, impostazioni globali, luci, probe, decal, volumi di nebbia, ultimo bake |
+| `render.ensure_settings` | `{ "camera"?: id }` | `{ "entity" }`: crea l'entità della scena o il componente sulla camera se mancano |
+| `render.bake_probe` | `{ "entity": id }` | `{ "cubemap", "file" }` |
+| `lights.list` | — | le luci |
+| `panel.show` | `"render_settings"`, `"lights"` | |
+
+I valori si cambiano con `entity.set_field` (es. `component=oxide_render::settings::RenderSettings path=.bloom.enabled value=true`).
+
 ## Verifiche
 
 Nell'editor (porta 17821, control API: `component.add`, `entity.set_field`, `editor.screenshot`):
@@ -101,5 +127,10 @@ Nell'editor (porta 17821, control API: `component.add`, `entity.set_field`, `edi
 | Sponza: forward decal con una texture del Content | sul pavimento |
 | `facet_demo --facet-deferred --decal` | il decal sulla sfera di Facet, tagliato dove non c'è superficie (`docs/rendering/decal-su-facet.png`) |
 | Progetto nuovo dal template (`oxide new`), aperto nell'editor | il cubo con le strisce dello shader del Content, in deferred; salvando `pulse.wesl` con le strisce rosse cambia subito, senza riavviare il gioco (`docs/rendering/materiale-custom-hot-reload.png`) |
+| Pannelli nell'editor (sandbox): `render.ensure_settings`, cielo e bloom via `entity.set_field`, `panel.show`, selezione del sole, `entity.create` di nebbia/probe/decal, scena salvata | il pannello mostra e modifica le impostazioni della scena, Lights elenca e modifica il sole; tutto finisce nella scena (`docs/rendering/editor-render-settings.png`, `docs/rendering/editor-lights.png`); FPS uguali con o senza i pannelli in vista (~145) |
 
 Nota: un primo tentativo mandava in panico Bevy (`atmosphere/environment.rs`): la sonda d'ambiente dell'atmosfera era sulla camera prima che il pianeta fosse estratto. Ora il pianeta si crea prima e i componenti dell'atmosfera vanno sulla camera dal frame dopo.
+
+## Misure da rifare a macchina scarica
+
+Le prove sono state fatte con la CPU al 50–60% per altre sessioni: gli FPS valgono solo come confronti nello stesso momento. Da misurare: costo di bloom, SSAO, TAA, esposizione automatica, cielo fisico con la mappa d'ambiente, nebbia volumetrica, del bake delle probe e dei materiali custom.
