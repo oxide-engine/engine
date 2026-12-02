@@ -132,6 +132,9 @@ const BEVY_AUTHORING_COMPONENTS: &[&str] = &[
     "bevy_light::point_light::PointLight",
     "bevy_light::spot_light::SpotLight",
     "bevy_light::cascade::CascadeShadowConfig",
+    // Nebbia volumetrica: le scatole di nebbia. La `VolumetricLight` del sole
+    // la mettono le impostazioni di rendering (`RenderSettings`), non si salva.
+    "bevy_light::volumetric::FogVolume",
 ];
 
 const CHILD_OF: &str = "bevy_ecs::hierarchy::ChildOf";

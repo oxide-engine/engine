@@ -12,6 +12,8 @@
 pub mod facet;
 pub mod patina;
 #[cfg(feature = "bevy")]
+pub mod settings;
+#[cfg(feature = "bevy")]
 pub mod visualize;
 
 #[cfg(feature = "bevy")]
@@ -38,6 +40,7 @@ mod plugin {
         fn build(&self, app: &mut App) {
             app.add_plugins((
                 crate::visualize::VisualizePlugin,
+                crate::settings::RenderSettingsPlugin,
                 crate::facet::FacetPlugin,
                 crate::patina::PatinaPlugin { deferred_by_default: self.deferred_by_default },
             ));
