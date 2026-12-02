@@ -67,7 +67,7 @@ Ombre: per ogni vista luce, culling con il frustum della luce e il LOD della cam
 Streaming:
 - Pool di slot da 128 KiB.
 - La traversata chiede le pagine mancanti e timbra quelle usate.
-- La CPU installa dalla più urgente con i genitori prima e libera con LRU.
+- La CPU legge dal `.facet_pages` (a intervalli) le pagine più urgenti, genitori prima, e libera con LRU.
 - Tabella delle pagine e disponibilità dei gruppi si ricalcolano a ogni cambiamento.
 
 ## Opzioni da riga di comando
@@ -115,7 +115,7 @@ Streaming:
 ## Limiti e prossimi passi
 
 - Materiali: solo opachi, niente alpha mask né colori per vertice (quelle primitive restano mesh normali); niente motion vector né normal prepass per i pixel di Facet (TAA, SSAO).
-- Streaming: le pagine vengono dalla memoria (il `.facet_pages` è caricato intero), quindi si risparmia VRAM ma non RAM. Mancano la lettura a intervalli da disco o `.oxpak` e il prefetch.
+- Streaming: le pagine si leggono a intervalli da disco o `.oxpak` (lettore del runtime, `FacetPageSource`) nel thread di render, al più 128 pagine per frame; mancano la lettura asincrona e il prefetch. Le mesh originali delle primitive sostituite vengono liberate: su Sponza con le candele Facet usa 1,6 GB di working set contro 2,0 delle mesh normali.
 - Ombre: LOD della camera principale, nessuna occlusione, solo raster hardware.
 - Viste di debug nell'editor: arrivano con il framework delle visualizzazioni comune a Patina (`ViewMode::Visualize`, id `facet.<nome>`, metodo `oxide.view.modes`); i nomi sono già quelli di `FacetDebugView::name()`.
 - Compressione delle pagine su disco (zstd per pagina), compute shade binning, mesh shader.
