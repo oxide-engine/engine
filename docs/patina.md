@@ -46,6 +46,8 @@ screenshot automatici.
 | `patina.surface_cache.albedo` / `.normal` / `.emissive` / `.depth` | F2 | La scena proxy (raggi contro le mesh SDF) ombreggiata da un canale della surface cache |
 | `patina.surface_cache.coverage` | F2 | Giallo: oggetto senza card; rosa: card presenti ma nessun campione valido (R09-33) |
 | `patina.surface_cache.resolution` | F2 | Texel della card dominante, da 8 (blu) a 128 (rosso) |
+| `patina.surface_cache.direct` / `.indirect` / `.final` | F3 | Luce diretta, radiosity e luce finale della cache sulla scena proxy |
+| `patina.scene` | F3 | La scena come la vedono i raggi della GI: luce finale della cache sulle mesh SDF |
 | `patina.surface_cache.atlas` | F2 | L'atlas fisico: a sinistra l'albedo, a destra la profondità salvata, griglia delle pagine |
 
 Gli id sono nell'enum `oxide_protocol::visualization::Visualization`. Il gioco
@@ -238,6 +240,59 @@ Differenze e limiti (da rivedere):
 - **Soglia di visibilità delle card a 4 texel**: la specifica non dà il default.
 - Tempo di bake delle card: da secondi a minuti per le mesh da 100 000+ triangoli
   al primo avvio; poi dalla cache.
+
+## F3 — Luce della surface cache (fatta, semplificata)
+
+Cosa c'è (`patina::lighting`, shader `lighting.wesl`):
+- **Atlas di luce** accanto a quelli dei materiali:
+  - diretta: irradianza, RGBA16F;
+  - indiretta: irradianza in rgb9e5 dentro un R32Uint, che si può leggere e
+    scrivere nella stessa passata per l'accumulo;
+  - finale: radianza, RGBA16F;
+  - tutti con la pre-esposizione fissa `2^-4` (R04-01).
+- **Luce diretta** per texel (R04-08…12):
+  - luci direzionali, puntiformi e spot di Bevy, con le unità di Bevy (lux;
+    lumen → candela) e la finestra del raggio d'azione;
+  - ombre tracciate sul global SDF, origine spostata lungo normale e luce come
+    R04-12, bias di un voxel della clipmap più fine. Nessuna shadow map
+    (R04-11).
+- **Radiosity** (R04-15…20):
+  - un probe per blocco 4×4 texel, 16 raggi con distribuzione a coseno (uno
+    per texel del blocco);
+  - hit ombreggiati con la luce finale della cache del frame prima;
+  - mancati: cielo, cioè `GlobalAmbientLight` come radianza;
+  - limite d'intensità dei raggi;
+  - accumulo temporale `1/(1+n)` con n ≤ 4 per tile.
+- **Composizione** `(diretta + indiretta) · albedo/π + emissivo`, albedo
+  limitato a 0,99, valori finiti (R04-21).
+- **Hit del global SDF → surface cache.** La griglia di oggetti 16³ costruita per
+  comporre ogni clipmap ora resta sulla GPU. A un hit si campionano gli oggetti
+  della cella entro due voxel (come l'object grid della specifica, §5.5).
+- **Lavoro ammortizzato**: 2048 tile (1/32 dell'atlas) per frame, a rotazione
+  sulle tile delle card catturate. Rimbalzi multipli dal feedback della luce
+  finale (R04-23).
+
+Verifica (screenshot su `patina_test`):
+- `surface_cache.direct`: ombre della Cornell box e del container sul terreno, la
+  luce puntiforme dentro la Cornell, la scogliera illuminata dal sole.
+- `surface_cache.indirect`: verde della parete destra sul terreno fuori dalla
+  box, rosso all'interno, rimbalzo arancione della scogliera.
+- `scene`: la scena proxy illuminata, come la vedono i raggi.
+
+Differenze dalla specifica e limiti:
+- **Un solo budget e rotazione semplice** invece dell'istogramma di priorità a 16
+  bucket e dei due budget separati (R04-02…05).
+- **Probe senza SH** (R04-19): ogni texel prende l'irradianza media del suo
+  blocco 4×4, quindi si vedono blocchi; niente filtro spaziale tra probe
+  (R04-18).
+- **Ombre sul global SDF** (voxel da 26 cm): sulle superfici molto irregolari
+  (scogliere) restano macchie a blocchi di auto-ombra. Le mesh SDF darebbero ombre
+  più precise vicino alle superfici.
+- **Niente tile shadow mask** né ottimizzazioni 2×2 (R04-10, R04-13); niente
+  light function, IES né rect light.
+- **Niente dithering** delle scritture a bassa precisione (R04-22).
+- **Niente resample** della luce quando una card cambia risoluzione (R04-24):
+  la card riparte da zero.
 
 Problemi a parte, non di Patina:
 - Nei Megascans l'import non produce le texture `_H` (altezza) che il glTF

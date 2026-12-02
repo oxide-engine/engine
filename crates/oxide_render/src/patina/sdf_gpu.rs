@@ -28,7 +28,7 @@ use super::core::units;
 use super::sdf::SdfSceneSnapshot;
 use super::settings::Patina;
 use super::surface_cache::SurfaceCacheSnapshot;
-use super::surface_cache_gpu::SurfaceCacheGpu;
+use super::surface_cache_gpu::{LightingBinding, SurfaceCacheGpu};
 
 /// Brick dell'atlas per asse (8 campioni per lato ciascuno): 512×512×256 texel R8.
 pub const ATLAS_BRICKS: [u32; 3] = [64, 64, 32];
@@ -145,7 +145,17 @@ pub struct SdfGpu {
     /// Clipmap da comporre in questo frame, con la sua lista di oggetti per cella.
     pending_compose: Option<(usize, Buffer, Buffer, Buffer)>,
     pub scene_bind_group: Option<BindGroup>,
+    /// Varianti del gruppo della scena per le passate che scrivono la luce.
+    pub scene_bind_group_no_lighting: Option<BindGroup>,
+    pub scene_bind_group_final_only: Option<BindGroup>,
     pub global_bind_group: Option<BindGroup>,
+    /// Griglia di oggetti di ogni clipmap: (inizio, numero) per cella e indici.
+    grid_lists: Vec<(Vec<u32>, Vec<u32>)>,
+    grid_cells_buffer: Buffer,
+    grid_objects_buffer: Buffer,
+    /// Tile 8×8 delle card catturate: 24 bit di indice della card, 4+4 di tile.
+    pub tiles: Vec<u32>,
+    pub tiles_revision: u64,
     /// Il bind group della composizione cambia con la clipmap.
     compose_bind_group: Option<BindGroup>,
     /// Statistiche per il log e la documentazione.
@@ -230,6 +240,10 @@ pub(super) fn init_sdf_gpu(
                 texture_2d(TextureSampleType::Float { filterable: false }),
                 texture_2d(TextureSampleType::Float { filterable: false }),
                 texture_2d(TextureSampleType::Float { filterable: false }),
+                // Luce della surface cache: diretta, indiretta (rgb9e5), finale.
+                texture_2d(TextureSampleType::Float { filterable: false }),
+                texture_2d(TextureSampleType::Uint),
+                texture_2d(TextureSampleType::Float { filterable: false }),
             ),
         ),
     );
@@ -241,6 +255,9 @@ pub(super) fn init_sdf_gpu(
                 texture_3d(TextureSampleType::Float { filterable: true }),
                 sampler(SamplerBindingType::Filtering),
                 uniform_buffer_sized(false, None),
+                // Griglia di oggetti per clipmap (per trovare l'oggetto a un hit).
+                storage_buffer_read_only_sized(false, None),
+                storage_buffer_read_only_sized(false, None),
             ),
         ),
     );
@@ -345,7 +362,14 @@ pub(super) fn init_sdf_gpu(
         frame: 0,
         pending_compose: None,
         scene_bind_group: None,
+        scene_bind_group_no_lighting: None,
+        scene_bind_group_final_only: None,
         global_bind_group: None,
+        grid_lists: vec![(Vec::new(), Vec::new()); GLOBAL_CLIPMAPS],
+        grid_cells_buffer: storage_buffer(&device, "patina_global_sdf_grid_cells", 1024),
+        grid_objects_buffer: storage_buffer(&device, "patina_global_sdf_grid_objects", 1024),
+        tiles: Vec::new(),
+        tiles_revision: 0,
         compose_bind_group: None,
         brick_count: 0,
     });
@@ -515,6 +539,7 @@ fn prepare_sdf_scene(
     if instances_changed || gpu.surface_revision != surface_revision {
         gpu.surface_revision = surface_revision;
         let mut cards: Vec<GpuCard> = Vec::new();
+        let mut tiles: Vec<u32> = Vec::new();
         let mut objects = Vec::with_capacity(snapshot.instances.len());
         let mut cpu = Vec::with_capacity(snapshot.instances.len());
         for instance in &snapshot.instances {
@@ -549,9 +574,18 @@ fn prepare_sdf_scene(
                         (Some(r), true) => [r.x, r.y, r.w, r.h],
                         _ => [0, 0, 0, 0],
                     };
+                    if atlas[3] > 0 {
+                        let card_index = cards.len() as u32;
+                        for ty in 0..atlas[3] / 8 {
+                            for tx in 0..atlas[2] / 8 {
+                                tiles.push((card_index << 8) | (ty << 4) | tx);
+                            }
+                        }
+                    }
                     cards.push(GpuCard {
                         center_direction: [card.center[0], card.center[1], card.center[2], card.direction as f32],
-                        extent: [card.extent[0], card.extent[1], card.extent[2], 0.0],
+                        // w: indice dell'oggetto (bit di un u32).
+                        extent: [card.extent[0], card.extent[1], card.extent[2], f32::from_bits(objects.len() as u32)],
                         atlas,
                     });
                 }
@@ -585,6 +619,8 @@ fn prepare_sdf_scene(
             gpu.scene_bind_group = None;
         }
         gpu.objects = cpu;
+        gpu.tiles = tiles;
+        gpu.tiles_revision += 1;
         if instances_changed {
             gpu.instances_revision = snapshot.instances_revision;
             for clipmap in &mut gpu.clipmaps {
@@ -651,6 +687,27 @@ fn prepare_sdf_scene(
         flat.extend_from_slice(list);
     }
     flat.push(0);
+    // La griglia resta anche per trovare gli oggetti agli hit del global SDF.
+    gpu.grid_lists[index] = (ranges.clone(), flat.clone());
+    let mut all_ranges = Vec::with_capacity(GLOBAL_CLIPMAPS * cells * 2);
+    let mut all_objects = Vec::new();
+    for (clip_ranges, clip_objects) in &gpu.grid_lists {
+        if clip_ranges.is_empty() {
+            all_ranges.extend(std::iter::repeat_n(0u32, cells * 2));
+            continue;
+        }
+        let base = all_objects.len() as u32;
+        for pair in clip_ranges.chunks_exact(2) {
+            all_ranges.push(pair[0] + base);
+            all_ranges.push(pair[1]);
+        }
+        all_objects.extend_from_slice(clip_objects);
+    }
+    let recreated = upload(&device, &queue, &mut gpu.grid_cells_buffer, "patina_global_sdf_grid_cells", bytemuck::cast_slice(&all_ranges))
+        | upload(&device, &queue, &mut gpu.grid_objects_buffer, "patina_global_sdf_grid_objects", bytemuck::cast_slice(&all_objects));
+    if recreated {
+        gpu.global_bind_group = None;
+    }
     let params = GpuComposeParams {
         clipmap: [center.x, center.y, center.z, half],
         info: [index as u32, GLOBAL_RESOLUTION, COMPOSE_CELLS, 0],
@@ -698,30 +755,45 @@ fn prepare_sdf_bind_groups(
     }
     if gpu.scene_bind_group.is_none() {
         let atlas = gpu.atlas.as_ref().map(|(_, view)| view).unwrap_or(&gpu.dummy_3d);
-        let [albedo, normal, emissive, depth] = surface.views();
-        gpu.scene_bind_group = Some(device.create_bind_group(
-            "patina_sdf_scene",
-            &pipeline_cache.get_bind_group_layout(&gpu.scene_layout),
-            &BindGroupEntries::sequential((
-                atlas,
-                &gpu.sampler,
-                gpu.assets_buffer.as_entire_binding(),
-                gpu.indirection_buffer.as_entire_binding(),
-                gpu.objects_buffer.as_entire_binding(),
-                gpu.cards_buffer.as_entire_binding(),
-                albedo,
-                normal,
-                emissive,
-                depth,
-            )),
-        ));
+        let layout = pipeline_cache.get_bind_group_layout(&gpu.scene_layout);
+        let make = |lighting: LightingBinding| {
+            let [albedo, normal, emissive, depth, direct, indirect, final_] = surface.views(lighting);
+            device.create_bind_group(
+                "patina_sdf_scene",
+                &layout,
+                &BindGroupEntries::sequential((
+                    atlas,
+                    &gpu.sampler,
+                    gpu.assets_buffer.as_entire_binding(),
+                    gpu.indirection_buffer.as_entire_binding(),
+                    gpu.objects_buffer.as_entire_binding(),
+                    gpu.cards_buffer.as_entire_binding(),
+                    albedo,
+                    normal,
+                    emissive,
+                    depth,
+                    direct,
+                    indirect,
+                    final_,
+                )),
+            )
+        };
+        gpu.scene_bind_group = Some(make(LightingBinding::All));
+        gpu.scene_bind_group_no_lighting = Some(make(LightingBinding::None));
+        gpu.scene_bind_group_final_only = Some(make(LightingBinding::FinalOnly));
     }
     if gpu.global_bind_group.is_none() {
         let global = gpu.global.as_ref().map(|(_, view, _)| view).unwrap_or(&gpu.dummy_3d);
         gpu.global_bind_group = Some(device.create_bind_group(
             "patina_global_sdf",
             &pipeline_cache.get_bind_group_layout(&gpu.global_layout),
-            &BindGroupEntries::sequential((global, &gpu.sampler, gpu.global_info.as_entire_binding())),
+            &BindGroupEntries::sequential((
+                global,
+                &gpu.sampler,
+                gpu.global_info.as_entire_binding(),
+                gpu.grid_cells_buffer.as_entire_binding(),
+                gpu.grid_objects_buffer.as_entire_binding(),
+            )),
         ));
     }
     gpu.compose_bind_group = None;
@@ -734,7 +806,7 @@ fn prepare_sdf_bind_groups(
     }
 }
 
-fn compose_global_sdf(gpu: Res<SdfGpu>, device: Res<RenderDevice>, queue: Res<RenderQueue>, pipeline_cache: Res<PipelineCache>) {
+pub(super) fn compose_global_sdf(gpu: Res<SdfGpu>, device: Res<RenderDevice>, queue: Res<RenderQueue>, pipeline_cache: Res<PipelineCache>) {
     let (Some((_, _, _, _)), Some(compose), Some(scene), Some(pipeline)) = (
         &gpu.pending_compose,
         &gpu.compose_bind_group,

@@ -10,6 +10,8 @@
 pub mod core;
 
 #[cfg(feature = "bevy")]
+pub mod lighting;
+#[cfg(feature = "bevy")]
 pub mod sdf;
 #[cfg(feature = "bevy")]
 mod sdf_gpu;
@@ -71,6 +73,7 @@ mod plugin {
             super::sdf_gpu::build(app);
             super::surface_cache::build(app);
             super::surface_cache_gpu::build(app);
+            super::lighting::build(app);
             visualize::build(app);
         }
 
