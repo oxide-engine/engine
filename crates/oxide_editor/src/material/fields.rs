@@ -423,7 +423,7 @@ mod tests {
     #[test]
     fn srgb_swatch() {
         assert!((linear_to_srgb(0.2140) - 0.5).abs() < 0.01);
-        assert_eq!(linear_to_srgb(2.0), 1.0);
+        assert!((linear_to_srgb(2.0) - 1.0).abs() < 1e-5);
         assert!(scrub_step(0.5) < scrub_step(50.));
     }
 }

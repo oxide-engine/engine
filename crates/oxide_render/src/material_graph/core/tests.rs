@@ -890,7 +890,8 @@ fn example_materials_compile_and_match_the_template() {
         // Il file nel template è quello generato (si rigenera con
         // `oxide material examples templates/game/Content --force`).
         let on_disk = std::fs::read_to_string(template.join(&file.path)).unwrap_or_default().replace("\r\n", "\n");
-        assert_eq!(on_disk, file.text, "{} non è aggiornato: rigenera gli esempi", file.path);
+        // git può convertire gli a capo: si confronta il contenuto.
+        assert_eq!(on_disk, file.text.replace("\r\n", "\n"), "{} non è aggiornato: rigenera gli esempi", file.path);
         if file.path.ends_with(".oxmatinst") {
             let instance = MaterialInstance::from_ron(&file.text).expect("istanza valida");
             let parent = function(&instance.parent).unwrap_or_else(|| panic!("{}: genitore mancante", file.path));
