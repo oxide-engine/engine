@@ -181,3 +181,200 @@ fn stampa_statistiche() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Formato a pagine e streaming.
+
+use super::encode;
+use super::format::{self, FacetFile, MeshData};
+use super::residency;
+
+struct Built {
+    mesh: SourceMesh,
+    dag: Dag,
+    encoded: encode::Encoded,
+}
+
+fn encoded(mesh: SourceMesh) -> Built {
+    let mut mesh = mesh;
+    mesh.validate().unwrap();
+    let dag = dag::build(&mesh);
+    let h = hierarchy::build(&dag);
+    let precision = encode::effective_precision(&mesh, encode::DEFAULT_POSITION_PRECISION);
+    let encoded = encode::encode("Mesh0/Primitive0", &mesh, &dag, &h, precision);
+    Built { mesh, dag, encoded }
+}
+
+fn page_data<'a>(mesh: &'a MeshData, streaming: &'a [u8], page: u32) -> &'a [u32] {
+    let entry = &mesh.pages[page as usize];
+    if entry.root == 1 {
+        &mesh.root_page_data[page as usize]
+    } else {
+        bytemuck::cast_slice(&streaming[entry.offset as usize..(entry.offset + entry.bytes as u64) as usize])
+    }
+}
+
+#[test]
+fn codifica_e_decodifica() {
+    let b = encoded(testmesh::cube_sphere(32, Vec3::new(3.0, -2.0, 1.0), 1.5, 0.05));
+    let m = &b.encoded.mesh;
+    let step = (-m.position_precision as f32).exp2();
+    assert!(m.root_pages() >= 1);
+    for (c, cluster) in b.dag.clusters.iter().enumerate() {
+        let (page, local) = b.encoded.locations[c];
+        let data = page_data(m, &b.encoded.streaming, page);
+        let header = format::page_cluster(data, local);
+        assert_eq!(header.triangle_count() as usize, cluster.triangle_count());
+        assert_eq!(header.lod_error, cluster.lod_error);
+        for (t, tri) in cluster.indices.chunks_exact(3).enumerate() {
+            let local_tri = format::decode_triangle(data, &header, t as u32);
+            for k in 0..3 {
+                let v = format::decode_vertex(data, &header, local_tri[k], m.position_precision);
+                let src = b.mesh.positions[tri[k] as usize];
+                for axis in 0..3 {
+                    assert!((v.position[axis] - src[axis]).abs() <= step * 0.51, "posizione");
+                }
+                let n = b.mesh.normals[tri[k] as usize];
+                let dot = v.normal[0] * n[0] + v.normal[1] * n[1] + v.normal[2] * n[2];
+                assert!(dot > 0.9999, "normale {dot}");
+                let uv = b.mesh.uvs[tri[k] as usize];
+                assert!((v.uv[0] - uv[0]).abs() < 1e-4 && (v.uv[1] - uv[1]).abs() < 1e-4, "uv");
+            }
+        }
+    }
+}
+
+#[test]
+fn file_andata_e_ritorno() {
+    let b = encoded(testmesh::islands(16, 12));
+    let file = FacetFile { meshes: vec![b.encoded.mesh.clone()], streaming: b.encoded.streaming.clone() };
+    let bytes = file.write_meta();
+    let (meshes, streaming_bytes) = FacetFile::read_meta(&bytes).unwrap();
+    assert_eq!(meshes, file.meshes);
+    assert_eq!(streaming_bytes, file.streaming.len() as u64);
+    assert!(FacetFile::read_meta(&bytes[..bytes.len() - 3]).is_err());
+    assert!(FacetFile::read_meta(b"nope").is_err());
+    // Stessi byte a ogni costruzione.
+    let again = encoded(testmesh::islands(16, 12));
+    let file2 = FacetFile { meshes: vec![again.encoded.mesh], streaming: again.encoded.streaming };
+    assert_eq!(file2.write_meta(), bytes);
+    assert_eq!(file2.streaming, file.streaming);
+}
+
+fn dag_ids(b: &Built, selection: &residency::Selection) -> Vec<u32> {
+    let mut ids: Vec<u32> = selection
+        .clusters
+        .iter()
+        .map(|loc| b.encoded.locations.iter().position(|l| l == loc).unwrap() as u32)
+        .collect();
+    ids.sort_unstable();
+    ids
+}
+
+#[test]
+fn tutto_residente_uguale_al_riferimento() {
+    let b = encoded(testmesh::cube_sphere(48, Vec3::ZERO, 1.0, 0.05));
+    let m = &b.encoded.mesh;
+    let resident = vec![true; m.pages.len()];
+    for view in views(Vec3::ZERO, 1.0) {
+        let s = residency::select(m, |p| page_data(m, &b.encoded.streaming, p), &resident, &view);
+        assert!(s.requested.is_empty());
+        assert_eq!(dag_ids(&b, &s), cut::select_flat(&b.dag, &view));
+    }
+}
+
+#[test]
+fn residenza_parziale_senza_crepe() {
+    let b = encoded(testmesh::cube_sphere(64, Vec3::ZERO, 1.0, 0.05));
+    let m = &b.encoded.mesh;
+    assert!(m.pages.len() > m.root_pages() + 4, "servono pagine di streaming: {}", m.pages.len());
+    let mut seed = 0x1234_5678u32;
+    let mut random = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        seed >> 8
+    };
+    for round in 0..40 {
+        let mut resident: Vec<bool> = (0..m.pages.len()).map(|_| random() % 100 < (round * 5) as u32 % 100).collect();
+        residency::close_over_dependencies(m, &mut resident);
+        for view in views(Vec3::ZERO, 1.0).into_iter().chain([LodView::perspective(
+            Vec3::new(1.2, 0.1, 0.0),
+            1.2,
+            900.0,
+            1.0,
+            0.01,
+        )]) {
+            let s = residency::select(m, |p| page_data(m, &b.encoded.streaming, p), &resident, &view);
+            let ids = dag_ids(&b, &s);
+            assert!(!ids.is_empty());
+            let open = validate::open_edges(&b.dag, &b.mesh.positions, &ids);
+            assert_eq!(open, 0, "giro {round}: crepe o sovrapposizioni con residenza parziale");
+        }
+    }
+}
+
+#[test]
+fn solo_radici_e_convergenza() {
+    let b = encoded(testmesh::cube_sphere(64, Vec3::ZERO, 1.0, 0.05));
+    let m = &b.encoded.mesh;
+    let view = LodView::perspective(Vec3::new(0.0, 0.0, 1.6), 1.0, 900.0, 1.0, 0.01);
+    let mut resident = vec![false; m.pages.len()];
+    residency::close_over_dependencies(m, &mut resident);
+    // Streaming simulato senza limiti: si caricano le pagine richieste finché
+    // non ne servono altre; il risultato deve essere quello tutto residente.
+    for _ in 0..64 {
+        let s = residency::select(m, |p| page_data(m, &b.encoded.streaming, p), &resident, &view);
+        assert_eq!(validate::open_edges(&b.dag, &b.mesh.positions, &dag_ids(&b, &s)), 0);
+        if s.requested.is_empty() {
+            break;
+        }
+        for p in s.requested {
+            resident[p as usize] = true;
+        }
+        residency::close_over_dependencies(m, &mut resident);
+    }
+    let s = residency::select(m, |p| page_data(m, &b.encoded.streaming, p), &resident, &view);
+    assert!(s.requested.is_empty(), "lo streaming non converge");
+    assert_eq!(dag_ids(&b, &s), cut::select_flat(&b.dag, &view));
+}
+
+#[test]
+fn verifica_delle_pagine() {
+    let b = encoded(testmesh::cube_sphere(32, Vec3::ZERO, 1.0, 0.05));
+    let m = &b.encoded.mesh;
+    for (p, entry) in m.pages.iter().enumerate() {
+        let data = page_data(m, &b.encoded.streaming, p as u32);
+        format::verify_page(data, entry.clusters).unwrap();
+        let mut broken = data.to_vec();
+        broken[PAGE_HEADER_WORDS_FOR_TEST + 1] = u32::MAX; // offset delle posizioni del primo cluster
+        assert!(format::verify_page(&broken, entry.clusters).is_err());
+    }
+}
+
+const PAGE_HEADER_WORDS_FOR_TEST: usize = format::PAGE_HEADER_WORDS;
+
+#[test]
+fn radici_a_livelli_diversi() {
+    // Isole di dimensioni diverse: alcune smettono di semplificarsi prima
+    // delle altre e lasciano radici su livelli diversi.
+    let mut mesh = testmesh::islands(40, 6);
+    let big = testmesh::cube_sphere(48, Vec3::new(-10.0, 0.0, 0.0), 3.0, 0.05);
+    let base = mesh.positions.len() as u32;
+    mesh.positions.extend(big.positions);
+    mesh.normals.extend(big.normals);
+    mesh.uvs.extend(big.uvs);
+    mesh.indices.extend(big.indices.into_iter().map(|i| i + base));
+    let b = encoded(mesh);
+    let m = &b.encoded.mesh;
+    let roots = m.root_pages();
+    assert!(m.pages[..roots].iter().all(|p| p.root == 1));
+    for (c, cluster) in b.dag.clusters.iter().enumerate() {
+        if cluster.is_root() {
+            assert!((b.encoded.locations[c].0 as usize) < roots, "radice fuori dalle pagine radice");
+        }
+    }
+    let mut resident = vec![false; m.pages.len()];
+    residency::close_over_dependencies(m, &mut resident);
+    let view = LodView::perspective(Vec3::new(0.0, 5.0, 30.0), 1.0, 900.0, 1.0, 0.01);
+    let s = residency::select(m, |p| page_data(m, &b.encoded.streaming, p), &resident, &view);
+    assert!(!s.clusters.is_empty());
+}
