@@ -18,7 +18,7 @@ const MIN_SPEED: f32 = 0.5;
 const MAX_SPEED: f32 = 200.0;
 
 /// La camera dell'editor parte da dove guarda la camera del gioco, se c'è.
-pub fn spawn_editor_camera(mut commands: Commands, cameras: Query<&Transform, (With<Camera>, Without<EditorCamera>)>) {
+pub fn spawn_editor_camera(mut commands: Commands, cameras: Query<&Transform, (With<Camera>, Without<EditorCamera>, Without<EditorOnly>)>) {
     let start = cameras
         .iter()
         .next()
@@ -44,7 +44,9 @@ pub fn spawn_editor_camera(mut commands: Commands, cameras: Query<&Transform, (W
 /// Play-In-Editor è il contrario, come quando in Unreal si preme Play.
 pub fn choose_active_camera(
     state: Res<super::EditorState>,
-    mut game: Query<&mut Camera, Without<EditorCamera>>,
+    // Le camere `EditorOnly` che non sono quella dell'editor (per esempio le
+    // camere di cattura del renderer) gestiscono da sole la loro attività.
+    mut game: Query<&mut Camera, (Without<EditorCamera>, Without<EditorOnly>)>,
     mut editor: Query<&mut Camera, With<EditorCamera>>,
 ) {
     for mut camera in &mut game {

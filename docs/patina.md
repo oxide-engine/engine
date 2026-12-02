@@ -37,11 +37,16 @@ screenshot automatici.
 
 | Id | Fase | Mostra |
 |---|---|---|
-| `patina.overview` | F0 | Griglia 3×2: immagine finale, base color, normali, roughness, emissivo, profondità |
+| `patina.overview` | F0/F2 | Griglia 3×2: immagine finale, base color, normali, global SDF, albedo della surface cache, card |
 | `patina.gbuffer.*` | F0 | Un canale del G-buffer: `base_color`, `normal`, `roughness`, `metallic`, `emissive`, `depth` |
 | `patina.mesh_sdf` | F1 | Raggi della camera contro i soli distance field delle mesh, colore per oggetto |
 | `patina.global_sdf` | F1 | Raggi della camera contro le clipmap del global SDF, colore per clipmap |
 | `patina.sdf_cull_grid` | F1 | Oggetti per froxel del cull grid alla profondità visibile (heatmap 0–32) |
+| `patina.card_placement` | F2 | Le card che contengono il punto visibile, colore per direzione, bordi in bianco |
+| `patina.surface_cache.albedo` / `.normal` / `.emissive` / `.depth` | F2 | La scena proxy (raggi contro le mesh SDF) ombreggiata da un canale della surface cache |
+| `patina.surface_cache.coverage` | F2 | Giallo: oggetto senza card; rosa: card presenti ma nessun campione valido (R09-33) |
+| `patina.surface_cache.resolution` | F2 | Texel della card dominante, da 8 (blu) a 128 (rosso) |
+| `patina.surface_cache.atlas` | F2 | L'atlas fisico: a sinistra l'albedo, a destra la profondità salvata, griglia delle pagine |
 
 Gli id sono nell'enum `oxide_protocol::visualization::Visualization`. Il gioco
 dichiara quelli che sa disegnare (`oxide.view.modes`) e l'editor costruisce il
@@ -159,6 +164,80 @@ Differenze dalla specifica (da rivedere quando servono):
 - **Oggetti in movimento**: qualsiasi trasformazione che cambia ricompone tutte
   le clipmap. La specifica separa cache statiche e mobili; da fare se un gioco
   con molta fisica lo richiede.
+
+## F2 — Scena proxy e surface cache (fatta, con limiti)
+
+Cosa c'è:
+- **`patina::core::cards`**: generazione delle card del cap. 02, tutti e quattro i passi:
+  - griglia da 10 cm, al massimo 64 voxel per lato (32 sopra i 100 000 triangoli);
+  - surfel con 32 raggi per colonna che attraversano tutte le intersezioni, e
+    test emisferico dei surfel interni;
+  - cluster esterni e interni greedy;
+  - al massimo 12 card;
+  - solo card esterne per i materiali a doppia faccia.
+  - Test: un box chiuso dà le 6 card esterne, una stanza anche le interne.
+- **`patina::core::atlas`**: allocatore a pagine da 128 con sub-allocazione per
+  classe di dimensione, e risoluzione voluta della card (R03-07).
+- **`patina::surface_cache`** (mondo principale): stato delle card per entità,
+  risoluzione per distanza, allocazione, richieste in ordine di distanza,
+  4 camere di cattura, ricattura periodica della card più vecchia (R03-20).
+- **`patina::surface_cache_gpu`**: atlas da 2048² (albedo RGBA8, normale RGBA8,
+  emissivo RGBA16F, profondità R32F) e copia del G-buffer della camera di
+  cattura nel rettangolo della card.
+- **Campionamento** `sample_surface_cache` (R03-21): card scelte con la normale,
+  quattro texel bilineari pesati dalla coerenza di profondità.
+- Bake di SDF e card su un **pool di thread proprio** (metà dei core), le mesh
+  piccole per prime. Cache su disco anche per le card (`.pcard`).
+
+**Come si cattura una card.** Una camera Bevy ortografica lungo l'asse della card,
+con prepass deferred, disegna solo l'entità della card: questa riceve per qualche
+frame un `RenderLayers` in più, quello della camera. Le luci restano sul layer 0,
+quindi le camere di cattura non calcolano ombre. Il G-buffer della camera si copia
+nell'atlas. Così la cattura usa i materiali di Bevy (texture, emissivo,
+normal map) senza shader propri, e funzionerà anche con Facet, che rispetta i
+`RenderLayers` per vista.
+
+Problemi trovati e risolti strada facendo:
+- **Screenshot di Bevy bloccati.** I bake giravano sull'`AsyncComputeTaskPool`,
+  dove Bevy completa anche la lettura degli screenshot; ora hanno un pool
+  proprio.
+- **Più card della stessa entità nello stesso frame** si sovrascrivevano il
+  layer di render; ora i layer si decidono una volta per frame, a partire dal
+  layer originale.
+- **Asse x della card**: deve essere `y × z` per coincidere con la "destra" della
+  camera di cattura, altrimenti l'immagine viene specchiata.
+- **Le prime catture uscivano vuote**: la vista di cattura disegna dopo un paio
+  di frame (pipeline e fasi di render di Bevy). Ogni cattura ora aspetta 2 frame,
+  e la ricattura periodica ripara le altre.
+- **Hit delle mesh SDF grosse fuori dal box sottile delle card**: il bias del
+  campionamento ora è almeno un voxel della mesh.
+
+Verifica (screenshot su `patina_test`, camera `-1,4,10 → -6,1.5,-4`):
+- `surface_cache.albedo`: scogliere, container, terreno, pareti della Cornell box
+  (rosso, bianco, verde) e scatole interne sono campionati correttamente dalla
+  cache. Restano rosa alcune parti della palma: la vegetazione a doppia faccia ha
+  solo card esterne, come nella specifica.
+- `surface_cache.atlas`: pagine con albedo e profondità coerenti.
+- `overview` con i sei riquadri; `card_placement` con le card delle Cornell.
+- Test del nucleo: 12, tutti passano.
+- Sponza: 1860 card, 1319 catturate dopo 4 minuti (primo bake compreso), 85
+  pagine su 256. La **copertura è scarsa**, vedi i limiti sotto.
+- Costo: non misurabile in modo affidabile stanotte. Lo stesso bench varia da 7
+  a 19 ms tra due esecuzioni, perché la macchina compila per altre sessioni.
+  Servono i timestamp GPU per passata, da aggiungere.
+
+Differenze e limiti (da rivedere):
+- **Card al massimo di 128 texel** (una pagina), senza livelli oltre, page table
+  virtuale né pagine ad alta risoluzione da feedback (R03-05/06, R03-12…14). Le
+  mesh grandi hanno poco dettaglio nella cache.
+- **Mesh accorpate** (Sponza: colonne e pareti in poche mesh): 12 card per mesh
+  non vedono le superfici interne. Lumen ha lo stesso problema e lo risolve
+  dividendo le mesh; per noi lo risolverà Facet, con istanze separate, o un
+  passo d'import che divide le mesh grandi.
+- **Niente resample** del lighting tra risoluzioni (R03-18/19): arriverà con F3.
+- **Soglia di visibilità delle card a 4 texel**: la specifica non dà il default.
+- Tempo di bake delle card: da secondi a minuti per le mesh da 100 000+ triangoli
+  al primo avvio; poi dalla cache.
 
 Problemi a parte, non di Patina:
 - Nei Megascans l'import non produce le texture `_H` (altezza) che il glTF

@@ -20,8 +20,9 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::render::extract_resource::ExtractResource;
 use bevy::render::RenderApp;
-use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
+use std::sync::mpsc::{Receiver, TryRecvError};
 
+use super::core::cards::{self, Card, CardSettings};
 use super::core::mesh_sdf::{self, MeshSdf, MeshSdfSettings};
 use super::settings::Patina;
 
@@ -33,15 +34,21 @@ pub struct MeshSdfLibrary {
     pub revision: u64,
 }
 
+/// I dati di Patina di una mesh: distance field e card della surface cache.
+pub struct MeshData {
+    pub sdf: MeshSdf,
+    pub cards: Vec<Card>,
+}
+
 enum Entry {
-    Baking(Task<Option<Arc<MeshSdf>>>),
-    Ready(Arc<MeshSdf>),
+    Baking(std::sync::Mutex<Receiver<Option<Arc<MeshData>>>>),
+    Ready(Arc<MeshData>),
     /// Mesh non adatta (niente triangoli, posizioni non disponibili).
     Unsupported,
 }
 
 impl MeshSdfLibrary {
-    pub fn get(&self, id: AssetId<Mesh>) -> Option<&Arc<MeshSdf>> {
+    pub fn get(&self, id: AssetId<Mesh>) -> Option<&Arc<MeshData>> {
         match self.entries.get(&id) {
             Some(Entry::Ready(sdf)) => Some(sdf),
             _ => None,
@@ -52,7 +59,7 @@ impl MeshSdfLibrary {
         self.entries.values().filter(|e| matches!(e, Entry::Baking(_))).count()
     }
 
-    pub fn ready(&self) -> impl Iterator<Item = (AssetId<Mesh>, &Arc<MeshSdf>)> {
+    pub fn ready(&self) -> impl Iterator<Item = (AssetId<Mesh>, &Arc<MeshData>)> {
         self.entries.iter().filter_map(|(id, e)| match e {
             Entry::Ready(sdf) => Some((*id, sdf)),
             _ => None,
@@ -65,7 +72,7 @@ impl MeshSdfLibrary {
 #[extract_app(RenderApp)]
 pub struct SdfSceneSnapshot {
     /// Le mesh pronte (condivise, nessuna copia dei dati).
-    pub meshes: Vec<(AssetId<Mesh>, Arc<MeshSdf>)>,
+    pub meshes: Vec<(AssetId<Mesh>, Arc<MeshData>)>,
     pub library_revision: u64,
     pub instances: Vec<SdfInstance>,
     /// Cambia quando le istanze o le loro trasformazioni cambiano.
@@ -76,6 +83,7 @@ pub struct SdfSceneSnapshot {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SdfInstance {
+    pub entity: Entity,
     pub mesh: AssetId<Mesh>,
     pub world_from_local: Mat4,
 }
@@ -109,16 +117,17 @@ fn mesh_triangles(mesh: &Mesh) -> Option<(Vec<[f32; 3]>, Vec<u32>)> {
 fn request_bakes(
     mut library: ResMut<MeshSdfLibrary>,
     meshes: Res<Assets<Mesh>>,
-    instances: Query<&Mesh3d>,
+    materials: Res<Assets<StandardMaterial>>,
+    instances: Query<(&Mesh3d, Option<&MeshMaterial3d<StandardMaterial>>)>,
     cameras: Query<(), With<Patina>>,
 ) {
     if cameras.is_empty() {
         return;
     }
-    let pool = AsyncComputeTaskPool::get();
-    for mesh3d in &instances {
+    let mut pending: Vec<(AssetId<Mesh>, Vec<[f32; 3]>, Vec<u32>, bool)> = Vec::new();
+    for (mesh3d, material) in &instances {
         let id = mesh3d.id();
-        if library.entries.contains_key(&id) {
+        if library.entries.contains_key(&id) || pending.iter().any(|(p, ..)| *p == id) {
             continue;
         }
         let Some(mesh) = meshes.get(id) else { continue };
@@ -126,52 +135,97 @@ fn request_bakes(
             library.entries.insert(id, Entry::Unsupported);
             continue;
         };
-        let task = pool.spawn(async move {
-            let settings = MeshSdfSettings::default();
-            let key = mesh_sdf::content_key(&positions, &indices, &settings);
-            let path = cache_dir().map(|dir| dir.join(format!("{key:016x}.psdf")));
-            if let Some(path) = &path
-                && let Ok(bytes) = std::fs::read(path)
-                && let Some(sdf) = MeshSdf::from_bytes(&bytes)
-            {
-                return Some(Arc::new(sdf));
-            }
-            let started = std::time::Instant::now();
-            let sdf = mesh_sdf::bake(&positions, &indices, &settings)?;
-            debug!(
-                "patina: distance field di {} triangoli in {:.0} ms ({} brick)",
-                indices.len() / 3,
-                started.elapsed().as_secs_f64() * 1000.0,
-                sdf.brick_count()
-            );
-            if let Some(path) = &path {
-                if let Some(dir) = path.parent() {
-                    let _ = std::fs::create_dir_all(dir);
-                }
-                // Scrittura atomica: un gioco chiuso a metà non lascia file rotti.
-                let temp = path.with_extension("tmp");
-                if std::fs::write(&temp, sdf.to_bytes()).is_ok() {
-                    let _ = std::fs::rename(&temp, path);
-                }
-            }
-            Some(Arc::new(sdf))
-        });
-        library.entries.insert(id, Entry::Baking(task));
+        // Doppia faccia (vegetazione): solo le card esterne, come nella specifica.
+        let two_sided = material
+            .and_then(|m| materials.get(m.id()))
+            .is_some_and(|m| m.double_sided || m.cull_mode.is_none());
+        pending.push((id, positions, indices, two_sided));
     }
+    // Prima le mesh piccole: le grandi non devono far aspettare tutta la scena.
+    pending.sort_by_key(|(_, _, indices, _)| indices.len());
+    for (id, positions, indices, two_sided) in pending {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        bake_pool().spawn(move || {
+            let result = (|| {
+            let sdf_settings = MeshSdfSettings::default();
+            let card_settings = CardSettings { two_sided, ..default() };
+            let key = mesh_sdf::content_key(&positions, &indices, &sdf_settings);
+            let card_key = key ^ ((cards::FORMAT_VERSION as u64) << 48) ^ ((two_sided as u64) << 63);
+            let dir = cache_dir();
+            let sdf_path = dir.as_ref().map(|dir| dir.join(format!("{key:016x}.psdf")));
+            let card_path = dir.as_ref().map(|dir| dir.join(format!("{card_key:016x}.pcard")));
+            let cached_sdf = sdf_path.as_ref().and_then(|p| std::fs::read(p).ok()).and_then(|b| MeshSdf::from_bytes(&b));
+            let cached_cards = card_path.as_ref().and_then(|p| std::fs::read(p).ok()).and_then(|b| cards::from_bytes(&b));
+            let started = std::time::Instant::now();
+            let sdf = match cached_sdf {
+                Some(sdf) => sdf,
+                None => {
+                    let sdf = mesh_sdf::bake(&positions, &indices, &sdf_settings)?;
+                    write_cache(sdf_path.as_deref(), &sdf.to_bytes());
+                    sdf
+                }
+            };
+            let cards = match cached_cards {
+                Some(cards) => cards,
+                None => {
+                    let cards = cards::generate(&positions, &indices, &card_settings).unwrap_or_default();
+                    write_cache(card_path.as_deref(), &cards::to_bytes(&cards));
+                    cards
+                }
+            };
+            debug!(
+                "patina: {} triangoli, {} brick, {} card in {:.0} ms",
+                indices.len() / 3,
+                sdf.brick_count(),
+                cards.len(),
+                started.elapsed().as_secs_f64() * 1000.0
+            );
+            Some(Arc::new(MeshData { sdf, cards }))
+            })();
+            let _ = sender.send(result);
+        });
+        library.entries.insert(id, Entry::Baking(std::sync::Mutex::new(receiver)));
+    }
+}
+
+/// Scrittura atomica nella cache: un gioco chiuso a metà non lascia file rotti.
+fn write_cache(path: Option<&std::path::Path>, bytes: &[u8]) {
+    let Some(path) = path else { return };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let temp = path.with_extension("tmp");
+    if std::fs::write(&temp, bytes).is_ok() {
+        let _ = std::fs::rename(&temp, path);
+    }
+}
+
+/// Pool di thread dei bake: separato da quelli di Bevy, che servono al frame
+/// (compreso il completamento asincrono degli screenshot) e alla fisica. Metà
+/// dei core, almeno 2.
+fn bake_pool() -> &'static rayon::ThreadPool {
+    static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
+    POOL.get_or_init(|| {
+        let threads = (std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4) / 2).max(2);
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .thread_name(|i| format!("patina-bake-{i}"))
+            .build()
+            .expect("pool dei bake di Patina")
+    })
 }
 
 fn collect_bakes(mut library: ResMut<MeshSdfLibrary>) {
     let mut changed = false;
     for entry in library.entries.values_mut() {
-        if let Entry::Baking(task) = entry
-            && let Some(result) = block_on(future::poll_once(task))
-        {
-            *entry = match result {
-                Some(sdf) => Entry::Ready(sdf),
-                None => Entry::Unsupported,
-            };
-            changed = true;
-        }
+        let Entry::Baking(receiver) = entry else { continue };
+        let result = receiver.get_mut().map(|r| r.try_recv()).unwrap_or(Err(TryRecvError::Disconnected));
+        *entry = match result {
+            Ok(Some(data)) => Entry::Ready(data),
+            Ok(None) | Err(TryRecvError::Disconnected) => Entry::Unsupported,
+            Err(TryRecvError::Empty) => continue,
+        };
+        changed = true;
     }
     if changed {
         library.revision += 1;
@@ -182,7 +236,7 @@ fn snapshot(
     library: Res<MeshSdfLibrary>,
     mut snapshot: ResMut<SdfSceneSnapshot>,
     cameras: Query<(), With<Patina>>,
-    instances: Query<(&Mesh3d, &GlobalTransform, &InheritedVisibility)>,
+    instances: Query<(Entity, &Mesh3d, &GlobalTransform, &InheritedVisibility)>,
 ) {
     snapshot.active = !cameras.is_empty();
     if snapshot.library_revision != library.revision {
@@ -191,8 +245,8 @@ fn snapshot(
     }
     let current: Vec<SdfInstance> = instances
         .iter()
-        .filter(|(mesh, _, visibility)| visibility.get() && library.get(mesh.id()).is_some())
-        .map(|(mesh, transform, _)| SdfInstance { mesh: mesh.id(), world_from_local: transform.to_matrix() })
+        .filter(|(_, mesh, _, visibility)| visibility.get() && library.get(mesh.id()).is_some())
+        .map(|(entity, mesh, transform, _)| SdfInstance { entity, mesh: mesh.id(), world_from_local: transform.to_matrix() })
         .collect();
     if current != snapshot.instances {
         snapshot.instances = current;
