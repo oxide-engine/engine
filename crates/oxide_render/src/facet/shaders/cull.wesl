@@ -67,7 +67,10 @@ struct Occlusion {
     /// Piani del frustum da testare: 5 per le camere (lati e vicino), 4 per le
     /// viste delle ombre (chi sta dietro il piano vicino proietta comunque).
     frustum_planes: u32,
-    _pad0: u32,
+    /// Prefetch: gli slot con errore proiettato fra questa soglia e 1 pixel
+    /// (servirebbero con la camera più vicina) chiedono le loro pagine con
+    /// priorità negativa. 0 = spento.
+    prefetch_threshold: f32,
     _pad1: u32,
     /// Da dove si sceglie il LOD: posizione della camera e scala (per le ombre
     /// è la camera principale, non la luce).
@@ -233,6 +236,10 @@ fn group_available(mesh: MeshInfo, group: u32) -> bool {
     return ((group_bits[mesh.group_bits + (group >> 5u)] >> (group & 31u)) & 1u) != 0u;
 }
 
+/// Nelle code dei nodi, bit alto dell'istanza: nodo visitato solo per il
+/// prefetch (chiede pagine, non disegna).
+const PREFETCH_BIT: u32 = 0x80000000u;
+
 fn push_node(level: u32, item: vec2<u32>) {
     let index = atomicAdd(&args[level * 4u + 3u], 1u);
     if index >= NODE_CAPACITY {
@@ -300,22 +307,37 @@ fn cull_post_instances(@builtin(global_invocation_id) id: vec3<u32>) {
 // ---------------------------------------------------------------------------
 // Gerarchia.
 
-/// Uno slot già passato per LOD e frustum: occlusione, poi nodo o foglia.
-fn visit_slot(instance_index: u32, global_slot: u32, level: u32, test_lod_and_frustum: bool) {
+/// Uno slot: LOD e frustum (se `test_lod_and_frustum`), occlusione, poi nodo
+/// o foglia. Con [`PREFETCH_BIT`] nell'istanza lo slot si visita solo per
+/// chiedere le pagine che servirebbero avvicinandosi.
+fn visit_slot(tagged_instance: u32, global_slot: u32, level: u32, test_lod_and_frustum: bool) {
     let slot = nodes[global_slot];
     if slot.child == NONE {
         return;
     }
+    var prefetch = (tagged_instance & PREFETCH_BIT) != 0u;
+    let instance_index = tagged_instance & ~PREFETCH_BIT;
     let instance = instances[instance_index];
     let mesh = meshes[instance.mesh];
+    var error = 0.0;
     if test_lod_and_frustum {
-        if projected(slot.max_parent_error, slot.parent_sphere, local_camera(instance)) <= 1.0 {
-            return;
+        error = projected(slot.max_parent_error, slot.parent_sphere, local_camera(instance));
+        if error <= 1.0 {
+            // Fuori dal taglio: si scende ancora solo per il prefetch.
+            if error <= occlusion.prefetch_threshold || occlusion.prefetch_threshold <= 0.0 {
+                return;
+            }
+            prefetch = true;
         }
         if !in_frustum(slot.aabb_min, slot.aabb_max, instance.world_from_local) {
             return;
         }
-        if occlusion.pass_index == 1u && occluded(slot.aabb_min, slot.aabb_max, instance.world_from_local) {
+        if prefetch {
+            // Il prefetch non entra nelle liste della passata 2.
+            if occluded(slot.aabb_min, slot.aabb_max, instance.world_from_local) {
+                return;
+            }
+        } else if occlusion.pass_index == 1u && occluded(slot.aabb_min, slot.aabb_max, instance.world_from_local) {
             let index = push_post(ARGS_POST_SLOTS);
             if index != NONE {
                 post_slots[index] = vec2(instance_index, global_slot);
@@ -328,7 +350,8 @@ fn visit_slot(instance_index: u32, global_slot: u32, level: u32, test_lod_and_fr
     }
     if (slot.child & LEAF_BIT) == 0u {
         if level + 1u < MAX_LEVELS {
-            push_node(level + 1u, vec2(instance_index, mesh.node_offset + slot.child));
+            let tag = select(0u, PREFETCH_BIT, prefetch);
+            push_node(level + 1u, vec2(instance_index | tag, mesh.node_offset + slot.child));
         }
         return;
     }
@@ -336,14 +359,23 @@ fn visit_slot(instance_index: u32, global_slot: u32, level: u32, test_lod_and_fr
     let page = page_table[mesh.page_table + page_index];
     if page == NONE {
         // Pagina non residente: la si chiede, con priorità l'errore proiettato
-        // che si voleva raffinare. Intanto i genitori fanno da foglie di streaming.
+        // che si voleva raffinare (negativa per il prefetch: viene dopo tutte
+        // le altre). Intanto i genitori fanno da foglie di streaming.
         let index = atomicAdd(&requests[0], 1u);
         if index < REQUEST_CAPACITY {
-            let priority = projected(slot.max_parent_error, slot.parent_sphere, local_camera(instance));
+            if !test_lod_and_frustum {
+                error = projected(slot.max_parent_error, slot.parent_sphere, local_camera(instance));
+            }
+            let priority = select(min(error, 1e30), min(error, 1.0) - 1.0, prefetch);
             atomicStore(&requests[1u + index * 3u], instance.mesh);
             atomicStore(&requests[2u + index * 3u], page_index);
-            atomicStore(&requests[3u + index * 3u], bitcast<u32>(min(priority, 1e30)));
+            atomicStore(&requests[3u + index * 3u], bitcast<u32>(priority));
         }
+        return;
+    }
+    if prefetch {
+        // Già residente: il prefetch non la marca come usata (la si può
+        // liberare per una richiesta vera) e non disegna nulla.
         return;
     }
     page_usage[mesh.page_table + page_index] = view.frame_count;

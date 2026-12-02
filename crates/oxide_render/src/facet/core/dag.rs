@@ -44,6 +44,8 @@ pub struct SourceMesh {
     pub normals: Vec<[f32; 3]>,
     /// Vuoto oppure uno per vertice.
     pub uvs: Vec<[f32; 2]>,
+    /// Colori per vertice (RGBA lineare): vuoto oppure uno per vertice.
+    pub colors: Vec<[f32; 4]>,
     pub indices: Vec<u32>,
 }
 
@@ -77,7 +79,9 @@ impl SourceMesh {
         if let Some(&index) = self.indices.iter().find(|&&i| i as usize >= n) {
             return Err(SourceError::IndexOutOfRange { index, vertices: n });
         }
-        for (attribute, found) in [("normali", self.normals.len()), ("uv", self.uvs.len())] {
+        for (attribute, found) in
+            [("normali", self.normals.len()), ("uv", self.uvs.len()), ("colori", self.colors.len())]
+        {
             if found != 0 && found != n {
                 return Err(SourceError::AttributeCount { attribute, found, expected: n });
             }
@@ -90,12 +94,28 @@ impl SourceMesh {
         self.positions.iter_mut().flatten().for_each(scrub);
         self.normals.iter_mut().flatten().for_each(scrub);
         self.uvs.iter_mut().flatten().for_each(scrub);
+        self.colors.iter_mut().flatten().for_each(scrub);
         Ok(())
     }
 
     pub fn position(&self, vertex: u32) -> Vec3 {
         Vec3::from_array(self.positions[vertex as usize])
     }
+}
+
+/// Normali lisce per vertice, somma delle normali dei triangoli pesate per
+/// area (per le mesh che non ne hanno).
+pub fn smooth_normals(positions: &[[f32; 3]], indices: &[u32]) -> Vec<[f32; 3]> {
+    let mut sums = vec![Vec3::ZERO; positions.len()];
+    for t in indices.chunks_exact(3) {
+        let [a, b, c] = [t[0], t[1], t[2]].map(|i| Vec3::from_array(positions[i as usize]));
+        // Il prodotto vettoriale è lungo il doppio dell'area: il peso viene da sé.
+        let n = (b - a).cross(c - a);
+        for &i in t {
+            sums[i as usize] += n;
+        }
+    }
+    sums.iter().map(|n| n.try_normalize().unwrap_or(Vec3::Z).to_array()).collect()
 }
 
 /// Un cluster di un livello qualsiasi del DAG.
@@ -361,6 +381,7 @@ struct Reduced {
 /// Peso degli attributi nella semplificazione, rispetto alla posizione.
 const NORMAL_WEIGHT: f32 = 0.5;
 const UV_WEIGHT: f32 = 0.1;
+const COLOR_WEIGHT: f32 = 0.25;
 
 /// Fonde un gruppo, lo semplifica a metà dei triangoli con il bordo bloccato
 /// e lo ridivide. `None` se non si è ridotto abbastanza.
@@ -387,13 +408,29 @@ fn reduce_group(
     }
     let triangles = indices.len() / 3;
     let positions: Vec<[f32; 3]> = global.iter().map(|&i| mesh.positions[i as usize]).collect();
-    let mut attributes = Vec::with_capacity(global.len() * 5);
+    // Normale e UV; i colori per vertice solo se la mesh li ha.
+    let stride = if mesh.colors.is_empty() { 5 } else { 9 };
+    let mut attributes = Vec::with_capacity(global.len() * stride);
     for &i in &global {
         let n = mesh.normals.get(i as usize).copied().unwrap_or_default();
         let uv = mesh.uvs.get(i as usize).copied().unwrap_or_default();
         attributes.extend_from_slice(&[n[0], n[1], n[2], uv[0], uv[1]]);
+        if let Some(c) = mesh.colors.get(i as usize) {
+            attributes.extend_from_slice(c);
+        }
     }
-    let weights = [NORMAL_WEIGHT, NORMAL_WEIGHT, NORMAL_WEIGHT, UV_WEIGHT, UV_WEIGHT];
+    let weights = [
+        NORMAL_WEIGHT,
+        NORMAL_WEIGHT,
+        NORMAL_WEIGHT,
+        UV_WEIGHT,
+        UV_WEIGHT,
+        COLOR_WEIGHT,
+        COLOR_WEIGHT,
+        COLOR_WEIGHT,
+        COLOR_WEIGHT,
+    ];
+    let weights = &weights[..stride];
     let locks: Vec<bool> = global.iter().map(|&i| locked[remap[i as usize] as usize]).collect();
 
     let target = (triangles / 2) * 3;
@@ -403,8 +440,8 @@ fn reduce_group(
             &indices,
             &adapter(&positions),
             &attributes,
-            &weights,
-            5 * 4,
+            weights,
+            stride * 4,
             &locks,
             target,
             f32::MAX,

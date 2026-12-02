@@ -20,7 +20,8 @@ pub struct FacetPlugin;
 
 impl FacetPlugin {
     /// Feature wgpu richieste: atomici a 64 bit sul visibility buffer,
-    /// subgroup, immediates (push constant) e depth clip control.
+    /// subgroup, immediates (push constant), depth clip control e binding
+    /// array di texture con indice non uniforme (alpha mask nel raster).
     pub fn required_features() -> WgpuFeatures {
         WgpuFeatures::TEXTURE_INT64_ATOMIC
             | WgpuFeatures::TEXTURE_ATOMIC
@@ -28,6 +29,8 @@ impl FacetPlugin {
             | WgpuFeatures::SUBGROUP
             | WgpuFeatures::DEPTH_CLIP_CONTROL
             | WgpuFeatures::IMMEDIATES
+            | WgpuFeatures::TEXTURE_BINDING_ARRAY
+            | WgpuFeatures::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING
     }
 }
 
@@ -39,11 +42,13 @@ pub struct FacetSupport {
     pub max_buffer_size: u64,
     pub max_storage_buffer_binding_size: u64,
     pub max_compute_workgroups_per_dimension: u32,
+    /// Elementi delle binding array per stadio (servono le texture dell'alpha mask).
+    pub max_binding_array_elements: u32,
 }
 
 impl FacetSupport {
     pub fn supported(&self) -> bool {
-        self.missing.is_empty()
+        self.missing.is_empty() && self.max_binding_array_elements >= material::MAX_ALPHA_TEXTURES
     }
 }
 
@@ -162,6 +167,8 @@ impl Plugin for FacetPlugin {
             .insert_resource(LogCounters(std::env::args().any(|a| a == "--facet-stats")))
             .insert_resource(render::CpuCut(std::env::args().any(|a| a == "--facet-cpu-cut")))
             .insert_resource(render::NoOcclusion(std::env::args().any(|a| a == "--facet-no-occlusion")))
+            .insert_resource(render::Prefetch(!std::env::args().any(|a| a == "--facet-no-prefetch")))
+            .insert_resource(render::SyncStreaming(std::env::args().any(|a| a == "--facet-sync-streaming")))
             .insert_resource(render::RasterChoice(match arg_value("--facet-raster").as_deref() {
                 Some("sw") => 1,
                 Some("hw") => 2,
@@ -222,6 +229,7 @@ fn probe_support(mut commands: Commands, device: Res<RenderDevice>, adapter: Res
         max_buffer_size: limits.max_buffer_size,
         max_storage_buffer_binding_size: limits.max_storage_buffer_binding_size as u64,
         max_compute_workgroups_per_dimension: limits.max_compute_workgroups_per_dimension,
+        max_binding_array_elements: limits.max_binding_array_elements_per_shader_stage,
     };
     if support.supported() {
         info!(
@@ -232,7 +240,10 @@ fn probe_support(mut commands: Commands, device: Res<RenderDevice>, adapter: Res
             support.max_compute_workgroups_per_dimension
         );
     } else {
-        error!("Facet disattivato su {}: mancano le feature {:?}", support.adapter, support.missing);
+        error!(
+            "Facet disattivato su {}: mancano le feature {:?} (elementi delle binding array: {})",
+            support.adapter, support.missing, support.max_binding_array_elements
+        );
     }
     commands.insert_resource(support);
 }

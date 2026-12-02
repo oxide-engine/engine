@@ -22,7 +22,7 @@ use bevy::asset::{AssetEvent, AssetId, embedded_asset, load_embedded_asset};
 use bevy::core_pipeline::FullscreenShader;
 use bevy::core_pipeline::core_3d::CORE_3D_DEPTH_FORMAT;
 use bevy::core_pipeline::deferred::{DEFERRED_LIGHTING_PASS_ID_FORMAT, DEFERRED_PREPASS_FORMAT};
-use bevy::core_pipeline::prepass::ViewPrepassTextures;
+use bevy::core_pipeline::prepass::{MOTION_VECTOR_PREPASS_FORMAT, NORMAL_PREPASS_FORMAT, ViewPrepassTextures};
 use bevy::math::{Affine3A, Mat4, UVec2};
 use bevy::camera::visibility::RenderLayers;
 use bevy::prelude::*;
@@ -44,7 +44,7 @@ use super::core::cut::LodView;
 use super::core::format::{GpuSlot, MeshData};
 use super::core::residency;
 use super::core::format::PAGE_BYTES;
-use super::streaming::{REQUEST_CAPACITY, Streaming};
+use super::streaming::{Loader, REQUEST_CAPACITY, Streaming};
 use super::{FacetDebugView, FacetStats};
 
 /// Vertici per istanza del raster hardware: 128 triangoli × 3.
@@ -86,6 +86,27 @@ pub(crate) struct RasterChoice(pub u32);
 #[derive(Resource, Clone, Copy, Default)]
 pub(crate) struct NoOcclusion(pub bool);
 
+/// Prefetch delle pagine (`--facet-no-prefetch` lo spegne): la traversata
+/// chiede anche le pagine con errore proiettato fra [`PREFETCH_THRESHOLD`] e
+/// un pixel, cioè quelle che servirebbero con la camera fino a 1/soglia volte
+/// più vicina.
+#[derive(Resource, Clone, Copy)]
+pub(crate) struct Prefetch(pub bool);
+
+impl Default for Prefetch {
+    fn default() -> Self {
+        Self(true)
+    }
+}
+
+const PREFETCH_THRESHOLD: f32 = 0.5;
+
+impl Prefetch {
+    fn threshold(&self) -> f32 {
+        if self.0 { PREFETCH_THRESHOLD } else { 0.0 }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Pipeline.
 
@@ -113,10 +134,14 @@ pub(crate) struct FacetPipelines {
     hzb_first: CachedComputePipelineId,
     hzb_next: CachedComputePipelineId,
     material_layout: BindGroupLayoutDescriptor,
+    /// Gruppo 1 del raster: alpha mask (una binding array non può stare nel
+    /// gruppo 0, che ha l'uniform della vista a offset dinamico).
+    alpha_layout: BindGroupLayoutDescriptor,
     deferred_layout: BindGroupLayoutDescriptor,
     resolve_depth: CachedRenderPipelineId,
     resolve_material: CachedRenderPipelineId,
-    material: CachedRenderPipelineId,
+    /// Una variante per G-buffer: bit 0 normal prepass, bit 1 motion vector.
+    material: [CachedRenderPipelineId; 4],
     resolve: HashMap<TextureFormat, CachedRenderPipelineId>,
     shader: Handle<Shader>,
     fullscreen: VertexState,
@@ -170,6 +195,7 @@ pub(crate) fn init_pipelines(
                 (6, texture_storage_2d(TextureFormat::R64Uint, StorageTextureAccess::ReadOnly)),
                 (18, texture_storage_2d(TextureFormat::R32Uint, StorageTextureAccess::ReadOnly)),
                 (20, read()),
+                (29, read()),
             ),
         ),
     );
@@ -261,6 +287,8 @@ pub(crate) fn init_pipelines(
         ),
     );
     let material_layout = super::material::material_layout();
+    let alpha_layout = super::material::alpha_layout();
+    let raster_layouts = vec![raster_layout.clone(), alpha_layout.clone()];
     let depth_state = |format, compare, write| {
         Some(DepthStencilState {
             format,
@@ -292,34 +320,33 @@ pub(crate) fn init_pipelines(
         }),
         ..default()
     });
-    let material = pipeline_cache.queue_render_pipeline(RenderPipelineDescriptor {
-        label: Some("facet_material".into()),
-        layout: vec![resolve_layout.clone(), material_layout.clone()],
-        immediate_size: 8,
-        vertex: VertexState { shader: shader.clone(), entry_point: Some("material_vertex".into()), ..default() },
-        depth_stencil: depth_state(MATERIAL_DEPTH_FORMAT, CompareFunction::Equal, false),
-        fragment: Some(FragmentState {
-            shader: shader.clone(),
-            entry_point: Some("material_fragment".into()),
-            targets: vec![
-                Some(ColorTargetState {
-                    format: DEFERRED_PREPASS_FORMAT,
-                    blend: None,
-                    write_mask: ColorWrites::ALL,
-                }),
-                Some(ColorTargetState {
-                    format: DEFERRED_LIGHTING_PASS_ID_FORMAT,
-                    blend: None,
-                    write_mask: ColorWrites::ALL,
-                }),
-            ],
+    let target = |format| Some(ColorTargetState { format, blend: None, write_mask: ColorWrites::ALL });
+    let material = [0usize, 1, 2, 3].map(|variant| {
+        pipeline_cache.queue_render_pipeline(RenderPipelineDescriptor {
+            label: Some("facet_material".into()),
+            layout: vec![resolve_layout.clone(), material_layout.clone()],
+            immediate_size: 8,
+            vertex: VertexState { shader: shader.clone(), entry_point: Some("material_vertex".into()), ..default() },
+            depth_stencil: depth_state(MATERIAL_DEPTH_FORMAT, CompareFunction::Equal, false),
+            fragment: Some(FragmentState {
+                shader: shader.clone(),
+                entry_point: Some("material_fragment".into()),
+                // Come il prepass di Bevy: G-buffer, id della passata di luce,
+                // normale e motion vector se la vista li chiede.
+                targets: vec![
+                    target(DEFERRED_PREPASS_FORMAT),
+                    target(DEFERRED_LIGHTING_PASS_ID_FORMAT),
+                    if variant & 1 != 0 { target(NORMAL_PREPASS_FORMAT) } else { None },
+                    if variant & 2 != 0 { target(MOTION_VECTOR_PREPASS_FORMAT) } else { None },
+                ],
+                ..default()
+            }),
             ..default()
-        }),
-        ..default()
+        })
     });
     let raster = pipeline_cache.queue_render_pipeline(RenderPipelineDescriptor {
         label: Some("facet_raster_hardware".into()),
-        layout: vec![raster_layout.clone()],
+        layout: raster_layouts.clone(),
         immediate_size: 8,
         vertex: VertexState { shader: shader.clone(), entry_point: Some("raster_vertex".into()), ..default() },
         fragment: Some(FragmentState {
@@ -336,11 +363,18 @@ pub(crate) fn init_pipelines(
     });
     commands.insert_resource(FacetPipelines {
         clear: compute("facet_clear", &clear_layout, &shader, "clear", 8),
-        raster_software: compute("facet_raster_software", &raster_layout, &shader, "raster_software", 8),
+        raster_software: pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
+            label: Some("facet_raster_software".into()),
+            layout: raster_layouts.clone(),
+            immediate_size: 8,
+            shader: shader.clone(),
+            entry_point: Some("raster_software".into()),
+            ..default()
+        }),
         shadow: [false, true].map(|unclipped| {
             pipeline_cache.queue_render_pipeline(RenderPipelineDescriptor {
                 label: Some("facet_shadow".into()),
-                layout: vec![raster_layout.clone()],
+                layout: raster_layouts.clone(),
                 immediate_size: 8,
                 vertex: VertexState { shader: shader.clone(), entry_point: Some("raster_vertex".into()), ..default() },
                 primitive: PrimitiveState { unclipped_depth: unclipped, ..default() },
@@ -351,7 +385,13 @@ pub(crate) fn init_pipelines(
                     stencil: StencilState::default(),
                     bias: DepthBiasState::default(),
                 }),
-                fragment: None,
+                // Solo il test alpha: la profondità la scrive la pipeline.
+                fragment: Some(FragmentState {
+                    shader: shader.clone(),
+                    entry_point: Some("shadow_fragment".into()),
+                    targets: vec![],
+                    ..default()
+                }),
                 ..default()
             })
         }),
@@ -368,6 +408,7 @@ pub(crate) fn init_pipelines(
         resolve_material,
         material,
         material_layout,
+        alpha_layout,
         deferred_layout,
         raster,
         raster_layout,
@@ -487,6 +528,9 @@ struct ExtractedInstance {
     asset: AssetId<FacetAsset>,
     mesh: u32,
     world_from_local: Affine3A,
+    /// Trasformazione del frame precedente, per i motion vector (uguale a
+    /// quella attuale al primo frame dell'istanza).
+    previous_world_from_local: Affine3A,
     material: super::material::InstanceMaterial,
     /// Le viste disegnano solo le istanze con un layer in comune (come Bevy).
     layers: RenderLayers,
@@ -498,6 +542,7 @@ pub(crate) struct ExtractedInstances(Vec<ExtractedInstance>);
 pub(crate) fn extract_instances(
     query: Extract<
         Query<(
+            Entity,
             &FacetMesh3d,
             &GlobalTransform,
             &InheritedVisibility,
@@ -507,20 +552,26 @@ pub(crate) fn extract_instances(
     >,
     debug: Extract<Option<Res<FacetDebugView>>>,
     mut instances: ResMut<ExtractedInstances>,
+    mut previous: Local<HashMap<Entity, Affine3A>>,
     mut commands: Commands,
 ) {
     instances.0.clear();
-    for (mesh, transform, visibility, material, layers) in &query {
+    let mut current = HashMap::with_capacity(previous.len());
+    for (entity, mesh, transform, visibility, material, layers) in &query {
+        let world_from_local = transform.affine();
+        current.insert(entity, world_from_local);
         if visibility.get() {
             instances.0.push(ExtractedInstance {
                 asset: mesh.asset.id(),
                 mesh: mesh.mesh,
-                world_from_local: transform.affine(),
+                world_from_local,
+                previous_world_from_local: previous.get(&entity).copied().unwrap_or(world_from_local),
                 material: super::material::instance_material(material),
                 layers: layers.cloned().unwrap_or_default(),
             });
         }
     }
+    *previous = current;
     commands.insert_resource(debug.as_deref().copied().unwrap_or_default());
 }
 
@@ -543,6 +594,7 @@ pub(crate) fn prepare_meshes(
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
     pool: Res<PoolSize>,
+    sync_streaming: Res<SyncStreaming>,
 ) {
     if !gpu.dirty {
         return;
@@ -561,7 +613,8 @@ pub(crate) fn prepare_meshes(
             sources.push((asset.clone(), index as u32));
         }
     }
-    let streaming = Streaming::new(sources, pool.slots());
+    let loader = if sync_streaming.0 { Loader::Sync } else { Loader::threads() };
+    let streaming = Streaming::new(sources, pool.slots(), loader);
     let pages = device.create_buffer(&BufferDescriptor {
         label: Some("facet_pages"),
         size: streaming.total_words().max(1) * 4,
@@ -634,13 +687,20 @@ impl PoolSize {
 #[derive(Resource, Default)]
 pub(crate) struct StreamingFeedback(Vec<Vec<u8>>);
 
-/// Ogni frame: elabora l'ultimo ritorno della GPU (richieste e uso delle
-/// pagine), installa e libera pagine, aggiorna tabella e bit dei gruppi.
+/// Letture delle pagine nel thread del render (`--facet-sync-streaming`), per
+/// confronto con quelle sui thread di I/O.
+#[derive(Resource, Clone, Copy, Default)]
+pub(crate) struct SyncStreaming(pub bool);
+
+/// Ogni frame: raccoglie le pagine lette dai thread di I/O, elabora l'ultimo
+/// ritorno della GPU (richieste e uso delle pagine) facendo partire nuove
+/// letture, installa le pagine pronte, aggiorna tabella e bit dei gruppi.
 pub(crate) fn update_streaming(
     mut gpu: ResMut<FacetGpuMeshes>,
     mut feedback: ResMut<StreamingFeedback>,
     queue: Res<RenderQueue>,
 ) {
+    let start = std::time::Instant::now();
     let gpu = &mut *gpu;
     let (Some(streaming), Some(buffers)) = (gpu.streaming.as_mut(), gpu.buffers.as_ref()) else {
         feedback.0.clear();
@@ -648,33 +708,27 @@ pub(crate) fn update_streaming(
     };
     // Le richieste si azzerano a ogni frame; l'uso resta (è un timbro di frame).
     queue.write_buffer(&buffers.requests, 0, bytemuck::bytes_of(&0u32));
-    let Some(latest) = feedback.0.pop() else { return };
-    feedback.0.clear();
-    let words: Vec<u32> = latest.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect();
     let request_words = 1 + 3 * REQUEST_CAPACITY as usize;
-    if words.len() < request_words {
-        return;
-    }
-    let (requests, usage) = words.split_at(request_words);
-    let installed = streaming.update(requests, usage);
-    let changed = !installed.is_empty() || streaming.stats.evicted > 0;
-    let mut failed = Vec::new();
-    for page in installed {
-        match streaming.upload(page) {
-            Ok((word, data)) => queue.write_buffer(&buffers.pages, word as u64 * 4, bytemuck::cast_slice(&data)),
-            Err(error) => {
-                warn!("Facet: lettura della pagina {} della mesh {} fallita: {error}", page.1, page.0);
-                failed.push(page);
-            }
+    match feedback.0.pop() {
+        Some(latest) if latest.len() >= request_words * 4 => {
+            feedback.0.clear();
+            let words: Vec<u32> = bytemuck::pod_collect_to_vec::<u8, u32>(&latest);
+            let (requests, usage) = words.split_at(request_words);
+            streaming.update(requests, usage);
+        }
+        _ => {
+            feedback.0.clear();
+            streaming.poll();
         }
     }
-    for page in failed {
-        streaming.fail(page);
+    for (word, data) in streaming.take_uploads() {
+        queue.write_buffer(&buffers.pages, word as u64 * 4, bytemuck::cast_slice(&data));
     }
-    if changed {
+    if streaming.take_changed() {
         queue.write_buffer(&buffers.page_table, 0, bytemuck::cast_slice(&streaming.page_table));
         queue.write_buffer(&buffers.group_bits, 0, bytemuck::cast_slice(&streaming.group_bits));
     }
+    streaming.worst_frame = streaming.worst_frame.max(start.elapsed());
 }
 
 // ---------------------------------------------------------------------------
@@ -699,7 +753,9 @@ struct GpuOcclusion {
     pass_index: u32,
     levels: u32,
     frustum_planes: u32,
-    _pad: [u32; 2],
+    /// Soglia del prefetch in pixel (0 = spento), vedi `cull.wesl`.
+    prefetch_threshold: f32,
+    _pad: u32,
     lod_camera: [f32; 4],
 }
 
@@ -769,6 +825,9 @@ struct ViewBuffers {
     frame: u64,
     /// Vista del frame precedente, con cui è stata costruita la piramide precedente.
     previous_clip_from_world: Option<Mat4>,
+    /// Vista (senza jitter) del frame precedente per i motion vector: a
+    /// differenza di quella sopra non si azzera quando cambia la piramide.
+    motion_clip_from_world: Option<Mat4>,
 }
 
 impl ViewBuffers {
@@ -805,6 +864,7 @@ impl ViewBuffers {
             hzb: None,
             frame: 0,
             previous_clip_from_world: None,
+            motion_clip_from_world: None,
         }
     }
 }
@@ -815,6 +875,8 @@ pub(crate) struct FacetViewBufferCache(HashMap<Entity, ViewBuffers>);
 #[derive(Component)]
 pub(crate) struct FacetViewResources {
     instances: Buffer,
+    /// `clip_from_local` del frame precedente per istanza (motion vector).
+    previous_instances: Buffer,
     instance_count: u32,
     visbuffer: CachedTexture,
     overdraw: CachedTexture,
@@ -880,11 +942,13 @@ pub(crate) fn prepare_views(
     mut cache: ResMut<FacetViewBufferCache>,
     cpu_cut: Res<CpuCut>,
     no_occlusion: Res<NoOcclusion>,
+    prefetch: Res<Prefetch>,
     mut stats: ResMut<FacetStats>,
     mut materials: ResMut<super::material::FacetMaterials>,
 ) {
     let mut frame_stats = FacetStats::default();
     let mut gpu_instances = Vec::new();
+    let mut previous_world = Vec::new();
     materials.clear();
     let mut resolved = Vec::new();
     for instance in &instances.0 {
@@ -894,6 +958,7 @@ pub(crate) fn prepare_views(
             continue;
         }
         resolved.push((gpu_instances.len() as u32, mesh, instance.world_from_local, &instance.layers));
+        previous_world.push(Mat4::from(instance.previous_world_from_local));
         gpu_instances.push(GpuInstance {
             world_from_local: Mat4::from(instance.world_from_local).to_cols_array_2d(),
             local_from_world: Mat4::from(instance.world_from_local.inverse()).to_cols_array_2d(),
@@ -908,10 +973,12 @@ pub(crate) fn prepare_views(
         let view_layers = view_layers.cloned().unwrap_or_default();
         let mut view_instances = Vec::new();
         let mut view_resolved = Vec::new();
+        let mut view_previous = Vec::new();
         for &(index, mesh, world_from_local, layers) in &resolved {
             if layers.intersects(&view_layers) {
                 view_resolved.push((view_instances.len() as u32, mesh, world_from_local));
                 view_instances.push(gpu_instances[index as usize]);
+                view_previous.push(previous_world[index as usize]);
             }
         }
         if msaa.is_some_and(|m| m.samples() > 1) || view_resolved.is_empty() || gpu.buffers.is_none() {
@@ -979,7 +1046,8 @@ pub(crate) fn prepare_views(
             pass_index,
             levels: hzb.levels,
             frustum_planes: 5,
-            _pad: [0; 2],
+            prefetch_threshold: prefetch.threshold(),
+            _pad: 0,
             lod_camera,
         };
         let enabled = !no_occlusion.0 && !cpu_cut.0;
@@ -993,6 +1061,16 @@ pub(crate) fn prepare_views(
         let hzb_levels = (0..hzb.levels).map(|l| hzb.level_size(l)).collect();
         buffers.previous_clip_from_world = Some(clip_from_world);
         buffers.frame += 1;
+        // Motion vector: clip del frame precedente per ogni istanza, dalla
+        // vista e dalla trasformazione precedenti (senza jitter, come Bevy).
+        let motion_clip = buffers.motion_clip_from_world.replace(clip_from_world).unwrap_or(clip_from_world);
+        let previous_clip_from_local: Vec<[[f32; 4]; 4]> =
+            view_previous.iter().map(|world| (motion_clip * *world).to_cols_array_2d()).collect();
+        let previous_instances = device.create_buffer_with_data(&BufferInitDescriptor {
+            label: Some("facet_previous_instances"),
+            contents: bytemuck::cast_slice(&previous_clip_from_local),
+            usage: BufferUsages::STORAGE,
+        });
 
         let instances = device.create_buffer_with_data(&BufferInitDescriptor {
             label: Some("facet_instances"),
@@ -1021,6 +1099,7 @@ pub(crate) fn prepare_views(
         let material_depth = texture("facet_material_depth", MATERIAL_DEPTH_FORMAT, TextureUsages::RENDER_ATTACHMENT);
         commands.entity(entity).insert(FacetViewResources {
             instances,
+            previous_instances,
             instance_count: view_instances.len() as u32,
             visbuffer,
             overdraw,
@@ -1091,6 +1170,7 @@ pub(crate) fn prepare_bind_groups(
                 (6, &resources.visbuffer.default_view),
                 (18, &resources.overdraw.default_view),
                 (20, buffers.args[0].as_entire_binding()),
+                (29, resources.previous_instances.as_entire_binding()),
             )),
         );
         let clear = device.create_bind_group(
@@ -1190,7 +1270,7 @@ struct Pipelines<'a> {
     hzb_next: &'a ComputePipeline,
     resolve_depth: &'a RenderPipeline,
     resolve_material: &'a RenderPipeline,
-    material: &'a RenderPipeline,
+    material: [&'a RenderPipeline; 4],
 }
 
 impl<'a> Pipelines<'a> {
@@ -1212,7 +1292,12 @@ impl<'a> Pipelines<'a> {
             hzb_next: compute(pipelines.hzb_next)?,
             resolve_depth: cache.get_render_pipeline(pipelines.resolve_depth)?,
             resolve_material: cache.get_render_pipeline(pipelines.resolve_material)?,
-            material: cache.get_render_pipeline(pipelines.material)?,
+            material: [
+                cache.get_render_pipeline(pipelines.material[0])?,
+                cache.get_render_pipeline(pipelines.material[1])?,
+                cache.get_render_pipeline(pipelines.material[2])?,
+                cache.get_render_pipeline(pipelines.material[3])?,
+            ],
         })
     }
 }
@@ -1260,6 +1345,7 @@ pub(crate) fn main_pass<const DEFERRED: bool>(
     let (camera, target, depth, view_offset, res, groups, prepass) = view.into_inner();
     let Some(pipelines) = pipelines else { return };
     let Some(p) = Pipelines::get(&pipelines, &pipeline_cache, res.format) else { return };
+    let Some(alpha) = materials.alpha.as_ref() else { return };
     let offset = view_offset.offset;
     let gbuffer = prepass.and_then(|t| Some((t.deferred.as_ref()?, t.deferred_lighting_pass_id.as_ref()?, t)));
     if gbuffer.is_some() != DEFERRED {
@@ -1307,7 +1393,7 @@ pub(crate) fn main_pass<const DEFERRED: bool>(
         pass.set_bind_group(0, &groups.clear, &[]);
         pass.dispatch_workgroups(res.size.x.div_ceil(16), res.size.y.div_ceil(16), 1);
     }
-    raster(&mut ctx, &p, res, &groups.raster[0], offset, overdraw, 0);
+    raster(&mut ctx, &p, res, &groups.raster[0], alpha, offset, overdraw, 0);
 
     // Passata 2: piramide della profondità attuale (Bevy + passata 1), poi si
     // ritesta ciò che la passata 1 ha rimandato.
@@ -1334,13 +1420,13 @@ pub(crate) fn main_pass<const DEFERRED: bool>(
             pass.dispatch_workgroups(1, 1, 1);
         });
         sync(&mut ctx, 1);
-        raster(&mut ctx, &p, res, &groups.raster[1], offset, overdraw, 1);
+        raster(&mut ctx, &p, res, &groups.raster[1], alpha, offset, overdraw, 1);
     }
 
     match gbuffer {
         None => resolve_color(&mut ctx, &p, camera, target, depth, groups, offset, debug.mode()),
         Some((deferred, lighting_pass_id, prepass)) => {
-            resolve_gbuffer(&mut ctx, &p, camera, depth, res, groups, offset, &materials, deferred, lighting_pass_id);
+            resolve_gbuffer(&mut ctx, &p, camera, depth, res, groups, offset, &materials, deferred, lighting_pass_id, prepass);
             // Bevy copia la depth della vista in quella del prepass dopo il suo
             // prepass deferred: la luce deferred legge quella, quindi la
             // ricopiamo con dentro Facet.
@@ -1385,6 +1471,7 @@ fn raster(
     p: &Pipelines,
     res: &FacetViewResources,
     bind_group: &BindGroup,
+    alpha: &BindGroup,
     view_offset: u32,
     overdraw: u32,
     pass_index: usize,
@@ -1396,6 +1483,7 @@ fn raster(
         pass.set_pipeline(p.raster_software);
         pass.set_immediates(0, bytemuck::bytes_of(&[0u32, overdraw]));
         pass.set_bind_group(0, bind_group, &[view_offset]);
+        pass.set_bind_group(1, alpha, &[]);
         pass.dispatch_workgroups_indirect(&res.indirect[pass_index], ARGS_SOFTWARE as u64 * 4);
     }
     let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
@@ -1414,6 +1502,7 @@ fn raster(
     pass.set_render_pipeline(p.raster);
     pass.set_immediates(0, bytemuck::bytes_of(&[0u32, overdraw]));
     pass.set_bind_group(0, bind_group, &[view_offset]);
+    pass.set_bind_group(1, alpha, &[]);
     pass.draw_indirect(&res.indirect[pass_index], ARGS_DRAW as u64 * 4);
 }
 
@@ -1539,7 +1628,7 @@ pub(crate) fn read_counters(
     mut counters: ResMut<FacetCounters>,
     log: Res<super::plugin::LogCounters>,
     mut feedback: ResMut<StreamingFeedback>,
-    gpu: Res<FacetGpuMeshes>,
+    mut gpu: ResMut<FacetGpuMeshes>,
     frame_stats: Res<FacetStats>,
     cache: Res<FacetViewBufferCache>,
     mut last_log: Local<Option<std::time::Instant>>,
@@ -1569,10 +1658,22 @@ pub(crate) fn read_counters(
             c.overflow
         );
         info!("Facet: {} viste, {} con buffer di vista", frame_stats.views, cache.0.len());
-        if let Some(s) = gpu.streaming.as_ref().map(|s| s.stats) {
+        if let Some(streaming) = gpu.streaming.as_mut() {
+            let s = streaming.stats;
+            let worst = std::mem::take(&mut streaming.worst_frame);
             info!(
-                "Facet streaming: pool {}/{} slot, richieste {}, installate {}, liberate {}, senza posto {}",
-                s.resident_slots, s.pool_slots, s.requested, s.installed, s.evicted, s.starved
+                "Facet streaming: pool {}/{} slot, richieste {}, installate {}, liberate {}, senza posto {}, in lettura {}, prefetch {}/{}, peggior frame {:.2} ms, mancate in totale {}",
+                s.resident_slots,
+                s.pool_slots,
+                s.requested,
+                s.installed,
+                s.evicted,
+                s.starved,
+                s.loading,
+                s.prefetched,
+                s.prefetch_requested,
+                worst.as_secs_f64() * 1000.0,
+                streaming.missed_total
             );
         }
     }
@@ -1581,6 +1682,10 @@ pub(crate) fn read_counters(
 impl FacetPipelines {
     pub(crate) fn material_layout(&self) -> &BindGroupLayoutDescriptor {
         &self.material_layout
+    }
+
+    pub(crate) fn alpha_layout(&self) -> &BindGroupLayoutDescriptor {
+        &self.alpha_layout
     }
 }
 
@@ -1628,6 +1733,7 @@ fn resolve_gbuffer(
     materials: &super::material::FacetMaterials,
     deferred: &bevy::render::texture::ColorAttachment,
     lighting_pass_id: &bevy::render::texture::ColorAttachment,
+    prepass: &ViewPrepassTextures,
 ) {
     let viewport = camera.viewport.as_ref();
     {
@@ -1666,9 +1772,14 @@ fn resolve_gbuffer(
         pass.set_bind_group(0, &groups.deferred, &[view_offset]);
         pass.draw(0..3, 0..1);
     }
+    // Normale e motion vector del prepass, se la vista li ha: servono a
+    // TAA, SSAO e agli altri effetti che li leggono anche sui pixel di Facet.
+    let normal = prepass.normal.as_ref().map(|t| t.get_attachment());
+    let motion = prepass.motion_vectors.as_ref().map(|t| t.get_attachment());
+    let variant = normal.is_some() as usize | (motion.is_some() as usize) << 1;
     let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
         label: Some("facet_materials"),
-        color_attachments: &[Some(deferred.get_attachment()), Some(lighting_pass_id.get_attachment())],
+        color_attachments: &[Some(deferred.get_attachment()), Some(lighting_pass_id.get_attachment()), normal, motion],
         depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
             view: &res.material_depth.default_view,
             depth_ops: Some(Operations { load: LoadOp::Load, store: StoreOp::Discard }),
@@ -1681,7 +1792,7 @@ fn resolve_gbuffer(
     if let Some(viewport) = viewport {
         pass.set_camera_viewport(viewport);
     }
-    pass.set_render_pipeline(p.material);
+    pass.set_render_pipeline(p.material[variant]);
     pass.set_bind_group(0, &groups.resolve, &[view_offset]);
     for (index, bind_group) in materials.bind_groups.iter().enumerate() {
         pass.set_immediates(0, bytemuck::bytes_of(&[index as u32, 0u32]));
@@ -1790,7 +1901,9 @@ pub(crate) fn prepare_shadow_bind_groups(
                 pass_index: 1,
                 levels: 1,
                 frustum_planes: 4,
-                _pad: [0; 2],
+                // Le ombre usano il LOD della camera: le pagine le chiede già lei.
+                prefetch_threshold: 0.0,
+                _pad: 0,
                 lod_camera: lod_camera(view),
             }),
             usage: BufferUsages::STORAGE,
@@ -1849,10 +1962,11 @@ pub(crate) fn shadow_pass(
     pipeline_cache: Res<PipelineCache>,
     gpu: Res<FacetGpuMeshes>,
     shadow: Option<Res<FacetShadowBuffers>>,
+    materials: Res<super::material::FacetMaterials>,
     mut ctx: RenderContext,
 ) {
     let (view_lights, res, groups) = view.into_inner();
-    let (Some(pipelines), Some(shadow)) = (pipelines, shadow) else { return };
+    let (Some(pipelines), Some(shadow), Some(alpha)) = (pipelines, shadow, materials.alpha.as_ref()) else { return };
     let Some(p) = Pipelines::get(&pipelines, &pipeline_cache, res.format) else { return };
     let (Some(perspective), Some(orthographic)) = (
         pipeline_cache.get_render_pipeline(pipelines.shadow[0]),
@@ -1901,6 +2015,7 @@ pub(crate) fn shadow_pass(
         pass.set_render_pipeline(if orthographic_view { orthographic } else { perspective });
         pass.set_immediates(0, bytemuck::bytes_of(&[0u32, 0u32]));
         pass.set_bind_group(0, &groups.raster, &[offset]);
+        pass.set_bind_group(1, alpha, &[]);
         pass.draw_indirect(&b.indirect[0], ARGS_DRAW as u64 * 4);
     }
     ctx.command_encoder().pop_debug_group();
