@@ -109,9 +109,84 @@ opzioni si impostano nel sidecar `.oxmeta` (`[patina] cards`, `[patina] sdf_reso
 Il gioco li carica come asset accanto alla mesh. Una mesh senza dati Patina non entra nella scena
 proxy, e nella vista di copertura risulta "assente" (R09-33).
 
+### Mesh di prova ad alto numero di poligoni
+
+Oltre a Sponza, si usano i Megascans di `A:\FabLibraryCache\`: 107 glTF con i loro `.bin`, in
+cartelle per GUID, ~42 GB.
+
+- I file in `A:` **non si modificano**. Quelli che servono si copiano nel progetto di prova
+  `N:\OxideProjects\PatinaTest` (`Content/Megascans/…`) e si importano con `oxide import`.
+- Selezione iniziale, per coprire i casi della spec:
+  - superfici e rocce grandi (`beach_cliff`, `rocky_sand`): card multiple, distance field di mesh
+    grandi, contatto con il terreno;
+  - vegetazione a maschera alfa e a doppia faccia (`desert_cotton`, il `.bin` più grande, ~46 MB;
+    `cotton_grass`, `aloe_vera`): regola delle card per le mesh a doppia faccia (R02-06), trace con
+    trasparenza dithered (R05-07), probe del foliage (R07-04);
+  - oggetti piccoli e fitti: culling per raggio minimo (R05-05).
+- Altri asset scaricati dalla rete con Chrome solo se manca un caso, chiedendo prima all'utente per
+  ogni download.
+- `games/patina_test` carica sia le scene sintetiche (Cornell box, corridoio, emissivi) sia una scena
+  Megascans con scogliera, vegetazione e oggetti sparsi, con una camera a percorso fisso per il bench.
+
+## Visualizer (obbligatori, uno o più per fase)
+
+Sono modi di vista dell'editor che mostrano i buffer intermedi, sul modello delle visualizzazioni di
+Lumen nel viewport di Unreal. Si possono scegliere:
+- dal menu di vista del viewport, nella sezione "Patina";
+- dalla control API, con `viewport.view_mode` `{ "mode": "patina.<nome>" }`;
+- dal gioco, con il metodo BRP `oxide.view.set_mode`.
+
+**Regola**: ogni fase F1–F7 si considera chiusa solo se i suoi visualizer funzionano dall'editor e
+dalla control API. Non si lasciano in fondo.
+
+**Infrastruttura (F0)**:
+- `ViewMode` in `oxide_protocol` acquisisce una variante `Visualize(Visualization)`.
+  `Visualization` è un enum `Copy` condiviso con Facet, con nomi serde stabili (`patina.surface_cache.albedo`,
+  `facet.clusters`, …).
+- `PROTOCOL_VERSION` va incrementato una volta sola, insieme a Facet.
+- Il menu del viewport si costruisce dall'elenco che il gioco dichiara (`oxide.view.modes`), così un
+  modo nuovo non richiede codice nell'editor.
+- Lato render, un nodo di visualizzazione dopo il composite sostituisce l'immagine con il buffer scelto
+  e una legenda (nome, scala, unità).
+- Ci sono anche:
+  - **Patina Overview**: griglia 3×2 con scena proxy, copertura, luce diretta, luce indiretta, gather
+    e riflessioni, come la "Lumen Overview";
+  - **split screen** per i confronti A/B: con/senza Patina, SDF/hardware RT.
+- I testi della UI in inglese passano per l'i18n dell'editor.
+
+| Fase | Visualizer (id `patina.*`) | Cosa mostra |
+|---|---|---|
+| F1 | `mesh_sdf` | Raggi primari contro le sole mesh SDF: normali e passi di sphere tracing (heatmap) |
+| F1 | `global_sdf` | Raggi primari contro il global SDF: normali, clipmap colpita per colore, passi |
+| F1 | `sdf_cull_grid` | Oggetti per cella del cull grid (heatmap) |
+| F2 | `card_placement` | Le card di ogni mesh come riquadri colorati per direzione, sovrapposti alla scena |
+| F2 | `surface_cache.albedo` / `.normal` / `.emissive` / `.depth` | La scena proxy (raggi primari tracciati) ombreggiata da un solo canale della cache (R09-32) |
+| F2 | `surface_cache.coverage` | Rosa: hit senza campione valido; giallo: oggetto assente dalla cache (R09-33) |
+| F2 | `surface_cache.resolution` | Livello di risoluzione della pagina campionata |
+| F2 | `surface_cache.feedback` | Pagine usate di recente e pagine ad alta risoluzione richieste dal feedback |
+| F2 | `surface_cache.atlas` | L'atlas fisico 2D in sovrimpressione, a scelta per canale |
+| F3 | `surface_cache.direct` / `.indirect` / `.final` | Luce diretta, radiosity e luce finale della cache sulla scena proxy |
+| F3 | `surface_cache.updates` | Heatmap delle pagine aggiornate questo frame, diretta e indiretta (budget) |
+| F3 | `scene` | La "Lumen Scene": luce finale della cache, cioè quello che vedono i raggi |
+| F4 | `screen_probes` | Posizioni dei probe uniformi e adattivi, colorati per tipo e validità |
+| F4 | `screen_probe_radiance` | Radianza ottaedrica dei probe a griglia (atlas) |
+| F4 | `trace_stage` | Quale tracer ha risolto il raggio: schermo, mesh SDF, global SDF, cache, cielo |
+| F4 | `indirect_diffuse` | Solo la luce indiretta diffusa, prima del composite |
+| F4 | `short_range_ao` | AO a corto raggio e bent normal |
+| F4 | `screen_trace` | Esito degli screen trace: hit, incerto, mancato |
+| F5 | `radiance_cache` | Sfere dei probe della radiance cache con la loro radianza, colore per clipmap |
+| F5 | `radiance_cache.atlas` | L'atlas dei probe e l'occupazione dell'allocatore |
+| F6 | `reflections` | Solo le riflessioni tracciate, prima del composite |
+| F6 | `reflection_rays` | Pixel con raggi dedicati contro speculare ruvida del gather (soglia di roughness) |
+| F6 | `reflections.denoiser` | Ingresso grezzo, dopo il resolve, dopo il temporale, dopo lo spaziale |
+| F7 | `rt_compare` | Split screen SDF / hardware RT sulla stessa vista, più la differenza assoluta |
+| F7 | `world_cache` | Celle della world cache colorate per livello, con la loro radianza |
+
 ## Fasi
 
-Ogni fase finisce con un commit verificabile e una nota in `docs/patina.md`. Dove serve un confronto
+Ogni fase finisce con un commit verificabile e una nota in `docs/patina.md`. Fa parte del "fatto" di
+ogni fase anche questo: i visualizer della fase, elencati nella tabella sopra, funzionano dal menu e da
+`viewport.view_mode`, e i loro screenshot su Sponza e sulla scena Megascans vanno nella nota. Dove serve un confronto
 visivo, il banco di prova è Sponza (`games/sponza`, varianti 1–3, `--bench`) più una scena di test
 nuova, `games/patina_test`: Cornell box, corridoio con luce indiretta, emissivo, oggetti in movimento.
 
@@ -122,12 +197,15 @@ nuova, `games/patina_test`: Cornell box, corridoio con luce indiretta, emissivo,
 - Feature `render` in `OxidePlugins`.
 - Camera deferred in Sponza e in `patina_test`.
 - Pre-esposizione e formato del lighting; diagnostica GPU per passata (timestamp query di Bevy).
-- Nuovi `ViewMode` di debug in `oxide_protocol`, quindi `PROTOCOL_VERSION` + 1.
+- Infrastruttura dei visualizer (vedi sopra): `ViewMode::Visualize`, elenco dei modi dichiarato dal
+  gioco, menu "Patina" nel viewport, nodo di visualizzazione, Overview e split screen.
+- Progetto di prova `N:\OxideProjects\PatinaTest` con i Megascans copiati da `A:` e importati.
 
 **Fatto quando**:
 - Sponza in deferred è uguale a prima a occhio;
-- il bench registra il riferimento di FPS e ms;
-- dall'editor si cambia una vista di debug.
+- il bench registra il riferimento di FPS e ms, anche sulla scena Megascans;
+- un visualizer di prova (le normali del G-buffer) si sceglie dal menu e con
+  `viewport.view_mode`.
 
 Requisiti: R01-01, R01-08, R01-09 (bind group con ripieghi neri o vuoti), R01-25.
 
@@ -302,8 +380,11 @@ Se si sfora, si toccano queste leve, in questo ordine:
   istogramma, unità).
 - `sponza.exe --bench` con e senza Patina: FPS e ms per passata, nella tabella di `docs/patina.md`.
 - `games/patina_test`: screenshot di riferimento per scena, confrontati a occhio a ogni fase.
-- Viste di debug dall'editor (`oxide editor`, porta di controllo propria per non disturbare altre
-  sessioni) e controllo dei tunable via BRP.
+- Visualizer dall'editor via control API: `oxide editor`, con una porta di controllo propria per non
+  disturbare altre sessioni, `viewport.view_mode` per ogni modo della fase, screenshot. I tunable si
+  controllano via BRP.
+- Scena Megascans di `games/patina_test` (progetto `N:\OxideProjects\PatinaTest`) con la camera a
+  percorso fisso, nel bench accanto a Sponza.
 - Senza RT: su questa macchina (RTX 4080) il percorso F0–F6 non usa ray query per costruzione. Si
   verifica anche facendo partire `patina_test` senza le feature RT di wgpu.
 
