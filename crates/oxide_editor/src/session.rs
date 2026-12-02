@@ -44,17 +44,32 @@ pub enum GameState {
 impl GameState {
     pub fn label(&self) -> SharedString {
         match self {
-            Self::NotStarted => tr("Game not started"),
+            Self::NotStarted => tr("Game: not started"),
             Self::Building(step) if step.is_empty() => tr("Building game…"),
             Self::Building(step) => trf("Building game: {step}", &[("step", step)]).into(),
             Self::WaitingForAssets => tr("Waiting for the asset import…"),
             Self::Starting => tr("Starting game…"),
-            Self::Connected => tr("Connected"),
+            Self::Connected => tr("Game: running"),
             Self::Incompatible(version) => {
                 trf("Incompatible protocol: editor {editor}, game {game}", &[("editor", &PROTOCOL_VERSION), ("game", version)]).into()
             }
             Self::Exited(reason) => trf("Game exited: {reason}", &[("reason", reason)]).into(),
             Self::Failed(reason) => trf("Error: {reason}", &[("reason", reason)]).into(),
+        }
+    }
+
+    /// Spiegazione per il tooltip della barra di stato.
+    pub fn explanation(&self) -> SharedString {
+        match self {
+            Self::Connected => tr(
+                "The game runs in its own process and the editor is connected to it: the viewport shows the game's window, and the Outliner and Details read and edit its world.",
+            ),
+            Self::NotStarted => tr("The game process has not been started yet."),
+            Self::Building(_) => tr("The project's game is being compiled with cargo; the viewport appears when it starts."),
+            Self::WaitingForAssets => tr("The game is built and waits for the first asset import to finish."),
+            Self::Starting => tr("The game process is starting; the editor connects to it as soon as it answers."),
+            Self::Incompatible(_) => tr("The game answers but speaks another version of the editor protocol: rebuild the game."),
+            Self::Exited(_) | Self::Failed(_) => tr("The game is not running: use Game › Restart Game. Details in the Output Log."),
         }
     }
 
@@ -558,8 +573,9 @@ impl Session {
     pub fn refresh_entities(&mut self, cx: &mut Context<Self>) {
         let Some(client) = self.client.clone() else { return };
         let generation = self.generation;
+        let detect = crate::icons::detection_types(self.schema.component_paths());
         cx.spawn(async move |this, cx| {
-            let result = cx.background_executor().spawn(async move { client.list_entities() }).await;
+            let result = cx.background_executor().spawn(async move { client.list_entities(&detect) }).await;
             this.update(cx, |this, cx| {
                 if this.generation != generation {
                     return;
@@ -727,6 +743,11 @@ impl Session {
     pub fn clear_log(&mut self, cx: &mut Context<Self>) {
         self.log.clear();
         cx.notify();
+    }
+
+    /// Porta del protocollo remoto del gioco, se il processo è partito.
+    pub fn game_port(&self) -> Option<u16> {
+        self.game.as_ref().map(|game| game.brp_port)
     }
 
     /// Il client BRP del gioco attuale, se il processo è partito.

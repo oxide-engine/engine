@@ -236,6 +236,7 @@ impl EditorWindow {
     fn render_menu_list(&mut self, entries: Vec<MenuEntry>, cx: &mut Context<Self>) -> AnyElement {
         let mut list = div()
             .id("menu-list")
+            .relative()
             .occlude()
             .min_w(px(220.))
             .py_1()
@@ -245,7 +246,15 @@ impl EditorWindow {
             .rounded(px(4.))
             .shadow_lg()
             .text_sm()
-            .on_mouse_down_out(cx.listener(|this, _, window, cx| this.set_menu(None, window, cx)));
+            .on_mouse_down_out(cx.listener(|this, _, window, cx| this.set_menu(None, window, cx)))
+            // Si misura il menu: il gioco sotto viene ritagliato solo lì.
+            .child(
+                gpui::canvas(|bounds, window, cx| Workspace::note_popup_bounds(window, bounds, cx), |_, _, _, _| {})
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+            );
         for (index, entry) in entries.into_iter().enumerate() {
             list = list.child(match entry {
                 MenuEntry::Separator => div().my_1().h(px(1.)).bg(rgb(0x3a3a3a)).into_any_element(),
@@ -297,7 +306,6 @@ impl EditorWindow {
             Some(open) => format!("{} — {scene}", open.project.name()),
             None => scene,
         };
-        let game = state.state.label();
         div()
             .flex()
             .flex_shrink_0()
@@ -326,8 +334,7 @@ impl EditorWindow {
                             .items_end()
                             .h(px(titlebar::ROW_HEIGHT))
                             .child(titlebar::document_tab(scene))
-                            .child(titlebar::drag_area("header-drag-bottom"))
-                            .child(div().px_3().text_xs().text_color(rgb(ui::TEXT_DIM)).child(game)),
+                            .child(titlebar::drag_area("header-drag-bottom")),
                     ),
             )
     }
@@ -376,12 +383,10 @@ impl EditorWindow {
             .border_color(rgb(ui::BORDER))
             .text_xs()
             .text_color(rgb(ui::TEXT_DIM))
-            .child(div().size(px(8.)).rounded_full().bg(rgb(color)))
-            .child(state.state.label())
+            .child(game_status(cx, color))
             .child(div().text_color(rgb(ui::TEXT)).child(selection))
             .child(div().flex_1())
             .child(scene)
-            .child(if state.paused { tr("Simulation paused") } else { tr("Simulation running") })
             .child(output_log_button(cx))
     }
 
@@ -593,6 +598,48 @@ fn output_log_button(cx: &App) -> impl IntoElement {
                 .build(window, cx)
         })
         .on_click(|event, _, cx| OutputDrawer::on_button_click(event.click_count(), cx))
+}
+
+/// Lo stato del gioco, in un posto solo: "Game: running · editing" (o
+/// "· playing", "· paused") con un tooltip che spiega che cosa vuol dire.
+fn game_status(cx: &App, color: u32) -> impl IntoElement {
+    let state = Session::global(cx).read(cx);
+    let mut label = state.state.label().to_string();
+    if state.state.is_connected() {
+        let mode = match (state.playing, state.paused) {
+            (false, _) => tr("editing"),
+            (true, false) => tr("playing"),
+            (true, true) => tr("play paused"),
+        };
+        label = format!("{label} · {mode}");
+    }
+    let mut detail = state.state.explanation().to_string();
+    if state.state.is_connected() {
+        let mode = if state.playing {
+            tr("Play-In-Editor is running: the game's own camera and simulation are active.")
+        } else {
+            tr("Editing: the simulation is stopped and the viewport uses the editor camera (hold the right mouse button to fly).")
+        };
+        detail = format!("{detail}
+
+{mode}");
+        if let Some(port) = state.game_port() {
+            detail = format!("{detail}
+{}", trf("Remote protocol on 127.0.0.1:{port}", &[("port", &port)]));
+        }
+    }
+    let detail: SharedString = detail.into();
+    div()
+        .id("status-game")
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_1()
+        .rounded(px(3.))
+        .hover(|this| this.bg(rgb(0x2a2a2a)))
+        .child(div().size(px(8.)).rounded_full().bg(rgb(color)))
+        .child(div().text_color(rgb(ui::TEXT)).child(label))
+        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(detail.clone()).build(window, cx))
 }
 
 /// `ctrl-shift-d` → `Ctrl+Shift+D`, come si scrive nei menu di Windows.

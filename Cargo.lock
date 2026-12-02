@@ -7955,6 +7955,7 @@ dependencies = [
  "anyhow",
  "gpui-base",
  "gpui-component",
+ "gpui-kit-assets",
  "gpui-pre",
  "gpui-pre-platform",
  "image",

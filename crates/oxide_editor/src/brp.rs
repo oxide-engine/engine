@@ -32,6 +32,8 @@ pub struct EntityRow {
     pub id: u64,
     pub name: Option<String>,
     pub parent: Option<u64>,
+    /// I tipi riconosciuti fra i componenti dell'entità (per l'icona).
+    pub kinds: Vec<crate::icons::EntityIcon>,
 }
 
 /// I componenti di un'entità, come li serve il BRP.
@@ -112,16 +114,32 @@ impl BrpClient {
     }
 
     /// Le entità della scena (con un `Transform`, escluse quelle dell'editor).
-    pub fn list_entities(&self) -> Result<Vec<EntityRow>> {
+    /// Le entità della scena. `detect` sono i componenti (con il percorso
+    /// completo dallo schema) che danno l'icona dell'Outliner.
+    pub fn list_entities(&self, detect: &[(crate::icons::EntityIcon, String)]) -> Result<Vec<EntityRow>> {
+        let has: Vec<&str> = detect.iter().map(|(_, path)| path.as_str()).collect();
         let result = self.call(
             "world.query",
             Some(json!({
-                "data": { "option": [NAME, CHILD_OF] },
+                "data": { "option": [NAME, CHILD_OF], "has": has },
                 "filter": { "with": [TRANSFORM], "without": [EDITOR_ONLY, ASSET_PART] },
             })),
         )?;
         let rows = result.as_array().context("world.query: risposta inattesa")?;
-        let mut entities: Vec<EntityRow> = rows.iter().filter_map(parse_row).collect();
+        let mut entities: Vec<EntityRow> = rows
+            .iter()
+            .filter_map(|row| {
+                let mut entity = parse_row(row)?;
+                if let Some(flags) = row.get("has").and_then(Value::as_object) {
+                    entity.kinds = detect
+                        .iter()
+                        .filter(|(_, path)| flags.get(path).and_then(Value::as_bool) == Some(true))
+                        .map(|(kind, _)| *kind)
+                        .collect();
+                }
+                Some(entity)
+            })
+            .collect();
         entities.sort_by_key(|row| row.id);
         Ok(entities)
     }
@@ -186,7 +204,7 @@ fn parse_row(row: &Value) -> Option<EntityRow> {
         _ => None,
     };
     let parent = components.get(CHILD_OF).and_then(Value::as_u64);
-    Some(EntityRow { id, name, parent })
+    Some(EntityRow { id, name, parent, kinds: Vec::new() })
 }
 
 /// Etichetta di un'entità senza nome, nel formato di Bevy (`indice v generazione`).
@@ -210,11 +228,11 @@ mod tests {
         });
         assert_eq!(
             parse_row(&named),
-            Some(EntityRow { id: 7, name: Some("Cube".into()), parent: Some(3) })
+            Some(EntityRow { id: 7, name: Some("Cube".into()), parent: Some(3), kinds: Vec::new() })
         );
 
         let unnamed = json!({ "entity": 9, "components": {} });
-        assert_eq!(parse_row(&unnamed), Some(EntityRow { id: 9, name: None, parent: None }));
+        assert_eq!(parse_row(&unnamed), Some(EntityRow { id: 9, name: None, parent: None, kinds: Vec::new() }));
     }
 
     #[test]
