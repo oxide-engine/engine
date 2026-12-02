@@ -2,7 +2,7 @@
 
 import package::patina::shaders::radiance_cache_common::{
     CacheParams, ProbeRecord, RC_CLIPMAPS, RC_GRID, RC_RES, RC_FINAL_RES, RC_EMPTY, RC_USED,
-    RC_FLAG_ENABLED, RC_SQRT3, rc_grid_position, rc_fade, rc_texel_index, rc_probe_center, rc_probe_t_min,
+    RC_FLAG_ENABLED, RC_SH_STRIDE, RC_PI, RC_SQRT3, rc_grid_position, rc_fade, rc_texel_index, rc_probe_center, rc_probe_t_min,
     rc_atlas_origin, rc_sphere_to_square,
 };
 
@@ -11,6 +11,8 @@ import package::patina::shaders::radiance_cache_common::{
 @group(4) @binding(2) var<storage, read> rc_records: array<ProbeRecord>;
 @group(4) @binding(3) var rc_atlas: texture_2d<f32>;
 @group(4) @binding(4) var rc_sampler: sampler;
+// SH di irradianza e validità per probe (solo l'istanza a irradiance field li scrive).
+@group(4) @binding(5) var<storage, read> rc_probe_sh: array<vec4<f32>>;
 
 // La clipmap più fine che copre il punto (stessa scelta della marcatura, senza
 // dither), o -1 se la cache è spenta o il punto è fuori.
@@ -94,4 +96,48 @@ fn sample_radiance_cache(level: i32, p: vec3<f32>, dir: vec3<f32>) -> vec4<f32> 
         radiance /= total;
     }
     return vec4(radiance, total);
+}
+
+// Irradianza per una normale dagli otto probe attorno al punto (gather a
+// irradiance field, R09-18…21): pesi trilineari × peso di faccia posteriore
+// (wrap al quadrato, come i probe DDGI), probe non validi esclusi, pesi
+// rinormalizzati. `w` = somma dei pesi usati (0 = nessun probe).
+fn sample_radiance_cache_irradiance(level: i32, p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
+    let clipmap = rc_params.clipmaps[u32(level)];
+    let coord = rc_grid_position(clipmap, p) - 0.5;
+    let base = vec3<i32>(floor(coord));
+    let f = coord - floor(coord);
+    // Convoluzione col coseno delle SH L1: π e 2π/3.
+    let cosine = vec4(0.282095 * RC_PI, vec3(0.488603 * 2.0 * RC_PI / 3.0) * vec3(n.y, n.z, n.x));
+    var irradiance = vec3(0.0);
+    var total = 0.0;
+    for (var k = 0u; k < 8u; k++) {
+        let o = vec3<i32>(i32(k & 1u), i32((k >> 1u) & 1u), i32(k >> 2u));
+        let t = base + o;
+        if any(t < vec3(0)) || any(t >= vec3(i32(RC_GRID))) {
+            continue;
+        }
+        let probe = radiance_cache_probe(vec3<u32>(t), u32(level));
+        if probe == RC_EMPTY {
+            continue;
+        }
+        let sh = probe * RC_SH_STRIDE;
+        if rc_probe_sh[sh + 3u].x <= 0.0 {
+            continue;
+        }
+        let w3 = select(1.0 - f, f, o == vec3(1));
+        let to_probe = normalize(rc_probe_center(clipmap, vec3<u32>(t)) - p);
+        let wrap = dot(to_probe, n) * 0.5 + 0.5;
+        let weight = w3.x * w3.y * w3.z * (wrap * wrap + 0.05);
+        if weight <= 0.0 {
+            continue;
+        }
+        let e = vec3(dot(rc_probe_sh[sh], cosine), dot(rc_probe_sh[sh + 1u], cosine), dot(rc_probe_sh[sh + 2u], cosine));
+        irradiance += max(e, vec3(0.0)) * weight;
+        total += weight;
+    }
+    if total > 0.0 {
+        irradiance /= total;
+    }
+    return vec4(irradiance, total);
 }

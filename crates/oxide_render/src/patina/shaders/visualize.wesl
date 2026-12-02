@@ -33,6 +33,7 @@ struct ScreenProbe {
 };
 @group(0) @binding(7) var<storage, read> screen_probes: array<ScreenProbe>;
 @group(0) @binding(8) var reflection_texture: texture_2d<f32>;
+@group(0) @binding(9) var translucency_volume: texture_3d<f32>;
 
 const MODE_OVERVIEW: u32 = 0u;
 const MODE_BASE_COLOR: u32 = 1u;
@@ -64,6 +65,23 @@ const MODE_REFLECTION_RAYS: u32 = 26u;
 const MODE_RADIANCE_CACHE: u32 = 27u;
 const MODE_RADIANCE_CACHE_ATLAS: u32 = 28u;
 const MODE_RT_COMPARE: u32 = 29u;
+const MODE_TRANSLUCENCY_VOLUME: u32 = 30u;
+
+// Il froxel alla profondità visibile (32 px, slice log2(d + 1) · 4), o a 20 m
+// sul cielo: la radianza media del volume.
+fn visualize_translucency_volume(pixel: vec2<i32>) -> vec3<f32> {
+    let grid = vec3<i32>(textureDimensions(translucency_volume));
+    let raw = textureLoad(depth_buffer, pixel, 0);
+    let depth = select(20.0, view.clip_from_view[3][2] / max(raw, 1e-12), raw > 0.0);
+    let slice = clamp(i32(log2(depth + 1.0) * 4.0), 0, grid.z - 1);
+    let froxel = vec3(min(pixel / 32, grid.xy - 1), slice);
+    var color = show_lighting(textureLoad(translucency_volume, froxel, 0).rgb);
+    // Griglia dei froxel.
+    if any(pixel % 32 == vec2(0)) {
+        color = mix(color, vec3(0.2), 0.5);
+    }
+    return color;
+}
 
 // Radiance cache (F5): i probe come sfere con la loro radianza filtrata, o l'atlas.
 fn visualize_radiance_cache(mode: u32, pixel: vec2<i32>) -> vec3<f32> {
@@ -457,6 +475,9 @@ fn visualize_surface_cache(mode: u32, pixel: vec2<i32>) -> vec3<f32> {
 
 fn visualize_mode(mode: u32, pixel: vec2<i32>) -> vec3<f32> {
     // SDF / hardware RT: il gather traccia la metà destra con le ray query.
+    if mode == MODE_TRANSLUCENCY_VOLUME {
+        return visualize_translucency_volume(pixel);
+    }
     if mode == MODE_RT_COMPARE {
         let half = i32(textureDimensions(depth_buffer).x / 2u);
         if abs(pixel.x - half) < 1 {
