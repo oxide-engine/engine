@@ -46,11 +46,24 @@ fn setup(
     let sphere = facets.add(build(testmesh::cube_sphere(256, Vec3::ZERO, 1.0, 0.04), "sfera"));
     let islands = facets.add(build(testmesh::islands(400, 16), "isole"));
 
-    commands.spawn((FacetMesh3d { asset: sphere.clone(), mesh: 0 }, Transform::from_xyz(0.0, 1.0, 0.0), Spin));
+    let gold = materials.add(StandardMaterial {
+        base_color: Color::srgb(1.0, 0.78, 0.34),
+        metallic: 1.0,
+        perceptual_roughness: 0.3,
+        ..default()
+    });
+    let stone = materials.add(StandardMaterial { base_color: Color::srgb(0.55, 0.6, 0.75), perceptual_roughness: 0.8, ..default() });
+    commands.spawn((
+        FacetMesh3d { asset: sphere.clone(), mesh: 0 },
+        MeshMaterial3d(gold),
+        Transform::from_xyz(0.0, 1.0, 0.0),
+        Spin,
+    ));
     for i in 0..6 {
         let x = -7.5 + i as f32 * 3.0;
         commands.spawn((
             FacetMesh3d { asset: sphere.clone(), mesh: 0 },
+            MeshMaterial3d(stone.clone()),
             Transform::from_xyz(x, 0.6, -6.0).with_scale(Vec3::splat(0.6)),
         ));
     }

@@ -6,10 +6,12 @@ use bevy::render::settings::WgpuFeatures;
 use bevy::render::view::prepare_view_targets;
 use bevy::render::{ExtractSchedule, Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::core_pipeline::core_3d::{main_opaque_pass_3d, main_transparent_pass_3d};
+use bevy::core_pipeline::deferred::node::late_deferred_prepass;
+use bevy::core_pipeline::prepass::{DeferredPrepass, DepthPrepass};
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 
 use super::asset::{FacetAsset, FacetLoader, PendingReplacements, replace_gltf_meshes};
-use super::render;
+use super::{material, render};
 
 /// Geometria virtualizzata. Se la GPU non ha le feature richieste Facet si
 /// disattiva con un errore nel log e le mesh restano normali.
@@ -122,6 +124,9 @@ impl Plugin for FacetPlugin {
             .init_resource::<FacetDebugView>()
             .init_resource::<PendingReplacements>()
             .add_systems(Update, (replace_gltf_meshes, render::depth_texture_binding));
+        if std::env::args().any(|a| a == "--facet-deferred") {
+            app.add_systems(Update, deferred_cameras);
+        }
         if let Some(view) = arg_value("--facet-view").and_then(|name| FacetDebugView::from_name(&name)) {
             app.insert_resource(view);
         }
@@ -150,7 +155,12 @@ impl Plugin for FacetPlugin {
             .init_resource::<FacetStats>()
             .init_resource::<FacetDebugView>()
             .add_systems(RenderStartup, (probe_support, render::init_pipelines).chain())
-            .add_systems(ExtractSchedule, (render::extract_assets, render::extract_instances))
+            .init_resource::<material::ExtractedMaterials>()
+            .init_resource::<material::FacetMaterials>()
+            .add_systems(
+                ExtractSchedule,
+                (render::extract_assets, render::extract_instances, material::extract_materials),
+            )
             .add_systems(
                 Render,
                 (
@@ -160,16 +170,22 @@ impl Plugin for FacetPlugin {
                         .after(render::prepare_meshes)
                         .after(prepare_view_targets),
                     render::prepare_bind_groups.in_set(RenderSystems::PrepareBindGroups),
+                    material::prepare_material_bind_groups.in_set(RenderSystems::PrepareBindGroups),
                     render::prepare_readbacks.in_set(RenderSystems::PrepareResources),
                     render::read_counters.in_set(RenderSystems::Cleanup),
                 ),
             )
             .add_systems(
                 Core3d,
-                render::main_pass
-                    .after(main_opaque_pass_3d)
-                    .before(main_transparent_pass_3d)
-                    .in_set(Core3dSystems::MainPass),
+                (
+                    // Viste deferred: G-buffer nel prepass, prima della luce.
+                    render::main_pass::<true>.after(late_deferred_prepass).in_set(Core3dSystems::Prepass),
+                    // Viste forward e viste di debug: dopo la passata opaca.
+                    render::main_pass::<false>
+                        .after(main_opaque_pass_3d)
+                        .before(main_transparent_pass_3d)
+                        .in_set(Core3dSystems::MainPass),
+                ),
             );
     }
 }
@@ -223,3 +239,11 @@ fn screenshot_and_exit(
 /// `--facet-stats`: scrive nel log i contatori GPU ogni due secondi.
 #[derive(Resource, Clone, Copy, Default)]
 pub(crate) struct LogCounters(pub bool);
+
+/// `--facet-deferred`: rende deferred le camere 3D (G-buffer di Facet e
+/// illuminazione deferred di Bevy). Con Patina lo saranno tutte di default.
+fn deferred_cameras(mut commands: Commands, cameras: Query<Entity, (With<Camera3d>, Without<DeferredPrepass>)>) {
+    for camera in &cameras {
+        commands.entity(camera).insert((DepthPrepass, DeferredPrepass, Msaa::Off));
+    }
+}

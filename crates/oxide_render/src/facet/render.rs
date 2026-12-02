@@ -21,6 +21,8 @@ use std::sync::Arc;
 use bevy::asset::{AssetEvent, AssetId, embedded_asset, load_embedded_asset};
 use bevy::core_pipeline::FullscreenShader;
 use bevy::core_pipeline::core_3d::CORE_3D_DEPTH_FORMAT;
+use bevy::core_pipeline::deferred::{DEFERRED_LIGHTING_PASS_ID_FORMAT, DEFERRED_PREPASS_FORMAT};
+use bevy::core_pipeline::prepass::ViewPrepassTextures;
 use bevy::math::{Affine3A, Mat4, UVec2};
 use bevy::prelude::*;
 use bevy::render::Extract;
@@ -58,6 +60,9 @@ const ARGS_POST_INSTANCES: u32 = 144;
 const ARGS_POST_SLOTS: u32 = 148;
 const ARGS_POST_CLUSTERS: u32 = 152;
 const ARGS_WORDS: usize = 156;
+
+/// Indice del materiale per pixel, come profondità (spec: bin di shading).
+const MATERIAL_DEPTH_FORMAT: TextureFormat = TextureFormat::Depth16Unorm;
 
 pub(crate) fn register_shaders(app: &mut App) {
     embedded_asset!(app, "shaders/facet.wesl");
@@ -101,6 +106,11 @@ pub(crate) struct FacetPipelines {
     cull_finish: CachedComputePipelineId,
     hzb_first: CachedComputePipelineId,
     hzb_next: CachedComputePipelineId,
+    material_layout: BindGroupLayoutDescriptor,
+    deferred_layout: BindGroupLayoutDescriptor,
+    resolve_depth: CachedRenderPipelineId,
+    resolve_material: CachedRenderPipelineId,
+    material: CachedRenderPipelineId,
     resolve: HashMap<TextureFormat, CachedRenderPipelineId>,
     shader: Handle<Shader>,
     fullscreen: VertexState,
@@ -226,6 +236,79 @@ pub(crate) fn init_pipelines(
         })
     };
     let cull = |label: &'static str, entry: &'static str| compute(label, &cull_layout, &cull_shader, entry, 8);
+    // G-buffer deferred (M7): profondità, indice del materiale, materiali.
+    let deferred_layout = BindGroupLayoutDescriptor::new(
+        "facet_deferred_layout",
+        &BindGroupLayoutEntries::with_indices(
+            STAGES,
+            (
+                (0, read()),
+                (1, read()),
+                (2, read()),
+                (3, read()),
+                (5, uniform_buffer::<ViewUniform>(true)),
+                (6, texture_storage_2d(TextureFormat::R64Uint, StorageTextureAccess::ReadOnly)),
+                (26, texture_depth_2d()),
+            ),
+        ),
+    );
+    let material_layout = super::material::material_layout();
+    let depth_state = |format, compare, write| {
+        Some(DepthStencilState {
+            format,
+            depth_write_enabled: Some(write),
+            depth_compare: Some(compare),
+            stencil: StencilState::default(),
+            bias: DepthBiasState::default(),
+        })
+    };
+    let resolve_depth = pipeline_cache.queue_render_pipeline(RenderPipelineDescriptor {
+        label: Some("facet_resolve_depth".into()),
+        layout: vec![resolve_layout.clone()],
+        immediate_size: 8,
+        vertex: fullscreen.to_vertex_state(),
+        depth_stencil: depth_state(CORE_3D_DEPTH_FORMAT, CompareFunction::GreaterEqual, true),
+        fragment: Some(FragmentState { shader: shader.clone(), entry_point: Some("resolve_depth".into()), ..default() }),
+        ..default()
+    });
+    let resolve_material = pipeline_cache.queue_render_pipeline(RenderPipelineDescriptor {
+        label: Some("facet_resolve_material".into()),
+        layout: vec![deferred_layout.clone()],
+        immediate_size: 8,
+        vertex: fullscreen.to_vertex_state(),
+        depth_stencil: depth_state(MATERIAL_DEPTH_FORMAT, CompareFunction::Always, true),
+        fragment: Some(FragmentState {
+            shader: shader.clone(),
+            entry_point: Some("resolve_material".into()),
+            ..default()
+        }),
+        ..default()
+    });
+    let material = pipeline_cache.queue_render_pipeline(RenderPipelineDescriptor {
+        label: Some("facet_material".into()),
+        layout: vec![resolve_layout.clone(), material_layout.clone()],
+        immediate_size: 8,
+        vertex: VertexState { shader: shader.clone(), entry_point: Some("material_vertex".into()), ..default() },
+        depth_stencil: depth_state(MATERIAL_DEPTH_FORMAT, CompareFunction::Equal, false),
+        fragment: Some(FragmentState {
+            shader: shader.clone(),
+            entry_point: Some("material_fragment".into()),
+            targets: vec![
+                Some(ColorTargetState {
+                    format: DEFERRED_PREPASS_FORMAT,
+                    blend: None,
+                    write_mask: ColorWrites::ALL,
+                }),
+                Some(ColorTargetState {
+                    format: DEFERRED_LIGHTING_PASS_ID_FORMAT,
+                    blend: None,
+                    write_mask: ColorWrites::ALL,
+                }),
+            ],
+            ..default()
+        }),
+        ..default()
+    });
     let raster = pipeline_cache.queue_render_pipeline(RenderPipelineDescriptor {
         label: Some("facet_raster_hardware".into()),
         layout: vec![raster_layout.clone()],
@@ -255,6 +338,11 @@ pub(crate) fn init_pipelines(
         cull_finish: cull("facet_cull_finish", "finish"),
         hzb_first: compute("facet_hzb_first", &hzb_first_layout, &hzb_shader, "first_level", 16),
         hzb_next: compute("facet_hzb_next", &hzb_next_layout, &hzb_shader, "next_level", 16),
+        resolve_depth,
+        resolve_material,
+        material,
+        material_layout,
+        deferred_layout,
         raster,
         raster_layout,
         resolve_layout,
@@ -371,24 +459,33 @@ struct ExtractedInstance {
     asset: AssetId<FacetAsset>,
     mesh: u32,
     world_from_local: Affine3A,
+    material: super::material::InstanceMaterial,
 }
 
 #[derive(Resource, Default)]
 pub(crate) struct ExtractedInstances(Vec<ExtractedInstance>);
 
 pub(crate) fn extract_instances(
-    query: Extract<Query<(&FacetMesh3d, &GlobalTransform, &InheritedVisibility)>>,
+    query: Extract<
+        Query<(
+            &FacetMesh3d,
+            &GlobalTransform,
+            &InheritedVisibility,
+            Option<&bevy::pbr::MeshMaterial3d<bevy::pbr::StandardMaterial>>,
+        )>,
+    >,
     debug: Extract<Option<Res<FacetDebugView>>>,
     mut instances: ResMut<ExtractedInstances>,
     mut commands: Commands,
 ) {
     instances.0.clear();
-    for (mesh, transform, visibility) in &query {
+    for (mesh, transform, visibility, material) in &query {
         if visibility.get() {
             instances.0.push(ExtractedInstance {
                 asset: mesh.asset.id(),
                 mesh: mesh.mesh,
                 world_from_local: transform.affine(),
+                material: super::material::instance_material(material),
             });
         }
     }
@@ -629,6 +726,7 @@ pub(crate) struct FacetViewResources {
     visbuffer: CachedTexture,
     overdraw: CachedTexture,
     dummy: CachedTexture,
+    material_depth: CachedTexture,
     size: UVec2,
     format: TextureFormat,
     cpu_cut: bool,
@@ -655,6 +753,8 @@ pub(crate) struct FacetViewBindGroups {
     /// visibility buffer (prima e dopo il resolve), poi un gruppo per livello.
     hzb_first: BindGroup,
     hzb_next: Vec<BindGroup>,
+    /// Per `resolve_material`: come `resolve` più la depth della vista.
+    deferred: BindGroup,
 }
 
 /// Argomenti iniziali di una passata: dispatch vuote con y = z = 1, draw da
@@ -688,9 +788,11 @@ pub(crate) fn prepare_views(
     cpu_cut: Res<CpuCut>,
     no_occlusion: Res<NoOcclusion>,
     mut stats: ResMut<FacetStats>,
+    mut materials: ResMut<super::material::FacetMaterials>,
 ) {
     let mut frame_stats = FacetStats::default();
     let mut gpu_instances = Vec::new();
+    materials.clear();
     let mut resolved = Vec::new();
     for instance in &instances.0 {
         let Some((_, first)) = gpu.assets.get(&instance.asset) else { continue };
@@ -703,7 +805,8 @@ pub(crate) fn prepare_views(
             world_from_local: Mat4::from(instance.world_from_local).to_cols_array_2d(),
             local_from_world: Mat4::from(instance.world_from_local.inverse()).to_cols_array_2d(),
             mesh,
-            _pad: [0; 3],
+            // Il primo riempitivo porta l'indice del materiale (`_pad0` negli shader).
+            _pad: [materials.slot(instance.material), 0, 0],
         });
     }
     let mut seen = Vec::new();
@@ -799,12 +902,14 @@ pub(crate) fn prepare_views(
         let visbuffer = texture("facet_visibility_buffer", TextureFormat::R64Uint, atomic);
         let overdraw = texture("facet_overdraw", TextureFormat::R32Uint, atomic);
         let dummy = texture("facet_raster_dummy", TextureFormat::R8Uint, TextureUsages::RENDER_ATTACHMENT);
+        let material_depth = texture("facet_material_depth", MATERIAL_DEPTH_FORMAT, TextureUsages::RENDER_ATTACHMENT);
         commands.entity(entity).insert(FacetViewResources {
             instances,
             instance_count: gpu_instances.len() as u32,
             visbuffer,
             overdraw,
             dummy,
+            material_depth,
             size,
             format: target.main_texture_format(),
             cpu_cut: cpu_cut.0,
@@ -907,6 +1012,19 @@ pub(crate) fn prepare_bind_groups(
                 )),
             )
         });
+        let deferred = device.create_bind_group(
+            "facet_deferred",
+            &layout(&pipelines.deferred_layout),
+            &BindGroupEntries::with_indices((
+                (0, mesh.pages.as_entire_binding()),
+                (1, buffers.visible.as_entire_binding()),
+                (2, resources.instances.as_entire_binding()),
+                (3, mesh.mesh_info.as_entire_binding()),
+                (5, view_binding.clone()),
+                (6, &resources.visbuffer.default_view),
+                (26, &depth.attachment.texture.default_view),
+            )),
+        );
         let current = resources.hzb_current();
         let hzb_first = device.create_bind_group(
             "facet_hzb_first",
@@ -931,7 +1049,7 @@ pub(crate) fn prepare_bind_groups(
             .collect();
         commands
             .entity(entity)
-            .insert(FacetViewBindGroups { raster, resolve, clear, cull, hzb_first, hzb_next });
+            .insert(FacetViewBindGroups { raster, resolve, clear, cull, hzb_first, hzb_next, deferred });
     }
 }
 
@@ -952,6 +1070,9 @@ struct Pipelines<'a> {
     cull_finish: &'a ComputePipeline,
     hzb_first: &'a ComputePipeline,
     hzb_next: &'a ComputePipeline,
+    resolve_depth: &'a RenderPipeline,
+    resolve_material: &'a RenderPipeline,
+    material: &'a RenderPipeline,
 }
 
 impl<'a> Pipelines<'a> {
@@ -971,6 +1092,9 @@ impl<'a> Pipelines<'a> {
             cull_finish: compute(pipelines.cull_finish)?,
             hzb_first: compute(pipelines.hzb_first)?,
             hzb_next: compute(pipelines.hzb_next)?,
+            resolve_depth: cache.get_render_pipeline(pipelines.resolve_depth)?,
+            resolve_material: cache.get_render_pipeline(pipelines.resolve_material)?,
+            material: cache.get_render_pipeline(pipelines.material)?,
         })
     }
 }
@@ -993,7 +1117,10 @@ fn cull_dispatch(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn main_pass(
+/// Facet per una vista. Con `DEFERRED` gira nel prepass e scrive il G-buffer
+/// (solo viste con `DeferredPrepass`); senza, dopo la passata opaca con
+/// l'ombreggiatura provvisoria (viste forward) o per le viste di debug.
+pub(crate) fn main_pass<const DEFERRED: bool>(
     view: ViewQuery<(
         &ExtractedCamera,
         &ViewTarget,
@@ -1001,6 +1128,7 @@ pub(crate) fn main_pass(
         &ViewUniformOffset,
         &FacetViewResources,
         &FacetViewBindGroups,
+        Option<&ViewPrepassTextures>,
     )>,
     pipelines: Option<Res<FacetPipelines>>,
     pipeline_cache: Res<PipelineCache>,
@@ -1008,12 +1136,22 @@ pub(crate) fn main_pass(
     debug: Res<FacetDebugView>,
     raster_choice: Res<RasterChoice>,
     mut readbacks: ResMut<FacetReadbacks>,
+    materials: Res<super::material::FacetMaterials>,
     mut ctx: RenderContext,
 ) {
-    let (camera, target, depth, view_offset, res, groups) = view.into_inner();
+    let (camera, target, depth, view_offset, res, groups, prepass) = view.into_inner();
     let Some(pipelines) = pipelines else { return };
     let Some(p) = Pipelines::get(&pipelines, &pipeline_cache, res.format) else { return };
     let offset = view_offset.offset;
+    let gbuffer = prepass.and_then(|t| Some((t.deferred.as_ref()?, t.deferred_lighting_pass_id.as_ref()?, t)));
+    if gbuffer.is_some() != DEFERRED {
+        // Vista deferred, sistema dopo la passata opaca: solo le viste di debug,
+        // disegnate sopra la luce con la profondità già scritta da Facet.
+        if !DEFERRED && *debug != FacetDebugView::Shaded {
+            resolve_color(&mut ctx, &p, camera, target, depth, groups, offset, debug.mode());
+        }
+        return;
+    }
     let overdraw = (*debug == FacetDebugView::Overdraw) as u32;
     let levels = gpu.depth.min(MAX_LEVELS);
     let sync = |ctx: &mut RenderContext, pass: usize| {
@@ -1081,22 +1219,21 @@ pub(crate) fn main_pass(
         raster(&mut ctx, &p, res, &groups.raster[1], offset, overdraw, 1);
     }
 
-    {
-        let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
-            label: Some("facet_resolve"),
-            color_attachments: &[Some(target.get_color_attachment())],
-            depth_stencil_attachment: Some(depth.get_attachment(StoreOp::Store)),
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-        if let Some(viewport) = camera.viewport.as_ref() {
-            pass.set_camera_viewport(viewport);
+    match gbuffer {
+        None => resolve_color(&mut ctx, &p, camera, target, depth, groups, offset, debug.mode()),
+        Some((deferred, lighting_pass_id, prepass)) => {
+            resolve_gbuffer(&mut ctx, &p, camera, depth, res, groups, offset, &materials, deferred, lighting_pass_id);
+            // Bevy copia la depth della vista in quella del prepass dopo il suo
+            // prepass deferred: la luce deferred legge quella, quindi la
+            // ricopiamo con dentro Facet.
+            if let Some(prepass_depth) = &prepass.depth {
+                ctx.command_encoder().copy_texture_to_texture(
+                    depth.texture().as_image_copy(),
+                    prepass_depth.texture.texture.as_image_copy(),
+                    prepass.size,
+                );
+            }
         }
-        pass.set_render_pipeline(p.resolve);
-        pass.set_immediates(0, bytemuck::bytes_of(&[debug.mode(), 0u32]));
-        pass.set_bind_group(0, &groups.resolve, &[offset]);
-        pass.draw(0..3, 0..1);
     }
 
     // Piramide per il frame dopo, dalla profondità finale.
@@ -1279,5 +1416,117 @@ pub(crate) fn read_counters(
             c.post_clusters,
             c.overflow
         );
+    }
+}
+
+impl FacetPipelines {
+    pub(crate) fn material_layout(&self) -> &BindGroupLayoutDescriptor {
+        &self.material_layout
+    }
+}
+
+/// Resolve a colori (viste forward e viste di debug): profondità e colore di
+/// Facet nella vista dove vince.
+#[allow(clippy::too_many_arguments)]
+fn resolve_color(
+    ctx: &mut RenderContext,
+    p: &Pipelines,
+    camera: &ExtractedCamera,
+    target: &ViewTarget,
+    depth: &ViewDepthStencilTexture,
+    groups: &FacetViewBindGroups,
+    view_offset: u32,
+    mode: u32,
+) {
+    let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
+        label: Some("facet_resolve"),
+        color_attachments: &[Some(target.get_color_attachment())],
+        depth_stencil_attachment: Some(depth.get_attachment(StoreOp::Store)),
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    });
+    if let Some(viewport) = camera.viewport.as_ref() {
+        pass.set_camera_viewport(viewport);
+    }
+    pass.set_render_pipeline(p.resolve);
+    pass.set_immediates(0, bytemuck::bytes_of(&[mode, 0u32]));
+    pass.set_bind_group(0, &groups.resolve, &[view_offset]);
+    pass.draw(0..3, 0..1);
+}
+
+/// G-buffer deferred: profondità di Facet nella vista, indice del materiale
+/// per pixel, poi una passata per materiale che scrive il G-buffer di Bevy.
+#[allow(clippy::too_many_arguments)]
+fn resolve_gbuffer(
+    ctx: &mut RenderContext,
+    p: &Pipelines,
+    camera: &ExtractedCamera,
+    depth: &ViewDepthStencilTexture,
+    res: &FacetViewResources,
+    groups: &FacetViewBindGroups,
+    view_offset: u32,
+    materials: &super::material::FacetMaterials,
+    deferred: &bevy::render::texture::ColorAttachment,
+    lighting_pass_id: &bevy::render::texture::ColorAttachment,
+) {
+    let viewport = camera.viewport.as_ref();
+    {
+        let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
+            label: Some("facet_resolve_depth"),
+            color_attachments: &[],
+            depth_stencil_attachment: Some(depth.get_attachment(StoreOp::Store)),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        if let Some(viewport) = viewport {
+            pass.set_camera_viewport(viewport);
+        }
+        pass.set_render_pipeline(p.resolve_depth);
+        pass.set_bind_group(0, &groups.resolve, &[view_offset]);
+        pass.draw(0..3, 0..1);
+    }
+    {
+        let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
+            label: Some("facet_resolve_material"),
+            color_attachments: &[],
+            depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                view: &res.material_depth.default_view,
+                depth_ops: Some(Operations { load: LoadOp::Clear(0.0), store: StoreOp::Store }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        if let Some(viewport) = viewport {
+            pass.set_camera_viewport(viewport);
+        }
+        pass.set_render_pipeline(p.resolve_material);
+        pass.set_bind_group(0, &groups.deferred, &[view_offset]);
+        pass.draw(0..3, 0..1);
+    }
+    let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
+        label: Some("facet_materials"),
+        color_attachments: &[Some(deferred.get_attachment()), Some(lighting_pass_id.get_attachment())],
+        depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+            view: &res.material_depth.default_view,
+            depth_ops: Some(Operations { load: LoadOp::Load, store: StoreOp::Discard }),
+            stencil_ops: None,
+        }),
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    });
+    if let Some(viewport) = viewport {
+        pass.set_camera_viewport(viewport);
+    }
+    pass.set_render_pipeline(p.material);
+    pass.set_bind_group(0, &groups.resolve, &[view_offset]);
+    for (index, bind_group) in materials.bind_groups.iter().enumerate() {
+        pass.set_immediates(0, bytemuck::bytes_of(&[index as u32, 0u32]));
+        pass.set_bind_group(1, bind_group, &[]);
+        pass.draw(0..3, 0..1);
     }
 }

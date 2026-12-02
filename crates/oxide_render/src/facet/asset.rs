@@ -115,7 +115,9 @@ pub(crate) fn replace_gltf_meshes(
     assets: Res<Assets<FacetAsset>>,
     mut pending: ResMut<PendingReplacements>,
 ) {
-    if let Some(sources) = sources.filter(|s| !s.0.is_empty()) {
+    // `--facet-off`: mesh normali anche dove c'è Facet, per confrontare.
+    let off = std::env::args().any(|a| a == "--facet-off");
+    if let Some(sources) = sources.filter(|s| !s.0.is_empty() && !off) {
         for (entity, mesh) in &added {
             let Some(path) = mesh.0.path() else { continue };
             let Some(label) = path.label() else { continue };
