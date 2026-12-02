@@ -73,7 +73,7 @@ Dove stanno:
 
 | progetto | contenuto |
 |---|---|
-| `N:\OxideProjects\AnimTest` | glb UAL originale (`UAL1_Standard_RM.glb`, 7,6 MB, 43 clip), `UAL1_Oxide_Extra.glb` (solo scheletro, le tre clip nostre), `mocap/rgbmocap_car_exit.glb` (286 KB), `mannequin.oxanim` |
+| `N:\OxideProjects\AnimTest` (il gioco dipende da `N:\Projects\OxideEngine\crates\oxide_runtime`: compila quando il checkout principale ha l'animazione) | glb UAL originale (`UAL1_Standard_RM.glb`, 7,6 MB, 43 clip), `UAL1_Oxide_Extra.glb` (solo scheletro, le tre clip nostre), `mocap/rgbmocap_car_exit.glb` (286 KB), `mannequin.oxanim` |
 | `games/gameplay_demo` | `characters/mannequin/Mannequin.glb` (2,3 MB): manichino con idle, walk, jog, sprint, salto, colpo, morte e `Wave` (`ual_clips.py subset`) |
 | `templates/game` | `characters/mannequin/Mannequin.glb` (1,4 MB): manichino con idle, walk, jog e `Wave` |
 
@@ -346,3 +346,49 @@ oxide editor animation.open path=characters/mannequin/player.oxanim --port 17831
 ```powershell
 oxide editor animation.preview '{"clip": "jog", "time": 0.3}' --port 17831
 ```
+
+## Verifiche
+
+Test (`cargo test -p oxide_animation`, 15): blend space 1D e 2D (Delaunay,
+punti allineati, fuori dall'inviluppo), fase condivisa dei blend space,
+trigger consumati e spenti, tempo d'uscita, dissolvenze, pesi dei layer
+annidati, eventi attraversati con il giro del loop, anteprima di una clip,
+traccia del root motion con i giri, yaw tolto dalla posa, IK a due ossa
+(bersaglio raggiunto, lunghezze conservate, polo, bersaglio fuori portata),
+ruoli umanoidi dai nomi, retarget di un braccio alzato da A-pose a T-pose con
+catene di lunghezza diversa e bacino scalato sull'osso radice, e una prova
+con l'app di Bevy (scheletro come quello del loader glTF, grafo compilato,
+sistemi veri): posa dell'idle, camminata con root motion tolto dall'osso e
+applicato all'entità (0,8 m in 0,8 s a 1 m/s), un passo dall'evento, layer
+mascherato solo sulla testa. In più: formato e validazione dei `.oxanim`
+(`oxide_protocol`), animazioni dei glTF nel database (`oxide_project`),
+template con il manichino (`oxide_devloop`).
+
+Dal vivo nell'editor (porta di controllo propria):
+
+| prova | risultato |
+|---|---|
+| AnimTest: quattro manichini con lo stesso `.oxanim` | grafo pronto (14 clip, 3 layer, retarget compreso), `animation.list` con lo stato di ognuno; il Greeter saluta (layer del braccio), il Reacher porta la mano sulla sfera (IK), il Mocap esegue la clip RGBMocap convertita, il Player guarda il Greeter (`docs/animation/animtest-mocap-ik-lookat.png`) |
+| Gameplay Demo in Play con `oxide.input.inject` | il manichino corre: `speed` 6, `rate` 1,21, clip sprint, eventi `footstep` che fanno suonare i passi (`docs/animation/demo-giocatore-corsa.png`) |
+| Pannello Animation con il giocatore selezionato | grafo, stato, parametri modificabili, layer con lo stato corrente evidenziato e le clip con peso e tempo (`docs/animation/editor-pannello-animation.png`) |
+| Editor delle animazioni su `player.oxanim` | anteprima resa dal gioco (640×400, JPEG ~24 al secondo), clip, parametri dal vivo (speed 3 → blend walk/jog), layer, stati e transizioni (`docs/animation/editor-state-machine.png`) |
+
+Trovato e corretto dal vivo: la texture dell'anteprima non aveva
+`COPY_SRC`, e la validazione di wgpu chiudeva il gioco alla prima immagine.
+
+Non provato a mano: le modifiche dell'inspector con il mouse (● e Save
+passano dalle bozze dei documenti, stessa via di shader ed effetti), lo
+scrub con il mouse, l'orbita trascinando sull'anteprima, "Create State
+Machine" su un glTF.
+
+## Cosa manca
+
+- Sincronizzazione fra layer e gruppi di sincronia espliciti (oggi la fase è
+  condivisa solo dentro un blend space).
+- IK dei piedi sul terreno con i raycast della fisica (il solver c'è; manca
+  il sistema che sceglie i bersagli).
+- Curve di animazione (valori float sulle clip) e morph target.
+- Compressione delle clip: oggi le curve sono quelle del glTF (o ricampionate
+  a 30 Hz per retarget e additive).
+- Editor: creazione e cancellazione di stati e transizioni dall'interfaccia
+  (oggi si modificano i valori; il resto nel file, che si ricarica a caldo).
