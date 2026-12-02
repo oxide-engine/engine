@@ -24,6 +24,7 @@ use bevy::core_pipeline::core_3d::CORE_3D_DEPTH_FORMAT;
 use bevy::core_pipeline::deferred::{DEFERRED_LIGHTING_PASS_ID_FORMAT, DEFERRED_PREPASS_FORMAT};
 use bevy::core_pipeline::prepass::ViewPrepassTextures;
 use bevy::math::{Affine3A, Mat4, UVec2};
+use bevy::camera::visibility::RenderLayers;
 use bevy::prelude::*;
 use bevy::render::Extract;
 use bevy::render::camera::ExtractedCamera;
@@ -481,12 +482,14 @@ pub(crate) fn extract_assets(
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct ExtractedInstance {
     asset: AssetId<FacetAsset>,
     mesh: u32,
     world_from_local: Affine3A,
     material: super::material::InstanceMaterial,
+    /// Le viste disegnano solo le istanze con un layer in comune (come Bevy).
+    layers: RenderLayers,
 }
 
 #[derive(Resource, Default)]
@@ -499,6 +502,7 @@ pub(crate) fn extract_instances(
             &GlobalTransform,
             &InheritedVisibility,
             Option<&bevy::pbr::MeshMaterial3d<bevy::pbr::StandardMaterial>>,
+            Option<&RenderLayers>,
         )>,
     >,
     debug: Extract<Option<Res<FacetDebugView>>>,
@@ -506,13 +510,14 @@ pub(crate) fn extract_instances(
     mut commands: Commands,
 ) {
     instances.0.clear();
-    for (mesh, transform, visibility, material) in &query {
+    for (mesh, transform, visibility, material, layers) in &query {
         if visibility.get() {
             instances.0.push(ExtractedInstance {
                 asset: mesh.asset.id(),
                 mesh: mesh.mesh,
                 world_from_local: transform.affine(),
                 material: super::material::instance_material(material),
+                layers: layers.cloned().unwrap_or_default(),
             });
         }
     }
@@ -857,7 +862,7 @@ fn initial_args(cpu_count: Option<u32>) -> [u32; ARGS_WORDS] {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn prepare_views(
     mut commands: Commands,
-    views: Query<(Entity, &ExtractedView, &ViewTarget, Option<&Msaa>)>,
+    views: Query<(Entity, &ExtractedView, &ViewTarget, Option<&Msaa>, Option<&RenderLayers>)>,
     instances: Res<ExtractedInstances>,
     gpu: Res<FacetGpuMeshes>,
     device: Res<RenderDevice>,
@@ -879,7 +884,7 @@ pub(crate) fn prepare_views(
         if mesh as usize >= gpu.meshes.len() {
             continue;
         }
-        resolved.push((gpu_instances.len() as u32, mesh, instance.world_from_local));
+        resolved.push((gpu_instances.len() as u32, mesh, instance.world_from_local, &instance.layers));
         gpu_instances.push(GpuInstance {
             world_from_local: Mat4::from(instance.world_from_local).to_cols_array_2d(),
             local_from_world: Mat4::from(instance.world_from_local.inverse()).to_cols_array_2d(),
@@ -889,8 +894,18 @@ pub(crate) fn prepare_views(
         });
     }
     let mut seen = Vec::new();
-    for (entity, view, target, msaa) in &views {
-        if msaa.is_some_and(|m| m.samples() > 1) || resolved.is_empty() || gpu.buffers.is_none() {
+    for (entity, view, target, msaa, view_layers) in &views {
+        // Solo le istanze che questa vista vede (RenderLayers), rinumerate.
+        let view_layers = view_layers.cloned().unwrap_or_default();
+        let mut view_instances = Vec::new();
+        let mut view_resolved = Vec::new();
+        for &(index, mesh, world_from_local, layers) in &resolved {
+            if layers.intersects(&view_layers) {
+                view_resolved.push((view_instances.len() as u32, mesh, world_from_local));
+                view_instances.push(gpu_instances[index as usize]);
+            }
+        }
+        if msaa.is_some_and(|m| m.samples() > 1) || view_resolved.is_empty() || gpu.buffers.is_none() {
             commands.entity(entity).remove::<FacetViewResources>();
             continue;
         }
@@ -903,7 +918,7 @@ pub(crate) fn prepare_views(
             let lod_scale = 0.5 * view.clip_from_view.y_axis.y * size.y as f32;
             let camera = view.world_from_view.translation();
             let mut visible: Vec<[u32; 4]> = Vec::new();
-            for &(instance, mesh, world_from_local) in &resolved {
+            for &(instance, mesh, world_from_local) in &view_resolved {
                 let gpu_mesh = &gpu.meshes[mesh as usize];
                 let (asset, _) = &gpu.assets[&gpu_mesh.asset];
                 // Nello spazio della mesh: con scala uniforme le distanze e gli
@@ -963,7 +978,7 @@ pub(crate) fn prepare_views(
 
         let instances = device.create_buffer_with_data(&BufferInitDescriptor {
             label: Some("facet_instances"),
-            contents: bytemuck::cast_slice(&gpu_instances),
+            contents: bytemuck::cast_slice(&view_instances),
             usage: BufferUsages::STORAGE,
         });
         let mut texture = |label: &'static str, format, usage| {
@@ -988,7 +1003,7 @@ pub(crate) fn prepare_views(
         let material_depth = texture("facet_material_depth", MATERIAL_DEPTH_FORMAT, TextureUsages::RENDER_ATTACHMENT);
         commands.entity(entity).insert(FacetViewResources {
             instances,
-            instance_count: gpu_instances.len() as u32,
+            instance_count: view_instances.len() as u32,
             visbuffer,
             overdraw,
             dummy,
@@ -1658,7 +1673,9 @@ fn resolve_gbuffer(
 fn lod_camera(view: &ExtractedView) -> [f32; 4] {
     let camera = view.world_from_view.translation();
     let lod_scale = 0.5 * view.clip_from_view.y_axis.y * view.viewport.w as f32;
-    [camera.x, camera.y, camera.z, lod_scale]
+    // Ortografica: scala negativa, gli shader non dividono per la distanza.
+    let orthographic = view.clip_from_view.w_axis.w == 1.0;
+    [camera.x, camera.y, camera.z, if orthographic { -lod_scale } else { lod_scale }]
 }
 
 // ---------------------------------------------------------------------------

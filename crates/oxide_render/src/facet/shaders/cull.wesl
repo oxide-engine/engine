@@ -150,6 +150,11 @@ fn projected(err: f32, sphere: vec4<f32>, camera: vec3<f32>) -> f32 {
     if err == 0.0 {
         return 0.0;
     }
+    // Camera ortografica (scala negativa): i pixel per unità non dipendono
+    // dalla distanza.
+    if lod_scale() < 0.0 {
+        return err * -lod_scale();
+    }
     let distance = length(sphere.xyz - camera) - sphere.w;
     return err * lod_scale() / max(distance, 1e-3);
 }
@@ -397,15 +402,19 @@ fn use_software(aabb_min: vec3<f32>, aabb_max: vec3<f32>, instance: Instance) ->
     let radius = length(aabb_max - aabb_min) * 0.5 * scale;
     // Distanza lungo l'asse di vista: il piano vicino è perpendicolare a quello.
     let forward = -view.world_from_view[2].xyz;
+    let orthographic = view.clip_from_view[3][3] == 1.0;
     let depth = dot(center - view.world_position, forward) - radius;
     let near = view.clip_from_view[3][2];
-    if depth <= near * 2.0 {
+    if !orthographic && depth <= near * 2.0 {
         return false;
     }
     if immediates.count == 1u {
         return true;
     }
-    let pixels = radius * view.clip_from_view[1][1] * view.viewport.w * 0.5 / depth;
+    var pixels = radius * view.clip_from_view[1][1] * view.viewport.w * 0.5;
+    if !orthographic {
+        pixels /= depth;
+    }
     return pixels < SOFTWARE_RADIUS;
 }
 
