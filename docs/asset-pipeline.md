@@ -158,15 +158,20 @@ L'editor linka `oxide_project` e `oxide_import` (nessuno dei due dipende da Bevy
 
 Il gioco non è mai il proprietario del database: legge solo il manifest. La CLI espone lo stesso database con `oxide assets --json` e `oxide deps <percorso>`, la control API dell'editor con `content.list`, `content.search`, `content.info`, `content.settings`, `content.import`, `content.reimport` e `content.spawn`.
 
-## 9. Meshlet per Nanite (Fase 5, non implementato)
+## 9. Geometria virtualizzata (Facet)
 
-Diventa un **passo di import per mesh**, attivato per asset o per cartella (`[mesh] virtual_geometry = true` nel sidecar):
+Un **passo di import per glTF**, attivato nel sidecar con `[gltf] virtual_geometry = true`. Non serve un worker Bevy: il builder (`oxide_render::facet::core`) non dipende da Bevy e gira dentro `oxide_import`.
 
-1. dal glTF processato si estraggono le primitive (`POSITION`, `NORMAL`, `TEXCOORD_0`, triangoli indicizzati: è l'input richiesto da `MeshletMesh::from_mesh`);
-2. il worker Bevy genera il `MeshletMesh` (gerarchia di cluster e LOD) con un fattore di quantizzazione unico per progetto, così mesh adiacenti non hanno crepe;
-3. il blob `.meshlet_mesh` va in cache con la sua chiave e il glTF processato lo referenzia in un'estensione nostra (`OXIDE_meshlet`), letta da un loader in `oxide_render`.
+1. Si leggono le primitive triangolari dal glTF e dai suoi `.bin`: `POSITION`, `NORMAL`, `TEXCOORD_0` e indici.
+2. Per ogni primitiva si costruiscono il DAG di cluster, la gerarchia e le pagine, su una griglia di posizioni unica per progetto (`[import] facet_position_precision`), così mesh adiacenti non hanno crepe.
+3. Escono due blob, indirizzati per (sorgente, buffer, precisione, versione della pipeline):
+   - `<glTF>.facet`: gerarchia, tabelle e pagine radice, caricato dall'`AssetServer`;
+   - `<glTF>.facet_pages`: pagine di streaming.
+4. Il runtime sa dal manifest quali glTF hanno Facet. Le loro primitive le disegna Facet al posto della mesh normale, con lo stesso materiale.
 
-I dati per lo streaming (pagine di cluster) sono il motivo dei frame zstd indipendenti nel pacchetto. Le candele di Sponza (sotto) sono il caso di prova naturale.
+Le candele di Sponza: 19,5 M triangoli convertiti in 30 s, `.facet` 5,6 MiB + `.facet_pages` 502 MiB. Dettagli, opzioni e verifiche in [facet.md](facet.md).
+
+I frame zstd indipendenti nel pacchetto restano il piano per leggere le pagine a intervalli da disco (oggi il `.facet_pages` si carica intero).
 
 ## Caso di prova: Intel New Sponza
 
