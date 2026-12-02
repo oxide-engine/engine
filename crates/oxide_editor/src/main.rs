@@ -131,6 +131,10 @@ pub fn enter_project(path: &Path, game: Option<PathBuf>, cx: &mut App) -> Result
         }
     });
     if already_open {
+        // I documenti degli asset erano del progetto di prima.
+        if let Some(workspace) = Workspace::try_global(cx) {
+            workspace.update(cx, |workspace, cx| workspace.close_asset_documents(cx));
+        }
         session.update(cx, |session, cx| session.restart(cx));
     } else {
         open_workspace(cx).context("cannot open the editor window")?;
