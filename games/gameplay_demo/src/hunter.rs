@@ -233,9 +233,15 @@ mod tests {
         let runner = app.world_mut().query::<&BehaviorTreeRunner>().single(app.world()).unwrap().clone();
         assert_eq!(runner.action.as_deref(), Some("chase"), "a 5 m senza ostacoli lo vede");
         let lives = app.world().resource::<MatchState>().lives_left;
-        run(&mut app, 150, Vec2::ZERO);
-        assert_eq!(app.world().resource::<MatchState>().lives_left, lives - 1, "preso");
-        assert!(hunter_position(&mut app).distance(player_position(&mut app)) < 1.5);
+        let mut frames = 0;
+        while app.world().resource::<MatchState>().lives_left == lives {
+            run(&mut app, 1, Vec2::ZERO);
+            frames += 1;
+            assert!(frames < 200, "non lo prende");
+        }
+        // Dopo la cattura torna alla tana (e la teletrasportazione tiene).
+        run(&mut app, 5, Vec2::ZERO);
+        assert!(hunter_position(&mut app).distance(home) < 1.0, "{}", hunter_position(&mut app));
     }
 
     #[test]

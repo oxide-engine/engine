@@ -328,6 +328,7 @@ fn check_defeat(
     enemies: Query<(&Enemy, &Transform)>,
     hunters: Query<&Transform, With<crate::hunter::Hunter>>,
     mut flow: MessageWriter<GameFlow>,
+    mut commands: Commands,
 ) {
     if matches.respawn_in.is_some() {
         return;
@@ -344,6 +345,11 @@ fn check_defeat(
     if by_guard || by_hunter {
         info!("preso da {}", if by_hunter { "il cacciatore" } else { "una guardia" });
         flow.write(GameFlow::PlayerDied);
+        if by_hunter {
+            // Il cacciatore torna alla sua tana: non aspetta il giocatore sul
+            // punto in cui rinasce.
+            commands.trigger(crate::hunter::ResetHunters);
+        }
     }
 }
 
