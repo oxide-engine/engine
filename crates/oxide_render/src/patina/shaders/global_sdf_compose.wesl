@@ -7,7 +7,7 @@ import package::patina::shaders::sdf_scene::object_distance;
 struct ComposeParams {
     // xyz: centro; w: half-extent.
     clipmap: vec4<f32>,
-    // x: indice della clipmap; y: risoluzione; z: celle per lato.
+    // x: indice della clipmap; y: risoluzione; z: celle per lato; w: prima slice Z.
     info: vec4<u32>,
 };
 
@@ -21,7 +21,9 @@ struct ComposeParams {
 @group(0) @binding(3) var<storage, read> cell_objects: array<u32>;
 
 @compute @workgroup_size(4, 4, 4)
-fn compose(@builtin(global_invocation_id) id: vec3<u32>) {
+fn compose(@builtin(global_invocation_id) slab_id: vec3<u32>) {
+    // info.w: prima slice Z della fetta composta in questo frame.
+    let id = slab_id + vec3(0u, 0u, params.info.w);
     let res = params.info.y;
     if any(id >= vec3(res)) {
         return;
