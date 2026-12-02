@@ -22,13 +22,53 @@ use oxide_protocol::visualization::Visualization;
 use super::gather::GatherTextures;
 use super::sdf_gpu::{SdfCullGrid, SdfGpu};
 use super::settings::Patina;
+use super::surface_cache::CardCaptureCamera;
+use bevy::core_pipeline::prepass::DeferredPrepass;
+
+/// Risorse vuote per le camere senza Patina.
+struct VisualizeDummies {
+    cull: BindGroup,
+    texture: TextureView,
+    buffer: Buffer,
+}
+
+impl VisualizeDummies {
+    fn new(device: &bevy::render::renderer::RenderDevice, pipeline_cache: &PipelineCache, sdf: &SdfGpu) -> Self {
+        let buffer = |label: &'static str, usage: BufferUsages, data: &[u8]| {
+            device.create_buffer_with_data(&BufferInitDescriptor { label: Some(label), contents: data, usage })
+        };
+        // Cull grid di una cella vuota: (1, 1, 1 slice, tile 64).
+        let info = buffer("patina_visualize_dummy_cull_info", BufferUsages::UNIFORM, &[1u32, 1, 1, 64].map(u32::to_le_bytes).concat());
+        let cells = buffer("patina_visualize_dummy_cull_cells", BufferUsages::STORAGE, &[0u8; 16]);
+        let objects = buffer("patina_visualize_dummy_cull_objects", BufferUsages::STORAGE, &[0u8; 16]);
+        let cull = device.create_bind_group(
+            "patina_visualize_dummy_cull",
+            &pipeline_cache.get_bind_group_layout(&sdf.cull_layout),
+            &BindGroupEntries::sequential((info.as_entire_binding(), cells.as_entire_binding(), objects.as_entire_binding())),
+        );
+        let texture = device
+            .create_texture(&TextureDescriptor {
+                label: Some("patina_visualize_dummy_texture"),
+                size: Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: TextureFormat::Rgba16Float,
+                usage: TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&TextureViewDescriptor::default());
+        let probes = buffer("patina_visualize_dummy_probes", BufferUsages::STORAGE, &[0u8; 32]);
+        Self { cull, texture, buffer: probes }
+    }
+}
 use crate::visualize::{ActiveVisualization, VisualizationRegistry};
 
-const GROUP_GBUFFER: &str = "Patina · G-Buffer";
-const GROUP_SDF: &str = "Patina · Distance Fields";
-const GROUP_CACHE: &str = "Patina · Surface Cache";
-const GROUP_GATHER: &str = "Patina · Final Gather";
-const GROUP_REFLECTIONS: &str = "Patina · Reflections";
+const GROUP_GBUFFER: &str = "Patina / G-Buffer";
+const GROUP_SDF: &str = "Patina / Distance Fields";
+const GROUP_CACHE: &str = "Patina / Surface Cache";
+const GROUP_GATHER: &str = "Patina / Final Gather";
+const GROUP_REFLECTIONS: &str = "Patina / Reflections";
 const GROUP_PATINA: &str = "Patina";
 
 /// I modi che questa passata sa disegnare e il loro indice nello shader.
@@ -63,6 +103,11 @@ fn shader_mode(mode: Visualization) -> Option<u32> {
         Visualization::ReflectionRays => 26,
         _ => return None,
     })
+}
+
+/// I modi oltre il G-buffer leggono risorse che esistono solo per le camere Patina.
+fn needs_patina(mode: Visualization) -> bool {
+    shader_mode(mode).is_some_and(|index| index == 0 || index >= 7)
 }
 
 /// Le etichette delle tile della Overview, riga per riga (3 × 2).
@@ -144,7 +189,8 @@ pub(super) fn build(app: &mut App) {
         .init_resource::<SpecializedRenderPipelines<VisualizePipeline>>()
         .add_systems(RenderStartup, init_pipeline.after(super::sdf_gpu::init_sdf_gpu))
         .add_systems(Render, prepare_pipelines.in_set(RenderSystems::Prepare))
-        .add_systems(Core3d, patina_visualize.after(Core3dSystems::PostProcess).before(upscaling));
+        // Prima del pass UI: le etichette e l'interfaccia del gioco restano sopra il visualizer.
+        .add_systems(Core3d, patina_visualize.after(Core3dSystems::PostProcess).before(bevy::ui_render::ui_pass).before(upscaling));
 }
 
 pub(super) fn finish(_app: &mut App) {}
@@ -229,11 +275,13 @@ fn prepare_pipelines(
     mut pipelines: ResMut<SpecializedRenderPipelines<VisualizePipeline>>,
     pipeline: Option<Res<VisualizePipeline>>,
     active: Res<ActiveVisualization>,
-    views: Query<(Entity, &ViewTarget), With<Patina>>,
+    views: Query<(Entity, &ViewTarget, Has<Patina>), (With<DeferredPrepass>, Without<CardCaptureCamera>)>,
 ) {
     let Some(pipeline) = pipeline else { return };
-    for (entity, target) in &views {
-        if active.0.and_then(shader_mode).is_none() {
+    for (entity, target, patina) in &views {
+        // Il G-buffer si visualizza su ogni camera deferred; il resto solo con Patina.
+        let wanted = active.0.filter(|mode| shader_mode(*mode).is_some() && (patina || !needs_patina(*mode)));
+        if wanted.is_none() {
             commands.entity(entity).remove::<VisualizePipelineId>();
             continue;
         }
@@ -243,8 +291,16 @@ fn prepare_pipelines(
 }
 
 fn patina_visualize(
-    view: ViewQuery<(&ViewTarget, &ViewPrepassTextures, &ViewUniformOffset, &VisualizePipelineId, &SdfCullGrid, &GatherTextures)>,
+    view: ViewQuery<(
+        &ViewTarget,
+        &ViewPrepassTextures,
+        &ViewUniformOffset,
+        &VisualizePipelineId,
+        Option<&SdfCullGrid>,
+        Option<&GatherTextures>,
+    )>,
     pipeline: Option<Res<VisualizePipeline>>,
+    mut dummies: Local<Option<VisualizeDummies>>,
     sdf: Res<SdfGpu>,
     pipeline_cache: Res<PipelineCache>,
     view_uniforms: Res<ViewUniforms>,
@@ -254,6 +310,15 @@ fn patina_visualize(
     let (target, prepass, view_offset, pipeline_id, cull, gather) = view.into_inner();
     let (Some(scene), Some(global)) = (&sdf.scene_bind_group, &sdf.global_bind_group) else {
         return;
+    };
+    // Camere senza Patina (solo i modi del G-buffer): segnaposti per il cull grid
+    // e il gather, che lo shader non legge in quei modi.
+    let device_for_dummies = ctx.render_device().clone();
+    let dummies = dummies.get_or_insert_with(|| VisualizeDummies::new(&device_for_dummies, &pipeline_cache, &sdf));
+    let cull_group = cull.map(|c| &c.bind_group).unwrap_or(&dummies.cull);
+    let (irradiance, probe_radiance, probes, reflections) = match gather {
+        Some(g) => (g.irradiance_view(), &g.probe_radiance.1, g.probe_buffer(), g.reflections_view()),
+        None => (&dummies.texture, &dummies.texture, &dummies.buffer, &dummies.texture),
     };
     let (Some(pipeline), Some(mode)) = (pipeline, active.0.and_then(shader_mode)) else {
         return;
@@ -284,10 +349,10 @@ fn patina_visualize(
             depth,
             post_process.source,
             params.as_entire_binding(),
-            gather.irradiance_view(),
-            &gather.probe_radiance.1,
-            gather.probe_buffer().as_entire_binding(),
-            gather.reflections_view(),
+            irradiance,
+            probe_radiance,
+            probes.as_entire_binding(),
+            reflections,
         )),
     );
 
@@ -308,7 +373,7 @@ fn patina_visualize(
     pass.set_bind_group(0, &bind_group, &[view_offset.offset]);
     pass.set_bind_group(1, scene, &[]);
     pass.set_bind_group(2, global, &[]);
-    pass.set_bind_group(3, &cull.bind_group, &[]);
+    pass.set_bind_group(3, cull_group, &[]);
     pass.draw(0..3, 0..1);
 }
 
@@ -322,6 +387,7 @@ fn update_labels(
     active: Res<ActiveVisualization>,
     registry: Res<VisualizationRegistry>,
     labels: Query<Entity, With<VisualizeLabel>>,
+    patina_cameras: Query<(), With<Patina>>,
     mut shown: Local<Option<Visualization>>,
 ) {
     let current = active.0.filter(|mode| shader_mode(*mode).is_some());
@@ -357,6 +423,11 @@ fn update_labels(
             commands.spawn(label((*name).to_owned(), column as f32 * 100.0 / 3.0, row as f32 * 50.0));
         }
     } else if let Some(info) = registry.modes().iter().find(|info| info.id == mode) {
-        commands.spawn(label(format!("{} · {}", info.group, info.label), 0.0, 0.0));
+        // Solo caratteri ASCII: il font del gioco può non avere i simboli.
+        let mut text = format!("{} / {}", info.group, info.label);
+        if needs_patina(mode) && patina_cameras.is_empty() {
+            text.push_str(" (needs Patina on the camera)");
+        }
+        commands.spawn(label(text, 0.0, 0.0));
     }
 }
