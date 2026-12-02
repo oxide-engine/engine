@@ -162,12 +162,17 @@ fn setup(
         ));
     }
 
-    commands.spawn((
-        Name::new("Sun"),
-        DirectionalLight { illuminance: 20_000.0, shadow_maps_enabled: true, ..default() },
-        Transform::from_xyz(10.0, 18.0, 6.0).looking_at(Vec3::ZERO, Vec3::Y),
-        CascadeShadowConfigBuilder { maximum_distance: 80.0, ..default() }.build(),
-    ));
+    let sun = commands
+        .spawn((
+            Name::new("Sun"),
+            DirectionalLight { illuminance: 20_000.0, shadow_maps_enabled: true, ..default() },
+            Transform::from_xyz(10.0, 18.0, 6.0).looking_at(Vec3::ZERO, Vec3::Y),
+            CascadeShadowConfigBuilder { maximum_distance: 80.0, ..default() }.build(),
+        ))
+        .id();
+    if std::env::args().any(|a| a == "--fog") {
+        commands.entity(sun).insert(bevy::light::VolumetricLight);
+    }
 
     let transform = camera_from_args()
         .unwrap_or_else(|| Transform::from_xyz(-2.0, 2.5, 9.0).looking_at(Vec3::new(-6.0, 1.5, -4.0), Vec3::Y));
@@ -177,6 +182,16 @@ fn setup(
         .id();
     if !std::env::args().any(|a| a == "--no-patina") {
         commands.entity(camera).insert(Patina::default());
+    }
+    // `--fog`: nebbia volumetrica di Bevy in una scatola sopra la scena; con
+    // Patina la nebbia riceve anche la luce indiretta (F8).
+    if std::env::args().any(|a| a == "--fog") {
+        commands.entity(camera).insert(bevy::light::VolumetricFog { ambient_intensity: 0.0, ..default() });
+        commands.spawn((
+            Name::new("Fog"),
+            bevy::light::FogVolume { density_factor: 0.08, ..default() },
+            Transform::from_xyz(-4.0, 3.0, 0.0).with_scale(Vec3::new(30.0, 6.0, 30.0)),
+        ));
     }
 }
 
