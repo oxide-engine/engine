@@ -147,6 +147,14 @@ impl EditorWindow {
             "add.spot_light",
             "",
             "add.camera",
+            "",
+            "add.render_settings",
+            "add.fog_volume",
+            "add.reflection_probe",
+            "add.decal",
+            "",
+            "add.audio_emitter",
+            "add.particle_effect",
         ]
         .into_iter()
         .map(|id| if id.is_empty() { MenuEntry::Separator } else { command(id, connected && !state.playing) })
@@ -785,6 +793,12 @@ fn command_icon(id: &str) -> Option<&'static str> {
         "add.point_light" => "light-point",
         "add.spot_light" => "light-spot",
         "add.camera" => "camera",
+        "add.render_settings" => "render-settings",
+        "add.fog_volume" => "fog",
+        "add.reflection_probe" => "probe",
+        "add.decal" => "decal",
+        "add.audio_emitter" => "audio",
+        "add.particle_effect" => "particles",
         "window.command_palette" => "keyboard",
         "play.toggle" => "play",
         "play.stop" => "stop",
