@@ -35,7 +35,7 @@ use std::path::PathBuf;
 ///   `audio_mixer`; `entity.create` accetta `audio_emitter`; `content.spawn`
 ///   accetta anche i suoni (diventano Audio Emitter); tipi `audio` e
 ///   `audio_mixer` nel Content.
-pub const CONTROL_VERSION: u32 = 9;
+pub const CONTROL_VERSION: u32 = 10;
 
 /// Variabile d'ambiente con cui si fissa la porta del server di controllo.
 /// Senza, l'editor sceglie una porta libera.
@@ -206,6 +206,11 @@ pub mod methods {
     /// Nessun parametro: i documenti della barra in alto (la scena, id 0, e
     /// gli editor di asset e gli strumenti aperti come documenti).
     pub const DOCUMENT_LIST: &str = "document.list";
+    /// `{ "config"?: "debug" | "development" | "release" }`: la configurazione
+    /// con cui l'editor compila il gioco (preferenza dell'editor; un progetto
+    /// può fissarla con `[game] profile`). Cambiarla ricompila e riavvia il
+    /// gioco. Risponde con quella voluta, da dove viene e quella del gioco che gira.
+    pub const GAME_BUILD_CONFIG: &str = "game.build_config";
     /// `{ "path": <content path> }` apre l'editor di un asset (una scena va nel
     /// livello, `force` se ci sono modifiche) o `{ "panel": <name> }` fa di uno
     /// strumento un documento.
@@ -349,6 +354,7 @@ pub mod methods {
         (AUDIO_PREVIEW, r#"{ "path": <content path> } | { "stop": true }"#),
         (ASSET_OPEN, r#"{ "path": <content path>, "force"?: bool } | { "close": <content path> }"#),
         (DOCUMENT_LIST, "{}"),
+        (GAME_BUILD_CONFIG, r#"{ "config"?: "debug" | "development" | "release" }"#),
         (DOCUMENT_OPEN, r#"{ "path": <content path>, "force"?: bool } | { "panel": <panel name> }"#),
         (DOCUMENT_CLOSE, r#"{ "id": <document id> } | { "path": <content path> } | { "panel": <panel name> }, "save"?: bool, "discard"?: bool"#),
         (DOCUMENT_FOCUS, r#"{ "id": <document id, 0 = scene> } | { "path" } | { "panel" }"#),

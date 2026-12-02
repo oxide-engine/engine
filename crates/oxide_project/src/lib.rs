@@ -30,7 +30,7 @@ pub use guid::AssetGuid;
 pub use kind::AssetKind;
 pub use manifest::{Manifest, ManifestEntry};
 pub use meta::{AssetMeta, GltfSettings, TextureRole, TextureSettings};
-pub use project::{Project, ProjectConfig};
+pub use project::{BuildConfiguration, Project, ProjectConfig};
 
 /// Percorso di un asset relativo alla cartella `Content`, sempre con `/`.
 /// È anche il percorso logico con cui il gioco carica il processato.
