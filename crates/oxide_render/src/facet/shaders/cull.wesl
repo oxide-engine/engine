@@ -64,9 +64,14 @@ struct Occlusion {
     pass_index: u32,
     /// Livelli della piramide.
     levels: u32,
+    /// Piani del frustum da testare: 5 per le camere (lati e vicino), 4 per le
+    /// viste delle ombre (chi sta dietro il piano vicino proietta comunque).
+    frustum_planes: u32,
     _pad0: u32,
     _pad1: u32,
-    _pad2: u32,
+    /// Da dove si sceglie il LOD: posizione della camera e scala (per le ombre
+    /// è la camera principale, non la luce).
+    lod_camera: vec4<f32>,
 }
 
 struct Immediates {
@@ -137,7 +142,7 @@ const HALF_CAPACITY: u32 = 1048576u;
 const SOFTWARE_RADIUS: f32 = 32.0;
 
 fn lod_scale() -> f32 {
-    return 0.5 * view.clip_from_view[1][1] * view.viewport.w;
+    return occlusion.lod_camera.w;
 }
 
 /// Errore proiettato in pixel di `err` sulla sfera (spazio locale).
@@ -156,7 +161,7 @@ fn in_frustum(aabb_min: vec3<f32>, aabb_max: vec3<f32>, world_from_local: mat4x4
     let half = (aabb_max - aabb_min) * 0.5;
     let m = mat3x3<f32>(abs(world_from_local[0].xyz), abs(world_from_local[1].xyz), abs(world_from_local[2].xyz));
     let extent = m * half;
-    for (var i = 0u; i < 5u; i++) {
+    for (var i = 0u; i < occlusion.frustum_planes; i++) {
         let plane = view.frustum[i];
         if dot(plane.xyz, center) + plane.w + dot(abs(plane.xyz), extent) < 0.0 {
             return false;
@@ -213,7 +218,7 @@ fn occluded(aabb_min: vec3<f32>, aabb_max: vec3<f32>, world_from_local: mat4x4<f
 }
 
 fn local_camera(instance: Instance) -> vec3<f32> {
-    return (instance.local_from_world * vec4(view.world_position, 1.0)).xyz;
+    return (instance.local_from_world * vec4(occlusion.lod_camera.xyz, 1.0)).xyz;
 }
 
 fn group_available(mesh: MeshInfo, group: u32) -> bool {
