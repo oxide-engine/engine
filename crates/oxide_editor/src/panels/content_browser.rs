@@ -356,8 +356,18 @@ impl ContentBrowserPanel {
                                 }
                             }
                             2 => match kind {
-                                AssetKind::Scene => super::asset_editor::open_scene_in_level(&path, window, cx),
-                                _ => super::asset_editor::open_asset(path.clone(), cx),
+                                AssetKind::Scene => super::asset_document::open_scene_in_level(&path, window, cx),
+                                _ => {
+                                    // Fuori dall'evento: il documento si crea nella
+                                    // finestra principale, che ora è in aggiornamento.
+                                    let path = path.clone();
+                                    let workspace = crate::workspace::Workspace::global(cx);
+                                    cx.defer(move |cx| {
+                                        workspace.update(cx, |workspace, cx| {
+                                            workspace.open_asset_document(path, cx);
+                                        })
+                                    });
+                                }
                             },
                             _ => {}
                         }
