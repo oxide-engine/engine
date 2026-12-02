@@ -63,10 +63,12 @@ pub enum EntityKind {
     ReflectionProbe,
     /// Decal proiettato sulle superfici.
     Decal,
+    /// Sorgente sonora (`AudioEmitter`), spaziale.
+    AudioEmitter,
 }
 
 impl EntityKind {
-    pub const ALL: [EntityKind; 14] = [
+    pub const ALL: [EntityKind; 15] = [
         Self::Empty,
         Self::Cube,
         Self::Sphere,
@@ -81,6 +83,7 @@ impl EntityKind {
         Self::FogVolume,
         Self::ReflectionProbe,
         Self::Decal,
+        Self::AudioEmitter,
     ];
 
     /// Il nome inglese, usato anche come nome della nuova entità.
@@ -100,6 +103,7 @@ impl EntityKind {
             Self::FogVolume => "Fog Volume",
             Self::ReflectionProbe => "Reflection Probe",
             Self::Decal => "Decal",
+            Self::AudioEmitter => "Audio Emitter",
         }
     }
 
@@ -120,6 +124,7 @@ impl EntityKind {
             Self::FogVolume => "fog_volume",
             Self::ReflectionProbe => "reflection_probe",
             Self::Decal => "decal",
+            Self::AudioEmitter => "audio_emitter",
         }
     }
 

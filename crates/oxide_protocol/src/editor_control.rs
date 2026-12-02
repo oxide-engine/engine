@@ -27,7 +27,12 @@ use std::path::PathBuf;
 ///   `render.bake_probe`, `lights.list`; pannelli `render_settings` e
 ///   `lights`; `entity.create` accetta `render_settings`, `fog_volume`,
 ///   `reflection_probe`, `decal`.
-pub const CONTROL_VERSION: u32 = 5;
+/// - 6: audio: `audio.*` (stato, bus, effetti, salvataggio del mixer,
+///   emitter, clip suonate dal gioco, anteprima dell'editor); pannello
+///   `audio_mixer`; `entity.create` accetta `audio_emitter`; `content.spawn`
+///   accetta anche i suoni (diventano Audio Emitter); tipi `audio` e
+///   `audio_mixer` nel Content.
+pub const CONTROL_VERSION: u32 = 6;
 
 /// Variabile d'ambiente con cui si fissa la porta del server di controllo.
 /// Senza, l'editor sceglie una porta libera.
@@ -60,7 +65,8 @@ pub mod methods {
     pub const QUIT: &str = "editor.quit";
 
     /// `{ "panel": "viewport" | "outliner" | "details" | "output_log" |
-    ///   "content_browser" | "import_settings" | "render_settings" | "lights" }`.
+    ///   "content_browser" | "import_settings" | "render_settings" | "lights" |
+    ///   "audio_mixer" }`.
     pub const PANEL_SHOW: &str = "panel.show";
     /// `{ "panel", "x"?, "y"? }`: stacca il pannello in una finestra flottante
     /// (coordinate schermo in pixel fisici).
@@ -165,6 +171,30 @@ pub mod methods {
     pub const RENDER_BAKE_PROBE: &str = "render.bake_probe";
     /// Nessun parametro: le luci della scena (tipo, intensità, colore, ombre, sole).
     pub const LIGHTS_LIST: &str = "lights.list";
+    /// Nessun parametro: lo stato dell'audio del gioco (`oxide_protocol::audio::AudioState`):
+    /// backend, listener, bus con VU (picco e RMS in dBFS), emitter, voci.
+    pub const AUDIO_STATE: &str = "audio.state";
+    /// `{ "bus", "volume_db"?, "muted"?, "solo"?, "pause_with_game"?, "parent"? }`.
+    pub const AUDIO_SET_BUS: &str = "audio.set_bus";
+    /// `{ "name", "parent"? }`: bus nuovo (sotto Master se non indicato).
+    pub const AUDIO_ADD_BUS: &str = "audio.add_bus";
+    /// `{ "bus" }`: toglie un bus custom con i suoi figli.
+    pub const AUDIO_REMOVE_BUS: &str = "audio.remove_bus";
+    /// `{ "bus", "effects": [{ "type": "low_pass" | "high_pass" | "reverb", ... }] }`.
+    pub const AUDIO_SET_EFFECTS: &str = "audio.set_effects";
+    /// `{ "path"? }`: scrive il mixer nel Content (`audio/main.oxmixer`).
+    pub const AUDIO_SAVE_MIXER: &str = "audio.save_mixer";
+    /// `{ "entity", "action": "play" | "stop" }`: avvia o ferma un Audio Emitter.
+    pub const AUDIO_EMITTER: &str = "audio.emitter";
+    /// `{ "clip", "bus"?, "position"?: [x, y, z], "volume_db"?, "looping"? }`:
+    /// il gioco suona una clip del Content.
+    pub const AUDIO_PLAY: &str = "audio.play";
+    /// Nessun parametro: ferma le clip di `audio.play` e l'anteprima dell'editor.
+    pub const AUDIO_STOP: &str = "audio.stop";
+    /// `{ "path": <content path> }`: l'editor suona un suono del Content
+    /// (anteprima del Content Browser, senza bisogno del gioco). Con
+    /// `{ "stop": true }` la ferma. Risponde con cosa suona.
+    pub const AUDIO_PREVIEW: &str = "audio.preview";
     /// Nessun parametro: i comandi dell'editor con le scorciatoie in vigore.
     pub const COMMANDS: &str = "command.list";
     /// `{ "command": id }`: esegue un comando come da menu o palette.
@@ -224,7 +254,7 @@ pub mod methods {
         (WINDOWS, "{}"),
         (SCREENSHOT, r#"{ "path"?: string, "window"?: "main" | <id> | <panel> }"#),
         (QUIT, "{}"),
-        (PANEL_SHOW, r#"{ "panel": "viewport" | "outliner" | "details" | "output_log" | "content_browser" | "import_settings" | "render_settings" | "lights" }"#),
+        (PANEL_SHOW, r#"{ "panel": "viewport" | "outliner" | "details" | "output_log" | "content_browser" | "import_settings" | "render_settings" | "lights" | "audio_mixer" }"#),
         (PANEL_FLOAT, r#"{ "panel", "x"?: px, "y"?: px }"#),
         (PANEL_DOCK, r#"{ "panel", "window"?: "main" | <id>, "next_to"?: <panel>, "zone"?: "center" | "left" | "right" | "top" | "bottom" }"#),
         (PANEL_CLOSE, r#"{ "panel": <panel> }"#),
@@ -269,6 +299,16 @@ pub mod methods {
         (RENDER_ENSURE_SETTINGS, r#"{ "camera"?: <id> }"#),
         (RENDER_BAKE_PROBE, r#"{ "entity": <id> }"#),
         (LIGHTS_LIST, "{}"),
+        (AUDIO_STATE, "{}"),
+        (AUDIO_SET_BUS, r#"{ "bus", "volume_db"?: dB, "muted"?: bool, "solo"?: bool, "pause_with_game"?: bool, "parent"?: <bus> }"#),
+        (AUDIO_ADD_BUS, r#"{ "name", "parent"?: <bus> }"#),
+        (AUDIO_REMOVE_BUS, r#"{ "bus" }"#),
+        (AUDIO_SET_EFFECTS, r#"{ "bus", "effects": [{ "type": "low_pass" | "high_pass", "cutoff_hz", "resonance"?, "mix"? } | { "type": "reverb", "feedback", "damping", "stereo_width"?, "mix" }] }"#),
+        (AUDIO_SAVE_MIXER, r#"{ "path"?: <content path .oxmixer> }"#),
+        (AUDIO_EMITTER, r#"{ "entity": <id>, "action": "play" | "stop" }"#),
+        (AUDIO_PLAY, r#"{ "clip": <content path>, "bus"?: <bus>, "position"?: [x, y, z], "volume_db"?: dB, "looping"?: bool }"#),
+        (AUDIO_STOP, "{}"),
+        (AUDIO_PREVIEW, r#"{ "path": <content path> } | { "stop": true }"#),
         (COMMANDS, "{}"),
         (COMMAND_RUN, r#"{ "command": <id from command.list> }"#),
         (COMMAND_PALETTE, r#"{ "open"?: bool }"#),
@@ -278,7 +318,7 @@ pub mod methods {
         (PROJECT_OPEN, r#"{ "path": <folder or oxide.toml>, "game"?: <exe> }"#),
         (PROJECT_NEW, r#"{ "name": string, "location"?: <folder> }"#),
         (PROJECT_BROWSER, "{}"),
-        (CONTENT_LIST, r#"{ "folder"?: string, "recursive"?: bool, "kind"?: "gltf" | "texture" | "hdr" | "buffer" }"#),
+        (CONTENT_LIST, r#"{ "folder"?: string, "recursive"?: bool, "kind"?: "gltf" | "texture" | "hdr" | "buffer" | "shader" | "audio" | "audio_mixer" }"#),
         (CONTENT_SEARCH, r#"{ "text": string, "kind"?: <kind> }"#),
         (CONTENT_INFO, r#"{ "path": <content path> }"#),
         (CONTENT_BROWSE, r#"{ "folder"?: string, "search"?: string, "kind"?: <kind> | null, "select"?: <content path> | null }"#),
@@ -287,7 +327,7 @@ pub mod methods {
         (CONTENT_SETTINGS, r#"{ "path", "role"?: "auto" | "color" | "color_alpha" | "normal" | "linear", "max_size"?: n | null, "merge_point_lights"?: bool | null, "max_point_lights"?: n | null }"#),
         (CONTENT_PROJECT_SETTINGS, r#"{ "quality"?: "ultrafast" | "veryfast" | "fast" | "basic" | "slow" | "veryslow", "max_texture_size"?: n | null, "max_point_lights"?: n | null }"#),
         (CONTENT_THUMBNAIL, r#"{ "path": <content path> }"#),
-        (CONTENT_SPAWN, r#"{ "path": <glTF content path>, "x"?: 0..1, "y"?: 0..1, "position"?: [x, y, z] }"#),
+        (CONTENT_SPAWN, r#"{ "path": <glTF or sound content path>, "x"?: 0..1, "y"?: 0..1, "position"?: [x, y, z] }"#),
     ];
 }
 
