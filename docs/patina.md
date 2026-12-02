@@ -377,10 +377,15 @@ Verifica:
 - `compare`: a sinistra le facce in ombra delle scatole sono nere, a destra
   hanno la luce indiretta.
 
-**Problema aperto:** il pavimento lucido davanti alla Cornell box riflette solo il
-cielo, non la box. I suoi raggi non trovano la geometria né nelle mesh SDF del
-froxel né nel global SDF. Da indagare: probabilmente l'inizio del tratto sul
-global SDF (1,7 m) e la lista di oggetti del froxel del pavimento.
+- Il pavimento lucido riflette la parete rossa, le scatole e il verde della
+  Cornell box, anche nell'immagine Lit.
+
+**Problema trovato e risolto.** Il pavimento all'inizio rifletteva solo la luce
+del terreno. Il terreno di 80 m ha una mesh SDF grossolana (voxel 0,67 m) e i
+raggi, partiti 5 cm sopra, lo "colpivano" subito con il bias costante. Ora
+l'espansione della superficie cresce con la distanza dall'origine (R05-06),
+come chiede la specifica. Questo toglie le auto-intersezioni anche ai probe
+del gather.
 
 Differenze dalla specifica:
 - niente resolve con i pesi BRDF dei vicini (R08-17);
