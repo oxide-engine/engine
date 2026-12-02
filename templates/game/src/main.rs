@@ -5,6 +5,7 @@
 
 use bevy::prelude::*;
 use oxide_runtime::OxidePlugins;
+use oxide_runtime::renderer::materials::ShaderMaterial;
 
 mod rotator;
 
@@ -24,11 +25,19 @@ fn setup(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     // Il `Name` è l'identità con cui l'hot-restart ritrova l'entità dopo il riavvio.
+    // Il materiale è uno shader del Content (`Content/shaders/pulse.wesl`):
+    // modificandolo con l'editor aperto, il cubo cambia subito.
     commands.spawn((
         Name::new("Cube"),
         Rotator { speed: 1.0 },
         Mesh3d(meshes.add(Cuboid::new(1.0, 1.0, 1.0))),
-        MeshMaterial3d(materials.add(Color::srgb(0.9, 0.45, 0.2))),
+        ShaderMaterial {
+            shader: "shaders/pulse.wesl".into(),
+            base_color: Color::srgb(0.9, 0.45, 0.2),
+            params0: Vec4::new(2.0, 8.0, 4.0, 0.0),
+            params1: Vec4::new(0.2, 0.8, 1.0, 1.0),
+            ..default()
+        },
         Transform::from_xyz(0.0, 0.5, 0.0),
     ));
     commands.spawn((
