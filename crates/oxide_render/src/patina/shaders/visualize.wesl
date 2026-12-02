@@ -63,6 +63,7 @@ const MODE_REFLECTIONS: u32 = 25u;
 const MODE_REFLECTION_RAYS: u32 = 26u;
 const MODE_RADIANCE_CACHE: u32 = 27u;
 const MODE_RADIANCE_CACHE_ATLAS: u32 = 28u;
+const MODE_RT_COMPARE: u32 = 29u;
 
 // Radiance cache (F5): i probe come sfere con la loro radianza filtrata, o l'atlas.
 fn visualize_radiance_cache(mode: u32, pixel: vec2<i32>) -> vec3<f32> {
@@ -455,6 +456,14 @@ fn visualize_surface_cache(mode: u32, pixel: vec2<i32>) -> vec3<f32> {
 }
 
 fn visualize_mode(mode: u32, pixel: vec2<i32>) -> vec3<f32> {
+    // SDF / hardware RT: il gather traccia la metà destra con le ray query.
+    if mode == MODE_RT_COMPARE {
+        let half = i32(textureDimensions(depth_buffer).x / 2u);
+        if abs(pixel.x - half) < 1 {
+            return vec3(1.0);
+        }
+        return visualize_gather(MODE_INDIRECT_DIFFUSE, pixel);
+    }
     if mode >= MODE_RADIANCE_CACHE {
         return visualize_radiance_cache(mode, pixel);
     }

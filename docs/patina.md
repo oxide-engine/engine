@@ -52,6 +52,7 @@ screenshot automatici.
 | `patina.screen_probe_radiance` | F4 | La radianza tracciata 8×8 di ogni probe, come atlas |
 | `patina.radiance_cache` | F5 | Probe della radiance cache come sfere con la loro radianza filtrata; scena colorata per clipmap |
 | `patina.radiance_cache.atlas` | F5 | L'atlas finale dei probe con il bordo; rosso scuro: allocati ma mai tracciati |
+| `patina.rt_compare` | F7 | Indiretta diffusa: metà sinistra tracciata con le distance field, metà destra con le ray query hardware |
 | `patina.reflections` | F6 | Riflessioni tracciate, prima della BRDF speculare |
 | `patina.reflection_rays` | F6 | Verde: pixel con raggi di riflessione; blu: speculare ruvida dal gather |
 | `patina.compare` | F4 | Split screen: a sinistra senza la luce indiretta di Patina, a destra con |
@@ -442,6 +443,81 @@ Differenze e limiti:
   la traslucenza e l'irradiance field.
 - **Le riflessioni non leggono ancora la cache**: tracciano fino in fondo.
 - La cache è per vista: due camere Patina hanno due cache.
+
+## F7 — Ray tracing hardware (fatta)
+
+Cosa c'è (`hardware_rt.rs`, `hardware_rt.wesl`):
+- **Scena di Solari**: `bevy_solari::scene::RaytracingScenePlugin` (BLAS, TLAS,
+  buffer bindless), feature `bevy_solari` di Bevy in `oxide_render`. La
+  `SolariLightingPlugin` non c'è: la luce resta quella di Patina.
+- **Copie RT delle mesh**: Solari vuole esattamente posizione, normale, UV e
+  tangente con indici a 32 bit. Per ogni entità visibile con `Mesh3d` e
+  `StandardMaterial` Patina crea un figlio interno (`PatinaInternal`, nascosto
+  nell'editor) con `RaytracingMesh3d`:
+  - la copia ha le posizioni vere; normali, UV e tangenti sono di riempimento;
+  - c'è un solo materiale neutro;
+  - fino a 4 milioni di vertici convertiti per frame, una copia per mesh
+    sorgente.
+  Solari non guarda la visibilità: il figlio perde la `RaytracingMesh3d` quando
+  l'entità si nasconde (varianti di Sponza).
+- **Ray query** nel final gather, nelle riflessioni e nel trace dei probe della
+  radiance cache, al posto di mesh SDF e global SDF:
+  - normale geometrica dal triangolo colpito, nessun culling;
+  - luce dalla surface cache con gli oggetti della cella della clipmap più fine
+    (come gli hit del global SDF).
+- **Varianti delle pipeline** con `HARDWARE_RT`: il modulo `hardware_rt.wesl` si
+  importa solo con `@if(HARDWARE_RT)`, quindi senza RT gli shader non contengono
+  né ray query né binding array.
+- **Una decisione per tutta la vista** (R01-04): `PatinaSettings::hardware_ray_tracing`
+  (spento di default, `--oxide-patina-hardware-rt`). Serve anche che la GPU abbia
+  le feature di Solari, che tutte le mesh visibili abbiano la copia, e che TLAS
+  e pipeline siano pronte nel frame. Altrimenti si usano le distance field.
+- `HardwareRtStatus` (main world → render world): supportato, richiesto, mesh
+  pronte, mesh in attesa.
+
+Verifica (RTX 4080, 1600×900):
+- `cargo test -p oxide_render`:
+  - la decisione: GPU senza feature o mesh in preparazione → distance field;
+    `rt_compare` → metà destra;
+  - la copia soddisfa la verifica di compatibilità di Solari (indici U16 → U32,
+    attributi in ordine), le linee si scartano.
+- `rt_compare` su `patina_test`, su Sponza e nell'editor (porta propria): le due
+  metà sono coerenti.
+- Su Sponza l'immagine RT è più pulita: niente macchie scure alla base delle
+  colonne e sotto il loggiato. Le distance field delle mesh grandi (voxel fino a
+  0,67 m) occludono troppo vicino al pavimento. Luminanza media dell'indiretta
+  35 con SDF, 45 con RT.
+- Sponza `--bench --oxide-timing`:
+
+  | | gather | radiance cache | riflessioni | frame (var. 1 / 2 / 3) |
+  |---|---|---|---|---|
+  | distance field | 0,90 ms | 0,31 ms | 0,13 ms | 16,6 / 16,1 / 18,4 ms |
+  | ray tracing | 0,60–0,72 ms | 0,33–0,41 ms | 0,11–0,13 ms | 16,7 / 16,4 / 20,1 ms |
+
+  Le passate di Patina costano meno con le ray query. Nella variante 3 il frame
+  costa 1,7 ms in più per la TLAS di 10 000 candele.
+
+Problemi incontrati:
+- Con le copie RT sulle entità stesse, quindi con i loro materiali, la
+  variante 3 di Sponza si bloccava: CPU e GPU ferme, nessun frame. Le 10 000
+  fiamme emissive diventano luci di Solari. Con i figli e il materiale neutro il
+  blocco sparisce. La causa esatta dentro Solari non è isolata.
+
+Differenze e limiti:
+- **Niente hit lighting** né valutazione dei materiali agli hit: la luce viene
+  dalla surface cache, quindi dove le card mancano (Sponza) gli hit sono neri
+  come con le distance field.
+- **World cache** (spenta di default nella specifica) non implementata; il
+  visualizer `world_cache` non è registrato.
+- **Ombre della surface cache** ancora con le distance field: le passate di
+  lighting girano in encoder propri fuori dal grafo.
+- **Far field** (§2.3.9) e trace delle istanze lontane non separati: la TLAS è
+  una sola.
+- Le copie RT duplicano i vertici in memoria GPU (48 byte per vertice, con
+  normali, UV e tangenti di riempimento); non misurato.
+- Non provato su una GPU senza ray query: in quel caso il plugin di Solari non
+  si carica, le varianti `HARDWARE_RT` non si creano e `rt_compare` lo scrive
+  nell'etichetta.
 
 ## F6 — Riflessioni (parziale)
 

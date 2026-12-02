@@ -13,6 +13,8 @@ import package::patina::shaders::radiance_cache_common::{
 };
 
 import package::patina::shaders::sdf_scene::{trace_global_sdf, shade_global_hit};
+@if(HARDWARE_RT)
+import package::patina::shaders::hardware_rt::{hw_trace, hw_shade};
 
 @group(0) @binding(0) var<uniform> params: CacheParams;
 
@@ -280,11 +282,27 @@ fn trace(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) 
     let t_min = rc_probe_t_min(clipmap.w);
     var radiance = params.sky.rgb * params.values.x;
     var distance = 1e30;
-    let hit = trace_global_sdf(center, dir, t_min, params.values.y);
-    if hit.hit {
-        let shaded = shade_global_hit(hit.clipmap, center + dir * hit.t, hit.normal);
-        radiance = select(vec3(0.0), shaded.rgb, shaded.w > 0.0);
-        distance = hit.t;
+    var hardware = false;
+    // info.z bit 2: probe tracciati con la TLAS (F7).
+    @if(HARDWARE_RT)
+    {
+        hardware = (params.info.z & 4u) != 0u;
+        if hardware {
+            let hit = hw_trace(center, dir, t_min, params.values.y);
+            if hit.hit {
+                let shaded = hw_shade(hit);
+                radiance = select(vec3(0.0), shaded.rgb, shaded.w > 0.0);
+                distance = hit.t;
+            }
+        }
+    }
+    if !hardware {
+        let hit = trace_global_sdf(center, dir, t_min, params.values.y);
+        if hit.hit {
+            let shaded = shade_global_hit(hit.clipmap, center + dir * hit.t, hit.normal);
+            radiance = select(vec3(0.0), shaded.rgb, shaded.w > 0.0);
+            distance = hit.t;
+        }
     }
     // Lo stesso limite d'intensità dei raggi del gather.
     let peak = max(max(radiance.r, radiance.g), radiance.b);

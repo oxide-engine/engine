@@ -13,7 +13,8 @@ default = ["bevy"]
 bevy = ["dep:bevy", "dep:oxide_protocol"]
 
 [dependencies]
-bevy = { workspace = true, optional = true }
+# `bevy_solari`: la scena ray tracing (BLAS/TLAS) per il ray tracing hardware di Patina.
+bevy = { workspace = true, optional = true, features = ["bevy_solari"] }
 oxide_protocol = { workspace = true, optional = true }
 # Stessa versione di glam usata da Bevy 0.20.
 glam = "0.33"
