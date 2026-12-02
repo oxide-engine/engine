@@ -59,6 +59,8 @@ pub struct DetailsPanel {
     inputs_window: Option<WindowId>,
     collapsed: HashSet<String>,
     entity: Option<u64>,
+    /// Il popup "Add Component" aperto, con la sua casella di ricerca.
+    add_popup: Option<(Entity<InputState>, Subscription)>,
 }
 
 impl DetailsPanel {
@@ -72,6 +74,7 @@ impl DetailsPanel {
             inputs_window: None,
             collapsed: HashSet::new(),
             entity: None,
+            add_popup: None,
         }
     }
 
@@ -382,15 +385,16 @@ impl Render for DetailsPanel {
             self.inputs_window = Some(window_id);
         }
         let session = Session::global(cx);
-        let (selected, details, schema, name) = {
+        let (selected, details, schema, name, selection_count) = {
             let state = session.read(cx);
+            let selection_count = state.selection.len();
             let details = state
                 .details
                 .as_ref()
                 .filter(|details| Some(details.entity) == state.selected)
                 .map(|details| details.components.clone());
             let name = state.selected.map(|id| state.display_name(id));
-            (state.selected, details, state.schema.clone(), name)
+            (state.selected, details, state.schema.clone(), name, selection_count)
         };
         if self.entity != selected {
             self.entity = selected;
@@ -450,9 +454,32 @@ impl Render for DetailsPanel {
                     .bg(rgb(ui::HEADER_BG))
                     .border_b_1()
                     .border_color(rgb(ui::BORDER))
+                    .gap_2()
                     .text_sm()
-                    .child(name.unwrap_or_else(|| tr("Nothing selected").to_string())),
+                    .child(div().flex_1().child(name.unwrap_or_else(|| tr("Nothing selected").to_string())))
+                    // Con più entità selezionate si mostra la principale (l'ultima).
+                    .when(selection_count > 1, |this| {
+                        this.child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(ui::WARN))
+                                .child(trf("{count} selected, showing the last", &[("count", &selection_count)])),
+                        )
+                    })
+                    .when(selected.is_some(), |this| {
+                        this.child(ui::tool_button("details-add-component", tr("+ Add Component"), self.add_popup.is_some(), {
+                            let this = cx.entity();
+                            move |_, window, cx| this.update(cx, |this, cx| this.toggle_add_popup(window, cx))
+                        }))
+                    }),
             )
+            .children(match (self.add_popup.as_ref(), selected) {
+                (Some((input, _)), Some(entity)) => {
+                    let input = input.clone();
+                    Some(self.render_add_popup(entity, &input, &schema, cx))
+                }
+                _ => None,
+            })
             .child(
                 div()
                     .id("details-scroll")
@@ -483,6 +510,9 @@ impl DetailsPanel {
             short(component).to_owned()
         };
         let toggle_key = component.to_owned();
+        // Name e Transform restano: senza, l'entità sparirebbe dall'Outliner.
+        let removable = !derived && component != brp::NAME && component != brp::TRANSFORM;
+        let remove_path = component.to_owned();
         let header = div()
             .id(SharedString::from(format!("component-{component}")))
             .flex()
@@ -496,7 +526,24 @@ impl DetailsPanel {
             .cursor_pointer()
             .text_sm()
             .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(if collapsed { "▶" } else { "▼" }))
-            .child(title)
+            .child(div().flex_1().child(title))
+            .when(removable, |this| {
+                this.child(
+                    div()
+                        .id(SharedString::from(format!("remove-{component}")))
+                        .px_1()
+                        .rounded(px(3.))
+                        .text_xs()
+                        .text_color(rgb(ui::TEXT_DIM))
+                        .hover(|this| this.bg(rgb(0x5a2a2a)).text_color(rgb(0xffffff)))
+                        .child("✕")
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            let component = remove_path.clone();
+                            Session::global(cx).update(cx, |session, cx| session.remove_component(entity, component, cx));
+                        }),
+                )
+            })
             .on_click(cx.listener(move |this, _, _, cx| {
                 if !this.collapsed.remove(&toggle_key) {
                     this.collapsed.insert(toggle_key.clone());
@@ -528,6 +575,87 @@ fn read_only(field: Field) -> Field {
         _ => FieldKind::ReadOnly(field.raw.to_string()),
     };
     Field { kind, ..field }
+}
+
+impl DetailsPanel {
+    fn toggle_add_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.add_popup.take().is_some() {
+            cx.notify();
+            return;
+        }
+        let input = cx.new(|cx| {
+            let mut input = InputState::new(window, cx);
+            input.set_placeholder(tr("Search components…"), window, cx);
+            input
+        });
+        let subscription = cx.subscribe(&input, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        });
+        input.update(cx, |input, cx| input.focus(window, cx));
+        self.add_popup = Some((input, subscription));
+        cx.notify();
+    }
+
+    fn render_add_popup(&mut self, entity: u64, input: &Entity<InputState>, schema: &Schema, cx: &mut Context<Self>) -> AnyElement {
+        let query = input.read(cx).value().to_lowercase();
+        let present: HashSet<String> = Session::global(cx)
+            .read(cx)
+            .details
+            .as_ref()
+            .map(|details| {
+                details
+                    .components
+                    .values
+                    .iter()
+                    .map(|(name, _)| name.clone())
+                    .chain(details.components.unreadable.iter().map(|(name, _)| name.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let candidates: Vec<String> = schema
+            .addable_components()
+            .into_iter()
+            .filter(|path| !present.contains(path))
+            .filter(|path| query.is_empty() || path.to_lowercase().contains(&query))
+            .take(200)
+            .collect();
+        let mut list = div().id("add-component-list").flex().flex_col().max_h(px(260.)).overflow_y_scroll();
+        for (index, path) in candidates.into_iter().enumerate() {
+            let short_name = short(&path).to_owned();
+            let module = path.strip_suffix(&short_name).unwrap_or("").trim_end_matches("::").to_owned();
+            list = list.child(
+                div()
+                    .id(("add-component", index))
+                    .flex()
+                    .gap_2()
+                    .px_2()
+                    .py(px(3.))
+                    .cursor_pointer()
+                    .hover(|this| this.bg(rgb(ui::SELECTED)))
+                    .child(div().text_sm().child(short_name))
+                    .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(module))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.add_popup = None;
+                        let component = path.clone();
+                        Session::global(cx).update(cx, |session, cx| session.add_component(entity, component, cx));
+                        cx.notify();
+                    })),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_2()
+            .bg(rgb(0x262626))
+            .border_b_1()
+            .border_color(rgb(0x4a4a4a))
+            .child(Input::new(input).xsmall())
+            .child(list)
+            .into_any_element()
+    }
 }
 
 fn empty_message(text: SharedString) -> impl IntoElement {
