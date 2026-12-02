@@ -16,6 +16,7 @@
 use bevy::prelude::*;
 use oxide_runtime::OxidePlugins;
 
+mod combat;
 mod game;
 mod hunter;
 mod input;
