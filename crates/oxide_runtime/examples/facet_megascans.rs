@@ -8,6 +8,9 @@
 //!
 //! Opzioni di Facet utili: `--facet-view clusters|lod_level|pages|...`,
 //! `--facet-stats`, `--facet-off`, `--facet-screenshot <png>`.
+//!
+//! `--dolly`: la camera parte lontana e si avvicina alla scogliera di un passo
+//! fisso per frame (per misurare lo streaming con e senza `--facet-no-prefetch`).
 
 use bevy::gltf::GltfLoaderSettings;
 use bevy::prelude::*;
@@ -23,7 +26,20 @@ const ASSETS: [&str; 6] = [
 ];
 
 fn main() {
-    App::new().add_plugins(OxidePlugins::new("Facet Megascans")).add_systems(Startup, setup).run();
+    App::new().add_plugins(OxidePlugins::new("Facet Megascans")).add_systems(Startup, setup).add_systems(Update, dolly).run();
+}
+
+/// `--dolly`: 600 frame da 40 m a 4 m dalla prima fila.
+fn dolly(mut camera: Query<&mut Transform, With<Camera3d>>, mut frame: Local<u32>) {
+    if !std::env::args().any(|a| a == "--dolly") {
+        return;
+    }
+    let t = (*frame as f32 / 600.0).min(1.0);
+    *frame += 1;
+    for mut transform in &mut camera {
+        let eye = Vec3::new(-6.0, 3.0, 40.0).lerp(Vec3::new(-8.0, 1.8, 4.0), t);
+        *transform = Transform::from_translation(eye).looking_at(Vec3::new(-10.0, 1.0, -6.0), Vec3::Y);
+    }
 }
 
 fn setup(mut commands: Commands, asset_server: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {

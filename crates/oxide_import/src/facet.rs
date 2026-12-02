@@ -13,7 +13,7 @@ use rayon::prelude::*;
 use serde_json::Value;
 
 /// Cambia quando cambia il formato o il builder: invalida i blob.
-pub const FACET_PIPELINE_VERSION: u32 = 4;
+pub const FACET_PIPELINE_VERSION: u32 = 5;
 
 /// Numeri di una conversione.
 #[derive(Clone, Debug, Default)]
@@ -29,13 +29,32 @@ pub struct FacetStats {
     pub skipped: Vec<String>,
 }
 
+/// Opzioni di conversione (dal progetto e dal sidecar del glTF).
+#[derive(Clone, Copy, Debug)]
+pub struct ConvertOptions {
+    /// Griglia delle posizioni: passo `2^-precision` m.
+    pub precision: i32,
+    /// Le primitive con materiali `BLEND` entrano anche loro (il runtime le
+    /// disegna come alpha mask).
+    pub blend_as_mask: bool,
+    /// `COLOR_0` ignorato.
+    pub ignore_vertex_colors: bool,
+}
+
+impl ConvertOptions {
+    pub fn new(precision: i32) -> Self {
+        Self { precision, blend_as_mask: false, ignore_vertex_colors: false }
+    }
+}
+
 /// Converte tutte le primitive del documento. `buffer(uri)` restituisce i
 /// byte di un buffer esterno.
 pub fn convert(
     doc: &Value,
     buffer: &dyn Fn(&str) -> anyhow::Result<Vec<u8>>,
-    precision: i32,
+    options: ConvertOptions,
 ) -> anyhow::Result<(FacetFile, FacetStats)> {
+    let precision = options.precision;
     let start = Instant::now();
     let buffers: Vec<Vec<u8>> = doc["buffers"]
         .as_array()
@@ -48,7 +67,7 @@ pub fn convert(
             None => bail!("buffer senza URI (GLB) non supportato"),
         })
         .collect::<anyhow::Result<_>>()?;
-    let reader = Accessors { doc, buffers: &buffers };
+    let reader = Accessors { doc, buffers: &buffers, options };
 
     let mut jobs = Vec::new();
     let mut stats = FacetStats::default();
@@ -92,6 +111,7 @@ pub fn convert(
 struct Accessors<'a> {
     doc: &'a Value,
     buffers: &'a [Vec<u8>],
+    options: ConvertOptions,
 }
 
 const FLOAT: u64 = 5126;
@@ -105,26 +125,24 @@ impl Accessors<'_> {
         if mode != 4 {
             bail!("modo {mode} non triangolare");
         }
-        // Facet disegna solo materiali opachi senza colori per vertice: il
-        // resto resta una mesh normale (il raster con alpha arriverà dopo).
+        // Facet disegna materiali opachi e con alpha mask (il raster scarta i
+        // pixel sotto la soglia); la trasparenza resta una mesh normale.
         if let Some(material) = primitive["material"].as_u64() {
             let alpha = self.doc["materials"][material as usize]["alphaMode"].as_str().unwrap_or("OPAQUE");
-            if alpha != "OPAQUE" {
-                bail!("materiale con alphaMode {alpha} non ancora supportato");
+            if alpha == "BLEND" && !self.options.blend_as_mask {
+                bail!("materiale trasparente (alphaMode BLEND; vedi `alpha_blend_as_mask`)");
             }
         }
         let attributes = &primitive["attributes"];
-        if let Some(color) = attributes["COLOR_0"].as_u64() {
-            let components = if self.doc["accessors"][color as usize]["type"].as_str() == Some("VEC3") { 3 } else { 4 };
-            let white = if components == 3 {
-                self.floats::<3>(color as usize)?.iter().all(|c| c.iter().all(|&v| v >= 0.999))
-            } else {
-                self.floats::<4>(color as usize)?.iter().all(|c| c.iter().all(|&v| v >= 0.999))
-            };
-            if !white {
-                bail!("colori per vertice non ancora supportati");
+        // Colori per vertice: solo se non sono tutti bianchi (allora non servono).
+        let colors: Vec<[f32; 4]> = match attributes["COLOR_0"].as_u64().filter(|_| !self.options.ignore_vertex_colors) {
+            Some(color) if self.doc["accessors"][color as usize]["type"].as_str() == Some("VEC3") => {
+                self.floats::<3>(color as usize)?.into_iter().map(|[r, g, b]| [r, g, b, 1.0]).collect()
             }
-        }
+            Some(color) => self.floats::<4>(color as usize)?,
+            None => Vec::new(),
+        };
+        let colors = if colors.iter().all(|c| c.iter().all(|&v| v >= 0.999)) { Vec::new() } else { colors };
         let position = attributes["POSITION"].as_u64().context("senza POSITION")?;
         let positions: Vec<[f32; 3]> = self.floats::<3>(position as usize)?;
         let normals = match attributes["NORMAL"].as_u64() {
@@ -139,7 +157,7 @@ impl Accessors<'_> {
             Some(a) => self.indices(a as usize)?,
             None => (0..positions.len() as u32).collect(),
         };
-        let mut mesh = dag::SourceMesh { positions, normals, uvs, indices };
+        let mut mesh = dag::SourceMesh { positions, normals, uvs, colors, indices };
         // Triangoli degeneri (due indici uguali): non coprono nulla e
         // confonderebbero adiacenze e semplificazione.
         let mut kept = Vec::with_capacity(mesh.indices.len());
@@ -150,6 +168,12 @@ impl Accessors<'_> {
         }
         mesh.indices = kept;
         mesh.validate()?;
+        // Senza normali (il fogliame di Fab): lisce, pesate per area. Bevy le
+        // farebbe piatte duplicando i vertici, ma ogni lato diventerebbe una
+        // cucitura e la semplificazione del DAG si bloccherebbe.
+        if mesh.normals.is_empty() {
+            mesh.normals = dag::smooth_normals(&mesh.positions, &mesh.indices);
+        }
         Ok(mesh)
     }
 
@@ -279,7 +303,7 @@ mod tests {
         let (file, stats) = convert(&doc, &|uri| {
             assert_eq!(uri, "sphere.bin");
             Ok(bin.clone())
-        }, 14)
+        }, ConvertOptions::new(14))
         .unwrap();
         assert_eq!(file.meshes.len(), 1);
         assert_eq!(file.meshes[0].name, "Mesh0/Primitive0");

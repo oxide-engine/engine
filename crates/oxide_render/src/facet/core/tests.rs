@@ -115,6 +115,7 @@ fn mesh_minima() {
         positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
         normals: vec![],
         uvs: vec![],
+        colors: vec![],
         indices: vec![0, 1, 2],
     };
     let dag = built(&mesh);
@@ -241,6 +242,47 @@ fn codifica_e_decodifica() {
                 assert!((v.uv[0] - uv[0]).abs() < 1e-4 && (v.uv[1] - uv[1]).abs() < 1e-4, "uv");
             }
         }
+    }
+}
+
+#[test]
+fn colori_per_vertice() {
+    let mut mesh = testmesh::cube_sphere(24, Vec3::ZERO, 1.0, 0.05);
+    mesh.colors = mesh.positions.iter().map(|p| [p[0] * 0.5 + 0.5, p[1] * 0.5 + 0.5, 0.25, p[2] * 0.5 + 0.5]).collect();
+    let b = encoded(mesh);
+    let m = &b.encoded.mesh;
+    for (c, cluster) in b.dag.clusters.iter().enumerate() {
+        let (page, local) = b.encoded.locations[c];
+        let data = page_data(m, &b.encoded.streaming, page);
+        format::verify_page(data, format::page_cluster_count(data)).unwrap();
+        let header = format::page_cluster(data, local);
+        assert_ne!(header.color_offset, 0);
+        for (t, tri) in cluster.indices.chunks_exact(3).enumerate() {
+            let local_tri = format::decode_triangle(data, &header, t as u32);
+            for k in 0..3 {
+                let v = format::decode_vertex(data, &header, local_tri[k], m.position_precision);
+                let src = b.mesh.colors[tri[k] as usize];
+                for i in 0..4 {
+                    assert!((v.color[i] - src[i].clamp(0.0, 1.0)).abs() <= 0.5 / 255.0 + 1e-6, "colore {i}");
+                }
+            }
+        }
+    }
+    // Senza colori: nessuna parola in più e bianco in decodifica.
+    let plain = encoded(testmesh::cube_sphere(8, Vec3::ZERO, 1.0, 0.0));
+    let data = page_data(&plain.encoded.mesh, &plain.encoded.streaming, 0);
+    let header = format::page_cluster(data, 0);
+    assert_eq!(header.color_offset, 0);
+    assert_eq!(format::decode_vertex(data, &header, 0, plain.encoded.mesh.position_precision).color, [1.0; 4]);
+}
+
+#[test]
+fn normali_lisce() {
+    let mesh = testmesh::cube_sphere(8, Vec3::ZERO, 1.0, 0.0);
+    let normals = dag::smooth_normals(&mesh.positions, &mesh.indices);
+    for (n, p) in normals.iter().zip(&mesh.positions) {
+        let (n, p) = (Vec3::from_array(*n), Vec3::from_array(*p).normalize());
+        assert!(n.dot(p) > 0.98, "la normale di una sfera punta fuori");
     }
 }
 
