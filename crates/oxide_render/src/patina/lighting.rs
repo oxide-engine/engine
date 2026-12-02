@@ -1,0 +1,339 @@
+//! Luce della surface cache (cap. 04): diretta con ombre tracciate sul global
+//! SDF, radiosity a probe 4×4 con 16 raggi, composizione nella luce finale.
+//!
+//! Il lavoro è ammortizzato: ogni frame si aggiorna un lotto di tile 8×8 delle
+//! card catturate, a rotazione (R01-16 con un solo budget; la specifica usa un
+//! istogramma di priorità e budget separati per diretta e radiosity, vedi
+//! `docs/patina.md`). I rimbalzi multipli nascono da soli: la radiosity legge la
+//! luce finale del frame prima (R04-23).
+
+use bevy::asset::{embedded_asset, load_embedded_asset};
+use bevy::light::{DirectionalLight, GlobalAmbientLight, PointLight, SpotLight};
+use bevy::prelude::*;
+use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
+use bevy::render::render_resource::binding_types::{
+    storage_buffer_read_only_sized, storage_buffer_sized, texture_2d, texture_storage_2d, uniform_buffer_sized,
+};
+use bevy::render::render_resource::*;
+use bevy::render::renderer::{RenderDevice, RenderQueue};
+use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
+use bytemuck::{Pod, Zeroable};
+
+use super::core::units;
+use super::sdf_gpu::SdfGpu;
+use super::settings::{Patina, PatinaSettings};
+use super::surface_cache_gpu::{DIRECT_FORMAT, FINAL_FORMAT, INDIRECT_FORMAT, SurfaceCacheGpu};
+
+/// Tile aggiornate per frame: 1/32 di un atlas 2048² (`gi.Scene.DirectLighting.UpdateFactor`).
+pub const TILES_PER_FRAME: usize = 2048;
+/// Frame di accumulo della radiosity (`gi.Scene.Radiosity.TemporalMaxFramesAccumulated`).
+const RADIOSITY_FRAMES: u32 = 4;
+/// Luci al massimo nella cache (la specifica: 8 per tile, scelte per contributo).
+const MAX_LIGHTS: usize = 32;
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Default, Debug)]
+pub struct GpuLight {
+    position: [f32; 4],
+    direction: [f32; 4],
+    color: [f32; 4],
+    spot: [f32; 4],
+}
+
+/// Le luci della scena e il cielo, copiati nel render world.
+#[derive(Resource, Default, Clone, ExtractResource)]
+#[extract_app(RenderApp)]
+pub struct PatinaLights {
+    pub lights: Vec<GpuLight>,
+    /// Radianza del cielo (lineare).
+    pub sky: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct GpuLightingParams {
+    counts: [u32; 4],
+    values: [f32; 4],
+    sky: [f32; 4],
+}
+
+pub(super) fn build(app: &mut App) {
+    embedded_asset!(app, "shaders/lighting.wesl");
+    app.init_resource::<PatinaLights>()
+        .add_plugins(ExtractResourcePlugin::<PatinaLights>::default())
+        .add_systems(PostUpdate, gather_lights.after(TransformSystems::Propagate));
+    let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
+    render_app.add_systems(RenderStartup, init_lighting.after(super::sdf_gpu::init_sdf_gpu)).add_systems(
+        Render,
+        light_surface_cache.in_set(RenderSystems::PrepareBindGroups).after(super::sdf_gpu::compose_global_sdf),
+    );
+}
+
+fn linear(color: Color) -> Vec3 {
+    let c = color.to_linear();
+    Vec3::new(c.red, c.green, c.blue)
+}
+
+fn gather_lights(
+    mut out: ResMut<PatinaLights>,
+    ambient: Res<GlobalAmbientLight>,
+    cameras: Query<(), With<Patina>>,
+    directional: Query<(&DirectionalLight, &GlobalTransform, &InheritedVisibility)>,
+    point: Query<(&PointLight, &GlobalTransform, &InheritedVisibility)>,
+    spot: Query<(&SpotLight, &GlobalTransform, &InheritedVisibility)>,
+) {
+    if cameras.is_empty() {
+        return;
+    }
+    let mut lights = Vec::new();
+    for (light, transform, visible) in &directional {
+        if !visible.get() {
+            continue;
+        }
+        // Verso la luce: opposto alla direzione in cui la luce guarda.
+        let to_light = -transform.forward().as_vec3();
+        let color = linear(light.color) * light.illuminance;
+        lights.push(GpuLight {
+            position: [to_light.x, to_light.y, to_light.z, 0.0],
+            direction: [0.0; 4],
+            color: [color.x, color.y, color.z, 0.0],
+            spot: [0.0; 4],
+        });
+    }
+    for (light, transform, visible) in &point {
+        if !visible.get() {
+            continue;
+        }
+        let p = transform.translation();
+        // Lumen → candela, come Bevy (sorgente isotropa).
+        let color = linear(light.color) * light.intensity / (4.0 * std::f32::consts::PI);
+        lights.push(GpuLight {
+            position: [p.x, p.y, p.z, 1.0],
+            direction: [0.0, 0.0, 0.0, light.range],
+            color: [color.x, color.y, color.z, 0.0],
+            spot: [0.0; 4],
+        });
+    }
+    for (light, transform, visible) in &spot {
+        if !visible.get() {
+            continue;
+        }
+        let p = transform.translation();
+        let d = transform.forward().as_vec3();
+        let color = linear(light.color) * light.intensity / (4.0 * std::f32::consts::PI);
+        let (cos_outer, cos_inner) = (light.outer_angle.cos(), light.inner_angle.cos());
+        lights.push(GpuLight {
+            position: [p.x, p.y, p.z, 2.0],
+            direction: [d.x, d.y, d.z, light.range],
+            color: [color.x, color.y, color.z, 0.0],
+            spot: [cos_outer, 1.0 / (cos_inner - cos_outer).max(1e-4), 0.0, 0.0],
+        });
+    }
+    // Prima le direzionali, poi le più intense.
+    lights.sort_by(|a, b| {
+        (a.position[3] > 0.5).cmp(&(b.position[3] > 0.5)).then(
+            (b.color[0] + b.color[1] + b.color[2]).total_cmp(&(a.color[0] + a.color[1] + a.color[2])),
+        )
+    });
+    lights.truncate(MAX_LIGHTS);
+    let sky = linear(ambient.color) * ambient.brightness;
+    out.lights = lights;
+    out.sky = [sky.x, sky.y, sky.z, 0.0];
+}
+
+#[derive(Resource)]
+struct LightingGpu {
+    layouts: [BindGroupLayoutDescriptor; 3],
+    pipelines: [CachedComputePipelineId; 3],
+    cursor: usize,
+    frame: u32,
+    tiles_revision: u64,
+}
+
+fn init_lighting(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    pipeline_cache: Res<PipelineCache>,
+    sdf: Res<SdfGpu>,
+) {
+    let common = || {
+        (
+            uniform_buffer_sized(false, None),
+            storage_buffer_read_only_sized(false, None),
+            storage_buffer_read_only_sized(false, None),
+        )
+    };
+    let direct = BindGroupLayoutDescriptor::new(
+        "patina_lighting_direct",
+        &BindGroupLayoutEntries::sequential(
+            ShaderStages::COMPUTE,
+            (common().0, common().1, common().2, texture_storage_2d(DIRECT_FORMAT, StorageTextureAccess::WriteOnly)),
+        ),
+    );
+    let radiosity = BindGroupLayoutDescriptor::new(
+        "patina_lighting_radiosity",
+        &BindGroupLayoutEntries::sequential(
+            ShaderStages::COMPUTE,
+            (
+                common().0,
+                common().1,
+                common().2,
+                texture_storage_2d(INDIRECT_FORMAT, StorageTextureAccess::ReadWrite),
+                storage_buffer_sized(false, None),
+            ),
+        ),
+    );
+    let combine = BindGroupLayoutDescriptor::new(
+        "patina_lighting_combine",
+        &BindGroupLayoutEntries::sequential(
+            ShaderStages::COMPUTE,
+            (
+                common().0,
+                common().1,
+                common().2,
+                texture_2d(TextureSampleType::Float { filterable: false }),
+                texture_2d(TextureSampleType::Uint),
+                texture_storage_2d(FINAL_FORMAT, StorageTextureAccess::WriteOnly),
+            ),
+        ),
+    );
+    let shader = load_embedded_asset!(asset_server.as_ref(), "shaders/lighting.wesl");
+    let pipeline = |layout: &BindGroupLayoutDescriptor, entry: &'static str, def: &'static str| {
+        pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
+            label: Some(format!("patina_lighting_{entry}").into()),
+            layout: vec![layout.clone(), sdf.scene_layout.clone(), sdf.global_layout.clone()],
+            shader: shader.clone(),
+            shader_defs: vec![def.into()],
+            entry_point: Some(entry.into()),
+            ..default()
+        })
+    };
+    let pipelines = [
+        pipeline(&direct, "direct", "PASS_DIRECT"),
+        pipeline(&radiosity, "radiosity", "PASS_RADIOSITY"),
+        pipeline(&combine, "combine", "PASS_COMBINE"),
+    ];
+    commands.insert_resource(LightingGpu {
+        layouts: [direct, radiosity, combine],
+        pipelines,
+        cursor: 0,
+        frame: 0,
+        tiles_revision: 0,
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn light_surface_cache(
+    mut lighting: ResMut<LightingGpu>,
+    sdf: Res<SdfGpu>,
+    surface: Option<Res<SurfaceCacheGpu>>,
+    lights: Option<Res<PatinaLights>>,
+    settings: Option<Res<PatinaSettings>>,
+    device: Res<RenderDevice>,
+    queue: Res<RenderQueue>,
+    pipeline_cache: Res<PipelineCache>,
+) {
+    let (Some(surface), Some(lights)) = (surface, lights) else { return };
+    let (Some([direct_view, indirect_view, final_view]), Some(frames)) = (surface.lighting_views(), surface.radiosity_frames.as_ref())
+    else {
+        return;
+    };
+    let (Some(scene_none), Some(scene_final), Some(global)) =
+        (&sdf.scene_bind_group_no_lighting, &sdf.scene_bind_group_final_only, &sdf.global_bind_group)
+    else {
+        return;
+    };
+    let Some(pipelines) = lighting
+        .pipelines
+        .iter()
+        .map(|id| pipeline_cache.get_compute_pipeline(*id))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return;
+    };
+    if sdf.tiles.is_empty() {
+        return;
+    }
+    // Lotto a rotazione sulle tile delle card catturate.
+    if lighting.tiles_revision != sdf.tiles_revision {
+        lighting.tiles_revision = sdf.tiles_revision;
+        lighting.cursor %= sdf.tiles.len();
+    }
+    let count = TILES_PER_FRAME.min(sdf.tiles.len());
+    let start = lighting.cursor;
+    let batch: Vec<u32> = (0..count).map(|i| sdf.tiles[(start + i) % sdf.tiles.len()]).collect();
+    lighting.cursor = (start + count) % sdf.tiles.len();
+    lighting.frame = lighting.frame.wrapping_add(1);
+
+    let pre_exposure = settings.as_ref().map(|s| s.cached_lighting_pre_exposure()).unwrap_or(1.0 / 16.0);
+    let trace_scale = settings.as_ref().map(|s| s.trace_distance_scale).unwrap_or(1.0);
+    let params = GpuLightingParams {
+        counts: [lights.lights.len() as u32, count as u32, lighting.frame, RADIOSITY_FRAMES],
+        // Bias delle ombre: un voxel della clipmap più fine del global SDF.
+        values: [pre_exposure, 2.0 * units::GLOBAL_SDF_CLIPMAP_EXTENT / 192.0, 50.0 * trace_scale, 0.0],
+        sky: lights.sky,
+    };
+    let params_buffer = device.create_buffer_with_data(&BufferInitDescriptor {
+        label: Some("patina_lighting_params"),
+        contents: bytemuck::bytes_of(&params),
+        usage: BufferUsages::UNIFORM,
+    });
+    let light_data: Vec<GpuLight> = if lights.lights.is_empty() { vec![GpuLight::default()] } else { lights.lights.clone() };
+    let lights_buffer = device.create_buffer_with_data(&BufferInitDescriptor {
+        label: Some("patina_lighting_lights"),
+        contents: bytemuck::cast_slice(&light_data),
+        usage: BufferUsages::STORAGE,
+    });
+    let tiles_buffer = device.create_buffer_with_data(&BufferInitDescriptor {
+        label: Some("patina_lighting_tiles"),
+        contents: bytemuck::cast_slice(&batch),
+        usage: BufferUsages::STORAGE,
+    });
+    let layout = |i: usize| pipeline_cache.get_bind_group_layout(&lighting.layouts[i]);
+    let direct_group = device.create_bind_group(
+        "patina_lighting_direct",
+        &layout(0),
+        &BindGroupEntries::sequential((
+            params_buffer.as_entire_binding(),
+            lights_buffer.as_entire_binding(),
+            tiles_buffer.as_entire_binding(),
+            direct_view,
+        )),
+    );
+    let radiosity_group = device.create_bind_group(
+        "patina_lighting_radiosity",
+        &layout(1),
+        &BindGroupEntries::sequential((
+            params_buffer.as_entire_binding(),
+            lights_buffer.as_entire_binding(),
+            tiles_buffer.as_entire_binding(),
+            indirect_view,
+            frames.as_entire_binding(),
+        )),
+    );
+    let combine_group = device.create_bind_group(
+        "patina_lighting_combine",
+        &layout(2),
+        &BindGroupEntries::sequential((
+            params_buffer.as_entire_binding(),
+            lights_buffer.as_entire_binding(),
+            tiles_buffer.as_entire_binding(),
+            direct_view,
+            indirect_view,
+            final_view,
+        )),
+    );
+    let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor { label: Some("patina_surface_cache_lighting") });
+    for (i, (group, scene)) in [(&direct_group, scene_none), (&radiosity_group, scene_final), (&combine_group, scene_none)]
+        .into_iter()
+        .enumerate()
+    {
+        let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor { label: Some("patina_surface_cache_lighting"), timestamp_writes: None });
+        pass.set_pipeline(pipelines[i]);
+        pass.set_bind_group(0, group, &[]);
+        pass.set_bind_group(1, scene, &[]);
+        pass.set_bind_group(2, global, &[]);
+        pass.dispatch_workgroups(count as u32, 1, 1);
+    }
+    queue.submit([encoder.finish()]);
+}

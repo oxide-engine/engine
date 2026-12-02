@@ -49,6 +49,10 @@ fn shader_mode(mode: Visualization) -> Option<u32> {
         Visualization::SurfaceCacheCoverage => 15,
         Visualization::SurfaceCacheResolution => 16,
         Visualization::SurfaceCacheAtlas => 17,
+        Visualization::SurfaceCacheDirect => 18,
+        Visualization::SurfaceCacheIndirect => 19,
+        Visualization::SurfaceCacheFinal => 20,
+        Visualization::Scene => 21,
         _ => return None,
     })
 }
@@ -92,9 +96,18 @@ pub(super) fn build(app: &mut App) {
         (Visualization::SurfaceCacheCoverage, "Coverage", "Yellow: object without cards; pink: cards present but no valid sample"),
         (Visualization::SurfaceCacheResolution, "Resolution", "Texel size of the dominant card, 8 (blue) to 128 (red)"),
         (Visualization::SurfaceCacheAtlas, "Atlas", "The physical albedo atlas with its 128-texel page grid"),
+        (Visualization::SurfaceCacheDirect, "Direct Lighting", "Direct light cached on the surfaces (shadows traced against the distance fields)"),
+        (Visualization::SurfaceCacheIndirect, "Indirect Lighting", "Radiosity cached on the surfaces: light bounced from other surfaces and the sky"),
+        (Visualization::SurfaceCacheFinal, "Final Lighting", "What GI rays see: (direct + indirect) x albedo + emissive"),
     ] {
         registry.register(mode, GROUP_CACHE, label, description);
     }
+    registry.register(
+        Visualization::Scene,
+        GROUP_PATINA,
+        "Patina Scene",
+        "The proxy scene as GI rays see it: mesh distance fields shaded with the surface cache final lighting",
+    );
     app.add_systems(Update, update_labels);
 
     let Some(render_app) = app.get_sub_app_mut(RenderApp) else {

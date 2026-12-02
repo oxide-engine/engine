@@ -20,23 +20,60 @@ pub const ALBEDO_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
 pub const NORMAL_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
 pub const EMISSIVE_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
 pub const DEPTH_FORMAT: TextureFormat = TextureFormat::R32Float;
+/// Luce diretta (irradianza pre-esposta).
+pub const DIRECT_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
+/// Luce indiretta (irradianza pre-esposta, rgb9e5 in un u32: si legge e si
+/// scrive nella stessa passata per l'accumulo temporale).
+pub const INDIRECT_FORMAT: TextureFormat = TextureFormat::R32Uint;
+/// Luce finale (radianza pre-esposta): quello che leggono i raggi.
+pub const FINAL_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
+/// Tile da 8×8 texel dell'atlas.
+pub const TILES_PER_SIDE: u32 = ATLAS_SIZE / 8;
+
+/// Quali atlas di luce si legano al gruppo della scena: chi scrive un atlas non
+/// può anche leggerlo nella stessa passata.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LightingBinding {
+    /// Visualizer e consumatori: tutto.
+    All,
+    /// Passata della luce diretta e composizione: nessun atlas di luce.
+    None,
+    /// Radiosity: legge solo la luce finale (agli hit dei raggi).
+    FinalOnly,
+}
 
 #[derive(Resource)]
 pub struct SurfaceCacheGpu {
-    /// Albedo, normale, emissivo, profondità: creati alla prima cattura.
-    atlases: Option<[(Texture, TextureView); 4]>,
+    /// Albedo, normale, emissivo, profondità, diretta, indiretta, finale:
+    /// creati alla prima cattura.
+    atlases: Option<[(Texture, TextureView); 7]>,
+    /// Frame di radiosity accumulati per tile (R04-20).
+    pub radiosity_frames: Option<Buffer>,
     dummy: TextureView,
+    dummy_u32: TextureView,
     capture_layout: BindGroupLayoutDescriptor,
     capture_pipeline: CachedComputePipelineId,
 }
 
 impl SurfaceCacheGpu {
-    /// Le viste da campionare (o segnaposti 1×1 prima che esistano gli atlas).
-    pub fn views(&self) -> [&TextureView; 4] {
-        match &self.atlases {
-            Some(a) => [&a[0].1, &a[1].1, &a[2].1, &a[3].1],
-            None => [&self.dummy, &self.dummy, &self.dummy, &self.dummy],
-        }
+    /// Le viste da campionare (o segnaposti 1×1 prima che esistano gli atlas):
+    /// albedo, normale, emissivo, profondità, diretta, indiretta, finale.
+    pub fn views(&self, lighting: LightingBinding) -> [&TextureView; 7] {
+        let Some(a) = &self.atlases else {
+            let d = &self.dummy;
+            return [d, d, d, d, d, &self.dummy_u32, d];
+        };
+        let (direct, indirect, final_) = match lighting {
+            LightingBinding::All => (&a[4].1, &a[5].1, &a[6].1),
+            LightingBinding::None => (&self.dummy, &self.dummy_u32, &self.dummy),
+            LightingBinding::FinalOnly => (&self.dummy, &self.dummy_u32, &a[6].1),
+        };
+        [&a[0].1, &a[1].1, &a[2].1, &a[3].1, direct, indirect, final_]
+    }
+
+    /// Gli atlas di luce per le passate che li scrivono: diretta, indiretta, finale.
+    pub fn lighting_views(&self) -> Option<[&TextureView; 3]> {
+        self.atlases.as_ref().map(|a| [&a[4].1, &a[5].1, &a[6].1])
     }
 
     pub fn has_atlases(&self) -> bool {
@@ -106,15 +143,42 @@ pub(super) fn init_surface_cache_gpu(
             &1.0f32.to_le_bytes(),
         )
         .create_view(&TextureViewDescriptor::default());
-    commands.insert_resource(SurfaceCacheGpu { atlases: None, dummy, capture_layout, capture_pipeline });
+    let dummy_u32 = device
+        .create_texture_with_data(
+            &queue,
+            &TextureDescriptor {
+                label: Some("patina_surface_cache_dummy_u32"),
+                size: Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: TextureFormat::R32Uint,
+                usage: TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            TextureDataOrder::default(),
+            &0u32.to_le_bytes(),
+        )
+        .create_view(&TextureViewDescriptor::default());
+    commands.insert_resource(SurfaceCacheGpu {
+        atlases: None,
+        radiosity_frames: None,
+        dummy,
+        dummy_u32,
+        capture_layout,
+        capture_pipeline,
+    });
 }
 
-fn create_atlases(device: &RenderDevice) -> [(Texture, TextureView); 4] {
+fn create_atlases(device: &RenderDevice) -> [(Texture, TextureView); 7] {
     [
         ("patina_surface_cache_albedo", ALBEDO_FORMAT),
         ("patina_surface_cache_normal", NORMAL_FORMAT),
         ("patina_surface_cache_emissive", EMISSIVE_FORMAT),
         ("patina_surface_cache_depth", DEPTH_FORMAT),
+        ("patina_surface_cache_direct", DIRECT_FORMAT),
+        ("patina_surface_cache_indirect", INDIRECT_FORMAT),
+        ("patina_surface_cache_final", FINAL_FORMAT),
     ]
     .map(|(label, format)| {
         let texture = device.create_texture(&TextureDescriptor {
@@ -150,6 +214,12 @@ fn capture_cards(
     let device = ctx.render_device().clone();
     if gpu.atlases.is_none() {
         gpu.atlases = Some(create_atlases(&device));
+        gpu.radiosity_frames = Some(device.create_buffer(&BufferDescriptor {
+            label: Some("patina_radiosity_frames"),
+            size: (TILES_PER_SIDE * TILES_PER_SIDE * 4) as u64,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        }));
     }
     let pre_exposure = settings.map(|s| s.cached_lighting_pre_exposure()).unwrap_or(1.0 / 16.0);
     let axes = job.axes;
