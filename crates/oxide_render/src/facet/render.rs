@@ -18,6 +18,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use bevy::render::diagnostic::RecordDiagnostics;
 use bevy::asset::{AssetEvent, AssetId, embedded_asset, load_embedded_asset};
 use bevy::core_pipeline::FullscreenShader;
 use bevy::core_pipeline::core_3d::CORE_3D_DEPTH_FORMAT;
@@ -1363,6 +1364,10 @@ pub(crate) fn main_pass<const DEFERRED: bool>(
     };
 
     ctx.command_encoder().push_debug_group("facet");
+    // Tempo GPU di tutto Facet per il profiler (culling, raster, resolve, HZB).
+    let diagnostics = ctx.diagnostic_recorder();
+    let diagnostics = diagnostics.as_deref();
+    let span = diagnostics.time_span(ctx.command_encoder(), "facet");
 
     // Passata 1: culling con la piramide del frame precedente.
     if !res.cpu_cut {
@@ -1462,6 +1467,7 @@ pub(crate) fn main_pass<const DEFERRED: bool>(
             });
         }
     }
+    span.end(ctx.command_encoder());
     ctx.command_encoder().pop_debug_group();
 }
 
@@ -1981,6 +1987,9 @@ pub(crate) fn shadow_pass(
         ctx.command_encoder().copy_buffer_to_buffer(&b.args[0], 0, &b.indirect[0], 0, None);
     };
     ctx.command_encoder().push_debug_group("facet_shadows");
+    let diagnostics = ctx.diagnostic_recorder();
+    let diagnostics = diagnostics.as_deref();
+    let span = diagnostics.time_span(ctx.command_encoder(), "facet_shadows");
     for &light in &view_lights.lights {
         let Ok((shadow_view, light_view, offset)) = lights.get(light) else { continue };
         let offset = offset.offset;
@@ -2018,5 +2027,6 @@ pub(crate) fn shadow_pass(
         pass.set_bind_group(1, alpha, &[]);
         pass.draw_indirect(&b.indirect[0], ARGS_DRAW as u64 * 4);
     }
+    span.end(ctx.command_encoder());
     ctx.command_encoder().pop_debug_group();
 }
