@@ -14,6 +14,8 @@ pub enum Shape {
     Cuboid { size: Vec3 },
     Plane { size: Vec2 },
     Sphere { radius: f32 },
+    Cylinder { radius: f32, height: f32 },
+    Capsule { radius: f32, length: f32 },
 }
 
 impl Default for Shape {
@@ -47,6 +49,8 @@ fn build_meshes(
             Shape::Cuboid { size } => meshes.add(Cuboid::from_size(size)),
             Shape::Plane { size } => meshes.add(Plane3d::default().mesh().size(size.x, size.y)),
             Shape::Sphere { radius } => meshes.add(Sphere::new(radius).mesh().uv(32, 18)),
+            Shape::Cylinder { radius, height } => meshes.add(Cylinder::new(radius, height)),
+            Shape::Capsule { radius, length } => meshes.add(Capsule3d::new(radius, length)),
         };
         commands.entity(entity).insert(Mesh3d(mesh));
     }

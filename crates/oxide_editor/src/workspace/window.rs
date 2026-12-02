@@ -20,7 +20,7 @@ type MenuAction = Rc<dyn Fn(&mut Window, &mut App)>;
 enum MenuEntry {
     Item {
         label: SharedString,
-        shortcut: Option<&'static str>,
+        shortcut: Option<SharedString>,
         checked: bool,
         enabled: bool,
         action: MenuAction,
@@ -59,6 +59,7 @@ impl EditorWindow {
             subscriptions.push(cx.observe(&Session::global(cx), |_, _, cx| cx.notify()));
             subscriptions.push(cx.observe(&Workspace::global(cx), |_, _, cx| cx.notify()));
             subscriptions.push(cx.observe(&OutputDrawer::global(cx), |_, _, cx| cx.notify()));
+            subscriptions.push(cx.observe(&super::CommandPaletteState::global(cx), |_, _, cx| cx.notify()));
         }
         window.on_window_should_close(cx, move |window, cx| {
             let workspace = Workspace::global(cx);
@@ -85,36 +86,69 @@ impl EditorWindow {
         let session = Session::global(cx);
         let state = session.read(cx);
         let workspace = Workspace::global(cx);
-        let item = |label: &'static str, shortcut: Option<&'static str>, enabled: bool, action: MenuAction| MenuEntry::Item {
-            label: tr(label),
-            shortcut,
-            checked: false,
-            enabled,
-            action,
-        };
-        let dispatch = |action: Box<dyn gpui::Action>| -> MenuAction {
-            Rc::new(move |window: &mut Window, cx: &mut App| window.dispatch_action(action.boxed_clone(), cx))
+        let has_selection = !state.selection.is_empty();
+        let connected = state.state.is_connected();
+        // Una voce che esegue un comando del registro: nome e scorciatoia in
+        // vigore (anche se personalizzata) vengono da lì.
+        let command = |id: &'static str, enabled: bool| {
+            let def = actions::find(id).expect("comando registrato");
+            MenuEntry::Item {
+                label: tr(def.label),
+                shortcut: actions::keystroke_for(def, cx).map(|key| display_keystroke(&key).into()),
+                checked: false,
+                enabled,
+                action: Rc::new(move |_: &mut Window, cx: &mut App| {
+                    actions::run(id, cx);
+                }),
+            }
         };
 
         let file = vec![
-            item("Open Scene…", Some("Ctrl+O"), true, dispatch(Box::new(actions::OpenScene))),
-            item("Save Scene", Some("Ctrl+S"), true, dispatch(Box::new(actions::SaveScene))),
-            item("Save Scene As…", None, true, dispatch(Box::new(actions::SaveSceneAs))),
+            command("file.open_scene", connected),
+            command("file.save_scene", connected),
+            command("file.save_scene_as", connected),
             MenuEntry::Separator,
-            item("Exit", None, true, dispatch(Box::new(actions::Quit))),
+            command("file.exit", true),
         ];
         let edit = vec![
-            item("Undo", Some("Ctrl+Z"), state.undo.can_undo(), dispatch(Box::new(actions::Undo))),
-            item("Redo", Some("Ctrl+Y"), state.undo.can_redo(), dispatch(Box::new(actions::Redo))),
+            command("edit.undo", state.undo.can_undo()),
+            command("edit.redo", state.undo.can_redo()),
             MenuEntry::Separator,
-            item("Editor Preferences…", None, true, dispatch(Box::new(actions::OpenPreferences))),
+            command("edit.copy", has_selection),
+            command("edit.paste", state.clipboard.is_some()),
+            command("edit.duplicate", has_selection),
+            command("edit.delete", has_selection),
+            command("edit.rename", state.selected.is_some()),
+            MenuEntry::Separator,
+            command("edit.select_all", connected),
+            command("edit.select_none", has_selection),
+            MenuEntry::Separator,
+            command("edit.preferences", true),
         ];
+        let add: Vec<MenuEntry> = [
+            "add.empty",
+            "",
+            "add.cube",
+            "add.sphere",
+            "add.plane",
+            "add.cylinder",
+            "add.capsule",
+            "",
+            "add.directional_light",
+            "add.point_light",
+            "add.spot_light",
+            "",
+            "add.camera",
+        ]
+        .into_iter()
+        .map(|id| if id.is_empty() { MenuEntry::Separator } else { command(id, connected && !state.playing) })
+        .collect();
         let mut windows: Vec<MenuEntry> = PanelKind::ALL
             .into_iter()
             .map(|kind| {
                 let workspace = workspace.clone();
                 MenuEntry::Item {
-                    label: kind.title().into(),
+                    label: tr(kind.title()),
                     shortcut: None,
                     checked: workspace.read(cx).locate(kind, cx).is_some(),
                     enabled: true,
@@ -123,12 +157,26 @@ impl EditorWindow {
             })
             .collect();
         windows.push(MenuEntry::Separator);
-        windows.push(item("Reset Layout", None, true, dispatch(Box::new(actions::ResetLayout))));
-        let game = vec![
-            item(if state.paused { "Play" } else { "Pause" }, Some("Alt+P"), state.state.is_connected(), dispatch(Box::new(actions::TogglePlay))),
-            item("Restart Game", None, true, dispatch(Box::new(actions::RestartGame))),
-        ];
-        vec![(tr("File"), file), (tr("Edit"), edit), (tr("Window"), windows), (tr("Game"), game)]
+        windows.push(command("window.command_palette", true));
+        windows.push(command("window.reset_layout", true));
+        let mut game = vec![command("play.toggle", connected)];
+        if let Some(MenuEntry::Item { label, .. }) = game.first_mut() {
+            *label = match (state.playing, state.paused) {
+                (false, _) => tr("Play"),
+                (true, true) => tr("Resume"),
+                (true, false) => tr("Pause"),
+            };
+        }
+        game.push(command("play.stop", state.playing));
+        game.push(MenuEntry::Separator);
+        game.push(command("game.restart", true));
+        vec![
+            (tr("File"), file),
+            (tr("Edit"), edit),
+            (tr("Add"), add),
+            (tr("Window"), windows),
+            (tr("Game"), game),
+        ]
     }
 
     fn set_menu(&mut self, menu: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
@@ -451,6 +499,9 @@ impl Render for EditorWindow {
             .when(!self.main, |this| this.child(self.render_floating_header(window)))
             .child(div().flex_1().min_h(px(0.)).child(self.area.clone()))
             .when(self.main, |this| this.child(self.render_status_bar(cx)))
+            .when(self.main && super::CommandPaletteState::is_open(cx), |this| {
+                this.child(super::CommandPaletteState::render(window, cx))
+            })
             .when(self.main && OutputDrawer::global(cx).read(cx).is_visible(), |this| {
                 this.child(self.render_drawer(window, cx))
             })
@@ -533,4 +584,32 @@ fn output_log_button(cx: &App) -> impl IntoElement {
                 .build(window, cx)
         })
         .on_click(|event, _, cx| OutputDrawer::on_button_click(event.click_count(), cx))
+}
+
+/// `ctrl-shift-d` → `Ctrl+Shift+D`, come si scrive nei menu di Windows.
+pub fn display_keystroke(key: &str) -> String {
+    key.split(' ')
+        .map(|chord| {
+            chord
+                .split('-')
+                .map(|part| match part {
+                    "ctrl" => "Ctrl".to_owned(),
+                    "shift" => "Shift".to_owned(),
+                    "alt" => "Alt".to_owned(),
+                    "space" => "Space".to_owned(),
+                    "escape" => "Esc".to_owned(),
+                    "delete" => "Del".to_owned(),
+                    other => {
+                        let mut chars = other.chars();
+                        match chars.next() {
+                            Some(first) => first.to_uppercase().chain(chars).collect(),
+                            None => String::new(),
+                        }
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("+")
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }

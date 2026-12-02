@@ -18,6 +18,7 @@ use crate::workspace::{self, OutputDrawer, Workspace};
 use anyhow::{Context as _, Result, anyhow, bail};
 use gpui::{App, Bounds, Pixels, WindowId, point, px};
 use oxide_protocol::editor_control::{CONTROL_VERSION, Discovery, ENV_CONTROL_PORT, discovery_path, methods};
+use oxide_protocol::editing::{EntityKind, ViewMode};
 use oxide_protocol::{GizmoMode, PROTOCOL_VERSION};
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -212,9 +213,11 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                     "brp_port": s.brp_port(),
                 },
                 "paused": s.paused,
+                "playing": s.playing,
                 "gizmo_mode": gizmo_name(s.gizmo_mode),
                 "scene_path": s.scene_path,
                 "selected": s.selected,
+                "selection": s.selection,
                 "entities": s.entities.len(),
                 "can_undo": s.undo.can_undo(),
                 "can_redo": s.undo.can_redo(),
@@ -424,7 +427,7 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                         after: value["after"].clone(),
                     };
                     Session::global(cx).update(cx, |session, cx| {
-                        session.undo.record(edit);
+                        session.undo.record(crate::undo::Command::Write(edit));
                         session.refresh_details(cx);
                         cx.notify();
                     });
@@ -524,6 +527,167 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
         methods::LOG_CLEAR => {
             session.update(cx, |session, cx| session.clear_log(cx));
             done(json!("cleared"))
+        }
+        methods::PLAY_START => {
+            session.update(cx, |session, cx| session.play(cx));
+            done(json!("starting"))
+        }
+        methods::PLAY_STOP => {
+            session.update(cx, |session, cx| session.stop(cx));
+            done(json!("stopping"))
+        }
+        methods::ENTITY_CREATE => {
+            let kind = EntityKind::from_key(str_param(&params, "kind")?)
+                .with_context(|| format!("unknown kind; one of {:?}", EntityKind::ALL.map(EntityKind::key)))?;
+            let parent = params.get("parent").and_then(Value::as_u64);
+            session.update(cx, |session, cx| session.create_entity(kind, parent, cx));
+            done(json!("creating"))
+        }
+        methods::ENTITY_DUPLICATE | methods::ENTITY_DELETE | methods::ENTITY_COPY => {
+            let entities = entities_param(&params, cx)?;
+            session.update(cx, |session, cx| match method {
+                methods::ENTITY_DUPLICATE => session.duplicate(entities, cx),
+                methods::ENTITY_DELETE => session.delete(entities, cx),
+                _ => session.copy(entities, cx),
+            });
+            done(json!("queued"))
+        }
+        methods::ENTITY_PASTE => {
+            if session.read(cx).clipboard.is_none() {
+                bail!("nothing copied: use entity.copy first");
+            }
+            session.update(cx, |session, cx| session.paste(cx));
+            done(json!("pasting"))
+        }
+        methods::ENTITY_RENAME => {
+            let entity = u64_param(&params, "entity")?;
+            let name = str_param(&params, "name")?.to_owned();
+            session.update(cx, |session, cx| session.rename(entity, name, cx));
+            done(json!("renaming"))
+        }
+        methods::ENTITY_REPARENT => {
+            let entities = entities_param(&params, cx)?;
+            let parent = params.get("parent").and_then(Value::as_u64);
+            session.update(cx, |session, cx| session.reparent(entities, parent, cx));
+            done(json!("reparenting"))
+        }
+        methods::SELECT_MANY => {
+            let entities = entities_param(&params, cx)?;
+            session.update(cx, |session, cx| session.set_selection(entities.clone(), cx));
+            done(json!({ "selection": entities }))
+        }
+        methods::COMPONENT_ADD | methods::COMPONENT_REMOVE => {
+            let entity = match params.get("entity").and_then(Value::as_u64) {
+                Some(entity) => entity,
+                None => session.read(cx).selected.context("no entity given and nothing selected")?,
+            };
+            let component = str_param(&params, "component")?.to_owned();
+            session.update(cx, |session, cx| {
+                if method == methods::COMPONENT_ADD {
+                    session.add_component(entity, component, cx)
+                } else {
+                    session.remove_component(entity, component, cx)
+                }
+            });
+            done(json!("queued"))
+        }
+        methods::COMPONENT_TYPES => {
+            let filter = params.get("filter").and_then(Value::as_str).unwrap_or("").to_lowercase();
+            let types: Vec<String> = session
+                .read(cx)
+                .schema
+                .addable_components()
+                .into_iter()
+                .filter(|path| path.to_lowercase().contains(&filter))
+                .collect();
+            done(json!(types))
+        }
+        methods::OUTLINER_FILTER => {
+            let text = params.get("text").and_then(Value::as_str).unwrap_or("").to_owned();
+            crate::panels::OutlinerPanel::set_filter(text.clone(), cx);
+            done(json!({ "filter": text }))
+        }
+        methods::VIEWPORT_SNAP => {
+            let mut snap = session.read(cx).snap;
+            let value = |key: &str| params.get(key).map(|value| value.as_f64().map(|v| v as f32));
+            if let Some(translate) = value("translate") {
+                snap.translate = translate;
+            }
+            if let Some(rotate) = value("rotate") {
+                snap.rotate = rotate;
+            }
+            if let Some(scale) = value("scale") {
+                snap.scale = scale;
+            }
+            session.update(cx, |session, cx| session.set_snap(snap, cx));
+            done(serde_json::to_value(snap)?)
+        }
+        methods::VIEWPORT_VIEW_MODE => {
+            let mode = match str_param(&params, "mode")? {
+                "lit" => ViewMode::Lit,
+                "unlit" => ViewMode::Unlit,
+                "wireframe" => ViewMode::Wireframe,
+                other => bail!("unknown view mode {other:?}"),
+            };
+            session.update(cx, |session, cx| session.set_view_mode(mode, cx));
+            done(json!({ "mode": format!("{mode:?}").to_lowercase() }))
+        }
+        methods::VIEWPORT_STATS => {
+            let client = client(cx)?;
+            Ok(Step::Offload {
+                work: Box::new(move || Ok(serde_json::to_value(client.stats()?)?)),
+                after: None,
+            })
+        }
+        methods::COMMANDS => done(Value::Array(
+            crate::actions::COMMANDS
+                .iter()
+                .map(|command| {
+                    json!({
+                        "command": command.id,
+                        "label": command.label,
+                        "category": command.category,
+                        "keystroke": crate::actions::keystroke_for(command, cx),
+                    })
+                })
+                .collect(),
+        )),
+        methods::COMMAND_RUN => {
+            let id = str_param(&params, "command")?;
+            if !crate::actions::run(id, cx) {
+                bail!("unknown command {id:?}; see command.list");
+            }
+            done(json!({ "ran": id }))
+        }
+        methods::COMMAND_PALETTE => {
+            let open = params.get("open").and_then(Value::as_bool).unwrap_or(!workspace::CommandPaletteState::is_open(cx));
+            if open != workspace::CommandPaletteState::is_open(cx) {
+                workspace::CommandPaletteState::toggle(cx);
+            }
+            done(json!({ "open": open }))
+        }
+        methods::KEYBINDING_SET => {
+            let id = str_param(&params, "command")?.to_owned();
+            if crate::actions::find(&id).is_none() {
+                bail!("unknown command {id:?}; see command.list");
+            }
+            let keystroke = params.get("keystroke").and_then(Value::as_str).map(str::to_lowercase);
+            if let Some(key) = &keystroke
+                && !key.is_empty()
+                && !crate::actions::is_valid_keystroke(key)
+            {
+                bail!("invalid keystroke {key:?}: use the GPUI syntax, e.g. ctrl-shift-d");
+            }
+            crate::settings::update(cx, |settings| match &keystroke {
+                Some(key) => {
+                    settings.keybindings.insert(id.clone(), key.clone());
+                }
+                None => {
+                    settings.keybindings.remove(&id);
+                }
+            });
+            let command = crate::actions::find(&id).expect("controllato sopra");
+            done(json!({ "command": id, "keystroke": crate::actions::keystroke_for(command, cx) }))
         }
         other => bail!("unknown method {other:?}; see editor.help"),
     }
@@ -661,6 +825,21 @@ fn panel_param(params: &Value, key: &str) -> Result<PanelKind> {
 
 fn str_param<'a>(params: &'a Value, key: &str) -> Result<&'a str> {
     params.get(key).and_then(Value::as_str).with_context(|| format!("missing string parameter {key:?}"))
+}
+
+/// `entities` dai parametri, o la selezione se mancano.
+fn entities_param(params: &Value, cx: &App) -> Result<Vec<u64>> {
+    match params.get("entities") {
+        Some(Value::Array(items)) => items.iter().map(|item| item.as_u64().context("entities must be ids")).collect(),
+        Some(_) => bail!("entities must be an array of ids"),
+        None => {
+            let selection = Session::global(cx).read(cx).selection.clone();
+            if selection.is_empty() {
+                bail!("no entities given and nothing selected");
+            }
+            Ok(selection)
+        }
+    }
 }
 
 fn u64_param(params: &Value, key: &str) -> Result<u64> {

@@ -5,6 +5,7 @@ use oxide_protocol::ViewportBounds;
 use raw_window_handle::RawWindowHandle;
 use std::ffi::c_void;
 use windows::Win32::Foundation::HWND;
+use windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, HGDIOBJ, SetWindowRgn};
 use windows::Win32::UI::WindowsAndMessaging::{
     GWL_STYLE, GetParent, GetWindowLongPtrW, IsWindow, IsWindowVisible, SW_SHOWNA, SWP_FRAMECHANGED,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetParent, SetWindowLongPtrW,
@@ -98,6 +99,28 @@ pub fn place(child: isize, bounds: ViewportBounds, shown: bool) {
             ..bounds
         };
         set_bounds(child, hidden);
+    }
+}
+
+/// Ritaglia la finestra alle prime `height` righe di pixel, lasciando la
+/// dimensione com'è: sotto, l'editor disegna il cassetto dell'Output Log.
+/// `None` toglie il ritaglio.
+pub fn set_clip(child: isize, width: u32, height: Option<u32>) {
+    // SAFETY: `child` è la finestra viva di questo processo. Se `SetWindowRgn`
+    // riesce, la regione passa al sistema; se fallisce va liberata qui.
+    unsafe {
+        match height {
+            None => {
+                let _ = SetWindowRgn(hwnd(child), None, true);
+            }
+            Some(height) => {
+                let region = CreateRectRgn(0, 0, width.max(1) as i32, height as i32);
+                if SetWindowRgn(hwnd(child), Some(region), true) == 0 {
+                    let _ = DeleteObject(HGDIOBJ(region.0));
+                    bevy::log::warn!("SetWindowRgn on the viewport failed");
+                }
+            }
+        }
     }
 }
 

@@ -9,7 +9,9 @@
 
 pub mod assets;
 pub mod diagnostics;
+pub mod editing;
 pub mod hot_restart;
+pub mod play;
 pub mod primitives;
 pub mod scene;
 
@@ -55,7 +57,7 @@ impl PluginGroup for OxidePlugins {
                 }),
                 ..default()
             })
-            .add(scene::register(OxideRemotePlugin::new(launch)))
+            .add(play::register(editing::register(scene::register(OxideRemotePlugin::new(launch)))))
             .add(OxideCorePlugin)
             .add(diagnostics::DebugPanicPlugin)
             .add(HotRestartPlugin)

@@ -33,6 +33,24 @@ impl Schema {
     fn get(&self, type_path: &str) -> Option<&Value> {
         self.types.get(type_path)
     }
+
+    /// I componenti che si possono aggiungere da "Add Component": registrati
+    /// con `ReflectComponent` e `ReflectDefault`, in ordine di nome breve.
+    pub fn addable_components(&self) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .types
+            .iter()
+            .filter(|(_, schema)| {
+                let reflect = schema.get("reflectTypes").and_then(Value::as_array);
+                let has = |name: &str| reflect.is_some_and(|types| types.iter().any(|t| t.as_str() == Some(name)));
+                has("Component") && has("Default")
+            })
+            .map(|(type_path, _)| type_path.clone())
+            .collect();
+        let short = |path: &str| path.rsplit("::").next().unwrap_or(path).to_lowercase();
+        out.sort_by(|a, b| short(a).cmp(&short(b)).then(a.cmp(b)));
+        out
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

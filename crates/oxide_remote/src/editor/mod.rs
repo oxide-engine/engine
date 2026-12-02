@@ -1,19 +1,27 @@
 //! Strumenti dell'editor che vivono nel mondo di gioco: camera a volo libero,
-//! selezione e picking, gizmo. Attivi solo quando il gioco gira dentro l'editor.
+//! selezione (anche multipla) e picking, gizmo con snapping, griglia, modi di
+//! vista e statistiche. Attivi solo quando il gioco gira dentro l'editor.
 //!
 //! Il viewport è una finestra nativa di questo processo, quindi i click e i
 //! tasti premuti sopra il viewport arrivano a Bevy, non all'editor. Per
 //! questo il picking e il gizmo stanno qui; l'editor scopre cosa è successo
 //! con `oxide.editor.poll`.
+//!
+//! Durante il Play-In-Editor (`playing`) la scena si guarda dalle camere del
+//! gioco e gli strumenti (gizmo, picking, griglia) tacciono. Il salvataggio e
+//! il ripristino della scena li fa `oxide_runtime`, che conosce il formato.
 
+use bevy::diagnostic::{DiagnosticsStore, EntityCountDiagnosticsPlugin, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
 use bevy::remote::{BrpResult, RemotePlugin};
+use oxide_protocol::editing::{Snap, Stats, ViewMode, methods as editing_methods};
 use oxide_protocol::{EditorPoll, GizmoMode, PickRequest, PickResult, Selection, Simulation, TransformData, TransformEdit, methods};
 use serde_json::Value;
 
 mod camera;
 mod gizmo;
 mod picking;
+mod view;
 
 pub use camera::EditorCamera;
 
@@ -26,20 +34,43 @@ pub struct EditorOnly;
 /// Stato dell'editor lato runtime.
 #[derive(Resource, Default)]
 pub struct EditorState {
-    pub selected: Option<Entity>,
+    /// La selezione; l'ultima è la principale (gizmo, pannello Details).
+    pub selection: Vec<Entity>,
     pub selection_revision: u64,
     pub gizmo_mode: GizmoMode,
+    pub snap: Snap,
+    pub view_mode: ViewMode,
     /// Modifiche fatte col gizmo che l'editor non ha ancora letto.
     pub pending_edits: Vec<TransformEdit>,
     pub world_revision: u64,
+    /// Play-In-Editor in corso.
+    pub playing: bool,
+    pub play_revision: u64,
 }
 
 impl EditorState {
-    pub fn select(&mut self, entity: Option<Entity>) {
-        if self.selected != entity {
-            self.selected = entity;
+    pub fn primary(&self) -> Option<Entity> {
+        self.selection.last().copied()
+    }
+
+    /// Selezione fatta nel viewport: l'editor la scopre con il poll.
+    pub fn select(&mut self, selection: Vec<Entity>) {
+        if self.selection != selection {
+            self.selection = selection;
             self.selection_revision += 1;
         }
+    }
+
+    /// Ctrl+click: aggiunge o toglie un'entità.
+    pub fn toggle(&mut self, entity: Entity) {
+        let mut selection = self.selection.clone();
+        match selection.iter().position(|selected| *selected == entity) {
+            Some(index) => {
+                selection.remove(index);
+            }
+            None => selection.push(entity),
+        }
+        self.select(selection);
     }
 }
 
@@ -47,21 +78,27 @@ pub struct EditorToolsPlugin;
 
 impl Plugin for EditorToolsPlugin {
     fn build(&self, app: &mut App) {
+        if !app.is_plugin_added::<FrameTimeDiagnosticsPlugin>() {
+            app.add_plugins(FrameTimeDiagnosticsPlugin::default());
+        }
+        if !app.is_plugin_added::<EntityCountDiagnosticsPlugin>() {
+            app.add_plugins(EntityCountDiagnosticsPlugin::default());
+        }
         app.init_resource::<EditorState>()
-            .add_plugins(gizmo::plugin)
+            .add_plugins((gizmo::plugin, view::plugin))
             .add_systems(Startup, pause_simulation)
             .add_systems(PostStartup, camera::spawn_editor_camera)
             .add_systems(
                 Update,
                 (
-                    camera::keep_game_cameras_inactive,
+                    camera::choose_active_camera,
                     camera::fly,
                     (gizmo::interact, picking::click_to_select).chain().after(camera::fly),
                     drop_dead_selection,
                     track_world_revision,
                 ),
             )
-            .add_systems(PostUpdate, gizmo::draw.after(TransformSystems::Propagate));
+            .add_systems(PostUpdate, (gizmo::draw, gizmo::draw_grid).after(TransformSystems::Propagate));
     }
 }
 
@@ -71,10 +108,9 @@ fn pause_simulation(mut time: ResMut<Time<Virtual>>) {
 }
 
 fn drop_dead_selection(mut state: ResMut<EditorState>, entities: Query<(), With<Transform>>) {
-    if let Some(entity) = state.selected
-        && entities.get(entity).is_err()
-    {
-        state.select(None);
+    if state.selection.iter().any(|entity| entities.get(*entity).is_err()) {
+        let alive: Vec<Entity> = state.selection.iter().copied().filter(|entity| entities.get(*entity).is_ok()).collect();
+        state.select(alive);
     }
 }
 
@@ -104,6 +140,9 @@ pub fn register_methods(remote: RemotePlugin) -> RemotePlugin {
         .with_method_main(methods::EDITOR_POLL, poll)
         .with_method_main(methods::GIZMO_SET_MODE, set_gizmo_mode)
         .with_method_main(methods::SIMULATION_SET, set_simulation)
+        .with_method_main(editing_methods::GIZMO_SET_SNAP, set_snap)
+        .with_method_main(editing_methods::VIEW_SET_MODE, set_view_mode)
+        .with_method_main(editing_methods::STATS, stats)
 }
 
 fn editor_state(state: Option<ResMut<EditorState>>) -> Result<ResMut<EditorState>, bevy::remote::BrpError> {
@@ -122,7 +161,7 @@ fn pick(
     let request: PickRequest = crate::parse_params(params)?;
     let mut state = editor_state(state)?;
     let hit = picker.pick(Vec2::new(request.x, request.y));
-    state.select(hit);
+    state.select(hit.into_iter().collect());
     to_json(PickResult {
         entity: hit.map(Entity::to_bits),
     })
@@ -131,13 +170,19 @@ fn pick(
 fn select(In(params): In<Option<Value>>, state: Option<ResMut<EditorState>>, entities: Query<(), With<Transform>>) -> BrpResult {
     let selection: Selection = crate::parse_params(params)?;
     let mut state = editor_state(state)?;
-    let entity = selection
-        .entity
-        .and_then(Entity::try_from_bits)
-        .filter(|entity| entities.get(*entity).is_ok());
+    let ids = if selection.entities.is_empty() {
+        selection.entity.into_iter().collect()
+    } else {
+        selection.entities
+    };
+    let selected: Vec<Entity> = ids
+        .into_iter()
+        .filter_map(Entity::try_from_bits)
+        .filter(|entity| entities.get(*entity).is_ok())
+        .collect();
     // La selezione che arriva dall'editor non incrementa la revisione: l'editor
     // la conosce già, e così non la rimbalza indietro.
-    state.selected = entity;
+    state.selection = selected;
     Ok(Value::Null)
 }
 
@@ -145,11 +190,16 @@ fn poll(In(_): In<Option<Value>>, state: Option<ResMut<EditorState>>, time: Res<
     let mut state = editor_state(state)?;
     let reply = EditorPoll {
         selection_revision: state.selection_revision,
-        selected: state.selected.map(Entity::to_bits),
+        selected: state.primary().map(Entity::to_bits),
         transform_edits: std::mem::take(&mut state.pending_edits),
         gizmo_mode: state.gizmo_mode,
         paused: time.is_paused(),
         world_revision: state.world_revision,
+        selection: state.selection.iter().map(|entity| entity.to_bits()).collect(),
+        playing: state.playing,
+        play_revision: state.play_revision,
+        snap: state.snap,
+        view_mode: state.view_mode,
     };
     to_json(reply)
 }
@@ -158,6 +208,29 @@ fn set_gizmo_mode(In(params): In<Option<Value>>, state: Option<ResMut<EditorStat
     let mode: GizmoMode = crate::parse_params(params)?;
     editor_state(state)?.gizmo_mode = mode;
     Ok(Value::Null)
+}
+
+fn set_snap(In(params): In<Option<Value>>, state: Option<ResMut<EditorState>>) -> BrpResult {
+    let snap: Snap = crate::parse_params(params)?;
+    editor_state(state)?.snap = snap;
+    Ok(Value::Null)
+}
+
+fn set_view_mode(In(params): In<Option<Value>>, state: Option<ResMut<EditorState>>) -> BrpResult {
+    let mode: ViewMode = crate::parse_params(params)?;
+    editor_state(state)?.view_mode = mode;
+    Ok(Value::Null)
+}
+
+fn stats(In(_): In<Option<Value>>, diagnostics: Res<DiagnosticsStore>, scene: Query<(), (With<Transform>, Without<EditorOnly>)>) -> BrpResult {
+    let value = |path| diagnostics.get(path).and_then(|diagnostic| diagnostic.smoothed());
+    to_json(Stats {
+        fps: value(&FrameTimeDiagnosticsPlugin::FPS),
+        frame_time: value(&FrameTimeDiagnosticsPlugin::FRAME_TIME),
+        entities: scene.iter().count() as u64,
+        // Bevy 0.20 non espone le draw call del frame come diagnostica.
+        draw_calls: None,
+    })
 }
 
 fn set_simulation(In(params): In<Option<Value>>, mut time: ResMut<Time<Virtual>>) -> BrpResult {

@@ -4,6 +4,7 @@
 //! (`cx.background_executor()`), mai dentro `render` o un listener.
 
 use anyhow::{Context as _, Result, bail};
+use oxide_protocol::editing;
 use oxide_protocol::{
     EditorPoll, GizmoMode, Hello, PickRequest, PickResult, SceneLoaded, ScenePath, SceneSaved, Selection,
     Simulation, ViewportAttach, methods,
@@ -84,10 +85,6 @@ impl BrpClient {
         Ok(serde_json::from_value(self.call(methods::EDITOR_POLL, None)?)?)
     }
 
-    pub fn select(&self, entity: Option<u64>) -> Result<()> {
-        self.call(methods::EDITOR_SELECT, Some(serde_json::to_value(Selection { entity })?))?;
-        Ok(())
-    }
 
     #[allow(dead_code)]
     pub fn pick(&self, x: f32, y: f32) -> Result<PickResult> {
@@ -222,5 +219,87 @@ mod tests {
     fn labels_like_bevy() {
         // Bevy stampa questa entità come "465v0".
         assert_eq!(entity_label(4_294_966_830), "Entity 465v0");
+    }
+}
+
+/// Operazioni di editing (protocollo 3, `oxide_protocol::editing`).
+impl BrpClient {
+    pub fn select_many(&self, entities: &[u64]) -> Result<()> {
+        let selection = Selection {
+            entity: entities.last().copied(),
+            entities: entities.to_vec(),
+        };
+        self.call(methods::EDITOR_SELECT, Some(serde_json::to_value(selection)?))?;
+        Ok(())
+    }
+
+    pub fn play_start(&self) -> Result<()> {
+        self.call(editing::methods::PLAY_START, None)?;
+        Ok(())
+    }
+
+    pub fn play_stop(&self) -> Result<()> {
+        self.call(editing::methods::PLAY_STOP, None)?;
+        Ok(())
+    }
+
+    pub fn create_entity(&self, kind: editing::EntityKind, parent: Option<u64>) -> Result<u64> {
+        let created: editing::EntityId = self.call_typed(editing::methods::ENTITY_CREATE, editing::CreateEntity { kind, parent })?;
+        Ok(created.entity)
+    }
+
+    pub fn serialize_entities(&self, entities: &[u64]) -> Result<editing::SerializedEntities> {
+        self.call_typed(editing::methods::ENTITY_SERIALIZE, editing::EntityList { entities: entities.to_vec() })
+    }
+
+    pub fn spawn_entities(&self, request: &editing::SpawnEntities) -> Result<editing::SpawnedEntities> {
+        self.call_typed(editing::methods::ENTITY_SPAWN, request)
+    }
+
+    pub fn despawn_entities(&self, entities: &[u64]) -> Result<editing::SerializedEntities> {
+        self.call_typed(editing::methods::ENTITY_DESPAWN, editing::EntityList { entities: entities.to_vec() })
+    }
+
+    pub fn reparent(&self, entities: &[u64], parent: Option<u64>) -> Result<Vec<u64>> {
+        let changed: editing::EntityList =
+            self.call_typed(editing::methods::ENTITY_REPARENT, editing::Reparent { entities: entities.to_vec(), parent })?;
+        Ok(changed.entities)
+    }
+
+    pub fn add_default_component(&self, entity: u64, component: &str) -> Result<Value> {
+        self.call(
+            editing::methods::COMPONENT_ADD_DEFAULT,
+            Some(serde_json::to_value(editing::ComponentRef { entity, component: component.to_owned() })?),
+        )
+    }
+
+    pub fn insert_component(&self, entity: u64, component: &str, value: Value) -> Result<()> {
+        self.call(
+            "world.insert_components",
+            Some(json!({ "entity": entity, "components": { component: value } })),
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_component(&self, entity: u64, component: &str) -> Result<()> {
+        self.call(
+            "world.remove_components",
+            Some(json!({ "entity": entity, "components": [component] })),
+        )?;
+        Ok(())
+    }
+
+    pub fn set_snap(&self, snap: editing::Snap) -> Result<()> {
+        self.call(editing::methods::GIZMO_SET_SNAP, Some(serde_json::to_value(snap)?))?;
+        Ok(())
+    }
+
+    pub fn set_view_mode(&self, mode: editing::ViewMode) -> Result<()> {
+        self.call(editing::methods::VIEW_SET_MODE, Some(serde_json::to_value(mode)?))?;
+        Ok(())
+    }
+
+    pub fn stats(&self) -> Result<editing::Stats> {
+        Ok(serde_json::from_value(self.call(editing::methods::STATS, None)?)?)
     }
 }
