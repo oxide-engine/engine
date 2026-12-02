@@ -43,17 +43,24 @@ impl Picker<'_, '_> {
 /// seleziona quello che c'è sotto il cursore, o niente.
 pub fn click_to_select(
     buttons: Res<ButtonInput<MouseButton>>,
+    keys: Res<ButtonInput<KeyCode>>,
     window: Query<&Window, With<PrimaryWindow>>,
     drag: Res<GizmoDrag>,
     mut state: ResMut<EditorState>,
     mut picker: Picker,
 ) {
-    if !buttons.just_pressed(MouseButton::Left) || buttons.pressed(MouseButton::Right) || drag.is_active() {
+    if state.playing || !buttons.just_pressed(MouseButton::Left) || buttons.pressed(MouseButton::Right) || drag.is_active() {
         return;
     }
     let Some(cursor) = window.single().ok().and_then(Window::cursor_position) else {
         return;
     };
     let hit = picker.pick_logical(cursor);
-    state.select(hit);
+    // Ctrl+click aggiunge o toglie dalla selezione, come in Unreal.
+    let additive = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
+    match (hit, additive) {
+        (Some(entity), true) => state.toggle(entity),
+        (None, true) => {}
+        (hit, false) => state.select(hit.into_iter().collect()),
+    }
 }

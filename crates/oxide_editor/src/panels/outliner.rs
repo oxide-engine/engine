@@ -1,17 +1,68 @@
 //! Outliner: la gerarchia delle entità (genitori e figli di Bevy, da `ChildOf`).
+//!
+//! - Ricerca per nome: restano le entità trovate e i loro antenati.
+//! - Selezione multipla: Ctrl+click aggiunge o toglie, Shift+click seleziona
+//!   un intervallo.
+//! - Trascinando righe su un'altra riga si cambia genitore; nel vuoto in
+//!   fondo diventano radici. I fratelli sono in ordine di nome, come in Unreal.
+//! - F2 o doppio click rinomina; il tasto destro apre il menu contestuale.
 
-use crate::i18n::{tr, trf};
-use super::{PanelKind, bounds_tracker, panel_presentation};
+use super::{PanelKind, Panels, bounds_tracker, panel_presentation};
+use crate::actions;
 use crate::brp::{EntityRow, entity_label};
+use crate::i18n::{tr, trf};
 use crate::session::Session;
 use crate::ui;
-use gpui::{Context, FocusHandle, Window, div, prelude::*, px, rgb};
+use crate::workspace::Workspace;
+use gpui::{
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, MouseButton, MouseDownEvent, Pixels, Point,
+    Render, SharedString, Subscription, Window, WindowId, anchored, deferred, div, prelude::*, px, rgb,
+};
+use gpui_component::Sizable as _;
 use gpui_component::dock::BasePanel;
+use gpui_component::input::{Input, InputEvent, InputState};
+use oxide_protocol::editing::EntityKind;
 use std::collections::{HashMap, HashSet};
+
+/// Righe trascinate nell'Outliner.
+#[derive(Clone)]
+pub struct OutlinerDrag {
+    entities: Vec<u64>,
+    label: SharedString,
+}
+
+struct DragPreview(SharedString);
+
+impl Render for DragPreview {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .py_1()
+            .rounded(px(3.))
+            .bg(rgb(ui::SELECTED))
+            .text_sm()
+            .text_color(rgb(0xffffff))
+            .child(self.0.clone())
+    }
+}
 
 pub struct OutlinerPanel {
     focus: FocusHandle,
     collapsed: HashSet<u64>,
+    search: Option<(Entity<InputState>, Subscription)>,
+    /// Testo di ricerca impostato da fuori (controllo esterno), applicato al
+    /// prossimo disegno.
+    pending_filter: Option<String>,
+    /// La finestra in cui sono state create le caselle di testo.
+    inputs_window: Option<WindowId>,
+    /// Rinomina in corso: entità e casella.
+    renaming: Option<(u64, Entity<InputState>, Subscription)>,
+    /// Rinomina chiesta (F2) ma non ancora iniziata: serve una finestra.
+    rename_request: Option<u64>,
+    /// Punto di partenza di Shift+click.
+    anchor: Option<u64>,
+    /// Menu contestuale aperto: posizione e riga su cui si è cliccato.
+    menu: Option<(Point<Pixels>, Option<u64>)>,
 }
 
 /// Una riga dell'albero, già nell'ordine di visualizzazione.
@@ -25,8 +76,10 @@ pub struct TreeRow {
 
 /// Appiattisce la gerarchia in righe, saltando i figli dei nodi chiusi.
 /// I fratelli sono in ordine di nome; un genitore che non è nella lista
-/// (per esempio un'entità dell'editor) rende il figlio una radice.
-pub fn flatten(entities: &[EntityRow], collapsed: &HashSet<u64>) -> Vec<TreeRow> {
+/// (per esempio un'entità dell'editor) rende il figlio una radice. Con un
+/// filtro restano le entità il cui nome lo contiene e i loro antenati, tutti
+/// aperti.
+pub fn flatten(entities: &[EntityRow], collapsed: &HashSet<u64>, filter: &str) -> Vec<TreeRow> {
     let ids: HashSet<u64> = entities.iter().map(|row| row.id).collect();
     let mut children: HashMap<Option<u64>, Vec<&EntityRow>> = HashMap::new();
     for row in entities {
@@ -38,12 +91,31 @@ pub fn flatten(entities: &[EntityRow], collapsed: &HashSet<u64>) -> Vec<TreeRow>
         siblings.sort_by(|a, b| label(a).to_lowercase().cmp(&label(b).to_lowercase()).then(a.id.cmp(&b.id)));
     }
 
+    let filter = filter.trim().to_lowercase();
+    let visible: Option<HashSet<u64>> = (!filter.is_empty()).then(|| {
+        let parents: HashMap<u64, Option<u64>> = entities.iter().map(|row| (row.id, row.parent)).collect();
+        let mut visible = HashSet::new();
+        for row in entities.iter().filter(|row| label(row).to_lowercase().contains(&filter)) {
+            let mut current = Some(row.id);
+            while let Some(id) = current {
+                if !visible.insert(id) {
+                    break;
+                }
+                current = parents.get(&id).copied().flatten().filter(|parent| ids.contains(parent));
+            }
+        }
+        visible
+    });
+
     let mut out = Vec::new();
     let mut stack: Vec<(&EntityRow, usize)> = children
         .get(&None)
         .map(|roots| roots.iter().rev().map(|row| (*row, 0)).collect())
         .unwrap_or_default();
     while let Some((row, depth)) = stack.pop() {
+        if visible.as_ref().is_some_and(|visible| !visible.contains(&row.id)) {
+            continue;
+        }
         let kids = children.get(&Some(row.id));
         out.push(TreeRow {
             id: row.id,
@@ -52,12 +124,38 @@ pub fn flatten(entities: &[EntityRow], collapsed: &HashSet<u64>) -> Vec<TreeRow>
             has_children: kids.is_some_and(|kids| !kids.is_empty()),
         });
         if let Some(kids) = kids
-            && !collapsed.contains(&row.id)
+            && (visible.is_some() || !collapsed.contains(&row.id))
         {
             stack.extend(kids.iter().rev().map(|kid| (*kid, depth + 1)));
         }
     }
     out
+}
+
+/// La selezione dopo un click: Ctrl aggiunge o toglie, Shift prende
+/// l'intervallo dall'ancora nell'ordine delle righe.
+pub fn click_selection(current: &[u64], rows: &[u64], clicked: u64, anchor: Option<u64>, ctrl: bool, shift: bool) -> Vec<u64> {
+    if shift
+        && let Some(anchor) = anchor
+        && let (Some(from), Some(to)) = (rows.iter().position(|id| *id == anchor), rows.iter().position(|id| *id == clicked))
+    {
+        let (start, end) = if from <= to { (from, to) } else { (to, from) };
+        let mut range: Vec<u64> = rows[start..=end].to_vec();
+        // La cliccata diventa la principale (ultima).
+        range.retain(|id| *id != clicked);
+        range.push(clicked);
+        return range;
+    }
+    if ctrl {
+        let mut selection = current.to_vec();
+        if selection.contains(&clicked) {
+            selection.retain(|id| *id != clicked);
+        } else {
+            selection.push(clicked);
+        }
+        return selection;
+    }
+    vec![clicked]
 }
 
 impl OutlinerPanel {
@@ -67,7 +165,146 @@ impl OutlinerPanel {
         Self {
             focus: cx.focus_handle(),
             collapsed: HashSet::new(),
+            search: None,
+            pending_filter: None,
+            inputs_window: None,
+            renaming: None,
+            rename_request: None,
+            anchor: None,
+            menu: None,
         }
+    }
+
+    /// F2: rinomina l'entità principale della selezione.
+    pub fn start_rename_selected(cx: &mut App) {
+        let Some(selected) = Session::global(cx).read(cx).selected else { return };
+        let outliner = cx.global::<Panels>().outliner.clone();
+        outliner.update(cx, |outliner, cx| {
+            outliner.rename_request = Some(selected);
+            cx.notify();
+        });
+    }
+
+    /// Il filtro di ricerca attuale.
+    pub fn filter(&self, cx: &App) -> String {
+        self.search.as_ref().map(|(input, _)| input.read(cx).value().to_string()).unwrap_or_default()
+    }
+
+    /// Imposta il testo della ricerca (controllo esterno).
+    pub fn set_filter(text: String, cx: &mut App) {
+        let outliner = cx.global::<Panels>().outliner.clone();
+        outliner.update(cx, |outliner, cx| {
+            outliner.pending_filter = Some(text);
+            cx.notify();
+        });
+        cx.refresh_windows();
+    }
+
+    fn begin_rename(&mut self, entity: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let current = Session::global(cx).read(cx).display_name(entity);
+        let input = cx.new(|cx| {
+            let mut input = InputState::new(window, cx);
+            input.set_value(current, window, cx);
+            input
+        });
+        let subscription = cx.subscribe_in(&input, window, move |this, input, event: &InputEvent, _, cx| {
+            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                let name = input.read(cx).value().trim().to_owned();
+                this.renaming = None;
+                Session::global(cx).update(cx, |session, cx| session.rename(entity, name, cx));
+                cx.notify();
+            }
+        });
+        input.update(cx, |input, cx| input.focus(window, cx));
+        self.renaming = Some((entity, input, subscription));
+        cx.notify();
+    }
+
+    fn open_menu(&mut self, position: Point<Pixels>, row: Option<u64>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(row) = row {
+            let session = Session::global(cx);
+            if !session.read(cx).selection.contains(&row) {
+                session.update(cx, |session, cx| session.select(Some(row), cx));
+            }
+        }
+        if self.menu.is_none() {
+            Workspace::note_popup_opened(window, cx);
+        }
+        self.menu = Some((position, row));
+        cx.notify();
+    }
+
+    fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.menu.take().is_some() {
+            let id = window.window_handle().window_id();
+            Workspace::global(cx).update(cx, |workspace, cx| workspace.popup_closed(id, cx));
+            cx.notify();
+        }
+    }
+
+    fn render_menu(&mut self, position: Point<Pixels>, row: Option<u64>, cx: &mut Context<Self>) -> AnyElement {
+        let has_selection = row.is_some() || !Session::global(cx).read(cx).selection.is_empty();
+        let mut entries: Vec<(SharedString, Option<&'static str>, bool)> = Vec::new();
+        for kind in EntityKind::ALL {
+            entries.push((trf("Add {kind}", &[("kind", &tr(kind.label()))]).into(), Some(add_id(kind)), true));
+        }
+        entries.push(("".into(), None, false));
+        entries.push((tr("Rename"), Some("edit.rename"), row.is_some()));
+        entries.push((tr("Duplicate"), Some("edit.duplicate"), has_selection));
+        entries.push((tr("Copy"), Some("edit.copy"), has_selection));
+        entries.push((tr("Paste"), Some("edit.paste"), Session::global(cx).read(cx).clipboard.is_some()));
+        entries.push((tr("Delete"), Some("edit.delete"), has_selection));
+
+        let mut list = div()
+            .id("outliner-menu")
+            .occlude()
+            .min_w(px(200.))
+            .py_1()
+            .bg(rgb(0x262626))
+            .border_1()
+            .border_color(rgb(0x4a4a4a))
+            .rounded(px(4.))
+            .shadow_lg()
+            .text_sm()
+            .on_mouse_down_out(cx.listener(|this, _, window, cx| this.close_menu(window, cx)));
+        for (index, (label, id, enabled)) in entries.into_iter().enumerate() {
+            let Some(id) = id else {
+                list = list.child(div().my_1().h(px(1.)).bg(rgb(0x3a3a3a)));
+                continue;
+            };
+            list = list.child(
+                div()
+                    .id(("outliner-menu-item", index))
+                    .px_3()
+                    .py(px(4.))
+                    .when(enabled, |this| this.cursor_pointer().hover(|this| this.bg(rgb(ui::SELECTED))))
+                    .when(!enabled, |this| this.text_color(rgb(0x666666)))
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if !enabled {
+                            return;
+                        }
+                        this.close_menu(window, cx);
+                        actions::run(id, cx);
+                    })),
+            );
+        }
+        deferred(anchored().position(position).child(list)).into_any_element()
+    }
+}
+
+fn add_id(kind: EntityKind) -> &'static str {
+    match kind {
+        EntityKind::Empty => "add.empty",
+        EntityKind::Cube => "add.cube",
+        EntityKind::Sphere => "add.sphere",
+        EntityKind::Plane => "add.plane",
+        EntityKind::Cylinder => "add.cylinder",
+        EntityKind::Capsule => "add.capsule",
+        EntityKind::DirectionalLight => "add.directional_light",
+        EntityKind::PointLight => "add.point_light",
+        EntityKind::SpotLight => "add.spot_light",
+        EntityKind::Camera => "add.camera",
     }
 }
 
@@ -80,58 +317,143 @@ impl BasePanel for OutlinerPanel {
 }
 
 impl Render for OutlinerPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let session = Session::global(cx);
-        let (rows, selected, count) = {
-            let state = session.read(cx);
-            (flatten(&state.entities, &self.collapsed), state.selected, state.entities.len())
-        };
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Le caselle di testo si creano per una finestra.
+        let window_id = window.window_handle().window_id();
+        if self.inputs_window != Some(window_id) {
+            self.inputs_window = Some(window_id);
+            self.search = None;
+            self.renaming = None;
+        }
+        if self.search.is_none() {
+            let input = cx.new(|cx| {
+                let mut input = InputState::new(window, cx);
+                input.set_placeholder(tr("Search…"), window, cx);
+                input
+            });
+            let subscription = cx.subscribe(&input, |_, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            });
+            self.search = Some((input, subscription));
+        }
+        if let Some(text) = self.pending_filter.take()
+            && let Some((input, _)) = &self.search
+        {
+            input.update(cx, |input, cx| input.set_value(text, window, cx));
+        }
+        if let Some(entity) = self.rename_request.take() {
+            self.begin_rename(entity, window, cx);
+        }
 
-        let items = rows.into_iter().map(|row| {
-            let id = row.id;
-            let is_selected = selected == Some(id);
-            let collapsed = self.collapsed.contains(&id);
-            let session = session.clone();
-            div()
-                .id(("outliner-row", id))
-                .flex()
-                .items_center()
-                .min_h(px(22.))
-                .py(px(2.))
-                .pl(px(6. + row.depth as f32 * 14.))
-                .pr_2()
-                .text_sm()
-                .cursor_pointer()
-                .when(is_selected, |style| style.bg(rgb(ui::SELECTED)).text_color(rgb(0xffffff)))
-                .when(!is_selected, |style| style.hover(|style| style.bg(rgb(ui::ROW_HOVER))))
-                .child(
-                    div()
-                        .id(("outliner-toggle", id))
-                        .w(px(14.))
-                        .text_xs()
-                        .text_color(rgb(ui::TEXT_DIM))
-                        .when(row.has_children, |toggle| {
-                            toggle.child(if collapsed { "▶" } else { "▼" }).on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    if !this.collapsed.remove(&id) {
-                                        this.collapsed.insert(id);
-                                    }
-                                    cx.stop_propagation();
-                                    cx.notify();
-                                },
-                            ))
+        let session = Session::global(cx);
+        let filter = self.filter(cx);
+        let (rows, selection, count) = {
+            let state = session.read(cx);
+            (flatten(&state.entities, &self.collapsed, &filter), state.selection.clone(), state.entities.len())
+        };
+        let order: Vec<u64> = rows.iter().map(|row| row.id).collect();
+        let renaming = self.renaming.as_ref().map(|(id, input, _)| (*id, input.clone()));
+
+        let items: Vec<AnyElement> = rows
+            .into_iter()
+            .map(|row| {
+                let id = row.id;
+                let is_selected = selection.contains(&id);
+                let is_primary = selection.last() == Some(&id);
+                let collapsed = self.collapsed.contains(&id);
+                let order = order.clone();
+                let drag_entities = if is_selected { selection.clone() } else { vec![id] };
+                let drag_label: SharedString = if drag_entities.len() > 1 {
+                    trf("{count} entities", &[("count", &drag_entities.len())]).into()
+                } else {
+                    row.label.clone().into()
+                };
+                let label: AnyElement = match &renaming {
+                    Some((renamed, input)) if *renamed == id => {
+                        div().flex_1().child(Input::new(input).xsmall()).into_any_element()
+                    }
+                    _ => div().flex_1().child(row.label.clone()).into_any_element(),
+                };
+                div()
+                    .id(("outliner-row", id))
+                    .flex()
+                    .items_center()
+                    .min_h(px(22.))
+                    .py(px(2.))
+                    .pl(px(6. + row.depth as f32 * 14.))
+                    .pr_2()
+                    .text_sm()
+                    .cursor_pointer()
+                    .when(is_selected, |style| {
+                        style.bg(rgb(if is_primary { ui::SELECTED } else { 0x1f4670 })).text_color(rgb(0xffffff))
+                    })
+                    .when(!is_selected, |style| style.hover(|style| style.bg(rgb(ui::ROW_HOVER))))
+                    .child(
+                        div()
+                            .id(("outliner-toggle", id))
+                            .w(px(14.))
+                            .text_xs()
+                            .text_color(rgb(ui::TEXT_DIM))
+                            .when(row.has_children, |toggle| {
+                                toggle.child(if collapsed { "▶" } else { "▼" }).on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        if !this.collapsed.remove(&id) {
+                                            this.collapsed.insert(id);
+                                        }
+                                        cx.stop_propagation();
+                                        cx.notify();
+                                    },
+                                ))
+                            }),
+                    )
+                    .child(div().w(px(10.)).h(px(10.)).mr_2().rounded(px(2.)).bg(rgb(if row.has_children { 0x8a7a4a } else { 0x5a7a9a })))
+                    .child(label)
+                    .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                        window.focus(&this.focus, cx);
+                        if event.click_count() >= 2 {
+                            this.begin_rename(id, window, cx);
+                            return;
+                        }
+                        let modifiers = event.modifiers();
+                        let session = Session::global(cx);
+                        let current = session.read(cx).selection.clone();
+                        let selection = click_selection(&current, &order, id, this.anchor, modifiers.control, modifiers.shift);
+                        if !modifiers.shift {
+                            this.anchor = Some(id);
+                        }
+                        session.update(cx, |session, cx| session.set_selection(selection, cx));
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            this.open_menu(event.position, Some(id), window, cx);
                         }),
-                )
-                .child(div().w(px(10.)).h(px(10.)).mr_2().rounded(px(2.)).bg(rgb(if row.has_children { 0x8a7a4a } else { 0x5a7a9a })))
-                .child(row.label)
-                .on_click(move |_, _, cx| {
-                    session.update(cx, |session, cx| session.select(Some(id), cx));
-                })
-        });
-        let items: Vec<_> = items.collect();
+                    )
+                    .on_drag(
+                        OutlinerDrag {
+                            entities: drag_entities,
+                            label: drag_label,
+                        },
+                        |drag: &OutlinerDrag, _, _, cx| cx.new(|_| DragPreview(drag.label.clone())),
+                    )
+                    .drag_over::<OutlinerDrag>(|style, _, _, _| style.bg(rgb(0x2f5f3f)))
+                    .on_drop(cx.listener(move |_, drag: &OutlinerDrag, _, cx| {
+                        let entities: Vec<u64> = drag.entities.iter().copied().filter(|entity| *entity != id).collect();
+                        Session::global(cx).update(cx, |session, cx| session.reparent(entities, Some(id), cx));
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+
+        let search = self.search.as_ref().map(|(input, _)| input.clone()).expect("creata sopra");
+        let menu = self.menu.map(|(position, row)| self.render_menu(position, row, cx));
 
         div()
             .track_focus(&self.focus)
+            .key_context("Outliner")
             .relative()
             .size_full()
             .flex()
@@ -142,16 +464,15 @@ impl Render for OutlinerPanel {
             .child(
                 div()
                     .flex()
+                    .items_center()
+                    .gap_2()
                     .px_2()
                     .py_1()
                     .bg(rgb(ui::HEADER_BG))
                     .border_b_1()
                     .border_color(rgb(ui::BORDER))
-                    .text_xs()
-                    .text_color(rgb(ui::TEXT_DIM))
-                    .child(tr("Item Label"))
-                    .child(div().flex_1())
-                    .child(trf("{count} entities", &[("count", &count)])),
+                    .child(div().flex_1().child(Input::new(&search).xsmall()))
+                    .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(trf("{count} entities", &[("count", &count)]))),
             )
             .child(
                 div()
@@ -161,12 +482,28 @@ impl Render for OutlinerPanel {
                     .overflow_y_scroll()
                     .py_1()
                     .children(items)
-                    // Click nel vuoto: niente selezione.
-                    .child(div().id("outliner-empty").h(px(40.)).on_click({
-                        let session = session.clone();
-                        move |_, _, cx| session.update(cx, |session, cx| session.select(None, cx))
-                    })),
+                    // Click nel vuoto: niente selezione; rilascio nel vuoto:
+                    // le righe trascinate diventano radici.
+                    .child(
+                        div()
+                            .id("outliner-empty")
+                            .min_h(px(60.))
+                            .on_click({
+                                let session = session.clone();
+                                move |_, _, cx| session.update(cx, |session, cx| session.set_selection(Vec::new(), cx))
+                            })
+                            .drag_over::<OutlinerDrag>(|style, _, _, _| style.bg(rgb(0x2f5f3f)))
+                            .on_drop(|drag: &OutlinerDrag, _, cx| {
+                                let entities = drag.entities.clone();
+                                Session::global(cx).update(cx, |session, cx| session.reparent(entities, None, cx));
+                            }),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|this, event: &MouseDownEvent, window, cx| this.open_menu(event.position, None, window, cx)),
+                    ),
             )
+            .children(menu)
     }
 }
 
@@ -185,7 +522,7 @@ mod tests {
     #[test]
     fn builds_a_sorted_tree() {
         let entities = vec![row(1, "Cube", None), row(2, "Antenna", Some(1)), row(3, "Ground", None), row(4, "Arm", Some(1))];
-        let rows = flatten(&entities, &HashSet::new());
+        let rows = flatten(&entities, &HashSet::new(), "");
         let view: Vec<_> = rows.iter().map(|r| (r.label.as_str(), r.depth)).collect();
         assert_eq!(view, [("Cube", 0), ("Antenna", 1), ("Arm", 1), ("Ground", 0)]);
         assert!(rows[0].has_children);
@@ -194,8 +531,27 @@ mod tests {
     #[test]
     fn collapsed_nodes_hide_children_and_orphans_become_roots() {
         let entities = vec![row(1, "Cube", None), row(2, "Antenna", Some(1)), row(5, "Orfano", Some(99))];
-        let rows = flatten(&entities, &HashSet::from([1]));
+        let rows = flatten(&entities, &HashSet::from([1]), "");
         let view: Vec<_> = rows.iter().map(|r| (r.label.as_str(), r.depth)).collect();
         assert_eq!(view, [("Cube", 0), ("Orfano", 0)]);
+    }
+
+    #[test]
+    fn filter_keeps_matches_and_their_ancestors() {
+        let entities = vec![row(1, "Cube", None), row(2, "Antenna", Some(1)), row(3, "Ground", None)];
+        // Anche se il cubo è chiuso, il figlio trovato si vede.
+        let rows = flatten(&entities, &HashSet::from([1]), "ANT");
+        let view: Vec<_> = rows.iter().map(|r| r.label.as_str()).collect();
+        assert_eq!(view, ["Cube", "Antenna"]);
+    }
+
+    #[test]
+    fn click_selection_rules() {
+        let rows = [1, 2, 3, 4];
+        assert_eq!(click_selection(&[1], &rows, 3, Some(1), false, false), vec![3]);
+        assert_eq!(click_selection(&[1], &rows, 3, Some(1), true, false), vec![1, 3]);
+        assert_eq!(click_selection(&[1, 3], &rows, 3, Some(1), true, false), vec![1]);
+        assert_eq!(click_selection(&[2], &rows, 4, Some(2), false, true), vec![2, 3, 4]);
+        assert_eq!(click_selection(&[4], &rows, 1, Some(4), false, true), vec![2, 3, 4, 1]);
     }
 }

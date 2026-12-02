@@ -53,13 +53,31 @@ Il layout è a schede agganciabili, come in Unreal Engine:
 - trascinata fuori dalla finestra diventa una finestra flottante; trascinata sopra un'altra finestra dell'editor ci si riaggancia (al centro come scheda, sui bordi come split);
 - il layout di tutte le finestre si salva in `%APPDATA%\OxideEngine\editor_layout.json` e si ripristina all'avvio; **Window › Reset Layout** torna a quello predefinito, e il menu Window riapre i pannelli chiusi.
 
-Pannelli: **Viewport** (Play/Pausa, modalità del gizmo, riavvio del gioco), **Outliner** (gerarchia `ChildOf`), **Details** (inspector generato dallo schema di reflection), **Output Log**.
+Pannelli: **Viewport** (Play-In-Editor, modalità del gizmo, snap, modi di vista, statistiche, riavvio del gioco), **Outliner** (gerarchia `ChildOf`, ricerca, trascinamento per cambiare genitore, rinomina), **Details** (inspector generato dallo schema di reflection, Add/Remove Component), **Output Log**.
 
 L'interfaccia è in inglese, con supporto per altre lingue (`crates/oxide_editor/src/i18n.rs`: il testo inglese è la chiave, una lingua è una tabella JSON di traduzioni). Per ora non ci sono traduzioni. Il font è Roboto 3 (SIL OFL 1.1, in `crates/oxide_editor/assets/fonts`), incorporato nell'eseguibile. **Edit › Editor Preferences…** imposta dimensione del font (11–18 px), lingua e antialiasing del testo (scala di grigi, ClearType o quello di sistema), salvati in `%APPDATA%\OxideEngine\editor_settings.json`.
 
-Il pulsante **Output Log** in fondo alla barra di stato apre il log come cassetto che sale dal basso, come il drawer della console di Unreal. Si chiude con un altro click, con Esc o cliccando fuori, e l'altezza si cambia trascinandone il bordo superiore. Il doppio click stacca il log in una finestra. Se l'Output Log è già nel layout, il pulsante lo porta in primo piano; "Dock in Layout" lo rimette sotto il viewport. Un pallino segnala avvisi o errori non ancora visti. Mentre il cassetto copre il viewport, il gioco si restringe alla parte scoperta.
+Il pulsante **Output Log** in fondo alla barra di stato apre il log come cassetto che sale dal basso, come il drawer della console di Unreal. Si chiude con un altro click, con Esc o cliccando fuori, e l'altezza si cambia trascinandone il bordo superiore. Il doppio click stacca il log in una finestra. Se l'Output Log è già nel layout, il pulsante lo porta in primo piano; "Dock in Layout" lo rimette sotto il viewport. Un pallino segnala avvisi o errori non ancora visti. Il cassetto scorre sopra il viewport: il gioco tiene la sua dimensione e viene solo ritagliato (`SetWindowRgn`) dove c'è il cassetto.
 
-Nel viewport, come in Unreal: click per selezionare, tasto destro tenuto + WASD/Q/E per volare (rotellina per la velocità, Shift per correre), W/E/R per spostare, ruotare, scalare col gizmo. Ctrl+Z/Ctrl+Y annullano e ripetono, Ctrl+S salva la scena, Ctrl+O la apre, Alt+P avvia o ferma la simulazione (nell'editor il gioco parte in pausa).
+Nel viewport, come in Unreal: click per selezionare (Ctrl+click aggiunge o toglie), tasto destro tenuto + WASD/Q/E per volare (rotellina per la velocità, Shift per correre), W/E/R per spostare, ruotare, scalare col gizmo (anche con il focus su Outliner o Details, ma non mentre si scrive in un campo), che agisce su tutte le entità selezionate. La barra del viewport accende lo snap di spostamento, rotazione e scala (la freccia cambia passo) e passa fra Lit, Unlit e Wireframe; a destra mostra FPS, tempo di frame ed entità. La griglia è disegnata dal gioco, solo nell'editor.
+
+**Play-In-Editor**: Play salva la scena in memoria e fa partire la simulazione; il viewport prende un bordo verde e il badge PLAYING. Pause ferma e riprende, Stop rimette la scena com'era prima di Play. Durante il Play si vede il gioco dalle sue camere, senza gizmo né selezione nel viewport.
+
+Editing, tutto annullabile:
+
+- **Add** (menu in alto e tasto destro nell'Outliner): entità vuota, cubo, sfera, piano, cilindro, capsula, luce direzionale, puntiforme e spot, camera; nascono davanti alla camera dell'editor;
+- **Duplicate** (Ctrl+D), **Delete** (Canc), **Copy/Paste** (Ctrl+C/V), con tutta la gerarchia;
+- nell'Outliner Ctrl+click e Shift+click per la selezione multipla, F2 o doppio click per rinominare, trascinare un'entità su un'altra per cambiarle il genitore (sullo spazio vuoto torna alla radice);
+- **+ Add Component** in Details cerca fra i tipi dello schema che hanno un valore di default; la ✕ su un componente lo toglie.
+
+**Ctrl+P** apre la palette dei comandi. Le scorciatoie si cambiano in **Edit › Editor Preferences… › Keyboard Shortcuts** e si salvano nelle impostazioni. Quelle predefinite sono:
+- Ctrl+Z/Ctrl+Y annullano e ripetono;
+- Ctrl+S salva la scena, Ctrl+O la apre;
+- Alt+P avvia il Play, Shift+Esc lo ferma;
+- Alt+4/3/2 scelgono Lit, Unlit e Wireframe;
+- Ctrl+Spazio apre l'Output Log.
+
+Ogni azione è disponibile anche da `oxide editor` (`oxide editor command.list` le elenca).
 
 Le scene sono file `.scn.ron` (un `DynamicWorld` di Bevy). Solo il modulo `oxide_runtime::scene` conosce il formato.
 

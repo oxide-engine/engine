@@ -3,15 +3,19 @@
 //! Non fa parte del dock né del layout salvato: è una finestra a sé, come
 //! quella di Unreal, e se è già aperta viene portata in primo piano.
 
+use crate::actions;
 use crate::i18n::{self, tr, trf};
 use crate::settings::{self, MAX_FONT_SIZE, MIN_FONT_SIZE, Settings, TextAntialiasing};
 use crate::ui;
 use crate::workspace::titlebar;
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, Global, IntoElement, Render, SharedString, TitlebarOptions,
-    Window, WindowBounds, WindowHandle, WindowOptions, div, prelude::*, px, rgb, size,
+    AnyElement, App, AppContext as _, Bounds, Context, Entity, Focusable as _, Global, IntoElement, Render, SharedString,
+    Subscription, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, div, prelude::*, px, rgb, size,
 };
 use gpui_component::Root;
+use gpui_component::Sizable as _;
+use gpui_component::input::{Input, InputEvent, InputState};
+use std::collections::HashMap;
 
 struct OpenPreferences(WindowHandle<Root>);
 
@@ -24,7 +28,7 @@ pub fn open(cx: &mut App) {
         return;
     }
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(640.), px(460.)), cx))),
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(720.), px(640.)), cx))),
         titlebar: Some(TitlebarOptions {
             title: Some(tr("Editor Preferences")),
             appears_transparent: true,
@@ -33,7 +37,7 @@ pub fn open(cx: &mut App) {
         ..Default::default()
     };
     let opened = cx.open_window(options, |window, cx| {
-        let view = cx.new(|_| PreferencesView);
+        let view = cx.new(|_| PreferencesView { shortcuts: HashMap::new() });
         cx.new(|cx| Root::new(view, window, cx))
     });
     match opened {
@@ -42,7 +46,10 @@ pub fn open(cx: &mut App) {
     }
 }
 
-struct PreferencesView;
+struct PreferencesView {
+    /// Una casella per comando, creata al primo disegno.
+    shortcuts: HashMap<&'static str, (Entity<InputState>, Subscription)>,
+}
 
 fn section(title: SharedString) -> impl IntoElement {
     div()
@@ -175,7 +182,9 @@ impl Render for PreferencesView {
                         antialiasing.into_any_element(),
                     ))
                     .child(section(tr("Region & Language")))
-                    .child(row(tr("Editor language"), None, languages.into_any_element())),
+                    .child(row(tr("Editor language"), None, languages.into_any_element()))
+                    .child(section(tr("Keyboard Shortcuts")))
+                    .child(self.render_shortcuts(window, cx)),
             )
             .child(
                 div()
@@ -188,5 +197,71 @@ impl Render for PreferencesView {
                         settings::update(cx, |settings| *settings = Settings::default())
                     })),
             )
+    }
+}
+
+impl PreferencesView {
+    /// La tabella delle scorciatoie: ogni comando con la sua casella. Invio
+    /// salva (sintassi di GPUI: `ctrl-shift-d`, `f2`); una casella vuota toglie
+    /// la scorciatoia; "Default" torna alla predefinita.
+    fn render_shortcuts(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut table = div().flex().flex_col().mx_2().gap(px(2.));
+        for command in actions::COMMANDS {
+            let current = actions::keystroke_for(command, cx).unwrap_or_default();
+            let input = match self.shortcuts.get(command.id) {
+                Some((input, _)) => {
+                    let input = input.clone();
+                    let focused = input.focus_handle(cx).is_focused(window);
+                    if !focused && input.read(cx).value().as_ref() != current {
+                        input.update(cx, |input, cx| input.set_value(current.clone(), window, cx));
+                    }
+                    input
+                }
+                None => {
+                    let input = cx.new(|cx| {
+                        let mut input = InputState::new(window, cx);
+                        input.set_value(current.clone(), window, cx);
+                        input
+                    });
+                    let id = command.id;
+                    let subscription = cx.subscribe(&input, move |_, input, event: &InputEvent, cx| {
+                        if matches!(event, InputEvent::PressEnter { .. }) {
+                            let text = input.read(cx).value().trim().to_lowercase();
+                            if text.is_empty() || actions::is_valid_keystroke(&text) {
+                                settings::update(cx, |settings| {
+                                    settings.keybindings.insert(id.to_owned(), text);
+                                });
+                            }
+                        }
+                    });
+                    self.shortcuts.insert(command.id, (input.clone(), subscription));
+                    input
+                }
+            };
+            let customized = Settings::global(cx).keybindings.contains_key(command.id);
+            let id = command.id;
+            table = table.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .py(px(2.))
+                    .rounded(px(3.))
+                    .bg(rgb(0x2a2a2a))
+                    .child(div().w(px(80.)).text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr(command.category)))
+                    .child(div().flex_1().text_sm().child(tr(command.label)))
+                    .child(div().w(px(160.)).child(Input::new(&input).xsmall()))
+                    .child(
+                        ui::tool_button(SharedString::from(format!("shortcut-reset-{id}")), tr("Default"), false, move |_, _, cx| {
+                            settings::update(cx, |settings| {
+                                settings.keybindings.remove(id);
+                            })
+                        })
+                        .when(!customized, |this| this.opacity(0.4)),
+                    ),
+            );
+        }
+        table
     }
 }

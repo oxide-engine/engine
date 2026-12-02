@@ -12,7 +12,7 @@
 //! componenti che non si possono serializzare (per esempio gli handle di asset
 //! creati a runtime) restano fuori e vengono elencati.
 
-use bevy::ecs::entity::EntityHashMap;
+use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
 use bevy::prelude::*;
 use bevy::reflect::serde::TypedReflectSerializer;
 use bevy::reflect::{PartialReflect, TypeRegistry};
@@ -47,7 +47,7 @@ fn load_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 }
 
 /// Le entità che appartengono alla scena.
-fn scene_entities(world: &mut World) -> Vec<Entity> {
+pub(crate) fn scene_entities(world: &mut World) -> Vec<Entity> {
     world
         .query_filtered::<Entity, (With<Transform>, Without<EditorOnly>)>()
         .iter(world)
@@ -57,6 +57,17 @@ fn scene_entities(world: &mut World) -> Vec<Entity> {
 /// Serializza la scena corrente in RON.
 pub fn serialize(world: &mut World) -> Result<(String, SceneSaved), String> {
     let entities = scene_entities(world);
+    serialize_entities(world, entities, &EntityHashSet::default())
+}
+
+/// Serializza alcune entità (copia, eliminazione con annulla). Alle entità in
+/// `detach` si toglie `ChildOf`: sono le radici del gruppo, e il loro
+/// genitore non viaggia con loro.
+pub fn serialize_entities(
+    world: &mut World,
+    entities: Vec<Entity>,
+    detach: &EntityHashSet,
+) -> Result<(String, SceneSaved), String> {
     let registry = world.resource::<AppTypeRegistry>().clone();
     let registry = registry.read();
     let mut scene = DynamicWorldBuilder::from_world(world, &registry)
@@ -66,8 +77,12 @@ pub fn serialize(world: &mut World) -> Result<(String, SceneSaved), String> {
 
     let mut skipped = Vec::new();
     for entity in &mut scene.entities {
+        let root = detach.contains(&entity.entity);
         entity.components.retain(|component| {
             if !is_authoring(component.reflect_type_path()) {
+                return false;
+            }
+            if root && component.reflect_type_path() == CHILD_OF {
                 return false;
             }
             let keep = is_serializable(component.as_ref(), &registry);
@@ -113,6 +128,8 @@ const BEVY_AUTHORING_COMPONENTS: &[&str] = &[
     "bevy_light::cascade::CascadeShadowConfig",
 ];
 
+const CHILD_OF: &str = "bevy_ecs::hierarchy::ChildOf";
+
 fn is_authoring(type_path: &str) -> bool {
     !type_path.starts_with("bevy_") || BEVY_AUTHORING_COMPONENTS.contains(&type_path)
 }
@@ -154,7 +171,15 @@ pub fn deserialize(world: &World, text: &str) -> Result<DynamicWorld, String> {
 /// Sostituisce la scena corrente con quella nel file.
 pub fn load(world: &mut World, path: &Path) -> Result<SceneLoaded, String> {
     let text = std::fs::read_to_string(path).map_err(|err| format!("{}: {err}", path.display()))?;
-    let scene = deserialize(world, &text)?;
+    let entities = replace_scene(world, &text)?;
+    info!("scene loaded from {} ({entities} entities)", path.display());
+    Ok(SceneLoaded { entities })
+}
+
+/// Sostituisce la scena corrente con quella descritta da `text`. Restituisce
+/// il numero di entità create.
+pub fn replace_scene(world: &mut World, text: &str) -> Result<usize, String> {
+    let scene = deserialize(world, text)?;
     for entity in scene_entities(world) {
         // Le figlie possono essere già sparite con il genitore.
         if let Ok(entity) = world.get_entity_mut(entity) {
@@ -165,10 +190,18 @@ pub fn load(world: &mut World, path: &Path) -> Result<SceneLoaded, String> {
     scene
         .write_to_world(world, &mut entity_map)
         .map_err(|err| err.to_string())?;
-    info!("scene loaded from {} ({} entities)", path.display(), scene.entities.len());
-    Ok(SceneLoaded {
-        entities: scene.entities.len(),
-    })
+    Ok(scene.entities.len())
+}
+
+/// Aggiunge al mondo le entità descritte da `text` (senza togliere nulla).
+/// Restituisce la corrispondenza fra gli id nei dati e quelli nuovi.
+pub fn spawn_from_text(world: &mut World, text: &str) -> Result<EntityHashMap<Entity>, String> {
+    let scene = deserialize(world, text)?;
+    let mut entity_map = EntityHashMap::default();
+    scene
+        .write_to_world(world, &mut entity_map)
+        .map_err(|err| err.to_string())?;
+    Ok(entity_map)
 }
 
 /// Senza `AssetServer` (nei test) gli handle per percorso non si possono creare.

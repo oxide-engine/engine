@@ -76,7 +76,9 @@ impl ViewportSync {
     }
 
     /// Da chiamare a ogni disegno del pannello viewport.
-    pub fn update(&self, parent_hwnd: isize, bounds: Bounds<Pixels>, scale_factor: f32, visible: bool) {
+    /// `clip_bottom`: dove comincia, in coordinate della finestra, qualcosa
+    /// dell'editor disegnato sopra il viewport (il cassetto dell'Output Log).
+    pub fn update(&self, parent_hwnd: isize, bounds: Bounds<Pixels>, scale_factor: f32, visible: bool, clip_bottom: Option<Pixels>) {
         let physical = |value: Pixels| (f32::from(value) * scale_factor).round();
         let bounds = ViewportBounds {
             x: physical(bounds.origin.x) as i32,
@@ -84,10 +86,12 @@ impl ViewportSync {
             width: physical(bounds.size.width).max(1.0) as u32,
             height: physical(bounds.size.height).max(1.0) as u32,
         };
+        let clip_height = clip_bottom.map(|bottom| physical(bottom).max(0.0) as i32 - bounds.y).filter(|height| *height < bounds.height as i32).map(|height| height.max(0) as u32);
         self.send(ViewportAttach {
             parent_hwnd,
             bounds,
             visible,
+            clip_height,
         });
     }
 
@@ -109,6 +113,7 @@ impl ViewportSync {
             parent_hwnd,
             bounds,
             visible: false,
+            clip_height: None,
         });
     }
 

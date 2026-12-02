@@ -1,22 +1,33 @@
-//! Gizmo di traslazione, rotazione e scala sull'entità selezionata.
+//! Gizmo di traslazione, rotazione e scala sulle entità selezionate, con
+//! snapping, e la griglia del mondo.
 //!
-//! Si disegna con i gizmo di Bevy, sopra la scena. Le maniglie si colpiscono
-//! in spazio schermo; trascinandole si modifica il `Transform`. A fine
-//! trascinamento la modifica finisce in [`EditorState::pending_edits`], da
-//! dove l'editor la legge e la registra per l'annulla.
+//! Si disegna con i gizmo di Bevy, sopra la scena, attorno all'entità
+//! principale della selezione. Le maniglie si colpiscono in spazio schermo;
+//! trascinandole si modificano i `Transform` di tutta la selezione: stessa
+//! traslazione, rotazione attorno al pivot (l'entità principale), stessa
+//! scala relativa. A fine trascinamento le modifiche finiscono in
+//! [`EditorState::pending_edits`], da dove l'editor le legge e le registra per
+//! l'annulla.
 
 use super::{EditorCamera, EditorState, transform_data};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
+use oxide_protocol::editing::Snap;
 use oxide_protocol::{GizmoMode, TransformEdit};
 
 #[derive(Default, Reflect, GizmoConfigGroup)]
 pub struct EditorGizmos;
 
+/// La griglia sta dietro alla geometria, a differenza del gizmo.
+#[derive(Default, Reflect, GizmoConfigGroup)]
+pub struct GridGizmos;
+
 /// Quanto lontano dal cursore (pixel logici) si colpisce una maniglia.
 const HANDLE_TOLERANCE: f32 = 9.0;
 /// Dimensione del gizmo rispetto alla distanza dalla camera: resta costante a schermo.
 const SCREEN_SIZE: f32 = 0.16;
+/// Metà del numero di celle della griglia per lato.
+const GRID_HALF_CELLS: u32 = 20;
 
 #[derive(Resource, Default)]
 pub struct GizmoDrag {
@@ -30,12 +41,18 @@ impl GizmoDrag {
     }
 }
 
-struct ActiveDrag {
+/// Un'entità trascinata: come era alla presa.
+struct Held {
     entity: Entity,
-    axis: usize,
-    mode: GizmoMode,
     start: Transform,
     start_global: GlobalTransform,
+}
+
+struct ActiveDrag {
+    axis: usize,
+    mode: GizmoMode,
+    /// La principale per prima: dà il pivot e gli assi.
+    held: Vec<Held>,
     /// Parametro lungo l'asse (traslazione, scala) o angolo a schermo (rotazione)
     /// al momento della presa.
     start_param: f32,
@@ -43,6 +60,7 @@ struct ActiveDrag {
 
 pub fn plugin(app: &mut App) {
     app.init_gizmo_group::<EditorGizmos>()
+        .init_gizmo_group::<GridGizmos>()
         .init_resource::<GizmoDrag>()
         .add_systems(Startup, configure);
 }
@@ -52,6 +70,8 @@ fn configure(mut store: ResMut<GizmoConfigStore>) {
     // Sempre sopra la geometria, come nei gizmo di Unreal.
     config.depth_bias = -1.0;
     config.line.width = 3.0;
+    let (grid, _) = store.config_mut::<GridGizmos>();
+    grid.line.width = 1.0;
 }
 
 const AXIS_COLORS: [Color; 3] = [
@@ -92,6 +112,14 @@ fn color(axis: usize, highlighted: bool) -> Color {
     if highlighted { ACTIVE_COLOR } else { AXIS_COLORS[axis] }
 }
 
+/// Arrotonda `value` al multiplo più vicino di `step`, se c'è uno step.
+pub fn snap_to(value: f32, step: Option<f32>) -> f32 {
+    match step {
+        Some(step) if step > 0.0 => (value / step).round() * step,
+        _ => value,
+    }
+}
+
 pub fn draw(
     state: Res<EditorState>,
     drag: Res<GizmoDrag>,
@@ -99,9 +127,19 @@ pub fn draw(
     camera: Query<&GlobalTransform, With<EditorCamera>>,
     mut gizmos: Gizmos<EditorGizmos>,
 ) {
-    let (Some(entity), Ok(camera)) = (state.selected, camera.single()) else {
+    if state.playing {
+        return;
+    }
+    let (Some(entity), Ok(camera)) = (state.primary(), camera.single()) else {
         return;
     };
+    // Un riquadro attorno alle altre entità selezionate, per vederle.
+    for other in state.selection.iter().filter(|other| **other != entity) {
+        if let Ok(global) = targets.get(*other) {
+            let size = (camera.translation() - global.translation()).length().max(0.01) * 0.03;
+            gizmos.cube(Transform::from_translation(global.translation()).with_scale(Vec3::splat(size)), ACTIVE_COLOR);
+        }
+    }
     let Ok(global) = targets.get(entity) else {
         return;
     };
@@ -131,6 +169,24 @@ pub fn draw(
     }
 }
 
+/// La griglia sul piano XZ, solo nell'editor (non durante il Play). Con lo
+/// snap della traslazione attivo le celle hanno quel passo.
+pub fn draw_grid(state: Res<EditorState>, mut gizmos: Gizmos<GridGizmos>) {
+    if state.playing {
+        return;
+    }
+    let spacing = state.snap.translate.filter(|step| *step >= 0.05).unwrap_or(1.0);
+    let cells = UVec2::splat(GRID_HALF_CELLS * 2);
+    let flat = Isometry3d::from_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2));
+    gizmos
+        .grid(flat, cells, Vec2::splat(spacing), Color::srgba(0.6, 0.6, 0.65, 0.25))
+        .outer_edges();
+    // Gli assi X e Z del mondo, colorati come nel gizmo.
+    let extent = GRID_HALF_CELLS as f32 * spacing;
+    gizmos.line(Vec3::new(-extent, 0.001, 0.0), Vec3::new(extent, 0.001, 0.0), AXIS_COLORS[0].with_alpha(0.6));
+    gizmos.line(Vec3::new(0.0, 0.001, -extent), Vec3::new(0.0, 0.001, extent), AXIS_COLORS[2].with_alpha(0.6));
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn interact(
     buttons: Res<ButtonInput<MouseButton>>,
@@ -142,6 +198,11 @@ pub fn interact(
     mut transforms: Query<(&mut Transform, &GlobalTransform)>,
     parents: Query<&ChildOf>,
 ) {
+    if state.playing {
+        drag.active = None;
+        drag.hovered = None;
+        return;
+    }
     // W/E/R come in Unreal, ma solo quando la camera non è in volo (lì WASD muovono).
     if !buttons.pressed(MouseButton::Right) && drag.active.is_none() {
         for (key, mode) in [
@@ -162,47 +223,60 @@ pub fn interact(
 
     // Trascinamento in corso.
     if let Some(active) = &drag.active {
-        let entity = active.entity;
         if keys.just_pressed(KeyCode::Escape) {
-            if let Ok((mut transform, _)) = transforms.get_mut(entity) {
-                *transform = active.start;
+            for held in &active.held {
+                if let Ok((mut transform, _)) = transforms.get_mut(held.entity) {
+                    *transform = held.start;
+                }
             }
             drag.active = None;
             return;
         }
         if !buttons.pressed(MouseButton::Left) {
             let active = drag.active.take().expect("controllato sopra");
-            if let Ok((transform, _)) = transforms.get(entity)
-                && *transform != active.start
-            {
-                state.pending_edits.push(TransformEdit {
-                    entity: entity.to_bits(),
-                    before: transform_data(&active.start),
-                    after: transform_data(transform),
-                });
+            for held in &active.held {
+                if let Ok((transform, _)) = transforms.get(held.entity)
+                    && *transform != held.start
+                {
+                    state.pending_edits.push(TransformEdit {
+                        entity: held.entity.to_bits(),
+                        before: transform_data(&held.start),
+                        after: transform_data(transform),
+                    });
+                }
             }
             return;
         }
         let Some(cursor) = cursor else { return };
-        let parent_global = parents
-            .get(entity)
-            .ok()
-            .and_then(|child_of| transforms.get(child_of.parent()).ok().map(|(_, global)| *global));
-        if let Ok((mut transform, _)) = transforms.get_mut(entity) {
-            apply_drag(active, cursor, camera, camera_transform, parent_global, &mut transform);
+        let snap = state.snap;
+        let updates: Vec<(Entity, Transform)> = active
+            .held
+            .iter()
+            .map(|held| {
+                let parent_global = parents
+                    .get(held.entity)
+                    .ok()
+                    .and_then(|child_of| transforms.get(child_of.parent()).ok().map(|(_, global)| *global));
+                (held.entity, apply_drag(active, held, cursor, camera, camera_transform, parent_global, snap))
+            })
+            .collect();
+        for (entity, updated) in updates {
+            if let Ok((mut transform, _)) = transforms.get_mut(entity) {
+                *transform = updated;
+            }
         }
         return;
     }
 
     // Nessun trascinamento: cosa c'è sotto il cursore?
     drag.hovered = None;
-    let (Some(entity), Some(cursor)) = (state.selected, cursor) else {
+    let (Some(primary), Some(cursor)) = (state.primary(), cursor) else {
         return;
     };
     if buttons.pressed(MouseButton::Right) {
         return;
     }
-    let Ok((transform, global)) = transforms.get(entity) else {
+    let Ok((_, global)) = transforms.get(primary) else {
         return;
     };
     let frame = Frame::new(state.gizmo_mode, global, camera_transform);
@@ -216,13 +290,22 @@ pub fn interact(
             GizmoMode::Rotate => screen_angle(&frame, cursor, camera, camera_transform),
             _ => axis_param(&frame, axis, cursor, camera, camera_transform),
         };
+        // La principale per prima, poi le altre selezionate.
+        let order = std::iter::once(primary).chain(state.selection.iter().copied().filter(|entity| *entity != primary));
+        let held: Vec<Held> = order
+            .filter_map(|entity| {
+                transforms.get(entity).ok().map(|(transform, global)| Held {
+                    entity,
+                    start: *transform,
+                    start_global: *global,
+                })
+            })
+            .collect();
         if let Some(start_param) = start_param {
             drag.active = Some(ActiveDrag {
-                entity,
                 axis,
                 mode: state.gizmo_mode,
-                start: *transform,
-                start_global: *global,
+                held,
                 start_param,
             });
         }
@@ -304,57 +387,65 @@ fn screen_angle(frame: &Frame, cursor: Vec2, camera: &Camera, camera_transform: 
     Some(offset.y.atan2(offset.x))
 }
 
+/// Il nuovo `Transform` (locale) di un'entità trascinata.
 fn apply_drag(
     active: &ActiveDrag,
+    held: &Held,
     cursor: Vec2,
     camera: &Camera,
     camera_transform: &GlobalTransform,
     parent_global: Option<GlobalTransform>,
-    transform: &mut Transform,
-) {
-    let frame = Frame::new(active.mode, &active.start_global, camera_transform);
+    snap: Snap,
+) -> Transform {
+    let mut transform = held.start;
+    let primary = &active.held[0];
+    let frame = Frame::new(active.mode, &primary.start_global, camera_transform);
     let direction = frame.axes[active.axis];
     let parent_affine = parent_global.map(|parent| parent.affine().inverse());
     let (_, parent_rotation, _) = parent_global
         .map(|parent| parent.to_scale_rotation_translation())
         .unwrap_or_default();
+    let to_local = |world: Vec3| match parent_affine {
+        Some(inverse) => inverse.transform_point3(world),
+        None => world,
+    };
 
     match active.mode {
         GizmoMode::Translate => {
             let Some(param) = axis_param(&frame, active.axis, cursor, camera, camera_transform) else {
-                return;
+                return transform;
             };
-            let world = active.start_global.translation() + direction * (param - active.start_param);
-            transform.translation = match parent_affine {
-                Some(inverse) => inverse.transform_point3(world),
-                None => world,
-            };
+            let delta = snap_to(param - active.start_param, snap.translate);
+            transform.translation = to_local(held.start_global.translation() + direction * delta);
         }
         GizmoMode::Rotate => {
             let Some(angle) = screen_angle(&frame, cursor, camera, camera_transform) else {
-                return;
+                return transform;
             };
             // A schermo la y cresce verso il basso, quindi il verso dipende da
             // come l'asse è orientato rispetto alla camera.
             let facing = direction.dot(camera_transform.forward().as_vec3()).signum();
             let delta = (angle - active.start_param) * facing;
-            let (_, start_rotation, _) = active.start_global.to_scale_rotation_translation();
-            let world_rotation = Quat::from_axis_angle(direction, delta) * start_rotation;
-            transform.rotation = (parent_rotation.inverse() * world_rotation).normalize();
+            let delta = snap_to(delta.to_degrees(), snap.rotate).to_radians();
+            let turn = Quat::from_axis_angle(direction, delta);
+            let pivot = primary.start_global.translation();
+            let (_, start_rotation, start_position) = held.start_global.to_scale_rotation_translation();
+            transform.translation = to_local(pivot + turn * (start_position - pivot));
+            transform.rotation = (parent_rotation.inverse() * turn * start_rotation).normalize();
         }
         GizmoMode::Scale => {
             let Some(param) = axis_param(&frame, active.axis, cursor, camera, camera_transform) else {
-                return;
+                return transform;
             };
             if active.start_param.abs() < 1e-4 {
-                return;
+                return transform;
             }
             let ratio = (param / active.start_param).max(0.01);
-            let mut scale = active.start.scale;
-            scale[active.axis] = active.start.scale[active.axis] * ratio;
-            transform.scale = scale;
+            let scaled = snap_to(held.start.scale[active.axis] * ratio, snap.scale).max(0.001);
+            transform.scale[active.axis] = scaled;
         }
     }
+    transform
 }
 
 #[cfg(test)]
@@ -377,5 +468,13 @@ mod tests {
     fn segment_distance() {
         assert!((distance_to_segment(Vec2::new(1.0, 1.0), Vec2::ZERO, Vec2::new(2.0, 0.0)) - 1.0).abs() < 1e-6);
         assert!((distance_to_segment(Vec2::new(3.0, 0.0), Vec2::ZERO, Vec2::new(2.0, 0.0)) - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn snapping() {
+        assert_eq!(snap_to(1.26, Some(0.25)), 1.25);
+        assert_eq!(snap_to(-0.13, Some(0.25)), -0.25);
+        assert_eq!(snap_to(1.26, None), 1.26);
+        assert_eq!(snap_to(1.26, Some(0.0)), 1.26);
     }
 }

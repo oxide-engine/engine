@@ -1,36 +1,210 @@
-//! Comandi dell'editor, con le loro scorciatoie. I menu li invocano come
-//! azioni, così menu e tastiera passano dallo stesso codice.
+//! I comandi dell'editor. Ogni comando è un'azione GPUI con un id stabile, un
+//! nome e una scorciatoia predefinita: menu, palette dei comandi (Ctrl+P),
+//! scorciatoie personalizzate (Editor Preferences) e controllo esterno passano
+//! tutti da qui, così fanno la stessa cosa.
 
 use crate::i18n::tr;
 use crate::session::Session;
-use crate::workspace::Workspace;
-use gpui::{App, KeyBinding, PathPromptOptions, actions};
+use crate::workspace::{OutputDrawer, Workspace};
+use gpui::{Action, App, KeyBinding, NoAction, PathPromptOptions, actions};
+use oxide_protocol::GizmoMode;
+use oxide_protocol::editing::{EntityKind, ViewMode};
 use std::path::PathBuf;
 
 actions!(
     oxide_editor,
-    [Undo, Redo, OpenScene, SaveScene, SaveSceneAs, ResetLayout, RestartGame, TogglePlay, OpenPreferences, Quit]
+    [
+        Undo,
+        Redo,
+        OpenScene,
+        SaveScene,
+        SaveSceneAs,
+        ResetLayout,
+        RestartGame,
+        TogglePlay,
+        Stop,
+        OpenPreferences,
+        Quit,
+        Duplicate,
+        Delete,
+        Copy,
+        Paste,
+        SelectAll,
+        SelectNone,
+        Rename,
+        CommandPalette,
+        ToggleOutputLog,
+        AddEmpty,
+        AddCube,
+        AddSphere,
+        AddPlane,
+        AddCylinder,
+        AddCapsule,
+        AddDirectionalLight,
+        AddPointLight,
+        AddSpotLight,
+        AddCamera,
+        GizmoTranslate,
+        GizmoRotate,
+        GizmoScale,
+        ViewLit,
+        ViewUnlit,
+        ViewWireframe,
+    ]
 );
 
-pub fn init(cx: &mut App) {
-    cx.bind_keys([
-        KeyBinding::new("ctrl-z", Undo, None),
-        KeyBinding::new("ctrl-y", Redo, None),
-        KeyBinding::new("ctrl-shift-z", Redo, None),
-        KeyBinding::new("ctrl-o", OpenScene, None),
-        KeyBinding::new("ctrl-s", SaveScene, None),
-        KeyBinding::new("alt-p", TogglePlay, None),
-    ]);
+/// Un comando dell'editor.
+pub struct CommandDef {
+    /// Id stabile, usato nelle preferenze e dal controllo esterno.
+    pub id: &'static str,
+    /// Nome inglese (tradotto con `tr`).
+    pub label: &'static str,
+    pub category: &'static str,
+    pub default_key: Option<&'static str>,
+    pub action: fn() -> Box<dyn Action>,
+}
 
-    cx.on_action(|_: &Undo, cx| Session::global(cx).update(cx, |session, cx| session.undo(cx)));
-    cx.on_action(|_: &Redo, cx| Session::global(cx).update(cx, |session, cx| session.redo(cx)));
-    cx.on_action(|_: &RestartGame, cx| Session::global(cx).update(cx, |session, cx| session.restart(cx)));
-    cx.on_action(|_: &TogglePlay, cx| {
-        Session::global(cx).update(cx, |session, cx| {
-            let paused = session.paused;
-            session.set_paused(!paused, cx);
+macro_rules! command {
+    ($id:literal, $label:literal, $category:literal, $key:expr, $action:expr) => {
+        CommandDef {
+            id: $id,
+            label: $label,
+            category: $category,
+            default_key: $key,
+            action: || Box::new($action),
+        }
+    };
+}
+
+/// Tutti i comandi, nell'ordine della palette.
+pub const COMMANDS: &[CommandDef] = &[
+    command!("file.open_scene", "Open Scene…", "File", Some("ctrl-o"), OpenScene),
+    command!("file.save_scene", "Save Scene", "File", Some("ctrl-s"), SaveScene),
+    command!("file.save_scene_as", "Save Scene As…", "File", None, SaveSceneAs),
+    command!("file.exit", "Exit", "File", None, Quit),
+    command!("edit.undo", "Undo", "Edit", Some("ctrl-z"), Undo),
+    command!("edit.redo", "Redo", "Edit", Some("ctrl-y"), Redo),
+    command!("edit.copy", "Copy", "Edit", Some("ctrl-c"), Copy),
+    command!("edit.paste", "Paste", "Edit", Some("ctrl-v"), Paste),
+    command!("edit.duplicate", "Duplicate", "Edit", Some("ctrl-d"), Duplicate),
+    command!("edit.delete", "Delete", "Edit", Some("delete"), Delete),
+    command!("edit.rename", "Rename", "Edit", Some("f2"), Rename),
+    command!("edit.select_all", "Select All", "Edit", Some("ctrl-a"), SelectAll),
+    command!("edit.select_none", "Select None", "Edit", None, SelectNone),
+    command!("edit.preferences", "Editor Preferences…", "Edit", None, OpenPreferences),
+    command!("add.empty", "Add Empty Actor", "Add", None, AddEmpty),
+    command!("add.cube", "Add Cube", "Add", None, AddCube),
+    command!("add.sphere", "Add Sphere", "Add", None, AddSphere),
+    command!("add.plane", "Add Plane", "Add", None, AddPlane),
+    command!("add.cylinder", "Add Cylinder", "Add", None, AddCylinder),
+    command!("add.capsule", "Add Capsule", "Add", None, AddCapsule),
+    command!("add.directional_light", "Add Directional Light", "Add", None, AddDirectionalLight),
+    command!("add.point_light", "Add Point Light", "Add", None, AddPointLight),
+    command!("add.spot_light", "Add Spot Light", "Add", None, AddSpotLight),
+    command!("add.camera", "Add Camera", "Add", None, AddCamera),
+    command!("play.toggle", "Play / Pause", "Play", Some("alt-p"), TogglePlay),
+    command!("play.stop", "Stop", "Play", Some("shift-escape"), Stop),
+    command!("game.restart", "Restart Game", "Play", None, RestartGame),
+    command!("viewport.translate", "Gizmo: Move", "Viewport", Some("w"), GizmoTranslate),
+    command!("viewport.rotate", "Gizmo: Rotate", "Viewport", Some("e"), GizmoRotate),
+    command!("viewport.scale", "Gizmo: Scale", "Viewport", Some("r"), GizmoScale),
+    command!("viewport.lit", "View Mode: Lit", "Viewport", Some("alt-4"), ViewLit),
+    command!("viewport.unlit", "View Mode: Unlit", "Viewport", Some("alt-3"), ViewUnlit),
+    command!("viewport.wireframe", "View Mode: Wireframe", "Viewport", Some("alt-2"), ViewWireframe),
+    command!("window.command_palette", "Command Palette", "Window", Some("ctrl-p"), CommandPalette),
+    command!("window.output_log", "Output Log", "Window", Some("ctrl-space"), ToggleOutputLog),
+    command!("window.reset_layout", "Reset Layout", "Window", None, ResetLayout),
+];
+
+pub fn find(id: &str) -> Option<&'static CommandDef> {
+    COMMANDS.iter().find(|command| command.id == id)
+}
+
+/// La scorciatoia in vigore per un comando: quella personalizzata, o la predefinita.
+pub fn keystroke_for(command: &CommandDef, cx: &App) -> Option<String> {
+    let custom = crate::settings::Settings::global(cx).keybindings.get(command.id).cloned();
+    match custom {
+        Some(key) if key.is_empty() => None,
+        Some(key) => Some(key),
+        None => command.default_key.map(str::to_owned),
+    }
+}
+
+/// Esegue un comando come se fosse stato scelto da menu.
+pub fn run(id: &str, cx: &mut App) -> bool {
+    match find(id) {
+        Some(command) => {
+            let action = (command.action)();
+            cx.dispatch_action(action.as_ref());
+            true
+        }
+        None => false,
+    }
+}
+
+/// Registra le scorciatoie: le predefinite, poi quelle personalizzate. Una
+/// predefinita sostituita viene disattivata con `NoAction`. Si può
+/// richiamare dopo ogni modifica: i binding aggiunti dopo vincono.
+pub fn apply_keybindings(cx: &mut App) {
+    let mut bindings = Vec::new();
+    for command in COMMANDS {
+        let current = keystroke_for(command, cx);
+        if let Some(default) = command.default_key
+            && current.as_deref() != Some(default)
+        {
+            bindings.push(KeyBinding::new(default, NoAction, binding_context(default)));
+        }
+        if let Some(key) = current
+            && let Ok(binding) = KeyBinding::load(&key, (command.action)(), binding_predicate(&key), false, None, cx)
+        {
+            bindings.push(binding);
+        }
+    }
+    // Ctrl+Shift+Z come secondo Ripeti, come in molti editor.
+    bindings.push(KeyBinding::new("ctrl-shift-z", Redo, None));
+    cx.bind_keys(bindings);
+}
+
+/// Le scorciatoie senza Ctrl, Alt o Cmd (W/E/R, Canc, F2…) valgono solo
+/// fuori dai campi di testo, altrimenti ruberebbero i tasti a chi scrive.
+fn binding_context(key: &str) -> Option<&'static str> {
+    let plain = key.split(' ').all(|chord| !["ctrl-", "alt-", "cmd-"].iter().any(|modifier| chord.contains(modifier)));
+    plain.then_some("!Input")
+}
+
+fn binding_predicate(key: &str) -> Option<std::rc::Rc<gpui::KeyBindingContextPredicate>> {
+    binding_context(key).and_then(|context| gpui::KeyBindingContextPredicate::parse(context).ok()).map(std::rc::Rc::new)
+}
+
+/// Una scorciatoia nella sintassi di GPUI (`ctrl-shift-d`, `f2`, `alt-p`).
+pub fn is_valid_keystroke(text: &str) -> bool {
+    const MODIFIERS: [&str; 5] = ["ctrl", "shift", "alt", "cmd", "fn"];
+    !text.trim().is_empty()
+        && text.split(' ').all(|chord| {
+            let parts: Vec<&str> = chord.split('-').collect();
+            let (key, modifiers) = parts.split_last().expect("split dà almeno un pezzo");
+            !key.is_empty() && modifiers.iter().all(|modifier| MODIFIERS.contains(modifier))
+        })
+}
+
+pub fn init(cx: &mut App) {
+    apply_keybindings(cx);
+
+    let session = |cx: &mut App| Session::global(cx);
+    cx.on_action(move |_: &Undo, cx| session(cx).update(cx, |session, cx| session.undo(cx)));
+    cx.on_action(move |_: &Redo, cx| session(cx).update(cx, |session, cx| session.redo(cx)));
+    cx.on_action(move |_: &RestartGame, cx| session(cx).update(cx, |session, cx| session.restart(cx)));
+    cx.on_action(move |_: &TogglePlay, cx| {
+        session(cx).update(cx, |session, cx| {
+            if session.playing {
+                let paused = session.paused;
+                session.set_paused(!paused, cx);
+            } else {
+                session.play(cx);
+            }
         })
     });
+    cx.on_action(move |_: &Stop, cx| session(cx).update(cx, |session, cx| session.stop(cx)));
     cx.on_action(|_: &ResetLayout, cx| Workspace::global(cx).update(cx, |this, cx| this.reset_layout(cx)));
     cx.on_action(|_: &Quit, cx| {
         Workspace::global(cx).update(cx, |this, cx| this.save_now(cx));
@@ -46,7 +220,78 @@ pub fn init(cx: &mut App) {
         }
     });
     cx.on_action(|_: &SaveSceneAs, cx| save_scene_as(cx));
+
+    cx.on_action(move |_: &Duplicate, cx| {
+        session(cx).update(cx, |session, cx| {
+            let selection = session.selection.clone();
+            session.duplicate(selection, cx)
+        })
+    });
+    cx.on_action(move |_: &Delete, cx| {
+        session(cx).update(cx, |session, cx| {
+            let selection = session.selection.clone();
+            session.delete(selection, cx)
+        })
+    });
+    cx.on_action(move |_: &Copy, cx| {
+        session(cx).update(cx, |session, cx| {
+            let selection = session.selection.clone();
+            session.copy(selection, cx)
+        })
+    });
+    cx.on_action(move |_: &Paste, cx| session(cx).update(cx, |session, cx| session.paste(cx)));
+    cx.on_action(move |_: &SelectAll, cx| {
+        session(cx).update(cx, |session, cx| {
+            let all = session.entities.iter().map(|row| row.id).collect();
+            session.set_selection(all, cx)
+        })
+    });
+    cx.on_action(move |_: &SelectNone, cx| session(cx).update(cx, |session, cx| session.set_selection(Vec::new(), cx)));
+    cx.on_action(|_: &Rename, cx| crate::panels::OutlinerPanel::start_rename_selected(cx));
+    cx.on_action(|_: &CommandPalette, cx| crate::workspace::CommandPaletteState::toggle(cx));
+    cx.on_action(|_: &ToggleOutputLog, cx| OutputDrawer::toggle(cx));
+
+    for kind in EntityKind::ALL {
+        register_add(kind, cx);
+    }
+
+    for (mode, gizmo) in [
+        (GizmoMode::Translate, 0),
+        (GizmoMode::Rotate, 1),
+        (GizmoMode::Scale, 2),
+    ] {
+        let set = move |cx: &mut App| session(cx).update(cx, |session, cx| session.set_gizmo_mode(mode, cx));
+        match gizmo {
+            0 => cx.on_action(move |_: &GizmoTranslate, cx| set(cx)),
+            1 => cx.on_action(move |_: &GizmoRotate, cx| set(cx)),
+            _ => cx.on_action(move |_: &GizmoScale, cx| set(cx)),
+        };
+    }
+    cx.on_action(move |_: &ViewLit, cx| session(cx).update(cx, |session, cx| session.set_view_mode(ViewMode::Lit, cx)));
+    cx.on_action(move |_: &ViewUnlit, cx| session(cx).update(cx, |session, cx| session.set_view_mode(ViewMode::Unlit, cx)));
+    cx.on_action(move |_: &ViewWireframe, cx| session(cx).update(cx, |session, cx| session.set_view_mode(ViewMode::Wireframe, cx)));
 }
+
+/// Le voci Add creano l'entità davanti alla camera, figlia della selezione
+/// se c'è (come in Unreal con "Add Child").
+fn register_add(kind: EntityKind, cx: &mut App) {
+    let create = move |cx: &mut App| {
+        Session::global(cx).update(cx, |session, cx| session.create_entity(kind, None, cx));
+    };
+    match kind {
+        EntityKind::Empty => cx.on_action(move |_: &AddEmpty, cx| create(cx)),
+        EntityKind::Cube => cx.on_action(move |_: &AddCube, cx| create(cx)),
+        EntityKind::Sphere => cx.on_action(move |_: &AddSphere, cx| create(cx)),
+        EntityKind::Plane => cx.on_action(move |_: &AddPlane, cx| create(cx)),
+        EntityKind::Cylinder => cx.on_action(move |_: &AddCylinder, cx| create(cx)),
+        EntityKind::Capsule => cx.on_action(move |_: &AddCapsule, cx| create(cx)),
+        EntityKind::DirectionalLight => cx.on_action(move |_: &AddDirectionalLight, cx| create(cx)),
+        EntityKind::PointLight => cx.on_action(move |_: &AddPointLight, cx| create(cx)),
+        EntityKind::SpotLight => cx.on_action(move |_: &AddSpotLight, cx| create(cx)),
+        EntityKind::Camera => cx.on_action(move |_: &AddCamera, cx| create(cx)),
+    };
+}
+
 
 /// Cartella proposta nei dialoghi: quella della scena corrente o `scenes`
 /// nella cartella di lavoro.
@@ -88,4 +333,23 @@ fn save_scene_as(cx: &mut App) {
         }
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn command_ids_are_unique_and_default_keys_parse() {
+        let mut ids: Vec<_> = COMMANDS.iter().map(|command| command.id).collect();
+        ids.sort_unstable();
+        let count = ids.len();
+        ids.dedup();
+        assert_eq!(count, ids.len());
+        for command in COMMANDS {
+            if let Some(key) = command.default_key {
+                assert!(is_valid_keystroke(key), "{key}");
+            }
+        }
+    }
 }
