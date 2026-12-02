@@ -32,6 +32,7 @@ const ICONS: &[(&str, &[u8])] = &[
     ("probe", include_bytes!("../assets/icons/probe.svg")),
     ("fog", include_bytes!("../assets/icons/fog.svg")),
     ("render-settings", include_bytes!("../assets/icons/render-settings.svg")),
+    ("profiler", include_bytes!("../assets/icons/profiler.svg")),
     // Interfaccia: pannelli, tipi di asset, toolbar, menu (icons-ui.ps1).
     ("viewport", include_bytes!("../assets/icons/viewport.svg")),
     ("outliner", include_bytes!("../assets/icons/outliner.svg")),
