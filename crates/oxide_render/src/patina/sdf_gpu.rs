@@ -38,6 +38,8 @@ pub const GLOBAL_RESOLUTION: u32 = 192;
 pub const GLOBAL_CLIPMAPS: usize = 4;
 /// Celle per lato della griglia di oggetti usata per comporre una clipmap.
 const COMPOSE_CELLS: u32 = 16;
+/// Fette in cui si divide la composizione di una clipmap: una per frame.
+const COMPOSE_SLABS: u32 = 8;
 /// Lato delle tile del cull grid, in pixel (`gi.DiffuseIndirect.CullGridPixelSize`).
 pub const CULL_TILE: u32 = 64;
 
@@ -93,13 +95,17 @@ struct GpuMesh {
 }
 
 /// Oggetto lato CPU, per il cull grid e la composizione.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct CpuObject {
     center: Vec3,
     radius: f32,
     /// Box del volume nel mondo (per la griglia di composizione).
     world_min: Vec3,
     world_max: Vec3,
+    /// Per scartare gli oggetti lontani dalla superficie in una cella (R05-05).
+    local_from_world: Mat4,
+    scale_min: f32,
+    sdf: std::sync::Arc<super::sdf::MeshData>,
 }
 
 struct Clipmap {
@@ -144,6 +150,12 @@ pub struct SdfGpu {
     frame: u64,
     /// Clipmap da comporre in questo frame, con la sua lista di oggetti per cella.
     pending_compose: Option<(usize, Buffer, Buffer, Buffer)>,
+    /// Clipmap in composizione e prossima fetta (la composizione si spalma su
+    /// `COMPOSE_SLABS` frame).
+    composing: Option<(usize, u32)>,
+    /// Box nel mondo e trasformazione di ogni istanza al frame prima: per
+    /// ricomporre solo le clipmap toccate da quello che cambia.
+    previous_instances: HashMap<Entity, (Vec3, Vec3, Mat4)>,
     pub scene_bind_group: Option<BindGroup>,
     /// Varianti del gruppo della scena per le passate che scrivono la luce.
     pub scene_bind_group_no_lighting: Option<BindGroup>,
@@ -151,6 +163,7 @@ pub struct SdfGpu {
     pub global_bind_group: Option<BindGroup>,
     /// Griglia di oggetti di ogni clipmap: (inizio, numero) per cella e indici.
     grid_lists: Vec<(Vec<u32>, Vec<u32>)>,
+    grids_stale: bool,
     grid_cells_buffer: Buffer,
     grid_objects_buffer: Buffer,
     /// Tile 8×8 delle card catturate: 24 bit di indice della card, 4+4 di tile.
@@ -361,11 +374,14 @@ pub(super) fn init_sdf_gpu(
         global_info,
         frame: 0,
         pending_compose: None,
+        composing: None,
+        previous_instances: HashMap::default(),
         scene_bind_group: None,
         scene_bind_group_no_lighting: None,
         scene_bind_group_final_only: None,
         global_bind_group: None,
         grid_lists: vec![(Vec::new(), Vec::new()); GLOBAL_CLIPMAPS],
+        grids_stale: false,
         grid_cells_buffer: storage_buffer(&device, "patina_global_sdf_grid_cells", 1024),
         grid_objects_buffer: storage_buffer(&device, "patina_global_sdf_grid_objects", 1024),
         tiles: Vec::new(),
@@ -540,6 +556,7 @@ fn prepare_sdf_scene(
         gpu.surface_revision = surface_revision;
         let mut cards: Vec<GpuCard> = Vec::new();
         let mut tiles: Vec<u32> = Vec::new();
+        let mut bounds: HashMap<Entity, (Vec3, Vec3, Mat4)> = HashMap::default();
         let mut objects = Vec::with_capacity(snapshot.instances.len());
         let mut cpu = Vec::with_capacity(snapshot.instances.len());
         for instance in &snapshot.instances {
@@ -598,7 +615,19 @@ fn prepare_sdf_scene(
                 info: [mesh.asset, first_card, card_count, 0],
                 scale: [scale.min_element(), scale.max_element(), 0.0, 0.0],
             });
-            cpu.push(CpuObject { center, radius, world_min, world_max });
+            let Some(data) = snapshot.meshes.iter().find(|(id, _)| *id == instance.mesh).map(|(_, d)| d.clone()) else {
+                continue;
+            };
+            cpu.push(CpuObject {
+                center,
+                radius,
+                world_min,
+                world_max,
+                local_from_world: m.inverse(),
+                scale_min: scale.min_element(),
+                sdf: data,
+            });
+            bounds.insert(instance.entity, (world_min, world_max, m));
         }
         let bytes = bytemuck::cast_slice(&objects).to_vec();
         if upload(&device, &queue, &mut gpu.objects_buffer, "patina_sdf_objects", &bytes) {
@@ -623,9 +652,35 @@ fn prepare_sdf_scene(
         gpu.tiles_revision += 1;
         if instances_changed {
             gpu.instances_revision = snapshot.instances_revision;
-            for clipmap in &mut gpu.clipmaps {
-                clipmap.dirty = true;
+            // Solo le clipmap che contengono qualcosa di aggiunto, tolto o mosso.
+            let mut changed: Vec<(Vec3, Vec3)> = Vec::new();
+            for (entity, now) in &bounds {
+                match gpu.previous_instances.get(entity) {
+                    Some(before) if before.2 == now.2 => {}
+                    Some(before) => {
+                        changed.push((before.0, before.1));
+                        changed.push((now.0, now.1));
+                    }
+                    None => changed.push((now.0, now.1)),
+                }
             }
+            for (entity, before) in &gpu.previous_instances {
+                if !bounds.contains_key(entity) {
+                    changed.push((before.0, before.1));
+                }
+            }
+            for clipmap in &mut gpu.clipmaps {
+                let band = 8.0 * clipmap.half_extent / GLOBAL_RESOLUTION as f32;
+                let lo = clipmap.center - Vec3::splat(clipmap.half_extent + band);
+                let hi = clipmap.center + Vec3::splat(clipmap.half_extent + band);
+                if changed.iter().any(|(min, max)| min.cmple(hi).all() && max.cmpge(lo).all()) {
+                    clipmap.dirty = true;
+                }
+            }
+            gpu.previous_instances = bounds;
+            // Gli indici degli oggetti cambiano: le griglie di tutte le clipmap si
+            // ricostruiscono (sulla CPU, costa poco), il SDF solo dove serve.
+            gpu.grids_stale = true;
         }
     }
 
@@ -641,93 +696,92 @@ fn prepare_sdf_scene(
             clipmap.dirty = true;
         }
     }
-    // Una clipmap per frame: la sporca aggiornata da più tempo.
+    // Una clipmap alla volta, a fette di 1/COMPOSE_SLABS per frame: la sporca
+    // aggiornata da più tempo. Mentre si compone non è valida (i raggi usano
+    // la clipmap più grossolana).
     let frame = gpu.frame;
-    let Some(index) = gpu
-        .clipmaps
-        .iter()
-        .enumerate()
-        .filter(|(_, c)| c.dirty)
-        .min_by_key(|(_, c)| c.last_update)
-        .map(|(i, _)| i)
-    else {
-        return;
-    };
-    let clipmap = &mut gpu.clipmaps[index];
-    clipmap.dirty = false;
-    clipmap.valid = true;
-    clipmap.last_update = frame;
-    let (center, half) = (clipmap.center, clipmap.half_extent);
-    let band = 4.0 * 2.0 * half / GLOBAL_RESOLUTION as f32;
-    let cell_size = 2.0 * half / COMPOSE_CELLS as f32;
-    let corner = center - Vec3::splat(half);
-    let cells = (COMPOSE_CELLS * COMPOSE_CELLS * COMPOSE_CELLS) as usize;
-    let mut lists: Vec<Vec<u32>> = vec![Vec::new(); cells];
-    for (i, object) in gpu.objects.iter().enumerate() {
-        let lo = ((object.world_min - Vec3::splat(band) - corner) / cell_size).floor();
-        let hi = ((object.world_max + Vec3::splat(band) - corner) / cell_size).floor();
-        if hi.min_element() < 0.0 || lo.max_element() >= COMPOSE_CELLS as f32 {
-            continue;
+    if let Some((index, _)) = gpu.composing
+        && gpu.clipmaps[index].dirty
+    {
+        gpu.composing = Some((index, 0));
+    }
+    if gpu.composing.is_none()
+        && let Some(index) = gpu
+            .clipmaps
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.dirty)
+            .min_by_key(|(_, c)| c.last_update)
+            .map(|(i, _)| i)
+    {
+        gpu.composing = Some((index, 0));
+    }
+    if let Some((index, _)) = gpu.composing {
+        let clipmap = &mut gpu.clipmaps[index];
+        clipmap.dirty = false;
+        clipmap.valid = false;
+        clipmap.last_update = frame;
+    }
+    // Griglie di oggetti: quella della clipmap in composizione, e tutte quando
+    // gli indici degli oggetti sono cambiati.
+    let mut grids_changed = false;
+    for index in 0..GLOBAL_CLIPMAPS {
+        let restart = gpu.composing == Some((index, 0));
+        if gpu.grids_stale || restart || gpu.grid_lists[index].0.is_empty() {
+            let (center, half) = (gpu.clipmaps[index].center, gpu.clipmaps[index].half_extent);
+            gpu.grid_lists[index] = build_grid(&gpu.objects, center, half);
+            grids_changed = true;
         }
-        let lo = lo.max(Vec3::ZERO).as_uvec3();
-        let hi = hi.min(Vec3::splat(COMPOSE_CELLS as f32 - 1.0)).as_uvec3();
-        for z in lo.z..=hi.z {
-            for y in lo.y..=hi.y {
-                for x in lo.x..=hi.x {
-                    lists[((z * COMPOSE_CELLS + y) * COMPOSE_CELLS + x) as usize].push(i as u32);
-                }
+    }
+    gpu.grids_stale = false;
+    if grids_changed {
+        let cells = (COMPOSE_CELLS * COMPOSE_CELLS * COMPOSE_CELLS) as usize;
+        let mut all_ranges = Vec::with_capacity(GLOBAL_CLIPMAPS * cells * 2);
+        let mut all_objects = Vec::new();
+        for (clip_ranges, clip_objects) in &gpu.grid_lists {
+            let base = all_objects.len() as u32;
+            for pair in clip_ranges.chunks_exact(2) {
+                all_ranges.push(pair[0] + base);
+                all_ranges.push(pair[1]);
             }
+            all_objects.extend_from_slice(clip_objects);
+        }
+        let recreated = upload(&device, &queue, &mut gpu.grid_cells_buffer, "patina_global_sdf_grid_cells", bytemuck::cast_slice(&all_ranges))
+            | upload(&device, &queue, &mut gpu.grid_objects_buffer, "patina_global_sdf_grid_objects", bytemuck::cast_slice(&all_objects));
+        if recreated {
+            gpu.global_bind_group = None;
         }
     }
-    let mut ranges = Vec::with_capacity(cells * 2);
-    let mut flat = Vec::new();
-    for list in &lists {
-        ranges.push(flat.len() as u32);
-        ranges.push(list.len() as u32);
-        flat.extend_from_slice(list);
-    }
-    flat.push(0);
-    // La griglia resta anche per trovare gli oggetti agli hit del global SDF.
-    gpu.grid_lists[index] = (ranges.clone(), flat.clone());
-    let mut all_ranges = Vec::with_capacity(GLOBAL_CLIPMAPS * cells * 2);
-    let mut all_objects = Vec::new();
-    for (clip_ranges, clip_objects) in &gpu.grid_lists {
-        if clip_ranges.is_empty() {
-            all_ranges.extend(std::iter::repeat_n(0u32, cells * 2));
-            continue;
+    if let Some((index, slab)) = gpu.composing {
+        let (center, half) = (gpu.clipmaps[index].center, gpu.clipmaps[index].half_extent);
+        let (ranges, flat) = &gpu.grid_lists[index];
+        let params = GpuComposeParams {
+            clipmap: [center.x, center.y, center.z, half],
+            info: [index as u32, GLOBAL_RESOLUTION, COMPOSE_CELLS, slab * GLOBAL_RESOLUTION / COMPOSE_SLABS],
+        };
+        let params_buffer = device.create_buffer_with_data(&BufferInitDescriptor {
+            label: Some("patina_compose_params"),
+            contents: bytemuck::bytes_of(&params),
+            usage: BufferUsages::UNIFORM,
+        });
+        let ranges_buffer = device.create_buffer_with_data(&BufferInitDescriptor {
+            label: Some("patina_compose_cells"),
+            contents: bytemuck::cast_slice(ranges),
+            usage: BufferUsages::STORAGE,
+        });
+        let objects_buffer = device.create_buffer_with_data(&BufferInitDescriptor {
+            label: Some("patina_compose_objects"),
+            contents: bytemuck::cast_slice(flat),
+            usage: BufferUsages::STORAGE,
+        });
+        gpu.pending_compose = Some((index, params_buffer, ranges_buffer, objects_buffer));
+        if slab + 1 >= COMPOSE_SLABS {
+            gpu.clipmaps[index].valid = true;
+            gpu.composing = None;
+        } else {
+            gpu.composing = Some((index, slab + 1));
         }
-        let base = all_objects.len() as u32;
-        for pair in clip_ranges.chunks_exact(2) {
-            all_ranges.push(pair[0] + base);
-            all_ranges.push(pair[1]);
-        }
-        all_objects.extend_from_slice(clip_objects);
     }
-    let recreated = upload(&device, &queue, &mut gpu.grid_cells_buffer, "patina_global_sdf_grid_cells", bytemuck::cast_slice(&all_ranges))
-        | upload(&device, &queue, &mut gpu.grid_objects_buffer, "patina_global_sdf_grid_objects", bytemuck::cast_slice(&all_objects));
-    if recreated {
-        gpu.global_bind_group = None;
-    }
-    let params = GpuComposeParams {
-        clipmap: [center.x, center.y, center.z, half],
-        info: [index as u32, GLOBAL_RESOLUTION, COMPOSE_CELLS, 0],
-    };
-    let params_buffer = device.create_buffer_with_data(&BufferInitDescriptor {
-        label: Some("patina_compose_params"),
-        contents: bytemuck::bytes_of(&params),
-        usage: BufferUsages::UNIFORM,
-    });
-    let ranges_buffer = device.create_buffer_with_data(&BufferInitDescriptor {
-        label: Some("patina_compose_cells"),
-        contents: bytemuck::cast_slice(&ranges),
-        usage: BufferUsages::STORAGE,
-    });
-    let objects_buffer = device.create_buffer_with_data(&BufferInitDescriptor {
-        label: Some("patina_compose_objects"),
-        contents: bytemuck::cast_slice(&flat),
-        usage: BufferUsages::STORAGE,
-    });
-    gpu.pending_compose = Some((index, params_buffer, ranges_buffer, objects_buffer));
 
     let mut info = GpuGlobalInfo::zeroed();
     let mut mask = 0u32;
@@ -822,7 +876,7 @@ pub(super) fn compose_global_sdf(gpu: Res<SdfGpu>, device: Res<RenderDevice>, qu
         pass.set_bind_group(0, compose, &[]);
         pass.set_bind_group(1, scene, &[]);
         let groups = GLOBAL_RESOLUTION / 4;
-        pass.dispatch_workgroups(groups, groups, groups);
+        pass.dispatch_workgroups(groups, groups, groups / COMPOSE_SLABS);
     }
     queue.submit([encoder.finish()]);
 }
@@ -947,4 +1001,63 @@ fn prepare_cull_grids(
         );
         commands.entity(entity).insert(SdfCullGrid { bind_group });
     }
+}
+
+/// Griglia di oggetti di una clipmap (16³ celle): per cella (primo, numero) e
+/// gli indici degli oggetti il cui box, allargato della banda, la tocca.
+fn build_grid(objects: &[CpuObject], center: Vec3, half: f32) -> (Vec<u32>, Vec<u32>) {
+    let band = 4.0 * 2.0 * half / GLOBAL_RESOLUTION as f32;
+    let cell_size = 2.0 * half / COMPOSE_CELLS as f32;
+    let corner = center - Vec3::splat(half);
+    let cells = (COMPOSE_CELLS * COMPOSE_CELLS * COMPOSE_CELLS) as usize;
+    let mut lists: Vec<Vec<u32>> = vec![Vec::new(); cells];
+    for (i, object) in objects.iter().enumerate() {
+        let lo = ((object.world_min - Vec3::splat(band) - corner) / cell_size).floor();
+        let hi = ((object.world_max + Vec3::splat(band) - corner) / cell_size).floor();
+        if hi.min_element() < 0.0 || lo.max_element() >= COMPOSE_CELLS as f32 {
+            continue;
+        }
+        let lo = lo.max(Vec3::ZERO).as_uvec3();
+        let hi = hi.min(Vec3::splat(COMPOSE_CELLS as f32 - 1.0)).as_uvec3();
+        // Una cella entra solo se la superficie dell'oggetto è abbastanza vicina
+        // al suo centro (R05-05): le mesh grandi coprono molte celle vuote.
+        let cell_reach = 0.5 * cell_size * 3f32.sqrt() + band;
+        for z in lo.z..=hi.z {
+            for y in lo.y..=hi.y {
+                for x in lo.x..=hi.x {
+                    let cell_center = corner + (Vec3::new(x as f32, y as f32, z as f32) + 0.5) * cell_size;
+                    let local = object.local_from_world.transform_point3(cell_center);
+                    let distance = object.sdf.sdf.sample(local.to_array());
+                    // `sample` vale la banda fuori dal volume e lontano dalla
+                    // superficie: serve il box per non scartare per sbaglio.
+                    let band_local = object.sdf.sdf.band();
+                    let near = if distance < band_local * 0.999 {
+                        distance * object.scale_min <= cell_reach
+                    } else {
+                        let box_distance = super::core::bvh::Aabb {
+                            min: object.sdf.sdf.volume_min,
+                            max: object.sdf.sdf.volume_max(),
+                        }
+                        .distance_sq(local.to_array())
+                        .sqrt()
+                            * object.scale_min;
+                        // Fuori dalla banda: la superficie dista almeno la banda (o il box).
+                        box_distance.max(band_local * object.scale_min) <= cell_reach
+                    };
+                    if near {
+                        lists[((z * COMPOSE_CELLS + y) * COMPOSE_CELLS + x) as usize].push(i as u32);
+                    }
+                }
+            }
+        }
+    }
+    let mut ranges = Vec::with_capacity(cells * 2);
+    let mut flat = Vec::new();
+    for list in &lists {
+        ranges.push(flat.len() as u32);
+        ranges.push(list.len() as u32);
+        flat.extend_from_slice(list);
+    }
+    flat.push(0);
+    (ranges, flat)
 }
