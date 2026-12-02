@@ -1540,6 +1540,8 @@ pub(crate) fn read_counters(
     log: Res<super::plugin::LogCounters>,
     mut feedback: ResMut<StreamingFeedback>,
     gpu: Res<FacetGpuMeshes>,
+    frame_stats: Res<FacetStats>,
+    cache: Res<FacetViewBufferCache>,
     mut last_log: Local<Option<std::time::Instant>>,
 ) {
     if let Some((ring, _)) = readbacks.streaming.as_mut() {
@@ -1566,6 +1568,7 @@ pub(crate) fn read_counters(
             c.post_clusters,
             c.overflow
         );
+        info!("Facet: {} viste, {} con buffer di vista", frame_stats.views, cache.0.len());
         if let Some(s) = gpu.streaming.as_ref().map(|s| s.stats) {
             info!(
                 "Facet streaming: pool {}/{} slot, richieste {}, installate {}, liberate {}, senza posto {}",
