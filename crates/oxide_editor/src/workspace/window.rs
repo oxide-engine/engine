@@ -751,7 +751,9 @@ fn game_status(cx: &App, color: u32) -> impl IntoElement {
         };
         label = format!("{label} · {mode}");
     }
-    let mut detail = state.state.explanation().to_string();
+    let mut detail = format!("{label}
+
+{}", state.state.explanation());
     if state.state.is_connected() {
         let mode = if state.playing {
             tr("Play-In-Editor is running: the game's own camera and simulation are active.")
@@ -775,8 +777,11 @@ fn game_status(cx: &App, color: u32) -> impl IntoElement {
         .px_1()
         .rounded(px(3.))
         .hover(|this| this.bg(rgb(0x2a2a2a)))
-        .child(div().size(px(8.)).rounded_full().bg(rgb(color)))
-        .child(div().text_color(rgb(ui::TEXT)).child(label))
+        .min_w(px(0.))
+        .child(div().flex_shrink_0().size(px(8.)).rounded_full().bg(rgb(color)))
+        // Durante la compilazione la riga di cargo è lunga: si accorcia, il
+        // testo intero è nel tooltip.
+        .child(div().max_w(px(560.)).overflow_hidden().text_ellipsis().whitespace_nowrap().text_color(rgb(ui::TEXT)).child(label.clone()))
         .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(detail.clone()).build(window, cx))
 }
 
