@@ -397,6 +397,8 @@ fn resolve(in: FullscreenVertexOutput) -> ResolveOutput {
 
 /// Profondità della vista (dopo `resolve_depth`), per `resolve_material`.
 @group(0) @binding(26) var view_depth: texture_depth_2d;
+/// Per istanza: `clip_from_local` del frame precedente, senza jitter (motion vector).
+@group(0) @binding(29) var<storage, read> previous_clip_from_local: array<mat4x4<f32>>;
 
 /// `GpuMaterial` in `material.rs`.
 struct Material {
@@ -467,9 +469,13 @@ fn material_vertex(@builtin(vertex_index) vertex: u32) -> MaterialVertexOutput {
     return MaterialVertexOutput(vec4(uv * vec2(2.0, -2.0) + vec2(-1.0, 1.0), z, 1.0));
 }
 
+/// Le uscite del prepass deferred di Bevy: normale e motion vector vanno solo
+/// dove la vista ha le texture (varianti della pipeline in `render.rs`).
 struct GBuffer {
     @location(0) deferred: vec4<u32>,
     @location(1) lighting_pass_id: u32,
+    @location(2) normal: vec4<f32>,
+    @location(3) motion_vector: vec2<f32>,
 }
 
 /// Coordinate baricentriche del punto di `ndc` sul piano del triangolo
@@ -515,9 +521,12 @@ fn material_fragment(in: MaterialVertexOutput) -> GBuffer {
     let grid = meshes[instance.mesh].grid;
     let tri = triangle_indices(page, c, triangle);
     let m = instance.world_from_local;
-    let p0 = (m * vec4(decode_position(page, c, tri.x, grid), 1.0)).xyz;
-    let p1 = (m * vec4(decode_position(page, c, tri.y, grid), 1.0)).xyz;
-    let p2 = (m * vec4(decode_position(page, c, tri.z, grid), 1.0)).xyz;
+    let l0 = decode_position(page, c, tri.x, grid);
+    let l1 = decode_position(page, c, tri.y, grid);
+    let l2 = decode_position(page, c, tri.z, grid);
+    let p0 = (m * vec4(l0, 1.0)).xyz;
+    let p1 = (m * vec4(l1, 1.0)).xyz;
+    let p2 = (m * vec4(l2, 1.0)).xyz;
 
     // Baricentriche nel pixel e nei vicini: le differenze danno le derivate
     // delle UV per il livello di mip.
@@ -607,5 +616,11 @@ fn material_fragment(in: MaterialVertexOutput) -> GBuffer {
         props,
         pack_24bit_normal_and_flags(octahedral_encode(n), flags),
     );
-    return GBuffer(deferred, 1u);
+    // Motion vector come nel prepass di Bevy: differenza delle posizioni in
+    // clip space (senza jitter) tra questo frame e il precedente.
+    let local = l0 * b.x + l1 * b.y + l2 * b.z;
+    let clip = view.unjittered_clip_from_world * vec4(world, 1.0);
+    let previous = previous_clip_from_local[item.x] * vec4(local, 1.0);
+    let motion_vector = (clip.xy / clip.w - previous.xy / previous.w) * vec2(0.5, -0.5);
+    return GBuffer(deferred, 1u, vec4(n * 0.5 + 0.5, 1.0), motion_vector);
 }
