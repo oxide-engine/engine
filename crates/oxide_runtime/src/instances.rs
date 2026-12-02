@@ -53,6 +53,12 @@ pub fn is_instantiable(path: &str) -> bool {
     lower.ends_with(".gltf") || lower.ends_with(".glb")
 }
 
+/// I suoni (`AssetKind::Audio`) si mettono nella scena come Audio Emitter.
+pub fn is_sound(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    [".ogg", ".wav", ".flac", ".mp3"].iter().any(|ext| lower.ends_with(ext))
+}
+
 fn instantiate(
     mut commands: Commands,
     server: Res<AssetServer>,
@@ -96,8 +102,9 @@ fn spawn_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 /// Crea l'istanza: nel punto indicato, dove il raggio dal punto del viewport
 /// incontra la scena (o il piano a quota 0), o davanti alla camera.
 pub fn spawn(world: &mut World, request: &SpawnAsset) -> Result<Entity, String> {
-    if !is_instantiable(&request.path) {
-        return Err(format!("{}: only glTF scenes can be placed in the level", request.path));
+    let sound = is_sound(&request.path);
+    if !is_instantiable(&request.path) && !sound {
+        return Err(format!("{}: only glTF scenes and sounds can be placed in the level", request.path));
     }
     if let Some(assets) = world.get_resource::<ProjectAssets>()
         && !assets.contains(&request.path)
@@ -116,6 +123,18 @@ pub fn spawn(world: &mut World, request: &SpawnAsset) -> Result<Entity, String> 
         _ => position,
     };
     let name = request.name.clone().unwrap_or_else(|| file_stem(&request.path));
+    // Un suono diventa un Audio Emitter con quella clip.
+    #[cfg(feature = "audio")]
+    if sound {
+        let emitter = oxide_audio::AudioEmitter::new(request.path.clone());
+        let entity = world.spawn((Name::new(name), Transform::from_translation(position), Visibility::default(), emitter)).id();
+        info!("placed audio emitter {} at {position}", request.path);
+        return Ok(entity);
+    }
+    #[cfg(not(feature = "audio"))]
+    if sound {
+        return Err("audio is not enabled in this game".to_owned());
+    }
     let entity = world
         .spawn((
             Name::new(name),
