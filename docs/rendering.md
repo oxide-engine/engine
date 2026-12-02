@@ -79,7 +79,7 @@ Uno shader WESL o WGSL del Content che estende `StandardMaterial` (`crates/oxide
   2. le modifiche;
   3. `deferred_output` nel ramo `@if(PREPASS_PIPELINE)`, altrimenti `apply_pbr_lighting` e `main_pass_post_lighting_processing`.
 - I dati arrivano dalla libreria `oxide_render::shaders::material`: `oxide_material.params0..3`, `oxide_texture`, `oxide_sampler` e `time()`. `time()` serve perché nel prepass `mesh_view_bindings::globals` non esiste: lì `globals` sta in un altro binding.
-- Lo shader si sceglie a runtime: la chiave della pipeline porta un indice in un registro degli shader, perché Bevy vuole una chiave `Copy`. Finché il file non è caricato, o se non compila, si vede il materiale di base.
+- Lo shader si sceglie a runtime: la chiave della pipeline porta un indice in un registro degli shader, perché Bevy vuole una chiave `Copy`. Finché il file non è caricato si vede il materiale di base. Se non si carica, non compila o importa un modulo che non esiste (Bevy in quel caso ritenta per sempre senza errori e la mesh sparisce), la mesh prende un materiale d'errore magenta e l'errore va nell'Output Log; salvando di nuovo lo shader si riprova.
 - **Hot reload**: i `.wesl` e `.wgsl` del Content sono asset di tipo `Shader`, copiati all'import (filtro "Shaders" nel Content Browser). Salvando il file con l'editor aperto, il watcher reimporta, il gioco ricarica l'asset e Bevy ricompila le pipeline.
 - Facet usa solo `StandardMaterial`: su una mesh di Facet il componente lascia il materiale di base (avviso nel log).
 

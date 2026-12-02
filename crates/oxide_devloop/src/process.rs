@@ -58,7 +58,7 @@ impl GameProcess {
         on_log: impl Fn(GameLogLine) + Send + Sync + Clone + 'static,
     ) -> Result<Self> {
         let executable = stage_executable(built, run_dir)?;
-        let job = KillOnCloseJob::new().context("creazione del job object")?;
+        let job = KillOnCloseJob::new().context("creating the job object")?;
         let brp_port = free_local_port()?;
         let launch = LaunchArgs {
             parent_hwnd: options.parent_hwnd,
@@ -82,10 +82,10 @@ impl GameProcess {
         }
         let mut child = command
             .spawn()
-            .with_context(|| format!("impossibile avviare {}", executable.display()))?;
+            .with_context(|| format!("could not start {}", executable.display()))?;
         if let Err(err) = job.assign(&child) {
             let _ = child.kill();
-            return Err(err).context("assegnazione del gioco al job object");
+            return Err(err).context("assigning the game to the job object");
         }
         if let Some(stdout) = child.stdout.take() {
             forward_lines(stdout, false, on_log.clone());
@@ -140,7 +140,7 @@ fn stage_executable(built: &Path, run_dir: &Path) -> Result<PathBuf> {
         .unwrap_or_default();
     let staged = run_dir.join(format!("{stem}-{stamp}.exe"));
     std::fs::copy(built, &staged)
-        .with_context(|| format!("copia di {} in {}", built.display(), staged.display()))?;
+        .with_context(|| format!("copying {} to {}", built.display(), staged.display()))?;
     // Copie orfane di sessioni precedenti: quelle in uso falliscono e restano.
     if let Ok(entries) = std::fs::read_dir(run_dir) {
         for entry in entries.flatten() {

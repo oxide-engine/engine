@@ -68,6 +68,19 @@ pub fn serialize_entities(
     entities: Vec<Entity>,
     detach: &EntityHashSet,
 ) -> Result<(String, SceneSaved), String> {
+    // Le mesh create dal codice (`meshes.add(...)`) hanno un handle senza
+    // percorso: la scena non le può salvare e al caricamento l'entità resta
+    // senza mesh. Si segnalano insieme ai componenti saltati.
+    let code_meshes: Vec<String> = entities
+        .iter()
+        .filter_map(|&entity| {
+            let entity = world.get_entity(entity).ok()?;
+            let mesh = entity.get::<Mesh3d>()?;
+            (mesh.0.path().is_none() && !entity.contains::<crate::primitives::Shape>()).then(|| {
+                entity.get::<Name>().map_or_else(|| entity.id().to_string(), |name| name.as_str().to_owned())
+            })
+        })
+        .collect();
     let registry = world.resource::<AppTypeRegistry>().clone();
     let registry = registry.read();
     let mut scene = DynamicWorldBuilder::from_world(world, &registry)
@@ -102,6 +115,9 @@ pub fn serialize_entities(
         });
     }
     skipped.sort();
+    if !code_meshes.is_empty() {
+        skipped.push(format!("Mesh3d created by code, use Shape or a Content asset ({})", code_meshes.join(", ")));
+    }
     let text = scene.serialize(&registry).map_err(|err| err.to_string())?;
     Ok((
         text,
@@ -137,11 +153,11 @@ const BEVY_AUTHORING_COMPONENTS: &[&str] = &[
     "bevy_light::volumetric::FogVolume",
 ];
 
-const CHILD_OF: &str = "bevy_ecs::hierarchy::ChildOf";
-const CHILDREN: &str = "bevy_ecs::hierarchy::Children";
+pub(crate) const CHILD_OF: &str = "bevy_ecs::hierarchy::ChildOf";
+pub(crate) const CHILDREN: &str = "bevy_ecs::hierarchy::Children";
 const ASSET_INSTANCE: &str = "oxide_runtime::instances::AssetInstance";
 
-fn is_authoring(type_path: &str) -> bool {
+pub(crate) fn is_authoring(type_path: &str) -> bool {
     // I componenti interni del motore di fisica si ricostruiscono dai nostri.
     #[cfg(feature = "physics")]
     if oxide_physics::ENGINE_TYPE_PREFIXES.iter().any(|p| type_path.starts_with(p)) {

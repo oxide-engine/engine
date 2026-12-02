@@ -39,16 +39,16 @@ pub struct NewGame {
 pub fn instantiate(new: &NewGame) -> Result<String> {
     let runtime = new.engine_root.join("crates").join("oxide_runtime");
     if !runtime.join("Cargo.toml").is_file() {
-        bail!("{} non sembra la radice di OxideEngine", new.engine_root.display());
+        bail!("{} does not look like the OxideEngine root", new.engine_root.display());
     }
     if new.dir.exists() && std::fs::read_dir(&new.dir)?.next().is_some() {
-        bail!("{} esiste già e non è vuota", new.dir.display());
+        bail!("{} already exists and is not empty", new.dir.display());
     }
     let folder = new
         .dir
         .file_name()
         .and_then(|n| n.to_str())
-        .context("cartella senza nome")?;
+        .context("folder without a name")?;
     let name = new.name.clone().unwrap_or_else(|| crate_name(folder));
     let title = new.title.clone().unwrap_or_else(|| folder.to_owned());
     let runtime = std::path::absolute(&runtime)?;
@@ -63,12 +63,12 @@ pub fn instantiate(new: &NewGame) -> Result<String> {
             .replace("{{title}}", &title.replace('"', "\\\""))
             .replace("{{oxide_runtime_path}}", &runtime_path)
             .replace("{{bevy_version}}", BEVY_VERSION);
-        std::fs::write(&path, content).with_context(|| format!("scrittura di {}", path.display()))?;
+        std::fs::write(&path, content).with_context(|| format!("writing {}", path.display()))?;
     }
     for (relative, bytes) in BINARY_FILES {
         let path = new.dir.join(relative);
         std::fs::create_dir_all(path.parent().expect("ha un genitore"))?;
-        std::fs::write(&path, bytes).with_context(|| format!("scrittura di {}", path.display()))?;
+        std::fs::write(&path, bytes).with_context(|| format!("writing {}", path.display()))?;
     }
     // Lo stesso Cargo.lock dell'engine: stesse versioni delle dipendenze, e la
     // cache di build si può condividere.

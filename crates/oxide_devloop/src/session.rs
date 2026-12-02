@@ -201,10 +201,10 @@ impl DevSession {
                 break;
             }
             if let Some(status) = game.exit_status() {
-                bail!("il gioco è terminato durante l'avvio ({status})");
+                bail!("the game exited while starting ({status})");
             }
             if Instant::now() > deadline {
-                bail!("il gioco non risponde via BRP dopo {:?}", self.options.ready_timeout);
+                bail!("the game did not answer over BRP after {:?}", self.options.ready_timeout);
             }
             std::thread::sleep(Duration::from_millis(20));
         }
