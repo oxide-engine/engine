@@ -72,6 +72,8 @@ pub struct Settings {
     /// Render Settings e Lights già aggiunti a un layout salvato prima che
     /// esistessero (come `content_panels_added`).
     pub render_panels_added: bool,
+    /// Particles già aggiunto a un layout salvato prima che esistesse.
+    pub particles_panel_added: bool,
     /// La splash all'avvio. `--nosplash` la salta per un solo avvio.
     pub show_splash: bool,
 }
@@ -99,6 +101,7 @@ impl Default for Settings {
             recent_projects: Vec::new(),
             content_panels_added: false,
             render_panels_added: false,
+            particles_panel_added: false,
             show_splash: true,
         }
     }

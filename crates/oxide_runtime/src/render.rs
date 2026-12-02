@@ -16,6 +16,7 @@ use oxide_remote::{invalid_params, parse_params};
 use oxide_render::decals::Decal;
 use oxide_render::probes::{BakeProbe, LastProbeBake, ReflectionProbe};
 use oxide_render::settings::{RenderInternal, RenderSettings};
+use oxide_render::vfx::{EffectDef, EffectSources, ParticleEffect, ParticleEffectAsset, RestartEffect};
 use bevy::light::FogVolume;
 use oxide_render::visualize::{ActiveVisualization, VisualizationRegistry};
 use serde_json::Value;
@@ -25,6 +26,111 @@ pub fn register(remote: OxideRemotePlugin) -> OxideRemotePlugin {
         .with_method(methods::VIEW_MODES, view_modes_method)
         .with_method(render_protocol::methods::STATE, render_state_method)
         .with_method(render_protocol::methods::BAKE_PROBE, bake_probe_method)
+        .with_method(oxide_protocol::vfx::methods::STATE, vfx_state_method)
+        .with_method(oxide_protocol::vfx::methods::RESTART, vfx_restart_method)
+        .with_method(oxide_protocol::vfx::methods::SAVE, vfx_save_method)
+}
+
+/// `oxide.vfx.state`: gli effetti di particelle della scena.
+fn vfx_state_method(In(_): In<Option<Value>>, effects: Query<(Entity, Option<&Name>, &ParticleEffect), Without<EditorOnly>>) -> BrpResult {
+    let mut rows: Vec<oxide_protocol::vfx::EffectRow> = effects
+        .iter()
+        .map(|(entity, name, effect)| oxide_protocol::vfx::EffectRow {
+            entity: entity.to_bits(),
+            name: name.map(|n| n.as_str().to_owned()).unwrap_or_else(|| format!("{entity}")),
+            effect: effect.effect.clone(),
+            playing: effect.playing,
+        })
+        .collect();
+    rows.sort_by(|a, b| a.name.cmp(&b.name).then(a.entity.cmp(&b.entity)));
+    serde_json::to_value(rows).map_err(BrpError::internal)
+}
+
+/// `oxide.vfx.restart`: l'effetto riparte da zero.
+fn vfx_restart_method(In(params): In<Option<Value>>, mut commands: Commands, effects: Query<(), With<ParticleEffect>>) -> BrpResult {
+    #[derive(serde::Deserialize)]
+    struct Restart {
+        entity: u64,
+    }
+    let request: Restart = parse_params(params)?;
+    let entity = Entity::try_from_bits(request.entity).ok_or_else(|| invalid_params("entità non valida"))?;
+    if !effects.contains(entity) {
+        return Err(invalid_params("l'entità non ha un ParticleEffect"));
+    }
+    commands.entity(entity).insert(RestartEffect);
+    Ok(Value::Null)
+}
+
+/// `oxide.vfx.save`: la definizione dell'effetto in un `.oxfx` del Content;
+/// l'effetto poi usa quel file.
+fn vfx_save_method(
+    In(params): In<Option<Value>>,
+    mut effects: Query<(Option<&Name>, &mut ParticleEffect)>,
+    assets: Option<Res<crate::assets::ProjectAssets>>,
+) -> BrpResult {
+    let request: oxide_protocol::vfx::SaveEffect = parse_params(params)?;
+    let entity = Entity::try_from_bits(request.entity).ok_or_else(|| invalid_params("entità non valida"))?;
+    let (name, mut effect) = effects.get_mut(entity).map_err(|_| invalid_params("l'entità non ha un ParticleEffect"))?;
+    let content = assets
+        .as_ref()
+        .and_then(|a| a.content_dir())
+        .ok_or_else(|| invalid_params("nessun progetto aperto: il Content non è scrivibile"))?;
+    let path = match request.path {
+        Some(path) => path.trim().replace('\\', "/").trim_start_matches('/').to_owned(),
+        None => {
+            let stem: String = name
+                .map(|n| n.as_str().to_owned())
+                .unwrap_or_else(|| format!("effect-{}", entity.index()))
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c.to_ascii_lowercase() } else { '_' })
+                .collect();
+            format!("effects/{stem}.oxfx")
+        }
+    };
+    if !path.ends_with(".oxfx") {
+        return Err(invalid_params("il file di un effetto finisce in .oxfx"));
+    }
+    let file = content.join(&path);
+    write_effect(&file, &effect.definition).map_err(|err| BrpError::internal(format!("{}: {err}", file.display())))?;
+    effect.effect = path.clone();
+    serde_json::to_value(oxide_protocol::vfx::SavedEffect { path, file: file.display().to_string() }).map_err(BrpError::internal)
+}
+
+fn write_effect(file: &std::path::Path, definition: &EffectDef) -> std::io::Result<()> {
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(file, definition.to_ron())
+}
+
+/// Le modifiche alla definizione di un effetto che viene da un file (dal
+/// pannello Particles o da `entity.set_field`) si riscrivono nel file, e gli
+/// altri effetti che lo usano le prendono subito; l'import e la ricarica che
+/// seguono la scrittura trovano la stessa definizione e non cambiano nulla.
+fn write_back_effects(
+    effects: Query<(Entity, &ParticleEffect), Changed<ParticleEffect>>,
+    mut sources: ResMut<EffectSources>,
+    mut files: ResMut<Assets<ParticleEffectAsset>>,
+    assets: Option<Res<crate::assets::ProjectAssets>>,
+) {
+    let Some(content) = assets.as_ref().and_then(|a| a.content_dir()) else { return };
+    for (entity, effect) in &effects {
+        let Some(source) = sources.0.get_mut(&entity) else { continue };
+        let Some(from_file) = &source.from_file else { continue };
+        if *from_file == effect.definition {
+            continue;
+        }
+        let file = content.join(&source.path);
+        if let Err(err) = write_effect(&file, &effect.definition) {
+            warn!("effetto {}: scrittura fallita: {err}", file.display());
+            continue;
+        }
+        source.from_file = Some(effect.definition.clone());
+        if let Some(mut asset) = files.get_mut(&source.handle) {
+            asset.0 = effect.definition.clone();
+        }
+        info!("effetto {} salvato", source.path);
+    }
 }
 
 /// `oxide.render.state`: camere, impostazioni globali, luci, probe, decal e
@@ -140,6 +246,7 @@ impl Plugin for RenderGluePlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(oxide_render::OxideRenderPlugin::default())
             .add_systems(PostUpdate, (follow_editor_view_mode, patina_on_editor_camera, settings_on_editor_camera))
+            .add_systems(Update, write_back_effects)
             .add_systems(PreUpdate, hide_internal_entities);
     }
 }

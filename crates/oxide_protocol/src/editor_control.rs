@@ -27,7 +27,10 @@ use std::path::PathBuf;
 ///   `render.bake_probe`, `lights.list`; pannelli `render_settings` e
 ///   `lights`; `entity.create` accetta `render_settings`, `fog_volume`,
 ///   `reflection_probe`, `decal`.
-pub const CONTROL_VERSION: u32 = 5;
+/// - 6: effetti di particelle: `vfx.list`, `vfx.restart`, `vfx.save`;
+///   pannello `particles`; `entity.create` accetta `particle_effect`;
+///   `content.list` accetta `kind: "shader" | "effect"`.
+pub const CONTROL_VERSION: u32 = 6;
 
 /// Variabile d'ambiente con cui si fissa la porta del server di controllo.
 /// Senza, l'editor sceglie una porta libera.
@@ -60,7 +63,8 @@ pub mod methods {
     pub const QUIT: &str = "editor.quit";
 
     /// `{ "panel": "viewport" | "outliner" | "details" | "output_log" |
-    ///   "content_browser" | "import_settings" | "render_settings" | "lights" }`.
+    ///   "content_browser" | "import_settings" | "render_settings" | "lights" |
+    ///   "particles" }`.
     pub const PANEL_SHOW: &str = "panel.show";
     /// `{ "panel", "x"?, "y"? }`: stacca il pannello in una finestra flottante
     /// (coordinate schermo in pixel fisici).
@@ -165,6 +169,16 @@ pub mod methods {
     pub const RENDER_BAKE_PROBE: &str = "render.bake_probe";
     /// Nessun parametro: le luci della scena (tipo, intensità, colore, ombre, sole).
     pub const LIGHTS_LIST: &str = "lights.list";
+    /// Nessun parametro: gli effetti di particelle (`[{ entity, name, effect, playing }]`).
+    /// I valori si cambiano con `entity.set_field` su `ParticleEffect`
+    /// (`path=.definition.spawn_rate`): se l'effetto viene da un `.oxfx`, il
+    /// gioco riscrive il file.
+    pub const VFX_LIST: &str = "vfx.list";
+    /// `{ "entity": <id> }`: l'effetto riparte da zero.
+    pub const VFX_RESTART: &str = "vfx.restart";
+    /// `{ "entity": <id>, "path"?: <content path .oxfx> }`: salva la
+    /// definizione in un file del Content e collega l'effetto al file.
+    pub const VFX_SAVE: &str = "vfx.save";
     /// Nessun parametro: i comandi dell'editor con le scorciatoie in vigore.
     pub const COMMANDS: &str = "command.list";
     /// `{ "command": id }`: esegue un comando come da menu o palette.
@@ -224,7 +238,7 @@ pub mod methods {
         (WINDOWS, "{}"),
         (SCREENSHOT, r#"{ "path"?: string, "window"?: "main" | <id> | <panel> }"#),
         (QUIT, "{}"),
-        (PANEL_SHOW, r#"{ "panel": "viewport" | "outliner" | "details" | "output_log" | "content_browser" | "import_settings" | "render_settings" | "lights" }"#),
+        (PANEL_SHOW, r#"{ "panel": "viewport" | "outliner" | "details" | "output_log" | "content_browser" | "import_settings" | "render_settings" | "lights" | "particles" }"#),
         (PANEL_FLOAT, r#"{ "panel", "x"?: px, "y"?: px }"#),
         (PANEL_DOCK, r#"{ "panel", "window"?: "main" | <id>, "next_to"?: <panel>, "zone"?: "center" | "left" | "right" | "top" | "bottom" }"#),
         (PANEL_CLOSE, r#"{ "panel": <panel> }"#),
@@ -269,6 +283,9 @@ pub mod methods {
         (RENDER_ENSURE_SETTINGS, r#"{ "camera"?: <id> }"#),
         (RENDER_BAKE_PROBE, r#"{ "entity": <id> }"#),
         (LIGHTS_LIST, "{}"),
+        (VFX_LIST, "{}"),
+        (VFX_RESTART, r#"{ "entity": <id> }"#),
+        (VFX_SAVE, r#"{ "entity": <id>, "path"?: <content path .oxfx> }"#),
         (COMMANDS, "{}"),
         (COMMAND_RUN, r#"{ "command": <id from command.list> }"#),
         (COMMAND_PALETTE, r#"{ "open"?: bool }"#),
@@ -278,7 +295,7 @@ pub mod methods {
         (PROJECT_OPEN, r#"{ "path": <folder or oxide.toml>, "game"?: <exe> }"#),
         (PROJECT_NEW, r#"{ "name": string, "location"?: <folder> }"#),
         (PROJECT_BROWSER, "{}"),
-        (CONTENT_LIST, r#"{ "folder"?: string, "recursive"?: bool, "kind"?: "gltf" | "texture" | "hdr" | "buffer" }"#),
+        (CONTENT_LIST, r#"{ "folder"?: string, "recursive"?: bool, "kind"?: "gltf" | "texture" | "hdr" | "buffer" | "shader" | "effect" }"#),
         (CONTENT_SEARCH, r#"{ "text": string, "kind"?: <kind> }"#),
         (CONTENT_INFO, r#"{ "path": <content path> }"#),
         (CONTENT_BROWSE, r#"{ "folder"?: string, "search"?: string, "kind"?: <kind> | null, "select"?: <content path> | null }"#),
