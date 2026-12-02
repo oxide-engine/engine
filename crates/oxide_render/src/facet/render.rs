@@ -49,7 +49,8 @@ const LEAF_CAPACITY: u64 = 1 << 20;
 const VISIBLE_CAPACITY: u64 = 1 << 21;
 const ARGS_LEAVES: u32 = 128;
 const ARGS_DRAW: u32 = 132;
-const ARGS_WORDS: usize = 140;
+const ARGS_SOFTWARE: u32 = 140;
+const ARGS_WORDS: usize = 144;
 
 pub(crate) fn register_shaders(app: &mut App) {
     embedded_asset!(app, "shaders/facet.wesl");
@@ -59,6 +60,11 @@ pub(crate) fn register_shaders(app: &mut App) {
 /// Taglio scelto dalla CPU invece che dalla GPU (`--facet-cpu-cut`), per confronto.
 #[derive(Resource, Clone, Copy, Default)]
 pub(crate) struct CpuCut(pub bool);
+
+/// Raster forzato per i confronti (`--facet-raster sw|hw`): 0 automatico, 1 solo
+/// software (dove possibile), 2 solo hardware.
+#[derive(Resource, Clone, Copy, Default)]
+pub(crate) struct RasterChoice(pub u32);
 
 // ---------------------------------------------------------------------------
 // Pipeline.
@@ -75,6 +81,7 @@ pub(crate) struct FacetPipelines {
     cull_nodes: CachedComputePipelineId,
     cull_clusters: CachedComputePipelineId,
     cull_finish: CachedComputePipelineId,
+    raster_software: CachedComputePipelineId,
     resolve: HashMap<TextureFormat, CachedRenderPipelineId>,
     shader: Handle<Shader>,
     fullscreen: VertexState,
@@ -107,6 +114,8 @@ pub(crate) fn init_pipelines(
                 (3, read()),
                 (4, texture_storage_2d(TextureFormat::R64Uint, StorageTextureAccess::Atomic)),
                 (5, uniform_buffer::<ViewUniform>(true)),
+                (16, read()),
+                (17, texture_storage_2d(TextureFormat::R32Uint, StorageTextureAccess::Atomic)),
             ),
         ),
     );
@@ -121,6 +130,7 @@ pub(crate) fn init_pipelines(
                 (3, read()),
                 (5, uniform_buffer::<ViewUniform>(true)),
                 (6, texture_storage_2d(TextureFormat::R64Uint, StorageTextureAccess::ReadOnly)),
+                (18, texture_storage_2d(TextureFormat::R32Uint, StorageTextureAccess::ReadOnly)),
             ),
         ),
     );
@@ -128,7 +138,10 @@ pub(crate) fn init_pipelines(
         "facet_clear_layout",
         &BindGroupLayoutEntries::with_indices(
             STAGES,
-            ((7, texture_storage_2d(TextureFormat::R64Uint, StorageTextureAccess::WriteOnly)),),
+            (
+                (7, texture_storage_2d(TextureFormat::R64Uint, StorageTextureAccess::WriteOnly)),
+                (19, texture_storage_2d(TextureFormat::R32Uint, StorageTextureAccess::WriteOnly)),
+            ),
         ),
     );
     let cull_layout = BindGroupLayoutDescriptor::new(
@@ -166,6 +179,7 @@ pub(crate) fn init_pipelines(
     let cull_nodes = compute("facet_cull_nodes", &cull_layout, &cull_shader, "cull_nodes");
     let cull_clusters = compute("facet_cull_clusters", &cull_layout, &cull_shader, "cull_clusters");
     let cull_finish = compute("facet_cull_finish", &cull_layout, &cull_shader, "finish");
+    let raster_software = compute("facet_raster_software", &raster_layout, &shader, "raster_software");
     let raster = pipeline_cache.queue_render_pipeline(RenderPipelineDescriptor {
         label: Some("facet_raster_hardware".into()),
         layout: vec![raster_layout.clone()],
@@ -194,6 +208,7 @@ pub(crate) fn init_pipelines(
         cull_nodes,
         cull_clusters,
         cull_finish,
+        raster_software,
         resolve: HashMap::new(),
         shader,
         fullscreen: fullscreen.to_vertex_state(),
@@ -471,6 +486,7 @@ pub(crate) struct FacetViewResources {
     instances: Buffer,
     instance_count: u32,
     visbuffer: CachedTexture,
+    overdraw: CachedTexture,
     dummy: CachedTexture,
     size: UVec2,
     format: TextureFormat,
@@ -491,10 +507,10 @@ pub(crate) struct FacetViewBindGroups {
 /// [`RASTER_VERTICES`] vertici e nessuna istanza.
 fn initial_args(cpu_count: Option<u32>) -> [u32; ARGS_WORDS] {
     let mut args = [0u32; ARGS_WORDS];
-    for level in 0..=MAX_LEVELS as usize {
-        // I livelli e le foglie (ARGS_LEAVES = 4 · MAX_LEVELS).
-        args[level * 4 + 1] = 1;
-        args[level * 4 + 2] = 1;
+    // I livelli, le foglie (ARGS_LEAVES = 4 · MAX_LEVELS) e il raster software.
+    for base in (0..=MAX_LEVELS as usize).map(|l| l * 4).chain([ARGS_SOFTWARE as usize]) {
+        args[base + 1] = 1;
+        args[base + 2] = 1;
     }
     let draw = ARGS_DRAW as usize;
     args[draw] = RASTER_VERTICES;
@@ -563,7 +579,10 @@ pub(crate) fn prepare_views(
                 }
             }
             visible.truncate(VISIBLE_CAPACITY as usize);
-            queue.write_buffer(&buffers.visible, 0, bytemuck::cast_slice(&visible));
+            // Il raster hardware legge dalla cima della lista, al contrario.
+            visible.reverse();
+            let offset = (VISIBLE_CAPACITY - visible.len() as u64) * 16;
+            queue.write_buffer(&buffers.visible, offset, bytemuck::cast_slice(&visible));
             frame_stats.clusters += visible.len() as u64;
             cpu_count = Some(visible.len() as u32);
         }
@@ -596,10 +615,16 @@ pub(crate) fn prepare_views(
             TextureUsages::STORAGE_ATOMIC | TextureUsages::STORAGE_BINDING,
         );
         let dummy = texture("facet_raster_dummy", TextureFormat::R8Uint, TextureUsages::RENDER_ATTACHMENT);
+        let overdraw = texture(
+            "facet_overdraw",
+            TextureFormat::R32Uint,
+            TextureUsages::STORAGE_ATOMIC | TextureUsages::STORAGE_BINDING,
+        );
         commands.entity(entity).insert(FacetViewResources {
             instances,
             instance_count: gpu_instances.len() as u32,
             visbuffer,
+            overdraw,
             dummy,
             size,
             format: target.main_texture_format(),
@@ -641,6 +666,8 @@ pub(crate) fn prepare_bind_groups(
                 (3, mesh.mesh_info.as_entire_binding()),
                 (4, &resources.visbuffer.default_view),
                 (5, view_binding.clone()),
+                (16, buffers.args.as_entire_binding()),
+                (17, &resources.overdraw.default_view),
             )),
         );
         let resolve = device.create_bind_group(
@@ -653,12 +680,16 @@ pub(crate) fn prepare_bind_groups(
                 (3, mesh.mesh_info.as_entire_binding()),
                 (5, view_binding.clone()),
                 (6, &resources.visbuffer.default_view),
+                (18, &resources.overdraw.default_view),
             )),
         );
         let clear = device.create_bind_group(
             "facet_clear",
             &pipeline_cache.get_bind_group_layout(&pipelines.clear_layout),
-            &BindGroupEntries::with_indices(((7, &resources.visbuffer.default_view),)),
+            &BindGroupEntries::with_indices((
+                (7, &resources.visbuffer.default_view),
+                (19, &resources.overdraw.default_view),
+            )),
         );
         let cull = device.create_bind_group(
             "facet_cull",
@@ -699,6 +730,7 @@ pub(crate) fn main_pass(
     pipeline_cache: Res<PipelineCache>,
     gpu: Res<FacetGpuMeshes>,
     debug: Res<FacetDebugView>,
+    raster_choice: Res<RasterChoice>,
     mut ctx: RenderContext,
 ) {
     let (camera, target, depth, view_offset, resources, bind_groups) = view.into_inner();
@@ -712,6 +744,7 @@ pub(crate) fn main_pass(
         Some(cull_nodes),
         Some(cull_clusters),
         Some(cull_finish),
+        Some(raster_software),
     ) = (
         pipeline_cache.get_compute_pipeline(pipelines.clear),
         pipeline_cache.get_render_pipeline(pipelines.raster),
@@ -720,11 +753,13 @@ pub(crate) fn main_pass(
         pipeline_cache.get_compute_pipeline(pipelines.cull_nodes),
         pipeline_cache.get_compute_pipeline(pipelines.cull_clusters),
         pipeline_cache.get_compute_pipeline(pipelines.cull_finish),
+        pipeline_cache.get_compute_pipeline(pipelines.raster_software),
     )
     else {
         return;
     };
 
+    let overdraw = (*debug == FacetDebugView::Overdraw) as u32;
     ctx.command_encoder().push_debug_group("facet");
     // Gli argomenti scritti dalle passate di culling diventano indiretti con
     // una copia: un buffer non può essere storage e indiretto nella stessa dispatch.
@@ -754,7 +789,7 @@ pub(crate) fn main_pass(
             });
         }
         sync_indirect(&mut ctx);
-        cull_pass(&mut ctx, cull_clusters, [0, 0], &|pass| {
+        cull_pass(&mut ctx, cull_clusters, [0, raster_choice.0], &|pass| {
             pass.dispatch_workgroups_indirect(&resources.indirect, ARGS_LEAVES as u64 * 4);
             pass.set_pipeline(cull_finish);
             pass.dispatch_workgroups(1, 1, 1);
@@ -769,6 +804,11 @@ pub(crate) fn main_pass(
         pass.set_immediates(0, bytemuck::bytes_of(&resources.size));
         pass.set_bind_group(0, &bind_groups.clear, &[]);
         pass.dispatch_workgroups(resources.size.x.div_ceil(16), resources.size.y.div_ceil(16), 1);
+        // Raster software dei cluster piccoli.
+        pass.set_pipeline(raster_software);
+        pass.set_immediates(0, bytemuck::bytes_of(&[0u32, overdraw]));
+        pass.set_bind_group(0, &bind_groups.raster, &[view_offset.offset]);
+        pass.dispatch_workgroups_indirect(&resources.indirect, ARGS_SOFTWARE as u64 * 4);
     }
     {
         let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
@@ -785,6 +825,7 @@ pub(crate) fn main_pass(
             multiview_mask: None,
         });
         pass.set_render_pipeline(raster);
+        pass.set_immediates(0, bytemuck::bytes_of(&[0u32, overdraw]));
         pass.set_bind_group(0, &bind_groups.raster, &[view_offset.offset]);
         pass.draw_indirect(&resources.indirect, ARGS_DRAW as u64 * 4);
     }
