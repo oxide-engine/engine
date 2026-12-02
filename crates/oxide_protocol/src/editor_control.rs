@@ -27,12 +27,15 @@ use std::path::PathBuf;
 ///   `render.bake_probe`, `lights.list`; pannelli `render_settings` e
 ///   `lights`; `entity.create` accetta `render_settings`, `fog_volume`,
 ///   `reflection_probe`, `decal`.
-/// - 6: audio: `audio.*` (stato, bus, effetti, salvataggio del mixer,
+/// - 6: effetti di particelle: `vfx.list`, `vfx.restart`, `vfx.save`;
+///   pannello `particles`; `entity.create` accetta `particle_effect`;
+///   `content.list` accetta `kind: "shader" | "effect"`.
+/// - 7: audio: `audio.*` (stato, bus, effetti, salvataggio del mixer,
 ///   emitter, clip suonate dal gioco, anteprima dell'editor); pannello
 ///   `audio_mixer`; `entity.create` accetta `audio_emitter`; `content.spawn`
 ///   accetta anche i suoni (diventano Audio Emitter); tipi `audio` e
 ///   `audio_mixer` nel Content.
-pub const CONTROL_VERSION: u32 = 6;
+pub const CONTROL_VERSION: u32 = 7;
 
 /// Variabile d'ambiente con cui si fissa la porta del server di controllo.
 /// Senza, l'editor sceglie una porta libera.
@@ -66,7 +69,7 @@ pub mod methods {
 
     /// `{ "panel": "viewport" | "outliner" | "details" | "output_log" |
     ///   "content_browser" | "import_settings" | "render_settings" | "lights" |
-    ///   "audio_mixer" }`.
+    ///   "audio_mixer" | "particles" }`.
     pub const PANEL_SHOW: &str = "panel.show";
     /// `{ "panel", "x"?, "y"? }`: stacca il pannello in una finestra flottante
     /// (coordinate schermo in pixel fisici).
@@ -195,6 +198,16 @@ pub mod methods {
     /// (anteprima del Content Browser, senza bisogno del gioco). Con
     /// `{ "stop": true }` la ferma. Risponde con cosa suona.
     pub const AUDIO_PREVIEW: &str = "audio.preview";
+    /// Nessun parametro: gli effetti di particelle (`[{ entity, name, effect, playing }]`).
+    /// I valori si cambiano con `entity.set_field` su `ParticleEffect`
+    /// (`path=.definition.spawn_rate`): se l'effetto viene da un `.oxfx`, il
+    /// gioco riscrive il file.
+    pub const VFX_LIST: &str = "vfx.list";
+    /// `{ "entity": <id> }`: l'effetto riparte da zero.
+    pub const VFX_RESTART: &str = "vfx.restart";
+    /// `{ "entity": <id>, "path"?: <content path .oxfx> }`: salva la
+    /// definizione in un file del Content e collega l'effetto al file.
+    pub const VFX_SAVE: &str = "vfx.save";
     /// Nessun parametro: i comandi dell'editor con le scorciatoie in vigore.
     pub const COMMANDS: &str = "command.list";
     /// `{ "command": id }`: esegue un comando come da menu o palette.
@@ -254,7 +267,7 @@ pub mod methods {
         (WINDOWS, "{}"),
         (SCREENSHOT, r#"{ "path"?: string, "window"?: "main" | <id> | <panel> }"#),
         (QUIT, "{}"),
-        (PANEL_SHOW, r#"{ "panel": "viewport" | "outliner" | "details" | "output_log" | "content_browser" | "import_settings" | "render_settings" | "lights" | "audio_mixer" }"#),
+        (PANEL_SHOW, r#"{ "panel": "viewport" | "outliner" | "details" | "output_log" | "content_browser" | "import_settings" | "render_settings" | "lights" | "audio_mixer" | "particles" }"#),
         (PANEL_FLOAT, r#"{ "panel", "x"?: px, "y"?: px }"#),
         (PANEL_DOCK, r#"{ "panel", "window"?: "main" | <id>, "next_to"?: <panel>, "zone"?: "center" | "left" | "right" | "top" | "bottom" }"#),
         (PANEL_CLOSE, r#"{ "panel": <panel> }"#),
@@ -309,6 +322,9 @@ pub mod methods {
         (AUDIO_PLAY, r#"{ "clip": <content path>, "bus"?: <bus>, "position"?: [x, y, z], "volume_db"?: dB, "looping"?: bool }"#),
         (AUDIO_STOP, "{}"),
         (AUDIO_PREVIEW, r#"{ "path": <content path> } | { "stop": true }"#),
+        (VFX_LIST, "{}"),
+        (VFX_RESTART, r#"{ "entity": <id> }"#),
+        (VFX_SAVE, r#"{ "entity": <id>, "path"?: <content path .oxfx> }"#),
         (COMMANDS, "{}"),
         (COMMAND_RUN, r#"{ "command": <id from command.list> }"#),
         (COMMAND_PALETTE, r#"{ "open"?: bool }"#),
@@ -318,7 +334,7 @@ pub mod methods {
         (PROJECT_OPEN, r#"{ "path": <folder or oxide.toml>, "game"?: <exe> }"#),
         (PROJECT_NEW, r#"{ "name": string, "location"?: <folder> }"#),
         (PROJECT_BROWSER, "{}"),
-        (CONTENT_LIST, r#"{ "folder"?: string, "recursive"?: bool, "kind"?: "gltf" | "texture" | "hdr" | "buffer" | "shader" | "audio" | "audio_mixer" }"#),
+        (CONTENT_LIST, r#"{ "folder"?: string, "recursive"?: bool, "kind"?: "gltf" | "texture" | "hdr" | "buffer" | "shader" | "effect" | "audio" | "audio_mixer" }"#),
         (CONTENT_SEARCH, r#"{ "text": string, "kind"?: <kind> }"#),
         (CONTENT_INFO, r#"{ "path": <content path> }"#),
         (CONTENT_BROWSE, r#"{ "folder"?: string, "search"?: string, "kind"?: <kind> | null, "select"?: <content path> | null }"#),

@@ -160,6 +160,7 @@ impl ContentBrowserPanel {
             .child(filter_button("filter-hdr", "HDR", Some(AssetKind::HdrTexture)))
             .child(filter_button("filter-shader", "Shaders", Some(AssetKind::Shader)))
             .child(filter_button("filter-audio", "Audio", Some(AssetKind::Audio)))
+            .child(filter_button("filter-effect", "Effects", Some(AssetKind::Effect)))
             .child(filter_button("filter-buffer", "Buffers", Some(AssetKind::Buffer)))
             .child(div().flex_1())
             .child(div().text_xs().text_color(rgb(if busy.is_some() { ui::WARN } else { ui::TEXT_DIM })).child(status))
@@ -413,6 +414,7 @@ fn kind_color(kind: AssetKind) -> u32 {
         AssetKind::Shader => 0x6fbf73,
         AssetKind::Audio => 0x9b6fd8,
         AssetKind::AudioMixer => 0xb48ae6,
+        AssetKind::Effect => 0xe0a03f,
     }
 }
 
@@ -425,6 +427,7 @@ fn kind_icon(kind: AssetKind, loading: bool) -> impl IntoElement {
         AssetKind::Shader => "ƒ",
         AssetKind::Audio => "♪",
         AssetKind::AudioMixer => "≡",
+        AssetKind::Effect => "✦",
     };
     div()
         .flex()

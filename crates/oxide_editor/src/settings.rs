@@ -74,6 +74,8 @@ pub struct Settings {
     pub render_panels_added: bool,
     /// Audio Mixer già aggiunto a un layout salvato prima che esistesse.
     pub audio_panel_added: bool,
+    /// Particles già aggiunto a un layout salvato prima che esistesse.
+    pub particles_panel_added: bool,
     /// La splash all'avvio. `--nosplash` la salta per un solo avvio.
     pub show_splash: bool,
 }
@@ -102,6 +104,7 @@ impl Default for Settings {
             content_panels_added: false,
             render_panels_added: false,
             audio_panel_added: false,
+            particles_panel_added: false,
             show_splash: true,
         }
     }

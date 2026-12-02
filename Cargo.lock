@@ -8060,6 +8060,8 @@ dependencies = [
  "meshopt",
  "oxide_protocol",
  "rayon",
+ "ron",
+ "serde",
  "thiserror 2.0.21",
 ]
 

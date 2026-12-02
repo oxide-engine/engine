@@ -199,7 +199,7 @@ fn options(mut mixer: ResMut<AudioMixer>) {
 - **Gizmo**: gli emitter spaziali selezionati mostrano il raggio del volume
   pieno e quello del silenzio.
 
-### Control API (versione 6)
+### Control API (versione 7)
 
 `audio.state`, `audio.set_bus`, `audio.add_bus`, `audio.remove_bus`,
 `audio.set_effects`, `audio.save_mixer`, `audio.emitter` e `audio.play`

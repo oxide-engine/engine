@@ -21,6 +21,9 @@ pub enum AssetKind {
     Audio,
     /// Configurazione del mixer audio (`.oxmixer`, RON): bus, volumi, effetti.
     AudioMixer,
+    /// Effetto di particelle (`.oxfx`, RON): copiato così com'è, ricaricato a
+    /// caldo dal gioco quando cambia.
+    Effect,
 }
 
 impl AssetKind {
@@ -35,6 +38,7 @@ impl AssetKind {
             "wesl" | "wgsl" => Self::Shader,
             "ogg" | "wav" | "flac" | "mp3" => Self::Audio,
             "oxmixer" => Self::AudioMixer,
+            "oxfx" => Self::Effect,
             _ => return None,
         })
     }

@@ -48,6 +48,10 @@ struct ProbeRecord {
 
 const RC_FLAG_RESET: u32 = 1u;
 const RC_FLAG_ENABLED: u32 = 2u;
+// Istanza a irradiance field (qualità Low): TMin 0 e SH di irradianza per probe.
+const RC_FLAG_IRRADIANCE: u32 = 8u;
+// vec4 per probe nel buffer delle SH: r, g, b (L00, L1-1, L10, L11), validità.
+const RC_SH_STRIDE: u32 = 4u;
 
 fn rc_pack(coord: vec3<u32>, level: u32) -> u32 {
     return coord.x | (coord.y << 8u) | (coord.z << 16u) | (level << 24u) | 0x80000000u;

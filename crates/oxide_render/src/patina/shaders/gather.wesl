@@ -4,11 +4,11 @@
 
 import bevy_render::view::View;
 import package::patina::shaders::sdf_scene::{
-    trace_mesh_sdf, MeshSdfHit, trace_global_sdf, shade_global_hit, sample_surface_cache,
+    trace_mesh_sdf, MeshSdfHit, trace_global_sdf, shade_global_hit, sample_surface_cache, global_voxel_size,
     cull_slice, cull_cell, cull_objects,
 };
 import package::patina::shaders::radiance_cache_lookup::{
-    radiance_cache_level, radiance_cache_min_distance, sample_radiance_cache,
+    radiance_cache_level, radiance_cache_min_distance, sample_radiance_cache, sample_radiance_cache_irradiance,
 };
 @if(HARDWARE_RT)
 import package::patina::shaders::hardware_rt::{hw_trace, hw_shade};
@@ -132,7 +132,10 @@ fn trace_radiance(probe: Probe, dir: vec3<f32>) -> vec3<f32> {
         let s = sample_surface_cache(best.object, origin + dir * best.t, best.normal, 0.2);
         return select(vec3(0.0), s.lighting, s.weight > 0.0);
     }
-    let global = trace_global_sdf(origin, dir, max(mesh_distance - 0.1, 0.0), max_distance);
+    // Senza mesh SDF (Medium) il global SDF parte a due voxel della clipmap più
+    // fine: più vicino colpirebbe la superficie da cui parte il raggio.
+    let global_start = max(mesh_distance - 0.1, 2.0 * global_voxel_size(0u));
+    let global = trace_global_sdf(origin, dir, global_start, max_distance);
     if global.hit {
         let shaded = shade_global_hit(global.clipmap, origin + dir * global.t, global.normal);
         return select(vec3(0.0), shaded.rgb, shaded.w > 0.0);
@@ -279,8 +282,13 @@ fn integrate(@builtin(global_invocation_id) id: vec3<u32>) {
         irradiance = fallback / fallback_weight;
     }
 
-    // Accumulo temporale con riproiezione dai motion vector (R07-16), rifiutando
-    // la storia quando la profondità non torna (disocclusione).
+    accumulate(id.xy, size, irradiance, linear_depth);
+}
+
+// Accumulo temporale con riproiezione dai motion vector (R07-16), rifiutando
+// la storia quando la profondità non torna (disocclusione).
+fn accumulate(id: vec2<u32>, size: vec2<u32>, irradiance: vec3<f32>, linear_depth: f32) {
+    let pixel = vec2<i32>(id);
     let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(size);
     let previous_uv = uv - textureLoad(motion_vectors, pixel, 0).xy;
     var result = irradiance;
@@ -291,4 +299,32 @@ fn integrate(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
     textureStore(history_out, pixel, vec4(result, linear_depth));
+}
+
+// Gather a irradiance field (qualità Low, R09-18…21): niente raggi per pixel o
+// per screen probe, l'irradianza viene dai probe della radiance cache.
+@compute @workgroup_size(8, 8, 1)
+fn integrate_field(@builtin(global_invocation_id) id: vec3<u32>) {
+    let size = vec2<u32>(textureDimensions(depth_buffer));
+    if any(id.xy >= size) {
+        return;
+    }
+    let pixel = vec2<i32>(id.xy);
+    let depth = textureLoad(depth_buffer, pixel, 0);
+    if depth <= 0.0 {
+        textureStore(history_out, pixel, vec4(0.0));
+        return;
+    }
+    let p = world_position(pixel, depth);
+    let n = gbuffer_normal(pixel);
+    let linear_depth = view.clip_from_view[3][2] / depth;
+    var irradiance = vec3(0.0);
+    let level = radiance_cache_level(p);
+    if level >= 0 {
+        let field = sample_radiance_cache_irradiance(level, p + n * 0.05, n);
+        if field.w > 0.0 {
+            irradiance = field.rgb;
+        }
+    }
+    accumulate(id.xy, size, irradiance, linear_depth);
 }

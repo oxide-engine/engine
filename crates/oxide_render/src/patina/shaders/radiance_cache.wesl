@@ -7,7 +7,8 @@
 
 import package::patina::shaders::radiance_cache_common::{
     CacheParams, ProbeRecord, RC_CLIPMAPS, RC_GRID, RC_RES, RC_FINAL_RES, RC_MAX_PROBES, RC_TEMP_PROBES_X,
-    RC_MAX_TRACES, RC_EMPTY, RC_USED, RC_FRAMES_TO_KEEP, RC_FLAG_RESET, RC_SQRT3, rc_pack, rc_valid, rc_coord,
+    RC_MAX_TRACES, RC_EMPTY, RC_USED, RC_FRAMES_TO_KEEP, RC_FLAG_RESET, RC_FLAG_IRRADIANCE, RC_SH_STRIDE, RC_PI,
+    RC_SQRT3, rc_pack, rc_valid, rc_coord,
     rc_level, rc_texel_index, rc_grid_position, rc_fade, rc_probe_center, rc_probe_t_min, rc_atlas_origin,
     rc_square_to_sphere, rc_sphere_to_square,
 };
@@ -279,7 +280,8 @@ fn trace(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) 
     let center = rc_probe_center(clipmap, rc_coord(record));
     // Il centro del texel, senza jitter.
     let dir = rc_square_to_sphere((vec2<f32>(local.xy) + 0.5) / f32(RC_RES));
-    let t_min = rc_probe_t_min(clipmap.w);
+    // Irradiance field: i probe si leggono direttamente, quindi dal loro centro.
+    let t_min = select(rc_probe_t_min(clipmap.w), 0.0, (params.info.z & RC_FLAG_IRRADIANCE) != 0u);
     var radiance = params.sky.rgb * params.values.x;
     var distance = 1e30;
     var hardware = false;
@@ -438,5 +440,69 @@ fn border(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_ind
         let c = vec2(i32(i % RC_FINAL_RES), i32(i / RC_FINAL_RES));
         let value = textureLoad(filtered, source + wrap(c - 1), 0);
         textureStore(final_out, destination + c, value);
+    }
+}
+
+// ---- Irradianza per probe (§2.3.11, istanza a irradiance field) ------------
+// SH L1 della radianza filtrata di ogni probe tracciato, più la validità: un
+// probe con più di un quarto dei raggi che colpiscono entro 5% di cella sta
+// dentro la geometria e non si usa (al posto della rilocazione dei probe).
+
+@if(PASS_IRRADIANCE)
+@group(0) @binding(1) var<storage, read> irr_traces: array<u32>;
+@if(PASS_IRRADIANCE)
+@group(0) @binding(2) var irr_filtered: texture_2d<f32>;
+@if(PASS_IRRADIANCE)
+@group(0) @binding(3) var irr_depth: texture_2d<f32>;
+@if(PASS_IRRADIANCE)
+@group(0) @binding(4) var<storage, read> irr_records: array<ProbeRecord>;
+@if(PASS_IRRADIANCE)
+@group(0) @binding(5) var<storage, read_write> irr_sh: array<vec4<f32>>;
+
+@if(PASS_IRRADIANCE)
+var<workgroup> irr_r: array<vec4<f32>, 256>;
+@if(PASS_IRRADIANCE)
+var<workgroup> irr_g: array<vec4<f32>, 256>;
+@if(PASS_IRRADIANCE)
+var<workgroup> irr_b: array<vec4<f32>, 256>;
+@if(PASS_IRRADIANCE)
+var<workgroup> irr_inside: array<u32, 256>;
+
+@if(PASS_IRRADIANCE)
+@compute @workgroup_size(16, 16, 1)
+fn irradiance(
+    @builtin(workgroup_id) group: vec3<u32>,
+    @builtin(local_invocation_id) local: vec3<u32>,
+    @builtin(local_invocation_index) thread: u32,
+) {
+    let slot = group.x;
+    let probe = irr_traces[slot] & 0x7FFFFFFFu;
+    let cell = params.clipmaps[rc_level(irr_records[probe])].w;
+    let source = vec2(slot % RC_TEMP_PROBES_X, slot / RC_TEMP_PROBES_X) * RC_RES + local.xy;
+    let radiance = textureLoad(irr_filtered, vec2<i32>(source), 0).rgb;
+    let depth = textureLoad(irr_depth, vec2<i32>(rc_atlas_origin(probe, RC_RES) + local.xy), 0).r;
+    let dir = rc_square_to_sphere((vec2<f32>(local.xy) + 0.5) / f32(RC_RES));
+    // Mappa equi-area: ogni texel vale 4π / 256 di angolo solido.
+    let basis = vec4(0.282095, 0.488603 * dir.y, 0.488603 * dir.z, 0.488603 * dir.x) * (4.0 * RC_PI / 256.0);
+    irr_r[thread] = basis * radiance.r;
+    irr_g[thread] = basis * radiance.g;
+    irr_b[thread] = basis * radiance.b;
+    irr_inside[thread] = select(0u, 1u, depth < 0.05 * cell);
+    workgroupBarrier();
+    for (var stride = 128u; stride > 0u; stride >>= 1u) {
+        if thread < stride {
+            irr_r[thread] += irr_r[thread + stride];
+            irr_g[thread] += irr_g[thread + stride];
+            irr_b[thread] += irr_b[thread + stride];
+            irr_inside[thread] += irr_inside[thread + stride];
+        }
+        workgroupBarrier();
+    }
+    if thread == 0u {
+        let base = probe * RC_SH_STRIDE;
+        irr_sh[base] = irr_r[0];
+        irr_sh[base + 1u] = irr_g[0];
+        irr_sh[base + 2u] = irr_b[0];
+        irr_sh[base + 3u] = vec4(select(1.0, 0.0, irr_inside[0] > 64u), 0.0, 0.0, 0.0);
     }
 }
