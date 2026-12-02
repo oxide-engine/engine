@@ -99,10 +99,19 @@ impl Default for HotRestartPolicy {
             exclude: HashSet::new(),
             engine_prefixes: ["bevy", "oxide_", "core::", "alloc::", "std::"]
                 .into_iter()
+                .chain(physics_prefixes())
                 .map(str::to_owned)
                 .collect(),
         }
     }
+}
+
+/// I tipi interni del motore di fisica sono "engine" anche se non lo dice il nome.
+fn physics_prefixes() -> impl Iterator<Item = &'static str> {
+    #[cfg(feature = "physics")]
+    return oxide_physics::ENGINE_TYPE_PREFIXES.iter().copied();
+    #[cfg(not(feature = "physics"))]
+    std::iter::empty()
 }
 
 impl HotRestartPolicy {

@@ -114,6 +114,11 @@ const BEVY_AUTHORING_COMPONENTS: &[&str] = &[
 ];
 
 fn is_authoring(type_path: &str) -> bool {
+    // I componenti interni del motore di fisica si ricostruiscono dai nostri.
+    #[cfg(feature = "physics")]
+    if oxide_physics::ENGINE_TYPE_PREFIXES.iter().any(|p| type_path.starts_with(p)) {
+        return false;
+    }
     !type_path.starts_with("bevy_") || BEVY_AUTHORING_COMPONENTS.contains(&type_path)
 }
 
