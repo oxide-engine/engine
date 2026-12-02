@@ -1,0 +1,187 @@
+//! Surface cache nel render world: gli atlas (albedo, normale, emissivo,
+//! profondità) e la copia del G-buffer delle camere di cattura.
+
+use bevy::asset::{embedded_asset, load_embedded_asset};
+use bevy::core_pipeline::prepass::ViewPrepassTextures;
+use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
+use bevy::prelude::*;
+use bevy::render::render_resource::binding_types::{
+    texture_2d, texture_depth_2d, texture_storage_2d, uniform_buffer_sized,
+};
+use bevy::render::render_resource::*;
+use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
+use bevy::render::{RenderApp, RenderStartup};
+use bytemuck::{Pod, Zeroable};
+
+use super::settings::PatinaSettings;
+use super::surface_cache::{ATLAS_SIZE, CardCaptureCamera};
+
+pub const ALBEDO_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
+pub const NORMAL_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
+pub const EMISSIVE_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
+pub const DEPTH_FORMAT: TextureFormat = TextureFormat::R32Float;
+
+#[derive(Resource)]
+pub struct SurfaceCacheGpu {
+    /// Albedo, normale, emissivo, profondità: creati alla prima cattura.
+    atlases: Option<[(Texture, TextureView); 4]>,
+    dummy: TextureView,
+    capture_layout: BindGroupLayoutDescriptor,
+    capture_pipeline: CachedComputePipelineId,
+}
+
+impl SurfaceCacheGpu {
+    /// Le viste da campionare (o segnaposti 1×1 prima che esistano gli atlas).
+    pub fn views(&self) -> [&TextureView; 4] {
+        match &self.atlases {
+            Some(a) => [&a[0].1, &a[1].1, &a[2].1, &a[3].1],
+            None => [&self.dummy, &self.dummy, &self.dummy, &self.dummy],
+        }
+    }
+
+    pub fn has_atlases(&self) -> bool {
+        self.atlases.is_some()
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct GpuCaptureParams {
+    rect: [u32; 4],
+    axis_x: [f32; 4],
+    axis_y: [f32; 4],
+    axis_z: [f32; 4],
+}
+
+pub(super) fn build(app: &mut App) {
+    embedded_asset!(app, "shaders/card_capture.wesl");
+    let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
+    render_app
+        .add_systems(RenderStartup, init_surface_cache_gpu)
+        .add_systems(Core3d, capture_cards.after(Core3dSystems::Prepass).before(Core3dSystems::MainPass));
+}
+
+pub(super) fn init_surface_cache_gpu(
+    mut commands: Commands,
+    device: Res<RenderDevice>,
+    queue: Res<RenderQueue>,
+    asset_server: Res<AssetServer>,
+    pipeline_cache: Res<PipelineCache>,
+) {
+    let capture_layout = BindGroupLayoutDescriptor::new(
+        "patina_card_capture_layout",
+        &BindGroupLayoutEntries::sequential(
+            ShaderStages::COMPUTE,
+            (
+                texture_2d(TextureSampleType::Uint),
+                texture_depth_2d(),
+                texture_storage_2d(ALBEDO_FORMAT, StorageTextureAccess::WriteOnly),
+                texture_storage_2d(NORMAL_FORMAT, StorageTextureAccess::WriteOnly),
+                texture_storage_2d(EMISSIVE_FORMAT, StorageTextureAccess::WriteOnly),
+                texture_storage_2d(DEPTH_FORMAT, StorageTextureAccess::WriteOnly),
+                uniform_buffer_sized(false, None),
+            ),
+        ),
+    );
+    let capture_pipeline = pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
+        label: Some("patina_card_capture".into()),
+        layout: vec![capture_layout.clone()],
+        shader: load_embedded_asset!(asset_server.as_ref(), "shaders/card_capture.wesl"),
+        ..default()
+    });
+    let dummy = device
+        .create_texture_with_data(
+            &queue,
+            &TextureDescriptor {
+                label: Some("patina_surface_cache_dummy"),
+                size: Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: TextureFormat::R32Float,
+                usage: TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            TextureDataOrder::default(),
+            &1.0f32.to_le_bytes(),
+        )
+        .create_view(&TextureViewDescriptor::default());
+    commands.insert_resource(SurfaceCacheGpu { atlases: None, dummy, capture_layout, capture_pipeline });
+}
+
+fn create_atlases(device: &RenderDevice) -> [(Texture, TextureView); 4] {
+    [
+        ("patina_surface_cache_albedo", ALBEDO_FORMAT),
+        ("patina_surface_cache_normal", NORMAL_FORMAT),
+        ("patina_surface_cache_emissive", EMISSIVE_FORMAT),
+        ("patina_surface_cache_depth", DEPTH_FORMAT),
+    ]
+    .map(|(label, format)| {
+        let texture = device.create_texture(&TextureDescriptor {
+            label: Some(label),
+            size: Extent3d { width: ATLAS_SIZE, height: ATLAS_SIZE, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format,
+            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::STORAGE_BINDING,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&TextureViewDescriptor::default());
+        (texture, view)
+    })
+}
+
+/// Copia del G-buffer di una camera di cattura nel rettangolo della sua card.
+fn capture_cards(
+    view: ViewQuery<(&CardCaptureCamera, &ViewPrepassTextures)>,
+    gpu: Option<ResMut<SurfaceCacheGpu>>,
+    settings: Option<Res<PatinaSettings>>,
+    pipeline_cache: Res<PipelineCache>,
+    mut ctx: RenderContext,
+) {
+    let (capture, prepass) = view.into_inner();
+    let (Some(job), Some(mut gpu)) = (capture.job, gpu) else { return };
+    if !job.ready {
+        return;
+    }
+    let Some(pipeline) = pipeline_cache.get_compute_pipeline(gpu.capture_pipeline) else { return };
+    let (Some(gbuffer), Some(depth)) = (prepass.deferred_view(), prepass.depth_only_view()) else { return };
+    let device = ctx.render_device().clone();
+    if gpu.atlases.is_none() {
+        gpu.atlases = Some(create_atlases(&device));
+    }
+    let pre_exposure = settings.map(|s| s.cached_lighting_pre_exposure()).unwrap_or(1.0 / 16.0);
+    let axes = job.axes;
+    let params = GpuCaptureParams {
+        rect: [job.rect.x, job.rect.y, job.rect.w, job.rect.h],
+        axis_x: [axes[0].x, axes[0].y, axes[0].z, 0.0],
+        axis_y: [axes[1].x, axes[1].y, axes[1].z, 0.0],
+        axis_z: [axes[2].x, axes[2].y, axes[2].z, pre_exposure],
+    };
+    let buffer = device.create_buffer_with_data(&BufferInitDescriptor {
+        label: Some("patina_card_capture_params"),
+        contents: bytemuck::bytes_of(&params),
+        usage: BufferUsages::UNIFORM,
+    });
+    let atlases = gpu.atlases.as_ref().expect("creati sopra");
+    let bind_group = device.create_bind_group(
+        "patina_card_capture",
+        &pipeline_cache.get_bind_group_layout(&gpu.capture_layout),
+        &BindGroupEntries::sequential((
+            gbuffer,
+            depth,
+            &atlases[0].1,
+            &atlases[1].1,
+            &atlases[2].1,
+            &atlases[3].1,
+            buffer.as_entire_binding(),
+        )),
+    );
+    let mut pass = ctx
+        .command_encoder()
+        .begin_compute_pass(&ComputePassDescriptor { label: Some("patina_card_capture"), timestamp_writes: None });
+    pass.set_pipeline(pipeline);
+    pass.set_bind_group(0, &bind_group, &[]);
+    pass.dispatch_workgroups(job.rect.w.div_ceil(8), job.rect.h.div_ceil(8), 1);
+}

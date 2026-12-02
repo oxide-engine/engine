@@ -310,6 +310,12 @@ impl BrpClient {
         Ok(())
     }
 
+    /// I visualizer del renderer che il gioco sa disegnare. Un gioco senza
+    /// renderer di Oxide non ha il metodo: allora l'elenco è vuoto.
+    pub fn view_modes(&self) -> Result<Vec<oxide_protocol::visualization::VisualizationInfo>> {
+        Ok(serde_json::from_value(self.call(oxide_protocol::visualization::methods::VIEW_MODES, None)?)?)
+    }
+
     pub fn stats(&self) -> Result<editing::Stats> {
         Ok(serde_json::from_value(self.call(editing::methods::STATS, None)?)?)
     }

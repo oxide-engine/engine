@@ -128,7 +128,7 @@ fn setup(mut commands: Commands, mut window: Single<&mut Window, With<PrimaryWin
     ));
     let transform = Transform::from_xyz(-11.0, 1.7, 0.4).looking_at(Vec3::new(8.0, 4.5, -0.3), Vec3::Y);
     let (yaw, pitch, _) = transform.rotation.to_euler(EulerRot::YXZ);
-    commands.spawn((
+    let camera = commands.spawn((
         Name::new("Camera"),
         Camera3d::default(),
         bevy::camera::Hdr,
@@ -136,7 +136,11 @@ fn setup(mut commands: Commands, mut window: Single<&mut Window, With<PrimaryWin
         bevy::anti_alias::smaa::Smaa::default(),
         transform,
         FlyCamera { yaw, pitch },
-    ));
+    )).id();
+    // Patina (illuminazione globale) sulla camera; `--no-patina` per il confronto.
+    if !std::env::args().any(|arg| arg == "--no-patina") {
+        commands.entity(camera).insert(oxide_runtime::renderer::patina::Patina::default());
+    }
     commands.spawn((
         Name::new("Indicatore"),
         Hud,

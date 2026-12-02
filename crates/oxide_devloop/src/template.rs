@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 /// Versione di Bevy usata dall'engine. Il gioco deve dipendere dalla stessa,
 /// altrimenti ne compila una seconda copia incompatibile (un test lo verifica).
-pub const BEVY_VERSION: &str = "0.20.1";
+pub const BEVY_VERSION: &str = "=0.20.1";
 
 /// I file del template, inclusi nell'eseguibile: (percorso relativo, contenuto).
 const FILES: &[(&str, &str)] = &[

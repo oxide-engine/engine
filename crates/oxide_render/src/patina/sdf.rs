@@ -1,0 +1,255 @@
+//! Distance field delle mesh, lato mondo principale: bake in background con
+//! cache su disco ed elenco delle istanze da estrarre nel render world.
+//!
+//! Il bake parte la prima volta che una mesh compare in un mondo con almeno una
+//! camera Patina. Il risultato si salva in
+//! `%LOCALAPPDATA%\OxideEngine\patina-cache\<chiave>.psdf`, con la chiave dal
+//! contenuto della mesh: la seconda volta si legge da disco.
+//!
+//! La specifica fa il bake all'import; qui avviene al primo uso perché
+//! l'identità delle mesh nel glTF processato non è ancora esposta
+//! dall'import. Vedi `docs/patina.md`.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use bevy::asset::AssetId;
+use bevy::camera::visibility::InheritedVisibility;
+use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
+use bevy::platform::collections::HashMap;
+use bevy::prelude::*;
+use bevy::render::extract_resource::ExtractResource;
+use bevy::render::RenderApp;
+use std::sync::mpsc::{Receiver, TryRecvError};
+
+use super::core::cards::{self, Card, CardSettings};
+use super::core::mesh_sdf::{self, MeshSdf, MeshSdfSettings};
+use super::settings::Patina;
+
+/// Stato del distance field di ogni mesh vista finora.
+#[derive(Resource, Default)]
+pub struct MeshSdfLibrary {
+    entries: HashMap<AssetId<Mesh>, Entry>,
+    /// Cresce quando una mesh diventa pronta: il render world carica le nuove.
+    pub revision: u64,
+}
+
+/// I dati di Patina di una mesh: distance field e card della surface cache.
+pub struct MeshData {
+    pub sdf: MeshSdf,
+    pub cards: Vec<Card>,
+}
+
+enum Entry {
+    Baking(std::sync::Mutex<Receiver<Option<Arc<MeshData>>>>),
+    Ready(Arc<MeshData>),
+    /// Mesh non adatta (niente triangoli, posizioni non disponibili).
+    Unsupported,
+}
+
+impl MeshSdfLibrary {
+    pub fn get(&self, id: AssetId<Mesh>) -> Option<&Arc<MeshData>> {
+        match self.entries.get(&id) {
+            Some(Entry::Ready(sdf)) => Some(sdf),
+            _ => None,
+        }
+    }
+
+    pub fn pending(&self) -> usize {
+        self.entries.values().filter(|e| matches!(e, Entry::Baking(_))).count()
+    }
+
+    pub fn ready(&self) -> impl Iterator<Item = (AssetId<Mesh>, &Arc<MeshData>)> {
+        self.entries.iter().filter_map(|(id, e)| match e {
+            Entry::Ready(sdf) => Some((*id, sdf)),
+            _ => None,
+        })
+    }
+}
+
+/// Le istanze con distance field, copiate nel render world ogni frame.
+#[derive(Resource, Default, Clone, ExtractResource)]
+#[extract_app(RenderApp)]
+pub struct SdfSceneSnapshot {
+    /// Le mesh pronte (condivise, nessuna copia dei dati).
+    pub meshes: Vec<(AssetId<Mesh>, Arc<MeshData>)>,
+    pub library_revision: u64,
+    pub instances: Vec<SdfInstance>,
+    /// Cambia quando le istanze o le loro trasformazioni cambiano.
+    pub instances_revision: u64,
+    /// Almeno una camera usa Patina.
+    pub active: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SdfInstance {
+    pub entity: Entity,
+    pub mesh: AssetId<Mesh>,
+    pub world_from_local: Mat4,
+}
+
+pub(super) fn build(app: &mut App) {
+    app.init_resource::<MeshSdfLibrary>()
+        .init_resource::<SdfSceneSnapshot>()
+        .add_systems(PostUpdate, (request_bakes, collect_bakes, snapshot).chain().after(TransformSystems::Propagate));
+}
+
+fn cache_dir() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|base| PathBuf::from(base).join("OxideEngine").join("patina-cache"))
+}
+
+fn mesh_triangles(mesh: &Mesh) -> Option<(Vec<[f32; 3]>, Vec<u32>)> {
+    if mesh.primitive_topology() != PrimitiveTopology::TriangleList {
+        return None;
+    }
+    let positions = match mesh.attribute(Mesh::ATTRIBUTE_POSITION)? {
+        VertexAttributeValues::Float32x3(values) => values.clone(),
+        _ => return None,
+    };
+    let indices: Vec<u32> = match mesh.indices() {
+        Some(Indices::U16(i)) => i.iter().map(|&v| v as u32).collect(),
+        Some(Indices::U32(i)) => i.clone(),
+        None => (0..positions.len() as u32).collect(),
+    };
+    (indices.len() >= 3).then_some((positions, indices))
+}
+
+fn request_bakes(
+    mut library: ResMut<MeshSdfLibrary>,
+    meshes: Res<Assets<Mesh>>,
+    materials: Res<Assets<StandardMaterial>>,
+    instances: Query<(&Mesh3d, Option<&MeshMaterial3d<StandardMaterial>>)>,
+    cameras: Query<(), With<Patina>>,
+) {
+    if cameras.is_empty() {
+        return;
+    }
+    let mut pending: Vec<(AssetId<Mesh>, Vec<[f32; 3]>, Vec<u32>, bool)> = Vec::new();
+    for (mesh3d, material) in &instances {
+        let id = mesh3d.id();
+        if library.entries.contains_key(&id) || pending.iter().any(|(p, ..)| *p == id) {
+            continue;
+        }
+        let Some(mesh) = meshes.get(id) else { continue };
+        let Some((positions, indices)) = mesh_triangles(mesh) else {
+            library.entries.insert(id, Entry::Unsupported);
+            continue;
+        };
+        // Doppia faccia (vegetazione): solo le card esterne, come nella specifica.
+        let two_sided = material
+            .and_then(|m| materials.get(m.id()))
+            .is_some_and(|m| m.double_sided || m.cull_mode.is_none());
+        pending.push((id, positions, indices, two_sided));
+    }
+    // Prima le mesh piccole: le grandi non devono far aspettare tutta la scena.
+    pending.sort_by_key(|(_, _, indices, _)| indices.len());
+    for (id, positions, indices, two_sided) in pending {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        bake_pool().spawn(move || {
+            let result = (|| {
+            let sdf_settings = MeshSdfSettings::default();
+            let card_settings = CardSettings { two_sided, ..default() };
+            let key = mesh_sdf::content_key(&positions, &indices, &sdf_settings);
+            let card_key = key ^ ((cards::FORMAT_VERSION as u64) << 48) ^ ((two_sided as u64) << 63);
+            let dir = cache_dir();
+            let sdf_path = dir.as_ref().map(|dir| dir.join(format!("{key:016x}.psdf")));
+            let card_path = dir.as_ref().map(|dir| dir.join(format!("{card_key:016x}.pcard")));
+            let cached_sdf = sdf_path.as_ref().and_then(|p| std::fs::read(p).ok()).and_then(|b| MeshSdf::from_bytes(&b));
+            let cached_cards = card_path.as_ref().and_then(|p| std::fs::read(p).ok()).and_then(|b| cards::from_bytes(&b));
+            let started = std::time::Instant::now();
+            let sdf = match cached_sdf {
+                Some(sdf) => sdf,
+                None => {
+                    let sdf = mesh_sdf::bake(&positions, &indices, &sdf_settings)?;
+                    write_cache(sdf_path.as_deref(), &sdf.to_bytes());
+                    sdf
+                }
+            };
+            let cards = match cached_cards {
+                Some(cards) => cards,
+                None => {
+                    let cards = cards::generate(&positions, &indices, &card_settings).unwrap_or_default();
+                    write_cache(card_path.as_deref(), &cards::to_bytes(&cards));
+                    cards
+                }
+            };
+            debug!(
+                "patina: {} triangoli, {} brick, {} card in {:.0} ms",
+                indices.len() / 3,
+                sdf.brick_count(),
+                cards.len(),
+                started.elapsed().as_secs_f64() * 1000.0
+            );
+            Some(Arc::new(MeshData { sdf, cards }))
+            })();
+            let _ = sender.send(result);
+        });
+        library.entries.insert(id, Entry::Baking(std::sync::Mutex::new(receiver)));
+    }
+}
+
+/// Scrittura atomica nella cache: un gioco chiuso a metà non lascia file rotti.
+fn write_cache(path: Option<&std::path::Path>, bytes: &[u8]) {
+    let Some(path) = path else { return };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let temp = path.with_extension("tmp");
+    if std::fs::write(&temp, bytes).is_ok() {
+        let _ = std::fs::rename(&temp, path);
+    }
+}
+
+/// Pool di thread dei bake: separato da quelli di Bevy, che servono al frame
+/// (compreso il completamento asincrono degli screenshot) e alla fisica. Metà
+/// dei core, almeno 2.
+fn bake_pool() -> &'static rayon::ThreadPool {
+    static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
+    POOL.get_or_init(|| {
+        let threads = (std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4) / 2).max(2);
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .thread_name(|i| format!("patina-bake-{i}"))
+            .build()
+            .expect("pool dei bake di Patina")
+    })
+}
+
+fn collect_bakes(mut library: ResMut<MeshSdfLibrary>) {
+    let mut changed = false;
+    for entry in library.entries.values_mut() {
+        let Entry::Baking(receiver) = entry else { continue };
+        let result = receiver.get_mut().map(|r| r.try_recv()).unwrap_or(Err(TryRecvError::Disconnected));
+        *entry = match result {
+            Ok(Some(data)) => Entry::Ready(data),
+            Ok(None) | Err(TryRecvError::Disconnected) => Entry::Unsupported,
+            Err(TryRecvError::Empty) => continue,
+        };
+        changed = true;
+    }
+    if changed {
+        library.revision += 1;
+    }
+}
+
+fn snapshot(
+    library: Res<MeshSdfLibrary>,
+    mut snapshot: ResMut<SdfSceneSnapshot>,
+    cameras: Query<(), With<Patina>>,
+    instances: Query<(Entity, &Mesh3d, &GlobalTransform, &InheritedVisibility)>,
+) {
+    snapshot.active = !cameras.is_empty();
+    if snapshot.library_revision != library.revision {
+        snapshot.meshes = library.ready().map(|(id, sdf)| (id, sdf.clone())).collect();
+        snapshot.library_revision = library.revision;
+    }
+    let current: Vec<SdfInstance> = instances
+        .iter()
+        .filter(|(_, mesh, _, visibility)| visibility.get() && library.get(mesh.id()).is_some())
+        .map(|(entity, mesh, transform, _)| SdfInstance { entity, mesh: mesh.id(), world_from_local: transform.to_matrix() })
+        .collect();
+    if current != snapshot.instances {
+        snapshot.instances = current;
+        snapshot.instances_revision += 1;
+    }
+}

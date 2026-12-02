@@ -14,6 +14,8 @@ pub mod hot_restart;
 pub mod instances;
 pub mod play;
 pub mod primitives;
+#[cfg(feature = "render")]
+pub mod render;
 pub mod scene;
 
 use bevy::app::PluginGroupBuilder;
@@ -27,6 +29,8 @@ pub use primitives::{BaseColor, Shape};
 pub use hot_restart::{HotRestartPlugin, HotRestartPolicy};
 #[cfg(feature = "physics")]
 pub use oxide_physics as physics;
+#[cfg(feature = "render")]
+pub use oxide_render as renderer;
 #[cfg(feature = "gameplay")]
 pub use oxide_gameplay as gameplay;
 
@@ -55,6 +59,8 @@ impl PluginGroup for OxidePlugins {
         let remote = oxide_physics::register_methods(remote);
         #[cfg(feature = "gameplay")]
         let remote = oxide_gameplay::register_methods(remote);
+        #[cfg(feature = "render")]
+        let remote = render::register(remote);
         let plugins = DefaultPlugins
             .build()
             .set(LogPlugin { custom_layer: diagnostics::file_layer, ..default() })
@@ -77,10 +83,10 @@ impl PluginGroup for OxidePlugins {
         let plugins = plugins
             .set(bevy::app::TaskPoolPlugin { task_pool_options: oxide_physics::task_pool_options() })
             .add(oxide_physics::OxidePhysicsPlugin);
+        #[cfg(feature = "render")]
+        let plugins = plugins.add(render::RenderGluePlugin);
         #[cfg(feature = "gameplay")]
         let plugins = plugins.add(oxide_gameplay::OxideGameplayPlugin).add(GameplayPathsPlugin { title });
-        #[cfg(feature = "render")]
-        let plugins = plugins.add(oxide_render::facet::FacetPlugin);
         // Gli asset del progetto, se il progetto è indicato (l'editor imposta
         // OXIDE_PROJECT; il gioco distribuito ha il suo `.oxpak`). Un gioco
         // può sostituirlo con `assets::use_project_assets`.
