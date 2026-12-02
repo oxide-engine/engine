@@ -601,6 +601,53 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                 after: None,
             })
         }
+        methods::RENDER_STATE | methods::LIGHTS_LIST => {
+            let client = client(cx)?;
+            let lights_only = method == methods::LIGHTS_LIST;
+            Ok(Step::Offload {
+                work: Box::new(move || {
+                    let state = client.call(oxide_protocol::render::methods::STATE, None)?;
+                    Ok(if lights_only { state.get("lights").cloned().unwrap_or(Value::Array(Vec::new())) } else { state })
+                }),
+                after: None,
+            })
+        }
+        methods::RENDER_ENSURE_SETTINGS => {
+            let client = client(cx)?;
+            let camera = params.get("camera").and_then(Value::as_u64);
+            Ok(Step::Offload {
+                work: Box::new(move || {
+                    let state: oxide_protocol::render::RenderState =
+                        serde_json::from_value(client.call(oxide_protocol::render::methods::STATE, None)?)?;
+                    let entity = match camera {
+                        Some(camera) => {
+                            let row = state.cameras.iter().find(|c| c.entity == camera).context("not a game 3D camera")?;
+                            if !row.own_settings {
+                                client.add_default_component(camera, oxide_protocol::render::RENDER_SETTINGS)?;
+                            }
+                            camera
+                        }
+                        None => match state.global_settings {
+                            Some(entity) => entity,
+                            None => client.create_entity(oxide_protocol::editing::EntityKind::RenderSettings, None)?,
+                        },
+                    };
+                    Ok(serde_json::json!({ "entity": entity }))
+                }),
+                after: None,
+            })
+        }
+        methods::RENDER_BAKE_PROBE => {
+            let client = client(cx)?;
+            let entity = params.get("entity").and_then(Value::as_u64).context("entity required")?;
+            Ok(Step::Offload {
+                work: Box::new(move || {
+                    let request = serde_json::to_value(oxide_protocol::render::BakeProbe { entity })?;
+                    client.call(oxide_protocol::render::methods::BAKE_PROBE, Some(request))
+                }),
+                after: None,
+            })
+        }
         methods::COMMANDS => done(Value::Array(
             crate::actions::COMMANDS
                 .iter()
@@ -805,7 +852,9 @@ fn parse_panel(name: &str) -> Result<PanelKind> {
     PanelKind::ALL
         .into_iter()
         .find(|kind| kind.name() == normalized || kind.name().trim_start_matches("oxide.") == normalized)
-        .with_context(|| format!("unknown panel {name:?}: viewport, outliner, details, output_log, content_browser, import_settings"))
+        .with_context(|| {
+            format!("unknown panel {name:?}: viewport, outliner, details, output_log, content_browser, import_settings, render_settings, lights")
+        })
 }
 
 fn panel_param(params: &Value, key: &str) -> Result<PanelKind> {

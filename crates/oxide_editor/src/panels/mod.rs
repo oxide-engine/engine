@@ -11,13 +11,17 @@ use std::time::Instant;
 pub mod content_browser;
 pub mod details;
 pub mod import_settings;
+pub mod lights;
 pub mod outliner;
 pub mod output_log;
+pub mod render_settings;
 pub mod viewport;
 
 pub use content_browser::ContentBrowserPanel;
 pub use details::DetailsPanel;
 pub use import_settings::ImportSettingsPanel;
+pub use lights::LightsPanel;
+pub use render_settings::RenderSettingsPanel;
 pub use outliner::OutlinerPanel;
 pub use output_log::OutputLogPanel;
 pub use viewport::ViewportPanel;
@@ -30,16 +34,20 @@ pub enum PanelKind {
     OutputLog,
     ContentBrowser,
     ImportSettings,
+    RenderSettings,
+    Lights,
 }
 
 impl PanelKind {
-    pub const ALL: [PanelKind; 6] = [
+    pub const ALL: [PanelKind; 8] = [
         Self::Viewport,
         Self::Outliner,
         Self::Details,
         Self::OutputLog,
         Self::ContentBrowser,
         Self::ImportSettings,
+        Self::RenderSettings,
+        Self::Lights,
     ];
 
     /// Nome nel layout salvato. Una volta scelto non si cambia.
@@ -51,6 +59,8 @@ impl PanelKind {
             Self::OutputLog => "oxide.output_log",
             Self::ContentBrowser => "oxide.content_browser",
             Self::ImportSettings => "oxide.import_settings",
+            Self::RenderSettings => "oxide.render_settings",
+            Self::Lights => "oxide.lights",
         }
     }
 
@@ -62,6 +72,8 @@ impl PanelKind {
             Self::OutputLog => "Output Log",
             Self::ContentBrowser => "Content Browser",
             Self::ImportSettings => "Import Settings",
+            Self::RenderSettings => "Render Settings",
+            Self::Lights => "Lights",
         }
     }
 
@@ -78,6 +90,8 @@ pub struct Panels {
     pub output_log: Entity<OutputLogPanel>,
     pub content_browser: Entity<ContentBrowserPanel>,
     pub import_settings: Entity<ImportSettingsPanel>,
+    pub render_settings: Entity<RenderSettingsPanel>,
+    pub lights: Entity<LightsPanel>,
 }
 
 impl Global for Panels {}
@@ -91,6 +105,8 @@ impl Panels {
             output_log: cx.new(OutputLogPanel::new),
             content_browser: cx.new(ContentBrowserPanel::new),
             import_settings: cx.new(ImportSettingsPanel::new),
+            render_settings: cx.new(RenderSettingsPanel::new),
+            lights: cx.new(LightsPanel::new),
         };
         cx.set_global(panels);
         cx.set_global(PanelBounds::default());
@@ -110,6 +126,8 @@ impl Panels {
             PanelKind::OutputLog => panel_handle(panels.output_log.clone()),
             PanelKind::ContentBrowser => panel_handle(panels.content_browser.clone()),
             PanelKind::ImportSettings => panel_handle(panels.import_settings.clone()),
+            PanelKind::RenderSettings => panel_handle(panels.render_settings.clone()),
+            PanelKind::Lights => panel_handle(panels.lights.clone()),
         }
     }
 
@@ -122,6 +140,8 @@ impl Panels {
             PanelKind::OutputLog => panels.output_log.entity_id(),
             PanelKind::ContentBrowser => panels.content_browser.entity_id(),
             PanelKind::ImportSettings => panels.import_settings.entity_id(),
+            PanelKind::RenderSettings => panels.render_settings.entity_id(),
+            PanelKind::Lights => panels.lights.entity_id(),
         };
         PanelId::from(entity_id)
     }
@@ -156,6 +176,14 @@ impl Panels {
             }
             PanelKind::ImportSettings => {
                 let panel = panels.import_settings.clone();
+                area.remove_panel(panel, window, cx)
+            }
+            PanelKind::RenderSettings => {
+                let panel = panels.render_settings.clone();
+                area.remove_panel(panel, window, cx)
+            }
+            PanelKind::Lights => {
+                let panel = panels.lights.clone();
                 area.remove_panel(panel, window, cx)
             }
         }

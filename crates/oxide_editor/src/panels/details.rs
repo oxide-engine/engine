@@ -5,6 +5,10 @@
 //!
 //! Ogni modifica passa da [`Session::edit_field`], che la scrive nel gioco e la
 //! registra per l'annulla.
+//!
+//! Lo stesso pannello, "fissato" ([`DetailsPanel::pinned`]), mostra i
+//! componenti scelti di un'entità indicata da un altro pannello (Render
+//! Settings, Lights): li legge da sé via BRP, a intervalli.
 
 use crate::i18n::{tr, trf};
 use super::{PanelKind, bounds_tracker, panel_presentation};
@@ -61,7 +65,24 @@ pub struct DetailsPanel {
     entity: Option<u64>,
     /// Il popup "Add Component" aperto, con la sua casella di ricerca.
     add_popup: Option<(Entity<InputState>, Subscription)>,
+    /// Modalità fissata: un'entità e i componenti da mostrare, letti da qui.
+    pinned: Option<Pinned>,
 }
+
+/// Lo stato della modalità fissata.
+struct Pinned {
+    entity: Option<u64>,
+    /// Percorsi dei componenti da mostrare.
+    filter: Vec<String>,
+    data: Option<brp::EntityComponents>,
+    in_flight: bool,
+    last: Option<std::time::Instant>,
+    /// Testo quando non c'è un'entità.
+    empty: SharedString,
+}
+
+/// Ogni quanto un pannello fissato rilegge i componenti.
+const PINNED_REFRESH: std::time::Duration = std::time::Duration::from_millis(400);
 
 impl DetailsPanel {
     pub fn new(cx: &mut Context<Self>) -> Self {
@@ -75,7 +96,70 @@ impl DetailsPanel {
             collapsed: HashSet::new(),
             entity: None,
             add_popup: None,
+            pinned: None,
         }
+    }
+
+    /// Un inspector fissato: mostra solo i componenti `filter` dell'entità
+    /// scelta con [`Self::set_pinned_entity`], senza header.
+    pub fn pinned(filter: &[&str], empty: SharedString, cx: &mut Context<Self>) -> Self {
+        let mut panel = Self::new(cx);
+        panel.pinned = Some(Pinned {
+            entity: None,
+            filter: filter.iter().map(|s| (*s).to_owned()).collect(),
+            data: None,
+            in_flight: false,
+            last: None,
+            empty,
+        });
+        panel
+    }
+
+    pub fn set_pinned_entity(&mut self, entity: Option<u64>, cx: &mut Context<Self>) {
+        if let Some(pinned) = &mut self.pinned
+            && pinned.entity != entity
+        {
+            pinned.entity = entity;
+            pinned.data = None;
+            pinned.last = None;
+            self.inputs.clear();
+            cx.notify();
+        }
+    }
+
+    /// Rilegge i componenti dell'entità fissata quando è il momento.
+    fn refresh_pinned(&mut self, cx: &mut Context<Self>) {
+        let Some(pinned) = &mut self.pinned else { return };
+        let Some(entity) = pinned.entity else { return };
+        if pinned.in_flight || pinned.last.is_some_and(|t| t.elapsed() < PINNED_REFRESH) {
+            return;
+        }
+        let Some(client) = Session::global(cx).read(cx).client() else { return };
+        pinned.in_flight = true;
+        pinned.last = Some(std::time::Instant::now());
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_executor().spawn(async move { client.entity_components(entity) }).await;
+            this.update(cx, |this, cx| {
+                let Some(pinned) = &mut this.pinned else { return };
+                pinned.in_flight = false;
+                if pinned.entity != Some(entity) {
+                    return;
+                }
+                match result {
+                    Ok(components) => pinned.data = Some(components),
+                    Err(_) => pinned.data = None,
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        // Il timer: ridisegnare fa ripartire la lettura.
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(PINNED_REFRESH).await;
+            this.update(cx, |_, cx| cx.notify()).ok();
+        })
+        .detach();
     }
 
     /// La casella per `key`, creata se manca; il testo segue il valore del
@@ -385,17 +469,34 @@ impl Render for DetailsPanel {
             self.inputs_window = Some(window_id);
         }
         let session = Session::global(cx);
+        self.refresh_pinned(cx);
         let (selected, details, schema, name, selection_count) = {
             let state = session.read(cx);
-            let selection_count = state.selection.len();
-            let details = state
-                .details
-                .as_ref()
-                .filter(|details| Some(details.entity) == state.selected)
-                .map(|details| details.components.clone());
-            let name = state.selected.map(|id| state.display_name(id));
-            (state.selected, details, state.schema.clone(), name, selection_count)
+            match &self.pinned {
+                // Fissato: l'entità e i componenti letti da qui, filtrati.
+                Some(pinned) => {
+                    let details = pinned.data.clone().map(|mut data| {
+                        data.values.retain(|(name, _)| pinned.filter.iter().any(|f| f == name));
+                        data.unreadable.retain(|(name, _)| pinned.filter.iter().any(|f| f == name));
+                        data
+                    });
+                    let name = pinned.entity.map(|id| state.display_name(id));
+                    (pinned.entity, details, state.schema.clone(), name, 1)
+                }
+                None => {
+                    let selection_count = state.selection.len();
+                    let details = state
+                        .details
+                        .as_ref()
+                        .filter(|details| Some(details.entity) == state.selected)
+                        .map(|details| details.components.clone());
+                    let name = state.selected.map(|id| state.display_name(id));
+                    (state.selected, details, state.schema.clone(), name, selection_count)
+                }
+            }
         };
+        let pinned = self.pinned.is_some();
+        let empty_text = self.pinned.as_ref().map(|p| p.empty.clone());
         if self.entity != selected {
             self.entity = selected;
             self.inputs.clear();
@@ -405,7 +506,9 @@ impl Render for DetailsPanel {
         let mut body = div().flex().flex_col();
         match (selected, details) {
             (None, _) => {
-                body = body.child(empty_message(tr("Select an entity in the Outliner or in the Viewport.")));
+                body = body.child(empty_message(
+                    empty_text.unwrap_or_else(|| tr("Select an entity in the Outliner or in the Viewport.")),
+                ));
             }
             (Some(_), None) => {
                 body = body.child(empty_message(tr("Reading components…")));
@@ -444,8 +547,8 @@ impl Render for DetailsPanel {
             .flex_col()
             .bg(rgb(ui::PANEL_BG))
             .text_color(rgb(ui::TEXT))
-            .child(bounds_tracker(PanelKind::Details))
-            .child(
+            .when(!pinned, |this| this.child(bounds_tracker(PanelKind::Details)))
+            .when(!pinned, |this| this.child(
                 div()
                     .flex()
                     .items_center()
@@ -472,7 +575,7 @@ impl Render for DetailsPanel {
                             move |_, window, cx| this.update(cx, |this, cx| this.toggle_add_popup(window, cx))
                         }))
                     }),
-            )
+            ))
             .children(match (self.add_popup.as_ref(), selected) {
                 (Some((input, _)), Some(entity)) => {
                     let input = input.clone();

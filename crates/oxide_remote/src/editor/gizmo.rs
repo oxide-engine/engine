@@ -70,8 +70,10 @@ fn configure(mut store: ResMut<GizmoConfigStore>) {
     // Sempre sopra la geometria, come nei gizmo di Unreal.
     config.depth_bias = -1.0;
     config.line.width = 3.0;
+    config.render_layers = bevy::camera::visibility::RenderLayers::layer(super::EDITOR_RENDER_LAYER);
     let (grid, _) = store.config_mut::<GridGizmos>();
     grid.line.width = 1.0;
+    grid.render_layers = bevy::camera::visibility::RenderLayers::layer(super::EDITOR_RENDER_LAYER);
 }
 
 const AXIS_COLORS: [Color; 3] = [

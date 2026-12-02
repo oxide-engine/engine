@@ -107,6 +107,23 @@ pub fn create(world: &mut World, kind: EntityKind, parent: Option<Entity>) -> En
         EntityKind::Camera => {
             entity.insert(Camera3d::default());
         }
+        // Le entità del renderer: il loro aspetto lo danno i componenti di
+        // `oxide_render` (senza la feature `render` restano vuote).
+        EntityKind::RenderSettings => {
+            #[cfg(feature = "render")]
+            entity.insert(oxide_render::settings::RenderSettings::default());
+        }
+        EntityKind::FogVolume => {
+            entity.insert((bevy::light::FogVolume::default(), transform.with_scale(Vec3::new(20.0, 6.0, 20.0))));
+        }
+        EntityKind::ReflectionProbe => {
+            #[cfg(feature = "render")]
+            entity.insert((oxide_render::probes::ReflectionProbe::default(), transform.with_scale(Vec3::new(20.0, 10.0, 20.0))));
+        }
+        EntityKind::Decal => {
+            #[cfg(feature = "render")]
+            entity.insert((oxide_render::decals::Decal::default(), transform.with_scale(Vec3::new(2.0, 1.0, 2.0))));
+        }
     }
     let id = entity.id();
     if let Some(parent) = parent {

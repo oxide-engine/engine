@@ -305,6 +305,10 @@ fn add_id(kind: EntityKind) -> &'static str {
         EntityKind::PointLight => "add.point_light",
         EntityKind::SpotLight => "add.spot_light",
         EntityKind::Camera => "add.camera",
+        EntityKind::RenderSettings => "add.render_settings",
+        EntityKind::FogVolume => "add.fog_volume",
+        EntityKind::ReflectionProbe => "add.reflection_probe",
+        EntityKind::Decal => "add.decal",
     }
 }
 

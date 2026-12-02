@@ -137,7 +137,10 @@ impl Workspace {
         });
         cx.set_global(GlobalWorkspace(workspace.clone()));
         let main = Self::restore(&workspace, cx);
-        workspace.update(cx, |workspace, cx| workspace.add_asset_panels_once(cx));
+        workspace.update(cx, |workspace, cx| {
+            workspace.add_asset_panels_once(cx);
+            workspace.add_render_panels_once(cx);
+        });
         main
     }
 
@@ -377,6 +380,31 @@ impl Workspace {
             });
         }
         crate::settings::update(cx, |settings| settings.content_panels_added = true);
+    }
+
+    /// Render Settings e Lights, una volta sola, come schede accanto a Details.
+    pub fn add_render_panels_once(&mut self, cx: &mut Context<Self>) {
+        if crate::settings::Settings::global(cx).render_panels_added {
+            return;
+        }
+        if let Some(main) = self.main_entry().cloned() {
+            let details = Panels::id(PanelKind::Details, cx);
+            for kind in [PanelKind::RenderSettings, PanelKind::Lights] {
+                if self.locate(kind, cx).is_some() {
+                    continue;
+                }
+                let id = Panels::id(kind, cx);
+                let _ = main.handle.update(cx, |_, window, cx| {
+                    main.area.update(cx, |area, cx| {
+                        area.add_panel_view(Panels::handle(kind, cx), DockPlacement::Center, None, window, cx);
+                        if let Some(node) = find_group(area, details) {
+                            area.move_panel(id, InsertTarget::Tabs { node, ix: None, activate: false }, window, cx);
+                        }
+                    });
+                });
+            }
+        }
+        crate::settings::update(cx, |settings| settings.render_panels_added = true);
     }
 
     pub fn dock_below_viewport(&mut self, kind: PanelKind, cx: &mut Context<Self>) {
@@ -896,7 +924,15 @@ fn default_layout(cx: &App) -> DockLayout {
         .child(
             DockLayout::v_split()
                 .child(tabs(PanelKind::Outliner), Some(px(300.)))
-                .child(pair(PanelKind::Details, PanelKind::ImportSettings), None),
+                .child(
+                    DockLayout::tabs()
+                        .panel_view(Panels::handle(PanelKind::Details, cx), cx)
+                        .panel_view(Panels::handle(PanelKind::ImportSettings, cx), cx)
+                        .panel_view(Panels::handle(PanelKind::RenderSettings, cx), cx)
+                        .panel_view(Panels::handle(PanelKind::Lights, cx), cx)
+                        .active_index(0),
+                    None,
+                ),
             Some(px(400.)),
         )
 }
