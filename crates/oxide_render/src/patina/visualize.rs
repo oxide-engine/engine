@@ -22,6 +22,7 @@ use oxide_protocol::visualization::Visualization;
 use super::gather::GatherTextures;
 use super::sdf_gpu::{SdfCullGrid, SdfGpu};
 use super::settings::Patina;
+use super::hardware_rt::HardwareRtStatus;
 use super::radiance_cache::{RadianceCache, RadianceCachePipelines};
 use super::surface_cache::CardCaptureCamera;
 use bevy::core_pipeline::prepass::DeferredPrepass;
@@ -71,6 +72,7 @@ const GROUP_CACHE: &str = "Patina / Surface Cache";
 const GROUP_GATHER: &str = "Patina / Final Gather";
 const GROUP_RADIANCE_CACHE: &str = "Patina / Radiance Cache";
 const GROUP_REFLECTIONS: &str = "Patina / Reflections";
+const GROUP_HARDWARE_RT: &str = "Patina / Hardware RT";
 const GROUP_PATINA: &str = "Patina";
 
 /// I modi che questa passata sa disegnare e il loro indice nello shader.
@@ -105,6 +107,7 @@ fn shader_mode(mode: Visualization) -> Option<u32> {
         Visualization::ReflectionRays => 26,
         Visualization::RadianceCache => 27,
         Visualization::RadianceCacheAtlas => 28,
+        Visualization::RtCompare => 29,
         _ => return None,
     })
 }
@@ -172,6 +175,12 @@ pub(super) fn build(app: &mut App) {
     ] {
         registry.register(mode, GROUP_RADIANCE_CACHE, label, description);
     }
+    registry.register(
+        Visualization::RtCompare,
+        GROUP_HARDWARE_RT,
+        "SDF / Hardware RT",
+        "Indirect diffuse with the left half traced against the distance fields and the right half with hardware ray queries",
+    );
     for (mode, label, description) in [
         (Visualization::Reflections, "Reflections", "Traced reflections (pixels below the max roughness), before the specular BRDF"),
         (Visualization::ReflectionRays, "Reflection Rays", "Green: pixels with traced reflection rays; blue: rough specular from the final gather; mix in between"),
@@ -416,13 +425,21 @@ fn update_labels(
     registry: Res<VisualizationRegistry>,
     labels: Query<Entity, With<VisualizeLabel>>,
     patina_cameras: Query<(), With<Patina>>,
-    mut shown: Local<Option<Visualization>>,
+    hardware: Res<HardwareRtStatus>,
+    mut shown: Local<Option<(Visualization, &'static str)>>,
 ) {
     let current = active.0.filter(|mode| shader_mode(*mode).is_some());
-    if *shown == current {
+    // `rt_compare` dice se il ray tracing hardware non c'è o sta preparando le mesh.
+    let note = match current {
+        Some(Visualization::RtCompare) if !hardware.supported => " (hardware RT not supported by this GPU)",
+        Some(Visualization::RtCompare) if hardware.pending > 0 || hardware.meshes == 0 => " (preparing ray tracing meshes)",
+        _ => "",
+    };
+    let key = current.map(|mode| (mode, note));
+    if *shown == key {
         return;
     }
-    *shown = current;
+    *shown = key;
     for entity in &labels {
         commands.entity(entity).despawn();
     }
@@ -456,6 +473,7 @@ fn update_labels(
         if needs_patina(mode) && patina_cameras.is_empty() {
             text.push_str(" (needs Patina on the camera)");
         }
+        text.push_str(note);
         commands.spawn(label(text, 0.0, 0.0));
     }
 }

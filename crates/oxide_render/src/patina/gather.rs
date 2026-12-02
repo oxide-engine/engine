@@ -30,7 +30,9 @@ use oxide_protocol::visualization::Visualization;
 
 use super::core::units;
 use super::lighting::PatinaLights;
+use super::hardware_rt::HardwareRtStatus;
 use super::radiance_cache::{RadianceCache, RadianceCachePipelines};
+use bevy::solari::scene::RaytracingSceneBindings;
 use super::sdf_gpu::{SdfCullGrid, SdfGpu};
 use super::settings::{Patina, PatinaSettings};
 use crate::visualize::ActiveVisualization;
@@ -102,6 +104,9 @@ struct GatherPipelines {
     layout: BindGroupLayoutDescriptor,
     place: CachedComputePipelineId,
     trace: CachedComputePipelineId,
+    /// Varianti con le ray query (F7), se la GPU ha le feature di Solari.
+    trace_hw: Option<CachedComputePipelineId>,
+    reflect_trace_hw: Option<CachedComputePipelineId>,
     integrate: CachedComputePipelineId,
     reflect_layouts: [BindGroupLayoutDescriptor; 2],
     reflect_trace: CachedComputePipelineId,
@@ -151,7 +156,9 @@ fn init_gather(
     fullscreen: Res<FullscreenShader>,
     sdf: Res<SdfGpu>,
     radiance_cache: Res<RadianceCachePipelines>,
+    raytracing: Option<Res<RaytracingSceneBindings>>,
 ) {
+    let rt_layout = raytracing.as_ref().map(|r| r.bind_group_layout.clone());
     let layout = BindGroupLayoutDescriptor::new(
         "patina_gather",
         &BindGroupLayoutEntries::sequential(
@@ -171,21 +178,30 @@ fn init_gather(
         ),
     );
     let shader = load_embedded_asset!(asset_server.as_ref(), "shaders/gather.wesl");
-    let pipeline = |entry: &'static str| {
+    let pipeline_with = |entry: &'static str, rt: Option<&BindGroupLayoutDescriptor>| {
+        let mut layouts = vec![
+            layout.clone(),
+            sdf.scene_layout.clone(),
+            sdf.global_layout.clone(),
+            sdf.cull_layout.clone(),
+            radiance_cache.lookup_layout.clone(),
+        ];
+        let mut shader_defs = Vec::new();
+        if let Some(rt) = rt {
+            layouts.push(rt.clone());
+            shader_defs.push("HARDWARE_RT".into());
+        }
         pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
-            label: Some(format!("patina_gather_{entry}").into()),
-            layout: vec![
-                layout.clone(),
-                sdf.scene_layout.clone(),
-                sdf.global_layout.clone(),
-                sdf.cull_layout.clone(),
-                radiance_cache.lookup_layout.clone(),
-            ],
+            label: Some(format!("patina_gather_{entry}{}", if rt.is_some() { "_hw" } else { "" }).into()),
+            layout: layouts,
             shader: shader.clone(),
+            shader_defs,
             entry_point: Some(entry.into()),
             ..default()
         })
     };
+    let pipeline = |entry: &'static str| pipeline_with(entry, None);
+    let trace_hw = rt_layout.as_ref().map(|rt| pipeline_with("trace", Some(rt)));
     let reflect_common = || {
         (
             uniform_buffer::<ViewUniform>(true),
@@ -225,22 +241,33 @@ fn init_gather(
         ),
     );
     let reflections_shader = load_embedded_asset!(asset_server.as_ref(), "shaders/reflections.wesl");
-    let reflect_pipeline = |layout: &BindGroupLayoutDescriptor, entry: &'static str, def: &'static str, scene: bool| {
+    let reflect_pipeline = |layout: &BindGroupLayoutDescriptor,
+                            entry: &'static str,
+                            def: &'static str,
+                            scene: bool,
+                            rt: Option<&BindGroupLayoutDescriptor>| {
         let mut layouts = vec![layout.clone()];
+        let mut shader_defs = vec![def.into()];
         if scene {
             layouts.extend([sdf.scene_layout.clone(), sdf.global_layout.clone(), sdf.cull_layout.clone()]);
+        }
+        if let Some(rt) = rt {
+            layouts.extend([radiance_cache.lookup_layout.clone(), rt.clone()]);
+            shader_defs.push("HARDWARE_RT".into());
         }
         pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
             label: Some(format!("patina_reflections_{entry}").into()),
             layout: layouts,
             shader: reflections_shader.clone(),
-            shader_defs: vec![def.into()],
+            shader_defs,
             entry_point: Some(entry.into()),
             ..default()
         })
     };
-    let reflect_trace = reflect_pipeline(&reflect_trace_layout, "trace", "PASS_TRACE", true);
-    let reflect_resolve = reflect_pipeline(&reflect_resolve_layout, "resolve", "PASS_RESOLVE", false);
+    let reflect_trace = reflect_pipeline(&reflect_trace_layout, "trace", "PASS_TRACE", true, None);
+    let reflect_trace_hw =
+        rt_layout.as_ref().map(|rt| reflect_pipeline(&reflect_trace_layout, "trace", "PASS_TRACE", true, Some(rt)));
+    let reflect_resolve = reflect_pipeline(&reflect_resolve_layout, "resolve", "PASS_RESOLVE", false, None);
     let composite_layout = BindGroupLayoutDescriptor::new(
         "patina_composite",
         &BindGroupLayoutEntries::sequential(
@@ -258,6 +285,8 @@ fn init_gather(
     commands.insert_resource(GatherPipelines {
         reflect_layouts: [reflect_trace_layout, reflect_resolve_layout],
         reflect_trace,
+        reflect_trace_hw,
+        trace_hw,
         reflect_resolve,
         place: pipeline("place"),
         trace: pipeline("trace"),
@@ -329,6 +358,9 @@ fn patina_gather(
     sdf: Res<SdfGpu>,
     lights: Option<Res<PatinaLights>>,
     settings: Option<Res<PatinaSettings>>,
+    hardware: Option<Res<HardwareRtStatus>>,
+    raytracing: Option<Res<RaytracingSceneBindings>>,
+    active: Res<ActiveVisualization>,
     mut ctx: RenderContext,
 ) {
     let (prepass, view_offset, gather, cull, cache) = view.into_inner();
@@ -350,10 +382,18 @@ fn patina_gather(
     };
     let (Some(scene), Some(global)) = (&sdf.scene_bind_group, &sdf.global_bind_group) else { return };
     let frame = gather.frame.fetch_add(1, Ordering::Relaxed) + 1;
+    // Ray tracing hardware (F7): una decisione per tutta la vista; servono la
+    // TLAS di questo frame e la variante della pipeline.
+    let rt_group = raytracing.as_ref().and_then(|r| r.bind_group.as_ref());
+    let trace_hw = pipelines.trace_hw.and_then(|id| pipeline_cache.get_compute_pipeline(id));
+    let rt_mode = match (rt_group, trace_hw) {
+        (Some(_), Some(_)) => hardware.as_ref().map(|h| h.mode(settings.as_deref(), active.0)).unwrap_or(0),
+        _ => 0,
+    };
     let pre_exposure = settings.as_ref().map(|s| s.cached_lighting_pre_exposure()).unwrap_or(1.0 / 16.0);
     let trace_scale = settings.as_ref().map(|s| s.trace_distance_scale).unwrap_or(1.0);
     let params = GpuGatherParams {
-        size: [gather.probes.x, gather.probes.y, frame, 0],
+        size: [gather.probes.x, gather.probes.y, frame, rt_mode],
         values: [pre_exposure, units::MESH_SDF_TRACE_DISTANCE, 100.0 * trace_scale, HISTORY_WEIGHT],
         sky: lights.map(|l| l.sky).unwrap_or_default(),
     };
@@ -416,15 +456,23 @@ fn patina_gather(
             .command_encoder()
             .begin_compute_pass(&ComputePassDescriptor { label: Some("patina_radiance_cache"), timestamp_writes: None });
         let span = diagnostics.pass_span(&mut pass, "patina_radiance_cache");
-        radiance_cache.record_update(&mut pass, &pipeline_cache, update, cache, scene, global);
+        // I probe della cache con le ray query solo in modalità hardware piena.
+        let hardware = (rt_mode == 1).then(|| (&cull.bind_group, &lookup, rt_group.expect("rt_mode > 0")));
+        radiance_cache.record_update(&mut pass, &pipeline_cache, update, cache, scene, global, hardware);
         span.end(&mut pass);
     }
     let mut pass = ctx
         .command_encoder()
         .begin_compute_pass(&ComputePassDescriptor { label: Some("patina_final_gather"), timestamp_writes: None });
     let span = diagnostics.pass_span(&mut pass, "patina_final_gather");
-    pass.set_pipeline(trace);
     bind_all(&mut pass);
+    match (rt_mode, trace_hw, rt_group) {
+        (1 | 2, Some(trace_hw), Some(rt)) => {
+            pass.set_pipeline(trace_hw);
+            pass.set_bind_group(5, rt, &[]);
+        }
+        _ => pass.set_pipeline(trace),
+    }
     pass.dispatch_workgroups(gather.probes.x, gather.probes.y, 1);
     pass.set_pipeline(integrate);
     pass.dispatch_workgroups(size.x.div_ceil(8), size.y.div_ceil(8), 1);
@@ -438,8 +486,10 @@ fn patina_gather(
     ) else {
         return;
     };
+    let reflect_trace_hw = pipelines.reflect_trace_hw.and_then(|id| pipeline_cache.get_compute_pipeline(id));
+    let reflect_rt_mode = if reflect_trace_hw.is_some() { rt_mode } else { 0 };
     let reflection_params = GpuReflectionParams {
-        counts: [frame, 0, 0, 0],
+        counts: [frame, reflect_rt_mode, 0, 0],
         values: [pre_exposure, units::MESH_SDF_TRACE_DISTANCE, 100.0 * trace_scale, MAX_ROUGHNESS_TO_TRACE],
         sky: params.sky,
     };
@@ -482,11 +532,18 @@ fn patina_gather(
         .command_encoder()
         .begin_compute_pass(&ComputePassDescriptor { label: Some("patina_reflections"), timestamp_writes: None });
     let span = diagnostics.pass_span(&mut pass, "patina_reflections");
-    pass.set_pipeline(reflect_trace);
     pass.set_bind_group(0, &trace_group, &[view_offset.offset]);
     pass.set_bind_group(1, scene, &[]);
     pass.set_bind_group(2, global, &[]);
     pass.set_bind_group(3, &cull.bind_group, &[]);
+    match (reflect_rt_mode, reflect_trace_hw, rt_group) {
+        (1 | 2, Some(pipeline), Some(rt)) => {
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(4, &lookup, &[]);
+            pass.set_bind_group(5, rt, &[]);
+        }
+        _ => pass.set_pipeline(reflect_trace),
+    }
     pass.dispatch_workgroups(half.x.div_ceil(8), half.y.div_ceil(8), 1);
     pass.set_pipeline(reflect_resolve);
     pass.set_bind_group(0, &resolve_group, &[view_offset.offset]);
