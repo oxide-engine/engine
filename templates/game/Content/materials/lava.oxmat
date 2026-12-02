@@ -145,7 +145,7 @@
         kind: "normal_from_height",
         pos: (240.0, 420.0),
         inputs: {
-            "strength": Float(1.4),
+            "strength": Float(0.12),
         },
     )],
     links: [(

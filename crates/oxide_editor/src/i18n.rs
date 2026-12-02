@@ -63,6 +63,15 @@ pub fn tr(text: &'static str) -> SharedString {
     }
 }
 
+/// Come [`tr`] per un testo non statico (nomi di nodi, messaggi del
+/// validatore): tradotto se la tabella lo conosce, altrimenti com'è.
+pub fn tr_dyn(text: &str) -> SharedString {
+    match active().read().unwrap().table.get(text) {
+        Some(translated) => SharedString::from(translated.clone()),
+        None => SharedString::from(text.to_owned()),
+    }
+}
+
 /// Come [`tr`], poi sostituisce i segnaposto `{nome}` con i valori.
 pub fn trf(text: &'static str, args: &[(&str, &dyn Display)]) -> String {
     let mut out = tr(text).to_string();

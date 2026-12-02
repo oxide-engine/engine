@@ -101,6 +101,8 @@ pub struct MaterialPreview {
     grid: Option<Grid>,
     environment: Option<Handle<Image>>,
     backdrop: Option<Handle<StandardMaterial>>,
+    /// Studi da smontare all'inizio del prossimo frame (vedi [`bury`]).
+    graveyard: Vec<Entity>,
 }
 
 impl MaterialPreview {
@@ -150,7 +152,19 @@ struct GridReader;
 pub(super) fn build(app: &mut App) {
     app.init_resource::<MaterialPreview>()
         .add_observer(collect_frame)
+        .add_systems(First, bury)
         .add_systems(PostUpdate, update_preview.before(super::runtime::MaterialGraphSystems));
+}
+
+/// Smonta gli studi messi da parte. All'inizio del frame, non quando si decide:
+/// Bevy accoda comandi sulle camere (i componenti del deferred) nello stesso
+/// frame, e su un'entità già sparita vanno in panico.
+fn bury(mut commands: Commands, mut preview: ResMut<MaterialPreview>) {
+    for root in std::mem::take(&mut preview.graveyard) {
+        if let Ok(mut entity) = commands.get_entity(root) {
+            entity.despawn();
+        }
+    }
 }
 
 fn target_image(width: u32, height: u32) -> Image {
@@ -181,9 +195,7 @@ fn update_preview(
     if preview.request.is_none() || expired {
         if preview.request.take().is_some() || preview.studio.is_some() || preview.grid.is_some() {
             for root in preview.studio.take().map(|s| s.root).into_iter().chain(preview.grid.take().map(|g| g.root)) {
-                if let Ok(mut entity) = commands.get_entity(root) {
-                    entity.despawn();
-                }
+                preview.graveyard.push(root);
             }
             preview.frame = None;
             preview.thumbnails = None;
@@ -196,10 +208,8 @@ fn update_preview(
     // ----- studio del materiale
     let size = request.size.clamp(64, 1024).next_multiple_of(64);
     if preview.studio.as_ref().is_some_and(|s| s.size != size || s.mesh != request.mesh) {
-        if let Some(studio) = preview.studio.take()
-            && let Ok(mut entity) = commands.get_entity(studio.root)
-        {
-            entity.despawn();
+        if let Some(studio) = preview.studio.take() {
+            preview.graveyard.push(studio.root);
         }
         preview.frame = None;
     }
@@ -298,10 +308,8 @@ fn update_preview(
     let rows = (wanted.len() as u32).div_ceil(columns).max(1);
     let stale = preview.grid.as_ref().is_some_and(|g| g.cells.len() != wanted.len() || g.cell_size != cell_size);
     if stale || (wanted.is_empty() && preview.grid.is_some()) {
-        if let Some(grid) = preview.grid.take()
-            && let Ok(mut entity) = commands.get_entity(grid.root)
-        {
-            entity.despawn();
+        if let Some(grid) = preview.grid.take() {
+            preview.graveyard.push(grid.root);
         }
         preview.thumbnails = None;
     }

@@ -16,6 +16,11 @@
 //! parametro riscrive solo l'uniform. Le istanze usano lo shader del genitore;
 //! con uno switch statico diverso hanno una variante loro.
 //!
+//! **Facet**: la passata dei materiali di Facet conosce solo `StandardMaterial`.
+//! Una primitiva con un `GraphMaterial` non entra in Facet (resta la mesh del
+//! glTF); se il materiale arriva dopo, la primitiva esce da Facet e si disegna
+//! con la sua mesh di ripiego. In tutti e due i casi il log lo dice.
+//!
 //! Finché i file non sono caricati la mesh tiene il materiale che aveva. Se
 //! il grafo ha errori, lo shader non compila o un file manca, la mesh prende
 //! il materiale d'errore (magenta) e l'errore va nel log, con il nodo che lo
@@ -401,7 +406,9 @@ struct Built {
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn build_graph_materials(
     mut commands: Commands,
-    entities: Query<(Entity, &GraphMaterial, Has<crate::facet::FacetMesh3d>)>,
+    entities: Query<(Entity, &GraphMaterial, Option<&crate::facet::FacetMesh3d>)>,
+    facet_assets: Res<Assets<crate::facet::FacetAsset>>,
+    mut meshes: ResMut<Assets<Mesh>>,
     assets: Res<AssetServer>,
     graphs: Res<Assets<MaterialGraphAsset>>,
     instances: Res<Assets<MaterialInstanceAsset>>,
@@ -437,10 +444,18 @@ fn build_graph_materials(
     let mut seen = Vec::new();
     for (entity, source, facet) in &entities {
         seen.push(entity);
-        if facet {
-            warn_once!(
-                "GraphMaterial on a Facet mesh: Facet draws StandardMaterial only, the mesh keeps its base material (see docs/material-graph.md)"
+        if let Some(facet) = facet {
+            // Facet disegna solo `StandardMaterial` (vedi docs/material-graph.md):
+            // la primitiva torna una mesh normale. L'originale non c'è più
+            // (Facet l'ha tolta dalla memoria): si usa la mesh di ripiego,
+            // meno dettagliata, finché la scena non si ricarica.
+            let Some(asset) = facet_assets.get(&facet.asset) else { continue };
+            warn!(
+                "GraphMaterial '{}' on a Facet mesh: Facet draws StandardMaterial only, so this mesh is now drawn as a regular mesh \
+                 (the low-detail fallback until the scene is reloaded; see docs/material-graph.md)",
+                source.material
             );
+            commands.entity(entity).remove::<crate::facet::FacetMesh3d>().insert(Mesh3d(meshes.add(asset.fallback_mesh(facet.mesh))));
             continue;
         }
         if built.get(&entity).is_some_and(|b| b.settled && b.generation == state.generation && &b.source == source) {
@@ -540,6 +555,11 @@ impl Resolver<'_> {
         if let Some(live) = self.state.live.get(path) {
             return Loaded::Ready(live.graph.clone());
         }
+        // Le chiavi delle anteprime non sono file: senza il grafo dal vivo
+        // (l'editor ha cambiato documento) si aspetta, non si cerca sul disco.
+        if path.starts_with(super::preview::PREVIEW_PREFIX) {
+            return Loaded::Pending;
+        }
         let handle = self.state.graphs.entry(path.to_owned()).or_insert_with(|| self.assets.load(path.to_owned())).clone();
         match self.graphs.get(&handle) {
             Some(asset) => Loaded::Ready(asset.0.clone()),
@@ -564,6 +584,10 @@ impl Resolver<'_> {
             let load = |instance_path: &str| -> Option<MaterialInstance> {
                 if let Some(instance) = live.get(instance_path) {
                     return Some(instance.clone());
+                }
+                if instance_path.starts_with(super::preview::PREVIEW_PREFIX) {
+                    pending.set(true);
+                    return None;
                 }
                 let handle = handles.borrow_mut().entry(instance_path.to_owned()).or_insert_with(|| self.assets.load(instance_path.to_owned())).clone();
                 match self.instances.get(&handle) {

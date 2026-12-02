@@ -17,10 +17,13 @@ mod audio_preview;
 mod cli;
 mod control;
 mod control_assets;
+mod control_material;
 mod game_process;
+mod help;
 mod i18n;
 mod icons;
 mod log;
+mod material;
 mod panels;
 mod preferences;
 mod project;
@@ -59,6 +62,7 @@ fn main() {
         Panels::init(cx);
         workspace::OutputDrawer::init(cx);
         workspace::CommandPaletteState::init(cx);
+        material::init(cx);
         // Controllo esterno per CLI e agenti AI (`oxide editor …`): attivo
         // anche mentre si sceglie il progetto.
         control::start(cx);
@@ -130,6 +134,10 @@ pub fn enter_project(path: &Path, game: Option<PathBuf>, cx: &mut App) -> Result
         }
     });
     if already_open {
+        // I documenti degli asset erano del progetto di prima.
+        if let Some(workspace) = Workspace::try_global(cx) {
+            workspace.update(cx, |workspace, cx| workspace.close_asset_documents(cx));
+        }
         session.update(cx, |session, cx| session.restart(cx));
     } else {
         open_workspace(cx).context("cannot open the editor window")?;

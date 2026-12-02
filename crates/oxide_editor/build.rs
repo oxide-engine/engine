@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn main() {
+    library_versions();
     let icon = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets").join("brand").join("oxide.ico");
     println!("cargo:rerun-if-changed={}", icon.display());
     println!("cargo:rerun-if-env-changed=OXIDE_RC");
@@ -78,4 +79,22 @@ fn find_rc() -> Option<PathBuf> {
         }
     }
     best.map(|(_, path)| path)
+}
+
+/// Le versioni di Bevy e GPUI per la finestra About, lette dal `Cargo.lock`
+/// del workspace (l'editor non dipende da Bevy: è il gioco a usarlo).
+fn library_versions() {
+    let lock = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("Cargo.lock");
+    println!("cargo:rerun-if-changed={}", lock.display());
+    let text = std::fs::read_to_string(&lock).unwrap_or_default();
+    let version_of = |name: &str| -> String {
+        let header = format!("name = \"{name}\"\nversion = \"");
+        text.replace("\r\n", "\n")
+            .split("[[package]]\n")
+            .find_map(|block| block.strip_prefix(&header).and_then(|rest| rest.split('"').next()).map(str::to_owned))
+            .unwrap_or_else(|| "?".to_owned())
+    };
+    println!("cargo:rustc-env=OXIDE_BEVY_VERSION={}", version_of("bevy"));
+    println!("cargo:rustc-env=OXIDE_GPUI_VERSION={}", version_of("gpui-pre"));
+    println!("cargo:rustc-env=OXIDE_GPUI_COMPONENT_VERSION={}", version_of("gpui-component"));
 }

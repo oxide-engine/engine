@@ -56,6 +56,8 @@ $assets = Join-Path $here '..\..\crates\oxide_editor\assets\brand'
 New-Item -ItemType Directory -Force $assets | Out-Null
 Copy-Item "$here\icon\oxide.ico" "$assets\oxide.ico"
 & $vc convert "$here\mark\oxide-mark-orange.svg" "$assets\mark.png" --ppi (72.0 * 128 / 512) | Out-Null
+# La scritta per la finestra About dell'editor (su fondo scuro). Il file si
+# genera più sotto con le altre scritte: si copia alla fine dello script.
 
 # Logo con la scritta, in tre impaginazioni e in ogni combinazione di colore e fondo.
 New-Item -ItemType Directory -Force "$here\wordmark" | Out-Null
@@ -81,3 +83,6 @@ foreach ($layout in 'horizontal', 'stacked', 'text') {
         if ($LASTEXITCODE) { throw "VectorCraft non ha generato $name" }
     }
 }
+
+# La scritta orizzontale chiara, per la finestra About dell'editor.
+Copy-Item "$here\wordmark\oxide-horizontal-orange-light.png" (Join-Path $assets 'wordmark.png')

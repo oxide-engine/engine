@@ -134,6 +134,12 @@ impl Document {
         Ok(())
     }
 
+    /// Torna al grafo dell'ultimo salvataggio, come una modifica annullabile.
+    pub fn revert(&mut self) {
+        let saved = self.saved.clone();
+        self.edit("Revert", |graph| *graph = saved);
+    }
+
     pub fn errors(&self) -> usize {
         self.validation.diagnostics.iter().filter(|d| d.severity == Severity::Error).count()
     }

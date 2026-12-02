@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>project-browser</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M20 11 C20 8.239 22.239 6 25 6 L39 6 C41.761 6 44 8.239 44 11 L44 18 L53 18 C56.866 18 60 21.134 60 25 L60 32 L4 32 L4 25 C4 21.134 7.134 18 11 18 L20 18 Z M25 11 L25 18 L39 18 L39 11 Z M4 51 L4 36 L60 36 L60 51 C60 54.866 56.866 58 53 58 L11 58 C7.134 58 4 54.866 4 51 Z" fill="#ffffff"/>
+  </g>
+</svg>

@@ -84,11 +84,6 @@ impl<T> Fields<T> {
         self.inputs.retain(|key, _| keep(key));
         self.bindings.retain(|key, _| keep(key));
     }
-
-    /// `true` se una delle caselle di testo ha il fuoco.
-    pub fn any_focused(&self, window: &Window, cx: &gpui::App) -> bool {
-        self.inputs.values().any(|(input, _)| input.focus_handle(cx).is_focused(window))
-    }
 }
 
 pub fn format_number(value: f64) -> String {
