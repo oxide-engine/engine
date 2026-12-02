@@ -99,6 +99,9 @@ pub(crate) struct FacetPipelines {
     clear: CachedComputePipelineId,
     raster: CachedRenderPipelineId,
     raster_software: CachedComputePipelineId,
+    /// Raster di sola profondità nelle shadow map: prospettico e ortografico
+    /// (senza ritaglio della profondità, come le cascate di Bevy).
+    pub(crate) shadow: [CachedRenderPipelineId; 2],
     cull_instances: CachedComputePipelineId,
     cull_post_instances: CachedComputePipelineId,
     cull_nodes: CachedComputePipelineId,
@@ -333,6 +336,24 @@ pub(crate) fn init_pipelines(
     commands.insert_resource(FacetPipelines {
         clear: compute("facet_clear", &clear_layout, &shader, "clear", 8),
         raster_software: compute("facet_raster_software", &raster_layout, &shader, "raster_software", 8),
+        shadow: [false, true].map(|unclipped| {
+            pipeline_cache.queue_render_pipeline(RenderPipelineDescriptor {
+                label: Some("facet_shadow".into()),
+                layout: vec![raster_layout.clone()],
+                immediate_size: 8,
+                vertex: VertexState { shader: shader.clone(), entry_point: Some("raster_vertex".into()), ..default() },
+                primitive: PrimitiveState { unclipped_depth: unclipped, ..default() },
+                depth_stencil: Some(DepthStencilState {
+                    format: bevy::pbr::CORE_3D_SHADOW_MAP_FORMAT,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(CompareFunction::GreaterEqual),
+                    stencil: StencilState::default(),
+                    bias: DepthBiasState::default(),
+                }),
+                fragment: None,
+                ..default()
+            })
+        }),
         cull_instances: cull("facet_cull_instances", "cull_instances"),
         cull_post_instances: cull("facet_cull_post_instances", "cull_post_instances"),
         cull_nodes: cull("facet_cull_nodes", "cull_nodes"),
@@ -654,7 +675,7 @@ struct GpuInstance {
     _pad: [u32; 3],
 }
 
-/// `Occlusion` in `cull.wesl` (96 byte).
+/// `Occlusion` in `cull.wesl` (112 byte).
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct GpuOcclusion {
@@ -663,7 +684,9 @@ struct GpuOcclusion {
     enabled: u32,
     pass_index: u32,
     levels: u32,
-    _pad: [u32; 3],
+    frustum_planes: u32,
+    _pad: [u32; 2],
+    lod_camera: [f32; 4],
 }
 
 /// Piramide di profondità di una vista: due texture che si alternano (quella
@@ -915,13 +938,16 @@ pub(crate) fn prepare_views(
         }
         let hzb = buffers.hzb.as_ref().unwrap();
         let clip_from_world = view.clip_from_view * view.world_from_view.to_matrix().inverse();
+        let lod_camera = lod_camera(view);
         let occlusion = |clip: Mat4, enabled: bool, pass_index: u32| GpuOcclusion {
             clip_from_world: clip.to_cols_array_2d(),
             viewport: size.as_vec2().to_array(),
             enabled: enabled as u32,
             pass_index,
             levels: hzb.levels,
-            _pad: [0; 3],
+            frustum_planes: 5,
+            _pad: [0; 2],
+            lod_camera,
         };
         let enabled = !no_occlusion.0 && !cpu_cut.0;
         let first = match buffers.previous_clip_from_world {
@@ -1401,7 +1427,7 @@ mod tests {
         assert!(super::ARGS_WORDS as u32 >= super::ARGS_POST_CLUSTERS + 4);
         assert_eq!(size_of::<super::GpuMeshInfo>(), 48);
         assert_eq!(size_of::<super::GpuInstance>(), 144);
-        assert_eq!(size_of::<super::GpuOcclusion>(), 96);
+        assert_eq!(size_of::<super::GpuOcclusion>(), 112);
     }
 }
 
@@ -1626,4 +1652,218 @@ fn resolve_gbuffer(
         pass.set_bind_group(1, bind_group, &[]);
         pass.draw(0..3, 0..1);
     }
+}
+
+/// Posizione della camera e scala del LOD (`0.5 · P[1][1] · altezza`).
+fn lod_camera(view: &ExtractedView) -> [f32; 4] {
+    let camera = view.world_from_view.translation();
+    let lod_scale = 0.5 * view.clip_from_view.y_axis.y * view.viewport.w as f32;
+    [camera.x, camera.y, camera.z, lod_scale]
+}
+
+// ---------------------------------------------------------------------------
+// Ombre: Facet nelle shadow map delle luci (M9).
+//
+// Per ogni vista luce di una camera: culling con il frustum della luce (senza
+// il piano vicino: chi sta dietro proietta comunque) e il LOD della camera,
+// tutto al raster hardware, poi raster di sola profondità nella shadow map.
+// Le viste luce si fanno una dopo l'altra, quindi condividono un solo gruppo
+// di buffer; gli argomenti iniziali si ricopiano prima di ogni luce.
+
+#[derive(Resource)]
+pub(crate) struct FacetShadowBuffers {
+    buffers: ViewBuffers,
+    initial_args: Buffer,
+    /// Piramide finta: le ombre non usano l'occlusione ma il layout la vuole.
+    dummy_hzb: TextureView,
+    /// Liste post finte: senza occlusione non si scrivono mai.
+    dummy_post: Buffer,
+}
+
+impl FacetShadowBuffers {
+    fn new(device: &RenderDevice) -> Self {
+        let dummy = device.create_texture(&TextureDescriptor {
+            label: Some("facet_shadow_dummy_hzb"),
+            size: Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::R32Float,
+            usage: TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        Self {
+            buffers: ViewBuffers::new(device),
+            initial_args: device.create_buffer_with_data(&BufferInitDescriptor {
+                label: Some("facet_shadow_initial_args"),
+                contents: bytemuck::cast_slice(&initial_args(None)),
+                usage: BufferUsages::COPY_SRC,
+            }),
+            dummy_hzb: dummy.create_view(&TextureViewDescriptor::default()),
+            dummy_post: device.create_buffer(&BufferDescriptor {
+                label: Some("facet_shadow_dummy_post"),
+                size: 16,
+                usage: BufferUsages::STORAGE,
+                mapped_at_creation: false,
+            }),
+        }
+    }
+}
+
+/// Bind group delle ombre di una camera (culling e raster nelle shadow map).
+#[derive(Component)]
+pub(crate) struct FacetShadowBindGroups {
+    cull: BindGroup,
+    raster: BindGroup,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn prepare_shadow_bind_groups(
+    mut commands: Commands,
+    views: Query<(Entity, &ExtractedView, &FacetViewResources)>,
+    gpu: Res<FacetGpuMeshes>,
+    shadow: Option<Res<FacetShadowBuffers>>,
+    pipelines: Option<Res<FacetPipelines>>,
+    pipeline_cache: Res<PipelineCache>,
+    view_uniforms: Res<ViewUniforms>,
+    device: Res<RenderDevice>,
+    mut created: Local<bool>,
+) {
+    let Some(shadow) = shadow else {
+        if !*created {
+            *created = true;
+            commands.insert_resource(FacetShadowBuffers::new(&device));
+        }
+        return;
+    };
+    let (Some(pipelines), Some(mesh), Some(view_binding)) =
+        (pipelines, gpu.buffers.as_ref(), view_uniforms.uniforms.binding())
+    else {
+        return;
+    };
+    let b = &shadow.buffers;
+    for (entity, view, res) in &views {
+        let occlusion = device.create_buffer_with_data(&BufferInitDescriptor {
+            label: Some("facet_shadow_occlusion"),
+            contents: bytemuck::bytes_of(&GpuOcclusion {
+                clip_from_world: Mat4::IDENTITY.to_cols_array_2d(),
+                viewport: [1.0, 1.0],
+                enabled: 0,
+                pass_index: 1,
+                levels: 1,
+                frustum_planes: 4,
+                _pad: [0; 2],
+                lod_camera: lod_camera(view),
+            }),
+            usage: BufferUsages::STORAGE,
+        });
+        let cull = device.create_bind_group(
+            "facet_shadow_cull",
+            &pipeline_cache.get_bind_group_layout(&pipelines.cull_layout),
+            &BindGroupEntries::with_indices((
+                (0, mesh.pages.as_entire_binding()),
+                (2, res.instances.as_entire_binding()),
+                (3, mesh.mesh_info.as_entire_binding()),
+                (5, view_binding.clone()),
+                (8, mesh.nodes.as_entire_binding()),
+                (9, mesh.page_table.as_entire_binding()),
+                (10, mesh.group_bits.as_entire_binding()),
+                (11, b.queue_a.as_entire_binding()),
+                (12, b.queue_b.as_entire_binding()),
+                (13, b.leaves.as_entire_binding()),
+                (14, b.visible.as_entire_binding()),
+                (15, b.args[0].as_entire_binding()),
+                (20, mesh.zero_args.as_entire_binding()),
+                (21, &shadow.dummy_hzb),
+                (22, occlusion.as_entire_binding()),
+                (23, shadow.dummy_post.as_entire_binding()),
+                (24, shadow.dummy_post.as_entire_binding()),
+                (25, shadow.dummy_post.as_entire_binding()),
+                (27, mesh.requests.as_entire_binding()),
+                (28, mesh.page_usage.as_entire_binding()),
+            )),
+        );
+        let raster = device.create_bind_group(
+            "facet_shadow_raster",
+            &pipeline_cache.get_bind_group_layout(&pipelines.raster_layout),
+            &BindGroupEntries::with_indices((
+                (0, mesh.pages.as_entire_binding()),
+                (1, b.visible.as_entire_binding()),
+                (2, res.instances.as_entire_binding()),
+                (3, mesh.mesh_info.as_entire_binding()),
+                (4, &res.visbuffer.default_view),
+                (5, view_binding.clone()),
+                (16, b.args[0].as_entire_binding()),
+                (17, &res.overdraw.default_view),
+                (20, mesh.zero_args.as_entire_binding()),
+            )),
+        );
+        commands.entity(entity).insert(FacetShadowBindGroups { cull, raster });
+    }
+}
+
+/// Facet nelle shadow map delle luci di questa camera.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn shadow_pass(
+    view: ViewQuery<(&bevy::pbr::ViewLightEntities, &FacetViewResources, &FacetShadowBindGroups)>,
+    lights: Query<(&bevy::pbr::ShadowView, &ExtractedView, &ViewUniformOffset)>,
+    pipelines: Option<Res<FacetPipelines>>,
+    pipeline_cache: Res<PipelineCache>,
+    gpu: Res<FacetGpuMeshes>,
+    shadow: Option<Res<FacetShadowBuffers>>,
+    mut ctx: RenderContext,
+) {
+    let (view_lights, res, groups) = view.into_inner();
+    let (Some(pipelines), Some(shadow)) = (pipelines, shadow) else { return };
+    let Some(p) = Pipelines::get(&pipelines, &pipeline_cache, res.format) else { return };
+    let (Some(perspective), Some(orthographic)) = (
+        pipeline_cache.get_render_pipeline(pipelines.shadow[0]),
+        pipeline_cache.get_render_pipeline(pipelines.shadow[1]),
+    ) else {
+        return;
+    };
+    let b = &shadow.buffers;
+    let levels = gpu.depth.min(MAX_LEVELS);
+    let args_bytes = ARGS_WORDS as u64 * 4;
+    let sync = |ctx: &mut RenderContext| {
+        ctx.command_encoder().copy_buffer_to_buffer(&b.args[0], 0, &b.indirect[0], 0, None);
+    };
+    ctx.command_encoder().push_debug_group("facet_shadows");
+    for &light in &view_lights.lights {
+        let Ok((shadow_view, light_view, offset)) = lights.get(light) else { continue };
+        let offset = offset.offset;
+        ctx.command_encoder().copy_buffer_to_buffer(&shadow.initial_args, 0, &b.args[0], 0, Some(args_bytes));
+        let g = &groups.cull;
+        cull_dispatch(&mut ctx, g, offset, p.cull_instances, [0, res.instance_count], |pass| {
+            pass.dispatch_workgroups(res.instance_count.div_ceil(64), 1, 1);
+        });
+        for level in 0..levels {
+            sync(&mut ctx);
+            cull_dispatch(&mut ctx, g, offset, p.cull_nodes, [level, 0], |pass| {
+                pass.dispatch_workgroups_indirect(&b.indirect[0], level as u64 * 16);
+            });
+        }
+        sync(&mut ctx);
+        // Tutto al raster hardware (2): niente visibility buffer nelle ombre.
+        cull_dispatch(&mut ctx, g, offset, p.cull_clusters, [0, 2], |pass| {
+            pass.dispatch_workgroups_indirect(&b.indirect[0], ARGS_LEAVES as u64 * 4);
+            pass.set_pipeline(p.cull_finish);
+            pass.dispatch_workgroups(1, 1, 1);
+        });
+        sync(&mut ctx);
+        let orthographic_view = light_view.clip_from_view.w_axis.w == 1.0;
+        let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
+            label: Some("facet_shadow"),
+            color_attachments: &[],
+            depth_stencil_attachment: Some(shadow_view.depth_attachment.get_attachment(StoreOp::Store)),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_render_pipeline(if orthographic_view { orthographic } else { perspective });
+        pass.set_immediates(0, bytemuck::bytes_of(&[0u32, 0u32]));
+        pass.set_bind_group(0, &groups.raster, &[offset]);
+        pass.draw_indirect(&b.indirect[0], ARGS_DRAW as u64 * 4);
+    }
+    ctx.command_encoder().pop_debug_group();
 }

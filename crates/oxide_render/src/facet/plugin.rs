@@ -183,6 +183,7 @@ impl Plugin for FacetPlugin {
                         .after(prepare_view_targets),
                     render::prepare_bind_groups.in_set(RenderSystems::PrepareBindGroups),
                     material::prepare_material_bind_groups.in_set(RenderSystems::PrepareBindGroups),
+                    render::prepare_shadow_bind_groups.in_set(RenderSystems::PrepareBindGroups),
                     render::prepare_readbacks.in_set(RenderSystems::PrepareResources),
                     render::read_counters.in_set(RenderSystems::Cleanup),
                 ),
@@ -190,6 +191,10 @@ impl Plugin for FacetPlugin {
             .add_systems(
                 Core3d,
                 (
+                    // Ombre: nelle shadow map dopo quelle di Bevy, prima delle luci.
+                    render::shadow_pass
+                        .after(bevy::pbr::per_view_shadow_pass::<{ bevy::pbr::EARLY_SHADOW_PASS }>)
+                        .before(Core3dSystems::MainPass),
                     // Viste deferred: G-buffer nel prepass, prima della luce.
                     render::main_pass::<true>.after(late_deferred_prepass).in_set(Core3dSystems::Prepass),
                     // Viste forward e viste di debug: dopo la passata opaca.
