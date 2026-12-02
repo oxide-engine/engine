@@ -98,6 +98,10 @@ pub struct RadianceCache {
     lighting_key: u64,
     enabled: bool,
     reset: bool,
+    /// L'update del frame non è partito (pipeline non pronte, gather saltato):
+    /// il frame dopo la cache riparte da zero, perché le clipmap del frame
+    /// precedente non sono quelle con cui la GPU ha lavorato.
+    skipped: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Resource)]
@@ -386,6 +390,7 @@ impl RadianceCache {
             lighting_key: 0,
             enabled: false,
             reset: true,
+            skipped: std::sync::atomic::AtomicBool::new(false),
         }
     }
 }
@@ -426,7 +431,8 @@ fn prepare_radiance_cache(
         let origin = view.world_from_view.translation();
         let clipmaps: [Vec4; CLIPMAPS] = std::array::from_fn(|level| clipmap_corner(origin, level).extend(cell_size(level)));
         // Spenta: niente update; alla riaccensione riparte da zero.
-        cache.reset = cache.previous.is_none() || cache.lighting_key != key || !cache.enabled;
+        let skipped = cache.skipped.swap(false, std::sync::atomic::Ordering::Relaxed);
+        cache.reset = cache.previous.is_none() || cache.lighting_key != key || !cache.enabled || skipped;
         cache.enabled = enabled;
         cache.lighting_key = key;
         cache.frame += 1;
@@ -445,6 +451,8 @@ fn prepare_radiance_cache(
             sky: lights.as_ref().map(|l| l.sky).unwrap_or_default(),
         };
         queue.write_buffer(&cache.params, 0, bytemuck::bytes_of(&params));
+        // Torna falso solo se l'update di questo frame parte davvero.
+        cache.skipped.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -568,6 +576,7 @@ impl RadianceCachePipelines {
         else {
             return false;
         };
+        cache.skipped.store(false, std::sync::atomic::Ordering::Relaxed);
         let groups = |count: u32| count.div_ceil(64);
         pass.set_bind_group(0, &update.update, &[]);
         let run = |pass: &mut ComputePass, pipeline: &ComputePipeline, count: u32| {
