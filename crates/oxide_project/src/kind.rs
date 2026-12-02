@@ -16,6 +16,9 @@ pub enum AssetKind {
     /// Shader WESL o WGSL (materiali custom): copiato così com'è, e ricaricato
     /// a caldo dal gioco quando cambia.
     Shader,
+    /// Effetto di particelle (`.oxfx`, RON): copiato così com'è, ricaricato a
+    /// caldo dal gioco quando cambia.
+    Effect,
 }
 
 impl AssetKind {
@@ -28,6 +31,7 @@ impl AssetKind {
             "png" | "jpg" | "jpeg" => Self::Texture,
             "hdr" | "exr" | "ktx2" => Self::HdrTexture,
             "wesl" | "wgsl" => Self::Shader,
+            "oxfx" => Self::Effect,
             _ => return None,
         })
     }

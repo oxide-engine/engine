@@ -15,6 +15,9 @@ const FILES: &[(&str, &str)] = &[
     ("src/main.rs", include_str!("../../../templates/game/src/main.rs")),
     ("src/rotator.rs", include_str!("../../../templates/game/src/rotator.rs")),
     ("Content/shaders/pulse.wesl", include_str!("../../../templates/game/Content/shaders/pulse.wesl")),
+    ("Content/effects/fire.oxfx", include_str!("../../../templates/game/Content/effects/fire.oxfx")),
+    ("Content/effects/smoke.oxfx", include_str!("../../../templates/game/Content/effects/smoke.oxfx")),
+    ("Content/effects/sparks.oxfx", include_str!("../../../templates/game/Content/effects/sparks.oxfx")),
 ];
 
 #[derive(Debug, Clone)]
