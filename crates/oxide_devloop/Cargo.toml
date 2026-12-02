@@ -12,6 +12,7 @@ path = "src/bin/oxide-dev.rs"
 
 [dependencies]
 oxide_protocol.workspace = true
+oxide_project.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true

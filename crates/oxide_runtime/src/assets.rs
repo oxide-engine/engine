@@ -12,7 +12,7 @@
 //! distribuito dall'archivio `<eseguibile>.oxpak` accanto all'eseguibile.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 use bevy::asset::io::{
     AssetReader, AssetReaderError, AssetSourceBuilder, AssetSourceId, PathStream, Reader,
@@ -48,8 +48,9 @@ pub struct ProjectAssetsPlugin {
 /// Da dove arrivano i byte. L'interfaccia verso Bevy è la stessa.
 #[derive(Clone)]
 enum Backend {
-    /// Sviluppo: blob in `.oxide/imported` elencati nel manifest.
-    Loose { imported: PathBuf, manifest: Arc<Manifest> },
+    /// Sviluppo: blob in `.oxide/imported` elencati nel manifest. Il manifest
+    /// si rilegge dopo un reimport ([`ProjectAssets::reload_manifest`]).
+    Loose { imported: PathBuf, manifest: Arc<RwLock<Manifest>> },
     /// Gioco distribuito: intervalli dentro l'archivio `.oxpak`.
     Pack(Arc<PackReader>),
 }
@@ -62,7 +63,7 @@ impl ProjectAssetsPlugin {
         let manifest = Manifest::read(&imported.join(MANIFEST_FILE))?;
         Ok(Self {
             content: Some(project.content_dir()),
-            backend: Backend::Loose { imported, manifest: Arc::new(manifest) },
+            backend: Backend::Loose { imported, manifest: Arc::new(RwLock::new(manifest)) },
         })
     }
 
@@ -105,6 +106,18 @@ impl ProjectAssetsPlugin {
         Self::open(&std::env::current_dir()?)
     }
 
+    /// Solo se il progetto è indicato in modo esplicito: `--oxide-pack`,
+    /// `--oxide-project`, `OXIDE_PROJECT` (l'editor lo imposta) o l'archivio
+    /// accanto all'eseguibile. `OxidePlugins` lo usa per attivare da solo gli
+    /// asset del progetto senza toccare i giochi che caricano da `assets/`.
+    pub fn from_explicit_env() -> Option<anyhow::Result<Self>> {
+        let args: Vec<String> = std::env::args().collect();
+        let explicit = args.iter().any(|a| a == PACK_ARG || a == PROJECT_ARG)
+            || std::env::var_os("OXIDE_PROJECT").is_some()
+            || std::env::current_exe().is_ok_and(|exe| exe.with_extension("oxpak").is_file());
+        explicit.then(Self::from_env)
+    }
+
     /// Cartella delle sorgenti, solo in sviluppo: serve per confronti con il
     /// caricamento non processato.
     pub fn content_dir(&self) -> Option<&Path> {
@@ -124,6 +137,78 @@ impl Plugin for ProjectAssetsPlugin {
             AssetSourceId::Default,
             AssetSourceBuilder::new(move || Box::new(ManifestReader { backend: backend.clone() })),
         );
+        app.insert_resource(ProjectAssets { backend: self.backend.clone(), versions: Default::default() });
+    }
+}
+
+/// Mette `plugin` al posto del `ProjectAssetsPlugin` che `OxidePlugins` può
+/// aver aggiunto da solo (senza l'avviso di Bevy sui plugin sostituiti); con
+/// `None` lo toglie, per caricare dalle sorgenti.
+pub fn use_project_assets(
+    group: bevy::app::PluginGroupBuilder,
+    plugin: Option<ProjectAssetsPlugin>,
+) -> bevy::app::PluginGroupBuilder {
+    let group = if group.contains::<ProjectAssetsPlugin>() { group.disable::<ProjectAssetsPlugin>() } else { group };
+    match plugin {
+        Some(plugin) => group.add_before::<AssetPlugin>(plugin),
+        None => group,
+    }
+}
+
+/// Gli asset del progetto visti dai sistemi del gioco (per la ricarica dopo
+/// un reimport). Esiste solo se c'è [`ProjectAssetsPlugin`].
+#[derive(Resource, Clone)]
+pub struct ProjectAssets {
+    backend: Backend,
+    /// Versione di ogni glTF ricaricato: le istanze lo caricano da
+    /// `@<versione>/<percorso>`, un percorso nuovo per l'`AssetServer`, così
+    /// glTF, buffer e texture (relative al glTF) arrivano freschi e non dalla
+    /// cache. Il lettore toglie il prefisso.
+    versions: Arc<RwLock<std::collections::HashMap<String, u64>>>,
+}
+
+/// `@3/props/sedia.gltf` → `props/sedia.gltf`.
+pub fn strip_version(path: &str) -> &str {
+    path.strip_prefix('@')
+        .and_then(|rest| rest.split_once('/'))
+        .filter(|(version, _)| !version.is_empty() && version.bytes().all(|b| b.is_ascii_digit()))
+        .map_or(path, |(_, rest)| rest)
+}
+
+impl ProjectAssets {
+    /// Rilegge `manifest.json` dopo un reimport. `false` per un archivio
+    /// `.oxpak`, che non cambia.
+    pub fn reload_manifest(&self) -> anyhow::Result<bool> {
+        match &self.backend {
+            Backend::Loose { imported, manifest } => {
+                let fresh = Manifest::read(&imported.join(MANIFEST_FILE))?;
+                *manifest.write().unwrap() = fresh;
+                Ok(true)
+            }
+            Backend::Pack(_) => Ok(false),
+        }
+    }
+
+    /// Il percorso da cui caricare `logical` adesso: con la versione, se è
+    /// stato ricaricato.
+    pub fn versioned(&self, logical: &str) -> String {
+        match self.versions.read().unwrap().get(logical) {
+            Some(version) => format!("@{version}/{logical}"),
+            None => logical.to_owned(),
+        }
+    }
+
+    /// Una versione nuova per `logical`: il prossimo caricamento lo rilegge da disco.
+    pub fn bump(&self, logical: &str) {
+        *self.versions.write().unwrap().entry(logical.to_owned()).or_default() += 1;
+    }
+
+    /// `true` se il percorso logico è fra gli asset del progetto.
+    pub fn contains(&self, logical: &str) -> bool {
+        match &self.backend {
+            Backend::Loose { manifest, .. } => manifest.read().unwrap().get(logical).is_some(),
+            Backend::Pack(pack) => pack.get(logical).is_some(),
+        }
     }
 }
 
@@ -135,7 +220,7 @@ struct ManifestReader {
 
 impl ManifestReader {
     fn logical(path: &Path) -> String {
-        path.to_string_lossy().replace('\\', "/")
+        strip_version(&path.to_string_lossy().replace('\\', "/")).to_owned()
     }
 
     fn bytes(&self, path: &Path) -> Result<Vec<u8>, AssetReaderError> {
@@ -144,8 +229,8 @@ impl ManifestReader {
         let io = |error: std::io::Error| AssetReaderError::Io(Arc::new(error));
         match &self.backend {
             Backend::Loose { imported, manifest } => {
-                let entry = manifest.get(&logical).ok_or_else(not_found)?;
-                std::fs::read(imported.join(&entry.blob)).map_err(io)
+                let blob = manifest.read().unwrap().get(&logical).ok_or_else(not_found)?.blob.clone();
+                std::fs::read(imported.join(blob)).map_err(io)
             }
             Backend::Pack(pack) => pack.read(pack.get(&logical).ok_or_else(not_found)?).map_err(io),
         }
@@ -171,5 +256,18 @@ impl AssetReader for ManifestReader {
 
     async fn is_directory<'a>(&'a self, _path: &'a Path) -> Result<bool, AssetReaderError> {
         Ok(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn versions_are_stripped() {
+        assert_eq!(strip_version("@3/props/sedia.gltf"), "props/sedia.gltf");
+        assert_eq!(strip_version("props/sedia.gltf"), "props/sedia.gltf");
+        assert_eq!(strip_version("@x/props/a.gltf"), "@x/props/a.gltf");
+        assert_eq!(strip_version("@/a.gltf"), "@/a.gltf");
     }
 }

@@ -1,0 +1,486 @@
+//! La parte della control API che funziona anche senza le finestre
+//! dell'editor (mentre si vede il Project Browser): stato generale,
+//! catture, uscita, progetti (`project.*`) e Content Browser (`content.*`).
+
+use crate::control::{Step, client, short_status};
+use crate::i18n::tr;
+use crate::project::{self, OpenProject, ProjectState};
+use crate::project_browser;
+use crate::session::Session;
+use crate::undo::{Command, Group};
+use crate::win32;
+use crate::workspace::Workspace;
+use anyhow::{Context as _, Result, bail};
+use gpui::App;
+use oxide_protocol::editing::{SerializedEntities, SpawnAsset};
+use oxide_protocol::editor_control::{CONTROL_VERSION, methods};
+use oxide_project::{AssetRecord, GltfSettings, TextureRole, TextureSettings};
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::time::Duration;
+
+/// `Some` se il metodo è di questo modulo.
+pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Step>> {
+    let done = |value: Value| Some(Ok(Step::Done(value)));
+    let result = match method {
+        methods::HELP => {
+            return done(json!({
+                "control_version": CONTROL_VERSION,
+                "methods": methods::ALL.iter().map(|(name, params)| json!({ "method": name, "params": params })).collect::<Vec<_>>(),
+            }));
+        }
+        methods::STATUS => {
+            let mut status = short_status(cx);
+            status["project"] = project_status(cx);
+            status["project_browser"] = json!(project_browser::window(cx).is_some() && Workspace::try_global(cx).is_none());
+            return done(status);
+        }
+        methods::SCREENSHOT => screenshot(params, cx),
+        methods::QUIT => {
+            if let Some(workspace) = Workspace::try_global(cx) {
+                workspace.update(cx, |workspace, cx| workspace.save_now(cx));
+            }
+            // Si chiude dopo aver risposto.
+            cx.spawn(async move |cx| {
+                cx.background_executor().timer(Duration::from_millis(200)).await;
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+            return done(json!("quitting"));
+        }
+
+        methods::PROJECT_STATUS => Ok(Step::Done(project_status(cx))),
+        methods::PROJECT_RECENT => Ok(Step::Done(json!(
+            crate::settings::Settings::global(cx)
+                .recent_projects
+                .iter()
+                .map(|recent| json!({
+                    "name": recent.name,
+                    "path": recent.path,
+                    "opened": recent.opened,
+                    "exists": recent.path.join(oxide_project::project::PROJECT_FILE).is_file(),
+                }))
+                .collect::<Vec<_>>()
+        ))),
+        methods::PROJECT_OPEN => (|| {
+            let path = PathBuf::from(str_param(params, "path")?);
+            let game = params.get("game").and_then(Value::as_str).map(PathBuf::from);
+            crate::enter_project(&path, game, cx)?;
+            Ok(Step::Done(project_status(cx)))
+        })(),
+        methods::PROJECT_NEW => (|| {
+            let name = str_param(params, "name")?.to_owned();
+            let location = params
+                .get("location")
+                .and_then(Value::as_str)
+                .map(PathBuf::from)
+                .unwrap_or_else(project_browser::default_location);
+            let root = project_browser::create_project(&location, &name)?;
+            crate::enter_project(&root, None, cx)?;
+            Ok(Step::Done(project_status(cx)))
+        })(),
+        methods::PROJECT_BROWSER => {
+            project_browser::open(cx);
+            Ok(Step::Done(json!("open")))
+        }
+
+        methods::CONTENT_LIST => (|| {
+            let folder = params.get("folder").and_then(Value::as_str).unwrap_or("").trim_matches('/').to_owned();
+            let recursive = params.get("recursive").and_then(Value::as_bool).unwrap_or(false);
+            let kind = kind_param(params)?;
+            let state = ProjectState::global(cx);
+            let (records, subfolders) = {
+                let s = state.read(cx);
+                let open = open_project(s.current.as_ref())?;
+                let records: Vec<AssetRecord> = open.assets(&folder, recursive, "", kind).into_iter().cloned().collect();
+                (records, open.subfolders(&folder))
+            };
+            Ok(Step::Done(json!({
+                "folder": folder,
+                "folders": subfolders,
+                "assets": assets_json(&records, cx),
+            })))
+        })(),
+        methods::CONTENT_SEARCH => (|| {
+            let text = str_param(params, "text")?.to_owned();
+            let kind = kind_param(params)?;
+            let state = ProjectState::global(cx);
+            let records: Vec<AssetRecord> = {
+                let s = state.read(cx);
+                open_project(s.current.as_ref())?.assets("", true, &text, kind).into_iter().cloned().collect()
+            };
+            Ok(Step::Done(json!({ "text": text, "assets": assets_json(&records, cx) })))
+        })(),
+        methods::CONTENT_INFO => (|| {
+            let path = str_param(params, "path")?;
+            let state = ProjectState::global(cx);
+            let thumbnail = state.update(cx, |state, _| state.thumbnail(path));
+            let s = state.read(cx);
+            let open = open_project(s.current.as_ref())?;
+            let record = open.record(path).with_context(|| format!("no asset {path:?} in Content"))?;
+            Ok(Step::Done(info_json(open, record, thumbnail)))
+        })(),
+        methods::CONTENT_BROWSE => (|| {
+            let state = ProjectState::global(cx);
+            let kind = match params.get("kind") {
+                Some(Value::Null) => Some(None),
+                Some(_) => Some(kind_param(params)?),
+                None => None,
+            };
+            state.update(cx, |state, cx| {
+                if let Some(folder) = params.get("folder").and_then(Value::as_str) {
+                    state.folder = folder.trim_matches('/').to_owned();
+                }
+                if let Some(search) = params.get("search").and_then(Value::as_str) {
+                    state.search = search.to_owned();
+                }
+                if let Some(kind) = kind {
+                    state.kind_filter = kind;
+                }
+                match params.get("select") {
+                    Some(Value::String(path)) => state.selected = Some(path.clone()),
+                    Some(Value::Null) => state.selected = None,
+                    _ => {}
+                }
+                cx.notify();
+            });
+            let s = state.read(cx);
+            Ok(Step::Done(json!({
+                "folder": s.folder,
+                "search": s.search,
+                "kind": s.kind_filter.map(project::kind_key),
+                "selected": s.selected,
+                "visible": s.visible_assets().len(),
+            })))
+        })(),
+        methods::CONTENT_IMPORT => (|| {
+            let state = ProjectState::global(cx);
+            open_project(state.read(cx).current.as_ref())?;
+            state.update(cx, |state, cx| state.import_all(tr("control API").to_string(), cx));
+            Ok(Step::Done(json!("importing: poll project.status until busy is null")))
+        })(),
+        methods::CONTENT_REIMPORT => (|| {
+            let paths: Vec<String> = match (params.get("path").and_then(Value::as_str), params.get("paths")) {
+                (Some(path), _) => vec![path.to_owned()],
+                (None, Some(Value::Array(items))) => {
+                    items.iter().map(|item| item.as_str().map(str::to_owned).context("paths must be strings")).collect::<Result<_>>()?
+                }
+                _ => bail!("missing \"path\" or \"paths\""),
+            };
+            let state = ProjectState::global(cx);
+            {
+                let s = state.read(cx);
+                let open = open_project(s.current.as_ref())?;
+                for path in &paths {
+                    open.record(path).with_context(|| format!("no asset {path:?} in Content"))?;
+                }
+            }
+            state.update(cx, |state, cx| state.reimport(paths.clone(), cx));
+            Ok(Step::Done(json!({ "reimporting": paths })))
+        })(),
+        methods::CONTENT_SETTINGS => content_settings(params, cx),
+        methods::CONTENT_PROJECT_SETTINGS => (|| {
+            let quality = match params.get("quality") {
+                Some(Value::String(name)) => {
+                    oxide_import::import::parse_quality(name)?;
+                    Some(Some(name.clone()))
+                }
+                Some(Value::Null) => Some(None),
+                Some(_) => bail!("quality must be a string"),
+                None => None,
+            };
+            let max_size = optional_u32(params, "max_texture_size")?;
+            let lights = optional_u32(params, "max_point_lights")?;
+            let state = ProjectState::global(cx);
+            state.update(cx, |state, cx| {
+                state.update_project_import(
+                    move |import| {
+                        if let Some(quality) = quality {
+                            import.quality = quality;
+                        }
+                        if let Some(max_size) = max_size {
+                            import.max_texture_size = max_size;
+                        }
+                        if let Some(lights) = lights {
+                            import.max_point_lights = lights;
+                        }
+                    },
+                    cx,
+                )
+            })?;
+            let s = state.read(cx);
+            let import = &open_project(s.current.as_ref())?.project.config.import;
+            Ok(Step::Done(json!({
+                "quality": import.quality,
+                "max_texture_size": import.max_texture_size,
+                "max_point_lights": import.max_point_lights,
+            })))
+        })(),
+        methods::CONTENT_THUMBNAIL => (|| {
+            let path = str_param(params, "path")?;
+            let state = ProjectState::global(cx);
+            let thumbnail = state.update(cx, |state, _| state.thumbnail(path));
+            let pending = state.read(cx).thumbnails.pending();
+            Ok(Step::Done(json!({ "path": path, "thumbnail": thumbnail, "pending": pending })))
+        })(),
+        methods::CONTENT_SPAWN => content_spawn(params, cx),
+        _ => return None,
+    };
+    Some(result)
+}
+
+fn open_project(open: Option<&OpenProject>) -> Result<&OpenProject> {
+    open.context("no project is open: use project.open or project.new")
+}
+
+fn str_param<'a>(params: &'a Value, key: &str) -> Result<&'a str> {
+    params.get(key).and_then(Value::as_str).with_context(|| format!("missing string parameter {key:?}"))
+}
+
+fn kind_param(params: &Value) -> Result<Option<oxide_project::AssetKind>> {
+    match params.get("kind").and_then(Value::as_str) {
+        Some(key) => Ok(Some(project::parse_kind(key).with_context(|| format!("unknown kind {key:?}: gltf, texture, hdr, buffer"))?)),
+        None => Ok(None),
+    }
+}
+
+/// `None` se manca, `Some(None)` per `null`, `Some(Some(n))` per un numero.
+fn optional_u32(params: &Value, key: &str) -> Result<Option<Option<u32>>> {
+    match params.get(key) {
+        None => Ok(None),
+        Some(Value::Null) => Ok(Some(None)),
+        Some(value) => Ok(Some(Some(value.as_u64().with_context(|| format!("{key} must be a number or null"))? as u32))),
+    }
+}
+
+fn optional_bool(params: &Value, key: &str) -> Result<Option<Option<bool>>> {
+    match params.get(key) {
+        None => Ok(None),
+        Some(Value::Null) => Ok(Some(None)),
+        Some(value) => Ok(Some(Some(value.as_bool().with_context(|| format!("{key} must be true, false or null"))?))),
+    }
+}
+
+pub fn project_status(cx: &App) -> Value {
+    let state = ProjectState::global(cx);
+    let s = state.read(cx);
+    let Some(open) = &s.current else { return Value::Null };
+    let last = open.last_import.as_ref().map(|last| {
+        json!({
+            "reason": last.reason,
+            "seconds": last.seconds,
+            "changed": last.changed,
+            "textures_processed": last.textures_processed,
+            "textures_cached": last.textures_cached,
+            "gltf_processed": last.gltf_processed,
+            "lights_merged": last.lights_merged.iter().map(|(path, merge)| json!({
+                "path": path, "before": merge.before, "after": merge.after, "cell": merge.cell,
+            })).collect::<Vec<_>>(),
+            "warnings": last.warnings,
+        })
+    });
+    json!({
+        "name": open.project.name(),
+        "root": open.project.root,
+        "content": open.content_dir(),
+        "game_dir": match &open.game_dir { Ok(dir) => json!(dir), Err(_) => Value::Null },
+        "game_dir_error": open.game_dir.as_ref().err(),
+        "assets": open.db.assets.len(),
+        "imported": open.imported,
+        "busy": s.busy.as_ref().map(|(reason, started)| json!({ "reason": reason, "seconds": started.elapsed().as_secs_f64() })),
+        "last_import": last,
+        "thumbnails_pending": s.thumbnails.pending(),
+        "thumbnails_generated": s.thumbnails.generated,
+    })
+}
+
+fn assets_json(records: &[AssetRecord], cx: &mut App) -> Vec<Value> {
+    let state = ProjectState::global(cx);
+    let thumbnails: Vec<Option<PathBuf>> = state.update(cx, |state, _| records.iter().map(|record| state.thumbnail(&record.path)).collect());
+    records
+        .iter()
+        .zip(thumbnails)
+        .map(|(record, thumbnail)| {
+            json!({
+                "path": record.path,
+                "kind": project::kind_key(record.kind),
+                "size": record.size,
+                "guid": record.guid,
+                "thumbnail": thumbnail,
+            })
+        })
+        .collect()
+}
+
+fn info_json(open: &OpenProject, record: &AssetRecord, thumbnail: Option<PathBuf>) -> Value {
+    let uses: Vec<String> = record.dependencies.iter().filter_map(|guid| open.db.get(*guid).map(|dep| dep.path.clone())).collect();
+    json!({
+        "path": record.path,
+        "kind": project::kind_key(record.kind),
+        "size": record.size,
+        "guid": record.guid,
+        "hash": record.hash,
+        "thumbnail": thumbnail,
+        "outputs": open.outputs(record).into_iter().map(|(path, size)| json!({ "path": path, "size": size })).collect::<Vec<_>>(),
+        "uses": uses,
+        "used_by": open.used_by(record),
+        "missing": record.missing,
+        "settings": {
+            "texture": record.texture,
+            "gltf": record.gltf,
+        },
+        "detected_role": open.roles.get(&record.guid).map(|role| role.key()),
+        "lights_merged": open.last_import.as_ref().and_then(|last| last.lights_merged.iter().find(|(path, _)| *path == record.path)).map(|(_, merge)| json!({
+            "before": merge.before, "after": merge.after, "cell": merge.cell,
+        })),
+    })
+}
+
+fn content_settings(params: &Value, cx: &mut App) -> Result<Step> {
+    let path = str_param(params, "path")?.to_owned();
+    let role = match params.get("role") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(Value::String(key)) if key == "auto" => Some(None),
+        Some(Value::String(key)) => Some(Some(
+            TextureRole::from_key(key).with_context(|| format!("unknown role {key:?}: auto, color, color_alpha, normal, linear"))?,
+        )),
+        Some(_) => bail!("role must be a string"),
+    };
+    let max_size = optional_u32(params, "max_size")?;
+    let merge = optional_bool(params, "merge_point_lights")?;
+    let lights = optional_u32(params, "max_point_lights")?;
+    let state = ProjectState::global(cx);
+    let kind = {
+        let s = state.read(cx);
+        open_project(s.current.as_ref())?.record(&path).with_context(|| format!("no asset {path:?} in Content"))?.kind
+    };
+    let texture_change = role.is_some() || max_size.is_some();
+    let gltf_change = merge.is_some() || lights.is_some();
+    if texture_change && kind != oxide_project::AssetKind::Texture {
+        bail!("role and max_size apply to textures only");
+    }
+    if gltf_change && kind != oxide_project::AssetKind::Gltf {
+        bail!("merge_point_lights and max_point_lights apply to glTF files only");
+    }
+    state.update(cx, |state, cx| {
+        state.update_settings(
+            &path,
+            move |meta| {
+                if texture_change {
+                    let texture = meta.texture.get_or_insert_with(TextureSettings::default);
+                    if let Some(role) = role {
+                        texture.role = role;
+                    }
+                    if let Some(max_size) = max_size {
+                        texture.max_size = max_size;
+                    }
+                }
+                if gltf_change {
+                    let gltf = meta.gltf.get_or_insert_with(GltfSettings::default);
+                    if let Some(merge) = merge {
+                        gltf.merge_point_lights = merge;
+                    }
+                    if let Some(lights) = lights {
+                        gltf.max_point_lights = lights;
+                    }
+                }
+            },
+            cx,
+        )
+    })?;
+    let meta = oxide_project::AssetMeta::read(&oxide_project::AssetMeta::sidecar_path(
+        &open_project(state.read(cx).current.as_ref())?.content_dir().join(&path),
+    ))?;
+    Ok(Step::Done(json!({ "path": path, "texture": meta.texture, "gltf": meta.gltf, "reimporting": true })))
+}
+
+fn content_spawn(params: &Value, cx: &mut App) -> Result<Step> {
+    let path = str_param(params, "path")?.to_owned();
+    {
+        let state = ProjectState::global(cx);
+        let s = state.read(cx);
+        open_project(s.current.as_ref())?.record(&path).with_context(|| format!("no asset {path:?} in Content"))?;
+    }
+    if Session::global(cx).read(cx).playing {
+        bail!("stop Play In Editor before placing assets");
+    }
+    let viewport = match (params.get("x").and_then(Value::as_f64), params.get("y").and_then(Value::as_f64)) {
+        (Some(x), Some(y)) => Some([x as f32, y as f32]),
+        _ => None,
+    };
+    let position = match params.get("position") {
+        Some(Value::Array(items)) if items.len() == 3 => {
+            let mut position = [0.0f32; 3];
+            for (slot, item) in position.iter_mut().zip(items) {
+                *slot = item.as_f64().context("position must be three numbers")? as f32;
+            }
+            Some(position)
+        }
+        Some(_) => bail!("position must be [x, y, z]"),
+        None => None,
+    };
+    let client = client(cx)?;
+    let request = SpawnAsset { path: path.clone(), viewport, position, name: None };
+    Ok(Step::Offload {
+        work: Box::new(move || {
+            let entity = client.spawn_asset(&request)?;
+            let group = client.serialize_entities(&[entity])?;
+            Ok(json!({ "entity": entity, "path": request.path, "group": group }))
+        }),
+        after: Some(Box::new(move |value: &Value, cx: &mut App| {
+            let Some(entity) = value["entity"].as_u64() else { return };
+            let Ok(group) = serde_json::from_value::<SerializedEntities>(value["group"].clone()) else { return };
+            Session::global(cx).update(cx, |session, cx| {
+                session.undo.record(Command::Spawned {
+                    label: format!("Place {}", project::file_name(&path)),
+                    group: Group { data: group.data, roots: group.roots },
+                    created: vec![entity],
+                });
+                session.refresh_entities(cx);
+                session.set_selection(vec![entity], cx);
+            });
+        })),
+    })
+}
+
+/// La cattura: una finestra dell'editor o il Project Browser.
+fn screenshot(params: &Value, cx: &mut App) -> Result<Step> {
+    let browser_requested = params.get("window").and_then(Value::as_str) == Some("project_browser");
+    let hwnd = if browser_requested || Workspace::try_global(cx).is_none() {
+        let handle = project_browser::window(cx).context("neither the editor nor the Project Browser is open")?;
+        handle
+            .update(cx, |_, window, _| win32::hwnd_of(window))
+            .ok()
+            .flatten()
+            .context("the Project Browser window is closed")?
+    } else {
+        crate::control::target_hwnd(params.get("window"), cx)?
+    };
+    let path = match params.get("path").and_then(Value::as_str) {
+        Some(path) => PathBuf::from(path),
+        None => crate::control::default_screenshot_path(),
+    };
+    Ok(Step::Offload {
+        work: Box::new(move || {
+            let (width, height) = win32::capture_png(hwnd, &path)?;
+            Ok(json!({ "path": path, "width": width, "height": height }))
+        }),
+        after: None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn optional_parameters() {
+        let params = json!({ "a": null, "b": 512, "c": true });
+        assert_eq!(optional_u32(&params, "a").unwrap(), Some(None));
+        assert_eq!(optional_u32(&params, "b").unwrap(), Some(Some(512)));
+        assert_eq!(optional_u32(&params, "z").unwrap(), None);
+        assert_eq!(optional_bool(&params, "c").unwrap(), Some(Some(true)));
+        assert!(optional_u32(&params, "c").is_err());
+    }
+}
