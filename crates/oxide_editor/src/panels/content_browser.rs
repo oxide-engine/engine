@@ -155,6 +155,7 @@ impl ContentBrowserPanel {
             })
             .child(div().w(px(220.)).child(Input::new(search).xsmall()))
             .child(filter_button("filter-all", "All", None))
+            .child(filter_button("filter-scene", "Scenes", Some(AssetKind::Scene)))
             .child(filter_button("filter-gltf", "glTF", Some(AssetKind::Gltf)))
             .child(filter_button("filter-texture", "Textures", Some(AssetKind::Texture)))
             .child(filter_button("filter-hdr", "HDR", Some(AssetKind::HdrTexture)))
@@ -227,7 +228,7 @@ impl ContentBrowserPanel {
                     .child(tr("No project open: use File › Open Project."))
                     .into_any_element();
             };
-            let searching = !s.search.trim().is_empty();
+            let searching = s.filtering();
             let subfolders = if searching { Vec::new() } else { open.subfolders(&s.folder) };
             (true, s.folder.clone(), searching, subfolders, s.visible_assets(), s.selected.clone())
         };
@@ -290,9 +291,12 @@ impl ContentBrowserPanel {
                     .bg(rgb(if previewing { ui::ACCENT } else { 0x3a3a3a }))
                     .hover(|b| b.bg(rgb(ui::ACCENT)))
                     .child(if previewing { "■" } else { "▶" })
-                    .on_click(move |_, _, cx| {
+                    .on_click(move |event, _, cx| {
                         cx.stop_propagation();
-                        if let Some(source) = source.clone() {
+                        // Un doppio click sul pulsante non fa partire e fermare il suono.
+                        if event.click_count() == 1
+                            && let Some(source) = source.clone()
+                        {
                             crate::audio_preview::toggle(&path, source);
                         }
                     })
@@ -341,24 +345,22 @@ impl ContentBrowserPanel {
                             state.selected = Some(selected);
                             cx.notify();
                         });
-                        // Doppio click: un suono si ascolta, il mixer apre l'Audio
-                        // Mixer, il resto mostra le impostazioni d'import.
-                        if event.click_count() >= 2 {
-                            let panel = match kind {
-                                AssetKind::Audio => {
-                                    if let Some(source) = source.clone() {
-                                        crate::audio_preview::toggle(&path, source);
-                                    }
-                                    None
+                        // Click singolo: si seleziona, e un suono parte in anteprima
+                        // (un altro click singolo lo ferma). Doppio click: la scheda
+                        // dell'asset nell'Asset Editor, senza toccare l'anteprima
+                        // partita con il primo click; una scena si apre nel livello.
+                        match event.click_count() {
+                            1 if kind == AssetKind::Audio => {
+                                if let Some(source) = source.clone() {
+                                    crate::audio_preview::toggle(&path, source);
                                 }
-                                AssetKind::AudioMixer => Some(PanelKind::AudioMixer),
-                                _ => Some(PanelKind::ImportSettings),
-                            };
-                            if let Some(panel) = panel {
-                                crate::workspace::Workspace::global(cx).update(cx, |workspace, cx| workspace.show_panel(panel, cx));
                             }
+                            2 => match kind {
+                                AssetKind::Scene => super::asset_editor::open_scene_in_level(&path, window, cx),
+                                _ => super::asset_editor::open_asset(path.clone(), cx),
+                            },
+                            _ => {}
                         }
-                        let _ = window;
                     })
                     .on_drag(drag, move |drag: &DraggedAsset, _, _, cx| {
                         let thumbnail = preview_thumb.clone();
@@ -370,8 +372,53 @@ impl ContentBrowserPanel {
         if records.is_empty() && searching {
             grid = grid.child(div().p_2().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("No assets match the search.")));
         }
-        div().id("content-grid").size_full().overflow_y_scroll().child(grid).into_any_element()
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .children(searching.then(|| filter_bar(records.len(), cx)))
+            .child(div().id("content-grid").flex_1().min_h(px(0.)).overflow_y_scroll().child(grid))
+            .into_any_element()
     }
+}
+
+/// La barra che dice che la vista è filtrata ("Filtering: Audio · 3 of 154 ·
+/// Clear"), come i chip dei filtri di Unreal.
+fn filter_bar(shown: usize, cx: &mut Context<ContentBrowserPanel>) -> impl IntoElement {
+    let state = ProjectState::global(cx);
+    let (kind, search, total) = {
+        let s = state.read(cx);
+        (s.kind_filter, s.search.trim().to_owned(), s.current.as_ref().map_or(0, |open| open.db.assets.len()))
+    };
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(kind) = kind {
+        parts.push(tr(project::kind_label(kind)).to_string());
+    }
+    if !search.is_empty() {
+        parts.push(format!("\"{search}\""));
+    }
+    let label = trf("Filtering: {what}", &[("what", &parts.join(" · "))]);
+    let count = trf("{shown} of {total}", &[("shown", &shown), ("total", &total)]);
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_2()
+        .py(px(3.))
+        .bg(rgb(0x2b3340))
+        .border_b_1()
+        .border_color(rgb(ui::ACCENT))
+        .text_xs()
+        .child(div().text_color(rgb(ui::ACCENT)).child("⏷"))
+        .child(div().text_color(rgb(0xffffff)).child(label))
+        .child(div().text_color(rgb(ui::TEXT_DIM)).child(format!("· {count} · {}", tr("all subfolders"))))
+        .child(div().flex_1())
+        .child(ui::tool_button("content-clear-filters", tr("✕ Clear"), false, move |_, _, cx| {
+            state.update(cx, |state, cx| {
+                state.clear_filters();
+                cx.notify();
+            })
+        }))
 }
 
 fn folder_tile(
@@ -405,7 +452,7 @@ fn folder_tile(
 }
 
 /// Colore della striscia sotto la miniatura, come in Unreal.
-fn kind_color(kind: AssetKind) -> u32 {
+pub fn kind_color(kind: AssetKind) -> u32 {
     match kind {
         AssetKind::Gltf => 0x3fa9e0,
         AssetKind::Texture => 0xc0504d,
@@ -415,6 +462,37 @@ fn kind_color(kind: AssetKind) -> u32 {
         AssetKind::Audio => 0x9b6fd8,
         AssetKind::AudioMixer => 0xb48ae6,
         AssetKind::Effect => 0xe0a03f,
+        AssetKind::Scene => crate::icons::SCENE_COLOR,
+    }
+}
+
+/// Il simbolo di un tipo di asset.
+fn kind_glyph(kind: AssetKind) -> &'static str {
+    match kind {
+        AssetKind::Gltf => "◆",
+        AssetKind::Texture | AssetKind::HdrTexture => "▦",
+        AssetKind::Buffer => "≣",
+        AssetKind::Shader => "ƒ",
+        AssetKind::Audio => "♪",
+        AssetKind::AudioMixer => "≡",
+        AssetKind::Effect => "✦",
+        AssetKind::Scene => "▣",
+    }
+}
+
+/// Icona del tipo nelle schede dell'Asset Editor.
+pub fn kind_icon_small(kind: AssetKind) -> AnyElement {
+    match kind {
+        AssetKind::Scene => crate::icons::icon("scene", kind_color(kind), 13.).into_any_element(),
+        _ => div().text_xs().text_color(rgb(kind_color(kind))).child(kind_glyph(kind)).into_any_element(),
+    }
+}
+
+/// Icona del tipo nell'intestazione dell'Asset Editor.
+pub fn kind_icon_large(kind: AssetKind) -> AnyElement {
+    match kind {
+        AssetKind::Scene => crate::icons::icon("scene", kind_color(kind), 36.).into_any_element(),
+        _ => div().w(px(40.)).text_size(px(32.)).text_color(rgb(kind_color(kind))).child(kind_glyph(kind)).into_any_element(),
     }
 }
 
@@ -428,12 +506,17 @@ fn kind_icon(kind: AssetKind, loading: bool) -> impl IntoElement {
         AssetKind::Audio => "♪",
         AssetKind::AudioMixer => "≡",
         AssetKind::Effect => "✦",
+        AssetKind::Scene => "▣",
+    };
+    let picture: AnyElement = match kind {
+        AssetKind::Scene => crate::icons::icon("scene", kind_color(kind), 44.).into_any_element(),
+        _ => div().text_size(px(36.)).text_color(rgb(kind_color(kind))).child(glyph).into_any_element(),
     };
     div()
         .flex()
         .flex_col()
         .items_center()
-        .child(div().text_size(px(36.)).text_color(rgb(kind_color(kind))).child(glyph))
+        .child(picture)
         .when(loading, |icon| icon.child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("loading…"))))
 }
 

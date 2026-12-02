@@ -75,9 +75,14 @@ pub fn fly(
     buttons: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
     motion: Res<AccumulatedMouseMotion>,
+    mut cursor: MessageReader<CursorMoved>,
     scroll: Res<AccumulatedMouseScroll>,
     mut camera: Query<(&mut Transform, &mut EditorCamera)>,
 ) {
+    // Spostamento del cursore nella finestra, se il raw input non arriva: la
+    // finestra del gioco è figlia di un altro processo e Windows le manda i
+    // movimenti "grezzi" del mouse solo quando il processo è in primo piano.
+    let cursor_delta: Vec2 = cursor.read().filter_map(|moved| moved.delta).sum();
     let Ok((mut transform, mut camera)) = camera.single_mut() else {
         return;
     };
@@ -88,8 +93,9 @@ pub fn fly(
         return;
     }
 
-    camera.yaw -= motion.delta.x * LOOK_SENSITIVITY;
-    camera.pitch = (camera.pitch - motion.delta.y * LOOK_SENSITIVITY).clamp(-1.54, 1.54);
+    let delta = if motion.delta != Vec2::ZERO { motion.delta } else { cursor_delta };
+    camera.yaw -= delta.x * LOOK_SENSITIVITY;
+    camera.pitch = (camera.pitch - delta.y * LOOK_SENSITIVITY).clamp(-1.54, 1.54);
     transform.rotation = Quat::from_euler(EulerRot::YXZ, camera.yaw, camera.pitch, 0.0);
 
     if scroll.delta.y != 0.0 {

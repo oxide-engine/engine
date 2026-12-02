@@ -208,7 +208,7 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
 
         methods::PANEL_SHOW => {
             let panel = panel_param(&params, "panel")?;
-            workspace.update(cx, |workspace, cx| workspace.show_panel(panel, cx));
+            workspace.update(cx, |workspace, cx| workspace.show_panel_now(panel, cx));
             done(windows_json(cx))
         }
         methods::PANEL_FLOAT => {
@@ -703,6 +703,42 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                 Err(_) => done(serde_json::json!({ "stopped": 0 })),
             }
         }
+        methods::ASSET_OPEN => {
+            let panel = cx.global::<crate::panels::Panels>().asset_editor.clone();
+            if let Some(close) = params.get("close").and_then(Value::as_str) {
+                let index = panel.read(cx).tabs().0.iter().position(|open| open == close);
+                if let Some(index) = index {
+                    panel.update(cx, |panel, cx| panel.close_tab(index, cx));
+                }
+            } else {
+                let path = params.get("path").and_then(Value::as_str).context("path required")?.to_owned();
+                let kind = {
+                    let state = crate::project::ProjectState::global(cx).read(cx);
+                    let open = state.current.as_ref().context("no project open")?;
+                    open.record(&path).with_context(|| format!("no asset {path:?} in Content"))?.kind
+                };
+                if kind == oxide_project::AssetKind::Scene {
+                    // Senza finestre da cui chiedere: con modifiche non salvate serve force.
+                    let session = crate::session::Session::global(cx);
+                    let force = params.get("force").and_then(Value::as_bool) == Some(true);
+                    if session.read(cx).has_unsaved_changes() && !force {
+                        bail!("the current scene has unsaved changes: save it or pass force=true");
+                    }
+                    let file = crate::project::ProjectState::global(cx)
+                        .read(cx)
+                        .current
+                        .as_ref()
+                        .context("no project open")?
+                        .content_dir()
+                        .join(&path);
+                    session.update(cx, |session, cx| session.load_scene(file, cx));
+                } else {
+                    crate::panels::asset_editor::open_asset(path, cx);
+                }
+            }
+            let (tabs, active) = panel.read(cx).tabs();
+            done(serde_json::json!({ "tabs": tabs, "active": active }))
+        }
         methods::AUDIO_PREVIEW => {
             if params.get("stop").and_then(Value::as_bool) == Some(true) {
                 crate::audio_preview::stop();
@@ -809,6 +845,7 @@ pub(crate) fn short_status(cx: &App) -> Value {
         "entities": s.entities.len(),
         "can_undo": s.undo.can_undo(),
         "can_redo": s.undo.can_redo(),
+        "unsaved_changes": s.has_unsaved_changes(),
         "log_lines": s.log.len(),
         "windows": Workspace::try_global(cx).map_or(0, |workspace| workspace.read(cx).windows().len()),
     })

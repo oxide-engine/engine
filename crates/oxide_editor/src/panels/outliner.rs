@@ -72,6 +72,12 @@ pub struct TreeRow {
     pub label: String,
     pub depth: usize,
     pub has_children: bool,
+    /// Ultimo fra i fratelli visibili: la linea guida si chiude a gomito.
+    pub is_last: bool,
+    /// Per ogni livello sopra il genitore: se la linea verticale continua
+    /// (l'antenato a quel livello ha altri fratelli sotto).
+    pub guides: Vec<bool>,
+    pub icon: crate::icons::EntityIcon,
 }
 
 /// Appiattisce la gerarchia in righe, saltando i figli dei nodi chiusi.
@@ -107,28 +113,84 @@ pub fn flatten(entities: &[EntityRow], collapsed: &HashSet<u64>, filter: &str) -
         visible
     });
 
+    fn shown<'a>(rows: Option<&Vec<&'a EntityRow>>, visible: &Option<HashSet<u64>>) -> Vec<&'a EntityRow> {
+        rows.map(|rows| {
+            rows.iter()
+                .copied()
+                .filter(|row| visible.as_ref().is_none_or(|visible| visible.contains(&row.id)))
+                .collect()
+        })
+        .unwrap_or_default()
+    }
+    // (riga, profondità, ultima fra i fratelli, linee guida)
     let mut out = Vec::new();
-    let mut stack: Vec<(&EntityRow, usize)> = children
-        .get(&None)
-        .map(|roots| roots.iter().rev().map(|row| (*row, 0)).collect())
-        .unwrap_or_default();
-    while let Some((row, depth)) = stack.pop() {
-        if visible.as_ref().is_some_and(|visible| !visible.contains(&row.id)) {
-            continue;
-        }
+    let roots = shown(children.get(&None), &visible);
+    let count = roots.len();
+    let mut stack: Vec<(&EntityRow, usize, bool, Vec<bool>)> =
+        roots.into_iter().enumerate().rev().map(|(index, row)| (row, 0, index + 1 == count, Vec::new())).collect();
+    while let Some((row, depth, is_last, guides)) = stack.pop() {
         let kids = children.get(&Some(row.id));
+        let has_children = kids.is_some_and(|kids| !kids.is_empty());
         out.push(TreeRow {
             id: row.id,
             label: label(row),
             depth,
-            has_children: kids.is_some_and(|kids| !kids.is_empty()),
+            has_children,
+            is_last,
+            guides: guides.clone(),
+            icon: crate::icons::classify(&row.kinds, has_children),
         });
-        if let Some(kids) = kids
-            && (visible.is_some() || !collapsed.contains(&row.id))
-        {
-            stack.extend(kids.iter().rev().map(|kid| (*kid, depth + 1)));
+        if visible.is_some() || !collapsed.contains(&row.id) {
+            let kids = shown(kids, &visible);
+            let count = kids.len();
+            // Sotto la radice non ci sono linee verticali da continuare.
+            let mut kid_guides = guides;
+            if depth >= 1 {
+                kid_guides.push(!is_last);
+            }
+            stack.extend(
+                kids.into_iter().enumerate().rev().map(|(index, kid)| (kid, depth + 1, index + 1 == count, kid_guides.clone())),
+            );
         }
     }
+    out
+}
+
+/// Rientro di un livello dell'albero, in pixel.
+const INDENT: f32 = 14.;
+const GUIDE_COLOR: u32 = 0x686868;
+
+/// Le linee guida di una riga, come nell'Outliner di Unreal: le verticali
+/// degli antenati che hanno altri fratelli sotto e il gomito verso la riga.
+/// Le colonne sono centrate sul triangolino di ogni livello.
+fn tree_guides(row: &TreeRow) -> Vec<AnyElement> {
+    let mut out = Vec::new();
+    if row.depth == 0 {
+        return out;
+    }
+    let column = |level: usize| 6. + level as f32 * INDENT + INDENT / 2.;
+    for (level, continues) in row.guides.iter().enumerate() {
+        if *continues {
+            out.push(div().absolute().top_0().bottom_0().left(px(column(level))).w(px(1.)).bg(rgb(GUIDE_COLOR)).into_any_element());
+        }
+    }
+    let level = row.depth - 1;
+    let x = column(level);
+    // Verticale del genitore: fino a metà riga se è l'ultimo figlio.
+    out.push(
+        div()
+            .absolute()
+            .top_0()
+            .when(row.is_last, |line| line.h(px(11.)))
+            .when(!row.is_last, |line| line.bottom_0())
+            .left(px(x))
+            .w(px(1.))
+            .bg(rgb(GUIDE_COLOR))
+            .into_any_element(),
+    );
+    // Il braccio orizzontale arriva al triangolino, o all'icona se non ci sono figli.
+    let reach = if row.has_children { INDENT / 2. - 2. } else { INDENT + 1. };
+    out.push(div().absolute().top(px(11.)).left(px(x)).w(px(INDENT / 2. + reach)).h(px(1.)).bg(rgb(GUIDE_COLOR)).into_any_element());
     out
 }
 
@@ -382,13 +444,15 @@ impl Render for OutlinerPanel {
                     }
                     _ => div().flex_1().child(row.label.clone()).into_any_element(),
                 };
+                let guides = tree_guides(&row);
                 div()
                     .id(("outliner-row", id))
+                    .relative()
                     .flex()
                     .items_center()
                     .min_h(px(22.))
                     .py(px(2.))
-                    .pl(px(6. + row.depth as f32 * 14.))
+                    .pl(px(6. + row.depth as f32 * INDENT))
                     .pr_2()
                     .text_sm()
                     .cursor_pointer()
@@ -396,6 +460,7 @@ impl Render for OutlinerPanel {
                         style.bg(rgb(if is_primary { ui::SELECTED } else { 0x1f4670 })).text_color(rgb(0xffffff))
                     })
                     .when(!is_selected, |style| style.hover(|style| style.bg(rgb(ui::ROW_HOVER))))
+                    .children(guides)
                     .child(
                         div()
                             .id(("outliner-toggle", id))
@@ -414,7 +479,16 @@ impl Render for OutlinerPanel {
                                 ))
                             }),
                     )
-                    .child(div().w(px(10.)).h(px(10.)).mr_2().rounded(px(2.)).bg(rgb(if row.has_children { 0x8a7a4a } else { 0x5a7a9a })))
+                    .child({
+                        let kind = row.icon;
+                        div()
+                            .id(("outliner-icon", id))
+                            .mr(px(6.))
+                            .flex()
+                            .items_center()
+                            .child(kind.element(14.))
+                            .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tr(kind.label())).build(window, cx))
+                    })
                     .child(label)
                     .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                         window.focus(&this.focus, cx);
@@ -522,6 +596,7 @@ mod tests {
             id,
             name: Some(name.into()),
             parent,
+            kinds: Vec::new(),
         }
     }
 

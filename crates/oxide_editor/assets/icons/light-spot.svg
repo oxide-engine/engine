@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>light-spot</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M22 8 C22 5.791 23.791 4 26 4 L38 4 C40.209 4 42 5.791 42 8 L42 14 C42 16.209 40.209 18 38 18 L26 18 C23.791 18 22 16.209 22 14 Z M6 58 L24 20 L40 20 L58 58 Z M28 26 L15 52 L49 52 L36 26 Z" fill="#ffffff"/>
+  </g>
+</svg>

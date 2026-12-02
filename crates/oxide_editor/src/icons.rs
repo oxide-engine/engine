@@ -1,0 +1,249 @@
+//! Le icone dell'editor, in un posto solo: gli SVG stanno in
+//! `assets/icons/` (generati con VectorCraft da `docs/brand/icons/build.ps1`),
+//! sono incorporati nell'eseguibile e serviti a GPUI da [`EditorAssets`]
+//! con il percorso `icons/oxide/<nome>.svg`. Le icone di `gpui-component`
+//! (Lucide) passano dalla sorgente di `gpui-kit-assets`.
+//!
+//! Per aggiungerne una: lo SVG in `assets/icons/`, una riga in [`ICONS`] e,
+//! se serve, una voce in [`EntityIcon`].
+
+use gpui::{AssetSource, IntoElement, Result, SharedString, Styled as _, px, rgb, svg};
+use std::borrow::Cow;
+
+/// Colore semantico delle scene (Outliner, Content Browser, schede): un
+/// giallino sbiadito.
+pub const SCENE_COLOR: u32 = 0xd9cc8a;
+
+/// Gli SVG incorporati, per nome.
+const ICONS: &[(&str, &[u8])] = &[
+    ("camera", include_bytes!("../assets/icons/camera.svg")),
+    ("light-directional", include_bytes!("../assets/icons/light-directional.svg")),
+    ("light-point", include_bytes!("../assets/icons/light-point.svg")),
+    ("light-spot", include_bytes!("../assets/icons/light-spot.svg")),
+    ("mesh", include_bytes!("../assets/icons/mesh.svg")),
+    ("scene", include_bytes!("../assets/icons/scene.svg")),
+    ("group", include_bytes!("../assets/icons/group.svg")),
+    ("empty", include_bytes!("../assets/icons/empty.svg")),
+    ("particles", include_bytes!("../assets/icons/particles.svg")),
+    ("audio", include_bytes!("../assets/icons/audio.svg")),
+    ("decal", include_bytes!("../assets/icons/decal.svg")),
+    ("probe", include_bytes!("../assets/icons/probe.svg")),
+    ("fog", include_bytes!("../assets/icons/fog.svg")),
+    ("render-settings", include_bytes!("../assets/icons/render-settings.svg")),
+];
+
+const PREFIX: &str = "icons/oxide/";
+
+/// Sorgente delle risorse di GPUI: le icone di OxideEngine, poi quelle di
+/// `gpui-component`.
+pub struct EditorAssets;
+
+impl AssetSource for EditorAssets {
+    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        if let Some(name) = path.strip_prefix(PREFIX).and_then(|rest| rest.strip_suffix(".svg")) {
+            return Ok(ICONS.iter().find(|(icon, _)| *icon == name).map(|(_, bytes)| Cow::Borrowed(*bytes)));
+        }
+        gpui_kit_assets::Assets.load(path)
+    }
+
+    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+        let mut out: Vec<SharedString> = ICONS
+            .iter()
+            .map(|(name, _)| SharedString::from(format!("{PREFIX}{name}.svg")))
+            .filter(|full| full.starts_with(path))
+            .collect();
+        out.extend(gpui_kit_assets::Assets.list(path)?);
+        Ok(out)
+    }
+}
+
+/// Un'icona colorata, `size` pixel logici di lato.
+pub fn icon(name: &str, color: u32, size: f32) -> impl IntoElement {
+    svg().path(SharedString::from(format!("{PREFIX}{name}.svg"))).size(px(size)).flex_none().text_color(rgb(color))
+}
+
+/// Il tipo di un'entità dell'Outliner, dedotto dai suoi componenti.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum EntityIcon {
+    Camera,
+    DirectionalLight,
+    PointLight,
+    SpotLight,
+    RenderSettings,
+    FogVolume,
+    ReflectionProbe,
+    Decal,
+    AudioEmitter,
+    Particles,
+    /// Istanza di un glTF (scena importata).
+    Scene,
+    Mesh,
+    /// Entità vuota con figli.
+    Group,
+    #[default]
+    Empty,
+}
+
+impl EntityIcon {
+    /// In ordine di precedenza: la prima che l'entità ha vince (una camera
+    /// con una mesh figlia resta una camera).
+    pub const DETECTED: [EntityIcon; 12] = [
+        Self::Camera,
+        Self::DirectionalLight,
+        Self::PointLight,
+        Self::SpotLight,
+        Self::RenderSettings,
+        Self::FogVolume,
+        Self::ReflectionProbe,
+        Self::Decal,
+        Self::AudioEmitter,
+        Self::Particles,
+        Self::Scene,
+        Self::Mesh,
+    ];
+
+    /// Nomi brevi dei componenti che identificano il tipo: lo schema di
+    /// reflection del gioco dà il percorso completo (che cambia fra le
+    /// versioni di Bevy e i crate di OxideEngine).
+    pub fn component_names(self) -> &'static [&'static str] {
+        match self {
+            Self::Camera => &["Camera3d", "Camera2d"],
+            Self::DirectionalLight => &["DirectionalLight"],
+            Self::PointLight => &["PointLight"],
+            Self::SpotLight => &["SpotLight"],
+            Self::RenderSettings => &["RenderSettings"],
+            Self::FogVolume => &["FogVolume"],
+            Self::ReflectionProbe => &["ReflectionProbe"],
+            Self::Decal => &["Decal", "ForwardDecal", "ClusteredDecal"],
+            Self::AudioEmitter => &["AudioEmitter"],
+            Self::Particles => &["ParticleEffect"],
+            Self::Scene => &["SceneRoot", "AssetInstance"],
+            Self::Mesh => &["Mesh3d", "Shape"],
+            Self::Group | Self::Empty => &[],
+        }
+    }
+
+    pub fn svg_name(self) -> &'static str {
+        match self {
+            Self::Camera => "camera",
+            Self::DirectionalLight => "light-directional",
+            Self::PointLight => "light-point",
+            Self::SpotLight => "light-spot",
+            Self::RenderSettings => "render-settings",
+            Self::FogVolume => "fog",
+            Self::ReflectionProbe => "probe",
+            Self::Decal => "decal",
+            Self::AudioEmitter => "audio",
+            Self::Particles => "particles",
+            Self::Scene => "scene",
+            Self::Mesh => "mesh",
+            Self::Group => "group",
+            Self::Empty => "empty",
+        }
+    }
+
+    /// Colore dell'icona: le luci calde, le scene giallino sbiadito, le
+    /// mesh azzurre, il resto per famiglia.
+    pub fn color(self) -> u32 {
+        match self {
+            Self::Camera => 0x9fb4c8,
+            Self::DirectionalLight | Self::PointLight | Self::SpotLight => 0xf0c95a,
+            Self::RenderSettings => 0xb0a0d8,
+            Self::FogVolume => 0xa8b8c0,
+            Self::ReflectionProbe => 0x7fd0d0,
+            Self::Decal => 0xd89a6a,
+            Self::AudioEmitter => 0x9b6fd8,
+            Self::Particles => 0xe0a03f,
+            Self::Scene => SCENE_COLOR,
+            Self::Mesh => 0x6fa8dc,
+            Self::Group => 0xa89a7a,
+            Self::Empty => 0x7a7a7a,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Camera => "Camera",
+            Self::DirectionalLight => "Directional Light",
+            Self::PointLight => "Point Light",
+            Self::SpotLight => "Spot Light",
+            Self::RenderSettings => "Render Settings",
+            Self::FogVolume => "Fog Volume",
+            Self::ReflectionProbe => "Reflection Probe",
+            Self::Decal => "Decal",
+            Self::AudioEmitter => "Audio Emitter",
+            Self::Particles => "Particle Effect",
+            Self::Scene => "Scene Instance",
+            Self::Mesh => "Mesh",
+            Self::Group => "Group",
+            Self::Empty => "Empty",
+        }
+    }
+
+    pub fn element(self, size: f32) -> impl IntoElement {
+        icon(self.svg_name(), self.color(), size)
+    }
+}
+
+/// Il percorso completo di ogni tipo riconosciuto, cercato nello schema per
+/// nome breve. Solo i componenti registrati: un tipo sconosciuto farebbe
+/// fallire tutta la query del BRP.
+pub fn detection_types(type_paths: impl Iterator<Item = String>) -> Vec<(EntityIcon, String)> {
+    let mut out = Vec::new();
+    for path in type_paths {
+        // `bevy_light::point_light::PointLight` → `PointLight`; i generici restano fuori.
+        if path.contains('<') {
+            continue;
+        }
+        let short = path.rsplit("::").next().unwrap_or(&path);
+        if let Some(kind) = EntityIcon::DETECTED.into_iter().find(|kind| kind.component_names().contains(&short)) {
+            out.push((kind, path));
+        }
+    }
+    out.sort_by_key(|(kind, path)| (EntityIcon::DETECTED.iter().position(|k| k == kind), path.clone()));
+    out
+}
+
+/// Il tipo di un'entità dati i componenti trovati (`has`) e se ha figli.
+pub fn classify(found: &[EntityIcon], has_children: bool) -> EntityIcon {
+    EntityIcon::DETECTED
+        .into_iter()
+        .find(|kind| found.contains(kind))
+        .unwrap_or(if has_children { EntityIcon::Group } else { EntityIcon::Empty })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_icon_is_embedded() {
+        for kind in EntityIcon::DETECTED.into_iter().chain([EntityIcon::Group, EntityIcon::Empty]) {
+            assert!(ICONS.iter().any(|(name, _)| *name == kind.svg_name()), "{kind:?}");
+        }
+        for (name, bytes) in ICONS {
+            let text = std::str::from_utf8(bytes).unwrap();
+            assert!(text.contains("<svg"), "{name}");
+        }
+    }
+
+    #[test]
+    fn detection_uses_short_names_and_precedence() {
+        let types = detection_types(
+            [
+                "bevy_mesh::components::Mesh3d",
+                "bevy_camera::components::Camera3d",
+                "bevy_light::point_light::PointLight",
+                "bevy_asset::handle::Handle<Mesh>",
+                "bevy_transform::components::transform::Transform",
+            ]
+            .into_iter()
+            .map(str::to_owned),
+        );
+        let kinds: Vec<EntityIcon> = types.iter().map(|(kind, _)| *kind).collect();
+        assert_eq!(kinds, vec![EntityIcon::Camera, EntityIcon::PointLight, EntityIcon::Mesh]);
+        assert_eq!(classify(&[EntityIcon::Mesh, EntityIcon::Camera], false), EntityIcon::Camera);
+        assert_eq!(classify(&[], true), EntityIcon::Group);
+        assert_eq!(classify(&[], false), EntityIcon::Empty);
+    }
+}
