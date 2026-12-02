@@ -62,10 +62,12 @@ pub enum FacetDebugView {
     RasterMode,
     /// Scritture per pixel nel visibility buffer.
     Overdraw,
+    /// Blu: cluster disegnati dalla seconda passata di occlusione.
+    OcclusionPass,
 }
 
 impl FacetDebugView {
-    pub const ALL: [FacetDebugView; 9] = [
+    pub const ALL: [FacetDebugView; 10] = [
         Self::Shaded,
         Self::Triangles,
         Self::Clusters,
@@ -75,6 +77,7 @@ impl FacetDebugView {
         Self::LodLevel,
         Self::RasterMode,
         Self::Overdraw,
+        Self::OcclusionPass,
     ];
 
     pub(crate) fn mode(self) -> u32 {
@@ -93,6 +96,7 @@ impl FacetDebugView {
             Self::LodLevel => "lod_level",
             Self::RasterMode => "raster_mode",
             Self::Overdraw => "overdraw",
+            Self::OcclusionPass => "occlusion_pass",
         }
     }
 
@@ -117,7 +121,7 @@ impl Plugin for FacetPlugin {
             .register_type::<FacetDebugView>()
             .init_resource::<FacetDebugView>()
             .init_resource::<PendingReplacements>()
-            .add_systems(Update, replace_gltf_meshes);
+            .add_systems(Update, (replace_gltf_meshes, render::depth_texture_binding));
         if let Some(view) = arg_value("--facet-view").and_then(|name| FacetDebugView::from_name(&name)) {
             app.insert_resource(view);
         }
@@ -133,7 +137,11 @@ impl Plugin for FacetPlugin {
             .init_resource::<render::FacetGpuMeshes>()
             .init_resource::<render::ExtractedInstances>()
             .init_resource::<render::FacetViewBufferCache>()
+            .init_resource::<render::FacetReadbacks>()
+            .init_resource::<render::FacetCounters>()
+            .insert_resource(LogCounters(std::env::args().any(|a| a == "--facet-stats")))
             .insert_resource(render::CpuCut(std::env::args().any(|a| a == "--facet-cpu-cut")))
+            .insert_resource(render::NoOcclusion(std::env::args().any(|a| a == "--facet-no-occlusion")))
             .insert_resource(render::RasterChoice(match arg_value("--facet-raster").as_deref() {
                 Some("sw") => 1,
                 Some("hw") => 2,
@@ -152,6 +160,8 @@ impl Plugin for FacetPlugin {
                         .after(render::prepare_meshes)
                         .after(prepare_view_targets),
                     render::prepare_bind_groups.in_set(RenderSystems::PrepareBindGroups),
+                    render::prepare_readbacks.in_set(RenderSystems::PrepareResources),
+                    render::read_counters.in_set(RenderSystems::Cleanup),
                 ),
             )
             .add_systems(
@@ -209,3 +219,7 @@ fn screenshot_and_exit(
         }
     }
 }
+
+/// `--facet-stats`: scrive nel log i contatori GPU ogni due secondi.
+#[derive(Resource, Clone, Copy, Default)]
+pub(crate) struct LogCounters(pub bool);
