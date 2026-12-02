@@ -16,6 +16,9 @@ pub const DEFAULT_FONT_SIZE: f32 = 14.;
 pub const UI_FONT: &str = "Roboto";
 /// Il font dei log.
 pub const MONO_FONT: &str = "Consolas";
+/// Il font del marchio (la scritta "OxideEngine"), incorporato: la splash lo
+/// usa per versione e stato.
+pub const BRAND_FONT: &str = "Lato";
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub enum TextAntialiasing {
@@ -66,6 +69,8 @@ pub struct Settings {
     /// Il Content Browser e Import Settings sono già stati aggiunti a un
     /// layout salvato prima che esistessero: se l'utente li chiude, restano chiusi.
     pub content_panels_added: bool,
+    /// La splash all'avvio. `--nosplash` la salta per un solo avvio.
+    pub show_splash: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -90,6 +95,7 @@ impl Default for Settings {
             keybindings: Default::default(),
             recent_projects: Vec::new(),
             content_panels_added: false,
+            show_splash: true,
         }
     }
 }
@@ -169,9 +175,10 @@ pub fn init(cx: &mut App) {
         include_bytes!("../assets/fonts/Roboto-Italic.ttf").as_slice().into(),
         include_bytes!("../assets/fonts/Roboto-Medium.ttf").as_slice().into(),
         include_bytes!("../assets/fonts/Roboto-Bold.ttf").as_slice().into(),
+        include_bytes!("../assets/fonts/Lato-Regular.ttf").as_slice().into(),
     ];
     if let Err(err) = cx.text_system().add_fonts(fonts) {
-        eprintln!("impossibile caricare Roboto: {err}");
+        eprintln!("impossibile caricare i font incorporati: {err}");
     }
     let settings = read();
     apply(&settings, cx);
@@ -243,6 +250,7 @@ mod tests {
         let settings: Settings = serde_json::from_str(r#"{ "font_size": 12 }"#).unwrap();
         assert_eq!(settings.language, "en");
         assert_eq!(settings.text_antialiasing, TextAntialiasing::Grayscale);
+        assert!(settings.show_splash);
     }
 
     #[test]
