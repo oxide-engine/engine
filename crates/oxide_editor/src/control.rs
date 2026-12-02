@@ -704,40 +704,45 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
             }
         }
         methods::ASSET_OPEN => {
-            let panel = cx.global::<crate::panels::Panels>().asset_editor.clone();
             if let Some(close) = params.get("close").and_then(Value::as_str) {
-                let index = panel.read(cx).tabs().0.iter().position(|open| open == close);
-                if let Some(index) = index {
-                    panel.update(cx, |panel, cx| panel.close_tab(index, cx));
+                let id = workspace.read(cx).documents().iter().find(|doc| doc.key() == close).map(|doc| doc.id);
+                if let Some(id) = id {
+                    workspace.update(cx, |workspace, cx| workspace.close_document(id, cx));
                 }
             } else {
                 let path = params.get("path").and_then(Value::as_str).context("path required")?.to_owned();
-                let kind = {
-                    let state = crate::project::ProjectState::global(cx).read(cx);
-                    let open = state.current.as_ref().context("no project open")?;
-                    open.record(&path).with_context(|| format!("no asset {path:?} in Content"))?.kind
-                };
-                if kind == oxide_project::AssetKind::Scene {
-                    // Senza finestre da cui chiedere: con modifiche non salvate serve force.
-                    let session = crate::session::Session::global(cx);
-                    let force = params.get("force").and_then(Value::as_bool) == Some(true);
-                    if session.read(cx).has_unsaved_changes() && !force {
-                        bail!("the current scene has unsaved changes: save it or pass force=true");
-                    }
-                    let file = crate::project::ProjectState::global(cx)
-                        .read(cx)
-                        .current
-                        .as_ref()
-                        .context("no project open")?
-                        .content_dir()
-                        .join(&path);
-                    session.update(cx, |session, cx| session.load_scene(file, cx));
-                } else {
-                    crate::panels::asset_editor::open_asset(path, cx);
-                }
+                open_asset_or_scene(&path, &params, cx)?;
             }
-            let (tabs, active) = panel.read(cx).tabs();
-            done(serde_json::json!({ "tabs": tabs, "active": active }))
+            done(documents_json(cx))
+        }
+        methods::DOCUMENT_LIST => done(documents_json(cx)),
+        methods::DOCUMENT_OPEN => {
+            if let Some(path) = params.get("path").and_then(Value::as_str) {
+                open_asset_or_scene(path, &params, cx)?;
+            } else {
+                let panel = panel_param(&params, "panel")?;
+                workspace
+                    .update(cx, |workspace, cx| workspace.open_tool_document(panel, cx))
+                    .context("the viewport stays in the scene document")?;
+            }
+            done(documents_json(cx))
+        }
+        methods::DOCUMENT_MOVE => {
+            let id = document_param(&params, cx)?.context("the scene tab stays first")?;
+            let before = params.get("before").and_then(Value::as_u64).filter(|before| *before != 0);
+            workspace.update(cx, |workspace, cx| workspace.move_document(id, before, cx));
+            done(documents_json(cx))
+        }
+        methods::DOCUMENT_CLOSE | methods::DOCUMENT_FOCUS | methods::DOCUMENT_DETACH | methods::DOCUMENT_ATTACH => {
+            let id = document_param(&params, cx)?;
+            match (method, id) {
+                (methods::DOCUMENT_FOCUS, id) => workspace.update(cx, |workspace, cx| workspace.focus_document(id, cx)),
+                (_, None) => bail!("the scene document cannot be closed, detached or attached"),
+                (methods::DOCUMENT_CLOSE, Some(id)) => workspace.update(cx, |workspace, cx| workspace.close_document(id, cx)),
+                (methods::DOCUMENT_DETACH, Some(id)) => workspace::Workspace::detach_document(&workspace, id, cx),
+                (_, Some(id)) => workspace.update(cx, |workspace, cx| workspace.attach_document(id, cx)),
+            }
+            done(documents_json(cx))
         }
         methods::AUDIO_PREVIEW => {
             if params.get("stop").and_then(Value::as_bool) == Some(true) {
@@ -977,6 +982,86 @@ fn parse_panel(name: &str) -> Result<PanelKind> {
         .with_context(|| {
             format!("unknown panel {name:?}: viewport, outliner, details, output_log, content_browser, import_settings, render_settings, lights, audio_mixer, particles")
         })
+}
+
+/// I documenti: la scena (id 0) e quelli aperti, nell'ordine della barra.
+fn documents_json(cx: &App) -> Value {
+    let workspace = workspace::Workspace::global(cx);
+    let workspace = workspace.read(cx);
+    let active = workspace.active_document();
+    let mut out = vec![json!({ "id": 0, "kind": "scene", "title": "Scene", "window": "main", "active": active.is_none() })];
+    for doc in workspace.documents() {
+        let (kind, extra) = match &doc.kind {
+            workspace::documents::DocumentKind::Asset(path, asset) => {
+                ("asset", json!({ "path": path, "asset_kind": crate::project::kind_key(*asset) }))
+            }
+            workspace::documents::DocumentKind::Tool(panel) => ("tool", json!({ "panel": panel.name() })),
+        };
+        let mut row = json!({
+            "id": doc.id,
+            "kind": kind,
+            "title": doc.title().to_string(),
+            "window": if doc.window.is_some() { "detached" } else { "main" },
+            "active": active == Some(doc.id) || doc.window.is_some(),
+        });
+        if let (Value::Object(row), Value::Object(extra)) = (&mut row, extra) {
+            row.extend(extra);
+        }
+        out.push(row);
+    }
+    Value::Array(out)
+}
+
+/// `id` (0 = scena), oppure `path` di un asset o `panel` di uno strumento.
+fn document_param(params: &Value, cx: &App) -> Result<Option<workspace::documents::DocumentId>> {
+    let workspace = workspace::Workspace::global(cx);
+    let workspace = workspace.read(cx);
+    if let Some(id) = params.get("id").and_then(Value::as_u64) {
+        if id == 0 {
+            return Ok(None);
+        }
+        return workspace.document(id).map(|doc| Some(doc.id)).with_context(|| format!("no document {id}; see document.list"));
+    }
+    let key = params
+        .get("path")
+        .or_else(|| params.get("panel"))
+        .and_then(Value::as_str)
+        .context("pass id, path or panel")?;
+    if key == "scene" {
+        return Ok(None);
+    }
+    let panel = parse_panel(key).ok().map(|panel| panel.name().to_owned());
+    workspace
+        .documents()
+        .iter()
+        .find(|doc| doc.key() == key || Some(doc.key()) == panel)
+        .map(|doc| Some(doc.id))
+        .with_context(|| format!("no open document {key:?}; see document.list"))
+}
+
+/// Apre un asset come il doppio click del Content Browser: una scena nel
+/// livello (con modifiche non salvate serve `force`), il resto in un documento.
+fn open_asset_or_scene(path: &str, params: &Value, cx: &mut App) -> Result<()> {
+    let kind = {
+        let state = crate::project::ProjectState::global(cx).read(cx);
+        let open = state.current.as_ref().context("no project open")?;
+        open.record(path).with_context(|| format!("no asset {path:?} in Content"))?.kind
+    };
+    let workspace = workspace::Workspace::global(cx);
+    if kind == oxide_project::AssetKind::Scene {
+        // Senza finestre da cui chiedere: con modifiche non salvate serve force.
+        let session = Session::global(cx);
+        let force = params.get("force").and_then(Value::as_bool) == Some(true);
+        if session.read(cx).has_unsaved_changes() && !force {
+            bail!("the current scene has unsaved changes: save it or pass force=true");
+        }
+        let file = crate::project::ProjectState::global(cx).read(cx).current.as_ref().context("no project open")?.content_dir().join(path);
+        session.update(cx, |session, cx| session.load_scene(file, cx));
+        workspace.update(cx, |workspace, cx| workspace.focus_document(None, cx));
+    } else {
+        workspace.update(cx, |workspace, cx| workspace.open_asset_document(path.to_owned(), cx)).context("cannot open the document")?;
+    }
+    Ok(())
 }
 
 fn panel_param(params: &Value, key: &str) -> Result<PanelKind> {

@@ -135,7 +135,14 @@ impl TabGroupRenderer for OxideTabs {
 
         for (ix, panel) in group.panels().iter().enumerate() {
             let id = panel.panel_id(cx);
-            let title = crate::i18n::tr(Panels::kind_of(id, cx).map(PanelKind::title).unwrap_or("Panel"));
+            // I pannelli dei documenti degli asset non sono fra i pannelli fissi.
+            let title = crate::i18n::tr(Panels::kind_of(id, cx).map(PanelKind::title).unwrap_or_else(|| {
+                match panel.panel_name(cx) {
+                    crate::panels::asset_document::PREVIEW_NAME => "Preview",
+                    crate::panels::asset_document::DETAILS_NAME => "Details",
+                    _ => "Panel",
+                }
+            }));
             let selected = ix == active;
             let closable = group.is_panel_closable(id, cx);
             // L'ultima scheda di una finestra flottante chiude la finestra.
