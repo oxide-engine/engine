@@ -58,10 +58,14 @@ pub enum FacetDebugView {
     VisBuffer,
     Groups,
     LodLevel,
+    /// Verde: cluster del raster software, rosso: hardware.
+    RasterMode,
+    /// Scritture per pixel nel visibility buffer.
+    Overdraw,
 }
 
 impl FacetDebugView {
-    pub const ALL: [FacetDebugView; 7] = [
+    pub const ALL: [FacetDebugView; 9] = [
         Self::Shaded,
         Self::Triangles,
         Self::Clusters,
@@ -69,6 +73,8 @@ impl FacetDebugView {
         Self::VisBuffer,
         Self::Groups,
         Self::LodLevel,
+        Self::RasterMode,
+        Self::Overdraw,
     ];
 
     pub(crate) fn mode(self) -> u32 {
@@ -85,6 +91,8 @@ impl FacetDebugView {
             Self::VisBuffer => "vis_buffer",
             Self::Groups => "groups",
             Self::LodLevel => "lod_level",
+            Self::RasterMode => "raster_mode",
+            Self::Overdraw => "overdraw",
         }
     }
 
@@ -126,6 +134,11 @@ impl Plugin for FacetPlugin {
             .init_resource::<render::ExtractedInstances>()
             .init_resource::<render::FacetViewBufferCache>()
             .insert_resource(render::CpuCut(std::env::args().any(|a| a == "--facet-cpu-cut")))
+            .insert_resource(render::RasterChoice(match arg_value("--facet-raster").as_deref() {
+                Some("sw") => 1,
+                Some("hw") => 2,
+                _ => 0,
+            }))
             .init_resource::<FacetStats>()
             .init_resource::<FacetDebugView>()
             .add_systems(RenderStartup, (probe_support, render::init_pipelines).chain())

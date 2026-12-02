@@ -81,6 +81,12 @@ const MAX_LEVELS: u32 = 32u;
 const ARGS_LEAVES: u32 = 128u;
 const ARGS_DRAW: u32 = 132u;
 const ARGS_OVERFLOW: u32 = 136u;
+const ARGS_SOFTWARE: u32 = 140u;
+/// La lista dei visibili ha due metà: raster software dal fondo verso l'alto,
+/// hardware dalla cima verso il basso.
+const HALF_CAPACITY: u32 = 1048576u;
+/// Sotto questo raggio proiettato (pixel) un cluster va al raster software.
+const SOFTWARE_RADIUS: f32 = 32.0;
 
 // Capacità: devono coincidere con quelle in `render.rs`.
 const NODE_CAPACITY: u32 = 1048576u;
@@ -240,17 +246,57 @@ fn cull_clusters(@builtin(global_invocation_id) id: vec3<u32>) {
     if !in_frustum(aabb_min, aabb_max, instance.world_from_local) {
         return;
     }
-    let index = atomicAdd(&args[ARGS_DRAW + 1u], 1u);
-    if index >= VISIBLE_CAPACITY {
-        atomicAdd(&args[ARGS_OVERFLOW + 2u], 1u);
-        return;
+    if use_software(aabb_min, aabb_max, instance) {
+        let index = atomicAdd(&args[ARGS_SOFTWARE + 3u], 1u);
+        if index >= HALF_CAPACITY {
+            atomicAdd(&args[ARGS_OVERFLOW + 2u], 1u);
+            return;
+        }
+        visible[index] = vec4(leaf.x, page, cluster, 0u);
+    } else {
+        let index = atomicAdd(&args[ARGS_DRAW + 1u], 1u);
+        if index >= HALF_CAPACITY {
+            atomicAdd(&args[ARGS_OVERFLOW + 2u], 1u);
+            return;
+        }
+        visible[VISIBLE_CAPACITY - 1u - index] = vec4(leaf.x, page, cluster, 0u);
     }
-    visible[index] = vec4(leaf.x, page, cluster, 0u);
+}
+
+/// Raster software se il cluster è piccolo a schermo e tutto davanti al piano
+/// vicino (il raster software non ritaglia).
+/// In `cull_clusters` `immediates.count` sceglie il raster per i confronti
+/// (`--facet-raster`): 0 automatico, 1 solo software, 2 solo hardware.
+fn use_software(aabb_min: vec3<f32>, aabb_max: vec3<f32>, instance: Instance) -> bool {
+    if immediates.count == 2u {
+        return false;
+    }
+    let m = instance.world_from_local;
+    let center = (m * vec4((aabb_min + aabb_max) * 0.5, 1.0)).xyz;
+    let scale = max(length(m[0].xyz), max(length(m[1].xyz), length(m[2].xyz)));
+    let radius = length(aabb_max - aabb_min) * 0.5 * scale;
+    // Distanza lungo l'asse di vista: il piano vicino è perpendicolare a quello.
+    let forward = -view.world_from_view[2].xyz;
+    let depth = dot(center - view.world_position, forward) - radius;
+    let near = view.clip_from_view[3][2];
+    if depth <= near * 2.0 {
+        return false;
+    }
+    if immediates.count == 1u {
+        return true;
+    }
+    let pixels = radius * view.clip_from_view[1][1] * view.viewport.w * 0.5 / depth;
+    return pixels < SOFTWARE_RADIUS;
 }
 
 /// Dopo il culling: il numero di istanze del draw non supera la capacità.
 @compute @workgroup_size(1, 1, 1)
 fn finish() {
-    let drawn = min(atomicLoad(&args[ARGS_DRAW + 1u]), VISIBLE_CAPACITY);
+    let drawn = min(atomicLoad(&args[ARGS_DRAW + 1u]), HALF_CAPACITY);
     atomicStore(&args[ARGS_DRAW + 1u], drawn);
+    // Raster software: un workgroup per cluster, in 2D oltre i 65535 per dimensione.
+    let software = min(atomicLoad(&args[ARGS_SOFTWARE + 3u]), HALF_CAPACITY);
+    atomicStore(&args[ARGS_SOFTWARE + 3u], software);
+    atomicStore(&args[ARGS_SOFTWARE], min(software, 65535u));
+    atomicStore(&args[ARGS_SOFTWARE + 1u], max((software + 65534u) / 65535u, 1u));
 }
