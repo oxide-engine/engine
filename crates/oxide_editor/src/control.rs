@@ -775,8 +775,19 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
             match (method, id) {
                 (methods::DOCUMENT_FOCUS, id) => workspace.update(cx, |workspace, cx| workspace.focus_document(id, cx)),
                 (_, None) => bail!("the scene document cannot be closed, detached or attached"),
-                (methods::DOCUMENT_CLOSE, Some(id)) => workspace.update(cx, |workspace, cx| workspace.close_document(id, cx)),
-                (methods::DOCUMENT_DETACH, Some(id)) => workspace::Workspace::detach_document(&workspace, id, cx),
+                (methods::DOCUMENT_CLOSE, Some(id)) => {
+                    // Senza finestre da cui chiedere: con modifiche serve save o discard.
+                    if workspace.read(cx).document_dirty(id) {
+                        let key = workspace.read(cx).document(id).map(|doc| doc.key()).unwrap_or_default();
+                        if params.get("save").and_then(Value::as_bool) == Some(true) {
+                            crate::panels::asset_document::save_draft(&key, cx)?;
+                        } else if params.get("discard").and_then(Value::as_bool) != Some(true) {
+                            bail!("the document has unsaved changes: pass save=true or discard=true");
+                        }
+                    }
+                    workspace.update(cx, |workspace, cx| workspace.close_document(id, cx))
+                }
+                (methods::DOCUMENT_DETACH, Some(id)) => workspace::Workspace::detach_document(&workspace, id, None, cx),
                 (_, Some(id)) => workspace.update(cx, |workspace, cx| workspace.attach_document(id, cx)),
             }
             done(documents_json(cx))

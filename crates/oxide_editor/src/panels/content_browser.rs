@@ -576,6 +576,9 @@ impl Render for ContentBrowserPanel {
                                     .text_color(rgb(ui::TEXT_DIM))
                                     .border_b_1()
                                     .border_color(rgb(ui::BORDER))
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .whitespace_nowrap()
                                     .child(breadcrumb),
                             )
                             .child(div().flex_1().min_h(px(0.)).child(self.grid(cx))),

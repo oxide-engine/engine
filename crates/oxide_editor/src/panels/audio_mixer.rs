@@ -23,7 +23,13 @@ const STATE_REFRESH: Duration = Duration::from_millis(100);
 /// Fra due invii durante un trascinamento.
 const SEND_INTERVAL: Duration = Duration::from_millis(40);
 const STRIP_WIDTH: f32 = 112.;
+/// Altezza dei fader e dei meter: si adatta al pannello, fra questi limiti,
+/// così i canali stanno interi anche in un gruppo basso del dock.
 const METER_HEIGHT: f32 = 84.;
+const MIN_METER_HEIGHT: f32 = 56.;
+const MAX_METER_HEIGHT: f32 = 220.;
+/// Quanto occupano, oltre al fader, la barra in alto e il resto del canale.
+const STRIP_OVERHEAD: f32 = 150.;
 
 struct Fader {
     state: Entity<SliderState>,
@@ -40,6 +46,7 @@ pub struct AudioMixerPanel {
     last: Option<Instant>,
     selected_bus: String,
     faders: HashMap<String, Fader>,
+    meter_height: f32,
 }
 
 impl AudioMixerPanel {
@@ -54,6 +61,7 @@ impl AudioMixerPanel {
             last: None,
             selected_bus: "Master".to_owned(),
             faders: HashMap::new(),
+            meter_height: METER_HEIGHT,
         }
     }
 
@@ -207,9 +215,9 @@ impl AudioMixerPanel {
         let meters = div()
             .flex()
             .gap(px(3.))
-            .h(px(METER_HEIGHT))
-            .child(meter_bar(bus.rms_db[0], bus.peak_db[0], bus.silenced))
-            .child(meter_bar(bus.rms_db[1], bus.peak_db[1], bus.silenced));
+            .h(px(self.meter_height))
+            .child(meter_bar(bus.rms_db[0], bus.peak_db[0], bus.silenced, self.meter_height))
+            .child(meter_bar(bus.rms_db[1], bus.peak_db[1], bus.silenced, self.meter_height));
         let select_name = name.clone();
         div()
             .id(id("strip"))
@@ -272,7 +280,7 @@ impl AudioMixerPanel {
                     .gap_1()
                     .items_end()
                     .child(meters)
-                    .child(div().h(px(METER_HEIGHT)).child(Slider::new(&fader).vertical()))
+                    .child(div().h(px(self.meter_height)).overflow_hidden().child(Slider::new(&fader).vertical().h(px(self.meter_height))))
                     .child(
                         div()
                             .flex()
@@ -457,7 +465,7 @@ fn format_param(param: &str, value: f32) -> String {
 }
 
 /// Una barra del VU: riempita fino al valore efficace, con una tacca sul picco.
-fn meter_bar(rms_db: f32, peak_db: f32, silenced: bool) -> impl IntoElement {
+fn meter_bar(rms_db: f32, peak_db: f32, silenced: bool, height: f32) -> impl IntoElement {
     let fraction = |db: f32| ((db + 60.0) / 60.0).clamp(0.0, 1.0);
     let color = if silenced {
         0x555555
@@ -468,12 +476,12 @@ fn meter_bar(rms_db: f32, peak_db: f32, silenced: bool) -> impl IntoElement {
     } else {
         ui::OK
     };
-    let fill = fraction(rms_db) * METER_HEIGHT;
-    let peak = fraction(peak_db) * METER_HEIGHT;
+    let fill = fraction(rms_db) * height;
+    let peak = fraction(peak_db) * height;
     div()
         .relative()
         .w(px(7.))
-        .h(px(METER_HEIGHT))
+        .h(px(height))
         .bg(rgb(0x141414))
         .rounded(px(1.))
         .child(div().absolute().bottom_0().left_0().w_full().h(px(fill)).bg(rgb(color)))
@@ -541,7 +549,17 @@ impl Render for AudioMixerPanel {
             )));
         }
 
-        let mut strips = div().id("audio-strips").flex().gap_1().p_2().overflow_x_scroll();
+        // Un contenitore che scorre ha altezza minima zero: senza flex_shrink_0
+        // la colonna lo schiaccerebbe e le etichette sotto i fader sparirebbero
+        // invece di far scorrere il pannello.
+        // Fader alti quanto lascia il pannello (misurato al disegno precedente).
+        if let Some((_, bounds)) = super::PanelBounds::of(cx, PanelKind::AudioMixer) {
+            let wanted = (f32::from(bounds.size.height) - STRIP_OVERHEAD).clamp(MIN_METER_HEIGHT, MAX_METER_HEIGHT).round();
+            if (wanted - self.meter_height).abs() >= 1. {
+                self.meter_height = wanted;
+            }
+        }
+        let mut strips = div().id("audio-strips").flex().flex_shrink_0().gap_1().p_2().overflow_x_scroll();
         if let Some(state) = &state {
             for bus in &state.buses {
                 strips = strips.child(self.strip(bus, window, cx));
@@ -577,6 +595,8 @@ impl Render for AudioMixerPanel {
                         .id("audio-body")
                         .flex_1()
                         .min_h(px(0.))
+                        .flex()
+                        .flex_col()
                         .overflow_y_scroll()
                         .child(strips)
                         .children(effects.map(|e| div().border_t_1().border_color(rgb(ui::BORDER)).child(e)))
