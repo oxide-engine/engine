@@ -59,9 +59,11 @@ pub struct Coin {
 
 /// Una guardia: pattuglia avanti e indietro e insegue il giocatore quando lo
 /// vede. Lo stato (pattuglia, inseguimento, ritorno) lo decide la macchina a
-/// stati `guard`; qui ci sono i parametri del movimento.
+/// stati `guard`; qui ci sono i parametri del movimento. Ha salute
+/// ([`crate::combat::Health`]): saltandoci sopra la si stordisce.
 #[derive(Component, Reflect, Debug, Clone)]
 #[reflect(Component, Default)]
+#[require(crate::combat::Health)]
 pub struct Enemy {
     pub patrol_speed: f32,
     pub chase_speed: f32,
@@ -145,6 +147,8 @@ pub struct PlayerIntent {
     /// Direzione sul piano: x verso destra, y in avanti (verso -Z). Lunghezza ≤ 1.
     pub movement: Vec2,
     pub jump: bool,
+    /// Usa l'oggetto vicino (il santuario).
+    pub interact: bool,
 }
 
 /// Il personaggio: regole, controller cinematico, capsula, punto di
@@ -200,7 +204,8 @@ impl Plugin for GameRulesPlugin {
             )
             .add_systems(OnExit(GameState::Playing), stop_player)
             .add_systems(Update, (count_coins, spin).in_set(GameSet::Present))
-            .add_observer(reset_level);
+            .add_observer(reset_level)
+            .add_plugins(crate::combat::plugin);
     }
 }
 
@@ -246,12 +251,15 @@ fn sense_for_guards(
 fn move_enemies(
     time: Res<Time>,
     player: Query<&Transform, (With<Player>, Without<Enemy>)>,
-    mut enemies: Query<(&mut Enemy, &StateMachine, &mut Transform), Without<Player>>,
+    mut enemies: Query<(&mut Enemy, &StateMachine, &mut Transform, Option<&crate::combat::Stunned>), Without<Player>>,
     obstacles: Query<(&Obstacle, &Transform), (Without<Player>, Without<Enemy>)>,
 ) {
     let dt = time.delta_secs();
     let player = player.single().ok().map(|t| planar(t.translation));
-    for (mut enemy, machine, mut transform) in &mut enemies {
+    for (mut enemy, machine, mut transform, stunned) in &mut enemies {
+        if crate::combat::is_stunned(stunned) {
+            continue;
+        }
         let here = planar(transform.translation);
         let next = match (machine.current.as_str(), player) {
             ("Chase", Some(target)) => here + (target - here).clamp_length_max(enemy.chase_speed * dt),
@@ -322,10 +330,10 @@ fn count_coins(mut score: ResMut<Score>, coins: Query<&Coin>) {
 /// Raggio di cattura del cacciatore.
 pub const HUNTER_RADIUS: f32 = 0.45;
 
-fn check_defeat(
+pub(crate) fn check_defeat(
     matches: Res<MatchState>,
     player: Query<(&Player, &Transform)>,
-    enemies: Query<(&Enemy, &Transform)>,
+    enemies: Query<(&Enemy, &Transform, Option<&crate::combat::Stunned>)>,
     hunters: Query<&Transform, With<crate::hunter::Hunter>>,
     mut flow: MessageWriter<GameFlow>,
     mut commands: Commands,
@@ -340,7 +348,9 @@ fn check_defeat(
         return;
     }
     let here = planar(player_transform.translation);
-    let by_guard = enemies.iter().any(|(enemy, t)| here.distance(planar(t.translation)) < player.radius + enemy.radius);
+    let by_guard = enemies.iter().any(|(enemy, t, stunned)| {
+        !crate::combat::is_stunned(stunned) && here.distance(planar(t.translation)) < player.radius + enemy.radius
+    });
     let by_hunter = hunters.iter().any(|t| here.distance(planar(t.translation)) < player.radius + HUNTER_RADIUS);
     if by_guard || by_hunter {
         info!("preso da {}", if by_hunter { "il cacciatore" } else { "una guardia" });
