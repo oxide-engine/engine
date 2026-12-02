@@ -57,6 +57,10 @@ pub struct Settings {
     pub text_antialiasing: TextAntialiasing,
     /// Altezza del cassetto dell'Output Log, come frazione della finestra.
     pub output_drawer_height: f32,
+    /// Scorciatoie personalizzate: id del comando → tasti (`ctrl-shift-d`).
+    /// Una stringa vuota toglie la scorciatoia; un comando assente usa la
+    /// predefinita.
+    pub keybindings: std::collections::BTreeMap<String, String>,
 }
 
 impl Default for Settings {
@@ -66,6 +70,7 @@ impl Default for Settings {
             language: i18n::DEFAULT_LANGUAGE.to_owned(),
             text_antialiasing: TextAntialiasing::default(),
             output_drawer_height: crate::workspace::drawer::DEFAULT_FRACTION,
+            keybindings: Default::default(),
         }
     }
 }
@@ -158,9 +163,13 @@ pub fn update(cx: &mut App, change: impl FnOnce(&mut Settings)) {
     if &settings == Settings::global(cx) {
         return;
     }
+    let keys_changed = settings.keybindings != Settings::global(cx).keybindings;
     apply(&settings, cx);
     write(&settings);
     cx.set_global(GlobalSettings(settings));
+    if keys_changed {
+        crate::actions::apply_keybindings(cx);
+    }
     cx.refresh_windows();
 }
 

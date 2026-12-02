@@ -13,7 +13,11 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 /// Va incrementato a ogni modifica incompatibile dei metodi di controllo.
-pub const CONTROL_VERSION: u32 = 1;
+///
+/// - 2: Play-In-Editor, Add, duplica/elimina/copia/incolla, selezione
+///   multipla, rinomina, cambio di genitore, componenti, filtro
+///   dell'Outliner, snap, modi di vista, statistiche, comandi e scorciatoie.
+pub const CONTROL_VERSION: u32 = 2;
 
 /// Variabile d'ambiente con cui si fissa la porta del server di controllo.
 /// Senza, l'editor sceglie una porta libera.
@@ -100,6 +104,50 @@ pub mod methods {
     pub const LOG: &str = "log.read";
     pub const LOG_CLEAR: &str = "log.clear";
 
+    /// Nessun parametro: Play-In-Editor (salva la scena e la fa partire).
+    pub const PLAY_START: &str = "play.start";
+    /// Nessun parametro: ferma il Play e rimette la scena com'era.
+    pub const PLAY_STOP: &str = "play.stop";
+    /// `{ "kind": "empty" | "cube" | "sphere" | "plane" | "cylinder" | "capsule"
+    ///   | "directional_light" | "point_light" | "spot_light" | "camera",
+    ///   "parent"?: id }`.
+    pub const ENTITY_CREATE: &str = "entity.create";
+    /// `{ "entities"?: [id] }` (senza: la selezione).
+    pub const ENTITY_DUPLICATE: &str = "entity.duplicate";
+    pub const ENTITY_DELETE: &str = "entity.delete";
+    pub const ENTITY_COPY: &str = "entity.copy";
+    /// Nessun parametro: incolla quanto copiato con `entity.copy`.
+    pub const ENTITY_PASTE: &str = "entity.paste";
+    /// `{ "entity", "name" }`.
+    pub const ENTITY_RENAME: &str = "entity.rename";
+    /// `{ "entities": [id], "parent": id | null }`.
+    pub const ENTITY_REPARENT: &str = "entity.reparent";
+    /// `{ "entities": [id] }`: selezione multipla (l'ultima è la principale).
+    pub const SELECT_MANY: &str = "entity.select_many";
+    /// `{ "entity"?: id, "component": type path }` → valore di default inserito.
+    pub const COMPONENT_ADD: &str = "component.add";
+    /// `{ "entity"?: id, "component": type path }`.
+    pub const COMPONENT_REMOVE: &str = "component.remove";
+    /// `{ "filter"?: string }`: i componenti aggiungibili.
+    pub const COMPONENT_TYPES: &str = "component.types";
+    /// `{ "text": string }`: il filtro di ricerca dell'Outliner.
+    pub const OUTLINER_FILTER: &str = "outliner.filter";
+    /// `{ "translate"?: m | null, "rotate"?: deg | null, "scale"?: n | null }`.
+    pub const VIEWPORT_SNAP: &str = "viewport.snap";
+    /// `{ "mode": "lit" | "unlit" | "wireframe" }`.
+    pub const VIEWPORT_VIEW_MODE: &str = "viewport.view_mode";
+    /// Nessun parametro: FPS, tempo di frame, entità.
+    pub const VIEWPORT_STATS: &str = "viewport.stats";
+    /// Nessun parametro: i comandi dell'editor con le scorciatoie in vigore.
+    pub const COMMANDS: &str = "command.list";
+    /// `{ "command": id }`: esegue un comando come da menu o palette.
+    pub const COMMAND_RUN: &str = "command.run";
+    /// `{ "open"?: bool }`: apre o chiude la palette dei comandi.
+    pub const COMMAND_PALETTE: &str = "command.palette";
+    /// `{ "command": id, "keystroke": "ctrl-shift-d" | "" | null }`: null
+    /// torna alla predefinita, "" toglie la scorciatoia.
+    pub const KEYBINDING_SET: &str = "keybinding.set";
+
     /// Tutti i metodi, nell'ordine in cui `editor.help` li elenca.
     pub const ALL: &[(&str, &str)] = &[
         (HELP, "{}"),
@@ -130,6 +178,27 @@ pub mod methods {
         (SCENE_LOAD, r#"{ "path": string }"#),
         (LOG, r#"{ "since"?: <index>, "limit"?: n, "min_level"?: "trace" | "debug" | "info" | "warn" | "error" }"#),
         (LOG_CLEAR, "{}"),
+        (PLAY_START, "{}"),
+        (PLAY_STOP, "{}"),
+        (ENTITY_CREATE, r#"{ "kind": "cube" | "sphere" | ..., "parent"?: <id> }"#),
+        (ENTITY_DUPLICATE, r#"{ "entities"?: [<id>] }"#),
+        (ENTITY_DELETE, r#"{ "entities"?: [<id>] }"#),
+        (ENTITY_COPY, r#"{ "entities"?: [<id>] }"#),
+        (ENTITY_PASTE, "{}"),
+        (ENTITY_RENAME, r#"{ "entity": <id>, "name": string }"#),
+        (ENTITY_REPARENT, r#"{ "entities": [<id>], "parent": <id> | null }"#),
+        (SELECT_MANY, r#"{ "entities": [<id>] }"#),
+        (COMPONENT_ADD, r#"{ "entity"?: <id>, "component": <type path> }"#),
+        (COMPONENT_REMOVE, r#"{ "entity"?: <id>, "component": <type path> }"#),
+        (COMPONENT_TYPES, r#"{ "filter"?: string }"#),
+        (OUTLINER_FILTER, r#"{ "text": string }"#),
+        (VIEWPORT_SNAP, r#"{ "translate"?: m | null, "rotate"?: deg | null, "scale"?: n | null }"#),
+        (VIEWPORT_VIEW_MODE, r#"{ "mode": "lit" | "unlit" | "wireframe" }"#),
+        (VIEWPORT_STATS, "{}"),
+        (COMMANDS, "{}"),
+        (COMMAND_RUN, r#"{ "command": <id from command.list> }"#),
+        (COMMAND_PALETTE, r#"{ "open"?: bool }"#),
+        (KEYBINDING_SET, r#"{ "command": <id>, "keystroke": "ctrl-shift-d" | "" | null }"#),
     ];
 }
 

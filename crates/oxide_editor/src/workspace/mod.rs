@@ -18,11 +18,13 @@
 
 pub mod drawer;
 mod layout;
+mod palette;
 mod tabs;
 pub mod titlebar;
 mod window;
 
 pub use drawer::OutputDrawer;
+pub use palette::CommandPaletteState;
 pub use window::EditorWindow;
 
 use crate::panels::{PanelBounds, PanelKind, Panels};
@@ -755,7 +757,10 @@ impl Workspace {
 
     pub fn overlay_blocks_viewport(window: WindowId, cx: &App) -> bool {
         let this = Self::global(cx).read(cx);
-        this.popups.contains_key(&window) || this.hover.is_some_and(|hover| hover.window == window)
+        this.popups.contains_key(&window)
+            || this.hover.is_some_and(|hover| hover.window == window)
+            // La palette dei comandi copre la finestra principale.
+            || (CommandPaletteState::is_open(cx) && this.main_entry().is_some_and(|main| main.id == window))
     }
 
     // ---- Salvataggio -----------------------------------------------------

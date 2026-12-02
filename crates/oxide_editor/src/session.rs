@@ -662,16 +662,6 @@ impl Session {
         cx.notify();
     }
 
-    /// Ctrl+click: aggiunge o toglie un'entità dalla selezione.
-    pub fn toggle_selection(&mut self, entity: u64, cx: &mut Context<Self>) {
-        let mut selection = self.selection.clone();
-        if selection.contains(&entity) {
-            selection.retain(|selected| *selected != entity);
-        } else {
-            selection.push(entity);
-        }
-        self.set_selection(selection, cx);
-    }
 
     // ---- Play-In-Editor ---------------------------------------------------
 
