@@ -146,11 +146,11 @@ impl Drop for KillOnCloseJob {
     }
 }
 
-/// Il gioco da avviare: il primo argomento dell'editor oppure, in mancanza,
-/// `sandbox.exe` accanto all'eseguibile dell'editor.
+/// Il gioco da avviare: il primo argomento dell'editor che non è un'opzione
+/// oppure, in mancanza, `sandbox.exe` accanto all'eseguibile dell'editor.
 pub fn default_game_executable() -> Result<PathBuf> {
-    if let Some(path) = std::env::args_os().nth(1) {
-        return Ok(PathBuf::from(path));
+    if let Some(path) = &crate::cli::get().game {
+        return Ok(path.clone());
     }
     let editor = std::env::current_exe()?;
     let dir = editor.parent().context("the editor executable has no folder")?;

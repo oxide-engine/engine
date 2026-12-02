@@ -3,7 +3,7 @@
 //! persone sia per gli agenti AI: l'output è sempre JSON.
 //!
 //! ```text
-//! oxide editor launch [--editor <exe>] [--game <exe>] [--port <n>] [--timeout <s>]
+//! oxide editor launch [--editor <exe>] [--game <exe>] [--port <n>] [--timeout <s>] [--nosplash]
 //! oxide editor wait   [--timeout <s>]                 # finché il gioco è connesso
 //! oxide editor <metodo> [<json> | chiave=valore …] [--port <n>]
 //! oxide editor help                                   # elenco dei metodi
@@ -29,10 +29,13 @@ pub fn run(args: Vec<String>) -> Result<()> {
     let mut timeout = Duration::from_secs(120);
     let mut editor: Option<PathBuf> = None;
     let mut game: Option<PathBuf> = None;
+    let mut no_splash = false;
     let mut rest = Vec::new();
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            // Solo per `launch`: l'editor parte senza la splash di avvio.
+            "--nosplash" | "--no-splash" => no_splash = true,
             "--port" => port = Some(args.next().context("--port vuole un numero")?.parse()?),
             "--timeout" => timeout = Duration::from_secs_f64(args.next().context("--timeout vuole i secondi")?.parse()?),
             "--editor" => editor = Some(args.next().context("--editor vuole un percorso")?.into()),
@@ -44,7 +47,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
         bail!("manca il metodo: prova `oxide editor help`");
     };
     let result = match command.as_str() {
-        "launch" => launch(editor, game, port, timeout)?,
+        "launch" => launch(editor, game, port, timeout, no_splash)?,
         "wait" => wait_connected(port, timeout)?,
         "help" => call(port, methods::HELP, json!({}))?,
         method => call(port, method, params(&rest[1..])?)?,
@@ -110,7 +113,7 @@ pub fn call(port: Option<u16>, method: &str, params: Value) -> Result<Value> {
 }
 
 /// Avvia l'editor su una porta nota e aspetta che risponda.
-fn launch(editor: Option<PathBuf>, game: Option<PathBuf>, port: Option<u16>, timeout: Duration) -> Result<Value> {
+fn launch(editor: Option<PathBuf>, game: Option<PathBuf>, port: Option<u16>, timeout: Duration, no_splash: bool) -> Result<Value> {
     let editor = match editor {
         Some(path) => path,
         None => std::env::current_exe()?.with_file_name("oxide_editor.exe"),
@@ -130,6 +133,9 @@ fn launch(editor: Option<PathBuf>, game: Option<PathBuf>, port: Option<u16>, tim
     command.env(ENV_CONTROL_PORT, port.to_string());
     if let Some(dir) = editor.parent() {
         command.current_dir(dir);
+    }
+    if no_splash {
+        command.arg("--nosplash");
     }
     if let Some(game) = game {
         command.arg(game);

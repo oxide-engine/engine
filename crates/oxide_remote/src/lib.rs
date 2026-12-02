@@ -173,7 +173,6 @@ fn sync_host_window(
             Ok(()) => {
                 host.attached_to = Some(parent);
                 host.applied = None;
-                window.visible = true;
                 info!("game window attached to editor window {parent:#x}");
             }
             Err(err) if first_time => {
@@ -210,6 +209,15 @@ fn sync_host_window(
         host_window::place(hwnd, bounds, shown);
         host_window::set_clip(hwnd, bounds.width, host.clip_height);
         host.applied = Some(wanted);
+    }
+    // Per Bevy la finestra è visibile solo se lo è il genitore. Bevy aggiorna il
+    // mondo a ogni ridisegno quando ha finestre visibili, e una figlia di un
+    // genitore nascosto (l'editor che si apre dietro la splash di avvio) non ne
+    // riceve mai: il gioco si fermerebbe senza rispondere al BRP. Con tutte le
+    // finestre invisibili bevy_winit aggiorna invece senza aspettare ridisegni.
+    let parent_visible = host.attached_to.is_some_and(host_window::is_visible);
+    if window.visible != parent_visible {
+        window.visible = parent_visible;
     }
     if window.visible {
         host_window::ensure_shown(hwnd);

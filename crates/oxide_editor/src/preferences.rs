@@ -135,6 +135,16 @@ impl Render for PreferencesView {
             ));
         }
 
+        let mut splash = div().flex().gap_1();
+        for (label, value) in [("On", true), ("Off", false)] {
+            splash = splash.child(ui::tool_button(
+                SharedString::from(format!("splash-{label}")),
+                tr(label),
+                current.show_splash == value,
+                move |_, _, cx| settings::update(cx, |settings| settings.show_splash = value),
+            ));
+        }
+
         let mut languages = div().flex().gap_1().flex_wrap();
         for language in i18n::LANGUAGES {
             let code = language.code;
@@ -180,6 +190,12 @@ impl Render for PreferencesView {
                         tr("Text antialiasing"),
                         Some(tr("Grayscale is the smoothest").to_string()),
                         antialiasing.into_any_element(),
+                    ))
+                    .child(section(tr("Startup")))
+                    .child(row(
+                        tr("Show splash screen"),
+                        Some(tr("Skip it once with --nosplash").to_string()),
+                        splash.into_any_element(),
                     ))
                     .child(section(tr("Region & Language")))
                     .child(row(tr("Editor language"), None, languages.into_any_element()))

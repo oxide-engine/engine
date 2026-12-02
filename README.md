@@ -12,7 +12,7 @@ cargo build --workspace
 .\target\debug\oxide_editor.exe
 ```
 
-L'editor avvia `sandbox.exe` dalla sua stessa cartella e lo mostra nel pannello viewport. Per avviare un altro gioco si passa il percorso dell'eseguibile come primo argomento. Il gioco parte anche da solo, in una finestra normale:
+L'editor avvia `sandbox.exe` dalla sua stessa cartella e lo mostra nel pannello viewport. Per avviare un altro gioco si passa il percorso dell'eseguibile come argomento. All'avvio compare una splash con l'avanzamento del caricamento; si disattiva in Edit › Editor Preferences › Startup oppure, per un solo avvio, con `--nosplash` (anche `oxide editor launch --nosplash`). Logo, icone e animazioni del marchio sono in [`docs/brand`](docs/brand/README.md). Il gioco parte anche da solo, in una finestra normale:
 
 ```powershell
 .\target\debug\sandbox.exe
