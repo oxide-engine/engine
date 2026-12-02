@@ -1,0 +1,130 @@
+//! La control API del profiler (`profiler.*`) e di Tracy (`game.tracy`).
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context as _, Result, bail};
+use gpui::App;
+use oxide_protocol::editor_control::methods;
+use oxide_protocol::profiler::{self as profiler_protocol, CaptureState, OverlayMode};
+use serde_json::{Value, json};
+
+use crate::brp::BrpClient;
+use crate::control::{Step, client};
+use crate::project::ProjectState;
+use crate::session::Session;
+
+/// `Some` se il metodo è di questo modulo.
+pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Step>> {
+    let result = match method {
+        methods::GAME_TRACY => (|| {
+            if let Some(enabled) = params.get("enabled") {
+                let enabled = enabled.as_bool().context("`enabled` must be true or false")?;
+                crate::preferences::set_tracy(enabled, cx);
+            }
+            let session = Session::global(cx).read(cx);
+            let running = session.build_config.map(|_| session.build_tracy);
+            Ok(Step::Done(json!({ "enabled": crate::settings::Settings::global(cx).game_tracy, "running": running })))
+        })(),
+        methods::PROFILER_SNAPSHOT => forward(profiler_protocol::methods::SNAPSHOT, None, cx),
+        methods::PROFILER_HISTORY => {
+            let since = params.get("since").and_then(Value::as_u64).unwrap_or(0);
+            forward(profiler_protocol::methods::HISTORY, Some(json!({ "since": since })), cx)
+        }
+        methods::PROFILER_OVERLAY => (|| {
+            let key = params.get("mode").and_then(Value::as_str).context("`mode`: off, unit or gpu")?;
+            let mode = OverlayMode::parse(key).with_context(|| format!("unknown mode {key:?}: off, unit or gpu"))?;
+            let client = client(cx)?;
+            Ok(Step::Offload {
+                work: Box::new(move || {
+                    client.call(profiler_protocol::methods::OVERLAY, Some(json!({ "mode": mode })))?;
+                    Ok(json!({ "mode": mode }))
+                }),
+                // Il menu Stats del viewport mostra la scelta.
+                after: Some(Box::new(move |_: &Value, cx: &mut App| {
+                    Session::global(cx).update(cx, |session, cx| {
+                        session.stats_overlay = mode;
+                        cx.notify();
+                    });
+                })),
+            })
+        })(),
+        methods::PROFILER_CAPTURE => (|| {
+            let frames = params.get("frames").and_then(Value::as_u64).context("`frames`: how many frames to capture")?;
+            if frames == 0 || frames > 10_000 {
+                bail!("`frames` must be between 1 and 10000");
+            }
+            let path = match params.get("path").and_then(Value::as_str) {
+                Some(path) => PathBuf::from(path),
+                None => default_capture_path(cx)?,
+            };
+            let client = client(cx)?;
+            Ok(Step::Offload {
+                work: Box::new(move || {
+                    let capture = capture(&client, frames as u32)?;
+                    write_csv(&capture, &path)?;
+                    Ok(summary(&capture, &path))
+                }),
+                after: None,
+            })
+        })(),
+        _ => return None,
+    };
+    Some(result)
+}
+
+fn forward(method: &'static str, params: Option<Value>, cx: &App) -> Result<Step> {
+    let client = client(cx)?;
+    Ok(Step::Offload { work: Box::new(move || client.call(method, params)), after: None })
+}
+
+/// `Saved/Profiling/capture-<data>.csv` del progetto aperto.
+pub fn default_capture_path(cx: &App) -> Result<PathBuf> {
+    let project = ProjectState::global(cx).read(cx);
+    let project = project.current.as_ref().context("no project is open: pass a `path`")?;
+    Ok(project.project.profiling_dir().join(format!("capture-{}.csv", crate::win32::local_timestamp())))
+}
+
+/// Avvia la cattura e aspetta che il gioco abbia registrato tutti i frame.
+/// Gira su un thread di lavoro (control API) o in background (pannello).
+pub fn capture(client: &BrpClient, frames: u32) -> Result<CaptureState> {
+    client.call(profiler_protocol::methods::CAPTURE, Some(json!({ "frames": frames })))?;
+    // Un frame lento (caricamento) può durare secondi: si aspetta in
+    // proporzione, con un minimo.
+    let deadline = Instant::now() + Duration::from_secs(20) + Duration::from_millis(u64::from(frames) * 200);
+    loop {
+        std::thread::sleep(Duration::from_millis(150));
+        let value = client.call(profiler_protocol::methods::CAPTURE_RESULT, None)?;
+        let state: CaptureState = serde_json::from_value(value)?;
+        if state.done() {
+            return Ok(state);
+        }
+        if Instant::now() > deadline {
+            bail!("the game captured only {} of {frames} frames in time", state.frames.len());
+        }
+    }
+}
+
+pub fn write_csv(capture: &CaptureState, path: &Path) -> Result<()> {
+    if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).with_context(|| format!("cannot create {}", parent.display()))?;
+    }
+    std::fs::write(path, capture.to_csv()).with_context(|| format!("cannot write {}", path.display()))
+}
+
+fn summary(capture: &CaptureState, path: &Path) -> Value {
+    let n = capture.frames.len().max(1) as f64;
+    let mean = |pick: &dyn Fn(&profiler_protocol::FrameSample) -> f32| capture.frames.iter().map(|f| f64::from(pick(&f.sample))).sum::<f64>() / n;
+    let worst = capture.frames.iter().map(|f| f64::from(f.sample.frame_ms)).fold(0.0, f64::max);
+    json!({
+        "path": path,
+        "frames": capture.frames.len(),
+        "frame_ms": mean(&|s| s.frame_ms),
+        "worst_frame_ms": worst,
+        "game_cpu_ms": mean(&|s| s.game_ms),
+        "render_cpu_ms": mean(&|s| s.render_ms),
+        "gpu_ms": mean(&|s| s.gpu_ms),
+        "cpu_columns": capture.cpu_columns,
+        "gpu_columns": capture.gpu_columns,
+    })
+}

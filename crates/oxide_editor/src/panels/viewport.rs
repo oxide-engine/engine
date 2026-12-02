@@ -151,6 +151,7 @@ impl ViewportPanel {
             .child(view_button("view-unlit", "unlit", "Unlit", ViewMode::Unlit))
             .child(view_button("view-wireframe", "wireframe", "Wireframe", ViewMode::Wireframe))
             .child(visualize_menu(session.clone(), view_mode, &view_modes))
+            .child(stats_menu(session.clone()))
             .child(div().flex_1())
             .children(stats.map(|stats| div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(stats)))
             .when(playing, |this| {
@@ -323,6 +324,37 @@ impl Render for ViewportPanel {
                     ),
             )
     }
+}
+
+/// Il menu "Stats": l'overlay delle statistiche nel viewport, come
+/// `stat unit` e `stat gpu` di Unreal; il dettaglio sta nel pannello Profiler.
+fn stats_menu(session: gpui::Entity<Session>) -> impl IntoElement {
+    use gpui_component::button::Button;
+    use gpui_component::menu::{DropdownMenu, PopupMenuItem};
+    use gpui_component::Sizable;
+    use oxide_protocol::profiler::OverlayMode;
+
+    Button::new("view-stats")
+        .icon(crate::icons::component("profiler"))
+        .label(tr("Stats ▾"))
+        .xsmall()
+        .tooltip(tr("Statistics overlay in the viewport"))
+        .dropdown_menu(move |mut menu, window, cx| {
+            Workspace::note_popup_opened(window, cx);
+            let current = session.read(cx).stats_overlay;
+            for (label, mode) in [("Off", OverlayMode::Off), ("Unit (frame, game, render, GPU)", OverlayMode::Unit), ("GPU passes", OverlayMode::Gpu)] {
+                let session = session.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(tr(label))
+                        .checked(current == mode)
+                        .on_click(move |_, _, cx| session.update(cx, |session, cx| session.set_stats_overlay(mode, cx))),
+                );
+            }
+            menu.separator().item(PopupMenuItem::new(tr("Open Profiler")).on_click(|_, _, cx| {
+                let workspace = Workspace::global(cx);
+                cx.defer(move |cx| workspace.update(cx, |workspace, cx| workspace.show_panel_now(crate::panels::PanelKind::Profiler, cx)));
+            }))
+        })
 }
 
 /// Il menu "Visualize": prima Lit/Unlit/Wireframe, poi un sottomenu per

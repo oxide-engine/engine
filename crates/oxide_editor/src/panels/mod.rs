@@ -18,6 +18,7 @@ pub mod lights;
 pub mod outliner;
 pub mod output_log;
 pub mod particles;
+pub mod profiler;
 pub mod render_settings;
 pub mod viewport;
 
@@ -27,6 +28,7 @@ pub use details::DetailsPanel;
 pub use import_settings::ImportSettingsPanel;
 pub use lights::LightsPanel;
 pub use particles::ParticlesPanel;
+pub use profiler::ProfilerPanel;
 pub use render_settings::RenderSettingsPanel;
 pub use outliner::OutlinerPanel;
 pub use output_log::OutputLogPanel;
@@ -44,10 +46,11 @@ pub enum PanelKind {
     Lights,
     AudioMixer,
     Particles,
+    Profiler,
 }
 
 impl PanelKind {
-    pub const ALL: [PanelKind; 10] = [
+    pub const ALL: [PanelKind; 11] = [
         Self::Viewport,
         Self::Outliner,
         Self::Details,
@@ -58,6 +61,7 @@ impl PanelKind {
         Self::Lights,
         Self::AudioMixer,
         Self::Particles,
+        Self::Profiler,
     ];
 
     /// Nome nel layout salvato. Una volta scelto non si cambia.
@@ -73,6 +77,7 @@ impl PanelKind {
             Self::Lights => "oxide.lights",
             Self::AudioMixer => "oxide.audio_mixer",
             Self::Particles => "oxide.particles",
+            Self::Profiler => "oxide.profiler",
         }
     }
 
@@ -88,6 +93,7 @@ impl PanelKind {
             Self::Lights => "Lights",
             Self::AudioMixer => "Audio Mixer",
             Self::Particles => "Particles",
+            Self::Profiler => "Profiler",
         }
     }
 
@@ -104,6 +110,7 @@ impl PanelKind {
             Self::Lights => "light-point",
             Self::AudioMixer => "audio-mixer",
             Self::Particles => "particles",
+            Self::Profiler => "profiler",
         }
     }
 
@@ -124,6 +131,7 @@ pub struct Panels {
     pub lights: Entity<LightsPanel>,
     pub audio_mixer: Entity<AudioMixerPanel>,
     pub particles: Entity<ParticlesPanel>,
+    pub profiler: Entity<ProfilerPanel>,
 }
 
 impl Global for Panels {}
@@ -141,6 +149,7 @@ impl Panels {
             lights: cx.new(LightsPanel::new),
             audio_mixer: cx.new(AudioMixerPanel::new),
             particles: cx.new(ParticlesPanel::new),
+            profiler: cx.new(ProfilerPanel::new),
         };
         cx.set_global(panels);
         cx.set_global(PanelBounds::default());
@@ -166,6 +175,7 @@ impl Panels {
             PanelKind::Lights => panel_handle(panels.lights.clone()),
             PanelKind::AudioMixer => panel_handle(panels.audio_mixer.clone()),
             PanelKind::Particles => panel_handle(panels.particles.clone()),
+            PanelKind::Profiler => panel_handle(panels.profiler.clone()),
         }
     }
 
@@ -182,6 +192,7 @@ impl Panels {
             PanelKind::Lights => panels.lights.entity_id(),
             PanelKind::AudioMixer => panels.audio_mixer.entity_id(),
             PanelKind::Particles => panels.particles.entity_id(),
+            PanelKind::Profiler => panels.profiler.entity_id(),
         };
         PanelId::from(entity_id)
     }
@@ -232,6 +243,10 @@ impl Panels {
             }
             PanelKind::Particles => {
                 let panel = panels.particles.clone();
+                area.remove_panel(panel, window, cx)
+            }
+            PanelKind::Profiler => {
+                let panel = panels.profiler.clone();
                 area.remove_panel(panel, window, cx)
             }
         }

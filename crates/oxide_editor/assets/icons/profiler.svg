@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>profiler</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M6 54 L58 54 L58 59 L6 59 Z M9 38 L17 38 L17 50 L9 50 Z M21 28 L29 28 L29 50 L21 50 Z M33 34 L41 34 L41 50 L33 50 Z M45 16 L53 16 L53 50 L45 50 Z M7.6 26.2 L20.8 12.5 L32.2 21.6 L47.4 5.4 L51 8.8 L32.8 28.2 L21.2 19 L11.2 29.6 Z" fill="#ffffff"/>
+  </g>
+</svg>

@@ -1068,6 +1068,7 @@ fn default_layout(cx: &App) -> DockLayout {
                         .panel_view(Panels::handle(PanelKind::ContentBrowser, cx), cx)
                         .panel_view(Panels::handle(PanelKind::OutputLog, cx), cx)
                         .panel_view(Panels::handle(PanelKind::AudioMixer, cx), cx)
+                        .panel_view(Panels::handle(PanelKind::Profiler, cx), cx)
                         .active_index(0),
                     Some(px(280.)),
                 ),
