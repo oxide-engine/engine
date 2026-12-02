@@ -195,6 +195,12 @@ impl Render for PreferencesView {
                         Some(tr("Grayscale is the smoothest").to_string()),
                         antialiasing.into_any_element(),
                     ))
+                    .child(section("play", tr("Game")))
+                    .child(row(
+                        tr("Game build configuration"),
+                        Some(build_hint(cx)),
+                        build_configuration(cx).into_any_element(),
+                    ))
                     .child(section("startup", tr("Startup")))
                     .child(row(
                         tr("Show splash screen"),
@@ -217,6 +223,38 @@ impl Render for PreferencesView {
                         settings::update(cx, |settings| *settings = Settings::default())
                     })),
             )
+    }
+}
+
+/// Debug / Development / Release: come l'editor compila il gioco. Cambiarla
+/// ricompila e riavvia il gioco, a meno che il progetto non la fissi.
+fn build_configuration(cx: &App) -> impl IntoElement {
+    let current = Settings::global(cx).game_build;
+    let mut buttons = div().flex().gap_1();
+    for config in oxide_project::BuildConfiguration::ALL {
+        buttons = buttons.child(ui::tool_button(
+            SharedString::from(format!("build-{}", config.key())),
+            tr(config.label()),
+            current == config,
+            move |_, _, cx| {
+                if Settings::global(cx).game_build == config {
+                    return;
+                }
+                settings::update(cx, |settings| settings.game_build = config);
+                let (_, source) = crate::session::Session::wanted_build_config(cx);
+                if source == "preferences" && crate::workspace::Workspace::try_global(cx).is_some() {
+                    crate::session::Session::global(cx).update(cx, |session, cx| session.restart(cx));
+                }
+            },
+        ));
+    }
+    buttons
+}
+
+fn build_hint(cx: &App) -> String {
+    match crate::session::Session::wanted_build_config(cx) {
+        (config, "project") => trf("This project uses {config} ([game] profile in oxide.toml)", &[("config", &tr(config.label()))]),
+        _ => tr("Development is optimized and still quick to rebuild; changing it rebuilds the game").to_string(),
     }
 }
 
