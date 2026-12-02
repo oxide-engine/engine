@@ -437,6 +437,7 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                     Session::global(cx).update(cx, |session, cx| {
                         session.log.editor(Level::Info, format!("Scene saved to {} ({value})", path.display()));
                         session.scene_path = Some(path);
+                        session.mark_saved();
                         cx.notify();
                     });
                 })),
@@ -453,6 +454,7 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                         session.log.editor(Level::Info, format!("Scene loaded from {} ({value})", path.display()));
                         session.scene_path = Some(path);
                         session.undo.clear();
+                        session.mark_saved();
                         session.selected = None;
                         session.details = None;
                         session.refresh_entities(cx);

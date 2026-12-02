@@ -735,6 +735,11 @@ impl Session {
         );
     }
 
+    /// La scena corrente è quella su disco (dopo un salvataggio o un caricamento).
+    pub fn mark_saved(&mut self) {
+        self.saved_changes = self.undo.changes();
+    }
+
     /// Ci sono modifiche alla scena non ancora salvate.
     pub fn has_unsaved_changes(&self) -> bool {
         self.undo.changes() != self.saved_changes
@@ -1179,24 +1184,26 @@ impl Session {
     }
 
     pub fn remove_component(&mut self, entity: u64, component: String, cx: &mut Context<Self>) {
-        // Il valore per l'annulla: quello mostrato ora dal pannello Details.
-        let value = self
-            .details
-            .as_ref()
-            .filter(|details| details.entity == entity)
-            .and_then(|details| details.components.values.iter().find(|(name, _)| *name == component))
-            .map(|(_, value)| value.clone());
-        let Some(value) = value else {
-            self.log.editor(Level::Warn, trf("{component} cannot be removed: its value is not readable", &[("component", &component)]));
-            cx.notify();
-            return;
-        };
+        // Il valore per l'annulla si legge dal gioco, subito prima di toglierlo:
+        // non dipende da che cosa mostra il pannello Details.
         let type_path = component.clone();
         self.run_brp(
             "Remove Component",
             cx,
-            move |client| client.remove_component(entity, &type_path),
-            move |this, (), cx| {
+            move |client| {
+                let result = client.call(
+                    "world.get_components",
+                    Some(serde_json::json!({ "entity": entity, "components": [type_path.clone()], "strict": false })),
+                )?;
+                let value = result
+                    .get("components")
+                    .and_then(|components| components.get(&type_path))
+                    .cloned()
+                    .ok_or_else(|| anyhow::anyhow!("{type_path} cannot be removed: its value is not readable"))?;
+                client.remove_component(entity, &type_path)?;
+                Ok(value)
+            },
+            move |this, value, cx| {
                 this.undo.record(Command::RemoveComponent { entity, component, value });
                 this.refresh_details(cx);
                 this.refresh_entities(cx);
