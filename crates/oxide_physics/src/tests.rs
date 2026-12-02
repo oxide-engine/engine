@@ -1,0 +1,212 @@
+//! Test senza finestra: la fisica gira con `MinimalPlugins` e il tempo
+//! avanza di un passo fisso a ogni `update`.
+
+use crate::*;
+use bevy::ecs::system::RunSystemOnce;
+use bevy::time::TimeUpdateStrategy;
+use std::time::Duration;
+
+fn app() -> App {
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins)
+        .add_plugins((TransformPlugin, OxidePhysicsPlugin))
+        .insert_resource(Time::<Fixed>::from_hz(60.0))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 60.0)));
+    app.update();
+    app
+}
+
+fn floor(app: &mut App) -> Entity {
+    app.world_mut()
+        .spawn((
+            RigidBody::Static,
+            Collider::Cuboid { size: Vec3::new(40.0, 1.0, 40.0) },
+            Transform::from_xyz(0.0, -0.5, 0.0),
+        ))
+        .id()
+}
+
+fn steps(app: &mut App, n: usize) {
+    for _ in 0..n {
+        app.update();
+    }
+}
+
+#[test]
+fn dynamic_body_falls_and_rests_on_static_floor() {
+    let mut app = app();
+    floor(&mut app);
+    let ball = app
+        .world_mut()
+        .spawn((RigidBody::Dynamic, Collider::Sphere { radius: 0.5 }, Velocity::default(), Transform::from_xyz(0.0, 5.0, 0.0)))
+        .id();
+    steps(&mut app, 30);
+    let falling = app.world().get::<Velocity>(ball).unwrap().linear.y;
+    assert!(falling < -1.0, "la velocità riportata deve vedere la caduta: {falling}");
+    steps(&mut app, 240);
+    let y = app.world().get::<Transform>(ball).unwrap().translation.y;
+    assert!((y - 0.5).abs() < 0.05, "a riposo sul pavimento: {y}");
+}
+
+#[test]
+fn paused_virtual_time_stops_the_simulation() {
+    let mut app = app();
+    let body = app.world_mut().spawn((RigidBody::Dynamic, Collider::Sphere { radius: 0.5 }, Transform::from_xyz(0.0, 5.0, 0.0))).id();
+    app.world_mut().resource_mut::<Time<Virtual>>().pause();
+    steps(&mut app, 60);
+    assert_eq!(app.world().get::<Transform>(body).unwrap().translation.y, 5.0);
+    app.world_mut().resource_mut::<Time<Virtual>>().unpause();
+    steps(&mut app, 30);
+    assert!(app.world().get::<Transform>(body).unwrap().translation.y < 5.0);
+}
+
+#[test]
+fn velocity_written_by_the_game_moves_the_body() {
+    let mut app = app();
+    let body = app
+        .world_mut()
+        .spawn((
+            RigidBody::Dynamic,
+            Collider::Sphere { radius: 0.5 },
+            Damping { gravity_scale: 0.0, ..default() },
+            Velocity::default(),
+            Transform::default(),
+        ))
+        .id();
+    steps(&mut app, 2);
+    app.world_mut().get_mut::<Velocity>(body).unwrap().linear = Vec3::new(3.0, 0.0, 0.0);
+    steps(&mut app, 60);
+    let x = app.world().get::<Transform>(body).unwrap().translation.x;
+    assert!((x - 3.0).abs() < 0.15, "1 s a 3 m/s: {x}");
+}
+
+#[test]
+fn queries_hit_colliders_and_respect_filters() {
+    let mut app = app();
+    let wall = app
+        .world_mut()
+        .spawn((
+            RigidBody::Static,
+            Collider::Cuboid { size: Vec3::new(1.0, 4.0, 4.0) },
+            CollisionLayers::new(0b10, u32::MAX),
+            Transform::from_xyz(5.0, 0.0, 0.0),
+        ))
+        .id();
+    steps(&mut app, 2);
+
+    #[derive(Resource, Default, Debug)]
+    struct Results {
+        ray: Option<RayHit>,
+        ray_other_layer: Option<RayHit>,
+        ray_excluded: Option<RayHit>,
+        cast: Option<ShapeHit>,
+        overlap: Vec<Entity>,
+        overlap_far: Vec<Entity>,
+    }
+    app.init_resource::<Results>();
+    let ask = move |query: PhysicsQuery, mut results: ResMut<Results>| {
+        results.ray = query.raycast(Vec3::ZERO, Dir3::X, 100.0, &QueryFilter::default());
+        results.ray_other_layer = query.raycast(Vec3::ZERO, Dir3::X, 100.0, &QueryFilter::default().with_layers(0b01));
+        results.ray_excluded = query.raycast(Vec3::ZERO, Dir3::X, 100.0, &QueryFilter::excluding([wall]));
+        results.cast =
+            query.shape_cast(&Collider::Sphere { radius: 0.5 }, Vec3::ZERO, Quat::IDENTITY, Dir3::X, 100.0, &QueryFilter::default());
+        results.overlap = query.overlap(&Collider::Sphere { radius: 1.0 }, Vec3::new(4.0, 0.0, 0.0), Quat::IDENTITY, &QueryFilter::default());
+        results.overlap_far = query.overlap(&Collider::Sphere { radius: 1.0 }, Vec3::new(-4.0, 0.0, 0.0), Quat::IDENTITY, &QueryFilter::default());
+    };
+    app.world_mut().run_system_once(ask).unwrap();
+    let results = app.world().resource::<Results>();
+    let ray = results.ray.expect("il raggio colpisce il muro");
+    assert_eq!(ray.entity, wall);
+    assert!((ray.distance - 4.5).abs() < 1e-3, "{ray:?}");
+    assert!((ray.normal - Vec3::NEG_X).length() < 1e-3);
+    assert!(results.ray_other_layer.is_none(), "layer diverso");
+    assert!(results.ray_excluded.is_none(), "entità esclusa");
+    let cast = results.cast.expect("la sfera tocca il muro");
+    assert!((cast.distance - 4.0).abs() < 1e-2, "{cast:?}");
+    assert_eq!(results.overlap, vec![wall]);
+    assert!(results.overlap_far.is_empty());
+}
+
+#[test]
+fn sensor_reports_enter_and_exit() {
+    let mut app = app();
+    let sensor = app
+        .world_mut()
+        .spawn((RigidBody::Static, Collider::Cuboid { size: Vec3::splat(2.0) }, Sensor, Transform::default()))
+        .id();
+    let body = app
+        .world_mut()
+        .spawn((RigidBody::Dynamic, Collider::Sphere { radius: 0.25 }, Transform::from_xyz(0.0, 3.0, 0.0)))
+        .id();
+
+    #[derive(Resource, Default)]
+    struct Seen(Vec<(&'static str, Entity, Entity)>);
+    app.init_resource::<Seen>().add_systems(
+        FixedUpdate,
+        (|mut entered: MessageReader<TriggerEntered>, mut exited: MessageReader<TriggerExited>, mut seen: ResMut<Seen>| {
+            for e in entered.read() {
+                seen.0.push(("enter", e.sensor, e.other));
+            }
+            for e in exited.read() {
+                seen.0.push(("exit", e.sensor, e.other));
+            }
+        })
+        .after(PhysicsSystems),
+    );
+    steps(&mut app, 120);
+    let seen = &app.world().resource::<Seen>().0;
+    assert_eq!(seen.as_slice(), &[("enter", sensor, body), ("exit", sensor, body)], "{seen:?}");
+}
+
+#[test]
+fn character_walks_up_slopes_but_not_walls_and_falls_off_ledges() {
+    let mut app = app();
+    floor(&mut app);
+    // Rampa da 20° verso +X, poi un muro a 60°.
+    let ramp_angle = 20f32.to_radians();
+    app.world_mut().spawn((
+        RigidBody::Static,
+        Collider::Cuboid { size: Vec3::new(6.0, 0.2, 4.0) },
+        Transform::from_xyz(4.0, 3.0 * ramp_angle.sin() - 0.1, 0.0).with_rotation(Quat::from_rotation_z(ramp_angle)),
+    ));
+    let character = app
+        .world_mut()
+        .spawn((CharacterController::default(), Collider::Capsule { radius: 0.4, height: 1.8 }, Transform::from_xyz(0.0, 0.9, 0.0)))
+        .id();
+    steps(&mut app, 10);
+    assert!(app.world().get::<CharacterState>(character).unwrap().grounded);
+
+    app.world_mut().get_mut::<CharacterInput>(character).unwrap().velocity = Vec3::new(3.0, 0.0, 0.0);
+    steps(&mut app, 60);
+    let on_ramp = app.world().get::<Transform>(character).unwrap().translation;
+    let state = *app.world().get::<CharacterState>(character).unwrap();
+    assert!(on_ramp.x > 2.0 && on_ramp.y > 1.2, "sale la rampa: {on_ramp}");
+    assert!(state.grounded && state.ground_normal.y < 0.99, "{state:?}");
+
+    // Oltre la cima la rampa finisce: si cade fino al pavimento.
+    steps(&mut app, 180);
+    let after = app.world().get::<Transform>(character).unwrap().translation;
+    assert!(after.x > 7.5 && (after.y - 0.9).abs() < 0.05, "ricaduto sul pavimento: {after}");
+
+    // Un muro ripido blocca.
+    app.world_mut().spawn((
+        RigidBody::Static,
+        Collider::Cuboid { size: Vec3::new(0.2, 6.0, 6.0) },
+        Transform::from_xyz(14.0, 1.0, 0.0).with_rotation(Quat::from_rotation_z(-30f32.to_radians())),
+    ));
+    steps(&mut app, 180);
+    let blocked = app.world().get::<Transform>(character).unwrap().translation;
+    assert!(blocked.x < 14.0 && blocked.y < 1.2, "il muro a 60° non si sale: {blocked}");
+}
+
+#[test]
+fn debug_draw_method_toggles_the_setting() {
+    let mut app = app();
+    let system = app.world_mut().register_system(debug_draw_method);
+    let toggled = app.world_mut().run_system_with(system, None).unwrap().unwrap();
+    assert_eq!(toggled, serde_json::json!({ "enabled": true }));
+    assert!(app.world().resource::<PhysicsSettings>().debug_draw);
+    let set = app.world_mut().run_system_with(system, Some(serde_json::json!({ "enabled": false }))).unwrap().unwrap();
+    assert_eq!(set, serde_json::json!({ "enabled": false }));
+    assert!(!app.world().resource::<PhysicsSettings>().debug_draw);
+}

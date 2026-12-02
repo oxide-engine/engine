@@ -1,0 +1,31 @@
+[package]
+name = "oxide_physics"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Solo per il confronto in `examples/bench_avian.rs`: compila anche Avian.
+bench-avian = ["dep:avian3d"]
+
+[dependencies]
+bevy = { workspace = true, features = ["bevy_remote"] }
+oxide_protocol.workspace = true
+oxide_remote.workspace = true
+serde_json.workspace = true
+# Il motore: scelto con i numeri di docs/physics.md. `parallel` usa rayon
+# (pool globale) per il solver; `simd8` i vettori SIMD larghi.
+bevy_rapier3d = { version = "0.37", default-features = false, features = ["dim3", "parallel", "simd8", "debug-render-3d", "async-collider"] }
+# Interpolazione visiva fra due passi fissi (indipendente dal motore).
+bevy_transform_interpolation = "0.6"
+# Il pool globale usato dal solver parallelo di Rapier (vedi `configure_rayon`).
+rayon = "1"
+avian3d = { version = "0.8", optional = true, default-features = false, features = ["3d", "parry-f32", "parallel", "collider-from-mesh"] }
+
+[dev-dependencies]
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_System_Threading"] }
+
+[[example]]
+name = "bench_avian"
+required-features = ["bench-avian"]

@@ -45,6 +45,10 @@ pub mod methods {
     pub const SCENE_SAVE: &str = "oxide.scene.save";
     /// Parametri: [`super::ScenePath`]. Risponde con [`super::SceneLoaded`].
     pub const SCENE_LOAD: &str = "oxide.scene.load";
+    /// Parametri facoltativi: [`super::PhysicsDebugDraw`]; senza parametri
+    /// inverte lo stato. Risponde con [`super::PhysicsDebugDraw`]: il disegno
+    /// dei collider attivo o no. Esiste solo nei giochi con la fisica.
+    pub const PHYSICS_DEBUG_DRAW: &str = "oxide.physics.debug_draw";
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -102,6 +106,12 @@ pub enum GizmoMode {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Simulation {
     pub paused: bool,
+}
+
+/// Disegno di debug della fisica (collider, contatti) nel viewport.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PhysicsDebugDraw {
+    pub enabled: bool,
 }
 
 /// Un `Transform` in forma neutra, senza dipendere da Bevy.
