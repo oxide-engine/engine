@@ -25,6 +25,7 @@ const ICONS: &[(&str, &[u8])] = &[
     ("group", include_bytes!("../assets/icons/group.svg")),
     ("empty", include_bytes!("../assets/icons/empty.svg")),
     ("particles", include_bytes!("../assets/icons/particles.svg")),
+    ("animation", include_bytes!("../assets/icons/animation.svg")),
     ("audio", include_bytes!("../assets/icons/audio.svg")),
     ("decal", include_bytes!("../assets/icons/decal.svg")),
     ("probe", include_bytes!("../assets/icons/probe.svg")),
@@ -132,6 +133,8 @@ pub enum EntityIcon {
     Decal,
     AudioEmitter,
     Particles,
+    /// Entità con un `Animator` (personaggio animato).
+    Animated,
     /// Istanza di un glTF (scena importata).
     Scene,
     Mesh,
@@ -144,7 +147,7 @@ pub enum EntityIcon {
 impl EntityIcon {
     /// In ordine di precedenza: la prima che l'entità ha vince (una camera
     /// con una mesh figlia resta una camera).
-    pub const DETECTED: [EntityIcon; 12] = [
+    pub const DETECTED: [EntityIcon; 13] = [
         Self::Camera,
         Self::DirectionalLight,
         Self::PointLight,
@@ -155,6 +158,7 @@ impl EntityIcon {
         Self::Decal,
         Self::AudioEmitter,
         Self::Particles,
+        Self::Animated,
         Self::Scene,
         Self::Mesh,
     ];
@@ -174,6 +178,7 @@ impl EntityIcon {
             Self::Decal => &["Decal", "ForwardDecal", "ClusteredDecal"],
             Self::AudioEmitter => &["AudioEmitter"],
             Self::Particles => &["ParticleEffect"],
+            Self::Animated => &["Animator"],
             Self::Scene => &["SceneRoot", "AssetInstance"],
             Self::Mesh => &["Mesh3d", "Shape"],
             Self::Group | Self::Empty => &[],
@@ -192,6 +197,7 @@ impl EntityIcon {
             Self::Decal => "decal",
             Self::AudioEmitter => "audio",
             Self::Particles => "particles",
+            Self::Animated => "animation",
             Self::Scene => "scene",
             Self::Mesh => "mesh",
             Self::Group => "group",
@@ -211,6 +217,7 @@ impl EntityIcon {
             Self::Decal => 0xd89a6a,
             Self::AudioEmitter => 0x9b6fd8,
             Self::Particles => 0xe0a03f,
+            Self::Animated => 0x4fc3a1,
             Self::Scene => SCENE_COLOR,
             Self::Mesh => 0x6fa8dc,
             Self::Group => 0xa89a7a,
@@ -230,6 +237,7 @@ impl EntityIcon {
             Self::Decal => "Decal",
             Self::AudioEmitter => "Audio Emitter",
             Self::Particles => "Particle Effect",
+            Self::Animated => "Animated Character",
             Self::Scene => "Scene Instance",
             Self::Mesh => "Mesh",
             Self::Group => "Group",
