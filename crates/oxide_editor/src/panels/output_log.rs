@@ -6,7 +6,8 @@ use crate::log::{Level, Source};
 use crate::session::Session;
 use crate::ui;
 use gpui::{
-    Context, FocusHandle, ScrollStrategy, UniformListScrollHandle, Window, div, prelude::*, px, rgb, uniform_list,
+    AnyElement, Context, FocusHandle, ListHorizontalSizingBehavior, ScrollHandle, ScrollStrategy, UniformListScrollHandle, Window, div,
+    prelude::*, px, rgb, uniform_list,
 };
 use gpui_component::dock::BasePanel;
 
@@ -17,7 +18,14 @@ pub struct OutputLogPanel {
     seen_revision: u64,
     show_editor: bool,
     min_level: Level,
+    /// A capo automatico. Senza, le righe lunghe scorrono in orizzontale.
+    wrap: bool,
+    wrap_scroll: ScrollHandle,
 }
+
+/// Con il ritorno a capo le righe hanno altezze diverse e non si usa la
+/// lista uniforme: si mostrano solo le ultime righe.
+const WRAP_MAX_LINES: usize = 2000;
 
 impl OutputLogPanel {
     pub fn new(cx: &mut Context<Self>) -> Self {
@@ -37,6 +45,8 @@ impl OutputLogPanel {
             seen_revision: 0,
             show_editor: true,
             min_level: Level::Info,
+            wrap: false,
+            wrap_scroll: ScrollHandle::new(),
         }
     }
 
@@ -53,6 +63,90 @@ impl OutputLogPanel {
     }
 }
 
+fn line_color(level: Level) -> u32 {
+    match level {
+        Level::Error => ui::ERROR,
+        Level::Warn => ui::WARN,
+        Level::Trace | Level::Debug => ui::TEXT_DIM,
+        Level::Info => ui::TEXT,
+    }
+}
+
+fn line_text(entry: &crate::log::LogEntry) -> String {
+    let prefix = match entry.source {
+        Source::Editor => "[Editor] ",
+        Source::Game => "",
+    };
+    format!("{prefix}{}", entry.text)
+}
+
+impl OutputLogPanel {
+    /// Righe su una riga sola: la lista è larga quanto la riga più lunga e
+    /// scorre in orizzontale (Shift+rotellina o trackpad).
+    fn scrolling_list(&self, rows: Vec<usize>, cx: &mut Context<Self>) -> AnyElement {
+        let count = rows.len();
+        let widest = {
+            let log = &Session::global(cx).read(cx).log;
+            rows.iter()
+                .enumerate()
+                .max_by_key(|(_, index)| log.get(**index).map_or(0, |entry| entry.text.chars().count()))
+                .map(|(visible, _)| visible)
+        };
+        uniform_list(
+            "output-log",
+            count,
+            cx.processor(move |_this, range: std::ops::Range<usize>, _window, cx| {
+                let session = Session::global(cx);
+                let log = &session.read(cx).log;
+                range
+                    .filter_map(|visible| rows.get(visible).and_then(|index| log.get(*index)).cloned())
+                    .enumerate()
+                    .map(|(offset, entry)| {
+                        div()
+                            .id(("log-line", offset))
+                            .px_2()
+                            .h(gpui::rems(1.15))
+                            .text_xs()
+                            .font_family(crate::settings::MONO_FONT)
+                            .text_color(rgb(line_color(entry.level)))
+                            .whitespace_nowrap()
+                            .child(line_text(&entry))
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
+        .with_width_from_item(widest)
+        .track_scroll(&self.scroll)
+        .flex_1()
+        .min_h(px(0.))
+        .into_any_element()
+    }
+
+    /// Righe a capo: altezze diverse, quindi un elenco normale delle ultime righe.
+    fn wrapped_list(&self, rows: &[usize], cx: &mut Context<Self>) -> AnyElement {
+        let log = &Session::global(cx).read(cx).log;
+        let skip = rows.len().saturating_sub(WRAP_MAX_LINES);
+        let lines = rows[skip..].iter().filter_map(|index| log.get(*index)).map(|entry| {
+            div()
+                .px_2()
+                .py(px(1.))
+                .text_xs()
+                .font_family(crate::settings::MONO_FONT)
+                .text_color(rgb(line_color(entry.level)))
+                .child(line_text(entry))
+        });
+        div()
+            .id("output-log-wrapped")
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_y_scroll()
+            .track_scroll(&self.wrap_scroll)
+            .children(lines)
+            .into_any_element()
+    }
+}
+
 panel_presentation!(OutputLogPanel, PanelKind::OutputLog);
 
 impl BasePanel for OutputLogPanel {
@@ -66,13 +160,19 @@ impl Render for OutputLogPanel {
         let rows = self.visible_rows(cx);
         let count = rows.len();
         if self.follow && count > 0 {
-            self.scroll.scroll_to_item(count - 1, ScrollStrategy::Bottom);
+            if self.wrap {
+                self.wrap_scroll.scroll_to_bottom();
+            } else {
+                self.scroll.scroll_to_item(count - 1, ScrollStrategy::Bottom);
+            }
         }
         let session = Session::global(cx);
         // Chi guarda l'Output Log ha visto gli avvisi e gli errori arrivati
         // fin qui: il pulsante della barra di stato smette di segnalarli.
         let counts = session.read(cx).log.problem_counts();
         crate::workspace::OutputDrawer::global(cx).update(cx, |drawer, _| drawer.mark_seen(counts));
+
+        let list: AnyElement = if self.wrap { self.wrapped_list(&rows, cx) } else { self.scrolling_list(rows, cx) };
 
         let filter = |id: &'static str, label: &'static str, level: Level, current: Level| {
             ui::tool_button(id, tr(label), current == level, {
@@ -83,44 +183,6 @@ impl Render for OutputLogPanel {
                 })
             })
         };
-
-        let list = uniform_list(
-            "output-log",
-            count,
-            cx.processor(move |_this, range: std::ops::Range<usize>, _window, cx| {
-                let session = Session::global(cx);
-                let log = &session.read(cx).log;
-                range
-                    .filter_map(|visible| rows.get(visible).and_then(|index| log.get(*index)).cloned())
-                    .enumerate()
-                    .map(|(offset, entry)| {
-                        let color = match entry.level {
-                            Level::Error => ui::ERROR,
-                            Level::Warn => ui::WARN,
-                            Level::Trace | Level::Debug => ui::TEXT_DIM,
-                            Level::Info => ui::TEXT,
-                        };
-                        let prefix = match entry.source {
-                            Source::Editor => "[Editor] ",
-                            Source::Game => "",
-                        };
-                        div()
-                            .id(("log-line", offset))
-                            .px_2()
-                            .h(gpui::rems(1.15))
-                            .text_xs()
-                            .font_family(crate::settings::MONO_FONT)
-                            .text_color(rgb(color))
-                            .whitespace_nowrap()
-                            .overflow_hidden()
-                            .child(format!("{prefix}{}", entry.text))
-                    })
-                    .collect::<Vec<_>>()
-            }),
-        )
-        .track_scroll(&self.scroll)
-        .flex_1()
-        .min_h(px(0.));
 
         div()
             .track_focus(&self.focus)
@@ -157,6 +219,13 @@ impl Render for OutputLogPanel {
                         let this = cx.entity();
                         move |_, _, cx| this.update(cx, |this, cx| {
                             this.follow = !this.follow;
+                            cx.notify();
+                        })
+                    }))
+                    .child(ui::tool_button("log-wrap", tr("Word Wrap"), self.wrap, {
+                        let this = cx.entity();
+                        move |_, _, cx| this.update(cx, |this, cx| {
+                            this.wrap = !this.wrap;
                             cx.notify();
                         })
                     }))

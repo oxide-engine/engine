@@ -24,11 +24,17 @@ pub enum AssetKind {
     /// Effetto di particelle (`.oxfx`, RON): copiato così com'è, ricaricato a
     /// caldo dal gioco quando cambia.
     Effect,
+    /// Scena salvata dall'editor (`.scn.ron`): un livello, che si apre nel
+    /// viewport con un doppio click nel Content Browser.
+    Scene,
 }
 
 impl AssetKind {
     /// `None` per i file che il database ignora (licenze, `desktop.ini`...).
     pub fn from_path(path: &str) -> Option<Self> {
+        if path.to_ascii_lowercase().ends_with(".scn.ron") {
+            return Some(Self::Scene);
+        }
         let ext = path.rsplit_once('.')?.1.to_ascii_lowercase();
         Some(match ext.as_str() {
             "gltf" | "glb" => Self::Gltf,

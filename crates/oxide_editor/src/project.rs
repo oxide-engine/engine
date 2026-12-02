@@ -143,7 +143,8 @@ pub fn file_name(path: &str) -> &str {
 }
 
 /// Tutti i tipi di asset, nell'ordine dei filtri.
-pub const ALL_KINDS: [AssetKind; 8] = [
+pub const ALL_KINDS: [AssetKind; 9] = [
+    AssetKind::Scene,
     AssetKind::Gltf,
     AssetKind::Buffer,
     AssetKind::Texture,
@@ -165,6 +166,7 @@ pub fn kind_label(kind: AssetKind) -> &'static str {
         AssetKind::Audio => "Sound",
         AssetKind::AudioMixer => "Audio Mixer",
         AssetKind::Effect => "Particle Effect",
+        AssetKind::Scene => "Scene",
     }
 }
 
@@ -179,6 +181,7 @@ pub fn kind_key(kind: AssetKind) -> &'static str {
         AssetKind::Audio => "audio",
         AssetKind::AudioMixer => "audio_mixer",
         AssetKind::Effect => "effect",
+        AssetKind::Scene => "scene",
     }
 }
 
@@ -506,8 +509,20 @@ impl ProjectState {
     /// Gli asset che il Content Browser mostra ora (cartella, ricerca, filtro).
     pub fn visible_assets(&self) -> Vec<AssetRecord> {
         let Some(open) = &self.current else { return Vec::new() };
-        let recursive = !self.search.trim().is_empty();
-        open.assets(&self.folder, recursive, &self.search, self.kind_filter).into_iter().cloned().collect()
+        // Con una ricerca o un filtro per tipo si guarda in tutte le
+        // sottocartelle: la vista diventa l'elenco piatto dei risultati.
+        open.assets(&self.folder, self.filtering(), &self.search, self.kind_filter).into_iter().cloned().collect()
+    }
+
+    /// `true` con un testo di ricerca o un filtro per tipo attivo.
+    pub fn filtering(&self) -> bool {
+        !self.search.trim().is_empty() || self.kind_filter.is_some()
+    }
+
+    /// Toglie ricerca e filtro per tipo.
+    pub fn clear_filters(&mut self) {
+        self.search.clear();
+        self.kind_filter = None;
     }
 
     /// La miniatura di un asset, se pronta; altrimenti la chiede ai thread di lavoro.

@@ -82,8 +82,9 @@ pub fn document_tab(title: String) -> impl IntoElement {
         .rounded_t(px(4.))
         .bg(rgb(ui::PANEL_BG))
         .border_t_2()
-        .border_color(rgb(ui::ACCENT))
+        // La scheda della scena aperta: icona e bordo nel colore delle scene.
+        .border_color(rgb(crate::icons::SCENE_COLOR))
         .text_sm()
-        .child(div().size(px(12.)).rounded(px(2.)).border_1().border_color(rgb(ui::TEXT_DIM)).bg(rgb(0x3a5a7a)))
+        .child(crate::icons::icon("scene", crate::icons::SCENE_COLOR, 14.))
         .child(title)
 }
