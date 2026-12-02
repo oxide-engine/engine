@@ -38,6 +38,17 @@ const MODE_CACHE_DEPTH: u32 = 14u;
 const MODE_CACHE_COVERAGE: u32 = 15u;
 const MODE_CACHE_RESOLUTION: u32 = 16u;
 const MODE_CACHE_ATLAS: u32 = 17u;
+const MODE_CACHE_DIRECT: u32 = 18u;
+const MODE_CACHE_INDIRECT: u32 = 19u;
+const MODE_CACHE_FINAL: u32 = 20u;
+const MODE_SCENE: u32 = 21u;
+
+// Luce pre-esposta della cache → colore visibile: si toglie la pre-esposizione
+// fissa, si applica l'esposizione della vista e un tonemapping semplice.
+fn show_lighting(pre_exposed: vec3<f32>) -> vec3<f32> {
+    let radiance = pre_exposed * 16.0 * view.exposure;
+    return radiance / (1.0 + radiance);
+}
 
 struct FullscreenInput {
     @builtin(position) position: vec4<f32>,
@@ -262,6 +273,16 @@ fn visualize_surface_cache(mode: u32, pixel: vec2<i32>) -> vec3<f32> {
     switch mode {
         case MODE_CACHE_ALBEDO: {
             return s.albedo;
+        }
+        case MODE_CACHE_DIRECT: {
+            // Irradianza → radianza di un diffusore bianco.
+            return show_lighting(s.direct / 3.14159265);
+        }
+        case MODE_CACHE_INDIRECT: {
+            return show_lighting(s.indirect / 3.14159265);
+        }
+        case MODE_CACHE_FINAL, MODE_SCENE: {
+            return show_lighting(s.lighting);
         }
         case MODE_CACHE_NORMAL: {
             return s.normal * 0.5 + 0.5;
