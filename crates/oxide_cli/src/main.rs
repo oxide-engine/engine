@@ -318,7 +318,7 @@ fn facet_info(project: &Project, gltf: &str) -> anyhow::Result<()> {
         }
         let clusters: u32 = mesh.pages.iter().map(|p| p.clusters).sum();
         println!(
-            "{:<22} {:>10} triangoli  {:>7} cluster  {:>3} livelli  {:>5} pagine ({} radice)  {:>5} nodi  {:>6} gruppi  griglia 2^-{}",
+            "{:<22} {:>10} triangoli  {:>7} cluster  {:>3} livelli  {:>5} pagine ({} radice)  {:>5} nodi  {:>6} gruppi  griglia 2^-{}  ripiego {} tri",
             mesh.name,
             mesh.source_triangles,
             clusters,
@@ -328,6 +328,7 @@ fn facet_info(project: &Project, gltf: &str) -> anyhow::Result<()> {
             mesh.nodes.len(),
             mesh.group_page_ranges.len(),
             mesh.position_precision,
+            mesh.fallback.triangle_count(),
         );
         triangles += mesh.source_triangles;
         pages += mesh.pages.len();

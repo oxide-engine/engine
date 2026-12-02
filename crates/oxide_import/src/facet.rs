@@ -13,7 +13,7 @@ use rayon::prelude::*;
 use serde_json::Value;
 
 /// Cambia quando cambia il formato o il builder: invalida i blob.
-pub const FACET_PIPELINE_VERSION: u32 = 3;
+pub const FACET_PIPELINE_VERSION: u32 = 4;
 
 /// Numeri di una conversione.
 #[derive(Clone, Debug, Default)]
