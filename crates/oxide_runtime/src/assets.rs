@@ -138,7 +138,24 @@ impl Plugin for ProjectAssetsPlugin {
             AssetSourceBuilder::new(move || Box::new(ManifestReader { backend: backend.clone() })),
         );
         app.insert_resource(ProjectAssets { backend: self.backend.clone(), versions: Default::default() });
+        #[cfg(feature = "render")]
+        app.insert_resource(facet_sources(&self.backend));
     }
+}
+
+/// glTF che l'import ha convertito anche in geometria virtualizzata: le loro
+/// primitive le disegna Facet.
+#[cfg(feature = "render")]
+fn facet_sources(backend: &Backend) -> oxide_render::facet::FacetSources {
+    let paths: Vec<String> = match backend {
+        Backend::Loose { manifest, .. } => {
+            manifest.read().map(|m| m.entries.keys().cloned().collect()).unwrap_or_default()
+        }
+        Backend::Pack(pack) => pack.index().entries.keys().cloned().collect(),
+    };
+    oxide_render::facet::FacetSources(
+        paths.iter().filter_map(|p| p.strip_suffix(".facet")).map(str::to_owned).collect(),
+    )
 }
 
 /// Mette `plugin` al posto del `ProjectAssetsPlugin` che `OxidePlugins` può

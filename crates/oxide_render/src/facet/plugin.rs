@@ -3,7 +3,13 @@
 use bevy::prelude::*;
 use bevy::render::renderer::{RenderAdapterInfo, RenderDevice};
 use bevy::render::settings::WgpuFeatures;
-use bevy::render::{RenderApp, RenderStartup};
+use bevy::render::view::prepare_view_targets;
+use bevy::render::{ExtractSchedule, Render, RenderApp, RenderStartup, RenderSystems};
+use bevy::core_pipeline::core_3d::{main_opaque_pass_3d, main_transparent_pass_3d};
+use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
+
+use super::asset::{FacetAsset, FacetLoader, PendingReplacements, replace_gltf_meshes};
+use super::render;
 
 /// Geometria virtualizzata. Se la GPU non ha le feature richieste Facet si
 /// disattiva con un errore nel log e le mesh restano normali.
@@ -39,12 +45,107 @@ impl FacetSupport {
     }
 }
 
+/// Vista di debug di Facet (stile "Nanite Visualization").
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
+#[reflect(Resource)]
+pub enum FacetDebugView {
+    /// Ombreggiatura normale.
+    #[default]
+    Shaded,
+    Triangles,
+    Clusters,
+    Instances,
+    VisBuffer,
+    Groups,
+    LodLevel,
+}
+
+impl FacetDebugView {
+    pub const ALL: [FacetDebugView; 7] = [
+        Self::Shaded,
+        Self::Triangles,
+        Self::Clusters,
+        Self::Instances,
+        Self::VisBuffer,
+        Self::Groups,
+        Self::LodLevel,
+    ];
+
+    pub(crate) fn mode(self) -> u32 {
+        self as u32
+    }
+
+    /// Nome negli id delle visualizzazioni: `facet.<nome>`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Shaded => "shaded",
+            Self::Triangles => "triangles",
+            Self::Clusters => "clusters",
+            Self::Instances => "instances",
+            Self::VisBuffer => "vis_buffer",
+            Self::Groups => "groups",
+            Self::LodLevel => "lod_level",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|v| v.name() == name)
+    }
+}
+
+/// Numeri dell'ultimo frame (render world).
+#[derive(Resource, Clone, Copy, Debug, Default)]
+pub struct FacetStats {
+    pub views: u32,
+    pub clusters: u64,
+    pub triangles: u64,
+}
+
 impl Plugin for FacetPlugin {
     fn build(&self, app: &mut App) {
+        render::register_shaders(app);
+        app.init_asset::<FacetAsset>()
+            .register_asset_loader(FacetLoader)
+            .register_type::<FacetDebugView>()
+            .init_resource::<FacetDebugView>()
+            .init_resource::<PendingReplacements>()
+            .add_systems(Update, replace_gltf_meshes);
+        if let Some(view) = arg_value("--facet-view").and_then(|name| FacetDebugView::from_name(&name)) {
+            app.insert_resource(view);
+        }
+        if let Some(path) = arg_value("--facet-screenshot") {
+            let delay = arg_value("--facet-screenshot-delay").and_then(|s| s.parse().ok()).unwrap_or(10.0);
+            app.add_systems(Update, screenshot_and_exit(path, delay));
+        }
+
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
             return;
         };
-        render_app.add_systems(RenderStartup, probe_support);
+        render_app
+            .init_resource::<render::FacetGpuMeshes>()
+            .init_resource::<render::ExtractedInstances>()
+            .init_resource::<FacetStats>()
+            .init_resource::<FacetDebugView>()
+            .add_systems(RenderStartup, (probe_support, render::init_pipelines).chain())
+            .add_systems(ExtractSchedule, (render::extract_assets, render::extract_instances))
+            .add_systems(
+                Render,
+                (
+                    render::prepare_meshes.in_set(RenderSystems::PrepareResources),
+                    render::prepare_views
+                        .in_set(RenderSystems::PrepareResources)
+                        .after(render::prepare_meshes)
+                        .after(prepare_view_targets),
+                    render::prepare_bind_groups.in_set(RenderSystems::PrepareBindGroups),
+                ),
+            )
+            .add_systems(
+                Core3d,
+                render::main_pass
+                    .after(main_opaque_pass_3d)
+                    .before(main_transparent_pass_3d)
+                    .in_set(Core3dSystems::MainPass),
+            );
     }
 }
 
@@ -69,4 +170,27 @@ fn probe_support(mut commands: Commands, device: Res<RenderDevice>, adapter: Res
         error!("Facet disattivato su {}: mancano le feature {:?}", support.adapter, support.missing);
     }
     commands.insert_resource(support);
+}
+
+fn arg_value(name: &str) -> Option<String> {
+    std::env::args().skip_while(|a| a != name).nth(1)
+}
+
+/// Strumento di verifica: `--facet-screenshot <file.png>` salva la finestra
+/// dopo `--facet-screenshot-delay` secondi (default 10) e chiude l'app.
+fn screenshot_and_exit(
+    path: String,
+    delay: f32,
+) -> impl FnMut(Commands, Res<Time>, Local<f32>, MessageWriter<AppExit>) {
+    use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+    move |mut commands, time, mut elapsed, mut exit| {
+        let before = *elapsed;
+        *elapsed += time.delta_secs();
+        if before < delay && *elapsed >= delay {
+            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(path.clone()));
+        }
+        if before < delay + 1.5 && *elapsed >= delay + 1.5 {
+            exit.write(AppExit::Success);
+        }
+    }
 }
