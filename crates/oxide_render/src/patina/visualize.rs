@@ -10,7 +10,7 @@ use bevy::core_pipeline::upscaling::upscaling;
 use bevy::core_pipeline::{FullscreenShader, prepass::ViewPrepassTextures};
 use bevy::prelude::*;
 use bevy::render::render_resource::binding_types::{
-    texture_2d, texture_depth_2d, uniform_buffer,
+    storage_buffer_read_only_sized, texture_2d, texture_depth_2d, uniform_buffer,
 };
 use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderContext, ViewQuery};
@@ -19,6 +19,7 @@ use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::asset::{embedded_asset, load_embedded_asset};
 use oxide_protocol::visualization::Visualization;
 
+use super::gather::GatherTextures;
 use super::sdf_gpu::{SdfCullGrid, SdfGpu};
 use super::settings::Patina;
 use crate::visualize::{ActiveVisualization, VisualizationRegistry};
@@ -26,6 +27,8 @@ use crate::visualize::{ActiveVisualization, VisualizationRegistry};
 const GROUP_GBUFFER: &str = "Patina · G-Buffer";
 const GROUP_SDF: &str = "Patina · Distance Fields";
 const GROUP_CACHE: &str = "Patina · Surface Cache";
+const GROUP_GATHER: &str = "Patina · Final Gather";
+const GROUP_REFLECTIONS: &str = "Patina · Reflections";
 const GROUP_PATINA: &str = "Patina";
 
 /// I modi che questa passata sa disegnare e il loro indice nello shader.
@@ -49,12 +52,21 @@ fn shader_mode(mode: Visualization) -> Option<u32> {
         Visualization::SurfaceCacheCoverage => 15,
         Visualization::SurfaceCacheResolution => 16,
         Visualization::SurfaceCacheAtlas => 17,
+        Visualization::SurfaceCacheDirect => 18,
+        Visualization::SurfaceCacheIndirect => 19,
+        Visualization::SurfaceCacheFinal => 20,
+        Visualization::Scene => 21,
+        Visualization::IndirectDiffuse => 22,
+        Visualization::ScreenProbes => 23,
+        Visualization::ScreenProbeRadiance => 24,
+        Visualization::Reflections => 25,
+        Visualization::ReflectionRays => 26,
         _ => return None,
     })
 }
 
 /// Le etichette delle tile della Overview, riga per riga (3 × 2).
-const OVERVIEW_TILES: [&str; 6] = ["Final", "Base Color", "Normal", "Global SDF", "Surface Cache Albedo", "Card Placement"];
+const OVERVIEW_TILES: [&str; 6] = ["Final", "Indirect Diffuse", "Screen Probes", "Global SDF", "Card Placement", "Patina Scene"];
 
 pub(super) fn build(app: &mut App) {
     embedded_asset!(app, "shaders/visualize.wesl");
@@ -92,9 +104,37 @@ pub(super) fn build(app: &mut App) {
         (Visualization::SurfaceCacheCoverage, "Coverage", "Yellow: object without cards; pink: cards present but no valid sample"),
         (Visualization::SurfaceCacheResolution, "Resolution", "Texel size of the dominant card, 8 (blue) to 128 (red)"),
         (Visualization::SurfaceCacheAtlas, "Atlas", "The physical albedo atlas with its 128-texel page grid"),
+        (Visualization::SurfaceCacheDirect, "Direct Lighting", "Direct light cached on the surfaces (shadows traced against the distance fields)"),
+        (Visualization::SurfaceCacheIndirect, "Indirect Lighting", "Radiosity cached on the surfaces: light bounced from other surfaces and the sky"),
+        (Visualization::SurfaceCacheFinal, "Final Lighting", "What GI rays see: (direct + indirect) x albedo + emissive"),
     ] {
         registry.register(mode, GROUP_CACHE, label, description);
     }
+    for (mode, label, description) in [
+        (Visualization::IndirectDiffuse, "Indirect Diffuse", "Indirect irradiance from the final gather, before it is multiplied by the albedo"),
+        (Visualization::ScreenProbes, "Screen Probes", "Screen probe positions (one per 16x16 pixels): green valid, red invalid"),
+        (Visualization::ScreenProbeRadiance, "Screen Probe Radiance", "The 8x8 traced radiance of every screen probe, as an atlas"),
+    ] {
+        registry.register(mode, GROUP_GATHER, label, description);
+    }
+    for (mode, label, description) in [
+        (Visualization::Reflections, "Reflections", "Traced reflections (pixels below the max roughness), before the specular BRDF"),
+        (Visualization::ReflectionRays, "Reflection Rays", "Green: pixels with traced reflection rays; blue: rough specular from the final gather; mix in between"),
+    ] {
+        registry.register(mode, GROUP_REFLECTIONS, label, description);
+    }
+    registry.register(
+        Visualization::PatinaCompare,
+        GROUP_PATINA,
+        "Compare (left off, right on)",
+        "Split screen: the left half without Patina's indirect light, the right half with it",
+    );
+    registry.register(
+        Visualization::Scene,
+        GROUP_PATINA,
+        "Patina Scene",
+        "The proxy scene as GI rays see it: mesh distance fields shaded with the surface cache final lighting",
+    );
     app.add_systems(Update, update_labels);
 
     let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
@@ -164,6 +204,11 @@ fn init_pipeline(
                 texture_depth_2d(),
                 texture_2d(TextureSampleType::Float { filterable: false }),
                 uniform_buffer::<VisualizeParams>(false),
+                // Final gather: irradianza, radianza dei probe, probe.
+                texture_2d(TextureSampleType::Float { filterable: false }),
+                texture_2d(TextureSampleType::Float { filterable: false }),
+                storage_buffer_read_only_sized(false, None),
+                texture_2d(TextureSampleType::Float { filterable: false }),
             ),
         ),
     );
@@ -198,7 +243,7 @@ fn prepare_pipelines(
 }
 
 fn patina_visualize(
-    view: ViewQuery<(&ViewTarget, &ViewPrepassTextures, &ViewUniformOffset, &VisualizePipelineId, &SdfCullGrid)>,
+    view: ViewQuery<(&ViewTarget, &ViewPrepassTextures, &ViewUniformOffset, &VisualizePipelineId, &SdfCullGrid, &GatherTextures)>,
     pipeline: Option<Res<VisualizePipeline>>,
     sdf: Res<SdfGpu>,
     pipeline_cache: Res<PipelineCache>,
@@ -206,7 +251,7 @@ fn patina_visualize(
     active: Res<ActiveVisualization>,
     mut ctx: RenderContext,
 ) {
-    let (target, prepass, view_offset, pipeline_id, cull) = view.into_inner();
+    let (target, prepass, view_offset, pipeline_id, cull, gather) = view.into_inner();
     let (Some(scene), Some(global)) = (&sdf.scene_bind_group, &sdf.global_bind_group) else {
         return;
     };
@@ -233,7 +278,17 @@ fn patina_visualize(
     let bind_group = device.create_bind_group(
         "patina_visualize_bind_group",
         &pipeline_cache.get_bind_group_layout(&pipeline.layout),
-        &BindGroupEntries::sequential((view_binding, gbuffer, depth, post_process.source, params.as_entire_binding())),
+        &BindGroupEntries::sequential((
+            view_binding,
+            gbuffer,
+            depth,
+            post_process.source,
+            params.as_entire_binding(),
+            gather.irradiance_view(),
+            &gather.probe_radiance.1,
+            gather.probe_buffer().as_entire_binding(),
+            gather.reflections_view(),
+        )),
     );
 
     let mut pass = ctx.command_encoder().begin_render_pass(&RenderPassDescriptor {
