@@ -70,7 +70,7 @@ pub struct OxideShaderKey {
 /// Gli shader dei materiali custom, per indice (l'indice 0 non si usa).
 static SHADERS: std::sync::RwLock<Vec<Handle<Shader>>> = std::sync::RwLock::new(Vec::new());
 
-fn shader_index(shader: &Handle<Shader>) -> u32 {
+pub(crate) fn shader_index(shader: &Handle<Shader>) -> u32 {
     let mut shaders = SHADERS.write().unwrap_or_else(|e| e.into_inner());
     match shaders.iter().position(|s| s == shader) {
         Some(index) => index as u32 + 1,
@@ -86,6 +86,13 @@ fn shader_index(shader: &Handle<Shader>) -> u32 {
 static FAILURES: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<u32, (String, Instant)>>> =
     std::sync::LazyLock::new(Default::default);
 
+/// L'errore di compilazione dello shader, se il render world ne ha visto uno
+/// (per i materiali a grafo, che registrano qui i loro shader generati).
+pub(crate) fn shader_failure(shader: &Handle<Shader>) -> Option<String> {
+    let index = shader_index(shader);
+    FAILURES.lock().unwrap_or_else(|e| e.into_inner()).get(&index).map(|(error, _)| error.clone())
+}
+
 /// Dopo una modifica dello shader, gli errori visti prima di questo margine
 /// sono quelli della versione vecchia (Bevy rimette in coda le pipeline al
 /// frame dopo).
@@ -95,7 +102,7 @@ const RELOAD_MARGIN: Duration = Duration::from_secs(1);
 /// questo tempo è un errore.
 const IMPORT_TIMEOUT: Duration = Duration::from_secs(15);
 
-fn shader_by_index(index: u32) -> Option<Handle<Shader>> {
+pub(crate) fn shader_by_index(index: u32) -> Option<Handle<Shader>> {
     let shaders = SHADERS.read().unwrap_or_else(|e| e.into_inner());
     index.checked_sub(1).and_then(|i| shaders.get(i as usize).cloned())
 }
@@ -189,8 +196,10 @@ fn watch_pipelines(cache: Res<PipelineCache>, mut waiting: Local<HashMap<usize, 
     let mut failures = FAILURES.lock().unwrap_or_else(|e| e.into_inner());
     for (id, pipeline) in cache.pipelines().enumerate() {
         let PipelineDescriptor::RenderPipelineDescriptor(descriptor) = &pipeline.descriptor else { continue };
-        let Some(fragment) = &descriptor.fragment else { continue };
-        let Some(position) = shaders.iter().position(|s| s.id() == fragment.shader.id()) else { continue };
+        // Lo shader del Content può stare nel fragment o (materiali a grafo con
+        // World Position Offset, nei prepass senza fragment) solo nel vertex.
+        let fragment = descriptor.fragment.as_ref().and_then(|f| shaders.iter().position(|s| s.id() == f.shader.id()));
+        let Some(position) = fragment.or_else(|| shaders.iter().position(|s| s.id() == descriptor.vertex.shader.id())) else { continue };
         let index = position as u32 + 1;
         match &pipeline.state {
             CachedPipelineState::Ok(_) => {
@@ -337,7 +346,7 @@ fn shader_state(
 }
 
 /// Il materiale degli shader che non funzionano: magenta, ben visibile.
-fn error_material() -> StandardMaterial {
+pub(crate) fn error_material() -> StandardMaterial {
     StandardMaterial {
         base_color: Color::srgb(1.0, 0.0, 1.0),
         emissive: LinearRgba::rgb(0.6, 0.0, 0.6),

@@ -44,7 +44,20 @@ import bevy_pbr::render::{
 
 @if(DEPTH_PREPASS && !PREPASS_PIPELINE)
 import bevy_pbr::prepass::utils::prepass_depth;
+"#;
 
+/// Gli import del vertex shader (solo con World Position Offset). In WESL gli
+/// import stanno tutti in cima al modulo, prima di ogni dichiarazione.
+const VERTEX_IMPORTS: &str = r#"
+import bevy_pbr::render::{
+    mesh_bindings::mesh,
+    skinning,
+    morph,
+    morph::{morph_position, morph_normal, morph_tangent},
+};
+"#;
+
+const PRELUDE: &str = r#"
 // Nel layout di vista del prepass `globals` sta in binding 1.
 @if(PREPASS_PIPELINE)
 @group(0) @binding(1) var<uniform> prepass_globals: Globals;
@@ -184,13 +197,6 @@ fn fragment(in: VertexOutput) {
 "#;
 
 const VERTEX: &str = r#"
-import bevy_pbr::render::{
-    mesh_bindings::mesh,
-    skinning,
-    morph,
-    morph::{morph_position, morph_normal, morph_tangent},
-};
-
 // I dati del vertice per World Position Offset (niente dati dello schermo).
 fn oxmat_vertex_inputs(
     world_position: vec4<f32>,
@@ -347,8 +353,12 @@ pub fn module(body: &str, settings: &MaterialSettings, uses_wpo: bool) -> String
         }
         ShadingModel::Lit => "",
     };
-    let mut module = String::with_capacity(body.len() + IMPORTS.len() + FRAGMENT.len() + VERTEX.len());
+    let mut module = String::with_capacity(body.len() + IMPORTS.len() + PRELUDE.len() + FRAGMENT.len() + VERTEX_IMPORTS.len() + VERTEX.len());
     module.push_str(IMPORTS);
+    if uses_wpo {
+        module.push_str(VERTEX_IMPORTS);
+    }
+    module.push_str(PRELUDE);
     module.push_str(&body.replace("@group(OXMAT_GROUP)", "@group(constants::MATERIAL_BIND_GROUP)"));
     module.push_str(&FRAGMENT.replace("OXMAT_ALPHA", alpha).replace("OXMAT_UNLIT_COLOR", unlit));
     // Il vertex del grafo c'è solo con World Position Offset: senza, resta quello di Bevy.

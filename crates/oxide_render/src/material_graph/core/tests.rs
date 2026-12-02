@@ -845,3 +845,99 @@ fn library_is_consistent() {
     assert_eq!(nodes::label_of("world_position_offset"), "World Position Offset");
     assert_eq!(nodes::label_of("uv"), "UV");
 }
+
+// ----- uso delle texture -----------------------------------------------------
+
+#[test]
+fn texture_usage_tells_colors_from_normal_maps() {
+    use super::usage::{TextureUse, texture_usage};
+    let mut graph = MaterialGraph::new_material();
+    let out = output_id(&graph);
+    let albedo = graph.add_node("texture_sample", [0.0, 0.0]);
+    graph.set_prop(albedo, "texture", Value::Texture("tex\\albedo.png".into()));
+    graph.link(albedo, "rgb", out, "base_color");
+    // Una normal map da un parametro, attraverso un reroute.
+    let parameter = graph.add_node("texture_parameter", [0.0, 0.0]);
+    graph.set_prop(parameter, "name", Value::Text("Normal".into()));
+    graph.set_prop(parameter, "default", Value::Texture("tex/normal.png".into()));
+    let reroute = graph.add_node(nodes::REROUTE, [0.0, 0.0]);
+    graph.link(parameter, "texture", reroute, "in");
+    let normal = graph.add_node("triplanar_normal", [0.0, 0.0]);
+    graph.link(reroute, "out", normal, "texture");
+    graph.link(normal, "normal", out, "normal");
+    // Una texture che nessuno campiona qui.
+    let loose = graph.add_node("texture_object", [0.0, 0.0]);
+    graph.set_prop(loose, "texture", Value::Texture("tex/mask.png".into()));
+
+    let usage = texture_usage(&graph);
+    assert_eq!(usage.paths.get("tex/albedo.png"), Some(&TextureUse::Color));
+    assert_eq!(usage.paths.get("tex/normal.png"), Some(&TextureUse::Normal));
+    assert_eq!(usage.paths.get("tex/mask.png"), Some(&TextureUse::Color));
+    assert_eq!(usage.parameters.get("Normal"), Some(&TextureUse::Normal));
+    assert!(errors(&graph).is_empty(), "{:?}", errors(&graph));
+}
+
+// ----- esempi ----------------------------------------------------------------
+
+#[test]
+fn example_materials_compile_and_match_the_template() {
+    use super::examples;
+    let template = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../templates/game/Content");
+    let files = examples::files();
+    let function = |path: &str| files.iter().find(|f| f.path == path).and_then(|f| MaterialGraph::from_ron(&f.text).ok());
+    let mut materials = 0;
+    for file in &files {
+        // Il file nel template è quello generato (si rigenera con
+        // `oxide material examples templates/game/Content --force`).
+        let on_disk = std::fs::read_to_string(template.join(&file.path)).unwrap_or_default().replace("\r\n", "\n");
+        assert_eq!(on_disk, file.text, "{} non è aggiornato: rigenera gli esempi", file.path);
+        if file.path.ends_with(".oxmatinst") {
+            let instance = MaterialInstance::from_ron(&file.text).expect("istanza valida");
+            let parent = function(&instance.parent).unwrap_or_else(|| panic!("{}: genitore mancante", file.path));
+            let names: Vec<String> = parent.parameters().into_iter().map(|p| p.name).collect();
+            for name in instance.overrides.keys() {
+                assert!(names.contains(name), "{}: il genitore non ha il parametro '{name}'", file.path);
+            }
+            continue;
+        }
+        let graph = MaterialGraph::from_ron(&file.text).expect("grafo valido");
+        let validation = validate(&graph, &function);
+        assert!(!validation.has_errors(), "{}: {:#?}", file.path, validation.diagnostics);
+        if graph.kind == GraphKind::Material {
+            let compiled = compile(&graph, &function, &CompileOptions::default()).unwrap_or_else(|d| panic!("{}: {d:#?}", file.path));
+            naga_check(&compiled.validation_wgsl());
+            materials += 1;
+        }
+    }
+    assert_eq!(materials, 5);
+    // Le quattro richieste: triplanar + normal map, emissivo animato, trasparente, masked con vento.
+    let stone = compile_ok(&examples::stone());
+    assert!(stone.body.contains("oxmat_triplanar_normal") && stone.textures.len() == 2);
+    let lava = compile_ok(&examples::lava());
+    assert!(lava.body.contains("oxmat_noise_fbm") && lava.body.contains("in.time"));
+    assert_eq!(compile_ok(&examples::water()).settings.blend, BlendMode::Translucent);
+    let foliage = compile_ok(&examples::foliage());
+    assert!(foliage.uses_wpo && foliage.settings.two_sided && foliage.settings.blend == BlendMode::Masked);
+    // Con lo switch acceso il fogliame legge l'alpha della texture.
+    let options = CompileOptions { static_overrides: BTreeMap::from([("Use Texture".to_owned(), true)]), preview: None };
+    let textured = compile(&examples::foliage(), &NoFunctions, &options).expect("compila");
+    assert_eq!(textured.textures.len(), 1);
+    assert!(foliage.textures.is_empty());
+}
+
+#[test]
+fn imports_come_before_every_declaration() {
+    // WESL vuole tutti gli `import` in cima al modulo: anche quelli del vertex.
+    for graph in [super::examples::foliage(), super::examples::stone()] {
+        let compiled = compile_ok(&graph);
+        let mut seen_declaration = false;
+        for line in compiled.wesl.lines() {
+            let line = line.trim_start();
+            if line.starts_with("import ") {
+                assert!(!seen_declaration, "import dopo una dichiarazione: {line}");
+            } else if ["fn ", "struct ", "var<", "@group", "const "].iter().any(|start| line.starts_with(start)) {
+                seen_declaration = true;
+            }
+        }
+    }
+}

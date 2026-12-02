@@ -1,0 +1,434 @@
+//! I campi di modifica dell'editor dei materiali: numeri (trascinabili come
+//! nel pannello Details: click e trascina, Shift fine, Ctrl grosso; un click
+//! senza trascinare apre la casella di testo), testo, e i valori dei grafi
+//! (`Value`: scalari, vettori, colori, bool, texture).
+//!
+//! Chi li ospita ([`FieldHost`]) riceve le modifiche con il bersaglio che
+//! aveva indicato disegnando il campo: durante un trascinamento con
+//! `live = true`, alla fine con `live = false` (un solo passo di annulla).
+
+use crate::ui;
+use gpui::{
+    AnyElement, Context, CursorStyle, DispatchPhase, Entity, Focusable as _, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    SharedString, Subscription, Window, canvas, div, prelude::*, px, rgb,
+};
+use gpui_component::Sizable as _;
+use gpui_component::input::{Input, InputEvent, InputState};
+use oxide_render::material_graph::core::Value;
+use std::collections::HashMap;
+
+/// Pixel di movimento prima che un click diventi un trascinamento.
+const SCRUB_THRESHOLD: f32 = 3.;
+
+/// Che cosa l'utente ha scritto o trascinato.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FieldEdit {
+    Number(f64),
+    Text(String),
+}
+
+pub trait FieldHost: Sized + 'static {
+    type Target: Clone + 'static;
+
+    fn fields(&mut self) -> &mut Fields<Self::Target>;
+
+    /// Applica una modifica. `live` durante un trascinamento.
+    fn apply_field(&mut self, target: &Self::Target, edit: FieldEdit, live: bool, window: &mut Window, cx: &mut Context<Self>);
+
+    /// Un trascinamento comincia: è il momento di salvare lo stato per l'annulla.
+    fn begin_scrub(&mut self, _target: &Self::Target, _cx: &mut Context<Self>) {}
+}
+
+struct Binding<T> {
+    target: T,
+    text: String,
+    numeric: bool,
+    step: f64,
+    min: Option<f64>,
+    max: Option<f64>,
+}
+
+struct Scrub<T> {
+    key: String,
+    target: T,
+    start_x: Pixels,
+    start: f64,
+    current: f64,
+    step: f64,
+    min: Option<f64>,
+    max: Option<f64>,
+    moved: bool,
+}
+
+pub struct Fields<T> {
+    inputs: HashMap<String, (Entity<InputState>, Subscription)>,
+    bindings: HashMap<String, Binding<T>>,
+    scrub: Option<Scrub<T>>,
+    /// Il campo numerico aperto come casella di testo.
+    editing: Option<String>,
+}
+
+impl<T> Default for Fields<T> {
+    fn default() -> Self {
+        Self { inputs: HashMap::new(), bindings: HashMap::new(), scrub: None, editing: None }
+    }
+}
+
+impl<T> Fields<T> {
+    pub fn scrubbing(&self) -> bool {
+        self.scrub.is_some()
+    }
+
+    /// Butta le caselle dei campi che non si disegnano più (cambio di selezione).
+    pub fn retain(&mut self, keep: impl Fn(&str) -> bool) {
+        self.inputs.retain(|key, _| keep(key));
+        self.bindings.retain(|key, _| keep(key));
+    }
+
+    /// `true` se una delle caselle di testo ha il fuoco.
+    pub fn any_focused(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.inputs.values().any(|(input, _)| input.focus_handle(cx).is_focused(window))
+    }
+}
+
+pub fn format_number(value: f64) -> String {
+    let text = format!("{value:.4}");
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    if text.is_empty() || text == "-" || text == "-0" { "0".to_owned() } else { text.to_owned() }
+}
+
+/// Il passo di trascinamento: più piccolo per i valori piccoli.
+fn scrub_step(start: f64) -> f64 {
+    let magnitude = start.abs();
+    if magnitude < 2. {
+        0.005
+    } else if magnitude < 20. {
+        0.05
+    } else {
+        (magnitude / 200.).max(0.1)
+    }
+}
+
+/// La casella di testo per `key`, creata se manca; segue `text` finché non ha il fuoco.
+fn input_for<H: FieldHost>(host: &mut H, key: &str, text: &str, placeholder: &str, window: &mut Window, cx: &mut Context<H>) -> Entity<InputState> {
+    if let Some((input, _)) = host.fields().inputs.get(key) {
+        let input = input.clone();
+        if !input.focus_handle(cx).is_focused(window) && input.read(cx).value().as_ref() != text {
+            input.update(cx, |input, cx| input.set_value(text.to_owned(), window, cx));
+        }
+        return input;
+    }
+    let input = cx.new(|cx| {
+        let mut state = InputState::new(window, cx);
+        if !placeholder.is_empty() {
+            state.set_placeholder(placeholder.to_owned(), window, cx);
+        }
+        state.set_value(text.to_owned(), window, cx);
+        state
+    });
+    let commit_key = key.to_owned();
+    let subscription = cx.subscribe_in(&input, window, move |this: &mut H, input, event: &InputEvent, window, cx| {
+        if !matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+            return;
+        }
+        let text = input.read(cx).value().trim().to_owned();
+        let Some(binding) = this.fields().bindings.get(&commit_key) else { return };
+        let (target, numeric, previous, min, max) = (binding.target.clone(), binding.numeric, binding.text.clone(), binding.min, binding.max);
+        if this.fields().editing.as_deref() == Some(commit_key.as_str()) {
+            this.fields().editing = None;
+            cx.notify();
+        }
+        if text == previous {
+            return;
+        }
+        if numeric {
+            // Testo non valido: resta il valore di prima.
+            if let Ok(mut value) = text.replace(',', ".").parse::<f64>() {
+                if let Some(min) = min {
+                    value = value.max(min);
+                }
+                if let Some(max) = max {
+                    value = value.min(max);
+                }
+                this.apply_field(&target, FieldEdit::Number(value), false, window, cx);
+            } else {
+                cx.notify();
+            }
+        } else {
+            this.apply_field(&target, FieldEdit::Text(text), false, window, cx);
+        }
+    });
+    host.fields().inputs.insert(key.to_owned(), (input.clone(), subscription));
+    input
+}
+
+/// Una casella di testo.
+pub fn text_field<H: FieldHost>(host: &mut H, key: &str, text: &str, placeholder: &str, target: H::Target, window: &mut Window, cx: &mut Context<H>) -> AnyElement {
+    host.fields().bindings.insert(key.to_owned(), Binding { target, text: text.to_owned(), numeric: false, step: 0., min: None, max: None });
+    let input = input_for(host, key, text, placeholder, window, cx);
+    div().flex_1().min_w(px(40.)).child(Input::new(&input).xsmall()).into_any_element()
+}
+
+/// Opzioni di un campo numerico.
+#[derive(Clone, Copy, Default)]
+pub struct NumberOptions {
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    /// Passo di trascinamento (per pixel); `None` = dal valore.
+    pub step: Option<f64>,
+}
+
+/// Un campo numerico trascinabile, con una lettera colorata opzionale (X, Y, R…).
+pub fn number_field<H: FieldHost>(
+    host: &mut H,
+    key: &str,
+    value: f64,
+    axis: Option<(&'static str, Hsla)>,
+    options: NumberOptions,
+    target: H::Target,
+    window: &mut Window,
+    cx: &mut Context<H>,
+) -> AnyElement {
+    let text = format_number(value);
+    let step = options.step.unwrap_or_else(|| scrub_step(value));
+    host.fields().bindings.insert(key.to_owned(), Binding { target, text: text.clone(), numeric: true, step, min: options.min, max: options.max });
+    let input = input_for(host, key, &text, "", window, cx);
+    let axis_element = |axis: Option<(&'static str, Hsla)>| axis.map(|(letter, color)| div().text_xs().text_color(color).child(letter));
+    if host.fields().editing.as_deref() == Some(key) {
+        return div().flex_1().min_w(px(40.)).flex().items_center().gap_1().children(axis_element(axis)).child(Input::new(&input).xsmall()).into_any_element();
+    }
+    let scrubbing = host.fields().scrub.as_ref().filter(|scrub| scrub.key == key && scrub.moved).map(|scrub| scrub.current);
+    let shown = scrubbing.map(format_number).unwrap_or(text);
+    let press_key = key.to_owned();
+    div()
+        .id(SharedString::from(format!("matfield|{key}")))
+        .flex_1()
+        .min_w(px(36.))
+        .h(px(22.))
+        .flex()
+        .items_center()
+        .gap_1()
+        .px(px(6.))
+        .rounded(px(4.))
+        .bg(rgb(ui::INPUT_BG))
+        .border_1()
+        .border_color(rgb(if scrubbing.is_some() { ui::ACCENT } else { 0x3a3a3a }))
+        .hover(|this| this.border_color(rgb(0x5a5a5a)))
+        .cursor(CursorStyle::ResizeLeftRight)
+        .text_xs()
+        .children(axis_element(axis))
+        .child(div().flex_1().overflow_hidden().whitespace_nowrap().child(shown))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                let Some(binding) = this.fields().bindings.get(&press_key) else { return };
+                let start = binding.text.parse::<f64>().unwrap_or(0.);
+                let scrub = Scrub {
+                    key: press_key.clone(),
+                    target: binding.target.clone(),
+                    start_x: event.position.x,
+                    start,
+                    current: start,
+                    step: binding.step,
+                    min: binding.min,
+                    max: binding.max,
+                    moved: false,
+                };
+                this.fields().scrub = Some(scrub);
+                cx.notify();
+            }),
+        )
+        .into_any_element()
+}
+
+fn scrub_move<H: FieldHost>(host: &mut H, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<H>) {
+    let Some(scrub) = host.fields().scrub.as_mut() else { return };
+    let dx = f32::from(event.position.x - scrub.start_x);
+    if !scrub.moved && dx.abs() < SCRUB_THRESHOLD {
+        return;
+    }
+    let first = !scrub.moved;
+    scrub.moved = true;
+    let multiplier = if event.modifiers.shift {
+        0.1
+    } else if event.modifiers.control {
+        10.
+    } else {
+        1.
+    };
+    let mut value = scrub.start + f64::from(dx) * scrub.step * multiplier;
+    if let Some(min) = scrub.min {
+        value = value.max(min);
+    }
+    if let Some(max) = scrub.max {
+        value = value.min(max);
+    }
+    // Quattro decimali: niente code di cifre nei file.
+    value = (value * 10_000.).round() / 10_000.;
+    let target = scrub.target.clone();
+    let changed = value != scrub.current;
+    scrub.current = value;
+    if first {
+        host.begin_scrub(&target, cx);
+    }
+    if changed {
+        host.apply_field(&target, FieldEdit::Number(value), true, window, cx);
+    }
+    cx.notify();
+}
+
+fn scrub_end<H: FieldHost>(host: &mut H, window: &mut Window, cx: &mut Context<H>) {
+    let Some(scrub) = host.fields().scrub.take() else { return };
+    if scrub.moved {
+        host.apply_field(&scrub.target, FieldEdit::Number(scrub.current), false, window, cx);
+    } else if let Some((input, _)) = host.fields().inputs.get(&scrub.key) {
+        // Click senza trascinare: modifica testuale, con tutto selezionato.
+        let input = input.clone();
+        host.fields().editing = Some(scrub.key.clone());
+        input.update(cx, |input, cx| input.focus(window, cx));
+        window.dispatch_action(Box::new(gpui_component::input::SelectAll), cx);
+    }
+    cx.notify();
+}
+
+/// Durante un trascinamento il mouse si segue in tutta la finestra: chi
+/// ospita i campi aggiunge questo elemento quando [`Fields::scrubbing`].
+pub fn scrub_listeners<H: FieldHost>(cx: &mut Context<H>) -> AnyElement {
+    let host = cx.entity().downgrade();
+    canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            let moved = host.clone();
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture {
+                    let _ = moved.update(cx, |this, cx| scrub_move(this, event, window, cx));
+                }
+            });
+            let released = host.clone();
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                    let _ = released.update(cx, |this, cx| scrub_end(this, window, cx));
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
+    .into_any_element()
+}
+
+/// Il valore con la componente `index` sostituita (o tutto, per gli scalari).
+pub fn with_component(value: &Value, index: usize, number: f64) -> Value {
+    let x = number as f32;
+    let set = |components: &mut [f32]| {
+        if let Some(slot) = components.get_mut(index) {
+            *slot = x;
+        }
+    };
+    match value.clone() {
+        Value::Float(_) => Value::Float(x),
+        Value::Int(_) => Value::Int(number.round() as i32),
+        Value::Vec2(mut v) => {
+            set(&mut v);
+            Value::Vec2(v)
+        }
+        Value::Vec3(mut v) => {
+            set(&mut v);
+            Value::Vec3(v)
+        }
+        Value::Vec4(mut v) => {
+            set(&mut v);
+            Value::Vec4(v)
+        }
+        Value::Color(mut v) => {
+            set(&mut v);
+            Value::Color(v)
+        }
+        other => other,
+    }
+}
+
+/// Lineare → sRGB, per mostrare a schermo un colore del grafo.
+pub fn linear_to_srgb(x: f32) -> f32 {
+    let x = x.clamp(0., 1.);
+    if x <= 0.003_130_8 { x * 12.92 } else { 1.055 * x.powf(1. / 2.4) - 0.055 }
+}
+
+pub fn swatch_color(rgba: [f32; 4]) -> Hsla {
+    gpui::Rgba { r: linear_to_srgb(rgba[0]), g: linear_to_srgb(rgba[1]), b: linear_to_srgb(rgba[2]), a: 1. }.into()
+}
+
+/// L'editor di un [`Value`] numerico: una casella per componente (più il
+/// campione per i colori). `target(i)` è il bersaglio della componente `i`.
+/// Per bool, testo e texture restituisce `None`: li disegna chi ospita.
+pub fn value_numbers<H: FieldHost>(
+    host: &mut H,
+    key: &str,
+    value: &Value,
+    options: NumberOptions,
+    target: impl Fn(usize) -> H::Target,
+    window: &mut Window,
+    cx: &mut Context<H>,
+) -> Option<AnyElement> {
+    let (components, letters): (Vec<f32>, &[&'static str]) = match value {
+        Value::Float(x) => (vec![*x], &[""]),
+        Value::Int(i) => (vec![*i as f32], &[""]),
+        Value::Vec2(v) => (v.to_vec(), &["X", "Y"]),
+        Value::Vec3(v) => (v.to_vec(), &["X", "Y", "Z"]),
+        Value::Vec4(v) => (v.to_vec(), &["X", "Y", "Z", "W"]),
+        Value::Color(v) => (v.to_vec(), &["R", "G", "B", "A"]),
+        Value::Bool(_) | Value::Text(_) | Value::Texture(_) => return None,
+    };
+    let is_color = matches!(value, Value::Color(_));
+    let is_int = matches!(value, Value::Int(_));
+    let mut row = div().flex().flex_1().min_w(px(0.)).gap_1().items_center();
+    if let Value::Color(rgba) = value {
+        row = row.child(div().w(px(18.)).h(px(18.)).flex_none().rounded(px(3.)).border_1().border_color(rgb(0x555555)).bg(swatch_color(*rgba)));
+    }
+    for (index, component) in components.iter().enumerate() {
+        let letter = letters[index];
+        let axis = (!letter.is_empty()).then(|| (letter, if is_color { [ui::AXIS_X, ui::AXIS_Y, ui::AXIS_Z, ui::TEXT_DIM][index] } else { [ui::AXIS_X, ui::AXIS_Y, ui::AXIS_Z, ui::TEXT_DIM][index] }))
+            .map(|(letter, color)| (letter, Hsla::from(rgb(color))));
+        let mut options = options;
+        if is_color {
+            options.min = Some(0.);
+            options.step = Some(0.004);
+        }
+        if is_int {
+            options.step = Some(0.05);
+        }
+        let field = number_field(host, &format!("{key}|{index}"), f64::from(*component), axis, options, target(index), window, cx);
+        row = row.child(field);
+    }
+    Some(row.into_any_element())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_are_compact() {
+        assert_eq!(format_number(0.5), "0.5");
+        assert_eq!(format_number(2.0), "2");
+        assert_eq!(format_number(-0.00001), "0");
+        assert_eq!(format_number(1.23456), "1.2346");
+    }
+
+    #[test]
+    fn components_are_replaced_in_place() {
+        assert_eq!(with_component(&Value::Vec3([1., 2., 3.]), 1, 9.), Value::Vec3([1., 9., 3.]));
+        assert_eq!(with_component(&Value::Color([0.; 4]), 3, 1.), Value::Color([0., 0., 0., 1.]));
+        assert_eq!(with_component(&Value::Float(1.), 0, 0.25), Value::Float(0.25));
+        assert_eq!(with_component(&Value::Int(1), 0, 3.6), Value::Int(4));
+        assert_eq!(with_component(&Value::Bool(true), 0, 3.), Value::Bool(true));
+    }
+
+    #[test]
+    fn srgb_swatch() {
+        assert!((linear_to_srgb(0.2140) - 0.5).abs() < 0.01);
+        assert_eq!(linear_to_srgb(2.0), 1.0);
+        assert!(scrub_step(0.5) < scrub_step(50.));
+    }
+}

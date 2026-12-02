@@ -1,0 +1,432 @@
+(
+    version: 1,
+    kind: Material,
+    settings: (
+        blend: Translucent,
+        shading: Lit,
+        two_sided: false,
+        opacity_mask_threshold: 0.333,
+    ),
+    nodes: [(
+        id: 1,
+        kind: "material_output",
+        pos: (1020.0, -200.0),
+        inputs: {
+            "roughness": Float(0.06),
+            "specular": Float(0.6),
+        },
+    ), (
+        id: 2,
+        kind: "world_position",
+        pos: (-1320.0, 80.0),
+    ), (
+        id: 3,
+        kind: "scalar_parameter",
+        pos: (-1580.0, 300.0),
+        props: {
+            "default": Float(0.35),
+            "group": Text("Waves"),
+            "max": Float(2.0),
+            "min": Float(0.0),
+            "name": Text("Wave Speed"),
+        },
+    ), (
+        id: 4,
+        kind: "time",
+        pos: (-1320.0, 300.0),
+    ), (
+        id: 5,
+        kind: "combine",
+        pos: (-1060.0, 220.0),
+    ), (
+        id: 6,
+        kind: "add",
+        pos: (-800.0, 80.0),
+    ), (
+        id: 7,
+        kind: "noise_gradient",
+        pos: (-540.0, 80.0),
+        inputs: {
+            "scale": Float(1.1),
+        },
+    ), (
+        id: 8,
+        kind: "negate",
+        pos: (-1060.0, 460.0),
+    ), (
+        id: 9,
+        kind: "combine",
+        pos: (-800.0, 420.0),
+    ), (
+        id: 10,
+        kind: "add",
+        pos: (-540.0, 320.0),
+    ), (
+        id: 11,
+        kind: "noise_gradient",
+        pos: (-280.0, 320.0),
+        inputs: {
+            "scale": Float(2.9),
+        },
+    ), (
+        id: 12,
+        kind: "multiply",
+        pos: (-20.0, 320.0),
+        inputs: {
+            "b": Float(0.5),
+        },
+    ), (
+        id: 13,
+        kind: "add",
+        pos: (220.0, 160.0),
+    ), (
+        id: 14,
+        kind: "scalar_parameter",
+        pos: (220.0, 360.0),
+        props: {
+            "default": Float(0.5),
+            "group": Text("Waves"),
+            "max": Float(3.0),
+            "min": Float(0.0),
+            "name": Text("Wave Strength"),
+        },
+    ), (
+        id: 15,
+        kind: "normal_from_height",
+        pos: (480.0, 200.0),
+    ), (
+        id: 16,
+        kind: "fresnel",
+        pos: (220.0, -360.0),
+        inputs: {
+            "exponent": Float(4.0),
+        },
+    ), (
+        id: 17,
+        kind: "color_parameter",
+        pos: (220.0, -700.0),
+        props: {
+            "default": Color((0.1, 0.5, 0.55, 1.0)),
+            "group": Text("Color"),
+            "name": Text("Shallow Color"),
+        },
+    ), (
+        id: 18,
+        kind: "color_parameter",
+        pos: (220.0, -540.0),
+        props: {
+            "default": Color((0.02, 0.1, 0.2, 1.0)),
+            "group": Text("Color"),
+            "name": Text("Deep Color"),
+        },
+    ), (
+        id: 19,
+        kind: "lerp",
+        pos: (480.0, -560.0),
+    ), (
+        id: 20,
+        kind: "scalar_parameter",
+        pos: (220.0, -180.0),
+        props: {
+            "default": Float(0.55),
+            "group": Text("Color"),
+            "max": Float(1.0),
+            "min": Float(0.0),
+            "name": Text("Opacity"),
+        },
+    ), (
+        id: 21,
+        kind: "lerp",
+        pos: (480.0, -260.0),
+        inputs: {
+            "b": Float(0.96),
+        },
+    ), (
+        id: 22,
+        kind: "scalar_parameter",
+        pos: (220.0, -20.0),
+        props: {
+            "default": Float(0.35),
+            "group": Text("Color"),
+            "max": Float(3.0),
+            "min": Float(0.0),
+            "name": Text("Edge Fade"),
+        },
+    ), (
+        id: 23,
+        kind: "depth_fade",
+        pos: (480.0, -60.0),
+    ), (
+        id: 24,
+        kind: "multiply",
+        pos: (740.0, -180.0),
+    )],
+    links: [(
+        from: (
+            node: 3,
+            pin: "out",
+        ),
+        to: (
+            node: 4,
+            pin: "scale",
+        ),
+    ), (
+        from: (
+            node: 4,
+            pin: "out",
+        ),
+        to: (
+            node: 5,
+            pin: "x",
+        ),
+    ), (
+        from: (
+            node: 4,
+            pin: "out",
+        ),
+        to: (
+            node: 5,
+            pin: "z",
+        ),
+    ), (
+        from: (
+            node: 2,
+            pin: "out",
+        ),
+        to: (
+            node: 6,
+            pin: "a",
+        ),
+    ), (
+        from: (
+            node: 5,
+            pin: "xyz",
+        ),
+        to: (
+            node: 6,
+            pin: "b",
+        ),
+    ), (
+        from: (
+            node: 6,
+            pin: "out",
+        ),
+        to: (
+            node: 7,
+            pin: "position",
+        ),
+    ), (
+        from: (
+            node: 4,
+            pin: "out",
+        ),
+        to: (
+            node: 8,
+            pin: "value",
+        ),
+    ), (
+        from: (
+            node: 8,
+            pin: "out",
+        ),
+        to: (
+            node: 9,
+            pin: "x",
+        ),
+    ), (
+        from: (
+            node: 4,
+            pin: "out",
+        ),
+        to: (
+            node: 9,
+            pin: "z",
+        ),
+    ), (
+        from: (
+            node: 2,
+            pin: "out",
+        ),
+        to: (
+            node: 10,
+            pin: "a",
+        ),
+    ), (
+        from: (
+            node: 9,
+            pin: "xyz",
+        ),
+        to: (
+            node: 10,
+            pin: "b",
+        ),
+    ), (
+        from: (
+            node: 10,
+            pin: "out",
+        ),
+        to: (
+            node: 11,
+            pin: "position",
+        ),
+    ), (
+        from: (
+            node: 11,
+            pin: "out",
+        ),
+        to: (
+            node: 12,
+            pin: "a",
+        ),
+    ), (
+        from: (
+            node: 7,
+            pin: "out",
+        ),
+        to: (
+            node: 13,
+            pin: "a",
+        ),
+    ), (
+        from: (
+            node: 12,
+            pin: "out",
+        ),
+        to: (
+            node: 13,
+            pin: "b",
+        ),
+    ), (
+        from: (
+            node: 13,
+            pin: "out",
+        ),
+        to: (
+            node: 15,
+            pin: "height",
+        ),
+    ), (
+        from: (
+            node: 14,
+            pin: "out",
+        ),
+        to: (
+            node: 15,
+            pin: "strength",
+        ),
+    ), (
+        from: (
+            node: 18,
+            pin: "rgb",
+        ),
+        to: (
+            node: 19,
+            pin: "a",
+        ),
+    ), (
+        from: (
+            node: 17,
+            pin: "rgb",
+        ),
+        to: (
+            node: 19,
+            pin: "b",
+        ),
+    ), (
+        from: (
+            node: 16,
+            pin: "out",
+        ),
+        to: (
+            node: 19,
+            pin: "alpha",
+        ),
+    ), (
+        from: (
+            node: 20,
+            pin: "out",
+        ),
+        to: (
+            node: 21,
+            pin: "a",
+        ),
+    ), (
+        from: (
+            node: 16,
+            pin: "out",
+        ),
+        to: (
+            node: 21,
+            pin: "alpha",
+        ),
+    ), (
+        from: (
+            node: 22,
+            pin: "out",
+        ),
+        to: (
+            node: 23,
+            pin: "distance",
+        ),
+    ), (
+        from: (
+            node: 21,
+            pin: "out",
+        ),
+        to: (
+            node: 24,
+            pin: "a",
+        ),
+    ), (
+        from: (
+            node: 23,
+            pin: "out",
+        ),
+        to: (
+            node: 24,
+            pin: "b",
+        ),
+    ), (
+        from: (
+            node: 19,
+            pin: "out",
+        ),
+        to: (
+            node: 1,
+            pin: "base_color",
+        ),
+    ), (
+        from: (
+            node: 24,
+            pin: "out",
+        ),
+        to: (
+            node: 1,
+            pin: "opacity",
+        ),
+    ), (
+        from: (
+            node: 15,
+            pin: "normal",
+        ),
+        to: (
+            node: 1,
+            pin: "normal",
+        ),
+    )],
+    comments: [(
+        id: 25,
+        title: "Waves",
+        pos: (-1620.0, 20.0),
+        size: (2360.0, 560.0),
+        color: (0.2, 0.4, 0.6),
+    ), (
+        id: 26,
+        title: "Color and opacity",
+        pos: (180.0, -760.0),
+        size: (800.0, 780.0),
+        color: (0.15, 0.45, 0.45),
+    )],
+    description: "Simple translucent water: scrolling noise waves, fresnel, soft edges.",
+    next_id: 27,
+)

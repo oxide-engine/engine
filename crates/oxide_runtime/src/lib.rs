@@ -15,6 +15,8 @@ pub mod instances;
 pub mod play;
 pub mod primitives;
 #[cfg(feature = "render")]
+pub mod material;
+#[cfg(feature = "render")]
 pub mod render;
 pub mod scene;
 

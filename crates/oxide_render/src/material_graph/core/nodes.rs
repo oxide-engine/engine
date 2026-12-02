@@ -662,9 +662,9 @@ static LIBRARY: LazyLock<Vec<NodeDef>> = LazyLock::new(|| {
             .i("strength", F, f(1.0))
             .o("normal", V3, "normalize(vec3<f32>({normal}.xy * {strength}, {normal}.z))")
             .kw("flatten intensity"),
-        node("normal_from_height", "Normal From Height", "Surface", "A tangent-space normal from a height value (from noise or a texture).")
+        node("normal_from_height", "Normal From Height", "Surface", "A tangent-space normal from a height value (from noise or a texture). Strength is the height of the bumps in meters: start small (0.05).")
             .i("height", F, PinDefault::Required)
-            .i("strength", F, f(1.0))
+            .i("strength", F, f(0.05))
             .o("normal", V3, "oxmat_height_normal(in, {height}, {strength})")
             .helpers(&["height_normal"])
             .frag()

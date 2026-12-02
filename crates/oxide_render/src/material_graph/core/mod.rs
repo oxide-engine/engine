@@ -7,13 +7,17 @@
 //! - [`nodes`]: la libreria dei nodi;
 //! - [`codegen`]: validazione e generazione del WGSL;
 //! - [`wesl`]: il modulo WESL per le passate di Bevy;
-//! - [`instance`]: le istanze di materiale (`.oxmatinst`).
+//! - [`instance`]: le istanze di materiale (`.oxmatinst`);
+//! - [`usage`]: le texture usate da un grafo, per l'import;
+//! - [`examples`]: i materiali d'esempio del template.
 
 pub mod codegen;
+pub mod examples;
 pub mod graph;
 pub mod instance;
 pub mod nodes;
 pub mod types;
+pub mod usage;
 pub mod wesl;
 pub mod wgsl_lib;
 

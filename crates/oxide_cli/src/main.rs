@@ -9,6 +9,7 @@
 //! oxide facet <glTF in Content> [--project <cartella>]
 //! oxide pack    [--project <cartella>] [--out <file.oxpak>]
 //! oxide package [--project <cartella>] [--game <cartella o Cargo.toml>] [--no-zip]
+//! oxide material new|check|wesl|nodes|examples …      (vedi `material.rs`)
 //! oxide editor  <metodo> [<json> | chiave=valore …]   (vedi `editor.rs`)
 //! ```
 
@@ -24,6 +25,7 @@ use oxide_devloop::template;
 use oxide_project::{AssetDatabase, Project, ScanReport};
 
 mod editor;
+mod material;
 
 fn main() {
     if let Err(error) = run() {
@@ -45,7 +47,7 @@ impl Args {
         while let Some(arg) = raw.next() {
             if let Some(name) = arg.strip_prefix("--") {
                 let value = match name {
-                    "force" | "json" | "no-zip" | "no-game" => None,
+                    "force" | "json" | "no-zip" | "no-game" | "markdown" | "body" => None,
                     _ => raw.next(),
                 };
                 flags.push((name.to_owned(), value));
@@ -109,6 +111,15 @@ fn run() -> anyhow::Result<()> {
             };
             println!("progetto «{name}» creato in {}", project.root.display());
         }
+        "material" => material::run(material::MaterialArgs {
+            positional: &args.positional,
+            project: args.value("project"),
+            parent: args.value("parent"),
+            json: args.flag("json"),
+            markdown: args.flag("markdown"),
+            body: args.flag("body"),
+            force: args.flag("force"),
+        })?,
         "scan" => {
             let project = args.project()?;
             let started = Instant::now();
