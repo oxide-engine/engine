@@ -230,10 +230,7 @@ pub fn init(cx: &mut App) {
     });
     cx.on_action(move |_: &Stop, cx| session(cx).update(cx, |session, cx| session.stop(cx)));
     cx.on_action(|_: &ResetLayout, cx| Workspace::global(cx).update(cx, |this, cx| this.reset_layout(cx)));
-    cx.on_action(|_: &Quit, cx| {
-        Workspace::global(cx).update(cx, |this, cx| this.save_now(cx));
-        cx.quit();
-    });
+    cx.on_action(|_: &Quit, cx| Workspace::global(cx).update(cx, |this, cx| this.request_quit(cx)));
     cx.on_action(|_: &OpenScene, cx| open_scene(cx));
     cx.on_action(|_: &OpenProject, cx| crate::project_browser::open(cx));
     cx.on_action(|_: &ImportAssets, cx| {

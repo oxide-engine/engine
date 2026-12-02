@@ -176,6 +176,10 @@ impl Workspace {
         });
         cx.set_global(GlobalWorkspace(workspace.clone()));
         let main = Self::restore(&workspace, cx);
+        // I documenti aperti all'ultima chiusura, dopo le finestre.
+        if let Some(file) = layout::read_layout() {
+            Self::restore_documents(&workspace, file.documents, cx);
+        }
         workspace.update(cx, |workspace, cx| {
             workspace.add_asset_panels_once(cx);
             workspace.add_render_panels_once(cx);
@@ -609,7 +613,7 @@ impl Workspace {
     pub fn close_window(&mut self, id: WindowId, cx: &mut Context<Self>) {
         // La finestra di un documento staccato: si chiude il documento.
         if let Some(document) = self.document_of_window(id) {
-            self.close_document(document, cx);
+            self.request_close_document(document, cx);
             return;
         }
         self.close_floating(id, cx);
@@ -622,7 +626,7 @@ impl Workspace {
         // La X di un documento staccato chiude il documento.
         if let Some(document) = self.document_of_window(id) {
             let workspace = cx.entity();
-            cx.defer(move |cx| workspace.update(cx, |this, cx| this.close_document(document, cx)));
+            cx.defer(move |cx| workspace.update(cx, |this, cx| this.request_close_document(document, cx)));
             return false;
         }
         let Some(entry) = self.entry(id).cloned() else { return true };
@@ -1011,6 +1015,7 @@ impl Workspace {
             version: LAYOUT_VERSION,
             main,
             floating,
+            documents: self.saved_documents(),
         };
         serde_json::to_string_pretty(&file).ok()
     }

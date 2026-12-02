@@ -6,6 +6,13 @@
 //! **Details** (informazioni, azioni e impostazioni d'import). A differenza
 //! degli altri pannelli, che esistono una volta sola, questi si creano per
 //! ogni documento; il layout del dock si ricorda per tipo di asset.
+//!
+//! Shader, effetti di particelle e mixer audio si modificano nel Preview: le
+//! modifiche non salvate (le "bozze") stanno qui, per asset, e non nel
+//! pannello, così sopravvivono a uno stacco o riaggancio del documento; chiudere
+//! un documento con una bozza chiede se salvarla. Le impostazioni d'import si
+//! applicano subito (vanno nell'`.oxmeta` e fanno partire il reimport).
+
 
 use super::import_settings;
 use crate::i18n::{tr, trf};
@@ -15,12 +22,51 @@ use crate::ui;
 use crate::workspace::Workspace;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, ObjectFit, Render, SharedString,
-    Window, div, img, prelude::*, px, rgb,
+    Subscription, Window, div, img, prelude::*, px, rgb,
 };
 use gpui_component::dock::{BasePanel, DockArea, DockAreaState, DockLayout, PanelEvent, panel_handle, register_panel};
 use oxide_project::AssetKind;
 use std::cell::RefCell;
 use std::path::PathBuf;
+
+thread_local! {
+    /// Testo non salvato degli asset modificabili, per percorso nel Content.
+    static DRAFTS: RefCell<std::collections::HashMap<String, String>> = RefCell::new(Default::default());
+}
+
+/// `true` se l'asset ha modifiche non salvate.
+pub fn is_dirty(path: &str) -> bool {
+    DRAFTS.with(|drafts| drafts.borrow().contains_key(path))
+}
+
+/// Scrive la bozza nel file dell'asset (il Content la reimporta e il gioco
+/// la ricarica a caldo).
+pub fn save_draft(path: &str, cx: &mut App) -> anyhow::Result<()> {
+    let Some(text) = DRAFTS.with(|drafts| drafts.borrow().get(path).cloned()) else { return Ok(()) };
+    let file = ProjectState::global(cx)
+        .read(cx)
+        .current
+        .as_ref()
+        .map(|open| open.content_dir().join(path))
+        .ok_or_else(|| anyhow::anyhow!("no project open"))?;
+    std::fs::write(&file, text)?;
+    DRAFTS.with(|drafts| drafts.borrow_mut().remove(path));
+    Session::global(cx).update(cx, |session, cx| {
+        session.log.editor(crate::log::Level::Info, trf("Saved {path}", &[("path", &path)]));
+        cx.notify();
+    });
+    Ok(())
+}
+
+/// Butta la bozza.
+pub fn discard_draft(path: &str) {
+    DRAFTS.with(|drafts| drafts.borrow_mut().remove(path));
+}
+
+/// Gli asset il cui sorgente si modifica nel documento.
+pub fn is_editable(kind: AssetKind) -> bool {
+    matches!(kind, AssetKind::Shader | AssetKind::Effect | AssetKind::AudioMixer)
+}
 
 /// Oltre questa dimensione il sorgente non si mostra per intero.
 const MAX_TEXT_BYTES: usize = 256 * 1024;
@@ -146,13 +192,78 @@ macro_rules! document_panel {
 pub struct AssetPreviewPanel {
     focus: FocusHandle,
     path: String,
+    /// L'editor del sorgente, per gli asset modificabili (creato al primo disegno).
+    editor: Option<(Entity<gpui_component::input::EditorState>, Subscription)>,
+    /// Il testo del file all'apertura o all'ultimo salvataggio.
+    saved: String,
 }
 
 impl AssetPreviewPanel {
     fn new(path: String, cx: &mut Context<Self>) -> Self {
         let state = ProjectState::global(cx);
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
-        Self { focus: cx.focus_handle(), path }
+        Self { focus: cx.focus_handle(), path, editor: None, saved: String::new() }
+    }
+
+    fn ensure_editor(&mut self, source: &std::path::Path, window: &mut Window, cx: &mut Context<Self>) -> Entity<gpui_component::input::EditorState> {
+        if let Some((editor, _)) = &self.editor {
+            return editor.clone();
+        }
+        self.saved = std::fs::read_to_string(source).unwrap_or_default();
+        // Una bozza di prima (documento staccato o riagganciato) vince sul file.
+        let text = DRAFTS.with(|drafts| drafts.borrow().get(&self.path).cloned()).unwrap_or_else(|| self.saved.clone());
+        let language = match source.extension().and_then(|ext| ext.to_str()) {
+            Some("wgsl") | Some("wesl") => "wgsl",
+            _ => "ron",
+        };
+        let editor = cx.new(|cx| gpui_component::input::EditorState::new(window, cx).language(language).default_value(text));
+        let path = self.path.clone();
+        let subscription = cx.subscribe(&editor, move |this, editor, event: &gpui_component::input::InputEvent, cx| {
+            if matches!(event, gpui_component::input::InputEvent::Change) {
+                let text = editor.read(cx).value().to_string();
+                DRAFTS.with(|drafts| {
+                    let mut drafts = drafts.borrow_mut();
+                    if text == this.saved {
+                        drafts.remove(&path);
+                    } else {
+                        drafts.insert(path.clone(), text);
+                    }
+                });
+                // La scheda del documento mostra il pallino delle modifiche.
+                Workspace::global(cx).update(cx, |_, cx| cx.notify());
+                cx.notify();
+            }
+        });
+        self.editor = Some((editor.clone(), subscription));
+        editor
+    }
+
+    fn save(&mut self, cx: &mut Context<Self>) {
+        let text = DRAFTS.with(|drafts| drafts.borrow().get(&self.path).cloned());
+        match save_draft(&self.path, cx) {
+            Ok(()) => {
+                if let Some(text) = text {
+                    self.saved = text;
+                }
+            }
+            Err(err) => Session::global(cx).update(cx, |session, cx| {
+                session.log.editor(crate::log::Level::Error, trf("Cannot save {path}: {error}", &[("path", &self.path), ("error", &format!("{err:#}"))]));
+                cx.notify();
+            }),
+        }
+        Workspace::global(cx).update(cx, |_, cx| cx.notify());
+        cx.notify();
+    }
+
+    fn revert(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        discard_draft(&self.path);
+        if let Some((editor, _)) = &self.editor {
+            let saved = self.saved.clone();
+            editor.update(cx, |editor, cx| editor.set_value(saved, window, cx));
+        }
+        discard_draft(&self.path);
+        Workspace::global(cx).update(cx, |_, cx| cx.notify());
+        cx.notify();
     }
 }
 
@@ -174,7 +285,42 @@ impl AssetDetailsPanel {
 document_panel!(AssetDetailsPanel, DETAILS_NAME, "Details");
 
 impl Render for AssetPreviewPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Sorgenti modificabili: un editor con Save e Revert.
+        if let Some((record, source)) = source_of(&self.path, cx)
+            && is_editable(record.kind)
+        {
+            let editor = self.ensure_editor(&source, window, cx);
+            let dirty = is_dirty(&self.path);
+            return div()
+                .track_focus(&self.focus)
+                .size_full()
+                .flex()
+                .flex_col()
+                .bg(rgb(ui::DARK_BG))
+                .text_color(rgb(ui::TEXT))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .px_2()
+                        .py_1()
+                        .bg(rgb(ui::HEADER_BG))
+                        .border_b_1()
+                        .border_color(rgb(ui::BORDER))
+                        .child(ui::tool_button("asset-save", tr("Save"), dirty, cx.listener(|this, _, _, cx| this.save(cx))).when(!dirty, |this| this.opacity(0.5)))
+                        .child(ui::tool_button("asset-revert", tr("Revert"), false, cx.listener(|this, _, window, cx| this.revert(window, cx))).when(!dirty, |this| this.opacity(0.5)))
+                        .child(div().flex_1())
+                        .child(div().text_xs().text_color(rgb(if dirty { ui::WARN } else { ui::TEXT_DIM })).child(if dirty {
+                            tr("● Unsaved changes")
+                        } else {
+                            tr("Saved")
+                        })),
+                )
+                .child(div().flex_1().min_h(px(0.)).child(gpui_component::input::Editor::new(&editor).h_full()))
+                .into_any_element();
+        }
         let content = preview(&self.path, cx);
         div()
             .track_focus(&self.focus)
@@ -184,6 +330,7 @@ impl Render for AssetPreviewPanel {
             .bg(rgb(ui::DARK_BG))
             .text_color(rgb(ui::TEXT))
             .child(content)
+            .into_any_element()
     }
 }
 
