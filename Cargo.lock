@@ -7803,6 +7803,7 @@ dependencies = [
  "oxide_import",
  "oxide_project",
  "oxide_protocol",
+ "oxide_render",
  "serde_json",
  "ureq",
 ]
@@ -7868,6 +7869,7 @@ dependencies = [
  "image",
  "oxide_build",
  "oxide_project",
+ "oxide_render",
  "rayon",
  "serde",
  "serde_json",

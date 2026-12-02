@@ -73,6 +73,10 @@ pub struct ImportSection {
     /// `basic` (default), `slow`, `veryslow`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quality: Option<String>,
+    /// Passo della griglia delle posizioni di Facet, `2^-n` metri (default 14).
+    /// Una griglia unica per progetto evita crepe fra mesh adiacenti.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub facet_position_precision: Option<i32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

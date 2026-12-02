@@ -13,8 +13,9 @@ use super::math::{Aabb, Sphere};
 
 /// Figli per nodo.
 pub const FANOUT: usize = 4;
-/// Al più tanti cluster in una foglia della gerarchia.
-pub const MAX_LEAF_CLUSTERS: usize = 32;
+/// Al più tanti cluster in una foglia della gerarchia: una foglia sta in una
+/// pagina sola, e 24 cluster pieni stanno in 128 KiB.
+pub const MAX_LEAF_CLUSTERS: usize = 24;
 
 /// A cosa punta uno slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -133,12 +134,13 @@ pub fn build(dag: &Dag) -> Hierarchy {
     {
         let mut by_key: std::collections::BTreeMap<(u32, u32, u32), Vec<u32>> = Default::default();
         for (i, c) in dag.clusters.iter().enumerate() {
-            let key = if c.generating_group != NO_GROUP {
+            // Le radici stanno in insiemi propri: finiscono nelle pagine radice.
+            let key = if c.group == NO_GROUP {
                 (c.level, 0, c.generating_group)
-            } else if c.group != NO_GROUP {
-                (c.level, 1, c.group)
+            } else if c.generating_group != NO_GROUP {
+                (c.level, 1, c.generating_group)
             } else {
-                (c.level, 2, i as u32)
+                (c.level, 2, c.group)
             };
             by_key.entry(key).or_default().push(i as u32);
         }
