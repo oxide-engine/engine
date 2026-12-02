@@ -14,6 +14,7 @@ pub mod import_settings;
 pub mod lights;
 pub mod outliner;
 pub mod output_log;
+pub mod particles;
 pub mod render_settings;
 pub mod viewport;
 
@@ -21,6 +22,7 @@ pub use content_browser::ContentBrowserPanel;
 pub use details::DetailsPanel;
 pub use import_settings::ImportSettingsPanel;
 pub use lights::LightsPanel;
+pub use particles::ParticlesPanel;
 pub use render_settings::RenderSettingsPanel;
 pub use outliner::OutlinerPanel;
 pub use output_log::OutputLogPanel;
@@ -36,10 +38,11 @@ pub enum PanelKind {
     ImportSettings,
     RenderSettings,
     Lights,
+    Particles,
 }
 
 impl PanelKind {
-    pub const ALL: [PanelKind; 8] = [
+    pub const ALL: [PanelKind; 9] = [
         Self::Viewport,
         Self::Outliner,
         Self::Details,
@@ -48,6 +51,7 @@ impl PanelKind {
         Self::ImportSettings,
         Self::RenderSettings,
         Self::Lights,
+        Self::Particles,
     ];
 
     /// Nome nel layout salvato. Una volta scelto non si cambia.
@@ -61,6 +65,7 @@ impl PanelKind {
             Self::ImportSettings => "oxide.import_settings",
             Self::RenderSettings => "oxide.render_settings",
             Self::Lights => "oxide.lights",
+            Self::Particles => "oxide.particles",
         }
     }
 
@@ -74,6 +79,7 @@ impl PanelKind {
             Self::ImportSettings => "Import Settings",
             Self::RenderSettings => "Render Settings",
             Self::Lights => "Lights",
+            Self::Particles => "Particles",
         }
     }
 
@@ -92,6 +98,7 @@ pub struct Panels {
     pub import_settings: Entity<ImportSettingsPanel>,
     pub render_settings: Entity<RenderSettingsPanel>,
     pub lights: Entity<LightsPanel>,
+    pub particles: Entity<ParticlesPanel>,
 }
 
 impl Global for Panels {}
@@ -107,6 +114,7 @@ impl Panels {
             import_settings: cx.new(ImportSettingsPanel::new),
             render_settings: cx.new(RenderSettingsPanel::new),
             lights: cx.new(LightsPanel::new),
+            particles: cx.new(ParticlesPanel::new),
         };
         cx.set_global(panels);
         cx.set_global(PanelBounds::default());
@@ -128,6 +136,7 @@ impl Panels {
             PanelKind::ImportSettings => panel_handle(panels.import_settings.clone()),
             PanelKind::RenderSettings => panel_handle(panels.render_settings.clone()),
             PanelKind::Lights => panel_handle(panels.lights.clone()),
+            PanelKind::Particles => panel_handle(panels.particles.clone()),
         }
     }
 
@@ -142,6 +151,7 @@ impl Panels {
             PanelKind::ImportSettings => panels.import_settings.entity_id(),
             PanelKind::RenderSettings => panels.render_settings.entity_id(),
             PanelKind::Lights => panels.lights.entity_id(),
+            PanelKind::Particles => panels.particles.entity_id(),
         };
         PanelId::from(entity_id)
     }
@@ -184,6 +194,10 @@ impl Panels {
             }
             PanelKind::Lights => {
                 let panel = panels.lights.clone();
+                area.remove_panel(panel, window, cx)
+            }
+            PanelKind::Particles => {
+                let panel = panels.particles.clone();
                 area.remove_panel(panel, window, cx)
             }
         }

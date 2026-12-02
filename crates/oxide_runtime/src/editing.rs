@@ -124,6 +124,10 @@ pub fn create(world: &mut World, kind: EntityKind, parent: Option<Entity>) -> En
             #[cfg(feature = "render")]
             entity.insert((oxide_render::decals::Decal::default(), transform.with_scale(Vec3::new(2.0, 1.0, 2.0))));
         }
+        EntityKind::ParticleEffect => {
+            #[cfg(feature = "render")]
+            entity.insert(oxide_render::vfx::ParticleEffect::default());
+        }
     }
     let id = entity.id();
     if let Some(parent) = parent {

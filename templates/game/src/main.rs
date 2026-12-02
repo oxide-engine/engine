@@ -6,6 +6,7 @@
 use bevy::prelude::*;
 use oxide_runtime::OxidePlugins;
 use oxide_runtime::renderer::materials::ShaderMaterial;
+use oxide_runtime::renderer::vfx::ParticleEffect;
 
 mod rotator;
 
@@ -45,6 +46,16 @@ fn setup(
         Mesh3d(meshes.add(Plane3d::default().mesh().size(8.0, 8.0))),
         MeshMaterial3d(materials.add(Color::srgb(0.25, 0.27, 0.3))),
     ));
+    // Un falò: tre effetti di particelle del Content (`Content/effects/*.oxfx`).
+    // Si modificano dal pannello Particles dell'editor o nel file, dal vivo.
+    let effect = |path: &str| ParticleEffect { effect: path.into(), ..default() };
+    commands
+        .spawn((Name::new("Campfire"), Transform::from_xyz(2.0, 0.0, -1.0), Visibility::default()))
+        .with_children(|campfire| {
+            campfire.spawn((Name::new("Fire"), effect("effects/fire.oxfx"), Transform::from_xyz(0.0, 0.05, 0.0)));
+            campfire.spawn((Name::new("Smoke"), effect("effects/smoke.oxfx"), Transform::from_xyz(0.0, 0.9, 0.0)));
+            campfire.spawn((Name::new("Sparks"), effect("effects/sparks.oxfx"), Transform::from_xyz(0.0, 0.1, 0.0)));
+        });
     commands.spawn((
         Name::new("Sun"),
         DirectionalLight {
