@@ -17,6 +17,9 @@ const FILES: &[(&str, &str)] = &[
     ("Content/shaders/pulse.wesl", include_str!("../../../templates/game/Content/shaders/pulse.wesl")),
 ];
 
+/// I file binari del template (suoni), copiati così come sono.
+const BINARY_FILES: &[(&str, &[u8])] = &[("Content/audio/hum.wav", include_bytes!("../../../templates/game/Content/audio/hum.wav"))];
+
 #[derive(Debug, Clone)]
 pub struct NewGame {
     /// Cartella da creare.
@@ -58,6 +61,11 @@ pub fn instantiate(new: &NewGame) -> Result<String> {
             .replace("{{oxide_runtime_path}}", &runtime_path)
             .replace("{{bevy_version}}", BEVY_VERSION);
         std::fs::write(&path, content).with_context(|| format!("scrittura di {}", path.display()))?;
+    }
+    for (relative, bytes) in BINARY_FILES {
+        let path = new.dir.join(relative);
+        std::fs::create_dir_all(path.parent().expect("ha un genitore"))?;
+        std::fs::write(&path, bytes).with_context(|| format!("scrittura di {}", path.display()))?;
     }
     // Lo stesso Cargo.lock dell'engine: stesse versioni delle dipendenze, e la
     // cache di build si può condividere.
@@ -156,6 +164,8 @@ mod tests {
         assert!(!manifest.contains("{{"));
         let main = std::fs::read_to_string(dir.join("Demo Game/src/main.rs")).unwrap();
         assert!(main.contains("OxidePlugins::new(\"Demo Game\")"));
+        let hum = std::fs::read(dir.join("Demo Game/Content/audio/hum.wav")).unwrap();
+        assert!(hum.starts_with(b"RIFF"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
