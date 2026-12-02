@@ -50,6 +50,8 @@ screenshot automatici.
 | `patina.indirect_diffuse` | F4 | Irradianza indiretta del final gather, prima dell'albedo |
 | `patina.screen_probes` | F4 | Posizioni dei probe: verdi i validi, rossi i non validi |
 | `patina.screen_probe_radiance` | F4 | La radianza tracciata 8×8 di ogni probe, come atlas |
+| `patina.reflections` | F6 | Riflessioni tracciate, prima della BRDF speculare |
+| `patina.reflection_rays` | F6 | Verde: pixel con raggi di riflessione; blu: speculare ruvida dal gather |
 | `patina.compare` | F4 | Split screen: a sinistra senza la luce indiretta di Patina, a destra con |
 | `patina.scene` | F3 | La scena come la vedono i raggi della GI: luce finale della cache sulle mesh SDF |
 | `patina.surface_cache.atlas` | F2 | L'atlas fisico: a sinistra l'albedo, a destra la profondità salvata, griglia delle pagine |
@@ -345,6 +347,46 @@ Differenze e limiti:
 - **SH L1 invece di L2.**
 - Con il sole molto forte di `patina_test` la differenza nelle ombre profonde è
   piccola.
+
+## F6 — Riflessioni (parziale)
+
+F5 (radiance cache) è saltata per ora: serve soprattutto alle prestazioni dei
+raggi lunghi, e il gather costa già poco.
+
+Cosa c'è (`reflections.wesl`, nel sistema del gather):
+- **Raggi dedicati** sui pixel con roughness sotto 0,4
+  (`gi.Reflections.MaxRoughnessToTrace`):
+  - uno per blocco 2×2, con il pixel tracciato che ruota ogni frame (R08-05);
+  - direzione da un campione GGX della normale, specchio esatto sotto 0,001
+    (R08-06);
+  - catena mesh SDF → global SDF → cielo con la luce della surface cache;
+  - limite d'intensità.
+- **Ricostruzione** a piena risoluzione dai raggi validi vicini e accumulo
+  temporale con riproiezione (peso 0,25).
+- **Composite speculare.** Le riflessioni sotto la roughness massima e la
+  speculare ruvida sopra, approssimata con l'irradianza / π, si mescolano con
+  la dissolvenza di 0,1 (R08-01). Il risultato si moltiplica per la BRDF
+  ambientale approssimata di Karis, con F0 dalla reflectance e dal metallic
+  del G-buffer (R08-23).
+- `patina_test` ha ora un pavimento lucido e una sfera cromata.
+
+Verifica:
+- La sfera cromata riflette terreno, cielo e i bordi rosso/verde della Cornell.
+  Senza Patina, e senza environment map, sarebbe nera fuori dai riflessi
+  delle luci.
+- `compare`: a sinistra le facce in ombra delle scatole sono nere, a destra
+  hanno la luce indiretta.
+
+**Problema aperto:** il pavimento lucido davanti alla Cornell box riflette solo il
+cielo, non la box. I suoi raggi non trovano la geometria né nelle mesh SDF del
+froxel né nel global SDF. Da indagare: probabilmente l'inizio del tratto sul
+global SDF (1,7 m) e la lista di oggetti del froxel del pavimento.
+
+Differenze dalla specifica:
+- niente resolve con i pesi BRDF dei vicini (R08-17);
+- niente denoiser spaziale né clamp di vicinato in YCoCg (R08-19…22);
+- niente riflessioni dell'acqua né dei traslucidi (R08-03);
+- niente hit lighting (R08-13).
 
 Problemi a parte, non di Patina:
 - Nei Megascans l'import non produce le texture `_H` (altezza) che il glTF
