@@ -31,6 +31,8 @@ fn apply_view_mode(
     let wire = mode == ViewMode::Wireframe;
     if wireframe.global != wire {
         wireframe.global = wire;
+        // Fili arancioni: i bianchi di Bevy spariscono sui materiali chiari.
+        wireframe.default_color = Color::srgb(1.0, 0.55, 0.1);
     }
     if mode == ViewMode::Unlit {
         // Anche i materiali creati dopo il passaggio a Unlit.

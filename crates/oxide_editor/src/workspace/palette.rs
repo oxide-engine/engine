@@ -158,6 +158,8 @@ impl CommandPaletteState {
             .size_full()
             .flex()
             .justify_center()
+            // Senza `items_start` il riquadro si allungherebbe fino in fondo.
+            .items_start()
             .pt(px(90.))
             .bg(ui::with_alpha(0x000000, 0.35))
             .occlude()
