@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
+pub mod audio_mixer;
 pub mod content_browser;
 pub mod details;
 pub mod import_settings;
@@ -18,6 +19,7 @@ pub mod particles;
 pub mod render_settings;
 pub mod viewport;
 
+pub use audio_mixer::AudioMixerPanel;
 pub use content_browser::ContentBrowserPanel;
 pub use details::DetailsPanel;
 pub use import_settings::ImportSettingsPanel;
@@ -38,11 +40,12 @@ pub enum PanelKind {
     ImportSettings,
     RenderSettings,
     Lights,
+    AudioMixer,
     Particles,
 }
 
 impl PanelKind {
-    pub const ALL: [PanelKind; 9] = [
+    pub const ALL: [PanelKind; 10] = [
         Self::Viewport,
         Self::Outliner,
         Self::Details,
@@ -51,6 +54,7 @@ impl PanelKind {
         Self::ImportSettings,
         Self::RenderSettings,
         Self::Lights,
+        Self::AudioMixer,
         Self::Particles,
     ];
 
@@ -65,6 +69,7 @@ impl PanelKind {
             Self::ImportSettings => "oxide.import_settings",
             Self::RenderSettings => "oxide.render_settings",
             Self::Lights => "oxide.lights",
+            Self::AudioMixer => "oxide.audio_mixer",
             Self::Particles => "oxide.particles",
         }
     }
@@ -79,6 +84,7 @@ impl PanelKind {
             Self::ImportSettings => "Import Settings",
             Self::RenderSettings => "Render Settings",
             Self::Lights => "Lights",
+            Self::AudioMixer => "Audio Mixer",
             Self::Particles => "Particles",
         }
     }
@@ -98,6 +104,7 @@ pub struct Panels {
     pub import_settings: Entity<ImportSettingsPanel>,
     pub render_settings: Entity<RenderSettingsPanel>,
     pub lights: Entity<LightsPanel>,
+    pub audio_mixer: Entity<AudioMixerPanel>,
     pub particles: Entity<ParticlesPanel>,
 }
 
@@ -114,6 +121,7 @@ impl Panels {
             import_settings: cx.new(ImportSettingsPanel::new),
             render_settings: cx.new(RenderSettingsPanel::new),
             lights: cx.new(LightsPanel::new),
+            audio_mixer: cx.new(AudioMixerPanel::new),
             particles: cx.new(ParticlesPanel::new),
         };
         cx.set_global(panels);
@@ -136,6 +144,7 @@ impl Panels {
             PanelKind::ImportSettings => panel_handle(panels.import_settings.clone()),
             PanelKind::RenderSettings => panel_handle(panels.render_settings.clone()),
             PanelKind::Lights => panel_handle(panels.lights.clone()),
+            PanelKind::AudioMixer => panel_handle(panels.audio_mixer.clone()),
             PanelKind::Particles => panel_handle(panels.particles.clone()),
         }
     }
@@ -151,6 +160,7 @@ impl Panels {
             PanelKind::ImportSettings => panels.import_settings.entity_id(),
             PanelKind::RenderSettings => panels.render_settings.entity_id(),
             PanelKind::Lights => panels.lights.entity_id(),
+            PanelKind::AudioMixer => panels.audio_mixer.entity_id(),
             PanelKind::Particles => panels.particles.entity_id(),
         };
         PanelId::from(entity_id)
@@ -194,6 +204,10 @@ impl Panels {
             }
             PanelKind::Lights => {
                 let panel = panels.lights.clone();
+                area.remove_panel(panel, window, cx)
+            }
+            PanelKind::AudioMixer => {
+                let panel = panels.audio_mixer.clone();
                 area.remove_panel(panel, window, cx)
             }
             PanelKind::Particles => {

@@ -309,6 +309,7 @@ fn add_id(kind: EntityKind) -> &'static str {
         EntityKind::FogVolume => "add.fog_volume",
         EntityKind::ReflectionProbe => "add.reflection_probe",
         EntityKind::Decal => "add.decal",
+        EntityKind::AudioEmitter => "add.audio_emitter",
         EntityKind::ParticleEffect => "add.particle_effect",
     }
 }

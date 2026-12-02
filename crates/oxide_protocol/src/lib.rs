@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod audio;
 pub mod devloop;
 pub mod editing;
 pub mod editor_control;
@@ -27,7 +28,9 @@ pub mod visualization;
 /// - 6: rendering della scena: stato per i pannelli Render Settings e Lights
 ///   e bake delle reflection probe ([`render`]).
 /// - 7: effetti di particelle ([`vfx`]): stato, riavvio, salvataggio.
-pub const PROTOCOL_VERSION: u32 = 7;
+/// - 8: audio ([`audio`]): stato, bus, effetti, mixer, emitter, clip;
+///   `EntityKind::AudioEmitter`.
+pub const PROTOCOL_VERSION: u32 = 8;
 
 /// Porta BRP (HTTP su localhost) usata quando l'editor non ne indica una.
 pub const DEFAULT_BRP_PORT: u16 = 15702;

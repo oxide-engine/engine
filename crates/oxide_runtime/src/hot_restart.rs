@@ -95,6 +95,7 @@ impl Default for HotRestartPolicy {
             include: [Transform::type_path(), Visibility::type_path()]
                 .into_iter()
                 .chain(gameplay_types())
+                .chain(audio_types())
                 .map(str::to_owned)
                 .collect(),
             exclude: HashSet::new(),
@@ -113,6 +114,14 @@ fn gameplay_types() -> impl Iterator<Item = &'static str> {
     #[cfg(feature = "gameplay")]
     return oxide_gameplay::hot_restart_type_paths().into_iter();
     #[cfg(not(feature = "gameplay"))]
+    std::iter::empty()
+}
+
+/// Gli emitter e il listener dell'audio sono dati della scena del gioco.
+fn audio_types() -> impl Iterator<Item = &'static str> {
+    #[cfg(feature = "audio")]
+    return oxide_audio::persistent_type_paths().into_iter();
+    #[cfg(not(feature = "audio"))]
     std::iter::empty()
 }
 

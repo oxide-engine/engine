@@ -159,6 +159,7 @@ impl ContentBrowserPanel {
             .child(filter_button("filter-texture", "Textures", Some(AssetKind::Texture)))
             .child(filter_button("filter-hdr", "HDR", Some(AssetKind::HdrTexture)))
             .child(filter_button("filter-shader", "Shaders", Some(AssetKind::Shader)))
+            .child(filter_button("filter-audio", "Audio", Some(AssetKind::Audio)))
             .child(filter_button("filter-effect", "Effects", Some(AssetKind::Effect)))
             .child(filter_button("filter-buffer", "Buffers", Some(AssetKind::Buffer)))
             .child(div().flex_1())
@@ -206,6 +207,16 @@ impl ContentBrowserPanel {
 
     fn grid(&self, cx: &mut Context<Self>) -> AnyElement {
         let state = ProjectState::global(cx);
+        let now_playing = crate::audio_preview::now_playing().map(|now| now.path);
+        if now_playing.is_some() {
+            // Ridisegna quando l'anteprima finisce da sola.
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
+                this.update(cx, |_, cx| cx.notify()).ok();
+            })
+            .detach();
+        }
+        let content_dir = ProjectState::global(cx).read(cx).current.as_ref().map(|open| open.content_dir());
         let (has_project, folder, searching, subfolders, records, selected) = {
             let s = state.read(cx);
             let Some(open) = &s.current else {
@@ -259,6 +270,33 @@ impl ContentBrowserPanel {
                 Some(file) => img(file).size(px(THUMB)).object_fit(ObjectFit::Contain).into_any_element(),
                 None => kind_icon(kind, Thumbnails::supports(kind)).into_any_element(),
             };
+            // I suoni si ascoltano dal riquadro, senza un gioco collegato.
+            let source = content_dir.as_ref().map(|dir| dir.join(&record.path));
+            let previewing = now_playing.as_deref() == Some(record.path.as_str());
+            let preview_button = (kind == AssetKind::Audio).then(|| {
+                let path = path.clone();
+                let source = source.clone();
+                div()
+                    .id(("content-preview", index))
+                    .absolute()
+                    .bottom(px(4.))
+                    .right(px(4.))
+                    .size(px(22.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .text_xs()
+                    .bg(rgb(if previewing { ui::ACCENT } else { 0x3a3a3a }))
+                    .hover(|b| b.bg(rgb(ui::ACCENT)))
+                    .child(if previewing { "■" } else { "▶" })
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        if let Some(source) = source.clone() {
+                            crate::audio_preview::toggle(&path, source);
+                        }
+                    })
+            });
             grid = grid.child(
                 div()
                     .id(("content-asset", index))
@@ -274,6 +312,7 @@ impl ContentBrowserPanel {
                     .when(!is_selected, |tile| tile.hover(|tile| tile.bg(rgb(ui::ROW_HOVER))))
                     .child(
                         div()
+                            .relative()
                             .size(px(THUMB))
                             .flex()
                             .items_center()
@@ -282,7 +321,8 @@ impl ContentBrowserPanel {
                             .bg(rgb(0x1b1b1b))
                             .border_b_2()
                             .border_color(rgb(kind_color(kind)))
-                            .child(picture),
+                            .child(picture)
+                            .children(preview_button),
                     )
                     .child(
                         div()
@@ -296,15 +336,27 @@ impl ContentBrowserPanel {
                     )
                     .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr(project::kind_label(kind))))
                     .on_click(move |event, window, cx| {
-                        let path = path.clone();
+                        let selected = path.clone();
                         state.update(cx, |state, cx| {
-                            state.selected = Some(path);
+                            state.selected = Some(selected);
                             cx.notify();
                         });
-                        // Doppio click: le impostazioni d'import in primo piano.
+                        // Doppio click: un suono si ascolta, il mixer apre l'Audio
+                        // Mixer, il resto mostra le impostazioni d'import.
                         if event.click_count() >= 2 {
-                            crate::workspace::Workspace::global(cx)
-                                .update(cx, |workspace, cx| workspace.show_panel(PanelKind::ImportSettings, cx));
+                            let panel = match kind {
+                                AssetKind::Audio => {
+                                    if let Some(source) = source.clone() {
+                                        crate::audio_preview::toggle(&path, source);
+                                    }
+                                    None
+                                }
+                                AssetKind::AudioMixer => Some(PanelKind::AudioMixer),
+                                _ => Some(PanelKind::ImportSettings),
+                            };
+                            if let Some(panel) = panel {
+                                crate::workspace::Workspace::global(cx).update(cx, |workspace, cx| workspace.show_panel(panel, cx));
+                            }
                         }
                         let _ = window;
                     })
@@ -360,6 +412,8 @@ fn kind_color(kind: AssetKind) -> u32 {
         AssetKind::HdrTexture => 0xd88a3a,
         AssetKind::Buffer => 0x7a7a7a,
         AssetKind::Shader => 0x6fbf73,
+        AssetKind::Audio => 0x9b6fd8,
+        AssetKind::AudioMixer => 0xb48ae6,
         AssetKind::Effect => 0xe0a03f,
     }
 }
@@ -371,6 +425,8 @@ fn kind_icon(kind: AssetKind, loading: bool) -> impl IntoElement {
         AssetKind::Texture | AssetKind::HdrTexture => "▦",
         AssetKind::Buffer => "≣",
         AssetKind::Shader => "ƒ",
+        AssetKind::Audio => "♪",
+        AssetKind::AudioMixer => "≡",
         AssetKind::Effect => "✦",
     };
     div()
