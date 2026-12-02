@@ -18,11 +18,17 @@ const MIN_SPEED: f32 = 0.5;
 const MAX_SPEED: f32 = 200.0;
 
 /// La camera dell'editor parte da dove guarda la camera del gioco, se c'è.
-pub fn spawn_editor_camera(mut commands: Commands, cameras: Query<&Transform, (With<Camera>, Without<EditorCamera>, Without<EditorOnly>)>) {
+pub fn spawn_editor_camera(
+    mut commands: Commands,
+    cameras: Query<(&Transform, Option<&bevy::camera::RenderTarget>), (With<Camera>, Without<EditorCamera>, Without<EditorOnly>)>,
+) {
+    // Solo le camere che disegnano sulla finestra: quelle su un'immagine (per
+    // esempio le camere di cattura del renderer) non sono "la vista del gioco".
     let start = cameras
         .iter()
+        .filter(|(_, target)| !matches!(target, Some(bevy::camera::RenderTarget::Image(_))))
+        .map(|(transform, _)| *transform)
         .next()
-        .copied()
         .unwrap_or_else(|| Transform::from_xyz(-4.0, 3.0, 6.0).looking_at(Vec3::ZERO, Vec3::Y));
     let (yaw, pitch, _) = start.rotation.to_euler(EulerRot::YXZ);
     commands.spawn((
