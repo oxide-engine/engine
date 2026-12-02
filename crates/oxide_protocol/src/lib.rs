@@ -10,6 +10,7 @@ pub mod editing;
 pub mod editor_control;
 pub mod gameplay;
 pub mod render;
+pub mod vfx;
 pub mod visualization;
 
 /// Va incrementato a ogni modifica incompatibile dei messaggi.
@@ -25,7 +26,8 @@ pub mod visualization;
 ///   disponibili (`oxide.view.modes`, vedi [`visualization`]).
 /// - 6: rendering della scena: stato per i pannelli Render Settings e Lights
 ///   e bake delle reflection probe ([`render`]).
-pub const PROTOCOL_VERSION: u32 = 6;
+/// - 7: effetti di particelle ([`vfx`]): stato, riavvio, salvataggio.
+pub const PROTOCOL_VERSION: u32 = 7;
 
 /// Porta BRP (HTTP su localhost) usata quando l'editor non ne indica una.
 pub const DEFAULT_BRP_PORT: u16 = 15702;

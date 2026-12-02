@@ -150,6 +150,7 @@ pub fn kind_label(kind: AssetKind) -> &'static str {
         AssetKind::Texture => "Texture",
         AssetKind::HdrTexture => "HDR Texture",
         AssetKind::Shader => "Shader",
+        AssetKind::Effect => "Particle Effect",
     }
 }
 
@@ -161,11 +162,12 @@ pub fn kind_key(kind: AssetKind) -> &'static str {
         AssetKind::Texture => "texture",
         AssetKind::HdrTexture => "hdr",
         AssetKind::Shader => "shader",
+        AssetKind::Effect => "effect",
     }
 }
 
 pub fn parse_kind(key: &str) -> Option<AssetKind> {
-    [AssetKind::Gltf, AssetKind::Buffer, AssetKind::Texture, AssetKind::HdrTexture, AssetKind::Shader]
+    [AssetKind::Gltf, AssetKind::Buffer, AssetKind::Texture, AssetKind::HdrTexture, AssetKind::Shader, AssetKind::Effect]
         .into_iter()
         .find(|kind| kind_key(*kind) == key)
 }
@@ -638,7 +640,7 @@ mod tests {
 
     #[test]
     fn kinds_round_trip() {
-        for kind in [AssetKind::Gltf, AssetKind::Buffer, AssetKind::Texture, AssetKind::HdrTexture, AssetKind::Shader] {
+        for kind in [AssetKind::Gltf, AssetKind::Buffer, AssetKind::Texture, AssetKind::HdrTexture, AssetKind::Shader, AssetKind::Effect] {
             assert_eq!(parse_kind(kind_key(kind)), Some(kind));
         }
     }

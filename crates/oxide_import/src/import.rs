@@ -248,8 +248,8 @@ pub fn import(
     }
 
     // 4. HDR: copiati.
-    // e shader: copiati anche loro.
-    for record in db.assets.values().filter(|r| matches!(r.kind, AssetKind::HdrTexture | AssetKind::Shader)) {
+    // shader ed effetti: copiati anche loro.
+    for record in db.assets.values().filter(|r| matches!(r.kind, AssetKind::HdrTexture | AssetKind::Shader | AssetKind::Effect)) {
         let entry = copy_blob(&content, &imported, record, options.force, &mut report)?;
         manifest.entries.insert(record.path.clone(), entry);
     }
