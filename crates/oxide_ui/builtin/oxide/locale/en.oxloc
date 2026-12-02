@@ -39,6 +39,7 @@
         "settings.tab.audio": "Audio",
         "settings.tab.controls": "Controls",
         "settings.tab.language": "Language",
+        "settings.resolution.window": "Window size",
         "settings.resolution": "Resolution",
         "settings.fullscreen": "Fullscreen",
         "settings.vsync": "V-Sync",

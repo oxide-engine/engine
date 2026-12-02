@@ -150,7 +150,7 @@ pub(crate) fn plugin(app: &mut App) {
         .init_resource::<RootOrder>()
         .add_systems(
             PostUpdate,
-            (load_documents, watch_assets, cleanup, crate::build::build_dirty, editor_visibility, update_tree_visibility)
+            (load_documents, watch_assets, cleanup, crate::build::build_dirty, editor_visibility, update_tree_visibility, target_camera)
                 .chain()
                 .in_set(crate::UiSystems::Build),
         );
@@ -258,6 +258,46 @@ fn update_tree_visibility(
         let layer = if state.override_document.is_some() { layers::PREVIEW } else { root.layer };
         if z.0 != layer {
             z.0 = layer;
+        }
+    }
+}
+
+/// Un nodo di primo livello della UI che non è un albero (riquadri
+/// dell'anteprima): segue la stessa camera.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct UiOverlay;
+
+/// La UI va sulla camera attiva con l'ordine più alto che disegna nella
+/// finestra principale. Senza, `bevy_ui` sceglie la camera con l'ordine più
+/// alto anche se spenta: nell'editor, in Play, quella dell'editor.
+fn target_camera(
+    cameras: Query<(Entity, &Camera, &bevy::camera::RenderTarget)>,
+    primary: Query<(), With<bevy::window::PrimaryWindow>>,
+    roots: Query<(Entity, Option<&UiTargetCamera>), Or<(With<UiTree>, With<UiOverlay>)>>,
+    mut commands: Commands,
+) {
+    let camera = cameras
+        .iter()
+        .filter(|(_, camera, target)| {
+            camera.is_active
+                && match target {
+                    bevy::camera::RenderTarget::Window(bevy::window::WindowRef::Primary) => true,
+                    bevy::camera::RenderTarget::Window(bevy::window::WindowRef::Entity(window)) => primary.contains(*window),
+                    _ => false,
+                }
+        })
+        .max_by_key(|(entity, camera, _)| (camera.order, *entity))
+        .map(|(entity, ..)| entity);
+    for (entity, current) in &roots {
+        match (camera, current) {
+            (Some(camera), Some(current)) if current.0 == camera => {}
+            (Some(camera), _) => {
+                commands.entity(entity).insert(UiTargetCamera(camera));
+            }
+            (None, Some(_)) => {
+                commands.entity(entity).remove::<UiTargetCamera>();
+            }
+            (None, None) => {}
         }
     }
 }

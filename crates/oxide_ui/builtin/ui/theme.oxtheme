@@ -6,7 +6,7 @@
         "accent_dim": "#b89a2e",
         "text": "#f2f4f8",
         "text_dim": "#f2f4f8a8",
-        "panel": "#0d0f16d9",
+        "panel": "#0d0f16f0",
         "panel_solid": "#151823",
         "surface": "#262b3a",
         "surface_hover": "#353c52",
@@ -125,7 +125,7 @@
         "key_binding": (
             justify: Center,
             align: Center,
-            min_width: "150px",
+            width: "170px",
             padding: "8px 14px",
             radius: "$radius",
             border: "2px",
@@ -209,7 +209,7 @@
             justify: Center,
             align: Center,
         ),
-        "dim": (background: "#00000080"),
+        "dim": (background: "#000000b8"),
         "card": (
             direction: Column,
             align: Center,
@@ -242,7 +242,7 @@
         "prompt": (
             padding: "8px 16px",
             radius: "$radius",
-            background: "#000000a0",
+            background: "#000000d0",
             border: "1px",
             border_color: "accent",
             color: "text",

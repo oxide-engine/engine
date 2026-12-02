@@ -190,7 +190,7 @@ fn layout_preview(
         node.width = wanted.2;
         node.height = wanted.3;
     }
-    let frame_outline = preview.resolution.map(|_| Outline::new(Val::Px(1.0), Val::ZERO, Color::srgba(1.0, 1.0, 1.0, 0.35)));
+    let frame_outline = preview.resolution.map(|_| Outline::new(Val::Px(2.0), Val::ZERO, Color::srgb(0.25, 0.75, 1.0)));
     match (frame_outline, outline) {
         (Some(wanted), Some(mut outline)) => {
             if *outline != wanted {
@@ -247,6 +247,7 @@ fn update_highlight(
                             BackgroundColor(Color::srgba(0.25, 0.75, 1.0, 0.08)),
                             GlobalZIndex(layers::PREVIEW + 2),
                             Pickable::IGNORE,
+                            crate::root::UiOverlay,
                         ))
                         .id();
                     preview.highlight = Some(entity);
@@ -268,6 +269,7 @@ fn update_highlight(
                     Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() },
                     GlobalZIndex(layers::PREVIEW + 1),
                     BackgroundColor(Color::NONE),
+                    crate::root::UiOverlay,
                 ))
                 .id();
             preview.blocker = Some(entity);

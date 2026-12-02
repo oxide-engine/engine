@@ -1,0 +1,9 @@
+// Stringhe italiane del gioco (vedi en.oxloc).
+(
+    language: "it",
+    name: "Italiano",
+    strings: {
+        "game.title": "{{title}}",
+        "game.subtitle": "Fatto con OxideEngine",
+    },
+)
