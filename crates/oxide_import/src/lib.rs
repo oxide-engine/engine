@@ -4,6 +4,7 @@
 //! Non dipende da Bevy: produce file che i loader di Bevy leggono già (glTF e
 //! KTX2), così il runtime non ha bisogno di loader nostri.
 
+pub mod facet;
 pub mod import;
 pub mod lights;
 pub mod package;

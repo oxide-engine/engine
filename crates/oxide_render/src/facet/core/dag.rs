@@ -419,8 +419,27 @@ fn reduce_group(
         // La potatura ha tolto tutto: senza potatura il gruppo resta visibile.
         (simplified, simplify_error) = simplify(SimplifyOptions::ErrorAbsolute);
     }
-    if simplified.is_empty() || simplified.len() / 3 > (triangles as f32 * STALL_RATIO) as usize {
-        return None;
+    let stalled = |s: &Vec<u32>| s.is_empty() || s.len() / 3 > (triangles as f32 * STALL_RATIO) as usize;
+    if stalled(&simplified) {
+        // Ripiego (spec §3.3, "il builder deve terminare"): semplificazione
+        // per raggruppamento di vertici, che non conserva la topologia ma
+        // raggiunge l'obiettivo anche con tanti pezzi piccoli e chiusi. I
+        // vertici bloccati restano dove sono. L'errore è relativo
+        // all'estensione: lo riportiamo in unità della mesh.
+        let mut relative = 0.0f32;
+        let sloppy = meshopt::simplify_sloppy_with_locks(
+            &indices,
+            &adapter(&positions),
+            &locks,
+            target,
+            1.0,
+            Some(&mut relative),
+        );
+        if stalled(&sloppy) {
+            return None;
+        }
+        simplified = sloppy;
+        simplify_error = relative * meshopt::simplify_scale(&adapter(&positions));
     }
 
     let parents: Vec<Vec<u32>> = split_into_clusters(&simplified, &positions)
