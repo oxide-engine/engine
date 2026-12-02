@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod animation;
 pub mod audio;
 pub mod devloop;
 pub mod editing;
@@ -30,7 +31,9 @@ pub mod visualization;
 /// - 7: effetti di particelle ([`vfx`]): stato, riavvio, salvataggio.
 /// - 8: audio ([`audio`]): stato, bus, effetti, mixer, emitter, clip;
 ///   `EntityKind::AudioEmitter`.
-pub const PROTOCOL_VERSION: u32 = 8;
+/// - 9: animazione ([`animation`]): entità animate, parametri, macchine a
+///   stati `.oxanim`, anteprima dell'Asset Editor.
+pub const PROTOCOL_VERSION: u32 = 9;
 
 /// Porta BRP (HTTP su localhost) usata quando l'editor non ne indica una.
 pub const DEFAULT_BRP_PORT: u16 = 15702;

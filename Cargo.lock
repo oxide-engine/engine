@@ -7902,6 +7902,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxide_animation"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "bevy",
+ "image",
+ "oxide_physics",
+ "oxide_protocol",
+ "oxide_remote",
+ "ron",
+ "serde",
+ "serde_json",
+ "smallvec",
+]
+
+[[package]]
 name = "oxide_audio"
 version = "0.1.0"
 dependencies = [
@@ -7961,6 +7977,7 @@ name = "oxide_editor"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "gpui-base",
  "gpui-component",
  "gpui-kit-assets",
@@ -8080,6 +8097,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bevy",
+ "oxide_animation",
  "oxide_audio",
  "oxide_gameplay",
  "oxide_physics",

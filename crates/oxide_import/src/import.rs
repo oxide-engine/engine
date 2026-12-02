@@ -126,11 +126,18 @@ pub fn import(
 
     // 1. Ruolo di ogni texture, raccolto da tutti i glTF che la usano.
     let mut documents = Vec::new();
+    let mut glbs = Vec::new();
     let mut roles: HashMap<AssetGuid, TextureRole> = HashMap::new();
     for record in db.assets.values().filter(|r| r.kind == AssetKind::Gltf) {
         let bytes = std::fs::read(content.join(&record.path))?;
         if bytes.starts_with(b"glTF") {
-            report.warnings.push(format!("{}: GLB non ancora supportato, saltato", record.path));
+            // GLB: buffer e immagini stanno dentro il file, che si copia così
+            // com'è (personaggi animati, modelli scaricati). Le texture
+            // incorporate restano PNG/JPEG: niente BCn né mip finché non serve.
+            if record.gltf.as_ref().is_some_and(|g| g.virtual_geometry == Some(true)) {
+                report.warnings.push(format!("{}: virtual geometry is not available for GLB files yet (use .gltf + .bin)", record.path));
+            }
+            glbs.push(record);
             continue;
         }
         let doc = gltf::parse_document(&bytes).with_context(|| record.path.clone())?;
@@ -247,7 +254,14 @@ pub fn import(
         }
     }
 
-    // 4. HDR: copiati. E così shader, effetti di particelle, suoni, mixer audio e scene.
+    for record in glbs {
+        let entry = copy_blob(&content, &imported, record, options.force, &mut report)?;
+        manifest.entries.insert(record.path.clone(), entry);
+        report.gltf_processed += 1;
+    }
+
+    // 4. HDR: copiati. E così shader, effetti di particelle, suoni, mixer audio,
+    //    scene e macchine a stati di animazione.
     for record in db.assets.values().filter(|r| {
         matches!(
             r.kind,
@@ -257,6 +271,7 @@ pub fn import(
                 | AssetKind::Audio
                 | AssetKind::AudioMixer
                 | AssetKind::Scene
+                | AssetKind::AnimGraph
         )
     }) {
         let entry = copy_blob(&content, &imported, record, options.force, &mut report)?;
