@@ -21,7 +21,9 @@ use std::path::PathBuf;
 ///   Browser, impostazioni d'import, reimport e asset nella scena
 ///   (`content.*`); `editor.status` riporta il progetto; nuovi pannelli
 ///   `content_browser` e `import_settings`.
-pub const CONTROL_VERSION: u32 = 3;
+/// - 4: visualizer del renderer: `viewport.view_mode` accetta anche gli id
+///   `patina.*`/`facet.*`; `viewport.view_modes` li elenca.
+pub const CONTROL_VERSION: u32 = 4;
 
 /// Variabile d'ambiente con cui si fissa la porta del server di controllo.
 /// Senza, l'editor sceglie una porta libera.
@@ -139,8 +141,12 @@ pub mod methods {
     pub const OUTLINER_FILTER: &str = "outliner.filter";
     /// `{ "translate"?: m | null, "rotate"?: deg | null, "scale"?: n | null }`.
     pub const VIEWPORT_SNAP: &str = "viewport.snap";
-    /// `{ "mode": "lit" | "unlit" | "wireframe" }`.
+    /// `{ "mode": "lit" | "unlit" | "wireframe" | id di un visualizer }`, ad
+    /// esempio `patina.gbuffer.normal`. Senza `mode` risponde con il modo attuale.
     pub const VIEWPORT_VIEW_MODE: &str = "viewport.view_mode";
+    /// Nessun parametro: i visualizer che il gioco collegato sa disegnare
+    /// (`[{ id, label, group, description }]`).
+    pub const VIEWPORT_VIEW_MODES: &str = "viewport.view_modes";
     /// Nessun parametro: FPS, tempo di frame, entità.
     pub const VIEWPORT_STATS: &str = "viewport.stats";
     /// Nessun parametro: i comandi dell'editor con le scorciatoie in vigore.

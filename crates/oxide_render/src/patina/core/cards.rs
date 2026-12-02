@@ -1,0 +1,512 @@
+//! Generazione delle card di una mesh (cap. 02, "Build-time card generation").
+//!
+//! Una card è un box orientato nello spazio della mesh, allineato agli assi, che
+//! guarda in una delle 6 direzioni: la sua proiezione ortografica cattura una
+//! parte della superficie. L'algoritmo segue la specifica:
+//! 1. griglia di voxel da 10 cm (al massimo 64 per lato);
+//! 2. surfel: per ogni colonna della griglia 32 raggi lungo la direzione, che
+//!    attraversano tutte le intersezioni; scartati quelli dentro la geometria
+//!    (test emisferico);
+//! 3. cluster: per ogni direzione la card esterna, poi le interne in modo
+//!    greedy finché ce ne sono di valide;
+//! 4. al massimo 12 card per mesh.
+
+use super::bvh::{TriangleBvh, Vec3, add, dot, length_sq, scale, sub};
+use rayon::prelude::*;
+
+/// Voxel della griglia (10 unità della specifica).
+pub const TARGET_VOXEL: f32 = super::units::CARD_BUILD_VOXEL;
+pub const DEFAULT_MAX_VOXELS: u32 = 64;
+pub const RAYS_PER_COLUMN: u32 = 32;
+pub const MAX_SURFELS: usize = 10_000;
+/// `r.MeshCardRepresentation.NormalTreshold`.
+pub const NORMAL_THRESHOLD: f32 = 0.25;
+/// `r.MeshCardRepresentation.MinDensity`, usata divisa per 3.
+pub const MIN_DENSITY: f32 = 0.2;
+pub const DEFAULT_MAX_CARDS: usize = 12;
+/// Al massimo 32 card per mesh (maschera a 32 bit per direzione nella specifica).
+pub const MAX_CARDS: usize = 32;
+
+/// Una card nello spazio della mesh.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Card {
+    pub center: Vec3,
+    /// Semi-estensioni lungo gli assi della card: x, y (nel piano), z (normale).
+    pub extent: Vec3,
+    /// 0 −X, 1 +X, 2 −Y, 3 +Y, 4 −Z, 5 +Z: la direzione in cui la card guarda.
+    pub direction: u8,
+}
+
+impl Card {
+    /// Gli assi della card nello spazio della mesh: x e y nel piano, z = normale uscente.
+    pub fn axes(&self) -> [Vec3; 3] {
+        direction_axes(self.direction)
+    }
+}
+
+fn unit(axis: usize) -> Vec3 {
+    let mut v = [0.0; 3];
+    v[axis] = 1.0;
+    v
+}
+
+/// Assi (x, y, normale uscente) di una direzione. y è l'asse positivo Z, Z o Y
+/// (per le direzioni X, Y, Z); x = y × z, così la terna è destrorsa e x coincide
+/// con la "destra" della camera di cattura che guarda lungo −z con y in alto.
+pub fn direction_axes(direction: u8) -> [Vec3; 3] {
+    let axis = (direction / 2) as usize;
+    let sign = if direction % 2 == 1 { 1.0 } else { -1.0 };
+    let y = unit(if axis == 2 { 1 } else { 2 });
+    let z = scale(unit(axis), sign);
+    [super::bvh::cross(y, z), y, z]
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct CardSettings {
+    pub max_cards: usize,
+    /// "Generate as if two-sided": solo le card esterne (vegetazione).
+    pub two_sided: bool,
+}
+
+impl Default for CardSettings {
+    fn default() -> Self {
+        Self { max_cards: DEFAULT_MAX_CARDS, two_sided: false }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Surfel {
+    coord: [u32; 3],
+    min_ray_z: u32,
+    coverage: f32,
+    weighted: f32,
+}
+
+struct Grid {
+    min: Vec3,
+    voxel: f32,
+    size: [u32; 3],
+}
+
+/// Base di una direzione: x, y nel piano della card, z verso l'interno della mesh.
+struct Basis {
+    x: usize,
+    y: usize,
+    axis: usize,
+    /// +1 se la direzione è positiva (la colonna parte dalla faccia massima).
+    positive: bool,
+}
+
+impl Basis {
+    fn new(direction: u8) -> Self {
+        let axis = (direction / 2) as usize;
+        let (x, y) = match axis {
+            0 => (1, 2),
+            1 => (0, 2),
+            _ => (0, 1),
+        };
+        Basis { x, y, axis, positive: direction % 2 == 1 }
+    }
+
+    fn depth(&self, grid: &Grid) -> u32 {
+        grid.size[self.axis]
+    }
+
+    /// Punto della griglia in coordinate della base (in voxel, z dall'esterno).
+    fn point(&self, grid: &Grid, x: f32, y: f32, z: f32) -> Vec3 {
+        let mut p = grid.min;
+        p[self.x] += x * grid.voxel;
+        p[self.y] += y * grid.voxel;
+        let depth = grid.size[self.axis] as f32 * grid.voxel;
+        p[self.axis] += if self.positive { depth - z * grid.voxel } else { z * grid.voxel };
+        p
+    }
+
+    /// Direzione dei raggi: verso l'interno della mesh.
+    fn inward(&self) -> Vec3 {
+        scale(unit(self.axis), if self.positive { -1.0 } else { 1.0 })
+    }
+}
+
+fn radical_inverse_base2(mut bits: u32) -> f32 {
+    bits = bits.reverse_bits();
+    bits as f32 * 2.328_306_4e-10
+}
+
+fn normalized(v: Vec3) -> Vec3 {
+    let len = length_sq(v).sqrt();
+    if len > 0.0 { scale(v, 1.0 / len) } else { [0.0, 0.0, 1.0] }
+}
+
+/// 32 direzioni stratificate e uniformi sull'emisfero di `n`, sempre le stesse.
+fn hemisphere(n: Vec3, i: u32) -> Vec3 {
+    let u = ((i % 4) as f32 + 0.5) / 4.0;
+    let v = ((i / 4) as f32 + 0.5) / 8.0;
+    let cos_theta = u;
+    let sin_theta = (1.0 - u * u).max(0.0).sqrt();
+    let phi = v * std::f32::consts::TAU;
+    let t = if n[0].abs() > 0.5 { [0.0, 1.0, 0.0] } else { [1.0, 0.0, 0.0] };
+    let b1 = normalized(super::bvh::cross(n, t));
+    let b2 = super::bvh::cross(n, b1);
+    add(add(scale(b1, sin_theta * phi.cos()), scale(b2, sin_theta * phi.sin())), scale(n, cos_theta))
+}
+
+/// Surfel di una direzione.
+fn surfels(bvh: &TriangleBvh, grid: &Grid, direction: u8, two_sided: bool) -> Vec<Surfel> {
+    let basis = Basis::new(direction);
+    let dir = basis.inward();
+    let depth = basis.depth(grid);
+    let (sx, sy) = (grid.size[basis.x], grid.size[basis.y]);
+    let voxel = grid.voxel;
+    (0..sx * sy)
+        .into_par_iter()
+        .flat_map_iter(|column| {
+            let (x, y) = (column % sx, column / sx);
+            // (cella z, min_ray_z, posizione, normale)
+            let mut samples: Vec<(u32, u32, Vec3, Vec3)> = Vec::new();
+            for i in 0..RAYS_PER_COLUMN {
+                let jx = (i as f32 + 0.5) / RAYS_PER_COLUMN as f32;
+                let jy = radical_inverse_base2(i);
+                let origin = basis.point(grid, x as f32 + jx, y as f32 + jy, -2.0);
+                let mut last_hit_z: i64 = -2;
+                let mut t_near = 0.0;
+                let mut skip = u32::MAX;
+                let mut guard = 0;
+                while last_hit_z + 1 < depth as i64 && guard < 64 {
+                    guard += 1;
+                    let Some(hit) = bvh.ray_closest(origin, dir, t_near, f32::MAX, skip) else { break };
+                    let z = (((hit.t - 2.0 * voxel) / voxel).floor() as i64).clamp(0, depth as i64 - 1);
+                    let normal = normalized(bvh.face_normal(hit.triangle));
+                    let mut n_dot_d = -dot(dir, normal);
+                    if two_sided {
+                        n_dot_d = n_dot_d.abs();
+                    }
+                    if n_dot_d >= NORMAL_THRESHOLD && z > last_hit_z + 1 {
+                        let min_ray_z = if last_hit_z >= 0 { last_hit_z as u32 + 1 } else { 0 };
+                        let facing = if dot(normal, dir) > 0.0 { scale(normal, -1.0) } else { normal };
+                        samples.push((z as u32, min_ray_z, add(origin, scale(dir, hit.t)), facing));
+                    }
+                    last_hit_z = z;
+                    t_near = (2.0 * voxel + (z + 1) as f32 * voxel).max(hit.t);
+                    t_near = f32::from_bits(t_near.to_bits() + 1);
+                    skip = hit.triangle;
+                }
+            }
+            samples.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
+            let mut out = Vec::new();
+            let mut start = 0;
+            while start < samples.len() {
+                let mut end = start + 1;
+                while end < samples.len() && samples[end].0 == samples[start].0 && samples[end].1 == samples[start].1 {
+                    end += 1;
+                }
+                let run = &samples[start..end];
+                if run.len() >= 2 {
+                    let mut hits = 0;
+                    let mut back = 0;
+                    for k in 0..32u32 {
+                        // Più di 6 raggi liberi: non può essere "dentro" (>80% di colpi).
+                        // La visibilità resta stimata sui raggi provati.
+                        if k >= 8 && (k - hits) > 6 {
+                            let tested = k;
+                            hits = hits * 32 / tested.max(1);
+                            back = back * 32 / tested.max(1);
+                            break;
+                        }
+                        let (_, _, position, normal) = run[k as usize % run.len()];
+                        let ray = hemisphere(normal, k);
+                        let origin = add(position, scale(normal, 0.001));
+                        if let Some(hit) = bvh.ray_closest(origin, ray, 0.0, f32::MAX, u32::MAX) {
+                            hits += 1;
+                            if !two_sided && dot(ray, bvh.face_normal(hit.triangle)) > 0.0 {
+                                back += 1;
+                            }
+                        }
+                    }
+                    let inside = hits as f32 / 32.0 > 0.8 && back as f32 / 32.0 > 0.2;
+                    if !inside {
+                        let coverage = run.len() as f32 / RAYS_PER_COLUMN as f32;
+                        let visibility = 1.0 - hits as f32 / 32.0;
+                        out.push(Surfel {
+                            coord: [x, y, run[0].0],
+                            min_ray_z: run[0].1,
+                            coverage,
+                            weighted: coverage * (visibility + 1.0),
+                        });
+                    }
+                }
+                start = end;
+            }
+            out
+        })
+        .collect()
+}
+
+struct Cluster {
+    direction: u8,
+    min: [u32; 3],
+    max: [u32; 3],
+    weighted: f32,
+    members: Vec<usize>,
+}
+
+fn build_cluster(surfels: &[Surfel], assigned: &[bool], direction: u8, plane: u32) -> Option<Cluster> {
+    let mut min = [u32::MAX; 3];
+    let mut max = [0; 3];
+    let mut coverage = 0.0;
+    let mut weighted = 0.0;
+    let mut members = Vec::new();
+    for (i, s) in surfels.iter().enumerate() {
+        if assigned[i] || s.coord[2] < plane || s.min_ray_z > plane {
+            continue;
+        }
+        for k in 0..3 {
+            min[k] = min[k].min(s.coord[k]);
+            max[k] = max[k].max(s.coord[k]);
+        }
+        coverage += s.coverage;
+        weighted += s.weighted;
+        members.push(i);
+    }
+    if members.is_empty() {
+        return None;
+    }
+    let area = ((max[0] - min[0] + 1) * (max[1] - min[1] + 1)) as f32;
+    let density = coverage / area;
+    Some(Cluster { direction, min, max, weighted, members }).filter(|_| density > MIN_DENSITY / 3.0)
+}
+
+fn min_coverage(plane: u32, size: [u32; 3]) -> f32 {
+    if plane > 0 {
+        return 15.0;
+    }
+    let [x, y, z] = size.map(|v| v as f32);
+    let average_face_area = 2.0 * (x * y + x * z + y * z) / 6.0;
+    15.0f32.min(0.5 * average_face_area)
+}
+
+/// Genera le card di una mesh. `None` se la mesh non ha triangoli.
+pub fn generate(positions: &[Vec3], indices: &[u32], settings: &CardSettings) -> Option<Vec<Card>> {
+    if settings.max_cards == 0 {
+        return Some(Vec::new());
+    }
+    let bvh = TriangleBvh::new(positions, indices);
+    if bvh.triangle_count() == 0 {
+        return None;
+    }
+    let bounds = bvh.bounds();
+    // Mai degeneri: `extent = max(extent + 1, 1)` unità della specifica.
+    let pad = super::units::spec(1.0);
+    let size_world: Vec3 = bounds.extent().map(|e| (e + pad).max(pad));
+    let center = scale(add(bounds.min, bounds.max), 0.5);
+    let max_dim = size_world[0].max(size_world[1]).max(size_world[2]);
+
+    // Le mesh molto dense (vegetazione) superano quasi sempre il budget di
+    // surfel a 64 voxel e la specifica rifà tutto a 32: si parte già da lì.
+    let mut max_voxels = if bvh.triangle_count() > 100_000 { DEFAULT_MAX_VOXELS / 2 } else { DEFAULT_MAX_VOXELS };
+    let (grid, per_direction) = loop {
+        let size_max = ((max_dim / TARGET_VOXEL + 0.5) as u32).clamp(1, max_voxels);
+        let voxel = TARGET_VOXEL.max(max_dim / size_max as f32);
+        let size = size_world.map(|e| ((e / voxel).round() as u32).clamp(1, max_voxels));
+        let half = [0, 1, 2].map(|i| size[i] as f32 * voxel * 0.5);
+        let grid = Grid { min: sub(center, half), voxel, size };
+        let per_direction: Vec<Vec<Surfel>> = (0..6u8).map(|d| surfels(&bvh, &grid, d, settings.two_sided)).collect();
+        let total: usize = per_direction.iter().map(Vec::len).sum();
+        if total <= MAX_SURFELS || max_voxels <= 2 {
+            break (grid, per_direction);
+        }
+        max_voxels /= 2;
+    };
+
+    let mut clusters: Vec<Vec<Cluster>> = Vec::new();
+    for (direction, surfels) in per_direction.iter().enumerate() {
+        let direction = direction as u8;
+        let depth = grid.size[Basis::new(direction).axis];
+        let mut assigned = vec![false; surfels.len()];
+        let mut found = Vec::new();
+        let commit = |cluster: Cluster, assigned: &mut Vec<bool>, found: &mut Vec<Cluster>| {
+            for &m in &cluster.members {
+                assigned[m] = true;
+            }
+            found.push(cluster);
+        };
+        if let Some(outer) = build_cluster(surfels, &assigned, direction, 0)
+            && outer.weighted >= min_coverage(0, grid.size)
+        {
+            commit(outer, &mut assigned, &mut found);
+        }
+        if !settings.two_sided {
+            loop {
+                let best = (1..depth)
+                    .filter_map(|plane| build_cluster(surfels, &assigned, direction, plane))
+                    .filter(|c| c.weighted >= min_coverage(1, grid.size))
+                    .max_by(|a, b| a.weighted.total_cmp(&b.weighted));
+                match best {
+                    Some(cluster) => commit(cluster, &mut assigned, &mut found),
+                    None => break,
+                }
+            }
+        }
+        found.sort_by(|a, b| b.weighted.total_cmp(&a.weighted));
+        clusters.push(found);
+    }
+
+    // Limite di card: si toglie il cluster più piccolo in coda tra le direzioni.
+    let limit = settings.max_cards.min(MAX_CARDS);
+    while clusters.iter().map(Vec::len).sum::<usize>() > limit {
+        let smallest = clusters
+            .iter()
+            .enumerate()
+            .filter_map(|(d, list)| list.last().map(|c| (d, c.weighted)))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(d, _)| d)
+            .expect("ci sono cluster");
+        clusters[smallest].pop();
+    }
+
+    let z_margin = super::units::spec(10.0);
+    let mut cards = Vec::new();
+    for cluster in clusters.into_iter().flatten() {
+        let basis = Basis::new(cluster.direction);
+        // Nella base: mezzo voxel davanti al piano vicino e dietro il surfel più profondo.
+        let lo = [cluster.min[0] as f32, cluster.min[1] as f32, cluster.min[2] as f32 - 0.5];
+        let hi = [cluster.max[0] as f32 + 1.0, cluster.max[1] as f32 + 1.0, cluster.max[2] as f32 + 1.5];
+        let a = basis.point(&grid, lo[0], lo[1], lo[2]);
+        let b = basis.point(&grid, hi[0], hi[1], hi[2]);
+        let mut min = [0.0; 3];
+        let mut max = [0.0; 3];
+        for i in 0..3 {
+            min[i] = a[i].min(b[i]);
+            max[i] = a[i].max(b[i]);
+        }
+        // X/Y dentro i bounds della mesh; Z dentro i bounds più 10 unità.
+        for (axis, margin) in [(basis.x, 0.0), (basis.y, 0.0), (basis.axis, z_margin)] {
+            min[axis] = min[axis].max(bounds.min[axis] - margin);
+            max[axis] = max[axis].min(bounds.max[axis] + margin);
+            if max[axis] < min[axis] + 1e-4 {
+                let mid = 0.5 * (min[axis] + max[axis]);
+                min[axis] = mid - 5e-5;
+                max[axis] = mid + 5e-5;
+            }
+        }
+        let center = scale(add(min, max), 0.5);
+        let half = scale(sub(max, min), 0.5);
+        // Gli assi della card sono quelli di `direction_axes`: y è l'asse Z (o Y
+        // per le card che guardano lungo Z), x l'altro asse del piano.
+        let y_axis = if basis.axis == 2 { 1 } else { 2 };
+        let x_axis = 3 - basis.axis - y_axis;
+        cards.push(Card {
+            center,
+            extent: [half[x_axis], half[y_axis], half[basis.axis]],
+            direction: cluster.direction,
+        });
+    }
+    Some(cards)
+}
+
+const MAGIC: &[u8; 4] = b"PCRD";
+/// Versione del formato delle card: cambia la chiave della cache.
+pub const FORMAT_VERSION: u32 = 2;
+
+/// Serializzazione delle card per la cache su disco.
+pub fn to_bytes(cards: &[Card]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(12 + cards.len() * 28);
+    out.extend_from_slice(MAGIC);
+    out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
+    out.extend_from_slice(&(cards.len() as u32).to_le_bytes());
+    for card in cards {
+        for v in card.center.iter().chain(card.extent.iter()) {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out.extend_from_slice(&(card.direction as u32).to_le_bytes());
+    }
+    out
+}
+
+pub fn from_bytes(bytes: &[u8]) -> Option<Vec<Card>> {
+    if bytes.len() < 12 || &bytes[..4] != MAGIC {
+        return None;
+    }
+    let word = |i: usize| -> Option<[u8; 4]> { bytes.get(i..i + 4)?.try_into().ok() };
+    if u32::from_le_bytes(word(4)?) != FORMAT_VERSION {
+        return None;
+    }
+    let count = u32::from_le_bytes(word(8)?) as usize;
+    let mut cards = Vec::with_capacity(count);
+    for c in 0..count {
+        let base = 12 + c * 28;
+        let f = |k: usize| word(base + k * 4).map(f32::from_le_bytes);
+        cards.push(Card {
+            center: [f(0)?, f(1)?, f(2)?],
+            extent: [f(3)?, f(4)?, f(5)?],
+            direction: u32::from_le_bytes(word(base + 24)?) as u8,
+        });
+    }
+    Some(cards)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Box chiuso con le facce verso l'esterno, centrato in `c` con semi-lati `h`.
+    fn cuboid(c: Vec3, h: Vec3, positions: &mut Vec<Vec3>, indices: &mut Vec<u32>) {
+        let base = positions.len() as u32;
+        for z in [-1.0, 1.0] {
+            for y in [-1.0, 1.0] {
+                for x in [-1.0, 1.0] {
+                    positions.push([c[0] + x * h[0], c[1] + y * h[1], c[2] + z * h[2]]);
+                }
+            }
+        }
+        // Vertici: bit 0 = x, bit 1 = y, bit 2 = z.
+        let faces = [
+            [0, 2, 3, 1], // -z
+            [4, 5, 7, 6], // +z
+            [0, 1, 5, 4], // -y
+            [2, 6, 7, 3], // +y
+            [0, 4, 6, 2], // -x
+            [1, 3, 7, 5], // +x
+        ];
+        for f in faces {
+            indices.extend_from_slice(&[base + f[0], base + f[1], base + f[2], base + f[0], base + f[2], base + f[3]]);
+        }
+    }
+
+    #[test]
+    fn closed_box_gets_six_outer_cards() {
+        let (mut p, mut i) = (Vec::new(), Vec::new());
+        cuboid([0.0; 3], [1.0, 0.5, 0.75], &mut p, &mut i);
+        let cards = generate(&p, &i, &CardSettings::default()).unwrap();
+        let mut directions: Vec<u8> = cards.iter().map(|c| c.direction).collect();
+        directions.sort();
+        assert_eq!(directions, vec![0, 1, 2, 3, 4, 5], "{cards:?}");
+        // La card +X copre tutta la faccia +X.
+        let px = cards.iter().find(|c| c.direction == 1).unwrap();
+        assert!((px.extent[0] - 0.5).abs() < 0.11 && (px.extent[1] - 0.75).abs() < 0.11, "{px:?}");
+    }
+
+    #[test]
+    fn bytes_round_trip() {
+        let (mut p, mut i) = (Vec::new(), Vec::new());
+        cuboid([0.0; 3], [1.0, 0.5, 0.75], &mut p, &mut i);
+        let cards = generate(&p, &i, &CardSettings::default()).unwrap();
+        assert_eq!(from_bytes(&to_bytes(&cards)), Some(cards));
+    }
+
+    #[test]
+    fn room_gets_inner_cards() {
+        // Una stanza: pavimento e quattro pareti spesse, aperta in alto. Le
+        // facce interne delle pareti si vedono solo con card interne.
+        let (mut p, mut i) = (Vec::new(), Vec::new());
+        cuboid([0.0, -0.1, 0.0], [2.0, 0.1, 2.0], &mut p, &mut i);
+        cuboid([-1.9, 1.0, 0.0], [0.1, 1.0, 2.0], &mut p, &mut i);
+        cuboid([1.9, 1.0, 0.0], [0.1, 1.0, 2.0], &mut p, &mut i);
+        cuboid([0.0, 1.0, -1.9], [1.8, 1.0, 0.1], &mut p, &mut i);
+        cuboid([0.0, 1.0, 1.9], [1.8, 1.0, 0.1], &mut p, &mut i);
+        let cards = generate(&p, &i, &CardSettings::default()).unwrap();
+        assert!(cards.len() > 6 && cards.len() <= DEFAULT_MAX_CARDS, "{} card", cards.len());
+        let two_sided = generate(&p, &i, &CardSettings { two_sided: true, ..Default::default() }).unwrap();
+        assert!(two_sided.len() <= 6);
+    }
+}

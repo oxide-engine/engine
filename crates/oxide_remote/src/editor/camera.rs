@@ -18,11 +18,17 @@ const MIN_SPEED: f32 = 0.5;
 const MAX_SPEED: f32 = 200.0;
 
 /// La camera dell'editor parte da dove guarda la camera del gioco, se c'è.
-pub fn spawn_editor_camera(mut commands: Commands, cameras: Query<&Transform, (With<Camera>, Without<EditorCamera>)>) {
+pub fn spawn_editor_camera(
+    mut commands: Commands,
+    cameras: Query<(&Transform, Option<&bevy::camera::RenderTarget>), (With<Camera>, Without<EditorCamera>, Without<EditorOnly>)>,
+) {
+    // Solo le camere che disegnano sulla finestra: quelle su un'immagine (per
+    // esempio le camere di cattura del renderer) non sono "la vista del gioco".
     let start = cameras
         .iter()
+        .filter(|(_, target)| !matches!(target, Some(bevy::camera::RenderTarget::Image(_))))
+        .map(|(transform, _)| *transform)
         .next()
-        .copied()
         .unwrap_or_else(|| Transform::from_xyz(-4.0, 3.0, 6.0).looking_at(Vec3::ZERO, Vec3::Y));
     let (yaw, pitch, _) = start.rotation.to_euler(EulerRot::YXZ);
     commands.spawn((
@@ -44,7 +50,9 @@ pub fn spawn_editor_camera(mut commands: Commands, cameras: Query<&Transform, (W
 /// Play-In-Editor è il contrario, come quando in Unreal si preme Play.
 pub fn choose_active_camera(
     state: Res<super::EditorState>,
-    mut game: Query<&mut Camera, Without<EditorCamera>>,
+    // Le camere `EditorOnly` che non sono quella dell'editor (per esempio le
+    // camere di cattura del renderer) gestiscono da sole la loro attività.
+    mut game: Query<&mut Camera, (Without<EditorCamera>, Without<EditorOnly>)>,
     mut editor: Query<&mut Camera, With<EditorCamera>>,
 ) {
     for mut camera in &mut game {

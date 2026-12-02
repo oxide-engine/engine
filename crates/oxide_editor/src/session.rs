@@ -124,6 +124,8 @@ pub struct Session {
     pub playing: bool,
     pub snap: Snap,
     pub view_mode: ViewMode,
+    /// I visualizer che il gioco collegato sa disegnare (menu "Visualize").
+    pub view_modes: Vec<oxide_protocol::visualization::VisualizationInfo>,
     pub stats: Option<Stats>,
     /// Entità copiate con Ctrl+C.
     pub clipboard: Option<SerializedEntities>,
@@ -175,6 +177,7 @@ impl Session {
                 playing: false,
                 snap: Snap::default(),
                 view_mode: ViewMode::default(),
+                view_modes: Vec::new(),
                 stats: None,
                 clipboard: None,
                 details: None,
@@ -348,6 +351,12 @@ impl Session {
             } else {
                 None
             };
+            let view_modes = if compatible {
+                let client = client.clone();
+                cx.background_executor().spawn(async move { client.view_modes() }).await.unwrap_or_default()
+            } else {
+                Vec::new()
+            };
             this.update(cx, |this, cx| {
                 if this.generation != generation {
                     return;
@@ -362,6 +371,17 @@ impl Session {
                     Some(Ok(schema)) => this.schema = Arc::new(Schema::from_registry(schema)),
                     Some(Err(err)) => this.log.editor(Level::Warn, format!("Schema di reflection non disponibile: {err:#}")),
                     None => {}
+                }
+                this.view_modes = view_modes;
+                // Il gioco riparte in Lit: rimettiamo il modo scelto, se c'è ancora.
+                let mode = match this.view_mode {
+                    ViewMode::Visualize(id) if !this.view_modes.iter().any(|info| info.id == id) => ViewMode::Lit,
+                    mode => mode,
+                };
+                if mode != ViewMode::Lit {
+                    this.set_view_mode(mode, cx);
+                } else {
+                    this.view_mode = mode;
                 }
                 this.state = GameState::Connected;
                 this.loading = Loading::Scene;

@@ -1,0 +1,244 @@
+# Patina
+
+Patina è l'illuminazione globale dinamica di Oxide. Il piano è in
+[patina-plan.md](patina-plan.md), la specifica in `C:\Users\paolo\realtime-gi-spec`.
+Questa nota registra lo stato di ogni fase: cosa c'è, come è stato verificato,
+le scelte fatte e le differenze dalla specifica.
+
+## Uso
+
+```rust
+commands.spawn((Camera3d::default(), oxide_runtime::renderer::patina::Patina::default()));
+```
+
+- Il componente `Patina` richiede `Hdr`, `DepthPrepass`, `DeferredPrepass` e
+  `MotionVectorPrepass`. Con `oxide_render` tutti i materiali opachi sono
+  deferred e ogni camera 3D riceve il prepass deferred e `Msaa::Off`.
+  `--oxide-forward` torna al forward, per confronto.
+- La camera dell'editor riceve lo stesso `Patina` della camera del gioco.
+- Impostazioni globali: la risorsa riflessa `PatinaSettings`. Per camera: i
+  campi di `Patina`. Si cambiano dall'editor o via BRP.
+
+## Visualizer
+
+Menu "Visualize ▾" nel toolbar del viewport, oppure:
+
+```powershell
+oxide editor viewport.view_modes --port <porta>
+```
+
+```powershell
+oxide editor viewport.view_mode mode=patina.global_sdf --port <porta>
+```
+
+Senza editor: `--oxide-view <id>`, e `--oxide-screenshot <file.png>`
+(`--oxide-screenshot-delay <s>`, `--oxide-exit-after-screenshot`) per gli
+screenshot automatici.
+
+| Id | Fase | Mostra |
+|---|---|---|
+| `patina.overview` | F0/F2 | Griglia 3×2: immagine finale, base color, normali, global SDF, albedo della surface cache, card |
+| `patina.gbuffer.*` | F0 | Un canale del G-buffer: `base_color`, `normal`, `roughness`, `metallic`, `emissive`, `depth` |
+| `patina.mesh_sdf` | F1 | Raggi della camera contro i soli distance field delle mesh, colore per oggetto |
+| `patina.global_sdf` | F1 | Raggi della camera contro le clipmap del global SDF, colore per clipmap |
+| `patina.sdf_cull_grid` | F1 | Oggetti per froxel del cull grid alla profondità visibile (heatmap 0–32) |
+| `patina.card_placement` | F2 | Le card che contengono il punto visibile, colore per direzione, bordi in bianco |
+| `patina.surface_cache.albedo` / `.normal` / `.emissive` / `.depth` | F2 | La scena proxy (raggi contro le mesh SDF) ombreggiata da un canale della surface cache |
+| `patina.surface_cache.coverage` | F2 | Giallo: oggetto senza card; rosa: card presenti ma nessun campione valido (R09-33) |
+| `patina.surface_cache.resolution` | F2 | Texel della card dominante, da 8 (blu) a 128 (rosso) |
+| `patina.surface_cache.atlas` | F2 | L'atlas fisico: a sinistra l'albedo, a destra la profondità salvata, griglia delle pagine |
+
+Gli id sono nell'enum `oxide_protocol::visualization::Visualization`. Il gioco
+dichiara quelli che sa disegnare (`oxide.view.modes`) e l'editor costruisce il
+menu da quell'elenco.
+
+## Banchi di prova
+
+- `games/sponza` (progetto `N:\OxideProjects\Sponza`): Patina è sulla camera;
+  `--no-patina` la toglie.
+- `games/patina_test` (progetto `N:\OxideProjects\PatinaTest`): Cornell box,
+  corridoio, pannello emissivo e 9 Megascans copiati da `A:\FabLibraryCache`
+  (scogliere, rocce, container, vegetazione). `--bench` fa un giro di camera
+  fisso; `--camera x,y,z,tx,ty,tz` sceglie l'inquadratura.
+
+## F0 — Fondamenta (fatta)
+
+Cosa c'è:
+- **Crate `oxide_render`**:
+  - feature `bevy` (default); il workspace lo dichiara con
+    `default-features = false`, così `oxide_import` e la CLI possono usare i
+    nuclei senza Bevy;
+  - `patina::core` (senza Bevy): unità e costanti.
+- **Visualizer**:
+  - `visualize` è l'infrastruttura comune con Facet: registro dei modi e modo
+    attivo;
+  - `ViewMode::Visualize` nel protocollo (`PROTOCOL_VERSION` 5);
+  - menu "Visualize" dell'editor;
+  - `viewport.view_mode`/`viewport.view_modes` nella control API (`CONTROL_VERSION` 4).
+- **Patina**: componente `Patina`, `PatinaSettings`, pre-esposizione fissa
+  `2^-4` (R01-08).
+- **Passata dei visualizer**: dopo il post-processing e prima dell'upscaling, così
+  i colori di debug non passano dal tonemapping.
+
+Verifica (2 dicembre 2026, RTX 4080, 1600×900, release):
+- Screenshot di `patina.overview` su Sponza: i sei riquadri sono corretti.
+- Sponza `--bench`, in ms medi per le varianti 1 / 2 / 3. La macchina compilava
+  per altre sessioni, quindi i numeri sono rumorosi:
+
+  | Configurazione | Var. 1 | Var. 2 | Var. 3 |
+  |---|---|---|---|
+  | Forward (`--no-patina --oxide-forward`) | 8,96 | 9,50 | 13,11 |
+  | Deferred (`--no-patina`) | 8,82 | 9,48 | 10,99 |
+  | Patina | 9,01 | 9,45 | 11,04 |
+
+  Deferred e Patina vuota costano quanto il forward. Le candele vanno meglio in
+  deferred: lo shading avviene una volta per pixel.
+- Editor (porta di controllo propria) sul progetto PatinaTest:
+  - `viewport.view_modes` elenca i 10 modi;
+  - `viewport.view_mode mode=patina.global_sdf` cambia il viewport, e il
+    pulsante del toolbar mostra "Global SDF ▾".
+
+Scelte e problemi:
+- Rendering deferred per tutte le camere: è la condizione per leggere il
+  G-buffer (R01-02). Con `--oxide-forward` si torna al forward.
+- **Problema trovato e corretto**: la camera dell'editor riceveva il prepass
+  deferred con MSAA 4× ancora attivo, e il gioco si chiudeva per un errore di
+  validazione wgpu. Ora `Msaa::Off` arriva insieme al prepass.
+- **Limite noto**: l'etichetta UI con il nome del visualizer appare quando il
+  gioco gira da solo, ma non sopra la camera dell'editor. Nell'editor il nome è
+  sul pulsante del menu.
+
+## F1 — Distance field (fatta)
+
+Cosa c'è:
+- **`patina::core::bvh`**: BVH di triangoli per le query di punto più vicino.
+- **`patina::core::mesh_sdf`**: bake in formato a brick come nella specifica
+  (§3.1):
+  - brick 8³ da 8 bit, 7³ unici;
+  - banda di 4 voxel, i brick fuori banda non si salvano;
+  - indirezione piatta a 32 bit;
+  - fino a 128 voxel per asse, 10 voxel/m di densità;
+  - test contro il SDF analitico di un cubo.
+- **`patina::sdf`**: bake in background (`AsyncComputeTaskPool`, rayon dentro)
+  alla prima apparizione di una mesh con almeno una camera Patina. Cache su disco
+  in `%LOCALAPPDATA%\OxideEngine\patina-cache`, con chiave FNV del contenuto.
+- **`patina::sdf_gpu`**:
+  - atlas 3D R8 di 512×512×256 texel (131 072 brick);
+  - buffer di asset, indirezione e oggetti;
+  - **global SDF**: 4 clipmap da 192³ (R16F), half-extent 25/50/100/200 m,
+    composte sulla GPU dalle mesh SDF;
+  - **cull grid** per vista: tile di 64 px e 22 slice logaritmiche fino a 40 m
+    (R05-04).
+- **Shader** `sdf_scene.wesl`: campionamento, sphere tracing delle mesh SDF
+  (64 passi, R05-06) e del global SDF (256 passi per clipmap, R05-10).
+
+Verifica:
+- `cargo test -p oxide_render --no-default-features`: BVH contro forza bruta,
+  SDF del cubo, serializzazione, limiti di risoluzione.
+- Screenshot dei tre visualizer su `patina_test` e su Sponza: forme corrette.
+  Il dettaglio delle mesh grandi di Sponza (fino a 36 m) è limitato da
+  128 voxel per asse.
+- Primo bake di Sponza (342 mesh): meno di 60 s in background. Dalla cache il
+  caricamento è subito. Cache: 465 file, ~50 MB tra i due progetti.
+- `patina_test --bench`: 5,25 ms senza Patina, 5,47 ms con. Il costo è la
+  ricomposizione delle clipmap mentre la camera gira.
+
+Differenze dalla specifica (da rivedere quando servono):
+- **Un solo mip per mesh SDF**, il più dettagliato, l'unico che la specifica
+  traccia. I mip grossolani per lo streaming verranno con Facet.
+- **Segno** dalla normale del triangolo più vicino (pseudo-normale su
+  spigoli/vertici), non dal conteggio di raggi sulle facce posteriori. Le mesh
+  aperte e la vegetazione hanno segni rumorosi: si vede sulle piante dei
+  Megascans.
+- **Bake al primo uso**, non all'import: l'import non espone ancora l'identità
+  delle mesh nel glTF processato.
+- **Clipmap del global SDF dense, non a pagine**, ricomposte per intero:
+  - quando la camera esce di 1/8 dell'estensione dal centro, o quando la scena
+    cambia;
+  - una clipmap per frame, la più vecchia;
+  - niente coverage né object grid: arriveranno con la surface cache (F2), che
+    ne ha bisogno per l'ombreggiatura degli hit.
+- **Cull grid costruito sulla CPU** proiettando le sfere degli oggetti, senza il
+  test con la gerarchia di profondità né il campionamento del SDF al centro
+  della cella (R05-05 SHOULD).
+- **Oggetti in movimento**: qualsiasi trasformazione che cambia ricompone tutte
+  le clipmap. La specifica separa cache statiche e mobili; da fare se un gioco
+  con molta fisica lo richiede.
+
+## F2 — Scena proxy e surface cache (fatta, con limiti)
+
+Cosa c'è:
+- **`patina::core::cards`**: generazione delle card del cap. 02, tutti e quattro i passi:
+  - griglia da 10 cm, al massimo 64 voxel per lato (32 sopra i 100 000 triangoli);
+  - surfel con 32 raggi per colonna che attraversano tutte le intersezioni, e
+    test emisferico dei surfel interni;
+  - cluster esterni e interni greedy;
+  - al massimo 12 card;
+  - solo card esterne per i materiali a doppia faccia.
+  - Test: un box chiuso dà le 6 card esterne, una stanza anche le interne.
+- **`patina::core::atlas`**: allocatore a pagine da 128 con sub-allocazione per
+  classe di dimensione, e risoluzione voluta della card (R03-07).
+- **`patina::surface_cache`** (mondo principale): stato delle card per entità,
+  risoluzione per distanza, allocazione, richieste in ordine di distanza,
+  4 camere di cattura, ricattura periodica della card più vecchia (R03-20).
+- **`patina::surface_cache_gpu`**: atlas da 2048² (albedo RGBA8, normale RGBA8,
+  emissivo RGBA16F, profondità R32F) e copia del G-buffer della camera di
+  cattura nel rettangolo della card.
+- **Campionamento** `sample_surface_cache` (R03-21): card scelte con la normale,
+  quattro texel bilineari pesati dalla coerenza di profondità.
+- Bake di SDF e card su un **pool di thread proprio** (metà dei core), le mesh
+  piccole per prime. Cache su disco anche per le card (`.pcard`).
+
+**Come si cattura una card.** Una camera Bevy ortografica lungo l'asse della card,
+con prepass deferred, disegna solo l'entità della card: questa riceve per qualche
+frame un `RenderLayers` in più, quello della camera. Le luci restano sul layer 0,
+quindi le camere di cattura non calcolano ombre. Il G-buffer della camera si copia
+nell'atlas. Così la cattura usa i materiali di Bevy (texture, emissivo,
+normal map) senza shader propri, e funzionerà anche con Facet, che rispetta i
+`RenderLayers` per vista.
+
+Problemi trovati e risolti strada facendo:
+- **Screenshot di Bevy bloccati.** I bake giravano sull'`AsyncComputeTaskPool`,
+  dove Bevy completa anche la lettura degli screenshot; ora hanno un pool
+  proprio.
+- **Più card della stessa entità nello stesso frame** si sovrascrivevano il
+  layer di render; ora i layer si decidono una volta per frame, a partire dal
+  layer originale.
+- **Asse x della card**: deve essere `y × z` per coincidere con la "destra" della
+  camera di cattura, altrimenti l'immagine viene specchiata.
+- **Le prime catture uscivano vuote**: la vista di cattura disegna dopo un paio
+  di frame (pipeline e fasi di render di Bevy). Ogni cattura ora aspetta 2 frame,
+  e la ricattura periodica ripara le altre.
+- **Hit delle mesh SDF grosse fuori dal box sottile delle card**: il bias del
+  campionamento ora è almeno un voxel della mesh.
+
+Verifica (screenshot su `patina_test`, camera `-1,4,10 → -6,1.5,-4`):
+- `surface_cache.albedo`: scogliere, container, terreno, pareti della Cornell box
+  (rosso, bianco, verde) e scatole interne sono campionati correttamente dalla
+  cache. Restano rosa alcune parti della palma: la vegetazione a doppia faccia ha
+  solo card esterne, come nella specifica.
+- `surface_cache.atlas`: pagine con albedo e profondità coerenti.
+- `overview` con i sei riquadri; `card_placement` con le card delle Cornell.
+- Test del nucleo: 12, tutti passano.
+- Sponza: 1860 card, 1319 catturate dopo 4 minuti (primo bake compreso), 85
+  pagine su 256. La **copertura è scarsa**, vedi i limiti sotto.
+- Costo: non misurabile in modo affidabile stanotte. Lo stesso bench varia da 7
+  a 19 ms tra due esecuzioni, perché la macchina compila per altre sessioni.
+  Servono i timestamp GPU per passata, da aggiungere.
+
+Differenze e limiti (da rivedere):
+- **Card al massimo di 128 texel** (una pagina), senza livelli oltre, page table
+  virtuale né pagine ad alta risoluzione da feedback (R03-05/06, R03-12…14). Le
+  mesh grandi hanno poco dettaglio nella cache.
+- **Mesh accorpate** (Sponza: colonne e pareti in poche mesh): 12 card per mesh
+  non vedono le superfici interne. Lumen ha lo stesso problema e lo risolve
+  dividendo le mesh; per noi lo risolverà Facet, con istanze separate, o un
+  passo d'import che divide le mesh grandi.
+- **Niente resample** del lighting tra risoluzioni (R03-18/19): arriverà con F3.
+- **Soglia di visibilità delle card a 4 texel**: la specifica non dà il default.
+- Tempo di bake delle card: da secondi a minuti per le mesh da 100 000+ triangoli
+  al primo avvio; poi dalla cache.
+
+Problemi a parte, non di Patina:
+- Nei Megascans l'import non produce le texture `_H` (altezza) che il glTF
+  referenzia: "Path not found …_4K_H.ktx2".
