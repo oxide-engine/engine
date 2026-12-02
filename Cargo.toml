@@ -10,7 +10,7 @@ publish = false
 
 [workspace.dependencies]
 # Bevy: fissato qui e solo qui. Possono dipenderne soltanto
-# oxide_runtime, oxide_remote, oxide_render, oxide_physics, oxide_gameplay e oxide_audio.
+# oxide_runtime, oxide_remote, oxide_render, oxide_physics, oxide_gameplay, oxide_audio e oxide_ui.
 # Versione esatta: Facet usa moduli interni degli shader di bevy_pbr.
 bevy = "=0.20.1"
 
@@ -43,6 +43,7 @@ oxide_physics = { path = "crates/oxide_physics" }
 oxide_render = { path = "crates/oxide_render", default-features = false }
 oxide_gameplay = { path = "crates/oxide_gameplay" }
 oxide_audio = { path = "crates/oxide_audio" }
+oxide_ui = { path = "crates/oxide_ui" }
 
 # Il nostro codice resta veloce da ricompilare, le dipendenze girano ottimizzate.
 [profile.dev]

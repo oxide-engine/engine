@@ -11,6 +11,7 @@ pub mod editing;
 pub mod editor_control;
 pub mod gameplay;
 pub mod render;
+pub mod ui;
 pub mod vfx;
 pub mod visualization;
 

@@ -247,7 +247,8 @@ pub fn import(
         }
     }
 
-    // 4. HDR: copiati. E così shader, effetti di particelle, suoni, mixer audio e scene.
+    // 4. HDR: copiati. E così shader, effetti di particelle, suoni, mixer audio,
+    // scene e i file della UI (documenti, temi, stringhe, font).
     for record in db.assets.values().filter(|r| {
         matches!(
             r.kind,
@@ -257,6 +258,10 @@ pub fn import(
                 | AssetKind::Audio
                 | AssetKind::AudioMixer
                 | AssetKind::Scene
+                | AssetKind::Ui
+                | AssetKind::UiTheme
+                | AssetKind::Locale
+                | AssetKind::Font
         )
     }) {
         let entry = copy_blob(&content, &imported, record, options.force, &mut report)?;

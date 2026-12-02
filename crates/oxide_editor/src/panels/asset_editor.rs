@@ -247,7 +247,14 @@ fn asset_view(path: &str, cx: &mut Context<AssetEditorPanel>) -> AnyElement {
                 .into_any_element(),
             None => message(tr("Preview not available yet.")),
         },
-        AssetKind::Shader | AssetKind::Effect | AssetKind::AudioMixer | AssetKind::Scene => source_view(&source),
+        AssetKind::Shader
+        | AssetKind::Effect
+        | AssetKind::AudioMixer
+        | AssetKind::Scene
+        | AssetKind::Ui
+        | AssetKind::UiTheme
+        | AssetKind::Locale => source_view(&source),
+        AssetKind::Font => message(tr("Font used by the game UI (themes and styles refer to it by path).")),
         AssetKind::Audio => message(tr("Use ▶ Play to listen to the sound. Drag it into the viewport to place an Audio Emitter.")),
         AssetKind::Buffer => message(tr("Binary data used by a glTF scene.")),
     };
@@ -294,7 +301,15 @@ fn actions(kind: AssetKind, path: &str, source: PathBuf, cx: &mut Context<AssetE
                 Workspace::global(cx).update(cx, |workspace, cx| workspace.show_panel(PanelKind::AudioMixer, cx));
             }));
         }
-        AssetKind::Texture | AssetKind::HdrTexture | AssetKind::Shader | AssetKind::Effect | AssetKind::Buffer => {}
+        AssetKind::Texture
+        | AssetKind::HdrTexture
+        | AssetKind::Shader
+        | AssetKind::Effect
+        | AssetKind::Buffer
+        | AssetKind::Ui
+        | AssetKind::UiTheme
+        | AssetKind::Locale
+        | AssetKind::Font => {}
     }
     let path = path_owned.clone();
     row = row.child(ui::tool_button("asset-import-settings", tr("Import Settings"), false, move |_, _, cx| {
