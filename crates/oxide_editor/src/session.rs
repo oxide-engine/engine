@@ -151,6 +151,8 @@ pub struct Session {
     pub gizmo_mode: GizmoMode,
     pub viewport: ViewportSync,
     pub scene_path: Option<PathBuf>,
+    /// La configurazione con cui è stato compilato il gioco che gira.
+    pub build_config: Option<oxide_project::BuildConfiguration>,
     /// `undo.changes()` all'ultimo salvataggio o caricamento della scena.
     saved_changes: u64,
     /// Revisioni lette dall'ultimo poll del runtime.
@@ -203,6 +205,7 @@ impl Session {
                 paused: true,
                 gizmo_mode: GizmoMode::Translate,
                 viewport: ViewportSync::new(),
+                build_config: None,
                 scene_path: None,
                 saved_changes: 0,
                 runtime_selection_revision: 0,
@@ -250,12 +253,15 @@ impl Session {
         self.build = None;
         self.pending_launch = None;
         if let Some(executable) = self.game_override.clone() {
+            // Un eseguibile dato da fuori (--game): la configurazione non si sa.
+            self.build_config = None;
             self.launch(executable, cx);
             return;
         }
         let game_dir = ProjectState::global(cx).read(cx).current.as_ref().map(|open| open.game_dir.clone());
+        let config = Self::wanted_build_config(cx).0;
         match game_dir {
-            Some(Ok(dir)) => self.start_build(dir, cx),
+            Some(Ok(dir)) => self.start_build(dir, config, cx),
             Some(Err(err)) => {
                 self.state = GameState::Failed(err.clone());
                 self.log.editor(Level::Error, err);
@@ -288,14 +294,28 @@ impl Session {
 
     /// Compila il crate del gioco in un thread di lavoro; le righe di cargo e
     /// la diagnostica arrivano all'Output Log.
-    fn start_build(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
+    /// La configurazione da usare e da dove viene: `[game] profile` del
+    /// progetto, altrimenti la preferenza dell'editor.
+    pub fn wanted_build_config(cx: &App) -> (oxide_project::BuildConfiguration, &'static str) {
+        let project = ProjectState::global(cx).read(cx).current.as_ref().and_then(|open| open.project.config.game.profile);
+        match project {
+            Some(config) => (config, "project"),
+            None => (crate::settings::Settings::global(cx).game_build, "preferences"),
+        }
+    }
+
+    fn start_build(&mut self, dir: PathBuf, config: oxide_project::BuildConfiguration, cx: &mut Context<Self>) {
         let (sender, receiver) = mpsc::channel();
         self.build = Some((self.generation, receiver));
+        self.build_config = Some(config);
         self.state = GameState::Building(String::new());
         self.loading = Loading::Building;
-        self.log.editor(Level::Info, trf("Building the game in {path}…", &[("path", &dir.display())]));
+        self.log.editor(
+            Level::Info,
+            trf("Building the game ({config}) in {path}…", &[("config", &config.label()), ("path", &dir.display())]),
+        );
         let spawned = std::thread::Builder::new().name("oxide-game-build".into()).spawn(move || {
-            let result = build_game(&dir, &sender).map_err(|err| format!("{err:#}"));
+            let result = build_game(&dir, config, &sender).map_err(|err| format!("{err:#}"));
             let _ = sender.send(BuildMessage::Done(result));
         });
         if let Err(err) = spawned {
@@ -735,6 +755,11 @@ impl Session {
         );
     }
 
+    /// La scena corrente è quella su disco (dopo un salvataggio o un caricamento).
+    pub fn mark_saved(&mut self) {
+        self.saved_changes = self.undo.changes();
+    }
+
     /// Ci sono modifiche alla scena non ancora salvate.
     pub fn has_unsaved_changes(&self) -> bool {
         self.undo.changes() != self.saved_changes
@@ -786,10 +811,29 @@ impl Session {
 }
 
 /// Nel thread di build: `cargo build` del crate in `dir`.
-fn build_game(dir: &std::path::Path, sender: &mpsc::Sender<BuildMessage>) -> Result<PathBuf> {
+fn build_game(dir: &std::path::Path, config: oxide_project::BuildConfiguration, sender: &mpsc::Sender<BuildMessage>) -> Result<PathBuf> {
     use oxide_devloop::cargo::{self, BuildEvent};
+    use oxide_project::BuildConfiguration;
     let project = cargo::Project::open(dir, None)?;
-    let outcome = cargo::build(&project, &cargo::BuildOptions::default(), |event| {
+    // Un progetto creato prima del profilo `development` non lo ha nel suo
+    // Cargo.toml: si compila in Debug e lo si dice.
+    let mut config = config;
+    if config == BuildConfiguration::Development {
+        let manifest = std::fs::read_to_string(project.workspace_root.join("Cargo.toml")).unwrap_or_default();
+        if !manifest.contains("[profile.development]") {
+            let _ = sender.send(BuildMessage::Diagnostic(
+                Level::Warn,
+                "the game's Cargo.toml has no [profile.development]: building in Debug (copy the profile from the project template)".to_owned(),
+            ));
+            config = BuildConfiguration::Debug;
+        }
+    }
+    let options = match config {
+        BuildConfiguration::Debug => cargo::BuildOptions::default(),
+        BuildConfiguration::Development => cargo::BuildOptions { profile: Some("development".to_owned()), ..Default::default() },
+        BuildConfiguration::Release => cargo::BuildOptions { release: true, ..Default::default() },
+    };
+    let outcome = cargo::build(&project, &options, |event| {
         let message = match event {
             BuildEvent::Progress(line) => BuildMessage::Progress(line.trim().to_owned()),
             BuildEvent::Diagnostic(diagnostic) => {
@@ -1179,24 +1223,26 @@ impl Session {
     }
 
     pub fn remove_component(&mut self, entity: u64, component: String, cx: &mut Context<Self>) {
-        // Il valore per l'annulla: quello mostrato ora dal pannello Details.
-        let value = self
-            .details
-            .as_ref()
-            .filter(|details| details.entity == entity)
-            .and_then(|details| details.components.values.iter().find(|(name, _)| *name == component))
-            .map(|(_, value)| value.clone());
-        let Some(value) = value else {
-            self.log.editor(Level::Warn, trf("{component} cannot be removed: its value is not readable", &[("component", &component)]));
-            cx.notify();
-            return;
-        };
+        // Il valore per l'annulla si legge dal gioco, subito prima di toglierlo:
+        // non dipende da che cosa mostra il pannello Details.
         let type_path = component.clone();
         self.run_brp(
             "Remove Component",
             cx,
-            move |client| client.remove_component(entity, &type_path),
-            move |this, (), cx| {
+            move |client| {
+                let result = client.call(
+                    "world.get_components",
+                    Some(serde_json::json!({ "entity": entity, "components": [type_path.clone()], "strict": false })),
+                )?;
+                let value = result
+                    .get("components")
+                    .and_then(|components| components.get(&type_path))
+                    .cloned()
+                    .ok_or_else(|| anyhow::anyhow!("{type_path} cannot be removed: its value is not readable"))?;
+                client.remove_component(entity, &type_path)?;
+                Ok(value)
+            },
+            move |this, value, cx| {
                 this.undo.record(Command::RemoveComponent { entity, component, value });
                 this.refresh_details(cx);
                 this.refresh_entities(cx);
@@ -1228,6 +1274,10 @@ impl Session {
                 if this.generation == generation
                     && let Ok(stats) = result
                 {
+                    // Il timeout delle chiamate segue la velocità del gioco.
+                    if let (Some(client), Some(ms)) = (this.client.as_ref(), stats.frame_time) {
+                        client.set_frame_time(ms);
+                    }
                     this.stats = Some(stats);
                     cx.notify();
                 }

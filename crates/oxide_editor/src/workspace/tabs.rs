@@ -137,7 +137,13 @@ impl TabGroupRenderer for OxideTabs {
         let scroll = {
             let mut handles = self.scroll.borrow_mut();
             let (handle, shown) = handles.entry(node.as_u64()).or_default();
-            if *shown != Some(active) {
+            // Anche quando il gruppo cambia larghezza (finestra, split): la
+            // scheda attiva deve restare tutta in vista, non solo quando cambia.
+            let view = handle.bounds();
+            let clipped = handle
+                .bounds_for_item(active)
+                .is_some_and(|item| item.left() < view.left() || item.right() > view.right());
+            if *shown != Some(active) || clipped {
                 *shown = Some(active);
                 handle.scroll_to_item(active);
             }
@@ -165,6 +171,9 @@ impl TabGroupRenderer for OxideTabs {
                     crate::panels::anim_document::PREVIEW_NAME => "Preview",
                     crate::panels::anim_document::CLIPS_NAME => "Clips",
                     crate::panels::anim_document::GRAPH_NAME => "State Machine",
+                    crate::panels::ui_editor::HIERARCHY_NAME => "Hierarchy",
+                    crate::panels::ui_editor::PREVIEW_NAME => "UI Preview",
+                    crate::panels::ui_editor::WIDGET_NAME => "Widget",
                     _ => "Panel",
                 }
             }));
@@ -173,6 +182,9 @@ impl TabGroupRenderer for OxideTabs {
                 crate::panels::asset_document::DETAILS_NAME => "details",
                 crate::panels::anim_document::PREVIEW_NAME => "visualize",
                 crate::panels::anim_document::CLIPS_NAME | crate::panels::anim_document::GRAPH_NAME => "animation",
+                crate::panels::ui_editor::HIERARCHY_NAME => "outliner",
+                crate::panels::ui_editor::PREVIEW_NAME => "ui",
+                crate::panels::ui_editor::WIDGET_NAME => "details",
                 _ => "document",
             });
             titles.push((title.clone(), icon_name));

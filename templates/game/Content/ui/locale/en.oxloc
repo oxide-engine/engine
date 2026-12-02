@@ -1,0 +1,11 @@
+// Stringhe inglesi del gioco. Quelle standard di Oxide (menu, impostazioni,
+// salvataggi) stanno sotto: qui le chiavi del gioco e quelle standard da
+// cambiare.
+(
+    language: "en",
+    name: "English",
+    strings: {
+        "game.title": "{{title}}",
+        "game.subtitle": "Made with OxideEngine",
+    },
+)

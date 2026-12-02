@@ -37,6 +37,8 @@ pub struct RenderSettingsPanel {
     target: Target,
     state: Option<RenderState>,
     in_flight: bool,
+    /// L'ultima lettura non è arrivata: si mostra l'ultimo stato valido.
+    stale: bool,
     last: Option<Instant>,
     inspector: Entity<DetailsPanel>,
 }
@@ -52,7 +54,7 @@ impl RenderSettingsPanel {
                 cx,
             )
         });
-        Self { focus: cx.focus_handle(), target: Target::Scene, state: None, in_flight: false, last: None, inspector }
+        Self { focus: cx.focus_handle(), target: Target::Scene, state: None, in_flight: false, stale: false, last: None, inspector }
     }
 
     /// Rilegge `oxide.render.state` quando è il momento.
@@ -76,7 +78,14 @@ impl RenderSettingsPanel {
                 .await;
             this.update(cx, |this, cx| {
                 this.in_flight = false;
-                this.state = result.ok();
+                // Una lettura fallita (gioco lento) non cancella quello che si vede.
+                match result {
+                    Ok(value) => {
+                        this.state = Some(value);
+                        this.stale = false;
+                    }
+                    Err(_) => this.stale = true,
+                }
                 cx.notify();
             })
             .ok();
@@ -232,6 +241,7 @@ impl Render for RenderSettingsPanel {
             .bg(rgb(ui::PANEL_BG))
             .text_color(rgb(ui::TEXT))
             .child(bounds_tracker(PanelKind::RenderSettings))
+            .when(self.stale, |this| this.child(super::stale_badge()))
             .child(div().bg(rgb(ui::HEADER_BG)).border_b_1().border_color(rgb(ui::BORDER)).child(targets))
             .when(!connected, |this| {
                 this.child(div().p_3().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("The game is not connected.")))

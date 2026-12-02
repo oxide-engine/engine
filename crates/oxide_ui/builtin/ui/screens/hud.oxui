@@ -1,0 +1,15 @@
+// HUD standard (Oxide): punti, vite e tempo della partita (MatchState).
+(
+    root: (
+        id: "hud",
+        class: ["hud"],
+        style: (direction: Row, justify: SpaceBetween, align: Start),
+        children: [
+            (id: "score", kind: Text(), class: ["hud_stat"], bind: [(to: Text, path: "MatchState.score", format: "@hud.score")]),
+            (class: ["column"], style: (align: End), children: [
+                (id: "lives", kind: Text(), class: ["hud_text"], bind: [(to: Text, path: "MatchState.lives_left", format: "@hud.lives")]),
+                (id: "time", kind: Text(), class: ["hud_text"], bind: [(to: Text, path: "MatchState.elapsed_secs", format: "@hud.time")]),
+            ]),
+        ],
+    ),
+)

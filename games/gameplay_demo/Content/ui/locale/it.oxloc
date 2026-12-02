@@ -1,0 +1,23 @@
+// Stringhe italiane della Gameplay Demo (vedi en.oxloc).
+(
+    language: "it",
+    name: "Italiano",
+    strings: {
+        "game.title": "GAMEPLAY DEMO",
+        "game.subtitle": "Raccogli tutte le monete. Evita le guardie rosse e il cacciatore viola.\nSalta su una guardia per stordirla.",
+
+        "hud.coins": "Monete {} / {Score.total}",
+        "hud.caught": "Preso!",
+        "hud.stunned": "Stordita",
+        "hud.hint": "WASD / levetta: muoviti    Spazio / A: salta    E / X: interagisci    Esc / Start: pausa    F5 / F9: salvataggio / caricamento rapido",
+
+        "prompt.shrine": "Recupera una vita",
+        "prompt.shrine_full": "Hai già tutte le vite",
+
+        "toast.shrine": "+1 vita",
+        "toast.saved": "Partita salvata",
+        "toast.loaded": "Partita caricata",
+        "toast.save_failed": "Salvataggio non riuscito",
+        "toast.no_save": "Nessun salvataggio da caricare",
+    },
+)

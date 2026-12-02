@@ -58,16 +58,10 @@ pub fn save_draft(path: &str, cx: &mut App) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Mette (o toglie, con `None`) la bozza di un asset modificato da un editor
-/// che non è il testo del Preview (per esempio la State Machine dei `.oxanim`).
-pub fn set_draft(path: &str, text: Option<String>) {
-    DRAFTS.with(|drafts| {
-        let mut drafts = drafts.borrow_mut();
-        match text {
-            Some(text) => drafts.insert(path.to_owned(), text),
-            None => drafts.remove(path),
-        };
-    });
+/// Mette (o sostituisce) la bozza di un asset: il documento risulta
+/// modificato finché non si salva o si butta. La usa il UI Editor.
+pub fn set_draft(path: &str, text: String) {
+    DRAFTS.with(|drafts| drafts.borrow_mut().insert(path.to_owned(), text));
 }
 
 /// Butta la bozza.
@@ -113,6 +107,11 @@ pub fn fill_area(area: &Entity<DockArea>, path: &str, kind: AssetKind, window: &
     if super::anim_document::handles(path, kind, cx) {
         let details = panel_handle(cx.new(|cx| AssetDetailsPanel::new(path.to_owned(), cx)));
         super::anim_document::fill_area(area, path, details, window, cx);
+        return;
+    }
+    // I documenti della UI hanno il loro editor (Hierarchy, anteprima, proprietà).
+    if kind == AssetKind::Ui {
+        super::ui_editor::fill_area(area, path, window, cx);
         return;
     }
     let saved = crate::settings::Settings::global(cx)
@@ -406,7 +405,15 @@ fn preview<T: 'static>(path: &str, cx: &mut Context<T>) -> AnyElement {
                 .into_any_element(),
             None => message(tr("Preview not available yet.")),
         },
-        AssetKind::Shader | AssetKind::Effect | AssetKind::AudioMixer | AssetKind::Scene | AssetKind::AnimGraph => source_view(&source),
+        AssetKind::Shader
+        | AssetKind::Effect
+        | AssetKind::AudioMixer
+        | AssetKind::Scene
+        | AssetKind::Ui
+        | AssetKind::UiTheme
+        | AssetKind::Locale
+        | AssetKind::AnimGraph => source_view(&source),
+        AssetKind::Font => message(tr("Font used by the game UI: themes and styles refer to it by path.")),
         AssetKind::Audio => {
             let playing = crate::audio_preview::now_playing().is_some_and(|now| now.path == record.path);
             if playing {

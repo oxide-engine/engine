@@ -37,8 +37,27 @@ pub struct AssetInstance {
 /// Distanza dalla camera dell'editor quando il punto di rilascio non tocca nulla.
 const FALLBACK_DISTANCE: f32 = 5.0;
 
+/// Una scena glTF istanziata dal gioco con `WorldAssetRoot` di Bevy. Serve
+/// a riconoscerla (l'editor le dà l'icona di scena) anche dopo il
+/// Play-In-Editor, che non rimette `WorldAssetRoot` per non istanziarla due
+/// volte, e nelle scene salvate.
+#[derive(Component, Reflect, Clone, Debug, Default, PartialEq)]
+#[reflect(Component, Default)]
+pub struct ImportedScene;
+
 pub(crate) fn plugin(app: &mut App) {
-    app.add_systems(PostUpdate, instantiate).add_observer(mark_parts);
+    app.register_type::<ImportedScene>()
+        .add_systems(PostUpdate, (instantiate, mark_imported_scenes))
+        .add_observer(mark_parts);
+}
+
+fn mark_imported_scenes(
+    mut commands: Commands,
+    roots: Query<Entity, (Added<bevy::world_serialization::WorldAssetRoot>, Without<ImportedScene>)>,
+) {
+    for root in &roots {
+        commands.entity(root).insert(ImportedScene);
+    }
 }
 
 pub(crate) fn register(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
@@ -51,6 +70,11 @@ pub(crate) fn register(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
 pub fn is_instantiable(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
     lower.ends_with(".gltf") || lower.ends_with(".glb")
+}
+
+/// I documenti della UI (`.oxui`) si mettono nella scena come radici UI.
+pub fn is_ui_document(path: &str) -> bool {
+    path.to_ascii_lowercase().ends_with(".oxui")
 }
 
 /// I suoni (`AssetKind::Audio`) si mettono nella scena come Audio Emitter.
@@ -103,8 +127,9 @@ fn spawn_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 /// incontra la scena (o il piano a quota 0), o davanti alla camera.
 pub fn spawn(world: &mut World, request: &SpawnAsset) -> Result<Entity, String> {
     let sound = is_sound(&request.path);
-    if !is_instantiable(&request.path) && !sound {
-        return Err(format!("{}: only glTF scenes and sounds can be placed in the level", request.path));
+    let ui = is_ui_document(&request.path);
+    if !is_instantiable(&request.path) && !sound && !ui {
+        return Err(format!("{}: only glTF scenes, sounds and UI documents can be placed in the level", request.path));
     }
     if let Some(assets) = world.get_resource::<ProjectAssets>()
         && !assets.contains(&request.path)
@@ -134,6 +159,18 @@ pub fn spawn(world: &mut World, request: &SpawnAsset) -> Result<Entity, String> 
     #[cfg(not(feature = "audio"))]
     if sound {
         return Err("audio is not enabled in this game".to_owned());
+    }
+    // Un documento della UI diventa una radice UI.
+    #[cfg(feature = "ui")]
+    if ui {
+        let root = oxide_ui::UiRoot::new(request.path.clone());
+        let entity = world.spawn((Name::new(name), Transform::from_translation(position), Visibility::default(), root)).id();
+        info!("placed UI root {}", request.path);
+        return Ok(entity);
+    }
+    #[cfg(not(feature = "ui"))]
+    if ui {
+        return Err("the game UI is not enabled in this game".to_owned());
     }
     let entity = world
         .spawn((

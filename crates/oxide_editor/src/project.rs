@@ -143,7 +143,7 @@ pub fn file_name(path: &str) -> &str {
 }
 
 /// Tutti i tipi di asset, nell'ordine dei filtri.
-pub const ALL_KINDS: [AssetKind; 10] = [
+pub const ALL_KINDS: [AssetKind; 14] = [
     AssetKind::Scene,
     AssetKind::Gltf,
     AssetKind::Buffer,
@@ -153,6 +153,10 @@ pub const ALL_KINDS: [AssetKind; 10] = [
     AssetKind::Effect,
     AssetKind::Audio,
     AssetKind::AudioMixer,
+    AssetKind::Ui,
+    AssetKind::UiTheme,
+    AssetKind::Locale,
+    AssetKind::Font,
     AssetKind::AnimGraph,
 ];
 
@@ -169,6 +173,10 @@ pub fn kind_label(kind: AssetKind) -> &'static str {
         AssetKind::AnimGraph => "Animation State Machine",
         AssetKind::Effect => "Particle Effect",
         AssetKind::Scene => "Scene",
+        AssetKind::Ui => "UI",
+        AssetKind::UiTheme => "UI Theme",
+        AssetKind::Locale => "String Table",
+        AssetKind::Font => "Font",
     }
 }
 
@@ -185,6 +193,10 @@ pub fn kind_key(kind: AssetKind) -> &'static str {
         AssetKind::AnimGraph => "animation",
         AssetKind::Effect => "effect",
         AssetKind::Scene => "scene",
+        AssetKind::Ui => "ui",
+        AssetKind::UiTheme => "ui_theme",
+        AssetKind::Locale => "locale",
+        AssetKind::Font => "font",
     }
 }
 

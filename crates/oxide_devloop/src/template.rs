@@ -21,6 +21,15 @@ const FILES: &[(&str, &str)] = &[
     ("Content/effects/fire.oxfx", include_str!("../../../templates/game/Content/effects/fire.oxfx")),
     ("Content/effects/smoke.oxfx", include_str!("../../../templates/game/Content/effects/smoke.oxfx")),
     ("Content/effects/sparks.oxfx", include_str!("../../../templates/game/Content/effects/sparks.oxfx")),
+    // UI: le stringhe del gioco, più il tema e le schermate standard di Oxide
+    // (le stesse incorporate in oxide_ui), da modificare col UI Editor.
+    ("Content/ui/locale/en.oxloc", include_str!("../../../templates/game/Content/ui/locale/en.oxloc")),
+    ("Content/ui/locale/it.oxloc", include_str!("../../../templates/game/Content/ui/locale/it.oxloc")),
+    ("Content/ui/theme.oxtheme", include_str!("../../oxide_ui/builtin/ui/theme.oxtheme")),
+    ("Content/ui/screens/main_menu.oxui", include_str!("../../oxide_ui/builtin/ui/screens/main_menu.oxui")),
+    ("Content/ui/screens/pause.oxui", include_str!("../../oxide_ui/builtin/ui/screens/pause.oxui")),
+    ("Content/ui/screens/settings.oxui", include_str!("../../oxide_ui/builtin/ui/screens/settings.oxui")),
+    ("Content/ui/screens/save_load.oxui", include_str!("../../oxide_ui/builtin/ui/screens/save_load.oxui")),
 ];
 
 /// I file binari del template (suoni, il manichino animato), copiati così come sono.

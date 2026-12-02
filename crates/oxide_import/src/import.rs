@@ -261,7 +261,8 @@ pub fn import(
     }
 
     // 4. HDR: copiati. E così shader, effetti di particelle, suoni, mixer audio,
-    //    scene e macchine a stati di animazione.
+    // scene, i file della UI (documenti, temi, stringhe, font) e le macchine a
+    // stati di animazione.
     for record in db.assets.values().filter(|r| {
         matches!(
             r.kind,
@@ -271,6 +272,10 @@ pub fn import(
                 | AssetKind::Audio
                 | AssetKind::AudioMixer
                 | AssetKind::Scene
+                | AssetKind::Ui
+                | AssetKind::UiTheme
+                | AssetKind::Locale
+                | AssetKind::Font
                 | AssetKind::AnimGraph
         )
     }) {
