@@ -171,7 +171,7 @@ Un **passo di import per glTF**, attivato nel sidecar con `[gltf] virtual_geomet
 
 Le candele di Sponza: 19,5 M triangoli convertiti in 30 s, `.facet` 5,6 MiB + `.facet_pages` 502 MiB. Dettagli, opzioni e verifiche in [facet.md](facet.md).
 
-I frame zstd indipendenti nel pacchetto restano il piano per leggere le pagine a intervalli da disco (oggi il `.facet_pages` si carica intero).
+Le pagine di streaming si leggono a intervalli dal blob o dalla voce dell'`.oxpak` (`PackReader::read_range`); i frame zstd indipendenti nel pacchetto restano il piano per comprimerle.
 
 ## Caso di prova: Intel New Sponza
 
