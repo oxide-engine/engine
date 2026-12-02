@@ -1,0 +1,24 @@
+[package]
+name = "oxide_render"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = ["bevy"]
+# Il plugin di rendering. Senza questa feature resta solo `facet::core`
+# (builder, formato, riferimenti CPU), usato da oxide_import, CLI ed editor
+# che non linkano Bevy.
+bevy = ["dep:bevy"]
+
+[dependencies]
+bevy = { workspace = true, optional = true }
+# Stessa versione di glam usata da Bevy 0.20.
+glam = "0.33"
+bytemuck = { version = "1", features = ["derive"] }
+# meshoptimizer 1.3: cluster, semplificazione con vertici bloccati,
+# partizione dei cluster in gruppi.
+meshopt = "=0.7.0"
+rayon = "1"
+thiserror = "2"
