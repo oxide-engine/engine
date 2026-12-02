@@ -105,9 +105,9 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("play.toggle", "Play / Pause", "Play", Some("alt-p"), TogglePlay),
     command!("play.stop", "Stop", "Play", Some("shift-escape"), Stop),
     command!("game.restart", "Restart Game", "Play", None, RestartGame),
-    command!("viewport.translate", "Gizmo: Move", "Viewport", None, GizmoTranslate),
-    command!("viewport.rotate", "Gizmo: Rotate", "Viewport", None, GizmoRotate),
-    command!("viewport.scale", "Gizmo: Scale", "Viewport", None, GizmoScale),
+    command!("viewport.translate", "Gizmo: Move", "Viewport", Some("w"), GizmoTranslate),
+    command!("viewport.rotate", "Gizmo: Rotate", "Viewport", Some("e"), GizmoRotate),
+    command!("viewport.scale", "Gizmo: Scale", "Viewport", Some("r"), GizmoScale),
     command!("viewport.lit", "View Mode: Lit", "Viewport", Some("alt-4"), ViewLit),
     command!("viewport.unlit", "View Mode: Unlit", "Viewport", Some("alt-3"), ViewUnlit),
     command!("viewport.wireframe", "View Mode: Wireframe", "Viewport", Some("alt-2"), ViewWireframe),
@@ -152,10 +152,10 @@ pub fn apply_keybindings(cx: &mut App) {
         if let Some(default) = command.default_key
             && current.as_deref() != Some(default)
         {
-            bindings.push(KeyBinding::new(default, NoAction, None));
+            bindings.push(KeyBinding::new(default, NoAction, binding_context(default)));
         }
         if let Some(key) = current
-            && let Ok(binding) = KeyBinding::load(&key, (command.action)(), None, false, None, cx)
+            && let Ok(binding) = KeyBinding::load(&key, (command.action)(), binding_predicate(&key), false, None, cx)
         {
             bindings.push(binding);
         }
@@ -163,6 +163,17 @@ pub fn apply_keybindings(cx: &mut App) {
     // Ctrl+Shift+Z come secondo Ripeti, come in molti editor.
     bindings.push(KeyBinding::new("ctrl-shift-z", Redo, None));
     cx.bind_keys(bindings);
+}
+
+/// Le scorciatoie senza Ctrl, Alt o Cmd (W/E/R, Canc, F2…) valgono solo
+/// fuori dai campi di testo, altrimenti ruberebbero i tasti a chi scrive.
+fn binding_context(key: &str) -> Option<&'static str> {
+    let plain = key.split(' ').all(|chord| !["ctrl-", "alt-", "cmd-"].iter().any(|modifier| chord.contains(modifier)));
+    plain.then_some("!Input")
+}
+
+fn binding_predicate(key: &str) -> Option<std::rc::Rc<gpui::KeyBindingContextPredicate>> {
+    binding_context(key).and_then(|context| gpui::KeyBindingContextPredicate::parse(context).ok()).map(std::rc::Rc::new)
 }
 
 /// Una scorciatoia nella sintassi di GPUI (`ctrl-shift-d`, `f2`, `alt-p`).

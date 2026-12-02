@@ -258,11 +258,7 @@ impl Render for ViewportPanel {
                                     && connected
                                     && !cx.has_active_drag()
                                     && !Workspace::overlay_blocks_viewport(window_id, cx);
-                                // Il cassetto dell'Output Log copre il fondo della finestra:
-                                // il gioco si restringe alla parte che resta scoperta, così
-                                // si vede sia il viewport sia il cassetto.
                                 let mut bounds = bounds;
-                                let mut visible = visible;
                                 if playing {
                                     let inset = px(PLAYING_BORDER);
                                     bounds.origin.x += inset;
@@ -270,13 +266,11 @@ impl Render for ViewportPanel {
                                     bounds.size.width = (bounds.size.width - inset * 2.).max(px(1.));
                                     bounds.size.height = (bounds.size.height - inset * 2.).max(px(1.));
                                 }
-                                if let Some(top) = crate::workspace::OutputDrawer::cover_top(window, cx)
-                                    && top < bounds.bottom()
-                                {
-                                    bounds.size.height = (top - bounds.origin.y).max(px(0.));
-                                    visible &= bounds.size.height > px(16.);
-                                }
-                                viewport.update(hwnd, bounds, window.scale_factor(), visible);
+                                // Il cassetto dell'Output Log scorre sopra il viewport, come
+                                // in Unreal: il gioco tiene la sua dimensione e viene solo
+                                // ritagliato dove c'è il cassetto.
+                                let clip = crate::workspace::OutputDrawer::cover_top(window, cx).filter(|top| *top < bounds.bottom());
+                                viewport.update(hwnd, bounds, window.scale_factor(), visible, clip);
                             },
                             |_, _, _, _| {},
                         )

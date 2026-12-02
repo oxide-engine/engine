@@ -61,8 +61,10 @@ struct EditorHost {
     /// Ultimi bounds chiesti dall'editor; possono arrivare prima dell'aggancio.
     bounds: Option<ViewportBounds>,
     visible: bool,
+    /// Altezza visibile dall'alto (il resto è coperto da qualcosa dell'editor).
+    clip_height: Option<u32>,
     /// Lo stato già applicato alla finestra nativa, per non ripetere chiamate Win32.
-    applied: Option<(ViewportBounds, bool)>,
+    applied: Option<(ViewportBounds, bool, Option<u32>)>,
 }
 
 impl Plugin for OxideRemotePlugin {
@@ -86,6 +88,7 @@ impl Plugin for OxideRemotePlugin {
                 bounds: None,
                 // Nascosta finché l'editor non dice dove metterla.
                 visible: false,
+                clip_height: None,
                 applied: None,
             })
             .add_systems(Update, sync_host_window)
@@ -141,6 +144,7 @@ fn attach_viewport(In(params): In<Option<Value>>, host: Option<ResMut<EditorHost
     host.parent_hwnd = attach.parent_hwnd;
     host.bounds = Some(attach.bounds);
     host.visible = attach.visible;
+    host.clip_height = attach.clip_height;
     Ok(Value::Null)
 }
 
@@ -201,9 +205,10 @@ fn sync_host_window(
         height: window.physical_height(),
     });
     let shown = host.visible && host.bounds.is_some();
-    let wanted = (bounds, shown);
+    let wanted = (bounds, shown, host.clip_height);
     if host.applied != Some(wanted) {
         host_window::place(hwnd, bounds, shown);
+        host_window::set_clip(hwnd, bounds.width, host.clip_height);
         host.applied = Some(wanted);
     }
     if window.visible {

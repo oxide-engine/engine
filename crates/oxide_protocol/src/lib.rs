@@ -74,6 +74,11 @@ pub struct ViewportAttach {
     /// Falso quando qualcosa dell'editor deve comparire sopra il viewport
     /// (trascinamenti, menu) o quando la scheda del viewport non è visibile.
     pub visible: bool,
+    /// Quanti pixel fisici, dall'alto, restano visibili. Il resto è ritagliato
+    /// (senza cambiare la dimensione del gioco) perché lì l'editor disegna
+    /// qualcosa sopra, come il cassetto dell'Output Log. `None`: tutto visibile.
+    #[serde(default)]
+    pub clip_height: Option<u32>,
 }
 
 /// Coordinate in pixel fisici, relative all'angolo del viewport.
@@ -243,6 +248,7 @@ mod tests {
             parent_hwnd: 0x00ab_cdef,
             bounds: ViewportBounds { x: 10, y: 20, width: 640, height: 480 },
             visible: false,
+            clip_height: Some(300),
         };
         let json = serde_json::to_value(attach).unwrap();
         assert_eq!(serde_json::from_value::<ViewportAttach>(json).unwrap(), attach);
