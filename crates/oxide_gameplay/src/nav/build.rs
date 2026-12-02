@@ -312,8 +312,10 @@ pub fn build(geometry: &NavGeometry, settings: &NavMeshSettings) -> NavMesh {
 
     let mut columns = Vec::with_capacity(grid.width * grid.depth);
     let mut heights = Vec::new();
+    let mut owners = Vec::new();
     for row in row_surfaces {
         for surfaces in row {
+            owners.extend(std::iter::repeat_n(columns.len() as u32, surfaces.len()));
             columns.push((heights.len() as u32, surfaces.len() as u8));
             heights.extend(surfaces);
         }
@@ -323,6 +325,7 @@ pub fn build(geometry: &NavGeometry, settings: &NavMeshSettings) -> NavMesh {
         grid: Some(grid),
         columns,
         heights,
+        owners,
         links: Vec::new(),
         removed: Vec::new(),
         regions: Vec::new(),
@@ -395,14 +398,13 @@ fn compute_links(mesh: &NavMesh, pool: &ComputeTaskPool) -> Vec<[u32; 4]> {
     let grid = mesh.grid.expect("griglia presente");
     let step = mesh.settings.step_height;
     let nodes: Vec<u32> = (0..mesh.heights.len() as u32).collect();
-    let owners = mesh.node_columns();
     let chunk = (nodes.len() / (pool.thread_num().max(1) * 4)).max(256);
     nodes
         .par_chunk_map(pool, chunk, |_, nodes| {
             nodes
                 .iter()
                 .map(|&node| {
-                    let (x, z) = owners[node as usize];
+                    let (x, z) = mesh.node_column(node);
                     let h = mesh.heights[node as usize];
                     let mut links = [NO_LINK; 4];
                     for (d, (dx, dz)) in DIRS.iter().enumerate() {

@@ -5,13 +5,29 @@
 //! Le funzioni leggono solo la [`NavMesh`], che è immutabile e condivisa
 //! (`Arc`): si chiamano da più thread insieme.
 
+use std::cell::RefCell;
 use std::cmp::Ordering;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::BinaryHeap;
 
 use bevy::prelude::*;
 
 use super::build::DIRS;
 use super::{NO_LINK, NavMesh};
+
+/// Memoria di lavoro dell'A*, una per thread e riusata fra le ricerche: un
+/// costo e un genitore per nodo, validi solo se `stamp` è quello della
+/// ricerca in corso (così non si azzera niente fra una ricerca e l'altra).
+#[derive(Default)]
+struct Scratch {
+    cost: Vec<f32>,
+    parent: Vec<u32>,
+    stamp: Vec<u32>,
+    current: u32,
+}
+
+thread_local! {
+    static SCRATCH: RefCell<Scratch> = RefCell::new(Scratch::default());
+}
 
 impl NavMesh {
     /// Il nodo più vicino a `p`: prima nella sua colonna (la superficie sotto,
@@ -111,50 +127,73 @@ impl NavMesh {
             let (a, b) = (d.x.max(d.z), d.x.min(d.z));
             a + (std::f32::consts::SQRT_2 - 1.0) * b + d.y
         };
-        let mut g: HashMap<u32, (f32, u32)> = HashMap::new();
-        let mut open = BinaryHeap::new();
-        g.insert(start, (0.0, start));
-        open.push(Open(heuristic(start), start));
         let cell = self.grid?.cell;
-        while let Some(Open(_, node)) = open.pop() {
-            if node == goal {
-                let mut path = vec![goal];
-                let mut at = goal;
-                while at != start {
-                    at = g[&at].1;
-                    path.push(at);
-                }
-                path.reverse();
-                return Some(path);
+        SCRATCH.with_borrow_mut(|scratch| {
+            let count = self.heights.len();
+            if scratch.stamp.len() < count {
+                scratch.cost.resize(count, 0.0);
+                scratch.parent.resize(count, 0);
+                scratch.stamp.resize(count, 0);
             }
-            let base = g[&node].0;
-            let links = self.links[node as usize];
-            let mut visit = |next: u32, step: f32| {
-                let dy = (self.heights[next as usize] - self.heights[node as usize]).abs();
-                let cost = base + step * cell + dy;
-                if g.get(&next).is_none_or(|(c, _)| cost < *c) {
-                    g.insert(next, (cost, node));
-                    open.push(Open(cost + heuristic(next), next));
-                }
-            };
-            for (dir, &next) in links.iter().enumerate() {
-                if next == NO_LINK {
+            scratch.current = scratch.current.wrapping_add(1);
+            if scratch.current == 0 {
+                scratch.stamp.fill(0);
+                scratch.current = 1;
+            }
+            let run = scratch.current;
+            let Scratch { cost, parent, stamp, .. } = scratch;
+            let known = |stamp: &[u32], node: u32| stamp[node as usize] == run;
+            let mut open = BinaryHeap::new();
+            cost[start as usize] = 0.0;
+            parent[start as usize] = start;
+            stamp[start as usize] = run;
+            open.push(Open(heuristic(start), start));
+            while let Some(Open(estimate, node)) = open.pop() {
+                let base = cost[node as usize];
+                // Voce vecchia: il nodo è già stato raggiunto con un costo minore.
+                if estimate - heuristic(node) > base + 1e-4 {
                     continue;
                 }
-                visit(next, 1.0);
-                // Diagonale fra `dir` e `dir + 1`, raggiungibile da entrambi i lati.
-                let side = self.links[node as usize][(dir + 1) % 4];
-                if side == NO_LINK {
-                    continue;
+                if node == goal {
+                    let mut path = vec![goal];
+                    let mut at = goal;
+                    while at != start {
+                        at = parent[at as usize];
+                        path.push(at);
+                    }
+                    path.reverse();
+                    return Some(path);
                 }
-                let a = self.links[next as usize][(dir + 1) % 4];
-                let b = self.links[side as usize][dir];
-                if a != NO_LINK && a == b {
-                    visit(a, std::f32::consts::SQRT_2);
+                let links = self.links[node as usize];
+                let mut visit = |next: u32, step: f32, open: &mut BinaryHeap<Open>| {
+                    let dy = (self.heights[next as usize] - self.heights[node as usize]).abs();
+                    let total = base + step * cell + dy;
+                    if !known(stamp, next) || total < cost[next as usize] {
+                        stamp[next as usize] = run;
+                        cost[next as usize] = total;
+                        parent[next as usize] = node;
+                        open.push(Open(total + heuristic(next), next));
+                    }
+                };
+                for (dir, &next) in links.iter().enumerate() {
+                    if next == NO_LINK {
+                        continue;
+                    }
+                    visit(next, 1.0, &mut open);
+                    // Diagonale fra `dir` e `dir + 1`, raggiungibile da entrambi i lati.
+                    let side = links[(dir + 1) % 4];
+                    if side == NO_LINK {
+                        continue;
+                    }
+                    let a = self.links[next as usize][(dir + 1) % 4];
+                    let b = self.links[side as usize][dir];
+                    if a != NO_LINK && a == b {
+                        visit(a, std::f32::consts::SQRT_2, &mut open);
+                    }
                 }
             }
-        }
-        None
+            None
+        })
     }
 
     /// Toglie i nodi intermedi visibili in linea retta (string pulling greedy).

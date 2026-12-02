@@ -90,6 +90,8 @@ pub struct NavMesh {
     pub(crate) columns: Vec<(u32, u8)>,
     /// Altezza della superficie di ogni nodo.
     pub(crate) heights: Vec<f32>,
+    /// Indice della colonna di ogni nodo.
+    pub(crate) owners: Vec<u32>,
     /// Vicini nelle 4 direzioni (+x, +z, -x, -z) o [`NO_LINK`].
     pub(crate) links: Vec<[u32; 4]>,
     /// Nodi tolti dall'erosione.
@@ -110,6 +112,7 @@ impl NavMesh {
             grid: None,
             columns: Vec::new(),
             heights: Vec::new(),
+            owners: Vec::new(),
             links: Vec::new(),
             removed: Vec::new(),
             regions: Vec::new(),
@@ -125,23 +128,11 @@ impl NavMesh {
         start..start + count as u32
     }
 
-    /// La colonna di ogni nodo.
-    pub(crate) fn node_columns(&self) -> Vec<(usize, usize)> {
-        let Some(grid) = self.grid else { return Vec::new() };
-        let mut owners = vec![(0, 0); self.heights.len()];
-        for (index, &(start, count)) in self.columns.iter().enumerate() {
-            for node in start..start + count as u32 {
-                owners[node as usize] = (index % grid.width, index / grid.width);
-            }
-        }
-        owners
-    }
-
-    /// La colonna di un nodo (ricerca binaria: le colonne sono in ordine).
+    /// La colonna di un nodo, come (x, z).
     pub(crate) fn node_column(&self, node: u32) -> (usize, usize) {
-        let grid = self.grid.expect("griglia presente");
-        let index = self.columns.partition_point(|&(start, count)| start + count as u32 <= node);
-        (index % grid.width, index / grid.width)
+        let width = self.grid.expect("griglia presente").width;
+        let index = self.owners[node as usize] as usize;
+        (index % width, index / width)
     }
 
     pub(crate) fn is_removed(&self, node: u32) -> bool {
