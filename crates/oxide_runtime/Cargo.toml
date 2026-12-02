@@ -27,6 +27,10 @@ ui = ["gameplay", "dep:oxide_ui"]
 # Hotpatching dei sistemi con `subsecond` (richiede la CLI `dx` di Dioxus).
 # Vedi docs/gameplay.md.
 hotpatching = ["bevy/hotpatching"]
+# Tracy: zone di CPU di Bevy e dei sistemi, da vedere nel profiler Tracy
+# collegato al gioco. L'editor la accende con "Enable Tracy" (Editor
+# Preferences › Game) o `game.tracy`. Vedi docs/profiler.md.
+tracy = ["bevy/trace_tracy"]
 
 [dependencies]
 oxide_render = { workspace = true, optional = true, features = ["bevy"] }
@@ -43,4 +47,4 @@ oxide_gameplay = { workspace = true, optional = true }
 oxide_audio = { workspace = true, optional = true }
 oxide_ui = { workspace = true, optional = true }
 anyhow.workspace = true
-windows = { workspace = true, features = ["Win32_Foundation", "Win32_System_Diagnostics_Debug", "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "Win32_UI_WindowsAndMessaging"] }
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_System_Diagnostics_Debug", "Win32_System_LibraryLoader", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_UI_WindowsAndMessaging"] }

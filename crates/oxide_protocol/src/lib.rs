@@ -10,6 +10,7 @@ pub mod devloop;
 pub mod editing;
 pub mod editor_control;
 pub mod gameplay;
+pub mod profiler;
 pub mod render;
 pub mod ui;
 pub mod vfx;

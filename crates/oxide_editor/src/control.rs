@@ -202,6 +202,9 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
     if let Some(step) = crate::control_ui::dispatch(method, &params, cx) {
         return step;
     }
+    if let Some(step) = crate::control_profiler::dispatch(method, &params, cx) {
+        return step;
+    }
     let session = Session::global(cx);
     let workspace = Workspace::try_global(cx)
         .context("no project is open (the Project Browser is showing): use project.open or project.new")?;
@@ -1011,7 +1014,7 @@ fn parse_panel(name: &str) -> Result<PanelKind> {
         .into_iter()
         .find(|kind| kind.name() == normalized || kind.name().trim_start_matches("oxide.") == normalized)
         .with_context(|| {
-            format!("unknown panel {name:?}: viewport, outliner, details, output_log, content_browser, import_settings, render_settings, lights, audio_mixer, particles")
+            format!("unknown panel {name:?}: viewport, outliner, details, output_log, content_browser, import_settings, render_settings, lights, audio_mixer, particles, profiler")
         })
 }
 

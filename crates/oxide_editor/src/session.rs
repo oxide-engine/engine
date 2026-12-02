@@ -111,6 +111,9 @@ pub struct Details {
 enum BuildMessage {
     Progress(String),
     Diagnostic(Level, String),
+    /// La configurazione usata davvero (Debug se il progetto non ha il
+    /// profilo `development`).
+    Config(oxide_project::BuildConfiguration),
     Done(Result<PathBuf, String>),
 }
 
@@ -153,6 +156,10 @@ pub struct Session {
     pub scene_path: Option<PathBuf>,
     /// La configurazione con cui è stato compilato il gioco che gira.
     pub build_config: Option<oxide_project::BuildConfiguration>,
+    /// Il gioco che gira è compilato con Tracy.
+    pub build_tracy: bool,
+    /// L'overlay delle statistiche nel viewport (`stat unit` / `stat gpu`).
+    pub stats_overlay: oxide_protocol::profiler::OverlayMode,
     /// `undo.changes()` all'ultimo salvataggio o caricamento della scena.
     saved_changes: u64,
     /// Revisioni lette dall'ultimo poll del runtime.
@@ -206,6 +213,8 @@ impl Session {
                 gizmo_mode: GizmoMode::Translate,
                 viewport: ViewportSync::new(),
                 build_config: None,
+                build_tracy: false,
+                stats_overlay: Default::default(),
                 scene_path: None,
                 saved_changes: 0,
                 runtime_selection_revision: 0,
@@ -255,13 +264,15 @@ impl Session {
         if let Some(executable) = self.game_override.clone() {
             // Un eseguibile dato da fuori (--game): la configurazione non si sa.
             self.build_config = None;
+            self.build_tracy = false;
             self.launch(executable, cx);
             return;
         }
         let game_dir = ProjectState::global(cx).read(cx).current.as_ref().map(|open| open.game_dir.clone());
         let config = Self::wanted_build_config(cx).0;
+        let tracy = crate::settings::Settings::global(cx).game_tracy;
         match game_dir {
-            Some(Ok(dir)) => self.start_build(dir, config, cx),
+            Some(Ok(dir)) => self.start_build(dir, config, tracy, cx),
             Some(Err(err)) => {
                 self.state = GameState::Failed(err.clone());
                 self.log.editor(Level::Error, err);
@@ -290,6 +301,7 @@ impl Session {
         self.poll_in_flight = false;
         self.details_in_flight = false;
         self.failures = 0;
+        self.stats_overlay = Default::default();
     }
 
     /// Compila il crate del gioco in un thread di lavoro; le righe di cargo e
@@ -304,18 +316,22 @@ impl Session {
         }
     }
 
-    fn start_build(&mut self, dir: PathBuf, config: oxide_project::BuildConfiguration, cx: &mut Context<Self>) {
+    fn start_build(&mut self, dir: PathBuf, config: oxide_project::BuildConfiguration, tracy: bool, cx: &mut Context<Self>) {
         let (sender, receiver) = mpsc::channel();
         self.build = Some((self.generation, receiver));
         self.build_config = Some(config);
+        self.build_tracy = tracy;
         self.state = GameState::Building(String::new());
         self.loading = Loading::Building;
         self.log.editor(
             Level::Info,
             trf("Building the game ({config}) in {path}…", &[("config", &config.label()), ("path", &dir.display())]),
         );
+        if tracy {
+            self.log.editor(Level::Info, tr("Tracy is enabled: connect the Tracy profiler to the game (see docs/profiler.md)"));
+        }
         let spawned = std::thread::Builder::new().name("oxide-game-build".into()).spawn(move || {
-            let result = build_game(&dir, config, &sender).map_err(|err| format!("{err:#}"));
+            let result = build_game(&dir, config, tracy, &sender).map_err(|err| format!("{err:#}"));
             let _ = sender.send(BuildMessage::Done(result));
         });
         if let Err(err) = spawned {
@@ -793,6 +809,16 @@ impl Session {
     }
 
     /// Il client BRP del gioco attuale, se il processo è partito.
+    /// Cresce a ogni riavvio del gioco: chi tiene dati del gioco li scarta.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Una riga dell'editor nell'Output Log.
+    pub fn log_editor(&mut self, level: Level, message: impl Into<String>) {
+        self.log.editor(level, message.into());
+    }
+
     pub fn client(&self) -> Option<Arc<BrpClient>> {
         self.client.clone()
     }
@@ -811,7 +837,12 @@ impl Session {
 }
 
 /// Nel thread di build: `cargo build` del crate in `dir`.
-fn build_game(dir: &std::path::Path, config: oxide_project::BuildConfiguration, sender: &mpsc::Sender<BuildMessage>) -> Result<PathBuf> {
+fn build_game(
+    dir: &std::path::Path,
+    config: oxide_project::BuildConfiguration,
+    tracy: bool,
+    sender: &mpsc::Sender<BuildMessage>,
+) -> Result<PathBuf> {
     use oxide_devloop::cargo::{self, BuildEvent};
     use oxide_project::BuildConfiguration;
     let project = cargo::Project::open(dir, None)?;
@@ -826,13 +857,18 @@ fn build_game(dir: &std::path::Path, config: oxide_project::BuildConfiguration, 
                 "the game's Cargo.toml has no [profile.development]: building in Debug (copy the profile from the project template)".to_owned(),
             ));
             config = BuildConfiguration::Debug;
+            let _ = sender.send(BuildMessage::Config(config));
         }
     }
-    let options = match config {
+    let mut options = match config {
         BuildConfiguration::Debug => cargo::BuildOptions::default(),
         BuildConfiguration::Development => cargo::BuildOptions { profile: Some("development".to_owned()), ..Default::default() },
         BuildConfiguration::Release => cargo::BuildOptions { release: true, ..Default::default() },
     };
+    // Tracy: la feature del runtime, che il gioco ha fra le dipendenze dirette.
+    if tracy {
+        options.features.push("oxide_runtime/tracy".to_owned());
+    }
     let outcome = cargo::build(&project, &options, |event| {
         let message = match event {
             BuildEvent::Progress(line) => BuildMessage::Progress(line.trim().to_owned()),
@@ -879,6 +915,7 @@ impl Session {
                     self.state = GameState::Building(line);
                 }
                 BuildMessage::Diagnostic(level, text) => self.log.editor(level, text),
+                BuildMessage::Config(config) => self.build_config = Some(config),
                 BuildMessage::Done(result) => done = Some(result),
             }
         }
@@ -1261,6 +1298,18 @@ impl Session {
     pub fn set_view_mode(&mut self, mode: ViewMode, cx: &mut Context<Self>) {
         self.view_mode = mode;
         self.run_brp("View Mode", cx, move |client| client.set_view_mode(mode), |_, _, _| {});
+        cx.notify();
+    }
+
+    /// Mostra o nasconde l'overlay delle statistiche nel viewport.
+    pub fn set_stats_overlay(&mut self, mode: oxide_protocol::profiler::OverlayMode, cx: &mut Context<Self>) {
+        self.stats_overlay = mode;
+        self.run_brp(
+            "Stats Overlay",
+            cx,
+            move |client| client.call(oxide_protocol::profiler::methods::OVERLAY, Some(serde_json::json!({ "mode": mode }))).map(|_| ()),
+            |_, _, _| {},
+        );
         cx.notify();
     }
 

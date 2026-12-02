@@ -149,6 +149,16 @@ impl Render for PreferencesView {
             ));
         }
 
+        let mut tracy = div().flex().gap_1();
+        for (label, value) in [("On", true), ("Off", false)] {
+            tracy = tracy.child(ui::tool_button(
+                SharedString::from(format!("tracy-{label}")),
+                tr(label),
+                current.game_tracy == value,
+                move |_, _, cx| set_tracy(value, cx),
+            ));
+        }
+
         let mut languages = div().flex().gap_1().flex_wrap();
         for language in i18n::LANGUAGES {
             let code = language.code;
@@ -201,6 +211,12 @@ impl Render for PreferencesView {
                         Some(build_hint(cx)),
                         build_configuration(cx).into_any_element(),
                     ))
+                    .child(div().h_1())
+                    .child(row(
+                        tr("Enable Tracy"),
+                        Some(tr("Rebuilds the game with Bevy's Tracy support: connect the Tracy profiler to see every system and render phase").to_string()),
+                        tracy.into_any_element(),
+                    ))
                     .child(section("startup", tr("Startup")))
                     .child(row(
                         tr("Show splash screen"),
@@ -249,6 +265,18 @@ fn build_configuration(cx: &App) -> impl IntoElement {
         ));
     }
     buttons
+}
+
+/// Accende o spegne Tracy: il gioco si ricompila (la prima volta ricompila
+/// Bevy con la feature `trace_tracy`).
+pub fn set_tracy(enabled: bool, cx: &mut App) {
+    if Settings::global(cx).game_tracy == enabled {
+        return;
+    }
+    settings::update(cx, |settings| settings.game_tracy = enabled);
+    if crate::workspace::Workspace::try_global(cx).is_some() {
+        crate::session::Session::global(cx).update(cx, |session, cx| session.restart(cx));
+    }
 }
 
 fn build_hint(cx: &App) -> String {

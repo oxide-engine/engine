@@ -43,7 +43,11 @@ use std::path::PathBuf;
 ///   tipi `ui`, `ui_theme`, `locale`, `font` nel Content.
 /// - 11: configurazione di build del gioco (`game.build_config`: Debug,
 ///   Development, Release).
-pub const CONTROL_VERSION: u32 = 11;
+/// - 12 e 13: prenotate (animazione, grafo dei materiali).
+/// - 14: profiler (`profiler.snapshot`, `profiler.history`,
+///   `profiler.capture` con CSV, `profiler.overlay`), Tracy (`game.tracy`),
+///   pannello `profiler`.
+pub const CONTROL_VERSION: u32 = 14;
 
 /// Variabile d'ambiente con cui si fissa la porta del server di controllo.
 /// Senza, l'editor sceglie una porta libera.
@@ -77,7 +81,7 @@ pub mod methods {
 
     /// `{ "panel": "viewport" | "outliner" | "details" | "output_log" |
     ///   "content_browser" | "import_settings" | "render_settings" | "lights" |
-    ///   "audio_mixer" | "particles" }`.
+    ///   "audio_mixer" | "particles" | "profiler" }`.
     pub const PANEL_SHOW: &str = "panel.show";
     /// `{ "panel", "x"?, "y"? }`: stacca il pannello in una finestra flottante
     /// (coordinate schermo in pixel fisici).
@@ -219,6 +223,25 @@ pub mod methods {
     /// può fissarla con `[game] profile`). Cambiarla ricompila e riavvia il
     /// gioco. Risponde con quella voluta, da dove viene e quella del gioco che gira.
     pub const GAME_BUILD_CONFIG: &str = "game.build_config";
+    /// `{ "enabled"?: bool }`: compila il gioco con Tracy (feature
+    /// `oxide_runtime/tracy`); cambiarlo ricompila e riavvia il gioco.
+    /// Risponde con la preferenza e con lo stato del gioco che gira.
+    pub const GAME_TRACY: &str = "game.tracy";
+    /// Nessun parametro: tempi di CPU per schedule e per fase del render,
+    /// tempi GPU per passata, memoria (processo, VRAM per gruppo, texture) e
+    /// conteggi (`oxide_protocol::profiler::ProfilerSnapshot`).
+    pub const PROFILER_SNAPSHOT: &str = "profiler.snapshot";
+    /// `{ "since"?: <frame> }`: la storia dei frame (durata, CPU del gioco e
+    /// del render, GPU), fino agli ultimi 1200.
+    pub const PROFILER_HISTORY: &str = "profiler.history";
+    /// `{ "frames": N, "path"?: <file .csv> }`: cattura i prossimi N frame con
+    /// i tempi per schedule e per passata, aspetta che finisca e scrive il
+    /// CSV (senza `path`, in `Saved/Profiling` del progetto). Risponde con il
+    /// percorso, i frame e le medie.
+    pub const PROFILER_CAPTURE: &str = "profiler.capture";
+    /// `{ "mode": "off" | "unit" | "gpu" }`: l'overlay delle statistiche nel
+    /// viewport (come `stat unit` / `stat gpu`).
+    pub const PROFILER_OVERLAY: &str = "profiler.overlay";
     /// `{ "path": <content path> }` apre l'editor di un asset (una scena va nel
     /// livello, `force` se ci sono modifiche) o `{ "panel": <name> }` fa di uno
     /// strumento un documento.
@@ -342,7 +365,7 @@ pub mod methods {
         (WINDOWS, "{}"),
         (SCREENSHOT, r#"{ "path"?: string, "window"?: "main" | <id> | <panel> }"#),
         (QUIT, "{}"),
-        (PANEL_SHOW, r#"{ "panel": "viewport" | "outliner" | "details" | "output_log" | "content_browser" | "import_settings" | "render_settings" | "lights" | "audio_mixer" | "particles" }"#),
+        (PANEL_SHOW, r#"{ "panel": "viewport" | "outliner" | "details" | "output_log" | "content_browser" | "import_settings" | "render_settings" | "lights" | "audio_mixer" | "particles" | "profiler" }"#),
         (PANEL_FLOAT, r#"{ "panel", "x"?: px, "y"?: px }"#),
         (PANEL_DOCK, r#"{ "panel", "window"?: "main" | <id>, "next_to"?: <panel>, "zone"?: "center" | "left" | "right" | "top" | "bottom" }"#),
         (PANEL_CLOSE, r#"{ "panel": <panel> }"#),
@@ -400,6 +423,11 @@ pub mod methods {
         (ASSET_OPEN, r#"{ "path": <content path>, "force"?: bool } | { "close": <content path> }"#),
         (DOCUMENT_LIST, "{}"),
         (GAME_BUILD_CONFIG, r#"{ "config"?: "debug" | "development" | "release" }"#),
+        (GAME_TRACY, r#"{ "enabled"?: bool }"#),
+        (PROFILER_SNAPSHOT, "{}"),
+        (PROFILER_HISTORY, r#"{ "since"?: <frame> }"#),
+        (PROFILER_CAPTURE, r#"{ "frames": N, "path"?: <file .csv> }"#),
+        (PROFILER_OVERLAY, r#"{ "mode": "off" | "unit" | "gpu" }"#),
         (DOCUMENT_OPEN, r#"{ "path": <content path>, "force"?: bool } | { "panel": <panel name> }"#),
         (DOCUMENT_CLOSE, r#"{ "id": <document id> } | { "path": <content path> } | { "panel": <panel name> }, "save"?: bool, "discard"?: bool"#),
         (DOCUMENT_FOCUS, r#"{ "id": <document id, 0 = scene> } | { "path" } | { "panel" }"#),
