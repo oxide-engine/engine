@@ -233,8 +233,16 @@ pub fn import(
         }
 
         if settings.virtual_geometry == Some(true) {
-            let blend_as_mask = settings.alpha_blend_as_mask == Some(true);
-            import_facet(project, db, record, &doc, blend_as_mask, options, &mut manifest, &mut report)
+            let facet = crate::facet::ConvertOptions {
+                precision: project
+                    .config
+                    .import
+                    .facet_position_precision
+                    .unwrap_or(oxide_render::facet::core::encode::DEFAULT_POSITION_PRECISION),
+                blend_as_mask: settings.alpha_blend_as_mask == Some(true),
+                ignore_vertex_colors: settings.ignore_vertex_colors == Some(true),
+            };
+            import_facet(project, db, record, &doc, facet, options, &mut manifest, &mut report)
                 .with_context(|| format!("Facet: {}", record.path))?;
         }
     }
@@ -260,21 +268,17 @@ fn import_facet(
     db: &AssetDatabase,
     record: &AssetRecord,
     doc: &Value,
-    blend_as_mask: bool,
+    facet: crate::facet::ConvertOptions,
     options: &ImportOptions,
     manifest: &mut Manifest,
     report: &mut ImportReport,
 ) -> anyhow::Result<()> {
-    let precision = project
-        .config
-        .import
-        .facet_position_precision
-        .unwrap_or(oxide_render::facet::core::encode::DEFAULT_POSITION_PRECISION);
     let mut parts = vec![
         "facet".to_owned(),
         crate::facet::FACET_PIPELINE_VERSION.to_string(),
-        precision.to_string(),
-        format!("blend_as_mask={blend_as_mask}"),
+        facet.precision.to_string(),
+        format!("blend_as_mask={}", facet.blend_as_mask),
+        format!("ignore_vertex_colors={}", facet.ignore_vertex_colors),
         record.hash.clone(),
     ];
     for dep in record.dependencies.iter().filter_map(|guid| db.get(*guid)) {
@@ -295,8 +299,7 @@ fn import_facet(
                 let path = gltf::resolve_uri(&record.path, uri);
                 std::fs::read(content.join(&path)).with_context(|| format!("buffer {path}"))
             },
-            precision,
-            blend_as_mask,
+            facet,
         )?;
         for skipped in &stats.skipped {
             report.warnings.push(format!("{}: Facet salta {skipped}", record.path));

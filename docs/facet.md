@@ -21,8 +21,10 @@ Codice in `crates/oxide_render/src/facet`:
    ```toml
    [gltf]
    virtual_geometry = true
-   # Solo per il fogliame esportato da Fab, marcato BLEND ma ritagliato:
+   # Solo per il fogliame esportato da Fab, marcato BLEND ma ritagliato,
+   # con COLOR_0 che contiene dati dello shader di Unreal e non una tinta:
    alpha_blend_as_mask = true
+   ignore_vertex_colors = true
    ```
 
 2. `oxide import` produce accanto al glTF `<glTF>.facet` (gerarchia, tabelle, pagine radice) e `<glTF>.facet_pages` (pagine di streaming). La griglia delle posizioni si regola per progetto con `[import] facet_position_precision` (passo `2^-n` m, default 14).
@@ -32,7 +34,7 @@ Codice in `crates/oxide_render/src/facet`:
 Materiali:
 - opachi e `MASK` (alpha mask, anche nelle ombre) sono di Facet;
 - `BLEND` resta una mesh normale, e l'import lo segnala, a meno di `alpha_blend_as_mask = true`: allora la primitiva entra in Facet e si disegna come alpha mask a 0,5. Facet non disegna trasparenze;
-- i colori per vertice (`COLOR_0`) moltiplicano il colore base, come in Bevy; se sono tutti bianchi non si salvano;
+- i colori per vertice (`COLOR_0`) moltiplicano il colore base, come in Bevy; se sono tutti bianchi non si salvano; `ignore_vertex_colors = true` li scarta (vale per le primitive di Facet, non per le mesh normali con `--facet-off`);
 - senza `NORMAL` l'import calcola normali lisce pesate per area. Bevy le farebbe piatte duplicando i vertici, ma per Facet ogni lato diventerebbe una cucitura e la semplificazione si bloccherebbe.
 
 ## Come funziona
@@ -133,7 +135,7 @@ Streaming:
 | Motion vector (`facet_motion`) | stesso motion vector della mesh di Bevy entro lo 0,04%; sfera ferma 6·10⁻⁸; normali medie speculari |
 | TAA sopra Facet (`facet_demo --facet-deferred --taa`) | nessun errore, bordi antialiasati |
 | Alpha mask e colori per vertice (`facet_alpha`, Facet contro Bevy) | 0,007% di pixel diversi (punti sui bordi dei fori); i pannelli lontani passano dal raster software |
-| Fogliame Megascans (5 piante `BLEND` con `alpha_blend_as_mask`) | 6 glTF su 6 in Facet, ritaglio e ombre (`docs/facet/megascans-vegetazione.png`) |
+| Fogliame Megascans (5 piante `BLEND` con `alpha_blend_as_mask` e `ignore_vertex_colors`) | 6 glTF su 6 in Facet, ritaglio e ombre, colori delle texture (`docs/facet/megascans-vegetazione.png`) |
 | Streaming asincrono, Sponza candele | frame peggiore dello streaming durante il caricamento: 124 ms sincrono, 3 ms con i thread di I/O; immagine finale uguale (0,03% di pixel) |
 | Prefetch, Sponza candele | 603 pagine residenti contro 476 senza; stessa immagine |
 | Prefetch, Megascans con camera in avvicinamento (`facet_megascans --dolly`) | pagine mancate 181 contro 498 senza (−64%); immagine finale identica |
@@ -144,7 +146,7 @@ Fatto: core della spec (§3–9), materiali nel G-buffer deferred, ombre, mesh d
 
 ## Limiti e prossimi passi
 
-- Materiali: niente trasparenze (`BLEND` resta una mesh normale o diventa alpha mask). Il `COLOR_0` del fogliame Fab sono dati dello shader di Unreal (vento, maschere; media ≈ 0,3, alpha fino a 0), non una tinta: Bevy e Facet lo moltiplicano allo stesso modo e scuriscono le foglie. Un'opzione del sidecar per ignorarlo sarebbe piccola. Al più 256 texture con alpha mask distinte per frame; le altre usano solo l'alpha del colore base.
+- Materiali: niente trasparenze (`BLEND` resta una mesh normale o diventa alpha mask). Il `COLOR_0` del fogliame Fab sono dati dello shader di Unreal (vento, maschere; media ≈ 0,3, alpha fino a 0), non una tinta: senza `ignore_vertex_colors` Facet lo moltiplica come Bevy e le foglie escono scure e bucate. Al più 256 texture con alpha mask distinte per frame; le altre usano solo l'alpha del colore base.
 - Motion vector e normal prepass solo nel percorso deferred: nel forward provvisorio Facet non scrive il prepass. Con TAA il culling usa la vista senza jitter e il raster quella con jitter: una differenza di frazioni di pixel, che con la piramide di profondità potrebbe dare rari errori di occlusione sui bordi (non visti nelle prove, non misurati).
 - Il modo di confronto `--facet-raster sw` scarta i triangoli più larghi di 128 px (un piano piatto semplificato ne ha): in automatico quei cluster vanno all'hardware.
 - Streaming: le pagine si leggono a intervalli da disco o `.oxpak` (lettore del runtime, `FacetPageSource`) su thread di I/O; le scritture nel pool (`write_buffer`) restano nel thread del render, al più 128 per frame. Le mesh originali delle primitive sostituite vengono liberate: su Sponza con le candele Facet usa 1,6 GB di working set contro 2,0 delle mesh normali.
