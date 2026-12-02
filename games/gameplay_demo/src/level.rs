@@ -4,14 +4,18 @@
 //! l'editor le mostra e le modifica, e una scena salvata le ricrea.
 //! Ogni entità ha un `Name` unico: è l'identità con cui l'hot-restart la ritrova.
 //!
-//! Pavimento, muri, pilastri, gradino e rampa sono collider statici; casse e
-//! palla sono corpi dinamici che il personaggio spinge.
+//! Pavimento, muri, pilastri, gradino e rampa sono collider statici (e da
+//! questi nasce la navmesh del cacciatore); casse e palla sono corpi dinamici
+//! che il personaggio spinge. Le entità che contano per una partita hanno
+//! `Saveable`: finiscono nei salvataggi.
 
 use bevy::prelude::*;
 use oxide_runtime::physics::{Collider, Mass, PhysicsMaterial, RigidBody};
+use oxide_runtime::gameplay::prelude::*;
 use oxide_runtime::{BaseColor, Shape};
 
-use crate::game::{ARENA_HALF, Coin, Enemy, GameSet, Obstacle, Player, Pushable, Spinner, player_bundle};
+use crate::game::{ARENA_HALF, Coin, Enemy, GameSet, Obstacle, PLAYER_SPAWN, Player, Pushable, Spinner, player_bundle};
+use crate::hunter::{Hunter, hunter_bundle};
 
 pub fn plugin(app: &mut App) {
     app.insert_resource(ClearColor(Color::srgb(0.08, 0.09, 0.12)))
@@ -139,6 +143,7 @@ fn spawn_level(mut commands: Commands) {
             Mass(mass),
             PhysicsMaterial { friction: 0.6, restitution: 0.0 },
             Pushable { home: at },
+            Saveable::default(),
         ));
     }
     let ball = Vec3::new(2.5, 0.4, -1.5);
@@ -152,10 +157,12 @@ fn spawn_level(mut commands: Commands) {
         Mass(4.0),
         PhysicsMaterial { friction: 0.4, restitution: 0.4 },
         Pushable { home: ball },
+        Saveable::default(),
     ));
 
+    commands.spawn((Name::new("Player Start"), PlayerStart::default(), Transform::from_translation(PLAYER_SPAWN)));
+    let spawn = PLAYER_SPAWN;
     let player = Player::default();
-    let spawn = player.spawn;
     commands.spawn((
         Name::new("Player"),
         Shape::Cuboid { size: Vec3::new(0.8, 1.0, 0.8) },
@@ -172,6 +179,7 @@ fn spawn_level(mut commands: Commands) {
             BaseColor(Color::srgb(1.0, 0.8, 0.15)),
             Transform::from_xyz(at.x, 0.6, at.y),
             Visibility::Inherited,
+            Saveable::default(),
         ));
     }
 
@@ -184,11 +192,22 @@ fn spawn_level(mut commands: Commands) {
         commands.spawn((
             Name::new(format!("Enemy {}", index + 1)),
             Enemy { home, patrol_axis: axis, patrol_extent: 3.0, ..default() },
+            StateMachine::new("guard"),
             Shape::Sphere { radius: 0.55 },
             BaseColor(Color::srgb(0.9, 0.2, 0.25)),
             Transform::from_translation(home),
+            Saveable::default(),
         ));
     }
+
+    // Il cacciatore: navmesh e behavior tree. Fa il giro degli angoli.
+    let corners = [Vec3::new(-8.0, 0.0, 8.0), Vec3::new(-8.0, 0.0, -8.0), Vec3::new(8.0, 0.0, -8.0), Vec3::new(8.0, 0.0, 8.0)];
+    commands.spawn((
+        Name::new("Hunter"),
+        Shape::Sphere { radius: 0.45 },
+        BaseColor(Color::srgb(0.65, 0.3, 0.95)),
+        hunter_bundle(Hunter { home: Vec3::new(-8.5, 0.45, 8.5), waypoints: corners.to_vec(), sight: 6.0, ..default() }),
+    ));
 
     commands.spawn((
         Name::new("Sun"),
