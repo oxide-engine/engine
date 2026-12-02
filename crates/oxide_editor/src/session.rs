@@ -11,11 +11,13 @@ use crate::brp::{self, BrpClient, EntityComponents, EntityRow};
 use crate::game_process::{GameProcess, OutputLine, default_game_executable};
 use crate::log::{Level, LogBuffer};
 use crate::reflect::Schema;
-use crate::undo::{Edit, UndoLog, Write};
+use crate::undo::{Command, Edit, Group, UndoLog};
 use crate::viewport::ViewportSync;
 use anyhow::Result;
 use gpui::{App, AppContext as _, Context, Entity, Global, SharedString};
+use oxide_protocol::editing::{EntityKind, SerializedEntities, Snap, SpawnEntities, Stats, ViewMode};
 use oxide_protocol::{EditorPoll, GizmoMode, PROTOCOL_VERSION, TransformData};
+use std::collections::HashMap;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -75,7 +77,17 @@ pub struct Session {
     output: Option<Receiver<OutputLine>>,
     pub log: LogBuffer,
     pub entities: Vec<EntityRow>,
+    /// L'entità principale della selezione (gizmo, Details).
     pub selected: Option<u64>,
+    /// Tutta la selezione, principale compresa (ultima).
+    pub selection: Vec<u64>,
+    /// Play-In-Editor in corso.
+    pub playing: bool,
+    pub snap: Snap,
+    pub view_mode: ViewMode,
+    pub stats: Option<Stats>,
+    /// Entità copiate con Ctrl+C.
+    pub clipboard: Option<SerializedEntities>,
     pub details: Option<Details>,
     pub schema: Arc<Schema>,
     pub undo: UndoLog,
@@ -85,6 +97,8 @@ pub struct Session {
     pub scene_path: Option<PathBuf>,
     /// Revisioni lette dall'ultimo poll del runtime.
     runtime_selection_revision: u64,
+    play_revision: Option<u64>,
+    last_stats: Instant,
     world_revision: Option<u64>,
     poll_in_flight: bool,
     details_in_flight: bool,
@@ -99,6 +113,7 @@ impl Global for GlobalSession {}
 
 const TICK: Duration = Duration::from_millis(100);
 const DETAILS_REFRESH: Duration = Duration::from_millis(400);
+const STATS_REFRESH: Duration = Duration::from_millis(1000);
 
 impl Session {
     pub fn init(cx: &mut App) -> Entity<Session> {
@@ -115,6 +130,12 @@ impl Session {
                 log: LogBuffer::default(),
                 entities: Vec::new(),
                 selected: None,
+                selection: Vec::new(),
+                playing: false,
+                snap: Snap::default(),
+                view_mode: ViewMode::default(),
+                stats: None,
+                clipboard: None,
                 details: None,
                 schema: Arc::new(Schema::default()),
                 undo: UndoLog::default(),
@@ -123,6 +144,8 @@ impl Session {
                 viewport: ViewportSync::new(),
                 scene_path: None,
                 runtime_selection_revision: 0,
+                play_revision: None,
+                last_stats: Instant::now(),
                 world_revision: None,
                 poll_in_flight: false,
                 details_in_flight: false,
@@ -173,6 +196,9 @@ impl Session {
         self.entities.clear();
         self.details = None;
         self.selected = None;
+        self.selection.clear();
+        self.playing = false;
+        self.play_revision = None;
         self.undo.clear();
         self.world_revision = None;
         self.runtime_selection_revision = 0;
@@ -293,6 +319,9 @@ impl Session {
             if self.last_details.elapsed() >= DETAILS_REFRESH {
                 self.refresh_details(cx);
             }
+            if self.last_stats.elapsed() >= STATS_REFRESH {
+                self.refresh_stats(cx);
+            }
         }
         if changed {
             cx.notify();
@@ -340,33 +369,67 @@ impl Session {
 
     fn apply_poll(&mut self, poll: EditorPoll, cx: &mut Context<Self>) {
         let mut changed = false;
-        if poll.selection_revision != self.runtime_selection_revision {
-            self.runtime_selection_revision = poll.selection_revision;
-            if self.selected != poll.selected {
-                self.selected = poll.selected;
-                self.details = None;
-                self.refresh_details(cx);
+        // Play o Stop: le entità di prima non esistono più.
+        if self.play_revision != Some(poll.play_revision) {
+            let first = self.play_revision.is_none();
+            self.play_revision = Some(poll.play_revision);
+            if !first {
+                self.forget_world(cx);
                 changed = true;
             }
         }
-        for edit in poll.transform_edits {
-            self.undo.record(Edit {
-                label: "Gizmo transform".into(),
-                entity: edit.entity,
-                component: brp::TRANSFORM.into(),
-                path: String::new(),
-                before: transform_json(&edit.before),
-                after: transform_json(&edit.after),
-            });
-            changed = true;
+        if poll.selection_revision != self.runtime_selection_revision {
+            self.runtime_selection_revision = poll.selection_revision;
+            let selection = if poll.selection.is_empty() { poll.selected.into_iter().collect() } else { poll.selection };
+            if self.selection != selection {
+                self.selection = selection;
+                let primary = self.selection.last().copied();
+                if self.selected != primary {
+                    self.selected = primary;
+                    self.details = None;
+                    self.refresh_details(cx);
+                }
+                changed = true;
+            }
+        }
+        let edits: Vec<Command> = poll
+            .transform_edits
+            .into_iter()
+            .map(|edit| {
+                Command::Write(Edit {
+                    label: tr("Gizmo transform").to_string(),
+                    entity: edit.entity,
+                    component: brp::TRANSFORM.into(),
+                    path: String::new(),
+                    before: transform_json(&edit.before),
+                    after: transform_json(&edit.after),
+                })
+            })
+            .collect();
+        // Un trascinamento su più entità si annulla in un passo solo.
+        match edits.len() {
+            0 => {}
+            1 => self.undo.record(edits.into_iter().next().expect("uno")),
+            _ => self.undo.record(Command::Batch {
+                label: tr("Gizmo transform").to_string(),
+                commands: edits,
+            }),
         }
         if self.world_revision != Some(poll.world_revision) {
             self.world_revision = Some(poll.world_revision);
             self.refresh_entities(cx);
         }
-        if self.gizmo_mode != poll.gizmo_mode || self.paused != poll.paused {
+        if self.gizmo_mode != poll.gizmo_mode
+            || self.paused != poll.paused
+            || self.playing != poll.playing
+            || self.snap != poll.snap
+            || self.view_mode != poll.view_mode
+        {
             self.gizmo_mode = poll.gizmo_mode;
             self.paused = poll.paused;
+            self.playing = poll.playing;
+            self.snap = poll.snap;
+            self.view_mode = poll.view_mode;
             changed = true;
         }
         if changed {
@@ -440,21 +503,9 @@ impl Session {
         .detach();
     }
 
-    /// Selezione decisa nell'editor (outliner), comunicata anche al runtime
-    /// perché disegni il gizmo.
-    pub fn select(&mut self, entity: Option<u64>, cx: &mut Context<Self>) {
-        if self.selected == entity {
-            return;
-        }
-        self.selected = entity;
-        self.details = None;
-        self.refresh_details(cx);
-        self.run_brp("Selection", cx, move |client| client.select(entity), |_, _, _| {});
-        cx.notify();
-    }
 
     /// Esegue una chiamata BRP in background e, se riesce, `then` sul thread UI.
-    fn run_brp<R: Send + 'static>(
+    pub(crate) fn run_brp<R: Send + 'static>(
         &mut self,
         what: &'static str,
         cx: &mut Context<Self>,
@@ -495,37 +546,11 @@ impl Session {
             cx,
             move |client| client.write_field(entity, &component, &path, value),
             move |this, (), cx| {
-                this.undo.record(edit);
+                this.undo.record(Command::Write(edit));
                 this.refresh_details(cx);
                 cx.notify();
             },
         );
-    }
-
-    pub fn undo(&mut self, cx: &mut Context<Self>) {
-        if let Some((label, write)) = self.undo.undo() {
-            self.apply_history(trf("Undo: {label}", &[("label", &label)]), write, cx);
-        }
-    }
-
-    pub fn redo(&mut self, cx: &mut Context<Self>) {
-        if let Some((label, write)) = self.undo.redo() {
-            self.apply_history(trf("Redo: {label}", &[("label", &label)]), write, cx);
-        }
-    }
-
-    fn apply_history(&mut self, label: String, write: Write, cx: &mut Context<Self>) {
-        self.log.editor(Level::Info, label);
-        self.run_brp(
-            "Undo/Redo",
-            cx,
-            move |client| client.write_field(write.entity, &write.component, &write.path, write.value),
-            |this, (), cx| {
-                this.refresh_details(cx);
-                cx.notify();
-            },
-        );
-        cx.notify();
     }
 
     pub fn set_paused(&mut self, paused: bool, cx: &mut Context<Self>) {
@@ -570,10 +595,7 @@ impl Session {
                 this.log.editor(Level::Info, trf("Scene loaded from {path} ({count} entities)", &[("path", &path.display()), ("count", &loaded.entities)]));
                 this.scene_path = Some(path);
                 // Le entità di prima non esistono più.
-                this.undo.clear();
-                this.selected = None;
-                this.details = None;
-                this.refresh_entities(cx);
+                this.forget_world(cx);
                 cx.notify();
             },
         );
@@ -608,4 +630,454 @@ fn transform_json(transform: &TransformData) -> Value {
         "rotation": transform.rotation,
         "scale": transform.scale,
     })
+}
+
+/// Operazioni di editing: selezione multipla, Play-In-Editor, entità e
+/// componenti, con il loro annulla.
+impl Session {
+    /// Seleziona una sola entità (o nessuna).
+    pub fn select(&mut self, entity: Option<u64>, cx: &mut Context<Self>) {
+        self.set_selection(entity.into_iter().collect(), cx);
+    }
+
+    /// La selezione decisa nell'editor; l'ultima è la principale. Il runtime
+    /// la riceve per disegnare il gizmo.
+    pub fn set_selection(&mut self, selection: Vec<u64>, cx: &mut Context<Self>) {
+        let mut unique: Vec<u64> = Vec::with_capacity(selection.len());
+        for entity in selection {
+            unique.retain(|existing| *existing != entity);
+            unique.push(entity);
+        }
+        if self.selection == unique {
+            return;
+        }
+        self.selection = unique.clone();
+        let primary = unique.last().copied();
+        if self.selected != primary {
+            self.selected = primary;
+            self.details = None;
+            self.refresh_details(cx);
+        }
+        self.run_brp("Selection", cx, move |client| client.select_many(&unique), |_, _, _| {});
+        cx.notify();
+    }
+
+    /// Ctrl+click: aggiunge o toglie un'entità dalla selezione.
+    pub fn toggle_selection(&mut self, entity: u64, cx: &mut Context<Self>) {
+        let mut selection = self.selection.clone();
+        if selection.contains(&entity) {
+            selection.retain(|selected| *selected != entity);
+        } else {
+            selection.push(entity);
+        }
+        self.set_selection(selection, cx);
+    }
+
+    // ---- Play-In-Editor ---------------------------------------------------
+
+    pub fn play(&mut self, cx: &mut Context<Self>) {
+        if self.playing {
+            return;
+        }
+        self.run_brp("Play", cx, |client| client.play_start(), |this, (), cx| {
+            this.playing = true;
+            this.paused = false;
+            this.log.editor(Level::Info, tr("Play in editor started").to_string());
+            cx.notify();
+        });
+    }
+
+    pub fn stop(&mut self, cx: &mut Context<Self>) {
+        if !self.playing {
+            return;
+        }
+        self.run_brp("Stop", cx, |client| client.play_stop(), |this, (), cx| {
+            this.playing = false;
+            this.paused = true;
+            this.forget_world(cx);
+            this.log.editor(Level::Info, tr("Play in editor stopped: the scene is back as it was").to_string());
+            cx.notify();
+        });
+    }
+
+    /// Le entità di prima non esistono più (Play, Stop, scena caricata).
+    fn forget_world(&mut self, cx: &mut Context<Self>) {
+        self.undo.clear();
+        self.selection.clear();
+        self.selected = None;
+        self.details = None;
+        self.refresh_entities(cx);
+    }
+
+    // ---- Entità -------------------------------------------------------------
+
+    pub fn create_entity(&mut self, kind: EntityKind, parent: Option<u64>, cx: &mut Context<Self>) {
+        let label = trf("Add {kind}", &[("kind", &tr(kind.label()))]);
+        self.run_brp(
+            "Add",
+            cx,
+            move |client| {
+                let id = client.create_entity(kind, parent)?;
+                let group = client.serialize_entities(&[id])?;
+                Ok((id, group))
+            },
+            move |this, (id, group), cx| {
+                this.undo.record(Command::Spawned {
+                    label,
+                    group: Group { data: group.data, roots: group.roots },
+                    created: vec![id],
+                });
+                this.refresh_entities(cx);
+                this.set_selection(vec![id], cx);
+            },
+        );
+    }
+
+    pub fn duplicate(&mut self, entities: Vec<u64>, cx: &mut Context<Self>) {
+        if entities.is_empty() {
+            return;
+        }
+        self.run_brp(
+            "Duplicate",
+            cx,
+            move |client| {
+                let group = client.serialize_entities(&entities)?;
+                let spawned = client.spawn_entities(&SpawnEntities {
+                    data: group.data.clone(),
+                    roots: group.roots.clone(),
+                    offset: None,
+                })?;
+                Ok((group, spawned))
+            },
+            |this, (group, spawned), cx| {
+                let created: Vec<u64> = spawned.roots.iter().map(|(_, new)| *new).collect();
+                this.undo.record(Command::Spawned {
+                    label: tr("Duplicate").to_string(),
+                    group: Group { data: group.data, roots: group.roots },
+                    created: created.clone(),
+                });
+                this.refresh_entities(cx);
+                this.set_selection(created, cx);
+            },
+        );
+    }
+
+    pub fn delete(&mut self, entities: Vec<u64>, cx: &mut Context<Self>) {
+        if entities.is_empty() {
+            return;
+        }
+        self.run_brp(
+            "Delete",
+            cx,
+            move |client| client.despawn_entities(&entities),
+            |this, group, cx| {
+                this.undo.record(Command::Despawned {
+                    label: tr("Delete").to_string(),
+                    group: Group { data: group.data, roots: group.roots },
+                    alive: Vec::new(),
+                });
+                this.set_selection(Vec::new(), cx);
+                this.refresh_entities(cx);
+            },
+        );
+    }
+
+    pub fn copy(&mut self, entities: Vec<u64>, cx: &mut Context<Self>) {
+        if entities.is_empty() {
+            return;
+        }
+        self.run_brp("Copy", cx, move |client| client.serialize_entities(&entities), |this, group, cx| {
+            this.log.editor(Level::Info, trf("Copied {count} entities", &[("count", &group.roots.len())]));
+            this.clipboard = Some(group);
+            cx.notify();
+        });
+    }
+
+    /// Incolla le entità copiate sotto lo stesso genitore degli originali
+    /// (se esiste ancora), nella stessa posizione, come Unreal.
+    pub fn paste(&mut self, cx: &mut Context<Self>) {
+        let Some(group) = self.clipboard.clone() else {
+            return;
+        };
+        self.run_brp(
+            "Paste",
+            cx,
+            move |client| {
+                let spawned = client.spawn_entities(&SpawnEntities {
+                    data: group.data.clone(),
+                    roots: group.roots.clone(),
+                    offset: None,
+                })?;
+                Ok((group, spawned))
+            },
+            |this, (group, spawned), cx| {
+                let created: Vec<u64> = spawned.roots.iter().map(|(_, new)| *new).collect();
+                this.undo.record(Command::Spawned {
+                    label: tr("Paste").to_string(),
+                    group: Group { data: group.data, roots: group.roots },
+                    created: created.clone(),
+                });
+                this.refresh_entities(cx);
+                this.set_selection(created, cx);
+            },
+        );
+    }
+
+    pub fn rename(&mut self, entity: u64, name: String, cx: &mut Context<Self>) {
+        let before = self.entities.iter().find(|row| row.id == entity).and_then(|row| row.name.clone());
+        if before.as_deref() == Some(name.as_str()) || name.trim().is_empty() {
+            return;
+        }
+        self.edit_field(
+            Edit {
+                label: tr("Rename").to_string(),
+                entity,
+                component: brp::NAME.into(),
+                path: String::new(),
+                before: before.map(Value::String).unwrap_or(Value::Null),
+                after: Value::String(name),
+            },
+            cx,
+        );
+    }
+
+    /// Cambia genitore (o rende radici con `None`) mantenendo la posizione nel mondo.
+    pub fn reparent(&mut self, entities: Vec<u64>, parent: Option<u64>, cx: &mut Context<Self>) {
+        let before: std::collections::HashMap<u64, Option<u64>> = self
+            .entities
+            .iter()
+            .filter(|row| entities.contains(&row.id))
+            .map(|row| (row.id, row.parent))
+            .collect();
+        self.run_brp(
+            "Reparent",
+            cx,
+            move |client| client.reparent(&entities, parent),
+            move |this, changed, cx| {
+                let previous = changed.iter().map(|entity| before.get(entity).copied().flatten()).collect();
+                this.undo.record(Command::Reparent {
+                    label: tr("Change Parent").to_string(),
+                    entities: changed,
+                    before: previous,
+                    after: parent,
+                });
+                this.refresh_entities(cx);
+            },
+        );
+    }
+
+    // ---- Componenti ---------------------------------------------------------
+
+    pub fn add_component(&mut self, entity: u64, component: String, cx: &mut Context<Self>) {
+        let type_path = component.clone();
+        self.run_brp(
+            "Add Component",
+            cx,
+            move |client| client.add_default_component(entity, &type_path),
+            move |this, value, cx| {
+                this.undo.record(Command::AddComponent { entity, component, value });
+                this.refresh_details(cx);
+                this.refresh_entities(cx);
+            },
+        );
+    }
+
+    pub fn remove_component(&mut self, entity: u64, component: String, cx: &mut Context<Self>) {
+        // Il valore per l'annulla: quello mostrato ora dal pannello Details.
+        let value = self
+            .details
+            .as_ref()
+            .filter(|details| details.entity == entity)
+            .and_then(|details| details.components.values.iter().find(|(name, _)| *name == component))
+            .map(|(_, value)| value.clone());
+        let Some(value) = value else {
+            self.log.editor(Level::Warn, trf("{component} cannot be removed: its value is not readable", &[("component", &component)]));
+            cx.notify();
+            return;
+        };
+        let type_path = component.clone();
+        self.run_brp(
+            "Remove Component",
+            cx,
+            move |client| client.remove_component(entity, &type_path),
+            move |this, (), cx| {
+                this.undo.record(Command::RemoveComponent { entity, component, value });
+                this.refresh_details(cx);
+                this.refresh_entities(cx);
+            },
+        );
+    }
+
+    // ---- Viewport -----------------------------------------------------------
+
+    pub fn set_snap(&mut self, snap: Snap, cx: &mut Context<Self>) {
+        self.snap = snap;
+        self.run_brp("Snap", cx, move |client| client.set_snap(snap), |_, _, _| {});
+        cx.notify();
+    }
+
+    pub fn set_view_mode(&mut self, mode: ViewMode, cx: &mut Context<Self>) {
+        self.view_mode = mode;
+        self.run_brp("View Mode", cx, move |client| client.set_view_mode(mode), |_, _, _| {});
+        cx.notify();
+    }
+
+    fn refresh_stats(&mut self, cx: &mut Context<Self>) {
+        self.last_stats = Instant::now();
+        let Some(client) = self.client.clone() else { return };
+        let generation = self.generation;
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_executor().spawn(async move { client.stats() }).await;
+            this.update(cx, |this, cx| {
+                if this.generation == generation
+                    && let Ok(stats) = result
+                {
+                    this.stats = Some(stats);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    // ---- Annulla / ripeti ---------------------------------------------------
+
+    pub fn undo(&mut self, cx: &mut Context<Self>) {
+        if let Some(command) = self.undo.begin_undo() {
+            self.run_history(command, true, cx);
+        }
+    }
+
+    pub fn redo(&mut self, cx: &mut Context<Self>) {
+        if let Some(command) = self.undo.begin_redo() {
+            self.run_history(command, false, cx);
+        }
+    }
+
+    fn run_history(&mut self, command: Command, undo: bool, cx: &mut Context<Self>) {
+        let label = command.label();
+        let message = if undo {
+            trf("Undo: {label}", &[("label", &label)])
+        } else {
+            trf("Redo: {label}", &[("label", &label)])
+        };
+        self.log.editor(Level::Info, message);
+        let Some(client) = self.client.clone() else {
+            self.undo.abort(command, undo);
+            return;
+        };
+        let generation = self.generation;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let mut command = command;
+                    let mut remap = HashMap::new();
+                    let outcome = execute(&client, &mut command, undo, &mut remap);
+                    (command, remap, outcome)
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                if this.generation != generation {
+                    return;
+                }
+                let (command, remap, outcome) = result;
+                match outcome {
+                    Ok(()) => {
+                        if undo {
+                            this.undo.finish_undo(command);
+                        } else {
+                            this.undo.finish_redo(command);
+                        }
+                        this.undo.remap(&remap);
+                    }
+                    Err(err) => {
+                        this.log.editor(Level::Error, trf("Undo/Redo failed: {error}", &[("error", &format!("{err:#}"))]));
+                        this.undo.abort(command, undo);
+                    }
+                }
+                this.refresh_entities(cx);
+                this.refresh_details(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+}
+
+/// Esegue (in background) l'annulla o il ripeti di un comando, aggiornandolo
+/// con gli id nuovi delle entità ricreate e raccogliendo la corrispondenza
+/// vecchio → nuovo in `remap`.
+fn execute(client: &BrpClient, command: &mut Command, undo: bool, remap: &mut HashMap<u64, u64>) -> Result<()> {
+    match command {
+        Command::Write(edit) => {
+            let value = if undo { edit.before.clone() } else { edit.after.clone() };
+            client.write_field(edit.entity, &edit.component, &edit.path, value)
+        }
+        Command::Batch { commands, .. } => {
+            if undo {
+                commands.iter_mut().rev().try_for_each(|command| execute(client, command, undo, remap))
+            } else {
+                commands.iter_mut().try_for_each(|command| execute(client, command, undo, remap))
+            }
+        }
+        Command::Spawned { group, created, .. } => {
+            if undo {
+                let removed = client.despawn_entities(created)?;
+                *group = Group { data: removed.data, roots: removed.roots };
+                created.clear();
+            } else {
+                let spawned = client.spawn_entities(&SpawnEntities {
+                    data: group.data.clone(),
+                    roots: group.roots.clone(),
+                    offset: None,
+                })?;
+                *created = spawned.roots.iter().map(|(_, new)| *new).collect();
+                remap.extend(spawned.all);
+            }
+            Ok(())
+        }
+        Command::Despawned { group, alive, .. } => {
+            if undo {
+                let spawned = client.spawn_entities(&SpawnEntities {
+                    data: group.data.clone(),
+                    roots: group.roots.clone(),
+                    offset: None,
+                })?;
+                *alive = spawned.roots.iter().map(|(_, new)| *new).collect();
+                remap.extend(spawned.all);
+            } else {
+                let removed = client.despawn_entities(alive)?;
+                *group = Group { data: removed.data, roots: removed.roots };
+                alive.clear();
+            }
+            Ok(())
+        }
+        Command::Reparent { entities, before, after, .. } => {
+            if undo {
+                for (entity, parent) in entities.iter().zip(before.iter()) {
+                    client.reparent(&[*entity], *parent)?;
+                }
+            } else {
+                client.reparent(entities, *after)?;
+            }
+            Ok(())
+        }
+        Command::AddComponent { entity, component, value } => {
+            if undo {
+                client.remove_component(*entity, component)
+            } else {
+                client.insert_component(*entity, component, value.clone())
+            }
+        }
+        Command::RemoveComponent { entity, component, value } => {
+            if undo {
+                client.insert_component(*entity, component, value.clone())
+            } else {
+                client.remove_component(*entity, component)
+            }
+        }
+    }
 }
