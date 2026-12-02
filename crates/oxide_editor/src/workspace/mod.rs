@@ -140,6 +140,7 @@ impl Workspace {
         workspace.update(cx, |workspace, cx| {
             workspace.add_asset_panels_once(cx);
             workspace.add_render_panels_once(cx);
+            workspace.add_audio_panel_once(cx);
             workspace.add_particles_panel_once(cx);
         });
         main
@@ -406,6 +407,29 @@ impl Workspace {
             }
         }
         crate::settings::update(cx, |settings| settings.render_panels_added = true);
+    }
+
+    /// Audio Mixer, una volta sola, come scheda accanto al Content Browser
+    /// (come `add_render_panels_once`).
+    pub fn add_audio_panel_once(&mut self, cx: &mut Context<Self>) {
+        if crate::settings::Settings::global(cx).audio_panel_added {
+            return;
+        }
+        if self.locate(PanelKind::AudioMixer, cx).is_none()
+            && let Some(main) = self.main_entry().cloned()
+        {
+            let id = Panels::id(PanelKind::AudioMixer, cx);
+            let neighbour = Panels::id(PanelKind::ContentBrowser, cx);
+            let _ = main.handle.update(cx, |_, window, cx| {
+                main.area.update(cx, |area, cx| {
+                    area.add_panel_view(Panels::handle(PanelKind::AudioMixer, cx), DockPlacement::Center, None, window, cx);
+                    if let Some(node) = find_group(area, neighbour) {
+                        area.move_panel(id, InsertTarget::Tabs { node, ix: None, activate: false }, window, cx);
+                    }
+                });
+            });
+        }
+        crate::settings::update(cx, |settings| settings.audio_panel_added = true);
     }
 
     /// Particles, una volta sola, come scheda accanto a Details.
@@ -932,16 +956,20 @@ fn keep_on_screen(bounds: Bounds<Pixels>) -> Bounds<Pixels> {
 /// l'Output Log sotto, Outliner e Details a destra.
 fn default_layout(cx: &App) -> DockLayout {
     let tabs = |kind: PanelKind| DockLayout::tabs().panel_view(Panels::handle(kind, cx), cx);
-    let pair = |first: PanelKind, second: PanelKind| {
-        DockLayout::tabs().panel_view(Panels::handle(first, cx), cx).panel_view(Panels::handle(second, cx), cx).active_index(0)
-    };
-    // Come Unreal: Content Browser sotto il viewport (con l'Output Log in una
-    // scheda accanto), Import Settings accanto a Details.
+    // Come Unreal: Content Browser sotto il viewport (con l'Output Log e
+    // l'Audio Mixer in schede accanto), Import Settings accanto a Details.
     DockLayout::h_split()
         .child(
             DockLayout::v_split()
                 .child(tabs(PanelKind::Viewport), None)
-                .child(pair(PanelKind::ContentBrowser, PanelKind::OutputLog), Some(px(280.))),
+                .child(
+                    DockLayout::tabs()
+                        .panel_view(Panels::handle(PanelKind::ContentBrowser, cx), cx)
+                        .panel_view(Panels::handle(PanelKind::OutputLog, cx), cx)
+                        .panel_view(Panels::handle(PanelKind::AudioMixer, cx), cx)
+                        .active_index(0),
+                    Some(px(280.)),
+                ),
             None,
         )
         .child(

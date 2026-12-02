@@ -24,6 +24,7 @@ mod picking;
 mod view;
 
 pub use camera::EditorCamera;
+pub use gizmo::EditorGizmos;
 
 /// Entità dell'editor (camera, aiuti visivi): l'outliner non le mostra e le
 /// scene non le salvano.

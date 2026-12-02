@@ -16,6 +16,11 @@ pub enum AssetKind {
     /// Shader WESL o WGSL (materiali custom): copiato così com'è, e ricaricato
     /// a caldo dal gioco quando cambia.
     Shader,
+    /// Suono (OGG Vorbis, WAV, FLAC, MP3): copiato così com'è; il gioco lo
+    /// decodifica al caricamento (clip brevi) o in streaming (musica).
+    Audio,
+    /// Configurazione del mixer audio (`.oxmixer`, RON): bus, volumi, effetti.
+    AudioMixer,
     /// Effetto di particelle (`.oxfx`, RON): copiato così com'è, ricaricato a
     /// caldo dal gioco quando cambia.
     Effect,
@@ -31,6 +36,8 @@ impl AssetKind {
             "png" | "jpg" | "jpeg" => Self::Texture,
             "hdr" | "exr" | "ktx2" => Self::HdrTexture,
             "wesl" | "wgsl" => Self::Shader,
+            "ogg" | "wav" | "flac" | "mp3" => Self::Audio,
+            "oxmixer" => Self::AudioMixer,
             "oxfx" => Self::Effect,
             _ => return None,
         })

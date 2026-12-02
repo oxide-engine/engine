@@ -124,6 +124,12 @@ pub fn create(world: &mut World, kind: EntityKind, parent: Option<Entity>) -> En
             #[cfg(feature = "render")]
             entity.insert((oxide_render::decals::Decal::default(), transform.with_scale(Vec3::new(2.0, 1.0, 2.0))));
         }
+        // Senza clip: si sceglie nell'inspector (o si trascina un suono dal
+        // Content Browser, che crea l'emitter già con la clip).
+        EntityKind::AudioEmitter => {
+            #[cfg(feature = "audio")]
+            entity.insert(oxide_audio::AudioEmitter::default());
+        }
         EntityKind::ParticleEffect => {
             #[cfg(feature = "render")]
             entity.insert(oxide_render::vfx::ParticleEffect::default());

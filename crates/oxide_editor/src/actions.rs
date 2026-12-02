@@ -50,6 +50,7 @@ actions!(
         AddFogVolume,
         AddReflectionProbe,
         AddDecal,
+        AddAudioEmitter,
         AddParticleEffect,
         GizmoTranslate,
         GizmoRotate,
@@ -115,6 +116,7 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("add.fog_volume", "Add Fog Volume", "Add", None, AddFogVolume),
     command!("add.reflection_probe", "Add Reflection Probe", "Add", None, AddReflectionProbe),
     command!("add.decal", "Add Decal", "Add", None, AddDecal),
+    command!("add.audio_emitter", "Add Audio Emitter", "Add", None, AddAudioEmitter),
     command!("add.particle_effect", "Add Particle Effect", "Add", None, AddParticleEffect),
     command!("play.toggle", "Play / Pause", "Play", Some("alt-p"), TogglePlay),
     command!("play.stop", "Stop", "Play", Some("shift-escape"), Stop),
@@ -311,6 +313,7 @@ fn register_add(kind: EntityKind, cx: &mut App) {
         EntityKind::FogVolume => cx.on_action(move |_: &AddFogVolume, cx| create(cx)),
         EntityKind::ReflectionProbe => cx.on_action(move |_: &AddReflectionProbe, cx| create(cx)),
         EntityKind::Decal => cx.on_action(move |_: &AddDecal, cx| create(cx)),
+        EntityKind::AudioEmitter => cx.on_action(move |_: &AddAudioEmitter, cx| create(cx)),
         EntityKind::ParticleEffect => cx.on_action(move |_: &AddParticleEffect, cx| create(cx)),
     };
 }

@@ -13,6 +13,7 @@
 
 mod actions;
 mod brp;
+mod audio_preview;
 mod cli;
 mod control;
 mod control_assets;

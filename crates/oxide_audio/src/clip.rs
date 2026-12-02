@@ -1,0 +1,136 @@
+//! Le clip audio: `.ogg`, `.wav`, `.flac`, `.mp3` del Content.
+//!
+//! Il loader gira nei thread degli asset di Bevy: i suoni brevi si decodificano
+//! lì una volta per tutte (poi suonarli costa solo copiare un `Arc`), quelli
+//! lunghi (musica) restano compressi in memoria e si decodificano in streaming
+//! nel thread di decodifica di kira mentre suonano.
+
+use std::io::Cursor;
+use std::sync::Arc;
+use std::time::Duration;
+
+use bevy::asset::io::Reader;
+use bevy::asset::{AssetLoader, LoadContext};
+use bevy::prelude::*;
+use kira::sound::FromFileError;
+use kira::sound::static_sound::StaticSoundData;
+use kira::sound::streaming::StreamingSoundData;
+
+/// Oltre questa dimensione (compressa) la clip suona in streaming.
+pub const STREAM_ABOVE_BYTES: usize = 1 << 20;
+
+/// Estensioni delle clip (le stesse di `AssetKind::Audio`).
+pub const EXTENSIONS: &[&str] = &["ogg", "wav", "flac", "mp3"];
+
+#[derive(Asset, TypePath, Clone)]
+pub struct AudioClip {
+    pub(crate) data: ClipData,
+    pub duration: Duration,
+    pub sample_rate: u32,
+    pub channels: u16,
+}
+
+#[derive(Clone)]
+pub(crate) enum ClipData {
+    Static(StaticSoundData),
+    Streaming(Arc<[u8]>),
+}
+
+impl AudioClip {
+    pub fn is_streaming(&self) -> bool {
+        matches!(self.data, ClipData::Streaming(_))
+    }
+
+    /// Decodifica una clip da memoria (lo stesso lavoro del loader).
+    pub fn from_bytes(bytes: Vec<u8>) -> Result<Self, FromFileError> {
+        let bytes: Arc<[u8]> = bytes.into();
+        if bytes.len() > STREAM_ABOVE_BYTES {
+            let probe = StreamingSoundData::from_cursor(Cursor::new(bytes.clone()))?;
+            Ok(Self { duration: probe.duration(), sample_rate: 0, channels: 2, data: ClipData::Streaming(bytes) })
+        } else {
+            let data = StaticSoundData::from_cursor(Cursor::new(bytes))?;
+            Ok(Self { duration: data.duration(), sample_rate: data.sample_rate, channels: 2, data: ClipData::Static(data) })
+        }
+    }
+
+    /// Una clip generata (test, suoni procedurali): campioni stereo.
+    pub fn from_frames(sample_rate: u32, frames: Vec<kira::Frame>) -> Self {
+        let data = StaticSoundData {
+            sample_rate,
+            frames: frames.into(),
+            settings: Default::default(),
+            slice: None,
+        };
+        Self { duration: data.duration(), sample_rate, channels: 2, data: ClipData::Static(data) }
+    }
+}
+
+#[derive(Default, TypePath)]
+pub struct AudioClipLoader;
+
+#[derive(Debug)]
+pub struct ClipLoadError(pub String);
+
+impl std::fmt::Display for ClipLoadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ClipLoadError {}
+
+impl AssetLoader for AudioClipLoader {
+    type Asset = AudioClip;
+    type Settings = ();
+    type Error = ClipLoadError;
+
+    async fn load(&self, reader: &mut dyn Reader, _: &(), _: &mut LoadContext<'_>) -> Result<AudioClip, Self::Error> {
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes).await.map_err(|err| ClipLoadError(err.to_string()))?;
+        AudioClip::from_bytes(bytes).map_err(|err| ClipLoadError(format!("cannot decode audio: {err}")))
+    }
+
+    fn extensions(&self) -> &[&str] {
+        EXTENSIONS
+    }
+}
+
+/// Un WAV PCM 16 bit stereo in memoria: per i test e per i suoni generati
+/// del template.
+pub fn encode_wav(sample_rate: u32, frames: &[kira::Frame]) -> Vec<u8> {
+    let data_len = (frames.len() * 4) as u32;
+    let mut out = Vec::with_capacity(44 + data_len as usize);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + data_len).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    out.extend_from_slice(&2u16.to_le_bytes()); // canali
+    out.extend_from_slice(&sample_rate.to_le_bytes());
+    out.extend_from_slice(&(sample_rate * 4).to_le_bytes());
+    out.extend_from_slice(&4u16.to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data_len.to_le_bytes());
+    for frame in frames {
+        for sample in [frame.left, frame.right] {
+            out.extend_from_slice(&((sample.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wav_decodes() {
+        let frames: Vec<kira::Frame> =
+            (0..4800).map(|i| { let s = (i as f32 * 0.05).sin() * 0.5; kira::Frame { left: s, right: s } }).collect();
+        let clip = AudioClip::from_bytes(encode_wav(48_000, &frames)).unwrap();
+        assert!(!clip.is_streaming());
+        assert_eq!(clip.sample_rate, 48_000);
+        assert!((clip.duration.as_secs_f32() - 0.1).abs() < 0.001);
+    }
+}

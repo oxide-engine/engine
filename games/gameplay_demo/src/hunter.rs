@@ -169,6 +169,8 @@ pub fn hunter_bundle(hunter: Hunter) -> impl Bundle {
         NavAgent { speed: hunter.patrol_speed, arrive_distance: 0.35, ..default() },
         BehaviorTreeRunner::new("hunter"),
         Saveable::default(),
+        // Il ronzio spaziale: lo si sente avvicinarsi (e passare, col doppler).
+        crate::sounds::hunter_hum(),
         hunter,
     )
 }
