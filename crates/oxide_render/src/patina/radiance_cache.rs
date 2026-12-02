@@ -23,7 +23,10 @@ use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 use bytemuck::{Pod, Zeroable};
 
 use super::core::units;
+use super::hardware_rt::HardwareRtStatus;
 use super::lighting::PatinaLights;
+use crate::visualize::ActiveVisualization;
+use bevy::solari::scene::RaytracingSceneBindings;
 use super::sdf_gpu::SdfGpu;
 use super::settings::{Patina, PatinaSettings};
 
@@ -49,6 +52,8 @@ const MAX_HIT_ANGLE: f32 = 0.2;
 
 const FLAG_RESET: u32 = 1;
 const FLAG_ENABLED: u32 = 2;
+/// I probe si tracciano con le ray query (F7).
+const FLAG_HARDWARE: u32 = 4;
 
 const TEXELS: u32 = GRID * GRID * GRID * CLIPMAPS as u32;
 
@@ -112,6 +117,8 @@ pub struct RadianceCachePipelines {
     emit: CachedComputePipelineId,
     finalize: CachedComputePipelineId,
     trace: CachedComputePipelineId,
+    /// Variante con le ray query (F7).
+    trace_hw: Option<CachedComputePipelineId>,
     filter: CachedComputePipelineId,
     border: CachedComputePipelineId,
     sampler: Sampler,
@@ -170,6 +177,7 @@ pub(super) fn init_radiance_cache(
     asset_server: Res<AssetServer>,
     pipeline_cache: Res<PipelineCache>,
     sdf: Res<SdfGpu>,
+    raytracing: Option<Res<RaytracingSceneBindings>>,
 ) {
     let storage = || storage_buffer_sized(false, None);
     let read = || storage_buffer_read_only_sized(false, None);
@@ -236,15 +244,18 @@ pub(super) fn init_radiance_cache(
         ),
     );
     let shader = load_embedded_asset!(asset_server.as_ref(), "shaders/radiance_cache.wesl");
-    let pipeline = |layout: Vec<BindGroupLayoutDescriptor>, entry: &'static str, def: &'static str| {
+    let pipeline_with = |layout: Vec<BindGroupLayoutDescriptor>, entry: &'static str, defs: Vec<&'static str>| {
         pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
             label: Some(format!("patina_radiance_cache_{entry}").into()),
             layout,
             shader: shader.clone(),
-            shader_defs: vec![def.into()],
+            shader_defs: defs.into_iter().map(Into::into).collect(),
             entry_point: Some(entry.into()),
             ..default()
         })
+    };
+    let pipeline = |layout: Vec<BindGroupLayoutDescriptor>, entry: &'static str, def: &'static str| {
+        pipeline_with(layout, entry, vec![def])
     };
     let update = |entry| pipeline(vec![update_layout.clone()], entry, "PASS_UPDATE");
     let trace = pipeline(
@@ -252,6 +263,20 @@ pub(super) fn init_radiance_cache(
         "trace",
         "PASS_TRACE",
     );
+    let trace_hw = raytracing.as_ref().map(|raytracing| {
+        pipeline_with(
+            vec![
+                trace_layout.clone(),
+                sdf.scene_layout.clone(),
+                sdf.global_layout.clone(),
+                sdf.cull_layout.clone(),
+                lookup_layout.clone(),
+                raytracing.bind_group_layout.clone(),
+            ],
+            "trace",
+            vec!["PASS_TRACE", "HARDWARE_RT"],
+        )
+    });
     let filter = pipeline(vec![filter_layout.clone()], "filter_probe", "PASS_FILTER");
     let border = pipeline(vec![border_layout.clone()], "border", "PASS_BORDER");
 
@@ -289,6 +314,7 @@ pub(super) fn init_radiance_cache(
         filter_layout,
         border_layout,
         trace,
+        trace_hw,
         filter,
         border,
         sampler,
@@ -381,12 +407,17 @@ fn prepare_radiance_cache(
     queue: Res<RenderQueue>,
     lights: Option<Res<PatinaLights>>,
     settings: Option<Res<PatinaSettings>>,
+    hardware: Option<Res<HardwareRtStatus>>,
+    active: Option<Res<ActiveVisualization>>,
     mut views: Query<(Entity, &ExtractedView, &Patina, Option<&mut RadianceCache>)>,
 ) {
     let pre_exposure = settings.as_ref().map(|s| s.cached_lighting_pre_exposure()).unwrap_or(1.0 / 16.0);
     let enabled = settings.as_ref().is_none_or(|s| s.radiance_cache);
     let trace_scale = settings.as_ref().map(|s| s.trace_distance_scale).unwrap_or(1.0);
     let key = lighting_key(lights.as_deref(), pre_exposure);
+    // Le ray query servono anche la TLAS e la pipeline: se mancano al momento
+    // del dispatch, la variante senza RT ignora il flag.
+    let hardware_rt = hardware.as_ref().is_some_and(|h| h.mode(settings.as_deref(), active.and_then(|a| a.0)) == 1);
     for (entity, view, patina, cache) in &mut views {
         let Some(mut cache) = cache else {
             commands.entity(entity).insert(RadianceCache::new(&device));
@@ -403,7 +434,9 @@ fn prepare_radiance_cache(
         cache.previous = Some(clipmaps);
         let speed = patina.scene_lighting_update_speed.clamp(0.5, 4.0);
         let budget = if cache.reset { MAX_TRACES } else { (TRACE_BUDGET * speed) as u32 };
-        let flags = if cache.reset { FLAG_RESET } else { 0 } | if enabled { FLAG_ENABLED } else { 0 };
+        let flags = if cache.reset { FLAG_RESET } else { 0 }
+            | if enabled { FLAG_ENABLED } else { 0 }
+            | if hardware_rt { FLAG_HARDWARE } else { 0 };
         let params = GpuCacheParams {
             clipmaps: clipmaps.map(|c| c.to_array()),
             previous: previous.map(|c| c.to_array()),
@@ -503,6 +536,8 @@ impl RadianceCachePipelines {
         cache: &RadianceCache,
         scene: &BindGroup,
         global: &BindGroup,
+        // Ray query: cull grid, lookup e scena di Solari per i group 3, 4 e 5.
+        hardware: Option<(&BindGroup, &BindGroup, &BindGroup)>,
     ) -> bool {
         let get = |id| pipeline_cache.get_compute_pipeline(id);
         let (
@@ -552,10 +587,18 @@ impl RadianceCachePipelines {
         run(pass, emit, groups(MAX_PROBES));
         run(pass, finalize, 1);
 
-        pass.set_pipeline(trace);
         pass.set_bind_group(0, &update.trace, &[]);
         pass.set_bind_group(1, scene, &[]);
         pass.set_bind_group(2, global, &[]);
+        match (hardware, self.trace_hw.and_then(get)) {
+            (Some((cull, lookup, rt)), Some(trace_hw)) => {
+                pass.set_pipeline(trace_hw);
+                pass.set_bind_group(3, cull, &[]);
+                pass.set_bind_group(4, lookup, &[]);
+                pass.set_bind_group(5, rt, &[]);
+            }
+            _ => pass.set_pipeline(trace),
+        }
         pass.dispatch_workgroups_indirect(&cache.state, 0);
         pass.set_pipeline(filter);
         pass.set_bind_group(0, &update.filter, &[]);
