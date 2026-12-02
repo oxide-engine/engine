@@ -127,6 +127,31 @@ fn setup(
         ));
     }
 
+    // Superfici lucide per le riflessioni: un pavimento davanti alla Cornell
+    // box e una sfera cromata.
+    commands.spawn((
+        Name::new("Glossy Floor"),
+        Mesh3d(meshes.add(Cuboid::new(6.0, 0.02, 4.0))),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::srgb(0.12, 0.12, 0.13),
+            perceptual_roughness: 0.08,
+            reflectance: 0.6,
+            ..default()
+        })),
+        Transform::from_xyz(-8.0, 0.01, 1.5),
+    ));
+    commands.spawn((
+        Name::new("Chrome Sphere"),
+        Mesh3d(meshes.add(Sphere::new(0.8).mesh().uv(48, 24))),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::srgb(0.95, 0.95, 0.95),
+            metallic: 1.0,
+            perceptual_roughness: 0.12,
+            ..default()
+        })),
+        Transform::from_xyz(-4.5, 0.8, 1.0),
+    ));
+
     // Pannello emissivo isolato: deve illuminare il terreno intorno.
     commands.spawn((
         Name::new("Emissive Panel"),
