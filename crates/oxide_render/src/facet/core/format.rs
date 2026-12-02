@@ -23,7 +23,7 @@
 use bytemuck::{Pod, Zeroable};
 
 pub const MAGIC: [u8; 4] = *b"FCT1";
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 /// Dimensione massima di una pagina. Le pagine radice (quelle con i cluster
 /// radice del DAG) sono sempre residenti; le altre vanno e vengono.
@@ -165,6 +165,8 @@ pub struct MeshData {
     pub group_parent_groups: Vec<u32>,
     /// Pagine radice, nell'ordine di `pages` (le prime `root_pages`).
     pub root_page_data: Vec<Vec<u32>>,
+    /// Mesh di ripiego da un taglio del DAG (vedi [`super::fallback`]).
+    pub fallback: super::fallback::FallbackMesh,
 }
 
 impl MeshData {
@@ -302,6 +304,12 @@ impl FacetFile {
             for page in &mesh.root_page_data {
                 w.pod(page);
             }
+            let f = &mesh.fallback;
+            w.f32s(&[f.error]);
+            w.pod(&f.positions);
+            w.pod(&f.normals);
+            w.pod(&f.uvs);
+            w.pod(&f.indices);
         }
         w.0
     }
@@ -336,10 +344,23 @@ impl FacetFile {
                 group_parent_ranges: r.pod()?,
                 group_parent_groups: r.pod()?,
                 root_page_data: Vec::new(),
+                fallback: Default::default(),
             };
             let roots = r.u32()?;
             for _ in 0..roots {
                 mesh.root_page_data.push(r.pod()?);
+            }
+            mesh.fallback.error = f32::from_bits(r.u32()?);
+            mesh.fallback.positions = r.pod()?;
+            mesh.fallback.normals = r.pod()?;
+            mesh.fallback.uvs = r.pod()?;
+            mesh.fallback.indices = r.pod()?;
+            let vertices = mesh.fallback.positions.len();
+            if mesh.fallback.normals.len() != vertices
+                || mesh.fallback.uvs.len() != vertices
+                || mesh.fallback.indices.iter().any(|&i| i as usize >= vertices)
+            {
+                return Err(FormatError::Invalid("mesh di ripiego"));
             }
             validate_mesh(&mesh, streaming_bytes)?;
             meshes.push(mesh);

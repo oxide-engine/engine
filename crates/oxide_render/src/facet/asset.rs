@@ -23,6 +23,20 @@ impl FacetAsset {
         self.meshes.iter().position(|m| m.name == name).map(|i| i as u32)
     }
 
+    /// Mesh di ripiego della mesh `mesh` (taglio del DAG da al più ~1/16 dei
+    /// triangoli) come `Mesh` di Bevy: per ray tracing, campi di distanza,
+    /// cattura delle card della GI o collisioni approssimate.
+    pub fn fallback_mesh(&self, mesh: u32) -> Mesh {
+        use bevy::asset::RenderAssetUsages;
+        use bevy::mesh::{Indices, PrimitiveTopology};
+        let f = &self.meshes[mesh as usize].fallback;
+        Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, f.positions.clone())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, f.normals.clone())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, f.uvs.clone())
+            .with_inserted_indices(Indices::U32(f.indices.clone()))
+    }
+
     /// Parole di una pagina (radice o di streaming).
     pub fn page_words(&self, mesh: u32, page: u32) -> &[u32] {
         let m = &self.meshes[mesh as usize];
@@ -114,9 +128,11 @@ pub(crate) fn replace_gltf_meshes(
     asset_server: Res<AssetServer>,
     assets: Res<Assets<FacetAsset>>,
     mut pending: ResMut<PendingReplacements>,
+    mut meshes: ResMut<Assets<Mesh>>,
 ) {
     // `--facet-off`: mesh normali anche dove c'è Facet, per confrontare.
     let off = std::env::args().any(|a| a == "--facet-off");
+    let fallback = std::env::args().any(|a| a == "--facet-fallback");
     if let Some(sources) = sources.filter(|s| !s.0.is_empty() && !off) {
         for (entity, mesh) in &added {
             let Some(path) = mesh.0.path() else { continue };
@@ -140,7 +156,13 @@ pub(crate) fn replace_gltf_meshes(
                 if let Some(mesh) = asset.mesh_index(&label)
                     && let Ok(mut e) = commands.get_entity(entity)
                 {
-                    e.remove::<Mesh3d>().insert(FacetMesh3d { asset: handle, mesh });
+                    if fallback {
+                        // `--facet-fallback`: la mesh di ripiego al posto dell'originale,
+                        // per vederla (e confrontarla con Facet).
+                        e.insert(Mesh3d(meshes.add(asset.fallback_mesh(mesh))));
+                    } else {
+                        e.remove::<Mesh3d>().insert(FacetMesh3d { asset: handle, mesh });
+                    }
                 }
             }
             None if asset_server.load_state(&handle).is_failed() => {

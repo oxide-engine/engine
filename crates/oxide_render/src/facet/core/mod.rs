@@ -7,6 +7,7 @@ pub use glam;
 pub mod cut;
 pub mod dag;
 pub mod encode;
+pub mod fallback;
 pub mod format;
 pub mod hierarchy;
 pub mod math;
