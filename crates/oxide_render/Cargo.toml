@@ -29,5 +29,13 @@ name = "facet_probe"
 required-features = ["bevy"]
 
 [[example]]
+name = "facet_demo"
+required-features = ["bevy"]
+
+[[example]]
 name = "facet_motion"
+required-features = ["bevy"]
+
+[[example]]
+name = "facet_alpha"
 required-features = ["bevy"]

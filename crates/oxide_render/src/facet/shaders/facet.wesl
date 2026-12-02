@@ -12,6 +12,9 @@ import bevy_pbr::deferred::types::{
 import bevy_pbr::render::rgb9e5::vec3_to_rgb9e5_;
 import bevy_render::utils::octahedral_encode;
 
+// Le texture dell'alpha mask sono una binding array.
+enable wgpu_binding_array;
+
 struct Instance {
     world_from_local: mat4x4<f32>,
     local_from_world: mat4x4<f32>,
@@ -57,6 +60,27 @@ struct Immediates {
 @group(0) @binding(20) var<storage, read> first_args: array<u32>;
 
 var<immediate> immediates: Immediates;
+
+/// `GpuAlphaMaterial` in `material.rs`: il test dell'alpha mask nel raster.
+struct AlphaMaterial {
+    uv_x: vec2<f32>,
+    uv_y: vec2<f32>,
+    uv_offset: vec2<f32>,
+    /// Zero o negativa: materiale opaco.
+    cutoff: f32,
+    base_alpha: f32,
+    texture: u32,
+    _pad0: u32,
+    _pad1: u32,
+    _pad2: u32,
+}
+
+const NO_TEXTURE: u32 = 0xffffffffu;
+
+@group(1) @binding(30) var<storage, read> alpha_materials: array<AlphaMaterial>;
+/// Texture del colore dei materiali con alpha mask (`MAX_ALPHA_TEXTURES`).
+@group(1) @binding(31) var alpha_textures: binding_array<texture_2d<f32>, 256>;
+@group(1) @binding(32) var alpha_sampler: sampler;
 
 const PAGE_HEADER_WORDS: u32 = 4u;
 const CLUSTER_HEADER_WORDS: u32 = 32u;
@@ -109,6 +133,37 @@ fn decode_normal(page: u32, c: u32, vertex: u32) -> vec3<f32> {
     return octahedral_decode(vec2<f32>(f32(n & 0xffffu), f32(n >> 16u)) / 65535.0);
 }
 
+fn decode_uv(page: u32, c: u32, vertex: u32) -> vec2<f32> {
+    let t = pages[page + pages[c + 2u] + vertex * 2u + 1u];
+    let uv_min = vec2(bitcast<f32>(pages[c + 28u]), bitcast<f32>(pages[c + 29u]));
+    let uv_scale = vec2(bitcast<f32>(pages[c + 30u]), bitcast<f32>(pages[c + 31u]));
+    return uv_min + vec2(f32(t & 0xffffu), f32(t >> 16u)) / 65535.0 * uv_scale;
+}
+
+/// Colore per vertice (RGBA8 lineare); bianco se il cluster non ne ha.
+fn decode_color(page: u32, c: u32, vertex: u32) -> vec4<f32> {
+    let offset = pages[c + 23u];
+    if offset == 0u {
+        return vec4(1.0);
+    }
+    return unpack4x8unorm(pages[page + offset + vertex]);
+}
+
+/// Test dell'alpha mask con le derivate delle UV (raster hardware e ombre).
+fn alpha_visible_grad(material: u32, raw_uv: vec2<f32>, raw_ddx: vec2<f32>, raw_ddy: vec2<f32>, vertex_alpha: f32) -> bool {
+    let m = alpha_materials[material];
+    if m.cutoff <= 0.0 {
+        return true;
+    }
+    var alpha = m.base_alpha * vertex_alpha;
+    if m.texture != NO_TEXTURE {
+        let t = mat2x2<f32>(m.uv_x, m.uv_y);
+        let uv = t * raw_uv + m.uv_offset;
+        alpha *= textureSampleGrad(alpha_textures[m.texture], alpha_sampler, uv, t * raw_ddx, t * raw_ddy).a;
+    }
+    return alpha >= m.cutoff;
+}
+
 fn triangle_indices(page: u32, c: u32, triangle: u32) -> vec3<u32> {
     let packed = pages[page + pages[c + 3u] + triangle];
     return vec3<u32>(packed & 255u, (packed >> 8u) & 255u, (packed >> 16u) & 255u);
@@ -133,6 +188,10 @@ fn clear(@builtin(global_invocation_id) id: vec3<u32>) {
 struct RasterOutput {
     @builtin(position) position: vec4<f32>,
     @location(0) @interpolate(flat) packed_ids: u32,
+    /// Slot del materiale e, solo con alpha mask, UV e alpha del vertice.
+    @location(1) @interpolate(flat) material: u32,
+    @location(2) uv: vec2<f32>,
+    @location(3) alpha: f32,
 }
 
 @vertex
@@ -145,18 +204,41 @@ fn raster_vertex(@builtin(instance_index) instance_index: u32, @builtin(vertex_i
     let triangle = vertex / 3u;
     if triangle >= ((pages[c] >> 8u) & 255u) {
         let nan = bitcast<f32>(0x7fc00000u);
-        return RasterOutput(vec4(nan), 0u);
+        return RasterOutput(vec4(nan), 0u, 0u, vec2(0.0), 1.0);
     }
     let corner = triangle_indices(page, c, triangle)[vertex % 3u];
     let instance = instances[item.x];
     let local = decode_position(page, c, corner, meshes[instance.mesh].grid);
     let world = instance.world_from_local * vec4(local, 1.0);
-    return RasterOutput(view.clip_from_world * world, (index << 7u) | triangle);
+    let material = instance._pad0;
+    var uv = vec2(0.0);
+    var alpha = 1.0;
+    if alpha_materials[material].cutoff > 0.0 {
+        uv = decode_uv(page, c, corner);
+        alpha = decode_color(page, c, corner).a;
+    }
+    return RasterOutput(view.clip_from_world * world, (index << 7u) | triangle, material, uv, alpha);
 }
 
 @fragment
 fn raster_fragment(in: RasterOutput) {
+    // Derivate prima di ogni ramo (controllo di flusso uniforme).
+    let ddx = dpdx(in.uv);
+    let ddy = dpdy(in.uv);
+    if !alpha_visible_grad(in.material, in.uv, ddx, ddy, in.alpha) {
+        discard;
+    }
     write_pixel(vec2<u32>(in.position.xy), in.position.z, in.packed_ids);
+}
+
+/// Ombre: solo il test alpha, la profondità la scrive la pipeline.
+@fragment
+fn shadow_fragment(in: RasterOutput) {
+    let ddx = dpdx(in.uv);
+    let ddy = dpdy(in.uv);
+    if !alpha_visible_grad(in.material, in.uv, ddx, ddy, in.alpha) {
+        discard;
+    }
 }
 
 fn write_pixel(pixel: vec2<u32>, z: f32, packed_ids: u32) {
@@ -174,6 +256,8 @@ fn write_pixel(pixel: vec2<u32>, z: f32, packed_ids: u32) {
 // due facce come nella pipeline hardware (niente culling delle facce).
 
 var<workgroup> screen: array<vec3<f32>, 256>;
+/// 1 / w in clip space per vertice, per interpolare le UV dell'alpha mask.
+var<workgroup> screen_inv_w: array<f32, 256>;
 
 /// Edge function in virgola fissa: positiva a sinistra di a → b.
 fn edge(a: vec2<i32>, b: vec2<i32>, p: vec2<i32>) -> i32 {
@@ -210,6 +294,7 @@ fn raster_software(
         let clip = view.clip_from_world * world;
         let ndc = clip.xyz / clip.w;
         screen[v] = vec3((ndc.x * 0.5 + 0.5) * view.viewport.z, (0.5 - ndc.y * 0.5) * view.viewport.w, ndc.z);
+        screen_inv_w[v] = 1.0 / clip.w;
     }
     workgroupBarrier();
     if lane >= triangle_count {
@@ -219,6 +304,9 @@ fn raster_software(
     let s0 = screen[tri.x];
     var s1 = screen[tri.y];
     var s2 = screen[tri.z];
+    // Vertici nell'ordine dei lati (si scambiano con s1/s2 qui sotto).
+    var v1 = tri.y;
+    var v2 = tri.z;
 
     let size = vec2<i32>(view.viewport.zw);
     let lo = max(vec2<i32>(floor(min(s0.xy, min(s1.xy, s2.xy)))), vec2(0));
@@ -241,16 +329,60 @@ fn raster_software(
         let ts = s1;
         s1 = s2;
         s2 = ts;
+        let tv = v1;
+        v1 = v2;
+        v2 = tv;
         area = -area;
     }
     let bias = vec3<i32>(top_left_bias(p1, p2), top_left_bias(p2, p0), top_left_bias(p0, p1));
     let z = vec3(s0.z, s1.z, s2.z) / f32(area);
     let packed_ids = (slot << 7u) | lane;
+
+    // Alpha mask: UV con correzione prospettica, livello di mip unico per il
+    // triangolo (rapporto tra le aree in texel e in pixel: sono piccoli).
+    let alpha_material = alpha_materials[instance._pad0];
+    let masked = alpha_material.cutoff > 0.0;
+    let uv_transform = mat2x2<f32>(alpha_material.uv_x, alpha_material.uv_y);
+    var uv0 = vec2(0.0);
+    var uv1 = vec2(0.0);
+    var uv2 = vec2(0.0);
+    var vertex_alpha = vec3(1.0);
+    var inv_w = vec3(1.0);
+    var lod = 0.0;
+    if masked {
+        uv0 = uv_transform * decode_uv(page, c, tri.x) + alpha_material.uv_offset;
+        uv1 = uv_transform * decode_uv(page, c, v1) + alpha_material.uv_offset;
+        uv2 = uv_transform * decode_uv(page, c, v2) + alpha_material.uv_offset;
+        vertex_alpha = vec3(decode_color(page, c, tri.x).a, decode_color(page, c, v1).a, decode_color(page, c, v2).a);
+        inv_w = vec3(screen_inv_w[tri.x], screen_inv_w[v1], screen_inv_w[v2]);
+        if alpha_material.texture != NO_TEXTURE {
+            let texels = vec2<f32>(textureDimensions(alpha_textures[alpha_material.texture]));
+            let e1 = (uv1 - uv0) * texels;
+            let e2 = (uv2 - uv0) * texels;
+            // Entrambe le aree sono doppie: il rapporto non cambia.
+            let texel_area = abs(e1.x * e2.y - e1.y * e2.x);
+            let pixel_area = f32(area) / 65536.0;
+            lod = max(0.5 * log2(max(texel_area, 1e-12) / max(pixel_area, 1e-12)), 0.0);
+        }
+    }
+
     for (var y = lo.y; y <= hi.y; y++) {
         for (var x = lo.x; x <= hi.x; x++) {
             let p = vec2<i32>((x - lo.x) * 256 + 128, (y - lo.y) * 256 + 128);
             let w = vec3<i32>(edge(p1, p2, p), edge(p2, p0, p), edge(p0, p1, p));
             if all(w + bias >= vec3(0)) {
+                if masked {
+                    let pw = vec3<f32>(w) * inv_w;
+                    let b = pw / (pw.x + pw.y + pw.z);
+                    var alpha = alpha_material.base_alpha * dot(vertex_alpha, b);
+                    if alpha_material.texture != NO_TEXTURE {
+                        let uv = uv0 * b.x + uv1 * b.y + uv2 * b.z;
+                        alpha *= textureSampleLevel(alpha_textures[alpha_material.texture], alpha_sampler, uv, lod).a;
+                    }
+                    if alpha < alpha_material.cutoff {
+                        continue;
+                    }
+                }
                 write_pixel(vec2<u32>(u32(x), u32(y)), dot(vec3<f32>(w), z), packed_ids);
             }
         }
@@ -501,13 +633,6 @@ fn barycentrics(ndc: vec2<f32>, p0: vec3<f32>, p1: vec3<f32>, p2: vec3<f32>) -> 
     return vec3(1.0 - v - w, v, w);
 }
 
-fn decode_uv(page: u32, c: u32, vertex: u32) -> vec2<f32> {
-    let t = pages[page + pages[c + 2u] + vertex * 2u + 1u];
-    let uv_min = vec2(bitcast<f32>(pages[c + 28u]), bitcast<f32>(pages[c + 29u]));
-    let uv_scale = vec2(bitcast<f32>(pages[c + 30u]), bitcast<f32>(pages[c + 31u]));
-    return uv_min + vec2(f32(t & 0xffffu), f32(t >> 16u)) / 65535.0 * uv_scale;
-}
-
 @fragment
 fn material_fragment(in: MaterialVertexOutput) -> GBuffer {
     let pixel = vec2<u32>(in.position.xy);
@@ -550,6 +675,11 @@ fn material_fragment(in: MaterialVertexOutput) -> GBuffer {
     var base_color = material.base_color;
     if (material.flags & MATERIAL_BASE_TEXTURE) != 0u {
         base_color *= textureSampleGrad(base_color_texture, material_sampler, uv, ddx, ddy);
+    }
+    // Colori per vertice, come `StandardMaterial` con l'attributo COLOR di Bevy.
+    if pages[c + 23u] != 0u {
+        base_color *= decode_color(page, c, tri.x) * b.x + decode_color(page, c, tri.y) * b.y
+            + decode_color(page, c, tri.z) * b.z;
     }
     var metallic = material.metallic;
     var roughness = material.roughness;

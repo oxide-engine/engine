@@ -233,7 +233,8 @@ pub fn import(
         }
 
         if settings.virtual_geometry == Some(true) {
-            import_facet(project, db, record, &doc, options, &mut manifest, &mut report)
+            let blend_as_mask = settings.alpha_blend_as_mask == Some(true);
+            import_facet(project, db, record, &doc, blend_as_mask, options, &mut manifest, &mut report)
                 .with_context(|| format!("Facet: {}", record.path))?;
         }
     }
@@ -259,6 +260,7 @@ fn import_facet(
     db: &AssetDatabase,
     record: &AssetRecord,
     doc: &Value,
+    blend_as_mask: bool,
     options: &ImportOptions,
     manifest: &mut Manifest,
     report: &mut ImportReport,
@@ -272,6 +274,7 @@ fn import_facet(
         "facet".to_owned(),
         crate::facet::FACET_PIPELINE_VERSION.to_string(),
         precision.to_string(),
+        format!("blend_as_mask={blend_as_mask}"),
         record.hash.clone(),
     ];
     for dep in record.dependencies.iter().filter_map(|guid| db.get(*guid)) {
@@ -293,6 +296,7 @@ fn import_facet(
                 std::fs::read(content.join(&path)).with_context(|| format!("buffer {path}"))
             },
             precision,
+            blend_as_mask,
         )?;
         for skipped in &stats.skipped {
             report.warnings.push(format!("{}: Facet salta {skipped}", record.path));

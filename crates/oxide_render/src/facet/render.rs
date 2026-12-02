@@ -113,6 +113,9 @@ pub(crate) struct FacetPipelines {
     hzb_first: CachedComputePipelineId,
     hzb_next: CachedComputePipelineId,
     material_layout: BindGroupLayoutDescriptor,
+    /// Gruppo 1 del raster: alpha mask (una binding array non può stare nel
+    /// gruppo 0, che ha l'uniform della vista a offset dinamico).
+    alpha_layout: BindGroupLayoutDescriptor,
     deferred_layout: BindGroupLayoutDescriptor,
     resolve_depth: CachedRenderPipelineId,
     resolve_material: CachedRenderPipelineId,
@@ -263,6 +266,8 @@ pub(crate) fn init_pipelines(
         ),
     );
     let material_layout = super::material::material_layout();
+    let alpha_layout = super::material::alpha_layout();
+    let raster_layouts = vec![raster_layout.clone(), alpha_layout.clone()];
     let depth_state = |format, compare, write| {
         Some(DepthStencilState {
             format,
@@ -320,7 +325,7 @@ pub(crate) fn init_pipelines(
     });
     let raster = pipeline_cache.queue_render_pipeline(RenderPipelineDescriptor {
         label: Some("facet_raster_hardware".into()),
-        layout: vec![raster_layout.clone()],
+        layout: raster_layouts.clone(),
         immediate_size: 8,
         vertex: VertexState { shader: shader.clone(), entry_point: Some("raster_vertex".into()), ..default() },
         fragment: Some(FragmentState {
@@ -337,11 +342,18 @@ pub(crate) fn init_pipelines(
     });
     commands.insert_resource(FacetPipelines {
         clear: compute("facet_clear", &clear_layout, &shader, "clear", 8),
-        raster_software: compute("facet_raster_software", &raster_layout, &shader, "raster_software", 8),
+        raster_software: pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
+            label: Some("facet_raster_software".into()),
+            layout: raster_layouts.clone(),
+            immediate_size: 8,
+            shader: shader.clone(),
+            entry_point: Some("raster_software".into()),
+            ..default()
+        }),
         shadow: [false, true].map(|unclipped| {
             pipeline_cache.queue_render_pipeline(RenderPipelineDescriptor {
                 label: Some("facet_shadow".into()),
-                layout: vec![raster_layout.clone()],
+                layout: raster_layouts.clone(),
                 immediate_size: 8,
                 vertex: VertexState { shader: shader.clone(), entry_point: Some("raster_vertex".into()), ..default() },
                 primitive: PrimitiveState { unclipped_depth: unclipped, ..default() },
@@ -352,7 +364,13 @@ pub(crate) fn init_pipelines(
                     stencil: StencilState::default(),
                     bias: DepthBiasState::default(),
                 }),
-                fragment: None,
+                // Solo il test alpha: la profondità la scrive la pipeline.
+                fragment: Some(FragmentState {
+                    shader: shader.clone(),
+                    entry_point: Some("shadow_fragment".into()),
+                    targets: vec![],
+                    ..default()
+                }),
                 ..default()
             })
         }),
@@ -369,6 +387,7 @@ pub(crate) fn init_pipelines(
         resolve_material,
         material,
         material_layout,
+        alpha_layout,
         deferred_layout,
         raster,
         raster_layout,
@@ -1298,6 +1317,7 @@ pub(crate) fn main_pass<const DEFERRED: bool>(
     let (camera, target, depth, view_offset, res, groups, prepass) = view.into_inner();
     let Some(pipelines) = pipelines else { return };
     let Some(p) = Pipelines::get(&pipelines, &pipeline_cache, res.format) else { return };
+    let Some(alpha) = materials.alpha.as_ref() else { return };
     let offset = view_offset.offset;
     let gbuffer = prepass.and_then(|t| Some((t.deferred.as_ref()?, t.deferred_lighting_pass_id.as_ref()?, t)));
     if gbuffer.is_some() != DEFERRED {
@@ -1345,7 +1365,7 @@ pub(crate) fn main_pass<const DEFERRED: bool>(
         pass.set_bind_group(0, &groups.clear, &[]);
         pass.dispatch_workgroups(res.size.x.div_ceil(16), res.size.y.div_ceil(16), 1);
     }
-    raster(&mut ctx, &p, res, &groups.raster[0], offset, overdraw, 0);
+    raster(&mut ctx, &p, res, &groups.raster[0], alpha, offset, overdraw, 0);
 
     // Passata 2: piramide della profondità attuale (Bevy + passata 1), poi si
     // ritesta ciò che la passata 1 ha rimandato.
@@ -1372,7 +1392,7 @@ pub(crate) fn main_pass<const DEFERRED: bool>(
             pass.dispatch_workgroups(1, 1, 1);
         });
         sync(&mut ctx, 1);
-        raster(&mut ctx, &p, res, &groups.raster[1], offset, overdraw, 1);
+        raster(&mut ctx, &p, res, &groups.raster[1], alpha, offset, overdraw, 1);
     }
 
     match gbuffer {
@@ -1423,6 +1443,7 @@ fn raster(
     p: &Pipelines,
     res: &FacetViewResources,
     bind_group: &BindGroup,
+    alpha: &BindGroup,
     view_offset: u32,
     overdraw: u32,
     pass_index: usize,
@@ -1434,6 +1455,7 @@ fn raster(
         pass.set_pipeline(p.raster_software);
         pass.set_immediates(0, bytemuck::bytes_of(&[0u32, overdraw]));
         pass.set_bind_group(0, bind_group, &[view_offset]);
+        pass.set_bind_group(1, alpha, &[]);
         pass.dispatch_workgroups_indirect(&res.indirect[pass_index], ARGS_SOFTWARE as u64 * 4);
     }
     let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
@@ -1452,6 +1474,7 @@ fn raster(
     pass.set_render_pipeline(p.raster);
     pass.set_immediates(0, bytemuck::bytes_of(&[0u32, overdraw]));
     pass.set_bind_group(0, bind_group, &[view_offset]);
+    pass.set_bind_group(1, alpha, &[]);
     pass.draw_indirect(&res.indirect[pass_index], ARGS_DRAW as u64 * 4);
 }
 
@@ -1619,6 +1642,10 @@ pub(crate) fn read_counters(
 impl FacetPipelines {
     pub(crate) fn material_layout(&self) -> &BindGroupLayoutDescriptor {
         &self.material_layout
+    }
+
+    pub(crate) fn alpha_layout(&self) -> &BindGroupLayoutDescriptor {
+        &self.alpha_layout
     }
 }
 
@@ -1893,10 +1920,11 @@ pub(crate) fn shadow_pass(
     pipeline_cache: Res<PipelineCache>,
     gpu: Res<FacetGpuMeshes>,
     shadow: Option<Res<FacetShadowBuffers>>,
+    materials: Res<super::material::FacetMaterials>,
     mut ctx: RenderContext,
 ) {
     let (view_lights, res, groups) = view.into_inner();
-    let (Some(pipelines), Some(shadow)) = (pipelines, shadow) else { return };
+    let (Some(pipelines), Some(shadow), Some(alpha)) = (pipelines, shadow, materials.alpha.as_ref()) else { return };
     let Some(p) = Pipelines::get(&pipelines, &pipeline_cache, res.format) else { return };
     let (Some(perspective), Some(orthographic)) = (
         pipeline_cache.get_render_pipeline(pipelines.shadow[0]),
@@ -1945,6 +1973,7 @@ pub(crate) fn shadow_pass(
         pass.set_render_pipeline(if orthographic_view { orthographic } else { perspective });
         pass.set_immediates(0, bytemuck::bytes_of(&[0u32, 0u32]));
         pass.set_bind_group(0, &groups.raster, &[offset]);
+        pass.set_bind_group(1, alpha, &[]);
         pass.draw_indirect(&b.indirect[0], ARGS_DRAW as u64 * 4);
     }
     ctx.command_encoder().pop_debug_group();
