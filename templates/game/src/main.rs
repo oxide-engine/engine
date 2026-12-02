@@ -4,9 +4,11 @@
 //! salvataggio, preservando le entità con un `Name`).
 
 use bevy::prelude::*;
-use oxide_runtime::{BaseColor, OxidePlugins, Shape};
+use oxide_runtime::{OxidePlugins, Shape};
 use oxide_runtime::audio::prelude::*;
 use oxide_runtime::renderer::material_graph::GraphMaterial;
+use oxide_runtime::gameplay::prelude::*;
+use oxide_runtime::ui::prelude::*;
 use oxide_runtime::renderer::materials::ShaderMaterial;
 use oxide_runtime::renderer::vfx::ParticleEffect;
 
@@ -18,8 +20,21 @@ fn main() {
     App::new()
         .add_plugins(OxidePlugins::new("{{title}}"))
         .add_plugins(rotator::plugin)
+        // Menu principale e pausa standard (`Content/ui/screens/*.oxui`, da
+        // modificare col UI Editor): il gioco parte dal menu, Esc mette in pausa.
+        .insert_resource(StandardScreens { hud: None, match_over: None, ..default() })
+        .add_input_context("gameplay", 0, true)
+        .add_input_action(ActionDef::new("pause", ActionKind::Button, "gameplay").bind(KeyCode::Escape).bind(GamepadButton::Start))
         .add_systems(Startup, setup)
+        .add_systems(Update, pause_on_escape)
         .run();
+}
+
+/// In partita, l'azione `pause` (Esc, Start) apre il menu di pausa.
+fn pause_on_escape(actions: Res<ActionState>, state: Res<State<GameState>>, mut flow: MessageWriter<GameFlow>) {
+    if *state.get() == GameState::Playing && actions.just_pressed("pause") {
+        flow.write(GameFlow::Pause);
+    }
 }
 
 fn setup(mut commands: Commands) {

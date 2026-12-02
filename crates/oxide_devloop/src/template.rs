@@ -26,6 +26,15 @@ const FILES: &[(&str, &str)] = &[
     ("Content/materials/functions/rim_glow.oxmatfn", include_str!("../../../templates/game/Content/materials/functions/rim_glow.oxmatfn")),
     ("Content/materials/stone_mossy.oxmatinst", include_str!("../../../templates/game/Content/materials/stone_mossy.oxmatinst")),
     ("Content/materials/lava_blue.oxmatinst", include_str!("../../../templates/game/Content/materials/lava_blue.oxmatinst")),
+    // UI: le stringhe del gioco, più il tema e le schermate standard di Oxide
+    // (le stesse incorporate in oxide_ui), da modificare col UI Editor.
+    ("Content/ui/locale/en.oxloc", include_str!("../../../templates/game/Content/ui/locale/en.oxloc")),
+    ("Content/ui/locale/it.oxloc", include_str!("../../../templates/game/Content/ui/locale/it.oxloc")),
+    ("Content/ui/theme.oxtheme", include_str!("../../oxide_ui/builtin/ui/theme.oxtheme")),
+    ("Content/ui/screens/main_menu.oxui", include_str!("../../oxide_ui/builtin/ui/screens/main_menu.oxui")),
+    ("Content/ui/screens/pause.oxui", include_str!("../../oxide_ui/builtin/ui/screens/pause.oxui")),
+    ("Content/ui/screens/settings.oxui", include_str!("../../oxide_ui/builtin/ui/screens/settings.oxui")),
+    ("Content/ui/screens/save_load.oxui", include_str!("../../oxide_ui/builtin/ui/screens/save_load.oxui")),
 ];
 
 /// I file binari del template (suoni), copiati così come sono.

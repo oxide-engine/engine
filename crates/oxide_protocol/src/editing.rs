@@ -67,10 +67,12 @@ pub enum EntityKind {
     AudioEmitter,
     /// Effetto di particelle.
     ParticleEffect,
+    /// Radice della UI di gioco (`UiRoot`): un documento `.oxui` nella scena.
+    UiRoot,
 }
 
 impl EntityKind {
-    pub const ALL: [EntityKind; 16] = [
+    pub const ALL: [EntityKind; 17] = [
         Self::Empty,
         Self::Cube,
         Self::Sphere,
@@ -87,6 +89,7 @@ impl EntityKind {
         Self::Decal,
         Self::AudioEmitter,
         Self::ParticleEffect,
+        Self::UiRoot,
     ];
 
     /// Il nome inglese, usato anche come nome della nuova entità.
@@ -108,6 +111,7 @@ impl EntityKind {
             Self::Decal => "Decal",
             Self::AudioEmitter => "Audio Emitter",
             Self::ParticleEffect => "Particle Effect",
+            Self::UiRoot => "UI Root",
         }
     }
 
@@ -130,6 +134,7 @@ impl EntityKind {
             Self::Decal => "decal",
             Self::AudioEmitter => "audio_emitter",
             Self::ParticleEffect => "particle_effect",
+            Self::UiRoot => "ui_root",
         }
     }
 

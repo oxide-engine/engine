@@ -147,7 +147,7 @@ pub fn file_name(path: &str) -> &str {
 }
 
 /// Tutti i tipi di asset, nell'ordine dei filtri.
-pub const ALL_KINDS: [AssetKind; 12] = [
+pub const ALL_KINDS: [AssetKind; 16] = [
     AssetKind::Scene,
     AssetKind::Gltf,
     AssetKind::Material,
@@ -160,6 +160,10 @@ pub const ALL_KINDS: [AssetKind; 12] = [
     AssetKind::Effect,
     AssetKind::Audio,
     AssetKind::AudioMixer,
+    AssetKind::Ui,
+    AssetKind::UiTheme,
+    AssetKind::Locale,
+    AssetKind::Font,
 ];
 
 /// Nome inglese di un tipo di asset, per l'interfaccia.
@@ -177,6 +181,10 @@ pub fn kind_label(kind: AssetKind) -> &'static str {
         AssetKind::Material => "Material",
         AssetKind::MaterialInstance => "Material Instance",
         AssetKind::MaterialFunction => "Material Function",
+        AssetKind::Ui => "UI",
+        AssetKind::UiTheme => "UI Theme",
+        AssetKind::Locale => "String Table",
+        AssetKind::Font => "Font",
     }
 }
 
@@ -195,6 +203,10 @@ pub fn kind_key(kind: AssetKind) -> &'static str {
         AssetKind::Material => "material",
         AssetKind::MaterialInstance => "material_instance",
         AssetKind::MaterialFunction => "material_function",
+        AssetKind::Ui => "ui",
+        AssetKind::UiTheme => "ui_theme",
+        AssetKind::Locale => "locale",
+        AssetKind::Font => "font",
     }
 }
 

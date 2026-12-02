@@ -392,6 +392,9 @@ impl Workspace {
                 // L'editor di un materiale a grafo si butta, e il gioco torna al file.
                 crate::material::closed(path, cx);
                 asset_document::remember_layout(&doc.area, *kind, cx);
+                if *kind == oxide_project::AssetKind::Ui {
+                    crate::ui_editor::UiEditorState::close(path, cx);
+                }
             }
             DocumentKind::Tool(kind) => {
                 if let Some(host) = &host {

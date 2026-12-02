@@ -383,7 +383,7 @@ oxide material check Content/materials/metal.oxmat --json
 | `oxide material nodes [--json\|--markdown]` | la libreria dei nodi |
 | `oxide material examples <Content> [--force]` | scrive gli esempi |
 
-**Control API dell'editor** (versione 10; `oxide editor <metodo> …`):
+**Control API dell'editor** (versione 13; `oxide editor <metodo> …`):
 
 | Metodo | Parametri | |
 |---|---|---|
@@ -403,7 +403,7 @@ oxide material check Content/materials/metal.oxmat --json
 
 Ogni modifica passa dal documento dell'editor: annulla, validazione, anteprima e versione dal vivo valgono come per il mouse.
 
-**BRP del gioco** (protocollo 9): `oxide.material.status`, `oxide.material.set_live`, `oxide.material.preview`, `oxide.material.assign` (vedi `crates/oxide_protocol/src/material.rs`).
+**BRP del gioco** (protocollo 11): `oxide.material.status`, `oxide.material.set_live`, `oxide.material.preview`, `oxide.material.assign` (vedi `crates/oxide_protocol/src/material.rs`).
 
 ## Import
 

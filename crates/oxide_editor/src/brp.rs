@@ -24,6 +24,14 @@ pub const ASSET_PART: &str = "oxide_remote::editor::AssetPart";
 pub struct BrpClient {
     agent: ureq::Agent,
     url: String,
+    /// Ultimo tempo di frame del gioco, in ms: il gioco risponde al BRP una
+    /// volta per frame, quindi un gioco lento ha bisogno di più tempo.
+    frame_ms: std::sync::atomic::AtomicU32,
+}
+
+/// Il timeout di una chiamata: almeno 3 s, o 40 frame del gioco, al più 30 s.
+fn call_timeout(frame_ms: u32) -> Duration {
+    Duration::from_millis((u64::from(frame_ms) * 40).clamp(3_000, 30_000))
 }
 
 /// Un'entità per l'outliner.
@@ -47,13 +55,18 @@ pub struct EntityComponents {
 
 impl BrpClient {
     pub fn new(port: u16) -> Self {
-        let agent = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(3)))
-            .build()
-            .into();
+        let agent = ureq::Agent::config_builder().build().into();
         Self {
             agent,
             url: format!("http://127.0.0.1:{port}"),
+            frame_ms: std::sync::atomic::AtomicU32::new(16),
+        }
+    }
+
+    /// Aggiorna il tempo di frame del gioco (dalle statistiche del viewport).
+    pub fn set_frame_time(&self, ms: f64) {
+        if ms.is_finite() && ms > 0.0 {
+            self.frame_ms.store(ms.round() as u32, std::sync::atomic::Ordering::Relaxed);
         }
     }
 
@@ -62,7 +75,8 @@ impl BrpClient {
         if let Some(params) = params {
             request["params"] = params;
         }
-        let mut response = self.agent.post(&self.url).send_json(&request)?;
+        let timeout = call_timeout(self.frame_ms.load(std::sync::atomic::Ordering::Relaxed));
+        let mut response = self.agent.post(&self.url).config().timeout_global(Some(timeout)).build().send_json(&request)?;
         let reply: Value = response.body_mut().with_config().limit(64 * 1024 * 1024).read_json()?;
         if let Some(error) = reply.get("error") {
             let message = error.get("message").and_then(Value::as_str).unwrap_or("unknown error");
@@ -219,6 +233,13 @@ pub fn entity_label(id: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn call_timeout_follows_the_frame_time() {
+        assert_eq!(call_timeout(16), Duration::from_secs(3));
+        assert_eq!(call_timeout(110), Duration::from_millis(4_400));
+        assert_eq!(call_timeout(2_000), Duration::from_secs(30));
+    }
 
     #[test]
     fn parses_rows_with_name_and_parent() {

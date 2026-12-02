@@ -1,0 +1,25 @@
+// Stringhe inglesi della Gameplay Demo. Quelle standard di Oxide (menu,
+// impostazioni, salvataggi) stanno sotto: qui solo quelle del gioco e quelle
+// standard da cambiare (titolo).
+(
+    language: "en",
+    name: "English",
+    strings: {
+        "game.title": "GAMEPLAY DEMO",
+        "game.subtitle": "Collect every coin. Avoid the red guards and the purple hunter.\nJump on a guard to stun it.",
+
+        "hud.coins": "Coins {} / {Score.total}",
+        "hud.caught": "Caught!",
+        "hud.stunned": "Stunned",
+        "hud.hint": "WASD / stick: move    Space / A: jump    E / X: interact    Esc / Start: pause    F5 / F9: quick save / load",
+
+        "prompt.shrine": "Restore a life",
+        "prompt.shrine_full": "Your lives are full",
+
+        "toast.shrine": "+1 life",
+        "toast.saved": "Game saved",
+        "toast.loaded": "Game loaded",
+        "toast.save_failed": "Save failed",
+        "toast.no_save": "No save to load",
+    },
+)

@@ -8044,6 +8044,7 @@ dependencies = [
 name = "oxide_protocol"
 version = "0.1.0"
 dependencies = [
+ "ron",
  "serde",
  "serde_json",
 ]
@@ -8090,10 +8091,25 @@ dependencies = [
  "oxide_protocol",
  "oxide_remote",
  "oxide_render",
+ "oxide_ui",
  "ron",
  "serde",
  "serde_json",
  "windows 0.61.3",
+]
+
+[[package]]
+name = "oxide_ui"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "oxide_gameplay",
+ "oxide_physics",
+ "oxide_protocol",
+ "oxide_remote",
+ "ron",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
