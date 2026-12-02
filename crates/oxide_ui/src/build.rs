@@ -475,7 +475,9 @@ impl Builder<'_> {
                 let options = self.dropdown_options(options, source);
                 self.world.entity_mut(entity).insert((bevy::ui_widgets::Button, Hovered::default()));
                 let label = self.text_entity("", entity);
-                let arrow = self.text_entity("▾", entity);
+                // La freccia: `›` ruotato (il font predefinito non ha `▾`).
+                let arrow = self.text_entity("›", entity);
+                self.world.entity_mut(arrow).insert(UiTransform::from_rotation(Rot2::degrees(90.0)));
                 let value = options.first().map(|(v, _)| v.clone()).unwrap_or_default();
                 self.world.entity_mut(entity).insert((
                     UiDropdown { options, value, popup: None, label: Some(label) },
@@ -566,6 +568,8 @@ impl Builder<'_> {
                 }
             }
             "@resolutions" => {
+                // Vuoto: la dimensione della finestra all'avvio.
+                out.push((String::new(), "@settings.resolution.window".into()));
                 for (w, h) in crate::settings::resolutions(self.world) {
                     out.push((format!("{w}x{h}"), format!("{w} × {h}")));
                 }

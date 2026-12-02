@@ -171,6 +171,9 @@ fn close(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
 }
 
 fn resolve_widget(world: &mut World, request: &UiWidgetRef) -> Result<Entity, bevy::remote::BrpError> {
+    if let Some(entity) = request.entity.and_then(Entity::try_from_bits) {
+        return world.get::<UiWidget>(entity).map(|_| entity).ok_or_else(|| invalid_params("not a UI widget"));
+    }
     let root = request.root.and_then(|b| Entity::try_from_bits(b)).or_else(|| active_screen(world));
     if let Some(id) = &request.id {
         return widgets_with_id(world, id, root).first().copied().ok_or_else(|| invalid_params(format!("no widget with id {id:?}")));

@@ -81,7 +81,7 @@
                                     ],
                                 )],
                             ),
-                            (id: "reset", kind: Button(text: "@settings.controls.reset"), class: ["small"], on_click: [ResetBindings]),
+                            (id: "reset", kind: Button(text: "@settings.controls.reset"), class: ["small"], style: (align_self: Start), on_click: [ResetBindings]),
                         ]),
                         (id: "language_page", class: ["column"], children: [
                             (class: ["setting_row"], children: [

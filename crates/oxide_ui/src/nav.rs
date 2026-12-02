@@ -349,28 +349,42 @@ fn set_focus(world: &mut World, entity: Entity) {
     world.trigger(ScrollIntoView { entity });
 }
 
-fn center(world: &World, entity: Entity) -> Option<Vec2> {
+/// Centro e mezza dimensione in pixel fisici.
+fn rect(world: &World, entity: Entity) -> Option<(Vec2, Vec2)> {
     let transform = world.get::<UiGlobalTransform>(entity)?;
-    Some(transform.translation)
+    let size = world.get::<ComputedNode>(entity).map_or(Vec2::ZERO, |n| n.size);
+    Some((transform.translation, size * 0.5))
+}
+
+/// Distanza fra due intervalli (0 se si sovrappongono).
+fn gap(a_center: f32, a_half: f32, b_center: f32, b_half: f32) -> f32 {
+    ((a_center - b_center).abs() - a_half - b_half).max(0.0)
 }
 
 /// Il vicino nella direzione: avanti il più vicino, con penalità per lo
 /// scostamento laterale.
 fn neighbor(world: &mut World, root: Entity, scope: Option<Entity>, from: Entity, dir: Vec2) -> Option<Entity> {
-    let origin = center(world, from)?;
+    let (origin, half) = rect(world, from)?;
     let list = candidates(world, root, scope);
     let mut best: Option<(f32, Entity)> = None;
     for candidate in list {
         if candidate == from {
             continue;
         }
-        let Some(position) = center(world, candidate) else { continue };
+        let Some((position, other_half)) = rect(world, candidate) else { continue };
         let offset = position - origin;
         let along = offset.dot(dir);
         if along <= 1.0 {
             continue;
         }
-        let across = (offset - dir * along).length();
+        // Di lato: lo spazio fra i due rettangoli sull'altro asse, così in una
+        // colonna di righe (etichetta a sinistra, controllo a destra di
+        // larghezza diversa) si scende alla riga sotto.
+        let across = if dir.x == 0.0 {
+            gap(origin.x, half.x, position.x, other_half.x)
+        } else {
+            gap(origin.y, half.y, position.y, other_half.y)
+        };
         let score = along + across * 2.5;
         if best.is_none_or(|(s, _)| score < s) {
             best = Some((score, candidate));
