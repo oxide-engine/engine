@@ -50,6 +50,11 @@ pub fn register(cx: &mut App) {
 /// Riempie il dock di un documento: il layout salvato per il tipo, se c'è,
 /// altrimenti Preview a sinistra e Details a destra.
 pub fn fill_area(area: &Entity<DockArea>, path: &str, kind: AssetKind, window: &mut Window, cx: &mut App) {
+    // I documenti della UI hanno il loro editor (Hierarchy, anteprima, proprietà).
+    if kind == AssetKind::Ui {
+        super::ui_editor::fill_area(area, path, window, cx);
+        return;
+    }
     let saved = crate::settings::Settings::global(cx)
         .document_layouts
         .get(project::kind_key(kind))

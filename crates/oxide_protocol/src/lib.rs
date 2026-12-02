@@ -31,7 +31,10 @@ pub mod visualization;
 /// - 7: effetti di particelle ([`vfx`]): stato, riavvio, salvataggio.
 /// - 8: audio ([`audio`]): stato, bus, effetti, mixer, emitter, clip;
 ///   `EntityKind::AudioEmitter`.
-pub const PROTOCOL_VERSION: u32 = 8;
+/// - 9: UI di gioco ([`ui`]): `oxide.ui.*` (radici, albero, anteprima del
+///   UI Editor, pick, poll, lingua, schermate, click, navigazione,
+///   impostazioni); `EntityKind::UiRoot`; `oxide.asset.spawn` accetta i `.oxui`.
+pub const PROTOCOL_VERSION: u32 = 9;
 
 /// Porta BRP (HTTP su localhost) usata quando l'editor non ne indica una.
 pub const DEFAULT_BRP_PORT: u16 = 15702;

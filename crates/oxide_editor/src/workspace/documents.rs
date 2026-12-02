@@ -183,7 +183,12 @@ impl Workspace {
         let doc = self.documents.remove(index);
         let host = doc.window.and_then(|window| self.entry(window).cloned()).or_else(|| self.main_entry().cloned());
         match &doc.kind {
-            DocumentKind::Asset(_, kind) => asset_document::remember_layout(&doc.area, *kind, cx),
+            DocumentKind::Asset(path, kind) => {
+                asset_document::remember_layout(&doc.area, *kind, cx);
+                if *kind == oxide_project::AssetKind::Ui {
+                    crate::ui_editor::UiEditorState::close(path, cx);
+                }
+            }
             DocumentKind::Tool(kind) => {
                 if let Some(host) = &host {
                     let _ = host.handle.update(cx, |_, window, cx| clear_area(&doc.area, window, cx));
