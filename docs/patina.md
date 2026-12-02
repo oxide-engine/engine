@@ -5,6 +5,67 @@ Patina è l'illuminazione globale dinamica di Oxide. Il piano è in
 Questa nota registra lo stato di ogni fase: cosa c'è, come è stato verificato,
 le scelte fatte e le differenze dalla specifica.
 
+## Stato finale
+
+Tutte le fasi del piano sono fatte, alcune semplificate. Le differenze dalla
+specifica sono nella sezione di ogni fase.
+
+| Fase | Stato |
+|---|---|
+| F0 Fondamenta | fatta |
+| F1 Distance field | fatta |
+| F2 Scena proxy e surface cache | fatta, con limiti (card di Sponza poco coperte) |
+| F3 Luce della surface cache | fatta, semplificata |
+| F4 Final gather e composite | fatta, semplificata |
+| F5 Radiance cache | fatta |
+| F6 Riflessioni | parziale |
+| F7 Ray tracing hardware | fatta |
+| F8 Scalabilità, irradiance field, volume per la nebbia | fatta, semplificata |
+
+Flag per le prove, validi per ogni gioco con Patina:
+- `--oxide-view <id>` e `--oxide-screenshot <png>`;
+- `--oxide-timing`;
+- `--oxide-patina-quality low|medium|high|epic`;
+- `--oxide-patina-hardware-rt`;
+- `--oxide-patina-no-radiance-cache`.
+
+### Cosa manca
+
+- **World cache** (cap. 06 §3): spenta di default nella specifica, non
+  implementata. Il visualizer `world_cache` non è registrato.
+- **Ombre della surface cache con le ray query**: le passate di lighting della
+  cache tracciano ancora contro le distance field, anche in modalità hardware.
+- **Hit lighting**: nessuna valutazione di materiali e luci agli hit; la luce
+  viene sempre dalla surface cache. wgpu non ha pipeline di ray generation; il
+  ripiego sarebbe la valutazione bindless dei materiali di Solari in compute.
+- **Traslucidi di Bevy che leggono il volume**: il volume di F8 illumina solo
+  la nebbia volumetrica. I materiali traslucidi restano con la luce ambiente di
+  Bevy finché non si tocca il loro shader.
+- Dalle singole fasi:
+  - screen trace sul depth buffer, importance sampling, SH L2 e AO a corto
+    raggio (F4);
+  - riflessioni che leggono la radiance cache e denoiser completo (F6);
+  - probe adattivi e supersampling della cache (F5);
+  - rilocazione e test di occlusione dei probe dell'irradiance field (F8);
+  - copertura delle card sulle mesh grandi e accorpate (Sponza, F2).
+- Mai provato su una GPU senza ray query.
+
+### Misure da rifare a macchina scarica
+
+Tutte le misure sono state prese mentre altre sessioni compilavano o facevano
+girare giochi sulla stessa GPU: i tempi totali dei frame oscillano di qualche
+ms tra un giro e l'altro. Sono più affidabili i tempi GPU delle singole passate
+(`--oxide-timing`). Da rifare:
+- `sponza --bench` e `patina_test --bench`, con e senza Patina, per i quattro
+  livelli di qualità;
+- final gather e radiance cache con e senza cache (F5), distance field contro
+  ray tracing (F7) e la variante 3 di Sponza con RT (+1,7 ms misurati);
+- il volume della nebbia (0,52 ms su `patina_test --fog`);
+- le passate della surface cache e del global SDF, mai misurate perché girano
+  in encoder propri fuori dal grafo (la diagnostica di Bevy non le vede);
+- il bilancio dei 4 ms del piano (1600×900, RTX 4080) su una scena con card
+  ben coperte.
+
 ## Uso
 
 ```rust
