@@ -38,6 +38,16 @@ pub struct AssetRecord {
     pub texture: Option<TextureSettings>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gltf: Option<GltfSettings>,
+    /// glTF: le animazioni (clip) contenute.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub animations: Vec<gltf::AnimationInfo>,
+    /// glTF: ossa della prima pelle (0 = niente scheletro).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub joints: u32,
+}
+
+fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -229,6 +239,8 @@ impl AssetDatabase {
                     missing: Vec::new(),
                     texture: meta.texture,
                     gltf: meta.gltf,
+                    animations: Vec::new(),
+                    joints: 0,
                 },
             );
         }
@@ -272,9 +284,52 @@ impl AssetDatabase {
             let record = self.assets.get_mut(&guid).unwrap();
             record.dependencies = dependencies;
             record.missing = missing;
+            record.animations = gltf::animations(&doc);
+            record.joints = gltf::joint_count(&doc);
+        }
+        // Le macchine a stati dipendono dai glTF che nominano (modello e clip):
+        // il pacchetto li porta con sé.
+        let graphs: Vec<_> = self
+            .assets
+            .values()
+            .filter(|record| record.kind == AssetKind::AnimGraph)
+            .map(|record| (record.guid, record.path.clone()))
+            .collect();
+        for (guid, path) in graphs {
+            let text = std::fs::read_to_string(content.join(&path)).unwrap_or_default();
+            let mut dependencies = Vec::new();
+            let mut missing = Vec::new();
+            for target in anim_graph_dependencies(&text) {
+                match self.by_path.get(&target) {
+                    Some(dep) if !dependencies.contains(dep) => dependencies.push(*dep),
+                    Some(_) => {}
+                    None => missing.push(target),
+                }
+            }
+            let record = self.assets.get_mut(&guid).unwrap();
+            record.dependencies = dependencies;
+            record.missing = missing;
         }
         Ok(())
     }
+}
+
+/// I glTF nominati da un `.oxanim`: le stringhe tra virgolette che finiscono
+/// in `.glb`/`.gltf` (prima di un `#`). Stessa regola di
+/// `oxide_protocol::animation::scan_dependencies`, senza dipendere da quel crate.
+pub fn anim_graph_dependencies(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for (index, part) in text.split('"').enumerate() {
+        if index % 2 == 0 {
+            continue;
+        }
+        let file = part.split('#').next().unwrap_or(part);
+        let lower = file.to_ascii_lowercase();
+        if (lower.ends_with(".glb") || lower.ends_with(".gltf")) && !out.iter().any(|f| f == file) {
+            out.push(file.to_owned());
+        }
+    }
+    out
 }
 
 fn walk(

@@ -35,6 +35,8 @@ pub use oxide_render as renderer;
 pub use oxide_gameplay as gameplay;
 #[cfg(feature = "audio")]
 pub use oxide_audio as audio;
+#[cfg(feature = "animation")]
+pub use oxide_animation as animation;
 
 /// I plugin di Bevy più quelli dell'engine. Lo stesso eseguibile gira sia da
 /// solo sia dentro l'editor: la differenza la fanno gli argomenti di avvio.
@@ -65,6 +67,8 @@ impl PluginGroup for OxidePlugins {
         let remote = render::register(remote);
         #[cfg(feature = "audio")]
         let remote = oxide_audio::register_methods(remote);
+        #[cfg(feature = "animation")]
+        let remote = oxide_animation::register_methods(remote);
         let plugins = DefaultPlugins
             .build()
             .set(LogPlugin { custom_layer: diagnostics::file_layer, ..default() })
@@ -98,6 +102,8 @@ impl PluginGroup for OxidePlugins {
             .disable::<bevy::audio::AudioPlugin>()
             .add(oxide_audio::OxideAudioPlugin::default())
             .add(AudioContentPlugin);
+        #[cfg(feature = "animation")]
+        let plugins = plugins.add(oxide_animation::OxideAnimationPlugin).add(AnimationGluePlugin);
         // Gli asset del progetto, se il progetto è indicato (l'editor imposta
         // OXIDE_PROJECT; il gioco distribuito ha il suo `.oxpak`). Un gioco
         // può sostituirlo con `assets::use_project_assets`.
@@ -144,6 +150,50 @@ impl Plugin for AudioContentPlugin {
         let exists = std::sync::Arc::new(move |logical: &str| assets.contains(logical));
         app.insert_resource(oxide_audio::AudioContent { content_dir, exists: Some(exists) });
     }
+}
+
+/// L'animazione con il resto del runtime: dove scrivere i `.oxanim`, suoni
+/// degli eventi delle clip, camera dell'anteprima fuori dalle impostazioni di
+/// rendering della scena.
+#[cfg(feature = "animation")]
+struct AnimationGluePlugin;
+
+#[cfg(feature = "animation")]
+impl Plugin for AnimationGluePlugin {
+    fn build(&self, app: &mut App) {
+        #[cfg(feature = "audio")]
+        app.add_systems(PostUpdate, notify_sounds.after(oxide_animation::AnimationControlSystems::Post));
+        #[cfg(feature = "render")]
+        app.add_observer(preview_camera_internal);
+    }
+
+    fn finish(&self, app: &mut App) {
+        let content_dir = app.world().get_resource::<assets::ProjectAssets>().and_then(|a| a.content_dir().map(std::path::Path::to_path_buf));
+        app.insert_resource(oxide_animation::AnimationContent { content_dir });
+    }
+}
+
+/// Gli eventi delle clip con un suono lo suonano dove sta il personaggio.
+#[cfg(all(feature = "animation", feature = "audio"))]
+fn notify_sounds(
+    mut notifies: MessageReader<oxide_animation::AnimNotify>,
+    mut sounds: MessageWriter<oxide_audio::PlaySound>,
+    server: Res<AssetServer>,
+) {
+    for notify in notifies.read() {
+        if notify.sound.is_empty() {
+            continue;
+        }
+        let clip = server.load::<oxide_audio::AudioClip>(notify.sound.clone());
+        sounds.write(oxide_audio::PlaySound::new(clip, "SFX").at(notify.position));
+    }
+}
+
+/// La camera dell'anteprima dell'Asset Editor non prende cielo, nebbia, GI e
+/// post-processing della scena.
+#[cfg(all(feature = "animation", feature = "render"))]
+fn preview_camera_internal(added: On<Add<oxide_animation::AnimPreviewCamera>>, mut commands: Commands) {
+    commands.entity(added.entity).insert(oxide_render::settings::RenderInternal);
 }
 
 /// I tipi e i sistemi dell'engine che non dipendono dall'editor.

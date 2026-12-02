@@ -8,9 +8,10 @@ Comandi (Python 3, solo libreria standard; i file scaricati non si toccano):
     python -I tools/animation/ual_clips.py extra  <UAL1_Standard_RM.glb> <out.glb>
         Scheletro senza mesh con le clip nostre: Wave, Turn_L90, Turn_R90.
 
-    python -I tools/animation/ual_clips.py subset <UAL1_Standard_RM.glb> <out.glb> Clip1,Clip2,...
+    python -I tools/animation/ual_clips.py subset <UAL1_Standard_RM.glb> <out.glb> Clip1,Clip2,... [Extra1,Extra2]
         Manichino (mesh, pelle, materiali) con solo le clip elencate, più le
-        clip extra. Serve ai progetti piccoli (gameplay_demo, template).
+        clip extra indicate (tutte se manca l'elenco). Serve ai progetti
+        piccoli (gameplay_demo, template).
 
 Le clip nostre (CC0 come la sorgente):
 - Wave: Idle_Loop con il braccio destro alzato che saluta (4 oscillazioni in 2,5 s).
@@ -334,7 +335,7 @@ def cmd_extra(src, dst):
     write_glb(dst, out, builder)
 
 
-def cmd_subset(src, dst, names):
+def cmd_subset(src, dst, names, extras=None):
     doc, blob = load_glb(src)
     builder = Builder()
     out = {k: v for k, v in doc.items() if k not in ("accessors", "bufferViews", "buffers", "animations")}
@@ -357,7 +358,8 @@ def cmd_subset(src, dst, names):
         animations.append(write_clip(builder, read_clip(doc, blob, name)))
     identity = {i: i for i in range(len(doc["nodes"]))}
     for clip in extra_clips(doc, blob):
-        animations.append(write_clip(builder, remap_clip(clip, identity)))
+        if extras is None or clip.name in extras:
+            animations.append(write_clip(builder, remap_clip(clip, identity)))
     out["animations"] = animations
     write_glb(dst, out, builder)
 
@@ -367,6 +369,6 @@ if __name__ == "__main__":
     if command == "extra":
         cmd_extra(sys.argv[2], sys.argv[3])
     elif command == "subset":
-        cmd_subset(sys.argv[2], sys.argv[3], sys.argv[4].split(","))
+        cmd_subset(sys.argv[2], sys.argv[3], sys.argv[4].split(","), sys.argv[5].split(",") if len(sys.argv) > 5 else None)
     else:
         raise SystemExit("comando sconosciuto: " + command)
