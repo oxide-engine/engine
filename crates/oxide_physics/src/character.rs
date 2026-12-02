@@ -84,7 +84,7 @@ pub(crate) fn plugin(app: &mut App) {
         .register_type::<CharacterState>()
         .configure_sets(FixedUpdate, CharacterSystems.before(rp::PhysicsSet::SyncBackend))
         .add_systems(PreUpdate, configure_controllers)
-        .add_systems(FixedUpdate, request_movement.in_set(CharacterSystems))
+        .add_systems(FixedUpdate, (apply_teleports, request_movement).chain().in_set(CharacterSystems))
         .add_systems(FixedUpdate, read_results.after(rp::PhysicsSet::Writeback));
 }
 
@@ -112,6 +112,57 @@ fn configure_controllers(
         // Non si cammina sopra i sensori.
         engine.filter_flags = rp::QueryFilterFlags::EXCLUDE_SENSORS;
         commands.entity(entity).insert(engine);
+        if existing.is_none() {
+            commands.entity(entity).insert(CharacterSync::default());
+        }
+    }
+}
+
+/// La posizione che la fisica ha scritto nel `Transform` all'ultimo passo.
+/// Se al passo dopo il `Transform` è altrove, l'ha spostato il gioco: è un
+/// teletrasporto (nuova partita, rinascita, caricamento di un salvataggio).
+#[derive(Component, Default)]
+pub(crate) struct CharacterSync {
+    written: Option<Vec3>,
+}
+
+/// Sotto questa distanza la differenza è rumore (interpolazione visiva), non
+/// un teletrasporto.
+pub(crate) const TELEPORT_DISTANCE: f32 = 0.25;
+
+/// Il controller di Rapier parte dalla posizione del suo collider, che il
+/// motore aggiorna dal `Transform` solo dopo averlo mosso: senza questo
+/// sistema un teletrasporto verrebbe annullato al passo successivo.
+fn apply_teleports(
+    mut context: rp::WriteRapierContext,
+    mut characters: Query<
+        (&Transform, &mut GlobalTransform, &CharacterSync, &rp::RapierRigidBodyHandle, Option<&rp::RapierColliderHandle>),
+        (With<CharacterController>, Without<ChildOf>),
+    >,
+) {
+    let Ok(mut context) = context.single_mut() else {
+        return;
+    };
+    for (transform, mut global, sync, body, collider) in &mut characters {
+        // Il `GlobalTransform` è ancora quello interpolato dell'ultimo frame:
+        // Rapier lo prenderebbe per uno spostamento del gioco e riporterebbe
+        // indietro il corpo (il personaggio andrebbe più piano). Si allinea al
+        // `Transform`, che a inizio passo è la posizione vera.
+        let aligned = GlobalTransform::from(*transform);
+        if *global != aligned {
+            *global = aligned;
+        }
+        let Some(written) = sync.written else { continue };
+        if transform.translation.distance(written) < TELEPORT_DISTANCE {
+            continue;
+        }
+        let pose = bevy_rapier3d::rapier::math::Pose::from_parts(transform.translation, transform.rotation);
+        if let Some(body) = context.rigidbody_set.bodies.get_mut(body.0) {
+            body.set_position(pose, true);
+        }
+        if let Some(collider) = collider.and_then(|c| context.colliders.colliders.get_mut(c.0)) {
+            collider.set_position(pose);
+        }
     }
 }
 
@@ -150,13 +201,22 @@ fn request_movement(
 /// Dopo il passo: a terra o no, velocità effettiva, normale del suolo.
 fn read_results(
     time: Res<Time>,
-    mut characters: Query<(&CharacterController, &mut CharacterState, &rp::KinematicCharacterControllerOutput)>,
+    mut characters: Query<(
+        &CharacterController,
+        &mut CharacterState,
+        &rp::KinematicCharacterControllerOutput,
+        &Transform,
+        Option<&mut CharacterSync>,
+    )>,
 ) {
     let dt = time.delta_secs();
     if dt <= 0.0 {
         return;
     }
-    for (controller, mut state, output) in &mut characters {
+    for (controller, mut state, output, transform, sync) in &mut characters {
+        if let Some(mut sync) = sync {
+            sync.written = Some(transform.translation);
+        }
         let walkable = controller.max_slope_degrees.clamp(0.0, 89.0).to_radians().cos();
         let moved = output.effective_translation / dt;
         state.grounded = output.grounded;
