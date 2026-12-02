@@ -1,0 +1,93 @@
+// Il giocatore della Gameplay Demo: il manichino della Universal Animation
+// Library di Quaternius (CC0), scalato a 0,6 per stare nella capsula da 1 m.
+// Le posizioni del blend space sono le velocità del root motion delle clip
+// alla stessa scala (walk 0,975 m/s × 0,6, jog 5,26 × 0,6, sprint 8,25 × 0,6):
+// a quelle velocità i piedi non scivolano. Oltre lo sprint il gioco alza
+// `rate` per accelerare il passo. Vedi docs/animation.md di OxideEngine.
+(
+    model: "characters/mannequin/Mannequin.glb",
+    root_bone: "root",
+    parameters: [
+        (name: "speed", default: Float(0.0)),
+        (name: "rate", default: Float(1.0)),
+        (name: "grounded", default: Bool(true)),
+        (name: "jump", default: Trigger),
+        (name: "hit", default: Trigger),
+        (name: "dead", default: Bool(false)),
+        (name: "cheer", default: Bool(false)),
+    ],
+    clips: [
+        (name: "idle", source: "characters/mannequin/Mannequin.glb#Idle_Loop"),
+        (name: "walk", source: "characters/mannequin/Mannequin.glb#Walk_Loop", events: [
+            (time: 0.033, name: "footstep"),
+            (time: 0.7, name: "footstep"),
+        ]),
+        (name: "jog", source: "characters/mannequin/Mannequin.glb#Jog_Fwd_Loop", events: [
+            (time: 0.1, name: "footstep"),
+            (time: 0.533, name: "footstep"),
+        ]),
+        (name: "sprint", source: "characters/mannequin/Mannequin.glb#Sprint_Loop", events: [
+            (time: 0.1, name: "footstep"),
+            (time: 0.433, name: "footstep"),
+        ]),
+        (name: "jump_start", source: "characters/mannequin/Mannequin.glb#Jump_Start", looping: false, speed: 2.0),
+        (name: "jump_loop", source: "characters/mannequin/Mannequin.glb#Jump_Loop"),
+        (name: "jump_land", source: "characters/mannequin/Mannequin.glb#Jump_Land", looping: false, speed: 1.4, events: [
+            (time: 0.08, name: "footstep"),
+        ]),
+        (name: "hit", source: "characters/mannequin/Mannequin.glb#Hit_Chest", looping: false),
+        (name: "death", source: "characters/mannequin/Mannequin.glb#Death01", looping: false),
+        (name: "wave", source: "characters/mannequin/Mannequin.glb#Wave"),
+    ],
+    layers: [
+        (
+            name: "Base",
+            default_state: "Locomotion",
+            states: [
+                (
+                    name: "Locomotion",
+                    motion: BlendSpace1D(param: "speed", points: [(0.0, "idle"), (0.585, "walk"), (3.156, "jog"), (4.95, "sprint")]),
+                    speed_param: "rate",
+                ),
+                (name: "JumpStart", motion: Clip("jump_start")),
+                (name: "Fall", motion: Clip("jump_loop")),
+                (name: "Land", motion: Clip("jump_land")),
+                (name: "Death", motion: Clip("death")),
+            ],
+            transitions: [
+                (from: "*", to: "Death", when: [(param: "dead", test: IsTrue)], duration: 0.15),
+                (from: "Death", to: "Locomotion", when: [(param: "dead", test: IsFalse)], duration: 0.3),
+                (from: "Locomotion", to: "JumpStart", when: [(param: "jump", test: Triggered)], duration: 0.06),
+                (from: "Locomotion", to: "Fall", when: [(param: "grounded", test: IsFalse)], duration: 0.2),
+                (from: "JumpStart", to: "Land", when: [(param: "grounded", test: IsTrue)], exit_time: Some(0.5), duration: 0.08),
+                (from: "JumpStart", to: "Fall", exit_time: Some(0.8), duration: 0.15),
+                (from: "Fall", to: "Land", when: [(param: "grounded", test: IsTrue)], duration: 0.06),
+                (from: "Land", to: "Locomotion", when: [(param: "speed", test: Greater(1.0))], duration: 0.15),
+                (from: "Land", to: "Locomotion", exit_time: Some(0.4), duration: 0.25),
+            ],
+        ),
+        (
+            // Saluta con il braccio destro quando vince (o nel menu).
+            name: "Cheer",
+            weight_param: "cheer",
+            fade: 0.3,
+            mask: ["clavicle_r"],
+            default_state: "Wave",
+            states: [(name: "Wave", motion: Clip("wave"))],
+        ),
+        (
+            // Il colpo di una guardia: una reazione sommata alla corsa.
+            name: "HitReaction",
+            mode: Additive,
+            default_state: "Rest",
+            states: [
+                (name: "Rest", motion: Clip("hit"), speed: 0.0),
+                (name: "React", motion: Clip("hit")),
+            ],
+            transitions: [
+                (from: "Rest", to: "React", when: [(param: "hit", test: Triggered)], duration: 0.05),
+                (from: "React", to: "Rest", exit_time: Some(0.95), duration: 0.1),
+            ],
+        ),
+    ],
+)

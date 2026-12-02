@@ -14,14 +14,20 @@ const FILES: &[(&str, &str)] = &[
     ("rust-toolchain.toml", include_str!("../../../templates/game/rust-toolchain.toml")),
     ("src/main.rs", include_str!("../../../templates/game/src/main.rs")),
     ("src/rotator.rs", include_str!("../../../templates/game/src/rotator.rs")),
+    ("src/stroller.rs", include_str!("../../../templates/game/src/stroller.rs")),
+    ("Content/characters/mannequin/mannequin.oxanim", include_str!("../../../templates/game/Content/characters/mannequin/mannequin.oxanim")),
+    ("Content/characters/mannequin/LICENSE-UAL.txt", include_str!("../../../templates/game/Content/characters/mannequin/LICENSE-UAL.txt")),
     ("Content/shaders/pulse.wesl", include_str!("../../../templates/game/Content/shaders/pulse.wesl")),
     ("Content/effects/fire.oxfx", include_str!("../../../templates/game/Content/effects/fire.oxfx")),
     ("Content/effects/smoke.oxfx", include_str!("../../../templates/game/Content/effects/smoke.oxfx")),
     ("Content/effects/sparks.oxfx", include_str!("../../../templates/game/Content/effects/sparks.oxfx")),
 ];
 
-/// I file binari del template (suoni), copiati così come sono.
-const BINARY_FILES: &[(&str, &[u8])] = &[("Content/audio/hum.wav", include_bytes!("../../../templates/game/Content/audio/hum.wav"))];
+/// I file binari del template (suoni, il manichino animato), copiati così come sono.
+const BINARY_FILES: &[(&str, &[u8])] = &[
+    ("Content/audio/hum.wav", include_bytes!("../../../templates/game/Content/audio/hum.wav")),
+    ("Content/characters/mannequin/Mannequin.glb", include_bytes!("../../../templates/game/Content/characters/mannequin/Mannequin.glb")),
+];
 
 #[derive(Debug, Clone)]
 pub struct NewGame {
@@ -169,6 +175,9 @@ mod tests {
         assert!(main.contains("OxidePlugins::new(\"Demo Game\")"));
         let hum = std::fs::read(dir.join("Demo Game/Content/audio/hum.wav")).unwrap();
         assert!(hum.starts_with(b"RIFF"));
+        let mannequin = std::fs::read(dir.join("Demo Game/Content/characters/mannequin/Mannequin.glb")).unwrap();
+        assert!(mannequin.starts_with(b"glTF"));
+        assert!(std::fs::read_to_string(dir.join("Demo Game/Content/characters/mannequin/mannequin.oxanim")).unwrap().contains("Mannequin.glb#Walk_Loop"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
