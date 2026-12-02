@@ -35,7 +35,14 @@ use std::path::PathBuf;
 ///   `audio_mixer`; `entity.create` accetta `audio_emitter`; `content.spawn`
 ///   accetta anche i suoni (diventano Audio Emitter); tipi `audio` e
 ///   `audio_mixer` nel Content.
-pub const CONTROL_VERSION: u32 = 10;
+/// - 10: UI di gioco: UI Editor dei documenti `.oxui` (`ui.*`: apertura,
+///   albero, selezione, aggiunta, rimozione, spostamento, campi, annulla,
+///   anteprima con lingua e risoluzione simulate, bozza con `ui.save` e
+///   `ui.revert`); `entity.create` accetta
+///   `ui_root`; `content.spawn` accetta i `.oxui` (diventano radici UI);
+///   tipi `ui`, `ui_theme`, `locale`, `font` nel Content.
+/// - 11: `game.build_config` (Debug / Development / Release del gioco).
+pub const CONTROL_VERSION: u32 = 11;
 
 /// Variabile d'ambiente con cui si fissa la porta del server di controllo.
 /// Senza, l'editor sceglie una porta libera.
@@ -290,6 +297,43 @@ pub mod methods {
     /// mette l'asset (un glTF) nella scena come trascinandolo nel viewport, con annulla.
     pub const CONTENT_SPAWN: &str = "content.spawn";
 
+    /// `{ "path": <.oxui> }`: apre il UI Editor del documento (come il doppio
+    /// click nel Content Browser). Risponde con l'albero.
+    pub const UI_OPEN: &str = "ui.open";
+    /// `{ "path": <.oxui> }`: crea un documento nuovo (una schermata minima)
+    /// nel Content; si apre con `ui.open` quando l'import l'ha visto.
+    pub const UI_NEW: &str = "ui.new";
+    /// `{ "path" }`: widget (indirizzo, profondità, id, tipo, classi),
+    /// selezione, errori, opzioni dell'anteprima, annulla possibile.
+    pub const UI_TREE: &str = "ui.tree";
+    /// `{ "path", "widget": "0/1" | "id": string }`.
+    pub const UI_SELECT: &str = "ui.select";
+    /// `{ "path", "kind": "button" | "text" | ..., "parent"?: "0/1", "index"?: n, "id"?: string }`:
+    /// aggiunge un widget (senza `parent`: come il pulsante Add, dentro o dopo la selezione).
+    pub const UI_ADD: &str = "ui.add";
+    /// `{ "path", "widget" }`.
+    pub const UI_REMOVE: &str = "ui.remove";
+    /// `{ "path", "widget", "delta": ±n }` oppure `{ "path", "widget", "parent", "index" }`.
+    pub const UI_MOVE: &str = "ui.move";
+    /// `{ "path", "widget", "field", "value" }`: scrive un campo (JSON; `null` lo
+    /// toglie). Campi: `id`, `kind` (nome del tipo), `kind.<parametro>`,
+    /// `class`, `focus`, `style.<campo>`, `bind`, `on_click`, `on_change`;
+    /// del documento (senza `widget`): `theme`, `styles`, `on_open`, `on_back`.
+    pub const UI_SET: &str = "ui.set";
+    /// `{ "path", "widget", "field" }`.
+    pub const UI_GET: &str = "ui.get";
+    /// `{ "path" }`.
+    pub const UI_UNDO: &str = "ui.undo";
+    /// `{ "path" }`.
+    pub const UI_REDO: &str = "ui.redo";
+    /// `{ "path" }`: scrive nel Content le modifiche non salvate.
+    pub const UI_SAVE: &str = "ui.save";
+    /// `{ "path" }`: butta le modifiche e rilegge il file.
+    pub const UI_REVERT: &str = "ui.revert";
+    /// `{ "path", "language"?: code | null, "resolution"?: [w, h] | null, "select_mode"?: bool }`:
+    /// opzioni dell'anteprima nel gioco.
+    pub const UI_PREVIEW: &str = "ui.preview";
+
     /// Tutti i metodi, nell'ordine in cui `editor.help` li elenca.
     pub const ALL: &[(&str, &str)] = &[
         (HELP, "{}"),
@@ -322,7 +366,7 @@ pub mod methods {
         (LOG_CLEAR, "{}"),
         (PLAY_START, "{}"),
         (PLAY_STOP, "{}"),
-        (ENTITY_CREATE, r#"{ "kind": "cube" | "sphere" | ..., "parent"?: <id> }"#),
+        (ENTITY_CREATE, r#"{ "kind": "cube" | "sphere" | ... | "ui_root", "parent"?: <id> }"#),
         (ENTITY_DUPLICATE, r#"{ "entities"?: [<id>] }"#),
         (ENTITY_DELETE, r#"{ "entities"?: [<id>] }"#),
         (ENTITY_COPY, r#"{ "entities"?: [<id>] }"#),
@@ -382,7 +426,21 @@ pub mod methods {
         (CONTENT_SETTINGS, r#"{ "path", "role"?: "auto" | "color" | "color_alpha" | "normal" | "linear", "max_size"?: n | null, "merge_point_lights"?: bool | null, "max_point_lights"?: n | null }"#),
         (CONTENT_PROJECT_SETTINGS, r#"{ "quality"?: "ultrafast" | "veryfast" | "fast" | "basic" | "slow" | "veryslow", "max_texture_size"?: n | null, "max_point_lights"?: n | null }"#),
         (CONTENT_THUMBNAIL, r#"{ "path": <content path> }"#),
-        (CONTENT_SPAWN, r#"{ "path": <glTF or sound content path>, "x"?: 0..1, "y"?: 0..1, "position"?: [x, y, z] }"#),
+        (CONTENT_SPAWN, r#"{ "path": <glTF, sound or .oxui content path>, "x"?: 0..1, "y"?: 0..1, "position"?: [x, y, z] }"#),
+        (UI_OPEN, r#"{ "path": <.oxui> }"#),
+        (UI_NEW, r#"{ "path": <.oxui> }"#),
+        (UI_TREE, r#"{ "path" }"#),
+        (UI_SELECT, r#"{ "path", "widget": "0/1" | "id": string }"#),
+        (UI_ADD, r#"{ "path", "kind": <widget type>, "parent"?: "0/1", "index"?: n, "id"?: string }"#),
+        (UI_REMOVE, r#"{ "path", "widget" }"#),
+        (UI_MOVE, r#"{ "path", "widget", "delta": n } | { "path", "widget", "parent", "index" }"#),
+        (UI_SET, r#"{ "path", "widget"?, "field", "value": <json> }"#),
+        (UI_GET, r#"{ "path", "widget"?, "field" }"#),
+        (UI_UNDO, r#"{ "path" }"#),
+        (UI_REDO, r#"{ "path" }"#),
+        (UI_SAVE, r#"{ "path" }"#),
+        (UI_REVERT, r#"{ "path" }"#),
+        (UI_PREVIEW, r#"{ "path", "language"?: code | null, "resolution"?: [w, h] | null, "select_mode"?: bool }"#),
     ];
 }
 

@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 pub mod asset_document;
+pub mod ui_editor;
 pub mod audio_mixer;
 pub mod content_browser;
 pub mod details;
@@ -146,6 +147,7 @@ impl Panels {
         // Il dock ricostruisce i pannelli di un layout salvato per nome: qui
         // il "costruttore" restituisce sempre l'unica istanza.
         asset_document::register(cx);
+        ui_editor::register(cx);
         for kind in PanelKind::ALL {
             register_panel(cx, kind.name(), move |_, _, cx| Panels::handle(kind, cx));
         }

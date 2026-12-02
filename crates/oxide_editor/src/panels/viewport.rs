@@ -268,14 +268,14 @@ impl Render for ViewportPanel {
                         });
                         let path = asset.path.clone();
                         // I glTF diventano istanze, i suoni Audio Emitter.
-                        let placeable = matches!(asset.kind, oxide_project::AssetKind::Gltf | oxide_project::AssetKind::Audio);
+                        let placeable = matches!(asset.kind, oxide_project::AssetKind::Gltf | oxide_project::AssetKind::Audio | oxide_project::AssetKind::Ui);
                         Session::global(cx).update(cx, |session, cx| {
                             if placeable {
                                 session.spawn_asset(path, point, None, cx);
                             } else {
                                 session.log.editor(
                                     crate::log::Level::Warn,
-                                    crate::i18n::trf("{path}: only glTF scenes and sounds can be placed in the level", &[("path", &path)]),
+                                    crate::i18n::trf("{path}: only glTF scenes, sounds and UI documents can be placed in the level", &[("path", &path)]),
                                 );
                                 cx.notify();
                             }
