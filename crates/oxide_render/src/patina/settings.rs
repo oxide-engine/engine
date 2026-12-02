@@ -1,0 +1,101 @@
+//! Il componente di camera [`Patina`] e le impostazioni globali [`PatinaSettings`].
+//!
+//! I nomi dei campi seguono i tunable della specifica (`gi.X.Y` → `patina.X.Y`):
+//! nella documentazione di ogni campo c'è il tunable corrispondente. Sono tipi
+//! riflessi, quindi si cambiano dall'editor e via BRP
+//! (`world.mutate_resources` / `world.mutate_components`).
+
+use bevy::camera::Hdr;
+use bevy::core_pipeline::prepass::{DeferredPrepass, DepthPrepass, MotionVectorPrepass};
+use bevy::prelude::*;
+use bevy::render::extract_component::ExtractComponent;
+use bevy::render::extract_resource::ExtractResource;
+use bevy::render::RenderApp;
+
+use super::core::units;
+
+/// Accende Patina su una camera 3D.
+///
+/// Richiede HDR, il prepass di profondità, il prepass deferred (il G-buffer) e i
+/// motion vector; il prepass deferred costringe `Msaa::Off`.
+#[derive(Component, Reflect, Clone, Debug, ExtractComponent)]
+#[reflect(Component, Default, Clone)]
+#[extract_app(RenderApp)]
+#[require(Hdr, DepthPrepass, DeferredPrepass, MotionVectorPrepass)]
+pub struct Patina {
+    /// Distanza massima dei raggi, in metri (post-process `MaxTraceDistance`,
+    /// scalata da `gi.TraceDistanceScale`).
+    pub max_trace_distance: f32,
+    /// Dettaglio della scena proxy (post-process `LumenSceneDetail`), limitato a [0.125, 8].
+    pub scene_detail: f32,
+    /// Velocità di aggiornamento della luce della cache (post-process), limitata a [0.5, 16].
+    pub scene_lighting_update_speed: f32,
+}
+
+impl Default for Patina {
+    fn default() -> Self {
+        Self {
+            max_trace_distance: units::MAX_TRACE_DISTANCE,
+            scene_detail: 1.0,
+            scene_lighting_update_speed: 1.0,
+        }
+    }
+}
+
+/// Formato delle texture che contengono luce (`gi.LightingDataFormat`, R01-08).
+#[derive(Reflect, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum LightingDataFormat {
+    /// 11:11:10 float. Il default della specifica; se la GPU non lo sa scrivere
+    /// come storage, Patina ripiega su `Float16` (vedi `docs/patina.md`).
+    #[default]
+    Float11_11_10,
+    Float16,
+    /// Riferimento: 32 bit per canale.
+    Float32,
+}
+
+/// Impostazioni globali di Patina.
+#[derive(Resource, Reflect, Clone, Debug, ExtractResource)]
+#[reflect(Resource, Default, Clone)]
+#[extract_app(RenderApp)]
+pub struct PatinaSettings {
+    /// `gi.LightingDataFormat`.
+    pub lighting_data_format: LightingDataFormat,
+    /// `r.EyeAdaptation.CachedLightingPreExposure`: EV della pre-esposizione fissa
+    /// con cui si salva tutta la luce in cache (R01-08). Limitato a [-16, 16].
+    pub cached_lighting_pre_exposure_ev: f32,
+    /// `gi.TraceDistanceScale`: scala tutte le distanze dei raggi (scalabilità).
+    pub trace_distance_scale: f32,
+}
+
+impl Default for PatinaSettings {
+    fn default() -> Self {
+        Self {
+            lighting_data_format: LightingDataFormat::default(),
+            cached_lighting_pre_exposure_ev: 4.0,
+            trace_distance_scale: 1.0,
+        }
+    }
+}
+
+impl PatinaSettings {
+    /// `preExposure = 1 / 2^EV`: moltiplica la luce prima di salvarla in cache.
+    pub fn cached_lighting_pre_exposure(&self) -> f32 {
+        (-self.cached_lighting_pre_exposure_ev.clamp(-16.0, 16.0)).exp2()
+    }
+}
+
+pub(super) fn build(_app: &mut App) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pre_exposure_is_two_to_minus_ev() {
+        let settings = PatinaSettings::default();
+        assert_eq!(settings.cached_lighting_pre_exposure(), 1.0 / 16.0);
+        let extreme = PatinaSettings { cached_lighting_pre_exposure_ev: 40.0, ..default() };
+        assert_eq!(extreme.cached_lighting_pre_exposure(), (-16.0f32).exp2());
+    }
+}

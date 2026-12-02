@@ -7930,6 +7930,7 @@ dependencies = [
  "bytemuck",
  "glam 0.33.12",
  "meshopt",
+ "oxide_protocol",
  "rayon",
  "thiserror 2.0.21",
 ]
@@ -8106,6 +8107,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "866282e66a5609f51217181eecb81cf4f2bf78c79d41b662f9cf711e0fcb60ff"
 dependencies = [
  "rustc_version",
+]
+
+[[package]]
+name = "patina_test"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "oxide_runtime",
 ]
 
 [[package]]
