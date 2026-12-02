@@ -44,7 +44,7 @@ use super::core::cut::LodView;
 use super::core::format::{GpuSlot, MeshData};
 use super::core::residency;
 use super::core::format::PAGE_BYTES;
-use super::streaming::{REQUEST_CAPACITY, Streaming};
+use super::streaming::{Loader, REQUEST_CAPACITY, Streaming};
 use super::{FacetDebugView, FacetStats};
 
 /// Vertici per istanza del raster hardware: 128 triangoli × 3.
@@ -85,6 +85,27 @@ pub(crate) struct RasterChoice(pub u32);
 /// Occlusione spenta (`--facet-no-occlusion`): per verificare che non cambi nulla.
 #[derive(Resource, Clone, Copy, Default)]
 pub(crate) struct NoOcclusion(pub bool);
+
+/// Prefetch delle pagine (`--facet-no-prefetch` lo spegne): la traversata
+/// chiede anche le pagine con errore proiettato fra [`PREFETCH_THRESHOLD`] e
+/// un pixel, cioè quelle che servirebbero con la camera fino a 1/soglia volte
+/// più vicina.
+#[derive(Resource, Clone, Copy)]
+pub(crate) struct Prefetch(pub bool);
+
+impl Default for Prefetch {
+    fn default() -> Self {
+        Self(true)
+    }
+}
+
+const PREFETCH_THRESHOLD: f32 = 0.5;
+
+impl Prefetch {
+    fn threshold(&self) -> f32 {
+        if self.0 { PREFETCH_THRESHOLD } else { 0.0 }
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Pipeline.
@@ -573,6 +594,7 @@ pub(crate) fn prepare_meshes(
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
     pool: Res<PoolSize>,
+    sync_streaming: Res<SyncStreaming>,
 ) {
     if !gpu.dirty {
         return;
@@ -591,7 +613,8 @@ pub(crate) fn prepare_meshes(
             sources.push((asset.clone(), index as u32));
         }
     }
-    let streaming = Streaming::new(sources, pool.slots());
+    let loader = if sync_streaming.0 { Loader::Sync } else { Loader::threads() };
+    let streaming = Streaming::new(sources, pool.slots(), loader);
     let pages = device.create_buffer(&BufferDescriptor {
         label: Some("facet_pages"),
         size: streaming.total_words().max(1) * 4,
@@ -664,13 +687,20 @@ impl PoolSize {
 #[derive(Resource, Default)]
 pub(crate) struct StreamingFeedback(Vec<Vec<u8>>);
 
-/// Ogni frame: elabora l'ultimo ritorno della GPU (richieste e uso delle
-/// pagine), installa e libera pagine, aggiorna tabella e bit dei gruppi.
+/// Letture delle pagine nel thread del render (`--facet-sync-streaming`), per
+/// confronto con quelle sui thread di I/O.
+#[derive(Resource, Clone, Copy, Default)]
+pub(crate) struct SyncStreaming(pub bool);
+
+/// Ogni frame: raccoglie le pagine lette dai thread di I/O, elabora l'ultimo
+/// ritorno della GPU (richieste e uso delle pagine) facendo partire nuove
+/// letture, installa le pagine pronte, aggiorna tabella e bit dei gruppi.
 pub(crate) fn update_streaming(
     mut gpu: ResMut<FacetGpuMeshes>,
     mut feedback: ResMut<StreamingFeedback>,
     queue: Res<RenderQueue>,
 ) {
+    let start = std::time::Instant::now();
     let gpu = &mut *gpu;
     let (Some(streaming), Some(buffers)) = (gpu.streaming.as_mut(), gpu.buffers.as_ref()) else {
         feedback.0.clear();
@@ -678,33 +708,27 @@ pub(crate) fn update_streaming(
     };
     // Le richieste si azzerano a ogni frame; l'uso resta (è un timbro di frame).
     queue.write_buffer(&buffers.requests, 0, bytemuck::bytes_of(&0u32));
-    let Some(latest) = feedback.0.pop() else { return };
-    feedback.0.clear();
-    let words: Vec<u32> = latest.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect();
     let request_words = 1 + 3 * REQUEST_CAPACITY as usize;
-    if words.len() < request_words {
-        return;
-    }
-    let (requests, usage) = words.split_at(request_words);
-    let installed = streaming.update(requests, usage);
-    let changed = !installed.is_empty() || streaming.stats.evicted > 0;
-    let mut failed = Vec::new();
-    for page in installed {
-        match streaming.upload(page) {
-            Ok((word, data)) => queue.write_buffer(&buffers.pages, word as u64 * 4, bytemuck::cast_slice(&data)),
-            Err(error) => {
-                warn!("Facet: lettura della pagina {} della mesh {} fallita: {error}", page.1, page.0);
-                failed.push(page);
-            }
+    match feedback.0.pop() {
+        Some(latest) if latest.len() >= request_words * 4 => {
+            feedback.0.clear();
+            let words: Vec<u32> = bytemuck::pod_collect_to_vec::<u8, u32>(&latest);
+            let (requests, usage) = words.split_at(request_words);
+            streaming.update(requests, usage);
+        }
+        _ => {
+            feedback.0.clear();
+            streaming.poll();
         }
     }
-    for page in failed {
-        streaming.fail(page);
+    for (word, data) in streaming.take_uploads() {
+        queue.write_buffer(&buffers.pages, word as u64 * 4, bytemuck::cast_slice(&data));
     }
-    if changed {
+    if streaming.take_changed() {
         queue.write_buffer(&buffers.page_table, 0, bytemuck::cast_slice(&streaming.page_table));
         queue.write_buffer(&buffers.group_bits, 0, bytemuck::cast_slice(&streaming.group_bits));
     }
+    streaming.worst_frame = streaming.worst_frame.max(start.elapsed());
 }
 
 // ---------------------------------------------------------------------------
@@ -729,7 +753,9 @@ struct GpuOcclusion {
     pass_index: u32,
     levels: u32,
     frustum_planes: u32,
-    _pad: [u32; 2],
+    /// Soglia del prefetch in pixel (0 = spento), vedi `cull.wesl`.
+    prefetch_threshold: f32,
+    _pad: u32,
     lod_camera: [f32; 4],
 }
 
@@ -916,6 +942,7 @@ pub(crate) fn prepare_views(
     mut cache: ResMut<FacetViewBufferCache>,
     cpu_cut: Res<CpuCut>,
     no_occlusion: Res<NoOcclusion>,
+    prefetch: Res<Prefetch>,
     mut stats: ResMut<FacetStats>,
     mut materials: ResMut<super::material::FacetMaterials>,
 ) {
@@ -1019,7 +1046,8 @@ pub(crate) fn prepare_views(
             pass_index,
             levels: hzb.levels,
             frustum_planes: 5,
-            _pad: [0; 2],
+            prefetch_threshold: prefetch.threshold(),
+            _pad: 0,
             lod_camera,
         };
         let enabled = !no_occlusion.0 && !cpu_cut.0;
@@ -1600,7 +1628,7 @@ pub(crate) fn read_counters(
     mut counters: ResMut<FacetCounters>,
     log: Res<super::plugin::LogCounters>,
     mut feedback: ResMut<StreamingFeedback>,
-    gpu: Res<FacetGpuMeshes>,
+    mut gpu: ResMut<FacetGpuMeshes>,
     frame_stats: Res<FacetStats>,
     cache: Res<FacetViewBufferCache>,
     mut last_log: Local<Option<std::time::Instant>>,
@@ -1630,10 +1658,22 @@ pub(crate) fn read_counters(
             c.overflow
         );
         info!("Facet: {} viste, {} con buffer di vista", frame_stats.views, cache.0.len());
-        if let Some(s) = gpu.streaming.as_ref().map(|s| s.stats) {
+        if let Some(streaming) = gpu.streaming.as_mut() {
+            let s = streaming.stats;
+            let worst = std::mem::take(&mut streaming.worst_frame);
             info!(
-                "Facet streaming: pool {}/{} slot, richieste {}, installate {}, liberate {}, senza posto {}",
-                s.resident_slots, s.pool_slots, s.requested, s.installed, s.evicted, s.starved
+                "Facet streaming: pool {}/{} slot, richieste {}, installate {}, liberate {}, senza posto {}, in lettura {}, prefetch {}/{}, peggior frame {:.2} ms, mancate in totale {}",
+                s.resident_slots,
+                s.pool_slots,
+                s.requested,
+                s.installed,
+                s.evicted,
+                s.starved,
+                s.loading,
+                s.prefetched,
+                s.prefetch_requested,
+                worst.as_secs_f64() * 1000.0,
+                streaming.missed_total
             );
         }
     }
@@ -1861,7 +1901,9 @@ pub(crate) fn prepare_shadow_bind_groups(
                 pass_index: 1,
                 levels: 1,
                 frustum_planes: 4,
-                _pad: [0; 2],
+                // Le ombre usano il LOD della camera: le pagine le chiede già lei.
+                prefetch_threshold: 0.0,
+                _pad: 0,
                 lod_camera: lod_camera(view),
             }),
             usage: BufferUsages::STORAGE,

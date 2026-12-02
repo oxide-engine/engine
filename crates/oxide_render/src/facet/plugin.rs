@@ -167,6 +167,8 @@ impl Plugin for FacetPlugin {
             .insert_resource(LogCounters(std::env::args().any(|a| a == "--facet-stats")))
             .insert_resource(render::CpuCut(std::env::args().any(|a| a == "--facet-cpu-cut")))
             .insert_resource(render::NoOcclusion(std::env::args().any(|a| a == "--facet-no-occlusion")))
+            .insert_resource(render::Prefetch(!std::env::args().any(|a| a == "--facet-no-prefetch")))
+            .insert_resource(render::SyncStreaming(std::env::args().any(|a| a == "--facet-sync-streaming")))
             .insert_resource(render::RasterChoice(match arg_value("--facet-raster").as_deref() {
                 Some("sw") => 1,
                 Some("hw") => 2,
