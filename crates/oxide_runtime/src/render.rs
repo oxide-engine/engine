@@ -11,12 +11,127 @@ use oxide_remote::OxideRemotePlugin;
 use oxide_remote::editor::EditorState;
 use oxide_render::patina::Patina;
 use oxide_render::patina::surface_cache::PatinaInternal;
+use oxide_protocol::render::{self as render_protocol, BakeStarted, CameraRow, LightKind, LightRow, RenderState};
+use oxide_remote::{invalid_params, parse_params};
+use oxide_render::decals::Decal;
+use oxide_render::probes::{BakeProbe, LastProbeBake, ReflectionProbe};
 use oxide_render::settings::{RenderInternal, RenderSettings};
+use bevy::light::FogVolume;
 use oxide_render::visualize::{ActiveVisualization, VisualizationRegistry};
 use serde_json::Value;
 
 pub fn register(remote: OxideRemotePlugin) -> OxideRemotePlugin {
-    remote.with_method(methods::VIEW_MODES, view_modes_method)
+    remote
+        .with_method(methods::VIEW_MODES, view_modes_method)
+        .with_method(render_protocol::methods::STATE, render_state_method)
+        .with_method(render_protocol::methods::BAKE_PROBE, bake_probe_method)
+}
+
+/// `oxide.render.state`: camere, impostazioni globali, luci, probe, decal e
+/// volumi di nebbia della scena, per i pannelli Render Settings e Lights.
+#[allow(clippy::type_complexity)]
+fn render_state_method(
+    In(_): In<Option<Value>>,
+    names: Query<&Name>,
+    cameras: Query<(Entity, &Camera, Has<RenderSettings>), (With<Camera3d>, Without<EditorOnly>, Without<RenderInternal>, Without<PatinaInternal>)>,
+    settings: Query<Entity, (With<RenderSettings>, Without<Camera>)>,
+    directional: Query<(Entity, &DirectionalLight)>,
+    points: Query<(Entity, &PointLight)>,
+    spots: Query<(Entity, &SpotLight)>,
+    probes: Query<Entity, With<ReflectionProbe>>,
+    decals: Query<Entity, With<Decal>>,
+    fog_volumes: Query<Entity, With<FogVolume>>,
+    last_bake: Option<Res<LastProbeBake>>,
+) -> BrpResult {
+    let name = |entity: Entity| names.get(entity).map(|n| n.as_str().to_owned()).unwrap_or_else(|_| format!("{entity}"));
+    let row = |entity: Entity| render_protocol::EntityRow { entity: entity.to_bits(), name: name(entity) };
+    let srgb = |color: Color| {
+        let c = color.to_srgba();
+        [c.red, c.green, c.blue]
+    };
+    let sun = directional.iter().max_by(|a, b| a.1.illuminance.total_cmp(&b.1.illuminance)).map(|l| l.0);
+    let mut lights: Vec<LightRow> = directional
+        .iter()
+        .map(|(entity, l)| LightRow {
+            entity: entity.to_bits(),
+            name: name(entity),
+            kind: LightKind::Directional,
+            intensity: l.illuminance,
+            color: srgb(l.color),
+            shadows: l.shadow_maps_enabled,
+            sun: Some(entity) == sun,
+        })
+        .collect();
+    lights.extend(points.iter().map(|(entity, l)| LightRow {
+        entity: entity.to_bits(),
+        name: name(entity),
+        kind: LightKind::Point,
+        intensity: l.intensity,
+        color: srgb(l.color),
+        shadows: l.shadow_maps_enabled,
+        sun: false,
+    }));
+    lights.extend(spots.iter().map(|(entity, l)| LightRow {
+        entity: entity.to_bits(),
+        name: name(entity),
+        kind: LightKind::Spot,
+        intensity: l.intensity,
+        color: srgb(l.color),
+        shadows: l.shadow_maps_enabled,
+        sun: false,
+    }));
+    lights.sort_by(|a, b| a.name.cmp(&b.name).then(a.entity.cmp(&b.entity)));
+    let mut cameras: Vec<CameraRow> = cameras
+        .iter()
+        .map(|(entity, camera, own)| CameraRow { entity: entity.to_bits(), name: name(entity), own_settings: own, active: camera.is_active })
+        .collect();
+    cameras.sort_by(|a, b| a.name.cmp(&b.name));
+    let sorted = |mut rows: Vec<render_protocol::EntityRow>| {
+        rows.sort_by(|a, b| a.name.cmp(&b.name));
+        rows
+    };
+    let last = last_bake.map(|b| b.clone()).unwrap_or_default();
+    let state = RenderState {
+        global_settings: settings.iter().min().map(Entity::to_bits),
+        cameras,
+        lights,
+        probes: sorted(probes.iter().map(row).collect()),
+        decals: sorted(decals.iter().map(row).collect()),
+        fog_volumes: sorted(fog_volumes.iter().map(row).collect()),
+        last_bake: render_protocol::ProbeBakeStatus {
+            entity: last.entity.map(Entity::to_bits),
+            cubemap: last.logical,
+            finished: last.finished,
+            error: last.error,
+        },
+    };
+    serde_json::to_value(state).map_err(BrpError::internal)
+}
+
+/// `oxide.render.bake_probe`: avvia il bake della probe; la cubemap va in
+/// `probes/<nome>.ktx2` nel Content.
+fn bake_probe_method(
+    In(params): In<Option<Value>>,
+    mut commands: Commands,
+    probes: Query<Option<&Name>, With<ReflectionProbe>>,
+    assets: Option<Res<crate::assets::ProjectAssets>>,
+    mut last: ResMut<LastProbeBake>,
+) -> BrpResult {
+    let request: render_protocol::BakeProbe = parse_params(params)?;
+    let entity = Entity::try_from_bits(request.entity).ok_or_else(|| invalid_params("entità non valida"))?;
+    let name = probes.get(entity).map_err(|_| invalid_params("l'entità non ha una ReflectionProbe"))?;
+    let stem: String = name
+        .map(|n| n.as_str().to_owned())
+        .unwrap_or_else(|| format!("probe-{}", entity.index()))
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c.to_ascii_lowercase() } else { '_' })
+        .collect();
+    let cubemap = format!("probes/{stem}.ktx2");
+    let file = assets.as_ref().and_then(|a| a.content_dir()).map(|dir| dir.join(&cubemap));
+    *last = LastProbeBake { entity: Some(entity), logical: cubemap.clone(), error: None, finished: false };
+    commands.entity(entity).insert(BakeProbe { output: file.clone(), logical: cubemap.clone() });
+    let started = BakeStarted { cubemap, file: file.map(|f| f.display().to_string()) };
+    serde_json::to_value(started).map_err(BrpError::internal)
 }
 
 pub struct RenderGluePlugin;

@@ -137,7 +137,11 @@ impl Plugin for ProjectAssetsPlugin {
             AssetSourceId::Default,
             AssetSourceBuilder::new(move || Box::new(ManifestReader { backend: backend.clone() })),
         );
-        app.insert_resource(ProjectAssets { backend: self.backend.clone(), versions: Default::default() });
+        app.insert_resource(ProjectAssets {
+            backend: self.backend.clone(),
+            versions: Default::default(),
+            content: self.content.clone(),
+        });
         #[cfg(feature = "render")]
         app.insert_resource(facet_sources(&self.backend)).insert_resource(oxide_render::facet::FacetPageSource(
             std::sync::Arc::new(ProjectPageReader { backend: self.backend.clone() }),
@@ -219,6 +223,9 @@ pub struct ProjectAssets {
     /// glTF, buffer e texture (relative al glTF) arrivano freschi e non dalla
     /// cache. Il lettore toglie il prefisso.
     versions: Arc<RwLock<std::collections::HashMap<String, u64>>>,
+    /// Cartella del Content del progetto (solo in sviluppo): ci scrivono i
+    /// bake (cubemap delle probe).
+    content: Option<PathBuf>,
 }
 
 /// `@3/props/sedia.gltf` → `props/sedia.gltf`.
@@ -230,6 +237,11 @@ pub fn strip_version(path: &str) -> &str {
 }
 
 impl ProjectAssets {
+    /// Cartella del Content, se il progetto è aperto in sviluppo (non da un `.oxpak`).
+    pub fn content_dir(&self) -> Option<&Path> {
+        self.content.as_deref()
+    }
+
     /// Rilegge `manifest.json` dopo un reimport. `false` per un archivio
     /// `.oxpak`, che non cambia.
     pub fn reload_manifest(&self) -> anyhow::Result<bool> {
