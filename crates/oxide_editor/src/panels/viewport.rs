@@ -315,8 +315,11 @@ impl Render for ViewportPanel {
     }
 }
 
-/// Il menu "Visualize": i visualizer del renderer (Patina, Facet) dichiarati dal
-/// gioco con `oxide.view.modes`, raggruppati per sottosistema.
+/// Il menu "Visualize": prima Lit/Unlit/Wireframe, poi un sottomenu per
+/// sottosistema ("Facet ›", "Patina ›") con dentro i suoi gruppi
+/// ("G-Buffer ›", "Surface Cache ›"…), costruiti dai gruppi che il gioco
+/// dichiara con `oxide.view.modes` ("Patina / Surface Cache"). Le voci attive
+/// sono spuntate e i sottomenu che le contengono hanno un pallino.
 fn visualize_menu(
     session: gpui::Entity<Session>,
     view_mode: ViewMode,
@@ -324,7 +327,7 @@ fn visualize_menu(
 ) -> impl IntoElement {
     use gpui_component::button::Button;
     use gpui_component::menu::{DropdownMenu, PopupMenuItem};
-    use gpui_component::{Disableable, Selectable, Sizable};
+    use gpui_component::{Selectable, Sizable};
 
     let label = match view_mode {
         ViewMode::Visualize(id) => modes
@@ -334,33 +337,98 @@ fn visualize_menu(
             .unwrap_or_else(|| tr("Visualize ▾")),
         _ => tr("Visualize ▾"),
     };
-    let modes = modes.to_vec();
+    let tree = std::rc::Rc::new(VisualizeNode::build(modes));
     Button::new("view-visualize")
         .label(label)
         .xsmall()
         .selected(matches!(view_mode, ViewMode::Visualize(_)))
-        .disabled(modes.is_empty())
         .dropdown_menu(move |mut menu, window, cx| {
-            // Il menu scende sopra la finestra di gioco: va nascosta finché è aperto.
+            // Il menu scende sopra la finestra di gioco: lì va ritagliata.
             Workspace::note_popup_opened(window, cx);
             let current = session.read(cx).view_mode;
-            let mut group: Option<&str> = None;
-            for info in &modes {
-                if group != Some(info.group.as_str()) {
-                    if group.is_some() {
-                        menu = menu.separator();
-                    }
-                    menu = menu.label(info.group.clone());
-                    group = Some(info.group.as_str());
-                }
-                let mode = ViewMode::Visualize(info.id);
+            for (label, mode) in [("Lit", ViewMode::Lit), ("Unlit", ViewMode::Unlit), ("Wireframe", ViewMode::Wireframe)] {
                 let session = session.clone();
                 menu = menu.item(
-                    PopupMenuItem::new(info.label.clone())
+                    PopupMenuItem::new(tr(label))
                         .checked(current == mode)
                         .on_click(move |_, _, cx| session.update(cx, |session, cx| session.set_view_mode(mode, cx))),
                 );
             }
-            menu
+            if !tree.children.is_empty() || !tree.items.is_empty() {
+                menu = menu.separator();
+            }
+            tree.fill(menu, session.clone(), current, window, cx)
         })
+}
+
+/// Un livello del menu Visualize: le voci dirette e i sottomenu, in ordine
+/// di dichiarazione.
+#[derive(Default)]
+struct VisualizeNode {
+    items: Vec<(SharedString, ViewMode)>,
+    children: Vec<(String, VisualizeNode)>,
+}
+
+impl VisualizeNode {
+    fn build(modes: &[oxide_protocol::visualization::VisualizationInfo]) -> Self {
+        let mut root = VisualizeNode::default();
+        for info in modes {
+            let mut node = &mut root;
+            for part in info.group.split(['/', '·']).map(str::trim).filter(|part| !part.is_empty()) {
+                let index = match node.children.iter().position(|(name, _)| name == part) {
+                    Some(index) => index,
+                    None => {
+                        node.children.push((part.to_owned(), VisualizeNode::default()));
+                        node.children.len() - 1
+                    }
+                };
+                node = &mut node.children[index].1;
+            }
+            node.items.push((info.label.clone().into(), ViewMode::Visualize(info.id)));
+        }
+        root
+    }
+
+    fn contains(&self, mode: ViewMode) -> bool {
+        self.items.iter().any(|(_, item)| *item == mode) || self.children.iter().any(|(_, child)| child.contains(mode))
+    }
+
+    fn fill(
+        self: &std::rc::Rc<Self>,
+        mut menu: gpui_component::menu::PopupMenu,
+        session: gpui::Entity<Session>,
+        current: ViewMode,
+        window: &mut Window,
+        cx: &mut Context<gpui_component::menu::PopupMenu>,
+    ) -> gpui_component::menu::PopupMenu {
+        use gpui_component::menu::PopupMenuItem;
+        for (label, mode) in &self.items {
+            let session = session.clone();
+            let mode = *mode;
+            menu = menu.item(
+                PopupMenuItem::new(label.clone())
+                    .checked(current == mode)
+                    .on_click(move |_, _, cx| session.update(cx, |session, cx| session.set_view_mode(mode, cx))),
+            );
+        }
+        for index in 0..self.children.len() {
+            let (name, child) = &self.children[index];
+            let label = if child.contains(current) { format!("● {name}") } else { name.clone() };
+            let node = self.clone();
+            let session = session.clone();
+            menu = menu.submenu(label, window, cx, move |menu, window, cx| {
+                let child = std::rc::Rc::new(node.children[index].1.shallow_clone());
+                let current = session.read(cx).view_mode;
+                child.fill(menu, session.clone(), current, window, cx)
+            });
+        }
+        menu
+    }
+
+    fn shallow_clone(&self) -> Self {
+        VisualizeNode {
+            items: self.items.clone(),
+            children: self.children.iter().map(|(name, child)| (name.clone(), child.shallow_clone())).collect(),
+        }
+    }
 }

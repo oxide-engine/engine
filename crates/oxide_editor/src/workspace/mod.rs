@@ -119,7 +119,7 @@ pub enum ViewportOverlay {
 /// (quanto a sinistra, quanto a destra). Il menu può aprirsi verso l'alto o
 /// verso il basso a seconda dello spazio, quindi la fascia è alta quanto la
 /// finestra.
-const ESTIMATED_MENU: (f32, f32) = (220., 340.);
+const ESTIMATED_MENU: (f32, f32) = (220., 560.);
 
 struct GlobalWorkspace(Entity<Workspace>);
 
