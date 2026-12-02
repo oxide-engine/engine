@@ -67,10 +67,10 @@ impl EditorWindow {
         window.on_window_should_close(cx, move |window, cx| {
             let workspace = Workspace::global(cx);
             if main {
-                // Chiudere la finestra principale chiude l'editor (e il gioco).
-                workspace.update(cx, |this, cx| this.save_now(cx));
-                cx.defer(|cx| cx.quit());
-                true
+                // Chiudere la finestra principale chiude l'editor (e il gioco),
+                // chiedendo prima dei documenti con modifiche non salvate.
+                workspace.update(cx, |this, cx| this.request_quit(cx));
+                false
             } else {
                 // Se il gioco è ancora dentro questa finestra la chiusura
                 // aspetta che se ne vada (vedi `Workspace::retire`).
@@ -393,7 +393,10 @@ impl EditorWindow {
             .documents()
             .iter()
             .filter(|doc| doc.window.is_none())
-            .map(|doc| (doc.id, doc.title(), document_icon(&doc.kind)))
+            .map(|doc| {
+                let title = if workspace.read(cx).document_dirty(doc.id) { format!("{} ●", doc.title()).into() } else { doc.title() };
+                (doc.id, title, document_icon(&doc.kind))
+            })
             .collect();
         let mut bar = div()
             .id("document-bar")
@@ -440,7 +443,7 @@ impl EditorWindow {
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     let workspace = Workspace::global(cx);
-                    cx.defer(move |cx| workspace.update(cx, |this, cx| this.close_document(id, cx)));
+                    cx.defer(move |cx| workspace.update(cx, |this, cx| this.request_close_document(id, cx)));
                 });
             let detach = div()
                 .id(("document-detach", id as usize))
@@ -454,7 +457,7 @@ impl EditorWindow {
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     let workspace = Workspace::global(cx);
-                    cx.defer(move |cx| Workspace::detach_document(&workspace, id, cx));
+                    cx.defer(move |cx| Workspace::detach_document(&workspace, id, None, cx));
                 });
             let preview_title = title.clone();
             bar = bar.child(

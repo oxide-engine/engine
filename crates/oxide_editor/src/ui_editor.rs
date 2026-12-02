@@ -3,8 +3,10 @@
 //!
 //! Ogni modifica (pannelli o control API `ui.*`):
 //! 1. cambia il documento in memoria (con annulla e ripeti);
-//! 2. lo salva nel Content (scrittura atomica): il watcher del progetto lo
-//!    reimporta e il gioco ricarica tutte le radici che lo usano;
+//! 2. diventa la bozza del documento (● nella scheda, conferma alla
+//!    chiusura, come gli altri editor di asset); Save la scrive nel Content,
+//!    il watcher la reimporta e il gioco ricarica le radici che la usano;
+//!    Revert torna al file;
 //! 3. lo manda subito all'anteprima del gioco (`oxide.ui.preview` col
 //!    documento), senza aspettare il reimport.
 //!
@@ -199,22 +201,49 @@ impl UiEditorState {
         }
         self.revision += 1;
         self.error = None;
-        let result = self.save();
-        if let Err(err) = &result {
-            self.error = Some(err.clone());
-        }
-        self.push_preview(cx);
-        cx.notify();
-        result
-    }
-
-    /// Scrive il file (temporaneo e rinomina): il watcher lo reimporta.
-    fn save(&self) -> Result<(), String> {
         let mut text = self.document.to_ron();
         text.push('\n');
-        let temp = self.file.with_extension("oxui.tmp");
-        std::fs::write(&temp, text).map_err(|err| format!("{}: {err}", temp.display()))?;
-        std::fs::rename(&temp, &self.file).map_err(|err| format!("{}: {err}", self.file.display()))
+        crate::panels::asset_document::set_draft(&self.path, text);
+        self.push_preview(cx);
+        refresh_tabs(cx);
+        cx.notify();
+        Ok(())
+    }
+
+    /// `true` con modifiche non salvate.
+    pub fn is_dirty(&self) -> bool {
+        crate::panels::asset_document::is_dirty(&self.path)
+    }
+
+    /// Scrive la bozza nel Content (il gioco la ricarica a caldo).
+    pub fn save(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        crate::panels::asset_document::save_draft(&self.path, cx).map_err(|err| err.to_string())?;
+        refresh_tabs(cx);
+        cx.notify();
+        Ok(())
+    }
+
+    /// Butta la bozza e rilegge il file.
+    pub fn revert(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        crate::panels::asset_document::discard_draft(&self.path);
+        let text = std::fs::read_to_string(&self.file).map_err(|err| err.to_string())?;
+        match UiDocument::from_ron(&text) {
+            Ok(document) => {
+                self.document = document;
+                self.load_error = None;
+            }
+            Err(err) => self.load_error = Some(err),
+        }
+        self.undo.clear();
+        self.redo.clear();
+        if self.document.widget(&self.selected).is_none() {
+            self.selected.clear();
+        }
+        self.revision += 1;
+        self.push_preview(cx);
+        refresh_tabs(cx);
+        cx.notify();
+        Ok(())
     }
 
     pub fn set_language(&mut self, language: Option<String>, cx: &mut Context<Self>) {
@@ -399,6 +428,7 @@ impl UiEditorState {
             "previewing": self.previewing,
             "can_undo": self.can_undo(),
             "can_redo": self.can_redo(),
+            "dirty": self.is_dirty(),
             "widgets": widgets,
         })
     }
@@ -408,6 +438,13 @@ impl UiEditorState {
 /// corso: le richieste partono una alla volta e vale sempre l'ultima (due
 /// chiamate in parallelo potrebbero arrivare al gioco in ordine inverso).
 static PENDING: std::sync::Mutex<(Option<Value>, bool)> = std::sync::Mutex::new((None, false));
+
+/// La barra dei documenti mostra il ● delle modifiche non salvate.
+fn refresh_tabs(cx: &mut App) {
+    if let Some(workspace) = crate::workspace::Workspace::try_global(cx) {
+        workspace.update(cx, |_, cx| cx.notify());
+    }
+}
 
 /// Manda `oxide.ui.preview` al gioco, in background.
 fn send(params: Value, cx: &mut App) {

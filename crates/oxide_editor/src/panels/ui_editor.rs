@@ -158,7 +158,7 @@ impl UiHierarchyPanel {
     fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let state = self.state.clone();
         let read = self.state.read(cx);
-        let (can_undo, can_redo, has_selection) = (read.can_undo(), read.can_redo(), !read.selected.is_empty());
+        let (can_undo, can_redo, has_selection, dirty) = (read.can_undo(), read.can_redo(), !read.selected.is_empty(), read.is_dirty());
         let add_state = state.clone();
         let add = Button::new("ui-add").label(tr("+ Add ▾")).xsmall().dropdown_menu(move |mut menu, _, _| {
             for kind in WidgetKind::all() {
@@ -197,6 +197,8 @@ impl UiHierarchyPanel {
             .child(button("ui-down", "↓", has_selection, |s, cx| s.move_selected(1, cx)))
             .child(button("ui-undo", "Undo", can_undo, |s, cx| s.undo(cx)))
             .child(button("ui-redo", "Redo", can_redo, |s, cx| s.redo(cx)))
+            .child(button("ui-save", "Save", dirty, |s, cx| s.save(cx)))
+            .child(button("ui-revert", "Revert", dirty, |s, cx| s.revert(cx)))
     }
 }
 

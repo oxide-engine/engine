@@ -251,7 +251,7 @@ Doppio click su un `.oxui` nel Content Browser: si apre un documento (scheda in 
 - **UI Preview**: il gioco dal vivo, con il documento in anteprima sopra tutto (le altre radici UI si nascondono). Lingua dell'anteprima (quella del gioco o una delle tabelle), risoluzione simulata (1280×720 … 3840×2160, 21:9, 16:10, verticale: la UI si impagina come a quella risoluzione, in un riquadro con le proporzioni giuste), *Pick*: un click sul gioco seleziona il widget sotto il cursore. Il widget selezionato ha un riquadro azzurro.
 - **Widget**: le proprietà del widget selezionato: `id`, tipo (menu), parametri del tipo, classi, `focus`, binding e azioni (in RON, come nel file), tutti i campi dello stile in linea e gli stili degli stati; in fondo quelle del documento (`theme`, `on_open`, `on_back`, `styles`).
 
-Ogni modifica si salva subito nel file (scrittura atomica) e va subito all'anteprima del gioco; il watcher del progetto reimporta il file e il gioco ricarica anche le altre radici che usano quel documento (per esempio l'HUD in partita). Un file con errori di sintassi si apre in sola lettura con l'errore in vista; gli errori di stile (misure, colori, classi che mancano) li riporta il gioco nel log.
+Ogni modifica va subito all'anteprima del gioco e diventa la bozza del documento, come negli altri editor di asset: ● nella scheda, *Save* e *Revert* nella Hierarchy, conferma alla chiusura con modifiche non salvate. Al salvataggio il watcher del progetto reimporta il file e il gioco ricarica anche le altre radici che usano quel documento (per esempio l'HUD in partita). Il file si riscrive in RON ordinato: i commenti del file non restano. Un file con errori di sintassi si apre in sola lettura con l'errore in vista; gli errori di stile (misure, colori, classi che mancano) li riporta il gioco nel log.
 
 Nella scena: *Add > UI Root* crea un'entità con `UiRoot` (il documento si sceglie nei Details); trascinare un `.oxui` dal Content Browser nel viewport crea la radice già col documento. Nell'editor, fuori dal Play, si vedono solo le radici messe nella scena e l'anteprima: menu e HUD aperti dal codice del gioco compaiono in Play.
 
@@ -268,6 +268,7 @@ Nella scena: *Add > UI Root* crea un'entità con `UiRoot` (il documento si scegl
 | `ui.move` | `{"path", "widget", "delta"}` o `{"path", "widget", "parent", "index"}` |
 | `ui.set` / `ui.get` | `{"path", "widget"?, "field", "value"?}`: campi `id`, `kind`, `kind.<parametro>`, `class`, `focus`, `style.<campo>`, `bind`, `on_click`, `on_change`; senza `widget` quelli del documento |
 | `ui.undo` / `ui.redo` | `{"path"}` |
+| `ui.save` / `ui.revert` | `{"path"}`: scrive la bozza nel Content / la butta |
 | `ui.preview` | `{"path", "language"?, "resolution"?: [w, h] \| null, "select_mode"?}` |
 
 ```powershell

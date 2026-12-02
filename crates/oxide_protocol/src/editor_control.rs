@@ -37,7 +37,8 @@ use std::path::PathBuf;
 ///   `audio_mixer` nel Content.
 /// - 10: UI di gioco: UI Editor dei documenti `.oxui` (`ui.*`: apertura,
 ///   albero, selezione, aggiunta, rimozione, spostamento, campi, annulla,
-///   anteprima con lingua e risoluzione simulate); `entity.create` accetta
+///   anteprima con lingua e risoluzione simulate, bozza con `ui.save` e
+///   `ui.revert`); `entity.create` accetta
 ///   `ui_root`; `content.spawn` accetta i `.oxui` (diventano radici UI);
 ///   tipi `ui`, `ui_theme`, `locale`, `font` nel Content.
 pub const CONTROL_VERSION: u32 = 10;
@@ -215,7 +216,9 @@ pub mod methods {
     /// livello, `force` se ci sono modifiche) o `{ "panel": <name> }` fa di uno
     /// strumento un documento.
     pub const DOCUMENT_OPEN: &str = "document.open";
-    /// `{ "id" | "path" | "panel" }`: chiude il documento (uno strumento torna nel dock).
+    /// `{ "id" | "path" | "panel", "save"?: bool, "discard"?: bool }`: chiude il
+    /// documento (uno strumento torna nel dock dove stava). Con modifiche non
+    /// salvate serve `save` o `discard`.
     pub const DOCUMENT_CLOSE: &str = "document.close";
     /// `{ "id" | "path" | "panel" }`: porta davanti il documento; `id: 0` è la scena.
     pub const DOCUMENT_FOCUS: &str = "document.focus";
@@ -317,6 +320,10 @@ pub mod methods {
     pub const UI_UNDO: &str = "ui.undo";
     /// `{ "path" }`.
     pub const UI_REDO: &str = "ui.redo";
+    /// `{ "path" }`: scrive nel Content le modifiche non salvate.
+    pub const UI_SAVE: &str = "ui.save";
+    /// `{ "path" }`: butta le modifiche e rilegge il file.
+    pub const UI_REVERT: &str = "ui.revert";
     /// `{ "path", "language"?: code | null, "resolution"?: [w, h] | null, "select_mode"?: bool }`:
     /// opzioni dell'anteprima nel gioco.
     pub const UI_PREVIEW: &str = "ui.preview";
@@ -386,7 +393,7 @@ pub mod methods {
         (ASSET_OPEN, r#"{ "path": <content path>, "force"?: bool } | { "close": <content path> }"#),
         (DOCUMENT_LIST, "{}"),
         (DOCUMENT_OPEN, r#"{ "path": <content path>, "force"?: bool } | { "panel": <panel name> }"#),
-        (DOCUMENT_CLOSE, r#"{ "id": <document id> } | { "path": <content path> } | { "panel": <panel name> }"#),
+        (DOCUMENT_CLOSE, r#"{ "id": <document id> } | { "path": <content path> } | { "panel": <panel name> }, "save"?: bool, "discard"?: bool"#),
         (DOCUMENT_FOCUS, r#"{ "id": <document id, 0 = scene> } | { "path" } | { "panel" }"#),
         (DOCUMENT_DETACH, r#"{ "id" } | { "path" } | { "panel" }"#),
         (DOCUMENT_ATTACH, r#"{ "id" } | { "path" } | { "panel" }"#),
@@ -424,6 +431,8 @@ pub mod methods {
         (UI_GET, r#"{ "path", "widget"?, "field" }"#),
         (UI_UNDO, r#"{ "path" }"#),
         (UI_REDO, r#"{ "path" }"#),
+        (UI_SAVE, r#"{ "path" }"#),
+        (UI_REVERT, r#"{ "path" }"#),
         (UI_PREVIEW, r#"{ "path", "language"?: code | null, "resolution"?: [w, h] | null, "select_mode"?: bool }"#),
     ];
 }
