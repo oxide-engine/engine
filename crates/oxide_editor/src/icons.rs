@@ -174,7 +174,8 @@ impl EntityIcon {
             Self::Decal => &["Decal", "ForwardDecal", "ClusteredDecal"],
             Self::AudioEmitter => &["AudioEmitter"],
             Self::Particles => &["ParticleEffect"],
-            Self::Scene => &["SceneRoot", "AssetInstance"],
+            // In Bevy 0.20 la radice di un glTF istanziato è `WorldAssetRoot`.
+            Self::Scene => &["SceneRoot", "WorldAssetRoot", "ImportedScene", "AssetInstance"],
             Self::Mesh => &["Mesh3d", "Shape"],
             Self::Group | Self::Empty => &[],
         }

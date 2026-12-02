@@ -147,6 +147,14 @@ impl EditorWindow {
             "add.spot_light",
             "",
             "add.camera",
+            "",
+            "add.render_settings",
+            "add.fog_volume",
+            "add.reflection_probe",
+            "add.decal",
+            "",
+            "add.audio_emitter",
+            "add.particle_effect",
         ]
         .into_iter()
         .map(|id| if id.is_empty() { MenuEntry::Separator } else { command(id, connected && !state.playing) })
@@ -743,7 +751,9 @@ fn game_status(cx: &App, color: u32) -> impl IntoElement {
         };
         label = format!("{label} · {mode}");
     }
-    let mut detail = state.state.explanation().to_string();
+    let mut detail = format!("{label}
+
+{}", state.state.explanation());
     if state.state.is_connected() {
         let mode = if state.playing {
             tr("Play-In-Editor is running: the game's own camera and simulation are active.")
@@ -767,8 +777,11 @@ fn game_status(cx: &App, color: u32) -> impl IntoElement {
         .px_1()
         .rounded(px(3.))
         .hover(|this| this.bg(rgb(0x2a2a2a)))
-        .child(div().size(px(8.)).rounded_full().bg(rgb(color)))
-        .child(div().text_color(rgb(ui::TEXT)).child(label))
+        .min_w(px(0.))
+        .child(div().flex_shrink_0().size(px(8.)).rounded_full().bg(rgb(color)))
+        // Durante la compilazione la riga di cargo è lunga: si accorcia, il
+        // testo intero è nel tooltip.
+        .child(div().max_w(px(560.)).overflow_hidden().text_ellipsis().whitespace_nowrap().text_color(rgb(ui::TEXT)).child(label.clone()))
         .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(detail.clone()).build(window, cx))
 }
 
@@ -785,6 +798,12 @@ fn command_icon(id: &str) -> Option<&'static str> {
         "add.point_light" => "light-point",
         "add.spot_light" => "light-spot",
         "add.camera" => "camera",
+        "add.render_settings" => "render-settings",
+        "add.fog_volume" => "fog",
+        "add.reflection_probe" => "probe",
+        "add.decal" => "decal",
+        "add.audio_emitter" => "audio",
+        "add.particle_effect" => "particles",
         "window.command_palette" => "keyboard",
         "play.toggle" => "play",
         "play.stop" => "stop",
