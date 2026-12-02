@@ -113,6 +113,18 @@ visualizations! {
     // Ray tracing hardware (F7).
     RtCompare = "patina.rt_compare",
     WorldCache = "patina.world_cache",
+
+    // Facet: geometria virtualizzata (modi di `FacetDebugView`).
+    FacetTriangles = "facet.triangles",
+    FacetClusters = "facet.clusters",
+    FacetInstances = "facet.instances",
+    FacetVisBuffer = "facet.vis_buffer",
+    FacetGroups = "facet.groups",
+    FacetLodLevel = "facet.lod_level",
+    FacetRasterMode = "facet.raster_mode",
+    FacetOverdraw = "facet.overdraw",
+    FacetOcclusionPass = "facet.occlusion_pass",
+    FacetPages = "facet.pages",
 }
 
 #[cfg(test)]

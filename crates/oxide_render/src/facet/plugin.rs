@@ -133,7 +133,8 @@ impl Plugin for FacetPlugin {
             .register_type::<FacetDebugView>()
             .init_resource::<FacetDebugView>()
             .init_resource::<PendingReplacements>()
-            .add_systems(Update, (replace_gltf_meshes, render::depth_texture_binding));
+            .add_systems(Update, (replace_gltf_meshes, render::depth_texture_binding, follow_visualization));
+        register_visualizations(app);
         if std::env::args().any(|a| a == "--facet-deferred") {
             app.add_systems(Update, deferred_cameras);
         }
@@ -268,5 +269,59 @@ pub(crate) struct LogCounters(pub bool);
 fn deferred_cameras(mut commands: Commands, cameras: Query<Entity, (With<Camera3d>, Without<DeferredPrepass>)>) {
     for camera in &cameras {
         commands.entity(camera).insert((DepthPrepass, DeferredPrepass, Msaa::Off));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Visualizer del viewport (menu dell'editor, `viewport.view_mode`, `--oxide-view`).
+
+use oxide_protocol::visualization::Visualization;
+
+use crate::visualize::{ActiveVisualization, VisualizationRegistry};
+
+const GROUP: &str = "Facet";
+
+impl FacetDebugView {
+    /// Il visualizer del protocollo corrispondente (`facet.<nome>`).
+    pub fn visualization(self) -> Option<Visualization> {
+        Visualization::from_id(&format!("facet.{}", self.name()))
+    }
+}
+
+fn register_visualizations(app: &mut App) {
+    app.init_resource::<VisualizationRegistry>();
+    let mut registry = app.world_mut().resource_mut::<VisualizationRegistry>();
+    for (view, label, description) in [
+        (FacetDebugView::Triangles, "Triangles", "One color per triangle of the selected cut"),
+        (FacetDebugView::Clusters, "Clusters", "One color per cluster (up to 128 triangles)"),
+        (FacetDebugView::Instances, "Instances", "One color per Facet instance"),
+        (FacetDebugView::VisBuffer, "Visibility Buffer", "Raw visibility buffer: depth on a log scale, tinted by id"),
+        (FacetDebugView::Groups, "Groups", "One color per DAG group (clusters simplified together)"),
+        (FacetDebugView::LodLevel, "LOD Level", "DAG level of each cluster, blue (finest) to red (coarsest)"),
+        (FacetDebugView::RasterMode, "Raster Mode", "Green: software raster (small clusters); red: hardware raster"),
+        (FacetDebugView::Overdraw, "Overdraw", "Visibility buffer writes per pixel (heatmap, 0 to 12)"),
+        (FacetDebugView::OcclusionPass, "Occlusion Pass", "Blue: clusters recovered by the second occlusion pass"),
+        (FacetDebugView::Pages, "Pages", "One color per streaming page: pages arriving and leaving"),
+    ] {
+        if let Some(id) = view.visualization() {
+            registry.register(id, GROUP, label, description);
+        }
+    }
+}
+
+/// Il visualizer scelto dall'editor (o da `--oxide-view`) diventa la vista di
+/// debug di Facet. Solo quando cambia: `--facet-view` resta valido.
+fn follow_visualization(active: Option<Res<ActiveVisualization>>, mut view: ResMut<FacetDebugView>) {
+    // Senza VisualizePlugin (Facet da solo) si usa solo `--facet-view`.
+    let Some(active) = active else { return };
+    if !active.is_changed() || active.is_added() && active.0.is_none() {
+        return;
+    }
+    let wanted = active
+        .0
+        .and_then(|id| FacetDebugView::ALL.into_iter().find(|v| v.visualization() == Some(id)))
+        .unwrap_or_default();
+    if *view != wanted {
+        *view = wanted;
     }
 }
