@@ -25,6 +25,7 @@ use crate::visualize::{ActiveVisualization, VisualizationRegistry};
 
 const GROUP_GBUFFER: &str = "Patina · G-Buffer";
 const GROUP_SDF: &str = "Patina · Distance Fields";
+const GROUP_CACHE: &str = "Patina · Surface Cache";
 const GROUP_PATINA: &str = "Patina";
 
 /// I modi che questa passata sa disegnare e il loro indice nello shader.
@@ -40,12 +41,20 @@ fn shader_mode(mode: Visualization) -> Option<u32> {
         Visualization::MeshSdf => 7,
         Visualization::GlobalSdf => 8,
         Visualization::SdfCullGrid => 9,
+        Visualization::CardPlacement => 10,
+        Visualization::SurfaceCacheAlbedo => 11,
+        Visualization::SurfaceCacheNormal => 12,
+        Visualization::SurfaceCacheEmissive => 13,
+        Visualization::SurfaceCacheDepth => 14,
+        Visualization::SurfaceCacheCoverage => 15,
+        Visualization::SurfaceCacheResolution => 16,
+        Visualization::SurfaceCacheAtlas => 17,
         _ => return None,
     })
 }
 
 /// Le etichette delle tile della Overview, riga per riga (3 × 2).
-const OVERVIEW_TILES: [&str; 6] = ["Final", "Base Color", "Normal", "Roughness", "Emissive", "Depth"];
+const OVERVIEW_TILES: [&str; 6] = ["Final", "Base Color", "Normal", "Global SDF", "Surface Cache Albedo", "Card Placement"];
 
 pub(super) fn build(app: &mut App) {
     embedded_asset!(app, "shaders/visualize.wesl");
@@ -73,6 +82,18 @@ pub(super) fn build(app: &mut App) {
         (Visualization::SdfCullGrid, "SDF Cull Grid", "Objects per froxel of the mesh SDF cull grid at the visible depth (heatmap, 0 to 32)"),
     ] {
         registry.register(mode, GROUP_SDF, label, description);
+    }
+    for (mode, label, description) in [
+        (Visualization::CardPlacement, "Card Placement", "Surface cache cards containing the visible point, tinted by direction, with card outlines"),
+        (Visualization::SurfaceCacheAlbedo, "Albedo", "Proxy scene (mesh SDF rays) shaded with the cached diffuse albedo"),
+        (Visualization::SurfaceCacheNormal, "Normal", "Proxy scene shaded with the cached normal"),
+        (Visualization::SurfaceCacheEmissive, "Emissive", "Proxy scene shaded with the cached emissive"),
+        (Visualization::SurfaceCacheDepth, "Depth", "Cached depth along the card axis (heatmap)"),
+        (Visualization::SurfaceCacheCoverage, "Coverage", "Yellow: object without cards; pink: cards present but no valid sample"),
+        (Visualization::SurfaceCacheResolution, "Resolution", "Texel size of the dominant card, 8 (blue) to 128 (red)"),
+        (Visualization::SurfaceCacheAtlas, "Atlas", "The physical albedo atlas with its 128-texel page grid"),
+    ] {
+        registry.register(mode, GROUP_CACHE, label, description);
     }
     app.add_systems(Update, update_labels);
 
