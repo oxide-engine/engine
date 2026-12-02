@@ -578,15 +578,22 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
             done(serde_json::to_value(snap)?)
         }
         methods::VIEWPORT_VIEW_MODE => {
-            let mode = match str_param(&params, "mode")? {
-                "lit" => ViewMode::Lit,
-                "unlit" => ViewMode::Unlit,
-                "wireframe" => ViewMode::Wireframe,
-                other => bail!("unknown view mode {other:?}"),
+            let Some(name) = params.get("mode").and_then(Value::as_str) else {
+                let mode = session.read(cx).view_mode;
+                return done(json!({ "mode": mode.name() }));
             };
+            let Some(mode) = ViewMode::from_name(name) else {
+                bail!("unknown view mode {name:?}: use lit, unlit, wireframe or an id from viewport.view_modes");
+            };
+            if let ViewMode::Visualize(id) = mode
+                && !session.read(cx).view_modes.iter().any(|info| info.id == id)
+            {
+                bail!("the game cannot draw {name:?}; see viewport.view_modes");
+            }
             session.update(cx, |session, cx| session.set_view_mode(mode, cx));
-            done(json!({ "mode": format!("{mode:?}").to_lowercase() }))
+            done(json!({ "mode": mode.name() }))
         }
+        methods::VIEWPORT_VIEW_MODES => done(serde_json::to_value(&session.read(cx).view_modes)?),
         methods::VIEWPORT_STATS => {
             let client = client(cx)?;
             Ok(Step::Offload {

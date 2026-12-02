@@ -1,0 +1,18 @@
+[package]
+name = "oxide_render"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = ["bevy"]
+# Plugin, passate GPU e shader. Senza, restano solo i nuclei CPU (`patina::core`,
+# e in futuro `facet::core`) che usa anche la pipeline degli asset.
+bevy = ["dep:bevy", "dep:oxide_protocol"]
+
+[dependencies]
+bevy = { workspace = true, optional = true }
+oxide_protocol = { workspace = true, optional = true }
+rayon = "1"
+bytemuck = { version = "1", features = ["derive"] }

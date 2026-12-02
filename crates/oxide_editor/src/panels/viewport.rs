@@ -48,6 +48,7 @@ impl ViewportPanel {
         let mode = state.gizmo_mode;
         let snap = state.snap;
         let view_mode = state.view_mode;
+        let view_modes = state.view_modes.clone();
         let status: SharedString = state.state.label();
         let problem = state.state.is_problem();
         let stats = state.stats.map(|stats| {
@@ -141,6 +142,7 @@ impl ViewportPanel {
             .child(view_button("view-lit", "Lit", ViewMode::Lit))
             .child(view_button("view-unlit", "Unlit", ViewMode::Unlit))
             .child(view_button("view-wireframe", "Wireframe", ViewMode::Wireframe))
+            .child(visualize_menu(session.clone(), view_mode, &view_modes))
             .child(div().flex_1())
             .children(stats.map(|stats| div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(stats)))
             .when(playing, |this| {
@@ -318,4 +320,54 @@ impl Render for ViewportPanel {
                     ),
             )
     }
+}
+
+/// Il menu "Visualize": i visualizer del renderer (Patina, Facet) dichiarati dal
+/// gioco con `oxide.view.modes`, raggruppati per sottosistema.
+fn visualize_menu(
+    session: gpui::Entity<Session>,
+    view_mode: ViewMode,
+    modes: &[oxide_protocol::visualization::VisualizationInfo],
+) -> impl IntoElement {
+    use gpui_component::button::Button;
+    use gpui_component::menu::{DropdownMenu, PopupMenuItem};
+    use gpui_component::{Disableable, Selectable, Sizable};
+
+    let label = match view_mode {
+        ViewMode::Visualize(id) => modes
+            .iter()
+            .find(|info| info.id == id)
+            .map(|info| SharedString::from(format!("{} ▾", info.label)))
+            .unwrap_or_else(|| tr("Visualize ▾")),
+        _ => tr("Visualize ▾"),
+    };
+    let modes = modes.to_vec();
+    Button::new("view-visualize")
+        .label(label)
+        .xsmall()
+        .selected(matches!(view_mode, ViewMode::Visualize(_)))
+        .disabled(modes.is_empty())
+        .dropdown_menu(move |mut menu, window, cx| {
+            // Il menu scende sopra la finestra di gioco: va nascosta finché è aperto.
+            Workspace::note_popup_opened(window, cx);
+            let current = session.read(cx).view_mode;
+            let mut group: Option<&str> = None;
+            for info in &modes {
+                if group != Some(info.group.as_str()) {
+                    if group.is_some() {
+                        menu = menu.separator();
+                    }
+                    menu = menu.label(info.group.clone());
+                    group = Some(info.group.as_str());
+                }
+                let mode = ViewMode::Visualize(info.id);
+                let session = session.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(info.label.clone())
+                        .checked(current == mode)
+                        .on_click(move |_, _, cx| session.update(cx, |session, cx| session.set_view_mode(mode, cx))),
+                );
+            }
+            menu
+        })
 }

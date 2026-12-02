@@ -7900,6 +7900,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxide_render"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "bytemuck",
+ "oxide_protocol",
+ "rayon",
+]
+
+[[package]]
 name = "oxide_runtime"
 version = "0.1.0"
 dependencies = [
@@ -7910,6 +7920,7 @@ dependencies = [
  "oxide_project",
  "oxide_protocol",
  "oxide_remote",
+ "oxide_render",
  "ron",
  "serde",
  "serde_json",
@@ -8070,6 +8081,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "866282e66a5609f51217181eecb81cf4f2bf78c79d41b662f9cf711e0fcb60ff"
 dependencies = [
  "rustc_version",
+]
+
+[[package]]
+name = "patina_test"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "oxide_runtime",
 ]
 
 [[package]]
