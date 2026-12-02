@@ -274,6 +274,16 @@ impl AudioMixerPanel {
                     .text_color(rgb(ui::TEXT_DIM))
                     .child(bus.config.parent.clone().map_or_else(|| tr("output").to_string(), |p| format!("→ {p}"))),
             )
+            // Volume, voci ed effetti sotto il nome: restano visibili anche
+            // quando il pannello è basso e il fader viene accorciato.
+            .child(div().text_xs().whitespace_nowrap().child(format!(
+                "{:+.1} dB · {}",
+                bus.config.volume_db,
+                match bus.config.effects.len() {
+                    0 => trf("{voices} v", &[("voices", &bus.voices)]).to_string(),
+                    fx => trf("{voices} v · {fx} FX", &[("voices", &bus.voices), ("fx", &fx)]).to_string(),
+                }
+            )))
             .child(
                 div()
                     .flex()
@@ -291,14 +301,6 @@ impl AudioMixerPanel {
                             .child(toggle("pause", "⏸", bus.config.pause_with_game, ui::ACCENT, "pause_with_game", name.clone(), cx)),
                     ),
             )
-            .child(div().text_xs().whitespace_nowrap().child(format!(
-                "{:+.1} dB · {}",
-                bus.config.volume_db,
-                match bus.config.effects.len() {
-                    0 => trf("{voices} v", &[("voices", &bus.voices)]).to_string(),
-                    fx => trf("{voices} v · {fx} FX", &[("voices", &bus.voices), ("fx", &fx)]).to_string(),
-                }
-            )))
     }
 
     fn effects_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -554,7 +556,12 @@ impl Render for AudioMixerPanel {
         // invece di far scorrere il pannello.
         // Fader alti quanto lascia il pannello (misurato al disegno precedente).
         if let Some((_, bounds)) = super::PanelBounds::of(cx, PanelKind::AudioMixer) {
-            let wanted = (f32::from(bounds.size.height) - STRIP_OVERHEAD).clamp(MIN_METER_HEIGHT, MAX_METER_HEIGHT).round();
+            // Lo spazio attorno al fader è testo: cresce con la dimensione del font
+            // (16 px di rem con il font predefinito).
+            let overhead = STRIP_OVERHEAD * f32::from(window.rem_size()) / 16.;
+            // Il fader non scende sotto la colonna dei pulsanti M/S/⏸ (testo anche quella).
+            let min = MIN_METER_HEIGHT.max(5.5 * f32::from(window.rem_size()));
+            let wanted = (f32::from(bounds.size.height) - overhead).clamp(min, MAX_METER_HEIGHT.max(min)).round();
             if (wanted - self.meter_height).abs() >= 1. {
                 self.meter_height = wanted;
             }
