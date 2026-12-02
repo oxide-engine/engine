@@ -58,6 +58,19 @@ fn setup(
         FacetMesh3d { asset: islands, mesh: 0 },
         Transform::from_xyz(-30.0, 0.3, -10.0).with_scale(Vec3::splat(0.25)),
     ));
+    // Dietro un muro (mesh normale): l'occlusione le deve scartare senza cambiare l'immagine.
+    for i in 0..12 {
+        let x = -11.0 + i as f32 * 2.0;
+        commands.spawn((
+            FacetMesh3d { asset: sphere.clone(), mesh: 0 },
+            Transform::from_xyz(x, 0.8, -14.0).with_scale(Vec3::splat(0.7)),
+        ));
+    }
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(16.0, 3.5, 0.4))),
+        MeshMaterial3d(materials.add(Color::srgb(0.5, 0.45, 0.4))),
+        Transform::from_xyz(-2.0, 1.75, -10.0),
+    ));
     // Mesh normali che attraversano la sfera: le intersezioni devono essere nette.
     commands.spawn((
         Mesh3d(meshes.add(Cuboid::new(3.0, 0.3, 0.3))),

@@ -46,6 +46,9 @@ struct Immediates {
 @group(0) @binding(17) var overdraw_atomic: texture_storage_2d<r32uint, atomic>;
 @group(0) @binding(18) var overdraw_read: texture_storage_2d<r32uint, read>;
 @group(0) @binding(19) var overdraw_write: texture_storage_2d<r32uint, write>;
+/// Argomenti della passata 1 (nella passata 1: zeri): da dove proseguono le
+/// metà della lista dei visibili nella passata 2.
+@group(0) @binding(20) var<storage, read> first_args: array<u32>;
 
 var<immediate> immediates: Immediates;
 
@@ -54,6 +57,7 @@ const CLUSTER_HEADER_WORDS: u32 = 32u;
 // Come in `cull.wesl`.
 const VISIBLE_CAPACITY: u32 = 2097152u;
 const ARGS_SOFTWARE: u32 = 140u;
+const ARGS_DRAW: u32 = 132u;
 
 fn cluster_base(page: u32, cluster: u32) -> u32 {
     return page + PAGE_HEADER_WORDS + cluster * CLUSTER_HEADER_WORDS;
@@ -128,7 +132,7 @@ struct RasterOutput {
 @vertex
 fn raster_vertex(@builtin(instance_index) instance_index: u32, @builtin(vertex_index) vertex: u32) -> RasterOutput {
     // I cluster per il raster hardware stanno in cima alla lista, al contrario.
-    let index = VISIBLE_CAPACITY - 1u - instance_index;
+    let index = VISIBLE_CAPACITY - 1u - (first_args[ARGS_DRAW + 1u] + instance_index);
     let item = visible[index];
     let page = item.y;
     let c = cluster_base(page, item.z);
@@ -183,10 +187,11 @@ fn raster_software(
     @builtin(num_workgroups) workgroups: vec3<u32>,
     @builtin(local_invocation_index) lane: u32,
 ) {
-    let slot = workgroup.x + workgroup.y * workgroups.x;
-    if slot >= args[ARGS_SOFTWARE + 3u] {
+    let local_slot = workgroup.x + workgroup.y * workgroups.x;
+    if local_slot >= args[ARGS_SOFTWARE + 3u] {
         return;
     }
+    let slot = first_args[ARGS_SOFTWARE + 3u] + local_slot;
     let item = visible[slot];
     let page = item.y;
     let c = cluster_base(page, item.z);
@@ -259,6 +264,7 @@ const MODE_GROUPS: u32 = 5u;
 const MODE_LOD_LEVEL: u32 = 6u;
 const MODE_RASTER: u32 = 7u;
 const MODE_OVERDRAW: u32 = 8u;
+const MODE_OCCLUSION_PASS: u32 = 9u;
 
 struct ResolveOutput {
     @location(0) color: vec4<f32>,
@@ -318,6 +324,16 @@ fn resolve(in: FullscreenVertexOutput) -> ResolveOutput {
         // Verde: raster software. Rosso: hardware.
         let software = index < VISIBLE_CAPACITY / 2u;
         color = select(vec3(0.85, 0.2, 0.15), vec3(0.2, 0.8, 0.3), software) * (0.6 + 0.4 * id_color(packed).x);
+    } else if mode == MODE_OCCLUSION_PASS {
+        // Blu: cluster recuperati dalla passata 2 (la piramide precedente li dava
+        // per nascosti). Grigio: passata 1.
+        var second = false;
+        if index < VISIBLE_CAPACITY / 2u {
+            second = index >= first_args[ARGS_SOFTWARE + 3u];
+        } else {
+            second = VISIBLE_CAPACITY - 1u - index >= first_args[ARGS_DRAW + 1u];
+        }
+        color = select(vec3(0.55), vec3(0.15, 0.45, 1.0), second) * (0.7 + 0.3 * id_color(packed).x);
     } else if mode == MODE_OVERDRAW {
         let writes = textureLoad(overdraw_read, pixel).r;
         color = ramp(f32(writes) / 12.0);
