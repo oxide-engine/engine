@@ -1,4 +1,4 @@
-# Rendering: impostazioni, cielo, nebbia
+# Rendering: impostazioni, cielo, nebbia, decal, probe
 
 Il resto del renderer di Oxide oltre a Facet (geometria) e Patina (illuminazione globale): post-processing, cielo, nebbia. Tutto passa da componenti di dati salvati nella scena e modificabili dall'editor; il codice è in `crates/oxide_render/src/settings.rs`.
 
@@ -42,6 +42,29 @@ Il cielo è fisico: con il sole in lux realistici (100 000 lux) serve un'esposiz
 
 La nebbia volumetrica sta dentro le entità con `FogVolume` (componente di Bevy, salvato nella scena): la scatola è il `Transform` dell'entità (scala = dimensioni). `volumetric_fog.enabled` la accende sulla camera e dà la `VolumetricLight` al sole; una `VolumetricLight` messa dal gioco resta sua.
 
+## Decal (`Decal`)
+
+Componente su un'entità dedicata (`crates/oxide_render/src/decals.rs`):
+- `kind`:
+  - `Forward` (default): un quad nel piano XZ dell'entità (1×1 m, scalato dal `Transform`) che proietta lungo Y. Si disegna dopo la luce sopra la profondità della scena, quindi vale anche sui pixel di Facet e con Patina. `depth_fade` è la distanza dal piano oltre la quale la superficie non lo prende più; il default è 0,5 m, contro gli 8 di Bevy, che lasciano il quad visibile anche nel vuoto.
+  - `Clustered`: un cubo 1×1×1 che proietta lungo −Z, applicato nel materiale delle mesh di Bevy (forward e deferred). **Non arriva sui pixel di Facet**, che scrive il G-buffer da sé.
+- `image`: percorso di una texture del Content (`decals/crepa.png` carica `decals/crepa.ktx2`, l'importata); vuota = solo colore. La texture deve essere importata, quindi usata da un materiale o non saltata dall'import.
+- `color` moltiplica l'immagine; l'alpha regola l'opacità.
+
+## Reflection probe (`ReflectionProbe`)
+
+Un volume (cubo 1×1×1 scalato dal `Transform`): le superfici dentro prendono riflessi e luce ambiente dalla sua cubemap, filtrata sulla GPU da Bevy (`GeneratedEnvironmentMapLight`). Campi: `cubemap` (percorso `.ktx2` nel Content), `intensity` (cd/m²), `bake_resolution`.
+
+**Bake** (`oxide.render.bake_probe {entity}`):
+1. Sei camere HDR a 90° nella posizione della probe, senza tonemapping né impostazioni di rendering, rendono la scena per 30 frame, il tempo che Facet carichi le pagine e Patina aggiorni la luce.
+2. Le immagini si leggono dalla GPU e si riproiettano in una cubemap RGBA16F. Ogni texel prende la direzione della tabella delle facce e la porta nel mondo come la campiona Bevy (Z negata, poi rotazione della probe).
+3. La cubemap si salva come KTX2 non compresso in `Content/probes/<nome>.ktx2` e la probe la usa subito dalla memoria.
+4. Dopo l'import (i `.ktx2` del Content si copiano così come sono) la probe la carica dal file.
+
+`oxide.render.state` riporta l'ultimo bake (finito, errore).
+
+Limiti: le camere del bake vedono anche i gizmo dell'editor (la griglia); niente parallasse né fusione fra probe oltre a ciò che fa Bevy.
+
 ## Verifiche
 
 Nell'editor (porta 17821, control API: `component.add`, `entity.set_field`, `editor.screenshot`):
@@ -53,5 +76,9 @@ Nell'editor (porta 17821, control API: `component.add`, `entity.set_field`, `edi
 | Sandbox, `FogVolume` 12×4×12 m + nebbia volumetrica | nebbia nella scatola, sole con `VolumetricLight` (`docs/rendering/sandbox-nebbia-volumetrica.png`) |
 | Scena salvata e ricaricata | impostazioni e scatola di nebbia tornano; il pianeta interno non si salva |
 | Sponza (Facet + Patina, gioco in release), impostazioni globali | post-processing, nebbia e cielo senza errori (`docs/rendering/sponza-impostazioni.png`) |
+| Sandbox: forward decal di solo colore; probe con bake | il decal sul pavimento; dopo il bake la luce ambiente del cubo cambia (`docs/rendering/sandbox-decal-probe.png`) |
+| FacetTest (Megascans): bake di una probe da 256² | KTX2 da 3 MiB in `Content/probes`; facce continue lungo i bordi, cielo in alto e suolo in basso (`docs/rendering/probe-cubemap.png`); dopo l'import e il ricaricamento della scena Bevy genera la mappa filtrata dal file |
+| Sponza: forward decal con una texture del Content | sul pavimento |
+| `facet_demo --facet-deferred --decal` | il decal sulla sfera di Facet, tagliato dove non c'è superficie (`docs/rendering/decal-su-facet.png`) |
 
 Nota: un primo tentativo mandava in panico Bevy (`atmosphere/environment.rs`): la sonda d'ambiente dell'atmosfera era sulla camera prima che il pianeta fosse estratto. Ora il pianeta si crea prima e i componenti dell'atmosfera vanno sulla camera dal frame dopo.

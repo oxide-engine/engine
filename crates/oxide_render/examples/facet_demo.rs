@@ -18,7 +18,7 @@ fn main() {
         .add_plugins((DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window { resolution: (1280, 720).into(), ..default() }),
             ..default()
-        }), FacetPlugin))
+        }), FacetPlugin, oxide_render::decals::DecalPlugin))
         .add_systems(Startup, setup)
         .add_systems(Update, (spin, screenshot_and_exit))
         .run();
@@ -99,6 +99,13 @@ fn setup(
     let camera = commands
         .spawn((Camera3d::default(), Msaa::Off, Transform::from_xyz(2.5, 2.4, 4.5).looking_at(Vec3::new(0.0, 0.8, -1.0), Vec3::Y)))
         .id();
+    // `--decal`: una forward decal sulla sfera d'oro (Facet) e sul pavimento.
+    if std::env::args().any(|a| a == "--decal") {
+        commands.spawn((
+            oxide_render::decals::Decal { color: Color::srgba(0.1, 0.9, 0.3, 0.9), ..default() },
+            Transform::from_xyz(0.0, 1.6, 0.6).with_scale(Vec3::new(1.6, 2.0, 1.6)),
+        ));
+    }
     // `--taa`: TAA di Bevy, che legge i motion vector (con `--facet-deferred`
     // anche quelli scritti da Facet).
     if std::env::args().any(|a| a == "--taa") {

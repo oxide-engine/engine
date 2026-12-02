@@ -25,6 +25,10 @@ meshopt = "=0.7.0"
 rayon = "1"
 thiserror = "2"
 
+[dev-dependencies]
+# Rilettura dei KTX2 scritti dal bake delle probe (stessa versione di Bevy).
+ktx2 = "=0.5.0"
+
 [[example]]
 name = "facet_probe"
 required-features = ["bevy"]
