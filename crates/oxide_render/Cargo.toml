@@ -22,3 +22,7 @@ bytemuck = { version = "1", features = ["derive"] }
 meshopt = "=0.7.0"
 rayon = "1"
 thiserror = "2"
+
+[[example]]
+name = "facet_probe"
+required-features = ["bevy"]
