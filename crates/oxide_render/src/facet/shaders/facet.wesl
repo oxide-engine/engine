@@ -8,10 +8,22 @@ import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
 
 struct Instance {
     world_from_local: mat4x4<f32>,
+    local_from_world: mat4x4<f32>,
     mesh: u32,
     _pad0: u32,
     _pad1: u32,
     _pad2: u32,
+}
+
+struct MeshInfo {
+    grid: i32,
+    root_node: u32,
+    page_table: u32,
+    group_bits: u32,
+    aabb_min: vec3<f32>,
+    node_offset: u32,
+    aabb_max: vec3<f32>,
+    _pad: u32,
 }
 
 struct Immediates {
@@ -23,17 +35,29 @@ struct Immediates {
 /// Cluster da disegnare: (istanza, prima parola della pagina, cluster nella pagina, 0).
 @group(0) @binding(1) var<storage, read> visible: array<vec4<u32>>;
 @group(0) @binding(2) var<storage, read> instances: array<Instance>;
-/// Per mesh: x = precisione della griglia delle posizioni.
-@group(0) @binding(3) var<storage, read> meshes: array<vec4<i32>>;
+@group(0) @binding(3) var<storage, read> meshes: array<MeshInfo>;
 @group(0) @binding(4) var visbuffer_atomic: texture_storage_2d<r64uint, atomic>;
 @group(0) @binding(5) var<uniform> view: View;
 @group(0) @binding(6) var visbuffer_read: texture_storage_2d<r64uint, read>;
 @group(0) @binding(7) var visbuffer_write: texture_storage_2d<r64uint, write>;
+/// Argomenti del culling (in sola lettura): quanti cluster al raster software.
+@group(0) @binding(16) var<storage, read> args: array<u32>;
+/// Overdraw: scritture per pixel, solo con la vista relativa.
+@group(0) @binding(17) var overdraw_atomic: texture_storage_2d<r32uint, atomic>;
+@group(0) @binding(18) var overdraw_read: texture_storage_2d<r32uint, read>;
+@group(0) @binding(19) var overdraw_write: texture_storage_2d<r32uint, write>;
+/// Argomenti della passata 1 (nella passata 1: zeri): da dove proseguono le
+/// metà della lista dei visibili nella passata 2.
+@group(0) @binding(20) var<storage, read> first_args: array<u32>;
 
 var<immediate> immediates: Immediates;
 
 const PAGE_HEADER_WORDS: u32 = 4u;
 const CLUSTER_HEADER_WORDS: u32 = 32u;
+// Come in `cull.wesl`.
+const VISIBLE_CAPACITY: u32 = 2097152u;
+const ARGS_SOFTWARE: u32 = 140u;
+const ARGS_DRAW: u32 = 132u;
 
 fn cluster_base(page: u32, cluster: u32) -> u32 {
     return page + PAGE_HEADER_WORDS + cluster * CLUSTER_HEADER_WORDS;
@@ -93,6 +117,7 @@ fn clear(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     textureStore(visbuffer_write, id.xy, vec4(0lu));
+    textureStore(overdraw_write, id.xy, vec4(0u));
 }
 
 // ---------------------------------------------------------------------------
@@ -105,7 +130,9 @@ struct RasterOutput {
 }
 
 @vertex
-fn raster_vertex(@builtin(instance_index) index: u32, @builtin(vertex_index) vertex: u32) -> RasterOutput {
+fn raster_vertex(@builtin(instance_index) instance_index: u32, @builtin(vertex_index) vertex: u32) -> RasterOutput {
+    // I cluster per il raster hardware stanno in cima alla lista, al contrario.
+    let index = VISIBLE_CAPACITY - 1u - (first_args[ARGS_DRAW + 1u] + instance_index);
     let item = visible[index];
     let page = item.y;
     let c = cluster_base(page, item.z);
@@ -116,15 +143,112 @@ fn raster_vertex(@builtin(instance_index) index: u32, @builtin(vertex_index) ver
     }
     let corner = triangle_indices(page, c, triangle)[vertex % 3u];
     let instance = instances[item.x];
-    let local = decode_position(page, c, corner, meshes[instance.mesh].x);
+    let local = decode_position(page, c, corner, meshes[instance.mesh].grid);
     let world = instance.world_from_local * vec4(local, 1.0);
     return RasterOutput(view.clip_from_world * world, (index << 7u) | triangle);
 }
 
 @fragment
 fn raster_fragment(in: RasterOutput) {
-    let depth = bitcast<u32>(in.position.z);
-    textureAtomicMax(visbuffer_atomic, vec2<u32>(in.position.xy), (u64(depth) << 32u) | u64(in.packed_ids));
+    write_pixel(vec2<u32>(in.position.xy), in.position.z, in.packed_ids);
+}
+
+fn write_pixel(pixel: vec2<u32>, z: f32, packed_ids: u32) {
+    textureAtomicMax(visbuffer_atomic, pixel, (u64(bitcast<u32>(z)) << 32u) | u64(packed_ids));
+    if immediates.b == 1u {
+        textureAtomicAdd(overdraw_atomic, pixel, 1u);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Raster software (spec §7): un workgroup per cluster. Ogni vertice si
+// proietta una volta in memoria condivisa, poi un thread per triangolo copre
+// i pixel del suo box con le edge function in virgola fissa (8 bit di
+// sottopixel) e la regola top-left, come il raster hardware. Il triangolo è a
+// due facce come nella pipeline hardware (niente culling delle facce).
+
+var<workgroup> screen: array<vec3<f32>, 256>;
+
+/// Edge function in virgola fissa: positiva a sinistra di a → b.
+fn edge(a: vec2<i32>, b: vec2<i32>, p: vec2<i32>) -> i32 {
+    return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+}
+
+/// Spareggio dei pixel esattamente sul lato: uno solo dei due triangoli che
+/// condividono un lato (percorso in versi opposti) lo prende.
+fn top_left_bias(a: vec2<i32>, b: vec2<i32>) -> i32 {
+    let d = b - a;
+    return select(-1, 0, d.y > 0 || (d.y == 0 && d.x < 0));
+}
+
+@compute @workgroup_size(128, 1, 1)
+fn raster_software(
+    @builtin(workgroup_id) workgroup: vec3<u32>,
+    @builtin(num_workgroups) workgroups: vec3<u32>,
+    @builtin(local_invocation_index) lane: u32,
+) {
+    let local_slot = workgroup.x + workgroup.y * workgroups.x;
+    if local_slot >= args[ARGS_SOFTWARE + 3u] {
+        return;
+    }
+    let slot = first_args[ARGS_SOFTWARE + 3u] + local_slot;
+    let item = visible[slot];
+    let page = item.y;
+    let c = cluster_base(page, item.z);
+    let instance = instances[item.x];
+    let grid = meshes[instance.mesh].grid;
+    let vertex_count = pages[c] & 255u;
+    let triangle_count = (pages[c] >> 8u) & 255u;
+    for (var v = lane; v < vertex_count; v += 128u) {
+        let world = instance.world_from_local * vec4(decode_position(page, c, v, grid), 1.0);
+        let clip = view.clip_from_world * world;
+        let ndc = clip.xyz / clip.w;
+        screen[v] = vec3((ndc.x * 0.5 + 0.5) * view.viewport.z, (0.5 - ndc.y * 0.5) * view.viewport.w, ndc.z);
+    }
+    workgroupBarrier();
+    if lane >= triangle_count {
+        return;
+    }
+    let tri = triangle_indices(page, c, lane);
+    let s0 = screen[tri.x];
+    var s1 = screen[tri.y];
+    var s2 = screen[tri.z];
+
+    let size = vec2<i32>(view.viewport.zw);
+    let lo = max(vec2<i32>(floor(min(s0.xy, min(s1.xy, s2.xy)))), vec2(0));
+    let hi = min(vec2<i32>(floor(max(s0.xy, max(s1.xy, s2.xy)))), size - 1);
+    if any(lo > hi) || any(hi - lo > vec2(128)) {
+        return;
+    }
+    let origin = vec2<f32>(lo);
+    let p0 = vec2<i32>(round((s0.xy - origin) * 256.0));
+    var p1 = vec2<i32>(round((s1.xy - origin) * 256.0));
+    var p2 = vec2<i32>(round((s2.xy - origin) * 256.0));
+    var area = edge(p0, p1, p2);
+    if area == 0 {
+        return;
+    }
+    if area < 0 {
+        let tp = p1;
+        p1 = p2;
+        p2 = tp;
+        let ts = s1;
+        s1 = s2;
+        s2 = ts;
+        area = -area;
+    }
+    let bias = vec3<i32>(top_left_bias(p1, p2), top_left_bias(p2, p0), top_left_bias(p0, p1));
+    let z = vec3(s0.z, s1.z, s2.z) / f32(area);
+    let packed_ids = (slot << 7u) | lane;
+    for (var y = lo.y; y <= hi.y; y++) {
+        for (var x = lo.x; x <= hi.x; x++) {
+            let p = vec2<i32>((x - lo.x) * 256 + 128, (y - lo.y) * 256 + 128);
+            let w = vec3<i32>(edge(p1, p2, p), edge(p2, p0, p), edge(p0, p1, p));
+            if all(w + bias >= vec3(0)) {
+                write_pixel(vec2<u32>(u32(x), u32(y)), dot(vec3<f32>(w), z), packed_ids);
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -138,6 +262,9 @@ const MODE_INSTANCES: u32 = 3u;
 const MODE_VIS_BUFFER: u32 = 4u;
 const MODE_GROUPS: u32 = 5u;
 const MODE_LOD_LEVEL: u32 = 6u;
+const MODE_RASTER: u32 = 7u;
+const MODE_OVERDRAW: u32 = 8u;
+const MODE_OCCLUSION_PASS: u32 = 9u;
 
 struct ResolveOutput {
     @location(0) color: vec4<f32>,
@@ -193,11 +320,28 @@ fn resolve(in: FullscreenVertexOutput) -> ResolveOutput {
         color = id_color(pages[c + 19u] ^ (item.x << 20u));
     } else if mode == MODE_LOD_LEVEL {
         color = ramp(f32((pages[c] >> 16u) & 255u) / 12.0);
+    } else if mode == MODE_RASTER {
+        // Verde: raster software. Rosso: hardware.
+        let software = index < VISIBLE_CAPACITY / 2u;
+        color = select(vec3(0.85, 0.2, 0.15), vec3(0.2, 0.8, 0.3), software) * (0.6 + 0.4 * id_color(packed).x);
+    } else if mode == MODE_OCCLUSION_PASS {
+        // Blu: cluster recuperati dalla passata 2 (la piramide precedente li dava
+        // per nascosti). Grigio: passata 1.
+        var second = false;
+        if index < VISIBLE_CAPACITY / 2u {
+            second = index >= first_args[ARGS_SOFTWARE + 3u];
+        } else {
+            second = VISIBLE_CAPACITY - 1u - index >= first_args[ARGS_DRAW + 1u];
+        }
+        color = select(vec3(0.55), vec3(0.15, 0.45, 1.0), second) * (0.7 + 0.3 * id_color(packed).x);
+    } else if mode == MODE_OVERDRAW {
+        let writes = textureLoad(overdraw_read, pixel).r;
+        color = ramp(f32(writes) / 12.0);
     } else {
         // Ombreggiatura provvisoria finché non c'è il materiale: normale
         // interpolata con le baricentriche del punto del pixel sul triangolo.
         let instance = instances[item.x];
-        let grid = meshes[instance.mesh].x;
+        let grid = meshes[instance.mesh].grid;
         let tri = triangle_indices(page, c, triangle);
         let m = instance.world_from_local;
         let p0 = (m * vec4(decode_position(page, c, tri.x, grid), 1.0)).xyz;

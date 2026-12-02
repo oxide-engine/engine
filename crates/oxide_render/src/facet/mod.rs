@@ -11,6 +11,9 @@
 pub mod core;
 
 #[cfg(feature = "bevy")]
+mod readback;
+
+#[cfg(feature = "bevy")]
 mod asset;
 #[cfg(feature = "bevy")]
 mod plugin;
@@ -21,3 +24,5 @@ mod render;
 pub use asset::{FacetAsset, FacetLoader, FacetMesh3d, FacetSources};
 #[cfg(feature = "bevy")]
 pub use plugin::{FacetDebugView, FacetPlugin, FacetStats, FacetSupport};
+#[cfg(feature = "bevy")]
+pub use render::FacetCounters;
