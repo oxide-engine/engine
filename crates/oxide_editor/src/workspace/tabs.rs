@@ -162,12 +162,17 @@ impl TabGroupRenderer for OxideTabs {
                 match panel.panel_name(cx) {
                     crate::panels::asset_document::PREVIEW_NAME => "Preview",
                     crate::panels::asset_document::DETAILS_NAME => "Details",
+                    crate::panels::anim_document::PREVIEW_NAME => "Preview",
+                    crate::panels::anim_document::CLIPS_NAME => "Clips",
+                    crate::panels::anim_document::GRAPH_NAME => "State Machine",
                     _ => "Panel",
                 }
             }));
             let icon_name = Panels::kind_of(id, cx).map(PanelKind::icon).unwrap_or_else(|| match panel.panel_name(cx) {
                 crate::panels::asset_document::PREVIEW_NAME => "visualize",
                 crate::panels::asset_document::DETAILS_NAME => "details",
+                crate::panels::anim_document::PREVIEW_NAME => "visualize",
+                crate::panels::anim_document::CLIPS_NAME | crate::panels::anim_document::GRAPH_NAME => "animation",
                 _ => "document",
             });
             titles.push((title.clone(), icon_name));

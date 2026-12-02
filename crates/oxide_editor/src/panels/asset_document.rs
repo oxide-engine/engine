@@ -58,6 +58,18 @@ pub fn save_draft(path: &str, cx: &mut App) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Mette (o toglie, con `None`) la bozza di un asset modificato da un editor
+/// che non è il testo del Preview (per esempio la State Machine dei `.oxanim`).
+pub fn set_draft(path: &str, text: Option<String>) {
+    DRAFTS.with(|drafts| {
+        let mut drafts = drafts.borrow_mut();
+        match text {
+            Some(text) => drafts.insert(path.to_owned(), text),
+            None => drafts.remove(path),
+        };
+    });
+}
+
 /// Butta la bozza.
 pub fn discard_draft(path: &str) {
     DRAFTS.with(|drafts| drafts.borrow_mut().remove(path));

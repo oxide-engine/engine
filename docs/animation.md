@@ -265,7 +265,7 @@ In `PostUpdate`:
 
 ## BRP
 
-Costanti e tipi in `oxide_protocol::animation` (`PROTOCOL_VERSION` 9).
+Costanti e tipi in `oxide_protocol::animation` (`PROTOCOL_VERSION` 10, control API 10).
 
 | metodo | parametri | risposta |
 |---|---|---|
@@ -287,3 +287,62 @@ massimo 24 al secondo). Lo studio è `EditorOnly` e le parti del modello sono
 `AssetPart`: niente Outliner, niente scene salvate. Anima con il tempo reale:
 funziona anche con la simulazione in pausa. Il runtime tiene la camera fuori
 da impostazioni di rendering, cielo e GI della scena.
+
+## Editor
+
+**Editor delle animazioni.** Doppio click su un `.oxanim`, o su un glTF che
+contiene clip, nel Content Browser: si apre un documento (scheda in alto,
+come gli altri editor di asset) con tre pannelli suoi più Details.
+
+- **Preview**: il modello animato, reso dal gioco nello studio
+  dell'anteprima e mostrato come immagine. Trascinando con il tasto sinistro
+  si gira intorno al personaggio, la rotella avvicina. Sotto, la timeline:
+  Play/Pause, Restart, Loop, la barra del tempo (trascinandola si va a un
+  istante e l'anteprima si ferma), il tempo e la clip in corso; più sotto lo
+  stato corrente di ogni layer.
+- **Clips**: le clip con durata e note (loop, root motion con i metri
+  percorsi in un ciclo, retarget, numero di eventi). Un click suona una clip
+  da sola; "State Machine" torna alla macchina a stati. Per un glTF, "+ Create
+  State Machine" scrive accanto un `.oxanim` con una clip per stato.
+- **State Machine**: niente editor a nodi (decisione dell'utente): i
+  parametri con i loro controlli dal vivo (slider per i `Float`, con la scala
+  presa dai blend space; interruttore per i `Bool`; "Fire" per i `Trigger`),
+  i layer con il peso, lo stato corrente evidenziato e quelli in uscita, la
+  tabella degli stati e quella delle transizioni, e l'inspector dell'elemento
+  scelto: velocità dello stato; loop, root motion e velocità delle sue clip;
+  durata della dissolvenza e tempo d'uscita delle transizioni. Le modifiche
+  sono la bozza del documento, come per shader ed effetti: ● sulla scheda,
+  Save / Revert, domanda alla chiusura. Save scrive il RON nel Content (i
+  commenti del file non restano), il Content lo reimporta e il gioco lo
+  ricarica subito.
+
+Il layout di questi documenti resta quello di default (non si ricorda per
+tipo, per non portare i pannelli dell'animazione sui glTF senza clip).
+
+**Pannello Animation** (scheda accanto a Details, Window › Animation):
+l'entità selezionata se ha un `Animator`, altrimenti l'elenco delle entità
+animate (un click la seleziona). Mostra grafo (Open apre l'editor), stato,
+root motion, parametri modificabili dal vivo, layer con stato corrente, stati
+in uscita e clip con peso e tempo, ultimi eventi. L'Outliner ha un'icona
+per le entità animate.
+
+**Control API** (`CONTROL_VERSION` 10), per la CLI e gli agenti:
+
+| metodo | parametri |
+|---|---|
+| `animation.list` | — |
+| `animation.inspect` | `{entity}` |
+| `animation.set_param` | `{entity, name, value}` |
+| `animation.graph` | `{path}` |
+| `animation.save_graph` | `{path, graph}` |
+| `animation.open` | `{path}`: apre l'editor delle animazioni |
+| `animation.preview` | `clip?, playing?, looping?, time?, speed?, params?, orbit?, in_place?, restart?`: comanda l'anteprima e risponde con il suo stato (senza immagine) |
+| `panel.show` | `"animation"` |
+
+```powershell
+oxide editor animation.open path=characters/mannequin/player.oxanim --port 17831
+```
+
+```powershell
+oxide editor animation.preview '{"clip": "jog", "time": 0.3}' --port 17831
+```

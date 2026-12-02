@@ -31,9 +31,10 @@ pub mod visualization;
 /// - 7: effetti di particelle ([`vfx`]): stato, riavvio, salvataggio.
 /// - 8: audio ([`audio`]): stato, bus, effetti, mixer, emitter, clip;
 ///   `EntityKind::AudioEmitter`.
-/// - 9: animazione ([`animation`]): entità animate, parametri, macchine a
+/// - 9: grafo dei materiali (branch del grafo dei materiali).
+/// - 10: animazione ([`animation`]): entità animate, parametri, macchine a
 ///   stati `.oxanim`, anteprima dell'Asset Editor.
-pub const PROTOCOL_VERSION: u32 = 9;
+pub const PROTOCOL_VERSION: u32 = 10;
 
 /// Porta BRP (HTTP su localhost) usata quando l'editor non ne indica una.
 pub const DEFAULT_BRP_PORT: u16 = 15702;

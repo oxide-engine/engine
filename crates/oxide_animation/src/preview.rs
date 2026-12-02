@@ -16,7 +16,7 @@ use bevy::camera::visibility::RenderLayers;
 use bevy::gltf::GltfAssetLabel;
 use bevy::prelude::*;
 use bevy::render::gpu_readback::{Readback, ReadbackComplete};
-use bevy::render::render_resource::TextureFormat;
+use bevy::render::render_resource::{TextureFormat, TextureUsages};
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
 use bevy::world_serialization::{WorldAssetRoot, WorldInstanceReady};
 use oxide_remote::{AssetPart, EditorOnly};
@@ -100,6 +100,8 @@ pub fn open(world: &mut World, key: String, model_path: String, size: UVec2) {
     let image = {
         let mut image = Image::new_target_texture(size.x, size.y, TextureFormat::Rgba8UnormSrgb, None);
         image.asset_usage = RenderAssetUsages::default();
+        // Il readback copia la texture in un buffer: serve COPY_SRC.
+        image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
         world.resource_mut::<Assets<Image>>().add(image)
     };
     let scene = world.resource::<AssetServer>().load(GltfAssetLabel::Scene(0).from_asset(model_path.clone()));
