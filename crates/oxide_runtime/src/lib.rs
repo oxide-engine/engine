@@ -14,6 +14,7 @@ pub mod hot_restart;
 pub mod instances;
 pub mod play;
 pub mod primitives;
+pub mod profiler;
 #[cfg(feature = "render")]
 pub mod render;
 pub mod scene;
@@ -63,6 +64,7 @@ impl PluginGroup for OxidePlugins {
         // Prima di LogPlugin: il layer del file deve trovare il file già aperto.
         diagnostics::init(&self.title, hosted);
         let remote = play::register(instances::register(editing::register(scene::register(OxideRemotePlugin::new(launch)))));
+        let remote = profiler::register(remote);
         #[cfg(feature = "physics")]
         let remote = oxide_physics::register_methods(remote);
         #[cfg(feature = "gameplay")]
@@ -90,7 +92,8 @@ impl PluginGroup for OxidePlugins {
             .add(remote)
             .add(OxideCorePlugin)
             .add(diagnostics::DebugPanicPlugin)
-            .add(HotRestartPlugin);
+            .add(HotRestartPlugin)
+            .add(profiler::ProfilerPlugin { hosted });
         #[cfg(feature = "physics")]
         let plugins = plugins
             .set(bevy::app::TaskPoolPlugin { task_pool_options: oxide_physics::task_pool_options() })

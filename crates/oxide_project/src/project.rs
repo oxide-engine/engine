@@ -238,6 +238,11 @@ impl Project {
         self.root.join(&self.config.package.output)
     }
 
+    /// Le catture del profiler (`Saved/Profiling`, come in Unreal).
+    pub fn profiling_dir(&self) -> PathBuf {
+        self.root.join("Saved").join("Profiling")
+    }
+
     /// Cartella delle miniature dell'editor (cache).
     pub fn thumbnails_dir(&self) -> PathBuf {
         self.cache_dir().join("thumbnails")

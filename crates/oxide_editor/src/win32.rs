@@ -227,3 +227,10 @@ pub fn capture_png(window: isize, path: &std::path::Path) -> anyhow::Result<(u32
     encoder.write_header()?.write_image_data(&pixels)?;
     Ok((width, height))
 }
+
+/// Data e ora locali per i nomi dei file (`20261202-231500`).
+pub fn local_timestamp() -> String {
+    // SAFETY: GetLocalTime riempie la struttura e non fallisce.
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    format!("{:04}{:02}{:02}-{:02}{:02}{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
+}
