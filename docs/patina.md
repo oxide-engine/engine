@@ -199,6 +199,26 @@ nell'editor (porta propria, Sponza): 70–90 FPS stabili per 2 minuti, 25 FPS
 con la Overview (6 visualizer per frame). L'errore di validazione sulla
 swapchain (`imageFormat-01778`, STORAGE) non si riproduce su questo branch.
 
+### Sponza nell'editor con il gioco in debug (correzione)
+
+L'editor compila il gioco in debug: Sponza si bloccava per minuti (un thread al
+100%, editor e BRP fermi). Due cause:
+- **Upload dei brick delle mesh SDF**: un `write_texture` per brick (512 byte),
+  decine di migliaia nello stesso frame quando la libreria arriva dalla cache su
+  disco. Con il validation layer di Vulkan delle build debug il frame durava
+  minuti. Ora i brick consecutivi della stessa riga dell'atlas vanno in una sola
+  copia, e al massimo 65 536 brick per frame.
+- **Clipmap vuote ma valide**: la composizione avanzava di una fetta anche
+  quando il dispatch non partiva (pipeline o bind group non ancora pronti
+  all'avvio). Le clipmap risultavano valide ma vuote, e l'indiretta restava nera
+  per sempre (succedeva a volte anche in release nell'editor). Ora la fetta avanza
+  solo dopo il dispatch. Per lo stesso motivo la radiance cache riparte da zero
+  se l'update di un frame non parte.
+
+Verifica: Sponza debug nell'editor (porta propria), 24–26 FPS, global SDF
+composto, indiretta e visualizer corretti. Il primo frame dell'upload dura
+0,3 s in debug.
+
 ## F2 — Scena proxy e surface cache (fatta, con limiti)
 
 Cosa c'è:
