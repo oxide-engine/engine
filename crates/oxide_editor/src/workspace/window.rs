@@ -21,6 +21,8 @@ type MenuAction = Rc<dyn Fn(&mut Window, &mut App)>;
 enum MenuEntry {
     Item {
         label: SharedString,
+        /// Icona da `icons.rs`, a sinistra dell'etichetta.
+        icon: Option<&'static str>,
         shortcut: Option<SharedString>,
         checked: bool,
         enabled: bool,
@@ -95,6 +97,7 @@ impl EditorWindow {
             let def = actions::find(id).expect("comando registrato");
             MenuEntry::Item {
                 label: tr(def.label),
+                icon: command_icon(id),
                 shortcut: actions::keystroke_for(def, cx).map(|key| display_keystroke(&key).into()),
                 checked: false,
                 enabled,
@@ -154,6 +157,7 @@ impl EditorWindow {
                 let workspace = workspace.clone();
                 MenuEntry::Item {
                     label: tr(kind.title()),
+                    icon: Some(kind.icon()),
                     shortcut: None,
                     checked: workspace.read(cx).locate(kind, cx).is_some(),
                     enabled: true,
@@ -261,6 +265,7 @@ impl EditorWindow {
                 MenuEntry::Separator => div().my_1().h(px(1.)).bg(rgb(0x3a3a3a)).into_any_element(),
                 MenuEntry::Item {
                     label,
+                    icon,
                     shortcut,
                     checked,
                     enabled,
@@ -275,6 +280,9 @@ impl EditorWindow {
                     .when(enabled, |this| this.cursor_pointer().hover(|this| this.bg(rgb(ui::SELECTED))))
                     .when(!enabled, |this| this.text_color(rgb(0x666666)))
                     .child(div().w(px(12.)).child(if checked { "✓" } else { "" }))
+                    .child(div().w(px(16.)).flex().items_center().children(icon.map(|icon| {
+                        crate::icons::icon(icon, if enabled { 0xb8b8b8 } else { 0x555555 }, 14.)
+                    })))
                     .child(div().flex_1().child(label))
                     .children(shortcut.map(|shortcut| div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(shortcut)))
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -758,6 +766,29 @@ fn game_status(cx: &App, color: u32) -> impl IntoElement {
         .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(detail.clone()).build(window, cx))
 }
 
+/// L'icona dei comandi che ne hanno una, nei menu.
+fn command_icon(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "file.open_project" => "project-browser",
+        "file.import_assets" => "import-settings",
+        "file.open_scene" | "file.save_scene" | "file.save_scene_as" => "scene",
+        "edit.preferences" => "appearance",
+        "add.empty" => "empty",
+        "add.cube" | "add.sphere" | "add.plane" | "add.cylinder" | "add.capsule" => "mesh",
+        "add.directional_light" => "light-directional",
+        "add.point_light" => "light-point",
+        "add.spot_light" => "light-spot",
+        "add.camera" => "camera",
+        "window.command_palette" => "keyboard",
+        "play.toggle" => "play",
+        "play.stop" => "stop",
+        "game.restart" => "restart",
+        "help.shortcuts" => "keyboard",
+        "help.about" => "info",
+        _ => return None,
+    })
+}
+
 /// Una scheda della barra dei documenti trascinata per riordinarla.
 #[derive(Clone)]
 struct DocumentDrag {
@@ -779,7 +810,7 @@ fn document_icon(kind: &DocumentKind) -> DocumentIcon {
         DocumentKind::Asset(_, asset) => {
             DocumentIcon(crate::panels::content_browser::kind_icon_small(*asset), crate::panels::content_browser::kind_color(*asset))
         }
-        DocumentKind::Tool(_) => DocumentIcon(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child("▤").into_any_element(), ui::ACCENT),
+        DocumentKind::Tool(panel) => DocumentIcon(crate::icons::icon(panel.icon(), 0xb8b8b8, 14.).into_any_element(), ui::ACCENT),
     }
 }
 

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>snap-scale</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M4 9 C4 6.239 6.239 4 9 4 L55 4 C57.761 4 60 6.239 60 9 L60 55 C60 57.761 57.761 60 55 60 L9 60 C6.239 60 4 57.761 4 55 Z M9 9 L9 55 L55 55 L55 9 Z M43.879 15.879 L38 10 L54 10 L54 26 L48.121 20.121 L34 34.242 L34 47 C34 48.657 32.657 50 31 50 L17 50 C15.343 50 14 48.657 14 47 L14 33 C14 31.343 15.343 30 17 30 L29.758 30 Z" fill="#ffffff"/>
+  </g>
+</svg>

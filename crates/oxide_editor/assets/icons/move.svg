@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>move</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <rect x="26" y="35" width="22" height="6" fill="#c83a3a"/>
+    <polygon points="46,30 60,38 46,46" fill="#c83a3a"/>
+    <rect x="23" y="16" width="6" height="22" fill="#4aa83a"/>
+    <polygon points="18,18 26,4 34,18" fill="#4aa83a"/>
+    <polygon points="23.879,35.879 10.879,48.879 15.121,53.121 28.121,40.121" fill="#3a6ad8"/>
+    <polygon points="6,46 4,60 18,58" fill="#3a6ad8"/>
+    <circle cx="26" cy="38" r="5" fill="#d0d0d0"/>
+  </g>
+</svg>
