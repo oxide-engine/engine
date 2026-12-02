@@ -3,11 +3,15 @@
 //! Le forme usano `Shape` e `BaseColor` di `oxide_runtime`: sono dati, quindi
 //! l'editor le mostra e le modifica, e una scena salvata le ricrea.
 //! Ogni entità ha un `Name` unico: è l'identità con cui l'hot-restart la ritrova.
+//!
+//! Pavimento, muri, pilastri, gradino e rampa sono collider statici; casse e
+//! palla sono corpi dinamici che il personaggio spinge.
 
 use bevy::prelude::*;
+use oxide_runtime::physics::{Collider, Mass, PhysicsMaterial, RigidBody};
 use oxide_runtime::{BaseColor, Shape};
 
-use crate::game::{ARENA_HALF, Coin, Enemy, GameSet, Obstacle, Player, Spinner};
+use crate::game::{ARENA_HALF, Coin, Enemy, GameSet, Obstacle, Player, Pushable, Spinner, player_bundle};
 
 pub fn plugin(app: &mut App) {
     app.insert_resource(ClearColor(Color::srgb(0.08, 0.09, 0.12)))
@@ -50,6 +54,13 @@ const PILLARS: [Vec2; 4] = [
     Vec2::new(4.0, 4.0),
 ];
 
+/// Casse da spingere: nome, posizione, lato, massa.
+const CRATES: [(&str, Vec3, f32, f32); 3] = [
+    ("Crate 1", Vec3::new(2.0, 0.45, 2.0), 0.9, 15.0),
+    ("Crate 2", Vec3::new(-2.5, 0.45, 1.5), 0.9, 15.0),
+    ("Crate 3", Vec3::new(-1.5, 0.6, -2.5), 1.2, 40.0),
+];
+
 fn spawn_level(mut commands: Commands) {
     let size = 2.0 * ARENA_HALF;
     commands.spawn((
@@ -58,7 +69,15 @@ fn spawn_level(mut commands: Commands) {
         BaseColor(Color::srgb(0.22, 0.25, 0.3)),
         Transform::default(),
     ));
-    // Bordi dell'arena: solo scenografia, il limite vero è `clamp_to_arena`.
+    // Il piano non ha spessore: il suo collider è una lastra sotto la superficie.
+    commands.spawn((
+        Name::new("Floor Collider"),
+        RigidBody::Static,
+        Collider::Cuboid { size: Vec3::new(size + 2.0, 0.2, size + 2.0) },
+        Transform::from_xyz(0.0, -0.1, 0.0),
+    ));
+    // Bordi dell'arena: collider veri per il personaggio e le casse; i nemici
+    // restano dentro con `clamp_to_arena`.
     for (index, (center, half)) in [
         (Vec2::new(0.0, -ARENA_HALF - 0.25), Vec2::new(ARENA_HALF + 0.5, 0.25)),
         (Vec2::new(0.0, ARENA_HALF + 0.25), Vec2::new(ARENA_HALF + 0.5, 0.25)),
@@ -73,6 +92,8 @@ fn spawn_level(mut commands: Commands) {
             Shape::Cuboid { size: Vec3::new(half.x * 2.0, 0.6, half.y * 2.0) },
             BaseColor(Color::srgb(0.35, 0.38, 0.45)),
             Transform::from_xyz(center.x, 0.3, center.y),
+            RigidBody::Static,
+            Collider::Cuboid { size: Vec3::new(half.x * 2.0, 0.6, half.y * 2.0) },
         ));
     }
     for (index, at) in PILLARS.into_iter().enumerate() {
@@ -82,8 +103,56 @@ fn spawn_level(mut commands: Commands) {
             Shape::Cuboid { size: Vec3::new(1.5, 2.0, 1.5) },
             BaseColor(Color::srgb(0.45, 0.42, 0.5)),
             Transform::from_xyz(at.x, 1.0, at.y),
+            RigidBody::Static,
+            Collider::Cuboid { size: Vec3::new(1.5, 2.0, 1.5) },
         ));
     }
+
+    // Un gradino che si sale camminando e una rampa da 15°.
+    commands.spawn((
+        Name::new("Step"),
+        Shape::Cuboid { size: Vec3::new(2.0, 0.25, 2.0) },
+        BaseColor(Color::srgb(0.4, 0.45, 0.35)),
+        Transform::from_xyz(-6.5, 0.125, 3.5),
+        RigidBody::Static,
+        Collider::Cuboid { size: Vec3::new(2.0, 0.25, 2.0) },
+    ));
+    let ramp = Vec3::new(3.0, 0.2, 2.0);
+    let angle = 15f32.to_radians();
+    commands.spawn((
+        Name::new("Ramp"),
+        Shape::Cuboid { size: ramp },
+        BaseColor(Color::srgb(0.4, 0.45, 0.35)),
+        Transform::from_xyz(6.5, 0.5 * ramp.x * angle.sin() - 0.1, -3.5).with_rotation(Quat::from_rotation_z(angle)),
+        RigidBody::Static,
+        Collider::Cuboid { size: ramp },
+    ));
+
+    for (name, at, side, mass) in CRATES {
+        commands.spawn((
+            Name::new(name),
+            Shape::Cuboid { size: Vec3::splat(side) },
+            BaseColor(Color::srgb(0.62, 0.45, 0.25)),
+            Transform::from_translation(at),
+            RigidBody::Dynamic,
+            Collider::Cuboid { size: Vec3::splat(side) },
+            Mass(mass),
+            PhysicsMaterial { friction: 0.6, restitution: 0.0 },
+            Pushable { home: at },
+        ));
+    }
+    let ball = Vec3::new(2.5, 0.4, -1.5);
+    commands.spawn((
+        Name::new("Ball"),
+        Shape::Sphere { radius: 0.4 },
+        BaseColor(Color::srgb(0.3, 0.8, 0.45)),
+        Transform::from_translation(ball),
+        RigidBody::Dynamic,
+        Collider::Sphere { radius: 0.4 },
+        Mass(4.0),
+        PhysicsMaterial { friction: 0.4, restitution: 0.4 },
+        Pushable { home: ball },
+    ));
 
     let player = Player::default();
     let spawn = player.spawn;
@@ -91,8 +160,7 @@ fn spawn_level(mut commands: Commands) {
         Name::new("Player"),
         Shape::Cuboid { size: Vec3::new(0.8, 1.0, 0.8) },
         BaseColor(Color::srgb(0.2, 0.6, 1.0)),
-        Transform::from_translation(player.spawn),
-        player,
+        player_bundle(player),
     ));
 
     for (index, at) in COINS.into_iter().enumerate() {
