@@ -11,9 +11,11 @@
 //!   "Create State Machine" scrive un `.oxanim` con una clip per stato.
 //! - **State Machine**: parametri modificabili dal vivo, layer con lo stato
 //!   corrente evidenziato, tabella degli stati e delle transizioni (niente
-//!   editor a nodi), inspector dell'elemento scelto. I valori modificati si
-//!   salvano nel file (`oxide.animation.save_graph`): il gioco lo riscrive e
-//!   lo ricarica subito.
+//!   editor a nodi), inspector dell'elemento scelto. I valori modificati
+//!   diventano la bozza del documento, come per shader ed effetti: ● sulla
+//!   scheda, Save / Revert, conferma alla chiusura. Save scrive il RON nel
+//!   Content (i commenti del file non restano), il Content lo reimporta e il
+//!   gioco lo ricarica a caldo.
 //!
 //! I tre pannelli condividono una [`AnimSession`] per asset. Lo studio del
 //! gioco è uno solo: lo prende il documento disegnato per ultimo.
@@ -23,6 +25,7 @@ use crate::i18n::{tr, trf};
 use crate::project::ProjectState;
 use crate::session::Session;
 use crate::ui;
+use crate::workspace::Workspace;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, Global, Image, ImageFormat, MouseButton, MouseMoveEvent,
     ObjectFit, Point, Render, ScrollEvent, SharedString, Subscription, Window, div, img, prelude::*, px, rgb,
@@ -96,6 +99,14 @@ pub fn fill_area(area: &Entity<DockArea>, path: &str, details: Arc<dyn gpui_comp
         .child(DockLayout::tabs().panel_view(graph, cx).panel_view(details, cx).active_index(0), Some(px(420.)));
     area.update(cx, |area, cx| area.set_center(layout, window, cx));
     BUILDING.with(|b| *b.borrow_mut() = None);
+}
+
+/// La definizione in RON, come la scrive il gioco (`oxide_animation::asset::to_ron`).
+fn to_ron(def: &AnimGraphDef) -> Result<String, String> {
+    let config = ron::ser::PrettyConfig::new().indentor("    ".to_owned()).struct_names(false);
+    let mut text = ron::ser::to_string_pretty(def, config).map_err(|err| err.to_string())?;
+    text.push_str("\n");
+    Ok(text)
 }
 
 fn log(level: crate::log::Level, text: String, cx: &mut App) {
@@ -182,6 +193,10 @@ impl AnimSession {
     /// Chiede immagini e definizione al gioco, al ritmo giusto. La chiama il
     /// `render` dei pannelli (solo i pannelli visibili si disegnano).
     pub fn tick(&mut self, cx: &mut Context<Self>) {
+        // Bozza salvata o buttata altrove (chiusura del documento, control API).
+        if self.edited.is_some() && !super::asset_document::is_dirty(&self.path) {
+            self.edited = None;
+        }
         let (client, port) = {
             let session = Session::global(cx).read(cx);
             (session.client(), session.brp_port())
@@ -323,36 +338,41 @@ impl AnimSession {
         self.send(methods::PREVIEW_SET, params, cx);
     }
 
-    /// Salva la definizione modificata nel file del Content.
+    /// Salva la bozza nel file del Content, come per shader ed effetti: il
+    /// Content la reimporta e il gioco la ricarica a caldo.
     pub fn save(&mut self, cx: &mut Context<Self>) {
-        let Some(def) = self.edited.clone() else { return };
-        let path = self.path.clone();
-        let Some(client) = Session::global(cx).read(cx).client() else { return };
-        cx.spawn(async move |this, cx| {
-            let result = cx.background_executor().spawn(async move { client.call(methods::SAVE_GRAPH, Some(json!({ "path": path, "graph": def }))) }).await;
-            this.update(cx, |this, cx| {
-                match result {
-                    Ok(_) => {
-                        this.edited = None;
-                        this.last_info = None;
-                        let text = trf("Animation graph saved: Content/{path}", &[("path", &this.path)]).to_string();
-                        log(crate::log::Level::Info, text, cx);
-                    }
-                    Err(err) => this.error = Some(format!("{err:#}")),
-                }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+        if let Err(err) = super::asset_document::save_draft(&self.path, cx) {
+            self.error = Some(format!("{err:#}"));
+        } else {
+            self.edited = None;
+            self.last_info = None;
+        }
+        Workspace::global(cx).update(cx, |_, cx| cx.notify());
+        cx.notify();
     }
 
-    /// Una copia modificabile della definizione.
-    pub fn edit(&mut self) -> Option<&mut AnimGraphDef> {
+    /// Butta le modifiche non salvate.
+    pub fn revert(&mut self, cx: &mut Context<Self>) {
+        super::asset_document::discard_draft(&self.path);
+        self.edited = None;
+        Workspace::global(cx).update(cx, |_, cx| cx.notify());
+        cx.notify();
+    }
+
+    /// Modifica la definizione: la copia modificata diventa la bozza del
+    /// documento (● sulla scheda, Save/Revert, conferma alla chiusura).
+    pub fn edit(&mut self, change: impl FnOnce(&mut AnimGraphDef), cx: &mut Context<Self>) {
         if self.edited.is_none() {
-            self.edited = self.info.as_ref()?.graph.clone();
+            self.edited = self.info.as_ref().and_then(|i| i.graph.clone());
         }
-        self.edited.as_mut()
+        let Some(def) = self.edited.as_mut() else { return };
+        change(def);
+        match to_ron(def) {
+            Ok(text) => super::asset_document::set_draft(&self.path, Some(text)),
+            Err(err) => self.error = Some(err),
+        }
+        Workspace::global(cx).update(cx, |_, cx| cx.notify());
+        cx.notify();
     }
 }
 
@@ -720,12 +740,7 @@ impl AnimGraphPanel {
     }
 
     fn edit(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut AnimGraphDef)) {
-        self.session.update(cx, |s, cx| {
-            if let Some(def) = s.edit() {
-                change(def);
-            }
-            cx.notify();
-        });
+        self.session.update(cx, |s, cx| s.edit(change, cx));
     }
 }
 
@@ -766,7 +781,7 @@ impl Render for AnimGraphPanel {
         let def = session.def().cloned();
         let info = session.info.clone();
         let state = session.frame.as_ref().and_then(|f| f.state.clone());
-        let dirty = session.edited.is_some();
+        let dirty = super::asset_document::is_dirty(&session.path);
         let selection = session.selection;
         let selected_layer = session.selected_layer;
         let is_graph = session.is_graph;
@@ -785,16 +800,10 @@ impl Render for AnimGraphPanel {
                     .gap_2()
                     .p_2()
                     .bg(rgb(ui::HEADER_BG))
-                    .child(ui::tool_button("anim-save", if dirty { tr("💾 Save") } else { tr("Saved") }, dirty, move |_, _, cx| save.update(cx, |s, cx| s.save(cx))))
-                    .when(dirty, |d| {
-                        d.child(ui::tool_button("anim-revert", tr("Revert"), false, move |_, _, cx| {
-                            revert.update(cx, |s, cx| {
-                                s.edited = None;
-                                cx.notify();
-                            })
-                        }))
-                    })
-                    .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("Edits apply to the file and reload live."))),
+                    .child(ui::tool_button("anim-save", tr("Save"), dirty, move |_, _, cx| save.update(cx, |s, cx| s.save(cx))).when(!dirty, |d| d.opacity(0.5)))
+                    .child(ui::tool_button("anim-revert", tr("Revert"), false, move |_, _, cx| revert.update(cx, |s, cx| s.revert(cx))).when(!dirty, |d| d.opacity(0.5)))
+                    .child(div().flex_1())
+                    .child(div().text_xs().text_color(rgb(if dirty { ui::WARN } else { ui::TEXT_DIM })).child(if dirty { tr("● Unsaved changes") } else { tr("Saved") })),
             );
         }
         if let Some(info) = &info {

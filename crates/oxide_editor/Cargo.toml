@@ -27,6 +27,9 @@ tiny_http = "0.12"
 png = "0.17"
 # Anteprima delle animazioni: JPEG in base64 dal gioco.
 base64 = "0.22"
+# Le bozze dei `.oxanim` modificati nell'editor delle animazioni (stessa
+# versione del runtime).
+ron = "0.12"
 windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
