@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>texture</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M4 11 C4 7.134 7.134 4 11 4 L53 4 C56.866 4 60 7.134 60 11 L60 53 C60 56.866 56.866 60 53 60 L11 60 C7.134 60 4 56.866 4 53 Z M32 9 L32 32 L55 32 L55 11 C55 9.895 54.105 9 53 9 Z M32 32 L9 32 L9 53 C9 54.105 9.895 55 11 55 L32 55 Z" fill="#ffffff"/>
+  </g>
+</svg>

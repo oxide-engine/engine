@@ -26,6 +26,8 @@ actions!(
         TogglePlay,
         Stop,
         OpenPreferences,
+        ShowShortcuts,
+        ShowAbout,
         Quit,
         Duplicate,
         Delete,
@@ -102,6 +104,8 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("edit.select_all", "Select All", "Edit", Some("ctrl-a"), SelectAll),
     command!("edit.select_none", "Select None", "Edit", None, SelectNone),
     command!("edit.preferences", "Editor Preferences…", "Edit", None, OpenPreferences),
+    command!("help.shortcuts", "Keyboard Shortcuts", "Help", Some("f1"), ShowShortcuts),
+    command!("help.about", "About OxideEngine", "Help", None, ShowAbout),
     command!("add.empty", "Add Empty Actor", "Add", None, AddEmpty),
     command!("add.cube", "Add Cube", "Add", None, AddCube),
     command!("add.sphere", "Add Sphere", "Add", None, AddSphere),
@@ -236,6 +240,8 @@ pub fn init(cx: &mut App) {
         crate::project::ProjectState::global(cx).update(cx, |state, cx| state.import_all(tr("File menu").to_string(), cx))
     });
     cx.on_action(|_: &OpenPreferences, cx| crate::preferences::open(cx));
+    cx.on_action(|_: &ShowShortcuts, cx| crate::help::open_shortcuts(cx));
+    cx.on_action(|_: &ShowAbout, cx| crate::help::open_about(cx));
     cx.on_action(|_: &SaveScene, cx| {
         let path = Session::global(cx).read(cx).scene_path.clone();
         match path {

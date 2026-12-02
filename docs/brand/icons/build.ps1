@@ -5,6 +5,7 @@
 # Uso:  .\docs\brand\icons\build.ps1
 # Scrive gli SVG in crates\oxide_editor\assets\icons\ (incorporati dall'editor, vedi src/icons.rs).
 # Per un'icona nuova: una funzione qui sotto, una riga in $icons, una riga in ICONS di icons.rs.
+param([string[]]$Only)
 $ErrorActionPreference = 'Stop'
 $vc = 'C:\Program Files\VectorCraft\vectorcraft-cli.exe'
 $here = $PSScriptRoot
@@ -147,6 +148,10 @@ function Icon-render-settings {
 
 $icons = 'camera', 'light-point', 'light-directional', 'light-spot', 'mesh', 'scene', 'group', 'empty',
 'particles', 'audio', 'decal', 'probe', 'fog', 'render-settings'
+. "$here\icons-ui.ps1"
+$icons += $UiIcons
+# Con -Only si rigenerano solo le icone indicate.
+if ($Only) { $icons = $icons | Where-Object { $Only -contains $_ } }
 foreach ($name in $icons) {
     $script:lines = New-Object System.Collections.Generic.List[string]
     Add 'file.new' @{ width = 64; height = 64; units = 'Pixels'; name = $name } | Out-Null

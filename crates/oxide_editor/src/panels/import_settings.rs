@@ -37,7 +37,7 @@ impl ImportSettingsPanel {
     }
 }
 
-fn section(title: SharedString) -> impl IntoElement {
+pub(crate) fn section(title: SharedString) -> impl IntoElement {
     div()
         .px_3()
         .pt_3()
@@ -48,7 +48,7 @@ fn section(title: SharedString) -> impl IntoElement {
         .child(title.to_uppercase())
 }
 
-fn row(label: SharedString, control: impl IntoElement) -> impl IntoElement {
+pub(crate) fn row(label: SharedString, control: impl IntoElement) -> impl IntoElement {
     div()
         .flex()
         .items_center()
@@ -56,11 +56,37 @@ fn row(label: SharedString, control: impl IntoElement) -> impl IntoElement {
         .px_3()
         .py(px(3.))
         .child(div().w(px(130.)).flex_shrink_0().text_sm().text_color(rgb(ui::TEXT_DIM)).child(label))
-        .child(div().flex().flex_wrap().gap_1().flex_1().child(control))
+        .child(div().flex().flex_wrap().gap_1().flex_1().min_w(px(0.)).child(control))
 }
 
-fn info(label: SharedString, value: String) -> impl IntoElement {
-    row(label, div().text_sm().child(value))
+/// Una riga di sola lettura. Un valore lungo (GUID, percorsi) finisce con
+/// "…", mostra tutto nel tooltip e si copia con il tasto destro.
+pub(crate) fn info(label: SharedString, value: String) -> impl IntoElement {
+    let id = SharedString::from(format!("info-{label}"));
+    let tip = value.clone();
+    let copy = value.clone();
+    row(
+        label,
+        div()
+            .id(id)
+            .flex_1()
+            .min_w(px(0.))
+            .overflow_hidden()
+            .text_ellipsis()
+            .whitespace_nowrap()
+            .text_sm()
+            .child(value)
+            .tooltip(crate::ui::tooltip(format!("{tip}
+
+{}", tr("Right-click to copy"))))
+            .on_mouse_down(gpui::MouseButton::Right, move |_, _, cx| {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy.clone()));
+                Session::global(cx).update(cx, |session, cx| {
+                    session.log.editor(Level::Info, trf("Copied to the clipboard: {value}", &[("value", &copy)]));
+                    cx.notify();
+                });
+            }),
+    )
 }
 
 /// Cambia l'`.oxmeta` dell'asset e reimporta; un errore finisce nell'Output Log.
@@ -85,7 +111,7 @@ fn change_project(change: impl FnOnce(&mut oxide_project::project::ImportSection
     }
 }
 
-fn mib(bytes: u64) -> String {
+pub(crate) fn mib(bytes: u64) -> String {
     if bytes >= 1024 * 1024 {
         format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0))
     } else {
@@ -93,7 +119,7 @@ fn mib(bytes: u64) -> String {
     }
 }
 
-fn texture_settings(open: &OpenProject, record: &AssetRecord) -> AnyElement {
+pub(crate) fn texture_settings(open: &OpenProject, record: &AssetRecord) -> AnyElement {
     let settings = record.texture.clone().unwrap_or_default();
     let detected = open.roles.get(&record.guid).copied();
     let project_max = open.project.config.import.max_texture_size;
@@ -156,7 +182,7 @@ fn texture_settings(open: &OpenProject, record: &AssetRecord) -> AnyElement {
         .into_any_element()
 }
 
-fn gltf_settings(open: &OpenProject, record: &AssetRecord) -> AnyElement {
+pub(crate) fn gltf_settings(open: &OpenProject, record: &AssetRecord) -> AnyElement {
     let settings = record.gltf.clone().unwrap_or_default();
     let project_budget = open.project.config.import.max_point_lights.unwrap_or(DEFAULT_POINT_LIGHT_BUDGET);
     let path = record.path.clone();

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>hdr</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M4 11 C4 7.134 7.134 4 11 4 L53 4 C56.866 4 60 7.134 60 11 L60 53 C60 56.866 56.866 60 53 60 L11 60 C7.134 60 4 56.866 4 53 Z M11 9 C9.895 9 9 9.895 9 11 L9 53 C9 53.552 9.224 54.052 9.586 54.414 L54.414 9.586 C54.052 9.224 53.552 9 53 9 Z M14 22 C14 17.582 17.582 14 22 14 C26.418 14 30 17.582 30 22 C30 26.418 26.418 30 22 30 C17.582 30 14 26.418 14 22 Z" fill="#ffffff"/>
+  </g>
+</svg>

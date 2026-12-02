@@ -327,7 +327,8 @@ impl Render for ProjectBrowser {
                     .items_center()
                     .h(px(titlebar::ROW_HEIGHT))
                     .bg(rgb(0x151515))
-                    .child(div().pl_3().text_sm().child(tr("Oxide Project Browser")))
+                    .child(div().pl_3().flex().items_center().child(crate::icons::icon("project-browser", 0xdb4316, 15.)))
+                    .child(div().pl_2().text_sm().child(tr("Oxide Project Browser")))
                     .child(titlebar::drag_area("browser-drag"))
                     .child(titlebar::window_controls(window)),
             )

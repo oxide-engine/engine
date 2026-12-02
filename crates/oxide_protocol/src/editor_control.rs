@@ -35,7 +35,7 @@ use std::path::PathBuf;
 ///   `audio_mixer`; `entity.create` accetta `audio_emitter`; `content.spawn`
 ///   accetta anche i suoni (diventano Audio Emitter); tipi `audio` e
 ///   `audio_mixer` nel Content.
-pub const CONTROL_VERSION: u32 = 8;
+pub const CONTROL_VERSION: u32 = 9;
 
 /// Variabile d'ambiente con cui si fissa la porta del server di controllo.
 /// Senza, l'editor sceglie una porta libera.
@@ -203,6 +203,24 @@ pub mod methods {
     /// `{ "close": <content path> }` chiude la scheda. Risponde con le schede.
     /// Una scena con modifiche non salvate nel livello vuole `"force": true`.
     pub const ASSET_OPEN: &str = "asset.open";
+    /// Nessun parametro: i documenti della barra in alto (la scena, id 0, e
+    /// gli editor di asset e gli strumenti aperti come documenti).
+    pub const DOCUMENT_LIST: &str = "document.list";
+    /// `{ "path": <content path> }` apre l'editor di un asset (una scena va nel
+    /// livello, `force` se ci sono modifiche) o `{ "panel": <name> }` fa di uno
+    /// strumento un documento.
+    pub const DOCUMENT_OPEN: &str = "document.open";
+    /// `{ "id" | "path" | "panel" }`: chiude il documento (uno strumento torna nel dock).
+    pub const DOCUMENT_CLOSE: &str = "document.close";
+    /// `{ "id" | "path" | "panel" }`: porta davanti il documento; `id: 0` è la scena.
+    pub const DOCUMENT_FOCUS: &str = "document.focus";
+    /// `{ "id" | "path" | "panel" }`: stacca il documento in una finestra propria.
+    pub const DOCUMENT_DETACH: &str = "document.detach";
+    /// `{ "id" | "path" | "panel" }`: rimette il documento nella barra della finestra principale.
+    pub const DOCUMENT_ATTACH: &str = "document.attach";
+    /// `{ "id", "before"?: <document id> }`: sposta la scheda nella barra
+    /// (davanti a `before`, o in fondo).
+    pub const DOCUMENT_MOVE: &str = "document.move";
     /// Nessun parametro: gli effetti di particelle (`[{ entity, name, effect, playing }]`).
     /// I valori si cambiano con `entity.set_field` su `ParticleEffect`
     /// (`path=.definition.spawn_rate`): se l'effetto viene da un `.oxfx`, il
@@ -328,6 +346,13 @@ pub mod methods {
         (AUDIO_STOP, "{}"),
         (AUDIO_PREVIEW, r#"{ "path": <content path> } | { "stop": true }"#),
         (ASSET_OPEN, r#"{ "path": <content path>, "force"?: bool } | { "close": <content path> }"#),
+        (DOCUMENT_LIST, "{}"),
+        (DOCUMENT_OPEN, r#"{ "path": <content path>, "force"?: bool } | { "panel": <panel name> }"#),
+        (DOCUMENT_CLOSE, r#"{ "id": <document id> } | { "path": <content path> } | { "panel": <panel name> }"#),
+        (DOCUMENT_FOCUS, r#"{ "id": <document id, 0 = scene> } | { "path" } | { "panel" }"#),
+        (DOCUMENT_DETACH, r#"{ "id" } | { "path" } | { "panel" }"#),
+        (DOCUMENT_ATTACH, r#"{ "id" } | { "path" } | { "panel" }"#),
+        (DOCUMENT_MOVE, r#"{ "id": <document id>, "before"?: <document id> }"#),
         (VFX_LIST, "{}"),
         (VFX_RESTART, r#"{ "entity": <id> }"#),
         (VFX_SAVE, r#"{ "entity": <id>, "path"?: <content path .oxfx> }"#),
