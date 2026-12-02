@@ -19,7 +19,7 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use gpui::{App, Bounds, Pixels, WindowId, point, px};
 use oxide_protocol::editor_control::{CONTROL_VERSION, Discovery, ENV_CONTROL_PORT, discovery_path, methods};
 use oxide_protocol::editing::{EntityKind, ViewMode};
-use oxide_protocol::{GizmoMode, PROTOCOL_VERSION};
+use oxide_protocol::{GizmoMode, PROTOCOL_VERSION, audio};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -648,6 +648,65 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                 after: None,
             })
         }
+        methods::AUDIO_STATE
+        | methods::AUDIO_SET_BUS
+        | methods::AUDIO_ADD_BUS
+        | methods::AUDIO_REMOVE_BUS
+        | methods::AUDIO_SET_EFFECTS
+        | methods::AUDIO_SAVE_MIXER
+        | methods::AUDIO_EMITTER
+        | methods::AUDIO_PLAY => {
+            let client = client(cx)?;
+            let game_method = match method {
+                methods::AUDIO_STATE => audio::methods::STATE,
+                methods::AUDIO_SET_BUS => audio::methods::SET_BUS,
+                methods::AUDIO_ADD_BUS => audio::methods::ADD_BUS,
+                methods::AUDIO_REMOVE_BUS => audio::methods::REMOVE_BUS,
+                methods::AUDIO_SET_EFFECTS => audio::methods::SET_EFFECTS,
+                methods::AUDIO_SAVE_MIXER => audio::methods::SAVE_MIXER,
+                methods::AUDIO_EMITTER => audio::methods::EMITTER,
+                _ => audio::methods::PLAY,
+            };
+            let params = (!params.is_null()).then_some(params);
+            Ok(Step::Offload { work: Box::new(move || client.call(game_method, params)), after: None })
+        }
+        methods::AUDIO_STOP => {
+            crate::audio_preview::stop();
+            match client(cx) {
+                Ok(client) => Ok(Step::Offload { work: Box::new(move || client.call(audio::methods::STOP_PREVIEWS, None)), after: None }),
+                Err(_) => done(serde_json::json!({ "stopped": 0 })),
+            }
+        }
+        methods::AUDIO_PREVIEW => {
+            if params.get("stop").and_then(Value::as_bool) == Some(true) {
+                crate::audio_preview::stop();
+            } else {
+                let path = params.get("path").and_then(Value::as_str).context("path required")?.to_owned();
+                let state = crate::project::ProjectState::global(cx);
+                let state = state.read(cx);
+                let open = state.current.as_ref().context("no project open")?;
+                if !open.db.assets.values().any(|record| record.path == path && record.kind == oxide_project::AssetKind::Audio) {
+                    bail!("{path:?} is not a sound of the project");
+                }
+                crate::audio_preview::play(&path, open.content_dir().join(&path));
+            }
+            // Il Content Browser mostra ■ sul suono che suona.
+            let browser = cx.global::<crate::panels::Panels>().content_browser.clone();
+            browser.update(cx, |_, cx| cx.notify());
+            // Il thread dell'anteprima risponde in pochi millisecondi.
+            Ok(Step::Offload {
+                work: Box::new(|| {
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                    let now = crate::audio_preview::now_playing();
+                    Ok(serde_json::json!({
+                        "playing": now.as_ref().map(|n| n.path.clone()),
+                        "duration": now.and_then(|n| n.duration).map(|d| d.as_secs_f32()),
+                        "error": crate::audio_preview::last_error(),
+                    }))
+                }),
+                after: None,
+            })
+        }
         methods::COMMANDS => done(Value::Array(
             crate::actions::COMMANDS
                 .iter()
@@ -853,7 +912,7 @@ fn parse_panel(name: &str) -> Result<PanelKind> {
         .into_iter()
         .find(|kind| kind.name() == normalized || kind.name().trim_start_matches("oxide.") == normalized)
         .with_context(|| {
-            format!("unknown panel {name:?}: viewport, outliner, details, output_log, content_browser, import_settings, render_settings, lights")
+            format!("unknown panel {name:?}: viewport, outliner, details, output_log, content_browser, import_settings, render_settings, lights, audio_mixer")
         })
 }
 
