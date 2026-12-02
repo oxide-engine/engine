@@ -142,6 +142,17 @@ pub fn file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
+/// Tutti i tipi di asset, nell'ordine dei filtri.
+pub const ALL_KINDS: [AssetKind; 7] = [
+    AssetKind::Gltf,
+    AssetKind::Buffer,
+    AssetKind::Texture,
+    AssetKind::HdrTexture,
+    AssetKind::Shader,
+    AssetKind::Audio,
+    AssetKind::AudioMixer,
+];
+
 /// Nome inglese di un tipo di asset, per l'interfaccia.
 pub fn kind_label(kind: AssetKind) -> &'static str {
     match kind {
@@ -150,6 +161,8 @@ pub fn kind_label(kind: AssetKind) -> &'static str {
         AssetKind::Texture => "Texture",
         AssetKind::HdrTexture => "HDR Texture",
         AssetKind::Shader => "Shader",
+        AssetKind::Audio => "Sound",
+        AssetKind::AudioMixer => "Audio Mixer",
     }
 }
 
@@ -161,11 +174,13 @@ pub fn kind_key(kind: AssetKind) -> &'static str {
         AssetKind::Texture => "texture",
         AssetKind::HdrTexture => "hdr",
         AssetKind::Shader => "shader",
+        AssetKind::Audio => "audio",
+        AssetKind::AudioMixer => "audio_mixer",
     }
 }
 
 pub fn parse_kind(key: &str) -> Option<AssetKind> {
-    [AssetKind::Gltf, AssetKind::Buffer, AssetKind::Texture, AssetKind::HdrTexture, AssetKind::Shader]
+    ALL_KINDS
         .into_iter()
         .find(|kind| kind_key(*kind) == key)
 }
@@ -638,7 +653,7 @@ mod tests {
 
     #[test]
     fn kinds_round_trip() {
-        for kind in [AssetKind::Gltf, AssetKind::Buffer, AssetKind::Texture, AssetKind::HdrTexture, AssetKind::Shader] {
+        for kind in ALL_KINDS {
             assert_eq!(parse_kind(kind_key(kind)), Some(kind));
         }
     }
