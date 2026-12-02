@@ -17,6 +17,7 @@ mod audio_preview;
 mod cli;
 mod control;
 mod control_assets;
+mod control_ui;
 mod game_process;
 mod help;
 mod i18n;
@@ -32,6 +33,7 @@ mod settings;
 mod splash;
 mod thumbnails;
 mod ui;
+mod ui_editor;
 mod undo;
 mod viewport;
 mod win32;
@@ -125,8 +127,10 @@ pub fn enter_project(path: &Path, game: Option<PathBuf>, cx: &mut App) -> Result
     project_browser::close(cx);
     let session = Session::global(cx);
     let already_open = Workspace::try_global(cx).is_some();
+    // Un gioco forzato (`--game`) vale per il progetto con cui è stato dato:
+    // aprendo un altro progetto si usa il suo, a meno di indicarne un altro.
     session.update(cx, |session, _| {
-        if game.is_some() {
+        if game.is_some() || already_open {
             session.game_override = game;
         }
     });

@@ -134,6 +134,12 @@ pub fn create(world: &mut World, kind: EntityKind, parent: Option<Entity>) -> En
             #[cfg(feature = "render")]
             entity.insert(oxide_render::vfx::ParticleEffect::default());
         }
+        // Senza documento: si sceglie nell'inspector (o si trascina un `.oxui`
+        // dal Content Browser, che crea la radice già col documento).
+        EntityKind::UiRoot => {
+            #[cfg(feature = "ui")]
+            entity.insert(oxide_ui::UiRoot::default());
+        }
     }
     let id = entity.id();
     if let Some(parent) = parent {

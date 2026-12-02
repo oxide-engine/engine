@@ -199,6 +199,9 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
     if let Some(step) = crate::control_assets::dispatch(method, &params, cx) {
         return step;
     }
+    if let Some(step) = crate::control_ui::dispatch(method, &params, cx) {
+        return step;
+    }
     let session = Session::global(cx);
     let workspace = Workspace::try_global(cx)
         .context("no project is open (the Project Browser is showing): use project.open or project.new")?;
@@ -437,6 +440,7 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                     Session::global(cx).update(cx, |session, cx| {
                         session.log.editor(Level::Info, format!("Scene saved to {} ({value})", path.display()));
                         session.scene_path = Some(path);
+                        session.mark_saved();
                         cx.notify();
                     });
                 })),
@@ -453,6 +457,7 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                         session.log.editor(Level::Info, format!("Scene loaded from {} ({value})", path.display()));
                         session.scene_path = Some(path);
                         session.undo.clear();
+                        session.mark_saved();
                         session.selected = None;
                         session.details = None;
                         session.refresh_entities(cx);
@@ -753,6 +758,21 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
             done(documents_json(cx))
         }
         methods::DOCUMENT_LIST => done(documents_json(cx)),
+        methods::GAME_BUILD_CONFIG => {
+            if let Some(key) = params.get("config").and_then(Value::as_str) {
+                let config = oxide_project::BuildConfiguration::parse(key)
+                    .with_context(|| format!("unknown configuration {key:?}: debug, development or release"))?;
+                if crate::settings::Settings::global(cx).game_build != config {
+                    crate::settings::update(cx, |settings| settings.game_build = config);
+                    if Session::wanted_build_config(cx).1 == "preferences" {
+                        Session::global(cx).update(cx, |session, cx| session.restart(cx));
+                    }
+                }
+            }
+            let (wanted, source) = Session::wanted_build_config(cx);
+            let built = Session::global(cx).read(cx).build_config.map(|config| config.key());
+            done(json!({ "config": wanted.key(), "source": source, "running": built }))
+        }
         methods::DOCUMENT_OPEN => {
             if let Some(path) = params.get("path").and_then(Value::as_str) {
                 open_asset_or_scene(path, &params, cx)?;

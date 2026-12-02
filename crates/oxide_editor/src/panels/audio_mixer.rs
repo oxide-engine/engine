@@ -43,6 +43,8 @@ pub struct AudioMixerPanel {
     state: Option<AudioState>,
     error: Option<String>,
     in_flight: bool,
+    /// L'ultima lettura non è arrivata: si mostra l'ultimo stato valido.
+    stale: bool,
     last: Option<Instant>,
     selected_bus: String,
     faders: HashMap<String, Fader>,
@@ -61,6 +63,7 @@ impl AudioMixerPanel {
             last: None,
             selected_bus: "Master".to_owned(),
             faders: HashMap::new(),
+            stale: false,
             meter_height: METER_HEIGHT,
         }
     }
@@ -88,11 +91,17 @@ impl AudioMixerPanel {
                 match result {
                     Ok(state) => {
                         this.state = Some(state);
+                        this.stale = false;
                         this.error = None;
                     }
+                    // Gioco lento: si tiene l'ultimo stato e si riprova; l'errore
+                    // diventa contenuto solo se non si è mai letto niente.
                     Err(err) => {
-                        this.state = None;
-                        this.error = Some(format!("{err:#}"));
+                        if this.state.is_some() {
+                            this.stale = true;
+                        } else {
+                            this.error = Some(format!("{err:#}"));
+                        }
                     }
                 }
                 cx.notify();
@@ -274,6 +283,16 @@ impl AudioMixerPanel {
                     .text_color(rgb(ui::TEXT_DIM))
                     .child(bus.config.parent.clone().map_or_else(|| tr("output").to_string(), |p| format!("→ {p}"))),
             )
+            // Volume, voci ed effetti sotto il nome: restano visibili anche
+            // quando il pannello è basso e il fader viene accorciato.
+            .child(div().text_xs().whitespace_nowrap().child(format!(
+                "{:+.1} dB · {}",
+                bus.config.volume_db,
+                match bus.config.effects.len() {
+                    0 => trf("{voices} v", &[("voices", &bus.voices)]).to_string(),
+                    fx => trf("{voices} v · {fx} FX", &[("voices", &bus.voices), ("fx", &fx)]).to_string(),
+                }
+            )))
             .child(
                 div()
                     .flex()
@@ -291,14 +310,6 @@ impl AudioMixerPanel {
                             .child(toggle("pause", "⏸", bus.config.pause_with_game, ui::ACCENT, "pause_with_game", name.clone(), cx)),
                     ),
             )
-            .child(div().text_xs().whitespace_nowrap().child(format!(
-                "{:+.1} dB · {}",
-                bus.config.volume_db,
-                match bus.config.effects.len() {
-                    0 => trf("{voices} v", &[("voices", &bus.voices)]).to_string(),
-                    fx => trf("{voices} v · {fx} FX", &[("voices", &bus.voices), ("fx", &fx)]).to_string(),
-                }
-            )))
     }
 
     fn effects_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -554,7 +565,12 @@ impl Render for AudioMixerPanel {
         // invece di far scorrere il pannello.
         // Fader alti quanto lascia il pannello (misurato al disegno precedente).
         if let Some((_, bounds)) = super::PanelBounds::of(cx, PanelKind::AudioMixer) {
-            let wanted = (f32::from(bounds.size.height) - STRIP_OVERHEAD).clamp(MIN_METER_HEIGHT, MAX_METER_HEIGHT).round();
+            // Lo spazio attorno al fader è testo: cresce con la dimensione del font
+            // (16 px di rem con il font predefinito).
+            let overhead = STRIP_OVERHEAD * f32::from(window.rem_size()) / 16.;
+            // Il fader non scende sotto la colonna dei pulsanti M/S/⏸ (testo anche quella).
+            let min = MIN_METER_HEIGHT.max(5.5 * f32::from(window.rem_size()));
+            let wanted = (f32::from(bounds.size.height) - overhead).clamp(min, MAX_METER_HEIGHT.max(min)).round();
             if (wanted - self.meter_height).abs() >= 1. {
                 self.meter_height = wanted;
             }
@@ -576,6 +592,7 @@ impl Render for AudioMixerPanel {
             .bg(rgb(ui::PANEL_BG))
             .text_color(rgb(ui::TEXT))
             .child(bounds_tracker(PanelKind::AudioMixer))
+            .when(self.stale, |this| this.child(super::stale_badge()))
             .child(div().bg(rgb(ui::HEADER_BG)).border_b_1().border_color(rgb(ui::BORDER)).child(toolbar))
             .when(!connected, |this| {
                 this.child(div().p_3().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("The game is not connected.")))
@@ -586,7 +603,7 @@ impl Render for AudioMixerPanel {
                         .p_3()
                         .text_sm()
                         .text_color(rgb(ui::TEXT_DIM))
-                        .child(self.error.clone().unwrap_or_else(|| tr("Reading the audio state…").to_string())),
+                        .child(if self.error.is_some() { tr("Waiting for the game… (retrying)").to_string() } else { tr("Reading the audio state…").to_string() }),
                 )
             })
             .when(state.is_some(), |this| {

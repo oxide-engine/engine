@@ -83,6 +83,9 @@ pub struct Settings {
     /// Il layout del dock dei documenti degli asset, per tipo (`texture`,
     /// `gltf`…), come lo salva `gpui-component`.
     pub document_layouts: std::collections::BTreeMap<String, serde_json::Value>,
+    /// Come compilare il gioco (Debug / Development / Release); un progetto
+    /// può fissarla con `[game] profile` in oxide.toml.
+    pub game_build: oxide_project::BuildConfiguration,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -113,6 +116,7 @@ impl Default for Settings {
             animation_panel_added: false,
             show_splash: true,
             document_layouts: Default::default(),
+            game_build: oxide_project::BuildConfiguration::default(),
         }
     }
 }

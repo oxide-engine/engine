@@ -78,6 +78,8 @@ pub struct TreeRow {
     /// (l'antenato a quel livello ha altri fratelli sotto).
     pub guides: Vec<bool>,
     pub icon: crate::icons::EntityIcon,
+    /// Gli altri tipi dell'entità (suono, particelle…), come badge.
+    pub extras: Vec<crate::icons::EntityIcon>,
 }
 
 /// Appiattisce la gerarchia in righe, saltando i figli dei nodi chiusi.
@@ -139,6 +141,7 @@ pub fn flatten(entities: &[EntityRow], collapsed: &HashSet<u64>, filter: &str) -
             is_last,
             guides: guides.clone(),
             icon: crate::icons::classify(&row.kinds, has_children),
+            extras: crate::icons::extras(&row.kinds, crate::icons::classify(&row.kinds, has_children)),
         });
         if visible.is_some() || !collapsed.contains(&row.id) {
             let kids = shown(kids, &visible);
@@ -373,6 +376,7 @@ fn add_id(kind: EntityKind) -> &'static str {
         EntityKind::Decal => "add.decal",
         EntityKind::AudioEmitter => "add.audio_emitter",
         EntityKind::ParticleEffect => "add.particle_effect",
+        EntityKind::UiRoot => "add.ui_root",
     }
 }
 
@@ -488,15 +492,22 @@ impl Render for OutlinerPanel {
                     )
                     .child({
                         let kind = row.icon;
+                        let tip: Vec<String> =
+                            std::iter::once(kind).chain(row.extras.iter().copied()).map(|k| tr(k.label()).to_string()).collect();
+                        let tip = tip.join(" · ");
                         div()
                             .id(("outliner-icon", id))
                             .mr(px(6.))
                             .flex()
                             .items_center()
                             .child(kind.element(14.))
-                            .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tr(kind.label())).build(window, cx))
+                            .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
                     })
                     .child(label)
+                    // Badge degli altri tipi dell'entità (un cubo con un suono).
+                    .children(row.extras.iter().map(|extra| {
+                        div().ml_1().flex().items_center().opacity(0.8).child(crate::icons::icon(extra.svg_name(), extra.color(), 11.))
+                    }))
                     .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                         window.focus(&this.focus, cx);
                         if event.click_count() >= 2 {

@@ -368,7 +368,7 @@ impl AnimSession {
         let Some(def) = self.edited.as_mut() else { return };
         change(def);
         match to_ron(def) {
-            Ok(text) => super::asset_document::set_draft(&self.path, Some(text)),
+            Ok(text) => super::asset_document::set_draft(&self.path, text),
             Err(err) => self.error = Some(err),
         }
         Workspace::global(cx).update(cx, |_, cx| cx.notify());

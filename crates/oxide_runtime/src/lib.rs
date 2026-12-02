@@ -35,6 +35,10 @@ pub use oxide_render as renderer;
 pub use oxide_gameplay as gameplay;
 #[cfg(feature = "audio")]
 pub use oxide_audio as audio;
+#[cfg(feature = "ui")]
+pub use oxide_ui as ui;
+#[cfg(feature = "ui")]
+mod ui_glue;
 #[cfg(feature = "animation")]
 pub use oxide_animation as animation;
 
@@ -55,6 +59,8 @@ impl PluginGroup for OxidePlugins {
         let launch = LaunchArgs::from_env();
         #[cfg(feature = "gameplay")]
         let title = self.title.clone();
+        #[cfg(feature = "ui")]
+        let ui_title = self.title.clone();
         let hosted = launch.parent_hwnd.is_some();
         // Prima di LogPlugin: il layer del file deve trovare il file già aperto.
         diagnostics::init(&self.title, hosted);
@@ -67,6 +73,8 @@ impl PluginGroup for OxidePlugins {
         let remote = render::register(remote);
         #[cfg(feature = "audio")]
         let remote = oxide_audio::register_methods(remote);
+        #[cfg(feature = "ui")]
+        let remote = oxide_ui::register_methods(remote);
         #[cfg(feature = "animation")]
         let remote = oxide_animation::register_methods(remote);
         let plugins = DefaultPlugins
@@ -102,6 +110,8 @@ impl PluginGroup for OxidePlugins {
             .disable::<bevy::audio::AudioPlugin>()
             .add(oxide_audio::OxideAudioPlugin::default())
             .add(AudioContentPlugin);
+        #[cfg(feature = "ui")]
+        let plugins = plugins.add(oxide_ui::OxideUiPlugin).add(ui_glue::UiGluePlugin { title: ui_title });
         #[cfg(feature = "animation")]
         let plugins = plugins.add(oxide_animation::OxideAnimationPlugin).add(AnimationGluePlugin);
         // Gli asset del progetto, se il progetto è indicato (l'editor imposta
