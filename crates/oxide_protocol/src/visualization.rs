@@ -114,6 +114,9 @@ visualizations! {
     RtCompare = "patina.rt_compare",
     WorldCache = "patina.world_cache",
 
+    // Volume per traslucidi e nebbia (F8).
+    TranslucencyVolume = "patina.translucency_volume",
+
     // Facet: geometria virtualizzata (modi di `FacetDebugView`).
     FacetTriangles = "facet.triangles",
     FacetClusters = "facet.clusters",

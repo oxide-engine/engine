@@ -5,6 +5,67 @@ Patina è l'illuminazione globale dinamica di Oxide. Il piano è in
 Questa nota registra lo stato di ogni fase: cosa c'è, come è stato verificato,
 le scelte fatte e le differenze dalla specifica.
 
+## Stato finale
+
+Tutte le fasi del piano sono fatte, alcune semplificate. Le differenze dalla
+specifica sono nella sezione di ogni fase.
+
+| Fase | Stato |
+|---|---|
+| F0 Fondamenta | fatta |
+| F1 Distance field | fatta |
+| F2 Scena proxy e surface cache | fatta, con limiti (card di Sponza poco coperte) |
+| F3 Luce della surface cache | fatta, semplificata |
+| F4 Final gather e composite | fatta, semplificata |
+| F5 Radiance cache | fatta |
+| F6 Riflessioni | parziale |
+| F7 Ray tracing hardware | fatta |
+| F8 Scalabilità, irradiance field, volume per la nebbia | fatta, semplificata |
+
+Flag per le prove, validi per ogni gioco con Patina:
+- `--oxide-view <id>` e `--oxide-screenshot <png>`;
+- `--oxide-timing`;
+- `--oxide-patina-quality low|medium|high|epic`;
+- `--oxide-patina-hardware-rt`;
+- `--oxide-patina-no-radiance-cache`.
+
+### Cosa manca
+
+- **World cache** (cap. 06 §3): spenta di default nella specifica, non
+  implementata. Il visualizer `world_cache` non è registrato.
+- **Ombre della surface cache con le ray query**: le passate di lighting della
+  cache tracciano ancora contro le distance field, anche in modalità hardware.
+- **Hit lighting**: nessuna valutazione di materiali e luci agli hit; la luce
+  viene sempre dalla surface cache. wgpu non ha pipeline di ray generation; il
+  ripiego sarebbe la valutazione bindless dei materiali di Solari in compute.
+- **Traslucidi di Bevy che leggono il volume**: il volume di F8 illumina solo
+  la nebbia volumetrica. I materiali traslucidi restano con la luce ambiente di
+  Bevy finché non si tocca il loro shader.
+- Dalle singole fasi:
+  - screen trace sul depth buffer, importance sampling, SH L2 e AO a corto
+    raggio (F4);
+  - riflessioni che leggono la radiance cache e denoiser completo (F6);
+  - probe adattivi e supersampling della cache (F5);
+  - rilocazione e test di occlusione dei probe dell'irradiance field (F8);
+  - copertura delle card sulle mesh grandi e accorpate (Sponza, F2).
+- Mai provato su una GPU senza ray query.
+
+### Misure da rifare a macchina scarica
+
+Tutte le misure sono state prese mentre altre sessioni compilavano o facevano
+girare giochi sulla stessa GPU: i tempi totali dei frame oscillano di qualche
+ms tra un giro e l'altro. Sono più affidabili i tempi GPU delle singole passate
+(`--oxide-timing`). Da rifare:
+- `sponza --bench` e `patina_test --bench`, con e senza Patina, per i quattro
+  livelli di qualità;
+- final gather e radiance cache con e senza cache (F5), distance field contro
+  ray tracing (F7) e la variante 3 di Sponza con RT (+1,7 ms misurati);
+- il volume della nebbia (0,52 ms su `patina_test --fog`);
+- le passate della surface cache e del global SDF, mai misurate perché girano
+  in encoder propri fuori dal grafo (la diagnostica di Bevy non le vede);
+- il bilancio dei 4 ms del piano (1600×900, RTX 4080) su una scena con card
+  ben coperte.
+
 ## Uso
 
 ```rust
@@ -52,6 +113,7 @@ screenshot automatici.
 | `patina.screen_probe_radiance` | F4 | La radianza tracciata 8×8 di ogni probe, come atlas |
 | `patina.radiance_cache` | F5 | Probe della radiance cache come sfere con la loro radianza filtrata; scena colorata per clipmap |
 | `patina.radiance_cache.atlas` | F5 | L'atlas finale dei probe con il bordo; rosso scuro: allocati ma mai tracciati |
+| `patina.translucency_volume` | F8 | La radianza media del froxel alla profondità visibile, con la griglia dei froxel |
 | `patina.rt_compare` | F7 | Indiretta diffusa: metà sinistra tracciata con le distance field, metà destra con le ray query hardware |
 | `patina.reflections` | F6 | Riflessioni tracciate, prima della BRDF speculare |
 | `patina.reflection_rays` | F6 | Verde: pixel con raggi di riflessione; blu: speculare ruvida dal gather |
@@ -538,6 +600,72 @@ Differenze e limiti:
 - Non provato su una GPU senza ray query: in quel caso il plugin di Solari non
   si carica, le varianti `HARDWARE_RT` non si creano e `rt_compare` lo scrive
   nell'etichetta.
+
+## F8 — Rifiniture (fatta, semplificata)
+
+### Livelli di scalabilità (R01-29)
+
+`Patina::quality` (`PatinaQuality`), per camera, e il gruppo
+`global_illumination` delle `RenderSettings`:
+- `mode`:
+  - `Game` (default): lascia Patina come l'ha messa il gioco, ma ne imposta la
+    qualità;
+  - `Off`: toglie Patina dalla camera, e resta la luce di Bevy;
+  - `Patina`: la mette, con la qualità scelta.
+- `quality`:
+
+  | Livello | Cosa fa | Patina su Sponza (ms GPU) |
+  |---|---|---|
+  | Low | gather a irradiance field, luce della cache a metà velocità | 0,47 |
+  | Medium | screen probe senza mesh SDF, niente raggi di riflessione | 1,09 |
+  | High (default) | screen probe con mesh SDF e riflessioni | 1,34 |
+  | Epic | come High, più ray tracing hardware se c'è e il doppio dei probe della radiance cache | 1,08 (con RT) |
+
+- `--oxide-patina-quality low|medium|high|epic` per le prove.
+- Senza mesh SDF il global SDF parte a due voxel della clipmap più fine:
+  partendo da zero colpiva la superficie stessa e Medium usciva quasi nero.
+- La luce della surface cache è una sola per tutte le viste: rallenta solo se
+  tutte le camere Patina sono Low.
+
+### Gather a irradiance field (R09-18…21)
+
+La qualità Low usa la radiance cache della vista come irradiance field:
+- TMin 0;
+- dopo il filtro, ogni probe tracciato salva SH L1 dell'irradianza e una
+  validità: non è valido con più di un quarto dei raggi che colpiscono entro il
+  5% di cella, cioè probe dentro la geometria;
+- per pixel, gli otto probe attorno con pesi trilineari × peso di faccia
+  posteriore (wrap al quadrato), poi lo stesso accumulo temporale del gather;
+- niente raggi per screen probe: gli screen probe servono solo a marcare.
+
+Differenze: niente rilocazione dei probe né test di occlusione (varianza delle
+distanze); le zone sotto i portici prendono meno luce che con gli screen probe.
+
+### Volume per traslucidi e nebbia (cap. 09 §4)
+
+`translucency_volume.rs`:
+- **Froxel**: 32 px, 26 slice esponenziali (`log2(d + 1) · 4`) fino a 80 m.
+- **Raggi**: 9 per froxel, sull'ottaedro 3×3 con jitter di posizione (Halton)
+  e di direzione. Global SDF fino alla consegna, poi radiance cache opaca (solo
+  se gli otto probe ci sono quasi tutti: i froxel non marcano), poi il resto
+  del raggio o il cielo.
+- **Contenuto**: radianza media e banda 1 della luminanza, accumulo temporale
+  0,9 riproiettato.
+- **Quando gira**: solo sulle camere con `VolumetricFog` di Bevy e almeno un
+  `FogVolume`, o con il visualizer `patina.translucency_volume`. Costo
+  0,52 ms su `patina_test`.
+- **Consumatore**: un pass additivo dopo la nebbia volumetrica di Bevy. Lungo il
+  raggio del pixel, slice per slice, lo scattering dei `FogVolume` (densità ×
+  scattering × colore, fase isotropa) diffonde la radianza del froxel, con
+  l'estinzione per tratto.
+- `patina_test --fog`: una scatola di nebbia sopra la scena, con la
+  `VolumetricLight` sul sole.
+
+Differenze:
+- **I materiali traslucidi di Bevy non leggono il volume**: servirebbe toccare i
+  loro shader. Restano con la luce ambiente di Bevy.
+- Nessun filtro spaziale, nessuna radiance cache dedicata (§4.5), fase
+  isotropa invece di Henyey-Greenstein.
 
 ## F6 — Riflessioni (parziale)
 

@@ -50,6 +50,28 @@ pub struct RenderSettings {
     pub sky: SkySettings,
     pub fog: FogSettings,
     pub volumetric_fog: VolumetricFogSettings,
+    pub global_illumination: GlobalIlluminationSettings,
+}
+
+/// Chi decide se la camera usa Patina.
+#[derive(Reflect, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[reflect(Default, Clone, PartialEq)]
+pub enum GlobalIlluminationMode {
+    /// Come l'ha creata il gioco; se ha Patina, la qualità sotto vale.
+    #[default]
+    Game,
+    /// Niente Patina: la luce ambiente di Bevy.
+    Off,
+    /// Patina accesa con la qualità sotto.
+    Patina,
+}
+
+/// Illuminazione globale (Patina) e i suoi livelli di scalabilità.
+#[derive(Reflect, Clone, PartialEq, Debug, Default)]
+#[reflect(Default, Clone, PartialEq)]
+pub struct GlobalIlluminationSettings {
+    pub mode: GlobalIlluminationMode,
+    pub quality: crate::patina::PatinaQuality,
 }
 
 impl Default for RenderSettings {
@@ -64,6 +86,7 @@ impl Default for RenderSettings {
             sky: SkySettings::default(),
             fog: FogSettings::default(),
             volumetric_fog: VolumetricFogSettings::default(),
+            global_illumination: GlobalIlluminationSettings::default(),
         }
     }
 }
@@ -384,6 +407,8 @@ impl Plugin for RenderSettingsPlugin {
             app.add_plugins(AutoExposurePlugin);
         }
         app.register_type::<RenderSettings>()
+            .register_type::<GlobalIlluminationSettings>()
+            .register_type::<GlobalIlluminationMode>()
             .init_resource::<Managed>()
             .add_systems(Startup, create_media)
             // Prima il pianeta, poi le camere: la sonda d'ambiente dell'atmosfera
@@ -468,6 +493,20 @@ fn apply(camera: &mut EntityCommands, s: &RenderSettings, msaa: Option<&Msaa>, p
         camera.insert(Msaa::Off);
     }
     camera.insert((s.tonemapping, s.color_grading.to_bevy(), Exposure { ev100: s.exposure.ev100 }));
+    let quality = s.global_illumination.quality;
+    match s.global_illumination.mode {
+        GlobalIlluminationMode::Game => {
+            camera.entry::<crate::patina::Patina>().and_modify(move |mut patina| patina.quality = quality);
+        }
+        GlobalIlluminationMode::Off => {
+            camera.remove::<crate::patina::Patina>();
+        }
+        GlobalIlluminationMode::Patina => {
+            camera.entry::<crate::patina::Patina>().and_modify(move |mut patina| patina.quality = quality).or_insert(
+                crate::patina::Patina { quality, ..default() },
+            );
+        }
+    }
     if s.exposure.mode == ExposureMode::Auto {
         let (min, max) = (s.exposure.auto_min_ev.min(s.exposure.auto_max_ev), s.exposure.auto_max_ev.max(s.exposure.auto_min_ev));
         camera.insert(AutoExposure {
