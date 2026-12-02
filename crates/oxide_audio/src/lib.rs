@@ -311,9 +311,12 @@ pub(crate) fn start_oneshot(inner: &mut EngineInner, clip: &AudioClip, request: 
 fn draw_selected_emitters(
     editor: Option<Res<EditorState>>,
     emitters: Query<(&AudioEmitter, &GlobalTransform, &EmitterPlayback)>,
-    mut gizmos: Gizmos<oxide_remote::editor::EditorGizmos>,
+    // Opzionale: il gruppo di gizmo esiste solo se il gioco ha i plugin
+    // dell'editor (fuori dall'editor, es. negli esempi, mancherebbe e Bevy
+    // farebbe panic sulla validazione del parametro).
+    gizmos: Option<Gizmos<oxide_remote::editor::EditorGizmos>>,
 ) {
-    let Some(editor) = editor else { return };
+    let (Some(editor), Some(mut gizmos)) = (editor, gizmos) else { return };
     if editor.playing {
         return;
     }
