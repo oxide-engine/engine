@@ -38,15 +38,15 @@ impl Manifest {
     }
 
     pub fn read(path: &Path) -> anyhow::Result<Self> {
-        let bytes = std::fs::read(path).with_context(|| format!("lettura di {}", path.display()))?;
+        let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
         Self::from_slice(&bytes)
     }
 
     pub fn from_slice(bytes: &[u8]) -> anyhow::Result<Self> {
-        let manifest: Self = serde_json::from_slice(bytes).context("manifest non valido")?;
+        let manifest: Self = serde_json::from_slice(bytes).context("invalid manifest")?;
         anyhow::ensure!(
             manifest.version == MANIFEST_VERSION,
-            "versione del manifest {} non supportata (attesa {MANIFEST_VERSION})",
+            "unsupported manifest version {} (expected {MANIFEST_VERSION})",
             manifest.version
         );
         Ok(manifest)

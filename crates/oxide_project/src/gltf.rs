@@ -15,20 +15,20 @@ pub fn parse_document(bytes: &[u8]) -> anyhow::Result<Value> {
     } else {
         bytes
     };
-    serde_json::from_slice(json).context("JSON glTF non valido")
+    serde_json::from_slice(json).context("invalid glTF JSON")
 }
 
 fn glb_json_chunk(bytes: &[u8]) -> anyhow::Result<&[u8]> {
     // Header di 12 byte, poi il primo chunk deve essere JSON.
     let u32_at = |offset: usize| -> anyhow::Result<u32> {
-        let raw = bytes.get(offset..offset + 4).context("GLB troncato")?;
+        let raw = bytes.get(offset..offset + 4).context("truncated GLB")?;
         Ok(u32::from_le_bytes(raw.try_into().unwrap()))
     };
     let len = u32_at(12)? as usize;
     if u32_at(16)? != 0x4E4F_534A {
-        bail!("il primo chunk del GLB non è JSON");
+        bail!("the first GLB chunk is not JSON");
     }
-    bytes.get(20..20 + len).context("GLB troncato")
+    bytes.get(20..20 + len).context("truncated GLB")
 }
 
 /// Riferimento esterno di un glTF, come scritto nel file.

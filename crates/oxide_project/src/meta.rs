@@ -39,13 +39,13 @@ impl AssetMeta {
 
     pub fn read(path: &Path) -> anyhow::Result<Self> {
         let text = std::fs::read_to_string(path)
-            .with_context(|| format!("lettura di {}", path.display()))?;
-        toml::from_str(&text).with_context(|| format!("sidecar non valido: {}", path.display()))
+            .with_context(|| format!("reading {}", path.display()))?;
+        toml::from_str(&text).with_context(|| format!("invalid sidecar: {}", path.display()))
     }
 
     pub fn write(&self, path: &Path) -> anyhow::Result<()> {
         let text = toml::to_string(self)?;
-        std::fs::write(path, text).with_context(|| format!("scrittura di {}", path.display()))
+        std::fs::write(path, text).with_context(|| format!("writing {}", path.display()))
     }
 
     /// Legge il sidecar di `source`, lo modifica e lo riscrive. Il sidecar
