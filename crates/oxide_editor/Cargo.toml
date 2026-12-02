@@ -11,6 +11,11 @@ gpui_platform.workspace = true
 gpui-component.workspace = true
 gpui-base.workspace = true
 oxide_protocol.workspace = true
+oxide_project.workspace = true
+oxide_import.workspace = true
+oxide_devloop.workspace = true
+notify = "9"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "hdr"] }
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true

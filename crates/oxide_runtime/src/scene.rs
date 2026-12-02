@@ -20,7 +20,7 @@ use bevy::remote::BrpResult;
 use bevy::world_serialization::serde::WorldDeserializer;
 use bevy::world_serialization::{DynamicWorld, DynamicWorldBuilder};
 use oxide_protocol::{SceneLoaded, SceneSaved, ScenePath, methods};
-use oxide_remote::{EditorOnly, OxideRemotePlugin, internal_error, parse_params};
+use oxide_remote::{AssetPart, EditorOnly, OxideRemotePlugin, internal_error, parse_params};
 use serde::de::DeserializeSeed;
 use serde_json::Value;
 use std::path::Path;
@@ -49,7 +49,7 @@ fn load_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 /// Le entità che appartengono alla scena.
 pub(crate) fn scene_entities(world: &mut World) -> Vec<Entity> {
     world
-        .query_filtered::<Entity, (With<Transform>, Without<EditorOnly>)>()
+        .query_filtered::<Entity, (With<Transform>, Without<EditorOnly>, Without<AssetPart>)>()
         .iter(world)
         .collect()
 }
@@ -78,8 +78,14 @@ pub fn serialize_entities(
     let mut skipped = Vec::new();
     for entity in &mut scene.entities {
         let root = detach.contains(&entity.entity);
+        // I figli di un'istanza di asset sono i pezzi del glTF, che non si
+        // salvano: la loro lista punterebbe a entità che non esistono.
+        let instance = entity.components.iter().any(|component| component.reflect_type_path() == ASSET_INSTANCE);
         entity.components.retain(|component| {
             if !is_authoring(component.reflect_type_path()) {
+                return false;
+            }
+            if instance && component.reflect_type_path() == CHILDREN {
                 return false;
             }
             if root && component.reflect_type_path() == CHILD_OF {
@@ -129,6 +135,8 @@ const BEVY_AUTHORING_COMPONENTS: &[&str] = &[
 ];
 
 const CHILD_OF: &str = "bevy_ecs::hierarchy::ChildOf";
+const CHILDREN: &str = "bevy_ecs::hierarchy::Children";
+const ASSET_INSTANCE: &str = "oxide_runtime::instances::AssetInstance";
 
 fn is_authoring(type_path: &str) -> bool {
     !type_path.starts_with("bevy_") || BEVY_AUTHORING_COMPONENTS.contains(&type_path)

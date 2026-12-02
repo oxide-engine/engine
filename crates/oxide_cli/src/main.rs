@@ -1,7 +1,7 @@
 //! `oxide`: la riga di comando dell'engine.
 //!
 //! ```text
-//! oxide new <cartella> [--name <nome>]
+//! oxide new <cartella> [--name <nome>] [--engine <radice>] [--no-game]
 //! oxide scan    [--project <cartella>]
 //! oxide import  [--project <cartella>] [--force] [--quality ultrafast|veryfast|fast|basic|slow|veryslow]
 //! oxide assets  [--project <cartella>] [--json]
@@ -16,9 +16,10 @@ use std::time::Instant;
 
 use anyhow::{Context, bail};
 use oxide_build::package::{PackageOptions, package};
-use oxide_import::import::Quality;
+use oxide_import::import::parse_quality;
 use oxide_import::package::PACK_EXTENSION;
 use oxide_import::{ImportOptions, OxpakPackager, import, pack_project};
+use oxide_devloop::template;
 use oxide_project::{AssetDatabase, Project, ScanReport};
 
 mod editor;
@@ -43,7 +44,7 @@ impl Args {
         while let Some(arg) = raw.next() {
             if let Some(name) = arg.strip_prefix("--") {
                 let value = match name {
-                    "force" | "json" | "no-zip" => None,
+                    "force" | "json" | "no-zip" | "no-game" => None,
                     _ => raw.next(),
                 };
                 flags.push((name.to_owned(), value));
@@ -91,7 +92,20 @@ fn run() -> anyhow::Result<()> {
                     .to_string_lossy()
                     .into_owned(),
             };
-            let project = Project::create(&dir, &name)?;
+            let project = if args.flag("no-game") {
+                Project::create(&dir, &name)?
+            } else {
+                let engine_root = match args.value("engine") {
+                    Some(root) => PathBuf::from(root),
+                    None => template::engine_root_from_build().context("radice dell'engine sconosciuta: usa --engine")?,
+                };
+                template::create_project(&template::NewGame {
+                    dir: dir.clone(),
+                    name: None,
+                    title: Some(name.clone()),
+                    engine_root,
+                })?
+            };
             println!("progetto «{name}» creato in {}", project.root.display());
         }
         "scan" => {
@@ -107,7 +121,7 @@ fn run() -> anyhow::Result<()> {
             let (db, report) = AssetDatabase::scan(&project)?;
             db.save(&project)?;
             print_scan(&report, started.elapsed().as_secs_f64());
-            let report = import(&project, &db, &import_options(&args)?)?;
+            let report = import(&project, &db, &import_options(&args, &project)?)?;
             for warning in &report.warnings {
                 println!("attenzione: {warning}");
             }
@@ -174,7 +188,7 @@ fn run() -> anyhow::Result<()> {
             let out = args.value("out").map(PathBuf::from).unwrap_or_else(|| {
                 project.output_dir().join(format!("{}.{PACK_EXTENSION}", project.config.project.name))
             });
-            let summary = pack_project(&project, &out, &import_options(&args)?)?;
+            let summary = pack_project(&project, &out, &import_options(&args, &project)?)?;
             for warning in &summary.warnings {
                 println!("attenzione: {warning}");
             }
@@ -198,7 +212,7 @@ fn run() -> anyhow::Result<()> {
             let manifest = if game.is_dir() { game.join("Cargo.toml") } else { game };
             let packager = OxpakPackager {
                 project: Some(project.root.clone()),
-                import: import_options(&args)?,
+                import: import_options(&args, &project)?,
             };
             let report = package(PackageOptions {
                 out_dir: Some(project.output_dir()),
@@ -220,30 +234,18 @@ fn run() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn import_options(args: &Args) -> anyhow::Result<ImportOptions> {
-    Ok(ImportOptions {
-        quality: parse_quality(args.value("quality").unwrap_or("basic"))?,
-        force: args.flag("force"),
-    })
+fn import_options(args: &Args, project: &Project) -> anyhow::Result<ImportOptions> {
+    let mut options = ImportOptions::for_project(project)?;
+    if let Some(quality) = args.value("quality") {
+        options.quality = parse_quality(&quality.to_ascii_lowercase())?;
+    }
+    options.force = args.flag("force");
+    Ok(options)
 }
 
-/// Il crate del gioco: l'unico `Source/*/Cargo.toml` del progetto.
+/// Il crate del gioco del progetto (vedi `Project::game_dir`).
 fn find_game_manifest(project: &Project) -> anyhow::Result<PathBuf> {
-    let source = project.root.join("Source");
-    let mut found = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(&source) {
-        for entry in entries.flatten() {
-            let manifest = entry.path().join("Cargo.toml");
-            if manifest.is_file() {
-                found.push(manifest);
-            }
-        }
-    }
-    match found.len() {
-        1 => Ok(found.pop().unwrap()),
-        0 => bail!("nessun crate di gioco in {}: indica --game", source.display()),
-        _ => bail!("più crate in {}: indica --game", source.display()),
-    }
+    Ok(project.game_dir()?.join("Cargo.toml"))
 }
 
 fn print_scan(report: &ScanReport, seconds: f64) {
@@ -262,19 +264,6 @@ fn print_scan(report: &ScanReport, seconds: f64) {
     for path in &report.regenerated_guid {
         println!("  GUID duplicato rigenerato: {path}");
     }
-}
-
-fn parse_quality(text: &str) -> anyhow::Result<Quality> {
-    use Quality::*;
-    Ok(match text.to_ascii_lowercase().as_str() {
-        "ultrafast" => UltraFast,
-        "veryfast" => VeryFast,
-        "fast" => Fast,
-        "basic" => Basic,
-        "slow" => Slow,
-        "veryslow" => VerySlow,
-        other => bail!("qualità sconosciuta: {other}"),
-    })
 }
 
 fn serde_json_string(db: &AssetDatabase) -> anyhow::Result<String> {

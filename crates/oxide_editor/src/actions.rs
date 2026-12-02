@@ -16,6 +16,8 @@ actions!(
     [
         Undo,
         Redo,
+        OpenProject,
+        ImportAssets,
         OpenScene,
         SaveScene,
         SaveSceneAs,
@@ -78,6 +80,8 @@ macro_rules! command {
 
 /// Tutti i comandi, nell'ordine della palette.
 pub const COMMANDS: &[CommandDef] = &[
+    command!("file.open_project", "Open Project…", "File", None, OpenProject),
+    command!("file.import_assets", "Import All Assets", "File", None, ImportAssets),
     command!("file.open_scene", "Open Scene…", "File", Some("ctrl-o"), OpenScene),
     command!("file.save_scene", "Save Scene", "File", Some("ctrl-s"), SaveScene),
     command!("file.save_scene_as", "Save Scene As…", "File", None, SaveSceneAs),
@@ -211,6 +215,10 @@ pub fn init(cx: &mut App) {
         cx.quit();
     });
     cx.on_action(|_: &OpenScene, cx| open_scene(cx));
+    cx.on_action(|_: &OpenProject, cx| crate::project_browser::open(cx));
+    cx.on_action(|_: &ImportAssets, cx| {
+        crate::project::ProjectState::global(cx).update(cx, |state, cx| state.import_all(tr("File menu").to_string(), cx))
+    });
     cx.on_action(|_: &OpenPreferences, cx| crate::preferences::open(cx));
     cx.on_action(|_: &SaveScene, cx| {
         let path = Session::global(cx).read(cx).scene_path.clone();

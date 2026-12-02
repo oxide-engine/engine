@@ -103,7 +103,11 @@ impl EditorWindow {
             }
         };
 
+        let has_project = crate::project::ProjectState::global(cx).read(cx).current.is_some();
         let file = vec![
+            command("file.open_project", true),
+            command("file.import_assets", has_project),
+            MenuEntry::Separator,
             command("file.open_scene", connected),
             command("file.save_scene", connected),
             command("file.save_scene_as", connected),
@@ -288,6 +292,11 @@ impl EditorWindow {
             .and_then(|path| path.file_name())
             .map(|name| name.to_string_lossy().trim_end_matches(".scn.ron").to_owned())
             .unwrap_or_else(|| tr("Untitled").to_string());
+        // Il progetto davanti alla scena, come "Progetto - Livello" in Unreal.
+        let scene = match crate::project::ProjectState::global(cx).read(cx).current.as_ref() {
+            Some(open) => format!("{} — {scene}", open.project.name()),
+            None => scene,
+        };
         let game = state.state.label();
         div()
             .flex()

@@ -17,7 +17,11 @@ use std::path::PathBuf;
 /// - 2: Play-In-Editor, Add, duplica/elimina/copia/incolla, selezione
 ///   multipla, rinomina, cambio di genitore, componenti, filtro
 ///   dell'Outliner, snap, modi di vista, statistiche, comandi e scorciatoie.
-pub const CONTROL_VERSION: u32 = 2;
+/// - 3: editor basato sul progetto: Project Browser (`project.*`), Content
+///   Browser, impostazioni d'import, reimport e asset nella scena
+///   (`content.*`); `editor.status` riporta il progetto; nuovi pannelli
+///   `content_browser` e `import_settings`.
+pub const CONTROL_VERSION: u32 = 3;
 
 /// Variabile d'ambiente con cui si fissa la porta del server di controllo.
 /// Senza, l'editor sceglie una porta libera.
@@ -49,7 +53,8 @@ pub mod methods {
     /// Chiude l'editor salvando il layout.
     pub const QUIT: &str = "editor.quit";
 
-    /// `{ "panel": "viewport" | "outliner" | "details" | "output_log" }`.
+    /// `{ "panel": "viewport" | "outliner" | "details" | "output_log" |
+    ///   "content_browser" | "import_settings" }`.
     pub const PANEL_SHOW: &str = "panel.show";
     /// `{ "panel", "x"?, "y"? }`: stacca il pannello in una finestra flottante
     /// (coordinate schermo in pixel fisici).
@@ -148,6 +153,48 @@ pub mod methods {
     /// torna alla predefinita, "" toglie la scorciatoia.
     pub const KEYBINDING_SET: &str = "keybinding.set";
 
+    /// Il progetto aperto: nome, cartella, crate del gioco, import in corso,
+    /// numero di asset, ultimo import.
+    pub const PROJECT_STATUS: &str = "project.status";
+    /// I progetti recenti del Project Browser.
+    pub const PROJECT_RECENT: &str = "project.recent";
+    /// `{ "path": cartella o oxide.toml, "game"?: exe }`: apre il progetto
+    /// (chiude il Project Browser, compila e lancia il gioco).
+    pub const PROJECT_OPEN: &str = "project.open";
+    /// `{ "name", "location"? }`: crea un progetto dal template (come
+    /// `oxide new`) in `location/name` e lo apre.
+    pub const PROJECT_NEW: &str = "project.new";
+    /// Apre il Project Browser.
+    pub const PROJECT_BROWSER: &str = "project.browser";
+
+    /// `{ "folder"?: "", "recursive"?: bool, "kind"?: "gltf" | "texture" |
+    ///   "hdr" | "buffer" }`: cartelle e asset di `Content`.
+    pub const CONTENT_LIST: &str = "content.list";
+    /// `{ "text", "kind"? }`: cerca negli asset (percorso, senza maiuscole).
+    pub const CONTENT_SEARCH: &str = "content.search";
+    /// `{ "path" }`: un asset con impostazioni, processati, dipendenze.
+    pub const CONTENT_INFO: &str = "content.info";
+    /// `{ "folder"?, "search"?, "kind"?: tipo | null, "select"?: path | null }`:
+    /// cambia quello che mostra il Content Browser (e Import Settings).
+    pub const CONTENT_BROWSE: &str = "content.browse";
+    /// `{}`: scansione e import di tutto il progetto (con la cache).
+    pub const CONTENT_IMPORT: &str = "content.import";
+    /// `{ "path" | "paths": [..] }`: rifà i processati anche se la cache è valida.
+    pub const CONTENT_REIMPORT: &str = "content.reimport";
+    /// `{ "path", "role"?: "auto" | "color" | "color_alpha" | "normal" |
+    ///   "linear", "max_size"?: n | null, "merge_point_lights"?: bool | null,
+    ///   "max_point_lights"?: n | null }`: impostazioni d'import dell'asset
+    /// (nel suo `.oxmeta`), poi reimport.
+    pub const CONTENT_SETTINGS: &str = "content.settings";
+    /// `{ "quality"?: "ultrafast"…"veryslow", "max_texture_size"?: n | null,
+    ///   "max_point_lights"?: n | null }`: `[import]` di `oxide.toml`.
+    pub const CONTENT_PROJECT_SETTINGS: &str = "content.project_settings";
+    /// `{ "path" }`: la miniatura (PNG) se è pronta.
+    pub const CONTENT_THUMBNAIL: &str = "content.thumbnail";
+    /// `{ "path", "x"?, "y"? (0..1 nel viewport), "position"?: [x, y, z] }`:
+    /// mette l'asset (un glTF) nella scena come trascinandolo nel viewport, con annulla.
+    pub const CONTENT_SPAWN: &str = "content.spawn";
+
     /// Tutti i metodi, nell'ordine in cui `editor.help` li elenca.
     pub const ALL: &[(&str, &str)] = &[
         (HELP, "{}"),
@@ -199,6 +246,21 @@ pub mod methods {
         (COMMAND_RUN, r#"{ "command": <id from command.list> }"#),
         (COMMAND_PALETTE, r#"{ "open"?: bool }"#),
         (KEYBINDING_SET, r#"{ "command": <id>, "keystroke": "ctrl-shift-d" | "" | null }"#),
+        (PROJECT_STATUS, "{}"),
+        (PROJECT_RECENT, "{}"),
+        (PROJECT_OPEN, r#"{ "path": <folder or oxide.toml>, "game"?: <exe> }"#),
+        (PROJECT_NEW, r#"{ "name": string, "location"?: <folder> }"#),
+        (PROJECT_BROWSER, "{}"),
+        (CONTENT_LIST, r#"{ "folder"?: string, "recursive"?: bool, "kind"?: "gltf" | "texture" | "hdr" | "buffer" }"#),
+        (CONTENT_SEARCH, r#"{ "text": string, "kind"?: <kind> }"#),
+        (CONTENT_INFO, r#"{ "path": <content path> }"#),
+        (CONTENT_BROWSE, r#"{ "folder"?: string, "search"?: string, "kind"?: <kind> | null, "select"?: <content path> | null }"#),
+        (CONTENT_IMPORT, "{}"),
+        (CONTENT_REIMPORT, r#"{ "path": <content path> } | { "paths": [<content path>] }"#),
+        (CONTENT_SETTINGS, r#"{ "path", "role"?: "auto" | "color" | "color_alpha" | "normal" | "linear", "max_size"?: n | null, "merge_point_lights"?: bool | null, "max_point_lights"?: n | null }"#),
+        (CONTENT_PROJECT_SETTINGS, r#"{ "quality"?: "ultrafast" | "veryfast" | "fast" | "basic" | "slow" | "veryslow", "max_texture_size"?: n | null, "max_point_lights"?: n | null }"#),
+        (CONTENT_THUMBNAIL, r#"{ "path": <content path> }"#),
+        (CONTENT_SPAWN, r#"{ "path": <glTF content path>, "x"?: 0..1, "y"?: 0..1, "position"?: [x, y, z] }"#),
     ];
 }
 

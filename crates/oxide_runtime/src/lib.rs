@@ -11,6 +11,7 @@ pub mod assets;
 pub mod diagnostics;
 pub mod editing;
 pub mod hot_restart;
+pub mod instances;
 pub mod play;
 pub mod primitives;
 pub mod scene;
@@ -43,7 +44,7 @@ impl PluginGroup for OxidePlugins {
         let hosted = launch.parent_hwnd.is_some();
         // Prima di LogPlugin: il layer del file deve trovare il file già aperto.
         diagnostics::init(&self.title, hosted);
-        DefaultPlugins
+        let group = DefaultPlugins
             .build()
             .set(LogPlugin { custom_layer: diagnostics::file_layer, ..default() })
             .set(WindowPlugin {
@@ -57,10 +58,21 @@ impl PluginGroup for OxidePlugins {
                 }),
                 ..default()
             })
-            .add(play::register(editing::register(scene::register(OxideRemotePlugin::new(launch)))))
+            .add(play::register(instances::register(editing::register(scene::register(OxideRemotePlugin::new(launch))))))
             .add(OxideCorePlugin)
             .add(diagnostics::DebugPanicPlugin)
-            .add(HotRestartPlugin)
+            .add(HotRestartPlugin);
+        // Gli asset del progetto, se il progetto è indicato (l'editor imposta
+        // OXIDE_PROJECT; il gioco distribuito ha il suo `.oxpak`). Un gioco
+        // può aggiungere un suo `ProjectAssetsPlugin`: prende il posto di questo.
+        match assets::ProjectAssetsPlugin::from_explicit_env() {
+            Some(Ok(plugin)) => group.add_before::<AssetPlugin>(plugin),
+            Some(Err(err)) => {
+                eprintln!("project assets unavailable: {err:#}");
+                group
+            }
+            None => group,
+        }
     }
 }
 
@@ -69,7 +81,7 @@ pub struct OxideCorePlugin;
 
 impl Plugin for OxideCorePlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(primitives::plugin);
+        app.add_plugins((primitives::plugin, instances::plugin));
     }
 }
 

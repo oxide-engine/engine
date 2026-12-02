@@ -59,8 +59,7 @@ impl SavedBounds {
 
 /// `%APPDATA%\OxideEngine\editor_layout.json`.
 pub fn layout_path() -> Option<PathBuf> {
-    let base = std::env::var_os("APPDATA")?;
-    Some(PathBuf::from(base).join("OxideEngine").join("editor_layout.json"))
+    Some(crate::settings::config_dir()?.join("editor_layout.json"))
 }
 
 pub fn read_layout() -> Option<LayoutFile> {

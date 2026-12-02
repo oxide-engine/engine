@@ -1,6 +1,6 @@
 //! Selezione col click nel viewport: un raycast dalla camera dell'editor.
 
-use super::{EditorCamera, EditorOnly, EditorState, gizmo::GizmoDrag};
+use super::{AssetPart, EditorCamera, EditorOnly, EditorState, gizmo::GizmoDrag};
 use bevy::ecs::system::SystemParam;
 use bevy::picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings, RayCastVisibility};
 use bevy::prelude::*;
@@ -13,6 +13,7 @@ pub struct Picker<'w, 's> {
     window: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
     editor_only: Query<'w, 's, (), With<EditorOnly>>,
     parents: Query<'w, 's, &'static ChildOf>,
+    parts: Query<'w, 's, &'static AssetPart>,
 }
 
 impl Picker<'_, '_> {
@@ -35,7 +36,9 @@ impl Picker<'_, '_> {
         let settings = MeshRayCastSettings::default()
             .with_visibility(RayCastVisibility::VisibleInView)
             .with_filter(&filter);
-        self.ray_cast.cast_ray(ray, &settings).first().map(|(entity, _)| *entity)
+        let hit = self.ray_cast.cast_ray(ray, &settings).first().map(|(entity, _)| *entity)?;
+        // Un pezzo di un asset (una mesh di un glTF): si seleziona l'istanza intera.
+        Some(self.parts.get(hit).map(|part| part.instance).unwrap_or(hit))
     }
 }
 

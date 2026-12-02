@@ -18,7 +18,7 @@ use oxide_protocol::editing::{
     SpawnEntities, SpawnedEntities, methods,
 };
 use oxide_remote::editor::{EditorCamera, EditorState};
-use oxide_remote::{EditorOnly, OxideRemotePlugin, internal_error, invalid_params, parse_params};
+use oxide_remote::{AssetPart, EditorOnly, OxideRemotePlugin, internal_error, invalid_params, parse_params};
 use serde_json::Value;
 
 /// Distanza dalla camera dell'editor a cui compaiono le entità nuove.
@@ -139,7 +139,10 @@ fn with_descendants(world: &World, roots: &[Entity]) -> Vec<Entity> {
     let mut out = Vec::new();
     let mut stack: Vec<Entity> = roots.iter().rev().copied().collect();
     while let Some(entity) = stack.pop() {
-        if world.get::<Transform>(entity).is_none() || world.get::<EditorOnly>(entity).is_some() {
+        if world.get::<Transform>(entity).is_none()
+            || world.get::<EditorOnly>(entity).is_some()
+            || world.get::<AssetPart>(entity).is_some()
+        {
             continue;
         }
         out.push(entity);

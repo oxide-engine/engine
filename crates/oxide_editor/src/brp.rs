@@ -18,6 +18,8 @@ pub const TRANSFORM: &str = "bevy_transform::components::transform::Transform";
 pub const NAME: &str = "bevy_ecs::name::Name";
 pub const CHILD_OF: &str = "bevy_ecs::hierarchy::ChildOf";
 pub const EDITOR_ONLY: &str = "oxide_remote::editor::EditorOnly";
+/// I pezzi di un'istanza di asset (i nodi di un glTF): l'Outliner mostra l'istanza.
+pub const ASSET_PART: &str = "oxide_remote::editor::AssetPart";
 
 pub struct BrpClient {
     agent: ureq::Agent,
@@ -115,7 +117,7 @@ impl BrpClient {
             "world.query",
             Some(json!({
                 "data": { "option": [NAME, CHILD_OF] },
-                "filter": { "with": [TRANSFORM], "without": [EDITOR_ONLY] },
+                "filter": { "with": [TRANSFORM], "without": [EDITOR_ONLY, ASSET_PART] },
             })),
         )?;
         let rows = result.as_array().context("world.query: risposta inattesa")?;
@@ -246,6 +248,15 @@ impl BrpClient {
     pub fn create_entity(&self, kind: editing::EntityKind, parent: Option<u64>) -> Result<u64> {
         let created: editing::EntityId = self.call_typed(editing::methods::ENTITY_CREATE, editing::CreateEntity { kind, parent })?;
         Ok(created.entity)
+    }
+
+    pub fn spawn_asset(&self, request: &editing::SpawnAsset) -> Result<u64> {
+        let created: editing::EntityId = self.call_typed(editing::methods::ASSET_SPAWN, request)?;
+        Ok(created.entity)
+    }
+
+    pub fn reload_assets(&self, paths: &[String]) -> Result<editing::ReloadedAssets> {
+        self.call_typed(editing::methods::ASSET_RELOAD, editing::ReloadAssets { paths: paths.to_vec() })
     }
 
     pub fn serialize_entities(&self, entities: &[u64]) -> Result<editing::SerializedEntities> {
