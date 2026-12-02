@@ -703,6 +703,29 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                 Err(_) => done(serde_json::json!({ "stopped": 0 })),
             }
         }
+        methods::ASSET_OPEN => {
+            let panel = cx.global::<crate::panels::Panels>().asset_editor.clone();
+            if let Some(close) = params.get("close").and_then(Value::as_str) {
+                let index = panel.read(cx).tabs().0.iter().position(|open| open == close);
+                if let Some(index) = index {
+                    panel.update(cx, |panel, cx| panel.close_tab(index, cx));
+                }
+            } else {
+                let path = params.get("path").and_then(Value::as_str).context("path required")?.to_owned();
+                let kind = {
+                    let state = crate::project::ProjectState::global(cx).read(cx);
+                    let open = state.current.as_ref().context("no project open")?;
+                    open.record(&path).with_context(|| format!("no asset {path:?} in Content"))?.kind
+                };
+                if kind == oxide_project::AssetKind::Scene {
+                    crate::panels::asset_editor::open_scene_in_level(&path, cx);
+                } else {
+                    crate::panels::asset_editor::open_asset(path, cx);
+                }
+            }
+            let (tabs, active) = panel.read(cx).tabs();
+            done(serde_json::json!({ "tabs": tabs, "active": active }))
+        }
         methods::AUDIO_PREVIEW => {
             if params.get("stop").and_then(Value::as_bool) == Some(true) {
                 crate::audio_preview::stop();

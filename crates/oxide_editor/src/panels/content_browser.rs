@@ -291,9 +291,12 @@ impl ContentBrowserPanel {
                     .bg(rgb(if previewing { ui::ACCENT } else { 0x3a3a3a }))
                     .hover(|b| b.bg(rgb(ui::ACCENT)))
                     .child(if previewing { "■" } else { "▶" })
-                    .on_click(move |_, _, cx| {
+                    .on_click(move |event, _, cx| {
                         cx.stop_propagation();
-                        if let Some(source) = source.clone() {
+                        // Un doppio click sul pulsante non fa partire e fermare il suono.
+                        if event.click_count() == 1
+                            && let Some(source) = source.clone()
+                        {
                             crate::audio_preview::toggle(&path, source);
                         }
                     })
@@ -342,21 +345,13 @@ impl ContentBrowserPanel {
                             state.selected = Some(selected);
                             cx.notify();
                         });
-                        // Doppio click: un suono si ascolta, il mixer apre l'Audio
-                        // Mixer, il resto mostra le impostazioni d'import.
-                        if event.click_count() >= 2 {
-                            let panel = match kind {
-                                AssetKind::Audio => {
-                                    if let Some(source) = source.clone() {
-                                        crate::audio_preview::toggle(&path, source);
-                                    }
-                                    None
-                                }
-                                AssetKind::AudioMixer => Some(PanelKind::AudioMixer),
-                                _ => Some(PanelKind::ImportSettings),
-                            };
-                            if let Some(panel) = panel {
-                                crate::workspace::Workspace::global(cx).update(cx, |workspace, cx| workspace.show_panel(panel, cx));
+                        // Click singolo: si seleziona (un suono si ascolta solo con ▶).
+                        // Doppio click: la scheda dell'asset nell'Asset Editor; una
+                        // scena si apre nel livello, come una mappa in Unreal.
+                        if event.click_count() == 2 {
+                            match kind {
+                                AssetKind::Scene => super::asset_editor::open_scene_in_level(&path, cx),
+                                _ => super::asset_editor::open_asset(path.clone(), cx),
                             }
                         }
                         let _ = window;
@@ -451,7 +446,7 @@ fn folder_tile(
 }
 
 /// Colore della striscia sotto la miniatura, come in Unreal.
-fn kind_color(kind: AssetKind) -> u32 {
+pub fn kind_color(kind: AssetKind) -> u32 {
     match kind {
         AssetKind::Gltf => 0x3fa9e0,
         AssetKind::Texture => 0xc0504d,
@@ -462,6 +457,36 @@ fn kind_color(kind: AssetKind) -> u32 {
         AssetKind::AudioMixer => 0xb48ae6,
         AssetKind::Effect => 0xe0a03f,
         AssetKind::Scene => crate::icons::SCENE_COLOR,
+    }
+}
+
+/// Il simbolo di un tipo di asset.
+fn kind_glyph(kind: AssetKind) -> &'static str {
+    match kind {
+        AssetKind::Gltf => "◆",
+        AssetKind::Texture | AssetKind::HdrTexture => "▦",
+        AssetKind::Buffer => "≣",
+        AssetKind::Shader => "ƒ",
+        AssetKind::Audio => "♪",
+        AssetKind::AudioMixer => "≡",
+        AssetKind::Effect => "✦",
+        AssetKind::Scene => "▣",
+    }
+}
+
+/// Icona del tipo nelle schede dell'Asset Editor.
+pub fn kind_icon_small(kind: AssetKind) -> AnyElement {
+    match kind {
+        AssetKind::Scene => crate::icons::icon("scene", kind_color(kind), 13.).into_any_element(),
+        _ => div().text_xs().text_color(rgb(kind_color(kind))).child(kind_glyph(kind)).into_any_element(),
+    }
+}
+
+/// Icona del tipo nell'intestazione dell'Asset Editor.
+pub fn kind_icon_large(kind: AssetKind) -> AnyElement {
+    match kind {
+        AssetKind::Scene => crate::icons::icon("scene", kind_color(kind), 36.).into_any_element(),
+        _ => div().w(px(40.)).text_size(px(32.)).text_color(rgb(kind_color(kind))).child(kind_glyph(kind)).into_any_element(),
     }
 }
 

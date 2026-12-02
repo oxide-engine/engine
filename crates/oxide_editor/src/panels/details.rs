@@ -18,8 +18,8 @@ use crate::session::Session;
 use crate::ui;
 use crate::undo::Edit;
 use gpui::{
-    AnyElement, Context, Entity, FocusHandle, Focusable as _, Hsla, SharedString, Subscription, Window, WindowId, div,
-    prelude::*, px, rgb, rgba,
+    AnyElement, Context, CursorStyle, DispatchPhase, Entity, FocusHandle, Focusable as _, Hsla, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, SharedString, Subscription, Window, WindowId, canvas, div, prelude::*, px, rgb, rgba,
 };
 use gpui_component::Sizable as _;
 use gpui_component::dock::BasePanel;
@@ -67,7 +67,29 @@ pub struct DetailsPanel {
     add_popup: Option<(Entity<InputState>, Subscription)>,
     /// Modalità fissata: un'entità e i componenti da mostrare, letti da qui.
     pinned: Option<Pinned>,
+    /// Il campo numerico in modifica testuale (gli altri si trascinano).
+    editing: Option<String>,
+    /// Trascinamento in corso su un campo numerico.
+    scrub: Option<Scrub>,
 }
+
+/// Un campo numerico trascinato a destra o a sinistra, come in Unreal: il
+/// valore cambia dal vivo e al rilascio diventa una sola voce di annulla.
+struct Scrub {
+    key: String,
+    binding: Binding,
+    start_x: Pixels,
+    start: f64,
+    current: f64,
+    step: f64,
+    moved: bool,
+    last_sent: Option<std::time::Instant>,
+}
+
+/// Pixel prima che un click diventi un trascinamento.
+const SCRUB_THRESHOLD: f32 = 3.;
+/// Ogni quanto, al massimo, il valore trascinato si manda al gioco.
+const SCRUB_SEND_INTERVAL: std::time::Duration = std::time::Duration::from_millis(30);
 
 /// Lo stato della modalità fissata.
 struct Pinned {
@@ -97,6 +119,8 @@ impl DetailsPanel {
             entity: None,
             add_popup: None,
             pinned: None,
+            editing: None,
+            scrub: None,
         }
     }
 
@@ -184,6 +208,11 @@ impl DetailsPanel {
         let subscription = cx.subscribe_in(&input, window, move |this, _, event: &InputEvent, window, cx| {
             if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                 this.commit(&commit_key, window, cx);
+                // Finita la modifica testuale il campo torna trascinabile.
+                if this.editing.as_deref() == Some(commit_key.as_str()) {
+                    this.editing = None;
+                    cx.notify();
+                }
             }
         });
         self.inputs.insert(key.to_owned(), (input.clone(), subscription));
@@ -199,22 +228,9 @@ impl DetailsPanel {
         if text == binding.text {
             return;
         }
-        let number = || text.replace(',', ".").parse::<f64>().ok();
         let after = match &binding.slot {
-            Slot::Float => number().map(|v| json!(v)),
-            Slot::Int => number().map(|v| json!(v.round() as i64)),
             Slot::Text | Slot::Name => Some(json!(text)),
-            Slot::VectorAxis(axis, values) => number().map(|v| {
-                let mut values = values.clone();
-                values[*axis] = v;
-                json!(values)
-            }),
-            Slot::Euler(axis, euler) => number().map(|v| {
-                let mut euler = *euler;
-                euler[*axis] = v;
-                json!(reflect::euler_deg_to_quat(euler))
-            }),
-            Slot::ColorChannel(channel) => number().and_then(|v| reflect::color_with_channel(&binding.raw, channel, v)),
+            _ => text.replace(',', ".").parse::<f64>().ok().and_then(|v| number_value(&binding, v)),
         };
         let Some(after) = after else {
             // Testo non valido: si torna al valore del gioco.
@@ -230,6 +246,122 @@ impl DetailsPanel {
             after,
         };
         Session::global(cx).update(cx, |session, cx| session.edit_field(edit, cx));
+    }
+
+    /// Un campo numerico: il valore si trascina (click, tieni premuto e
+    /// muovi a destra o a sinistra; Shift passo fine, Ctrl passo grosso);
+    /// un click senza trascinare, o un doppio click, apre la modifica testuale.
+    fn number_field(&mut self, key: String, input: &Entity<InputState>, axis: Option<(String, Hsla)>, cx: &mut Context<Self>) -> AnyElement {
+        if self.editing.as_deref() == Some(key.as_str()) {
+            return number_box(input, axis).into_any_element();
+        }
+        let Some(binding) = self.bindings.get(&key).cloned() else {
+            return number_box(input, axis).into_any_element();
+        };
+        let scrubbing = self.scrub.as_ref().filter(|scrub| scrub.key == key && scrub.moved).map(|scrub| scrub.current);
+        let text = match scrubbing {
+            Some(value) => format_float(value),
+            None => binding.text.clone(),
+        };
+        let press_key = key.clone();
+        div()
+            .id(SharedString::from(format!("scrub|{key}")))
+            .flex_1()
+            .min_w(px(40.))
+            .h(px(22.))
+            .flex()
+            .items_center()
+            .gap_1()
+            .px(px(6.))
+            .rounded(px(4.))
+            .bg(rgb(ui::INPUT_BG))
+            .border_1()
+            .border_color(rgb(if scrubbing.is_some() { ui::ACCENT } else { 0x3a3a3a }))
+            .hover(|this| this.border_color(rgb(0x5a5a5a)))
+            .cursor(CursorStyle::ResizeLeftRight)
+            .text_xs()
+            .children(axis.map(|(letter, color)| div().text_color(color).child(letter)))
+            .child(div().flex_1().overflow_hidden().whitespace_nowrap().child(text))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    let Some(binding) = this.bindings.get(&press_key).cloned() else { return };
+                    let start = binding.text.replace(',', ".").parse::<f64>().unwrap_or(0.0);
+                    let step = scrub_step(&binding.slot, start);
+                    this.scrub = Some(Scrub {
+                        key: press_key.clone(),
+                        binding,
+                        start_x: event.position.x,
+                        start,
+                        current: start,
+                        step,
+                        moved: false,
+                        last_sent: None,
+                    });
+                    cx.notify();
+                }),
+            )
+            .into_any_element()
+    }
+
+    fn scrub_move(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let Some(scrub) = self.scrub.as_mut() else { return };
+        let dx = f32::from(event.position.x - scrub.start_x);
+        if !scrub.moved && dx.abs() < SCRUB_THRESHOLD {
+            return;
+        }
+        scrub.moved = true;
+        let multiplier = if event.modifiers.shift {
+            0.1
+        } else if event.modifiers.control {
+            10.0
+        } else {
+            1.0
+        };
+        let mut value = scrub.start + dx as f64 * scrub.step * multiplier;
+        if matches!(scrub.binding.slot, Slot::Int) {
+            value = value.round();
+        }
+        if value == scrub.current {
+            return;
+        }
+        scrub.current = value;
+        let due = scrub.last_sent.is_none_or(|sent| sent.elapsed() >= SCRUB_SEND_INTERVAL);
+        if due && let Some(after) = number_value(&scrub.binding, value) {
+            scrub.last_sent = Some(std::time::Instant::now());
+            let binding = &scrub.binding;
+            let (entity, component, path) = (binding.entity, binding.component.clone(), binding.path.clone());
+            Session::global(cx).update(cx, |session, cx| session.preview_field(entity, component, path, after, cx));
+        }
+        cx.notify();
+    }
+
+    fn scrub_end(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(scrub) = self.scrub.take() else { return };
+        if scrub.moved {
+            // Una sola voce di annulla per tutto il trascinamento.
+            if scrub.current != scrub.start
+                && let Some(after) = number_value(&scrub.binding, scrub.current)
+            {
+                let edit = Edit {
+                    label: scrub.binding.label.clone(),
+                    entity: scrub.binding.entity,
+                    component: scrub.binding.component.clone(),
+                    path: scrub.binding.path.clone(),
+                    before: scrub.binding.raw.clone(),
+                    after,
+                };
+                Session::global(cx).update(cx, |session, cx| session.edit_field(edit, cx));
+            }
+        } else if let Some((input, _)) = self.inputs.get(&scrub.key) {
+            // Click senza trascinare: modifica testuale, con tutto selezionato.
+            let input = input.clone();
+            self.editing = Some(scrub.key.clone());
+            input.update(cx, |input, cx| input.focus(window, cx));
+            window.dispatch_action(Box::new(gpui_component::input::SelectAll), cx);
+        }
+        cx.notify();
     }
 
     fn write(&self, entity: u64, component: &str, field: &Field, after: Value, cx: &mut Context<Self>) {
@@ -270,11 +402,11 @@ impl DetailsPanel {
         let editor: AnyElement = match &field.kind {
             FieldKind::Float(value) => {
                 let input = self.input(&key(""), binding(Slot::Float, format_float(*value)), window, cx);
-                number_box(&input, None).into_any_element()
+                self.number_field(key(""), &input, None, cx)
             }
             FieldKind::Int(value) => {
                 let input = self.input(&key(""), binding(Slot::Int, value.to_string()), window, cx);
-                number_box(&input, None).into_any_element()
+                self.number_field(key(""), &input, None, cx)
             }
             FieldKind::Text(text) => {
                 let slot = if component == brp::NAME && field.path.is_empty() { Slot::Name } else { Slot::Text };
@@ -310,7 +442,8 @@ impl DetailsPanel {
                         window,
                         cx,
                     );
-                    row = row.child(number_box(&input, Some((labels[axis].to_uppercase(), ui::axis_color(axis).into()))));
+                    let field = self.number_field(key(&axis.to_string()), &input, Some((labels[axis].to_uppercase(), ui::axis_color(axis).into())), cx);
+                    row = row.child(field);
                 }
                 row.into_any_element()
             }
@@ -325,7 +458,8 @@ impl DetailsPanel {
                         cx,
                     );
                     let letter = ["X", "Y", "Z"][axis].to_owned();
-                    row = row.child(number_box(&input, Some((letter, ui::axis_color(axis).into()))));
+                    let field = self.number_field(key(&format!("e{axis}")), &input, Some((letter, ui::axis_color(axis).into())), cx);
+                    row = row.child(field);
                 }
                 row.child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child("°")).into_any_element()
             }
@@ -350,7 +484,8 @@ impl DetailsPanel {
                         cx,
                     );
                     let letter = name.chars().next().unwrap_or('?').to_uppercase().to_string();
-                    row = row.child(number_box(&input, Some((letter, rgb(ui::TEXT_DIM).into()))));
+                    let field = self.number_field(key(name), &input, Some((letter, rgb(ui::TEXT_DIM).into())), cx);
+                    row = row.child(field);
                 }
                 row.child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(variant.clone())).into_any_element()
             }
@@ -425,6 +560,38 @@ fn short(type_path: &str) -> &str {
     let base = type_path.split('<').next().unwrap_or(type_path);
     let start = base.rfind("::").map(|i| i + 2).unwrap_or(0);
     &type_path[start..]
+}
+
+/// Il valore da scrivere nel gioco per un numero digitato o trascinato.
+fn number_value(binding: &Binding, v: f64) -> Option<Value> {
+    match &binding.slot {
+        Slot::Float => Some(json!(v)),
+        Slot::Int => Some(json!(v.round() as i64)),
+        Slot::Text | Slot::Name => None,
+        Slot::VectorAxis(axis, values) => {
+            let mut values = values.clone();
+            values[*axis] = v;
+            Some(json!(values))
+        }
+        Slot::Euler(axis, euler) => {
+            let mut euler = *euler;
+            euler[*axis] = v;
+            Some(json!(reflect::euler_deg_to_quat(euler)))
+        }
+        Slot::ColorChannel(channel) => reflect::color_with_channel(&binding.raw, channel, v),
+    }
+}
+
+/// Di quanto cambia il valore per pixel trascinato: gradi per le rotazioni,
+/// millesimi per i canali di colore, per il resto in proporzione al valore
+/// (0.01 attorno a 1, 0.1 attorno a 10, 1 attorno a 100).
+fn scrub_step(slot: &Slot, start: f64) -> f64 {
+    match slot {
+        Slot::Euler(..) => 0.5,
+        Slot::ColorChannel(_) => 0.005,
+        Slot::Int => 0.25,
+        _ => 10f64.powf(start.abs().max(1.0).log10().floor() - 2.0),
+    }
 }
 
 fn format_float(value: f64) -> String {
@@ -591,6 +758,31 @@ impl Render for DetailsPanel {
                     .overflow_y_scroll()
                     .child(body),
             )
+            // Durante un trascinamento il mouse si segue in tutta la finestra.
+            .when(self.scrub.is_some(), |this| {
+                let panel = cx.entity().downgrade();
+                this.child(
+                    canvas(
+                        |_, _, _| {},
+                        move |_, _, window, _| {
+                            let moved = panel.clone();
+                            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                                if phase == DispatchPhase::Capture {
+                                    let _ = moved.update(cx, |this, cx| this.scrub_move(event, cx));
+                                }
+                            });
+                            let released = panel.clone();
+                            window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                                if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                                    let _ = released.update(cx, |this, cx| this.scrub_end(window, cx));
+                                }
+                            });
+                        },
+                    )
+                    .absolute()
+                    .size_0(),
+                )
+            })
     }
 }
 
@@ -776,6 +968,14 @@ mod tests {
             short("bevy_pbr::mesh_material::MeshMaterial3d<bevy_pbr::pbr_material::StandardMaterial>"),
             "MeshMaterial3d<bevy_pbr::pbr_material::StandardMaterial>"
         );
+    }
+
+    #[test]
+    fn scrub_step_follows_magnitude() {
+        assert!((scrub_step(&Slot::Float, 0.3) - 0.01).abs() < 1e-9);
+        assert!((scrub_step(&Slot::Float, 42.0) - 0.1).abs() < 1e-9);
+        assert!((scrub_step(&Slot::Float, -250.0) - 1.0).abs() < 1e-9);
+        assert_eq!(scrub_step(&Slot::Euler(0, [0.0; 3]), 90.0), 0.5);
     }
 
     #[test]

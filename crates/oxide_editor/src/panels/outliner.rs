@@ -158,7 +158,7 @@ pub fn flatten(entities: &[EntityRow], collapsed: &HashSet<u64>, filter: &str) -
 
 /// Rientro di un livello dell'albero, in pixel.
 const INDENT: f32 = 14.;
-const GUIDE_COLOR: u32 = 0x4d4d4d;
+const GUIDE_COLOR: u32 = 0x686868;
 
 /// Le linee guida di una riga, come nell'Outliner di Unreal: le verticali
 /// degli antenati che hanno altri fratelli sotto e il gomito verso la riga.

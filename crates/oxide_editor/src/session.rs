@@ -692,6 +692,13 @@ impl Session {
         );
     }
 
+    /// Scrive un valore senza registrarlo per l'annulla: serve mentre si
+    /// trascina un campo numerico (al rilascio [`Self::edit_field`] registra
+    /// una sola modifica).
+    pub fn preview_field(&mut self, entity: u64, component: String, path: String, value: serde_json::Value, cx: &mut Context<Self>) {
+        self.run_brp("Edit", cx, move |client| client.write_field(entity, &component, &path, value), |_, (), _| {});
+    }
+
     pub fn set_paused(&mut self, paused: bool, cx: &mut Context<Self>) {
         self.paused = paused;
         self.run_brp("Simulation", cx, move |client| client.set_paused(paused), |_, _, _| {});
