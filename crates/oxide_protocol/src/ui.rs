@@ -970,6 +970,8 @@ pub struct UiOpen {
 #[serde(default)]
 pub struct UiWidgetRef {
     pub id: Option<String>,
+    /// Bit dell'entità del widget (da `oxide.ui.tree`).
+    pub entity: Option<u64>,
     pub root: Option<u64>,
     pub widget: Option<String>,
 }
