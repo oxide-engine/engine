@@ -1,0 +1,186 @@
+// Riflessioni di Patina (cap. 08), versione semplificata: un raggio GGX per
+// blocco 2×2 sui pixel sotto la roughness massima, mesh SDF poi global SDF,
+// radianza dalla surface cache; ricostruzione a piena risoluzione e accumulo
+// temporale.
+
+import bevy_render::view::View;
+import package::patina::shaders::sdf_scene::{
+    trace_mesh_sdf, MeshSdfHit, trace_global_sdf, shade_global_hit, sample_surface_cache,
+    cull_slice, cull_cell, cull_objects,
+};
+
+struct ReflectionParams {
+    // x: frame.
+    counts: vec4<u32>,
+    // x: pre-esposizione; y: distanza delle mesh SDF; z: distanza massima; w: roughness massima.
+    values: vec4<f32>,
+    sky: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> view: View;
+@group(0) @binding(1) var<uniform> params: ReflectionParams;
+@group(0) @binding(2) var depth_buffer: texture_depth_2d;
+@group(0) @binding(3) var gbuffer: texture_2d<u32>;
+@group(0) @binding(4) var motion_vectors: texture_2d<f32>;
+
+@if(PASS_TRACE)
+@group(0) @binding(5) var rays_out: texture_storage_2d<rgba16float, write>;
+
+@if(PASS_RESOLVE)
+@group(0) @binding(5) var rays_in: texture_2d<f32>;
+@if(PASS_RESOLVE)
+@group(0) @binding(6) var history_in: texture_2d<f32>;
+@if(PASS_RESOLVE)
+@group(0) @binding(7) var history_out: texture_storage_2d<rgba16float, write>;
+
+const PI: f32 = 3.14159265;
+
+fn octahedral_decode_unorm(v: vec2<f32>) -> vec3<f32> {
+    let f = v * 2.0 - 1.0;
+    var n = vec3(f.xy, 1.0 - abs(f.x) - abs(f.y));
+    let t = saturate(-n.z);
+    let w = select(vec2(t), vec2(-t), n.xy >= vec2(0.0));
+    n = vec3(n.xy + w, n.z);
+    return normalize(n);
+}
+
+fn gbuffer_normal(g: vec4<u32>) -> vec3<f32> {
+    return octahedral_decode_unorm(vec2(f32(g.w & 0xFFFu), f32((g.w >> 12u) & 0xFFFu)) / 4095.0);
+}
+
+fn world_position(pixel: vec2<i32>, depth: f32) -> vec3<f32> {
+    let size = vec2<f32>(textureDimensions(depth_buffer));
+    let uv = (vec2<f32>(pixel) + 0.5) / size;
+    let w = view.world_from_clip * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0);
+    return w.xyz / w.w;
+}
+
+fn hash(v: u32) -> u32 {
+    let state = v * 747796405u + 2891336453u;
+    let word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+
+// Campione GGX della normale (visibile, approssimato con la distribuzione D).
+fn sample_ggx(n: vec3<f32>, roughness: f32, u: vec2<f32>) -> vec3<f32> {
+    let a = roughness * roughness;
+    let phi = 2.0 * PI * u.x;
+    let cos_theta = sqrt((1.0 - u.y) / (1.0 + (a * a - 1.0) * u.y));
+    let sin_theta = sqrt(max(1.0 - cos_theta * cos_theta, 0.0));
+    let t = select(vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), abs(n.x) > 0.5);
+    let b1 = normalize(cross(n, t));
+    let b2 = cross(n, b1);
+    return normalize(b1 * (sin_theta * cos(phi)) + b2 * (sin_theta * sin(phi)) + n * cos_theta);
+}
+
+// Il pixel tracciato nel blocco 2×2 ruota ogni frame (schema a torre, R08-05).
+fn traced_offset(frame: u32) -> vec2<u32> {
+    let i = frame % 4u;
+    return vec2(select(0u, 1u, i == 1u || i == 2u), select(0u, 1u, i >= 2u));
+}
+
+@if(PASS_TRACE)
+@compute @workgroup_size(8, 8, 1)
+fn trace(@builtin(global_invocation_id) id: vec3<u32>) {
+    let size = vec2<u32>(textureDimensions(depth_buffer));
+    let half = (size + 1u) / 2u;
+    if any(id.xy >= half) {
+        return;
+    }
+    let pixel = vec2<i32>(min(id.xy * 2u + traced_offset(params.counts.x), size - 1u));
+    let depth = textureLoad(depth_buffer, pixel, 0);
+    let g = textureLoad(gbuffer, pixel, 0);
+    let roughness = unpack4x8unorm(g.x).a;
+    if depth <= 0.0 || roughness >= params.values.w {
+        textureStore(rays_out, vec2<i32>(id.xy), vec4(0.0, 0.0, 0.0, -1.0));
+        return;
+    }
+    let p = world_position(pixel, depth);
+    let n = gbuffer_normal(g);
+    let v = normalize(view.world_position - p);
+    var h = n;
+    // Sotto 0,001 di roughness, lo specchio esatto (R08-06).
+    if roughness > 0.001 {
+        let seed = hash(u32(pixel.x) * 1973u + u32(pixel.y) * 9277u + params.counts.x * 26699u);
+        let u = vec2(f32(seed & 0xFFFFu), f32(seed >> 16u)) / 65536.0;
+        h = sample_ggx(n, roughness, u * vec2(1.0, 0.7));
+    }
+    var dir = reflect(-v, h);
+    if dot(dir, n) <= 0.0 {
+        dir = reflect(-v, n);
+    }
+    let origin = p + n * 0.05;
+    let linear_depth = view.clip_from_view[3][2] / depth;
+    let cell = cull_cell(vec2<u32>(pixel), cull_slice(linear_depth));
+    var best = MeshSdfHit(false, params.values.y, vec3(0.0), 0u, 0u);
+    for (var i = 0u; i < min(cell.y, 64u); i++) {
+        let hit = trace_mesh_sdf(cull_objects[cell.x + i], origin, dir, best.t);
+        if hit.hit && hit.t < best.t {
+            best = hit;
+        }
+    }
+    var radiance = params.sky.rgb * params.values.x;
+    var distance = params.values.z;
+    if best.hit {
+        let s = sample_surface_cache(best.object, origin + dir * best.t, best.normal, 0.2);
+        radiance = select(vec3(0.0), s.lighting, s.weight > 0.0);
+        distance = best.t;
+    } else {
+        let global = trace_global_sdf(origin, dir, max(params.values.y - 0.1, 0.0), params.values.z);
+        if global.hit {
+            let shaded = shade_global_hit(global.clipmap, origin + dir * global.t, global.normal);
+            radiance = select(vec3(0.0), shaded.rgb, shaded.w > 0.0);
+            distance = global.t;
+        }
+    }
+    // Limite d'intensità dei raggi (R08-15).
+    let peak = max(max(radiance.r, radiance.g), radiance.b);
+    radiance *= min(1.0, 40.0 / max(peak, 1e-6));
+    textureStore(rays_out, vec2<i32>(id.xy), vec4(radiance, distance));
+}
+
+@if(PASS_RESOLVE)
+@compute @workgroup_size(8, 8, 1)
+fn resolve(@builtin(global_invocation_id) id: vec3<u32>) {
+    let size = vec2<u32>(textureDimensions(depth_buffer));
+    if any(id.xy >= size) {
+        return;
+    }
+    let pixel = vec2<i32>(id.xy);
+    let depth = textureLoad(depth_buffer, pixel, 0);
+    let roughness = unpack4x8unorm(textureLoad(gbuffer, pixel, 0).x).a;
+    if depth <= 0.0 || roughness >= params.values.w {
+        textureStore(history_out, pixel, vec4(0.0));
+        return;
+    }
+    let linear_depth = view.clip_from_view[3][2] / depth;
+    // Ricostruzione: i raggi validi del blocco 2×2 vicino (R08-16, semplificata).
+    let half = vec2<i32>(textureDimensions(rays_in));
+    let center = pixel / 2;
+    var sum = vec3(0.0);
+    var weight = 0.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let t = clamp(center + vec2(x, y), vec2(0), half - 1);
+            let ray = textureLoad(rays_in, t, 0);
+            if ray.a < 0.0 {
+                continue;
+            }
+            let w = select(0.25, 1.0, x == 0 && y == 0);
+            sum += ray.rgb * w;
+            weight += w;
+        }
+    }
+    let current = select(vec3(0.0), sum / weight, weight > 0.0);
+    // Accumulo temporale con riproiezione (R08-19, senza clamp di vicinato).
+    let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(size);
+    let previous_uv = uv - textureLoad(motion_vectors, pixel, 0).xy;
+    var result = current;
+    if all(previous_uv >= vec2(0.0)) && all(previous_uv < vec2(1.0)) {
+        let history = textureLoad(history_in, vec2<i32>(previous_uv * vec2<f32>(size)), 0);
+        if history.a > 0.0 && abs(history.a - linear_depth) < 0.1 * linear_depth {
+            result = mix(history.rgb, current, 0.25);
+        }
+    }
+    textureStore(history_out, pixel, vec4(result, linear_depth));
+}
