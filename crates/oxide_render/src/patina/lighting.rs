@@ -21,7 +21,7 @@ use bytemuck::{Pod, Zeroable};
 
 use super::core::units;
 use super::sdf_gpu::SdfGpu;
-use super::settings::{Patina, PatinaSettings};
+use super::settings::{Patina, PatinaSettings, PatinaQuality};
 use super::surface_cache_gpu::{DIRECT_FORMAT, FINAL_FORMAT, INDIRECT_FORMAT, SurfaceCacheGpu};
 
 /// Tile aggiornate per frame: 1/32 di un atlas 2048² (`gi.Scene.DirectLighting.UpdateFactor`).
@@ -249,8 +249,14 @@ fn light_surface_cache(
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
     pipeline_cache: Res<PipelineCache>,
+    views: Query<&Patina>,
 ) {
     let (Some(surface), Some(lights)) = (surface, lights) else { return };
+    // La luce della cache è una sola per tutte le viste: conta la più alta.
+    let tiles_per_frame = match views.iter().map(|p| p.quality).max() {
+        Some(PatinaQuality::Low) => TILES_PER_FRAME / 2,
+        _ => TILES_PER_FRAME,
+    };
     let (Some([direct_view, indirect_view, final_view]), Some(frames)) = (surface.lighting_views(), surface.radiosity_frames.as_ref())
     else {
         return;
@@ -276,7 +282,7 @@ fn light_surface_cache(
         lighting.tiles_revision = sdf.tiles_revision;
         lighting.cursor %= sdf.tiles.len();
     }
-    let count = TILES_PER_FRAME.min(sdf.tiles.len());
+    let count = tiles_per_frame.min(sdf.tiles.len());
     let start = lighting.cursor;
     let batch: Vec<u32> = (0..count).map(|i| sdf.tiles[(start + i) % sdf.tiles.len()]).collect();
     lighting.cursor = (start + count) % sdf.tiles.len();

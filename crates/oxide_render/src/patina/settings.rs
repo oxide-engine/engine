@@ -30,6 +30,26 @@ pub struct Patina {
     pub scene_detail: f32,
     /// Velocità di aggiornamento della luce della cache (post-process), limitata a [0.5, 16].
     pub scene_lighting_update_speed: f32,
+    /// Livello di scalabilità (R01-29): vedi [`PatinaQuality`].
+    pub quality: PatinaQuality,
+}
+
+/// I livelli di scalabilità di Patina (R01-29, cap. 01 §1.3). "Spento" è
+/// togliere il componente [`Patina`] dalla camera (Bevy usa la sua luce).
+#[derive(Reflect, Clone, Copy, PartialEq, Eq, Hash, Debug, Default, PartialOrd, Ord)]
+#[reflect(Default, Clone, PartialEq)]
+pub enum PatinaQuality {
+    /// Gather a irradiance field (probe della radiance cache, niente screen
+    /// probe) e luce della surface cache aggiornata a metà velocità.
+    Low,
+    /// Screen probe senza mesh SDF (solo global SDF), niente raggi di riflessione.
+    Medium,
+    /// Screen probe con mesh SDF e riflessioni.
+    #[default]
+    High,
+    /// Come High, più il ray tracing hardware se la GPU lo permette e il
+    /// doppio dei probe della radiance cache per frame.
+    Epic,
 }
 
 impl Default for Patina {
@@ -38,6 +58,7 @@ impl Default for Patina {
             max_trace_distance: units::MAX_TRACE_DISTANCE,
             scene_detail: 1.0,
             scene_lighting_update_speed: 1.0,
+            quality: PatinaQuality::default(),
         }
     }
 }

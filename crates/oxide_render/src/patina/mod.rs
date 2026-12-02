@@ -31,7 +31,7 @@ mod surface_cache_gpu;
 mod visualize;
 
 #[cfg(feature = "bevy")]
-pub use settings::{LightingDataFormat, Patina, PatinaSettings};
+pub use settings::{LightingDataFormat, Patina, PatinaQuality, PatinaSettings};
 
 #[cfg(feature = "bevy")]
 pub use plugin::PatinaPlugin;
@@ -62,6 +62,7 @@ mod plugin {
     impl Plugin for PatinaPlugin {
         fn build(&self, app: &mut App) {
             app.register_type::<Patina>()
+                .register_type::<settings::PatinaQuality>()
                 .register_type::<PatinaSettings>()
                 .init_resource::<PatinaSettings>()
                 .add_plugins((
@@ -81,6 +82,14 @@ mod plugin {
             // `--oxide-patina-hardware-rt`: ray tracing hardware (F7) se la GPU lo permette.
             if std::env::args().any(|arg| arg == "--oxide-patina-hardware-rt") {
                 app.world_mut().resource_mut::<PatinaSettings>().hardware_ray_tracing = true;
+            }
+            // `--oxide-patina-quality low|medium|high|epic`: livello delle camere Patina.
+            if let Some(quality) = cli_quality() {
+                app.add_systems(PostUpdate, move |mut cameras: Query<&mut Patina, Added<Patina>>| {
+                    for mut patina in &mut cameras {
+                        patina.quality = quality;
+                    }
+                });
             }
             // `--oxide-timing`: tempi GPU delle passate nel log, una volta al secondo.
             if std::env::args().any(|arg| arg == "--oxide-timing")
@@ -106,6 +115,17 @@ mod plugin {
         fn finish(&self, app: &mut App) {
             visualize::finish(app);
         }
+    }
+
+    fn cli_quality() -> Option<settings::PatinaQuality> {
+        let args: Vec<String> = std::env::args().collect();
+        let value = args.iter().position(|a| a == "--oxide-patina-quality").and_then(|i| args.get(i + 1))?;
+        Some(match value.to_lowercase().as_str() {
+            "low" => settings::PatinaQuality::Low,
+            "medium" => settings::PatinaQuality::Medium,
+            "epic" => settings::PatinaQuality::Epic,
+            _ => settings::PatinaQuality::High,
+        })
     }
 
     /// Con i materiali deferred per default, una camera 3D senza prepass deferred

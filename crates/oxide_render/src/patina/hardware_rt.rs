@@ -44,8 +44,10 @@ const VERTICES_PER_FRAME: usize = 4_000_000;
 pub struct HardwareRtStatus {
     /// La GPU ha le feature di Solari (ray query e binding array).
     pub supported: bool,
-    /// Qualcuno lo chiede: l'impostazione o il visualizer `rt_compare`.
+    /// Qualcuno lo chiede: l'impostazione, una camera Epic o il visualizer `rt_compare`.
     pub wanted: bool,
+    /// Almeno una camera Patina è Epic.
+    pub epic: bool,
     /// Entità con una copia RT.
     pub meshes: u32,
     /// Entità che aspettano ancora la copia (mesh non caricata o budget del frame).
@@ -60,7 +62,7 @@ impl HardwareRtStatus {
         }
         if active == Some(Visualization::RtCompare) {
             2
-        } else if settings.is_some_and(|s| s.hardware_ray_tracing) {
+        } else if self.epic || settings.is_some_and(|s| s.hardware_ray_tracing) {
             1
         } else {
             0
@@ -144,9 +146,12 @@ fn sync_raytracing_meshes(
         (With<MeshMaterial3d<StandardMaterial>>, Without<PatinaRtProxy>),
     >,
     proxies: Query<(Entity, Has<RaytracingMesh3d>), With<PatinaRtProxy>>,
+    cameras: Query<&super::settings::Patina>,
 ) {
     let supported = device.is_some_and(|d| d.features().contains(SolariPlugins::required_wgpu_features()));
-    let wanted = settings.hardware_ray_tracing || active.0 == Some(Visualization::RtCompare);
+    let epic = cameras.iter().any(|p| p.quality == super::settings::PatinaQuality::Epic);
+    let wanted = settings.hardware_ray_tracing || epic || active.0 == Some(Visualization::RtCompare);
+    status.epic = epic;
     status.supported = supported;
     status.wanted = wanted;
     let Some(material) = material else { return };
@@ -235,10 +240,13 @@ mod tests {
     fn one_decision_for_the_whole_view() {
         let on = PatinaSettings { hardware_ray_tracing: true, ..default() };
         let off = PatinaSettings::default();
-        let ready = HardwareRtStatus { supported: true, wanted: true, meshes: 10, pending: 0 };
+        let ready = HardwareRtStatus { supported: true, wanted: true, epic: false, meshes: 10, pending: 0 };
         assert_eq!(ready.mode(Some(&on), None), 1);
         assert_eq!(ready.mode(Some(&off), None), 0);
         assert_eq!(ready.mode(Some(&off), Some(Visualization::RtCompare)), 2);
+        // Una camera Epic lo accende anche senza l'impostazione.
+        let epic = HardwareRtStatus { epic: true, ..ready.clone() };
+        assert_eq!(epic.mode(Some(&off), None), 1);
         // Senza GPU adatta, o con mesh ancora da preparare: distance field.
         let unsupported = HardwareRtStatus { supported: false, ..ready.clone() };
         assert_eq!(unsupported.mode(Some(&on), None), 0);
