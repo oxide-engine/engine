@@ -45,6 +45,43 @@ impl Default for ImportOptions {
     }
 }
 
+impl ImportOptions {
+    /// Le opzioni scritte in `oxide.toml` (`[import] quality`).
+    pub fn for_project(project: &Project) -> anyhow::Result<Self> {
+        let quality = match project.config.import.quality.as_deref() {
+            Some(name) => parse_quality(name)?,
+            None => ctt::Quality::Basic,
+        };
+        Ok(Self { quality, force: false })
+    }
+}
+
+/// Nomi delle qualità di compressione, dalla più veloce alla migliore.
+pub const QUALITY_NAMES: [&str; 6] = ["ultrafast", "veryfast", "fast", "basic", "slow", "veryslow"];
+
+pub fn parse_quality(name: &str) -> anyhow::Result<ctt::Quality> {
+    Ok(match name {
+        "ultrafast" => ctt::Quality::UltraFast,
+        "veryfast" => ctt::Quality::VeryFast,
+        "fast" => ctt::Quality::Fast,
+        "basic" => ctt::Quality::Basic,
+        "slow" => ctt::Quality::Slow,
+        "veryslow" => ctt::Quality::VerySlow,
+        other => bail!("qualità sconosciuta {other:?}: una fra {}", QUALITY_NAMES.join(", ")),
+    })
+}
+
+/// I percorsi logici il cui processato è cambiato fra due manifest (nuovi o
+/// con un blob diverso): quelli da ricaricare nel gioco.
+pub fn changed_paths(before: &Manifest, after: &Manifest) -> Vec<String> {
+    after
+        .entries
+        .iter()
+        .filter(|(path, entry)| before.entries.get(*path).is_none_or(|old| old.blob != entry.blob))
+        .map(|(path, _)| path.clone())
+        .collect()
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct ImportReport {
     pub textures_processed: usize,
@@ -160,8 +197,14 @@ pub fn import(
     // 3. glTF riscritti e i loro buffer.
     for (record, mut doc) in documents {
         report.lights_removed += rewrite_gltf(&mut doc);
-        let budget = project.config.import.max_point_lights.unwrap_or(DEFAULT_POINT_LIGHT_BUDGET);
-        if let Some(merge) = crate::lights::merge_point_lights(&mut doc, budget as usize, MIN_LUX) {
+        let settings = record.gltf.clone().unwrap_or_default();
+        let budget = settings
+            .max_point_lights
+            .or(project.config.import.max_point_lights)
+            .unwrap_or(DEFAULT_POINT_LIGHT_BUDGET);
+        if settings.merge_point_lights != Some(false)
+            && let Some(merge) = crate::lights::merge_point_lights(&mut doc, budget as usize, MIN_LUX)
+        {
             report.lights_merged.push((record.path.clone(), merge));
         }
         let json = serde_json::to_vec(&doc)?;

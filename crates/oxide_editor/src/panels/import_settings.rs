@@ -1,0 +1,360 @@
+//! Import Settings: le impostazioni d'import dell'asset selezionato nel
+//! Content Browser, quelle che `oxide_import` supporta.
+//!
+//! - Texture: ruolo (che decide BC7 sRGB, BC7 con alpha, BC5 per le normal,
+//!   BC7 lineare) e lato massimo.
+//! - glTF: accorpamento delle luci puntiformi e il loro budget.
+//! - Progetto (`oxide.toml`): qualità della compressione, lato massimo delle
+//!   texture, budget delle luci.
+//!
+//! Le impostazioni dell'asset vanno nel suo `.oxmeta`; ogni modifica fa
+//! partire un reimport, e Reimport rifà i processati anche se la cache è valida.
+
+use super::{PanelKind, bounds_tracker, panel_presentation};
+use crate::i18n::{tr, trf};
+use crate::log::Level;
+use crate::project::{self, OpenProject, ProjectState};
+use crate::session::Session;
+use crate::ui;
+use gpui::{AnyElement, App, Context, FocusHandle, Render, SharedString, Window, div, img, prelude::*, px, rgb};
+use gpui::ObjectFit;
+use gpui_component::dock::BasePanel;
+use oxide_import::import::{DEFAULT_POINT_LIGHT_BUDGET, QUALITY_NAMES};
+use oxide_project::{AssetKind, AssetMeta, AssetRecord, GltfSettings, TextureRole, TextureSettings};
+
+pub struct ImportSettingsPanel {
+    focus: FocusHandle,
+}
+
+const SIZES: [u32; 5] = [256, 512, 1024, 2048, 4096];
+const BUDGETS: [u32; 5] = [16, 64, 128, 256, 1024];
+
+impl ImportSettingsPanel {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let state = ProjectState::global(cx);
+        cx.observe(&state, |_, _, cx| cx.notify()).detach();
+        Self { focus: cx.focus_handle() }
+    }
+}
+
+fn section(title: SharedString) -> impl IntoElement {
+    div()
+        .px_3()
+        .pt_3()
+        .pb_1()
+        .text_xs()
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .text_color(rgb(ui::TEXT_DIM))
+        .child(title.to_uppercase())
+}
+
+fn row(label: SharedString, control: impl IntoElement) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_3()
+        .py(px(3.))
+        .child(div().w(px(130.)).flex_shrink_0().text_sm().text_color(rgb(ui::TEXT_DIM)).child(label))
+        .child(div().flex().flex_wrap().gap_1().flex_1().child(control))
+}
+
+fn info(label: SharedString, value: String) -> impl IntoElement {
+    row(label, div().text_sm().child(value))
+}
+
+/// Cambia l'`.oxmeta` dell'asset e reimporta; un errore finisce nell'Output Log.
+fn change_meta(path: String, change: impl FnOnce(&mut AssetMeta) + 'static, cx: &mut App) {
+    let state = ProjectState::global(cx);
+    let result = state.update(cx, |state, cx| state.update_settings(&path, change, cx));
+    if let Err(err) = result {
+        Session::global(cx).update(cx, |session, cx| {
+            session.log.editor(Level::Error, trf("Cannot change the import settings: {error}", &[("error", &format!("{err:#}"))]));
+            cx.notify();
+        });
+    }
+}
+
+fn change_project(change: impl FnOnce(&mut oxide_project::project::ImportSection) + 'static, cx: &mut App) {
+    let state = ProjectState::global(cx);
+    if let Err(err) = state.update(cx, |state, cx| state.update_project_import(change, cx)) {
+        Session::global(cx).update(cx, |session, cx| {
+            session.log.editor(Level::Error, format!("{err:#}"));
+            cx.notify();
+        });
+    }
+}
+
+fn mib(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 {
+        format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0))
+    } else {
+        format!("{:.1} KiB", bytes as f64 / 1024.0)
+    }
+}
+
+fn texture_settings(open: &OpenProject, record: &AssetRecord) -> AnyElement {
+    let settings = record.texture.clone().unwrap_or_default();
+    let detected = open.roles.get(&record.guid).copied();
+    let project_max = open.project.config.import.max_texture_size;
+    let path = record.path.clone();
+
+    let mut roles = div().flex().flex_wrap().gap_1();
+    let auto_label = match detected {
+        Some(role) => trf("Auto: {role}", &[("role", &tr(role.label()))]),
+        None => tr("Auto: unused (not imported)").to_string(),
+    };
+    {
+        let path = path.clone();
+        roles = roles.child(ui::tool_button("role-auto", auto_label, settings.role.is_none(), move |_, _, cx| {
+            change_meta(path.clone(), |meta| meta.texture.get_or_insert_with(TextureSettings::default).role = None, cx)
+        }));
+    }
+    for role in TextureRole::ALL {
+        let path = path.clone();
+        roles = roles.child(ui::tool_button(
+            SharedString::from(format!("role-{}", role.key())),
+            tr(role.label()),
+            settings.role == Some(role),
+            move |_, _, cx| change_meta(path.clone(), move |meta| meta.texture.get_or_insert_with(TextureSettings::default).role = Some(role), cx),
+        ));
+    }
+
+    let mut sizes = div().flex().flex_wrap().gap_1();
+    {
+        let path = path.clone();
+        let label = match project_max {
+            Some(max) => trf("Project ({max})", &[("max", &max)]),
+            None => tr("Project (source size)").to_string(),
+        };
+        sizes = sizes.child(ui::tool_button("size-project", label, settings.max_size.is_none(), move |_, _, cx| {
+            change_meta(path.clone(), |meta| meta.texture.get_or_insert_with(TextureSettings::default).max_size = None, cx)
+        }));
+    }
+    for size in SIZES {
+        let path = path.clone();
+        sizes = sizes.child(ui::tool_button(
+            SharedString::from(format!("size-{size}")),
+            size.to_string(),
+            settings.max_size == Some(size),
+            move |_, _, cx| change_meta(path.clone(), move |meta| meta.texture.get_or_insert_with(TextureSettings::default).max_size = Some(size), cx),
+        ));
+    }
+    div()
+        .flex()
+        .flex_col()
+        .child(section(tr("Texture Compression")))
+        .child(row(tr("Role"), roles))
+        .child(row(tr("Max size"), sizes))
+        .child(
+            div()
+                .px_3()
+                .text_xs()
+                .text_color(rgb(ui::TEXT_DIM))
+                .child(tr("KTX2 with mipmaps and zstd. Color: BC7 sRGB · Normal: BC5 · Linear: BC7.")),
+        )
+        .into_any_element()
+}
+
+fn gltf_settings(open: &OpenProject, record: &AssetRecord) -> AnyElement {
+    let settings = record.gltf.clone().unwrap_or_default();
+    let project_budget = open.project.config.import.max_point_lights.unwrap_or(DEFAULT_POINT_LIGHT_BUDGET);
+    let path = record.path.clone();
+    let merged = open
+        .last_import
+        .as_ref()
+        .and_then(|last| last.lights_merged.iter().find(|(merged, _)| *merged == record.path))
+        .map(|(_, merge)| merge.clone());
+
+    let mut merge = div().flex().gap_1();
+    for (id, label, value) in [("merge-default", "Default (on)", None), ("merge-on", "On", Some(true)), ("merge-off", "Off", Some(false))] {
+        let path = path.clone();
+        merge = merge.child(ui::tool_button(id, tr(label), settings.merge_point_lights == value, move |_, _, cx| {
+            change_meta(path.clone(), move |meta| meta.gltf.get_or_insert_with(GltfSettings::default).merge_point_lights = value, cx)
+        }));
+    }
+    let mut budgets = div().flex().flex_wrap().gap_1();
+    {
+        let path = path.clone();
+        budgets = budgets.child(ui::tool_button(
+            "budget-project",
+            trf("Project ({budget})", &[("budget", &project_budget)]),
+            settings.max_point_lights.is_none(),
+            move |_, _, cx| change_meta(path.clone(), |meta| meta.gltf.get_or_insert_with(GltfSettings::default).max_point_lights = None, cx),
+        ));
+    }
+    for budget in BUDGETS {
+        let path = path.clone();
+        budgets = budgets.child(ui::tool_button(
+            SharedString::from(format!("budget-{budget}")),
+            budget.to_string(),
+            settings.max_point_lights == Some(budget),
+            move |_, _, cx| change_meta(path.clone(), move |meta| meta.gltf.get_or_insert_with(GltfSettings::default).max_point_lights = Some(budget), cx),
+        ));
+    }
+    div()
+        .flex()
+        .flex_col()
+        .child(section(tr("Point Light Clustering")))
+        .child(row(tr("Merge point lights"), merge))
+        .child(row(tr("Light budget"), budgets))
+        .child(div().px_3().text_xs().text_color(rgb(ui::TEXT_DIM)).child(match merged {
+            Some(merge) => trf("Last import: {before} point lights merged into {after} (cells of {cell} m)", &[
+                ("before", &merge.before),
+                ("after", &merge.after),
+                ("cell", &merge.cell),
+            ]),
+            None => tr("Last import: within the budget, no lights merged.").to_string(),
+        }))
+        .into_any_element()
+}
+
+fn project_settings(open: &OpenProject) -> AnyElement {
+    let import = &open.project.config.import;
+    let quality = import.quality.clone().unwrap_or_else(|| "basic".to_owned());
+    let mut qualities = div().flex().flex_wrap().gap_1();
+    for name in QUALITY_NAMES {
+        qualities = qualities.child(ui::tool_button(SharedString::from(format!("quality-{name}")), name, quality == name, move |_, _, cx| {
+            change_project(move |import| import.quality = Some(name.to_owned()), cx)
+        }));
+    }
+    let mut sizes = div().flex().flex_wrap().gap_1();
+    sizes = sizes.child(ui::tool_button("project-size-none", tr("Source"), import.max_texture_size.is_none(), |_, _, cx| {
+        change_project(|import| import.max_texture_size = None, cx)
+    }));
+    for size in [1024u32, 2048, 4096] {
+        sizes = sizes.child(ui::tool_button(
+            SharedString::from(format!("project-size-{size}")),
+            size.to_string(),
+            import.max_texture_size == Some(size),
+            move |_, _, cx| change_project(move |import| import.max_texture_size = Some(size), cx),
+        ));
+    }
+    let budget = import.max_point_lights.unwrap_or(DEFAULT_POINT_LIGHT_BUDGET);
+    let mut budgets = div().flex().flex_wrap().gap_1();
+    for value in BUDGETS {
+        budgets = budgets.child(ui::tool_button(
+            SharedString::from(format!("project-budget-{value}")),
+            value.to_string(),
+            budget == value,
+            move |_, _, cx| change_project(move |import| import.max_point_lights = Some(value), cx),
+        ));
+    }
+    div()
+        .flex()
+        .flex_col()
+        .child(section(tr("Project Import Settings (oxide.toml)")))
+        .child(row(tr("BCn quality"), qualities))
+        .child(row(tr("Max texture size"), sizes))
+        .child(row(tr("Point light budget"), budgets))
+        .into_any_element()
+}
+
+panel_presentation!(ImportSettingsPanel, PanelKind::ImportSettings);
+
+impl BasePanel for ImportSettingsPanel {
+    fn panel_name(&self) -> &'static str {
+        PanelKind::ImportSettings.name()
+    }
+}
+
+impl Render for ImportSettingsPanel {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let state = ProjectState::global(cx);
+        let selected = state.read(cx).selected.clone();
+        let thumbnail = selected.as_deref().and_then(|path| state.update(cx, |state, _| state.thumbnail(path)));
+        let s = state.read(cx);
+        let busy = s.busy.clone();
+        let mut body = div().id("import-settings-body").flex_1().min_h(px(0.)).overflow_y_scroll().flex().flex_col().pb_3();
+
+        match (&s.current, selected.as_deref().and_then(|path| s.current.as_ref()?.record(path))) {
+            (None, _) => {
+                body = body.child(div().p_3().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("No project open.")));
+            }
+            (Some(open), None) => {
+                body = body
+                    .child(div().p_3().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("Select an asset in the Content Browser.")))
+                    .child(project_settings(open));
+            }
+            (Some(open), Some(record)) => {
+                let outputs = open.outputs(record);
+                let used_by = open.used_by(record);
+                let uses: Vec<String> =
+                    record.dependencies.iter().filter_map(|guid| open.db.get(*guid).map(|dep| dep.path.clone())).collect();
+                let path = record.path.clone();
+                body = body
+                    .child(
+                        div()
+                            .flex()
+                            .gap_3()
+                            .p_3()
+                            .children(thumbnail.map(|file| img(file).size(px(96.)).object_fit(ObjectFit::Contain)))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .min_w(px(0.))
+                                    .child(div().text_base().child(project::file_name(&record.path).to_owned()))
+                                    .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr(project::kind_label(record.kind))))
+                                    .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(format!("Content/{}", record.path))),
+                            ),
+                    )
+                    .child(info(tr("Size"), mib(record.size)))
+                    .child(info(tr("GUID"), record.guid.to_string()))
+                    .child(info(
+                        tr("Imported as"),
+                        if outputs.is_empty() {
+                            tr("not imported (no glTF uses it)").to_string()
+                        } else {
+                            outputs.iter().map(|(logical, size)| format!("{logical} ({})", mib(*size))).collect::<Vec<_>>().join(", ")
+                        },
+                    ))
+                    .when(!uses.is_empty(), |body| body.child(info(tr("Uses"), trf("{count} assets", &[("count", &uses.len())]))))
+                    .when(!used_by.is_empty(), |body| body.child(info(tr("Used by"), used_by.join(", "))))
+                    .when(!record.missing.is_empty(), |body| {
+                        body.child(row(tr("Missing"), div().text_sm().text_color(rgb(ui::ERROR)).child(record.missing.join(", "))))
+                    })
+                    .child(match record.kind {
+                        AssetKind::Texture => texture_settings(open, record),
+                        AssetKind::Gltf => gltf_settings(open, record),
+                        AssetKind::HdrTexture | AssetKind::Buffer => div()
+                            .px_3()
+                            .pt_3()
+                            .text_sm()
+                            .text_color(rgb(ui::TEXT_DIM))
+                            .child(tr("No import settings: this asset is copied as it is."))
+                            .into_any_element(),
+                    })
+                    .child(
+                        div().flex().gap_2().px_3().pt_3().child(
+                            ui::tool_button("reimport", tr("⟳ Reimport"), false, move |_, _, cx| {
+                                let path = path.clone();
+                                ProjectState::global(cx).update(cx, |state, cx| state.reimport(vec![path], cx));
+                            })
+                            .when(busy.is_some(), |this| this.opacity(0.5)),
+                        ),
+                    )
+                    .child(project_settings(open));
+            }
+        }
+
+        div()
+            .track_focus(&self.focus)
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(rgb(ui::PANEL_BG))
+            .text_color(rgb(ui::TEXT))
+            .child(bounds_tracker(PanelKind::ImportSettings))
+            .children(busy.map(|(reason, started)| {
+                div()
+                    .px_3()
+                    .py_1()
+                    .text_xs()
+                    .bg(rgb(0x3a3220))
+                    .text_color(rgb(ui::WARN))
+                    .child(trf("Importing ({reason})… {seconds} s", &[("reason", &reason), ("seconds", &started.elapsed().as_secs())]))
+            }))
+            .child(body)
+    }
+}

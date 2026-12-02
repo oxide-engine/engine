@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 pub mod devloop;
 pub mod editing;
 pub mod editor_control;
+pub mod gameplay;
 
 /// Va incrementato a ogni modifica incompatibile dei messaggi.
 ///
@@ -16,7 +17,9 @@ pub mod editor_control;
 ///   viewport, picking, selezione, gizmo, simulazione e scene.
 /// - 3: Play-In-Editor, selezione multipla, operazioni sulle entità
 ///   ([`editing`]), snapping, modi di vista, statistiche.
-pub const PROTOCOL_VERSION: u32 = 3;
+/// - 4: asset del progetto: istanze di glTF trascinate dal Content Browser
+///   (`oxide.asset.spawn`) e ricarica dopo un reimport (`oxide.asset.reload`).
+pub const PROTOCOL_VERSION: u32 = 4;
 
 /// Porta BRP (HTTP su localhost) usata quando l'editor non ne indica una.
 pub const DEFAULT_BRP_PORT: u16 = 15702;

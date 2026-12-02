@@ -27,7 +27,7 @@ use bevy::light::CascadeShadowConfigBuilder;
 use bevy::prelude::*;
 use bevy::window::{PresentMode, PrimaryWindow};
 use oxide_runtime::OxidePlugins;
-use oxide_runtime::assets::ProjectAssetsPlugin;
+use oxide_runtime::assets::{ProjectAssetsPlugin, use_project_assets};
 
 const MAIN: &str = "main_sponza/NewSponza_Main_glTF_003.gltf";
 const CURTAINS: &str = "pkg_a_curtains/NewSponza_Curtains_glTF.gltf";
@@ -62,7 +62,7 @@ fn main() -> AppExit {
     let bench = args.iter().any(|a| a == "--bench");
 
     App::new()
-        .add_plugins(OxidePlugins::new("Oxide Sponza").build().add_before::<AssetPlugin>(assets))
+        .add_plugins(use_project_assets(OxidePlugins::new("Oxide Sponza").build(), Some(assets)))
         .insert_resource(GlobalAmbientLight { brightness: 400.0, ..default() })
         .register_type::<ActiveVariant>()
         .insert_resource(ActiveVariant(initial as u32 + 1))

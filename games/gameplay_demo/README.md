@@ -1,13 +1,20 @@
 # Gameplay Demo
 
-Raccogli le 8 monete dell'arena senza farti toccare dai nemici rossi: pattugliano
-avanti e indietro e ti inseguono se ti avvicini. Con tutte le monete vinci, se ti
-prendono perdi; in entrambi i casi R (o A sul gamepad) fa ripartire la partita.
+Raccogli le 8 monete dell'arena in 150 secondi senza farti prendere dalle
+guardie rosse (macchina a stati: pattuglia, inseguimento, ritorno) né dal
+cacciatore viola, che gira l'arena sulla navmesh con un behavior tree e ti
+insegue quando ti vede. Hai 3 vite; dopo una cattura rinasci al centro,
+invulnerabile per 2,5 s. Usa tutto il gameplay framework di Oxide (vedi
+`docs/gameplay-framework.md`); l'interfaccia è in inglese.
 
 | Azione | Tastiera | Gamepad |
 |---|---|---|
 | Muoversi | WASD o frecce | levetta sinistra o croce |
-| Nuova partita | R o Invio | A (South) o Start |
+| Saltare | Spazio (rimappabile dal menu di pausa) | A (South) |
+| Pausa | Esc | Start |
+| Nuova partita | R | Select |
+| Conferma / indietro nei menu | Invio, Spazio / Esc | A / B |
+| Salvataggio / caricamento rapido | F5 / F9 | |
 
 ## Sviluppo
 
@@ -22,33 +29,34 @@ cargo run -p gameplay_demo
 Con `oxide-dev run` ogni salvataggio ricompila e riavvia il gioco: posizioni,
 monete raccolte, punteggio e stato della partita restano (vedi `docs/gameplay.md`).
 
-Nell'editor:
+Nell'editor (il percorso del gioco va dato assoluto: quello relativo l'editor non lo trova):
 
 ```powershell
-.\target\debug\oxide.exe editor launch --game target\debug\gameplay_demo.exe
+.\target\debug\oxide.exe editor launch --game "$PWD\target\debug\gameplay_demo.exe"
 ```
 
 ## Struttura
 
-- `src/game.rs`: regole (movimento, collisioni con arena e pilastri, monete,
-  nemici, vittoria e sconfitta), con i test che girano senza finestra
-  (`cargo test -p gameplay_demo`).
+- `src/game.rs`: regole (movimento e salto, monete, guardie, vite, nuova
+  partita), con i test che girano senza finestra (`cargo test -p gameplay_demo`).
+- `src/hunter.rs`: il cacciatore (navmesh, behavior tree, vista con raycast).
 - `src/level.rs`: entità del livello e camera che segue il giocatore.
-- `src/input.rs`: tastiera, gamepad e input simulato.
-- `src/ui.rs`: punteggio e messaggi.
+- `src/input.rs`: azioni e contesti di input.
+- `src/ui.rs`: HUD e menu.
+- `Content/ai/hunter.bt.ron`, `Content/ai/guard.fsm.ron`: l'AI in RON.
 
-Componenti (`Player`, `Coin`, `Enemy`, `Obstacle`, `Spinner`, `FollowCamera`) e
-risorse (`Score`, `GamePhase`, `ScriptedInput`) sono `Reflect`: compaiono
-nell'inspector dell'editor e si leggono e scrivono via BRP.
+Componenti e risorse sono `Reflect`: compaiono nell'inspector dell'editor, si
+salvano e si leggono e scrivono via BRP.
 
-**Input simulato.** La risorsa `ScriptedInput` si somma a tastiera e gamepad, così
-il gioco si pilota da fuori senza toccare la finestra:
+**Input simulato.** I metodi BRP del framework pilotano il gioco da fuori:
 
 ```json
-{"jsonrpc": "2.0", "id": 1, "method": "world.insert_resources",
- "params": {"resource": "gameplay_demo::game::ScriptedInput",
-            "value": {"movement": [-1.0, 0.0], "restart": false}}}
+{"jsonrpc": "2.0", "id": 1, "method": "oxide.gameplay.state", "params": {"command": "start"}}
+{"jsonrpc": "2.0", "id": 2, "method": "oxide.input.inject", "params": {"action": "move", "value": [-1.0, 0.0]}}
 ```
+
+Salvataggi e binding stanno in `%LOCALAPPDATA%\Gameplay Demo\` (`saves\`,
+`input.ron`).
 
 ## Packaging
 

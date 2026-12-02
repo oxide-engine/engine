@@ -7778,6 +7778,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "oxide_build",
+ "oxide_devloop",
  "oxide_import",
  "oxide_project",
  "oxide_protocol",
@@ -7791,6 +7792,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "notify",
+ "oxide_project",
  "oxide_protocol",
  "serde",
  "serde_json",
@@ -7807,6 +7809,11 @@ dependencies = [
  "gpui-component",
  "gpui-pre",
  "gpui-pre-platform",
+ "image",
+ "notify",
+ "oxide_devloop",
+ "oxide_import",
+ "oxide_project",
  "oxide_protocol",
  "png 0.17.16",
  "raw-window-handle",
@@ -7815,6 +7822,19 @@ dependencies = [
  "tiny_http",
  "ureq",
  "windows 0.61.3",
+]
+
+[[package]]
+name = "oxide_gameplay"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "oxide_physics",
+ "oxide_protocol",
+ "oxide_remote",
+ "ron",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -7885,6 +7905,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bevy",
+ "oxide_gameplay",
  "oxide_physics",
  "oxide_project",
  "oxide_protocol",

@@ -1,0 +1,262 @@
+//! Istanze di asset del progetto nella scena.
+//!
+//! Un glTF trascinato dal Content Browser diventa un'entità con
+//! [`AssetInstance`]: un componente di soli dati (il percorso logico), come
+//! [`crate::primitives::Shape`]. Un sistema ne ricava il `WorldAssetRoot` che
+//! fa comparire la scena del glTF. Così l'istanza si salva nelle scene, si
+//! copia, si duplica e torna indietro con l'annulla come ogni altra entità.
+//!
+//! Le entità create dalla scena del glTF sono marcate [`AssetPart`]: non
+//! entrano nelle scene salvate (le ricrea l'istanza), l'Outliner non le
+//! mostra e un click su una di loro seleziona l'istanza.
+//!
+//! Dopo un reimport l'editor chiama `oxide.asset.reload`: il manifest dei
+//! processati si rilegge e gli asset cambiati si ricaricano; Bevy rigenera da
+//! solo le istanze delle scene modificate.
+
+use crate::assets::ProjectAssets;
+use bevy::gltf::GltfAssetLabel;
+use bevy::picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings, RayCastVisibility};
+use bevy::prelude::*;
+use bevy::remote::BrpResult;
+use bevy::window::PrimaryWindow;
+use bevy::world_serialization::{WorldAssetRoot, WorldInstanceReady};
+use oxide_protocol::editing::{EntityId, ReloadAssets, ReloadedAssets, SpawnAsset, methods};
+use oxide_remote::editor::{EditorCamera, EditorState};
+use oxide_remote::{AssetPart, EditorOnly, OxideRemotePlugin, internal_error, invalid_params, parse_params};
+use serde_json::Value;
+
+/// Un asset del progetto messo nella scena. Per ora i glTF (la loro prima scena).
+#[derive(Component, Reflect, Clone, Debug, Default, PartialEq)]
+#[reflect(Component, Default)]
+pub struct AssetInstance {
+    /// Percorso logico in `Content`, per esempio `props/sedia.gltf`.
+    pub path: String,
+}
+
+/// Distanza dalla camera dell'editor quando il punto di rilascio non tocca nulla.
+const FALLBACK_DISTANCE: f32 = 5.0;
+
+pub(crate) fn plugin(app: &mut App) {
+    app.add_systems(PostUpdate, instantiate).add_observer(mark_parts);
+}
+
+pub(crate) fn register(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
+    plugin
+        .with_method(methods::ASSET_SPAWN, spawn_method)
+        .with_method(methods::ASSET_RELOAD, reload_method)
+}
+
+/// `true` per i file che si possono istanziare.
+pub fn is_instantiable(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    lower.ends_with(".gltf") || lower.ends_with(".glb")
+}
+
+fn instantiate(
+    mut commands: Commands,
+    server: Res<AssetServer>,
+    assets: Option<Res<ProjectAssets>>,
+    instances: Query<(Entity, &AssetInstance), Changed<AssetInstance>>,
+) {
+    for (entity, instance) in &instances {
+        if !is_instantiable(&instance.path) {
+            warn!("asset instance {}: only glTF scenes can be placed", instance.path);
+            continue;
+        }
+        let path = assets.as_ref().map_or_else(|| instance.path.clone(), |assets| assets.versioned(&instance.path));
+        let handle = server.load(GltfAssetLabel::Scene(0).from_asset(path));
+        commands.entity(entity).insert(WorldAssetRoot(handle));
+    }
+}
+
+/// La scena del glTF è comparsa (anche di nuovo, dopo una ricarica): i suoi
+/// nodi diventano pezzi dell'istanza.
+fn mark_parts(
+    ready: On<WorldInstanceReady>,
+    instances: Query<(), With<AssetInstance>>,
+    children: Query<&Children>,
+    mut commands: Commands,
+) {
+    let instance = ready.entity;
+    if instances.get(instance).is_err() {
+        return;
+    }
+    for part in children.iter_descendants(instance) {
+        commands.entity(part).insert(AssetPart { instance });
+    }
+}
+
+fn spawn_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let request: SpawnAsset = parse_params(params)?;
+    let entity = spawn(world, &request).map_err(invalid_params)?;
+    serde_json::to_value(EntityId { entity: entity.to_bits() }).map_err(|err| internal_error(err.to_string()))
+}
+
+/// Crea l'istanza: nel punto indicato, dove il raggio dal punto del viewport
+/// incontra la scena (o il piano a quota 0), o davanti alla camera.
+pub fn spawn(world: &mut World, request: &SpawnAsset) -> Result<Entity, String> {
+    if !is_instantiable(&request.path) {
+        return Err(format!("{}: only glTF scenes can be placed in the level", request.path));
+    }
+    if let Some(assets) = world.get_resource::<ProjectAssets>()
+        && !assets.contains(&request.path)
+    {
+        return Err(format!("{} is not among the imported assets of the project", request.path));
+    }
+    let position = match (request.position, request.viewport) {
+        (Some(position), _) => Vec3::from_array(position),
+        (None, viewport) => world
+            .run_system_cached_with(drop_point, viewport.map(Vec2::from_array))
+            .map_err(|err| err.to_string())?,
+    };
+    let snap = world.get_resource::<EditorState>().and_then(|state| state.snap.translate);
+    let position = match snap {
+        Some(step) if step > 0.0 => (position / step).round() * step,
+        _ => position,
+    };
+    let name = request.name.clone().unwrap_or_else(|| file_stem(&request.path));
+    let entity = world
+        .spawn((
+            Name::new(name),
+            Transform::from_translation(position),
+            Visibility::default(),
+            AssetInstance { path: request.path.clone() },
+        ))
+        .id();
+    info!("placed {} at {position}", request.path);
+    Ok(entity)
+}
+
+/// Il punto del mondo sotto `viewport` (0..1 nella finestra del gioco).
+fn drop_point(
+    In(viewport): In<Option<Vec2>>,
+    mut ray_cast: MeshRayCast,
+    camera: Query<(&Camera, &GlobalTransform), With<EditorCamera>>,
+    window: Query<&Window, With<PrimaryWindow>>,
+    editor_only: Query<(), With<EditorOnly>>,
+) -> Vec3 {
+    let Ok((camera, camera_transform)) = camera.single() else {
+        return Vec3::ZERO;
+    };
+    let in_front = camera_transform.translation() + camera_transform.forward().as_vec3() * FALLBACK_DISTANCE;
+    let (Some(viewport), Ok(window)) = (viewport, window.single()) else {
+        return in_front;
+    };
+    let logical = Vec2::new(viewport.x * window.width(), viewport.y * window.height());
+    let Ok(ray) = camera.viewport_to_world(camera_transform, logical) else {
+        return in_front;
+    };
+    // I gizmo e gli aiuti dell'editor non contano.
+    let filter = |entity: Entity| editor_only.get(entity).is_err();
+    let settings = MeshRayCastSettings::default()
+        .with_visibility(RayCastVisibility::VisibleInView)
+        .with_filter(&filter);
+    if let Some((_, hit)) = ray_cast.cast_ray(ray, &settings).first() {
+        return hit.point;
+    }
+    // Niente sotto il cursore: il piano a quota 0, se il raggio scende.
+    if ray.direction.y < -1e-4 {
+        let distance = -ray.origin.y / ray.direction.y;
+        if distance > 0.0 && distance < 500.0 {
+            return ray.origin + ray.direction.as_vec3() * distance;
+        }
+    }
+    ray.origin + ray.direction.as_vec3() * FALLBACK_DISTANCE
+}
+
+fn file_stem(path: &str) -> String {
+    let file = path.rsplit('/').next().unwrap_or(path);
+    file.rsplit_once('.').map_or(file, |(stem, _)| stem).to_owned()
+}
+
+fn reload_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let request: ReloadAssets = parse_params(params)?;
+    let manifest = match world.get_resource::<ProjectAssets>() {
+        Some(assets) => assets.reload_manifest().map_err(|err| internal_error(format!("{err:#}")))?,
+        None => false,
+    };
+    let server = world.resource::<AssetServer>().clone();
+    let mut reloaded = Vec::new();
+    // Le istanze dei glTF cambiati si rigenerano da una versione nuova.
+    let assets = world.get_resource::<ProjectAssets>().cloned();
+    let mut stale = Vec::new();
+    if let Some(assets) = &assets {
+        let mut instances = world.query::<(Entity, &AssetInstance)>();
+        for path in request.paths.iter().filter(|path| is_instantiable(path)) {
+            let users: Vec<Entity> =
+                instances.iter(world).filter(|(_, instance)| instance.path == *path).map(|(entity, _)| entity).collect();
+            if users.is_empty() {
+                continue;
+            }
+            assets.bump(path);
+            info!("asset reloaded: {path} ({} instances)", users.len());
+            stale.extend(users);
+            reloaded.push(path.clone());
+        }
+    }
+    if !stale.is_empty() {
+        let mut parts = world.query::<(Entity, &AssetPart)>();
+        let old: Vec<Entity> =
+            parts.iter(world).filter(|(_, part)| stale.contains(&part.instance)).map(|(entity, _)| entity).collect();
+        for part in old {
+            if let Ok(part) = world.get_entity_mut(part) {
+                part.despawn();
+            }
+        }
+        for instance in stale {
+            if let Ok(mut entity) = world.get_entity_mut(instance) {
+                entity.remove::<(WorldAssetRoot, bevy::world_serialization::WorldInstance)>();
+                if let Some(mut data) = entity.get_mut::<AssetInstance>() {
+                    data.set_changed();
+                }
+            }
+        }
+    }
+    for path in request.paths {
+        if reloaded.contains(&path) {
+            continue;
+        }
+        // `reload` agisce solo su ciò che è caricato, anche se è rimasto vivo
+        // solo un sotto-asset (la scena `#Scene0` di un glTF istanziato).
+        let root = bevy::asset::AssetPath::from(path.clone());
+        let loaded = !server.get_path_ids(root.clone()).is_empty()
+            || !server.get_path_ids(GltfAssetLabel::Scene(0).from_asset(root.clone())).is_empty();
+        server.reload(root);
+        if !loaded {
+            continue;
+        }
+        info!("asset reloaded: {path}");
+        reloaded.push(path);
+    }
+    serde_json::to_value(ReloadedAssets { reloaded, manifest }).map_err(|err| internal_error(err.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stems_and_kinds() {
+        assert_eq!(file_stem("props/sedia.gltf"), "sedia");
+        assert_eq!(file_stem("scena.glb"), "scena");
+        assert!(is_instantiable("a/B.GLTF"));
+        assert!(!is_instantiable("a/b.png"));
+    }
+
+    #[test]
+    fn instance_parts_stay_out_of_saved_scenes() {
+        let mut app = App::new();
+        app.add_plugins(TransformPlugin);
+        app.register_type::<AssetInstance>().register_type::<Name>().register_type::<AssetPart>();
+        let world = app.world_mut();
+        let root = world
+            .spawn((Name::new("Sedia"), Transform::default(), AssetInstance { path: "props/sedia.gltf".into() }))
+            .id();
+        world.spawn((Name::new("Mesh"), Transform::default(), ChildOf(root), AssetPart { instance: root }));
+        let (text, saved) = crate::scene::serialize(world).unwrap();
+        assert_eq!(saved.entities, 1, "{text}");
+        assert!(text.contains("props/sedia.gltf"));
+        assert!(!text.contains("Children"), "{text}");
+    }
+}

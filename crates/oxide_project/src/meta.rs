@@ -20,11 +20,14 @@ pub struct AssetMeta {
     /// glTF che la usano.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub texture: Option<TextureSettings>,
+    /// Sovrascritture per i glTF.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gltf: Option<GltfSettings>,
 }
 
 impl AssetMeta {
     pub fn new(guid: AssetGuid) -> Self {
-        Self { guid, texture: None }
+        Self { guid, texture: None, gltf: None }
     }
 
     pub fn sidecar_path(source: &Path) -> PathBuf {
@@ -44,6 +47,23 @@ impl AssetMeta {
         let text = toml::to_string(self)?;
         std::fs::write(path, text).with_context(|| format!("scrittura di {}", path.display()))
     }
+
+    /// Legge il sidecar di `source`, lo modifica e lo riscrive. Il sidecar
+    /// deve esistere: lo crea la scansione.
+    pub fn update(source: &Path, change: impl FnOnce(&mut AssetMeta)) -> anyhow::Result<AssetMeta> {
+        let path = Self::sidecar_path(source);
+        let mut meta = Self::read(&path)?;
+        change(&mut meta);
+        // Impostazioni vuote: il sidecar resta minimo, come appena creato.
+        if meta.texture.as_ref().is_some_and(TextureSettings::is_empty) {
+            meta.texture = None;
+        }
+        if meta.gltf.as_ref().is_some_and(GltfSettings::is_empty) {
+            meta.gltf = None;
+        }
+        meta.write(&path)?;
+        Ok(meta)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -53,6 +73,29 @@ pub struct TextureSettings {
     /// Lato massimo in pixel; prevale su `[import] max_texture_size`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_size: Option<u32>,
+}
+
+impl TextureSettings {
+    pub fn is_empty(&self) -> bool {
+        self.role.is_none() && self.max_size.is_none()
+    }
+}
+
+/// Impostazioni d'import di un glTF.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct GltfSettings {
+    /// `false` disattiva l'accorpamento delle luci puntiformi per questo file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_point_lights: Option<bool>,
+    /// Budget di luci puntiformi; prevale su `[import] max_point_lights`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_point_lights: Option<u32>,
+}
+
+impl GltfSettings {
+    pub fn is_empty(&self) -> bool {
+        self.merge_point_lights.is_none() && self.max_point_lights.is_none()
+    }
 }
 
 /// Come viene campionata una texture: decide formato BCn, spazio colore e alpha.
@@ -67,4 +110,58 @@ pub enum TextureRole {
     Normal,
     /// Dati lineari (roughness/metallic/occlusion): BC7 lineare.
     Linear,
+}
+
+impl TextureRole {
+    pub const ALL: [TextureRole; 4] = [Self::Color, Self::ColorAlpha, Self::Normal, Self::Linear];
+
+    /// Nome nei sidecar e nella riga di comando.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Color => "color",
+            Self::ColorAlpha => "color_alpha",
+            Self::Normal => "normal",
+            Self::Linear => "linear",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|role| role.key() == key)
+    }
+
+    /// Nome inglese per l'interfaccia.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Color => "Color (BC7 sRGB)",
+            Self::ColorAlpha => "Color + Alpha (BC7 sRGB)",
+            Self::Normal => "Normal Map (BC5)",
+            Self::Linear => "Linear Data (BC7)",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn update_drops_empty_settings() {
+        let dir = std::env::temp_dir().join(format!("oxide_meta_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("a.png");
+        AssetMeta::new(AssetGuid::new()).write(&AssetMeta::sidecar_path(&source)).unwrap();
+        let meta = AssetMeta::update(&source, |meta| {
+            meta.texture = Some(TextureSettings { role: Some(TextureRole::Normal), max_size: None });
+        })
+        .unwrap();
+        assert_eq!(meta.texture.unwrap().role, Some(TextureRole::Normal));
+        let meta = AssetMeta::update(&source, |meta| meta.texture = Some(TextureSettings::default())).unwrap();
+        assert!(meta.texture.is_none());
+        let text = std::fs::read_to_string(AssetMeta::sidecar_path(&source)).unwrap();
+        assert!(!text.contains("texture"));
+        for role in TextureRole::ALL {
+            assert_eq!(TextureRole::from_key(role.key()), Some(role));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

@@ -1,0 +1,19 @@
+// Macchina a stati delle guardie rosse (src/game.rs, `move_enemies`):
+// pattugliano avanti e indietro, inseguono quando ti vedono e, persa la
+// traccia per un secondo, tornano alla loro pattuglia.
+(
+    name: "guard",
+    initial: "Patrol",
+    states: [
+        (name: "Patrol", transitions: [
+            (to: "Chase", when: [(key: "sees_player", test: IsTrue)]),
+        ]),
+        (name: "Chase", transitions: [
+            (to: "Return", when: [(key: "sees_player", test: IsFalse)], after_secs: 1.0),
+        ]),
+        (name: "Return", transitions: [
+            (to: "Chase", when: [(key: "sees_player", test: IsTrue)]),
+            (to: "Patrol", when: [(key: "on_patrol", test: IsTrue)]),
+        ]),
+    ],
+)
