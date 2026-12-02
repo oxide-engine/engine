@@ -158,6 +158,7 @@ impl ContentBrowserPanel {
             .child(filter_button("filter-gltf", "glTF", Some(AssetKind::Gltf)))
             .child(filter_button("filter-texture", "Textures", Some(AssetKind::Texture)))
             .child(filter_button("filter-hdr", "HDR", Some(AssetKind::HdrTexture)))
+            .child(filter_button("filter-shader", "Shaders", Some(AssetKind::Shader)))
             .child(filter_button("filter-buffer", "Buffers", Some(AssetKind::Buffer)))
             .child(div().flex_1())
             .child(div().text_xs().text_color(rgb(if busy.is_some() { ui::WARN } else { ui::TEXT_DIM })).child(status))
@@ -357,6 +358,7 @@ fn kind_color(kind: AssetKind) -> u32 {
         AssetKind::Texture => 0xc0504d,
         AssetKind::HdrTexture => 0xd88a3a,
         AssetKind::Buffer => 0x7a7a7a,
+        AssetKind::Shader => 0x6fbf73,
     }
 }
 
@@ -366,6 +368,7 @@ fn kind_icon(kind: AssetKind, loading: bool) -> impl IntoElement {
         AssetKind::Gltf => "◆",
         AssetKind::Texture | AssetKind::HdrTexture => "▦",
         AssetKind::Buffer => "≣",
+        AssetKind::Shader => "ƒ",
     };
     div()
         .flex()

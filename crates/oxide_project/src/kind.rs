@@ -13,6 +13,9 @@ pub enum AssetKind {
     /// Immagine HDR (`.hdr`, `.exr`) o già pronta per la GPU (`.ktx2`, come
     /// le cubemap del bake delle probe): copiata così com'è.
     HdrTexture,
+    /// Shader WESL o WGSL (materiali custom): copiato così com'è, e ricaricato
+    /// a caldo dal gioco quando cambia.
+    Shader,
 }
 
 impl AssetKind {
@@ -24,6 +27,7 @@ impl AssetKind {
             "bin" => Self::Buffer,
             "png" | "jpg" | "jpeg" => Self::Texture,
             "hdr" | "exr" | "ktx2" => Self::HdrTexture,
+            "wesl" | "wgsl" => Self::Shader,
             _ => return None,
         })
     }
