@@ -16,6 +16,8 @@ mod readback;
 #[cfg(feature = "bevy")]
 mod asset;
 #[cfg(feature = "bevy")]
+mod material;
+#[cfg(feature = "bevy")]
 mod plugin;
 #[cfg(feature = "bevy")]
 mod render;
