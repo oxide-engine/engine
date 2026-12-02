@@ -6,6 +6,12 @@ import package::patina::shaders::sdf_scene::{
     trace_mesh_sdf, trace_global_sdf, MeshSdfHit, cull_slice, cull_cell, cull_info, cull_objects,
     sample_surface_cache, sdf_objects, cards, card_axes, cache_albedo, cache_depth,
 };
+import package::patina::shaders::radiance_cache_lookup::{
+    rc_params, rc_records, rc_atlas, radiance_cache_level, radiance_cache_probe, radiance_cache_probe_radiance,
+};
+import package::patina::shaders::radiance_cache_common::{
+    RC_FINAL_RES, RC_EMPTY, RC_GRID, RC_ATLAS_PROBES_X, RC_MAX_PROBES, rc_valid, rc_grid_position, rc_probe_center,
+};
 
 struct VisualizeParams {
     mode: u32,
@@ -55,6 +61,89 @@ const MODE_SCREEN_PROBES: u32 = 23u;
 const MODE_SCREEN_PROBE_RADIANCE: u32 = 24u;
 const MODE_REFLECTIONS: u32 = 25u;
 const MODE_REFLECTION_RAYS: u32 = 26u;
+const MODE_RADIANCE_CACHE: u32 = 27u;
+const MODE_RADIANCE_CACHE_ATLAS: u32 = 28u;
+
+// Radiance cache (F5): i probe come sfere con la loro radianza filtrata, o l'atlas.
+fn visualize_radiance_cache(mode: u32, pixel: vec2<i32>) -> vec3<f32> {
+    let size = vec2<f32>(textureDimensions(depth_buffer));
+    if mode == MODE_RADIANCE_CACHE_ATLAS {
+        // L'atlas intero nello schermo, proporzioni mantenute.
+        let atlas = vec2<f32>(textureDimensions(rc_atlas));
+        let scale = max(atlas.x / size.x, atlas.y / size.y);
+        let t = vec2<f32>(pixel) * scale;
+        if any(t >= atlas) {
+            return vec3(0.02);
+        }
+        let texel = vec2<u32>(t);
+        let slot = texel / RC_FINAL_RES;
+        let probe = slot.y * RC_ATLAS_PROBES_X + slot.x;
+        if probe >= RC_MAX_PROBES || !rc_valid(rc_records[probe]) {
+            return vec3(0.03);
+        }
+        if rc_records[probe].last_traced == 0u {
+            return vec3(0.25, 0.0, 0.0);
+        }
+        return show_lighting(textureLoad(rc_atlas, vec2<i32>(texel), 0).rgb);
+    }
+    // Sfondo: la scena attenuata, colorata dalla clipmap che la copre.
+    let origin = view.world_position;
+    let dir = camera_ray(pixel);
+    let depth = textureLoad(depth_buffer, pixel, 0);
+    var scene_t = 1e30;
+    var color = sky_pattern(pixel);
+    if depth > 0.0 {
+        let uv = (vec2<f32>(pixel) + 0.5) / size;
+        let w = view.world_from_clip * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0);
+        let p = w.xyz / w.w;
+        scene_t = distance(origin, p);
+        let level = radiance_cache_level(p);
+        let base = pow(unpack4x8unorm(textureLoad(gbuffer, pixel, 0).x).rgb, vec3(2.2)) * 0.25;
+        color = select(base, base + hue(u32(level)) * 0.2, level >= 0);
+    }
+    // Marcia lungo il raggio a passi di mezza cella: le sfere degli otto probe
+    // attorno a ogni punto (raggio 0,12 celle), la più vicina vince.
+    var best = scene_t;
+    var t = 0.05;
+    for (var i = 0u; i < 96u; i++) {
+        if t >= best {
+            break;
+        }
+        let q = origin + dir * t;
+        let level = radiance_cache_level(q);
+        if level < 0 {
+            break;
+        }
+        let clipmap = rc_params.clipmaps[u32(level)];
+        let radius = 0.12 * clipmap.w;
+        let base = vec3<i32>(floor(rc_grid_position(clipmap, q) - 0.5));
+        for (var k = 0u; k < 8u; k++) {
+            let c = base + vec3<i32>(i32(k & 1u), i32((k >> 1u) & 1u), i32(k >> 2u));
+            if any(c < vec3(0)) || any(c >= vec3(i32(RC_GRID))) {
+                continue;
+            }
+            let probe = radiance_cache_probe(vec3<u32>(c), u32(level));
+            if probe == RC_EMPTY {
+                continue;
+            }
+            let center = rc_probe_center(clipmap, vec3<u32>(c));
+            let oc = origin - center;
+            let b = dot(oc, dir);
+            let disc = b * b - (dot(oc, oc) - radius * radius);
+            if disc <= 0.0 {
+                continue;
+            }
+            let hit_t = -b - sqrt(disc);
+            if hit_t > 0.0 && hit_t < best {
+                best = hit_t;
+                let n = normalize(origin + dir * hit_t - center);
+                color = show_lighting(radiance_cache_probe_radiance(probe, n));
+            }
+        }
+        t += 0.5 * clipmap.w;
+    }
+    return color;
+}
 
 fn visualize_gather(mode: u32, pixel: vec2<i32>) -> vec3<f32> {
     let size = vec2<u32>(textureDimensions(depth_buffer));
@@ -366,6 +455,9 @@ fn visualize_surface_cache(mode: u32, pixel: vec2<i32>) -> vec3<f32> {
 }
 
 fn visualize_mode(mode: u32, pixel: vec2<i32>) -> vec3<f32> {
+    if mode >= MODE_RADIANCE_CACHE {
+        return visualize_radiance_cache(mode, pixel);
+    }
     if mode >= MODE_INDIRECT_DIFFUSE {
         return visualize_gather(mode, pixel);
     }
