@@ -97,6 +97,12 @@ pub struct ImportReport {
     pub texture_time: Duration,
     pub total_time: Duration,
     pub warnings: Vec<String>,
+    /// glTF convertiti in geometria virtualizzata (Facet) e presi dalla cache.
+    pub facet_processed: usize,
+    pub facet_cached: usize,
+    /// Triangoli sorgente delle primitive convertite in questo import.
+    pub facet_triangles: u64,
+    pub facet_time: Duration,
 }
 
 /// Impostazioni effettive di una texture: entrano nella chiave della cache.
@@ -225,6 +231,11 @@ pub fn import(
                 manifest.entries.insert(dep.path.clone(), entry);
             }
         }
+
+        if settings.virtual_geometry == Some(true) {
+            import_facet(project, db, record, &doc, options, &mut manifest, &mut report)
+                .with_context(|| format!("Facet: {}", record.path))?;
+        }
     }
 
     // 4. HDR: copiati.
@@ -237,6 +248,71 @@ pub fn import(
     manifest.write(&imported.join(MANIFEST_FILE))?;
     report.total_time = start.elapsed();
     Ok(report)
+}
+
+/// Geometria virtualizzata di un glTF: `<percorso>.facet` (gerarchia, tabelle,
+/// pagine radice) e `<percorso>.facet_pages` (pagine di streaming). La chiave
+/// dipende dal glTF sorgente, dai suoi buffer, dalla precisione e dalla
+/// versione della pipeline di Facet.
+fn import_facet(
+    project: &Project,
+    db: &AssetDatabase,
+    record: &AssetRecord,
+    doc: &Value,
+    options: &ImportOptions,
+    manifest: &mut Manifest,
+    report: &mut ImportReport,
+) -> anyhow::Result<()> {
+    let precision = project
+        .config
+        .import
+        .facet_position_precision
+        .unwrap_or(oxide_render::facet::core::encode::DEFAULT_POSITION_PRECISION);
+    let mut parts = vec![
+        "facet".to_owned(),
+        crate::facet::FACET_PIPELINE_VERSION.to_string(),
+        precision.to_string(),
+        record.hash.clone(),
+    ];
+    for dep in record.dependencies.iter().filter_map(|guid| db.get(*guid)) {
+        if dep.kind == AssetKind::Buffer {
+            parts.push(dep.hash.clone());
+        }
+    }
+    let key = cache_key(&parts.iter().map(String::as_str).collect::<Vec<_>>());
+    let imported = project.imported_dir();
+    let (meta_blob, pages_blob) = (format!("{key}.facet"), format!("{key}.facet_pages"));
+    let (meta_out, pages_out) = (imported.join(&meta_blob), imported.join(&pages_blob));
+    if options.force || !meta_out.is_file() || !pages_out.is_file() {
+        let start = Instant::now();
+        let content = project.content_dir();
+        let (file, stats) = crate::facet::convert(
+            doc,
+            &|uri| {
+                let path = gltf::resolve_uri(&record.path, uri);
+                std::fs::read(content.join(&path)).with_context(|| format!("buffer {path}"))
+            },
+            precision,
+        )?;
+        for skipped in &stats.skipped {
+            report.warnings.push(format!("{}: Facet salta {skipped}", record.path));
+        }
+        // Prima le pagine, poi il `.facet`: chi trova il `.facet` trova anche le pagine.
+        write_atomic(&pages_out, &file.streaming)?;
+        write_atomic(&meta_out, &file.write_meta())?;
+        report.facet_processed += 1;
+        report.facet_triangles += stats.triangles;
+        report.facet_time += start.elapsed();
+    } else {
+        report.facet_cached += 1;
+    }
+    for (blob, out, suffix) in [(meta_blob, meta_out, "facet"), (pages_blob, pages_out, "facet_pages")] {
+        let size = std::fs::metadata(&out)?.len();
+        manifest
+            .entries
+            .insert(format!("{}.{suffix}", record.path), ManifestEntry { source: record.guid, blob, size });
+    }
+    Ok(())
 }
 
 fn cache_key(parts: &[&str]) -> String {

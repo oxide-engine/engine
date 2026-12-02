@@ -6,6 +6,7 @@
 //! oxide import  [--project <cartella>] [--force] [--quality ultrafast|veryfast|fast|basic|slow|veryslow]
 //! oxide assets  [--project <cartella>] [--json]
 //! oxide deps <percorso in Content> [--project <cartella>]
+//! oxide facet <glTF in Content> [--project <cartella>]
 //! oxide pack    [--project <cartella>] [--out <file.oxpak>]
 //! oxide package [--project <cartella>] [--game <cartella o Cargo.toml>] [--no-zip]
 //! oxide editor  <metodo> [<json> | chiave=valore …]   (vedi `editor.rs`)
@@ -146,6 +147,19 @@ fn run() -> anyhow::Result<()> {
                 report.texture_time.as_secs_f64(),
                 report.total_time.as_secs_f64(),
             );
+            if report.facet_processed + report.facet_cached > 0 {
+                println!(
+                    "facet:  {} glTF convertiti ({:.1} M triangoli, {:.1} s), {} dalla cache",
+                    report.facet_processed,
+                    report.facet_triangles as f64 / 1e6,
+                    report.facet_time.as_secs_f64(),
+                    report.facet_cached,
+                );
+            }
+        }
+        "facet" => {
+            let path = args.positional.first().context("uso: oxide facet <glTF in Content> [--project <cartella>]")?;
+            facet_info(&args.project()?, path)?;
         }
         "assets" => {
             let project = args.project()?;
@@ -272,4 +286,64 @@ fn serde_json_string(db: &AssetDatabase) -> anyhow::Result<String> {
 
 fn mib(bytes: u64) -> f64 {
     bytes as f64 / (1024.0 * 1024.0)
+}
+
+/// `oxide facet`: numeri e verifica della geometria virtualizzata di un glTF
+/// importato (blob `.facet` e `.facet_pages` del manifest).
+fn facet_info(project: &Project, gltf: &str) -> anyhow::Result<()> {
+    use oxide_render::facet::core::format::{FacetFile, verify_page};
+    let imported = project.imported_dir();
+    let manifest = oxide_project::Manifest::read(&imported.join(oxide_project::manifest::MANIFEST_FILE))?;
+    let blob = |suffix: &str| -> anyhow::Result<Vec<u8>> {
+        let logical = format!("{gltf}.{suffix}");
+        let entry = manifest
+            .get(&logical)
+            .with_context(|| format!("{logical} non è nel manifest: serve `[gltf] virtual_geometry = true` e `oxide import`"))?;
+        Ok(std::fs::read(imported.join(&entry.blob))?)
+    };
+    let meta = blob("facet")?;
+    let streaming = blob("facet_pages")?;
+    let (meshes, streaming_bytes) = FacetFile::read_meta(&meta)?;
+    anyhow::ensure!(streaming_bytes == streaming.len() as u64, "il .facet_pages non corrisponde al .facet");
+    let (mut triangles, mut pages) = (0u64, 0usize);
+    for mesh in &meshes {
+        for (p, entry) in mesh.pages.iter().enumerate() {
+            let words: Vec<u32> = if entry.root == 1 {
+                mesh.root_page_data[p].clone()
+            } else {
+                let range = entry.offset as usize..entry.offset as usize + entry.bytes as usize;
+                bytemuck_words(&streaming[range])
+            };
+            verify_page(&words, entry.clusters).with_context(|| format!("{} pagina {p}", mesh.name))?;
+        }
+        let clusters: u32 = mesh.pages.iter().map(|p| p.clusters).sum();
+        println!(
+            "{:<22} {:>10} triangoli  {:>7} cluster  {:>3} livelli  {:>5} pagine ({} radice)  {:>5} nodi  {:>6} gruppi  griglia 2^-{}  ripiego {} tri",
+            mesh.name,
+            mesh.source_triangles,
+            clusters,
+            mesh.levels,
+            mesh.pages.len(),
+            mesh.root_pages(),
+            mesh.nodes.len(),
+            mesh.group_page_ranges.len(),
+            mesh.position_precision,
+            mesh.fallback.triangle_count(),
+        );
+        triangles += mesh.source_triangles;
+        pages += mesh.pages.len();
+    }
+    println!(
+        "{} primitive, {:.2} M triangoli, {} pagine verificate; .facet {:.1} MiB, .facet_pages {:.1} MiB",
+        meshes.len(),
+        triangles as f64 / 1e6,
+        pages,
+        mib(meta.len() as u64),
+        mib(streaming.len() as u64),
+    );
+    Ok(())
+}
+
+fn bytemuck_words(bytes: &[u8]) -> Vec<u32> {
+    bytes.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect()
 }

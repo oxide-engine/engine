@@ -17,4 +17,5 @@ oxide_devloop.workspace = true
 anyhow.workspace = true
 serde_json.workspace = true
 oxide_protocol.workspace = true
+oxide_render.workspace = true
 ureq.workspace = true

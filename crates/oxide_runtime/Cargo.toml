@@ -7,13 +7,13 @@ publish.workspace = true
 
 [features]
 default = ["physics", "gameplay", "render"]
-# Fisica (crate oxide_physics, motore Avian). Vedi docs/physics.md.
+# Fisica (crate oxide_physics, motore Rapier). Vedi docs/physics.md.
 physics = ["dep:oxide_physics"]
 # Gameplay framework (crate oxide_gameplay): input, stati, salvataggi, navmesh,
 # AI. Richiede la fisica (la navmesh nasce dai collider). Vedi
 # docs/gameplay-framework.md.
 gameplay = ["physics", "dep:oxide_gameplay"]
-# Renderer di Oxide (crate oxide_render): Patina e i visualizer del viewport.
+# Renderer di Oxide (crate oxide_render): Facet, Patina e i visualizer del viewport.
 # Vedi docs/patina-plan.md.
 render = ["dep:oxide_render"]
 # Hotpatching dei sistemi con `subsecond` (richiede la CLI `dx` di Dioxus).

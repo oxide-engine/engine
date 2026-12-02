@@ -90,11 +90,15 @@ pub struct GltfSettings {
     /// Budget di luci puntiformi; prevale su `[import] max_point_lights`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_point_lights: Option<u32>,
+    /// `true` converte le primitive in geometria virtualizzata (Facet): l'import
+    /// scrive accanto al glTF i blob `.facet` e `.facet_pages`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub virtual_geometry: Option<bool>,
 }
 
 impl GltfSettings {
     pub fn is_empty(&self) -> bool {
-        self.merge_point_lights.is_none() && self.max_point_lights.is_none()
+        self.merge_point_lights.is_none() && self.max_point_lights.is_none() && self.virtual_geometry.is_none()
     }
 }
 
