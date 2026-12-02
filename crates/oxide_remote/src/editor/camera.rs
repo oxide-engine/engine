@@ -40,16 +40,27 @@ pub fn spawn_editor_camera(mut commands: Commands, cameras: Query<&Transform, (W
 }
 
 /// Nell'editor si guarda la scena dalla camera dell'editor: quelle del gioco
-/// restano nel mondo (e nelle scene salvate) ma non disegnano.
-pub fn keep_game_cameras_inactive(mut cameras: Query<&mut Camera, Without<EditorCamera>>) {
-    for mut camera in &mut cameras {
-        if camera.is_active {
-            camera.is_active = false;
+/// restano nel mondo (e nelle scene salvate) ma non disegnano. Durante il
+/// Play-In-Editor è il contrario, come quando in Unreal si preme Play.
+pub fn choose_active_camera(
+    state: Res<super::EditorState>,
+    mut game: Query<&mut Camera, Without<EditorCamera>>,
+    mut editor: Query<&mut Camera, With<EditorCamera>>,
+) {
+    for mut camera in &mut game {
+        if camera.is_active != state.playing {
+            camera.is_active = state.playing;
+        }
+    }
+    for mut camera in &mut editor {
+        if camera.is_active == state.playing {
+            camera.is_active = !state.playing;
         }
     }
 }
 
 pub fn fly(
+    state: Res<super::EditorState>,
     time: Res<Time<Real>>,
     buttons: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -60,6 +71,9 @@ pub fn fly(
     let Ok((mut transform, mut camera)) = camera.single_mut() else {
         return;
     };
+    if state.playing {
+        return;
+    }
     if !buttons.pressed(MouseButton::Right) {
         return;
     }

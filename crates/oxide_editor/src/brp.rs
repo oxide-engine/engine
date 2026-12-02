@@ -85,7 +85,7 @@ impl BrpClient {
     }
 
     pub fn select(&self, entity: Option<u64>) -> Result<()> {
-        self.call(methods::EDITOR_SELECT, Some(serde_json::to_value(Selection { entity })?))?;
+        self.call(methods::EDITOR_SELECT, Some(serde_json::to_value(Selection { entity, entities: Vec::new() })?))?;
         Ok(())
     }
 
