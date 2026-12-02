@@ -46,7 +46,7 @@ fn parse_args() -> Result<Args> {
         ..Default::default()
     };
     while let Some(arg) = raw.next() {
-        let mut value = |flag: &str| raw.next().with_context(|| format!("{flag} vuole un valore"));
+        let mut value = |flag: &str| raw.next().with_context(|| format!("{flag} needs a value"));
         match arg.as_str() {
             "--name" => args.name = Some(value("--name")?),
             "--title" => args.title = Some(value("--title")?),
@@ -63,9 +63,9 @@ fn parse_args() -> Result<Args> {
                 println!("{USAGE}");
                 std::process::exit(0);
             }
-            flag if flag.starts_with("--") => bail!("opzione sconosciuta {flag}\n{USAGE}"),
+            flag if flag.starts_with("--") => bail!("unknown option {flag}\n{USAGE}"),
             _ if args.path.is_none() => args.path = Some(arg.into()),
-            _ => bail!("argomento in più: {arg}\n{USAGE}"),
+            _ => bail!("unexpected argument: {arg}\n{USAGE}"),
         }
     }
     Ok(args)
@@ -81,7 +81,7 @@ fn main() -> Result<()> {
             println!("{USAGE}");
             Ok(())
         }
-        other => bail!("comando sconosciuto {other}\n{USAGE}"),
+        other => bail!("unknown command {other}\n{USAGE}"),
     }
 }
 
@@ -90,7 +90,7 @@ fn new(args: Args) -> Result<()> {
     let engine_root = args
         .engine
         .or_else(template::engine_root_from_build)
-        .context("indica la radice dell'engine con --engine")?;
+        .context("pass the engine root with --engine")?;
     let name = template::instantiate(&NewGame {
         dir: dir.clone(),
         name: args.name,
@@ -170,7 +170,7 @@ fn run(args: Args) -> Result<()> {
                     }
                 );
             }
-            Err(err) => println!("[oxide-dev] errore: {err:#}"),
+            Err(err) => println!("[oxide-dev] error: {err:#}"),
         }
 
         // Le modifiche arrivate durante la build fanno ripartire subito il ciclo.
@@ -213,7 +213,7 @@ fn print_event(event: DevEvent) {
         DevEvent::SnapshotTaken { bytes, duration } => {
             println!("[oxide-dev] snapshot: {bytes} byte in {duration:.2?}")
         }
-        DevEvent::SnapshotFailed(err) => println!("[oxide-dev] snapshot non riuscito, riparto da zero: {err}"),
+        DevEvent::SnapshotFailed(err) => println!("[oxide-dev] snapshot failed, starting from scratch: {err}"),
         DevEvent::GameStarted { pid, brp_port } => {
             println!("[oxide-dev] gioco avviato (pid {pid}, BRP su 127.0.0.1:{brp_port})")
         }
@@ -223,7 +223,7 @@ fn print_event(event: DevEvent) {
                 report.matched_entities, report.restored_values
             );
             if !report.missing_entities.is_empty() {
-                println!("[oxide-dev]   non più presenti: {}", report.missing_entities.join(", "));
+                println!("[oxide-dev]   no longer present: {}", report.missing_entities.join(", "));
             }
             for skipped in &report.skipped {
                 println!("[oxide-dev]   scartato: {skipped}");

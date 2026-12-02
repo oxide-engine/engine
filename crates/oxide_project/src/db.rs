@@ -134,7 +134,7 @@ impl AssetDatabase {
         let mut sources = Vec::new();
         let mut sidecars = Vec::new();
         walk(&content, "", &mut sources, &mut sidecars)
-            .with_context(|| format!("scansione di {}", content.display()))?;
+            .with_context(|| format!("scanning {}", content.display()))?;
         sources.sort();
         let source_set: HashSet<&str> = sources.iter().map(|(path, _)| path.as_str()).collect();
 
@@ -304,7 +304,7 @@ fn walk(
 
 pub fn hash_file(path: &Path) -> anyhow::Result<String> {
     let mut hasher = blake3::Hasher::new();
-    hasher.update_mmap_rayon(path).with_context(|| format!("hash di {}", path.display()))?;
+    hasher.update_mmap_rayon(path).with_context(|| format!("hashing {}", path.display()))?;
     Ok(hasher.finalize().to_hex().to_string())
 }
 
