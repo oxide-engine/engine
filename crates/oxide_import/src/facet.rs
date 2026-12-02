@@ -13,7 +13,7 @@ use rayon::prelude::*;
 use serde_json::Value;
 
 /// Cambia quando cambia il formato o il builder: invalida i blob.
-pub const FACET_PIPELINE_VERSION: u32 = 2;
+pub const FACET_PIPELINE_VERSION: u32 = 3;
 
 /// Numeri di una conversione.
 #[derive(Clone, Debug, Default)]
@@ -105,7 +105,26 @@ impl Accessors<'_> {
         if mode != 4 {
             bail!("modo {mode} non triangolare");
         }
+        // Facet disegna solo materiali opachi senza colori per vertice: il
+        // resto resta una mesh normale (il raster con alpha arriverà dopo).
+        if let Some(material) = primitive["material"].as_u64() {
+            let alpha = self.doc["materials"][material as usize]["alphaMode"].as_str().unwrap_or("OPAQUE");
+            if alpha != "OPAQUE" {
+                bail!("materiale con alphaMode {alpha} non ancora supportato");
+            }
+        }
         let attributes = &primitive["attributes"];
+        if let Some(color) = attributes["COLOR_0"].as_u64() {
+            let components = if self.doc["accessors"][color as usize]["type"].as_str() == Some("VEC3") { 3 } else { 4 };
+            let white = if components == 3 {
+                self.floats::<3>(color as usize)?.iter().all(|c| c.iter().all(|&v| v >= 0.999))
+            } else {
+                self.floats::<4>(color as usize)?.iter().all(|c| c.iter().all(|&v| v >= 0.999))
+            };
+            if !white {
+                bail!("colori per vertice non ancora supportati");
+            }
+        }
         let position = attributes["POSITION"].as_u64().context("senza POSITION")?;
         let positions: Vec<[f32; 3]> = self.floats::<3>(position as usize)?;
         let normals = match attributes["NORMAL"].as_u64() {
