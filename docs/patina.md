@@ -21,7 +21,7 @@ commands.spawn((Camera3d::default(), oxide_runtime::renderer::patina::Patina::de
 
 ## Visualizer
 
-Menu "Visualize ▾" nel toolbar del viewport, oppure:
+Menu "Visualize" nel toolbar del viewport, oppure:
 
 ```powershell
 oxide editor viewport.view_modes --port <porta>
@@ -55,6 +55,11 @@ screenshot automatici.
 | `patina.compare` | F4 | Split screen: a sinistra senza la luce indiretta di Patina, a destra con |
 | `patina.scene` | F3 | La scena come la vedono i raggi della GI: luce finale della cache sulle mesh SDF |
 | `patina.surface_cache.atlas` | F2 | L'atlas fisico: a sinistra l'albedo, a destra la profondità salvata, griglia delle pagine |
+
+I modi del G-buffer funzionano su ogni camera deferred; gli altri solo sulle
+camere con `Patina` (l'etichetta lo dice se manca). L'editor mette `Patina`
+sulla sua camera. Il pass gira prima di quello della UI, così le etichette
+restano sopra.
 
 Gli id sono nell'enum `oxide_protocol::visualization::Visualization`. Il gioco
 dichiara quelli che sa disegnare (`oxide.view.modes`) e l'editor costruisce il
@@ -161,17 +166,35 @@ Differenze dalla specifica (da rivedere quando servono):
 - **Bake al primo uso**, non all'import: l'import non espone ancora l'identità
   delle mesh nel glTF processato.
 - **Clipmap del global SDF dense, non a pagine**, ricomposte per intero:
-  - quando la camera esce di 1/8 dell'estensione dal centro, o quando la scena
-    cambia;
-  - una clipmap per frame, la più vecchia;
+  - quando la camera esce di 1/8 dell'estensione dal centro, o quando cambia
+    un oggetto che la tocca (vecchi e nuovi bound);
+  - una clipmap alla volta, in 8 fette lungo Z (una per frame); mentre si
+    compone la clipmap non si traccia e i raggi passano alla successiva;
   - niente coverage né object grid: arriveranno con la surface cache (F2), che
     ne ha bisogno per l'ombreggiatura degli hit.
 - **Cull grid costruito sulla CPU** proiettando le sfere degli oggetti, senza il
-  test con la gerarchia di profondità né il campionamento del SDF al centro
-  della cella (R05-05 SHOULD).
-- **Oggetti in movimento**: qualsiasi trasformazione che cambia ricompone tutte
-  le clipmap. La specifica separa cache statiche e mobili; da fare se un gioco
+  test con la gerarchia di profondità (R05-05 SHOULD).
+- **Griglia degli oggetti delle clipmap** sulla CPU, con il campionamento del
+  SDF della mesh al centro della cella: un oggetto entra solo se la sua
+  superficie è entro mezza diagonale della cella più la banda.
+- **Oggetti in movimento**: una trasformazione che cambia ricompone le clipmap
+  che toccano il vecchio o il nuovo bound. La specifica separa cache statiche e mobili; da fare se un gioco
   con molta fisica lo richiede.
+
+### Sponza nell'editor (correzione)
+
+Sponza aperta nell'editor scendeva a 2 FPS (frame da 500+ ms, fino al timeout
+del BRP). Causa: ogni frame tutte le clipmap risultavano da ricomporre:
+- l'ordine delle istanze cambiava tra un frame e l'altro (query ECS);
+- ogni bake finito invalidava tutta la scena;
+- una clipmap da 192³ con centinaia di oggetti per cella costava centinaia di
+  ms.
+
+Correzioni: istanze ordinate per entità, invalidazione solo delle clipmap
+toccate, composizione in 8 fette, griglia potata con il SDF. Verifica
+nell'editor (porta propria, Sponza): 70–90 FPS stabili per 2 minuti, 25 FPS
+con la Overview (6 visualizer per frame). L'errore di validazione sulla
+swapchain (`imageFormat-01778`, STORAGE) non si riproduce su questo branch.
 
 ## F2 — Scena proxy e surface cache (fatta, con limiti)
 
