@@ -70,7 +70,7 @@ pub(crate) struct Streaming {
 }
 
 /// Una scrittura da fare nel buffer delle pagine: (parola d'inizio, dati).
-pub(crate) type PageUpload<'a> = (u32, &'a [u32]);
+pub(crate) type PageUpload<'a> = (u32, std::borrow::Cow<'a, [u32]>);
 
 impl Streaming {
     /// Stato iniziale: solo le pagine radice. Restituisce anche dove scriverle.
@@ -142,10 +142,9 @@ impl Streaming {
         for mesh in &self.meshes {
             for (p, entry) in mesh.data.pages.iter().enumerate() {
                 if entry.root == 1 {
-                    uploads.push((
-                        self.page_table[(mesh.page_table + p as u32) as usize],
-                        mesh.asset.page_words(mesh.index, p as u32),
-                    ));
+                    // Le pagine radice sono nel `.facet`, in memoria: la lettura non fallisce.
+                    let words = mesh.asset.page_words(mesh.index, p as u32).expect("pagina radice");
+                    uploads.push((self.page_table[(mesh.page_table + p as u32) as usize], words));
                 }
             }
         }
@@ -202,9 +201,25 @@ impl Streaming {
     }
 
     /// Dove scrivere una pagina installata e i suoi dati.
-    pub(crate) fn upload(&self, (mesh, page): (u32, u32)) -> PageUpload<'_> {
+    pub(crate) fn upload(&self, (mesh, page): (u32, u32)) -> std::io::Result<PageUpload<'_>> {
         let m = &self.meshes[mesh as usize];
-        (self.page_table[(m.page_table + page) as usize], m.asset.page_words(m.index, page))
+        Ok((self.page_table[(m.page_table + page) as usize], m.asset.page_words(m.index, page)?))
+    }
+
+    /// Una pagina installata che non si è potuta leggere: torna non residente
+    /// (e con lei, al prossimo ricalcolo, i gruppi che ne dipendono).
+    pub(crate) fn fail(&mut self, (mesh, page): (u32, u32)) {
+        let m = &mut self.meshes[mesh as usize];
+        let slot = m.slot[page as usize];
+        m.resident[page as usize] = false;
+        m.slot[page as usize] = NONE;
+        m.dirty = true;
+        self.page_table[(m.page_table + page) as usize] = NONE;
+        if slot != NONE {
+            self.owner[slot as usize] = None;
+            self.free.push(slot);
+        }
+        self.refresh_groups();
     }
 
     /// Rende residente la pagina con le sue dipendenze, genitori prima.
@@ -307,12 +322,19 @@ mod tests {
         let d = dag::build(&mesh);
         let h = hierarchy::build(&d);
         let e = encode::encode("m", &mesh, &d, &h, encode::DEFAULT_POSITION_PRECISION);
-        (FacetAsset { meshes: vec![Arc::new(e.mesh)], streaming: Arc::new(e.streaming) }, d, mesh)
+        (FacetAsset::in_memory(vec![Arc::new(e.mesh)], e.streaming), d, mesh)
+    }
+
+    fn memory(c: std::borrow::Cow<'_, [u32]>) -> &[u32] {
+        match c {
+            std::borrow::Cow::Borrowed(s) => s,
+            std::borrow::Cow::Owned(_) => unreachable!("pagine in memoria"),
+        }
     }
 
     /// La GPU simulata: traversata con le pagine residenti, richieste e uso.
     fn frame(s: &Streaming, asset: &FacetAsset, view: &LodView, now: u32) -> (Vec<u32>, Vec<u32>, Vec<(u32, u32)>) {
-        let selection = residency::select(&asset.meshes[0], |p| asset.page_words(0, p), s.resident(0), view);
+        let selection = residency::select(&asset.meshes[0], |p| memory(asset.page_words(0, p).unwrap()), s.resident(0), view);
         let mut requests = vec![selection.requested.len() as u32];
         for p in &selection.requested {
             requests.extend_from_slice(&[0, *p, 1.0f32.to_bits()]);
@@ -339,7 +361,8 @@ mod tests {
         }
         let (requests, _, clusters) = frame(&s, &asset, &view, 999);
         assert_eq!(requests[0], 0, "lo streaming non converge");
-        let full = residency::select(&asset.meshes[0], |p| asset.page_words(0, p), &vec![true; pages as usize], &view);
+        let full =
+            residency::select(&asset.meshes[0], |p| memory(asset.page_words(0, p).unwrap()), &vec![true; pages as usize], &view);
         assert_eq!(clusters, full.clusters);
         let _ = (d, mesh);
     }

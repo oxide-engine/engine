@@ -120,10 +120,16 @@ pub struct FacetStats {
 }
 
 impl Plugin for FacetPlugin {
+    fn finish(&self, app: &mut App) {
+        // In `finish`: il lettore a intervalli lo registra il runtime (o nessuno),
+        // in un plugin che può venire dopo questo.
+        let reader = app.world().get_resource::<super::FacetPageSource>().map(|s| s.0.clone());
+        app.register_asset_loader(FacetLoader { reader });
+    }
+
     fn build(&self, app: &mut App) {
         render::register_shaders(app);
         app.init_asset::<FacetAsset>()
-            .register_asset_loader(FacetLoader)
             .register_type::<FacetDebugView>()
             .init_resource::<FacetDebugView>()
             .init_resource::<PendingReplacements>()

@@ -1,6 +1,8 @@
-//! Asset di Facet: il file `.facet` (con le pagine del `.facet_pages`) e il
-//! componente che lo disegna.
+//! Asset di Facet: il file `.facet` (le pagine di streaming restano nel
+//! `.facet_pages` e si leggono a intervalli quando servono) e il componente
+//! che lo disegna.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -10,15 +12,44 @@ use bevy::prelude::*;
 
 use super::core::format::{FacetFile, FormatError, MeshData, verify_page};
 
-/// Un file `.facet` caricato, con tutte le pagine in memoria (lo streaming
-/// arriverà con la fase M8).
+/// Lettura a intervalli dei file degli asset: la fornisce chi conosce il
+/// progetto (il runtime, dalla cartella dei processati o dall'`.oxpak`).
+pub trait FacetPageReader: Send + Sync + 'static {
+    /// `len` byte dal byte `offset` del file con percorso logico `path`.
+    fn read_range(&self, path: &str, offset: u64, len: u64) -> std::io::Result<Vec<u8>>;
+}
+
+/// Il lettore a intervalli da usare per le pagine di streaming. Senza, il
+/// `.facet_pages` si carica intero in memoria.
+#[derive(Resource, Clone)]
+pub struct FacetPageSource(pub Arc<dyn FacetPageReader>);
+
+/// Da dove arrivano le pagine di streaming.
+#[derive(Clone)]
+pub enum PageData {
+    /// Tutte in memoria.
+    Memory(Arc<Vec<u8>>),
+    /// Lette a intervalli dal file `path` quando servono.
+    File { reader: Arc<dyn FacetPageReader>, path: String },
+}
+
+/// Un file `.facet` caricato.
 #[derive(Asset, TypePath, Clone)]
 pub struct FacetAsset {
     pub meshes: Vec<Arc<MeshData>>,
-    pub streaming: Arc<Vec<u8>>,
+    pub pages: PageData,
 }
 
 impl FacetAsset {
+    pub fn new(meshes: Vec<Arc<MeshData>>, pages: PageData) -> Self {
+        Self { meshes, pages }
+    }
+
+    /// Con le pagine di streaming in memoria (per asset costruiti a runtime).
+    pub fn in_memory(meshes: Vec<Arc<MeshData>>, streaming: Vec<u8>) -> Self {
+        Self::new(meshes, PageData::Memory(Arc::new(streaming)))
+    }
+
     pub fn mesh_index(&self, name: &str) -> Option<u32> {
         self.meshes.iter().position(|m| m.name == name).map(|i| i as u32)
     }
@@ -37,14 +68,25 @@ impl FacetAsset {
             .with_inserted_indices(Indices::U32(f.indices.clone()))
     }
 
-    /// Parole di una pagina (radice o di streaming).
-    pub fn page_words(&self, mesh: u32, page: u32) -> &[u32] {
+    /// Parole di una pagina: le radici e le pagine in memoria senza copie,
+    /// quelle su file lette (e verificate) ora.
+    pub fn page_words(&self, mesh: u32, page: u32) -> std::io::Result<Cow<'_, [u32]>> {
         let m = &self.meshes[mesh as usize];
         let entry = &m.pages[page as usize];
         if entry.root == 1 {
-            &m.root_page_data[page as usize]
-        } else {
-            bytemuck::cast_slice(&self.streaming[entry.offset as usize..(entry.offset + entry.bytes as u64) as usize])
+            return Ok(Cow::Borrowed(&m.root_page_data[page as usize]));
+        }
+        match &self.pages {
+            PageData::Memory(bytes) => Ok(Cow::Borrowed(bytemuck::cast_slice(
+                &bytes[entry.offset as usize..(entry.offset + entry.bytes as u64) as usize],
+            ))),
+            PageData::File { reader, path } => {
+                let bytes = reader.read_range(path, entry.offset, entry.bytes as u64)?;
+                let words: Vec<u32> =
+                    bytes.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect();
+                verify_page(&words, entry.clusters).map_err(std::io::Error::other)?;
+                Ok(Cow::Owned(words))
+            }
         }
     }
 }
@@ -58,7 +100,9 @@ pub struct FacetMesh3d {
 }
 
 #[derive(Default, TypePath)]
-pub struct FacetLoader;
+pub struct FacetLoader {
+    pub(crate) reader: Option<Arc<dyn FacetPageReader>>,
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum FacetLoadError {
@@ -86,16 +130,31 @@ impl AssetLoader for FacetLoader {
         let mut bytes = Vec::new();
         reader.read_to_end(&mut bytes).await?;
         let (meshes, streaming_bytes) = FacetFile::read_meta(&bytes)?;
+        let meshes: Vec<Arc<MeshData>> = meshes.into_iter().map(Arc::new).collect();
         let pages_path = format!("{}_pages", load_context.path().path().to_string_lossy().replace('\\', "/"));
-        let streaming = load_context.read_asset_bytes(pages_path).await?;
-        if streaming.len() as u64 != streaming_bytes {
-            return Err(FacetLoadError::PagesSize { found: streaming.len() as u64, expected: streaming_bytes });
-        }
-        let asset = FacetAsset { meshes: meshes.into_iter().map(Arc::new).collect(), streaming: Arc::new(streaming) };
+        let asset = match &self.reader {
+            // Streaming da file: si controlla solo che il file sia lungo
+            // abbastanza; ogni pagina si verifica quando la si legge.
+            Some(reader) => {
+                if streaming_bytes > 0 {
+                    reader.read_range(&pages_path, streaming_bytes - 1, 1)?;
+                }
+                FacetAsset::new(meshes, PageData::File { reader: reader.clone(), path: pages_path })
+            }
+            None => {
+                let streaming = load_context.read_asset_bytes(pages_path).await?;
+                if streaming.len() as u64 != streaming_bytes {
+                    return Err(FacetLoadError::PagesSize { found: streaming.len() as u64, expected: streaming_bytes });
+                }
+                FacetAsset::in_memory(meshes, streaming)
+            }
+        };
         // Nessuna pagina con offset fuori posto deve arrivare alla GPU.
         for (m, mesh) in asset.meshes.iter().enumerate() {
             for (p, entry) in mesh.pages.iter().enumerate() {
-                verify_page(asset.page_words(m as u32, p as u32), entry.clusters)?;
+                if entry.root == 1 || matches!(asset.pages, PageData::Memory(_)) {
+                    verify_page(&asset.page_words(m as u32, p as u32)?, entry.clusters)?;
+                }
             }
         }
         Ok(asset)
@@ -116,7 +175,7 @@ pub struct FacetSources(pub HashSet<String>);
 #[derive(Resource, Default)]
 pub(crate) struct PendingReplacements {
     assets: HashMap<String, Handle<FacetAsset>>,
-    waiting: Vec<(Entity, Handle<FacetAsset>, String)>,
+    waiting: Vec<(Entity, Handle<FacetAsset>, String, AssetId<Mesh>)>,
 }
 
 /// Quando una primitiva glTF ha la sua versione Facet, sostituisce `Mesh3d`
@@ -146,11 +205,11 @@ pub(crate) fn replace_gltf_meshes(
                 .entry(source.clone())
                 .or_insert_with(|| asset_server.load(format!("{source}.facet")))
                 .clone();
-            pending.waiting.push((entity, handle, label.to_owned()));
+            pending.waiting.push((entity, handle, label.to_owned(), mesh.0.id()));
         }
     }
     let mut still_waiting = Vec::new();
-    for (entity, handle, label) in pending.waiting.drain(..) {
+    for (entity, handle, label, original) in pending.waiting.drain(..) {
         match assets.get(&handle) {
             Some(asset) => {
                 if let Some(mesh) = asset.mesh_index(&label)
@@ -162,13 +221,17 @@ pub(crate) fn replace_gltf_meshes(
                         e.insert(Mesh3d(meshes.add(asset.fallback_mesh(mesh))));
                     } else {
                         e.remove::<Mesh3d>().insert(FacetMesh3d { asset: handle, mesh });
+                        // La mesh originale non serve più: niente copia in RAM né in GPU.
+                        // Le altre entità con la stessa primitiva vengono sostituite allo
+                        // stesso modo (la ricerca usa il percorso, non i dati).
+                        meshes.remove(original);
                     }
                 }
             }
             None if asset_server.load_state(&handle).is_failed() => {
                 warn!("Facet: caricamento fallito, resta la mesh normale");
             }
-            None => still_waiting.push((entity, handle, label)),
+            None => still_waiting.push((entity, handle, label, original)),
         }
     }
     pending.waiting = still_waiting;

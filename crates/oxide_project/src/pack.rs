@@ -134,10 +134,19 @@ impl PackReader {
     }
 
     pub fn read(&self, entry: &PackEntry) -> std::io::Result<Vec<u8>> {
-        let mut bytes = vec![0; entry.size as usize];
+        self.read_range(entry, 0, entry.size)
+    }
+
+    /// `len` byte della voce a partire da `offset` (relativo alla voce): serve
+    /// a chi legge a pezzi, come le pagine di streaming di Facet.
+    pub fn read_range(&self, entry: &PackEntry, offset: u64, len: u64) -> std::io::Result<Vec<u8>> {
+        if offset.checked_add(len).is_none_or(|end| end > entry.size) {
+            return Err(std::io::ErrorKind::InvalidInput.into());
+        }
+        let mut bytes = vec![0; len as usize];
         let mut done = 0;
         while done < bytes.len() {
-            let n = read_at(&self.file, &mut bytes[done..], entry.offset + done as u64)?;
+            let n = read_at(&self.file, &mut bytes[done..], entry.offset + offset + done as u64)?;
             if n == 0 {
                 return Err(std::io::ErrorKind::UnexpectedEof.into());
             }
