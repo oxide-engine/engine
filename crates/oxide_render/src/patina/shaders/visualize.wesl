@@ -4,6 +4,7 @@
 import bevy_render::view::View;
 import package::patina::shaders::sdf_scene::{
     trace_mesh_sdf, trace_global_sdf, MeshSdfHit, cull_slice, cull_cell, cull_info, cull_objects,
+    sample_surface_cache, sdf_objects, cards, card_axes, cache_albedo, cache_depth,
 };
 
 struct VisualizeParams {
@@ -29,6 +30,14 @@ const MODE_DEPTH: u32 = 6u;
 const MODE_MESH_SDF: u32 = 7u;
 const MODE_GLOBAL_SDF: u32 = 8u;
 const MODE_CULL_GRID: u32 = 9u;
+const MODE_CARD_PLACEMENT: u32 = 10u;
+const MODE_CACHE_ALBEDO: u32 = 11u;
+const MODE_CACHE_NORMAL: u32 = 12u;
+const MODE_CACHE_EMISSIVE: u32 = 13u;
+const MODE_CACHE_DEPTH: u32 = 14u;
+const MODE_CACHE_COVERAGE: u32 = 15u;
+const MODE_CACHE_RESOLUTION: u32 = 16u;
+const MODE_CACHE_ATLAS: u32 = 17u;
 
 struct FullscreenInput {
     @builtin(position) position: vec4<f32>,
@@ -151,7 +160,132 @@ fn visualize_sdf(mode: u32, pixel: vec2<i32>) -> vec3<f32> {
     return hue(best.object) * shade(best.normal);
 }
 
+// Hit più vicino contro le mesh SDF lungo un raggio della camera.
+fn trace_view_mesh_sdf(pixel: vec2<i32>, origin: vec3<f32>, dir: vec3<f32>) -> MeshSdfHit {
+    var best = MeshSdfHit(false, 1e6, vec3(0.0), 0u, 0u);
+    for (var slice = 0u; slice < cull_info.size.z; slice++) {
+        let cell = cull_cell(vec2<u32>(pixel), slice);
+        for (var i = 0u; i < cell.y; i++) {
+            let object = cull_objects[cell.x + i];
+            let hit = trace_mesh_sdf(object, origin, dir, best.t);
+            if hit.hit && hit.t < best.t {
+                best = hit;
+            }
+        }
+    }
+    return best;
+}
+
+fn visualize_surface_cache(mode: u32, pixel: vec2<i32>) -> vec3<f32> {
+    if mode == MODE_CACHE_ATLAS {
+        // L'atlas intero, quadrato, a sinistra; griglia delle pagine da 128.
+        let size = vec2<f32>(textureDimensions(depth_buffer));
+        let side = min(size.x * 0.5, size.y);
+        var uv = vec2<f32>(pixel) / side;
+        // A sinistra l'albedo, a destra la profondità salvata (viola: nessuna superficie).
+        let show_depth = uv.x > 1.0;
+        uv.x = select(uv.x, uv.x - 1.0, show_depth);
+        if uv.x > 1.0 || uv.y > 1.0 {
+            return vec3(0.02);
+        }
+        let atlas_size = vec2<f32>(textureDimensions(cache_albedo));
+        let t = vec2<i32>(uv * atlas_size);
+        let page = fract(uv * atlas_size / 128.0);
+        if any(page * 128.0 < vec2(atlas_size.x / side)) {
+            return vec3(0.25, 0.25, 0.3);
+        }
+        let a = textureLoad(cache_albedo, t, 0).rgb;
+        let d = textureLoad(cache_depth, t, 0).r;
+        if d >= 1.0 {
+            return vec3(0.06, 0.0, 0.06);
+        }
+        return select(a * a, turbo(d), show_depth);
+    }
+    if mode == MODE_CARD_PLACEMENT {
+        // Le card che contengono il punto visibile, colorate per direzione.
+        let depth = textureLoad(depth_buffer, pixel, 0);
+        if depth <= 0.0 {
+            return sky_pattern(pixel);
+        }
+        let size = vec2<f32>(textureDimensions(depth_buffer));
+        let uv = (vec2<f32>(pixel) + 0.5) / size;
+        let clip = vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0);
+        let w = view.world_from_clip * clip;
+        let p_world = w.xyz / w.w;
+        let linear_depth = view.clip_from_view[3][2] / depth;
+        let cell = cull_cell(vec2<u32>(pixel), cull_slice(linear_depth));
+        let g = textureLoad(gbuffer, pixel, 0);
+        var color = pow(unpack4x8unorm(g.x).rgb, vec3(2.2)) * 0.35;
+        var hits = 0.0;
+        var edge = 0.0;
+        for (var i = 0u; i < cell.y; i++) {
+            let object = sdf_objects[cull_objects[cell.x + i]];
+            let p = (object.world_to_volume * vec4(p_world, 1.0)).xyz;
+            for (var c = 0u; c < object.info.z; c++) {
+                let card = cards[object.info.y + c];
+                let axes = card_axes(u32(card.center_direction.w));
+                let q = p - card.center_direction.xyz;
+                let local = vec3(dot(q, axes[0]), dot(q, axes[1]), dot(q, axes[2]));
+                let e = card.extent.xyz;
+                if all(abs(local) <= e * 1.001) {
+                    color += hue(u32(card.center_direction.w) + 7u) * 0.25;
+                    hits += 1.0;
+                    let border = min(e.x - abs(local.x), e.y - abs(local.y));
+                    edge = max(edge, select(0.0, 1.0, border < 0.02 * max(e.x, e.y)));
+                }
+            }
+        }
+        return select(color, vec3(1.0), edge > 0.0);
+    }
+    let origin = view.world_position;
+    let dir = camera_ray(pixel);
+    let hit = trace_view_mesh_sdf(pixel, origin, dir);
+    if !hit.hit {
+        return sky_pattern(pixel);
+    }
+    let object = sdf_objects[hit.object];
+    let p = origin + dir * hit.t;
+    let s = sample_surface_cache(hit.object, p, hit.normal, 0.2);
+    if mode == MODE_CACHE_COVERAGE {
+        // Giallo: oggetto senza card; rosa: card presenti ma nessun campione valido.
+        if object.info.z == 0u {
+            return vec3(1.0, 1.0, 0.0);
+        }
+        if s.weight <= 0.0 {
+            return vec3(1.0, 0.0, 1.0);
+        }
+        return vec3(dot(s.albedo, vec3(0.3, 0.59, 0.11))) * shade(hit.normal) * 0.8 + 0.1;
+    }
+    if s.weight <= 0.0 {
+        return vec3(1.0, 0.0, 1.0) * 0.5;
+    }
+    switch mode {
+        case MODE_CACHE_ALBEDO: {
+            return s.albedo;
+        }
+        case MODE_CACHE_NORMAL: {
+            return s.normal * 0.5 + 0.5;
+        }
+        case MODE_CACHE_EMISSIVE: {
+            let e = s.emissive * 16.0;
+            return e / (1.0 + e);
+        }
+        case MODE_CACHE_DEPTH: {
+            return turbo(s.depth);
+        }
+        default: {
+            // Risoluzione: lato maggiore della card più pesata, 8 → 128 texel.
+            let card = cards[s.best_card];
+            let texels = f32(max(card.atlas.z, card.atlas.w));
+            return turbo((log2(texels) - 3.0) / 4.0) * shade(hit.normal);
+        }
+    }
+}
+
 fn visualize_mode(mode: u32, pixel: vec2<i32>) -> vec3<f32> {
+    if mode >= MODE_CARD_PLACEMENT {
+        return visualize_surface_cache(mode, pixel);
+    }
     if mode >= MODE_MESH_SDF {
         return visualize_sdf(mode, pixel);
     }
@@ -217,9 +351,9 @@ fn fragment(in: FullscreenInput) -> @location(0) vec4<f32> {
         case 0u: { color = textureLoad(source, sample_pixel, 0).rgb; }
         case 1u: { color = visualize_mode(MODE_BASE_COLOR, sample_pixel); }
         case 2u: { color = visualize_mode(MODE_NORMAL, sample_pixel); }
-        case 3u: { color = visualize_mode(MODE_ROUGHNESS, sample_pixel); }
-        case 4u: { color = visualize_mode(MODE_EMISSIVE, sample_pixel); }
-        default: { color = visualize_mode(MODE_DEPTH, sample_pixel); }
+        case 3u: { color = visualize_mode(MODE_GLOBAL_SDF, sample_pixel); }
+        case 4u: { color = visualize_mode(MODE_CACHE_ALBEDO, sample_pixel); }
+        default: { color = visualize_mode(MODE_CARD_PLACEMENT, sample_pixel); }
     }
     return vec4(color, 1.0);
 }

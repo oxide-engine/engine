@@ -16,6 +16,10 @@ mod sdf_gpu;
 #[cfg(feature = "bevy")]
 mod settings;
 #[cfg(feature = "bevy")]
+pub mod surface_cache;
+#[cfg(feature = "bevy")]
+mod surface_cache_gpu;
+#[cfg(feature = "bevy")]
 mod visualize;
 
 #[cfg(feature = "bevy")]
@@ -65,6 +69,8 @@ mod plugin {
             settings::build(app);
             super::sdf::build(app);
             super::sdf_gpu::build(app);
+            super::surface_cache::build(app);
+            super::surface_cache_gpu::build(app);
             visualize::build(app);
         }
 

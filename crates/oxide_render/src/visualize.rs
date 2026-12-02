@@ -69,17 +69,22 @@ fn visualization_from_args(mut active: ResMut<ActiveVisualization>, registry: Re
     }
 }
 
+/// Uscita dopo lo screenshot: il salvataggio avviene qualche frame dopo la richiesta.
+#[derive(Resource, Default)]
+struct ScreenshotSaved(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
 /// `--oxide-screenshot <file.png>`: dopo `--oxide-screenshot-delay` secondi (5 di
 /// default) salva uno screenshot della finestra; con `--oxide-exit-after-screenshot`
-/// poi chiude. Serve a verificare i visualizer senza editor.
+/// chiude appena il file è scritto. Serve a verificare i visualizer senza editor.
 fn screenshot_from_args(
     mut commands: Commands,
     time: Res<Time<Real>>,
     mut state: Local<Option<(String, f32, bool, bool)>>,
     mut exit: MessageWriter<AppExit>,
-    mut taken_at: Local<Option<f32>>,
+    saved: Local<ScreenshotSaved>,
 ) {
-    use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+    use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk};
+    use std::sync::atomic::Ordering;
     if state.is_none() {
         let args: Vec<String> = std::env::args().collect();
         let value = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
@@ -92,15 +97,16 @@ fn screenshot_from_args(
         *state = Some((path, delay, false, exit_after));
     }
     let Some((path, delay, done, exit_after)) = state.as_mut() else { return };
-    let now = time.elapsed_secs();
-    if !*done && now >= *delay {
+    if !*done && time.elapsed_secs() >= *delay {
         *done = true;
-        *taken_at = Some(now);
         info!("screenshot in {path}");
-        commands.spawn(Screenshot::primary_window()).observe(save_to_disk(path.clone()));
+        let flag = saved.0.clone();
+        commands
+            .spawn(Screenshot::primary_window())
+            .observe(save_to_disk(path.clone()))
+            .observe(move |_: On<ScreenshotCaptured>| flag.store(true, Ordering::Release));
     }
-    // Il salvataggio avviene qualche frame dopo: si esce con un margine.
-    if *exit_after && taken_at.is_some_and(|at| now > at + 1.5) {
+    if *exit_after && saved.0.load(Ordering::Acquire) {
         exit.write(AppExit::Success);
     }
 }
