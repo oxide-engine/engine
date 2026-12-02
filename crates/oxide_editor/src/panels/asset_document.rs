@@ -61,7 +61,7 @@ pub fn fill_area(area: &Entity<DockArea>, path: &str, kind: AssetKind, window: &
         let details = panel_handle(cx.new(|cx| AssetDetailsPanel::new(path.to_owned(), cx)));
         let layout = DockLayout::h_split()
             .child(DockLayout::tabs().panel_view(preview, cx), None)
-            .child(DockLayout::tabs().panel_view(details, cx), Some(px(380.)));
+            .child(DockLayout::tabs().panel_view(details, cx), Some(px(460.)));
         area.update(cx, |area, cx| area.set_center(layout, window, cx));
     }
     BUILDING.with(|building| *building.borrow_mut() = None);
