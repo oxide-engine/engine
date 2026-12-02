@@ -240,7 +240,7 @@ fn rebind_text(map: &InputMap, action: &str, listening: bool) -> String {
         .action(action)
         .and_then(|a| a.bindings.first())
         .map_or_else(|| "unbound".to_owned(), |b| b.source.label());
-    format!("{}: {key}  (click to change)", capitalize(action))
+    format!("{}: {key}  [click]", capitalize(action))
 }
 
 fn capitalize(text: &str) -> String {
