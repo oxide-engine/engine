@@ -22,6 +22,8 @@ use oxide_protocol::visualization::Visualization;
 use super::gather::GatherTextures;
 use super::sdf_gpu::{SdfCullGrid, SdfGpu};
 use super::settings::Patina;
+use super::hardware_rt::HardwareRtStatus;
+use super::radiance_cache::{RadianceCache, RadianceCachePipelines};
 use super::surface_cache::CardCaptureCamera;
 use bevy::core_pipeline::prepass::DeferredPrepass;
 
@@ -68,7 +70,9 @@ const GROUP_GBUFFER: &str = "Patina / G-Buffer";
 const GROUP_SDF: &str = "Patina / Distance Fields";
 const GROUP_CACHE: &str = "Patina / Surface Cache";
 const GROUP_GATHER: &str = "Patina / Final Gather";
+const GROUP_RADIANCE_CACHE: &str = "Patina / Radiance Cache";
 const GROUP_REFLECTIONS: &str = "Patina / Reflections";
+const GROUP_HARDWARE_RT: &str = "Patina / Hardware RT";
 const GROUP_PATINA: &str = "Patina";
 
 /// I modi che questa passata sa disegnare e il loro indice nello shader.
@@ -101,6 +105,9 @@ fn shader_mode(mode: Visualization) -> Option<u32> {
         Visualization::ScreenProbeRadiance => 24,
         Visualization::Reflections => 25,
         Visualization::ReflectionRays => 26,
+        Visualization::RadianceCache => 27,
+        Visualization::RadianceCacheAtlas => 28,
+        Visualization::RtCompare => 29,
         _ => return None,
     })
 }
@@ -163,6 +170,18 @@ pub(super) fn build(app: &mut App) {
         registry.register(mode, GROUP_GATHER, label, description);
     }
     for (mode, label, description) in [
+        (Visualization::RadianceCache, "Radiance Cache", "Radiance cache probes as spheres showing their filtered radiance; the scene behind is tinted by clipmap"),
+        (Visualization::RadianceCacheAtlas, "Radiance Cache Atlas", "The final probe atlas (18x18 texels per probe with border); never-traced probes are dark red"),
+    ] {
+        registry.register(mode, GROUP_RADIANCE_CACHE, label, description);
+    }
+    registry.register(
+        Visualization::RtCompare,
+        GROUP_HARDWARE_RT,
+        "SDF / Hardware RT",
+        "Indirect diffuse with the left half traced against the distance fields and the right half with hardware ray queries",
+    );
+    for (mode, label, description) in [
         (Visualization::Reflections, "Reflections", "Traced reflections (pixels below the max roughness), before the specular BRDF"),
         (Visualization::ReflectionRays, "Reflection Rays", "Green: pixels with traced reflection rays; blue: rough specular from the final gather; mix in between"),
     ] {
@@ -187,7 +206,10 @@ pub(super) fn build(app: &mut App) {
     };
     render_app
         .init_resource::<SpecializedRenderPipelines<VisualizePipeline>>()
-        .add_systems(RenderStartup, init_pipeline.after(super::sdf_gpu::init_sdf_gpu))
+        .add_systems(
+            RenderStartup,
+            init_pipeline.after(super::sdf_gpu::init_sdf_gpu).after(super::radiance_cache::init_radiance_cache),
+        )
         .add_systems(Render, prepare_pipelines.in_set(RenderSystems::Prepare))
         // Prima del pass UI: le etichette e l'interfaccia del gioco restano sopra il visualizer.
         .add_systems(Core3d, patina_visualize.after(Core3dSystems::PostProcess).before(bevy::ui_render::ui_pass).before(upscaling));
@@ -206,7 +228,7 @@ struct VisualizeParams {
 #[derive(Resource)]
 struct VisualizePipeline {
     layout: BindGroupLayoutDescriptor,
-    sdf_layouts: [BindGroupLayoutDescriptor; 3],
+    sdf_layouts: [BindGroupLayoutDescriptor; 4],
     shader: Handle<Shader>,
     fullscreen: FullscreenShader,
 }
@@ -222,6 +244,7 @@ impl SpecializedRenderPipeline for VisualizePipeline {
                 self.sdf_layouts[0].clone(),
                 self.sdf_layouts[1].clone(),
                 self.sdf_layouts[2].clone(),
+                self.sdf_layouts[3].clone(),
             ],
             vertex: self.fullscreen.to_vertex_state(),
             fragment: Some(FragmentState {
@@ -239,6 +262,7 @@ fn init_pipeline(
     asset_server: Res<AssetServer>,
     sdf: Res<SdfGpu>,
     fullscreen: Res<FullscreenShader>,
+    radiance_cache: Res<RadianceCachePipelines>,
 ) {
     let layout = BindGroupLayoutDescriptor::new(
         "patina_visualize_layout",
@@ -260,7 +284,12 @@ fn init_pipeline(
     );
     commands.insert_resource(VisualizePipeline {
         layout,
-        sdf_layouts: [sdf.scene_layout.clone(), sdf.global_layout.clone(), sdf.cull_layout.clone()],
+        sdf_layouts: [
+            sdf.scene_layout.clone(),
+            sdf.global_layout.clone(),
+            sdf.cull_layout.clone(),
+            radiance_cache.lookup_layout.clone(),
+        ],
         shader: load_embedded_asset!(asset_server.as_ref(), "shaders/visualize.wesl"),
         fullscreen: fullscreen.clone(),
     });
@@ -298,8 +327,10 @@ fn patina_visualize(
         &VisualizePipelineId,
         Option<&SdfCullGrid>,
         Option<&GatherTextures>,
+        Option<&RadianceCache>,
     )>,
     pipeline: Option<Res<VisualizePipeline>>,
+    radiance_cache: Option<ResMut<RadianceCachePipelines>>,
     mut dummies: Local<Option<VisualizeDummies>>,
     sdf: Res<SdfGpu>,
     pipeline_cache: Res<PipelineCache>,
@@ -307,7 +338,8 @@ fn patina_visualize(
     active: Res<ActiveVisualization>,
     mut ctx: RenderContext,
 ) {
-    let (target, prepass, view_offset, pipeline_id, cull, gather) = view.into_inner();
+    let (target, prepass, view_offset, pipeline_id, cull, gather, cache) = view.into_inner();
+    let Some(mut radiance_cache) = radiance_cache else { return };
     let (Some(scene), Some(global)) = (&sdf.scene_bind_group, &sdf.global_bind_group) else {
         return;
     };
@@ -333,6 +365,10 @@ fn patina_visualize(
     };
 
     let device = ctx.render_device().clone();
+    let lookup = match cache {
+        Some(cache) => radiance_cache.lookup_bind_group(&device, &pipeline_cache, cache),
+        None => radiance_cache.dummy_lookup(&device, &pipeline_cache).clone(),
+    };
     let params = device.create_buffer_with_data(&BufferInitDescriptor {
         label: Some("patina_visualize_params"),
         // `VisualizeParams`: quattro u32.
@@ -374,6 +410,7 @@ fn patina_visualize(
     pass.set_bind_group(1, scene, &[]);
     pass.set_bind_group(2, global, &[]);
     pass.set_bind_group(3, cull_group, &[]);
+    pass.set_bind_group(4, &lookup, &[]);
     pass.draw(0..3, 0..1);
 }
 
@@ -388,13 +425,21 @@ fn update_labels(
     registry: Res<VisualizationRegistry>,
     labels: Query<Entity, With<VisualizeLabel>>,
     patina_cameras: Query<(), With<Patina>>,
-    mut shown: Local<Option<Visualization>>,
+    hardware: Res<HardwareRtStatus>,
+    mut shown: Local<Option<(Visualization, &'static str)>>,
 ) {
     let current = active.0.filter(|mode| shader_mode(*mode).is_some());
-    if *shown == current {
+    // `rt_compare` dice se il ray tracing hardware non c'è o sta preparando le mesh.
+    let note = match current {
+        Some(Visualization::RtCompare) if !hardware.supported => " (hardware RT not supported by this GPU)",
+        Some(Visualization::RtCompare) if hardware.pending > 0 || hardware.meshes == 0 => " (preparing ray tracing meshes)",
+        _ => "",
+    };
+    let key = current.map(|mode| (mode, note));
+    if *shown == key {
         return;
     }
-    *shown = current;
+    *shown = key;
     for entity in &labels {
         commands.entity(entity).despawn();
     }
@@ -428,6 +473,7 @@ fn update_labels(
         if needs_patina(mode) && patina_cameras.is_empty() {
             text.push_str(" (needs Patina on the camera)");
         }
+        text.push_str(note);
         commands.spawn(label(text, 0.0, 0.0));
     }
 }

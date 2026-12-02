@@ -45,6 +45,12 @@ opt-level = 1
 [profile.dev.package."*"]
 opt-level = 3
 
+# Il renderer fa lavoro pesante su CPU (bake delle SDF e delle card, builder del
+# DAG di Facet): a opt-level 1 Sponza nell'editor (build debug) restava bloccato
+# per minuti. Ottimizzato anche in dev.
+[profile.dev.package.oxide_render]
+opt-level = 3
+
 # Distribuzione: lo usa `oxide-package` (crate oxide_build). Rispetto a release:
 # - LTO thin e una sola codegen unit: eseguibile più piccolo e veloce, build più lenta;
 # - panic = "abort": niente tabelle di unwind. L'hook di oxide_runtime scrive

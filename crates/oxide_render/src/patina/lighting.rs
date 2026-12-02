@@ -40,6 +40,23 @@ pub struct GpuLight {
     spot: [f32; 4],
 }
 
+impl PatinaLights {
+    /// Firma della luce globale per la radiance cache (R06-16): numero e colore
+    /// delle luci, direzione delle direzionali, cielo. Le posizioni delle luci
+    /// locali non contano: una luce che si muove non svuota tutta la cache.
+    pub fn global_key(&self, hasher: &mut impl std::hash::Hasher) {
+        use std::hash::Hash;
+        self.lights.len().hash(hasher);
+        for light in &self.lights {
+            light.color.map(f32::to_bits).hash(hasher);
+            if light.position[3] == 0.0 {
+                light.position.map(f32::to_bits).hash(hasher);
+            }
+        }
+        self.sky.map(f32::to_bits).hash(hasher);
+    }
+}
+
 /// Le luci della scena e il cielo, copiati nel render world.
 #[derive(Resource, Default, Clone, ExtractResource)]
 #[extract_app(RenderApp)]
@@ -336,4 +353,41 @@ fn light_surface_cache(
         pass.dispatch_workgroups(count as u32, 1, 1);
     }
     queue.submit([encoder.finish()]);
+}
+
+#[cfg(test)]
+mod global_key_tests {
+    use super::*;
+    use std::hash::Hasher;
+
+    fn key(lights: &PatinaLights) -> u64 {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        lights.global_key(&mut hasher);
+        hasher.finish()
+    }
+
+    #[test]
+    fn global_lighting_changes_reset_the_radiance_cache() {
+        let sun = GpuLight { position: [0.0, 1.0, 0.0, 0.0], color: [1.0; 4], ..default() };
+        let lamp = GpuLight { position: [2.0, 1.0, 0.0, 1.0], color: [5.0, 4.0, 3.0, 0.0], ..default() };
+        let base = PatinaLights { lights: vec![sun, lamp], sky: [0.1, 0.2, 0.3, 0.0] };
+        let reference = key(&base);
+        // Una luce locale che si muove: la cache resta.
+        let mut moved = base.clone();
+        moved.lights[1].position[0] = 5.0;
+        assert_eq!(key(&moved), reference);
+        // Colore, sole, cielo, luci accese o spente: la cache riparte.
+        let mut recolored = base.clone();
+        recolored.lights[1].color[0] = 0.0;
+        assert_ne!(key(&recolored), reference);
+        let mut sunset = base.clone();
+        sunset.lights[0].position = [0.0, 0.2, 1.0, 0.0];
+        assert_ne!(key(&sunset), reference);
+        let mut sky = base.clone();
+        sky.sky[2] = 1.0;
+        assert_ne!(key(&sky), reference);
+        let mut off = base.clone();
+        off.lights.pop();
+        assert_ne!(key(&off), reference);
+    }
 }

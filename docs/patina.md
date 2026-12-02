@@ -50,6 +50,9 @@ screenshot automatici.
 | `patina.indirect_diffuse` | F4 | Irradianza indiretta del final gather, prima dell'albedo |
 | `patina.screen_probes` | F4 | Posizioni dei probe: verdi i validi, rossi i non validi |
 | `patina.screen_probe_radiance` | F4 | La radianza tracciata 8×8 di ogni probe, come atlas |
+| `patina.radiance_cache` | F5 | Probe della radiance cache come sfere con la loro radianza filtrata; scena colorata per clipmap |
+| `patina.radiance_cache.atlas` | F5 | L'atlas finale dei probe con il bordo; rosso scuro: allocati ma mai tracciati |
+| `patina.rt_compare` | F7 | Indiretta diffusa: metà sinistra tracciata con le distance field, metà destra con le ray query hardware |
 | `patina.reflections` | F6 | Riflessioni tracciate, prima della BRDF speculare |
 | `patina.reflection_rays` | F6 | Verde: pixel con raggi di riflessione; blu: speculare ruvida dal gather |
 | `patina.compare` | F4 | Split screen: a sinistra senza la luce indiretta di Patina, a destra con |
@@ -195,6 +198,26 @@ toccate, composizione in 8 fette, griglia potata con il SDF. Verifica
 nell'editor (porta propria, Sponza): 70–90 FPS stabili per 2 minuti, 25 FPS
 con la Overview (6 visualizer per frame). L'errore di validazione sulla
 swapchain (`imageFormat-01778`, STORAGE) non si riproduce su questo branch.
+
+### Sponza nell'editor con il gioco in debug (correzione)
+
+L'editor compila il gioco in debug: Sponza si bloccava per minuti (un thread al
+100%, editor e BRP fermi). Due cause:
+- **Upload dei brick delle mesh SDF**: un `write_texture` per brick (512 byte),
+  decine di migliaia nello stesso frame quando la libreria arriva dalla cache su
+  disco. Con il validation layer di Vulkan delle build debug il frame durava
+  minuti. Ora i brick consecutivi della stessa riga dell'atlas vanno in una sola
+  copia, e al massimo 65 536 brick per frame.
+- **Clipmap vuote ma valide**: la composizione avanzava di una fetta anche
+  quando il dispatch non partiva (pipeline o bind group non ancora pronti
+  all'avvio). Le clipmap risultavano valide ma vuote, e l'indiretta restava nera
+  per sempre (succedeva a volte anche in release nell'editor). Ora la fetta avanza
+  solo dopo il dispatch. Per lo stesso motivo la radiance cache riparte da zero
+  se l'update di un frame non parte.
+
+Verifica: Sponza debug nell'editor (porta propria), 24–26 FPS, global SDF
+composto, indiretta e visualizer corretti. Il primo frame dell'upload dura
+0,3 s in debug.
 
 ## F2 — Scena proxy e surface cache (fatta, con limiti)
 
@@ -350,14 +373,14 @@ Cosa c'è (`patina::gather`, shader `gather.wesl` e `composite.wesl`):
 - Le camere Patina ricevono `AmbientLight { brightness: 0 }`: la luce
   ambiente costante di Bevy si toglie, la sostituisce il gather (il cielo entra
   dai raggi).
-- `patina_test --timing` scrive i tempi GPU delle passate nel log.
+- `--oxide-timing` (qualsiasi gioco con Patina) scrive i tempi GPU delle passate nel log.
 
 Verifica su `patina_test`:
 - `compare` e Lit contro `--no-patina`: con Patina le facce in ombra delle scatole
   della Cornell prendono il verde e il rosso delle pareti e la luce segue
   l'occlusione. Senza, l'ambiente costante di Bevy dà un grigio uniforme.
 - `indirect_diffuse`: irradianza liscia con il colore delle pareti sulle scatole.
-- GPU: final gather 0,15 ms a 1600×900 (RTX 4080, `--timing`). Non misurate le
+- GPU: final gather 0,15 ms a 1600×900 (RTX 4080, `--oxide-timing`). Non misurate le
   passate della surface cache e del global SDF: girano con encoder propri fuori
   dal grafo di Bevy.
 
@@ -365,16 +388,158 @@ Differenze e limiti:
 - **Niente screen trace** sul depth buffer (R07-07, primo stadio): i dettagli
   sotto la risoluzione delle mesh SDF non fanno ombra.
 - **Niente importance sampling** (R07-06), filtro spaziale tra probe (R07-10),
-  radiance cache (F5), speculare ruvida (R07-14) né AO a corto raggio (F4 del
-  piano, R09-01…10).
+  speculare ruvida (R07-14) né AO a corto raggio (F4 del piano, R09-01…10).
 - **SH L1 invece di L2.**
 - Con il sole molto forte di `patina_test` la differenza nelle ombre profonde è
   piccola.
 
-## F6 — Riflessioni (parziale)
+## F5 — Radiance cache (fatta)
 
-F5 (radiance cache) è saltata per ora: serve soprattutto alle prestazioni dei
-raggi lunghi, e il gather costa già poco.
+Cosa c'è (`radiance_cache.rs`, `radiance_cache*.wesl`), istanza opaca degli
+screen probe (cap. 06 §2):
+- **Clipmap di probe**: 4 livelli da 48³ celle attorno alla camera, la prima
+  con half-extent di 25 m (celle da 1,04 / 2,08 / 4,17 / 8,33 m). Ogni livello
+  si aggancia alla sua cella, quindi i probe stanno sui multipli della cella e
+  quelli dei livelli diversi coincidono.
+- **Indirezione** di 4 × 48³ parole, ricostruita a ogni frame: si svuota, gli
+  screen probe marcano gli otto probe che l'interpolazione leggerà (dissolvenza
+  di una cella al bordo, dither 0), i probe del frame prima sopravvivono se sono
+  ancora nella clipmap e marcati da meno di 8 frame, gli altri tornano nella
+  free list.
+- **Allocazione** dalla free list o dall'allocatore, fino a 8192 probe; oltre,
+  il probe si perde come nella specifica.
+- **Priorità**: istogramma di 16 bucket. I probe nuovi (bucket 0) si tracciano
+  sempre; poi conta l'età della luce rispetto all'ultimo uso, divisa per
+  livello + 1. Budget di 256 probe per frame × velocità di aggiornamento,
+  massimo 1024.
+- **Trace**: 16×16 raggi per probe sull'ottaedro equi-area, senza jitter, da
+  `TMin = √3 · cella` fino alla distanza massima, contro il global SDF con la
+  luce della surface cache; cielo sui mancati.
+- **Filtro spaziale** con i sei vicini della stessa clipmap: peso d'angolo
+  (soglia 0,2 rad, la distanza del vicino limitata alla nostra) e test di
+  visibilità nei due sensi a 2 · TMin. **Accumulo temporale** con peso 0,25,
+  azzerato per i probe nuovi.
+- **Atlas finale** 2304×1152 RGBA16F, 18×18 texel per probe con il bordo
+  ottaedrico, filtrabile.
+- **Lookup** nel final gather: il raggio si ferma a `TMin + √3 · cella`
+  (3,6 m nella prima clipmap); se non ha colpito nulla legge gli otto probe
+  con pesi trilineari e correzione di parallasse su una sfera di 1,5 · TMin.
+  Se nessun probe ha ancora dati, il raggio continua fino in fondo.
+- **Reset** (R06-16): primo frame, cambio della pre-esposizione, alla
+  riaccensione, e a ogni cambio globale della luce. Contano numero e colore
+  delle luci, direzione delle direzionali e cielo, non la posizione delle luci
+  locali. Il frame del reset ritraccia fino a 1024 probe.
+- `PatinaSettings::radiance_cache` (default acceso), oppure
+  `--oxide-patina-no-radiance-cache` per i confronti.
+
+Verifica:
+- `cargo test -p oxide_render`:
+  - probe sui multipli della cella, coincidenti tra livelli;
+  - clipmap ferme finché la camera resta nella cella;
+  - la firma della luce cambia con colore, sole, cielo e numero di luci, non
+    con una luce locale che si muove.
+- Visualizer `radiance_cache` (sfere dei probe) e `radiance_cache.atlas`, su
+  `patina_test`, Sponza e nell'editor: probe allocati attorno alle superfici
+  visibili, circa un terzo dell'atlas usato.
+- Sponza, 1600×900, RTX 4080, `--oxide-timing`:
+
+  | | final gather | radiance cache | totale |
+  |---|---|---|---|
+  | senza cache | 1,25 ms | — | 1,25 ms |
+  | con cache | 0,91 ms | 0,31 ms | 1,22 ms |
+
+  I raggi lunghi del gather costano un quarto in meno e la cache li ripaga.
+  `indirect_diffuse` con la cache è più pulita negli spazi grandi (loggiato
+  superiore, pavimento). Il rumore ad alta frequenza scende dell'8%.
+- Editor con Sponza: 75–85 FPS con la cache accesa.
+
+Differenze e limiti:
+- **Probe da 16×16 raggi** invece di 32×32 e un solo mip: un atlas a 32 con
+  8192 probe sarebbe 4× più grande e il trace 4× più caro.
+- **Costo uniforme**: niente probe a metà o doppia risoluzione per distanza
+  (§2.3.4) né "force downsample".
+- **Niente correzione `T²/…`** dell'intensità nella parallasse.
+- **Niente probe adattivi**, cielo a parte (sky visibility) né istanze per
+  la traslucenza e l'irradiance field.
+- **Le riflessioni non leggono ancora la cache**: tracciano fino in fondo.
+- La cache è per vista: due camere Patina hanno due cache.
+
+## F7 — Ray tracing hardware (fatta)
+
+Cosa c'è (`hardware_rt.rs`, `hardware_rt.wesl`):
+- **Scena di Solari**: `bevy_solari::scene::RaytracingScenePlugin` (BLAS, TLAS,
+  buffer bindless), feature `bevy_solari` di Bevy in `oxide_render`. La
+  `SolariLightingPlugin` non c'è: la luce resta quella di Patina.
+- **Copie RT delle mesh**: Solari vuole esattamente posizione, normale, UV e
+  tangente con indici a 32 bit. Per ogni entità visibile con `Mesh3d` e
+  `StandardMaterial` Patina crea un figlio interno (`PatinaInternal`, nascosto
+  nell'editor) con `RaytracingMesh3d`:
+  - la copia ha le posizioni vere; normali, UV e tangenti sono di riempimento;
+  - c'è un solo materiale neutro;
+  - fino a 4 milioni di vertici convertiti per frame, una copia per mesh
+    sorgente.
+  Solari non guarda la visibilità: il figlio perde la `RaytracingMesh3d` quando
+  l'entità si nasconde (varianti di Sponza).
+- **Ray query** nel final gather, nelle riflessioni e nel trace dei probe della
+  radiance cache, al posto di mesh SDF e global SDF:
+  - normale geometrica dal triangolo colpito, nessun culling;
+  - luce dalla surface cache con gli oggetti della cella della clipmap più fine
+    (come gli hit del global SDF).
+- **Varianti delle pipeline** con `HARDWARE_RT`: il modulo `hardware_rt.wesl` si
+  importa solo con `@if(HARDWARE_RT)`, quindi senza RT gli shader non contengono
+  né ray query né binding array.
+- **Una decisione per tutta la vista** (R01-04): `PatinaSettings::hardware_ray_tracing`
+  (spento di default, `--oxide-patina-hardware-rt`). Serve anche che la GPU abbia
+  le feature di Solari, che tutte le mesh visibili abbiano la copia, e che TLAS
+  e pipeline siano pronte nel frame. Altrimenti si usano le distance field.
+- `HardwareRtStatus` (main world → render world): supportato, richiesto, mesh
+  pronte, mesh in attesa.
+
+Verifica (RTX 4080, 1600×900):
+- `cargo test -p oxide_render`:
+  - la decisione: GPU senza feature o mesh in preparazione → distance field;
+    `rt_compare` → metà destra;
+  - la copia soddisfa la verifica di compatibilità di Solari (indici U16 → U32,
+    attributi in ordine), le linee si scartano.
+- `rt_compare` su `patina_test`, su Sponza e nell'editor (porta propria): le due
+  metà sono coerenti.
+- Su Sponza l'immagine RT è più pulita: niente macchie scure alla base delle
+  colonne e sotto il loggiato. Le distance field delle mesh grandi (voxel fino a
+  0,67 m) occludono troppo vicino al pavimento. Luminanza media dell'indiretta
+  35 con SDF, 45 con RT.
+- Sponza `--bench --oxide-timing`:
+
+  | | gather | radiance cache | riflessioni | frame (var. 1 / 2 / 3) |
+  |---|---|---|---|---|
+  | distance field | 0,90 ms | 0,31 ms | 0,13 ms | 16,6 / 16,1 / 18,4 ms |
+  | ray tracing | 0,60–0,72 ms | 0,33–0,41 ms | 0,11–0,13 ms | 16,7 / 16,4 / 20,1 ms |
+
+  Le passate di Patina costano meno con le ray query. Nella variante 3 il frame
+  costa 1,7 ms in più per la TLAS di 10 000 candele.
+
+Problemi incontrati:
+- Con le copie RT sulle entità stesse, quindi con i loro materiali, la
+  variante 3 di Sponza si bloccava: CPU e GPU ferme, nessun frame. Le 10 000
+  fiamme emissive diventano luci di Solari. Con i figli e il materiale neutro il
+  blocco sparisce. La causa esatta dentro Solari non è isolata.
+
+Differenze e limiti:
+- **Niente hit lighting** né valutazione dei materiali agli hit: la luce viene
+  dalla surface cache, quindi dove le card mancano (Sponza) gli hit sono neri
+  come con le distance field.
+- **World cache** (spenta di default nella specifica) non implementata; il
+  visualizer `world_cache` non è registrato.
+- **Ombre della surface cache** ancora con le distance field: le passate di
+  lighting girano in encoder propri fuori dal grafo.
+- **Far field** (§2.3.9) e trace delle istanze lontane non separati: la TLAS è
+  una sola.
+- Le copie RT duplicano i vertici in memoria GPU (48 byte per vertice, con
+  normali, UV e tangenti di riempimento); non misurato.
+- Non provato su una GPU senza ray query: in quel caso il plugin di Solari non
+  si carica, le varianti `HARDWARE_RT` non si creano e `rt_compare` lo scrive
+  nell'etichetta.
+
+## F6 — Riflessioni (parziale)
 
 Cosa c'è (`reflections.wesl`, nel sistema del gather):
 - **Raggi dedicati** sui pixel con roughness sotto 0,4
