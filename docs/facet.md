@@ -31,6 +31,10 @@ Codice in `crates/oxide_render/src/facet`:
 3. `oxide facet <glTF>` stampa i numeri di ogni primitiva e verifica tutte le pagine.
 4. Il gioco non cambia: le primitive del glTF che hanno Facet vengono disegnate da Facet al posto della mesh normale, con il loro `StandardMaterial`.
 
+**Scena di prova**: il progetto `N:\OxideProjects\FacetTest` ha `[game] dir` verso `games/facet_test`, quindi si apre dall'editor (`oxide editor launch --project N:\OxideProjects\FacetTest`) con i Megascans in sei file da sei copie. Lo stesso contenuto senza editor: `cargo run -p oxide_runtime --example facet_megascans --release -- --oxide-project N:/OxideProjects/FacetTest`.
+
+![FacetTest nell'editor](rendering/facet-test-editor.png)
+
 Materiali:
 - opachi e `MASK` (alpha mask, anche nelle ombre) sono di Facet;
 - `BLEND` resta una mesh normale, e l'import lo segnala, a meno di `alpha_blend_as_mask = true`: allora la primitiva entra in Facet e si disegna come alpha mask a 0,5. Facet non disegna trasparenze;
