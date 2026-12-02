@@ -14,6 +14,8 @@ pub mod gather;
 #[cfg(feature = "bevy")]
 pub mod lighting;
 #[cfg(feature = "bevy")]
+pub mod radiance_cache;
+#[cfg(feature = "bevy")]
 pub mod sdf;
 #[cfg(feature = "bevy")]
 mod sdf_gpu;
@@ -70,12 +72,26 @@ mod plugin {
                 app.insert_resource(DefaultOpaqueRendererMethod::deferred())
                     .add_systems(PostUpdate, deferred_prepass_everywhere);
             }
+            // `--oxide-patina-no-radiance-cache`: gather senza cache, per i confronti.
+            if std::env::args().any(|arg| arg == "--oxide-patina-no-radiance-cache") {
+                app.world_mut().resource_mut::<PatinaSettings>().radiance_cache = false;
+            }
+            // `--oxide-timing`: tempi GPU delle passate nel log, una volta al secondo.
+            if std::env::args().any(|arg| arg == "--oxide-timing")
+                && !app.is_plugin_added::<bevy::render::diagnostic::RenderDiagnosticsPlugin>()
+            {
+                app.add_plugins((
+                    bevy::render::diagnostic::RenderDiagnosticsPlugin,
+                    bevy::diagnostic::LogDiagnosticsPlugin::default(),
+                ));
+            }
             settings::build(app);
             super::sdf::build(app);
             super::sdf_gpu::build(app);
             super::surface_cache::build(app);
             super::surface_cache_gpu::build(app);
             super::lighting::build(app);
+            super::radiance_cache::build(app);
             super::gather::build(app);
             visualize::build(app);
         }

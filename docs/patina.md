@@ -50,6 +50,8 @@ screenshot automatici.
 | `patina.indirect_diffuse` | F4 | Irradianza indiretta del final gather, prima dell'albedo |
 | `patina.screen_probes` | F4 | Posizioni dei probe: verdi i validi, rossi i non validi |
 | `patina.screen_probe_radiance` | F4 | La radianza tracciata 8×8 di ogni probe, come atlas |
+| `patina.radiance_cache` | F5 | Probe della radiance cache come sfere con la loro radianza filtrata; scena colorata per clipmap |
+| `patina.radiance_cache.atlas` | F5 | L'atlas finale dei probe con il bordo; rosso scuro: allocati ma mai tracciati |
 | `patina.reflections` | F6 | Riflessioni tracciate, prima della BRDF speculare |
 | `patina.reflection_rays` | F6 | Verde: pixel con raggi di riflessione; blu: speculare ruvida dal gather |
 | `patina.compare` | F4 | Split screen: a sinistra senza la luce indiretta di Patina, a destra con |
@@ -350,14 +352,14 @@ Cosa c'è (`patina::gather`, shader `gather.wesl` e `composite.wesl`):
 - Le camere Patina ricevono `AmbientLight { brightness: 0 }`: la luce
   ambiente costante di Bevy si toglie, la sostituisce il gather (il cielo entra
   dai raggi).
-- `patina_test --timing` scrive i tempi GPU delle passate nel log.
+- `--oxide-timing` (qualsiasi gioco con Patina) scrive i tempi GPU delle passate nel log.
 
 Verifica su `patina_test`:
 - `compare` e Lit contro `--no-patina`: con Patina le facce in ombra delle scatole
   della Cornell prendono il verde e il rosso delle pareti e la luce segue
   l'occlusione. Senza, l'ambiente costante di Bevy dà un grigio uniforme.
 - `indirect_diffuse`: irradianza liscia con il colore delle pareti sulle scatole.
-- GPU: final gather 0,15 ms a 1600×900 (RTX 4080, `--timing`). Non misurate le
+- GPU: final gather 0,15 ms a 1600×900 (RTX 4080, `--oxide-timing`). Non misurate le
   passate della surface cache e del global SDF: girano con encoder propri fuori
   dal grafo di Bevy.
 
@@ -365,16 +367,83 @@ Differenze e limiti:
 - **Niente screen trace** sul depth buffer (R07-07, primo stadio): i dettagli
   sotto la risoluzione delle mesh SDF non fanno ombra.
 - **Niente importance sampling** (R07-06), filtro spaziale tra probe (R07-10),
-  radiance cache (F5), speculare ruvida (R07-14) né AO a corto raggio (F4 del
-  piano, R09-01…10).
+  speculare ruvida (R07-14) né AO a corto raggio (F4 del piano, R09-01…10).
 - **SH L1 invece di L2.**
 - Con il sole molto forte di `patina_test` la differenza nelle ombre profonde è
   piccola.
 
-## F6 — Riflessioni (parziale)
+## F5 — Radiance cache (fatta)
 
-F5 (radiance cache) è saltata per ora: serve soprattutto alle prestazioni dei
-raggi lunghi, e il gather costa già poco.
+Cosa c'è (`radiance_cache.rs`, `radiance_cache*.wesl`), istanza opaca degli
+screen probe (cap. 06 §2):
+- **Clipmap di probe**: 4 livelli da 48³ celle attorno alla camera, la prima
+  con half-extent di 25 m (celle da 1,04 / 2,08 / 4,17 / 8,33 m). Ogni livello
+  si aggancia alla sua cella, quindi i probe stanno sui multipli della cella e
+  quelli dei livelli diversi coincidono.
+- **Indirezione** di 4 × 48³ parole, ricostruita a ogni frame: si svuota, gli
+  screen probe marcano gli otto probe che l'interpolazione leggerà (dissolvenza
+  di una cella al bordo, dither 0), i probe del frame prima sopravvivono se sono
+  ancora nella clipmap e marcati da meno di 8 frame, gli altri tornano nella
+  free list.
+- **Allocazione** dalla free list o dall'allocatore, fino a 8192 probe; oltre,
+  il probe si perde come nella specifica.
+- **Priorità**: istogramma di 16 bucket. I probe nuovi (bucket 0) si tracciano
+  sempre; poi conta l'età della luce rispetto all'ultimo uso, divisa per
+  livello + 1. Budget di 256 probe per frame × velocità di aggiornamento,
+  massimo 1024.
+- **Trace**: 16×16 raggi per probe sull'ottaedro equi-area, senza jitter, da
+  `TMin = √3 · cella` fino alla distanza massima, contro il global SDF con la
+  luce della surface cache; cielo sui mancati.
+- **Filtro spaziale** con i sei vicini della stessa clipmap: peso d'angolo
+  (soglia 0,2 rad, la distanza del vicino limitata alla nostra) e test di
+  visibilità nei due sensi a 2 · TMin. **Accumulo temporale** con peso 0,25,
+  azzerato per i probe nuovi.
+- **Atlas finale** 2304×1152 RGBA16F, 18×18 texel per probe con il bordo
+  ottaedrico, filtrabile.
+- **Lookup** nel final gather: il raggio si ferma a `TMin + √3 · cella`
+  (3,6 m nella prima clipmap); se non ha colpito nulla legge gli otto probe
+  con pesi trilineari e correzione di parallasse su una sfera di 1,5 · TMin.
+  Se nessun probe ha ancora dati, il raggio continua fino in fondo.
+- **Reset** (R06-16): primo frame, cambio della pre-esposizione, alla
+  riaccensione, e a ogni cambio globale della luce. Contano numero e colore
+  delle luci, direzione delle direzionali e cielo, non la posizione delle luci
+  locali. Il frame del reset ritraccia fino a 1024 probe.
+- `PatinaSettings::radiance_cache` (default acceso), oppure
+  `--oxide-patina-no-radiance-cache` per i confronti.
+
+Verifica:
+- `cargo test -p oxide_render`:
+  - probe sui multipli della cella, coincidenti tra livelli;
+  - clipmap ferme finché la camera resta nella cella;
+  - la firma della luce cambia con colore, sole, cielo e numero di luci, non
+    con una luce locale che si muove.
+- Visualizer `radiance_cache` (sfere dei probe) e `radiance_cache.atlas`, su
+  `patina_test`, Sponza e nell'editor: probe allocati attorno alle superfici
+  visibili, circa un terzo dell'atlas usato.
+- Sponza, 1600×900, RTX 4080, `--oxide-timing`:
+
+  | | final gather | radiance cache | totale |
+  |---|---|---|---|
+  | senza cache | 1,25 ms | — | 1,25 ms |
+  | con cache | 0,91 ms | 0,31 ms | 1,22 ms |
+
+  I raggi lunghi del gather costano un quarto in meno e la cache li ripaga.
+  `indirect_diffuse` con la cache è più pulita negli spazi grandi (loggiato
+  superiore, pavimento). Il rumore ad alta frequenza scende dell'8%.
+- Editor con Sponza: 75–85 FPS con la cache accesa.
+
+Differenze e limiti:
+- **Probe da 16×16 raggi** invece di 32×32 e un solo mip: un atlas a 32 con
+  8192 probe sarebbe 4× più grande e il trace 4× più caro.
+- **Costo uniforme**: niente probe a metà o doppia risoluzione per distanza
+  (§2.3.4) né "force downsample".
+- **Niente correzione `T²/…`** dell'intensità nella parallasse.
+- **Niente probe adattivi**, cielo a parte (sky visibility) né istanze per
+  la traslucenza e l'irradiance field.
+- **Le riflessioni non leggono ancora la cache**: tracciano fino in fondo.
+- La cache è per vista: due camere Patina hanno due cache.
+
+## F6 — Riflessioni (parziale)
 
 Cosa c'è (`reflections.wesl`, nel sistema del gather):
 - **Raggi dedicati** sui pixel con roughness sotto 0,4

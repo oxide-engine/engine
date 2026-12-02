@@ -25,13 +25,7 @@ fn main() -> AppExit {
     let bench = std::env::args().any(|a| a == "--bench");
     let mut app = App::new();
     app.add_plugins(OxidePlugins::new("Patina Test"));
-    // `--timing`: tempi GPU delle passate nel log (RenderDiagnosticsPlugin).
-    if std::env::args().any(|a| a == "--timing") {
-        app.add_plugins((
-            bevy::render::diagnostic::RenderDiagnosticsPlugin,
-            bevy::diagnostic::LogDiagnosticsPlugin::default(),
-        ));
-    }
+    // Tempi GPU delle passate: `--oxide-timing` (PatinaPlugin).
     app
         .insert_resource(GlobalAmbientLight { brightness: 300.0, ..default() })
         .insert_resource(Bench { enabled: bench, ..default() })
