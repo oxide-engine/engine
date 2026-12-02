@@ -20,6 +20,43 @@ pub struct LayoutFile {
     pub main: WindowLayout,
     #[serde(default)]
     pub floating: Vec<WindowLayout>,
+    /// I documenti aperti, nell'ordine della barra.
+    #[serde(default)]
+    pub documents: Vec<SavedDocument>,
+}
+
+/// Un documento aperto, da riaprire al prossimo avvio.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SavedDocument {
+    /// `asset` (percorso nel Content) o `tool` (nome del pannello).
+    pub kind: String,
+    pub key: String,
+    /// La finestra propria, se era staccato.
+    #[serde(default)]
+    pub bounds: Option<SavedBounds>,
+    #[serde(default)]
+    pub active: bool,
+    #[serde(default)]
+    pub origin: Option<ToolOrigin>,
+}
+
+/// Dove stava uno strumento nel dock prima di diventare un documento: ci
+/// torna quando il documento si chiude.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct ToolOrigin {
+    /// Un altro pannello dello stesso gruppo di schede, e la posizione della scheda.
+    #[serde(default)]
+    pub sibling: Option<String>,
+    #[serde(default)]
+    pub index: usize,
+    /// Se era solo nel gruppo: un pannello del gruppo accanto, il lato
+    /// (`left`, `right`, `top`, `bottom`) e la dimensione.
+    #[serde(default)]
+    pub neighbor: Option<String>,
+    #[serde(default)]
+    pub placement: Option<String>,
+    #[serde(default)]
+    pub size: Option<f32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -213,6 +250,7 @@ mod tests {
                     ..Default::default()
                 },
             },
+            documents: Vec::new(),
             floating: vec![],
         };
         let text = serde_json::to_string(&layout).unwrap();
