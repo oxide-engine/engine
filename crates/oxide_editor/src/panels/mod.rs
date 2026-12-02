@@ -90,6 +90,22 @@ impl PanelKind {
         }
     }
 
+    /// L'icona del pannello (schede, menu Window), da `icons.rs`.
+    pub fn icon(self) -> &'static str {
+        match self {
+            Self::Viewport => "viewport",
+            Self::Outliner => "outliner",
+            Self::Details => "details",
+            Self::OutputLog => "output-log",
+            Self::ContentBrowser => "content-browser",
+            Self::ImportSettings => "import-settings",
+            Self::RenderSettings => "render-settings",
+            Self::Lights => "light-point",
+            Self::AudioMixer => "audio-mixer",
+            Self::Particles => "particles",
+        }
+    }
+
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|kind| kind.name() == name)
     }

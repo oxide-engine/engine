@@ -124,7 +124,8 @@ impl ContentBrowserPanel {
         };
         let filter_button = |id: &'static str, label: &'static str, kind: Option<AssetKind>| {
             let state = state.clone();
-            ui::tool_button(id, tr(label), kind_filter == kind, move |_, _, cx| {
+            let icon = kind.map_or("content-browser", kind_icon_name);
+            ui::icon_button(id, icon, Some(tr(label)), kind_filter == kind, move |_, _, cx| {
                 state.update(cx, |state, cx| {
                     state.kind_filter = kind;
                     cx.notify();
@@ -192,7 +193,7 @@ impl ContentBrowserPanel {
                     .cursor_pointer()
                     .when(selected, |row| row.bg(rgb(ui::SELECTED)).text_color(rgb(0xffffff)))
                     .when(!selected, |row| row.hover(|row| row.bg(rgb(ui::ROW_HOVER))))
-                    .child(div().text_color(rgb(0xd8b45a)).child("▰"))
+                    .child(crate::icons::icon("folder", 0xd8b45a, 14.))
                     .child(label)
                     .on_click(move |_, _, cx| {
                         let folder = folder.clone();
@@ -453,9 +454,7 @@ fn folder_tile(
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(44.))
-                .text_color(rgb(0xd8b45a))
-                .child("▰"),
+                .child(crate::icons::icon("folder", 0xd8b45a, 52.)),
         )
         .child(div().w_full().text_xs().text_center().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label))
         .on_click(move |_, _, cx| open(cx))
@@ -476,57 +475,39 @@ pub fn kind_color(kind: AssetKind) -> u32 {
     }
 }
 
-/// Il simbolo di un tipo di asset.
-fn kind_glyph(kind: AssetKind) -> &'static str {
+/// L'icona di un tipo di asset (Content Browser, filtri, documenti).
+pub fn kind_icon_name(kind: AssetKind) -> &'static str {
     match kind {
-        AssetKind::Gltf => "◆",
-        AssetKind::Texture | AssetKind::HdrTexture => "▦",
-        AssetKind::Buffer => "≣",
-        AssetKind::Shader => "ƒ",
-        AssetKind::Audio => "♪",
-        AssetKind::AudioMixer => "≡",
-        AssetKind::Effect => "✦",
-        AssetKind::Scene => "▣",
+        AssetKind::Gltf => "mesh",
+        AssetKind::Texture => "texture",
+        AssetKind::HdrTexture => "hdr",
+        AssetKind::Buffer => "buffer",
+        AssetKind::Shader => "shader",
+        AssetKind::Audio => "audio",
+        AssetKind::AudioMixer => "audio-mixer",
+        AssetKind::Effect => "particles",
+        AssetKind::Scene => "scene",
     }
 }
 
-/// Icona del tipo nelle schede dell'Asset Editor.
+/// Icona del tipo nelle schede dei documenti.
 pub fn kind_icon_small(kind: AssetKind) -> AnyElement {
-    match kind {
-        AssetKind::Scene => crate::icons::icon("scene", kind_color(kind), 13.).into_any_element(),
-        _ => div().text_xs().text_color(rgb(kind_color(kind))).child(kind_glyph(kind)).into_any_element(),
-    }
+    crate::icons::icon(kind_icon_name(kind), kind_color(kind), 14.).into_any_element()
 }
 
-/// Icona del tipo nell'intestazione dell'Asset Editor.
+/// Icona del tipo nell'intestazione di un documento.
 pub fn kind_icon_large(kind: AssetKind) -> AnyElement {
-    match kind {
-        AssetKind::Scene => crate::icons::icon("scene", kind_color(kind), 36.).into_any_element(),
-        _ => div().w(px(40.)).text_size(px(32.)).text_color(rgb(kind_color(kind))).child(kind_glyph(kind)).into_any_element(),
-    }
+    crate::icons::icon(kind_icon_name(kind), kind_color(kind), 36.).into_any_element()
 }
 
 /// Icona per i tipi senza miniatura (o mentre la miniatura si genera).
 fn kind_icon(kind: AssetKind, loading: bool) -> impl IntoElement {
-    let glyph = match kind {
-        AssetKind::Gltf => "◆",
-        AssetKind::Texture | AssetKind::HdrTexture => "▦",
-        AssetKind::Buffer => "≣",
-        AssetKind::Shader => "ƒ",
-        AssetKind::Audio => "♪",
-        AssetKind::AudioMixer => "≡",
-        AssetKind::Effect => "✦",
-        AssetKind::Scene => "▣",
-    };
-    let picture: AnyElement = match kind {
-        AssetKind::Scene => crate::icons::icon("scene", kind_color(kind), 44.).into_any_element(),
-        _ => div().text_size(px(36.)).text_color(rgb(kind_color(kind))).child(glyph).into_any_element(),
-    };
     div()
         .flex()
         .flex_col()
         .items_center()
-        .child(picture)
+        .gap_1()
+        .child(crate::icons::icon(kind_icon_name(kind), kind_color(kind), 44.))
         .when(loading, |icon| icon.child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("loading…"))))
 }
 
