@@ -26,6 +26,8 @@ pub use primitives::{BaseColor, Shape};
 pub use hot_restart::{HotRestartPlugin, HotRestartPolicy};
 #[cfg(feature = "physics")]
 pub use oxide_physics as physics;
+#[cfg(feature = "gameplay")]
+pub use oxide_gameplay as gameplay;
 
 /// I plugin di Bevy più quelli dell'engine. Lo stesso eseguibile gira sia da
 /// solo sia dentro l'editor: la differenza la fanno gli argomenti di avvio.
@@ -42,12 +44,16 @@ impl OxidePlugins {
 impl PluginGroup for OxidePlugins {
     fn build(self) -> PluginGroupBuilder {
         let launch = LaunchArgs::from_env();
+        #[cfg(feature = "gameplay")]
+        let title = self.title.clone();
         let hosted = launch.parent_hwnd.is_some();
         // Prima di LogPlugin: il layer del file deve trovare il file già aperto.
         diagnostics::init(&self.title, hosted);
         let remote = play::register(editing::register(scene::register(OxideRemotePlugin::new(launch))));
         #[cfg(feature = "physics")]
         let remote = oxide_physics::register_methods(remote);
+        #[cfg(feature = "gameplay")]
+        let remote = oxide_gameplay::register_methods(remote);
         let plugins = DefaultPlugins
             .build()
             .set(LogPlugin { custom_layer: diagnostics::file_layer, ..default() })
@@ -70,7 +76,27 @@ impl PluginGroup for OxidePlugins {
         let plugins = plugins
             .set(bevy::app::TaskPoolPlugin { task_pool_options: oxide_physics::task_pool_options() })
             .add(oxide_physics::OxidePhysicsPlugin);
+        #[cfg(feature = "gameplay")]
+        let plugins = plugins.add(oxide_gameplay::OxideGameplayPlugin).add(GameplayPathsPlugin { title });
         plugins
+    }
+}
+
+/// Cartelle per utente del gameplay framework: salvataggi e binding stanno
+/// accanto ai log, in `%LOCALAPPDATA%\<titolo>\`.
+#[cfg(feature = "gameplay")]
+struct GameplayPathsPlugin {
+    title: String,
+}
+
+#[cfg(feature = "gameplay")]
+impl Plugin for GameplayPathsPlugin {
+    fn build(&self, app: &mut App) {
+        let base = diagnostics::user_data_dir(&self.title);
+        app.world_mut().get_resource_or_init::<oxide_gameplay::save::SaveSettings>().directory = base.join("saves");
+        if !app.world().contains_resource::<oxide_gameplay::input::BindingsFile>() {
+            app.insert_resource(oxide_gameplay::input::BindingsFile(base.join("input.ron")));
+        }
     }
 }
 

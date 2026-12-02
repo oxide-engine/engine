@@ -7,6 +7,6 @@ publish.workspace = true
 
 [dependencies]
 serde.workspace = true
-
-[dev-dependencies]
+# Solo per i parametri liberi di `gameplay::InputRebind`.
 serde_json.workspace = true
+
