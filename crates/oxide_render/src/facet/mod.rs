@@ -21,6 +21,10 @@ mod material;
 mod plugin;
 #[cfg(feature = "bevy")]
 mod render;
+#[cfg(feature = "bevy")]
+mod streaming;
+#[cfg(feature = "bevy")]
+pub use streaming::StreamingStats;
 
 #[cfg(feature = "bevy")]
 pub use asset::{FacetAsset, FacetLoader, FacetMesh3d, FacetSources};

@@ -42,6 +42,8 @@ use super::asset::{FacetAsset, FacetMesh3d};
 use super::core::cut::LodView;
 use super::core::format::{GpuSlot, MeshData};
 use super::core::residency;
+use super::core::format::PAGE_BYTES;
+use super::streaming::{REQUEST_CAPACITY, Streaming};
 use super::{FacetDebugView, FacetStats};
 
 /// Vertici per istanza del raster hardware: 128 triangoli × 3.
@@ -200,6 +202,8 @@ pub(crate) fn init_pipelines(
                 (23, write()),
                 (24, write()),
                 (25, write()),
+                (27, write()),
+                (28, write()),
             ),
         ),
     );
@@ -392,8 +396,6 @@ struct GpuMesh {
     /// Indice della mesh nell'asset.
     index: u32,
     data: Arc<MeshData>,
-    /// Per pagina, la prima parola nel buffer delle pagine.
-    page_words: Vec<u32>,
 }
 
 /// Info per mesh negli shader (48 byte, `MeshInfo` in WGSL).
@@ -418,6 +420,7 @@ pub(crate) struct FacetGpuMeshes {
     /// Livelli della gerarchia più profonda: quante passate di `cull_nodes`.
     depth: u32,
     dirty: bool,
+    streaming: Option<Streaming>,
 }
 
 struct MeshBuffers {
@@ -428,6 +431,9 @@ struct MeshBuffers {
     group_bits: Buffer,
     /// Argomenti tutti a zero: la "passata precedente" della passata 1.
     zero_args: Buffer,
+    /// Streaming: richieste di pagine e uso, letti dalla CPU.
+    requests: Buffer,
+    page_usage: Buffer,
 }
 
 pub(crate) fn extract_assets(
@@ -504,8 +510,14 @@ fn hierarchy_depth(data: &MeshData) -> u32 {
     walk(data, data.root_node)
 }
 
-/// Ricostruisce i buffer delle mesh quando cambiano gli asset.
-pub(crate) fn prepare_meshes(mut gpu: ResMut<FacetGpuMeshes>, device: Res<RenderDevice>, queue: Res<RenderQueue>) {
+/// Ricostruisce i buffer delle mesh quando cambiano gli asset: gerarchie,
+/// pagine radice, pool vuoto, tabella delle pagine e bit dei gruppi.
+pub(crate) fn prepare_meshes(
+    mut gpu: ResMut<FacetGpuMeshes>,
+    device: Res<RenderDevice>,
+    queue: Res<RenderQueue>,
+    pool: Res<PoolSize>,
+) {
     if !gpu.dirty {
         return;
     }
@@ -514,76 +526,120 @@ pub(crate) fn prepare_meshes(mut gpu: ResMut<FacetGpuMeshes>, device: Res<Render
     gpu.meshes.clear();
     let mut ids: Vec<AssetId<FacetAsset>> = gpu.assets.keys().copied().collect();
     ids.sort_by_key(|id| format!("{id:?}"));
-    let mut total_words = 0usize;
+    let mut sources = Vec::new();
     for id in &ids {
         let (asset, first) = gpu.assets.get_mut(id).unwrap();
         *first = gpu.meshes.len() as u32;
         for (index, data) in asset.meshes.iter().enumerate() {
-            let mut page_words = Vec::with_capacity(data.pages.len());
-            for page in &data.pages {
-                page_words.push(total_words as u32);
-                total_words += page.bytes as usize / 4;
-            }
-            gpu.meshes.push(GpuMesh { asset: *id, index: index as u32, data: data.clone(), page_words });
+            gpu.meshes.push(GpuMesh { asset: *id, index: index as u32, data: data.clone() });
+            sources.push((asset.clone(), index as u32));
         }
     }
+    let streaming = Streaming::new(sources, pool.slots());
     let pages = device.create_buffer(&BufferDescriptor {
         label: Some("facet_pages"),
-        size: (total_words.max(1) * 4) as u64,
+        size: streaming.total_words().max(1) * 4,
         usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
+    for (word, data) in streaming.root_uploads() {
+        queue.write_buffer(&pages, word as u64 * 4, bytemuck::cast_slice(data));
+    }
     let mut info = Vec::new();
     let mut nodes: Vec<GpuSlot> = Vec::new();
-    let mut page_table: Vec<u32> = Vec::new();
-    let mut group_bits: Vec<u32> = Vec::new();
     gpu.depth = 0;
-    for mesh in &gpu.meshes {
-        let (asset, _) = &gpu.assets[&mesh.asset];
-        for (p, &word) in mesh.page_words.iter().enumerate() {
-            queue.write_buffer(&pages, word as u64 * 4, bytemuck::cast_slice(asset.page_words(mesh.index, p as u32)));
-        }
+    for (mesh, residency) in gpu.meshes.iter().zip(&streaming.meshes) {
         let data = &mesh.data;
         info.push(GpuMeshInfo {
             grid: data.position_precision,
             root_node: data.root_node,
-            page_table: page_table.len() as u32,
-            group_bits: group_bits.len() as u32,
+            page_table: residency.page_table,
+            group_bits: residency.group_bits,
             aabb_min: data.aabb_min,
             node_offset: (nodes.len() / 4) as u32,
             aabb_max: data.aabb_max,
             _pad: 0,
         });
         nodes.extend(data.nodes.iter().flatten());
-        // Tutto residente finché non arriva lo streaming.
-        page_table.extend_from_slice(&mesh.page_words);
-        let groups = data.group_page_ranges.len();
-        group_bits.extend(std::iter::repeat_n(u32::MAX, groups.div_ceil(32)));
         gpu.depth = gpu.depth.max(hierarchy_depth(data));
     }
     let storage = |label: &'static str, bytes: &[u8]| {
         device.create_buffer_with_data(&BufferInitDescriptor {
             label: Some(label),
             contents: if bytes.is_empty() { &[0; 16] } else { bytes },
-            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST | BufferUsages::COPY_SRC,
         })
     };
+    let page_count = streaming.page_count().max(1) as usize;
     gpu.buffers = Some(MeshBuffers {
         mesh_info: storage("facet_mesh_info", bytemuck::cast_slice(&info)),
         nodes: storage("facet_nodes", bytemuck::cast_slice(&nodes)),
-        page_table: storage("facet_page_table", bytemuck::cast_slice(&page_table)),
-        group_bits: storage("facet_group_bits", bytemuck::cast_slice(&group_bits)),
+        page_table: storage("facet_page_table", bytemuck::cast_slice(&streaming.page_table)),
+        group_bits: storage("facet_group_bits", bytemuck::cast_slice(&streaming.group_bits)),
         zero_args: storage("facet_zero_args", bytemuck::cast_slice(&[0u32; ARGS_WORDS])),
+        requests: storage("facet_page_requests", bytemuck::cast_slice(&vec![0u32; 1 + 3 * REQUEST_CAPACITY as usize])),
+        page_usage: storage("facet_page_usage", bytemuck::cast_slice(&vec![0u32; page_count])),
         pages,
     });
     let triangles: u64 = gpu.meshes.iter().map(|m| m.data.source_triangles).sum();
     info!(
-        "Facet: {} mesh in GPU, {:.1} M triangoli sorgente, pagine {:.1} MiB, gerarchia profonda {}",
+        "Facet: {} mesh in GPU, {:.1} M triangoli sorgente, {} pagine, pool {} slot ({} MiB), gerarchia profonda {}",
         gpu.meshes.len(),
         triangles as f64 / 1e6,
-        total_words as f64 * 4.0 / (1024.0 * 1024.0),
+        streaming.page_count(),
+        pool.slots(),
+        pool.0,
         gpu.depth
     );
+    gpu.streaming = Some(streaming);
+}
+
+/// Dimensione del pool delle pagine di streaming in MiB (`--facet-pool-mib`).
+#[derive(Resource, Clone, Copy)]
+pub(crate) struct PoolSize(pub u32);
+
+impl PoolSize {
+    fn slots(&self) -> u32 {
+        (self.0 as u64 * 1024 * 1024 / PAGE_BYTES as u64) as u32
+    }
+}
+
+/// Ritorni della GPU per lo streaming, in attesa di essere elaborati.
+#[derive(Resource, Default)]
+pub(crate) struct StreamingFeedback(Vec<Vec<u8>>);
+
+/// Ogni frame: elabora l'ultimo ritorno della GPU (richieste e uso delle
+/// pagine), installa e libera pagine, aggiorna tabella e bit dei gruppi.
+pub(crate) fn update_streaming(
+    mut gpu: ResMut<FacetGpuMeshes>,
+    mut feedback: ResMut<StreamingFeedback>,
+    queue: Res<RenderQueue>,
+) {
+    let gpu = &mut *gpu;
+    let (Some(streaming), Some(buffers)) = (gpu.streaming.as_mut(), gpu.buffers.as_ref()) else {
+        feedback.0.clear();
+        return;
+    };
+    // Le richieste si azzerano a ogni frame; l'uso resta (è un timbro di frame).
+    queue.write_buffer(&buffers.requests, 0, bytemuck::bytes_of(&0u32));
+    let Some(latest) = feedback.0.pop() else { return };
+    feedback.0.clear();
+    let words: Vec<u32> = latest.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect();
+    let request_words = 1 + 3 * REQUEST_CAPACITY as usize;
+    if words.len() < request_words {
+        return;
+    }
+    let (requests, usage) = words.split_at(request_words);
+    let installed = streaming.update(requests, usage);
+    let changed = !installed.is_empty() || streaming.stats.evicted > 0;
+    for page in installed {
+        let (word, data) = streaming.upload(page);
+        queue.write_buffer(&buffers.pages, word as u64 * 4, bytemuck::cast_slice(data));
+    }
+    if changed {
+        queue.write_buffer(&buffers.page_table, 0, bytemuck::cast_slice(&streaming.page_table));
+        queue.write_buffer(&buffers.group_bits, 0, bytemuck::cast_slice(&streaming.group_bits));
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -831,11 +887,12 @@ pub(crate) fn prepare_views(
                 // errori scalano insieme e l'errore proiettato non cambia.
                 let local = world_from_local.inverse().transform_point3(camera);
                 let lod = LodView { position: local, lod_scale, near: 1e-3 };
-                let resident = vec![true; gpu_mesh.data.pages.len()];
+                let Some(streaming) = gpu.streaming.as_ref() else { continue };
+                let resident = streaming.resident(mesh as usize);
                 let selection =
-                    residency::select(&gpu_mesh.data, |p| asset.page_words(gpu_mesh.index, p), &resident, &lod);
+                    residency::select(&gpu_mesh.data, |p| asset.page_words(gpu_mesh.index, p), resident, &lod);
                 for (page, cluster) in selection.clusters {
-                    visible.push([instance, gpu_mesh.page_words[page as usize], cluster, 0]);
+                    visible.push([instance, streaming.page_word(mesh as usize, page), cluster, 0]);
                 }
             }
             visible.truncate(VISIBLE_CAPACITY as usize / 2);
@@ -1009,6 +1066,8 @@ pub(crate) fn prepare_bind_groups(
                     (23, buffers.post_instances.as_entire_binding()),
                     (24, buffers.post_slots.as_entire_binding()),
                     (25, buffers.post_clusters.as_entire_binding()),
+                    (27, mesh.requests.as_entire_binding()),
+                    (28, mesh.page_usage.as_entire_binding()),
                 )),
             )
         });
@@ -1240,12 +1299,23 @@ pub(crate) fn main_pass<const DEFERRED: bool>(
     if !res.cpu_cut {
         build_hzb(&mut ctx, &p, res, groups, false);
     }
-    if let Some(ring) = readbacks.ring.as_mut() {
-        ring.copy(&mut ctx, |ctx, destination| {
-            let encoder = ctx.command_encoder();
-            encoder.copy_buffer_to_buffer(&res.args[0], 0, destination, 0, Some(ARGS_BYTES));
-            encoder.copy_buffer_to_buffer(&res.args[1], 0, destination, ARGS_BYTES, Some(ARGS_BYTES));
-        });
+    if !readbacks.copied {
+        readbacks.copied = true;
+        if let Some(ring) = readbacks.ring.as_mut() {
+            ring.copy(&mut ctx, |ctx, destination| {
+                let encoder = ctx.command_encoder();
+                encoder.copy_buffer_to_buffer(&res.args[0], 0, destination, 0, Some(ARGS_BYTES));
+                encoder.copy_buffer_to_buffer(&res.args[1], 0, destination, ARGS_BYTES, Some(ARGS_BYTES));
+            });
+        }
+        if let (Some((ring, _)), Some(buffers)) = (readbacks.streaming.as_mut(), gpu.buffers.as_ref()) {
+            ring.copy(&mut ctx, |ctx, destination| {
+                let encoder = ctx.command_encoder();
+                let request_bytes = (1 + 3 * REQUEST_CAPACITY as u64) * 4;
+                encoder.copy_buffer_to_buffer(&buffers.requests, 0, destination, 0, Some(request_bytes));
+                encoder.copy_buffer_to_buffer(&buffers.page_usage, 0, destination, request_bytes, None);
+            });
+        }
     }
     ctx.command_encoder().pop_debug_group();
 }
@@ -1377,11 +1447,27 @@ impl FacetCounters {
 #[derive(Resource, Default)]
 pub(crate) struct FacetReadbacks {
     ring: Option<super::readback::ReadbackRing>,
+    /// Richieste e uso delle pagine per lo streaming, e la loro dimensione in byte.
+    streaming: Option<(super::readback::ReadbackRing, u64)>,
+    /// Una copia per frame basta (le richieste sono comuni a tutte le viste).
+    copied: bool,
 }
 
 const ARGS_BYTES: u64 = ARGS_WORDS as u64 * 4;
 
-pub(crate) fn prepare_readbacks(mut readbacks: ResMut<FacetReadbacks>, device: Res<RenderDevice>) {
+pub(crate) fn prepare_readbacks(
+    mut readbacks: ResMut<FacetReadbacks>,
+    device: Res<RenderDevice>,
+    gpu: Res<FacetGpuMeshes>,
+) {
+    readbacks.copied = false;
+    if let Some(streaming) = gpu.streaming.as_ref() {
+        let bytes = (1 + 3 * REQUEST_CAPACITY as u64 + streaming.page_count().max(1) as u64) * 4;
+        if readbacks.streaming.as_ref().is_none_or(|(_, size)| *size != bytes) {
+            let ring = super::readback::ReadbackRing::new(&device, "facet_streaming_readback", bytes, 3);
+            readbacks.streaming = Some((ring, bytes));
+        }
+    }
     if readbacks.ring.is_none() {
         readbacks.ring = Some(super::readback::ReadbackRing::new(&device, "facet_counters_readback", ARGS_BYTES * 2, 3));
     }
@@ -1393,8 +1479,13 @@ pub(crate) fn read_counters(
     device: Res<RenderDevice>,
     mut counters: ResMut<FacetCounters>,
     log: Res<super::plugin::LogCounters>,
+    mut feedback: ResMut<StreamingFeedback>,
+    gpu: Res<FacetGpuMeshes>,
     mut last_log: Local<Option<std::time::Instant>>,
 ) {
+    if let Some((ring, _)) = readbacks.streaming.as_mut() {
+        feedback.0.extend(ring.poll(&device));
+    }
     let Some(ring) = readbacks.ring.as_mut() else { return };
     for bytes in ring.poll(&device) {
         let words: Vec<u32> = bytes.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect();
@@ -1416,6 +1507,12 @@ pub(crate) fn read_counters(
             c.post_clusters,
             c.overflow
         );
+        if let Some(s) = gpu.streaming.as_ref().map(|s| s.stats) {
+            info!(
+                "Facet streaming: pool {}/{} slot, richieste {}, installate {}, liberate {}, senza posto {}",
+                s.resident_slots, s.pool_slots, s.requested, s.installed, s.evicted, s.starved
+            );
+        }
     }
 }
 

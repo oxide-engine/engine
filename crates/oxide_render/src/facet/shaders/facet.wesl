@@ -271,6 +271,7 @@ const MODE_LOD_LEVEL: u32 = 6u;
 const MODE_RASTER: u32 = 7u;
 const MODE_OVERDRAW: u32 = 8u;
 const MODE_OCCLUSION_PASS: u32 = 9u;
+const MODE_PAGES: u32 = 10u;
 
 struct ResolveOutput {
     @location(0) color: vec4<f32>,
@@ -330,6 +331,9 @@ fn resolve(in: FullscreenVertexOutput) -> ResolveOutput {
         // Verde: raster software. Rosso: hardware.
         let software = index < VISIBLE_CAPACITY / 2u;
         color = select(vec3(0.85, 0.2, 0.15), vec3(0.2, 0.8, 0.3), software) * (0.6 + 0.4 * id_color(packed).x);
+    } else if mode == MODE_PAGES {
+        // Una tinta per pagina: si vedono arrivare e andare le pagine di streaming.
+        color = id_color(page / 32768u + 17u);
     } else if mode == MODE_OCCLUSION_PASS {
         // Blu: cluster recuperati dalla passata 2 (la piramide precedente li dava
         // per nascosti). Grigio: passata 1.
