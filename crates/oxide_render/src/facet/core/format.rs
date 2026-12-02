@@ -16,6 +16,7 @@
 //!   mesh, così i vertici condivisi decodificano agli stessi float);
 //! - attributi: 2 parole per vertice, normale ottaedrica 16+16 e UV 16+16
 //!   nell'intervallo `uv_min .. uv_min + uv_scale` del cluster;
+//! - colori per vertice (facoltativi, `color_offset` ≠ 0): RGBA8 lineare, 1 parola;
 //! - indici: 1 parola per triangolo, tre indici locali da 8 bit.
 //!
 //! Le struct `Gpu*` sono rispecchiate negli shader WGSL: cambiarle insieme.
@@ -59,7 +60,8 @@ pub struct GpuCluster {
     /// Gruppo di cui è figlio ([`NONE`] per le radici). Serve alle viste di debug.
     pub group: u32,
     pub aabb_min: [f32; 3],
-    pub _pad0: u32,
+    /// Inizio dei colori per vertice nella pagina; 0 se il cluster non ne ha.
+    pub color_offset: u32,
     pub aabb_max: [f32; 3],
     pub _pad1: u32,
     pub uv_min: [f32; 2],
@@ -428,6 +430,8 @@ pub struct DecodedVertex {
     pub position: [f32; 3],
     pub normal: [f32; 3],
     pub uv: [f32; 2],
+    /// Bianco se il cluster non ha colori.
+    pub color: [f32; 4],
 }
 
 pub fn page_cluster_count(page: &[u32]) -> u32 {
@@ -471,7 +475,13 @@ pub fn decode_vertex(page: &[u32], cluster: &GpuCluster, vertex: u32, precision:
         cluster.uv_min[0] + unorm16(t & 0xffff) * cluster.uv_scale[0],
         cluster.uv_min[1] + unorm16(t >> 16) * cluster.uv_scale[1],
     ];
-    DecodedVertex { position, normal, uv }
+    let color = if cluster.color_offset == 0 {
+        [1.0; 4]
+    } else {
+        let c = page[cluster.color_offset as usize + vertex as usize];
+        std::array::from_fn(|i| ((c >> (8 * i)) & 0xff) as f32 / 255.0)
+    };
+    DecodedVertex { position, normal, uv, color }
 }
 
 pub fn decode_triangle(page: &[u32], cluster: &GpuCluster, triangle: u32) -> [u32; 3] {
@@ -532,6 +542,7 @@ pub fn verify_page(page: &[u32], expected_clusters: u32) -> Result<(), FormatErr
         if !fits(c.position_offset, position_words)
             || !fits(c.attribute_offset, vertices * 2)
             || !fits(c.index_offset, triangles)
+            || (c.color_offset != 0 && !fits(c.color_offset, vertices))
         {
             return Err(FormatError::Invalid("dati del cluster oltre la pagina"));
         }
