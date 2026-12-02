@@ -41,7 +41,8 @@ use std::path::PathBuf;
 ///   `ui.revert`); `entity.create` accetta
 ///   `ui_root`; `content.spawn` accetta i `.oxui` (diventano radici UI);
 ///   tipi `ui`, `ui_theme`, `locale`, `font` nel Content.
-/// - 11: `game.build_config` (Debug / Development / Release del gioco).
+/// - 11: configurazione di build del gioco (`game.build_config`: Debug,
+///   Development, Release).
 pub const CONTROL_VERSION: u32 = 11;
 
 /// Variabile d'ambiente con cui si fissa la porta del server di controllo.
