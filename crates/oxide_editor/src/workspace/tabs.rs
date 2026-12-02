@@ -137,7 +137,13 @@ impl TabGroupRenderer for OxideTabs {
         let scroll = {
             let mut handles = self.scroll.borrow_mut();
             let (handle, shown) = handles.entry(node.as_u64()).or_default();
-            if *shown != Some(active) {
+            // Anche quando il gruppo cambia larghezza (finestra, split): la
+            // scheda attiva deve restare tutta in vista, non solo quando cambia.
+            let view = handle.bounds();
+            let clipped = handle
+                .bounds_for_item(active)
+                .is_some_and(|item| item.left() < view.left() || item.right() > view.right());
+            if *shown != Some(active) || clipped {
                 *shown = Some(active);
                 handle.scroll_to_item(active);
             }
