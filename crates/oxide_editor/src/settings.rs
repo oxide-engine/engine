@@ -1,6 +1,6 @@
 //! Preferenze dell'editor (Edit › Editor Preferences): dimensione del font,
 //! lingua, antialiasing del testo. Salvate in
-//! `%APPDATA%\OxideEngine\editor_settings.json`.
+//! `%APPDATA%\OxideEngine\editor_settings.json` (o in `OXIDE_EDITOR_CONFIG_DIR`).
 
 use crate::i18n;
 use gpui::{App, Global, TextRenderingMode, px};
@@ -64,9 +64,26 @@ pub struct Settings {
     /// Una stringa vuota toglie la scorciatoia; un comando assente usa la
     /// predefinita.
     pub keybindings: std::collections::BTreeMap<String, String>,
+    /// Progetti aperti di recente, il più recente per primo (Project Browser).
+    pub recent_projects: Vec<RecentProject>,
+    /// Il Content Browser e Import Settings sono già stati aggiunti a un
+    /// layout salvato prima che esistessero: se l'utente li chiude, restano chiusi.
+    pub content_panels_added: bool,
     /// La splash all'avvio. `--nosplash` la salta per un solo avvio.
     pub show_splash: bool,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RecentProject {
+    /// La cartella che contiene `oxide.toml`.
+    pub path: PathBuf,
+    pub name: String,
+    /// Secondi dall'epoca Unix.
+    pub opened: u64,
+}
+
+/// Quanti progetti recenti si ricordano.
+pub const MAX_RECENT: usize = 12;
 
 impl Default for Settings {
     fn default() -> Self {
@@ -76,6 +93,8 @@ impl Default for Settings {
             text_antialiasing: TextAntialiasing::default(),
             output_drawer_height: crate::workspace::drawer::DEFAULT_FRACTION,
             keybindings: Default::default(),
+            recent_projects: Vec::new(),
+            content_panels_added: false,
             show_splash: true,
         }
     }
@@ -111,9 +130,22 @@ struct GlobalSettings(Settings);
 
 impl Global for GlobalSettings {}
 
-fn settings_path() -> Option<PathBuf> {
+/// Variabile d'ambiente con una cartella al posto di `%APPDATA%\OxideEngine`
+/// per preferenze e layout: un editor di prova (o un agente) non tocca quelli
+/// dell'utente.
+pub const ENV_CONFIG_DIR: &str = "OXIDE_EDITOR_CONFIG_DIR";
+
+/// La cartella di preferenze e layout.
+pub fn config_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os(ENV_CONFIG_DIR) {
+        return Some(PathBuf::from(dir));
+    }
     let base = std::env::var_os("APPDATA")?;
-    Some(PathBuf::from(base).join("OxideEngine").join("editor_settings.json"))
+    Some(PathBuf::from(base).join("OxideEngine"))
+}
+
+fn settings_path() -> Option<PathBuf> {
+    Some(config_dir()?.join("editor_settings.json"))
 }
 
 fn read() -> Settings {
@@ -162,6 +194,27 @@ fn apply(settings: &Settings, cx: &mut App) {
     theme.font_size = px(settings.font_size);
 }
 
+/// Mette il progetto in cima ai recenti.
+pub fn remember_project(root: &std::path::Path, name: &str, cx: &mut App) {
+    let opened = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs());
+    let root = std::path::absolute(root).unwrap_or_else(|_| root.to_owned());
+    update(cx, |settings| push_recent(&mut settings.recent_projects, RecentProject { path: root, name: name.to_owned(), opened }));
+}
+
+fn push_recent(list: &mut Vec<RecentProject>, project: RecentProject) {
+    let same = |a: &std::path::Path, b: &std::path::Path| a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase();
+    list.retain(|existing| !same(&existing.path, &project.path));
+    list.insert(0, project);
+    list.truncate(MAX_RECENT);
+}
+
+/// Toglie un progetto dai recenti (per esempio una cartella che non esiste più).
+pub fn forget_project(path: &std::path::Path, cx: &mut App) {
+    update(cx, |settings| settings.recent_projects.retain(|existing| existing.path != path));
+}
+
 /// Cambia le preferenze, le salva e ridisegna tutte le finestre.
 pub fn update(cx: &mut App, change: impl FnOnce(&mut Settings)) {
     let mut settings = Settings::global(cx).clone();
@@ -198,6 +251,20 @@ mod tests {
         assert_eq!(settings.language, "en");
         assert_eq!(settings.text_antialiasing, TextAntialiasing::Grayscale);
         assert!(settings.show_splash);
+    }
+
+    #[test]
+    fn recent_projects_move_to_the_top_without_duplicates() {
+        let project = |path: &str, opened| RecentProject { path: PathBuf::from(path), name: path.into(), opened };
+        let mut list = Vec::new();
+        push_recent(&mut list, project("C:/A", 1));
+        push_recent(&mut list, project("C:/B", 2));
+        push_recent(&mut list, project("c:/a", 3));
+        assert_eq!(list.iter().map(|p| p.opened).collect::<Vec<_>>(), [3, 2]);
+        for i in 0..20 {
+            push_recent(&mut list, project(&format!("C:/P{i}"), 10 + i));
+        }
+        assert_eq!(list.len(), MAX_RECENT);
     }
 
     #[test]

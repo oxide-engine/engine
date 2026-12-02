@@ -29,7 +29,7 @@ use std::time::Duration;
 /// Seguito sul thread UI dopo un lavoro in background riuscito.
 type After = Box<dyn FnOnce(&Value, &mut App) + Send>;
 
-enum Step {
+pub(crate) enum Step {
     Done(Value),
     Offload {
         work: Box<dyn FnOnce() -> Result<Value> + Send>,
@@ -194,62 +194,17 @@ fn run(method: &str, params: Value, jobs: &Sender<Job>) -> Result<Value> {
 // ---- Thread UI -------------------------------------------------------------
 
 fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
+    // Stato, catture, uscita, progetti e Content Browser: anche senza le
+    // finestre dell'editor (Project Browser aperto).
+    if let Some(step) = crate::control_assets::dispatch(method, &params, cx) {
+        return step;
+    }
     let session = Session::global(cx);
-    let workspace = Workspace::global(cx);
+    let workspace = Workspace::try_global(cx)
+        .context("no project is open (the Project Browser is showing): use project.open or project.new")?;
     let done = |value: Value| Ok(Step::Done(value));
     match method {
-        methods::HELP => done(json!({
-            "control_version": CONTROL_VERSION,
-            "methods": methods::ALL.iter().map(|(name, params)| json!({ "method": name, "params": params })).collect::<Vec<_>>(),
-        })),
-        methods::STATUS => {
-            let s = session.read(cx);
-            done(json!({
-                "control_version": CONTROL_VERSION,
-                "protocol_version": PROTOCOL_VERSION,
-                "game": {
-                    "state": s.state.label().to_string(),
-                    "connected": s.state.is_connected(),
-                    "brp_port": s.brp_port(),
-                },
-                "paused": s.paused,
-                "playing": s.playing,
-                "gizmo_mode": gizmo_name(s.gizmo_mode),
-                "scene_path": s.scene_path,
-                "selected": s.selected,
-                "selection": s.selection,
-                "entities": s.entities.len(),
-                "can_undo": s.undo.can_undo(),
-                "can_redo": s.undo.can_redo(),
-                "log_lines": s.log.len(),
-                "windows": workspace.read(cx).windows().len(),
-            }))
-        }
         methods::WINDOWS => done(windows_json(cx)),
-        methods::SCREENSHOT => {
-            let hwnd = target_hwnd(params.get("window"), cx)?;
-            let path = match params.get("path").and_then(Value::as_str) {
-                Some(path) => PathBuf::from(path),
-                None => default_screenshot_path(),
-            };
-            Ok(Step::Offload {
-                work: Box::new(move || {
-                    let (width, height) = win32::capture_png(hwnd, &path)?;
-                    Ok(json!({ "path": path, "width": width, "height": height }))
-                }),
-                after: None,
-            })
-        }
-        methods::QUIT => {
-            workspace.update(cx, |workspace, cx| workspace.save_now(cx));
-            // Si chiude dopo aver risposto.
-            cx.spawn(async move |cx| {
-                cx.background_executor().timer(Duration::from_millis(200)).await;
-                cx.update(|cx| cx.quit());
-            })
-            .detach();
-            done(json!("quitting"))
-        }
 
         methods::PANEL_SHOW => {
             let panel = panel_param(&params, "panel")?;
@@ -693,7 +648,34 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
     }
 }
 
-fn client(cx: &App) -> Result<Arc<BrpClient>> {
+/// La parte di `editor.status` che riguarda gioco, scena e finestre.
+pub(crate) fn short_status(cx: &App) -> Value {
+    let session = Session::global(cx);
+    let s = session.read(cx);
+    json!({
+        "control_version": CONTROL_VERSION,
+        "protocol_version": PROTOCOL_VERSION,
+        "game": {
+            "state": s.state.label().to_string(),
+            "connected": s.state.is_connected(),
+            "building": s.is_building(),
+            "brp_port": s.brp_port(),
+        },
+        "paused": s.paused,
+        "playing": s.playing,
+        "gizmo_mode": gizmo_name(s.gizmo_mode),
+        "scene_path": s.scene_path,
+        "selected": s.selected,
+        "selection": s.selection,
+        "entities": s.entities.len(),
+        "can_undo": s.undo.can_undo(),
+        "can_redo": s.undo.can_redo(),
+        "log_lines": s.log.len(),
+        "windows": Workspace::try_global(cx).map_or(0, |workspace| workspace.read(cx).windows().len()),
+    })
+}
+
+pub(crate) fn client(cx: &App) -> Result<Arc<BrpClient>> {
     let session = Session::global(cx);
     let session = session.read(cx);
     if !session.state.is_connected() {
@@ -779,7 +761,7 @@ fn zone_point(bounds: Bounds<Pixels>, zone: &str) -> Result<gpui::Point<Pixels>>
 }
 
 /// `"main"`, l'id di una finestra o il nome di un pannello (la sua finestra).
-fn target_hwnd(window: Option<&Value>, cx: &App) -> Result<isize> {
+pub(crate) fn target_hwnd(window: Option<&Value>, cx: &App) -> Result<isize> {
     let workspace = Workspace::global(cx);
     let workspace = workspace.read(cx);
     match window {
@@ -816,7 +798,7 @@ fn parse_panel(name: &str) -> Result<PanelKind> {
     PanelKind::ALL
         .into_iter()
         .find(|kind| kind.name() == normalized || kind.name().trim_start_matches("oxide.") == normalized)
-        .with_context(|| format!("unknown panel {name:?}: viewport, outliner, details, output_log"))
+        .with_context(|| format!("unknown panel {name:?}: viewport, outliner, details, output_log, content_browser, import_settings"))
 }
 
 fn panel_param(params: &Value, key: &str) -> Result<PanelKind> {
@@ -878,7 +860,7 @@ fn short_type(path: &str) -> &str {
     path.rsplit("::").next().unwrap_or(path)
 }
 
-fn default_screenshot_path() -> PathBuf {
+pub(crate) fn default_screenshot_path() -> PathBuf {
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_millis())

@@ -18,6 +18,23 @@ pub struct ProjectConfig {
     pub import: ImportSection,
     #[serde(default)]
     pub package: PackageSection,
+    #[serde(default, skip_serializing_if = "GameSection::is_empty")]
+    pub game: GameSection,
+}
+
+/// Dove sta il crate del gioco. Senza `dir` si cerca un `Cargo.toml` nella
+/// radice del progetto, poi in `Source/*`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct GameSection {
+    /// Cartella del crate, relativa alla radice del progetto o assoluta.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dir: Option<String>,
+}
+
+impl GameSection {
+    fn is_empty(&self) -> bool {
+        self.dir.is_none()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -52,6 +69,10 @@ pub struct ImportSection {
     /// griglia (default 256).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_point_lights: Option<u32>,
+    /// Qualità della compressione BCn: `ultrafast`, `veryfast`, `fast`,
+    /// `basic` (default), `slow`, `veryslow`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quality: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -95,11 +116,24 @@ impl Project {
             content: ContentSection::default(),
             import: ImportSection::default(),
             package: PackageSection::default(),
+            game: GameSection::default(),
         };
         let project = Self { root: root.to_owned(), config };
         project.save()?;
         std::fs::create_dir_all(project.content_dir())?;
-        std::fs::write(root.join(".gitignore"), format!("/{CACHE_DIR}/\n/Build/\n"))?;
+        // In coda a un `.gitignore` già presente (per esempio quello del template).
+        let ignore = root.join(".gitignore");
+        let mut text = std::fs::read_to_string(&ignore).unwrap_or_default();
+        for line in [format!("/{CACHE_DIR}/"), "/Build/".to_owned()] {
+            if !text.lines().any(|existing| existing.trim() == line) {
+                if !text.is_empty() && !text.ends_with('\n') {
+                    text.push('\n');
+                }
+                text.push_str(&line);
+                text.push('\n');
+            }
+        }
+        std::fs::write(&ignore, text)?;
         Ok(project)
     }
 
@@ -147,5 +181,72 @@ impl Project {
 
     pub fn output_dir(&self) -> PathBuf {
         self.root.join(&self.config.package.output)
+    }
+
+    /// Cartella delle miniature dell'editor (cache).
+    pub fn thumbnails_dir(&self) -> PathBuf {
+        self.cache_dir().join("thumbnails")
+    }
+
+    /// Il nome mostrato: quello di `oxide.toml`.
+    pub fn name(&self) -> &str {
+        &self.config.project.name
+    }
+
+    /// La cartella del crate del gioco: `[game] dir`, altrimenti la radice se
+    /// ha un `Cargo.toml`, altrimenti l'unico crate in `Source/`.
+    pub fn game_dir(&self) -> anyhow::Result<PathBuf> {
+        if let Some(dir) = &self.config.game.dir {
+            let dir = self.root.join(dir);
+            if !dir.join("Cargo.toml").is_file() {
+                bail!("[game] dir = {:?}: {} non contiene un Cargo.toml", self.config.game.dir.as_deref().unwrap_or(""), dir.display());
+            }
+            return Ok(dir);
+        }
+        if self.root.join("Cargo.toml").is_file() {
+            return Ok(self.root.clone());
+        }
+        let source = self.root.join("Source");
+        let mut found: Vec<PathBuf> = std::fs::read_dir(&source)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|dir| dir.join("Cargo.toml").is_file())
+            .collect();
+        match found.len() {
+            1 => Ok(found.pop().unwrap()),
+            0 => bail!(
+                "nessun crate di gioco per {}: serve un Cargo.toml nella radice, in Source/<gioco> o [game] dir in {PROJECT_FILE}",
+                self.root.display()
+            ),
+            _ => bail!("più crate in {}: indica quale con [game] dir in {PROJECT_FILE}", source.display()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn create_keeps_an_existing_gitignore_and_finds_the_game() {
+        let root = std::env::temp_dir().join(format!("oxide_project_gitignore_{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join(".gitignore"), "/target\n").unwrap();
+        let mut project = Project::create(&root, "Prova").unwrap();
+        let ignore = std::fs::read_to_string(root.join(".gitignore")).unwrap();
+        assert_eq!(ignore, "/target\n/.oxide/\n/Build/\n");
+        assert!(project.game_dir().is_err());
+        std::fs::write(root.join("Cargo.toml"), "[package]").unwrap();
+        assert_eq!(project.game_dir().unwrap(), root);
+        std::fs::create_dir_all(root.join("altro")).unwrap();
+        std::fs::write(root.join("altro/Cargo.toml"), "[package]").unwrap();
+        project.config.game.dir = Some("altro".into());
+        project.save().unwrap();
+        let project = Project::open(&root).unwrap();
+        assert_eq!(project.game_dir().unwrap(), root.join("altro"));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

@@ -1,0 +1,446 @@
+//! Content Browser, in stile Unreal: l'albero delle cartelle di `Content` a
+//! sinistra, la griglia degli asset a destra con le miniature, una ricerca
+//! (che con un testo guarda anche nelle sottocartelle) e il filtro per tipo.
+//!
+//! I dati vengono dal database degli asset di `oxide_project` tenuto da
+//! [`ProjectState`]; le miniature le generano i thread di lavoro di
+//! [`crate::thumbnails`]. Un asset si trascina nel viewport per metterlo
+//! nella scena; un click lo mostra in Import Settings.
+
+use super::{PanelKind, bounds_tracker, panel_presentation};
+use crate::i18n::{tr, trf};
+use crate::project::{self, ProjectState};
+use crate::thumbnails::Thumbnails;
+use crate::ui;
+use gpui::{
+    AnyElement, Context, Entity, FocusHandle, Focusable as _, ObjectFit, Render, SharedString, Subscription, Window, WindowId, div, img,
+    prelude::*, px, rgb,
+};
+use gpui_component::Sizable as _;
+use gpui_component::dock::BasePanel;
+use gpui_component::input::{Input, InputEvent, InputState};
+use oxide_project::AssetKind;
+use std::path::PathBuf;
+
+/// Un asset trascinato dal Content Browser.
+#[derive(Clone)]
+pub struct DraggedAsset {
+    pub path: String,
+    pub kind: AssetKind,
+    pub label: SharedString,
+}
+
+/// Un asset è in trascinamento: il viewport mostra dove rilasciarlo. GPUI
+/// non dice che cosa si trascina, quindi lo segna l'inizio del trascinamento.
+static ASSET_DRAG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `true` se il trascinamento in corso è un asset del Content Browser.
+pub fn asset_drag_active(cx: &gpui::App) -> bool {
+    if !cx.has_active_drag() {
+        ASSET_DRAG.store(false, std::sync::atomic::Ordering::Relaxed);
+        return false;
+    }
+    ASSET_DRAG.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+struct DragPreview {
+    label: SharedString,
+    thumbnail: Option<PathBuf>,
+}
+
+impl Render for DragPreview {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .py_1()
+            .rounded(px(3.))
+            .bg(rgb(ui::SELECTED))
+            .text_sm()
+            .text_color(rgb(0xffffff))
+            .children(self.thumbnail.clone().map(|path| img(path).size(px(28.)).object_fit(ObjectFit::Contain)))
+            .child(self.label.clone())
+    }
+}
+
+const TILE: f32 = 104.;
+const THUMB: f32 = 88.;
+
+pub struct ContentBrowserPanel {
+    focus: FocusHandle,
+    search: Option<(Entity<InputState>, Subscription)>,
+    inputs_window: Option<WindowId>,
+}
+
+impl ContentBrowserPanel {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let state = ProjectState::global(cx);
+        cx.observe(&state, |_, _, cx| cx.notify()).detach();
+        Self { focus: cx.focus_handle(), search: None, inputs_window: None }
+    }
+
+    fn ensure_search(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
+        let window_id = window.window_handle().window_id();
+        if self.inputs_window != Some(window_id) {
+            self.inputs_window = Some(window_id);
+            self.search = None;
+        }
+        if self.search.is_none() {
+            let input = cx.new(|cx| {
+                let mut input = InputState::new(window, cx);
+                input.set_placeholder(tr("Search assets…"), window, cx);
+                input
+            });
+            let subscription = cx.subscribe(&input, |_, input, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let text = input.read(cx).value().to_string();
+                    ProjectState::global(cx).update(cx, |state, cx| {
+                        if state.search != text {
+                            state.search = text;
+                            cx.notify();
+                        }
+                    });
+                }
+            });
+            self.search = Some((input, subscription));
+        }
+        let input = self.search.as_ref().map(|(input, _)| input.clone()).expect("creata sopra");
+        // Il testo può essere cambiato da fuori (control API).
+        let wanted = ProjectState::global(cx).read(cx).search.clone();
+        if input.read(cx).value().as_ref() != wanted && !input.focus_handle(cx).is_focused(window) {
+            input.update(cx, |input, cx| input.set_value(wanted, window, cx));
+        }
+        input
+    }
+
+    fn toolbar(&self, search: &Entity<InputState>, cx: &mut Context<Self>) -> impl IntoElement {
+        let state = ProjectState::global(cx);
+        let (busy, kind_filter, count, pending, has_project) = {
+            let s = state.read(cx);
+            let count = s.current.as_ref().map_or(0, |open| open.db.assets.len());
+            (s.busy.clone(), s.kind_filter, count, s.thumbnails.pending(), s.current.is_some())
+        };
+        let filter_button = |id: &'static str, label: &'static str, kind: Option<AssetKind>| {
+            let state = state.clone();
+            ui::tool_button(id, tr(label), kind_filter == kind, move |_, _, cx| {
+                state.update(cx, |state, cx| {
+                    state.kind_filter = kind;
+                    cx.notify();
+                })
+            })
+        };
+        let status: String = match (&busy, pending) {
+            (Some((reason, _)), _) => trf("Importing… ({reason})", &[("reason", reason)]),
+            (None, 0) => trf("{count} assets", &[("count", &count)]),
+            (None, pending) => trf("{count} assets · {pending} thumbnails", &[("count", &count), ("pending", &pending)]),
+        };
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_1()
+            .px_2()
+            .py_1()
+            .bg(rgb(ui::HEADER_BG))
+            .border_b_1()
+            .border_color(rgb(ui::BORDER))
+            .child({
+                let state = state.clone();
+                ui::tool_button("content-import", tr("⟳ Import"), false, move |_, _, cx| {
+                    state.update(cx, |state, cx| state.import_all(tr("Import button").to_string(), cx))
+                })
+                .when(!has_project || busy.is_some(), |this| this.opacity(0.5))
+            })
+            .child(div().w(px(220.)).child(Input::new(search).xsmall()))
+            .child(filter_button("filter-all", "All", None))
+            .child(filter_button("filter-gltf", "glTF", Some(AssetKind::Gltf)))
+            .child(filter_button("filter-texture", "Textures", Some(AssetKind::Texture)))
+            .child(filter_button("filter-hdr", "HDR", Some(AssetKind::HdrTexture)))
+            .child(filter_button("filter-buffer", "Buffers", Some(AssetKind::Buffer)))
+            .child(div().flex_1())
+            .child(div().text_xs().text_color(rgb(if busy.is_some() { ui::WARN } else { ui::TEXT_DIM })).child(status))
+    }
+
+    fn folder_tree(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let state = ProjectState::global(cx);
+        let (folders, current) = {
+            let s = state.read(cx);
+            (s.current.as_ref().map(|open| open.folders()).unwrap_or_default(), s.folder.clone())
+        };
+        let mut tree = div().id("content-folders").flex().flex_col().py_1().overflow_y_scroll().size_full();
+        for (index, folder) in folders.into_iter().enumerate() {
+            let depth = if folder.is_empty() { 0 } else { folder.matches('/').count() + 1 };
+            let label = if folder.is_empty() { tr("Content").to_string() } else { project::file_name(&folder).to_owned() };
+            let selected = folder == current;
+            let state = state.clone();
+            tree = tree.child(
+                div()
+                    .id(("content-folder", index))
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .pl(px(6. + depth as f32 * 12.))
+                    .pr_2()
+                    .py(px(2.))
+                    .text_sm()
+                    .cursor_pointer()
+                    .when(selected, |row| row.bg(rgb(ui::SELECTED)).text_color(rgb(0xffffff)))
+                    .when(!selected, |row| row.hover(|row| row.bg(rgb(ui::ROW_HOVER))))
+                    .child(div().text_color(rgb(0xd8b45a)).child("▰"))
+                    .child(label)
+                    .on_click(move |_, _, cx| {
+                        let folder = folder.clone();
+                        state.update(cx, |state, cx| {
+                            state.folder = folder;
+                            cx.notify();
+                        })
+                    }),
+            );
+        }
+        tree
+    }
+
+    fn grid(&self, cx: &mut Context<Self>) -> AnyElement {
+        let state = ProjectState::global(cx);
+        let (has_project, folder, searching, subfolders, records, selected) = {
+            let s = state.read(cx);
+            let Some(open) = &s.current else {
+                return div()
+                    .p_4()
+                    .text_sm()
+                    .text_color(rgb(ui::TEXT_DIM))
+                    .child(tr("No project open: use File › Open Project."))
+                    .into_any_element();
+            };
+            let searching = !s.search.trim().is_empty();
+            let subfolders = if searching { Vec::new() } else { open.subfolders(&s.folder) };
+            (true, s.folder.clone(), searching, subfolders, s.visible_assets(), s.selected.clone())
+        };
+        // Le miniature si chiedono tutte in un passo: quelle mancanti vanno in coda.
+        let thumbnails: Vec<Option<PathBuf>> =
+            state.update(cx, |state, _| records.iter().map(|record| state.thumbnail(&record.path)).collect());
+
+        let mut grid = div().flex().flex_wrap().gap_2().p_2();
+        if let Some(parent) = project::parent_folder(&folder).filter(|_| !searching && has_project) {
+            let parent = parent.to_owned();
+            let state = state.clone();
+            grid = grid.child(folder_tile("content-up", "..".into(), move |cx| {
+                let parent = parent.clone();
+                state.update(cx, |state, cx| {
+                    state.folder = parent;
+                    cx.notify();
+                })
+            }));
+        }
+        for (index, subfolder) in subfolders.into_iter().enumerate() {
+            let state = state.clone();
+            let label: SharedString = project::file_name(&subfolder).to_owned().into();
+            grid = grid.child(folder_tile(("content-subfolder", index), label, move |cx| {
+                let subfolder = subfolder.clone();
+                state.update(cx, |state, cx| {
+                    state.folder = subfolder;
+                    cx.notify();
+                })
+            }));
+        }
+        for (index, (record, thumbnail)) in records.iter().zip(thumbnails).enumerate() {
+            let path = record.path.clone();
+            let name: SharedString = project::file_name(&record.path).to_owned().into();
+            let is_selected = selected.as_deref() == Some(record.path.as_str());
+            let kind = record.kind;
+            let drag = DraggedAsset { path: path.clone(), kind, label: name.clone() };
+            let preview_thumb = thumbnail.clone();
+            let state = state.clone();
+            let picture: AnyElement = match thumbnail {
+                Some(file) => img(file).size(px(THUMB)).object_fit(ObjectFit::Contain).into_any_element(),
+                None => kind_icon(kind, Thumbnails::supports(kind)).into_any_element(),
+            };
+            grid = grid.child(
+                div()
+                    .id(("content-asset", index))
+                    .w(px(TILE))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_1()
+                    .p_1()
+                    .rounded(px(4.))
+                    .cursor_pointer()
+                    .when(is_selected, |tile| tile.bg(rgb(ui::SELECTED)))
+                    .when(!is_selected, |tile| tile.hover(|tile| tile.bg(rgb(ui::ROW_HOVER))))
+                    .child(
+                        div()
+                            .size(px(THUMB))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(3.))
+                            .bg(rgb(0x1b1b1b))
+                            .border_b_2()
+                            .border_color(rgb(kind_color(kind)))
+                            .child(picture),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .text_xs()
+                            .text_center()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .child(name.clone()),
+                    )
+                    .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr(project::kind_label(kind))))
+                    .on_click(move |event, window, cx| {
+                        let path = path.clone();
+                        state.update(cx, |state, cx| {
+                            state.selected = Some(path);
+                            cx.notify();
+                        });
+                        // Doppio click: le impostazioni d'import in primo piano.
+                        if event.click_count() >= 2 {
+                            crate::workspace::Workspace::global(cx)
+                                .update(cx, |workspace, cx| workspace.show_panel(PanelKind::ImportSettings, cx));
+                        }
+                        let _ = window;
+                    })
+                    .on_drag(drag, move |drag: &DraggedAsset, _, _, cx| {
+                        let thumbnail = preview_thumb.clone();
+                        ASSET_DRAG.store(true, std::sync::atomic::Ordering::Relaxed);
+                        cx.new(|_| DragPreview { label: drag.label.clone(), thumbnail })
+                    }),
+            );
+        }
+        if records.is_empty() && searching {
+            grid = grid.child(div().p_2().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("No assets match the search.")));
+        }
+        div().id("content-grid").size_full().overflow_y_scroll().child(grid).into_any_element()
+    }
+}
+
+fn folder_tile(
+    id: impl Into<gpui::ElementId>,
+    label: SharedString,
+    open: impl Fn(&mut gpui::App) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .w(px(TILE))
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap_1()
+        .p_1()
+        .rounded(px(4.))
+        .cursor_pointer()
+        .hover(|tile| tile.bg(rgb(ui::ROW_HOVER)))
+        .child(
+            div()
+                .size(px(THUMB))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(44.))
+                .text_color(rgb(0xd8b45a))
+                .child("▰"),
+        )
+        .child(div().w_full().text_xs().text_center().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label))
+        .on_click(move |_, _, cx| open(cx))
+}
+
+/// Colore della striscia sotto la miniatura, come in Unreal.
+fn kind_color(kind: AssetKind) -> u32 {
+    match kind {
+        AssetKind::Gltf => 0x3fa9e0,
+        AssetKind::Texture => 0xc0504d,
+        AssetKind::HdrTexture => 0xd88a3a,
+        AssetKind::Buffer => 0x7a7a7a,
+    }
+}
+
+/// Icona per i tipi senza miniatura (o mentre la miniatura si genera).
+fn kind_icon(kind: AssetKind, loading: bool) -> impl IntoElement {
+    let glyph = match kind {
+        AssetKind::Gltf => "◆",
+        AssetKind::Texture | AssetKind::HdrTexture => "▦",
+        AssetKind::Buffer => "≣",
+    };
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .child(div().text_size(px(36.)).text_color(rgb(kind_color(kind))).child(glyph))
+        .when(loading, |icon| icon.child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("loading…"))))
+}
+
+panel_presentation!(ContentBrowserPanel, PanelKind::ContentBrowser);
+
+impl BasePanel for ContentBrowserPanel {
+    fn panel_name(&self) -> &'static str {
+        PanelKind::ContentBrowser.name()
+    }
+}
+
+impl Render for ContentBrowserPanel {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let search = self.ensure_search(window, cx);
+        let breadcrumb = {
+            let state = ProjectState::global(cx);
+            let s = state.read(cx);
+            let name = s.current.as_ref().map(|open| open.project.name().to_owned()).unwrap_or_default();
+            let mut crumb = format!("{name} › Content");
+            for part in s.folder.split('/').filter(|part| !part.is_empty()) {
+                crumb.push_str(" › ");
+                crumb.push_str(part);
+            }
+            if !s.search.trim().is_empty() {
+                crumb.push_str(&format!("   ({})", trf("search: \"{text}\"", &[("text", &s.search.trim())])));
+            }
+            crumb
+        };
+        div()
+            .track_focus(&self.focus)
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(rgb(ui::PANEL_BG))
+            .text_color(rgb(ui::TEXT))
+            .child(bounds_tracker(PanelKind::ContentBrowser))
+            .child(self.toolbar(&search, cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .child(
+                        div()
+                            .w(px(200.))
+                            .flex_shrink_0()
+                            .border_r_1()
+                            .border_color(rgb(ui::BORDER))
+                            .bg(rgb(0x1f1f1f))
+                            .child(self.folder_tree(cx)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .px_2()
+                                    .py_1()
+                                    .text_xs()
+                                    .text_color(rgb(ui::TEXT_DIM))
+                                    .border_b_1()
+                                    .border_color(rgb(ui::BORDER))
+                                    .child(breadcrumb),
+                            )
+                            .child(div().flex_1().min_h(px(0.)).child(self.grid(cx))),
+                    ),
+            )
+    }
+}

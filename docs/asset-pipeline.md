@@ -128,12 +128,35 @@ Sponza con le sole radici sala principale e tende: 84 voci, 549 MiB, scritto in 
 
 ## 8. L'editor e il database
 
-L'editor linka `oxide_project` e `oxide_import` (nessuno dei due dipende da Bevy):
-- legge `.oxide/assets.json` e i sidecar direttamente, senza chiedere nulla al gioco;
-- lancia scan e import in un thread suo e mostra il report;
-- quando cambia il manifest, manda al gioco via BRP un metodo `oxide.assets_changed` con i percorsi logici cambiati; il gioco ricarica il manifest e chiama `reload`.
+L'editor è basato sul progetto, come Unreal. All'avvio mostra il **Project Browser**: progetti recenti (salvati nelle preferenze), **Open Project…** (si sceglie un `oxide.toml` o la sua cartella) e **New Project** (stessa logica di `oxide new`: il template del gioco più `oxide.toml` e `Content/`). Con `--project <cartella>` la finestra si salta; la CLI e gli agenti usano `oxide editor launch --project <cartella>` o i metodi `project.open` e `project.new`.
 
-Il gioco non è mai il proprietario del database: legge solo il manifest. La CLI espone lo stesso database con `oxide assets --json` e `oxide deps <percorso>` per strumenti esterni.
+Aperto un progetto, l'editor compila il crate del gioco con `oxide_devloop` (cargo con diagnostica nell'Output Log) e lo lancia con `OXIDE_PROJECT=<cartella>`. Il crate è quello indicato in `[game] dir`, oppure la radice del progetto se ha un `Cargo.toml`, oppure l'unico crate in `Source/`. `OxidePlugins` vede `OXIDE_PROJECT` (o `--oxide-project`, `--oxide-pack`, l'archivio accanto all'eseguibile) e aggiunge da solo `ProjectAssetsPlugin`. Un gioco che carica da `assets/` e non riceve un progetto resta com'era. **Restart Game** ricompila e riavvia.
+
+L'editor linka `oxide_project` e `oxide_import` (nessuno dei due dipende da Bevy) e non chiede nulla al gioco per sapere che asset ci sono:
+
+- **Scansione e import** girano su un thread di lavoro all'apertura del progetto, da **⟳ Import**, da **File › Import All Assets** e a ogni modifica in `Content/`. Un watcher (`notify`) aspetta 400 ms di calma prima di partire. Le richieste che arrivano durante un import si accodano in una sola.
+- **Content Browser** (pannello agganciabile, sotto il viewport):
+  - albero delle cartelle di `Content` e griglia degli asset;
+  - ricerca che, con un testo, guarda anche nelle sottocartelle;
+  - filtro per tipo (glTF, texture, HDR, buffer).
+- **Miniature**:
+  - per le texture le generano da 2 a 4 thread di lavoro: PNG da 128 px in `.oxide/thumbnails/<hash>.png`;
+  - per i glTF e i buffer c'è un'icona per tipo;
+  - il nome della miniatura è l'hash del contenuto, così una sorgente modificata ne ha una nuova e la cache di GPUI non mostra mai la vecchia.
+- **Import Settings** (pannello agganciabile, accanto a Details) mostra le impostazioni dell'asset selezionato:
+  - per una texture: ruolo (Auto, cioè quello dedotto dai materiali, poi Color/BC7 sRGB, Color+Alpha, Normal/BC5, Linear/BC7) e lato massimo;
+  - per un glTF: accorpamento delle luci puntiformi (sì/no) e il loro budget, con il risultato dell'ultimo import;
+  - per il progetto (`[import]` di `oxide.toml`): qualità BCn, lato massimo, budget delle luci.
+
+  Le impostazioni dell'asset vanno nel suo `.oxmeta` (`[texture]`, `[gltf]`). Ogni modifica reimporta, e **Reimport** rifà i processati di quell'asset anche se la cache è valida (cancella i suoi blob prima dell'import).
+- **Hot reload**: dopo ogni import l'editor confronta il manifest con quello di prima (`oxide_import::import::changed_paths`). Se un processato è cambiato manda al gioco `oxide.asset.reload` con i percorsi logici. Il gioco rilegge `manifest.json`, chiama `AssetServer::reload` per quelli che aveva caricato, e Bevy rigenera le istanze delle scene modificate. L'Output Log segna il file cambiato su disco, l'import e gli asset ricaricati.
+- **Asset nella scena**: un glTF trascinato dal Content Browser nel viewport diventa un'entità con `AssetInstance { path }`, un componente di soli dati come `Shape` (`oxide.asset.spawn`):
+  - l'istanza va dove il raggio dalla camera dell'editor tocca la scena, o sul piano a quota 0;
+  - un sistema le aggiunge il `WorldAssetRoot` della prima scena del glTF;
+  - i nodi creati dalla scena sono marcati `AssetPart`: l'Outliner non li mostra, le scene non li salvano e un click su uno di loro seleziona l'istanza;
+  - per questo l'istanza si salva nelle scene, si copia, si duplica, torna con Stop dopo il Play e si annulla come ogni altra entità (lo spawn registra un `Spawned` con il gruppo serializzato).
+
+Il gioco non è mai il proprietario del database: legge solo il manifest. La CLI espone lo stesso database con `oxide assets --json` e `oxide deps <percorso>`, la control API dell'editor con `content.list`, `content.search`, `content.info`, `content.settings`, `content.import`, `content.reimport` e `content.spawn`.
 
 ## 9. Meshlet per Nanite (Fase 5, non implementato)
 

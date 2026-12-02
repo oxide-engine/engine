@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::gltf;
 use crate::meta::{AssetMeta, META_EXTENSION};
-use crate::{AssetGuid, AssetKind, ContentPath, Project, TextureSettings};
+use crate::{AssetGuid, AssetKind, ContentPath, GltfSettings, Project, TextureSettings};
 
 pub const DATABASE_VERSION: u32 = 1;
 
@@ -36,6 +36,8 @@ pub struct AssetRecord {
     pub missing: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub texture: Option<TextureSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gltf: Option<GltfSettings>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -226,6 +228,7 @@ impl AssetDatabase {
                     dependencies: Vec::new(),
                     missing: Vec::new(),
                     texture: meta.texture,
+                    gltf: meta.gltf,
                 },
             );
         }

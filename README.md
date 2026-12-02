@@ -12,7 +12,13 @@ cargo build --workspace
 .\target\debug\oxide_editor.exe
 ```
 
-L'editor avvia `sandbox.exe` dalla sua stessa cartella e lo mostra nel pannello viewport. Per avviare un altro gioco si passa il percorso dell'eseguibile come argomento. All'avvio compare una splash con l'avanzamento del caricamento; si disattiva in Edit › Editor Preferences › Startup oppure, per un solo avvio, con `--nosplash` (anche `oxide editor launch --nosplash`). Logo, icone e animazioni del marchio sono in [`docs/brand`](docs/brand/README.md). Il gioco parte anche da solo, in una finestra normale:
+L'editor si apre sul **Project Browser** (progetti recenti, Open Project, New Project). Scelto un progetto, compare la splash con l'avanzamento (compilazione del gioco, import degli asset, avvio) e poi l'editor con il gioco nel pannello viewport. Si può saltare il browser:
+
+```powershell
+.\target\debug\oxide_editor.exe --project N:\OxideProjects\Sponza
+```
+
+Con `--game <exe>` (o l'eseguibile come primo argomento) l'editor lancia quel gioco senza compilare, come prima; insieme a `--project` usa quell'eseguibile per il progetto. La splash si disattiva in Edit › Editor Preferences › Startup oppure, per un solo avvio, con `--nosplash` (anche `oxide editor launch --nosplash`). Logo, icone e animazioni del marchio sono in [`docs/brand`](docs/brand/README.md). Il gioco parte anche da solo, in una finestra normale:
 
 ```powershell
 .\target\debug\sandbox.exe
@@ -52,9 +58,18 @@ Il layout è a schede agganciabili, come in Unreal Engine:
 
 - si trascina una scheda per riordinarla, spostarla in un altro gruppo o su un bordo (nuovo split);
 - trascinata fuori dalla finestra diventa una finestra flottante; trascinata sopra un'altra finestra dell'editor ci si riaggancia (al centro come scheda, sui bordi come split);
-- il layout di tutte le finestre si salva in `%APPDATA%\OxideEngine\editor_layout.json` e si ripristina all'avvio; **Window › Reset Layout** torna a quello predefinito, e il menu Window riapre i pannelli chiusi.
+- il layout di tutte le finestre si salva in `%APPDATA%\OxideEngine\editor_layout.json` (o nella cartella di `OXIDE_EDITOR_CONFIG_DIR`, utile per gli editor di prova) e si ripristina all'avvio; **Window › Reset Layout** torna a quello predefinito, e il menu Window riapre i pannelli chiusi.
 
-Pannelli: **Viewport** (Play-In-Editor, modalità del gizmo, snap, modi di vista, statistiche, riavvio del gioco), **Outliner** (gerarchia `ChildOf`, ricerca, trascinamento per cambiare genitore, rinomina), **Details** (inspector generato dallo schema di reflection, Add/Remove Component), **Output Log**.
+Pannelli:
+
+- **Viewport**: Play-In-Editor, modalità del gizmo, snap, modi di vista, statistiche, riavvio del gioco (con un progetto, ricompila);
+- **Outliner**: gerarchia `ChildOf`, ricerca, trascinamento per cambiare genitore, rinomina;
+- **Details**: inspector generato dallo schema di reflection, Add/Remove Component;
+- **Output Log**;
+- **Content Browser**: cartelle di `Content`, griglia con miniature, ricerca e filtro per tipo; un glTF trascinato nel viewport entra nella scena, con annulla;
+- **Import Settings**: compressione delle texture, clustering delle luci dei glTF, impostazioni del progetto, Reimport.
+
+Una modifica in `Content/` reimporta da sola e il gioco ricarica gli asset cambiati (hot reload), segnalato nell'Output Log. I dettagli sono in [docs/asset-pipeline.md](docs/asset-pipeline.md#8-leditor-e-il-database).
 
 L'interfaccia è in inglese, con supporto per altre lingue (`crates/oxide_editor/src/i18n.rs`: il testo inglese è la chiave, una lingua è una tabella JSON di traduzioni). Per ora non ci sono traduzioni. Il font è Roboto 3 (SIL OFL 1.1, in `crates/oxide_editor/assets/fonts`), incorporato nell'eseguibile. **Edit › Editor Preferences…** imposta dimensione del font (11–18 px), lingua e antialiasing del testo (scala di grigi, ClearType o quello di sistema), salvati in `%APPDATA%\OxideEngine\editor_settings.json`.
 
@@ -92,11 +107,13 @@ Il design è in [docs/asset-pipeline.md](docs/asset-pipeline.md). In breve:
 cargo run --release -p oxide_cli -- new N:\OxideProjects\Prova
 ```
 
+`oxide new` crea il crate del gioco dal template più `oxide.toml` e `Content/` (con `--no-game` solo il progetto degli asset).
+
 ```powershell
 cargo run --release -p oxide_cli -- import --project N:\OxideProjects\Prova
 ```
 
-Le sorgenti vanno in `Content/`; `oxide import` scrive i processati in `.oxide/imported/`, `oxide pack` l'archivio `.oxpak` con le sole radici di `[package] roots` e le loro dipendenze, `oxide package` il gioco distribuito completo (eseguibile e archivio). Un gioco li legge aggiungendo `oxide_runtime::assets::ProjectAssetsPlugin` prima di `AssetPlugin`; l'esempio `sponza` di `oxide_runtime` lo mostra.
+Le sorgenti vanno in `Content/`; `oxide import` scrive i processati in `.oxide/imported/`, `oxide pack` l'archivio `.oxpak` con le sole radici di `[package] roots` e le loro dipendenze, `oxide package` il gioco distribuito completo (eseguibile e archivio). `OxidePlugins` aggiunge da solo `oxide_runtime::assets::ProjectAssetsPlugin` quando il progetto è indicato (`OXIDE_PROJECT`, che l'editor imposta, `--oxide-project`, `--oxide-pack` o l'archivio accanto all'eseguibile); un gioco può anche aggiungerlo a mano prima di `AssetPlugin`, come fa `games/sponza`.
 
 ## Regole
 

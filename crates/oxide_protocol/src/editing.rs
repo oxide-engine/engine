@@ -35,6 +35,12 @@ pub mod methods {
     pub const VIEW_SET_MODE: &str = "oxide.view.set_mode";
     /// Nessun parametro. Risponde con [`super::Stats`].
     pub const STATS: &str = "oxide.stats";
+    /// Parametri: [`super::SpawnAsset`]. Crea un'istanza di un asset del
+    /// progetto (la scena di un glTF) e risponde con [`super::EntityId`].
+    pub const ASSET_SPAWN: &str = "oxide.asset.spawn";
+    /// Parametri: [`super::ReloadAssets`]. Rilegge il manifest dei processati
+    /// e ricarica gli asset indicati; risponde con [`super::ReloadedAssets`].
+    pub const ASSET_RELOAD: &str = "oxide.asset.reload";
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -196,6 +202,39 @@ pub struct Stats {
     pub entities: u64,
     /// Draw call dell'ultimo frame, se il renderer le espone.
     pub draw_calls: Option<u64>,
+}
+
+/// Un asset del progetto da mettere nella scena.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SpawnAsset {
+    /// Percorso logico in `Content` (`props/sedia.gltf`).
+    pub path: String,
+    /// Punto del viewport su cui è stato rilasciato, da 0 a 1 (alto a
+    /// sinistra = 0, 0): l'istanza va dove il raggio dalla camera dell'editor
+    /// incontra la scena o il piano a quota 0.
+    #[serde(default)]
+    pub viewport: Option<[f32; 2]>,
+    /// Posizione nel mondo; prevale su `viewport`. Senza nessuno dei due,
+    /// davanti alla camera dell'editor.
+    #[serde(default)]
+    pub position: Option<[f32; 3]>,
+    /// Nome dell'entità; di default il nome del file senza estensione.
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct ReloadAssets {
+    /// Percorsi logici cambiati.
+    pub paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct ReloadedAssets {
+    /// Percorsi che il gioco aveva caricato e che ha ricaricato.
+    pub reloaded: Vec<String>,
+    /// `true` se il manifest dei processati è stato riletto (sviluppo).
+    pub manifest: bool,
 }
 
 #[cfg(test)]

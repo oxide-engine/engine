@@ -32,6 +32,7 @@ oxide_remote = { path = "crates/oxide_remote" }
 oxide_project = { path = "crates/oxide_project" }
 oxide_import = { path = "crates/oxide_import" }
 oxide_build = { path = "crates/oxide_build" }
+oxide_devloop = { path = "crates/oxide_devloop" }
 oxide_physics = { path = "crates/oxide_physics" }
 
 # Il nostro codice resta veloce da ricompilare, le dipendenze girano ottimizzate.
