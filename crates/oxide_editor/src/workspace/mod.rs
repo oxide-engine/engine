@@ -89,6 +89,9 @@ pub struct Workspace {
     /// La finestra flottante che l'utente sta trascinando per la barra del titolo.
     moving: Option<WindowId>,
     last_saved: Option<String>,
+    /// Falso finché la splash di avvio è aperta: le finestre si creano
+    /// nascoste e compaiono tutte insieme con [`Workspace::reveal`].
+    revealed: bool,
 }
 
 struct GlobalWorkspace(Entity<Workspace>);
@@ -107,8 +110,10 @@ const GUEST_TIMEOUT: Duration = Duration::from_secs(3);
 
 impl Workspace {
     /// Apre le finestre dal layout salvato (o quello predefinito) e restituisce
-    /// l'HWND della finestra principale.
-    pub fn init(cx: &mut App) -> Option<isize> {
+    /// l'HWND della finestra principale. Con `visible` falso restano nascoste
+    /// (dietro la splash) fino a [`Workspace::reveal`]; il gioco si aggancia
+    /// comunque alla finestra principale.
+    pub fn init(visible: bool, cx: &mut App) -> Option<isize> {
         let workspace = cx.new(|cx| {
             cx.spawn(async move |this, cx| {
                 loop {
@@ -127,6 +132,7 @@ impl Workspace {
                 popups: HashMap::new(),
                 moving: None,
                 last_saved: None,
+                revealed: visible,
             }
         });
         cx.set_global(GlobalWorkspace(workspace.clone()));
@@ -142,6 +148,22 @@ impl Workspace {
     /// `None` finché non c'è un progetto aperto (si vede il Project Browser).
     pub fn try_global(cx: &App) -> Option<Entity<Workspace>> {
         cx.try_global::<GlobalWorkspace>().map(|global| global.0.clone())
+    }
+
+    /// Mostra le finestre aperte nascoste da `init`: prima le flottanti, poi
+    /// la principale, che resta in primo piano. GPUI ricorda posizione e stato
+    /// massimizzato chiesti mentre erano nascoste.
+    pub fn reveal(cx: &mut App) {
+        let Some(workspace) = Self::try_global(cx) else { return };
+        if workspace.read(cx).revealed {
+            return;
+        }
+        workspace.update(cx, |this, _| this.revealed = true);
+        let mut windows = workspace.read(cx).windows.clone();
+        windows.sort_by_key(|entry| entry.main);
+        for entry in windows {
+            let _ = entry.handle.update(cx, |_, window, _| window.activate_window());
+        }
     }
 
     /// Le finestre si aprono fuori da `update`: il loro primo disegno legge
@@ -191,6 +213,7 @@ impl Workspace {
             });
             (format!("floating-{n}"), "Oxide Editor".to_owned())
         };
+        let visible = this.read(cx).revealed;
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             // Niente barra di Windows: la testata la disegna l'editor (titlebar.rs).
@@ -199,6 +222,8 @@ impl Workspace {
                 appears_transparent: true,
                 ..Default::default()
             }),
+            show: visible,
+            focus: visible,
             ..Default::default()
         };
         let mut created: Option<(Entity<DockArea>, isize)> = None;

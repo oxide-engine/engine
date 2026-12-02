@@ -8,10 +8,12 @@
 //! oxide_editor --project <cartella>    apre il progetto: compila e lancia il suo gioco
 //! oxide_editor --project <c> --game <exe>   progetto, ma con un eseguibile già pronto
 //! oxide_editor <exe> | --game <exe>    solo un gioco, senza progetto (come prima)
+//! oxide_editor … --nosplash             senza la splash di avvio (solo questa volta)
 //! ```
 
 mod actions;
 mod brp;
+mod cli;
 mod control;
 mod control_assets;
 mod game_process;
@@ -24,6 +26,7 @@ mod project_browser;
 mod reflect;
 mod session;
 mod settings;
+mod splash;
 mod thumbnails;
 mod ui;
 mod undo;
@@ -40,29 +43,8 @@ use session::Session;
 use std::path::{Path, PathBuf};
 use workspace::Workspace;
 
-/// Gli argomenti dell'editor.
-#[derive(Debug, Default, PartialEq)]
-struct LaunchOptions {
-    project: Option<PathBuf>,
-    game: Option<PathBuf>,
-}
-
-fn parse_args(args: impl Iterator<Item = String>) -> LaunchOptions {
-    let mut options = LaunchOptions::default();
-    let mut args = args.peekable();
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--project" => options.project = args.next().map(PathBuf::from),
-            "--game" => options.game = args.next().map(PathBuf::from),
-            other if !other.starts_with("--") && options.game.is_none() => options.game = Some(PathBuf::from(other)),
-            _ => {}
-        }
-    }
-    options
-}
-
 fn main() {
-    let options = parse_args(std::env::args().skip(1));
+    let args = cli::get().clone();
     gpui_platform::application().run(move |cx: &mut App| {
         gpui_component::init(cx);
         Theme::change(ThemeMode::Dark, None, cx);
@@ -79,14 +61,13 @@ fn main() {
         // anche mentre si sceglie il progetto.
         control::start(cx);
 
-        let game = options.game.clone();
-        session.update(cx, |session, _| session.game_override = game.clone());
+        session.update(cx, |session, _| session.game_override = args.game.clone());
         // Un gioco senza progetto può comunque indicarne uno con OXIDE_PROJECT
         // (come fa il gioco stesso): il Content Browser lo mostra.
-        let project = options.project.clone().or_else(|| {
-            options.game.as_ref().and_then(|_| std::env::var_os("OXIDE_PROJECT").map(PathBuf::from))
+        let project = args.project.clone().or_else(|| {
+            args.game.as_ref().and_then(|_| std::env::var_os("OXIDE_PROJECT").map(PathBuf::from))
         });
-        match (project, game) {
+        match (project, args.game.clone()) {
             (Some(project), game) => {
                 if let Err(err) = enter_project(&project, game, cx) {
                     eprintln!("impossibile aprire il progetto {}: {err:#}", project.display());
@@ -103,22 +84,28 @@ fn main() {
                     return;
                 }
             }
+            // Senza progetto né gioco: il Project Browser, senza splash.
             (None, None) => project_browser::open(cx),
         }
         // Per lo sviluppo: apre subito le preferenze.
         if std::env::var_os("OXIDE_OPEN_PREFERENCES").is_some() {
+            Workspace::reveal(cx);
             preferences::open(cx);
         }
         cx.activate(true);
     });
 }
 
-/// Apre le finestre dell'editor (una volta sola) e avvia il gioco.
+/// Apre le finestre dell'editor (una volta sola) e avvia il gioco. Le
+/// finestre nascono nascoste dietro la splash, se è attiva (preferenza
+/// Startup, `--nosplash`): la splash le mostra quando il gioco è pronto.
 fn open_workspace(cx: &mut App) -> Option<isize> {
     if let Some(workspace) = Workspace::try_global(cx) {
         return workspace.read(cx).main_entry().map(|entry| entry.hwnd);
     }
-    let Some(main_hwnd) = Workspace::init(cx) else {
+    let wants_splash = settings::Settings::global(cx).show_splash && !cli::get().no_splash;
+    let splash = wants_splash && splash::open(cx);
+    let Some(main_hwnd) = Workspace::init(!splash, cx) else {
         eprintln!("impossibile aprire la finestra dell'editor");
         return None;
     };
@@ -146,23 +133,4 @@ pub fn enter_project(path: &Path, game: Option<PathBuf>, cx: &mut App) -> Result
         open_workspace(cx).context("cannot open the editor window")?;
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn parse(args: &[&str]) -> LaunchOptions {
-        parse_args(args.iter().map(|arg| arg.to_string()))
-    }
-
-    #[test]
-    fn launch_arguments() {
-        assert_eq!(parse(&[]), LaunchOptions::default());
-        assert_eq!(parse(&["C:/g/sandbox.exe"]).game, Some(PathBuf::from("C:/g/sandbox.exe")));
-        let both = parse(&["--project", "C:/P", "--game", "C:/g.exe"]);
-        assert_eq!(both.project, Some(PathBuf::from("C:/P")));
-        assert_eq!(both.game, Some(PathBuf::from("C:/g.exe")));
-        assert_eq!(parse(&["--project", "C:/P"]).game, None);
-    }
 }

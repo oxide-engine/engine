@@ -68,6 +68,24 @@ impl GameState {
     }
 }
 
+/// A che punto è il caricamento del gioco: lo mostra la splash di avvio.
+/// Ricomincia da `Game` a ogni (ri)avvio del gioco.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Loading {
+    /// Con un progetto: cargo compila il gioco.
+    Building,
+    /// Compilato: si aspetta la fine del primo import degli asset.
+    Assets,
+    /// Processo avviato, si aspetta che risponda al BRP.
+    Game,
+    /// Il gioco risponde: si legge lo schema di reflection.
+    Reflection,
+    /// Collegato: si leggono le entità della scena.
+    Scene,
+    /// La scena è nell'editor.
+    Done,
+}
+
 /// I componenti dell'entità selezionata, come li ha letti l'ultima richiesta.
 pub struct Details {
     pub entity: u64,
@@ -90,6 +108,7 @@ pub struct Session {
     pending_launch: Option<PathBuf>,
     main_hwnd: isize,
     pub state: GameState,
+    pub loading: Loading,
     game: Option<GameProcess>,
     client: Option<Arc<BrpClient>>,
     /// Cresce a ogni avvio: i task di un processo precedente si fermano da soli.
@@ -144,6 +163,7 @@ impl Session {
                 pending_launch: None,
                 main_hwnd: 0,
                 state: GameState::NotStarted,
+                loading: Loading::Game,
                 game: None,
                 client: None,
                 generation: 0,
@@ -251,6 +271,7 @@ impl Session {
         let (sender, receiver) = mpsc::channel();
         self.build = Some((self.generation, receiver));
         self.state = GameState::Building(String::new());
+        self.loading = Loading::Building;
         self.log.editor(Level::Info, trf("Building the game in {path}…", &[("path", &dir.display())]));
         let spawned = std::thread::Builder::new().name("oxide-game-build".into()).spawn(move || {
             let result = build_game(&dir, &sender).map_err(|err| format!("{err:#}"));
@@ -265,6 +286,7 @@ impl Session {
     fn launch(&mut self, executable: PathBuf, cx: &mut Context<Self>) {
         self.stop_game();
         let project = ProjectState::global(cx).read(cx).root().map(PathBuf::from);
+        self.loading = Loading::Game;
         let (sender, receiver) = mpsc::channel();
         match GameProcess::spawn(&executable, project.as_deref(), self.main_hwnd, sender) {
             Ok(game) => {
@@ -311,6 +333,15 @@ impl Session {
                 }
             };
             let compatible = hello.protocol_version == PROTOCOL_VERSION;
+            if compatible {
+                this.update(cx, |this, cx| {
+                    if this.generation == generation {
+                        this.loading = Loading::Reflection;
+                        cx.notify();
+                    }
+                })
+                .ok();
+            }
             let schema = if compatible {
                 let client = client.clone();
                 Some(cx.background_executor().spawn(async move { client.registry_schema() }).await)
@@ -333,6 +364,7 @@ impl Session {
                     None => {}
                 }
                 this.state = GameState::Connected;
+                this.loading = Loading::Scene;
                 this.failures = 0;
                 this.log.editor(Level::Info, tr("Connected to the game").to_string());
                 // Il runtime parte con la simulazione in pausa.
@@ -511,6 +543,11 @@ impl Session {
             this.update(cx, |this, cx| {
                 if this.generation != generation {
                     return;
+                }
+                // La prima lettura, riuscita o no, chiude il caricamento.
+                if this.loading == Loading::Scene {
+                    this.loading = Loading::Done;
+                    cx.notify();
                 }
                 match result {
                     Ok(entities) => {
@@ -752,6 +789,7 @@ impl Session {
                         self.launch(executable, cx);
                     } else {
                         self.state = GameState::WaitingForAssets;
+                        self.loading = Loading::Assets;
                         self.pending_launch = Some(executable);
                     }
                 }

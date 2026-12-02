@@ -1,6 +1,10 @@
 //! Regole del gioco: movimento, collisioni, raccolta, nemici, vittoria e
 //! sconfitta. Non dipende da input, rendering o UI, quindi gira anche nei test
-//! con `MinimalPlugins`.
+//! con `MinimalPlugins` (più la fisica).
+//!
+//! Il personaggio si muove con il character controller di `oxide_physics`:
+//! muri, pilastri, casse e rampe sono collider veri, e le casse si spingono.
+//! I nemici restano su regole semplici (cerchi contro gli [`Obstacle`]).
 //!
 //! Tutto lo stato sta in componenti e risorse `Reflect`: compare
 //! nell'inspector dell'editor e sopravvive all'hot-restart di `oxide-dev`.
@@ -8,6 +12,7 @@
 //! l'entità resta, con il suo nome, e il riavvio della partita la riattiva.
 
 use bevy::prelude::*;
+use oxide_runtime::physics::{CharacterController, CharacterInput, CharacterState, Collider, Velocity};
 
 /// Metà del lato dell'arena quadrata, in metri.
 pub const ARENA_HALF: f32 = 10.0;
@@ -70,7 +75,8 @@ impl Default for Enemy {
     }
 }
 
-/// Un ostacolo fisso a forma di scatola, che blocca giocatore e nemici.
+/// Un ostacolo fisso a forma di scatola, che blocca i nemici (il giocatore lo
+/// blocca il suo collider).
 #[derive(Component, Reflect, Debug, Clone)]
 #[reflect(Component, Default)]
 pub struct Obstacle {
@@ -82,6 +88,14 @@ impl Default for Obstacle {
     fn default() -> Self {
         Self { half_extents: Vec2::splat(0.5) }
     }
+}
+
+/// Un oggetto dinamico che il giocatore può spingere; a ogni nuova partita
+/// torna al suo posto.
+#[derive(Component, Reflect, Debug, Clone, Default)]
+#[reflect(Component, Default)]
+pub struct Pushable {
+    pub home: Vec3,
 }
 
 /// Fa ruotare un'entità su se stessa (monete).
@@ -135,6 +149,17 @@ pub struct ScriptedInput {
     pub restart: bool,
 }
 
+/// Il personaggio: regole, controller cinematico e la sua capsula.
+pub fn player_bundle(player: Player) -> impl Bundle {
+    let radius = player.radius - 0.1;
+    (
+        Transform::from_translation(player.spawn),
+        CharacterController::default(),
+        Collider::Capsule { radius, height: 1.0 },
+        player,
+    )
+}
+
 /// Ordine dei sistemi nel frame.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub enum GameSet {
@@ -172,25 +197,20 @@ impl Plugin for GameRulesPlugin {
     }
 }
 
+/// Il movimento vero lo fa il character controller nel passo fisso: qui si
+/// sceglie solo la velocità voluta e la direzione in cui guardare.
 fn move_player(
-    time: Res<Time>,
     phase: Res<GamePhase>,
     intent: Res<PlayerIntent>,
-    mut players: Query<(&Player, &mut Transform), Without<Obstacle>>,
-    obstacles: Query<(&Obstacle, &Transform), Without<Player>>,
+    mut players: Query<(&Player, &mut CharacterInput, &mut Transform)>,
 ) {
-    if *phase != GamePhase::Playing {
-        return;
-    }
-    for (player, mut transform) in &mut players {
-        let step = intent.movement.clamp_length_max(1.0) * player.speed * time.delta_secs();
-        let mut position = planar(transform.translation) + Vec2::new(step.x, -step.y);
-        position = resolve_collisions(position, player.radius, &obstacles);
-        transform.translation = Vec3::new(position.x, transform.translation.y, position.y);
-        if step != Vec2::ZERO {
+    let movement = if *phase == GamePhase::Playing { intent.movement.clamp_length_max(1.0) } else { Vec2::ZERO };
+    for (player, mut input, mut transform) in &mut players {
+        let direction = Vec3::new(movement.x, 0.0, -movement.y);
+        input.velocity = direction * player.speed;
+        if direction != Vec3::ZERO {
             // Guarda nella direzione in cui si muove.
-            let target = transform.translation + Vec3::new(step.x, 0.0, -step.y);
-            transform.look_at(target, Vec3::Y);
+            transform.rotation = Transform::IDENTITY.looking_to(direction, Vec3::Y).rotation;
         }
     }
 }
@@ -289,16 +309,24 @@ fn restart_match(
     mut intent: ResMut<PlayerIntent>,
     mut phase: ResMut<GamePhase>,
     mut score: ResMut<Score>,
-    mut players: Query<(&Player, &mut Transform), (Without<Enemy>, Without<Coin>)>,
-    mut enemies: Query<(&mut Enemy, &mut Transform), (Without<Player>, Without<Coin>)>,
+    mut players: Query<(&Player, &mut Transform, &mut CharacterState), (Without<Enemy>, Without<Coin>, Without<Pushable>)>,
+    mut enemies: Query<(&mut Enemy, &mut Transform), (Without<Player>, Without<Coin>, Without<Pushable>)>,
     mut coins: Query<(&mut Coin, &mut Visibility)>,
+    mut pushables: Query<(&Pushable, &mut Transform, Option<&mut Velocity>), (Without<Player>, Without<Enemy>)>,
 ) {
     if !intent.restart {
         return;
     }
     intent.restart = false;
-    for (player, mut transform) in &mut players {
+    for (player, mut transform, mut state) in &mut players {
         *transform = Transform::from_translation(player.spawn);
+        *state = CharacterState::default();
+    }
+    for (pushable, mut transform, velocity) in &mut pushables {
+        *transform = Transform::from_translation(pushable.home);
+        if let Some(mut velocity) = velocity {
+            *velocity = Velocity::default();
+        }
     }
     for (mut enemy, mut transform) in &mut enemies {
         enemy.patrol_time = 0.0;
@@ -369,19 +397,34 @@ pub fn push_out_of_box(position: Vec2, radius: f32, center: Vec2, half: Vec2) ->
 mod tests {
     use super::*;
     use bevy::time::TimeUpdateStrategy;
+    use oxide_runtime::physics::{OxidePhysicsPlugin, RigidBody};
     use std::time::Duration;
 
     const FRAME: Duration = Duration::from_millis(20);
 
-    /// Un'app senza finestra né grafica, con il tempo che avanza di 20 ms a frame.
+    /// Un'app senza finestra né grafica, con la fisica e il tempo che avanza
+    /// di 20 ms a frame. C'è solo il pavimento: muri e ostacoli li aggiunge
+    /// chi serve.
     fn app() -> App {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
-            .add_plugins(GameRulesPlugin)
+            .add_plugins((TransformPlugin, OxidePhysicsPlugin, GameRulesPlugin))
             .insert_resource(TimeUpdateStrategy::ManualDuration(FRAME));
-        app.world_mut().spawn((Player::default(), Transform::from_translation(Player::default().spawn)));
+        spawn_box(&mut app, Vec3::new(0.0, -0.1, 0.0), Vec3::new(30.0, 0.2, 30.0));
+        app.world_mut().spawn(player_bundle(Player::default()));
         app.update(); // il primo frame ha delta zero
         app
+    }
+
+    fn spawn_box(app: &mut App, center: Vec3, size: Vec3) -> Entity {
+        app.world_mut()
+            .spawn((RigidBody::Static, Collider::Cuboid { size }, Transform::from_translation(center)))
+            .id()
+    }
+
+    /// Raggio della capsula del giocatore.
+    fn capsule_radius() -> f32 {
+        Player::default().radius - 0.1
     }
 
     fn spawn_coin(app: &mut App, at: Vec3) -> Entity {
@@ -412,13 +455,17 @@ mod tests {
     #[test]
     fn arena_and_obstacles_block_the_player() {
         let mut app = app();
-        app.world_mut().spawn((Obstacle { half_extents: Vec2::splat(1.0) }, Transform::from_xyz(3.0, 0.5, 0.0)));
+        let obstacle = spawn_box(&mut app, Vec3::new(3.0, 1.0, 0.0), Vec3::new(2.0, 2.0, 2.0));
+        app.world_mut().entity_mut(obstacle).insert(Obstacle { half_extents: Vec2::splat(1.0) });
         run(&mut app, 100, Vec2::new(1.0, 0.0));
-        assert!(player_position(&mut app).x <= 2.0 - 0.5 + 1e-3, "l'ostacolo deve fermarlo");
+        let x = player_position(&mut app).x;
+        assert!(x <= 2.0 - capsule_radius() + 1e-3 && x > 1.4, "l'ostacolo deve fermarlo: {x}");
 
         let mut app = self::app();
+        spawn_box(&mut app, Vec3::new(-ARENA_HALF - 0.25, 0.3, 0.0), Vec3::new(0.5, 0.6, 2.0 * ARENA_HALF));
         run(&mut app, 300, Vec2::new(-1.0, 0.0));
-        assert!((player_position(&mut app).x + (ARENA_HALF - 0.5)).abs() < 1e-3, "il bordo dell'arena deve fermarlo");
+        let x = player_position(&mut app).x;
+        assert!((x + (ARENA_HALF - capsule_radius())).abs() < 0.05, "il bordo dell'arena deve fermarlo: {x}");
     }
 
     #[test]
@@ -437,7 +484,10 @@ mod tests {
         // A partita finita il personaggio non si muove più.
         let stopped = player_position(&mut app);
         run(&mut app, 10, Vec2::X);
-        assert_eq!(player_position(&mut app), stopped);
+        assert!(player_position(&mut app).distance(stopped) < 0.15, "si ferma subito");
+        let stopped = player_position(&mut app);
+        run(&mut app, 10, Vec2::X);
+        assert!(player_position(&mut app).distance(stopped) < 1e-3);
 
         *app.world_mut().resource_mut::<PlayerIntent>() = PlayerIntent { movement: Vec2::ZERO, restart: true };
         app.update();
@@ -461,6 +511,40 @@ mod tests {
         assert_eq!(*app.world().resource::<GamePhase>(), GamePhase::Playing);
         let enemy = app.world_mut().query::<(&Enemy, &Transform)>().single(app.world()).unwrap();
         assert!(enemy.1.translation.distance(home) < 0.2, "il nemico torna a casa");
+    }
+
+    #[test]
+    fn player_stays_on_the_floor_and_climbs_a_step() {
+        let mut app = app();
+        // Un gradino di 20 cm (sotto i 30 cm del controller) a 2 m.
+        spawn_box(&mut app, Vec3::new(4.0, 0.1, 0.0), Vec3::new(4.0, 0.2, 4.0));
+        run(&mut app, 20, Vec2::ZERO);
+        let rest = player_position(&mut app);
+        assert!((rest.y - 0.5).abs() < 0.03, "in piedi sul pavimento: {rest}");
+        run(&mut app, 35, Vec2::X); // ~4 m: a metà del gradino
+        let on_step = player_position(&mut app);
+        assert!(on_step.x > 3.0 && (on_step.y - 0.7).abs() < 0.05, "sul gradino: {on_step}");
+        let state = app.world_mut().query::<&CharacterState>().single(app.world()).unwrap();
+        assert!(state.grounded);
+    }
+
+    #[test]
+    fn player_pushes_a_crate() {
+        let mut app = app();
+        let start = Vec3::new(2.0, 0.45, 0.0);
+        let crate_entity = app
+            .world_mut()
+            .spawn((
+                RigidBody::Dynamic,
+                Collider::Cuboid { size: Vec3::splat(0.9) },
+                oxide_runtime::physics::Mass(15.0),
+                Transform::from_translation(start),
+            ))
+            .id();
+        run(&mut app, 100, Vec2::X);
+        let moved = app.world().get::<Transform>(crate_entity).unwrap().translation;
+        assert!(moved.x > start.x + 2.0, "la cassa deve essere spinta: {moved}");
+        assert!(player_position(&mut app).x > 2.5);
     }
 
     #[test]

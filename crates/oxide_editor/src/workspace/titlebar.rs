@@ -48,8 +48,16 @@ pub fn window_controls(window: &Window) -> impl IntoElement {
         .child(control("window-close", "\u{E8BB}", WindowControlArea::Close, true))
 }
 
-/// Il logo dell'editor, alto quanto le due righe della testata.
+/// Il logo dell'editor (il monogramma OE, `docs/brand`), alto quanto le due
+/// righe della testata.
 pub fn logo() -> impl IntoElement {
+    static MARK: std::sync::OnceLock<std::sync::Arc<gpui::Image>> = std::sync::OnceLock::new();
+    let mark = MARK
+        .get_or_init(|| {
+            let bytes = include_bytes!("../../assets/brand/mark.png");
+            std::sync::Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes.to_vec()))
+        })
+        .clone();
     div()
         .w(px(56.))
         .h(px(ROW_HEIGHT * 2.))
@@ -58,21 +66,7 @@ pub fn logo() -> impl IntoElement {
         .items_center()
         .justify_center()
         .window_control_area(WindowControlArea::Drag)
-        .child(
-            div()
-                .size(px(38.))
-                .rounded_full()
-                .border_2()
-                .border_color(rgb(0xd0d0d0))
-                .bg(rgb(0x0e0e0e))
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(px(18.))
-                .font_weight(gpui::FontWeight::BOLD)
-                .text_color(rgb(0xe8e8e8))
-                .child("O"),
-        )
+        .child(gpui::img(mark).size(px(36.)))
 }
 
 /// La scheda del documento aperto (la scena), sotto i menu come in Unreal.
