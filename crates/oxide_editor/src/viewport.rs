@@ -78,8 +78,25 @@ impl ViewportSync {
     /// Da chiamare a ogni disegno del pannello viewport.
     /// `clip_bottom`: dove comincia, in coordinate della finestra, qualcosa
     /// dell'editor disegnato sopra il viewport (il cassetto dell'Output Log).
-    pub fn update(&self, parent_hwnd: isize, bounds: Bounds<Pixels>, scale_factor: f32, visible: bool, clip_bottom: Option<Pixels>) {
+    /// `hole`: un menu sopra il viewport, in coordinate della finestra.
+    pub fn update(
+        &self,
+        parent_hwnd: isize,
+        bounds: Bounds<Pixels>,
+        scale_factor: f32,
+        visible: bool,
+        clip_bottom: Option<Pixels>,
+        hole: Option<Bounds<Pixels>>,
+    ) {
         let physical = |value: Pixels| (f32::from(value) * scale_factor).round();
+        let hole = hole.map(|hole| hole.intersect(&bounds)).filter(|cut| cut.size.width > Pixels::ZERO && cut.size.height > Pixels::ZERO).map(|cut| {
+            [
+                (physical(cut.origin.x) - physical(bounds.origin.x)) as i32,
+                (physical(cut.origin.y) - physical(bounds.origin.y)) as i32,
+                physical(cut.size.width) as i32 + 1,
+                physical(cut.size.height) as i32 + 1,
+            ]
+        });
         let bounds = ViewportBounds {
             x: physical(bounds.origin.x) as i32,
             y: physical(bounds.origin.y) as i32,
@@ -92,6 +109,7 @@ impl ViewportSync {
             bounds,
             visible,
             clip_height,
+            hole,
         });
     }
 
@@ -114,6 +132,7 @@ impl ViewportSync {
             bounds,
             visible: false,
             clip_height: None,
+            hole: None,
         });
     }
 

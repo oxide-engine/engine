@@ -10,6 +10,7 @@ gpui.workspace = true
 gpui_platform.workspace = true
 gpui-component.workspace = true
 gpui-base.workspace = true
+gpui-kit-assets.workspace = true
 oxide_protocol.workspace = true
 oxide_project.workspace = true
 oxide_import.workspace = true

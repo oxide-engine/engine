@@ -34,6 +34,19 @@ impl Schema {
         self.types.get(type_path)
     }
 
+    /// I percorsi di tutti i componenti registrati.
+    pub fn component_paths(&self) -> impl Iterator<Item = String> + '_ {
+        self.types
+            .iter()
+            .filter(|(_, schema)| {
+                schema
+                    .get("reflectTypes")
+                    .and_then(Value::as_array)
+                    .is_some_and(|types| types.iter().any(|t| t.as_str() == Some("Component")))
+            })
+            .map(|(path, _)| path.clone())
+    }
+
     /// I componenti che si possono aggiungere da "Add Component": registrati
     /// con `ReflectComponent` e `ReflectDefault`, in ordine di nome breve.
     pub fn addable_components(&self) -> Vec<String> {

@@ -35,7 +35,7 @@ use std::path::PathBuf;
 ///   `audio_mixer`; `entity.create` accetta `audio_emitter`; `content.spawn`
 ///   accetta anche i suoni (diventano Audio Emitter); tipi `audio` e
 ///   `audio_mixer` nel Content.
-pub const CONTROL_VERSION: u32 = 7;
+pub const CONTROL_VERSION: u32 = 8;
 
 /// Variabile d'ambiente con cui si fissa la porta del server di controllo.
 /// Senza, l'editor sceglie una porta libera.
@@ -198,6 +198,11 @@ pub mod methods {
     /// (anteprima del Content Browser, senza bisogno del gioco). Con
     /// `{ "stop": true }` la ferma. Risponde con cosa suona.
     pub const AUDIO_PREVIEW: &str = "audio.preview";
+    /// `{ "path": <content path> }`: apre l'asset come il doppio click del
+    /// Content Browser (una scheda dell'Asset Editor; una scena nel livello).
+    /// `{ "close": <content path> }` chiude la scheda. Risponde con le schede.
+    /// Una scena con modifiche non salvate nel livello vuole `"force": true`.
+    pub const ASSET_OPEN: &str = "asset.open";
     /// Nessun parametro: gli effetti di particelle (`[{ entity, name, effect, playing }]`).
     /// I valori si cambiano con `entity.set_field` su `ParticleEffect`
     /// (`path=.definition.spawn_rate`): se l'effetto viene da un `.oxfx`, il
@@ -322,6 +327,7 @@ pub mod methods {
         (AUDIO_PLAY, r#"{ "clip": <content path>, "bus"?: <bus>, "position"?: [x, y, z], "volume_db"?: dB, "looping"?: bool }"#),
         (AUDIO_STOP, "{}"),
         (AUDIO_PREVIEW, r#"{ "path": <content path> } | { "stop": true }"#),
+        (ASSET_OPEN, r#"{ "path": <content path>, "force"?: bool } | { "close": <content path> }"#),
         (VFX_LIST, "{}"),
         (VFX_RESTART, r#"{ "entity": <id> }"#),
         (VFX_SAVE, r#"{ "entity": <id>, "path"?: <content path .oxfx> }"#),

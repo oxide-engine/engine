@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>particles</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M45.879 11.879 L48 3 L50.121 11.879 L59 14 L50.121 16.121 L48 25 L45.879 16.121 L37 14 Z M21.757 25.757 L26 8 L30.243 25.757 L48 30 L30.243 34.243 L26 52 L21.757 34.243 L4 30 Z M46.232 46.232 L48 40 L49.768 46.232 L56 48 L49.768 49.768 L48 56 L46.232 49.768 L40 48 Z M8 52 C8 49.791 9.791 48 12 48 C14.209 48 16 49.791 16 52 C16 54.209 14.209 56 12 56 C9.791 56 8 54.209 8 52 Z" fill="#ffffff"/>
+  </g>
+</svg>

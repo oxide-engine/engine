@@ -39,6 +39,24 @@ pub struct LogBuffer {
     /// pulsante dell'Output Log li confronta con quelli già visti.
     warnings: u64,
     errors: u64,
+    /// Dentro un messaggio noto e innocuo (vedi [`KNOWN_NOISE`]): le sue righe
+    /// di continuazione si saltano fino alla prossima riga con l'ora.
+    muting: bool,
+    /// Messaggi noti già nascosti, per la nota mostrata una volta sola.
+    muted: u64,
+}
+
+/// Avvisi noti dei validation layer di Vulkan che non dipendono dal gioco:
+/// wgpu-hal crea la swapchain della finestra con un formato modificabile (per
+/// la vista sRGB) e il layer protesta per gli usi di immagine che quel formato
+/// non supporta. Bevy chiede solo RENDER_ATTACHMENT: non c'è niente da
+/// correggere qui, e il messaggio si ripete a ogni ridimensionamento.
+const KNOWN_NOISE: &[&str] = &["VUID-VkSwapchainCreateInfoKHR-imageFormat-01778"];
+
+/// Una riga del log di Bevy comincia con l'ora (`2026-12-02T13:37:20…`).
+fn starts_with_timestamp(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    bytes.len() > 11 && bytes[..4].iter().all(u8::is_ascii_digit) && bytes[4] == b'-' && bytes[10] == b'T'
 }
 
 impl LogBuffer {
@@ -64,6 +82,23 @@ impl LogBuffer {
         let text = strip_ansi(raw);
         if text.trim().is_empty() {
             return;
+        }
+        if KNOWN_NOISE.iter().any(|noise| text.contains(noise)) && (starts_with_timestamp(&text) || self.muting) {
+            self.muting = true;
+            self.muted += 1;
+            if self.muted == 1 {
+                self.editor(
+                    Level::Info,
+                    "Vulkan validation warning VUID-VkSwapchainCreateInfoKHR-imageFormat-01778 (wgpu swapchain, harmless) hidden from the Output Log",
+                );
+            }
+            return;
+        }
+        if self.muting {
+            if !starts_with_timestamp(&text) {
+                return;
+            }
+            self.muting = false;
         }
         let level = parse_level(&text).unwrap_or(match stream {
             Stream::Stdout => Level::Info,
@@ -138,6 +173,19 @@ fn parse_level(text: &str) -> Option<Level> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn known_swapchain_warning_is_hidden_once() {
+        let mut log = LogBuffer::default();
+        for _ in 0..2 {
+            log.push_game_line(Stream::Stderr, "2026-12-02T13:37:20.040375Z ERROR wgpu_hal::vulkan::instance: VALIDATION [VUID-VkSwapchainCreateInfoKHR-imageFormat-01778 (0xc036022f)]");
+            log.push_game_line(Stream::Stderr, "        vkCreateSwapchainKHR(): pCreateInfo->imageArrayLayers (1) is greater than the maximum");
+            log.push_game_line(Stream::Stderr, "The Vulkan spec states: ... (https://docs.vulkan.org/#VUID-VkSwapchainCreateInfoKHR-imageFormat-01778)");
+        }
+        log.push_game_line(Stream::Stdout, "2026-12-02T13:37:21.000000Z  INFO oxide_gameplay::nav: ready");
+        let texts: Vec<_> = (0..log.len()).map(|i| log.get(i).unwrap().source).collect();
+        assert_eq!(texts, vec![Source::Editor, Source::Game]);
+    }
 
     #[test]
     fn strips_ansi_colors() {

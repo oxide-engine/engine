@@ -5,12 +5,27 @@ use oxide_protocol::ViewportBounds;
 use raw_window_handle::RawWindowHandle;
 use std::ffi::c_void;
 use windows::Win32::Foundation::HWND;
-use windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, HGDIOBJ, SetWindowRgn};
+use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, HGDIOBJ, RGN_DIFF, SetWindowRgn};
 use windows::Win32::UI::WindowsAndMessaging::{
     GWL_STYLE, GetParent, GetWindowLongPtrW, IsWindow, IsWindowVisible, SW_SHOWNA, SWP_FRAMECHANGED,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetParent, SetWindowLongPtrW,
     SetWindowPos, ShowWindow, WS_CAPTION, WS_CHILD, WS_CLIPSIBLINGS, WS_POPUP, WS_THICKFRAME,
 };
+
+/// Dà il focus della tastiera a `child`. La finestra del gioco è figlia di
+/// una finestra di un altro processo: Windows non le passa il focus quando
+/// la si clicca (attiva la finestra dell'editor, che lo tiene per sé), quindi
+/// i tasti finirebbero all'editor.
+pub fn focus(child: isize) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
+    // SAFETY: `child` è la finestra viva di questo processo; le code di input
+    // dei due processi sono collegate da `SetParent`, quindi `SetFocus` è lecita.
+    unsafe {
+        if GetFocus() != hwnd(child) {
+            let _ = SetFocus(Some(hwnd(child)));
+        }
+    }
+}
 
 pub fn hwnd_of(handle: &RawHandleWrapper) -> Option<isize> {
     match handle.get_window_handle() {
@@ -102,24 +117,29 @@ pub fn place(child: isize, bounds: ViewportBounds, shown: bool) {
     }
 }
 
-/// Ritaglia la finestra alle prime `height` righe di pixel, lasciando la
-/// dimensione com'è: sotto, l'editor disegna il cassetto dell'Output Log.
-/// `None` toglie il ritaglio.
-pub fn set_clip(child: isize, width: u32, height: Option<u32>) {
+/// Ritaglia la finestra lasciando la dimensione com'è: restano visibili le
+/// prime `clip_height` righe di pixel (sotto, l'editor disegna il cassetto
+/// dell'Output Log) tranne il rettangolo `hole` (x, y, larghezza, altezza),
+/// dove l'editor mostra un menu. Senza né l'uno né l'altro, nessun ritaglio.
+pub fn set_clip(child: isize, width: u32, height: u32, clip_height: Option<u32>, hole: Option<[i32; 4]>) {
     // SAFETY: `child` è la finestra viva di questo processo. Se `SetWindowRgn`
-    // riesce, la regione passa al sistema; se fallisce va liberata qui.
+    // riesce, la regione passa al sistema; se fallisce va liberata qui. La
+    // regione del buco è sempre nostra e si libera dopo averla sottratta.
     unsafe {
-        match height {
-            None => {
-                let _ = SetWindowRgn(hwnd(child), None, true);
-            }
-            Some(height) => {
-                let region = CreateRectRgn(0, 0, width.max(1) as i32, height as i32);
-                if SetWindowRgn(hwnd(child), Some(region), true) == 0 {
-                    let _ = DeleteObject(HGDIOBJ(region.0));
-                    bevy::log::warn!("SetWindowRgn on the viewport failed");
-                }
-            }
+        if clip_height.is_none() && hole.is_none() {
+            let _ = SetWindowRgn(hwnd(child), None, true);
+            return;
+        }
+        let visible_height = clip_height.unwrap_or(height).min(height);
+        let region = CreateRectRgn(0, 0, width.max(1) as i32, visible_height as i32);
+        if let Some([x, y, w, h]) = hole {
+            let cut = CreateRectRgn(x, y, x + w, y + h);
+            CombineRgn(Some(region), Some(region), Some(cut), RGN_DIFF);
+            let _ = DeleteObject(HGDIOBJ(cut.0));
+        }
+        if SetWindowRgn(hwnd(child), Some(region), true) == 0 {
+            let _ = DeleteObject(HGDIOBJ(region.0));
+            bevy::log::warn!("SetWindowRgn on the viewport failed");
         }
     }
 }

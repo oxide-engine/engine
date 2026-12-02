@@ -19,6 +19,7 @@ mod control;
 mod control_assets;
 mod game_process;
 mod i18n;
+mod icons;
 mod log;
 mod panels;
 mod preferences;
@@ -46,7 +47,7 @@ use workspace::Workspace;
 
 fn main() {
     let args = cli::get().clone();
-    gpui_platform::application().run(move |cx: &mut App| {
+    gpui_platform::application().with_assets(icons::EditorAssets).run(move |cx: &mut App| {
         gpui_component::init(cx);
         Theme::change(ThemeMode::Dark, None, cx);
         // Font incorporati, lingua, dimensione del testo, antialiasing.

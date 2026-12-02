@@ -44,17 +44,32 @@ pub enum GameState {
 impl GameState {
     pub fn label(&self) -> SharedString {
         match self {
-            Self::NotStarted => tr("Game not started"),
+            Self::NotStarted => tr("Game: not started"),
             Self::Building(step) if step.is_empty() => tr("Building game…"),
             Self::Building(step) => trf("Building game: {step}", &[("step", step)]).into(),
             Self::WaitingForAssets => tr("Waiting for the asset import…"),
             Self::Starting => tr("Starting game…"),
-            Self::Connected => tr("Connected"),
+            Self::Connected => tr("Game: running"),
             Self::Incompatible(version) => {
                 trf("Incompatible protocol: editor {editor}, game {game}", &[("editor", &PROTOCOL_VERSION), ("game", version)]).into()
             }
             Self::Exited(reason) => trf("Game exited: {reason}", &[("reason", reason)]).into(),
             Self::Failed(reason) => trf("Error: {reason}", &[("reason", reason)]).into(),
+        }
+    }
+
+    /// Spiegazione per il tooltip della barra di stato.
+    pub fn explanation(&self) -> SharedString {
+        match self {
+            Self::Connected => tr(
+                "The game runs in its own process and the editor is connected to it: the viewport shows the game's window, and the Outliner and Details read and edit its world.",
+            ),
+            Self::NotStarted => tr("The game process has not been started yet."),
+            Self::Building(_) => tr("The project's game is being compiled with cargo; the viewport appears when it starts."),
+            Self::WaitingForAssets => tr("The game is built and waits for the first asset import to finish."),
+            Self::Starting => tr("The game process is starting; the editor connects to it as soon as it answers."),
+            Self::Incompatible(_) => tr("The game answers but speaks another version of the editor protocol: rebuild the game."),
+            Self::Exited(_) | Self::Failed(_) => tr("The game is not running: use Game › Restart Game. Details in the Output Log."),
         }
     }
 
@@ -136,6 +151,8 @@ pub struct Session {
     pub gizmo_mode: GizmoMode,
     pub viewport: ViewportSync,
     pub scene_path: Option<PathBuf>,
+    /// `undo.changes()` all'ultimo salvataggio o caricamento della scena.
+    saved_changes: u64,
     /// Revisioni lette dall'ultimo poll del runtime.
     runtime_selection_revision: u64,
     play_revision: Option<u64>,
@@ -187,6 +204,7 @@ impl Session {
                 gizmo_mode: GizmoMode::Translate,
                 viewport: ViewportSync::new(),
                 scene_path: None,
+                saved_changes: 0,
                 runtime_selection_revision: 0,
                 play_revision: None,
                 last_stats: Instant::now(),
@@ -558,8 +576,9 @@ impl Session {
     pub fn refresh_entities(&mut self, cx: &mut Context<Self>) {
         let Some(client) = self.client.clone() else { return };
         let generation = self.generation;
+        let detect = crate::icons::detection_types(self.schema.component_paths());
         cx.spawn(async move |this, cx| {
-            let result = cx.background_executor().spawn(async move { client.list_entities() }).await;
+            let result = cx.background_executor().spawn(async move { client.list_entities(&detect) }).await;
             this.update(cx, |this, cx| {
                 if this.generation != generation {
                     return;
@@ -676,6 +695,13 @@ impl Session {
         );
     }
 
+    /// Scrive un valore senza registrarlo per l'annulla: serve mentre si
+    /// trascina un campo numerico (al rilascio [`Self::edit_field`] registra
+    /// una sola modifica).
+    pub fn preview_field(&mut self, entity: u64, component: String, path: String, value: serde_json::Value, cx: &mut Context<Self>) {
+        self.run_brp("Edit", cx, move |client| client.write_field(entity, &component, &path, value), |_, (), _| {});
+    }
+
     pub fn set_paused(&mut self, paused: bool, cx: &mut Context<Self>) {
         self.paused = paused;
         self.run_brp("Simulation", cx, move |client| client.set_paused(paused), |_, _, _| {});
@@ -703,9 +729,15 @@ impl Session {
                     );
                 }
                 this.scene_path = Some(path);
+                this.saved_changes = this.undo.changes();
                 cx.notify();
             },
         );
+    }
+
+    /// Ci sono modifiche alla scena non ancora salvate.
+    pub fn has_unsaved_changes(&self) -> bool {
+        self.undo.changes() != self.saved_changes
     }
 
     pub fn load_scene(&mut self, path: PathBuf, cx: &mut Context<Self>) {
@@ -717,6 +749,7 @@ impl Session {
             move |this, loaded, cx| {
                 this.log.editor(Level::Info, trf("Scene loaded from {path} ({count} entities)", &[("path", &path.display()), ("count", &loaded.entities)]));
                 this.scene_path = Some(path);
+                this.saved_changes = this.undo.changes();
                 // Le entità di prima non esistono più.
                 this.forget_world(cx);
                 cx.notify();
@@ -727,6 +760,11 @@ impl Session {
     pub fn clear_log(&mut self, cx: &mut Context<Self>) {
         self.log.clear();
         cx.notify();
+    }
+
+    /// Porta del protocollo remoto del gioco, se il processo è partito.
+    pub fn game_port(&self) -> Option<u16> {
+        self.game.as_ref().map(|game| game.brp_port)
     }
 
     /// Il client BRP del gioco attuale, se il processo è partito.
