@@ -54,6 +54,7 @@ actions!(
         AddDecal,
         AddAudioEmitter,
         AddParticleEffect,
+        AddUiRoot,
         GizmoTranslate,
         GizmoRotate,
         GizmoScale,
@@ -126,6 +127,7 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("add.decal", "Add Decal", "Add", None, AddDecal),
     command!("add.audio_emitter", "Add Audio Emitter", "Add", None, AddAudioEmitter),
     command!("add.particle_effect", "Add Particle Effect", "Add", None, AddParticleEffect),
+    command!("add.ui_root", "Add UI Root", "Add", None, AddUiRoot),
     command!("play.toggle", "Play / Pause", "Play", Some("alt-p"), TogglePlay),
     command!("play.stop", "Stop", "Play", Some("shift-escape"), Stop),
     command!("game.restart", "Restart Game", "Play", None, RestartGame),
@@ -332,6 +334,7 @@ fn register_add(kind: EntityKind, cx: &mut App) {
         EntityKind::Decal => cx.on_action(move |_: &AddDecal, cx| create(cx)),
         EntityKind::AudioEmitter => cx.on_action(move |_: &AddAudioEmitter, cx| create(cx)),
         EntityKind::ParticleEffect => cx.on_action(move |_: &AddParticleEffect, cx| create(cx)),
+        EntityKind::UiRoot => cx.on_action(move |_: &AddUiRoot, cx| create(cx)),
     };
 }
 

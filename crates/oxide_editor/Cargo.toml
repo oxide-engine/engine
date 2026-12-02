@@ -16,13 +16,14 @@ oxide_project.workspace = true
 oxide_import.workspace = true
 # Il nucleo dei materiali a grafo (senza Bevy): modello, validazione, libreria dei nodi.
 oxide_render.workspace = true
-ron = "0.12"
 oxide_devloop.workspace = true
 notify = "9"
 kira.workspace = true
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "hdr"] }
 serde.workspace = true
 serde_json.workspace = true
+# I documenti della UI di gioco (`.oxui`) e i campi RON del UI Editor.
+ron = "0.12"
 anyhow.workspace = true
 ureq.workspace = true
 raw-window-handle = "0.6"

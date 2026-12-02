@@ -27,6 +27,8 @@ pub struct ParticlesPanel {
     focus: FocusHandle,
     effects: Option<Vec<EffectRow>>,
     in_flight: bool,
+    /// L'ultima lettura non è arrivata: si mostra l'ultimo stato valido.
+    stale: bool,
     last: Option<Instant>,
     selected: Option<u64>,
     inspector: Entity<DetailsPanel>,
@@ -39,7 +41,7 @@ impl ParticlesPanel {
         let inspector = cx.new(|cx| {
             DetailsPanel::pinned(&[vfx_protocol::PARTICLE_EFFECT], tr("Select a particle effect in the list."), cx)
         });
-        Self { focus: cx.focus_handle(), effects: None, in_flight: false, last: None, selected: None, inspector }
+        Self { focus: cx.focus_handle(), effects: None, in_flight: false, stale: false, last: None, selected: None, inspector }
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -62,7 +64,14 @@ impl ParticlesPanel {
                 .await;
             this.update(cx, |this, cx| {
                 this.in_flight = false;
-                this.effects = result.ok();
+                // Una lettura fallita (gioco lento) non cancella quello che si vede.
+                match result {
+                    Ok(value) => {
+                        this.effects = Some(value);
+                        this.stale = false;
+                    }
+                    Err(_) => this.stale = true,
+                }
                 cx.notify();
             })
             .ok();
@@ -188,6 +197,7 @@ impl Render for ParticlesPanel {
             .bg(rgb(ui::PANEL_BG))
             .text_color(rgb(ui::TEXT))
             .child(bounds_tracker(PanelKind::Particles))
+            .when(self.stale, |this| this.child(super::stale_badge()))
             .child(div().bg(rgb(ui::HEADER_BG)).border_b_1().border_color(rgb(ui::BORDER)).child(toolbar))
             .when(!connected, |this| {
                 this.child(div().p_3().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("The game is not connected.")))

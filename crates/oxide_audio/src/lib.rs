@@ -173,7 +173,7 @@ fn sync_mixer(
     inner.manager.advance(time.delta_secs());
     let paused = virtual_time.is_paused() && !edit_mode(&editor);
     inner.paused = paused;
-    if inner.tracks.sync(&mut inner.manager, &mixer.config, paused) {
+    if inner.tracks.sync(&mut inner.manager, &mixer.config, &mixer.user_volumes, paused) {
         // Le voci dei colpi singoli erano sulle tracce vecchie.
         inner.oneshots.clear();
     }

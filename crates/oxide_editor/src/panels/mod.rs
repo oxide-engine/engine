@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 pub mod asset_document;
+pub mod ui_editor;
 pub mod audio_mixer;
 pub mod content_browser;
 pub mod details;
@@ -146,6 +147,7 @@ impl Panels {
         // Il dock ricostruisce i pannelli di un layout salvato per nome: qui
         // il "costruttore" restituisce sempre l'unica istanza.
         asset_document::register(cx);
+        ui_editor::register(cx);
         for kind in PanelKind::ALL {
             register_panel(cx, kind.name(), move |_, _, cx| Panels::handle(kind, cx));
         }
@@ -262,6 +264,22 @@ impl PanelBounds {
     pub fn of(cx: &App, kind: PanelKind) -> Option<(WindowId, Bounds<Pixels>)> {
         cx.global::<PanelBounds>().entries.get(&kind).map(|(window, bounds, _)| (*window, *bounds))
     }
+}
+
+/// L'ultima lettura dal gioco non è arrivata (gioco lento o occupato): il
+/// pannello mostra ancora l'ultimo stato valido e riprova da solo.
+pub fn stale_badge() -> impl IntoElement {
+    use gpui::{ParentElement as _, StatefulInteractiveElement as _, InteractiveElement as _};
+    gpui::div()
+        .id("stale-badge")
+        .px_2()
+        .py(gpui::px(1.))
+        .text_xs()
+        .text_color(gpui::rgb(crate::ui::TEXT_DIM))
+        .child(crate::i18n::tr("⟳ Waiting for the game… (showing the last state)"))
+        .tooltip(crate::ui::tooltip(crate::i18n::tr(
+            "The game did not answer in time (it may be slow or loading). The panel keeps the last state it read and retries.",
+        )))
 }
 
 /// Elemento invisibile che registra i bounds del pannello che lo contiene.

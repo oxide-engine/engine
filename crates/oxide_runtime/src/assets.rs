@@ -269,6 +269,16 @@ impl ProjectAssets {
         *self.versions.write().unwrap().entry(logical.to_owned()).or_default() += 1;
     }
 
+    /// I percorsi logici degli asset che cominciano con `prefix`.
+    pub fn list(&self, prefix: &str) -> Vec<String> {
+        match &self.backend {
+            Backend::Loose { manifest, .. } => {
+                manifest.read().unwrap().entries.keys().filter(|p| p.starts_with(prefix)).cloned().collect()
+            }
+            Backend::Pack(pack) => pack.index().entries.keys().filter(|p| p.starts_with(prefix)).cloned().collect(),
+        }
+    }
+
     /// `true` se il percorso logico è fra gli asset del progetto.
     pub fn contains(&self, logical: &str) -> bool {
         match &self.backend {

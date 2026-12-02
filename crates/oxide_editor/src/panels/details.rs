@@ -171,7 +171,9 @@ impl DetailsPanel {
                 }
                 match result {
                     Ok(components) => pinned.data = Some(components),
-                    Err(_) => pinned.data = None,
+                    // Gioco lento: resta l'ultima lettura (un'altra entità la
+                    // azzera già `set_pinned_entity`).
+                    Err(_) => {}
                 }
                 cx.notify();
             })
