@@ -7818,6 +7818,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxide_gameplay"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "oxide_physics",
+ "oxide_protocol",
+ "oxide_remote",
+ "ron",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "oxide_import"
 version = "0.1.0"
 dependencies = [
@@ -7885,6 +7898,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bevy",
+ "oxide_gameplay",
  "oxide_physics",
  "oxide_project",
  "oxide_protocol",

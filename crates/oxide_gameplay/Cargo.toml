@@ -1,0 +1,18 @@
+[package]
+name = "oxide_gameplay"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bevy = { workspace = true, features = ["bevy_remote"] }
+oxide_protocol.workspace = true
+oxide_remote.workspace = true
+# La navmesh si genera dai collider della fisica.
+oxide_physics.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# Behavior tree, macchine a stati e binding dell'input su file. Stessa
+# versione di oxide_runtime (e delle scene di Bevy).
+ron = "0.12"
