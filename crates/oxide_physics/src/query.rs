@@ -8,6 +8,7 @@
 //! Le interrogazioni vedono il mondo com'era all'ultimo passo di fisica.
 
 use crate::components::{Collider, CollisionLayers};
+use crate::heightfield::ColliderOf;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy_rapier3d::prelude as rp;
@@ -84,16 +85,22 @@ pub struct ShapeHit {
 #[derive(SystemParam)]
 pub struct PhysicsQuery<'w, 's> {
     context: rp::ReadRapierContext<'w, 's>,
+    owners: Query<'w, 's, &'static ColliderOf>,
 }
 
 impl PhysicsQuery<'_, '_> {
+    /// L'entità del gioco a cui appartiene un collider.
+    fn owner(&self, entity: Entity) -> Entity {
+        self.owners.get(entity).map_or(entity, |of| of.0)
+    }
+
     /// Il primo collider lungo il raggio, entro `max_distance`. Un raggio che
     /// parte dentro un collider lo colpisce a distanza zero.
     pub fn raycast(&self, origin: Vec3, direction: Dir3, max_distance: f32, filter: &QueryFilter) -> Option<RayHit> {
         let context = self.context.single().ok()?;
         let (entity, hit) = filter
             .with_engine(|f| context.cast_ray_and_get_normal(origin, *direction, max_distance, true, f))?;
-        Some(RayHit { entity, distance: hit.time_of_impact, point: hit.point, normal: hit.normal })
+        Some(RayHit { entity: self.owner(entity), distance: hit.time_of_impact, point: hit.point, normal: hit.normal })
     }
 
     /// Tutti i collider lungo il raggio (al più `max_hits`), dal più vicino.
@@ -111,7 +118,7 @@ impl PhysicsQuery<'_, '_> {
         let mut hits = Vec::new();
         filter.with_engine(|f| {
             context.intersect_ray(origin, *direction, max_distance, true, f, |entity, _, hit| {
-                hits.push(RayHit { entity, distance: hit.time_of_impact, point: hit.point, normal: hit.normal });
+                hits.push(RayHit { entity: self.owner(entity), distance: hit.time_of_impact, point: hit.point, normal: hit.normal });
                 true
             })
         });
@@ -143,7 +150,7 @@ impl PhysicsQuery<'_, '_> {
         let (entity, hit) =
             filter.with_engine(|f| context.cast_shape(origin, rotation, *direction, &shape, options, f))?;
         let details = hit.details?;
-        Some(ShapeHit { entity, distance: hit.time_of_impact, point: details.witness1, normal: details.normal1 })
+        Some(ShapeHit { entity: self.owner(entity), distance: hit.time_of_impact, point: details.witness1, normal: details.normal1 })
     }
 
     /// I collider che si sovrappongono a `shape` posta in `position`.
@@ -154,7 +161,7 @@ impl PhysicsQuery<'_, '_> {
         let mut found = Vec::new();
         filter.with_engine(|f| {
             context.intersect_shape(position, rotation, &shape, f, |entity, _| {
-                found.push(entity);
+                found.push(self.owner(entity));
                 true
             })
         });
@@ -169,7 +176,7 @@ impl PhysicsQuery<'_, '_> {
         let mut found = Vec::new();
         filter.with_engine(|f| {
             context.intersect_point(point, f, |entity, _| {
-                found.push(entity);
+                found.push(self.owner(entity));
                 true
             })
         });

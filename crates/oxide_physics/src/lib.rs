@@ -18,6 +18,7 @@
 
 pub mod character;
 pub mod components;
+pub mod heightfield;
 pub mod query;
 #[cfg(test)]
 mod tests;
@@ -36,6 +37,7 @@ pub use components::{
     Collider, CollisionLayers, Damping, Mass, PhysicsMaterial, RigidBody, Sensor, TriggerEntered, TriggerExited,
     Velocity,
 };
+pub use heightfield::{ColliderOf, Heightfield, HeightfieldCollider};
 pub use query::{PhysicsQuery, QueryFilter, RayHit, ShapeHit};
 
 /// Prefissi dei type path dei tipi interni del motore. Non vanno salvati

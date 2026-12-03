@@ -199,6 +199,7 @@ pub(crate) fn plugin(app: &mut App) {
             (
                 sync_bodies,
                 sync_colliders,
+                crate::heightfield::sync_heightfields,
                 sync_materials,
                 sync_mass,
                 sync_damping,

@@ -14,6 +14,7 @@ pub mod gameplay;
 pub mod profiler;
 pub mod material;
 pub mod render;
+pub mod terrain;
 pub mod ui;
 pub mod vfx;
 pub mod visualization;

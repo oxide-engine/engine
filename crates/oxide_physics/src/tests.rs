@@ -210,3 +210,35 @@ fn debug_draw_method_toggles_the_setting() {
     assert_eq!(set, serde_json::json!({ "enabled": false }));
     assert!(!app.world().resource::<PhysicsSettings>().debug_draw);
 }
+
+#[test]
+fn heightfields_match_their_samples() {
+    let mut app = app();
+    // Un pendio lungo X più un'onda lungo Z: scambiare gli assi o la diagonale si vede.
+    let samples = UVec2::new(9, 5);
+    let heights: Vec<f32> = (0..5).flat_map(|z| (0..9).map(move |x| x as f32 * 0.5 + (z as f32 * 1.7).sin() + ((x * z) % 3) as f32 * 0.3)).collect();
+    let collider = HeightfieldCollider::new(Heightfield { samples, heights, extent: Vec2::new(16.0, 8.0) });
+    let field = collider.field.clone();
+    let owner = app.world_mut().spawn_empty().id();
+    app.world_mut().spawn((collider, ColliderOf(owner), Transform::from_xyz(3.0, 1.0, -2.0)));
+    steps(&mut app, 3);
+    app.world_mut()
+        .run_system_once(move |query: PhysicsQuery| {
+            for i in 0..100 {
+                let local = Vec2::new((i as f32 * 1.37) % 15.8 - 7.9, (i as f32 * 0.71) % 7.8 - 3.9);
+                let (height, normal) = field.sample(local).unwrap();
+                let origin = Vec3::new(local.x + 3.0, 50.0, local.y - 2.0);
+                let hit = query.raycast(origin, Dir3::NEG_Y, 100.0, &QueryFilter::default()).unwrap();
+                assert!((hit.point.y - height - 1.0).abs() < 0.01, "{local}: {} {}", hit.point.y, height + 1.0);
+                assert!(hit.normal.distance(normal) < 0.01, "{} {normal}", hit.normal);
+                assert_eq!(hit.entity, owner);
+            }
+        })
+        .unwrap();
+    let ball = app
+        .world_mut()
+        .spawn((RigidBody::Dynamic, Collider::Sphere { radius: 0.3 }, Transform::from_xyz(3.0, 8.0, -2.0)))
+        .id();
+    steps(&mut app, 120);
+    assert!(app.world().get::<Transform>(ball).unwrap().translation.y > 0.0, "la palla non attraversa il terreno");
+}

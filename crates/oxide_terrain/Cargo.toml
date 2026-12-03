@@ -1,0 +1,21 @@
+[package]
+name = "oxide_terrain"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bevy = { workspace = true, features = ["bevy_remote"] }
+oxide_protocol.workspace = true
+oxide_remote.workspace = true
+oxide_render = { workspace = true, features = ["bevy"] }
+oxide_physics.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# Dati binari del terreno (altezze e pesi).
+zstd = "0.13"
+# Heightmap PNG a 16 bit. Stessa versione che Bevy usa per le immagini.
+image = { version = "0.25", default-features = false, features = ["png"] }
+# Normali del terreno in Rg16Float.
+half = "2"

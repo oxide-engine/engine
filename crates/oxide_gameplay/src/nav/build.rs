@@ -17,13 +17,22 @@
 //! 5. **Regioni e poligoni**: componenti connesse (per rifiutare subito i
 //!    percorsi impossibili) e quadrilateri fusi per il debug draw.
 //!
+//! Le superfici delle colonne restano nella [`NavCache`]: quando cambia una
+//! forma (per esempio un chunk di terreno scolpito) si ricalcolano solo le
+//! colonne che tocca o toccava. Su livelli enormi la cella cresce quanto basta
+//! per restare sotto [`MAX_COLUMNS`].
+//!
 //! Tutto lavora su una copia della geometria ([`NavGeometry`]), quindi gira
 //! in un thread di lavoro senza toccare il mondo.
 
-use std::collections::BinaryHeap;
+use std::collections::{BinaryHeap, HashSet};
 
+use bevy::math::Affine3A;
 use bevy::prelude::*;
 use bevy::tasks::{ComputeTaskPool, ParallelSlice};
+use oxide_physics::Heightfield;
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 use super::{NavMesh, NavMeshSettings, NavPolygon, NO_LINK};
 
@@ -38,9 +47,70 @@ pub enum NavShape {
     Cylinder { center: Vec3, rotation: Quat, half_height: f32, radius: f32 },
     /// Triangoli (mesh), nello spazio del mondo.
     Triangles(Vec<[Vec3; 3]>),
+    /// Un pezzo di terreno. Sotto è pieno: non ci si cammina dentro.
+    Heightfield { field: Arc<Heightfield>, world_from_local: Affine3A, local_from_world: Affine3A, aabb: (Vec3, Vec3) },
 }
 
+/// Colonne della navmesh, al massimo: 2048×2048 metri diventano celle da un metro.
+pub const MAX_COLUMNS: f32 = 4.2e6;
+
 impl NavShape {
+    /// Un campo di altezze nel mondo. `None` se è inclinato: la verticale non
+    /// lo incontrerebbe in un punto solo.
+    pub fn heightfield(field: Arc<Heightfield>, world_from_local: Affine3A) -> Option<Self> {
+        let up = world_from_local.transform_vector3(Vec3::Y);
+        if up.xz().length() > 1e-3 * up.length() || up.y <= 0.0 {
+            return None;
+        }
+        let (low, high) = field.heights.iter().fold((f32::MAX, f32::MIN), |(a, b), &h| (a.min(h), b.max(h)));
+        let half = field.extent * 0.5;
+        let corners = [Vec3::new(-half.x, low, -half.y), Vec3::new(half.x, high, half.y)];
+        let points = (0..8).map(|i| {
+            let pick = |axis: usize| corners[(i >> axis) & 1][axis];
+            world_from_local.transform_point3(Vec3::new(pick(0), pick(1), pick(2)))
+        });
+        let aabb = points.fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| (lo.min(p), hi.max(p)));
+        Some(Self::Heightfield { field, world_from_local, local_from_world: world_from_local.inverse(), aabb })
+    }
+
+    /// Cambia quando cambia la forma.
+    fn fingerprint(&self) -> u64 {
+        let mut hasher = std::hash::DefaultHasher::new();
+        let mut put = |values: &[f32]| values.iter().for_each(|v| v.to_bits().hash(&mut hasher));
+        match self {
+            NavShape::Box { center, rotation, half } => {
+                put(&[1.0]);
+                put(&center.to_array());
+                put(&rotation.to_array());
+                put(&half.to_array());
+            }
+            NavShape::Sphere { center, radius } => {
+                put(&[2.0, *radius]);
+                put(&center.to_array());
+            }
+            NavShape::Capsule { a, b, radius } => {
+                put(&[3.0, *radius]);
+                put(&a.to_array());
+                put(&b.to_array());
+            }
+            NavShape::Cylinder { center, rotation, half_height, radius } => {
+                put(&[4.0, *half_height, *radius]);
+                put(&center.to_array());
+                put(&rotation.to_array());
+            }
+            NavShape::Triangles(triangles) => {
+                put(&[5.0]);
+                triangles.iter().flatten().for_each(|p| put(&p.to_array()));
+            }
+            NavShape::Heightfield { field, world_from_local, .. } => {
+                put(&[6.0]);
+                put(&field.heights);
+                put(&world_from_local.to_cols_array());
+            }
+        }
+        hasher.finish()
+    }
+
     /// Bounding box nel mondo.
     pub fn aabb(&self) -> (Vec3, Vec3) {
         match self {
@@ -57,6 +127,7 @@ impl NavShape {
                 let r = Vec3::splat(*radius);
                 ((*center - axis).min(*center + axis) - r, (*center - axis).max(*center + axis) + r)
             }
+            NavShape::Heightfield { aabb, .. } => *aabb,
             NavShape::Triangles(triangles) => triangles.iter().flatten().fold(
                 (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
                 |(lo, hi), p| (lo.min(*p), hi.max(*p)),
@@ -103,52 +174,57 @@ impl NavGeometry {
     }
 }
 
-/// Indice dei triangoli per colonne di griglia grossolana.
-struct TriangleBuckets {
+/// Quali forme e triangoli toccano ogni riquadro di una griglia grossolana.
+struct Buckets {
     origin: Vec2,
     size: f32,
     width: usize,
     height: usize,
-    /// (forma, triangolo) per bucket.
-    buckets: Vec<Vec<(u32, u32)>>,
+    triangles: Vec<Vec<(u32, u32)>>,
+    shapes: Vec<Vec<u32>>,
 }
 
-impl TriangleBuckets {
+impl Buckets {
     fn new(geometry: &NavGeometry, origin: Vec2, extent: Vec2, size: f32) -> Self {
         let width = ((extent.x / size).ceil() as usize).max(1);
         let height = ((extent.y / size).ceil() as usize).max(1);
-        let mut buckets = vec![Vec::new(); width * height];
+        let mut triangles = vec![Vec::new(); width * height];
+        let mut shapes = vec![Vec::new(); width * height];
+        let cells = |lo: Vec2, hi: Vec2| {
+            let at = |v: f32, origin: f32, count: usize| (((v - origin) / size).floor().max(0.0) as usize).min(count - 1);
+            let (x0, x1) = (at(lo.x, origin.x, width), at(hi.x, origin.x, width));
+            let (z0, z1) = (at(lo.y, origin.y, height), at(hi.y, origin.y, height));
+            (z0..=z1).flat_map(move |z| (x0..=x1).map(move |x| z * width + x))
+        };
         for (s, shape) in geometry.shapes.iter().enumerate() {
-            let NavShape::Triangles(triangles) = shape else { continue };
-            for (t, tri) in triangles.iter().enumerate() {
-                let lo = tri.iter().fold(Vec2::splat(f32::MAX), |a, p| a.min(p.xz()));
-                let hi = tri.iter().fold(Vec2::splat(f32::MIN), |a, p| a.max(p.xz()));
-                let x0 = (((lo.x - origin.x) / size).floor().max(0.0) as usize).min(width - 1);
-                let x1 = (((hi.x - origin.x) / size).floor().max(0.0) as usize).min(width - 1);
-                let z0 = (((lo.y - origin.y) / size).floor().max(0.0) as usize).min(height - 1);
-                let z1 = (((hi.y - origin.y) / size).floor().max(0.0) as usize).min(height - 1);
-                for z in z0..=z1 {
-                    for x in x0..=x1 {
-                        buckets[z * width + x].push((s as u32, t as u32));
+            if let NavShape::Triangles(list) = shape {
+                for (t, tri) in list.iter().enumerate() {
+                    let lo = tri.iter().fold(Vec2::splat(f32::MAX), |a, p| a.min(p.xz()));
+                    let hi = tri.iter().fold(Vec2::splat(f32::MIN), |a, p| a.max(p.xz()));
+                    for bucket in cells(lo, hi) {
+                        triangles[bucket].push((s as u32, t as u32));
                     }
+                }
+            } else {
+                let (lo, hi) = shape.aabb();
+                for bucket in cells(lo.xz(), hi.xz()) {
+                    shapes[bucket].push(s as u32);
                 }
             }
         }
-        Self { origin, size, width, height, buckets }
+        Self { origin, size, width, height, triangles, shapes }
     }
 
-    fn at(&self, p: Vec2) -> &[(u32, u32)] {
+    fn at(&self, p: Vec2) -> Option<usize> {
         let x = ((p.x - self.origin.x) / self.size).floor();
         let z = ((p.y - self.origin.y) / self.size).floor();
-        if x < 0.0 || z < 0.0 || x as usize >= self.width || z as usize >= self.height {
-            return &[];
-        }
-        &self.buckets[z as usize * self.width + x as usize]
+        let inside = x >= 0.0 && z >= 0.0 && (x as usize) < self.width && (z as usize) < self.height;
+        inside.then(|| z as usize * self.width + x as usize)
     }
 }
 
 /// Gli span di una forma lungo la verticale per `(x, z)`.
-fn shape_spans(shape: &NavShape, x: f32, z: f32, y_range: (f32, f32), thickness: f32, out: &mut Vec<Span>) {
+fn shape_spans(shape: &NavShape, x: f32, z: f32, y_range: (f32, f32), out: &mut Vec<Span>) {
     match shape {
         NavShape::Box { center, rotation, half } => {
             // Retta verticale nello spazio locale della scatola: metodo delle lastre.
@@ -230,9 +306,16 @@ fn shape_spans(shape: &NavShape, x: f32, z: f32, y_range: (f32, f32), thickness:
             );
             out.push(Span { bottom, top, normal: grad.normalize_or(Vec3::Y) });
         }
-        NavShape::Triangles(_) => {
-            let _ = thickness;
+        NavShape::Heightfield { field, world_from_local, local_from_world, aabb } => {
+            let local = local_from_world.transform_point3(Vec3::new(x, 0.0, z));
+            if let Some((height, normal)) = field.sample(local.xz()) {
+                let top = world_from_local.transform_point3(Vec3::new(local.x, height, local.z)).y;
+                // La normale si trasforma con l'inversa trasposta.
+                let normal = local_from_world.matrix3.transpose() * Vec3A::from(normal);
+                out.push(Span { bottom: aabb.0.y - 1.0, top, normal: Vec3::from(normal).normalize_or(Vec3::Y) });
+            }
         }
+        NavShape::Triangles(_) => {}
     }
 }
 
@@ -255,7 +338,7 @@ fn triangle_hit(tri: &[Vec3; 3], p: Vec2) -> Option<(f32, Vec3)> {
 }
 
 /// La griglia della navmesh: origine e dimensioni in celle.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Grid {
     pub origin: Vec2,
     pub width: usize,
@@ -263,11 +346,34 @@ pub(crate) struct Grid {
     pub cell: f32,
 }
 
-/// Genera la navmesh. Può girare in qualunque thread; usa il pool di
+/// Le superfici di una riga di colonne.
+#[derive(Clone, Default)]
+struct Row {
+    counts: Vec<u8>,
+    heights: Vec<f32>,
+}
+
+/// Ciò che una generazione lascia alla successiva.
+#[derive(Default)]
+pub struct NavCache {
+    key: Option<(Grid, NavMeshSettings)>,
+    /// Impronta e ingombro delle forme.
+    shapes: Vec<(u64, (Vec3, Vec3))>,
+    rows: Vec<Row>,
+    /// Colonne ricalcolate nell'ultima generazione.
+    pub recomputed: usize,
+}
+
+/// Genera la navmesh da zero. Può girare in qualunque thread; usa il pool di
 /// calcolo di Bevy per le colonne.
 pub fn build(geometry: &NavGeometry, settings: &NavMeshSettings) -> NavMesh {
+    build_cached(geometry, settings, &mut NavCache::default())
+}
+
+/// Genera la navmesh ricalcolando solo le colonne toccate da ciò che è
+/// cambiato dalla generazione che ha riempito `cache`.
+pub fn build_cached(geometry: &NavGeometry, settings: &NavMeshSettings, cache: &mut NavCache) -> NavMesh {
     let started = std::time::Instant::now();
-    let cell = settings.cell_size.max(0.02);
     let (lo, hi) = if settings.auto_bounds {
         match geometry.aabb() {
             Some(bounds) => bounds,
@@ -277,7 +383,9 @@ pub fn build(geometry: &NavGeometry, settings: &NavMeshSettings) -> NavMesh {
         (settings.bounds_min, settings.bounds_max)
     };
     let origin = lo.xz();
-    let extent = (hi.xz() - lo.xz()).max(Vec2::splat(cell));
+    let wanted = settings.cell_size.max(0.02);
+    let extent = (hi.xz() - lo.xz()).max(Vec2::splat(wanted));
+    let cell = wanted.max((extent.x * extent.y / MAX_COLUMNS).sqrt());
     let grid = Grid {
         origin,
         width: (extent.x / cell).ceil() as usize,
@@ -285,40 +393,80 @@ pub fn build(geometry: &NavGeometry, settings: &NavMeshSettings) -> NavMesh {
         cell,
     };
     let y_range = (lo.y - 1.0, hi.y + settings.agent_height + 1.0);
-    let buckets = TriangleBuckets::new(geometry, origin, extent, cell * 8.0);
+    let buckets = Buckets::new(geometry, origin, extent, cell * 8.0);
     let max_slope_cos = settings.max_slope_degrees.to_radians().cos();
+
+    // Cosa è cambiato: le forme nuove o sparite, con il loro ingombro.
+    let shapes: Vec<_> = geometry.shapes.iter().map(|shape| (shape.fingerprint(), shape.aabb())).collect();
+    let reuse = cache.key.as_ref().is_some_and(|(g, s)| *g == grid && *s == *settings);
+    let dirty: Vec<(Vec3, Vec3)> = if reuse {
+        let old: HashSet<u64> = cache.shapes.iter().map(|s| s.0).collect();
+        let new: HashSet<u64> = shapes.iter().map(|s| s.0).collect();
+        let gone = cache.shapes.iter().filter(|s| !new.contains(&s.0));
+        shapes.iter().filter(|s| !old.contains(&s.0)).chain(gone).map(|s| s.1).collect()
+    } else {
+        Vec::new()
+    };
 
     // 1-2. Superfici calpestabili per colonna, una riga di colonne per volta.
     let rows: Vec<usize> = (0..grid.depth).collect();
     let pool = ComputeTaskPool::get();
     let chunk = (grid.depth / (pool.thread_num().max(1) * 4)).max(1);
-    let row_surfaces: Vec<Vec<Vec<f32>>> = rows
-        .par_chunk_map(pool, chunk, |_, rows| {
-            let mut spans = Vec::new();
-            rows.iter()
-                .map(|&z| {
-                    (0..grid.width)
-                        .map(|x| {
-                            let p = grid.origin + (Vec2::new(x as f32, z as f32) + 0.5) * cell;
-                            column_surfaces(geometry, &buckets, p, y_range, settings, max_slope_cos, &mut spans)
-                        })
-                        .collect::<Vec<_>>()
-                })
-                .collect::<Vec<_>>()
-        })
-        .into_iter()
-        .flatten()
-        .collect();
+    let old = &cache.rows;
+    let results: Vec<Vec<(Row, usize)>> = rows.par_chunk_map(pool, chunk, |_, rows| {
+        let mut spans = Vec::new();
+        rows.iter()
+            .map(|&z| {
+                let center = |x: usize| grid.origin + (Vec2::new(x as f32, z as f32) + 0.5) * cell;
+                // Le colonne da rifare in questa riga.
+                let mut again = vec![!reuse; grid.width];
+                let pz = center(0).y;
+                for (lo, hi) in &dirty {
+                    if pz < lo.z - cell || pz > hi.z + cell {
+                        continue;
+                    }
+                    let x0 = ((lo.x - grid.origin.x) / cell - 1.0).max(0.0) as usize;
+                    let x1 = ((hi.x - grid.origin.x) / cell + 1.0).max(0.0) as usize;
+                    again[x0.min(grid.width)..(x1 + 1).min(grid.width)].fill(true);
+                }
+                let redone = again.iter().filter(|a| **a).count();
+                if redone == 0 {
+                    return (old[z].clone(), 0);
+                }
+                let mut row = Row { counts: Vec::with_capacity(grid.width), heights: Vec::with_capacity(grid.width) };
+                let mut from = 0;
+                for (x, again) in again.into_iter().enumerate() {
+                    let start = row.heights.len();
+                    let kept = if reuse { old[z].counts[x] as usize } else { 0 };
+                    if again {
+                        column_surfaces(geometry, &buckets, center(x), y_range, settings, max_slope_cos, &mut spans, &mut row.heights);
+                    } else {
+                        row.heights.extend_from_slice(&old[z].heights[from..from + kept]);
+                    }
+                    from += kept;
+                    row.counts.push((row.heights.len() - start) as u8);
+                }
+                (row, redone)
+            })
+            .collect()
+    });
+    let (new_rows, redone): (Vec<Row>, Vec<usize>) = results.into_iter().flatten().unzip();
+    cache.recomputed = redone.into_iter().sum();
+    cache.rows = new_rows;
+    cache.shapes = shapes;
+    cache.key = Some((grid, settings.clone()));
 
     let mut columns = Vec::with_capacity(grid.width * grid.depth);
-    let mut heights = Vec::new();
-    let mut owners = Vec::new();
-    for row in row_surfaces {
-        for surfaces in row {
-            owners.extend(std::iter::repeat_n(columns.len() as u32, surfaces.len()));
-            columns.push((heights.len() as u32, surfaces.len() as u8));
-            heights.extend(surfaces);
+    let mut heights = Vec::with_capacity(cache.rows.iter().map(|r| r.heights.len()).sum());
+    let mut owners = Vec::with_capacity(heights.capacity());
+    for row in &cache.rows {
+        let mut first = heights.len() as u32;
+        for &count in &row.counts {
+            owners.extend(std::iter::repeat_n(columns.len() as u32, count as usize));
+            columns.push((first, count));
+            first += count as u32;
         }
+        heights.extend_from_slice(&row.heights);
     }
     let mut mesh = NavMesh {
         settings: settings.clone(),
@@ -344,20 +492,23 @@ pub fn build(geometry: &NavGeometry, settings: &NavMeshSettings) -> NavMesh {
     mesh
 }
 
+#[allow(clippy::too_many_arguments)]
 fn column_surfaces(
     geometry: &NavGeometry,
-    buckets: &TriangleBuckets,
+    buckets: &Buckets,
     p: Vec2,
     y_range: (f32, f32),
     settings: &NavMeshSettings,
     max_slope_cos: f32,
     spans: &mut Vec<Span>,
-) -> Vec<f32> {
+    surfaces: &mut Vec<f32>,
+) {
     spans.clear();
-    for shape in &geometry.shapes {
-        shape_spans(shape, p.x, p.y, y_range, settings.cell_size, spans);
+    let Some(bucket) = buckets.at(p) else { return };
+    for &shape in &buckets.shapes[bucket] {
+        shape_spans(&geometry.shapes[shape as usize], p.x, p.y, y_range, spans);
     }
-    for &(s, t) in buckets.at(p) {
+    for &(s, t) in &buckets.triangles[bucket] {
         let NavShape::Triangles(triangles) = &geometry.shapes[s as usize] else { continue };
         if let Some((y, normal)) = triangle_hit(&triangles[t as usize], p) {
             // Un triangolo è una superficie sottile: lo span ha lo spessore di una cella.
@@ -365,8 +516,9 @@ fn column_surfaces(
         }
     }
     if spans.is_empty() {
-        return Vec::new();
+        return;
     }
+    let start = surfaces.len();
     spans.sort_by(|a, b| a.bottom.total_cmp(&b.bottom));
     // Fonde gli span che si toccano; la normale è quella della cima più alta.
     let mut merged: Vec<Span> = Vec::with_capacity(spans.len());
@@ -381,14 +533,12 @@ fn column_surfaces(
             _ => merged.push(*span),
         }
     }
-    let mut surfaces = Vec::new();
     for (i, span) in merged.iter().enumerate() {
         let ceiling = merged.get(i + 1).map_or(f32::MAX, |next| next.bottom);
-        if span.normal.y >= max_slope_cos && ceiling - span.top >= settings.agent_height && surfaces.len() < 255 {
+        if span.normal.y >= max_slope_cos && ceiling - span.top >= settings.agent_height && surfaces.len() - start < 255 {
             surfaces.push(span.top);
         }
     }
-    surfaces
 }
 
 /// Le 4 direzioni dei collegamenti: +x, +z, -x, -z.
@@ -396,7 +546,10 @@ pub(super) const DIRS: [(i32, i32); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
 
 fn compute_links(mesh: &NavMesh, pool: &ComputeTaskPool) -> Vec<[u32; 4]> {
     let grid = mesh.grid.expect("griglia presente");
-    let step = mesh.settings.step_height;
+    // Su un pendio ammesso due celle vicine distano in altezza più di un gradino
+    // quando la cella è grande: il limite segue la pendenza.
+    let slope = grid.cell * mesh.settings.max_slope_degrees.clamp(0.0, 80.0).to_radians().tan();
+    let step = mesh.settings.step_height.max(slope * 1.01);
     let nodes: Vec<u32> = (0..mesh.heights.len() as u32).collect();
     let chunk = (nodes.len() / (pool.thread_num().max(1) * 4)).max(256);
     nodes
@@ -590,5 +743,35 @@ fn quad(mesh: &NavMesh, grid: &Grid, x0: usize, x1: usize, z0: usize, z1: usize,
             Vec3::new(hi.x, hb, hi.y),
             Vec3::new(lo.x, ha, hi.y),
         ],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn chunk(x: f32, bump: f32) -> NavShape {
+        let samples = UVec2::splat(17);
+        let heights = (0..17 * 17).map(|i| if i == 8 * 17 + 8 { bump } else { (i % 17) as f32 * 0.05 }).collect();
+        let field = Arc::new(Heightfield { samples, heights, extent: Vec2::splat(16.0) });
+        NavShape::heightfield(field, Affine3A::from_translation(Vec3::new(x, 0.0, 0.0))).unwrap()
+    }
+
+    #[test]
+    fn a_changed_chunk_recomputes_only_its_columns() {
+        ComputeTaskPool::get_or_init(Default::default);
+        let settings = NavMeshSettings::default();
+        let wall = NavShape::Box { center: Vec3::new(4.0, 1.0, 0.0), rotation: Quat::IDENTITY, half: Vec3::new(0.2, 2.0, 5.0) };
+        let first = NavGeometry { shapes: vec![chunk(0.0, 0.4), chunk(16.0, 0.4), chunk(32.0, 0.4), wall.clone()] };
+        let mut cache = NavCache::default();
+        let mesh = build_cached(&first, &settings, &mut cache);
+        assert!(mesh.walkable_nodes() > 8000 && mesh.region_count() == 1, "{} {}", mesh.walkable_nodes(), mesh.region_count());
+        let total = cache.recomputed;
+
+        let second = NavGeometry { shapes: vec![chunk(0.0, 0.4), chunk(16.0, 0.4), chunk(32.0, 0.1), wall] };
+        let updated = build_cached(&second, &settings, &mut cache);
+        assert!(cache.recomputed < total / 2, "{} di {total}", cache.recomputed);
+        let scratch = build(&second, &settings);
+        assert_eq!((updated.heights, updated.columns, updated.links), (scratch.heights, scratch.columns, scratch.links));
     }
 }
