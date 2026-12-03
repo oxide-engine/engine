@@ -55,7 +55,10 @@ use std::path::PathBuf;
 ///   pannello `profiler`.
 /// - 15: `viewport.show` (collider, navmesh, griglia, gizmo); packaging del
 ///   progetto (`project.package`, `project.package_status`).
-pub const CONTROL_VERSION: u32 = 15;
+/// - 16: avvisi (`toast.list`, `toast.show`, `toast.dismiss`, `toast.action`);
+///   `log.read` con `log: "package"`; `content.create`, `content.duplicate`,
+///   `content.rename` e `content.delete`.
+pub const CONTROL_VERSION: u32 = 16;
 
 /// Variabile d'ambiente con cui si fissa la porta del server di controllo.
 /// Senza, l'editor sceglie una porta libera.
@@ -140,9 +143,21 @@ pub mod methods {
     /// `{ "path" }`.
     pub const SCENE_LOAD: &str = "scene.load";
 
-    /// `{ "since"?: index, "limit"?: n, "min_level"?: "trace"…"error" }`.
+    /// `{ "since"?: index, "limit"?: n, "min_level"?: "trace"…"error",
+    ///   "log"?: "editor" | "package" }`.
     pub const LOG: &str = "log.read";
     pub const LOG_CLEAR: &str = "log.clear";
+
+    /// Gli avvisi dell'editor, dal più vecchio: anche quelli già chiusi, che
+    /// restano nella campanellina. Gli altri metodi rispondono allo stesso modo.
+    pub const TOAST_LIST: &str = "toast.list";
+    /// `{ "kind"?: "info" | "success" | "warning" | "error", "title"?, "text"?,
+    ///   "progress"?: 0..1 | null, "id"? }`: con `id` sostituisce quell'avviso.
+    pub const TOAST_SHOW: &str = "toast.show";
+    /// `{ "id" }`: lo toglie dallo schermo, come la sua X.
+    pub const TOAST_DISMISS: &str = "toast.dismiss";
+    /// `{ "id", "index"? }`: preme uno dei suoi pulsanti.
+    pub const TOAST_ACTION: &str = "toast.action";
 
     /// Nessun parametro: Play-In-Editor (salva la scena e la fa partire).
     pub const PLAY_START: &str = "play.start";
@@ -470,8 +485,12 @@ pub mod methods {
         (BRP, r#"{ "method": string, "params"?: <json> }"#),
         (SCENE_SAVE, r#"{ "path": string }"#),
         (SCENE_LOAD, r#"{ "path": string }"#),
-        (LOG, r#"{ "since"?: <index>, "limit"?: n, "min_level"?: "trace" | "debug" | "info" | "warn" | "error" }"#),
+        (LOG, r#"{ "since"?: <index>, "limit"?: n, "min_level"?: "trace" | "debug" | "info" | "warn" | "error", "log"?: "editor" | "package" }"#),
         (LOG_CLEAR, "{}"),
+        (TOAST_LIST, "{}"),
+        (TOAST_SHOW, r#"{ "kind"?: "info" | "success" | "warning" | "error", "title"?: string, "text"?: string, "progress"?: 0..1 | null, "id"?: <toast> }"#),
+        (TOAST_DISMISS, r#"{ "id": <toast> }"#),
+        (TOAST_ACTION, r#"{ "id": <toast>, "index"?: 0 | 1 }"#),
         (PLAY_START, "{}"),
         (PLAY_STOP, "{}"),
         (PLAY_EJECT, "{}"),

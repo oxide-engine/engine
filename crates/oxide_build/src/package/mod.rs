@@ -66,16 +66,15 @@ pub struct PackageOptions {
     pub assets: Option<Box<dyn AssetPackager>>,
     /// Riceve i passi del packaging e il testo degli errori e avvisi del
     /// compilatore. Default: stderr. L'editor può mostrarli nella sua UI.
-    /// L'avanzamento di cargo (`Compiling ...`) va comunque su stderr.
     pub progress: Option<Box<dyn Fn(&str)>>,
-    /// Riceve ogni crate appena compilato e quanti sono finora.
-    pub on_crate: Option<Box<dyn Fn(&str, usize)>>,
+    /// Riceve l'avanzamento di cargo. Default: stderr.
+    pub on_cargo: Option<Box<dyn Fn(cargo::CargoOutput)>>,
 }
 
 impl PackageOptions {
     /// Opzioni di default per il gioco con questo `Cargo.toml`.
     pub fn new(manifest: impl Into<PathBuf>) -> Self {
-        Self { manifest: manifest.into(), out_dir: None, zip: true, profile: cargo::PROFILE.to_owned(), assets: None, progress: None, on_crate: None }
+        Self { manifest: manifest.into(), out_dir: None, zip: true, profile: cargo::PROFILE.to_owned(), assets: None, progress: None, on_cargo: None }
     }
 }
 
@@ -134,11 +133,7 @@ pub fn package(options: PackageOptions) -> anyhow::Result<PackageReport> {
         binary: &binary,
         features: &config.build.features,
         profile: &options.profile,
-        on_crate: &|name: &str, count| {
-            if let Some(on_crate) = &options.on_crate {
-                on_crate(name, count);
-            }
-        },
+        on_cargo: options.on_cargo.as_deref(),
         on_diagnostic: &|rendered: &str| progress(rendered.trim_end()),
         link_args: vec![
             // Applicazione GUI: Windows non apre una console. Il punto di
