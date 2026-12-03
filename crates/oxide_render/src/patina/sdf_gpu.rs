@@ -12,6 +12,7 @@ use bevy::asset::{embedded_asset, load_embedded_asset};
 use bevy::camera::Camera3d;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
+use bevy::render::diagnostic::{DiagnosticsRecorder, RecordDiagnostics};
 use bevy::render::camera::ExtractedCamera;
 use bevy::render::extract_resource::ExtractResourcePlugin;
 use bevy::render::render_resource::binding_types::{
@@ -954,6 +955,7 @@ pub(super) fn compose_global_sdf(
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
     pipeline_cache: Res<PipelineCache>,
+    recorder: Option<Res<DiagnosticsRecorder>>,
 ) {
     let (Some((_, _, _, _)), Some(compose), Some(scene), Some(pipeline)) = (
         &gpu.pending_compose,
@@ -964,6 +966,8 @@ pub(super) fn compose_global_sdf(
         return;
     };
     let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor { label: Some("patina_global_sdf_compose") });
+    let recorder = recorder.as_deref();
+    let span = recorder.time_span(&mut encoder, "patina_global_sdf");
     {
         let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor { label: Some("patina_global_sdf_compose"), timestamp_writes: None });
         pass.set_pipeline(pipeline);
@@ -972,6 +976,7 @@ pub(super) fn compose_global_sdf(
         let groups = GLOBAL_RESOLUTION / 4;
         pass.dispatch_workgroups(groups, groups, groups / COMPOSE_SLABS);
     }
+    span.end(&mut encoder);
     queue.submit([encoder.finish()]);
     if let Some((index, slab)) = gpu.composing {
         if slab + 1 >= COMPOSE_SLABS {
