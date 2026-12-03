@@ -107,6 +107,50 @@ fn percent_decode(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// Un'animazione dentro un glTF (per il database: il Content Browser e
+/// l'Asset Editor elencano le clip senza aprire il file).
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AnimationInfo {
+    /// Nome nel file, o `Animation<indice>` se non ne ha.
+    pub name: String,
+    /// Secondi (il tempo massimo dei suoi campionatori).
+    pub duration: f32,
+    /// Canali (nodo × proprietà) animati.
+    pub channels: u32,
+}
+
+/// Le animazioni del documento, in ordine.
+pub fn animations(doc: &Value) -> Vec<AnimationInfo> {
+    let accessors = doc["accessors"].as_array();
+    doc["animations"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .map(|(i, anim)| {
+            let duration = anim["samplers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|s| {
+                    let input = s["input"].as_u64()? as usize;
+                    accessors?.get(input)?["max"].as_array()?.first()?.as_f64()
+                })
+                .fold(0.0f64, f64::max);
+            AnimationInfo {
+                name: anim["name"].as_str().map_or_else(|| format!("Animation{i}"), str::to_owned),
+                duration: duration as f32,
+                channels: anim["channels"].as_array().map_or(0, |c| c.len() as u32),
+            }
+        })
+        .collect()
+}
+
+/// Numero di ossa della prima pelle (0 se il modello non è animabile).
+pub fn joint_count(doc: &Value) -> u32 {
+    doc["skins"].as_array().and_then(|s| s.first()).and_then(|s| s["joints"].as_array()).map_or(0, |j| j.len() as u32)
+}
+
 /// Ruolo di ogni immagine dedotto dai materiali che la usano.
 ///
 /// Se un'immagine serve a più ruoli vince quello più esigente: una normal map
@@ -181,5 +225,24 @@ mod tests {
         assert_eq!(roles[&2], TextureRole::Linear);
         assert_eq!(roles[&3], TextureRole::ColorAlpha);
         assert_eq!(external_refs(&doc).len(), 4);
+    }
+
+    #[test]
+    fn animazioni_con_durata() {
+        let doc: Value = serde_json::from_str(
+            r#"{
+              "accessors": [{"max":[1.5]},{"max":[0.5]},{"max":[2.0]}],
+              "animations": [
+                {"name":"Walk","samplers":[{"input":0},{"input":1}],"channels":[{},{}]},
+                {"samplers":[{"input":2}],"channels":[{}]}
+              ],
+              "skins": [{"joints":[0,1,2]}]
+            }"#,
+        )
+        .unwrap();
+        let list = animations(&doc);
+        assert_eq!(list[0], AnimationInfo { name: "Walk".into(), duration: 1.5, channels: 2 });
+        assert_eq!(list[1].name, "Animation1");
+        assert_eq!(joint_count(&doc), 3);
     }
 }

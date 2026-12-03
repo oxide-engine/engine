@@ -41,7 +41,19 @@ use std::path::PathBuf;
 ///   `ui.revert`); `entity.create` accetta
 ///   `ui_root`; `content.spawn` accetta i `.oxui` (diventano radici UI);
 ///   tipi `ui`, `ui_theme`, `locale`, `font` nel Content.
-pub const CONTROL_VERSION: u32 = 10;
+/// - 11: configurazione di build del gioco (`game.build_config`: Debug,
+///   Development, Release).
+/// - 12: animazione: `animation.*` (entità animate, ispezione, parametri,
+///   definizioni `.oxanim`, salvataggio, anteprima dell'editor delle
+///   animazioni); pannello `animation`; tipo `animation` nel Content.
+/// - 13: materiali a grafo: `material.*` (stato del grafo aperto, nodi,
+///   collegamenti, proprietà, impostazioni, annulla, salvataggio, istanze,
+///   creazione e assegnazione); tipi `material`, `material_instance` e
+///   `material_function` nel Content.
+/// - 14: profiler (`profiler.snapshot`, `profiler.history`,
+///   `profiler.capture` con CSV, `profiler.overlay`), Tracy (`game.tracy`),
+///   pannello `profiler`.
+pub const CONTROL_VERSION: u32 = 14;
 
 /// Variabile d'ambiente con cui si fissa la porta del server di controllo.
 /// Senza, l'editor sceglie una porta libera.
@@ -75,7 +87,7 @@ pub mod methods {
 
     /// `{ "panel": "viewport" | "outliner" | "details" | "output_log" |
     ///   "content_browser" | "import_settings" | "render_settings" | "lights" |
-    ///   "audio_mixer" | "particles" }`.
+    ///   "audio_mixer" | "particles" | "profiler" }`.
     pub const PANEL_SHOW: &str = "panel.show";
     /// `{ "panel", "x"?, "y"? }`: stacca il pannello in una finestra flottante
     /// (coordinate schermo in pixel fisici).
@@ -204,6 +216,29 @@ pub mod methods {
     /// (anteprima del Content Browser, senza bisogno del gioco). Con
     /// `{ "stop": true }` la ferma. Risponde con cosa suona.
     pub const AUDIO_PREVIEW: &str = "audio.preview";
+    /// Nessun parametro: le entità animate del gioco (nome, grafo, stato
+    /// corrente di ogni layer, errori).
+    pub const ANIMATION_LIST: &str = "animation.list";
+    /// `{ "entity": <id> }`: stato dell'animazione di un'entità (layer, stati,
+    /// clip con peso e tempo, parametri, eventi, root motion).
+    pub const ANIMATION_INSPECT: &str = "animation.inspect";
+    /// `{ "entity": <id>, "name", "value": number | bool }`: cambia un
+    /// parametro (un `Trigger` si accende con `true`).
+    pub const ANIMATION_SET_PARAM: &str = "animation.set_param";
+    /// `{ "path": <.oxanim o glTF> }`: definizione, errori, clip (durata,
+    /// root motion, retarget, eventi) e ossa del modello.
+    pub const ANIMATION_GRAPH: &str = "animation.graph";
+    /// `{ "path": <.oxanim>, "graph": <definizione come in animation.graph> }`:
+    /// scrive il file nel Content e lo ricarica nel gioco.
+    pub const ANIMATION_SAVE: &str = "animation.save_graph";
+    /// `{ "path": <.oxanim o glTF con clip> }`: apre l'editor delle animazioni
+    /// (come il doppio click nel Content Browser).
+    pub const ANIMATION_OPEN: &str = "animation.open";
+    /// Controlla l'anteprima dell'editor delle animazioni: `{ "clip"?: <nome,
+    /// "" = macchina a stati>, "playing"?, "looping"?, "time"?: s, "speed"?,
+    /// "params"?: { nome: valore }, "orbit"?: [gradi, gradi, m], "in_place"?,
+    /// "restart"? }`. Risponde con lo stato dell'anteprima (senza immagine).
+    pub const ANIMATION_PREVIEW: &str = "animation.preview";
     /// `{ "path": <content path> }`: apre l'asset come il doppio click del
     /// Content Browser (una scheda dell'Asset Editor; una scena nel livello).
     /// `{ "close": <content path> }` chiude la scheda. Risponde con le schede.
@@ -212,6 +247,30 @@ pub mod methods {
     /// Nessun parametro: i documenti della barra in alto (la scena, id 0, e
     /// gli editor di asset e gli strumenti aperti come documenti).
     pub const DOCUMENT_LIST: &str = "document.list";
+    /// `{ "config"?: "debug" | "development" | "release" }`: la configurazione
+    /// con cui l'editor compila il gioco (preferenza dell'editor; un progetto
+    /// può fissarla con `[game] profile`). Cambiarla ricompila e riavvia il
+    /// gioco. Risponde con quella voluta, da dove viene e quella del gioco che gira.
+    pub const GAME_BUILD_CONFIG: &str = "game.build_config";
+    /// `{ "enabled"?: bool }`: compila il gioco con Tracy (feature
+    /// `oxide_runtime/tracy`); cambiarlo ricompila e riavvia il gioco.
+    /// Risponde con la preferenza e con lo stato del gioco che gira.
+    pub const GAME_TRACY: &str = "game.tracy";
+    /// Nessun parametro: tempi di CPU per schedule e per fase del render,
+    /// tempi GPU per passata, memoria (processo, VRAM per gruppo, texture) e
+    /// conteggi (`oxide_protocol::profiler::ProfilerSnapshot`).
+    pub const PROFILER_SNAPSHOT: &str = "profiler.snapshot";
+    /// `{ "since"?: <frame> }`: la storia dei frame (durata, CPU del gioco e
+    /// del render, GPU), fino agli ultimi 1200.
+    pub const PROFILER_HISTORY: &str = "profiler.history";
+    /// `{ "frames": N, "path"?: <file .csv> }`: cattura i prossimi N frame con
+    /// i tempi per schedule e per passata, aspetta che finisca e scrive il
+    /// CSV (senza `path`, in `Saved/Profiling` del progetto). Risponde con il
+    /// percorso, i frame e le medie.
+    pub const PROFILER_CAPTURE: &str = "profiler.capture";
+    /// `{ "mode": "off" | "unit" | "gpu" }`: l'overlay delle statistiche nel
+    /// viewport (come `stat unit` / `stat gpu`).
+    pub const PROFILER_OVERLAY: &str = "profiler.overlay";
     /// `{ "path": <content path> }` apre l'editor di un asset (una scena va nel
     /// livello, `force` se ci sono modifiche) o `{ "panel": <name> }` fa di uno
     /// strumento un documento.
@@ -239,6 +298,46 @@ pub mod methods {
     /// `{ "entity": <id>, "path"?: <content path .oxfx> }`: salva la
     /// definizione in un file del Content e collega l'effetto al file.
     pub const VFX_SAVE: &str = "vfx.save";
+    /// Nessun parametro: gli editor di materiali aperti (`[{ path, dirty }]`).
+    pub const MATERIAL_LIST: &str = "material.list";
+    /// Nessun parametro: la libreria dei nodi (kind, pin, proprietà).
+    pub const MATERIAL_NODE_TYPES: &str = "material.node_types";
+    /// `{ "kind"?: "material" | "function" | "instance", "folder"?, "parent"? }`:
+    /// crea l'asset nel Content e ne apre il documento a import finito.
+    pub const MATERIAL_NEW: &str = "material.new";
+    /// `{ "path" }`: il grafo aperto (nodi con pin e valori, collegamenti,
+    /// parametri, impostazioni, errori per nodo). Apre il documento se serve.
+    pub const MATERIAL_STATE: &str = "material.state";
+    /// `{ "path", "kind", "x"?, "y"?, "props"?: {..}, "function"?: <.oxmatfn> }` → `{ node }`.
+    /// `kind: "comment"` aggiunge un riquadro.
+    pub const MATERIAL_ADD_NODE: &str = "material.add_node";
+    /// `{ "path", "nodes": [id] }`: elimina nodi e commenti.
+    pub const MATERIAL_REMOVE: &str = "material.remove";
+    /// `{ "path", "from": [node, "pin"], "to": [node, "pin"] }`: collega
+    /// un'uscita a un ingresso; errore se i tipi non vanno o nasce un ciclo.
+    pub const MATERIAL_CONNECT: &str = "material.connect";
+    /// `{ "path", "node", "pin", "output"?: bool }`: toglie i collegamenti del pin.
+    pub const MATERIAL_DISCONNECT: &str = "material.disconnect";
+    /// `{ "path", "node", "prop" | "input" | "pos", "value", "preview"?: bool }`:
+    /// una proprietà, il valore di un ingresso non collegato o la posizione.
+    pub const MATERIAL_SET: &str = "material.set";
+    /// `{ "path", "blend"?, "shading"?, "two_sided"?, "mask_threshold"? }`.
+    pub const MATERIAL_SETTINGS: &str = "material.settings";
+    /// `{ "path" }`: annulla / ripete l'ultima modifica del documento.
+    pub const MATERIAL_UNDO: &str = "material.undo";
+    pub const MATERIAL_REDO: &str = "material.redo";
+    /// `{ "path" }`: salva il documento (il gioco ricarica il materiale) /
+    /// torna al file salvato.
+    pub const MATERIAL_SAVE: &str = "material.save";
+    pub const MATERIAL_REVERT: &str = "material.revert";
+    /// `{ "path" }`: un'istanza aperta (genitore, catena, parametri con valore e override).
+    pub const MATERIAL_INSTANCE_STATE: &str = "material.instance_state";
+    /// `{ "path", "parent"?, "name"?, "value"?: <json> | null }`: cambia il
+    /// genitore o l'override di un parametro (`null` lo toglie).
+    pub const MATERIAL_INSTANCE_SET: &str = "material.instance_set";
+    /// `{ "entity", "material": <.oxmat | .oxmatinst | ""> }`: assegna il
+    /// materiale a una mesh della scena (vuoto: lo toglie), con annulla.
+    pub const MATERIAL_ASSIGN: &str = "material.assign";
     /// Nessun parametro: i comandi dell'editor con le scorciatoie in vigore.
     pub const COMMANDS: &str = "command.list";
     /// `{ "command": id }`: esegue un comando come da menu o palette.
@@ -335,7 +434,7 @@ pub mod methods {
         (WINDOWS, "{}"),
         (SCREENSHOT, r#"{ "path"?: string, "window"?: "main" | <id> | <panel> }"#),
         (QUIT, "{}"),
-        (PANEL_SHOW, r#"{ "panel": "viewport" | "outliner" | "details" | "output_log" | "content_browser" | "import_settings" | "render_settings" | "lights" | "audio_mixer" | "particles" }"#),
+        (PANEL_SHOW, r#"{ "panel": "viewport" | "outliner" | "details" | "output_log" | "content_browser" | "import_settings" | "render_settings" | "lights" | "audio_mixer" | "particles" | "profiler" | "animation" }"#),
         (PANEL_FLOAT, r#"{ "panel", "x"?: px, "y"?: px }"#),
         (PANEL_DOCK, r#"{ "panel", "window"?: "main" | <id>, "next_to"?: <panel>, "zone"?: "center" | "left" | "right" | "top" | "bottom" }"#),
         (PANEL_CLOSE, r#"{ "panel": <panel> }"#),
@@ -390,8 +489,38 @@ pub mod methods {
         (AUDIO_PLAY, r#"{ "clip": <content path>, "bus"?: <bus>, "position"?: [x, y, z], "volume_db"?: dB, "looping"?: bool }"#),
         (AUDIO_STOP, "{}"),
         (AUDIO_PREVIEW, r#"{ "path": <content path> } | { "stop": true }"#),
+        (ANIMATION_LIST, "{}"),
+        (ANIMATION_INSPECT, r#"{ "entity": <id> }"#),
+        (ANIMATION_SET_PARAM, r#"{ "entity": <id>, "name", "value": number | bool }"#),
+        (ANIMATION_GRAPH, r#"{ "path": <.oxanim or glTF> }"#),
+        (ANIMATION_SAVE, r#"{ "path": <.oxanim>, "graph": <definition> }"#),
+        (ANIMATION_OPEN, r#"{ "path": <.oxanim or glTF with clips> }"#),
+        (ANIMATION_PREVIEW, r#"{ "clip"?: <name, "" = state machine>, "playing"?, "looping"?, "time"?, "speed"?, "params"?: {..}, "orbit"?: [yaw, pitch, dist], "in_place"?, "restart"? }"#),
         (ASSET_OPEN, r#"{ "path": <content path>, "force"?: bool } | { "close": <content path> }"#),
+        (MATERIAL_LIST, "{}"),
+        (MATERIAL_NODE_TYPES, "{}"),
+        (MATERIAL_NEW, r#"{ "kind"?: "material" | "function" | "instance", "folder"?: string, "parent"?: <content path> }"#),
+        (MATERIAL_STATE, r#"{ "path": <content path> }"#),
+        (MATERIAL_ADD_NODE, r#"{ "path", "kind": <node kind> | "comment", "x"?, "y"?, "props"?: {..}, "function"?: <.oxmatfn> }"#),
+        (MATERIAL_REMOVE, r#"{ "path", "nodes": [<node id>] }"#),
+        (MATERIAL_CONNECT, r#"{ "path", "from": [<node id>, "pin"], "to": [<node id>, "pin"] }"#),
+        (MATERIAL_DISCONNECT, r#"{ "path", "node": <id>, "pin": string, "output"?: bool }"#),
+        (MATERIAL_SET, r#"{ "path", "node": <id>, "prop" | "input": string, "value": <json> } | { .., "pos": [x, y] }, "preview"?: bool"#),
+        (MATERIAL_SETTINGS, r#"{ "path", "blend"?: "opaque" | "masked" | "translucent" | "additive", "shading"?: "lit" | "unlit", "two_sided"?: bool, "mask_threshold"?: number }"#),
+        (MATERIAL_UNDO, r#"{ "path" }"#),
+        (MATERIAL_REDO, r#"{ "path" }"#),
+        (MATERIAL_SAVE, r#"{ "path" }"#),
+        (MATERIAL_REVERT, r#"{ "path" }"#),
+        (MATERIAL_INSTANCE_STATE, r#"{ "path": <.oxmatinst> }"#),
+        (MATERIAL_INSTANCE_SET, r#"{ "path", "parent"?: <content path>, "name"?: <parameter>, "value"?: <json> | null }"#),
+        (MATERIAL_ASSIGN, r#"{ "entity": <id>, "material": <content path> | "" }"#),
         (DOCUMENT_LIST, "{}"),
+        (GAME_BUILD_CONFIG, r#"{ "config"?: "debug" | "development" | "release" }"#),
+        (GAME_TRACY, r#"{ "enabled"?: bool }"#),
+        (PROFILER_SNAPSHOT, "{}"),
+        (PROFILER_HISTORY, r#"{ "since"?: <frame> }"#),
+        (PROFILER_CAPTURE, r#"{ "frames": N, "path"?: <file .csv> }"#),
+        (PROFILER_OVERLAY, r#"{ "mode": "off" | "unit" | "gpu" }"#),
         (DOCUMENT_OPEN, r#"{ "path": <content path>, "force"?: bool } | { "panel": <panel name> }"#),
         (DOCUMENT_CLOSE, r#"{ "id": <document id> } | { "path": <content path> } | { "panel": <panel name> }, "save"?: bool, "discard"?: bool"#),
         (DOCUMENT_FOCUS, r#"{ "id": <document id, 0 = scene> } | { "path" } | { "panel" }"#),
@@ -410,7 +539,7 @@ pub mod methods {
         (PROJECT_OPEN, r#"{ "path": <folder or oxide.toml>, "game"?: <exe> }"#),
         (PROJECT_NEW, r#"{ "name": string, "location"?: <folder> }"#),
         (PROJECT_BROWSER, "{}"),
-        (CONTENT_LIST, r#"{ "folder"?: string, "recursive"?: bool, "kind"?: "gltf" | "texture" | "hdr" | "buffer" | "shader" | "effect" | "audio" | "audio_mixer" }"#),
+        (CONTENT_LIST, r#"{ "folder"?: string, "recursive"?: bool, "kind"?: "gltf" | "texture" | "hdr" | "buffer" | "shader" | "effect" | "audio" | "audio_mixer" | "material" | "material_instance" | "material_function" }"#),
         (CONTENT_SEARCH, r#"{ "text": string, "kind"?: <kind> }"#),
         (CONTENT_INFO, r#"{ "path": <content path> }"#),
         (CONTENT_BROWSE, r#"{ "folder"?: string, "search"?: string, "kind"?: <kind> | null, "select"?: <content path> | null }"#),

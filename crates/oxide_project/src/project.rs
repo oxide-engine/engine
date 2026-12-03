@@ -29,11 +29,62 @@ pub struct GameSection {
     /// Cartella del crate, relativa alla radice del progetto o assoluta.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dir: Option<String>,
+    /// La configurazione con cui l'editor compila il gioco (`debug`,
+    /// `development`, `release`); senza, quella delle preferenze dell'editor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<BuildConfiguration>,
 }
 
 impl GameSection {
     fn is_empty(&self) -> bool {
-        self.dir.is_none()
+        self.dir.is_none() && self.profile.is_none()
+    }
+}
+
+/// Come compilare il gioco, con i nomi delle configurazioni di Unreal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BuildConfiguration {
+    /// Profilo `dev`: il nostro codice a opt-level 1, veloce da ricompilare,
+    /// con tutte le verifiche.
+    Debug,
+    /// Profilo `development`: ottimizzato ma con build incrementale.
+    #[default]
+    Development,
+    /// Profilo `release`.
+    Release,
+}
+
+impl BuildConfiguration {
+    pub const ALL: [BuildConfiguration; 3] = [Self::Debug, Self::Development, Self::Release];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Debug => "debug",
+            Self::Development => "development",
+            Self::Release => "release",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Debug => "Debug",
+            Self::Development => "Development",
+            Self::Release => "Release",
+        }
+    }
+
+    pub fn parse(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|config| config.key().eq_ignore_ascii_case(key))
+    }
+
+    /// Il profilo cargo (`dev`, `development`, `release`).
+    pub fn cargo_profile(self) -> &'static str {
+        match self {
+            Self::Debug => "dev",
+            Self::Development => "development",
+            Self::Release => "release",
+        }
     }
 }
 
@@ -187,6 +238,11 @@ impl Project {
         self.root.join(&self.config.package.output)
     }
 
+    /// Le catture del profiler (`Saved/Profiling`, come in Unreal).
+    pub fn profiling_dir(&self) -> PathBuf {
+        self.root.join("Saved").join("Profiling")
+    }
+
     /// Cartella delle miniature dell'editor (cache).
     pub fn thumbnails_dir(&self) -> PathBuf {
         self.cache_dir().join("thumbnails")
@@ -232,6 +288,22 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn game_profile_is_read_from_oxide_toml() {
+        let config: ProjectConfig = toml::from_str("[project]
+name = \"X\"
+[game]
+profile = \"release\"
+").unwrap();
+        assert_eq!(config.game.profile, Some(BuildConfiguration::Release));
+        let config: ProjectConfig = toml::from_str("[project]
+name = \"X\"
+").unwrap();
+        assert_eq!(config.game.profile, None);
+        assert_eq!(BuildConfiguration::parse("Development"), Some(BuildConfiguration::Development));
+        assert_eq!(BuildConfiguration::Development.cargo_profile(), "development");
+    }
 
     #[test]
     fn create_keeps_an_existing_gitignore_and_finds_the_game() {

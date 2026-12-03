@@ -14,10 +14,21 @@ const FILES: &[(&str, &str)] = &[
     ("rust-toolchain.toml", include_str!("../../../templates/game/rust-toolchain.toml")),
     ("src/main.rs", include_str!("../../../templates/game/src/main.rs")),
     ("src/rotator.rs", include_str!("../../../templates/game/src/rotator.rs")),
+    ("src/stroller.rs", include_str!("../../../templates/game/src/stroller.rs")),
+    ("Content/characters/mannequin/mannequin.oxanim", include_str!("../../../templates/game/Content/characters/mannequin/mannequin.oxanim")),
+    ("Content/characters/mannequin/LICENSE-UAL.txt", include_str!("../../../templates/game/Content/characters/mannequin/LICENSE-UAL.txt")),
     ("Content/shaders/pulse.wesl", include_str!("../../../templates/game/Content/shaders/pulse.wesl")),
     ("Content/effects/fire.oxfx", include_str!("../../../templates/game/Content/effects/fire.oxfx")),
     ("Content/effects/smoke.oxfx", include_str!("../../../templates/game/Content/effects/smoke.oxfx")),
     ("Content/effects/sparks.oxfx", include_str!("../../../templates/game/Content/effects/sparks.oxfx")),
+    ("Content/materials/stone.oxmat", include_str!("../../../templates/game/Content/materials/stone.oxmat")),
+    ("Content/materials/lava.oxmat", include_str!("../../../templates/game/Content/materials/lava.oxmat")),
+    ("Content/materials/water.oxmat", include_str!("../../../templates/game/Content/materials/water.oxmat")),
+    ("Content/materials/foliage.oxmat", include_str!("../../../templates/game/Content/materials/foliage.oxmat")),
+    ("Content/materials/crystal.oxmat", include_str!("../../../templates/game/Content/materials/crystal.oxmat")),
+    ("Content/materials/functions/rim_glow.oxmatfn", include_str!("../../../templates/game/Content/materials/functions/rim_glow.oxmatfn")),
+    ("Content/materials/stone_mossy.oxmatinst", include_str!("../../../templates/game/Content/materials/stone_mossy.oxmatinst")),
+    ("Content/materials/lava_blue.oxmatinst", include_str!("../../../templates/game/Content/materials/lava_blue.oxmatinst")),
     // UI: le stringhe del gioco, più il tema e le schermate standard di Oxide
     // (le stesse incorporate in oxide_ui), da modificare col UI Editor.
     ("Content/ui/locale/en.oxloc", include_str!("../../../templates/game/Content/ui/locale/en.oxloc")),
@@ -29,8 +40,14 @@ const FILES: &[(&str, &str)] = &[
     ("Content/ui/screens/save_load.oxui", include_str!("../../oxide_ui/builtin/ui/screens/save_load.oxui")),
 ];
 
-/// I file binari del template (suoni), copiati così come sono.
-const BINARY_FILES: &[(&str, &[u8])] = &[("Content/audio/hum.wav", include_bytes!("../../../templates/game/Content/audio/hum.wav"))];
+/// I file binari del template (suoni, il manichino animato, le texture dei
+/// materiali d'esempio), copiati così come sono.
+const BINARY_FILES: &[(&str, &[u8])] = &[
+    ("Content/audio/hum.wav", include_bytes!("../../../templates/game/Content/audio/hum.wav")),
+    ("Content/characters/mannequin/Mannequin.glb", include_bytes!("../../../templates/game/Content/characters/mannequin/Mannequin.glb")),
+    ("Content/materials/textures/rock_albedo.png", include_bytes!("../../../templates/game/Content/materials/textures/rock_albedo.png")),
+    ("Content/materials/textures/rock_normal.png", include_bytes!("../../../templates/game/Content/materials/textures/rock_normal.png")),
+];
 
 #[derive(Debug, Clone)]
 pub struct NewGame {
@@ -178,6 +195,9 @@ mod tests {
         assert!(main.contains("OxidePlugins::new(\"Demo Game\")"));
         let hum = std::fs::read(dir.join("Demo Game/Content/audio/hum.wav")).unwrap();
         assert!(hum.starts_with(b"RIFF"));
+        let mannequin = std::fs::read(dir.join("Demo Game/Content/characters/mannequin/Mannequin.glb")).unwrap();
+        assert!(mannequin.starts_with(b"glTF"));
+        assert!(std::fs::read_to_string(dir.join("Demo Game/Content/characters/mannequin/mannequin.oxanim")).unwrap().contains("Mannequin.glb#Walk_Loop"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

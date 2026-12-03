@@ -1,0 +1,392 @@
+(
+    version: 1,
+    kind: Material,
+    settings: (
+        blend: Opaque,
+        shading: Lit,
+        two_sided: false,
+        opacity_mask_threshold: 0.333,
+    ),
+    nodes: [(
+        id: 1,
+        kind: "material_output",
+        pos: (560.0, -40.0),
+    ), (
+        id: 2,
+        kind: "scalar_parameter",
+        pos: (-1560.0, 120.0),
+        props: {
+            "default": Float(0.12),
+            "group": Text("Flow"),
+            "max": Float(1.0),
+            "min": Float(0.0),
+            "name": Text("Flow Speed"),
+        },
+    ), (
+        id: 3,
+        kind: "scalar_parameter",
+        pos: (-1020.0, 200.0),
+        props: {
+            "default": Float(1.3),
+            "group": Text("Flow"),
+            "max": Float(6.0),
+            "min": Float(0.0),
+            "name": Text("Scale"),
+        },
+    ), (
+        id: 4,
+        kind: "world_position",
+        pos: (-1300.0, -80.0),
+    ), (
+        id: 5,
+        kind: "time",
+        pos: (-1300.0, 120.0),
+    ), (
+        id: 6,
+        kind: "combine",
+        pos: (-1300.0, 260.0),
+    ), (
+        id: 7,
+        kind: "add",
+        pos: (-1020.0, -20.0),
+    ), (
+        id: 8,
+        kind: "noise_fbm",
+        pos: (-760.0, 0.0),
+        props: {
+            "octaves": Int(5),
+        },
+    ), (
+        id: 9,
+        kind: "smoothstep",
+        pos: (-480.0, 0.0),
+        inputs: {
+            "max": Float(0.72),
+            "min": Float(0.42),
+        },
+    ), (
+        id: 10,
+        kind: "color_parameter",
+        pos: (-480.0, -400.0),
+        props: {
+            "default": Color((1.0, 0.55, 0.12, 1.0)),
+            "group": Text("Glow"),
+            "name": Text("Glow Hot"),
+        },
+    ), (
+        id: 11,
+        kind: "color_parameter",
+        pos: (-480.0, -240.0),
+        props: {
+            "default": Color((0.7, 0.06, 0.0, 1.0)),
+            "group": Text("Glow"),
+            "name": Text("Glow Dark"),
+        },
+    ), (
+        id: 12,
+        kind: "lerp",
+        pos: (-200.0, -320.0),
+    ), (
+        id: 13,
+        kind: "scalar_parameter",
+        pos: (-480.0, 480.0),
+        props: {
+            "default": Float(6.0),
+            "group": Text("Glow"),
+            "max": Float(20.0),
+            "min": Float(0.0),
+            "name": Text("Intensity"),
+        },
+    ), (
+        id: 14,
+        kind: "sine_time",
+        pos: (-480.0, 340.0),
+        inputs: {
+            "speed": Float(0.2),
+        },
+    ), (
+        id: 15,
+        kind: "lerp",
+        pos: (-200.0, 340.0),
+        inputs: {
+            "a": Float(0.75),
+            "b": Float(1.0),
+        },
+    ), (
+        id: 16,
+        kind: "multiply",
+        pos: (-200.0, 180.0),
+    ), (
+        id: 17,
+        kind: "multiply",
+        pos: (20.0, 240.0),
+    ), (
+        id: 18,
+        kind: "multiply",
+        pos: (240.0, -200.0),
+    ), (
+        id: 19,
+        kind: "lerp",
+        pos: (240.0, -420.0),
+        inputs: {
+            "a": Vec3((0.025, 0.02, 0.02)),
+            "b": Vec3((0.18, 0.03, 0.01)),
+        },
+    ), (
+        id: 20,
+        kind: "lerp",
+        pos: (240.0, 20.0),
+        inputs: {
+            "a": Float(0.95),
+            "b": Float(0.35),
+        },
+    ), (
+        id: 21,
+        kind: "normal_from_height",
+        pos: (240.0, 420.0),
+        inputs: {
+            "strength": Float(0.12),
+        },
+    )],
+    links: [(
+        from: (
+            node: 2,
+            pin: "out",
+        ),
+        to: (
+            node: 5,
+            pin: "scale",
+        ),
+    ), (
+        from: (
+            node: 5,
+            pin: "out",
+        ),
+        to: (
+            node: 6,
+            pin: "x",
+        ),
+    ), (
+        from: (
+            node: 5,
+            pin: "out",
+        ),
+        to: (
+            node: 6,
+            pin: "z",
+        ),
+    ), (
+        from: (
+            node: 4,
+            pin: "out",
+        ),
+        to: (
+            node: 7,
+            pin: "a",
+        ),
+    ), (
+        from: (
+            node: 6,
+            pin: "xyz",
+        ),
+        to: (
+            node: 7,
+            pin: "b",
+        ),
+    ), (
+        from: (
+            node: 7,
+            pin: "out",
+        ),
+        to: (
+            node: 8,
+            pin: "position",
+        ),
+    ), (
+        from: (
+            node: 3,
+            pin: "out",
+        ),
+        to: (
+            node: 8,
+            pin: "scale",
+        ),
+    ), (
+        from: (
+            node: 8,
+            pin: "out",
+        ),
+        to: (
+            node: 9,
+            pin: "value",
+        ),
+    ), (
+        from: (
+            node: 11,
+            pin: "rgb",
+        ),
+        to: (
+            node: 12,
+            pin: "a",
+        ),
+    ), (
+        from: (
+            node: 10,
+            pin: "rgb",
+        ),
+        to: (
+            node: 12,
+            pin: "b",
+        ),
+    ), (
+        from: (
+            node: 9,
+            pin: "out",
+        ),
+        to: (
+            node: 12,
+            pin: "alpha",
+        ),
+    ), (
+        from: (
+            node: 14,
+            pin: "out",
+        ),
+        to: (
+            node: 15,
+            pin: "alpha",
+        ),
+    ), (
+        from: (
+            node: 9,
+            pin: "out",
+        ),
+        to: (
+            node: 16,
+            pin: "a",
+        ),
+    ), (
+        from: (
+            node: 13,
+            pin: "out",
+        ),
+        to: (
+            node: 16,
+            pin: "b",
+        ),
+    ), (
+        from: (
+            node: 16,
+            pin: "out",
+        ),
+        to: (
+            node: 17,
+            pin: "a",
+        ),
+    ), (
+        from: (
+            node: 15,
+            pin: "out",
+        ),
+        to: (
+            node: 17,
+            pin: "b",
+        ),
+    ), (
+        from: (
+            node: 12,
+            pin: "out",
+        ),
+        to: (
+            node: 18,
+            pin: "a",
+        ),
+    ), (
+        from: (
+            node: 17,
+            pin: "out",
+        ),
+        to: (
+            node: 18,
+            pin: "b",
+        ),
+    ), (
+        from: (
+            node: 9,
+            pin: "out",
+        ),
+        to: (
+            node: 19,
+            pin: "alpha",
+        ),
+    ), (
+        from: (
+            node: 9,
+            pin: "out",
+        ),
+        to: (
+            node: 20,
+            pin: "alpha",
+        ),
+    ), (
+        from: (
+            node: 8,
+            pin: "out",
+        ),
+        to: (
+            node: 21,
+            pin: "height",
+        ),
+    ), (
+        from: (
+            node: 19,
+            pin: "out",
+        ),
+        to: (
+            node: 1,
+            pin: "base_color",
+        ),
+    ), (
+        from: (
+            node: 18,
+            pin: "out",
+        ),
+        to: (
+            node: 1,
+            pin: "emissive",
+        ),
+    ), (
+        from: (
+            node: 20,
+            pin: "out",
+        ),
+        to: (
+            node: 1,
+            pin: "roughness",
+        ),
+    ), (
+        from: (
+            node: 21,
+            pin: "normal",
+        ),
+        to: (
+            node: 1,
+            pin: "normal",
+        ),
+    )],
+    comments: [(
+        id: 22,
+        title: "Flowing noise",
+        pos: (-1600.0, -140.0),
+        size: (1040.0, 560.0),
+        color: (0.25, 0.35, 0.55),
+    ), (
+        id: 23,
+        title: "Glow",
+        pos: (-520.0, -460.0),
+        size: (980.0, 1080.0),
+        color: (0.6, 0.25, 0.1),
+    )],
+    description: "Animated lava: flowing fractal noise, emissive where it is hot.",
+    next_id: 24,
+)

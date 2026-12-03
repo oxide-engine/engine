@@ -28,6 +28,8 @@ pub struct LightsPanel {
     focus: FocusHandle,
     state: Option<RenderState>,
     in_flight: bool,
+    /// L'ultima lettura non è arrivata: si mostra l'ultimo stato valido.
+    stale: bool,
     last: Option<Instant>,
     selected: Option<u64>,
     inspector: Entity<DetailsPanel>,
@@ -38,7 +40,7 @@ impl LightsPanel {
         let session = Session::global(cx);
         cx.observe(&session, |_, _, cx| cx.notify()).detach();
         let inspector = cx.new(|cx| DetailsPanel::pinned(LIGHT_COMPONENTS, tr("Select a light in the list."), cx));
-        Self { focus: cx.focus_handle(), state: None, in_flight: false, last: None, selected: None, inspector }
+        Self { focus: cx.focus_handle(), state: None, in_flight: false, stale: false, last: None, selected: None, inspector }
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -61,7 +63,14 @@ impl LightsPanel {
                 .await;
             this.update(cx, |this, cx| {
                 this.in_flight = false;
-                this.state = result.ok();
+                // Una lettura fallita (gioco lento) non cancella quello che si vede.
+                match result {
+                    Ok(value) => {
+                        this.state = Some(value);
+                        this.stale = false;
+                    }
+                    Err(_) => this.stale = true,
+                }
                 cx.notify();
             })
             .ok();
@@ -175,6 +184,7 @@ impl Render for LightsPanel {
             .bg(rgb(ui::PANEL_BG))
             .text_color(rgb(ui::TEXT))
             .child(bounds_tracker(PanelKind::Lights))
+            .when(self.stale, |this| this.child(super::stale_badge()))
             .child(div().bg(rgb(ui::HEADER_BG)).border_b_1().border_color(rgb(ui::BORDER)).child(toolbar))
             .when(!connected, |this| {
                 this.child(div().p_3().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("The game is not connected.")))

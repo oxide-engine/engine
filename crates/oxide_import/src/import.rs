@@ -126,11 +126,18 @@ pub fn import(
 
     // 1. Ruolo di ogni texture, raccolto da tutti i glTF che la usano.
     let mut documents = Vec::new();
+    let mut glbs = Vec::new();
     let mut roles: HashMap<AssetGuid, TextureRole> = HashMap::new();
     for record in db.assets.values().filter(|r| r.kind == AssetKind::Gltf) {
         let bytes = std::fs::read(content.join(&record.path))?;
         if bytes.starts_with(b"glTF") {
-            report.warnings.push(format!("{}: GLB non ancora supportato, saltato", record.path));
+            // GLB: buffer e immagini stanno dentro il file, che si copia così
+            // com'è (personaggi animati, modelli scaricati). Le texture
+            // incorporate restano PNG/JPEG: niente BCn né mip finché non serve.
+            if record.gltf.as_ref().is_some_and(|g| g.virtual_geometry == Some(true)) {
+                report.warnings.push(format!("{}: virtual geometry is not available for GLB files yet (use .gltf + .bin)", record.path));
+            }
+            glbs.push(record);
             continue;
         }
         let doc = gltf::parse_document(&bytes).with_context(|| record.path.clone())?;
@@ -148,6 +155,14 @@ pub fn import(
             report.warnings.push(format!("{}: riferimento mancante {missing}", record.path));
         }
         documents.push((record, doc));
+    }
+
+    // 1b. Le texture usate dai materiali a grafo: senza un glTF che le usi
+    //     non avrebbero un ruolo e non verrebbero importate.
+    for (path, role) in material_texture_roles(db, &content, &mut report) {
+        if let Some(texture) = db.by_path(&path) {
+            roles.entry(texture.guid).or_insert(role);
+        }
     }
 
     // 2. Texture, in parallelo.
@@ -247,8 +262,15 @@ pub fn import(
         }
     }
 
+    for record in glbs {
+        let entry = copy_blob(&content, &imported, record, options.force, &mut report)?;
+        manifest.entries.insert(record.path.clone(), entry);
+        report.gltf_processed += 1;
+    }
+
     // 4. HDR: copiati. E così shader, effetti di particelle, suoni, mixer audio,
-    // scene e i file della UI (documenti, temi, stringhe, font).
+    // scene, i file della UI (documenti, temi, stringhe, font) e le macchine a
+    // stati di animazione.
     for record in db.assets.values().filter(|r| {
         matches!(
             r.kind,
@@ -258,10 +280,14 @@ pub fn import(
                 | AssetKind::Audio
                 | AssetKind::AudioMixer
                 | AssetKind::Scene
+                | AssetKind::Material
+                | AssetKind::MaterialFunction
+                | AssetKind::MaterialInstance
                 | AssetKind::Ui
                 | AssetKind::UiTheme
                 | AssetKind::Locale
                 | AssetKind::Font
+                | AssetKind::AnimGraph
         )
     }) {
         let entry = copy_blob(&content, &imported, record, options.force, &mut report)?;
@@ -272,6 +298,52 @@ pub fn import(
     manifest.write(&imported.join(MANIFEST_FILE))?;
     report.total_time = start.elapsed();
     Ok(report)
+}
+
+/// Il ruolo delle texture usate da materiali, funzioni e istanze a grafo:
+/// normal map per chi le legge con Normal Map o Triplanar Normal, colore con
+/// alpha per le altre. Un file che non si legge è un avviso, non un errore
+/// dell'import (lo segnala l'editor sul materiale).
+fn material_texture_roles(db: &AssetDatabase, content: &Path, report: &mut ImportReport) -> Vec<(String, TextureRole)> {
+    use oxide_render::material_graph::core::usage::{TextureUse, texture_usage};
+    use oxide_render::material_graph::core::{MaterialGraph, MaterialInstance, Value, instance};
+    let role = |usage: TextureUse| match usage {
+        TextureUse::Color => TextureRole::ColorAlpha,
+        TextureUse::Normal => TextureRole::Normal,
+    };
+    let read_graph = |path: &str| std::fs::read_to_string(content.join(path)).ok().and_then(|text| MaterialGraph::from_ron(&text).ok());
+    let read_instance = |path: &str| std::fs::read_to_string(content.join(path)).ok().and_then(|text| MaterialInstance::from_ron(&text).ok());
+    let mut roles = Vec::new();
+    for record in db.assets.values() {
+        match record.kind {
+            AssetKind::Material | AssetKind::MaterialFunction => match read_graph(&record.path) {
+                Some(graph) => roles.extend(texture_usage(&graph).paths.into_iter().map(|(path, usage)| (path, role(usage)))),
+                None => report.warnings.push(format!("{}: grafo di materiale non valido", record.path)),
+            },
+            AssetKind::MaterialInstance => {
+                let Some(own) = read_instance(&record.path) else {
+                    report.warnings.push(format!("{}: istanza di materiale non valida", record.path));
+                    continue;
+                };
+                // L'uso di un parametro texture lo decide il grafo in cima alla catena.
+                let parameters = instance::resolve(&record.path, &read_instance)
+                    .ok()
+                    .and_then(|resolved| read_graph(&resolved.graph))
+                    .map(|graph| texture_usage(&graph).parameters)
+                    .unwrap_or_default();
+                for (name, value) in &own.overrides {
+                    if let Value::Texture(path) = value
+                        && !path.trim().is_empty()
+                    {
+                        let usage = parameters.get(name).copied().unwrap_or(TextureUse::Color);
+                        roles.push((path.trim().replace('\\', "/"), role(usage)));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    roles
 }
 
 /// Geometria virtualizzata di un glTF: `<percorso>.facet` (gerarchia, tabelle,

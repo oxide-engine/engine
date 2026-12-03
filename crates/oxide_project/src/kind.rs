@@ -36,6 +36,17 @@ pub enum AssetKind {
     /// Scena salvata dall'editor (`.scn.ron`): un livello, che si apre nel
     /// viewport con un doppio click nel Content Browser.
     Scene,
+    /// Macchina a stati di animazione (`.oxanim`, RON): clip dei glTF, stati,
+    /// transizioni, layer. Copiata così com'è, ricaricata a caldo dal gioco.
+    AnimGraph,
+    /// Materiale a grafo (`.oxmat`, RON): copiato così com'è; il gioco lo
+    /// compila in uno shader e lo ricarica a caldo quando cambia.
+    Material,
+    /// Funzione di materiale (`.oxmatfn`, RON): un sotto-grafo riusabile.
+    MaterialFunction,
+    /// Istanza di materiale (`.oxmatinst`, RON): un genitore più i parametri
+    /// che cambiano.
+    MaterialInstance,
 }
 
 impl AssetKind {
@@ -54,10 +65,14 @@ impl AssetKind {
             "ogg" | "wav" | "flac" | "mp3" => Self::Audio,
             "oxmixer" => Self::AudioMixer,
             "oxfx" => Self::Effect,
+            "oxmat" => Self::Material,
+            "oxmatfn" => Self::MaterialFunction,
+            "oxmatinst" => Self::MaterialInstance,
             "oxui" => Self::Ui,
             "oxtheme" => Self::UiTheme,
             "oxloc" => Self::Locale,
             "ttf" | "otf" => Self::Font,
+            "oxanim" => Self::AnimGraph,
             _ => return None,
         })
     }

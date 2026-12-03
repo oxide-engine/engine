@@ -2,14 +2,16 @@
 //!
 //! - [`facet`]: geometria virtualizzata (cluster, DAG di LOD, streaming).
 //! - [`patina`]: illuminazione globale dinamica e riflessioni.
+//! - [`material_graph`]: i materiali a grafo (`.oxmat`), dal modello al WESL.
 //! - [`visualize`]: i visualizer del viewport (buffer intermedi), condivisi da
 //!   tutti i sottosistemi del renderer.
 //!
 //! Con `default-features = false` il crate non dipende da Bevy e offre solo i
-//! nuclei CPU (`facet::core`, `patina::core`): li usano l'import degli asset,
+//! nuclei CPU (`facet::core`, `patina::core`, `material_graph::core`): li usano l'import degli asset,
 //! la CLI e l'editor.
 
 pub mod facet;
+pub mod material_graph;
 pub mod patina;
 #[cfg(feature = "bevy")]
 pub mod decals;
@@ -17,6 +19,8 @@ pub mod decals;
 pub mod materials;
 #[cfg(feature = "bevy")]
 pub mod probes;
+#[cfg(feature = "bevy")]
+pub mod profiler;
 #[cfg(feature = "bevy")]
 pub mod settings;
 #[cfg(feature = "bevy")]
@@ -51,6 +55,7 @@ mod plugin {
                 crate::settings::RenderSettingsPlugin,
                 crate::decals::DecalPlugin,
                 crate::materials::CustomMaterialPlugin,
+                crate::material_graph::MaterialGraphPlugin,
                 crate::vfx::VfxPlugin,
                 crate::probes::ProbePlugin,
                 crate::facet::FacetPlugin,

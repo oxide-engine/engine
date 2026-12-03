@@ -19,7 +19,7 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use gpui::{App, Bounds, Pixels, WindowId, point, px};
 use oxide_protocol::editor_control::{CONTROL_VERSION, Discovery, ENV_CONTROL_PORT, discovery_path, methods};
 use oxide_protocol::editing::{EntityKind, ViewMode};
-use oxide_protocol::{GizmoMode, PROTOCOL_VERSION, audio};
+use oxide_protocol::{GizmoMode, PROTOCOL_VERSION, animation, audio};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -199,7 +199,14 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
     if let Some(step) = crate::control_assets::dispatch(method, &params, cx) {
         return step;
     }
+    // I materiali a grafo: il grafo aperto si legge e si modifica da qui.
+    if let Some(result) = crate::control_material::dispatch(method, &params, cx) {
+        return result.map(Step::Done);
+    }
     if let Some(step) = crate::control_ui::dispatch(method, &params, cx) {
+        return step;
+    }
+    if let Some(step) = crate::control_profiler::dispatch(method, &params, cx) {
         return step;
     }
     let session = Session::global(cx);
@@ -701,6 +708,43 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
             let params = (!params.is_null()).then_some(params);
             Ok(Step::Offload { work: Box::new(move || client.call(game_method, params)), after: None })
         }
+        methods::ANIMATION_LIST | methods::ANIMATION_INSPECT | methods::ANIMATION_SET_PARAM | methods::ANIMATION_GRAPH | methods::ANIMATION_SAVE => {
+            let client = client(cx)?;
+            let game_method = match method {
+                methods::ANIMATION_LIST => animation::methods::LIST,
+                methods::ANIMATION_INSPECT => animation::methods::INSPECT,
+                methods::ANIMATION_SET_PARAM => animation::methods::SET_PARAM,
+                methods::ANIMATION_GRAPH => animation::methods::GRAPH,
+                _ => animation::methods::SAVE_GRAPH,
+            };
+            let params = (!params.is_null()).then_some(params);
+            Ok(Step::Offload { work: Box::new(move || client.call(game_method, params)), after: None })
+        }
+        methods::ANIMATION_OPEN => {
+            let path = params.get("path").and_then(Value::as_str).context("path required")?.to_owned();
+            open_asset_or_scene(&path, &params, cx)?;
+            done(documents_json(cx))
+        }
+        methods::ANIMATION_PREVIEW => {
+            let client = client(cx)?;
+            let has_params = params.as_object().is_some_and(|o| !o.is_empty());
+            Ok(Step::Offload {
+                work: Box::new(move || {
+                    if has_params {
+                        client.call(animation::methods::PREVIEW_SET, Some(params))?;
+                        // Il gioco applica il comando al frame dopo.
+                        std::thread::sleep(Duration::from_millis(80));
+                    }
+                    let mut frame = client.call(animation::methods::PREVIEW_FRAME, None)?;
+                    if let Some(object) = frame.as_object_mut() {
+                        let bytes = object.remove("jpeg").and_then(|j| j.as_str().map(str::len)).unwrap_or(0);
+                        object.insert("jpeg_base64_bytes".into(), json!(bytes));
+                    }
+                    Ok(frame)
+                }),
+                after: None,
+            })
+        }
         methods::AUDIO_STOP => {
             crate::audio_preview::stop();
             match client(cx) {
@@ -721,6 +765,21 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
             done(documents_json(cx))
         }
         methods::DOCUMENT_LIST => done(documents_json(cx)),
+        methods::GAME_BUILD_CONFIG => {
+            if let Some(key) = params.get("config").and_then(Value::as_str) {
+                let config = oxide_project::BuildConfiguration::parse(key)
+                    .with_context(|| format!("unknown configuration {key:?}: debug, development or release"))?;
+                if crate::settings::Settings::global(cx).game_build != config {
+                    crate::settings::update(cx, |settings| settings.game_build = config);
+                    if Session::wanted_build_config(cx).1 == "preferences" {
+                        Session::global(cx).update(cx, |session, cx| session.restart(cx));
+                    }
+                }
+            }
+            let (wanted, source) = Session::wanted_build_config(cx);
+            let built = Session::global(cx).read(cx).build_config.map(|config| config.key());
+            done(json!({ "config": wanted.key(), "source": source, "running": built }))
+        }
         methods::DOCUMENT_OPEN => {
             if let Some(path) = params.get("path").and_then(Value::as_str) {
                 open_asset_or_scene(path, &params, cx)?;
@@ -996,7 +1055,7 @@ fn parse_panel(name: &str) -> Result<PanelKind> {
         .into_iter()
         .find(|kind| kind.name() == normalized || kind.name().trim_start_matches("oxide.") == normalized)
         .with_context(|| {
-            format!("unknown panel {name:?}: viewport, outliner, details, output_log, content_browser, import_settings, render_settings, lights, audio_mixer, particles")
+            format!("unknown panel {name:?}: viewport, outliner, details, output_log, content_browser, import_settings, render_settings, lights, audio_mixer, particles, profiler, animation")
         })
 }
 

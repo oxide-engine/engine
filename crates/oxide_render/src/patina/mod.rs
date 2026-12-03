@@ -96,13 +96,8 @@ mod plugin {
                 });
             }
             // `--oxide-timing`: tempi GPU delle passate nel log, una volta al secondo.
-            if std::env::args().any(|arg| arg == "--oxide-timing")
-                && !app.is_plugin_added::<bevy::render::diagnostic::RenderDiagnosticsPlugin>()
-            {
-                app.add_plugins((
-                    bevy::render::diagnostic::RenderDiagnosticsPlugin,
-                    bevy::diagnostic::LogDiagnosticsPlugin::default(),
-                ));
+            if std::env::args().any(|arg| arg == "--oxide-timing") {
+                crate::profiler::enable_gpu_timings(app, true);
             }
             settings::build(app);
             super::sdf::build(app);

@@ -8,6 +8,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
+pub mod anim_document;
+pub mod animation;
 pub mod asset_document;
 pub mod ui_editor;
 pub mod audio_mixer;
@@ -18,15 +20,18 @@ pub mod lights;
 pub mod outliner;
 pub mod output_log;
 pub mod particles;
+pub mod profiler;
 pub mod render_settings;
 pub mod viewport;
 
+pub use animation::AnimationPanel;
 pub use audio_mixer::AudioMixerPanel;
 pub use content_browser::ContentBrowserPanel;
 pub use details::DetailsPanel;
 pub use import_settings::ImportSettingsPanel;
 pub use lights::LightsPanel;
 pub use particles::ParticlesPanel;
+pub use profiler::ProfilerPanel;
 pub use render_settings::RenderSettingsPanel;
 pub use outliner::OutlinerPanel;
 pub use output_log::OutputLogPanel;
@@ -44,10 +49,12 @@ pub enum PanelKind {
     Lights,
     AudioMixer,
     Particles,
+    Profiler,
+    Animation,
 }
 
 impl PanelKind {
-    pub const ALL: [PanelKind; 10] = [
+    pub const ALL: [PanelKind; 12] = [
         Self::Viewport,
         Self::Outliner,
         Self::Details,
@@ -58,6 +65,8 @@ impl PanelKind {
         Self::Lights,
         Self::AudioMixer,
         Self::Particles,
+        Self::Profiler,
+        Self::Animation,
     ];
 
     /// Nome nel layout salvato. Una volta scelto non si cambia.
@@ -73,6 +82,8 @@ impl PanelKind {
             Self::Lights => "oxide.lights",
             Self::AudioMixer => "oxide.audio_mixer",
             Self::Particles => "oxide.particles",
+            Self::Profiler => "oxide.profiler",
+            Self::Animation => "oxide.animation",
         }
     }
 
@@ -88,6 +99,8 @@ impl PanelKind {
             Self::Lights => "Lights",
             Self::AudioMixer => "Audio Mixer",
             Self::Particles => "Particles",
+            Self::Profiler => "Profiler",
+            Self::Animation => "Animation",
         }
     }
 
@@ -104,6 +117,8 @@ impl PanelKind {
             Self::Lights => "light-point",
             Self::AudioMixer => "audio-mixer",
             Self::Particles => "particles",
+            Self::Profiler => "profiler",
+            Self::Animation => "animation",
         }
     }
 
@@ -124,6 +139,8 @@ pub struct Panels {
     pub lights: Entity<LightsPanel>,
     pub audio_mixer: Entity<AudioMixerPanel>,
     pub particles: Entity<ParticlesPanel>,
+    pub profiler: Entity<ProfilerPanel>,
+    pub animation: Entity<AnimationPanel>,
 }
 
 impl Global for Panels {}
@@ -141,6 +158,8 @@ impl Panels {
             lights: cx.new(LightsPanel::new),
             audio_mixer: cx.new(AudioMixerPanel::new),
             particles: cx.new(ParticlesPanel::new),
+            profiler: cx.new(ProfilerPanel::new),
+            animation: cx.new(AnimationPanel::new),
         };
         cx.set_global(panels);
         cx.set_global(PanelBounds::default());
@@ -166,6 +185,8 @@ impl Panels {
             PanelKind::Lights => panel_handle(panels.lights.clone()),
             PanelKind::AudioMixer => panel_handle(panels.audio_mixer.clone()),
             PanelKind::Particles => panel_handle(panels.particles.clone()),
+            PanelKind::Profiler => panel_handle(panels.profiler.clone()),
+            PanelKind::Animation => panel_handle(panels.animation.clone()),
         }
     }
 
@@ -182,6 +203,8 @@ impl Panels {
             PanelKind::Lights => panels.lights.entity_id(),
             PanelKind::AudioMixer => panels.audio_mixer.entity_id(),
             PanelKind::Particles => panels.particles.entity_id(),
+            PanelKind::Profiler => panels.profiler.entity_id(),
+            PanelKind::Animation => panels.animation.entity_id(),
         };
         PanelId::from(entity_id)
     }
@@ -234,6 +257,14 @@ impl Panels {
                 let panel = panels.particles.clone();
                 area.remove_panel(panel, window, cx)
             }
+            PanelKind::Profiler => {
+                let panel = panels.profiler.clone();
+                area.remove_panel(panel, window, cx)
+            }
+            PanelKind::Animation => {
+                let panel = panels.animation.clone();
+                area.remove_panel(panel, window, cx)
+            }
         }
     }
 }
@@ -264,6 +295,22 @@ impl PanelBounds {
     pub fn of(cx: &App, kind: PanelKind) -> Option<(WindowId, Bounds<Pixels>)> {
         cx.global::<PanelBounds>().entries.get(&kind).map(|(window, bounds, _)| (*window, *bounds))
     }
+}
+
+/// L'ultima lettura dal gioco non è arrivata (gioco lento o occupato): il
+/// pannello mostra ancora l'ultimo stato valido e riprova da solo.
+pub fn stale_badge() -> impl IntoElement {
+    use gpui::{ParentElement as _, StatefulInteractiveElement as _, InteractiveElement as _};
+    gpui::div()
+        .id("stale-badge")
+        .px_2()
+        .py(gpui::px(1.))
+        .text_xs()
+        .text_color(gpui::rgb(crate::ui::TEXT_DIM))
+        .child(crate::i18n::tr("⟳ Waiting for the game… (showing the last state)"))
+        .tooltip(crate::ui::tooltip(crate::i18n::tr(
+            "The game did not answer in time (it may be slow or loading). The panel keeps the last state it read and retries.",
+        )))
 }
 
 /// Elemento invisibile che registra i bounds del pannello che lo contiene.

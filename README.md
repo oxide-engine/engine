@@ -122,6 +122,10 @@ cargo run --release -p oxide_cli -- import --project N:\OxideProjects\Prova
 
 Le sorgenti vanno in `Content/`; `oxide import` scrive i processati in `.oxide/imported/`, `oxide pack` l'archivio `.oxpak` con le sole radici di `[package] roots` e le loro dipendenze, `oxide package` il gioco distribuito completo (eseguibile e archivio). `OxidePlugins` aggiunge da solo `oxide_runtime::assets::ProjectAssetsPlugin` quando il progetto è indicato (`OXIDE_PROJECT`, che l'editor imposta, `--oxide-project`, `--oxide-pack` o l'archivio accanto all'eseguibile); un gioco può anche aggiungerlo a mano prima di `AssetPlugin`, come fa `games/sponza`.
 
+## Materiali a grafo
+
+I materiali si disegnano come grafi di nodi (`.oxmat`), con funzioni riusabili (`.oxmatfn`) e istanze (`.oxmatinst`): **+ Material** nel Content Browser, doppio click per aprire l'editor a nodi, trascinamento sul viewport o sulla riga Material del Details per assegnarli. Il gioco compila il grafo in uno shader WESL agganciato alle passate di `StandardMaterial` (deferred, ombre, Patina) e lo ricarica a caldo. Dettagli, libreria dei nodi, control API e CLI (`oxide material …`) in [docs/material-graph.md](docs/material-graph.md).
+
 ## Regole
 
 - Bevy si dichiara solo in `[workspace.dependencies]` e lo usano solo `oxide_runtime`, `oxide_remote`, `oxide_physics` e (in futuro) `oxide_render`. L'editor non linka mai Bevy.
