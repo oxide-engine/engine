@@ -72,6 +72,7 @@ impl ViewportPanel {
         let state = session.read(cx);
         let paused = state.paused;
         let playing = state.playing;
+        let ejected = state.ejected;
         let connected = state.state.is_connected();
         let mode = state.gizmo_mode;
         let snap = state.snap;
@@ -88,13 +89,7 @@ impl ViewportPanel {
         // (anche se personalizzata) nel tooltip.
         let mode_button = |id: &'static str, icon: &'static str, label: &'static str, command: &'static str, button_mode: GizmoMode| {
             let session = session.clone();
-            let key = crate::actions::find(command)
-                .and_then(|def| crate::actions::keystroke_for(def, cx))
-                .map(|key| crate::workspace::display_keystroke(&key));
-            let tip = match key {
-                Some(key) => format!("{} ({key})", tr(label)),
-                None => tr(label).to_string(),
-            };
+            let tip = crate::actions::tip(&tr(label), command, cx);
             ui::icon_button(id, icon, None, mode == button_mode, move |_, _, cx| {
                 session.update(cx, |session, cx| session.set_gizmo_mode(button_mode, cx));
             })
@@ -153,7 +148,7 @@ impl ViewportPanel {
                     (true, true) => ("play", tr("Resume")),
                     (true, false) => ("pause", tr("Pause")),
                 };
-                ui::icon_button("play", icon, Some(label), playing && !paused, move |_, _, cx| {
+                ui::icon_button("play", icon, Some(label.clone()), playing && !paused, move |_, _, cx| {
                     session.update(cx, |session, cx| {
                         if playing {
                             session.set_paused(!paused, cx);
@@ -162,13 +157,28 @@ impl ViewportPanel {
                         }
                     });
                 })
+                .tooltip(ui::tooltip(crate::actions::tip(&label, "play.toggle", cx)))
                 .when(!connected, |this| this.opacity(0.4))
             })
             .when(playing, |this| {
                 let session = session.clone();
                 this.child(ui::icon_button("stop", "stop", Some(tr("Stop")), false, move |_, _, cx| {
                     session.update(cx, |session, cx| session.stop(cx));
-                }))
+                }).tooltip(ui::tooltip(crate::actions::tip(&tr("Stop"), "play.stop", cx))))
+            })
+            .when(playing, |this| {
+                let session = session.clone();
+                let (icon, label, tip) = if ejected {
+                    ("possess", "Possess", "Go back to the game's camera and controls")
+                } else {
+                    ("eject", "Eject", "Leave the game's camera and fly around while it keeps running")
+                };
+                this.child(
+                    ui::icon_button("eject", icon, (density < Density::Tight).then(|| tr(label)), ejected, move |_, _, cx| {
+                        session.update(cx, |session, cx| session.toggle_eject(cx));
+                    })
+                    .tooltip(ui::tooltip(crate::actions::tip(&tr(tip), "play.eject", cx))),
+                )
             })
             .child(div().w(px(8.)))
             .child(mode_button("gizmo-move", "move", "Move", "viewport.translate", GizmoMode::Translate))
@@ -188,20 +198,21 @@ impl ViewportPanel {
             .child(stats_menu(session.clone(), density))
             .when(density == Density::Overflow, |this| this.child(overflow_menu(session.clone())))
             .child(div().flex_1())
-            .children(stats.filter(|_| density < Density::Tight).map(|stats| div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(stats)))
-            .when(playing, |this| {
+            .children(stats.filter(|_| density < if playing { Density::Icons } else { Density::Tight }).map(|stats| div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(stats)))
+            // Il bordo colorato lo dice già: la targhetta solo se c'è posto.
+            .when(playing && density == Density::Full, |this| {
                 this.child(
                     div()
                         .px_2()
                         .rounded(px(3.))
-                        .bg(rgb(PLAYING_COLOR))
+                        .bg(rgb(if ejected { EJECTED_COLOR } else { PLAYING_COLOR }))
                         .text_xs()
                         .text_color(rgb(0x111111))
-                        .child(tr("PLAYING")),
+                        .child(if ejected { tr("EJECTED") } else { tr("PLAYING") }),
                 )
             })
             // Lo stato del gioco sta nella barra di stato, in un posto solo.
-            .when(density < Density::Overflow, |this| {
+            .when(density < Density::Overflow && !playing, |this| {
                 let session = session.clone();
                 let label = (density == Density::Full).then(|| tr("Restart Game"));
                 this.child(
@@ -220,6 +231,8 @@ const ROTATE_STEPS: [f32; 7] = [1.0, 5.0, 10.0, 15.0, 30.0, 45.0, 90.0];
 const SCALE_STEPS: [f32; 5] = [0.0625, 0.125, 0.25, 0.5, 1.0];
 /// Colore del bordo del viewport durante il Play-In-Editor.
 const PLAYING_COLOR: u32 = 0x7fc84a;
+/// E quando si è staccati dalla camera del gioco.
+const EJECTED_COLOR: u32 = 0x4aa8ff;
 /// Spessore del bordo: la finestra del gioco si rimpicciolisce di tanto per
 /// lasciarlo vedere.
 const PLAYING_BORDER: f32 = 3.;
@@ -274,6 +287,7 @@ impl Render for ViewportPanel {
         let game_bounds = self.game_bounds.clone();
         let drop_bounds = self.game_bounds.clone();
         let playing = session.read(cx).playing;
+        let border = if session.read(cx).ejected { EJECTED_COLOR } else { PLAYING_COLOR };
         let density = self.density.clone();
         let panel = cx.entity().downgrade();
 
@@ -291,7 +305,7 @@ impl Render for ViewportPanel {
                     .flex_1()
                     .min_h(px(0.))
                     // Durante il Play il viewport ha un bordo colorato, come in Unreal.
-                    .when(playing, |this| this.bg(rgb(PLAYING_COLOR)))
+                    .when(playing, |this| this.bg(rgb(border)))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -503,7 +517,7 @@ fn visualize_menu(
     };
     let tree = std::rc::Rc::new(VisualizeNode::build(modes));
     Button::new("view-visualize")
-        .icon(crate::icons::component("visualize"))
+        .icon(crate::icons::component("layers"))
         .label(label)
         .xsmall()
         .selected(matches!(view_mode, ViewMode::Visualize(_)))

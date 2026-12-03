@@ -145,7 +145,7 @@ impl RootTrack {
         Some(Self { fps, translation, yaw })
     }
 
-    fn at(&self, t: f32) -> (Vec3, f32) {
+    pub fn at(&self, t: f32) -> (Vec3, f32) {
         if self.translation.is_empty() {
             return (Vec3::ZERO, 0.0);
         }

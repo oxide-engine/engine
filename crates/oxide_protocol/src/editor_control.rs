@@ -148,6 +148,10 @@ pub mod methods {
     pub const PLAY_START: &str = "play.start";
     /// Nessun parametro: ferma il Play e rimette la scena com'era.
     pub const PLAY_STOP: &str = "play.stop";
+    /// Nessun parametro: in Play si stacca dalla camera del gioco (F8).
+    pub const PLAY_EJECT: &str = "play.eject";
+    /// Nessun parametro: torna alla camera del gioco e all'input del giocatore.
+    pub const PLAY_POSSESS: &str = "play.possess";
     /// `{ "kind": "empty" | "cube" | "sphere" | "plane" | "cylinder" | "capsule"
     ///   | "directional_light" | "point_light" | "spot_light" | "camera",
     ///   "parent"?: id }`.
@@ -469,6 +473,8 @@ pub mod methods {
         (LOG_CLEAR, "{}"),
         (PLAY_START, "{}"),
         (PLAY_STOP, "{}"),
+        (PLAY_EJECT, "{}"),
+        (PLAY_POSSESS, "{}"),
         (ENTITY_CREATE, r#"{ "kind": "cube" | "sphere" | ... | "ui_root", "parent"?: <id> }"#),
         (ENTITY_DUPLICATE, r#"{ "entities"?: [<id>] }"#),
         (ENTITY_DELETE, r#"{ "entities"?: [<id>] }"#),
@@ -485,7 +491,7 @@ pub mod methods {
         (VIEWPORT_VIEW_MODE, r#"{ "mode": "lit" | "unlit" | "wireframe" }"#),
         (PROJECT_PACKAGE, r#"{ "path"?: <folder>, "configuration"?: "shipping" | "development", "zip"?: bool }"#),
         (PROJECT_PACKAGE_STATUS, "{}"),
-        (VIEWPORT_SHOW, r#"{ "colliders"?: bool, "navmesh"?: bool, "grid"?: bool, "gizmos"?: bool }"#),
+        (VIEWPORT_SHOW, r#"{ "colliders"?: bool, "navmesh"?: bool, "grid"?: bool, "gizmos"?: bool, "skeletons"?: bool }"#),
         (VIEWPORT_STATS, "{}"),
         (VIEWPORT_VIEW_MODES, "{}"),
         (RENDER_STATE, "{}"),

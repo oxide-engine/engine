@@ -187,6 +187,11 @@ impl EditorWindow {
             };
         }
         game.push(command("play.stop", state.playing));
+        game.push(command("play.eject", state.playing));
+        if let Some(MenuEntry::Item { label, .. }) = game.last_mut() {
+            *label = if state.ejected { tr("Possess") } else { tr("Eject") };
+        }
+        game.push(command("play.release_mouse", state.playing && !state.ejected));
         game.push(MenuEntry::Separator);
         game.push(command("game.restart", true));
         let help = vec![command("help.shortcuts", true), MenuEntry::Separator, command("help.about", true)];
@@ -818,6 +823,7 @@ fn command_icon(id: &str) -> Option<&'static str> {
         "window.command_palette" => "keyboard",
         "play.toggle" => "play",
         "play.stop" => "stop",
+        "play.eject" => "eject",
         "game.restart" => "restart",
         "help.shortcuts" => "keyboard",
         "help.about" => "info",

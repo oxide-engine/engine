@@ -26,6 +26,8 @@ actions!(
         RestartGame,
         TogglePlay,
         Stop,
+        ToggleEject,
+        ReleaseMouse,
         OpenPreferences,
         ShowShortcuts,
         ShowAbout,
@@ -132,6 +134,8 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("add.ui_root", "Add UI Root", "Add", None, AddUiRoot),
     command!("play.toggle", "Play / Pause", "Play", Some("alt-p"), TogglePlay),
     command!("play.stop", "Stop", "Play", Some("shift-escape"), Stop),
+    command!("play.eject", "Eject / Possess", "Play", Some("f8"), ToggleEject),
+    command!("play.release_mouse", "Release Mouse", "Play", Some("shift-f1"), ReleaseMouse),
     command!("game.restart", "Restart Game", "Play", None, RestartGame),
     command!("viewport.translate", "Gizmo: Move", "Viewport", Some("w"), GizmoTranslate),
     command!("viewport.rotate", "Gizmo: Rotate", "Viewport", Some("e"), GizmoRotate),
@@ -161,6 +165,14 @@ pub fn keystroke_for(command: &CommandDef, cx: &App) -> Option<String> {
         Some(key) if key.is_empty() => None,
         Some(key) => Some(key),
         None => command.default_key.map(str::to_owned),
+    }
+}
+
+/// Testo di un tooltip: che cosa fa il pulsante e la scorciatoia in vigore.
+pub fn tip(text: &str, command: &str, cx: &App) -> String {
+    match find(command).and_then(|command| keystroke_for(command, cx)) {
+        Some(key) => format!("{text} ({})", crate::workspace::display_keystroke(&key)),
+        None => text.to_owned(),
     }
 }
 
@@ -258,6 +270,8 @@ pub fn init(cx: &mut App) {
         })
     });
     cx.on_action(move |_: &Stop, cx| session(cx).update(cx, |session, cx| session.stop(cx)));
+    cx.on_action(move |_: &ToggleEject, cx| session(cx).update(cx, |session, cx| session.toggle_eject(cx)));
+    cx.on_action(move |_: &ReleaseMouse, cx| session(cx).update(cx, |session, cx| session.release_mouse(cx)));
     cx.on_action(|_: &ResetLayout, cx| Workspace::global(cx).update(cx, |this, cx| this.reset_layout(cx)));
     cx.on_action(|_: &Quit, cx| Workspace::global(cx).update(cx, |this, cx| this.request_quit(cx)));
     cx.on_action(|_: &OpenScene, cx| open_scene(cx));

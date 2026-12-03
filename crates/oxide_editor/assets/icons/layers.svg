@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
-  <title>reload-level</title>
+  <title>layers</title>
   <path d="M32 5 L58 17 L32 29 L6 17 Z" fill="#ffffff"/>
   <path d="M6 28 L14 24.500 L32 33 L50 24.500 L58 28 L32 40 Z" fill="#ffffff"/>
   <path d="M6 40 L14 36.500 L32 45 L50 36.500 L58 40 L32 59 Z" fill="#ffffff"/>

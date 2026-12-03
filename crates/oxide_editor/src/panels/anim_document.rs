@@ -1,6 +1,6 @@
 //! L'editor di un asset di animazione: un `.oxanim` (macchina a stati) o un
 //! glTF con clip. Si apre come gli altri documenti degli asset (doppio click
-//! nel Content Browser) e ha tre pannelli suoi:
+//! nel Content Browser) e ha quattro pannelli suoi:
 //!
 //! - **Preview**: il modello animato, reso dal gioco in uno studio fuori dalla
 //!   scena (`oxide.animation.preview.*`) e mostrato qui come immagine; sotto,
@@ -9,6 +9,7 @@
 //! - **Clips**: le clip (durata, loop, root motion, retarget); un click la
 //!   suona da sola, "State Machine" torna alla macchina a stati. Per un glTF,
 //!   "Create State Machine" scrive un `.oxanim` con una clip per stato.
+//! - **Skeleton**: l'albero delle ossa; quello scelto si evidenzia nell'anteprima.
 //! - **State Machine**: parametri modificabili dal vivo, layer con lo stato
 //!   corrente evidenziato, tabella degli stati e delle transizioni (niente
 //!   editor a nodi), inspector dell'elemento scelto. I valori modificati
@@ -17,7 +18,7 @@
 //!   Content (i commenti del file non restano), il Content lo reimporta e il
 //!   gioco lo ricarica a caldo.
 //!
-//! I tre pannelli condividono una [`AnimSession`] per asset. Lo studio del
+//! I pannelli condividono una [`AnimSession`] per asset. Lo studio del
 //! gioco è uno solo: lo prende il documento disegnato per ultimo.
 
 use super::anim_edit;
@@ -28,8 +29,8 @@ use crate::session::Session;
 use crate::ui;
 use crate::workspace::Workspace;
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, Global, Image, ImageFormat, MouseButton, MouseMoveEvent,
-    ObjectFit, Point, Render, ScrollEvent, SharedString, Subscription, Window, div, img, prelude::*, px, rgb,
+    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, Global, MouseButton, MouseMoveEvent,
+    ObjectFit, Point, Render, RenderImage, ScrollEvent, SharedString, Subscription, Window, div, img, prelude::*, px, rgb,
 };
 use gpui_component::dock::{BasePanel, DockArea, DockLayout, PanelEvent, panel_handle, register_panel};
 use gpui_component::Sizable as _;
@@ -38,20 +39,25 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::slider::{Slider, SliderEvent, SliderState};
 use oxide_protocol::animation::{
-    ANY_STATE, AnimGraphDef, ParamValue, Test, ClipDef, GraphInfo, LayerDef, Motion, PreviewFrame, StateDef, TransitionDef, methods,
+    ANY_STATE, AnimGraphDef, ParamValue, Test, ClipDef, GraphInfo, LayerDef, Motion, PreviewFrame, PreviewShow, StateDef, TransitionDef, methods,
 };
 use serde_json::{Value, json};
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub const PREVIEW_NAME: &str = "oxide.anim_preview";
 pub const CLIPS_NAME: &str = "oxide.anim_clips";
+pub const SKELETON_NAME: &str = "oxide.anim_skeleton";
 pub const GRAPH_NAME: &str = "oxide.anim_graph";
 
 /// Immagini al secondo chieste al gioco.
-const FRAME_INTERVAL: Duration = Duration::from_millis(60);
+const FRAME_INTERVAL: Duration = Duration::from_millis(33);
+/// Di quanti pixel deve cambiare il pannello per chiedere un'immagine nuova, e
+/// ogni quanto al massimo: mentre si trascina un bordo non se ne rifà una al frame.
+const RESIZE_STEP: u32 = 8;
+const RESIZE_INTERVAL: Duration = Duration::from_millis(250);
 /// Ogni quanto si rilegge la definizione (clip, errori).
 const INFO_INTERVAL: Duration = Duration::from_millis(1500);
 /// Quanto si aspetta che il gioco ricarichi il file appena salvato.
@@ -78,7 +84,7 @@ pub fn handles(path: &str, kind: oxide_project::AssetKind, cx: &App) -> bool {
 /// degli editor di animazione non si ricorda: è sempre quello di default).
 pub fn is_anim_layout(state: &Value) -> bool {
     let text = state.to_string();
-    text.contains(PREVIEW_NAME) || text.contains(CLIPS_NAME) || text.contains(GRAPH_NAME)
+    text.contains(PREVIEW_NAME) || text.contains(CLIPS_NAME) || text.contains(SKELETON_NAME) || text.contains(GRAPH_NAME)
 }
 
 pub fn register(cx: &mut App) {
@@ -89,6 +95,10 @@ pub fn register(cx: &mut App) {
     register_panel(cx, CLIPS_NAME, |_, _, cx| {
         let path = BUILDING.with(|b| b.borrow().clone()).unwrap_or_default();
         panel_handle(cx.new(|cx| AnimClipsPanel::new(path, cx)))
+    });
+    register_panel(cx, SKELETON_NAME, |_, _, cx| {
+        let path = BUILDING.with(|b| b.borrow().clone()).unwrap_or_default();
+        panel_handle(cx.new(|cx| AnimSkeletonPanel::new(path, cx)))
     });
     register_panel(cx, GRAPH_NAME, |_, _, cx| {
         let path = BUILDING.with(|b| b.borrow().clone()).unwrap_or_default();
@@ -101,9 +111,10 @@ pub fn fill_area(area: &Entity<DockArea>, path: &str, details: Arc<dyn gpui_comp
     BUILDING.with(|b| *b.borrow_mut() = Some(path.to_owned()));
     let preview = panel_handle(cx.new(|cx| AnimPreviewPanel::new(path.to_owned(), cx)));
     let clips = panel_handle(cx.new(|cx| AnimClipsPanel::new(path.to_owned(), cx)));
+    let skeleton = panel_handle(cx.new(|cx| AnimSkeletonPanel::new(path.to_owned(), cx)));
     let graph = panel_handle(cx.new(|cx| AnimGraphPanel::new(path.to_owned(), cx)));
     let layout = DockLayout::h_split()
-        .child(DockLayout::tabs().panel_view(clips, cx), Some(px(230.)))
+        .child(DockLayout::tabs().panel_view(clips, cx).panel_view(skeleton, cx).active_index(0), Some(px(230.)))
         .child(DockLayout::tabs().panel_view(preview, cx), None)
         .child(DockLayout::tabs().panel_view(graph, cx).panel_view(details, cx).active_index(0), Some(px(420.)));
     area.update(cx, |area, cx| area.set_center(layout, window, cx));
@@ -140,7 +151,16 @@ pub struct AnimSession {
     pub is_graph: bool,
     pub info: Option<GraphInfo>,
     pub frame: Option<PreviewFrame>,
-    pub image: Option<Arc<Image>>,
+    /// Già decodificata: la si sostituisce solo quando la nuova è pronta.
+    pub image: Option<Arc<RenderImage>>,
+    /// Immagini sostituite, da togliere dalla GPU al prossimo disegno.
+    stale: Vec<Arc<RenderImage>>,
+    pub show: PreviewShow,
+    pub bone: Option<String>,
+    /// Pixel fisici del pannello, e quelli dell'ultima immagine chiesta.
+    wanted_size: [u32; 2],
+    sent_size: [u32; 2],
+    last_resize: Option<Instant>,
     pub error: Option<String>,
     pub selected_layer: usize,
     pub selection: Option<Selection>,
@@ -187,6 +207,12 @@ impl AnimSession {
             info: None,
             frame: None,
             image: None,
+            stale: Vec::new(),
+            show: PreviewShow::default(),
+            bone: None,
+            wanted_size: [0; 2],
+            sent_size: [0; 2],
+            last_resize: None,
             error: None,
             selected_layer: 0,
             selection: None,
@@ -246,8 +272,10 @@ impl AnimSession {
         let owner = cx.global::<AnimSessions>().owner.clone();
         if owner.as_ref().map(|(p, port_)| (p.as_str(), *port_)) != Some((self.path.as_str(), port)) && !self.opening {
             self.opening = true;
-            let params = if self.is_graph { json!({ "graph": self.path }) } else { json!({ "model": self.path }) };
-            let orbit = self.orbit;
+            let size = (self.wanted_size[0] > 0).then_some(self.wanted_size);
+            self.sent_size = self.wanted_size;
+            let params = if self.is_graph { json!({ "graph": self.path, "size": size }) } else { json!({ "model": self.path, "size": size }) };
+            let (orbit, show, bone) = (self.orbit, self.show, self.bone.clone().unwrap_or_default());
             let path = self.path.clone();
             let client = client.clone();
             cx.spawn(async move |this, cx| {
@@ -255,7 +283,7 @@ impl AnimSession {
                     .background_executor()
                     .spawn(async move {
                         client.call(methods::PREVIEW_OPEN, Some(params))?;
-                        client.call(methods::PREVIEW_SET, Some(json!({ "orbit": orbit })))
+                        client.call(methods::PREVIEW_SET, Some(json!({ "orbit": orbit, "show": show, "bone": bone })))
                     })
                     .await;
                 this.update(cx, |this, cx| {
@@ -278,25 +306,32 @@ impl AnimSession {
             .detach();
             return;
         }
+        let resized = (0..2).any(|i| self.wanted_size[i].abs_diff(self.sent_size[i]) >= RESIZE_STEP);
+        if resized && self.last_resize.is_none_or(|t| t.elapsed() >= RESIZE_INTERVAL) {
+            self.last_resize = Some(Instant::now());
+            self.sent_size = self.wanted_size;
+            self.set(json!({ "size": self.sent_size }), cx);
+        }
         if !self.frame_in_flight && self.last_frame.is_none_or(|t| t.elapsed() >= FRAME_INTERVAL) {
             self.frame_in_flight = true;
             self.last_frame = Some(Instant::now());
             let client = client.clone();
-            let known = self.frame.as_ref().map_or(0, |f| f.frame);
+            let known = self.frame.as_ref().map(|f| (f.shared.clone(), f.frame)).unwrap_or_default();
             cx.spawn(async move |this, cx| {
                 let result = cx
                     .background_executor()
                     .spawn(async move {
-                        let mut frame: PreviewFrame = serde_json::from_value(client.call(methods::PREVIEW_FRAME, None)?)?;
-                        // L'immagine si decodifica solo se è nuova.
-                        let image = if frame.frame != known && !frame.jpeg.is_empty() {
-                            use base64::Engine;
-                            let bytes = base64::engine::general_purpose::STANDARD.decode(frame.jpeg.as_bytes())?;
-                            Some(Arc::new(Image::from_bytes(ImageFormat::Jpeg, bytes)))
+                        let frame: PreviewFrame = serde_json::from_value(client.call(methods::PREVIEW_FRAME, None)?)?;
+                        // Si copia solo un'immagine nuova. Se non si legge (il gioco
+                        // l'ha appena ridimensionata) resta quella di prima.
+                        let image = if !frame.shared.is_empty() && known != (frame.shared.clone(), frame.frame) {
+                            oxide_protocol::shared_image::read(&frame.shared).ok().flatten().and_then(|shared| {
+                                let pixels = image::RgbaImage::from_raw(shared.width, shared.height, shared.data)?;
+                                Some(Arc::new(RenderImage::new(vec![image::Frame::new(pixels)])))
+                            })
                         } else {
                             None
                         };
-                        frame.jpeg.clear();
                         Ok::<_, anyhow::Error>((frame, image))
                     })
                     .await;
@@ -308,8 +343,8 @@ impl AnimSession {
                                 // Il gioco è ripartito o lo studio è stato chiuso.
                                 cx.global_mut::<AnimSessions>().owner = None;
                             }
-                            if image.is_some() {
-                                this.image = image;
+                            if let Some(image) = image {
+                                this.stale.extend(this.image.replace(image));
                             }
                             this.error = frame.error.clone();
                             this.frame = Some(frame);
@@ -546,7 +581,14 @@ anim_panel!(AnimPreviewPanel, PREVIEW_NAME, "Preview");
 
 impl Render for AnimPreviewPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.session.update(cx, |s, cx| s.tick(cx));
+        let stale = self.session.update(cx, |s, cx| {
+            s.tick(cx);
+            std::mem::take(&mut s.stale)
+        });
+        for image in stale {
+            let _ = window.drop_image(image);
+        }
+        let measured = self.session.clone();
         let session = self.session.read(cx);
         let image = session.image.clone();
         let frame = session.frame.clone();
@@ -574,7 +616,21 @@ impl Render for AnimPreviewPanel {
             .id("anim-preview-image")
             .flex_1()
             .min_h(px(0.))
+            .relative()
             .bg(rgb(0x202124))
+            .child(
+                // Quanti pixel fisici ha il pannello: l'immagine si rende così.
+                gpui::canvas(
+                    move |bounds, window, cx| {
+                        let scale = window.scale_factor();
+                        let size = [bounds.size.width, bounds.size.height].map(|side| (f32::from(side) * scale).round().max(0.) as u32);
+                        measured.update(cx, |s, _| s.wanted_size = size);
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
             .child(picture)
             .on_mouse_down(
                 MouseButton::Left,
@@ -610,19 +666,19 @@ impl Render for AnimPreviewPanel {
         let session = self.session.clone();
         let play = {
             let session = session.clone();
-            ui::tool_button("anim-play", if playing { tr("❚❚ Pause") } else { tr("▶ Play") }, playing, move |_, _, cx| {
+            ui::icon_button("anim-play", if playing { "pause" } else { "play" }, Some(if playing { tr("Pause") } else { tr("Play") }), playing, move |_, _, cx| {
                 session.update(cx, |s, cx| s.set(json!({ "playing": !playing }), cx));
             })
         };
         let looping_button = {
             let session = session.clone();
-            ui::tool_button("anim-loop", tr("⟲ Loop"), looping, move |_, _, cx| {
+            ui::tool_button("anim-loop", tr("Loop"), looping, move |_, _, cx| {
                 session.update(cx, |s, cx| s.set(json!({ "looping": !looping }), cx));
             })
         };
         let restart = {
             let session = session.clone();
-            ui::tool_button("anim-restart", tr("⏮ Restart"), false, move |_, _, cx| {
+            ui::icon_button("anim-restart", "restart", Some(tr("Restart")), false, move |_, _, cx| {
                 session.update(cx, |s, cx| s.set(json!({ "restart": true, "playing": true }), cx));
             })
         };
@@ -636,6 +692,7 @@ impl Render for AnimPreviewPanel {
             .child(play)
             .child(restart)
             .child(looping_button)
+            .child(preview_show_menu(session))
             .child(div().w(px(110.)).text_xs().text_color(rgb(ui::TEXT_DIM)).child(format!("{time:.2} / {duration:.2} s")))
             .child(div().flex_1().child(Slider::new(&slider)))
             .child(
@@ -675,6 +732,122 @@ impl AnimClipsPanel {
 }
 
 anim_panel!(AnimClipsPanel, CLIPS_NAME, "Clips");
+
+/// Il menu "Show" dell'anteprima.
+fn preview_show_menu(session: Entity<AnimSession>) -> impl IntoElement {
+    type Field = fn(&mut PreviewShow) -> &mut bool;
+    const ITEMS: [(&str, Field); 4] = [
+        ("Mesh", |show| &mut show.mesh),
+        ("Skeleton", |show| &mut show.skeleton),
+        ("Bone Names", |show| &mut show.bone_names),
+        ("Root Motion", |show| &mut show.root_motion),
+    ];
+    Button::new("anim-show").icon(crate::icons::component("show")).label(tr("Show ▾")).xsmall().dropdown_menu(move |mut menu, window, cx| {
+        Workspace::note_popup_opened(window, cx);
+        for (label, field) in ITEMS {
+            let mut show = session.read(cx).show;
+            let on = *field(&mut show);
+            let session = session.clone();
+            menu = menu.item(PopupMenuItem::new(tr(label)).checked(on).on_click(move |_, _, cx| {
+                session.update(cx, |s, cx| {
+                    *field(&mut s.show) = !on;
+                    let show = s.show;
+                    s.set(json!({ "show": show }), cx);
+                });
+            }));
+        }
+        menu
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Skeleton
+
+pub struct AnimSkeletonPanel {
+    focus: FocusHandle,
+    session: Entity<AnimSession>,
+    collapsed: HashSet<usize>,
+    _observe: Subscription,
+}
+
+impl AnimSkeletonPanel {
+    fn new(path: String, cx: &mut Context<Self>) -> Self {
+        let session = AnimSession::get(&path, cx);
+        let observe = cx.observe(&session, |_, _, cx| cx.notify());
+        Self { focus: cx.focus_handle(), session, collapsed: HashSet::new(), _observe: observe }
+    }
+}
+
+anim_panel!(AnimSkeletonPanel, SKELETON_NAME, "Skeleton");
+
+impl Render for AnimSkeletonPanel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.session.update(cx, |s, cx| s.tick(cx));
+        let session = self.session.read(cx);
+        let selected = session.bone.clone();
+        let bones = session.info.as_ref().map(|info| info.bones.clone()).unwrap_or_default();
+        let mut list = div().flex().flex_col();
+        if bones.is_empty() {
+            list = list.child(dim(tr("Loading…")));
+        }
+        // I genitori vengono sempre prima dei figli.
+        let mut depth = vec![0usize; bones.len()];
+        let mut hidden = vec![false; bones.len()];
+        let mut has_children = vec![false; bones.len()];
+        for (_, parent) in &bones {
+            if let Some(parent) = parent {
+                has_children[*parent] = true;
+            }
+        }
+        for (index, (name, parent)) in bones.into_iter().enumerate() {
+            if let Some(parent) = parent {
+                depth[index] = depth[parent] + 1;
+                hidden[index] = hidden[parent] || self.collapsed.contains(&parent);
+            }
+            if hidden[index] {
+                continue;
+            }
+            let active = selected.as_deref() == Some(name.as_str());
+            let arrow = match (has_children[index], self.collapsed.contains(&index)) {
+                (false, _) => "",
+                (true, true) => "▸",
+                (true, false) => "▾",
+            };
+            let session = self.session.clone();
+            let label = name.clone();
+            list = list.child(
+                div()
+                    .id(("anim-bone", index))
+                    .flex()
+                    .items_center()
+                    .pl(px(6. + depth[index] as f32 * 12.))
+                    .py(px(2.))
+                    .cursor_pointer()
+                    .when(active, |d| d.bg(rgb(0x1d3d5e)))
+                    .hover(|d| d.bg(rgb(ui::ROW_HOVER)))
+                    .child(div().id(("anim-bone-toggle", index)).w(px(14.)).text_xs().text_color(rgb(ui::TEXT_DIM)).child(arrow).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            if !this.collapsed.remove(&index) {
+                                this.collapsed.insert(index);
+                            }
+                            cx.notify();
+                        },
+                    )))
+                    .child(div().text_sm().whitespace_nowrap().child(label))
+                    .on_click(move |_, _, cx| {
+                        // Un secondo click toglie la selezione.
+                        let name = if active { String::new() } else { name.clone() };
+                        session.update(cx, |s, cx| {
+                            s.bone = (!name.is_empty()).then(|| name.clone());
+                            s.set(json!({ "bone": name }), cx);
+                        });
+                    }),
+            );
+        }
+        div().track_focus(&self.focus).id("anim-skeleton").size_full().overflow_scroll().bg(rgb(ui::PANEL_BG)).text_color(rgb(ui::TEXT)).child(list)
+    }
+}
 
 /// Una macchina a stati di partenza per un glTF: una clip per stato.
 fn starter_graph(model: &str, info: &GraphInfo) -> AnimGraphDef {
