@@ -544,6 +544,96 @@ mod tests {
         assert!((px.extent[0] - 0.5).abs() < 0.11 && (px.extent[1] - 0.75).abs() < 0.11, "{px:?}");
     }
 
+    /// Copertura delle card su geometria vera, senza GPU. Le mesh si leggono da
+    /// `PATINA_MESHES` (per mesh: lunghezza del nome, vertici, indici, poi nome,
+    /// posizioni f32×3 e indici u32). Uso:
+    /// `cargo test -p oxide_render --no-default-features --release --lib card_coverage -- --ignored --nocapture`
+    #[test]
+    #[ignore = "serve un file di mesh"]
+    fn card_coverage_of_real_meshes() {
+        use super::super::chunks;
+        let bytes = std::fs::read(std::env::var("PATINA_MESHES").expect("PATINA_MESHES")).unwrap();
+        let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+        let mut at = 0;
+        let mut meshes = Vec::new();
+        while at < bytes.len() {
+            let (name, vertices, count) = (word(at) as usize, word(at + 4) as usize, word(at + 8) as usize);
+            at += 12;
+            let label = String::from_utf8_lossy(&bytes[at..at + name]).into_owned();
+            at += name;
+            let positions: Vec<Vec3> =
+                (0..vertices).map(|i| [0, 1, 2].map(|k| f32::from_bits(word(at + i * 12 + k * 4)))).collect();
+            at += vertices * 12;
+            let indices: Vec<u32> = (0..count).map(|i| word(at + i * 4)).collect();
+            at += count * 4;
+            meshes.push((label, positions, indices));
+        }
+        // Per mesh: area totale, coperta, senza card rivolte, fuori dai box, e card.
+        let mut rows: Vec<(String, [f32; 4], usize, usize)> = meshes
+            .par_iter()
+            .map(|(label, positions, indices)| {
+                let parts = chunks::split(positions, indices);
+                let max_cards = if parts.len() > 1 { MAX_CARDS } else { DEFAULT_MAX_CARDS };
+                let mut area = [0.0f32; 4];
+                let mut total_cards = 0;
+                for part in &parts {
+                    let cards =
+                        generate(&part.positions, &part.indices, &CardSettings { max_cards, two_sided: false }).unwrap_or_default();
+                    total_cards += cards.len();
+                    for t in part.indices.chunks_exact(3) {
+                        let [a, b, c] = [0, 1, 2].map(|k| part.positions[t[k] as usize]);
+                        let cross = super::super::bvh::cross(sub(b, a), sub(c, a));
+                        let double = length_sq(cross).sqrt();
+                        if double < 1e-9 {
+                            continue;
+                        }
+                        let n = scale(cross, 1.0 / double);
+                        let p = scale(add(add(a, b), c), 1.0 / 3.0);
+                        let (mut facing, mut inside) = (false, false);
+                        for card in &cards {
+                            let axes = card.axes();
+                            if dot(n, axes[2]) < 0.5 {
+                                continue;
+                            }
+                            facing = true;
+                            let q = sub(p, card.center);
+                            inside |= (0..3).all(|k| dot(q, axes[k]).abs() <= card.extent[k] + 0.05);
+                        }
+                        area[0] += 0.5 * double;
+                        if inside {
+                            area[1] += 0.5 * double;
+                        } else if facing {
+                            area[3] += 0.5 * double;
+                        } else {
+                            area[2] += 0.5 * double;
+                        }
+                    }
+                }
+                (label.clone(), area, parts.len(), total_cards)
+            })
+            .collect();
+        let sum = rows.iter().fold([0.0f32; 4], |s, r| [0, 1, 2, 3].map(|k| s[k] + r.1[k]));
+        println!(
+            "area {:.0} m², coperta {:.1}%, nessuna card rivolta {:.1}%, fuori dai box {:.1}%, card {}",
+            sum[0],
+            100.0 * sum[1] / sum[0],
+            100.0 * sum[2] / sum[0],
+            100.0 * sum[3] / sum[0],
+            rows.iter().map(|r| r.3).sum::<usize>()
+        );
+        rows.sort_by(|a, b| (b.1[0] - b.1[1]).total_cmp(&(a.1[0] - a.1[1])));
+        for (label, area, parts, cards) in rows.iter().take(14) {
+            println!(
+                "{:>6.0} m² scoperti su {:>6.0} ({:>3.0}% coperto, rivolte {:>3.0}%, box {:>3.0}%), {parts} pezzi, {cards} card  {label}",
+                area[0] - area[1],
+                area[0],
+                100.0 * area[1] / area[0],
+                100.0 * area[2] / area[0],
+                100.0 * area[3] / area[0]
+            );
+        }
+    }
+
     #[test]
     fn bytes_round_trip() {
         let (mut p, mut i) = (Vec::new(), Vec::new());
