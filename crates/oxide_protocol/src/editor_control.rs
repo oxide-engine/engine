@@ -347,11 +347,15 @@ pub mod methods {
     pub const MATERIAL_CONNECT: &str = "material.connect";
     /// `{ "path", "node", "pin", "output"?: bool }`: toglie i collegamenti del pin.
     pub const MATERIAL_DISCONNECT: &str = "material.disconnect";
-    /// `{ "path", "node", "prop" | "input" | "pos", "value", "preview"?: bool }`:
+    /// `{ "path", "node", "prop" | "input" | "pos", "value" }`:
     /// una proprietà, il valore di un ingresso non collegato o la posizione.
     pub const MATERIAL_SET: &str = "material.set";
     /// `{ "path", "blend"?, "shading"?, "two_sided"?, "mask_threshold"? }`.
     pub const MATERIAL_SETTINGS: &str = "material.settings";
+    /// `{ "path", "mesh"?, "unlit"?, "yaw"?, "pitch"?, "distance"?, "reset"?, "node_previews"? }`:
+    /// la vista dell'anteprima (materiale o istanza) e le anteprime nei nodi;
+    /// riporta anche quanto ci ha messo l'immagine a seguire l'ultimo gesto.
+    pub const MATERIAL_PREVIEW: &str = "material.preview";
     /// `{ "path" }`: annulla / ripete l'ultima modifica del documento.
     pub const MATERIAL_UNDO: &str = "material.undo";
     pub const MATERIAL_REDO: &str = "material.redo";
@@ -553,8 +557,9 @@ pub mod methods {
         (MATERIAL_REMOVE, r#"{ "path", "nodes": [<node id>] }"#),
         (MATERIAL_CONNECT, r#"{ "path", "from": [<node id>, "pin"], "to": [<node id>, "pin"] }"#),
         (MATERIAL_DISCONNECT, r#"{ "path", "node": <id>, "pin": string, "output"?: bool }"#),
-        (MATERIAL_SET, r#"{ "path", "node": <id>, "prop" | "input": string, "value": <json> } | { .., "pos": [x, y] }, "preview"?: bool"#),
+        (MATERIAL_SET, r#"{ "path", "node": <id>, "prop" | "input": string, "value": <json> } | { .., "pos": [x, y] }"#),
         (MATERIAL_SETTINGS, r#"{ "path", "blend"?: "opaque" | "masked" | "translucent" | "additive", "shading"?: "lit" | "unlit", "two_sided"?: bool, "mask_threshold"?: number }"#),
+        (MATERIAL_PREVIEW, r#"{ "path", "mesh"?: "sphere" | "cube" | "plane" | "cylinder", "unlit"?: bool, "yaw"?, "pitch"?: degrees, "distance"?, "reset"?: bool, "node_previews"?: bool }"#),
         (MATERIAL_UNDO, r#"{ "path" }"#),
         (MATERIAL_REDO, r#"{ "path" }"#),
         (MATERIAL_SAVE, r#"{ "path" }"#),

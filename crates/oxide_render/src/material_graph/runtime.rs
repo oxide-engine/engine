@@ -246,6 +246,8 @@ pub struct MaterialStatus {
     pub parameters: usize,
     pub textures: usize,
     pub uses_wpo: bool,
+    /// Cambia da solo nel tempo.
+    pub animated: bool,
 }
 
 /// Un grafo in modifica nell'editor, non (ancora) salvato: vince sul file.
@@ -280,6 +282,8 @@ pub struct GraphMaterials {
     /// Il gioco gira dentro l'editor: i valori del grafo vanno nell'uniform, e
     /// modificarli non ricompila lo shader.
     pub live_values: bool,
+    /// Le anteprime mostrano i materiali senza luce.
+    preview_unlit: bool,
     status: BTreeMap<String, MaterialStatus>,
     failed_textures: HashSet<String>,
     samplers: Option<(Handle<Image>, Handle<Image>)>,
@@ -320,16 +324,22 @@ impl GraphMaterials {
         }
     }
 
-    /// Toglie i grafi delle anteprime (l'editor ha smesso di chiederle).
-    pub fn clear_previews(&mut self) {
-        let before = self.live.len();
-        self.live.retain(|path, _| !path.starts_with(super::preview::PREVIEW_PREFIX));
-        self.status.retain(|path, _| !path.starts_with(super::preview::PREVIEW_PREFIX));
-        let instances_before = self.live_instances.len();
-        self.live_instances.retain(|path, _| !path.starts_with(super::preview::PREVIEW_PREFIX));
-        if self.live.len() != before || self.live_instances.len() != instances_before {
-            self.invalidate();
+    /// Anteprime senza luce: vale solo per loro, non per la scena.
+    pub fn set_preview_unlit(&mut self, unlit: bool) {
+        if self.preview_unlit != unlit {
+            self.preview_unlit = unlit;
+            self.generation += 1;
         }
+    }
+
+    /// Toglie i grafi delle anteprime (l'editor ha smesso di chiederle). I
+    /// materiali della scena non si toccano.
+    pub fn clear_previews(&mut self) {
+        let scene = |path: &str| !path.starts_with(super::preview::PREVIEW_PREFIX);
+        self.live.retain(|path, _| scene(path));
+        self.status.retain(|path, _| scene(path));
+        self.live_instances.retain(|path, _| scene(path));
+        self.variants.retain(|key, _| scene(&key.0));
     }
 
     pub fn is_live(&self, path: &str) -> bool {
@@ -711,7 +721,8 @@ impl Resolver<'_> {
         // del materiale che c'è, senza toccare le mesh. Le entità con parametri
         // loro hanno un materiale loro.
         let owner = (!source.parameters.is_empty() || !source.textures.is_empty()).then_some(entity);
-        let material_key = format!("{path}|{owner:?}|{:?}|{:x}|{:?}|{texture_paths:?}", key.1, compiled.hash, compiled.settings);
+        let unlit = compiled.settings.shading == ShadingModel::Unlit || (self.state.preview_unlit && path.starts_with(super::preview::PREVIEW_PREFIX));
+        let material_key = format!("{path}|{owner:?}|{unlit}|{:?}|{:x}|{:?}|{texture_paths:?}", key.1, compiled.hash, compiled.settings);
         let generation = self.state.generation;
         let params = GraphParams { v: values.map(Vec4::from_array) };
         let existing = self.state.materials.get_mut(&material_key).map(|(material, used)| {
@@ -740,7 +751,7 @@ impl Resolver<'_> {
                             BlendMode::Translucent => AlphaMode::Blend,
                             BlendMode::Additive => AlphaMode::Add,
                         },
-                        unlit: settings.shading == ShadingModel::Unlit,
+                        unlit,
                         double_sided: settings.two_sided,
                         cull_mode: if settings.two_sided { None } else { Some(Face::Back) },
                         ..default()
@@ -779,6 +790,7 @@ impl Resolver<'_> {
                 parameters: compiled.params.iter().filter(|slot| !slot.name.starts_with(INTERNAL_PREFIX)).count(),
                 textures: compiled.textures.len(),
                 uses_wpo: compiled.uses_wpo,
+                animated: compiled.body.contains("in.time"),
             },
         );
         (Resolved::Ready(material), watched)
