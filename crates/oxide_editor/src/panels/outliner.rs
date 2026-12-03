@@ -13,7 +13,6 @@ use crate::brp::{EntityRow, entity_label};
 use crate::i18n::{tr, trf};
 use crate::session::Session;
 use crate::ui;
-use crate::workspace::Workspace;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, MouseButton, MouseDownEvent, Pixels, Point,
     Render, SharedString, Subscription, Window, WindowId, anchored, deferred, div, prelude::*, px, rgb,
@@ -285,24 +284,19 @@ impl OutlinerPanel {
         cx.notify();
     }
 
-    fn open_menu(&mut self, position: Point<Pixels>, row: Option<u64>, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_menu(&mut self, position: Point<Pixels>, row: Option<u64>, cx: &mut Context<Self>) {
         if let Some(row) = row {
             let session = Session::global(cx);
             if !session.read(cx).selection.contains(&row) {
                 session.update(cx, |session, cx| session.select(Some(row), cx));
             }
         }
-        if self.menu.is_none() {
-            Workspace::note_popup_opened(window, cx);
-        }
         self.menu = Some((position, row));
         cx.notify();
     }
 
-    fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn close_menu(&mut self, cx: &mut Context<Self>) {
         if self.menu.take().is_some() {
-            let id = window.window_handle().window_id();
-            Workspace::global(cx).update(cx, |workspace, cx| workspace.popup_closed(id, cx));
             cx.notify();
         }
     }
@@ -331,7 +325,7 @@ impl OutlinerPanel {
             .rounded(px(4.))
             .shadow_lg()
             .text_sm()
-            .on_mouse_down_out(cx.listener(|this, _, window, cx| this.close_menu(window, cx)));
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_menu(cx)));
         for (index, (label, id, enabled)) in entries.into_iter().enumerate() {
             let Some(id) = id else {
                 list = list.child(div().my_1().h(px(1.)).bg(rgb(0x3a3a3a)));
@@ -345,11 +339,11 @@ impl OutlinerPanel {
                     .when(enabled, |this| this.cursor_pointer().hover(|this| this.bg(rgb(ui::SELECTED))))
                     .when(!enabled, |this| this.text_color(rgb(0x666666)))
                     .child(label)
-                    .on_click(cx.listener(move |this, _, window, cx| {
+                    .on_click(cx.listener(move |this, _, _, cx| {
                         if !enabled {
                             return;
                         }
-                        this.close_menu(window, cx);
+                        this.close_menu(cx);
                         actions::run(id, cx);
                     })),
             );
@@ -525,9 +519,9 @@ impl Render for OutlinerPanel {
                     }))
                     .on_mouse_down(
                         MouseButton::Right,
-                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                             cx.stop_propagation();
-                            this.open_menu(event.position, Some(id), window, cx);
+                            this.open_menu(event.position, Some(id), cx);
                         }),
                     )
                     .on_drag(
@@ -598,7 +592,7 @@ impl Render for OutlinerPanel {
                     )
                     .on_mouse_down(
                         MouseButton::Right,
-                        cx.listener(|this, event: &MouseDownEvent, window, cx| this.open_menu(event.position, None, window, cx)),
+                        cx.listener(|this, event: &MouseDownEvent, _, cx| this.open_menu(event.position, None, cx)),
                     ),
             )
             .children(menu)

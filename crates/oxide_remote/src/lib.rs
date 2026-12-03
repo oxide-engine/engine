@@ -63,10 +63,10 @@ struct EditorHost {
     visible: bool,
     /// Altezza visibile dall'alto (il resto è coperto da qualcosa dell'editor).
     clip_height: Option<u32>,
-    /// Un menu dell'editor sopra il gioco: il rettangolo da ritagliare.
-    hole: Option<[i32; 4]>,
+    /// Menu e avvisi dell'editor sopra il gioco: i rettangoli da ritagliare.
+    holes: Vec<[i32; 4]>,
     /// Lo stato già applicato alla finestra nativa, per non ripetere chiamate Win32.
-    applied: Option<(ViewportBounds, bool, Option<u32>, Option<[i32; 4]>)>,
+    applied: Option<(ViewportBounds, bool, Option<u32>, Vec<[i32; 4]>)>,
 }
 
 impl Plugin for OxideRemotePlugin {
@@ -91,7 +91,7 @@ impl Plugin for OxideRemotePlugin {
                 // Nascosta finché l'editor non dice dove metterla.
                 visible: false,
                 clip_height: None,
-                hole: None,
+                holes: Vec::new(),
                 applied: None,
             })
             .add_systems(Update, (sync_host_window, focus_on_click))
@@ -148,7 +148,7 @@ fn attach_viewport(In(params): In<Option<Value>>, host: Option<ResMut<EditorHost
     host.bounds = Some(attach.bounds);
     host.visible = attach.visible;
     host.clip_height = attach.clip_height;
-    host.hole = attach.hole;
+    host.holes = attach.holes;
     Ok(Value::Null)
 }
 
@@ -227,10 +227,10 @@ fn sync_host_window(
         height: window.physical_height(),
     });
     let shown = host.visible && host.bounds.is_some();
-    let wanted = (bounds, shown, host.clip_height, host.hole);
-    if host.applied != Some(wanted) {
+    let wanted = (bounds, shown, host.clip_height, host.holes.clone());
+    if host.applied.as_ref() != Some(&wanted) {
         host_window::place(hwnd, bounds, shown);
-        host_window::set_clip(hwnd, bounds.width, bounds.height, host.clip_height, host.hole);
+        host_window::set_clip(hwnd, bounds.width, bounds.height, host.clip_height, &host.holes);
         host.applied = Some(wanted);
     }
     // Per Bevy la finestra è visibile solo se lo è il genitore. Bevy aggiorna il
