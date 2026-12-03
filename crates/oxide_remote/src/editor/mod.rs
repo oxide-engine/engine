@@ -14,7 +14,7 @@
 use bevy::diagnostic::{DiagnosticsStore, EntityCountDiagnosticsPlugin, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
 use bevy::remote::{BrpResult, RemotePlugin};
-use oxide_protocol::editing::{ShowFlags, Snap, Stats, ViewMode, methods as editing_methods};
+use oxide_protocol::editing::{ShowFlags, Snap, Stats, ViewMode, ViewQuality, methods as editing_methods};
 use oxide_protocol::{EditorPoll, GizmoMode, PickRequest, PickResult, Selection, Simulation, TransformData, TransformEdit, methods};
 use serde_json::Value;
 
@@ -59,6 +59,8 @@ pub struct EditorState {
     pub gizmo_mode: GizmoMode,
     pub snap: Snap,
     pub view_mode: ViewMode,
+    /// Come si disegna la vista dell'editor (la applica il renderer).
+    pub quality: ViewQuality,
     /// Modifiche fatte col gizmo che l'editor non ha ancora letto.
     pub pending_edits: Vec<TransformEdit>,
     pub world_revision: u64,
@@ -183,6 +185,7 @@ pub fn register_methods(remote: RemotePlugin) -> RemotePlugin {
         .with_method_main(editing_methods::GIZMO_SET_SNAP, set_snap)
         .with_method_main(editing_methods::VIEW_SET_MODE, set_view_mode)
         .with_method_main(editing_methods::VIEW_SET_SHOW, set_show)
+        .with_method_main(editing_methods::VIEW_QUALITY, set_quality)
         .with_method_main(editing_methods::PLAY_VIEW, play_view::set)
         .with_method_main(editing_methods::VIEW_HINT, play_view::show_hint)
         .with_method_main(editing_methods::VIEW_CAMERA, camera::set)
@@ -282,6 +285,12 @@ fn set_snap(In(params): In<Option<Value>>, state: Option<ResMut<EditorState>>) -
 fn set_view_mode(In(params): In<Option<Value>>, state: Option<ResMut<EditorState>>) -> BrpResult {
     let mode: ViewMode = crate::parse_params(params)?;
     editor_state(state)?.view_mode = mode;
+    Ok(Value::Null)
+}
+
+fn set_quality(In(params): In<Option<Value>>, state: Option<ResMut<EditorState>>) -> BrpResult {
+    let quality: ViewQuality = crate::parse_params(params)?;
+    editor_state(state)?.quality = quality.sanitized();
     Ok(Value::Null)
 }
 

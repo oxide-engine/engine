@@ -100,6 +100,9 @@ commands.entity(preview_camera).insert(ViewStyle::Unlit);
 - Wireframe mostra i triangoli di tutto, Facet compreso.
 - I visualizer (`ActiveVisualization`) saltano le camere con `RenderInternal`, quindi le anteprime.
 
+`view_resolution::ViewResolution(0.5)` disegna la camera in meno pixel e ingrandisce l'immagine; picking e gizmo non cambiano.
+`settings::ViewAntiAliasing` le dà un antialiasing suo. Li usa il menu della qualità del viewport (`viewport.quality`).
+
 ## Nell'editor
 
 **Pannello Render Settings** (scheda accanto a Details):

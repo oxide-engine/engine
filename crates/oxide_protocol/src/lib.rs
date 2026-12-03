@@ -45,7 +45,7 @@ pub mod visualization;
 /// - 12: `oxide.view.set_show` (griglia e gizmo); `EditorPoll::keystrokes`.
 /// - 13: `oxide.scene.copy`/`recover`, `oxide.view.camera`; camera nel poll.
 /// - 14: `oxide.scene.new`, `oxide.view.frame`.
-/// - 15: `oxide.view.camera_speed`; `EditorPoll::camera_speed`.
+/// - 15: `oxide.view.camera_speed`, `oxide.view.quality`; `EditorPoll::camera_speed`.
 pub const PROTOCOL_VERSION: u32 = 15;
 
 /// Porta BRP (HTTP su localhost) usata quando l'editor non ne indica una.

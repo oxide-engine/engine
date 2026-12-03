@@ -641,6 +641,21 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
             }
             done(json!({ "speed": session.read(cx).camera_speed }))
         }
+        methods::VIEWPORT_QUALITY => {
+            let mut quality = serde_json::to_value(crate::settings::Settings::global(cx).view_quality)?;
+            let fields = params.as_object().filter(|fields| !fields.is_empty());
+            if let (Some(fields), Some(current)) = (fields, quality.as_object_mut()) {
+                for (key, value) in fields {
+                    *current.get_mut(key).with_context(|| format!("unknown setting `{key}`"))? = value.clone();
+                }
+                let wanted: oxide_protocol::editing::ViewQuality = serde_json::from_value(quality.clone())?;
+                if wanted != wanted.sanitized() {
+                    bail!("`resolution`: 50, 75 or 100");
+                }
+                session.update(cx, |session, cx| session.set_view_quality(wanted, cx));
+            }
+            done(quality)
+        }
         methods::VIEWPORT_SHOW => {
             for item in crate::session::ShowItem::ALL {
                 if let Some(value) = params.get(item.key()) {

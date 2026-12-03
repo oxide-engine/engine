@@ -250,7 +250,7 @@ pub struct RenderGluePlugin;
 impl Plugin for RenderGluePlugin {
     fn build(&self, app: &mut App) {
         crate::material::build(app);
-        app.add_plugins(oxide_render::OxideRenderPlugin::default())
+        app.add_plugins((oxide_render::OxideRenderPlugin::default(), crate::editor_quality::plugin))
             .add_systems(PostUpdate, (follow_editor_view_mode, view_style_on_editor_camera, patina_on_editor_camera, settings_on_editor_camera))
             .add_systems(Update, write_back_effects)
             .add_systems(PreUpdate, hide_internal_entities);
@@ -299,14 +299,19 @@ fn view_style_on_editor_camera(
 /// gioco usa Patina, la usa anche lei, con le stesse impostazioni.
 fn patina_on_editor_camera(
     mut commands: Commands,
+    state: Option<Res<EditorState>>,
     game: Query<&Patina, (With<Camera3d>, Without<EditorOnly>)>,
     editor: Query<(Entity, Option<&Patina>), (With<Camera3d>, With<EditorOnly>, Without<PatinaInternal>, Without<RenderInternal>, Without<PreviewCamera>)>,
 ) {
+    let limit = state.and_then(|state| crate::editor_quality::patina_limit(state.quality.effects));
     let source = game.iter().next();
     for (camera, current) in &editor {
         match (source, current) {
-            (Some(patina), None) => {
-                commands.entity(camera).insert(patina.clone());
+            (Some(patina), current) => {
+                let quality = limit.map_or(patina.quality, |limit| patina.quality.min(limit));
+                if current.is_none_or(|current| current.quality != quality) {
+                    commands.entity(camera).insert(Patina { quality, ..patina.clone() });
+                }
             }
             (None, Some(_)) => {
                 commands.entity(camera).remove::<Patina>();
@@ -322,10 +327,22 @@ fn patina_on_editor_camera(
 /// sue e segue le globali come il gioco.
 fn settings_on_editor_camera(
     mut commands: Commands,
+    state: Option<Res<EditorState>>,
+    global: Query<(Entity, &RenderSettings), Without<Camera>>,
     game: Query<(&Camera, &RenderSettings), (With<Camera3d>, Without<EditorOnly>)>,
     editor: Query<(Entity, Option<&RenderSettings>), (With<Camera3d>, With<EditorOnly>, Without<PatinaInternal>, Without<RenderInternal>, Without<PreviewCamera>)>,
 ) {
     let source = game.iter().filter(|(camera, _)| camera.is_active).chain(game.iter()).map(|(_, s)| s).next();
+    // Con una qualità o un modo di vista suoi, la camera dell'editor ha sempre
+    // una copia sua, anche quando la scena usa le impostazioni globali.
+    let own = state.map(|state| (state.quality, state.view_mode)).filter(|(quality, mode)| !crate::editor_quality::untouched(quality, *mode));
+    let adjusted = own.and_then(|(quality, mode)| {
+        let scene = source.or_else(|| global.iter().min_by_key(|(entity, _)| *entity).map(|(_, settings)| settings))?;
+        let mut settings = scene.clone();
+        crate::editor_quality::adjust(&mut settings, &quality, mode);
+        Some(settings)
+    });
+    let source = adjusted.as_ref().or(source);
     for (camera, current) in &editor {
         match (source, current) {
             (Some(settings), current) if current != Some(settings) => {

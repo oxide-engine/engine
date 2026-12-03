@@ -20,6 +20,8 @@ pub mod profiler;
 pub mod material;
 #[cfg(feature = "render")]
 pub mod render;
+#[cfg(feature = "render")]
+mod editor_quality;
 pub mod scene;
 
 use bevy::app::PluginGroupBuilder;

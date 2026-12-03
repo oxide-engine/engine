@@ -718,8 +718,10 @@ fn material_fragment(in: MaterialVertexOutput) -> GBuffer {
     let raw_ddy = uv0 * by.x + uv1 * by.y + uv2 * by.z - raw_uv;
     let uv_matrix = mat2x2<f32>(material.uv_x, material.uv_y);
     let uv = uv_matrix * raw_uv + material.uv_offset;
-    let ddx = uv_matrix * raw_ddx;
-    let ddy = uv_matrix * raw_ddy;
+    // Texture più leggere nella vista dell'editor (`MipBias` positivo).
+    let blur = exp2(max(view.mip_bias, 0.0));
+    let ddx = uv_matrix * raw_ddx * blur;
+    let ddy = uv_matrix * raw_ddy * blur;
 
     var base_color = material.base_color;
     if (material.flags & MATERIAL_BASE_TEXTURE) != 0u {

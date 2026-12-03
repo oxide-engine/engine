@@ -50,6 +50,8 @@ pub mod methods {
     pub const GIZMO_SET_SNAP: &str = "oxide.gizmo.set_snap";
     /// Parametri: [`super::ViewMode`].
     pub const VIEW_SET_MODE: &str = "oxide.view.set_mode";
+    /// Parametri: [`super::ViewQuality`]. Come si disegna la vista dell'editor.
+    pub const VIEW_QUALITY: &str = "oxide.view.quality";
     /// Parametri: [`super::ShowFlags`]. Aiuti visivi dell'editor nel viewport.
     pub const VIEW_SET_SHOW: &str = "oxide.view.set_show";
     /// Nessun parametro. Risponde con [`super::Stats`].
@@ -90,6 +92,68 @@ pub struct CameraPose {
     pub translation: [f32; 3],
     /// Quaternione xyzw.
     pub rotation: [f32; 4],
+}
+
+/// Antialiasing della vista dell'editor.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ViewAntiAliasing {
+    /// Quello della scena: la vista somiglia al gioco.
+    #[default]
+    Scene,
+    Off,
+    Fxaa,
+    Smaa,
+    Taa,
+}
+
+/// Quanto la vista dell'editor rinuncia rispetto alla scena.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum QualityLevel {
+    Low,
+    Medium,
+    /// Come nel gioco.
+    #[default]
+    High,
+}
+
+/// Come si disegna la vista dell'editor, per lavorare più fluidi: non cambia
+/// la scena, e durante il Play si vede il gioco com'è.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ViewQuality {
+    pub anti_aliasing: ViewAntiAliasing,
+    pub textures: QualityLevel,
+    pub shadows: QualityLevel,
+    /// Illuminazione globale, riflessioni, occlusione ambientale, nebbia volumetrica.
+    pub effects: QualityLevel,
+    /// Risoluzione interna, in percentuale per lato.
+    pub resolution: u32,
+}
+
+impl ViewQuality {
+    pub const RESOLUTIONS: [u32; 3] = [50, 75, 100];
+
+    /// Una risoluzione non prevista torna al 100%.
+    pub fn sanitized(mut self) -> Self {
+        if !Self::RESOLUTIONS.contains(&self.resolution) {
+            self.resolution = 100;
+        }
+        self
+    }
+}
+
+impl Default for ViewQuality {
+    fn default() -> Self {
+        Self {
+            anti_aliasing: ViewAntiAliasing::default(),
+            textures: QualityLevel::default(),
+            shadows: QualityLevel::default(),
+            effects: QualityLevel::default(),
+            resolution: 100,
+        }
+    }
 }
 
 /// Velocità della camera dell'editor, in metri al secondo.

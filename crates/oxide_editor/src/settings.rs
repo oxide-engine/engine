@@ -5,7 +5,7 @@
 use crate::i18n;
 use gpui::{App, Global, TextRenderingMode, px};
 use gpui_component::Theme;
-use oxide_protocol::editing::CameraSpeed;
+use oxide_protocol::editing::{CameraSpeed, ViewQuality};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -92,6 +92,8 @@ pub struct Settings {
     pub game_tracy: bool,
     /// Velocità della camera del viewport, in metri al secondo.
     pub camera_speed: f32,
+    /// Come si disegna il viewport: antialiasing, qualità e risoluzione.
+    pub view_quality: ViewQuality,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -140,6 +142,7 @@ impl Default for Settings {
             game_build: oxide_project::BuildConfiguration::default(),
             game_tracy: false,
             camera_speed: CameraSpeed::DEFAULT,
+            view_quality: ViewQuality::default(),
         }
     }
 }
@@ -157,6 +160,7 @@ impl Settings {
         // I limiti in pixel li applica il cassetto, che conosce la finestra.
         self.output_drawer_height = self.output_drawer_height.clamp(0.05, crate::workspace::drawer::MAX_FRACTION);
         self.camera_speed = CameraSpeed::clamp(self.camera_speed);
+        self.view_quality = self.view_quality.sanitized();
         self
     }
 

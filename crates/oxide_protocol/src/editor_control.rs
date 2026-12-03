@@ -55,7 +55,7 @@ use std::path::PathBuf;
 ///   pannello `profiler`.
 /// - 15: `viewport.show` (collider, navmesh, griglia, gizmo); packaging del
 ///   progetto (`project.package`, `project.package_status`).
-/// - 16: `viewport.camera_speed`.
+/// - 16: `viewport.camera_speed`, `viewport.quality`.
 pub const CONTROL_VERSION: u32 = 16;
 
 /// Variabile d'ambiente con cui si fissa la porta del server di controllo.
@@ -195,6 +195,10 @@ pub mod methods {
     pub const VIEWPORT_SHOW: &str = "viewport.show";
     /// `{ "speed": m/s }`: la velocità della camera. Senza parametri la legge.
     pub const VIEWPORT_CAMERA_SPEED: &str = "viewport.camera_speed";
+    /// `{ "anti_aliasing"?, "textures"?, "shadows"?, "effects"?, "resolution"? }`:
+    /// come si disegna il viewport (`oxide_protocol::editing::ViewQuality`).
+    /// Senza parametri lo legge.
+    pub const VIEWPORT_QUALITY: &str = "viewport.quality";
     /// Nessun parametro: FPS, tempo di frame, entità.
     pub const VIEWPORT_STATS: &str = "viewport.stats";
     /// Nessun parametro: camere, impostazioni globali, luci, probe, decal,
@@ -496,6 +500,7 @@ pub mod methods {
         (PROJECT_PACKAGE, r#"{ "path"?: <folder>, "configuration"?: "shipping" | "development", "zip"?: bool }"#),
         (PROJECT_PACKAGE_STATUS, "{}"),
         (VIEWPORT_CAMERA_SPEED, r#"{ "speed"?: m/s }"#),
+        (VIEWPORT_QUALITY, r#"{ "anti_aliasing"?: "scene" | "off" | "fxaa" | "smaa" | "taa", "textures"?, "shadows"?, "effects"?: "low" | "medium" | "high", "resolution"?: 50 | 75 | 100 }"#),
         (VIEWPORT_SHOW, r#"{ "colliders"?: bool, "navmesh"?: bool, "grid"?: bool, "gizmos"?: bool, "skeletons"?: bool }"#),
         (VIEWPORT_STATS, "{}"),
         (VIEWPORT_VIEW_MODES, "{}"),
