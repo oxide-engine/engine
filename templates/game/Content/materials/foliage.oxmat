@@ -1,0 +1,415 @@
+(
+    version: 1,
+    kind: Material,
+    settings: (
+        blend: Masked,
+        shading: Lit,
+        two_sided: true,
+        opacity_mask_threshold: 0.4,
+    ),
+    nodes: [(
+        id: 1,
+        kind: "material_output",
+        pos: (380.0, -40.0),
+        inputs: {
+            "roughness": Float(0.6),
+            "specular": Float(0.35),
+        },
+    ), (
+        id: 2,
+        kind: "tex_coord",
+        pos: (-1500.0, -120.0),
+        props: {
+            "channel": Text("UV 0"),
+        },
+    ), (
+        id: 3,
+        kind: "subtract",
+        pos: (-1240.0, -120.0),
+        inputs: {
+            "b": Vec2((0.5, 0.5)),
+        },
+    ), (
+        id: 4,
+        kind: "multiply",
+        pos: (-980.0, -120.0),
+        inputs: {
+            "b": Vec2((2.9, 1.9)),
+        },
+    ), (
+        id: 5,
+        kind: "length",
+        pos: (-720.0, -120.0),
+    ), (
+        id: 6,
+        kind: "one_minus",
+        pos: (-460.0, -120.0),
+    ), (
+        id: 7,
+        kind: "noise_gradient",
+        pos: (-980.0, 60.0),
+        inputs: {
+            "scale": Float(14.0),
+        },
+    ), (
+        id: 8,
+        kind: "subtract",
+        pos: (-720.0, 60.0),
+        inputs: {
+            "b": Float(0.5),
+        },
+    ), (
+        id: 9,
+        kind: "multiply",
+        pos: (-460.0, 60.0),
+        inputs: {
+            "b": Float(0.45),
+        },
+    ), (
+        id: 10,
+        kind: "add",
+        pos: (-200.0, -60.0),
+    ), (
+        id: 11,
+        kind: "texture_parameter",
+        pos: (-720.0, 280.0),
+        props: {
+            "default": Texture(""),
+            "group": Text("Leaf"),
+            "name": Text("Leaf Texture"),
+        },
+    ), (
+        id: 12,
+        kind: "texture_sample",
+        pos: (-460.0, 280.0),
+        props: {
+            "texture": Texture(""),
+            "wrap": Text("Repeat"),
+        },
+    ), (
+        id: 13,
+        kind: "static_switch_parameter",
+        pos: (60.0, 120.0),
+        props: {
+            "default": Bool(false),
+            "group": Text("Leaf"),
+            "name": Text("Use Texture"),
+        },
+    ), (
+        id: 14,
+        kind: "color_parameter",
+        pos: (-460.0, -520.0),
+        props: {
+            "default": Color((0.16, 0.42, 0.09, 1.0)),
+            "group": Text("Leaf"),
+            "name": Text("Leaf Color"),
+        },
+    ), (
+        id: 15,
+        kind: "noise_value",
+        pos: (-460.0, -340.0),
+        inputs: {
+            "scale": Float(1.7),
+        },
+    ), (
+        id: 16,
+        kind: "lerp",
+        pos: (-200.0, -360.0),
+        inputs: {
+            "a": Float(0.65),
+            "b": Float(1.2),
+        },
+    ), (
+        id: 17,
+        kind: "multiply",
+        pos: (60.0, -440.0),
+    ), (
+        id: 18,
+        kind: "tex_coord",
+        pos: (-1240.0, 560.0),
+        props: {
+            "channel": Text("UV 0"),
+        },
+    ), (
+        id: 19,
+        kind: "split",
+        pos: (-980.0, 560.0),
+    ), (
+        id: 20,
+        kind: "one_minus",
+        pos: (-720.0, 600.0),
+    ), (
+        id: 21,
+        kind: "vector3_parameter",
+        pos: (-720.0, 760.0),
+        props: {
+            "default": Vec3((1.0, 0.0, 0.3)),
+            "group": Text("Wind"),
+            "name": Text("Wind Direction"),
+        },
+    ), (
+        id: 22,
+        kind: "scalar_parameter",
+        pos: (-720.0, 920.0),
+        props: {
+            "default": Float(0.09),
+            "group": Text("Wind"),
+            "max": Float(1.0),
+            "min": Float(0.0),
+            "name": Text("Wind Strength"),
+        },
+    ), (
+        id: 23,
+        kind: "scalar_parameter",
+        pos: (-720.0, 1080.0),
+        props: {
+            "default": Float(1.8),
+            "group": Text("Wind"),
+            "max": Float(8.0),
+            "min": Float(0.0),
+            "name": Text("Wind Speed"),
+        },
+    ), (
+        id: 24,
+        kind: "simple_wind",
+        pos: (-360.0, 700.0),
+    )],
+    links: [(
+        from: (
+            node: 2,
+            pin: "uv",
+        ),
+        to: (
+            node: 3,
+            pin: "a",
+        ),
+    ), (
+        from: (
+            node: 3,
+            pin: "out",
+        ),
+        to: (
+            node: 4,
+            pin: "a",
+        ),
+    ), (
+        from: (
+            node: 4,
+            pin: "out",
+        ),
+        to: (
+            node: 5,
+            pin: "value",
+        ),
+    ), (
+        from: (
+            node: 5,
+            pin: "out",
+        ),
+        to: (
+            node: 6,
+            pin: "value",
+        ),
+    ), (
+        from: (
+            node: 2,
+            pin: "uv",
+        ),
+        to: (
+            node: 7,
+            pin: "position",
+        ),
+    ), (
+        from: (
+            node: 7,
+            pin: "out",
+        ),
+        to: (
+            node: 8,
+            pin: "a",
+        ),
+    ), (
+        from: (
+            node: 8,
+            pin: "out",
+        ),
+        to: (
+            node: 9,
+            pin: "a",
+        ),
+    ), (
+        from: (
+            node: 6,
+            pin: "out",
+        ),
+        to: (
+            node: 10,
+            pin: "a",
+        ),
+    ), (
+        from: (
+            node: 9,
+            pin: "out",
+        ),
+        to: (
+            node: 10,
+            pin: "b",
+        ),
+    ), (
+        from: (
+            node: 11,
+            pin: "texture",
+        ),
+        to: (
+            node: 12,
+            pin: "texture",
+        ),
+    ), (
+        from: (
+            node: 12,
+            pin: "a",
+        ),
+        to: (
+            node: 13,
+            pin: "true",
+        ),
+    ), (
+        from: (
+            node: 10,
+            pin: "out",
+        ),
+        to: (
+            node: 13,
+            pin: "false",
+        ),
+    ), (
+        from: (
+            node: 13,
+            pin: "out",
+        ),
+        to: (
+            node: 1,
+            pin: "opacity_mask",
+        ),
+    ), (
+        from: (
+            node: 15,
+            pin: "out",
+        ),
+        to: (
+            node: 16,
+            pin: "alpha",
+        ),
+    ), (
+        from: (
+            node: 14,
+            pin: "rgb",
+        ),
+        to: (
+            node: 17,
+            pin: "a",
+        ),
+    ), (
+        from: (
+            node: 16,
+            pin: "out",
+        ),
+        to: (
+            node: 17,
+            pin: "b",
+        ),
+    ), (
+        from: (
+            node: 17,
+            pin: "out",
+        ),
+        to: (
+            node: 1,
+            pin: "base_color",
+        ),
+    ), (
+        from: (
+            node: 18,
+            pin: "uv",
+        ),
+        to: (
+            node: 19,
+            pin: "value",
+        ),
+    ), (
+        from: (
+            node: 19,
+            pin: "y",
+        ),
+        to: (
+            node: 20,
+            pin: "value",
+        ),
+    ), (
+        from: (
+            node: 21,
+            pin: "out",
+        ),
+        to: (
+            node: 24,
+            pin: "direction",
+        ),
+    ), (
+        from: (
+            node: 22,
+            pin: "out",
+        ),
+        to: (
+            node: 24,
+            pin: "strength",
+        ),
+    ), (
+        from: (
+            node: 23,
+            pin: "out",
+        ),
+        to: (
+            node: 24,
+            pin: "speed",
+        ),
+    ), (
+        from: (
+            node: 20,
+            pin: "out",
+        ),
+        to: (
+            node: 24,
+            pin: "mask",
+        ),
+    ), (
+        from: (
+            node: 24,
+            pin: "offset",
+        ),
+        to: (
+            node: 1,
+            pin: "world_position_offset",
+        ),
+    )],
+    comments: [(
+        id: 25,
+        title: "Leaf shape (opacity mask)",
+        pos: (-1540.0, -180.0),
+        size: (1820.0, 660.0),
+        color: (0.25, 0.5, 0.2),
+    ), (
+        id: 26,
+        title: "Color",
+        pos: (-500.0, -580.0),
+        size: (800.0, 380.0),
+        color: (0.4, 0.5, 0.15),
+    ), (
+        id: 27,
+        title: "Wind (world position offset)",
+        pos: (-1280.0, 500.0),
+        size: (1180.0, 740.0),
+        color: (0.2, 0.4, 0.6),
+    )],
+    description: "Masked two-sided foliage that sways in the wind.",
+    next_id: 28,
+)

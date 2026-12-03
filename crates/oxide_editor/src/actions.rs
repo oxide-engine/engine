@@ -61,6 +61,10 @@ actions!(
         ViewLit,
         ViewUnlit,
         ViewWireframe,
+        GraphAddNode,
+        GraphFrame,
+        GraphComment,
+        GraphNodePreview,
     ]
 );
 
@@ -136,6 +140,12 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("window.command_palette", "Command Palette", "Window", Some("ctrl-p"), CommandPalette),
     command!("window.output_log", "Output Log", "Window", Some("ctrl-space"), ToggleOutputLog),
     command!("window.reset_layout", "Reset Layout", "Window", None, ResetLayout),
+    // Editor dei materiali a grafo: valgono con il grafo a fuoco. Lì Undo,
+    // Redo, Copy, Paste, Duplicate, Delete, Select All e Save agiscono sul grafo.
+    command!("graph.add_node", "Material Graph: Add Node", "Material Graph", Some("tab"), GraphAddNode),
+    command!("graph.frame", "Material Graph: Frame Selection", "Material Graph", Some("f"), GraphFrame),
+    command!("graph.comment", "Material Graph: Add Comment", "Material Graph", Some("c"), GraphComment),
+    command!("graph.node_preview", "Material Graph: Toggle Node Preview", "Material Graph", Some("p"), GraphNodePreview),
 ];
 
 pub fn find(id: &str) -> Option<&'static CommandDef> {

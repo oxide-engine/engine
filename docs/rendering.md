@@ -67,6 +67,8 @@ I gizmo e la griglia dell'editor stanno sul render layer 31 (`oxide_remote::edit
 
 ## Materiali custom (`ShaderMaterial`)
 
+Per i materiali disegnati come grafo di nodi (`.oxmat`, con parametri, istanze e anteprima nell'editor) vedi [material-graph.md](material-graph.md). `ShaderMaterial` resta per chi vuole scrivere lo shader a mano.
+
 Uno shader WESL o WGSL del Content che estende `StandardMaterial` (`crates/oxide_render/src/materials.rs`).
 
 - Il componente `ShaderMaterial` va su un'entità con `Mesh3d`. Contiene:

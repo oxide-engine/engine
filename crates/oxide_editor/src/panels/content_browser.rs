@@ -154,10 +154,28 @@ impl ContentBrowserPanel {
                 })
                 .when(!has_project || busy.is_some(), |this| this.opacity(0.5))
             })
+            .children([
+                ("content-new-material", "+ Material", crate::material::NewAsset::Material),
+                ("content-new-instance", "+ Instance", crate::material::NewAsset::Instance),
+                ("content-new-function", "+ Function", crate::material::NewAsset::Function),
+            ]
+            .map(|(id, label, what)| {
+                // Nuovo materiale a grafo, istanza (dal materiale selezionato) o funzione, nella cartella corrente.
+                ui::tool_button(id, tr(label), false, move |_, _, cx| {
+                    if let Err(error) = crate::material::create(what, cx) {
+                        crate::session::Session::global(cx).update(cx, |session, cx| {
+                            session.log.editor(crate::log::Level::Warn, error);
+                            cx.notify();
+                        });
+                    }
+                })
+                .when(!has_project, |this| this.opacity(0.5))
+            }))
             .child(div().w(px(220.)).child(Input::new(search).xsmall()))
             .child(filter_button("filter-all", "All", None))
             .child(filter_button("filter-scene", "Scenes", Some(AssetKind::Scene)))
             .child(filter_button("filter-gltf", "glTF", Some(AssetKind::Gltf)))
+            .child(filter_button("filter-material", "Materials", Some(AssetKind::Material)))
             .child(filter_button("filter-texture", "Textures", Some(AssetKind::Texture)))
             .child(filter_button("filter-hdr", "HDR", Some(AssetKind::HdrTexture)))
             .child(filter_button("filter-shader", "Shaders", Some(AssetKind::Shader)))
@@ -475,6 +493,9 @@ pub fn kind_color(kind: AssetKind) -> u32 {
         AssetKind::AnimGraph => 0x4fc3a1,
         AssetKind::Effect => 0xe0a03f,
         AssetKind::Scene => crate::icons::SCENE_COLOR,
+        AssetKind::Material => 0x5fc98f,
+        AssetKind::MaterialInstance => 0x8fd6b0,
+        AssetKind::MaterialFunction => 0x4fb3bf,
         AssetKind::Ui => 0x4fc1c9,
         AssetKind::UiTheme => 0x7fb7d4,
         AssetKind::Locale => 0xa0b46a,
@@ -495,6 +516,9 @@ pub fn kind_icon_name(kind: AssetKind) -> &'static str {
         AssetKind::AnimGraph => "animation",
         AssetKind::Effect => "particles",
         AssetKind::Scene => "scene",
+        AssetKind::Material => "material",
+        AssetKind::MaterialInstance => "material-instance",
+        AssetKind::MaterialFunction => "material-function",
         AssetKind::Ui => "ui",
         AssetKind::UiTheme => "appearance",
         AssetKind::Locale => "language",

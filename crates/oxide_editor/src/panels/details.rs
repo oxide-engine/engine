@@ -692,6 +692,14 @@ impl Render for DetailsPanel {
                     _ => 2,
                 };
                 values.sort_by(|a, b| rank(&a.0).cmp(&rank(&b.0)).then_with(|| short(&a.0).cmp(short(&b.0))));
+                // Le mesh hanno la riga del materiale a grafo (assegnazione per trascinamento).
+                if !pinned && has_mesh(&values, &components.unreadable) {
+                    let current = values
+                        .iter()
+                        .find(|(name, _)| name == oxide_protocol::material::GRAPH_MATERIAL)
+                        .and_then(|(_, value)| value.get("material").and_then(Value::as_str).map(str::to_owned));
+                    body = body.child(material_row(entity, current));
+                }
                 for (component, value) in values {
                     body = body.child(self.render_component(entity, &component, &value, &schema, window, cx));
                 }
@@ -956,6 +964,78 @@ impl DetailsPanel {
     }
 }
 
+/// La riga "Material" delle entità con una mesh: mostra il materiale a grafo
+/// assegnato, ne accetta uno trascinato dal Content Browser, lo apre o lo toglie.
+fn material_row(entity: u64, current: Option<String>) -> AnyElement {
+    use super::content_browser::DraggedAsset;
+    use oxide_project::AssetKind;
+    let label = match &current {
+        Some(path) if !path.is_empty() => path.clone(),
+        _ => tr("none: drop a material here").to_string(),
+    };
+    let assigned = current.clone().filter(|path| !path.is_empty());
+    let mut row = div()
+        .id(("details-material", entity as usize))
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_2()
+        .py_1()
+        .border_b_1()
+        .border_color(rgb(ui::BORDER))
+        .child(crate::icons::icon("material", 0x5fc98f, 14.))
+        .child(div().w(px(70.)).flex_none().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("Material")))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .px_2()
+                .py(px(2.))
+                .rounded(px(3.))
+                .bg(rgb(ui::INPUT_BG))
+                .border_1()
+                .border_color(rgb(0x3a3a3a))
+                .text_xs()
+                .text_color(rgb(if assigned.is_some() { ui::TEXT } else { ui::TEXT_DIM }))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .child(label),
+        )
+        .drag_over::<DraggedAsset>(|style, _, _, _| style.bg(ui::with_alpha(ui::ACCENT, 0.25)))
+        .on_drop(move |asset: &DraggedAsset, _, cx| {
+            let path = asset.path.clone();
+            let is_material = matches!(asset.kind, AssetKind::Material | AssetKind::MaterialInstance);
+            Session::global(cx).update(cx, |session, cx| {
+                if is_material {
+                    session.assign_material(entity, path, cx);
+                } else {
+                    session.log.editor(crate::log::Level::Warn, trf("{path} is not a material", &[("path", &path)]));
+                    cx.notify();
+                }
+            });
+        });
+    if let Some(path) = assigned {
+        let open = path.clone();
+        row = row
+            .child(ui::tool_button(("details-material-open", entity as usize), tr("Open"), false, move |_, _, cx| {
+                let path = open.clone();
+                crate::workspace::Workspace::global(cx).update(cx, |workspace, cx| {
+                    workspace.open_asset_document(path, cx);
+                });
+            }))
+            .child(ui::tool_button(("details-material-clear", entity as usize), tr("Clear"), false, move |_, _, cx| {
+                Session::global(cx).update(cx, |session, cx| session.remove_component(entity, oxide_protocol::material::GRAPH_MATERIAL.to_owned(), cx));
+            }));
+    }
+    row.into_any_element()
+}
+
+/// `true` se fra i componenti c'è una mesh (anche non leggibile via BRP).
+fn has_mesh(readable: &[(String, Value)], unreadable: &[(String, String)]) -> bool {
+    let is_mesh = |name: &str| name.ends_with("::Mesh3d") || name.ends_with("::Shape") || name == oxide_protocol::material::GRAPH_MATERIAL;
+    readable.iter().any(|(name, _)| is_mesh(name)) || unreadable.iter().any(|(name, _)| is_mesh(name))
+}
+
 fn empty_message(text: SharedString) -> impl IntoElement {
     div().p_3().text_sm().text_color(rgb(ui::TEXT_DIM)).child(text)
 }
@@ -963,6 +1043,14 @@ fn empty_message(text: SharedString) -> impl IntoElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn meshes_get_the_material_row() {
+        let shape = vec![("oxide_runtime::primitives::Shape".to_owned(), json!({}))];
+        assert!(has_mesh(&shape, &[]));
+        assert!(has_mesh(&[], &[("bevy_mesh::components::Mesh3d".to_owned(), "no serialize".to_owned())]));
+        assert!(!has_mesh(&[("bevy_light::point_light::PointLight".to_owned(), json!({}))], &[]));
+    }
 
     #[test]
     fn short_names() {

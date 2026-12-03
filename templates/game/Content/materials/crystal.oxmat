@@ -1,0 +1,97 @@
+(
+    version: 1,
+    kind: Material,
+    settings: (
+        blend: Opaque,
+        shading: Lit,
+        two_sided: false,
+        opacity_mask_threshold: 0.333,
+    ),
+    nodes: [(
+        id: 1,
+        kind: "material_output",
+        pos: (0.0, 0.0),
+        inputs: {
+            "metallic": Float(0.2),
+            "roughness": Float(0.12),
+        },
+    ), (
+        id: 2,
+        kind: "color_parameter",
+        pos: (-700.0, -60.0),
+        props: {
+            "default": Color((0.25, 0.65, 1.0, 1.0)),
+            "group": Text("Glow"),
+            "name": Text("Rim Color"),
+        },
+    ), (
+        id: 3,
+        kind: "scalar_parameter",
+        pos: (-700.0, 120.0),
+        props: {
+            "default": Float(2.5),
+            "group": Text("Glow"),
+            "max": Float(8.0),
+            "min": Float(0.0),
+            "name": Text("Rim Power"),
+        },
+    ), (
+        id: 4,
+        kind: "function_call",
+        pos: (-400.0, 0.0),
+        props: {
+            "function": Text("materials/functions/rim_glow.oxmatfn"),
+        },
+        inputs: {
+            "Intensity": Float(3.0),
+        },
+    ), (
+        id: 5,
+        kind: "color_parameter",
+        pos: (-400.0, -240.0),
+        props: {
+            "default": Color((0.03, 0.06, 0.14, 1.0)),
+            "group": Text("Surface"),
+            "name": Text("Body Color"),
+        },
+    )],
+    links: [(
+        from: (
+            node: 2,
+            pin: "rgb",
+        ),
+        to: (
+            node: 4,
+            pin: "Color",
+        ),
+    ), (
+        from: (
+            node: 3,
+            pin: "out",
+        ),
+        to: (
+            node: 4,
+            pin: "Power",
+        ),
+    ), (
+        from: (
+            node: 5,
+            pin: "rgb",
+        ),
+        to: (
+            node: 1,
+            pin: "base_color",
+        ),
+    ), (
+        from: (
+            node: 4,
+            pin: "Glow",
+        ),
+        to: (
+            node: 1,
+            pin: "emissive",
+        ),
+    )],
+    description: "Dark glossy crystal with a glowing rim, built on the Rim Glow material function.",
+    next_id: 6,
+)

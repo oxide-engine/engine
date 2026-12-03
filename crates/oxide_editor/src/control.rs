@@ -199,6 +199,10 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
     if let Some(step) = crate::control_assets::dispatch(method, &params, cx) {
         return step;
     }
+    // I materiali a grafo: il grafo aperto si legge e si modifica da qui.
+    if let Some(result) = crate::control_material::dispatch(method, &params, cx) {
+        return result.map(Step::Done);
+    }
     if let Some(step) = crate::control_ui::dispatch(method, &params, cx) {
         return step;
     }

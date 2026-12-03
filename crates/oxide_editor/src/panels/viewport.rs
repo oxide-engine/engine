@@ -270,6 +270,14 @@ impl Render for ViewportPanel {
                         let path = asset.path.clone();
                         // I glTF diventano istanze, i suoni Audio Emitter.
                         let placeable = matches!(asset.kind, oxide_project::AssetKind::Gltf | oxide_project::AssetKind::Audio | oxide_project::AssetKind::Ui);
+                        // Un materiale a grafo va sulla mesh sotto il cursore.
+                        if matches!(asset.kind, oxide_project::AssetKind::Material | oxide_project::AssetKind::MaterialInstance) {
+                            match point {
+                                Some(point) => crate::material::assign_at(path, point, cx),
+                                None => {}
+                            }
+                            return;
+                        }
                         Session::global(cx).update(cx, |session, cx| {
                             if placeable {
                                 session.spawn_asset(path, point, None, cx);
