@@ -16,7 +16,7 @@ use crate::undo::{Command, Edit, Group, UndoLog};
 use crate::viewport::ViewportSync;
 use anyhow::{Context as _, Result};
 use gpui::{App, AppContext as _, Context, Entity, Global, SharedString};
-use oxide_protocol::editing::{EntityKind, SerializedEntities, Snap, SpawnEntities, Stats, ViewMode};
+use oxide_protocol::editing::{EntityKind, SerializedEntities, Snap, SpawnEntities, Stats, ViewMode, ViewQuality};
 use oxide_protocol::{EditorPoll, GizmoMode, PROTOCOL_VERSION, TransformData};
 use std::collections::HashMap;
 use serde_json::{Value, json};
@@ -554,6 +554,7 @@ impl Session {
                     this.view_mode = mode;
                 }
                 this.send_camera_speed(cx);
+                this.send_view_quality(cx);
                 this.state = GameState::Connected;
                 for item in [ShowItem::Grid, ShowItem::Colliders, ShowItem::Navmesh] {
                     // Griglia, gizmo e scheletri viaggiano insieme; gli altri partono spenti.
@@ -1537,6 +1538,18 @@ impl Session {
         self.view_mode = mode;
         self.run_brp("View Mode", cx, move |client| client.set_view_mode(mode), |_, _, _| {});
         cx.notify();
+    }
+
+    /// Come si disegna il viewport. È una preferenza: la scena non cambia.
+    pub fn set_view_quality(&mut self, quality: ViewQuality, cx: &mut Context<Self>) {
+        crate::settings::update(cx, |settings| settings.view_quality = quality);
+        self.send_view_quality(cx);
+        cx.notify();
+    }
+
+    fn send_view_quality(&mut self, cx: &mut Context<Self>) {
+        let quality = crate::settings::Settings::global(cx).view_quality;
+        self.run_brp("Viewport Quality", cx, move |client| client.set_view_quality(quality), |_, _, _| {});
     }
 
     /// La velocità scelta nella barra del viewport o via controllo remoto.

@@ -19,7 +19,7 @@ use std::rc::Rc;
 use gpui_component::dock::{BasePanel, TabGroup};
 use oxide_protocol::GizmoMode;
 use gpui_component::slider::{Slider, SliderEvent, SliderState};
-use oxide_protocol::editing::{CameraSpeed, Snap, ViewMode};
+use oxide_protocol::editing::{CameraSpeed, QualityLevel, Snap, ViewAntiAliasing, ViewMode, ViewQuality};
 
 pub struct ViewportPanel {
     focus: FocusHandle,
@@ -211,6 +211,7 @@ impl ViewportPanel {
             .child(show_menu(session.clone(), density))
             .child(stats_menu(session.clone(), density))
             .child(speed_control(session.clone(), &self.speed_slider, density, cx))
+            .child(quality_menu(session.clone(), cx))
             .when(density == Density::Overflow, |this| this.child(overflow_menu(session.clone())))
             .child(div().flex_1())
             .children(stats.filter(|_| density < if playing { Density::Icons } else { Density::Tight }).map(|stats| div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(stats)))
@@ -333,6 +334,9 @@ const EJECTED_COLOR: u32 = 0x4aa8ff;
 /// Spessore del bordo: la finestra del gioco si rimpicciolisce di tanto per
 /// lasciarlo vedere.
 const PLAYING_BORDER: f32 = 3.;
+
+/// Il bottone della qualità quando la risoluzione è ridotta.
+const REDUCED_COLOR: u32 = 0xe8c14a;
 
 /// Margine e bordo del popover attorno al suo contenuto.
 const POPOVER_PADDING: f32 = 14.;
@@ -581,6 +585,85 @@ fn speed_control(session: Entity<Session>, slider: &Entity<SliderState>, density
 
 fn speed_text(speed: f32) -> String {
     if speed < 10. { format!("{speed:.1}") } else { format!("{speed:.0}") }
+}
+
+/// Come si disegna il viewport: antialiasing, qualità e risoluzione. Con la
+/// risoluzione ridotta il bottone è giallo: l'immagine sgranata è una scelta.
+fn quality_menu(session: Entity<Session>, cx: &gpui::App) -> impl IntoElement {
+    use gpui_component::button::Button;
+    use gpui_component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
+    use gpui_component::Sizable;
+
+    const ANTI_ALIASING: [(&str, ViewAntiAliasing); 5] = [
+        ("As in Game", ViewAntiAliasing::Scene),
+        ("Off", ViewAntiAliasing::Off),
+        ("FXAA", ViewAntiAliasing::Fxaa),
+        ("SMAA", ViewAntiAliasing::Smaa),
+        ("TAA", ViewAntiAliasing::Taa),
+    ];
+    const LEVELS: [(&str, QualityLevel); 3] = [("High", QualityLevel::High), ("Medium", QualityLevel::Medium), ("Low", QualityLevel::Low)];
+    type LevelField = fn(&mut ViewQuality) -> &mut QualityLevel;
+    const GROUPS: [(&str, LevelField); 3] = [
+        ("Textures", |quality| &mut quality.textures),
+        ("Shadows", |quality| &mut quality.shadows),
+        ("Effects", |quality| &mut quality.effects),
+    ];
+
+    /// Una voce spuntata se è quella in vigore.
+    fn choice(menu: PopupMenu, label: SharedString, session: &Entity<Session>, current: ViewQuality, wanted: ViewQuality) -> PopupMenu {
+        let session = session.clone();
+        menu.item(
+            PopupMenuItem::new(label)
+                .checked(current == wanted)
+                .on_click(move |_, _, cx| session.update(cx, |session, cx| session.set_view_quality(wanted, cx))),
+        )
+    }
+
+    let resolution = crate::settings::Settings::global(cx).view_quality.resolution;
+    let reduced = resolution < 100;
+    let mut icon = crate::icons::component("view-quality");
+    if reduced {
+        icon = icon.text_color(rgb(REDUCED_COLOR));
+    }
+    Button::new("view-quality")
+        .icon(icon)
+        .when(reduced, |this| {
+            this.label(format!("{resolution}%"))
+                .text_color(rgb(REDUCED_COLOR))
+                .border_1()
+                .border_color(rgb(REDUCED_COLOR))
+        })
+        .xsmall()
+        .tooltip(tr("Viewport rendering: anti-aliasing, quality and resolution"))
+        .dropdown_menu(move |mut menu, window, cx| {
+            Workspace::note_dropdown(9, 360., window, cx);
+            let current = crate::settings::Settings::global(cx).view_quality;
+            {
+                let session = session.clone();
+                menu = menu.submenu(tr("Anti-Aliasing"), window, cx, move |mut menu, _, _| {
+                    for (label, wanted) in ANTI_ALIASING {
+                        menu = choice(menu, tr(label), &session, current, ViewQuality { anti_aliasing: wanted, ..current });
+                    }
+                    menu
+                });
+            }
+            for (label, field) in GROUPS {
+                let session = session.clone();
+                menu = menu.submenu(tr(label), window, cx, move |mut menu, _, _| {
+                    for (label, level) in LEVELS {
+                        let mut wanted = current;
+                        *field(&mut wanted) = level;
+                        menu = choice(menu, tr(label), &session, current, wanted);
+                    }
+                    menu
+                });
+            }
+            menu = menu.separator().label(tr("Resolution Scale"));
+            for percent in ViewQuality::RESOLUTIONS {
+                menu = choice(menu, format!("{percent}%").into(), &session, current, ViewQuality { resolution: percent, ..current });
+            }
+            menu
+        })
 }
 
 /// Un riquadro che sta sopra la finestra del gioco: il gioco lì si ritaglia.
