@@ -337,8 +337,9 @@ fn settings_on_editor_camera(
     // una copia sua, anche quando la scena usa le impostazioni globali.
     let own = state.map(|state| (state.quality, state.view_mode)).filter(|(quality, mode)| !crate::editor_quality::untouched(quality, *mode));
     let adjusted = own.and_then(|(quality, mode)| {
-        let scene = source.or_else(|| global.iter().min_by_key(|(entity, _)| *entity).map(|(_, settings)| settings))?;
-        let mut settings = scene.clone();
+        let scene = source.or_else(|| global.iter().min_by_key(|(entity, _)| *entity).map(|(_, settings)| settings)).cloned();
+        // Unlit toglie il tonemapping anche a una scena senza impostazioni.
+        let mut settings = scene.or_else(|| (mode == ViewMode::Unlit).then(RenderSettings::default))?;
         crate::editor_quality::adjust(&mut settings, &quality, mode);
         Some(settings)
     });
