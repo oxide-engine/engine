@@ -265,6 +265,8 @@ pub struct ProjectState {
     /// Testo di ricerca del Content Browser: con un testo si cerca anche
     /// nelle sottocartelle.
     pub search: String,
+    /// Un asset appena creato, da aprire quando l'import l'ha visto.
+    pub open_when_imported: Option<String>,
     /// Filtro per tipo del Content Browser.
     pub kind_filter: Option<AssetKind>,
     /// Cresce a ogni progetto aperto: i risultati di uno precedente si scartano.
@@ -301,6 +303,7 @@ impl ProjectState {
                 selected: None,
                 folder: String::new(),
                 search: String::new(),
+                open_when_imported: None,
                 kind_filter: None,
                 generation: 0,
             }
@@ -499,6 +502,9 @@ impl ProjectState {
         open.roles = Arc::new(outcome.roles);
         open.last_import = Some(summary);
         open.imported = true;
+        if let Some(path) = self.open_when_imported.take_if(|path| open.db.by_path(path).is_some()) {
+            cx.defer(move |cx| crate::asset_actions::open_asset(&path, cx));
+        }
         if let Some(selected) = &self.selected
             && open.db.by_path(selected).is_none()
         {

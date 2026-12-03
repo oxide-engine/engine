@@ -12,6 +12,7 @@
 //! ```
 
 mod actions;
+mod asset_actions;
 mod brp;
 mod audio_preview;
 mod cli;
@@ -20,6 +21,7 @@ mod control_assets;
 mod control_profiler;
 mod control_material;
 mod control_ui;
+mod create_asset;
 mod game_process;
 mod help;
 mod i18n;

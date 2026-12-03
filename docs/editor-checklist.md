@@ -34,6 +34,7 @@ Esito: ✅ funziona, 🔧 era rotto ed è corretto, ⚠️ funziona con un limit
 | File, Edit, Add, Window, Build, Help: voci, icone, scorciatoie, voci disattivate | ✅ | clic |
 | Esc chiude il menu aperto | 🔧 | clic |
 | Il menu copre il livello solo dov'è | 🔧 l'apertura oscurava il viewport per un istante | clic |
+| Menu e sottomenu sopra il gioco, senza regioni nere: File, Add, Window, Visualize, Show, Stats, destro nell'Outliner, elenco delle schede | 🔧 il gioco si ritagliava a misura stimata | clic |
 | Command Palette con un menu aperto | 🔧 il menu restava aperto | clic |
 | Editor Preferences, Keyboard Shortcuts, About | ✅ | clic |
 | Preferences: "Reset to Defaults" tiene progetti recenti e disposizione | 🔧 | clic |
@@ -63,6 +64,11 @@ Esito: ✅ funziona, 🔧 era rotto ed è corretto, ⚠️ funziona con un limit
 |---|---|---|
 | I 12 pannelli: mostra, stacca, riaggancia, chiudi, riapri | ✅ | API |
 | Output Log come cassetto e come pannello | ✅ | API |
+| Output Log: selettore Editor / Package, nel pannello e nel cassetto | ✅ nuovo | clic |
+| Output Log: una riga col nome del progetto a ogni apertura | ✅ nuovo | API e screenshot |
+| Avvisi in basso a destra, sopra il gioco e sopra il cassetto; chiusura, campanellina, attività in corso | ✅ nuovo | clic |
+| Avviso di compilazione fallita | ✅ nuovo | gioco con un errore, API |
+| Avvisi di salvataggio e di import falliti | ➖ scritti, guasto non provocato | |
 | Details: prima le cose da modificare, i dati calcolati in "Advanced" | 🔧 | screenshot |
 
 ## Asset
@@ -71,6 +77,11 @@ Esito: ✅ funziona, 🔧 era rotto ed è corretto, ⚠️ funziona con un limit
 |---|---|---|
 | Aprire e chiudere un asset di ogni tipo presente | ✅ sui tre progetti | API |
 | Materiale: nuovo, modifica, salva, assegna a una mesh, annulla, ripeti | ✅ | clic e API |
+| Create: ricerca, nome, cartella, materiale di partenza | ✅ nuovo | clic |
+| Create: livello, materiale, istanza, funzione, effetto, macchina a stati, interfaccia, tema, testi; si aprono tutti | ✅ nuovo | API e screenshot |
+| Destro su un asset: Rename aggiorna chi lo usa (il codice del gioco no: lo dice un avviso) | ✅ nuovo | clic |
+| Destro su un asset: Duplicate; Delete con l'elenco di chi lo usa, nel Cestino con il file di accompagnamento | ✅ nuovo | clic |
+| Destro su un asset: Open, Show in Explorer, Create Material Instance | ➖ voci viste, non premute | screenshot |
 | Istanza di un materiale | 🔧 senza un materiale selezionato il pulsante sembrava non fare nulla | clic |
 | Anteprima di un'istanza riaperta | 🔧 mostrava l'asset di prima | screenshot |
 | Particelle del livello nelle anteprime degli asset | 🔧 non compaiono più | screenshot |
@@ -82,6 +93,7 @@ Esito: ✅ funziona, 🔧 era rotto ed è corretto, ⚠️ funziona con un limit
 | Voce | Esito | Come |
 |---|---|---|
 | Package Project (Shipping, zip) di un progetto nuovo | ✅ zip di 32 MB, circa 18 minuti la prima volta | API |
+| Package: avviso con avanzamento, poi l'esito che resta finché non lo si chiude; log a parte con inizio e fine | ✅ nuovo, anche con un package fallito | clic e API |
 | Il gioco distribuito si avvia da solo, con menu, personaggio, materiali ed effetti | ✅ | avviato dalla cartella del pacchetto |
 
 ## Limiti noti

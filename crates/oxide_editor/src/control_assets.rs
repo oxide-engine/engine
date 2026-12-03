@@ -2,6 +2,7 @@
 //! dell'editor (mentre si vede il Project Browser): stato generale,
 //! catture, uscita, progetti (`project.*`) e Content Browser (`content.*`).
 
+use crate::asset_actions::{self, NewAsset};
 use crate::control::{Step, client, short_status};
 use crate::i18n::tr;
 use crate::project::{self, OpenProject, ProjectState};
@@ -86,6 +87,27 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
             Ok(Step::Done(json!("open")))
         }
 
+        methods::CONTENT_CREATE => (|| {
+            let kind = kind_param(params)?;
+            let what = NewAsset::ALL.into_iter().find(|what| Some(what.kind()) == kind).context("`kind`: this type cannot be created")?;
+            let folder = params.get("folder").and_then(Value::as_str).unwrap_or("").trim_matches('/').to_owned();
+            if !open_project(ProjectState::global(cx).read(cx).current.as_ref())?.folders().contains(&folder) {
+                anyhow::bail!("the folder `{folder}` does not exist");
+            }
+            let parent = params.get("parent").and_then(Value::as_str);
+            let path = asset_actions::create(what, &folder, str_param(params, "name")?, parent, cx)?;
+            Ok(Step::Done(json!({ "path": path })))
+        })(),
+        methods::CONTENT_DUPLICATE => (|| Ok(Step::Done(json!({ "path": asset_actions::duplicate(str_param(params, "path")?, cx)? }))))(),
+        methods::CONTENT_RENAME => {
+            (|| Ok(Step::Done(json!({ "path": asset_actions::rename(str_param(params, "path")?, str_param(params, "name")?, cx)? }))))()
+        }
+        methods::CONTENT_DELETE => (|| {
+            let path = str_param(params, "path")?;
+            let used_by = asset_actions::users(open_project(ProjectState::global(cx).read(cx).current.as_ref())?, path);
+            asset_actions::delete(path, cx)?;
+            Ok(Step::Done(json!({ "used_by": used_by })))
+        })(),
         methods::CONTENT_LIST => (|| {
             let folder = params.get("folder").and_then(Value::as_str).unwrap_or("").trim_matches('/').to_owned();
             let recursive = params.get("recursive").and_then(Value::as_bool).unwrap_or(false);
