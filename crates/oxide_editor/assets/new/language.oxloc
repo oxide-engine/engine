@@ -1,0 +1,8 @@
+// The game texts in one language: keys are the same in every language.
+(
+    language: "en",
+    name: "English",
+    strings: {
+        "game.title": "My Game",
+    },
+)

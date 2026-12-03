@@ -11,6 +11,8 @@ use gpui::{App, Bounds, Hitbox, HitboxBehavior, Pixels, Window, point, px, size}
 /// Passo della ricerca: più piccolo di qualunque menu.
 const STEP_X: f32 = 40.;
 const STEP_Y: f32 = 20.;
+/// Passo dove c'è già qualcosa sopra: più piccolo dello spazio fra due avvisi.
+const FINE_STEP_Y: f32 = 5.;
 /// Precisione dei bordi, in pixel logici.
 const PRECISION: f32 = 0.1;
 /// I separatori del dock sporgono di qualche pixel sul viewport: non contano.
@@ -64,7 +66,8 @@ fn covered_rects(area: [f32; 4], covered: &dyn Fn(f32, f32) -> bool) -> Vec<[f32
     let mut bands: Vec<(f32, Runs)> = vec![(top, row(&inner, inner[1], covered))];
     let mut y = inner[1];
     while y < inner[3] {
-        let next = (y + STEP_Y).min(inner[3]);
+        let covered_here = bands.last().is_some_and(|(_, runs)| !runs.is_empty());
+        let next = (y + if covered_here { FINE_STEP_Y } else { STEP_Y }).min(inner[3]);
         let runs = row(&inner, next, covered);
         split(&inner, y, next, runs, covered, &mut bands);
         y = next;

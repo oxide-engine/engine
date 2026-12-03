@@ -14,6 +14,7 @@ use crate::i18n::{tr, trf};
 use crate::log::Level;
 use crate::session::Session;
 use crate::thumbnails::Thumbnails;
+use crate::toasts::Toast;
 use anyhow::{Context as _, Result};
 use gpui::{App, AppContext as _, Context, Entity, Global};
 use notify::{EventKind, RecursiveMode, Watcher as _};
@@ -264,6 +265,8 @@ pub struct ProjectState {
     /// Testo di ricerca del Content Browser: con un testo si cerca anche
     /// nelle sottocartelle.
     pub search: String,
+    /// Un asset appena creato, da aprire quando l'import l'ha visto.
+    pub open_when_imported: Option<String>,
     /// Filtro per tipo del Content Browser.
     pub kind_filter: Option<AssetKind>,
     /// Cresce a ogni progetto aperto: i risultati di uno precedente si scartano.
@@ -300,6 +303,7 @@ impl ProjectState {
                 selected: None,
                 folder: String::new(),
                 search: String::new(),
+                open_when_imported: None,
                 kind_filter: None,
                 generation: 0,
             }
@@ -325,6 +329,12 @@ impl ProjectState {
         };
         let project = Project::discover(start)?;
         self.generation += 1;
+        // Da qui il log parla di questo progetto.
+        let name = project.config.project.name.clone();
+        Session::global(cx).update(cx, |session, cx| {
+            session.log.divider(Level::Info, name);
+            cx.notify();
+        });
         let game_dir = project.game_dir().map_err(|err| format!("{err:#}"));
         // Il database in cache si mostra subito; la scansione lo aggiorna.
         let db = AssetDatabase::load(&project);
@@ -420,7 +430,11 @@ impl ProjectState {
                         outcome.summary.seconds = started.elapsed().as_secs_f64();
                         this.apply_import(outcome, cx);
                     }
-                    Err(err) => log(Level::Error, trf("Import failed: {error}", &[("error", &format!("{err:#}"))]), cx),
+                    Err(err) => {
+                        let error = format!("{err:#}");
+                        log(Level::Error, trf("Import failed: {error}", &[("error", &error)]), cx);
+                        Toast::error(tr("Import failed")).text(error).show_log().show(cx);
+                    }
                 }
                 if let Some(next) = this.queued.take() {
                     this.request_import(next, cx);
@@ -441,6 +455,13 @@ impl ProjectState {
         }
         for warning in &summary.warnings {
             log(Level::Warn, warning.clone(), cx);
+        }
+        // Solo i problemi nuovi: gli altri ci sono già da quando si è aperto il progetto.
+        let known = open.last_import.as_ref().map(|last| last.warnings.as_slice()).unwrap_or_default();
+        let fresh: Vec<&str> = summary.warnings.iter().filter(|warning| !known.contains(warning)).map(String::as_str).collect();
+        if !first && !fresh.is_empty() {
+            let title = if fresh.len() == 1 { tr("An asset was not imported correctly") } else { tr("Some assets were not imported correctly") };
+            Toast::warning(title).text(fresh.join("\n")).show_log().show(cx);
         }
         for (path, merge) in &summary.lights_merged {
             if !open.last_import.as_ref().is_some_and(|last| last.lights_merged.iter().any(|(p, m)| p == path && m == merge)) {
@@ -481,6 +502,9 @@ impl ProjectState {
         open.roles = Arc::new(outcome.roles);
         open.last_import = Some(summary);
         open.imported = true;
+        if let Some(path) = self.open_when_imported.take_if(|path| open.db.by_path(path).is_some()) {
+            cx.defer(move |cx| crate::asset_actions::open_asset(&path, cx));
+        }
         if let Some(selected) = &self.selected
             && open.db.by_path(selected).is_none()
         {

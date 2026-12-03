@@ -2,13 +2,15 @@
 //! (`oxide_build`), come `oxide package` da riga di comando.
 //!
 //! La finestra sceglie cartella, configurazione e zip; il lavoro gira in un
-//! thread a parte e i suoi passi finiscono nell'Output Log. Chiudere la
-//! finestra non lo ferma: riaprendola si ritrova l'avanzamento.
+//! thread a parte. L'avanzamento è in un avviso (e nella finestra, se la si
+//! riapre), il log completo nell'Output Log, sotto Package.
 
 use crate::i18n::{tr, trf};
-use crate::log::Level;
+use crate::log::{Level, LogBuffer};
+use crate::panels::{LogView, OutputLogPanel};
 use crate::project::ProjectState;
 use crate::session::Session;
+use crate::toasts::{Toast, ToastId};
 use crate::ui;
 use crate::workspace::titlebar;
 use anyhow::{Context as _, Result, bail};
@@ -17,6 +19,7 @@ use gpui::{
     WindowBounds, WindowHandle, WindowOptions, div, prelude::*, px, rgb, size,
 };
 use gpui_component::Root;
+use oxide_build::package::cargo::CargoOutput;
 use oxide_build::package::{PackageOptions, package};
 use oxide_import::{ImportOptions, OxpakPackager};
 use serde_json::{Value, json};
@@ -67,15 +70,14 @@ pub struct Request {
 #[derive(Debug, Clone)]
 enum Status {
     Idle,
-    Running { step: String, since: Instant },
+    Running { step: SharedString, fraction: f32, since: Instant },
     Done { dist_dir: PathBuf, summary: String },
     Failed(String),
 }
 
 enum Message {
     Step(String),
-    /// Avanzamento di cargo: aggiorna la finestra, non riempie il log.
-    Compiling(String),
+    Cargo(CargoOutput),
     Diagnostic(String),
     Done(Result<(PathBuf, String)>),
 }
@@ -83,6 +85,28 @@ enum Message {
 /// Il packaging in corso o l'ultimo finito.
 pub struct Packaging {
     status: Status,
+    /// Tutto quello che il packaging dice, separato dal log dell'editor.
+    pub log: LogBuffer,
+    /// Il nome del progetto in corso e il suo avviso.
+    name: String,
+    toast: ToastId,
+}
+
+/// Quanta parte del lavoro è la compilazione.
+const COMPILING: f32 = 0.9;
+
+/// Un passo di `oxide_build`, detto a chi guarda, e quanto è già fatto.
+fn stage(step: &str) -> (SharedString, f32) {
+    const STAGES: [(&str, &str, f32); 6] = [
+        ("building", "Compiling the game…", 0.),
+        ("distribution", "Copying the game…", COMPILING),
+        ("assets", "Preparing the assets…", 0.91),
+        ("third-party", "Collecting the licenses…", 0.96),
+        ("checking", "Checking the game…", 0.97),
+        ("zip", "Creating the zip archive…", 0.98),
+    ];
+    let found = STAGES.iter().find(|(prefix, ..)| step.starts_with(prefix));
+    found.map_or((tr("Starting…"), 0.), |(_, label, fraction)| (tr(label), *fraction))
 }
 
 struct GlobalPackaging(Entity<Packaging>);
@@ -93,7 +117,7 @@ impl Packaging {
         if let Some(packaging) = cx.try_global::<GlobalPackaging>() {
             return packaging.0.clone();
         }
-        let packaging = cx.new(|_| Packaging { status: Status::Idle });
+        let packaging = cx.new(|_| Packaging { status: Status::Idle, log: LogBuffer::default(), name: String::new(), toast: 0 });
         cx.set_global(GlobalPackaging(packaging.clone()));
         packaging
     }
@@ -105,7 +129,9 @@ impl Packaging {
     pub fn to_json(&self) -> Value {
         match &self.status {
             Status::Idle => json!({ "state": "idle" }),
-            Status::Running { step, since } => json!({ "state": "running", "step": step, "seconds": since.elapsed().as_secs() }),
+            Status::Running { step, fraction, since } => {
+                json!({ "state": "running", "step": step.as_str(), "progress": fraction, "seconds": since.elapsed().as_secs() })
+            }
             Status::Done { dist_dir, summary } => json!({ "state": "done", "path": dist_dir, "summary": summary }),
             Status::Failed(error) => json!({ "state": "failed", "error": error }),
         }
@@ -117,8 +143,13 @@ impl Packaging {
         }
         let project = ProjectState::global(cx).read(cx).current.as_ref().context("no project is open")?.project.clone();
         let (sender, receiver) = mpsc::channel();
-        log(Level::Info, trf("Packaging {name} into {path}…", &[("name", &project.config.project.name), ("path", &request.out_dir.display())]).to_string(), cx);
-        self.status = Status::Running { step: tr("Starting…").to_string(), since: Instant::now() };
+        self.name = project.config.project.name.clone();
+        let names: [(&str, &dyn std::fmt::Display); 2] = [("name", &self.name), ("configuration", &request.configuration.label())];
+        self.log.divider(Level::Info, trf("Packaging {name} ({configuration})", &names));
+        self.log.editor(Level::Info, trf("Output folder: {path}", &[("path", &request.out_dir.display())]));
+        log(Level::Info, trf("Packaging {name}: the details are in the Package log", &[("name", &self.name)]).to_string(), cx);
+        self.status = Status::Running { step: tr("Starting…"), fraction: 0., since: Instant::now() };
+        self.toast = self.progress_toast().show(cx);
         std::thread::Builder::new()
             .name("packaging".into())
             .spawn(move || {
@@ -131,8 +162,12 @@ impl Packaging {
                 cx.background_executor().timer(Duration::from_millis(200)).await;
                 let messages: Vec<Message> = receiver.try_iter().collect();
                 let running = this.update(cx, |this, cx| {
+                    let news = !messages.is_empty();
                     for message in messages {
                         this.apply(message, cx);
+                    }
+                    if news && this.running() {
+                        this.progress_toast().replace(this.toast, cx);
                     }
                     cx.notify();
                     this.running()
@@ -147,32 +182,60 @@ impl Packaging {
         Ok(())
     }
 
+    fn progress_toast(&self) -> Toast {
+        let Status::Running { step, fraction, .. } = &self.status else { unreachable!("solo mentre lavora") };
+        Toast::info(trf("Packaging {name}", &[("name", &self.name)]))
+            .text(step.clone())
+            .progress((*fraction > 0.).then_some(*fraction))
+            .action(tr("Show Log"), |cx| OutputLogPanel::reveal(LogView::Package, cx))
+    }
+
     fn apply(&mut self, message: Message, cx: &mut Context<Self>) {
         match message {
             Message::Step(text) => {
-                log(Level::Info, trf("Package: {step}", &[("step", &text)]).to_string(), cx);
-                self.set_step(text);
+                self.log.editor(Level::Info, format!("— {text}"));
+                let (label, done) = stage(&text);
+                self.advance(Some(label), done);
             }
-            Message::Compiling(text) => self.set_step(text),
+            Message::Cargo(CargoOutput::Percent(percent)) => self.advance(None, f32::from(percent) / 100. * COMPILING),
+            Message::Cargo(CargoOutput::Line(text)) => self.log.editor(Level::Info, text),
             Message::Diagnostic(text) => {
                 let level = if text.trim_start().starts_with("error") { Level::Error } else { Level::Warn };
-                log(level, text, cx);
+                for line in text.lines() {
+                    self.log.editor(level, line);
+                }
             }
             Message::Done(Ok((dist_dir, summary))) => {
-                log(Level::Info, trf("Package ready: {summary}", &[("summary", &summary)]).to_string(), cx);
+                let title = trf("{name} is ready", &[("name", &self.name)]);
+                self.log.editor(Level::Info, summary.clone());
+                self.log.divider(Level::Info, title.clone());
+                log(Level::Info, format!("{title}: {summary}"), cx);
+                let folder = dist_dir.clone();
+                Toast::success(title)
+                    .text(tr("The packaged game is in its folder."))
+                    .action(tr("Open Folder"), move |cx| cx.reveal_path(&folder))
+                    .action(tr("Show Log"), |cx| OutputLogPanel::reveal(LogView::Package, cx))
+                    .replace(self.toast, cx);
                 self.status = Status::Done { dist_dir, summary };
             }
             Message::Done(Err(err)) => {
                 let text = format!("{err:#}");
-                log(Level::Error, trf("Packaging failed: {error}", &[("error", &text)]).to_string(), cx);
+                let title = trf("Packaging {name} failed", &[("name", &self.name)]);
+                self.log.editor(Level::Error, text.clone());
+                self.log.divider(Level::Error, title.clone());
+                log(Level::Error, format!("{title}: {text}"), cx);
+                Toast::error(title).text(text.clone()).action(tr("Show Log"), |cx| OutputLogPanel::reveal(LogView::Package, cx)).replace(self.toast, cx);
                 self.status = Status::Failed(text);
             }
         }
     }
 
-    fn set_step(&mut self, text: String) {
-        if let Status::Running { step, .. } = &mut self.status {
-            *step = text;
+    fn advance(&mut self, label: Option<SharedString>, done: f32) {
+        if let Status::Running { step, fraction, .. } = &mut self.status {
+            *fraction = fraction.max(done);
+            if let Some(label) = label {
+                *step = label;
+            }
         }
     }
 }
@@ -200,8 +263,8 @@ fn run(project: oxide_project::Project, request: Request, sender: &mpsc::Sender<
             };
             let _ = steps.send(message);
         })),
-        on_crate: Some(Box::new(move |name: &str, count: usize| {
-            let _ = compiling.send(Message::Compiling(format!("Compiled {name} ({count} crates)")));
+        on_cargo: Some(Box::new(move |output| {
+            let _ = compiling.send(Message::Cargo(output));
         })),
         ..PackageOptions::new(manifest)
     })?;
@@ -316,7 +379,7 @@ impl Render for PackagingView {
         }
         let (text, color) = match &status {
             Status::Idle => (tr("The first Shipping build compiles everything and can take many minutes.").to_string(), ui::TEXT_DIM),
-            Status::Running { step, since } => (format!("{step} · {} s", since.elapsed().as_secs()), ui::ACCENT),
+            Status::Running { step, fraction, since } => (format!("{step} {:.0}% · {} s", fraction * 100., since.elapsed().as_secs()), ui::ACCENT),
             Status::Done { summary, .. } => (summary.clone(), ui::OK),
             Status::Failed(error) => (trf("Failed: {error}", &[("error", error)]).to_string(), ui::ERROR),
         };
@@ -386,12 +449,16 @@ impl Render for PackagingView {
                             .gap_2()
                             .children(done.map(|dir| ui::tool_button("package-open", tr("Open Folder"), false, move |_, _, cx| cx.reveal_path(&dir))))
                             .child(
-                                ui::tool_button("package-start", if running { tr("Packaging…") } else { tr("Package") }, !running, cx.listener(move |this, _, _, cx| {
+                                ui::tool_button("package-start", if running { tr("Packaging…") } else { tr("Package") }, !running, cx.listener(move |this, _, window, cx| {
                                     if running {
                                         return;
                                     }
                                     let request = this.request.clone();
                                     this.error = this.packaging.update(cx, |packaging, cx| packaging.start(request, cx)).err().map(|err| format!("{err:#}"));
+                                    // Da qui in poi l'avanzamento è nell'avviso.
+                                    if this.error.is_none() {
+                                        window.remove_window();
+                                    }
                                     cx.notify();
                                 }))
                                 .when(running, |this| this.opacity(0.5)),

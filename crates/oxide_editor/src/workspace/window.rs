@@ -62,6 +62,8 @@ impl EditorWindow {
             subscriptions.push(cx.observe(&Session::global(cx), |_, _, cx| cx.notify()));
             subscriptions.push(cx.observe(&Workspace::global(cx), |_, _, cx| cx.notify()));
             subscriptions.push(cx.observe(&OutputDrawer::global(cx), |_, _, cx| cx.notify()));
+            let toasts = crate::toasts::Toasts::global(cx);
+            subscriptions.push(cx.observe(&toasts, |_, _, cx| cx.notify()));
             subscriptions.push(cx.observe(&super::CommandPaletteState::global(cx), move |this, _, cx| {
                 // La palette prende il posto del menu.
                 if super::CommandPaletteState::is_open(cx) {
@@ -502,7 +504,7 @@ impl EditorWindow {
         bar
     }
 
-    fn render_status_bar(&self, cx: &App) -> impl IntoElement {
+    fn render_status_bar(&self, cx: &mut App) -> impl IntoElement + use<> {
         let session = Session::global(cx);
         let state = session.read(cx);
         let selection = state
@@ -515,7 +517,7 @@ impl EditorWindow {
             .map(|path| {
                 let root = crate::project::ProjectState::global(cx).read(cx).root();
                 let shown = root.and_then(|root| path.strip_prefix(root).ok()).unwrap_or(path);
-                trf("Scene: {path}", &[("path", &shown.display())])
+                trf("Scene: {path}", &[("path", &shown.display().to_string().replace(std::path::MAIN_SEPARATOR, "/"))])
             })
             .unwrap_or_else(|| tr("Scene not saved").to_string());
         div()
@@ -535,6 +537,7 @@ impl EditorWindow {
             .child(div().flex_1())
             // Il percorso della scena può essere lungo: si accorcia con "…".
             .child(div().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(scene))
+            .child(crate::toasts::bell(cx))
             .child(output_log_button(cx))
     }
 
@@ -681,6 +684,7 @@ impl Render for EditorWindow {
                         });
                     })
             })
+            .when(self.main, |this| this.children(crate::toasts::render_visible(drawer::STATUS_BAR_HEIGHT, cx)))
             .when_some(hover, |this, hover| {
                 this.child(
                     div()
