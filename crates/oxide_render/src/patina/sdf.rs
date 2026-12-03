@@ -23,6 +23,8 @@ use bevy::render::RenderApp;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use super::core::cards::{self, Card, CardSettings};
+use super::core::chunks;
+use rayon::prelude::*;
 use super::core::mesh_sdf::{self, MeshSdf, MeshSdfSettings};
 use super::settings::Patina;
 
@@ -34,10 +36,23 @@ pub struct MeshSdfLibrary {
     pub revision: u64,
 }
 
-/// I dati di Patina di una mesh: distance field e card della surface cache.
-pub struct MeshData {
+/// Un pezzo di una mesh (o la mesh intera): distance field e card.
+pub struct ChunkData {
     pub sdf: MeshSdf,
     pub cards: Vec<Card>,
+}
+
+/// I dati di Patina di una mesh. Le mesh grandi sono divise in pezzi
+/// (`core::chunks`), ognuno un oggetto di Patina; le piccole hanno un pezzo.
+pub struct MeshData {
+    pub chunks: Vec<ChunkData>,
+}
+
+impl MeshData {
+    /// Le card di tutti i pezzi, nell'ordine in cui le tiene la surface cache.
+    pub fn cards(&self) -> impl Iterator<Item = &Card> {
+        self.chunks.iter().flat_map(|c| c.cards.iter())
+    }
 }
 
 enum Entry {
@@ -146,46 +161,57 @@ fn request_bakes(
     for (id, positions, indices, two_sided) in pending {
         let (sender, receiver) = std::sync::mpsc::channel();
         bake_pool().spawn(move || {
-            let result = (|| {
-            let sdf_settings = MeshSdfSettings::default();
-            let card_settings = CardSettings { two_sided, ..default() };
-            let key = mesh_sdf::content_key(&positions, &indices, &sdf_settings);
-            let card_key = key ^ ((cards::FORMAT_VERSION as u64) << 48) ^ ((two_sided as u64) << 63);
-            let dir = cache_dir();
-            let sdf_path = dir.as_ref().map(|dir| dir.join(format!("{key:016x}.psdf")));
-            let card_path = dir.as_ref().map(|dir| dir.join(format!("{card_key:016x}.pcard")));
-            let cached_sdf = sdf_path.as_ref().and_then(|p| std::fs::read(p).ok()).and_then(|b| MeshSdf::from_bytes(&b));
-            let cached_cards = card_path.as_ref().and_then(|p| std::fs::read(p).ok()).and_then(|b| cards::from_bytes(&b));
             let started = std::time::Instant::now();
-            let sdf = match cached_sdf {
-                Some(sdf) => sdf,
-                None => {
-                    let sdf = mesh_sdf::bake(&positions, &indices, &sdf_settings)?;
-                    write_cache(sdf_path.as_deref(), &sdf.to_bytes());
-                    sdf
-                }
-            };
-            let cards = match cached_cards {
-                Some(cards) => cards,
-                None => {
-                    let cards = cards::generate(&positions, &indices, &card_settings).unwrap_or_default();
-                    write_cache(card_path.as_deref(), &cards::to_bytes(&cards));
-                    cards
-                }
-            };
-            debug!(
-                "patina: {} triangoli, {} brick, {} card in {:.0} ms",
-                indices.len() / 3,
-                sdf.brick_count(),
-                cards.len(),
-                started.elapsed().as_secs_f64() * 1000.0
-            );
-            Some(Arc::new(MeshData { sdf, cards }))
-            })();
+            let parts = chunks::split(&positions, &indices);
+            let baked: Option<Vec<ChunkData>> = parts
+                .par_iter()
+                .map(|part| bake_chunk(&part.positions, &part.indices, two_sided))
+                .collect();
+            let result = baked.filter(|c| !c.is_empty()).map(|chunks| {
+                debug!(
+                    "patina: {} triangoli, {} pezzi, {} brick, {} card in {:.0} ms",
+                    indices.len() / 3,
+                    chunks.len(),
+                    chunks.iter().map(|c| c.sdf.brick_count()).sum::<usize>(),
+                    chunks.iter().map(|c| c.cards.len()).sum::<usize>(),
+                    started.elapsed().as_secs_f64() * 1000.0
+                );
+                Arc::new(MeshData { chunks })
+            });
             let _ = sender.send(result);
         });
         library.entries.insert(id, Entry::Baking(std::sync::Mutex::new(receiver)));
     }
+}
+
+/// Distance field e card di un pezzo, dalla cache su disco o calcolati.
+fn bake_chunk(positions: &[[f32; 3]], indices: &[u32], two_sided: bool) -> Option<ChunkData> {
+    let sdf_settings = MeshSdfSettings::default();
+    let card_settings = CardSettings { two_sided, ..default() };
+    let key = mesh_sdf::content_key(positions, indices, &sdf_settings);
+    let card_key = key ^ ((cards::FORMAT_VERSION as u64) << 48) ^ ((two_sided as u64) << 63);
+    let dir = cache_dir();
+    let sdf_path = dir.as_ref().map(|dir| dir.join(format!("{key:016x}.psdf")));
+    let card_path = dir.as_ref().map(|dir| dir.join(format!("{card_key:016x}.pcard")));
+    let cached_sdf = sdf_path.as_ref().and_then(|p| std::fs::read(p).ok()).and_then(|b| MeshSdf::from_bytes(&b));
+    let cached_cards = card_path.as_ref().and_then(|p| std::fs::read(p).ok()).and_then(|b| cards::from_bytes(&b));
+    let sdf = match cached_sdf {
+        Some(sdf) => sdf,
+        None => {
+            let sdf = mesh_sdf::bake(positions, indices, &sdf_settings)?;
+            write_cache(sdf_path.as_deref(), &sdf.to_bytes());
+            sdf
+        }
+    };
+    let cards = match cached_cards {
+        Some(cards) => cards,
+        None => {
+            let cards = cards::generate(positions, indices, &card_settings).unwrap_or_default();
+            write_cache(card_path.as_deref(), &cards::to_bytes(&cards));
+            cards
+        }
+    };
+    Some(ChunkData { sdf, cards })
 }
 
 /// Scrittura atomica nella cache: un gioco chiuso a metà non lascia file rotti.

@@ -89,9 +89,9 @@ struct GpuCard {
     atlas: [u32; 4],
 }
 
+/// Una mesh sulla GPU: un asset (e i suoi brick) per pezzo.
 struct GpuMesh {
-    asset: u32,
-    bricks: Vec<u32>,
+    chunks: Vec<(u32, Vec<u32>)>,
 }
 
 /// Oggetto lato CPU, per il cull grid e la composizione.
@@ -106,6 +106,8 @@ struct CpuObject {
     local_from_world: Mat4,
     scale_min: f32,
     sdf: std::sync::Arc<super::sdf::MeshData>,
+    /// Il pezzo della mesh di questo oggetto.
+    chunk: usize,
 }
 
 struct Clipmap {
@@ -196,6 +198,8 @@ pub(super) fn build(app: &mut App) {
         ),
     );
 }
+
+
 
 fn storage_buffer(device: &RenderDevice, label: &'static str, size: u64) -> Buffer {
     device.create_buffer(&BufferDescriptor {
@@ -450,8 +454,27 @@ impl SdfGpu {
         })
     }
 
-    fn add_mesh(&mut self, queue: &RenderQueue, id: AssetId<Mesh>, sdf: &MeshSdf) {
-        let Some((atlas, _)) = &self.atlas else { return };
+    fn add_mesh(&mut self, queue: &RenderQueue, id: AssetId<Mesh>, data: &super::sdf::MeshData) {
+        let mut chunks = Vec::with_capacity(data.chunks.len());
+        for chunk in &data.chunks {
+            match self.add_chunk(queue, &chunk.sdf) {
+                Some(entry) => chunks.push(entry),
+                None => {
+                    for (asset, bricks) in chunks {
+                        self.brick_count -= bricks.len() as u32;
+                        self.free_bricks.extend(bricks);
+                        self.free_assets.push(asset);
+                    }
+                    return;
+                }
+            }
+        }
+        self.meshes.insert(id, GpuMesh { chunks });
+    }
+
+    /// Carica il distance field di un pezzo: (asset, brick).
+    fn add_chunk(&mut self, queue: &RenderQueue, sdf: &MeshSdf) -> Option<(u32, Vec<u32>)> {
+        let (atlas, _) = self.atlas.as_ref()?;
         let atlas = atlas.clone();
         let count = sdf.brick_count();
         let mut slots = Vec::with_capacity(count);
@@ -461,7 +484,7 @@ impl SdfGpu {
                 None => {
                     warn!("patina: atlas dei distance field pieno, mesh saltata");
                     self.free_bricks.extend(slots);
-                    return;
+                    return None;
                 }
             }
         }
@@ -486,14 +509,16 @@ impl SdfGpu {
             }
         };
         self.brick_count += count as u32;
-        self.meshes.insert(id, GpuMesh { asset, bricks: slots });
+        Some((asset, slots))
     }
 
     fn remove_mesh(&mut self, id: AssetId<Mesh>) {
         if let Some(mesh) = self.meshes.remove(&id) {
-            self.brick_count -= mesh.bricks.len() as u32;
-            self.free_bricks.extend(mesh.bricks);
-            self.free_assets.push(mesh.asset);
+            for (asset, bricks) in mesh.chunks {
+                self.brick_count -= bricks.len() as u32;
+                self.free_bricks.extend(bricks);
+                self.free_assets.push(asset);
+            }
             // L'indirezione resta (spazio perso finché non si ricompatta).
         }
     }
@@ -581,13 +606,13 @@ fn prepare_sdf_scene(
             if gpu.meshes.contains_key(id) {
                 continue;
             }
-            let count = data.sdf.brick_count();
+            let count: usize = data.chunks.iter().map(|c| c.sdf.brick_count()).sum();
             if count > budget && budget < BRICKS_PER_FRAME {
                 complete = false;
                 continue;
             }
             budget = budget.saturating_sub(count);
-            gpu.add_mesh(&queue, *id, &data.sdf);
+            gpu.add_mesh(&queue, *id, data);
         }
         let assets = bytemuck::cast_slice(&gpu.assets).to_vec();
         upload(&device, &queue, &mut gpu.assets_buffer, "patina_sdf_assets", &assets);
@@ -612,73 +637,89 @@ fn prepare_sdf_scene(
         let mut cpu = Vec::with_capacity(snapshot.instances.len());
         for instance in &snapshot.instances {
             let Some(mesh) = gpu.meshes.get(&instance.mesh) else { continue };
-            let asset = &gpu.assets[mesh.asset as usize];
-            let min = Vec3::from_slice(&asset.volume_min_voxel[..3]);
-            let size = Vec3::new(asset.bricks_offset[0] as f32, asset.bricks_offset[1] as f32, asset.bricks_offset[2] as f32)
-                * BRICK_UNIQUE as f32
-                * asset.volume_min_voxel[3];
-            let max = min + size;
-            let m = instance.world_from_local;
-            let (scale, _, _) = m.to_scale_rotation_translation();
-            let scale = scale.abs();
-            let mut world_min = Vec3::splat(f32::MAX);
-            let mut world_max = Vec3::splat(f32::MIN);
-            for corner in 0..8 {
-                let p = Vec3::new(
-                    if corner & 1 == 0 { min.x } else { max.x },
-                    if corner & 2 == 0 { min.y } else { max.y },
-                    if corner & 4 == 0 { min.z } else { max.z },
-                );
-                let w = m.transform_point3(p);
-                world_min = world_min.min(w);
-                world_max = world_max.max(w);
-            }
-            let center = m.transform_point3((min + max) * 0.5);
-            let radius = ((max - min) * 0.5 * scale).length();
-            let first_card = cards.len() as u32;
-            if let Some(list) = surface.as_ref().and_then(|s| s.cards.get(&instance.entity)) {
-                for (card, state) in list {
-                    let atlas = match (state.rect, state.captured) {
-                        (Some(r), true) => [r.x, r.y, r.w, r.h],
-                        _ => [0, 0, 0, 0],
-                    };
-                    if atlas[3] > 0 {
-                        let card_index = cards.len() as u32;
-                        for ty in 0..atlas[3] / 8 {
-                            for tx in 0..atlas[2] / 8 {
-                                tiles.push((card_index << 8) | (ty << 4) | tx);
-                            }
-                        }
-                    }
-                    cards.push(GpuCard {
-                        center_direction: [card.center[0], card.center[1], card.center[2], card.direction as f32],
-                        // w: indice dell'oggetto (bit di un u32).
-                        extent: [card.extent[0], card.extent[1], card.extent[2], f32::from_bits(objects.len() as u32)],
-                        atlas,
-                    });
-                }
-            }
-            let card_count = cards.len() as u32 - first_card;
-            objects.push(GpuObject {
-                world_to_volume: m.inverse().to_cols_array(),
-                volume_to_world: m.to_cols_array(),
-                sphere: [center.x, center.y, center.z, radius],
-                info: [mesh.asset, first_card, card_count, 0],
-                scale: [scale.min_element(), scale.max_element(), 0.0, 0.0],
-            });
             let Some(data) = snapshot.meshes.iter().find(|(id, _)| *id == instance.mesh).map(|(_, d)| d.clone()) else {
                 continue;
             };
-            cpu.push(CpuObject {
-                center,
-                radius,
-                world_min,
-                world_max,
-                local_from_world: m.inverse(),
-                scale_min: scale.min_element(),
-                sdf: data,
-            });
-            bounds.insert(instance.entity, (world_min, world_max, m));
+            let m = instance.world_from_local;
+            let (scale, _, _) = m.to_scale_rotation_translation();
+            let scale = scale.abs();
+            // Le card dell'entità sono quelle dei pezzi in fila.
+            let list = surface.as_ref().and_then(|s| s.cards.get(&instance.entity));
+            let mut card_cursor = 0usize;
+            let mut entity_min = Vec3::splat(f32::MAX);
+            let mut entity_max = Vec3::splat(f32::MIN);
+            // Un oggetto per pezzo: stesso transform, distance field e card del pezzo.
+            for (chunk_index, (asset_index, _)) in mesh.chunks.iter().enumerate() {
+                let asset = &gpu.assets[*asset_index as usize];
+                let min = Vec3::from_slice(&asset.volume_min_voxel[..3]);
+                let size =
+                    Vec3::new(asset.bricks_offset[0] as f32, asset.bricks_offset[1] as f32, asset.bricks_offset[2] as f32)
+                        * BRICK_UNIQUE as f32
+                        * asset.volume_min_voxel[3];
+                let max = min + size;
+                let mut world_min = Vec3::splat(f32::MAX);
+                let mut world_max = Vec3::splat(f32::MIN);
+                for corner in 0..8 {
+                    let p = Vec3::new(
+                        if corner & 1 == 0 { min.x } else { max.x },
+                        if corner & 2 == 0 { min.y } else { max.y },
+                        if corner & 4 == 0 { min.z } else { max.z },
+                    );
+                    let w = m.transform_point3(p);
+                    world_min = world_min.min(w);
+                    world_max = world_max.max(w);
+                }
+                let center = m.transform_point3((min + max) * 0.5);
+                let radius = ((max - min) * 0.5 * scale).length();
+                let chunk_cards = data.chunks.get(chunk_index).map(|c| c.cards.len()).unwrap_or(0);
+                let first_card = cards.len() as u32;
+                if let Some(list) = list
+                    && card_cursor + chunk_cards <= list.len()
+                {
+                    for (card, state) in &list[card_cursor..card_cursor + chunk_cards] {
+                        let atlas = match (state.rect, state.captured) {
+                            (Some(r), true) => [r.x, r.y, r.w, r.h],
+                            _ => [0, 0, 0, 0],
+                        };
+                        if atlas[3] > 0 {
+                            let card_index = cards.len() as u32;
+                            for ty in 0..atlas[3] / 8 {
+                                for tx in 0..atlas[2] / 8 {
+                                    tiles.push((card_index << 8) | (ty << 4) | tx);
+                                }
+                            }
+                        }
+                        cards.push(GpuCard {
+                            center_direction: [card.center[0], card.center[1], card.center[2], card.direction as f32],
+                            // w: indice dell'oggetto (bit di un u32).
+                            extent: [card.extent[0], card.extent[1], card.extent[2], f32::from_bits(objects.len() as u32)],
+                            atlas,
+                        });
+                    }
+                }
+                card_cursor += chunk_cards;
+                let card_count = cards.len() as u32 - first_card;
+                objects.push(GpuObject {
+                    world_to_volume: m.inverse().to_cols_array(),
+                    volume_to_world: m.to_cols_array(),
+                    sphere: [center.x, center.y, center.z, radius],
+                    info: [*asset_index, first_card, card_count, 0],
+                    scale: [scale.min_element(), scale.max_element(), 0.0, 0.0],
+                });
+                cpu.push(CpuObject {
+                    center,
+                    radius,
+                    world_min,
+                    world_max,
+                    local_from_world: m.inverse(),
+                    scale_min: scale.min_element(),
+                    sdf: data.clone(),
+                    chunk: chunk_index,
+                });
+                entity_min = entity_min.min(world_min);
+                entity_max = entity_max.max(world_max);
+            }
+            bounds.insert(instance.entity, (entity_min, entity_max, m));
         }
         let bytes = bytemuck::cast_slice(&objects).to_vec();
         if upload(&device, &queue, &mut gpu.objects_buffer, "patina_sdf_objects", &bytes) {
@@ -949,6 +990,9 @@ struct GpuCullInfo {
 }
 
 /// Numero di slice del cull grid fino alla distanza di fine del trace delle card.
+/// Oggetti per cella del cull grid: quanti ne scorrono i raggi negli shader.
+const MAX_CULL_OBJECTS: u32 = 64;
+
 pub fn cull_slices() -> u32 {
     ((units::CARD_TRACE_END_DISTANCE_FROM_CAMERA).log2() * 4.0).max(0.0) as u32 + 1
 }
@@ -976,46 +1020,60 @@ fn prepare_cull_grids(
         let min_radius = units::MIN_OBJECT_RADIUS / patina.scene_detail.clamp(0.125, 8.0);
         let mut counts = vec![0u32; cells];
         let mut entries: Vec<(u32, u32)> = Vec::new();
-        let max_entries = cells * 512;
-        for (index, object) in gpu.objects.iter().enumerate() {
-            if object.radius <= min_radius {
-                continue;
-            }
+        // Gli oggetti dal più vicino: le celle tengono i primi MAX_CULL_OBJECTS,
+        // quanti ne guardano i raggi (gather e riflessioni).
+        let mut order: Vec<(f32, usize)> = gpu
+            .objects
+            .iter()
+            .enumerate()
+            .filter(|(_, object)| object.radius > min_radius)
+            .map(|(index, object)| (-view_from_world.transform_point3(object.center).z - object.radius, index))
+            .collect();
+        order.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let scale = Vec2::new(projection.x_axis.x, projection.y_axis.y);
+        for (_, index) in order {
+            let object = &gpu.objects[index];
             let center = view_from_world.transform_point3(object.center);
             let depth = -center.z;
             let r = object.radius + trace;
             if depth + r < 0.0 || depth - r > far {
                 continue;
             }
-            let (x0, x1, y0, y1) = if depth - r <= 0.05 {
-                (0, tiles.x - 1, 0, tiles.y - 1)
-            } else {
-                // Proiezione conservativa della sfera: estensione in NDC.
-                let near_depth = depth - r;
-                let ndc = Vec2::new(center.x * projection.x_axis.x, center.y * projection.y_axis.y) / depth;
-                let extent = Vec2::new(r * projection.x_axis.x, r * projection.y_axis.y) / near_depth;
-                let lo = ((ndc - extent) * Vec2::new(0.5, -0.5) + 0.5) * size.as_vec2();
-                let hi = ((ndc + extent) * Vec2::new(0.5, -0.5) + 0.5) * size.as_vec2();
-                let (min, max) = (lo.min(hi), lo.max(hi));
-                if max.x < 0.0 || max.y < 0.0 || min.x >= size.x as f32 || min.y >= size.y as f32 {
-                    continue;
-                }
-                (
-                    (min.x.max(0.0) as u32 / CULL_TILE).min(tiles.x - 1),
-                    (max.x.max(0.0) as u32 / CULL_TILE).min(tiles.x - 1),
-                    (min.y.max(0.0) as u32 / CULL_TILE).min(tiles.y - 1),
-                    (max.y.max(0.0) as u32 / CULL_TILE).min(tiles.y - 1),
-                )
-            };
             let s0 = cull_slice(depth - r, slices);
             let s1 = cull_slice(depth + r, slices);
             for s in s0..=s1 {
+                // Il rettangolo della sfera dentro la slice, non quello di tutta
+                // la sfera: gli oggetti vicini alla camera non coprono più tutto
+                // lo schermo in ogni slice.
+                let slab_near = (2f32.powf(s as f32 / 4.0) - 1.0).max(depth - r).max(0.05);
+                let slab_far = (2f32.powf((s + 1) as f32 / 4.0) - 1.0).min(depth + r).max(slab_near);
+                // Raggio della sezione della sfera più grande dentro la slab.
+                let closest = depth.clamp(slab_near, slab_far);
+                let section = (r * r - (closest - depth) * (closest - depth)).max(0.0).sqrt();
+                let mut lo = Vec2::splat(f32::MAX);
+                let mut hi = Vec2::splat(f32::MIN);
+                for z in [slab_near, slab_far] {
+                    let a = (center.truncate() - Vec2::splat(section)) * scale / z;
+                    let b = (center.truncate() + Vec2::splat(section)) * scale / z;
+                    lo = lo.min(a).min(b);
+                    hi = hi.max(a).max(b);
+                }
+                // Da NDC a pixel (y verso il basso).
+                let p0 = (Vec2::new(lo.x, hi.y) * Vec2::new(0.5, -0.5) + 0.5) * size.as_vec2();
+                let p1 = (Vec2::new(hi.x, lo.y) * Vec2::new(0.5, -0.5) + 0.5) * size.as_vec2();
+                if p1.x < 0.0 || p1.y < 0.0 || p0.x >= size.x as f32 || p0.y >= size.y as f32 {
+                    continue;
+                }
+                let x0 = (p0.x.max(0.0) as u32 / CULL_TILE).min(tiles.x - 1);
+                let x1 = (p1.x.max(0.0) as u32 / CULL_TILE).min(tiles.x - 1);
+                let y0 = (p0.y.max(0.0) as u32 / CULL_TILE).min(tiles.y - 1);
+                let y1 = (p1.y.max(0.0) as u32 / CULL_TILE).min(tiles.y - 1);
                 for y in y0..=y1 {
                     for x in x0..=x1 {
-                        if entries.len() >= max_entries {
-                            break;
-                        }
                         let cell = (s * tiles.y + y) * tiles.x + x;
+                        if counts[cell as usize] >= MAX_CULL_OBJECTS {
+                            continue;
+                        }
                         counts[cell as usize] += 1;
                         entries.push((cell, index as u32));
                     }
@@ -1088,16 +1146,16 @@ fn build_grid(objects: &[CpuObject], center: Vec3, half: f32) -> (Vec<u32>, Vec<
                 for x in lo.x..=hi.x {
                     let cell_center = corner + (Vec3::new(x as f32, y as f32, z as f32) + 0.5) * cell_size;
                     let local = object.local_from_world.transform_point3(cell_center);
-                    let distance = object.sdf.sdf.sample(local.to_array());
+                    let distance = object.sdf.chunks[object.chunk].sdf.sample(local.to_array());
                     // `sample` vale la banda fuori dal volume e lontano dalla
                     // superficie: serve il box per non scartare per sbaglio.
-                    let band_local = object.sdf.sdf.band();
+                    let band_local = object.sdf.chunks[object.chunk].sdf.band();
                     let near = if distance < band_local * 0.999 {
                         distance * object.scale_min <= cell_reach
                     } else {
                         let box_distance = super::core::bvh::Aabb {
-                            min: object.sdf.sdf.volume_min,
-                            max: object.sdf.sdf.volume_max(),
+                            min: object.sdf.chunks[object.chunk].sdf.volume_min,
+                            max: object.sdf.chunks[object.chunk].sdf.volume_max(),
                         }
                         .distance_sq(local.to_array())
                         .sqrt()
