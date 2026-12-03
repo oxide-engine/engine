@@ -305,7 +305,8 @@ pub fn ask_delete(path: String, window: &mut Window, cx: &mut App) {
     .detach();
 }
 
-/// Manda l'asset e il suo file di accompagnamento nel Cestino di Windows.
+/// Manda l'asset e il suo file di accompagnamento nel Cestino di Windows. Un
+/// errore del Cestino arriva dopo, con un avviso.
 pub fn delete(path: &str, cx: &mut App) -> Result<()> {
     let source = open(cx)?.join(path);
     let sidecar = AssetMeta::sidecar_path(&source);
@@ -313,15 +314,25 @@ pub fn delete(path: &str, cx: &mut App) -> Result<()> {
     crate::panels::asset_document::discard_draft(path);
     Workspace::global(cx).update(cx, |workspace, cx| workspace.close_asset_document(path, cx));
     let files: Vec<PathBuf> = [source, sidecar].into_iter().filter(|file| file.exists()).collect();
-    // In un thread a parte: Windows intanto gestisce dei messaggi, e
-    // l'interfaccia qui è a metà di un aggiornamento.
-    std::thread::spawn(move || crate::win32::recycle(&files)).join().map_err(|_| anyhow::anyhow!("cannot use the Recycle Bin"))??;
-    ProjectState::global(cx).update(cx, |state, cx| {
-        if state.selected.as_deref() == Some(path) {
-            state.selected = None;
-        }
-        state.import_all(trf("{path} deleted", &[("path", &path)]), cx);
-    });
+    let path = path.to_owned();
+    // Fuori dal thread dell'interfaccia: con un disco occupato il Cestino può
+    // metterci parecchio, e l'editor resterebbe fermo.
+    let recycled = cx.background_executor().spawn(async move { crate::win32::recycle(&files) });
+    cx.spawn(async move |cx| {
+        let recycled = recycled.await;
+        cx.update(|cx| {
+            if recycled.is_ok() {
+                ProjectState::global(cx).update(cx, |state, cx| {
+                    if state.selected.as_deref() == Some(&path) {
+                        state.selected = None;
+                    }
+                    state.import_all(trf("{path} deleted", &[("path", &path)]), cx);
+                });
+            }
+            report(recycled, tr("Cannot delete the asset"), cx);
+        });
+    })
+    .detach();
     Ok(())
 }
 

@@ -176,6 +176,8 @@ pub fn build(project: &Project, options: &BuildOptions, mut on_event: impl FnMut
         command.arg("--bin").arg(bin);
     }
     let mut child = command.spawn().context("could not start cargo")?;
+    // Chiudendo l'editor la compilazione non resta accesa da sola.
+    let job = crate::process::bind_to_us(&child);
 
     // stderr ha solo l'avanzamento in testo libero: lo si inoltra da un thread
     // a parte per non bloccare cargo se il buffer si riempie.
@@ -246,6 +248,9 @@ pub fn build(project: &Project, options: &BuildOptions, mut on_event: impl FnMut
         }
     }
     let status = child.wait()?;
+    if let Some(job) = job {
+        job.release();
+    }
     let _ = stderr_thread.join();
     for progress in progress_rx.try_iter() {
         on_event(progress);
