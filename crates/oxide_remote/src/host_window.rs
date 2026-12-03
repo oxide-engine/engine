@@ -1,6 +1,6 @@
 //! Win32: finestra di gioco come figlia di una finestra dell'editor.
 
-use bevy::math::IVec2;
+use bevy::math::{IVec2, Vec2};
 use bevy::window::RawHandleWrapper;
 use oxide_protocol::ViewportBounds;
 use raw_window_handle::RawWindowHandle;
@@ -67,11 +67,76 @@ pub fn cursor_on_editor(child: isize) -> bool {
     }
 }
 
+/// Il mouse preso per guardarsi intorno: cursore nascosto e spostamento senza
+/// limiti. Il cursore vero sta vicino al centro della finestra e ci torna
+/// quando se ne allontana. Distruggerlo rimette il cursore com'era e dov'era:
+/// vale per ogni modo in cui il volo può finire. Si crea e si distrugge sul
+/// thread della finestra.
+pub struct CapturedCursor {
+    home: IVec2,
+    center: IVec2,
+    last: IVec2,
+    /// Oltre questa distanza dal centro il cursore ci torna.
+    reach: i32,
+}
+
+impl CapturedCursor {
+    pub fn take(child: isize) -> Option<Self> {
+        use windows::Win32::Foundation::RECT;
+        use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, ShowCursor};
+        let home = cursor_position()?;
+        let mut rect = RECT::default();
+        // SAFETY: `rect` è una struttura valida da riempire.
+        unsafe { GetWindowRect(hwnd(child), &mut rect) }.ok()?;
+        let mut cursor = Self {
+            home,
+            center: IVec2::new((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2),
+            last: home,
+            reach: ((rect.right - rect.left).min(rect.bottom - rect.top) / 4).max(8),
+        };
+        // SAFETY: il contatore di `ShowCursor` si riequilibra in `drop`; se il
+        // processo muore Windows toglie da solo il nostro contributo.
+        unsafe { ShowCursor(false) };
+        cursor.recenter();
+        Some(cursor)
+    }
+
+    /// Di quanto si è mosso il mouse dall'ultima volta.
+    pub fn movement(&mut self) -> Vec2 {
+        let Some(now) = cursor_position() else { return Vec2::ZERO };
+        let delta = now - self.last;
+        self.last = now;
+        if (now - self.center).abs().max_element() > self.reach {
+            self.recenter();
+        }
+        delta.as_vec2()
+    }
+
+    fn recenter(&mut self) {
+        set_cursor_position(self.center);
+        // Riletta: ai bordi degli schermi il sistema può averla corretta.
+        self.last = cursor_position().unwrap_or(self.center);
+    }
+}
+
+impl Drop for CapturedCursor {
+    fn drop(&mut self) {
+        set_cursor_position(self.home);
+        // SAFETY: riequilibra la chiamata di `take`.
+        unsafe { windows::Win32::UI::WindowsAndMessaging::ShowCursor(true) };
+    }
+}
+
 /// Posizione del cursore sullo schermo, in pixel fisici.
 pub fn cursor_position() -> Option<IVec2> {
     let mut point = windows::Win32::Foundation::POINT::default();
     // SAFETY: `point` è una struttura valida da riempire.
     unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut point) }.ok().map(|_| IVec2::new(point.x, point.y))
+}
+
+fn set_cursor_position(to: IVec2) {
+    // SAFETY: nessuna precondizione. Fallisce solo con il desktop bloccato.
+    let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::SetCursorPos(to.x, to.y) };
 }
 
 /// Ridà la tastiera alla finestra dell'editor che ospita il gioco, se ora è del gioco.
