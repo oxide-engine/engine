@@ -1476,3 +1476,61 @@ fn execute(client: &BrpClient, command: &mut Command, undo: bool, remap: &mut Ha
         }
     }
 }
+
+/// Materiali a grafo: assegnazione a una mesh, con annulla.
+impl Session {
+    /// Mette il materiale (`.oxmat` o `.oxmatinst`) sull'entità. Se ha già un
+    /// `GraphMaterial` cambia solo il percorso (i parametri per entità restano).
+    pub fn assign_material(&mut self, entity: u64, material: String, cx: &mut Context<Self>) {
+        let component = oxide_protocol::material::GRAPH_MATERIAL;
+        let name = crate::project::file_name(&material).to_owned();
+        self.run_brp(
+            "Assign Material",
+            cx,
+            move |client| {
+                let before = client.entity_components(entity)?.values.into_iter().find(|(name, _)| name == component).map(|(_, value)| value);
+                let request = oxide_protocol::material::Assign { entity, material: material.clone() };
+                client.call(oxide_protocol::material::methods::ASSIGN, Some(serde_json::to_value(&request)?))?;
+                Ok((before, material))
+            },
+            move |this, (before, material), cx| {
+                let command = match before {
+                    Some(before) => Command::Write(Edit {
+                        label: trf("Assign {name}", &[("name", &name)]),
+                        entity,
+                        component: component.to_owned(),
+                        path: ".material".to_owned(),
+                        before: before.get("material").cloned().unwrap_or(Value::Null),
+                        after: json!(material),
+                    }),
+                    None => Command::AddComponent {
+                        entity,
+                        component: component.to_owned(),
+                        value: json!({ "material": material, "parameters": [], "textures": [] }),
+                    },
+                };
+                this.undo.record(command);
+                this.log.editor(Level::Info, trf("Assigned {name} to {entity}", &[("name", &name), ("entity", &this.display_name(entity))]));
+                this.refresh_details(cx);
+                cx.notify();
+            },
+        );
+    }
+
+    /// Mette il materiale sull'entità sotto il punto del viewport (da 0 a 1):
+    /// un asset trascinato dal Content Browser.
+    pub fn assign_material_at(&mut self, material: String, viewport: [f32; 2], cx: &mut Context<Self>) {
+        self.run_brp(
+            "Assign Material",
+            cx,
+            move |client| Ok((client.pick(viewport[0], viewport[1])?.entity, material)),
+            |this, (entity, material), cx| match entity {
+                Some(entity) => this.assign_material(entity, material, cx),
+                None => {
+                    this.log.editor(Level::Warn, tr("Drop the material on a mesh to assign it").to_string());
+                    cx.notify();
+                }
+            },
+        );
+    }
+}

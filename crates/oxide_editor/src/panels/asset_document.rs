@@ -36,12 +36,16 @@ thread_local! {
 
 /// `true` se l'asset ha modifiche non salvate.
 pub fn is_dirty(path: &str) -> bool {
-    DRAFTS.with(|drafts| drafts.borrow().contains_key(path))
+    DRAFTS.with(|drafts| drafts.borrow().contains_key(path)) || crate::material::is_dirty(path)
 }
 
 /// Scrive la bozza nel file dell'asset (il Content la reimporta e il gioco
 /// la ricarica a caldo).
 pub fn save_draft(path: &str, cx: &mut App) -> anyhow::Result<()> {
+    // I materiali a grafo hanno il loro editor, con il suo salvataggio.
+    if crate::material::editor_for(path).is_some() {
+        return crate::material::save(path, cx);
+    }
     let Some(text) = DRAFTS.with(|drafts| drafts.borrow().get(path).cloned()) else { return Ok(()) };
     let file = ProjectState::global(cx)
         .read(cx)
@@ -94,6 +98,10 @@ pub fn register(cx: &mut App) {
         let path = BUILDING.with(|building| building.borrow().clone()).unwrap_or_default();
         panel_handle(cx.new(|cx| AssetPreviewPanel::new(path, cx)))
     });
+    register_panel(cx, crate::material::PANEL_NAME, |_, _, cx| {
+        let path = BUILDING.with(|building| building.borrow().clone()).unwrap_or_default();
+        panel_handle(cx.new(|cx| crate::material::MaterialPanel::new(path, cx)))
+    });
     register_panel(cx, DETAILS_NAME, |_, _, cx| {
         let path = BUILDING.with(|building| building.borrow().clone()).unwrap_or_default();
         panel_handle(cx.new(|cx| AssetDetailsPanel::new(path, cx)))
@@ -120,7 +128,12 @@ pub fn fill_area(area: &Entity<DockArea>, path: &str, kind: AssetKind, window: &
         .and_then(|value| serde_json::from_value::<DockAreaState>(value.clone()).ok());
     BUILDING.with(|building| *building.borrow_mut() = Some(path.to_owned()));
     let loaded = saved.is_some_and(|state| area.update(cx, |area, cx| area.load(state, window, cx)).is_ok());
-    if !loaded {
+    if !loaded && crate::material::handles(kind) {
+        // Materiali, funzioni e istanze: un solo pannello, l'editor.
+        let editor = panel_handle(cx.new(|cx| crate::material::MaterialPanel::new(path.to_owned(), cx)));
+        let layout = DockLayout::tabs().panel_view(editor, cx);
+        area.update(cx, |area, cx| area.set_center(layout, window, cx));
+    } else if !loaded {
         let preview = panel_handle(cx.new(|cx| AssetPreviewPanel::new(path.to_owned(), cx)));
         let details = panel_handle(cx.new(|cx| AssetDetailsPanel::new(path.to_owned(), cx)));
         let layout = DockLayout::h_split()
@@ -414,6 +427,7 @@ fn preview<T: 'static>(path: &str, cx: &mut Context<T>) -> AnyElement {
         | AssetKind::Locale
         | AssetKind::AnimGraph => source_view(&source),
         AssetKind::Font => message(tr("Font used by the game UI: themes and styles refer to it by path.")),
+        AssetKind::Material | AssetKind::MaterialFunction | AssetKind::MaterialInstance => source_view(&source),
         AssetKind::Audio => {
             let playing = crate::audio_preview::now_playing().is_some_and(|now| now.path == record.path);
             if playing {

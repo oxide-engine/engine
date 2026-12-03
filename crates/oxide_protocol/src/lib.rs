@@ -12,6 +12,7 @@ pub mod editing;
 pub mod editor_control;
 pub mod gameplay;
 pub mod profiler;
+pub mod material;
 pub mod render;
 pub mod ui;
 pub mod vfx;
@@ -38,7 +39,9 @@ pub mod visualization;
 ///   impostazioni); `EntityKind::UiRoot`; `oxide.asset.spawn` accetta i `.oxui`.
 /// - 10: animazione ([`animation`]): entità animate, parametri, macchine a
 ///   stati `.oxanim`, anteprima dell'Asset Editor.
-pub const PROTOCOL_VERSION: u32 = 10;
+/// - 11: materiali a grafo ([`material`]): stato, grafo dal vivo, anteprima
+///   renderizzata dal gioco, assegnazione a una mesh.
+pub const PROTOCOL_VERSION: u32 = 11;
 
 /// Porta BRP (HTTP su localhost) usata quando l'editor non ne indica una.
 pub const DEFAULT_BRP_PORT: u16 = 15702;

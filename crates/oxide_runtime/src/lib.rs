@@ -16,6 +16,8 @@ pub mod play;
 pub mod primitives;
 pub mod profiler;
 #[cfg(feature = "render")]
+pub mod material;
+#[cfg(feature = "render")]
 pub mod render;
 pub mod scene;
 

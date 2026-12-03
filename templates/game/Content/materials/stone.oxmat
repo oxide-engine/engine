@@ -1,0 +1,199 @@
+(
+    version: 1,
+    kind: Material,
+    settings: (
+        blend: Opaque,
+        shading: Lit,
+        two_sided: false,
+        opacity_mask_threshold: 0.333,
+    ),
+    nodes: [(
+        id: 1,
+        kind: "material_output",
+        pos: (0.0, 0.0),
+    ), (
+        id: 2,
+        kind: "scalar_parameter",
+        pos: (-1020.0, 60.0),
+        props: {
+            "default": Float(0.6),
+            "group": Text("Surface"),
+            "max": Float(4.0),
+            "min": Float(0.0),
+            "name": Text("Tiling"),
+        },
+    ), (
+        id: 3,
+        kind: "texture_parameter",
+        pos: (-1020.0, -140.0),
+        props: {
+            "default": Texture("materials/textures/rock_albedo.png"),
+            "group": Text("Textures"),
+            "name": Text("Albedo"),
+        },
+    ), (
+        id: 4,
+        kind: "texture_parameter",
+        pos: (-1020.0, 300.0),
+        props: {
+            "default": Texture("materials/textures/rock_normal.png"),
+            "group": Text("Textures"),
+            "name": Text("Normal"),
+        },
+    ), (
+        id: 5,
+        kind: "color_parameter",
+        pos: (-700.0, -340.0),
+        props: {
+            "default": Color((0.95, 0.92, 0.88, 1.0)),
+            "group": Text("Surface"),
+            "name": Text("Tint"),
+        },
+    ), (
+        id: 6,
+        kind: "scalar_parameter",
+        pos: (-360.0, 80.0),
+        props: {
+            "default": Float(0.85),
+            "group": Text("Surface"),
+            "max": Float(1.0),
+            "min": Float(0.0),
+            "name": Text("Roughness"),
+        },
+    ), (
+        id: 7,
+        kind: "scalar_parameter",
+        pos: (-1020.0, 460.0),
+        props: {
+            "default": Float(1.0),
+            "group": Text("Surface"),
+            "max": Float(3.0),
+            "min": Float(0.0),
+            "name": Text("Normal Strength"),
+        },
+    ), (
+        id: 8,
+        kind: "triplanar",
+        pos: (-700.0, -140.0),
+        props: {
+            "texture": Texture(""),
+        },
+    ), (
+        id: 9,
+        kind: "multiply",
+        pos: (-360.0, -200.0),
+    ), (
+        id: 10,
+        kind: "triplanar_normal",
+        pos: (-700.0, 300.0),
+        props: {
+            "texture": Texture(""),
+        },
+    )],
+    links: [(
+        from: (
+            node: 3,
+            pin: "texture",
+        ),
+        to: (
+            node: 8,
+            pin: "texture",
+        ),
+    ), (
+        from: (
+            node: 2,
+            pin: "out",
+        ),
+        to: (
+            node: 8,
+            pin: "scale",
+        ),
+    ), (
+        from: (
+            node: 8,
+            pin: "rgb",
+        ),
+        to: (
+            node: 9,
+            pin: "a",
+        ),
+    ), (
+        from: (
+            node: 5,
+            pin: "rgb",
+        ),
+        to: (
+            node: 9,
+            pin: "b",
+        ),
+    ), (
+        from: (
+            node: 9,
+            pin: "out",
+        ),
+        to: (
+            node: 1,
+            pin: "base_color",
+        ),
+    ), (
+        from: (
+            node: 4,
+            pin: "texture",
+        ),
+        to: (
+            node: 10,
+            pin: "texture",
+        ),
+    ), (
+        from: (
+            node: 2,
+            pin: "out",
+        ),
+        to: (
+            node: 10,
+            pin: "scale",
+        ),
+    ), (
+        from: (
+            node: 7,
+            pin: "out",
+        ),
+        to: (
+            node: 10,
+            pin: "strength",
+        ),
+    ), (
+        from: (
+            node: 10,
+            pin: "normal",
+        ),
+        to: (
+            node: 1,
+            pin: "normal",
+        ),
+    ), (
+        from: (
+            node: 6,
+            pin: "out",
+        ),
+        to: (
+            node: 1,
+            pin: "roughness",
+        ),
+    )],
+    comments: [(
+        id: 11,
+        title: "Triplanar albedo",
+        pos: (-1060.0, -400.0),
+        size: (920.0, 400.0),
+        color: (0.45, 0.33, 0.2),
+    ), (
+        id: 12,
+        title: "Triplanar normal",
+        pos: (-1060.0, 240.0),
+        size: (620.0, 330.0),
+        color: (0.25, 0.35, 0.55),
+    )],
+    description: "Rock with triplanar albedo and normal map: no UVs needed.",
+    next_id: 13,
+)

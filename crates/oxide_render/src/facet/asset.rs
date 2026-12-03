@@ -183,7 +183,7 @@ pub(crate) struct PendingReplacements {
 pub(crate) fn replace_gltf_meshes(
     mut commands: Commands,
     sources: Option<Res<FacetSources>>,
-    added: Query<(Entity, &Mesh3d), Added<Mesh3d>>,
+    added: Query<(Entity, &Mesh3d, Has<crate::material_graph::GraphMaterial>), Added<Mesh3d>>,
     asset_server: Res<AssetServer>,
     assets: Res<Assets<FacetAsset>>,
     mut pending: ResMut<PendingReplacements>,
@@ -193,8 +193,14 @@ pub(crate) fn replace_gltf_meshes(
     let off = std::env::args().any(|a| a == "--facet-off");
     let fallback = std::env::args().any(|a| a == "--facet-fallback");
     if let Some(sources) = sources.filter(|s| !s.0.is_empty() && !off) {
-        for (entity, mesh) in &added {
+        for (entity, mesh, graph_material) in &added {
             let Some(path) = mesh.0.path() else { continue };
+            // Facet disegna solo `StandardMaterial`: una primitiva con un
+            // materiale a grafo resta una mesh normale.
+            if graph_material {
+                warn!("Facet: {path} has a graph material (GraphMaterial), which Facet cannot draw: it stays a regular mesh");
+                continue;
+            }
             let Some(label) = path.label() else { continue };
             let source = path.path().to_string_lossy().replace('\\', "/");
             if !sources.0.contains(&source) {

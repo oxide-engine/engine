@@ -9,6 +9,7 @@ use oxide_protocol::visualization::methods;
 use oxide_remote::EditorOnly;
 use oxide_remote::OxideRemotePlugin;
 use oxide_remote::editor::EditorState;
+use oxide_render::material_graph::preview::PreviewCamera;
 use oxide_render::patina::Patina;
 use oxide_render::patina::surface_cache::PatinaInternal;
 use oxide_protocol::render::{self as render_protocol, BakeStarted, CameraRow, LightKind, LightRow, RenderState};
@@ -22,7 +23,7 @@ use oxide_render::visualize::{ActiveVisualization, VisualizationRegistry};
 use serde_json::Value;
 
 pub fn register(remote: OxideRemotePlugin) -> OxideRemotePlugin {
-    remote
+    crate::material::register(remote)
         .with_method(methods::VIEW_MODES, view_modes_method)
         .with_method(render_protocol::methods::STATE, render_state_method)
         .with_method(render_protocol::methods::BAKE_PROBE, bake_probe_method)
@@ -247,6 +248,7 @@ pub struct RenderGluePlugin;
 
 impl Plugin for RenderGluePlugin {
     fn build(&self, app: &mut App) {
+        crate::material::build(app);
         app.add_plugins(oxide_render::OxideRenderPlugin::default())
             .add_systems(PostUpdate, (follow_editor_view_mode, patina_on_editor_camera, settings_on_editor_camera))
             .add_systems(Update, write_back_effects)
@@ -277,7 +279,7 @@ fn follow_editor_view_mode(state: Option<Res<EditorState>>, mut active: ResMut<A
 fn patina_on_editor_camera(
     mut commands: Commands,
     game: Query<&Patina, (With<Camera3d>, Without<EditorOnly>)>,
-    editor: Query<(Entity, Option<&Patina>), (With<Camera3d>, With<EditorOnly>, Without<PatinaInternal>, Without<RenderInternal>)>,
+    editor: Query<(Entity, Option<&Patina>), (With<Camera3d>, With<EditorOnly>, Without<PatinaInternal>, Without<RenderInternal>, Without<PreviewCamera>)>,
 ) {
     let source = game.iter().next();
     for (camera, current) in &editor {
@@ -300,7 +302,7 @@ fn patina_on_editor_camera(
 fn settings_on_editor_camera(
     mut commands: Commands,
     game: Query<(&Camera, &RenderSettings), (With<Camera3d>, Without<EditorOnly>)>,
-    editor: Query<(Entity, Option<&RenderSettings>), (With<Camera3d>, With<EditorOnly>, Without<PatinaInternal>, Without<RenderInternal>)>,
+    editor: Query<(Entity, Option<&RenderSettings>), (With<Camera3d>, With<EditorOnly>, Without<PatinaInternal>, Without<RenderInternal>, Without<PreviewCamera>)>,
 ) {
     let source = game.iter().filter(|(camera, _)| camera.is_active).chain(game.iter()).map(|(_, s)| s).next();
     for (camera, current) in &editor {

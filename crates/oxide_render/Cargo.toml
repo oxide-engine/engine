@@ -10,7 +10,7 @@ default = ["bevy"]
 # Plugin, passate GPU e shader. Senza questa feature restano solo i nuclei CPU
 # (`facet::core`, `patina::core`: builder, formato, riferimenti CPU), usati da
 # oxide_import, CLI ed editor che non linkano Bevy.
-bevy = ["dep:bevy", "dep:oxide_protocol", "dep:serde", "dep:ron"]
+bevy = ["dep:bevy", "dep:oxide_protocol"]
 
 [dependencies]
 # `bevy_solari`: la scena ray tracing (BLAS/TLAS) per il ray tracing hardware di Patina.
@@ -24,13 +24,17 @@ bytemuck = { version = "1", features = ["derive", "extern_crate_alloc"] }
 meshopt = "=0.7.0"
 rayon = "1"
 thiserror = "2"
-# Effetti di particelle `.oxfx` (RON), stessa versione di ron del runtime.
-serde = { workspace = true, optional = true }
-ron = { version = "0.12", optional = true }
+# Effetti di particelle `.oxfx` e grafi dei materiali `.oxmat` (RON), stessa
+# versione di ron del runtime. Servono anche senza Bevy: `material_graph::core`
+# lo usano l'import e l'editor.
+serde = { workspace = true }
+ron = { version = "0.12" }
 
 [dev-dependencies]
 # Rilettura dei KTX2 scritti dal bake delle probe (stessa versione di Bevy).
 ktx2 = "=0.5.0"
+# Il WGSL generato dai grafi dei materiali deve passare naga (stessa versione di wgpu).
+naga = { version = "=30.0.2", features = ["wgsl-in"] }
 
 [[example]]
 name = "facet_probe"
