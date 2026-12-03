@@ -13,12 +13,13 @@ use crate::ui;
 use crate::win32;
 use crate::workspace::Workspace;
 use super::content_browser::{self, DraggedAsset};
-use gpui::{Bounds, Context, FocusHandle, Pixels, SharedString, Window, canvas, div, prelude::*, px, rgb};
+use gpui::{Bounds, Context, Entity, FocusHandle, Pixels, SharedString, Window, canvas, div, prelude::*, px, rgb};
 use std::cell::Cell;
 use std::rc::Rc;
 use gpui_component::dock::{BasePanel, TabGroup};
 use oxide_protocol::GizmoMode;
-use oxide_protocol::editing::{Snap, ViewMode};
+use gpui_component::slider::{Slider, SliderEvent, SliderState};
+use oxide_protocol::editing::{CameraSpeed, Snap, ViewMode};
 
 pub struct ViewportPanel {
     focus: FocusHandle,
@@ -28,6 +29,8 @@ pub struct ViewportPanel {
     game_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// Quanto è stretta la barra: si ricalcola quando cambia la larghezza.
     density: Rc<Cell<Density>>,
+    /// Lo slider della velocità della camera: in scala logaritmica, come la rotellina.
+    speed_slider: Entity<SliderState>,
 }
 
 /// La barra sta sempre su una riga: meno spazio c'è, più si comprime.
@@ -58,7 +61,18 @@ impl ViewportPanel {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let session = Session::global(cx);
         cx.observe(&session, |_, _, cx| cx.notify()).detach();
+        let speed = session.read(cx).camera_speed;
+        let speed_slider = cx.new(|_| {
+            SliderState::new().min(CameraSpeed::MIN.log2()).max(CameraSpeed::MAX.log2()).step(0.02).default_value(speed.log2())
+        });
+        cx.subscribe(&speed_slider, |_, _, event: &SliderEvent, cx| {
+            let SliderEvent::Change(value) = event else { return };
+            let speed = value.start().exp2();
+            Session::global(cx).update(cx, |session, cx| session.set_camera_speed(speed, cx));
+        })
+        .detach();
         Self {
+            speed_slider,
             focus: cx.focus_handle(),
             active: true,
             game_bounds: Rc::new(Cell::new(None)),
@@ -196,6 +210,7 @@ impl ViewportPanel {
             .child(visualize_menu(session.clone(), view_mode, &view_modes, density))
             .child(show_menu(session.clone(), density))
             .child(stats_menu(session.clone(), density))
+            .child(speed_control(session.clone(), &self.speed_slider, density, cx))
             .when(density == Density::Overflow, |this| this.child(overflow_menu(session.clone())))
             .child(div().flex_1())
             .children(stats.filter(|_| density < if playing { Density::Icons } else { Density::Tight }).map(|stats| div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(stats)))
@@ -319,6 +334,9 @@ const EJECTED_COLOR: u32 = 0x4aa8ff;
 /// lasciarlo vedere.
 const PLAYING_BORDER: f32 = 3.;
 
+/// Margine e bordo del popover attorno al suo contenuto.
+const POPOVER_PADDING: f32 = 14.;
+
 fn trim_number(value: f32) -> String {
     let text = format!("{value:.4}");
     text.trim_end_matches('0').trim_end_matches('.').to_owned()
@@ -351,6 +369,11 @@ impl BasePanel for ViewportPanel {
 impl Render for ViewportPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let session = Session::global(cx);
+        // La rotellina muove anche lo slider.
+        let speed = session.read(cx).camera_speed.log2();
+        if (self.speed_slider.read(cx).value().start() - speed).abs() > 0.03 {
+            self.speed_slider.update(cx, |slider, cx| slider.set_value(speed, window, cx));
+        }
         let connected = session.read(cx).level_shown();
         let window_id = window.window_handle().window_id();
         let blocked = Workspace::overlay_blocks_viewport(window_id, cx);
@@ -515,6 +538,75 @@ fn show_menu(session: gpui::Entity<Session>, density: Density) -> impl IntoEleme
                 );
             }
             menu
+        })
+}
+
+/// La velocità della camera: il valore nella barra, lo slider nel menu. La
+/// rotellina durante il volo muove lo stesso valore.
+fn speed_control(session: Entity<Session>, slider: &Entity<SliderState>, density: Density, cx: &gpui::App) -> impl IntoElement {
+    use gpui_component::Sizable;
+    use gpui_component::button::Button;
+    use gpui_component::popover::Popover;
+
+    let speed = session.read(cx).camera_speed;
+    let slider = slider.clone();
+    Popover::new("view-speed")
+        .trigger(
+            Button::new("view-speed-button")
+                .icon(crate::icons::component("camera-speed"))
+                .when(density < Density::Overflow, |this| this.label(speed_text(speed)))
+                .xsmall()
+                .tooltip(tr("Camera speed (right mouse button + wheel)")),
+        )
+        .on_open_change(|open, window, cx| {
+            if !open {
+                let id = window.window_handle().window_id();
+                Workspace::global(cx).update(cx, |workspace, cx| workspace.popup_closed(id, cx));
+            }
+        })
+        .content(move |_, _, cx| {
+            let speed = session.read(cx).camera_speed;
+            over_game(
+                div()
+                    .w(px(220.))
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .text_sm()
+                    .child(div().flex().justify_between().child(tr("Camera Speed")).child(format!("{} m/s", speed_text(speed))))
+                    .child(Slider::new(&slider)),
+            )
+        })
+}
+
+fn speed_text(speed: f32) -> String {
+    if speed < 10. { format!("{speed:.1}") } else { format!("{speed:.0}") }
+}
+
+/// Un riquadro che sta sopra la finestra del gioco: il gioco lì si ritaglia.
+fn over_game(content: gpui::Div) -> gpui::Div {
+    let bounds = Rc::new(Cell::new(None));
+    let drawn = bounds.clone();
+    div()
+        .relative()
+        .child(content)
+        .child(
+            canvas(
+                move |area: Bounds<Pixels>, window, cx| {
+                    // Anche il margine e il bordo del popover.
+                    let area = area.dilate(px(POPOVER_PADDING));
+                    drawn.set(Some(area));
+                    Workspace::note_popup_bounds(window, area, cx);
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full(),
+        )
+        // Un click chiude il ritaglio dei menu: questo riquadro resta aperto.
+        .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+            let Some(area) = bounds.get() else { return };
+            window.defer(cx, move |window, cx| Workspace::note_popup_bounds(window, area, cx));
         })
 }
 

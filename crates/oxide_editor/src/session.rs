@@ -161,6 +161,10 @@ pub struct Session {
     pub mouse_released: bool,
     pub snap: Snap,
     pub view_mode: ViewMode,
+    /// Velocità della camera del viewport, in metri al secondo.
+    pub camera_speed: f32,
+    /// Il salvataggio della velocità, quando smette di cambiare.
+    camera_speed_save: Option<gpui::Task<()>>,
     /// I visualizer che il gioco collegato sa disegnare (menu "Visualize").
     pub view_modes: Vec<oxide_protocol::visualization::VisualizationInfo>,
     pub stats: Option<Stats>,
@@ -276,6 +280,8 @@ impl Session {
                 mouse_released: false,
                 snap: Snap::default(),
                 view_mode: ViewMode::default(),
+                camera_speed: crate::settings::Settings::global(cx).camera_speed,
+                camera_speed_save: None,
                 view_modes: Vec::new(),
                 stats: None,
                 clipboard: None,
@@ -547,6 +553,7 @@ impl Session {
                 } else {
                     this.view_mode = mode;
                 }
+                this.send_camera_speed(cx);
                 this.state = GameState::Connected;
                 for item in [ShowItem::Grid, ShowItem::Colliders, ShowItem::Navmesh] {
                     // Griglia, gizmo e scheletri viaggiano insieme; gli altri partono spenti.
@@ -654,6 +661,9 @@ impl Session {
     fn apply_poll(&mut self, poll: EditorPoll, cx: &mut Context<Self>) {
         let mut changed = self.show_level(poll.ready);
         self.level.camera = poll.camera.clone();
+        if let Some(speed) = poll.camera_speed {
+            self.remember_camera_speed(speed, cx);
+        }
         let keystrokes = poll.keystrokes.clone();
         self.run_viewport_keystrokes(keystrokes, poll.playing && !poll.ejected, cx);
         // Play o Stop: le entità di prima non esistono più.
@@ -1526,6 +1536,29 @@ impl Session {
     pub fn set_view_mode(&mut self, mode: ViewMode, cx: &mut Context<Self>) {
         self.view_mode = mode;
         self.run_brp("View Mode", cx, move |client| client.set_view_mode(mode), |_, _, _| {});
+        cx.notify();
+    }
+
+    /// La velocità scelta nella barra del viewport o via controllo remoto.
+    pub fn set_camera_speed(&mut self, speed: f32, cx: &mut Context<Self>) {
+        self.remember_camera_speed(speed, cx);
+        self.send_camera_speed(cx);
+    }
+
+    fn send_camera_speed(&mut self, cx: &mut Context<Self>) {
+        let speed = self.camera_speed;
+        self.run_brp("Camera Speed", cx, move |client| client.set_camera_speed(speed), |_, _, _| {});
+    }
+
+    /// Resta per la prossima sessione. Con la rotellina e lo slider cambia di
+    /// continuo: si scrive nelle preferenze quando si ferma.
+    fn remember_camera_speed(&mut self, speed: f32, cx: &mut Context<Self>) {
+        self.camera_speed = oxide_protocol::editing::CameraSpeed::clamp(speed);
+        let speed = self.camera_speed;
+        self.camera_speed_save = Some(cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(Duration::from_millis(500)).await;
+            cx.update(|cx| crate::settings::update(cx, |settings| settings.camera_speed = speed));
+        }));
         cx.notify();
     }
 

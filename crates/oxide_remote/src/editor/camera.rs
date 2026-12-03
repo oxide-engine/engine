@@ -5,15 +5,23 @@
 use super::EditorOnly;
 use super::play_view::EditorInput;
 use bevy::prelude::*;
+use oxide_protocol::editing::CameraSpeed;
 
 #[derive(Component)]
 pub struct EditorCamera {
     yaw: f32,
     pitch: f32,
     speed: f32,
+    /// La rotellina ha cambiato la velocità e l'editor non l'ha ancora letta.
+    speed_changed: bool,
 }
 
 impl EditorCamera {
+    /// La velocità, se la rotellina l'ha cambiata dall'ultima lettura.
+    pub(super) fn take_changed_speed(&mut self) -> Option<f32> {
+        std::mem::take(&mut self.speed_changed).then_some(self.speed)
+    }
+
     /// Mette la camera in `place`, senza rollio.
     pub fn look_from(&mut self, transform: &mut Transform, place: Transform) {
         (self.yaw, self.pitch, _) = place.rotation.to_euler(EulerRot::YXZ);
@@ -31,6 +39,15 @@ pub(super) fn set(
     let (mut transform, mut camera) = camera.single_mut().map_err(|_| crate::internal_error("editor tools are not active"))?;
     let place = Transform::from_translation(Vec3::from_array(pose.translation)).with_rotation(Quat::from_array(pose.rotation).normalize());
     camera.look_from(&mut transform, place);
+    Ok(serde_json::Value::Null)
+}
+
+/// `oxide.view.camera_speed`: la velocità scelta nella barra del viewport.
+pub(super) fn set_speed(In(params): In<Option<serde_json::Value>>, mut camera: Query<&mut EditorCamera>) -> bevy::remote::BrpResult {
+    let wanted: CameraSpeed = crate::parse_params(params)?;
+    let mut camera = camera.single_mut().map_err(|_| crate::internal_error("editor tools are not active"))?;
+    camera.speed = CameraSpeed::clamp(wanted.speed);
+    camera.speed_changed = false;
     Ok(serde_json::Value::Null)
 }
 
@@ -96,8 +113,6 @@ fn framing(center: Vec3, radius: f32, camera: Transform, projection: &Projection
 }
 
 const LOOK_SENSITIVITY: f32 = 0.004;
-const MIN_SPEED: f32 = 0.5;
-const MAX_SPEED: f32 = 200.0;
 
 /// La camera dell'editor parte da dove guarda la camera del gioco, se c'è.
 pub fn spawn_editor_camera(
@@ -116,7 +131,7 @@ pub fn spawn_editor_camera(
     commands.spawn((
         Name::new("Editor Camera"),
         EditorOnly,
-        EditorCamera { yaw, pitch, speed: 5.0 },
+        EditorCamera { yaw, pitch, speed: CameraSpeed::DEFAULT, speed_changed: false },
         Camera3d::default(),
         // Sopra le camere del gioco, nel caso una di esse resti attiva.
         Camera {
@@ -312,7 +327,8 @@ pub fn fly(
     transform.rotation = Quat::from_euler(EulerRot::YXZ, camera.yaw, camera.pitch, 0.0);
 
     if scroll.y != 0.0 {
-        camera.speed = (camera.speed * 1.2_f32.powf(scroll.y.signum())).clamp(MIN_SPEED, MAX_SPEED);
+        camera.speed = CameraSpeed::clamp(camera.speed * 1.2_f32.powf(scroll.y.signum()));
+        camera.speed_changed = true;
     }
 
     let held = |key: KeyCode| flight.held(keys.pressed(key), physical::key_down(key));

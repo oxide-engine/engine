@@ -24,6 +24,8 @@ pub mod methods {
     pub const SCENE_RECOVER: &str = "oxide.scene.recover";
     /// Parametri: [`super::CameraPose`]. Mette lì la camera dell'editor.
     pub const VIEW_CAMERA: &str = "oxide.view.camera";
+    /// Parametri: [`super::CameraSpeed`]. Quanto va veloce la camera dell'editor.
+    pub const VIEW_CAMERA_SPEED: &str = "oxide.view.camera_speed";
     /// Nessun parametro. La camera dell'editor inquadra la selezione.
     pub const VIEW_FRAME: &str = "oxide.view.frame";
     /// Parametri: [`super::ViewHint`]. Una scritta nel viewport che sparisce da sola.
@@ -88,6 +90,23 @@ pub struct CameraPose {
     pub translation: [f32; 3],
     /// Quaternione xyzw.
     pub rotation: [f32; 4],
+}
+
+/// Velocità della camera dell'editor, in metri al secondo.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct CameraSpeed {
+    pub speed: f32,
+}
+
+impl CameraSpeed {
+    pub const MIN: f32 = 0.5;
+    pub const MAX: f32 = 200.0;
+    pub const DEFAULT: f32 = 5.0;
+
+    /// Dentro i limiti; un valore che non è un numero torna al predefinito.
+    pub fn clamp(speed: f32) -> f32 {
+        if speed.is_finite() { speed.clamp(Self::MIN, Self::MAX) } else { Self::DEFAULT }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]

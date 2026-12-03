@@ -186,6 +186,7 @@ pub fn register_methods(remote: RemotePlugin) -> RemotePlugin {
         .with_method_main(editing_methods::PLAY_VIEW, play_view::set)
         .with_method_main(editing_methods::VIEW_HINT, play_view::show_hint)
         .with_method_main(editing_methods::VIEW_CAMERA, camera::set)
+        .with_method_main(editing_methods::VIEW_CAMERA_SPEED, camera::set_speed)
         .with_method_main(editing_methods::VIEW_FRAME, camera::frame)
         .with_method_main(editing_methods::STATS, stats)
 }
@@ -235,11 +236,12 @@ fn poll(
     In(_): In<Option<Value>>,
     state: Option<ResMut<EditorState>>,
     time: Res<Time<Virtual>>,
-    camera: Query<&Transform, With<camera::EditorCamera>>,
+    mut camera: Query<(&Transform, &mut camera::EditorCamera)>,
     ready: Option<Res<ready::Ready>>,
 ) -> BrpResult {
     let mut state = editor_state(state)?;
-    let place = state.camera_before_eject.or_else(|| camera.single().ok().copied());
+    let mut camera = camera.single_mut().ok();
+    let place = state.camera_before_eject.or_else(|| camera.as_ref().map(|(place, _)| **place));
     let reply = EditorPoll {
         selection_revision: state.selection_revision,
         selected: state.primary().map(Entity::to_bits),
@@ -259,6 +261,7 @@ fn poll(
             translation: place.translation.to_array(),
             rotation: place.rotation.to_array(),
         }),
+        camera_speed: camera.as_mut().and_then(|(_, camera)| camera.take_changed_speed()),
         ready: ready.is_none_or(|ready| ready.get()),
     };
     to_json(reply)

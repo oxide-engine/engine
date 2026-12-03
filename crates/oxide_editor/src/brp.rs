@@ -374,6 +374,11 @@ impl BrpClient {
         Ok(())
     }
 
+    pub fn set_camera_speed(&self, speed: f32) -> Result<()> {
+        self.call(editing::methods::VIEW_CAMERA_SPEED, Some(serde_json::to_value(editing::CameraSpeed { speed })?))?;
+        Ok(())
+    }
+
     /// I visualizer del renderer che il gioco sa disegnare. Un gioco senza
     /// renderer di Oxide non ha il metodo: allora l'elenco è vuoto.
     pub fn view_modes(&self) -> Result<Vec<oxide_protocol::visualization::VisualizationInfo>> {

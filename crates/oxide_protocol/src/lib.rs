@@ -45,7 +45,8 @@ pub mod visualization;
 /// - 12: `oxide.view.set_show` (griglia e gizmo); `EditorPoll::keystrokes`.
 /// - 13: `oxide.scene.copy`/`recover`, `oxide.view.camera`; camera nel poll.
 /// - 14: `oxide.scene.new`, `oxide.view.frame`.
-pub const PROTOCOL_VERSION: u32 = 14;
+/// - 15: `oxide.view.camera_speed`; `EditorPoll::camera_speed`.
+pub const PROTOCOL_VERSION: u32 = 15;
 
 /// Porta BRP (HTTP su localhost) usata quando l'editor non ne indica una.
 pub const DEFAULT_BRP_PORT: u16 = 15702;
@@ -220,6 +221,9 @@ pub struct EditorPoll {
     /// Dov'è la camera dell'editor: ci torna se il gioco riparte.
     #[serde(default)]
     pub camera: Option<editing::CameraPose>,
+    /// La velocità della camera, se la rotellina l'ha cambiata dall'ultima volta.
+    #[serde(default)]
+    pub camera_speed: Option<f32>,
     /// Gli shader di ciò che si vede sono compilati (o ci mettono troppo).
     #[serde(default)]
     pub ready: bool,
