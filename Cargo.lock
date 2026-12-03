@@ -8154,6 +8154,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxide_terrain"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "half",
+ "image",
+ "oxide_physics",
+ "oxide_protocol",
+ "oxide_remote",
+ "oxide_render",
+ "serde",
+ "serde_json",
+ "zstd",
+]
+
+[[package]]
 name = "oxide_ui"
 version = "0.1.0"
 dependencies = [

@@ -24,9 +24,9 @@ use std::sync::Arc;
 
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
-use oxide_physics::{CharacterController, CharacterInput, Collider, RigidBody, Sensor};
+use oxide_physics::{CharacterController, CharacterInput, Collider, HeightfieldCollider, RigidBody, Sensor};
 
-pub use build::{NavGeometry, NavShape};
+pub use build::{NavCache, NavGeometry, NavShape};
 use build::Grid;
 
 use crate::flow::GameplaySystems;
@@ -257,7 +257,9 @@ pub struct NavSystems;
 
 #[derive(Resource, Default)]
 struct NavBuild {
-    task: Option<Task<NavMesh>>,
+    task: Option<Task<(NavMesh, NavCache)>>,
+    /// Le colonne dell'ultima generazione (il task le prende e le rende).
+    cache: NavCache,
     /// Momento (tempo reale) dell'ultima modifica non ancora generata.
     dirty_since: Option<f32>,
     generation: u64,
@@ -286,13 +288,19 @@ type StaticColliders<'w, 's> = Query<
     (Without<NavMeshIgnore>, Without<Sensor>, Without<CharacterController>),
 >;
 
+type Heightfields<'w, 's> = Query<'w, 's, (&'static HeightfieldCollider, &'static GlobalTransform), (Without<NavMeshIgnore>, Without<Sensor>)>;
+
 fn is_static(body: Option<&RigidBody>) -> bool {
     matches!(body, None | Some(RigidBody::Static))
 }
 
 /// Copia la geometria dei collider statici (thread principale).
-pub fn gather_geometry(colliders: &StaticColliders, meshes: Option<&Assets<Mesh>>) -> NavGeometry {
-    let mut shapes = Vec::new();
+pub fn gather_geometry(colliders: &StaticColliders, heightfields: &Heightfields, meshes: Option<&Assets<Mesh>>) -> NavGeometry {
+    // I pezzi di terreno si condividono, non si copiano.
+    let mut shapes: Vec<NavShape> = heightfields
+        .iter()
+        .filter_map(|(collider, global)| NavShape::heightfield(collider.field.clone(), global.affine()))
+        .collect();
     for (collider, body, global, mesh) in colliders.iter() {
         if !is_static(body) {
             continue;
@@ -349,13 +357,18 @@ fn mark_dirty(
     time: Res<Time<Real>>,
     settings: Res<NavMeshSettings>,
     changed: Query<Option<&RigidBody>, (With<Collider>, Or<(Changed<Collider>, Changed<GlobalTransform>, Changed<RigidBody>)>)>,
+    terrain: Query<(), Or<(Changed<HeightfieldCollider>, (With<HeightfieldCollider>, Changed<GlobalTransform>))>>,
     mut removed: RemovedComponents<Collider>,
+    mut removed_terrain: RemovedComponents<HeightfieldCollider>,
     mut requests: MessageReader<RebuildNavMesh>,
     mut build: ResMut<NavBuild>,
 ) {
     let explicit = requests.read().count() > 0;
     let auto = settings.auto_rebuild
-        && (settings.is_changed() || changed.iter().any(is_static) || removed.read().count() > 0);
+        && (settings.is_changed()
+            || changed.iter().any(is_static)
+            || !terrain.is_empty()
+            || removed.read().count() + removed_terrain.read().count() > 0);
     if explicit || auto {
         build.dirty_since = Some(time.elapsed_secs());
     }
@@ -373,6 +386,7 @@ fn start_build(
     time: Res<Time<Real>>,
     settings: Res<NavMeshSettings>,
     colliders: StaticColliders,
+    heightfields: Heightfields,
     meshes: Option<Res<Assets<Mesh>>>,
     mut build: ResMut<NavBuild>,
     mut status: ResMut<NavMeshStatus>,
@@ -382,17 +396,22 @@ fn start_build(
         return;
     }
     build.dirty_since = None;
-    let geometry = gather_geometry(&colliders, meshes.as_deref());
+    let geometry = gather_geometry(&colliders, &heightfields, meshes.as_deref());
     build.shapes = geometry.shapes.len();
     let settings = settings.clone();
-    build.task = Some(AsyncComputeTaskPool::get().spawn(async move { build::build(&geometry, &settings) }));
+    let mut cache = std::mem::take(&mut build.cache);
+    build.task = Some(AsyncComputeTaskPool::get().spawn(async move {
+        let mesh = build::build_cached(&geometry, &settings, &mut cache);
+        (mesh, cache)
+    }));
     status.building = true;
 }
 
 fn finish_build(mut build: ResMut<NavBuild>, mut current: ResMut<CurrentNavMesh>, mut status: ResMut<NavMeshStatus>) {
     let Some(task) = build.task.as_mut() else { return };
-    let Some(mut mesh) = block_on(future::poll_once(task)) else { return };
+    let Some((mut mesh, cache)) = block_on(future::poll_once(task)) else { return };
     build.task = None;
+    build.cache = cache;
     build.generation += 1;
     mesh.generation = build.generation;
     let (width, depth, _) = mesh.grid_size().unwrap_or((0, 0, 0.0));
