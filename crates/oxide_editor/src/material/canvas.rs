@@ -258,7 +258,6 @@ impl MaterialEditor {
                             header
                                 .child(div().flex_1().overflow_hidden().child(SharedString::from(node_title(node))))
                                 .when(has_error, |header| header.child(div().text_color(rgb(0xffd0c8)).child("✕")))
-                                .when(node.preview, |header| header.child(div().text_color(rgb(0xd0e8ff)).child("◉")))
                         }),
                 );
             // Etichette dei pin.
@@ -345,7 +344,7 @@ impl MaterialEditor {
                 );
             }
             // Anteprima del nodo.
-            if node.preview {
+            if layout::shows_thumbnail(node, pins) {
                 let side = THUMBNAIL * zoom;
                 let picture: AnyElement = match self.preview.thumbnails.get(&node.id) {
                     Some(image) => gpui::img(gpui::ImageSource::Render(image.clone())).size(px(side)).into_any_element(),

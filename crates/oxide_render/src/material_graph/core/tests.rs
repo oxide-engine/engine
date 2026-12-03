@@ -389,7 +389,7 @@ fn every_node_generates_valid_wgsl() {
         assert!(found.is_empty(), "{}: {found:?}", def.kind);
         // Ogni uscita, come anteprima del nodo: copre tutti i tipi di uscita.
         for output in &def.outputs {
-            let options = CompileOptions { preview: Some(PinRef::new(node, &output.name)), ..Default::default() };
+            let options = CompileOptions { previews: vec![PinRef::new(node, &output.name)], ..Default::default() };
             let compiled = compile(&graph, &NoFunctions, &options).unwrap_or_else(|d| panic!("{}.{}: {d:#?}", def.kind, output.name));
             naga_check(&compiled.validation_wgsl());
             checked += 1;
@@ -725,7 +725,7 @@ fn node_preview_shows_one_output_unlit() {
     let unrelated = graph.add_node("noise_fbm", [0.0, 0.0]);
     graph.link(unrelated, "out", output_id(&graph), "roughness");
     graph.settings.blend = BlendMode::Translucent;
-    let options = CompileOptions { preview: Some(PinRef::new(noise, "cell")), ..Default::default() };
+    let options = CompileOptions { previews: vec![PinRef::new(noise, "cell")], ..Default::default() };
     let compiled = compile(&graph, &NoFunctions, &options).expect("compila");
     assert_eq!(compiled.settings.shading, ShadingModel::Unlit);
     assert_eq!(compiled.settings.blend, BlendMode::Opaque);
@@ -980,4 +980,24 @@ fn live_values_change_the_uniform_and_not_the_shader() {
     let compiled = compile(&graph, &NoFunctions, &live).expect("compila");
     assert!(compiled.params.len() <= super::codegen::MAX_PARAMS);
     naga_check(&compiled.validation_wgsl());
+}
+
+#[test]
+fn one_shader_shows_every_node() {
+    let mut graph = MaterialGraph::new_material();
+    let noise = graph.add_node("noise_gradient", [0., 0.]);
+    let broken = graph.add_node("normal_map", [0., 0.]);
+    let color = graph.add_node("constant3", [0., 0.]);
+    let pin = |node: NodeId| {
+        let def = nodes::find(&graph.node(node).unwrap().kind).unwrap();
+        PinRef::new(node, &def.outputs[0].name)
+    };
+    let previews = vec![pin(noise), pin(broken), pin(color)];
+    let options = CompileOptions { previews, live_values: true, ..Default::default() };
+    let compiled = compile(&graph, &NoFunctions, &options).unwrap();
+    assert_eq!(compiled.params[0].name, super::codegen::CELL_PARAM);
+    assert_eq!(compiled.params[0].slot, 0);
+    for cell in [0, 2] {
+        assert!(compiled.body.contains(&format!("== {cell}u")), "{}", compiled.body);
+    }
 }

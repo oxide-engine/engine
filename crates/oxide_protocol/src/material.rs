@@ -127,7 +127,7 @@ pub struct PreviewParams {
     pub pitch: f32,
     #[serde(default = "default_distance")]
     pub distance: f32,
-    /// Le uscite dei nodi di cui fare la miniatura (al più 16).
+    /// Le uscite dei nodi di cui fare la miniatura (al più 64).
     #[serde(default)]
     pub nodes: Vec<PreviewNode>,
     #[serde(default = "default_thumbnail")]
@@ -138,6 +138,9 @@ pub struct PreviewParams {
     pub have_frame: u64,
     #[serde(default)]
     pub have_thumbnails: u64,
+    /// Le miniature stavolta non servono (si aggiornano più di rado).
+    #[serde(default)]
+    pub skip_thumbnails: bool,
 }
 
 fn default_size() -> u32 {

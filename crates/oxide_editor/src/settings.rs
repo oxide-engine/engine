@@ -86,6 +86,8 @@ pub struct Settings {
     /// Come compilare il gioco (Debug / Development / Release); un progetto
     /// può fissarla con `[game] profile` in oxide.toml.
     pub game_build: oxide_project::BuildConfiguration,
+    /// Nei materiali ogni nodo mostra la sua anteprima (Node Preview).
+    pub material_node_previews: bool,
     /// Compila il gioco con Tracy (`oxide_runtime/tracy`, cioè `trace_tracy`
     /// di Bevy) per collegargli il profiler Tracy.
     pub game_tracy: bool,
@@ -135,6 +137,7 @@ impl Default for Settings {
             show_splash: true,
             document_layouts: Default::default(),
             game_build: oxide_project::BuildConfiguration::default(),
+            material_node_previews: false,
             game_tracy: false,
         }
     }

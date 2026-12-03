@@ -134,7 +134,6 @@ fn graph_json(editor: &MaterialEditor) -> Value {
                 "title": def.map(|def| def.title),
                 "pos": node.pos,
                 "selected": doc.selection.contains(&node.id),
-                "preview": node.preview,
                 "note": node.note,
                 "props": node.props.iter().map(|(name, value)| (name.clone(), value_to_json(value))).collect::<serde_json::Map<_, _>>(),
                 "inputs": pins.inputs.iter().map(|pin| {
@@ -332,7 +331,6 @@ fn run(method: &str, params: &Value, cx: &mut App) -> Result<Value> {
             let editor = graph_editor(params, cx)?;
             let node = node_param(params, "node")?;
             let value = params.get("value").cloned();
-            let preview = params.get("preview").and_then(Value::as_bool);
             let prop = params.get("prop").and_then(Value::as_str).map(str::to_owned);
             let input = params.get("input").and_then(Value::as_str).map(str::to_owned);
             let position = params.get("pos").and_then(Value::as_array).and_then(|p| Some([p.first()?.as_f64()? as f32, p.get(1)?.as_f64()? as f32]));
@@ -367,15 +365,7 @@ fn run(method: &str, params: &Value, cx: &mut App) -> Result<Value> {
                             node.pos = pos;
                         }
                     }),
-                    (None, None, None) if preview.is_some() => {}
-                    _ => bail!("give prop, input, pos or preview"),
-                }
-                if let Some(preview) = preview {
-                    editor.doc.edit("Toggle Node Preview", |graph| {
-                        if let Some(node) = graph.node_mut(node) {
-                            node.preview = preview;
-                        }
-                    });
+                    _ => bail!("give prop, input or pos"),
                 }
                 cx.notify();
                 Ok(())

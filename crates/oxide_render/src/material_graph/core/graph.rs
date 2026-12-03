@@ -112,14 +112,11 @@ pub struct Node {
     /// Nota dell'autore, mostrata sopra il nodo.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
-    /// L'editor mostra l'anteprima di questo nodo.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub preview: bool,
 }
 
 impl Node {
     pub fn new(id: NodeId, kind: &str, pos: [f32; 2]) -> Self {
-        Self { id, kind: kind.to_owned(), pos, props: BTreeMap::new(), inputs: BTreeMap::new(), note: String::new(), preview: false }
+        Self { id, kind: kind.to_owned(), pos, props: BTreeMap::new(), inputs: BTreeMap::new(), note: String::new() }
     }
 
     pub fn prop_text(&self, name: &str) -> Option<&str> {
@@ -380,7 +377,6 @@ impl MaterialGraph {
         for node in &mut clean.nodes {
             node.pos = [0.0; 2];
             node.note.clear();
-            node.preview = false;
         }
         clean.nodes.sort_by_key(|n| n.id);
         clean.links.sort_by(|a, b| (&a.to, &a.from).cmp(&(&b.to, &b.from)));

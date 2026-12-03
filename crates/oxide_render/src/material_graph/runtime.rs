@@ -252,8 +252,8 @@ pub struct MaterialStatus {
 #[derive(Clone, Debug)]
 pub struct LiveGraph {
     pub graph: MaterialGraph,
-    /// Anteprima di un nodo: la sua uscita come colore senza luce.
-    pub preview: Option<PinRef>,
+    /// Miniature: le uscite dei nodi da mostrare come colore senza luce.
+    pub previews: Vec<PinRef>,
 }
 
 enum Variant {
@@ -641,7 +641,7 @@ impl Resolver<'_> {
         let key = (chain.graph.clone(), statics.iter().map(|(name, value)| (name.clone(), *value)).collect::<Vec<_>>());
         if !self.state.variants.contains_key(&key) {
             let functions_pending = Cell::new(false);
-            let preview = self.state.live.get(&chain.graph).and_then(|live| live.preview.clone());
+            let previews = self.state.live.get(&chain.graph).map(|live| live.previews.clone()).unwrap_or_default();
             let live_values = self.state.live_values;
             let result = {
                 let live = &self.state.live;
@@ -662,7 +662,7 @@ impl Resolver<'_> {
                         }
                     }
                 };
-                super::core::compile(&graph, &library, &CompileOptions { static_overrides: statics.clone(), preview, live_values })
+                super::core::compile(&graph, &library, &CompileOptions { static_overrides: statics.clone(), previews, live_values })
             };
             if functions_pending.get() {
                 // Una funzione sta ancora arrivando: si riprova al prossimo frame.

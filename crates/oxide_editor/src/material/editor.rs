@@ -15,6 +15,7 @@ use super::document::Document;
 use super::fields::{self, FieldEdit, FieldHost, Fields};
 use super::layout::{self, Hit};
 use super::picker::{ColorPicker, PickerEvent};
+use crate::settings::Settings;
 use super::preview::{self, Preview, PreviewHost, PreviewSource};
 use crate::actions;
 use crate::i18n::{tr, tr_dyn, trf};
@@ -42,7 +43,7 @@ pub const SNAP: f32 = 10.;
 /// Pixel di movimento prima che un click destro diventi uno spostamento della vista.
 const PAN_THRESHOLD: f32 = 4.;
 /// Miniature di nodi al più (come il gioco).
-const MAX_THUMBNAILS: usize = 16;
+const MAX_THUMBNAILS: usize = 64;
 
 /// A che cosa scrive un campo dei pannelli laterali.
 #[derive(Clone, Debug, PartialEq)]
@@ -429,30 +430,9 @@ impl MaterialEditor {
         cx.notify();
     }
 
-    fn toggle_preview_of_selection(&mut self, cx: &mut Context<Self>) {
-        let targets: Vec<NodeId> = self
-            .doc
-            .selection
-            .iter()
-            .copied()
-            .filter(|id| self.doc.graph.node(*id).is_some_and(|node| node.kind != nodes::MATERIAL_OUTPUT && !layout::is_reroute(node)))
-            .collect();
-        if targets.is_empty() {
-            return;
-        }
-        let turn_on = !targets.iter().all(|id| self.doc.graph.node(*id).is_some_and(|node| node.preview));
-        let shown = self.doc.graph.nodes.iter().filter(|node| node.preview).count();
-        if turn_on && shown + targets.len() > MAX_THUMBNAILS {
-            self.toast(trf("At most {count} node previews at a time", &[("count", &MAX_THUMBNAILS)]), true, cx);
-            return;
-        }
-        self.doc.edit("Toggle Node Preview", |graph| {
-            for id in &targets {
-                if let Some(node) = graph.node_mut(*id) {
-                    node.preview = turn_on;
-                }
-            }
-        });
+    /// Node Preview vale per tutti i nodi di tutti i grafi, e si ricorda.
+    fn toggle_node_previews(&mut self, cx: &mut Context<Self>) {
+        crate::settings::update(cx, |settings| settings.material_node_previews ^= true);
         cx.notify();
     }
 
@@ -942,7 +922,10 @@ impl MaterialEditor {
                 this.frame(true);
                 cx.notify();
             }))
-            .child(button("mat-node-preview", tr("◉ Node Preview"), false, cx, |this, _, cx| this.toggle_preview_of_selection(cx)))
+            .child(
+                ui::icon_button("mat-node-preview", "visualize", Some(tr("Node Preview")), Settings::global(cx).material_node_previews, cx.listener(|this, _, _, cx| this.toggle_node_previews(cx)))
+                    .tooltip(ui::tooltip(tr("Show a preview inside every node"))),
+            )
             .child(div().w(px(1.)).h(px(16.)).mx_1().bg(rgb(0x444444)))
             .when(!self.is_function(), |bar| {
                 bar.child(button("mat-live", tr("Live"), self.live, cx, |this, _, cx| {
@@ -1604,7 +1587,7 @@ impl PreviewHost for MaterialEditor {
             .graph
             .nodes
             .iter()
-            .filter(|node| node.preview)
+            .filter(|node| self.doc.pins.get(&node.id).is_some_and(|pins| layout::shows_thumbnail(node, pins)))
             .filter_map(|node| self.doc.pins.get(&node.id)?.outputs.first().map(|(pin, _, _)| (node.id, pin.clone())))
             .take(MAX_THUMBNAILS)
             .collect();
@@ -1626,9 +1609,6 @@ fn function_preview_graph(function: &MaterialGraph) -> String {
         .and_then(|output| graph.source_of(output.id, "value").cloned());
     graph.nodes.retain(|node| node.kind != nodes::FUNCTION_OUTPUT);
     graph.links.retain(|link| graph.nodes.iter().any(|node| node.id == link.to.node));
-    for node in &mut graph.nodes {
-        node.preview = false;
-    }
     let output = graph.add_node(nodes::MATERIAL_OUTPUT, [0., 0.]);
     graph.settings.shading = ShadingModel::Unlit;
     if let Some(source) = source {
@@ -1645,6 +1625,7 @@ impl Focusable for MaterialEditor {
 
 impl Render for MaterialEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        layout::set_node_previews(Settings::global(cx).material_node_previews);
         // In un'altra finestra (documento staccato) le caselle di testo si rifanno.
         let window_id = window.window_handle().window_id();
         if self.window != Some(window_id) {
@@ -1718,7 +1699,7 @@ impl Render for MaterialEditor {
                 this.doc.add_comment(at);
                 cx.notify();
             }))
-            .on_action(cx.listener(|this, _: &actions::GraphNodePreview, _, cx| this.toggle_preview_of_selection(cx)))
+            .on_action(cx.listener(|this, _: &actions::GraphNodePreview, _, cx| this.toggle_node_previews(cx)))
             .when(menu_open, |root| {
                 root.on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| match event.keystroke.key.as_str() {
                     "escape" => this.close_menu(window, cx),
