@@ -413,7 +413,34 @@ impl Plugin for RenderSettingsPlugin {
             .add_systems(Startup, create_media)
             // Prima il pianeta, poi le camere: la sonda d'ambiente dell'atmosfera
             // senza l'atmosfera già estratta manda in panico Bevy.
-            .add_systems(PostUpdate, (apply_to_scene, apply_to_cameras).chain().before(TransformSystems::Propagate));
+            .add_systems(
+                PostUpdate,
+                (apply_to_scene, apply_to_cameras, default_anti_aliasing).chain().before(TransformSystems::Propagate),
+            );
+    }
+}
+
+/// Antialiasing di base per le camere 3D senza [`RenderSettings`] (né proprie
+/// né globali). Le camere deferred (Patina, Facet) hanno l'MSAA spento: senza
+/// questo i giochi che non mettono le impostazioni nella scena (Sponza, il
+/// template) non avrebbero alcun antialiasing. SMAA è il default anche di
+/// `RenderSettings`; un antialiasing messo dal gioco stesso viene rispettato.
+fn default_anti_aliasing(
+    mut commands: Commands,
+    settings: Query<(), (With<RenderSettings>, Without<Camera>)>,
+    cameras: Query<
+        (Entity, Option<&Msaa>, Has<Fxaa>, Has<Smaa>, Has<TemporalAntiAliasing>),
+        (With<Camera3d>, Without<RenderSettings>, Without<RenderInternal>, Without<crate::patina::surface_cache::PatinaInternal>),
+    >,
+) {
+    if !settings.is_empty() {
+        return;
+    }
+    for (camera, msaa, fxaa, smaa, taa) in &cameras {
+        let msaa_off = msaa.is_none_or(|msaa| *msaa == Msaa::Off);
+        if msaa_off && !fxaa && !smaa && !taa {
+            commands.entity(camera).insert(Smaa::default());
+        }
     }
 }
 
