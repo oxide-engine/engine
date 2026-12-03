@@ -31,8 +31,13 @@ use crate::materials::CustomMaterial;
 
 /// Lato dell'atlas in texel: 16 × 16 pagine da 128.
 pub const ATLAS_SIZE: u32 = 2048;
-/// Card catturate al massimo per frame (camere di cattura).
-pub const CAPTURES_PER_FRAME: usize = 4;
+/// Camere di cattura: ognuna costa una vista intera di CPU finché è accesa.
+pub const CAPTURE_CAMERAS: usize = 16;
+/// Camere usate quando le card da catturare sono poche: sparse nei frame, non si notano.
+const CAPTURE_CAMERAS_STEADY: usize = 4;
+/// Card in attesa oltre le quali si usano tutte le camere: all'apertura di una
+/// scena la luce indiretta manca finché le card non sono catturate.
+const CAPTURE_BACKLOG: usize = 64;
 /// Frame fra due ricatture periodiche, quando nessuna card ne ha bisogno subito.
 const REFRESH_INTERVAL: u64 = 8;
 /// Primo layer di render delle camere di cattura.
@@ -144,7 +149,7 @@ pub(super) fn build(app: &mut App) {
 }
 
 fn spawn_capture_cameras(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
-    for index in 0..CAPTURES_PER_FRAME {
+    for index in 0..CAPTURE_CAMERAS {
         let mut image = Image::new_fill(
             Extent3d { width: atlas::PAGE_SIZE, height: atlas::PAGE_SIZE, depth_or_array_layers: 1 },
             TextureDimension::D2,
@@ -269,7 +274,7 @@ fn update_surface_cache(
         }
         cache.dirty = true;
     }
-    // (distanza, entità, card, dimensioni volute)
+    // (priorità, entità, card, dimensioni volute)
     let mut requests: Vec<(f32, Entity, u32, Option<(u32, u32)>)> = Vec::new();
     for instance in &scene.instances {
         let Some(data) = library.get(instance.mesh) else { continue };
@@ -290,16 +295,19 @@ fn update_surface_cache(
             let wanted = atlas::desired_resolution([extent.x, extent.y], distance, atlas::PAGE_SIZE);
             let current = state.rect.map(|r| (r.w, r.h));
             if wanted != current || (wanted.is_some() && !state.captured) {
-                requests.push((distance, instance.entity, index as u32, wanted));
+                // Prima quelle che contano di più per la luce: grandi e vicine.
+                let priority = distance * distance / (extent.x * extent.y).max(1e-4);
+                requests.push((priority, instance.entity, index as u32, wanted));
             }
         }
     }
 
-    // 3. Richieste in ordine di distanza: prima libera, poi alloca e cattura entro il budget.
+    // 3. Richieste in ordine di priorità: prima libera, poi alloca e cattura entro il budget.
     requests.sort_by(|a, b| a.0.total_cmp(&b.0));
     let in_flight: Vec<(Entity, u32)> =
         capture_cameras.iter().filter_map(|(c, ..)| c.job.map(|job| (job.entity, job.card))).collect();
-    let mut free_cameras: Vec<usize> = (0..CAPTURES_PER_FRAME).filter(|i| !busy.contains(i)).collect();
+    let cameras = if requests.len() > CAPTURE_BACKLOG { CAPTURE_CAMERAS } else { CAPTURE_CAMERAS_STEADY };
+    let mut free_cameras: Vec<usize> = (0..cameras).filter(|i| !busy.contains(i)).collect();
     let mut jobs: Vec<CaptureJob> = Vec::new();
     for (_, entity, card, wanted) in requests {
         let Some(states) = cache.cards.get_mut(&entity) else { continue };
