@@ -154,12 +154,14 @@ pub struct MaterialEditor {
     pub(super) menu: Option<NodeMenu>,
     /// Il color picker aperto e dove sta nella finestra.
     picker: Option<(Entity<ColorPicker>, Point<Pixels>, Subscription)>,
+    /// La versione del grafo che l'anteprima conosce.
+    previewed: u64,
     /// Il campione premuto: se il nodo non si trascina, si apre il picker.
     pressed_swatch: Option<NodeId>,
     fields: Fields<Target>,
     side_tab: SideTab,
     palette_query: String,
-    pub(super) preview: Preview,
+    pub(crate) preview: Preview,
     /// Le modifiche vanno subito alle mesh della scena che usano il materiale.
     live: bool,
     live_sent: Option<u64>,
@@ -201,6 +203,7 @@ impl MaterialEditor {
             drag: None,
             menu: None,
             picker: None,
+            previewed: 0,
             pressed_swatch: None,
             fields: Fields::default(),
             side_tab: SideTab::Parameters,
@@ -1236,23 +1239,8 @@ impl MaterialEditor {
     fn preview_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let side = 284.;
         let status = self.preview.status.clone();
-        let picture: AnyElement = match (&self.preview.image, self.preview.connected) {
-            (Some(image), _) => gpui::img(gpui::ImageSource::Render(image.clone())).size(px(side)).into_any_element(),
-            (None, false) => div().p_4().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("Loading…")).into_any_element(),
-            (None, true) => div().p_4().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("Rendering…")).into_any_element(),
-        };
-        let mut meshes = div().flex().gap_1();
-        for (key, label) in preview::MESHES {
-            meshes = meshes.child(ui::tool_button(
-                SharedString::from(format!("mat-mesh-{key}")),
-                tr_dyn(label),
-                self.preview.mesh == key,
-                cx.listener(move |this, _, _, cx| {
-                    this.preview.set_mesh(key);
-                    cx.notify();
-                }),
-            ));
-        }
+        let picture = preview::picture(&self.preview, side);
+        let controls = preview::controls(self, cx);
         let state_line: Option<(SharedString, u32)> = status.as_ref().and_then(|status| match status.state {
             protocol::MaterialState::Failed => Some((status.error.clone().unwrap_or_else(|| "failed".to_owned()).into(), ui::ERROR)),
             protocol::MaterialState::Pending => Some((tr("Compiling…"), ui::WARN)),
@@ -1291,7 +1279,7 @@ impl MaterialEditor {
                         cx.notify();
                     })),
             )
-            .child(div().px_2().py_1().child(meshes))
+            .child(div().px_2().py_1().child(controls))
             .children(state_line.map(|(text, color)| div().px_2().pb_1().text_xs().text_color(rgb(color)).child(text)))
             .into_any_element()
     }
@@ -1625,6 +1613,10 @@ impl Focusable for MaterialEditor {
 
 impl Render for MaterialEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.previewed != self.doc.revision {
+            self.previewed = self.doc.revision;
+            self.preview.touch();
+        }
         layout::set_node_previews(Settings::global(cx).material_node_previews);
         // In un'altra finestra (documento staccato) le caselle di testo si rifanno.
         let window_id = window.window_handle().window_id();

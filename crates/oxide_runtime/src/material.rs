@@ -8,7 +8,7 @@ use oxide_protocol::material::{self as protocol, DiagnosticRow, FrameData, Mater
 use oxide_remote::{EditorOnly, OxideRemotePlugin, invalid_params, parse_params};
 use oxide_render::material_graph::core::codegen::Severity;
 use oxide_render::material_graph::core::{MaterialGraph, MaterialInstance, PinRef};
-use oxide_render::material_graph::preview::{MAX_THUMBNAILS, MaterialPreview, PREVIEW_PREFIX, PreviewFrame, PreviewMesh, PreviewRequest};
+use oxide_render::material_graph::preview::{MAX_THUMBNAILS, MaterialPreview, PREVIEW_PREFIX, PreviewCamera, PreviewFrame, PreviewMesh, PreviewRequest};
 use oxide_render::material_graph::{self, GraphMaterial, GraphMaterials, LiveGraph};
 use serde_json::Value;
 
@@ -121,6 +121,7 @@ fn preview_method(
     mut state: ResMut<GraphMaterials>,
     mut preview: ResMut<MaterialPreview>,
     mut sessions: ResMut<PreviewSessions>,
+    mut cameras: Query<&mut GlobalTransform, With<PreviewCamera>>,
 ) -> BrpResult {
     let request: protocol::PreviewParams = parse_params(params)?;
     let session: String = request.session.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
@@ -164,7 +165,9 @@ fn preview_method(
     } else {
         request.material.clone().unwrap_or_default()
     };
+    state.set_preview_unlit(request.unlit);
     preview.request(PreviewRequest {
+        unlit: request.unlit,
         material: material.clone(),
         mesh: PreviewMesh::from_name(&request.mesh),
         size: request.size,
@@ -175,6 +178,12 @@ fn preview_method(
         thumbnail_count: if request.graph.is_some() { nodes.len() } else { 0 },
         thumbnail_size: request.thumbnail_size,
     });
+
+    if let Some((camera, pose)) = preview.camera()
+        && let Ok(mut current) = cameras.get_mut(camera)
+    {
+        *current = pose;
+    }
 
     let reply = PreviewReply {
         status: status_of(&state, &material),

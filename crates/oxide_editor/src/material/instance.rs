@@ -8,7 +8,7 @@ use super::fields::{self, FieldEdit, FieldHost, Fields, NumberOptions};
 use super::picker::{ColorPicker, PickerEvent};
 use super::preview::{self, Preview, PreviewHost, PreviewSource};
 use crate::actions;
-use crate::i18n::{tr, tr_dyn, trf};
+use crate::i18n::{tr, trf};
 use crate::project::ProjectState;
 use crate::session::Session;
 use crate::ui;
@@ -73,7 +73,7 @@ pub struct InstanceEditor {
     undo: Vec<MaterialInstance>,
     redo: Vec<MaterialInstance>,
     fields: Fields<Target>,
-    preview: Preview,
+    pub(crate) preview: Preview,
     orbit: Option<gpui::Point<gpui::Pixels>>,
     /// Il color picker aperto e dove sta nella finestra.
     picker: Option<(gpui::Entity<ColorPicker>, gpui::Point<gpui::Pixels>, gpui::Subscription)>,
@@ -486,23 +486,8 @@ impl Render for InstanceEditor {
         }
         let rows = self.parameter_rows(window, cx);
         let side = 300.;
-        let picture: AnyElement = match (&self.preview.image, self.preview.connected) {
-            (Some(image), _) => gpui::img(gpui::ImageSource::Render(image.clone())).size(px(side)).into_any_element(),
-            (None, false) => div().p_4().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("Loading…")).into_any_element(),
-            (None, true) => div().p_4().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("Rendering…")).into_any_element(),
-        };
-        let mut meshes = div().flex().gap_1();
-        for (key, label) in preview::MESHES {
-            meshes = meshes.child(ui::tool_button(
-                SharedString::from(format!("inst-mesh-{key}")),
-                tr_dyn(label),
-                self.preview.mesh == key,
-                cx.listener(move |this, _, _, cx| {
-                    this.preview.set_mesh(key);
-                    cx.notify();
-                }),
-            ));
-        }
+        let picture = preview::picture(&self.preview, side);
+        let controls = preview::controls(self, cx);
         let game_error = self.preview.status.as_ref().filter(|status| status.state == protocol::MaterialState::Failed).and_then(|status| status.error.clone());
         let problem = self.inherited.error.clone().or(game_error);
         let chain = (self.inherited.chain.len() > 1).then(|| self.inherited.chain[1..].join("  →  "));
@@ -608,7 +593,7 @@ impl Render for InstanceEditor {
                                         cx.notify();
                                     })),
                             )
-                            .child(meshes),
+                            .child(controls),
                     )
                     .child(
                         div()

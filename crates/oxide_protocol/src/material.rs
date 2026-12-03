@@ -127,6 +127,9 @@ pub struct PreviewParams {
     pub pitch: f32,
     #[serde(default = "default_distance")]
     pub distance: f32,
+    /// Solo i colori, senza luce: i pixel sono quelli del materiale.
+    #[serde(default)]
+    pub unlit: bool,
     /// Le uscite dei nodi di cui fare la miniatura (al più 64).
     #[serde(default)]
     pub nodes: Vec<PreviewNode>,

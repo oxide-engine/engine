@@ -5,6 +5,7 @@
 
 use crate::material::editor::MaterialEditor;
 use crate::material::instance::InstanceEditor;
+use crate::material::preview::{MESHES, Preview};
 use crate::material::{self, NewAsset, OpenEditor};
 use crate::session::Session;
 use crate::workspace::Workspace;
@@ -117,6 +118,39 @@ fn open_document(path: &str, cx: &mut App) -> Result<()> {
     workspace.update(cx, |workspace, cx| workspace.open_asset_document(path.to_owned(), cx)).with_context(|| format!("{path} is not in the Content folder"))?;
     // Il pannello crea l'editor al primo disegno: qui serve subito.
     material::ensure_open(path, cx).map_err(|error| anyhow::anyhow!(error))
+}
+
+/// Cambia la vista dell'anteprima con i parametri dati e la riporta.
+fn preview_view(preview: &mut Preview, params: &Value) -> Result<Value> {
+    let number = |key: &str| params.get(key).and_then(Value::as_f64).map(|x| x as f32);
+    if params.get("reset").and_then(Value::as_bool) == Some(true) {
+        preview.reset_view();
+    }
+    if let Some(name) = params.get("mesh").and_then(Value::as_str) {
+        let (mesh, _) = MESHES.into_iter().find(|(mesh, _)| *mesh == name).with_context(|| format!("unknown mesh '{name}'"))?;
+        preview.set_mesh(mesh);
+    }
+    if let Some(unlit) = params.get("unlit").and_then(Value::as_bool) {
+        preview.set_unlit(unlit);
+    }
+    if ["yaw", "pitch", "distance"].into_iter().any(|key| params.get(key).is_some()) {
+        preview.yaw = number("yaw").unwrap_or(preview.yaw).rem_euclid(360.);
+        preview.pitch = number("pitch").unwrap_or(preview.pitch).clamp(-85., 85.);
+        preview.distance = number("distance").unwrap_or(preview.distance).clamp(1., 12.);
+        preview.touch();
+    }
+    Ok(json!({
+        "mesh": preview.mesh,
+        "unlit": preview.unlit,
+        "yaw": preview.yaw,
+        "pitch": preview.pitch,
+        "distance": preview.distance,
+        "connected": preview.connected,
+        "has_image": preview.image.is_some(),
+        "latency_ms": preview.latency.map(|latency| latency.as_secs_f64() * 1000.),
+        "images": preview.images,
+        "error": preview.error,
+    }))
 }
 
 fn graph_json(editor: &MaterialEditor) -> Value {
@@ -402,6 +436,24 @@ fn run(method: &str, params: &Value, cx: &mut App) -> Result<Value> {
                 cx.notify();
             });
             Ok(graph_json(editor.read(cx))["settings"].clone())
+        }
+        methods::MATERIAL_PREVIEW => {
+            let path = str_param(params, "path")?.replace('\\', "/");
+            open_document(&path, cx)?;
+            if let Some(on) = params.get("node_previews").and_then(Value::as_bool) {
+                crate::settings::update(cx, |settings| settings.material_node_previews = on);
+            }
+            match material::editor_for(&path) {
+                Some(OpenEditor::Graph(editor)) => editor.update(cx, |editor, cx| {
+                    cx.notify();
+                    preview_view(&mut editor.preview, params)
+                }),
+                Some(OpenEditor::Instance(editor)) => editor.update(cx, |editor, cx| {
+                    cx.notify();
+                    preview_view(&mut editor.preview, params)
+                }),
+                None => bail!("'{path}' is not open"),
+            }
         }
         methods::MATERIAL_UNDO | methods::MATERIAL_REDO => {
             let path = str_param(params, "path")?.replace('\\', "/");
