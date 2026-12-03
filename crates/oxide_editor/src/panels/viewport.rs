@@ -270,7 +270,7 @@ fn notice_bar(session: gpui::Entity<Session>, notice: &crate::session::level::No
         .child(div().flex_1())
         .child(ui::tool_button("notice-close", if recovery { tr("Discard") } else { "✕".into() }, false, move |_, _, cx| {
             close.update(cx, |session, cx| session.dismiss_notice(cx))
-        }))
+        }).when(!recovery, |this| this.tooltip(ui::tooltip(tr("Dismiss")))))
         .into_any_element()
 }
 
@@ -502,7 +502,7 @@ fn show_menu(session: gpui::Entity<Session>, density: Density) -> impl IntoEleme
         .xsmall()
         .tooltip(tr("Show or hide colliders, navmesh, grid and gizmo"))
         .dropdown_menu(move |mut menu, window, cx| {
-            Workspace::note_popup_opened(window, cx);
+            Workspace::note_dropdown(ShowItem::ALL.len(), 160., window, cx);
             for item in ShowItem::ALL {
                 let shown = session.read(cx).shows(item);
                 let session = session.clone();
@@ -529,7 +529,7 @@ fn overflow_menu(session: gpui::Entity<Session>) -> impl IntoElement {
         ("Scale snap", 0.25, |snap| &mut snap.scale),
     ];
     Button::new("view-more").label("⋯").xsmall().tooltip(tr("More")).dropdown_menu(move |mut menu, window, cx| {
-        Workspace::note_popup_opened(window, cx);
+        Workspace::note_dropdown(SNAPS.len() + 2, 190., window, cx);
         for (label, step, field) in SNAPS {
             let mut snap = session.read(cx).snap;
             let on = field(&mut snap).is_some();
@@ -562,7 +562,7 @@ fn stats_menu(session: gpui::Entity<Session>, density: Density) -> impl IntoElem
         .xsmall()
         .tooltip(tr("Statistics overlay in the viewport"))
         .dropdown_menu(move |mut menu, window, cx| {
-            Workspace::note_popup_opened(window, cx);
+            Workspace::note_dropdown(5, 250., window, cx);
             let current = session.read(cx).stats_overlay;
             for (label, mode) in [("Off", OverlayMode::Off), ("Unit (frame, game, render, GPU)", OverlayMode::Unit), ("GPU passes", OverlayMode::Gpu)] {
                 let session = session.clone();
@@ -610,7 +610,8 @@ fn visualize_menu(
         .selected(matches!(view_mode, ViewMode::Visualize(_)))
         .dropdown_menu(move |mut menu, window, cx| {
             // Il menu scende sopra la finestra di gioco: lì va ritagliata.
-            Workspace::note_popup_opened(window, cx);
+            let (levels, rows) = tree.extent();
+            Workspace::note_dropdown(rows + 3, 200. * levels as f32, window, cx);
             let current = session.read(cx).view_mode;
             for (label, icon, mode) in [("Lit", "lit", ViewMode::Lit), ("Unlit", "unlit", ViewMode::Unlit), ("Wireframe", "wireframe", ViewMode::Wireframe)] {
                 let session = session.clone();
@@ -655,6 +656,15 @@ impl VisualizeNode {
             node.items.push((info.label.clone().into(), ViewMode::Visualize(info.id)));
         }
         root
+    }
+
+    /// Quanti sottomenu si aprono uno accanto all'altro, e fino a che riga.
+    fn extent(&self) -> (usize, usize) {
+        let own = self.items.len() + self.children.len();
+        self.children.iter().enumerate().fold((1, own), |(levels, rows), (index, (_, child))| {
+            let (inner_levels, inner_rows) = child.extent();
+            (levels.max(inner_levels + 1), rows.max(self.items.len() + index + inner_rows))
+        })
     }
 
     fn contains(&self, mode: ViewMode) -> bool {
