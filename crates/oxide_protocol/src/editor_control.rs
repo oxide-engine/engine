@@ -367,8 +367,9 @@ pub mod methods {
     pub const PROJECT_STATUS: &str = "project.status";
     /// I progetti recenti del Project Browser.
     pub const PROJECT_RECENT: &str = "project.recent";
-    /// `{ "path": cartella o oxide.toml, "game"?: exe }`: apre il progetto
-    /// (chiude il Project Browser, compila e lancia il gioco).
+    /// `{ "path": cartella o oxide.toml, "game"?: exe, "force"? }`: apre il progetto
+    /// (chiude il Project Browser, compila e lancia il gioco). Con modifiche non
+    /// salvate serve `force`.
     pub const PROJECT_OPEN: &str = "project.open";
     /// `{ "name", "location"? }`: crea un progetto dal template (come
     /// `oxide new`) in `location/name` e lo apre.
@@ -555,8 +556,8 @@ pub mod methods {
         (KEYBINDING_SET, r#"{ "command": <id>, "keystroke": "ctrl-shift-d" | "" | null }"#),
         (PROJECT_STATUS, "{}"),
         (PROJECT_RECENT, "{}"),
-        (PROJECT_OPEN, r#"{ "path": <folder or oxide.toml>, "game"?: <exe> }"#),
-        (PROJECT_NEW, r#"{ "name": string, "location"?: <folder> }"#),
+        (PROJECT_OPEN, r#"{ "path": <folder or oxide.toml>, "game"?: <exe>, "force"?: bool }"#),
+        (PROJECT_NEW, r#"{ "name": string, "location"?: <folder>, "force"?: bool }"#),
         (PROJECT_BROWSER, "{}"),
         (CONTENT_LIST, r#"{ "folder"?: string, "recursive"?: bool, "kind"?: "gltf" | "texture" | "hdr" | "buffer" | "shader" | "effect" | "audio" | "audio_mixer" | "material" | "material_instance" | "material_function" }"#),
         (CONTENT_SEARCH, r#"{ "text": string, "kind"?: <kind> }"#),

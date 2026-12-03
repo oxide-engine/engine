@@ -43,3 +43,12 @@ incremental = true
 
 [profile.development.package."*"]
 opt-level = 3
+
+# Distribuzione: lo usa `oxide package`. Come nell'engine.
+[profile.dist]
+inherits = "release"
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+debug = "line-tables-only"
+strip = "none"

@@ -24,6 +24,15 @@ pub struct Project {
     pub build_dir: Option<PathBuf>,
 }
 
+/// `cargo` lanciato da `dir`: rustup e cargo scelgono il toolchain
+/// (`rust-toolchain.toml`) e la configurazione (`.cargo/config.toml`) dalla
+/// cartella di lavoro, non dal manifest. Quella dell'editor può essere qualunque.
+fn cargo_in(dir: &Path) -> Command {
+    let mut command = Command::new("cargo");
+    command.current_dir(dir);
+    command
+}
+
 /// Variabile d'ambiente che forza la cartella di build condivisa dei giochi.
 pub const ENV_GAMES_BUILD_DIR: &str = "OXIDE_GAMES_BUILD_DIR";
 
@@ -39,7 +48,7 @@ fn shared_build_dir() -> Option<PathBuf> {
                 return Some(PathBuf::from(dir));
             }
             let engine = crate::template::engine_root_from_build()?;
-            let output = Command::new("cargo")
+            let output = cargo_in(&engine)
                 .args(["metadata", "--no-deps", "--format-version", "1", "--manifest-path"])
                 .arg(engine.join("Cargo.toml"))
                 .output()
@@ -60,7 +69,7 @@ impl Project {
         if !manifest.is_file() {
             bail!("{} has no Cargo.toml", dir.display());
         }
-        let metadata = Command::new("cargo")
+        let metadata = cargo_in(&dir)
             .args(["metadata", "--no-deps", "--format-version", "1", "--manifest-path"])
             .arg(&manifest)
             .output()
@@ -138,7 +147,7 @@ impl BuildOutcome {
 
 pub fn build(project: &Project, options: &BuildOptions, mut on_event: impl FnMut(BuildEvent)) -> Result<BuildOutcome> {
     let started = Instant::now();
-    let mut command = Command::new("cargo");
+    let mut command = cargo_in(&project.dir);
     command
         .args(["build", "--message-format=json", "--color", "never", "--manifest-path"])
         .arg(&project.manifest)
