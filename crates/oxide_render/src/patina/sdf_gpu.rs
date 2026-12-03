@@ -34,6 +34,7 @@ use super::surface_cache_gpu::{LightingBinding, SurfaceCacheGpu};
 
 /// Brick dell'atlas per asse (8 campioni per lato ciascuno): 512×512×256 texel R8.
 pub const ATLAS_BRICKS: [u32; 3] = [64, 64, 32];
+const ATLAS_CAPACITY: u32 = ATLAS_BRICKS[0] * ATLAS_BRICKS[1] * ATLAS_BRICKS[2];
 /// Voxel per lato di ogni clipmap del global SDF.
 pub const GLOBAL_RESOLUTION: u32 = 192;
 /// Clipmap del global SDF: half-extent 25, 50, 100, 200 m.
@@ -445,12 +446,15 @@ impl SdfGpu {
         self.global_bind_group = None;
     }
 
+    fn free_brick_count(&self) -> usize {
+        self.free_bricks.len() + (ATLAS_CAPACITY - self.next_brick) as usize
+    }
+
     fn allocate_brick(&mut self) -> Option<u32> {
         if let Some(slot) = self.free_bricks.pop() {
             return Some(slot);
         }
-        let capacity = ATLAS_BRICKS[0] * ATLAS_BRICKS[1] * ATLAS_BRICKS[2];
-        (self.next_brick < capacity).then(|| {
+        (self.next_brick < ATLAS_CAPACITY).then(|| {
             self.next_brick += 1;
             self.next_brick - 1
         })
@@ -604,11 +608,18 @@ fn prepare_sdf_scene(
         }
         let mut budget = BRICKS_PER_FRAME;
         let mut complete = true;
+        let mut left_out = (0, 0);
         for (id, data) in &snapshot.meshes {
             if gpu.meshes.contains_key(id) {
                 continue;
             }
             let count: usize = data.chunks.iter().map(|c| c.sdf.brick_count()).sum();
+            // Chi non ci sta si salta prima di caricarne metà: riprovarci a ogni
+            // frame costava 150 ms e memoria che non tornava più.
+            if count > gpu.free_brick_count() {
+                left_out = (left_out.0 + 1, left_out.1 + count);
+                continue;
+            }
             if count > budget && budget < BRICKS_PER_FRAME {
                 complete = false;
                 continue;
@@ -623,6 +634,10 @@ fn prepare_sdf_scene(
         // Se il budget non è bastato si riprende al frame dopo.
         if complete {
             gpu.library_revision = snapshot.library_revision;
+            if left_out.0 > 0 {
+                let (meshes, bricks) = left_out;
+                warn!("patina: atlas dei distance field pieno, {meshes} mesh senza luce indiretta ({bricks} brick)");
+            }
         }
         gpu.scene_bind_group = None;
         scene_changed = true;
