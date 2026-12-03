@@ -69,7 +69,7 @@ tracer di Solari. Le cause, dalla più grave:
 | Copertura della surface cache, variante 1 / 2 / 3 | 11,5 / 30,6 / 11,5% | 98,8 / 98,7 / 98,8% |
 | Ombre, media lineare (riferimento 0,0183) | 0,0089 (*) | 0,0193 |
 | Irradianza indiretta, luminanza media della vista | 34,6 | 73,2 |
-| GPU di Patina, variante 1 / 2 / 3 | 1,3 ms (**) | 1,7 / 1,7 / 1,8 ms |
+| GPU di Patina, variante 1 / 2 / 3 (Development: 1,8 / 1,8 / 1,8) | 1,3 ms (**) | 1,9 / 1,7 / 1,8 ms |
 | Frame con Patina, variante 1 | 14–16 ms | 6,9 ms (limite dei 144 Hz) |
 
 (*) Con i traslucidi già esclusi: all'inizio era più basso ancora.
@@ -98,8 +98,37 @@ prima della cattura, normali girate per mesh con i triangoli rovesciati.
 una ricattura non rifà la tabella delle card. Le ricatture periodiche costano
 una vista intera: subito per le card del primo giro e per quelle col materiale
 modificato, le altre una ogni 8 frame. Nei primi secondi dopo il caricamento,
-mentre si catturano le card, il frame resta più lungo (8–10 ms, 14–16 con le
-10.000 candele).
+mentre si catturano le card, il frame resta più lungo.
+
+**Buio all'apertura.** La luce indiretta manca finché le card non sono catturate,
+e su Sponza ci volevano 22–28 s. Ora le camere di cattura sono 16 invece di 4
+quando la coda è lunga, e si parte dalle card grandi e vicine: 10–12 s in tutto,
+e il grosso della luce subito.
+
+| Luminanza media della vista Lit (a regime 41,2) | Prima | Dopo |
+|---|---|---|
+| 4 s dopo l'avvio | 11,5 | 29–31 |
+| 8 s dopo l'avvio | 21,6 | 40 |
+
+A regime restano 144 FPS (variante 1) e 114 FPS (candele). Provato e lasciato:
+togliere a Bevy le cascate d'ombra delle camere di cattura, i tempi non cambiano.
+
+**Progetto da template: ombre quasi nere con il cielo fisico.** Non era Patina:
+succedeva anche con la GI spenta. Bevy prende le tabelle del cielo per la luce
+ambientale dalla prima camera che ha l'atmosfera; mentre si modifica, quella del
+gioco è spenta, le sue tabelle non si calcolano mai e l'ambiente restava nero per
+tutte. Ora l'atmosfera va solo sulle camere accese
+([`settings.rs`](../crates/oxide_render/src/settings.rs)).
+
+| Colore di un'ombra a terra (sRGB), cielo Atmosphere | Prima | Dopo |
+|---|---|---|
+| GI spenta | 34 / 30 / 25 | 60 / 67 / 77 |
+| Patina | 48 / 40 / 34 | 65 / 70 / 79 |
+
+Il valore resta lo stesso dopo cambi di cielo, GI e bloom, Play, Eject e Stop.
+[Immagine](patina/template_dopo.jpg). Limite: la luce del cielo fisico la aggiunge
+Bevy senza occlusione, quindi Patina non la traccia e gli interni possono
+sembrare piatti e azzurri.
 
 ## Uso
 
