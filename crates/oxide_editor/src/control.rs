@@ -503,6 +503,11 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
             session.update(cx, |session, cx| session.stop(cx));
             done(json!("stopping"))
         }
+        methods::PLAY_EJECT | methods::PLAY_POSSESS => {
+            let view = oxide_protocol::editing::PlayView { ejected: Some(method == methods::PLAY_EJECT), mouse_released: None };
+            let client = client(cx)?;
+            Ok(Step::Offload { work: Box::new(move || Ok(serde_json::to_value(client.play_view(view)?)?)), after: None })
+        }
         methods::ENTITY_CREATE => {
             let kind = EntityKind::from_key(str_param(&params, "kind")?)
                 .with_context(|| format!("unknown kind; one of {:?}", EntityKind::ALL.map(EntityKind::key)))?;
@@ -767,12 +772,7 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                         // Il gioco applica il comando al frame dopo.
                         std::thread::sleep(Duration::from_millis(80));
                     }
-                    let mut frame = client.call(animation::methods::PREVIEW_FRAME, None)?;
-                    if let Some(object) = frame.as_object_mut() {
-                        let bytes = object.remove("jpeg").and_then(|j| j.as_str().map(str::len)).unwrap_or(0);
-                        object.insert("jpeg_base64_bytes".into(), json!(bytes));
-                    }
-                    Ok(frame)
+                    client.call(animation::methods::PREVIEW_FRAME, None)
                 }),
                 after: None,
             })
@@ -950,6 +950,7 @@ pub(crate) fn short_status(cx: &App) -> Value {
         },
         "paused": s.paused,
         "playing": s.playing,
+        "ejected": s.ejected,
         "gizmo_mode": gizmo_name(s.gizmo_mode),
         "scene_path": s.scene_path,
         "selected": s.selected,

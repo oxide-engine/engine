@@ -14,21 +14,22 @@ use bevy::prelude::*;
 const MAX_PENDING: usize = 32;
 
 pub fn collect(
-    mut input: MessageReader<KeyboardInput>,
-    keys: Res<ButtonInput<KeyCode>>,
-    buttons: Res<ButtonInput<MouseButton>>,
+    mut pressed: MessageReader<KeyboardInput>,
+    input: Res<super::play_view::EditorInput>,
     drag: Res<GizmoDrag>,
     mut state: ResMut<EditorState>,
 ) {
     // In volo WASD muovono la camera, durante un trascinamento Esc annulla.
-    if buttons.pressed(MouseButton::Right) || drag.is_active() {
-        input.clear();
+    // Nel gioco il tasto destro è suo: le scorciatoie del Play valgono lo stesso.
+    if (input.buttons.pressed(MouseButton::Right) && !state.viewing_game()) || drag.is_active() {
+        pressed.clear();
         return;
     }
+    let keys = &input.keys;
     let ctrl = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
     let alt = keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
     let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
-    for event in input.read().filter(|event| event.state.is_pressed() && !event.repeat) {
+    for event in pressed.read().filter(|event| event.state.is_pressed() && !event.repeat) {
         if state.keystrokes.len() < MAX_PENDING
             && let Some(text) = keystroke(event.key_code, &event.logical_key, ctrl, alt, shift)
         {

@@ -3,7 +3,7 @@
 //! salire, rotellina (col destro premuto) per cambiare velocità.
 
 use super::EditorOnly;
-use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
+use super::play_view::EditorInput;
 use bevy::prelude::*;
 
 #[derive(Component)]
@@ -11,6 +11,15 @@ pub struct EditorCamera {
     yaw: f32,
     pitch: f32,
     speed: f32,
+}
+
+impl EditorCamera {
+    /// Mette la camera in `place`, senza rollio.
+    pub fn look_from(&mut self, transform: &mut Transform, place: Transform) {
+        (self.yaw, self.pitch, _) = place.rotation.to_euler(EulerRot::YXZ);
+        transform.translation = place.translation;
+        transform.rotation = Quat::from_euler(EulerRot::YXZ, self.yaw, self.pitch, 0.0);
+    }
 }
 
 const LOOK_SENSITIVITY: f32 = 0.004;
@@ -57,14 +66,21 @@ pub fn choose_active_camera(
     mut game: Query<&mut Camera, (Without<EditorCamera>, Without<EditorOnly>)>,
     mut editor: Query<&mut Camera, With<EditorCamera>>,
 ) {
+    let game_view = state.viewing_game();
     for mut camera in &mut game {
-        if camera.is_active != state.playing {
-            camera.is_active = state.playing;
+        if camera.is_active != game_view {
+            camera.is_active = game_view;
         }
     }
     for mut camera in &mut editor {
-        if camera.is_active == state.playing {
-            camera.is_active = !state.playing;
+        if camera.is_active == game_view {
+            camera.is_active = !game_view;
+        }
+        // bevy_ui mette i nodi senza camera esplicita su quella con l'ordine più
+        // alto, anche se è spenta: in Play l'HUD del gioco deve stare sulla sua.
+        let order = if state.playing { -100 } else { 100 };
+        if camera.order != order {
+            camera.order = order;
         }
     }
 }
@@ -169,11 +185,8 @@ const MOVE_KEYS: [KeyCode; 8] = [
 pub fn fly(
     state: Res<super::EditorState>,
     time: Res<Time<Real>>,
-    mut buttons: ResMut<ButtonInput<MouseButton>>,
-    mut keys: ResMut<ButtonInput<KeyCode>>,
-    motion: Res<AccumulatedMouseMotion>,
+    mut input: ResMut<EditorInput>,
     mut cursor: MessageReader<CursorMoved>,
-    scroll: Res<AccumulatedMouseScroll>,
     mut camera: Query<(&mut Transform, &mut EditorCamera)>,
     window: Query<&bevy::window::RawHandleWrapper, With<bevy::window::PrimaryWindow>>,
     mut flight: Local<Flight>,
@@ -186,10 +199,11 @@ pub fn fly(
     let Ok((mut transform, mut camera)) = camera.single_mut() else {
         return;
     };
-    if state.playing {
+    if state.viewing_game() {
         *flight = Flight::default();
         return;
     }
+    let EditorInput { keys, buttons, motion, scroll } = &mut *input;
     let hwnd = window.single().ok().and_then(crate::host_window::hwnd_of);
     // Con un'altra applicazione in primo piano (Alt+Tab) il tasto premuto non è per noi.
     let in_front = hwnd.is_some_and(crate::host_window::in_foreground);
@@ -199,7 +213,7 @@ pub fn fly(
         FlightStep::Ended { lost_release } => {
             if lost_release {
                 buttons.release(MouseButton::Right);
-                release_stale_keys(&mut keys);
+                release_stale_keys(keys);
             }
             // La tastiera torna all'editor (campi di testo, scorciatoie).
             if let Some(hwnd) = hwnd {
@@ -208,7 +222,7 @@ pub fn fly(
             return;
         }
         // Tasti rimasti premuti in Bevy da prima (rilasci persi): si riparte puliti.
-        FlightStep::Flying { started: true } if flight.physical => release_stale_keys(&mut keys),
+        FlightStep::Flying { started: true } if flight.physical => release_stale_keys(keys),
         FlightStep::Flying { .. } => {}
     }
     // Il focus della tastiera resta al gioco per tutto il volo, anche se
@@ -227,13 +241,13 @@ pub fn fly(
         _ => Vec2::ZERO,
     };
     flight.last_cursor = screen;
-    let delta = flight.mouse.pick([motion.delta, cursor_delta, screen_delta], time.delta_secs());
+    let delta = flight.mouse.pick([*motion, cursor_delta, screen_delta], time.delta_secs());
     camera.yaw -= delta.x * LOOK_SENSITIVITY;
     camera.pitch = (camera.pitch - delta.y * LOOK_SENSITIVITY).clamp(-1.54, 1.54);
     transform.rotation = Quat::from_euler(EulerRot::YXZ, camera.yaw, camera.pitch, 0.0);
 
-    if scroll.delta.y != 0.0 {
-        camera.speed = (camera.speed * 1.2_f32.powf(scroll.delta.y.signum())).clamp(MIN_SPEED, MAX_SPEED);
+    if scroll.y != 0.0 {
+        camera.speed = (camera.speed * 1.2_f32.powf(scroll.y.signum())).clamp(MIN_SPEED, MAX_SPEED);
     }
 
     let held = |key: KeyCode| flight.held(keys.pressed(key), physical::key_down(key));

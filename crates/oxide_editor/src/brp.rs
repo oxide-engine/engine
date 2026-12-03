@@ -284,6 +284,10 @@ impl BrpClient {
         Ok(())
     }
 
+    pub fn play_view(&self, view: editing::PlayView) -> Result<editing::PlayView> {
+        self.call_typed(editing::methods::PLAY_VIEW, view)
+    }
+
     pub fn create_entity(&self, kind: editing::EntityKind, parent: Option<u64>) -> Result<u64> {
         let created: editing::EntityId = self.call_typed(editing::methods::ENTITY_CREATE, editing::CreateEntity { kind, parent })?;
         Ok(created.entity)

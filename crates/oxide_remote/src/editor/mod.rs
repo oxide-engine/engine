@@ -22,10 +22,12 @@ mod camera;
 mod gizmo;
 mod keystrokes;
 mod picking;
+mod play_view;
 mod view;
 
 pub use camera::EditorCamera;
 pub use gizmo::EditorGizmos;
+pub use play_view::ViewportOverlay;
 
 /// Entità dell'editor (camera, aiuti visivi): l'outliner non le mostra e le
 /// scene non le salvano.
@@ -62,12 +64,29 @@ pub struct EditorState {
     /// Play-In-Editor in corso.
     pub playing: bool,
     pub play_revision: u64,
+    /// In Play ma staccati dalla camera del gioco (F8).
+    pub ejected: bool,
+    /// In Play con il mouse libero (Shift+F1): l'input non va al gioco.
+    pub mouse_released: bool,
+    /// Dov'era la camera dell'editor prima di staccarsi: ci torna allo Stop.
+    pub camera_before_eject: Option<Transform>,
     pub show: ShowFlags,
     /// Scorciatoie premute nel viewport che l'editor non ha ancora letto.
     pub keystrokes: Vec<String>,
 }
 
 impl EditorState {
+    /// Si guarda la scena dalla camera del gioco: gli strumenti dell'editor
+    /// stanno fermi.
+    pub fn viewing_game(&self) -> bool {
+        self.playing && !self.ejected
+    }
+
+    /// In Play, ma tastiera e mouse non vanno al gioco.
+    pub fn input_is_for_editor(&self) -> bool {
+        self.playing && (self.ejected || self.mouse_released)
+    }
+
     pub fn primary(&self) -> Option<Entity> {
         self.selection.last().copied()
     }
@@ -104,7 +123,7 @@ impl Plugin for EditorToolsPlugin {
             app.add_plugins(EntityCountDiagnosticsPlugin::default());
         }
         app.init_resource::<EditorState>()
-            .add_plugins((gizmo::plugin, view::plugin))
+            .add_plugins((gizmo::plugin, view::plugin, play_view::plugin))
             .add_systems(Startup, pause_simulation)
             .add_systems(PostStartup, camera::spawn_editor_camera)
             .add_systems(
@@ -163,6 +182,8 @@ pub fn register_methods(remote: RemotePlugin) -> RemotePlugin {
         .with_method_main(editing_methods::GIZMO_SET_SNAP, set_snap)
         .with_method_main(editing_methods::VIEW_SET_MODE, set_view_mode)
         .with_method_main(editing_methods::VIEW_SET_SHOW, set_show)
+        .with_method_main(editing_methods::PLAY_VIEW, play_view::set)
+        .with_method_main(editing_methods::VIEW_HINT, play_view::show_hint)
         .with_method_main(editing_methods::STATS, stats)
 }
 
@@ -219,6 +240,8 @@ fn poll(In(_): In<Option<Value>>, state: Option<ResMut<EditorState>>, time: Res<
         selection: state.selection.iter().map(|entity| entity.to_bits()).collect(),
         playing: state.playing,
         play_revision: state.play_revision,
+        ejected: state.ejected,
+        mouse_released: state.mouse_released,
         snap: state.snap,
         view_mode: state.view_mode,
         keystrokes: std::mem::take(&mut state.keystrokes),

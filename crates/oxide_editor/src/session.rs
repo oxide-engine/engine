@@ -140,6 +140,12 @@ pub struct Session {
     pub selection: Vec<u64>,
     /// Play-In-Editor in corso.
     pub playing: bool,
+    /// L'ultimo stato annunciato con la scritta nel viewport.
+    hinted: (bool, bool, bool),
+    /// In Play, staccati dalla camera del gioco.
+    pub ejected: bool,
+    /// In Play, con il mouse liberato.
+    pub mouse_released: bool,
     pub snap: Snap,
     pub view_mode: ViewMode,
     /// I visualizer che il gioco collegato sa disegnare (menu "Visualize").
@@ -183,10 +189,11 @@ pub enum ShowItem {
     Gizmos,
     Colliders,
     Navmesh,
+    Skeletons,
 }
 
 impl ShowItem {
-    pub const ALL: [ShowItem; 4] = [Self::Grid, Self::Gizmos, Self::Colliders, Self::Navmesh];
+    pub const ALL: [ShowItem; 5] = [Self::Grid, Self::Gizmos, Self::Colliders, Self::Navmesh, Self::Skeletons];
 
     pub fn key(self) -> &'static str {
         match self {
@@ -194,6 +201,7 @@ impl ShowItem {
             Self::Gizmos => "gizmos",
             Self::Colliders => "colliders",
             Self::Navmesh => "navmesh",
+            Self::Skeletons => "skeletons",
         }
     }
 
@@ -203,6 +211,7 @@ impl ShowItem {
             Self::Gizmos => "Transform Gizmo",
             Self::Colliders => "Colliders",
             Self::Navmesh => "Navmesh",
+            Self::Skeletons => "Skeletons",
         }
     }
 }
@@ -234,6 +243,9 @@ impl Session {
                 selected: None,
                 selection: Vec::new(),
                 playing: false,
+                hinted: Default::default(),
+                ejected: false,
+                mouse_released: false,
                 snap: Snap::default(),
                 view_mode: ViewMode::default(),
                 view_modes: Vec::new(),
@@ -328,6 +340,8 @@ impl Session {
         self.selected = None;
         self.selection.clear();
         self.playing = false;
+        self.ejected = false;
+        self.mouse_released = false;
         self.play_revision = None;
         self.undo.clear();
         self.world_revision = None;
@@ -473,9 +487,12 @@ impl Session {
                 }
                 this.state = GameState::Connected;
                 for item in [ShowItem::Grid, ShowItem::Colliders, ShowItem::Navmesh] {
-                    // Griglia e gizmo viaggiano insieme; gli altri partono spenti.
-                    let default = item == ShowItem::Grid;
-                    if this.shows(item) != default || (default && !this.shows(ShowItem::Gizmos)) {
+                    // Griglia, gizmo e scheletri viaggiano insieme; gli altri partono spenti.
+                    let changed = match item {
+                        ShowItem::Grid => !this.shows(item) || !this.shows(ShowItem::Gizmos) || this.shows(ShowItem::Skeletons),
+                        _ => this.shows(item),
+                    };
+                    if changed {
                         this.send_show(item, cx);
                     }
                 }
@@ -583,7 +600,7 @@ impl Session {
     fn apply_poll(&mut self, poll: EditorPoll, cx: &mut Context<Self>) {
         let mut changed = false;
         let keystrokes = poll.keystrokes.clone();
-        self.run_viewport_keystrokes(keystrokes, poll.playing, cx);
+        self.run_viewport_keystrokes(keystrokes, poll.playing && !poll.ejected, cx);
         // Play o Stop: le entità di prima non esistono più.
         if self.play_revision != Some(poll.play_revision) {
             let first = self.play_revision.is_none();
@@ -637,12 +654,17 @@ impl Session {
         if self.gizmo_mode != poll.gizmo_mode
             || self.paused != poll.paused
             || self.playing != poll.playing
+            || self.ejected != poll.ejected
+            || self.mouse_released != poll.mouse_released
             || self.snap != poll.snap
             || self.view_mode != poll.view_mode
         {
             self.gizmo_mode = poll.gizmo_mode;
             self.paused = poll.paused;
             self.playing = poll.playing;
+            self.ejected = poll.ejected;
+            self.mouse_released = poll.mouse_released;
+            self.play_hint(cx);
             self.snap = poll.snap;
             self.view_mode = poll.view_mode;
             changed = true;
@@ -1102,6 +1124,13 @@ impl Session {
         self.run_brp("Play", cx, |client| client.play_start(), |this, (), cx| {
             this.playing = true;
             this.paused = false;
+            this.play_hint(cx);
+            // Si gioca nel viewport: se davanti c'è un altro documento, si passa al livello.
+            cx.defer(|cx| {
+                if let Some(workspace) = crate::workspace::Workspace::try_global(cx) {
+                    workspace.update(cx, |workspace, cx| workspace.focus_document(None, cx));
+                }
+            });
             this.log.editor(Level::Info, tr("Play in editor started").to_string());
             cx.notify();
         });
@@ -1118,6 +1147,55 @@ impl Session {
             this.log.editor(Level::Info, tr("Play in editor stopped: the scene is back as it was").to_string());
             cx.notify();
         });
+    }
+
+    /// F8: si stacca dalla camera del gioco, o ci torna. Solo in Play.
+    pub fn toggle_eject(&mut self, cx: &mut Context<Self>) {
+        let view = oxide_protocol::editing::PlayView { ejected: Some(!self.ejected), mouse_released: None };
+        self.set_play_view(view, cx);
+    }
+
+    /// Shift+F1: il mouse torna all'editor, il gioco continua a girare.
+    pub fn release_mouse(&mut self, cx: &mut Context<Self>) {
+        self.set_play_view(oxide_protocol::editing::PlayView { ejected: None, mouse_released: Some(true) }, cx);
+    }
+
+    fn set_play_view(&mut self, view: oxide_protocol::editing::PlayView, cx: &mut Context<Self>) {
+        if !self.playing {
+            return;
+        }
+        // Lo stato nuovo arriva con il poll successivo.
+        let wants_back = view.ejected == Some(false);
+        self.run_brp("Play", cx, move |client| client.play_view(view), move |this, view, cx| {
+            if wants_back && view.ejected == Some(true) {
+                this.viewport_hint(tr("The level has no camera to go back to").to_string(), cx);
+            }
+        });
+    }
+
+    /// Dice nel viewport che cosa si controlla e come tornare indietro.
+    fn play_hint(&mut self, cx: &mut Context<Self>) {
+        let now = (self.playing, self.ejected, self.mouse_released);
+        if now == std::mem::replace(&mut self.hinted, now) {
+            return;
+        }
+        let key = |id: &str| {
+            crate::actions::find(id)
+                .and_then(|command| crate::actions::keystroke_for(command, cx))
+                .map(|key| crate::workspace::display_keystroke(&key).to_string())
+                .unwrap_or_else(|| "—".to_owned())
+        };
+        let text = match now {
+            (false, ..) => String::new(),
+            (_, true, _) => trf("Free camera  |  {key} to return to the player", &[("key", &key("play.eject"))]),
+            (_, _, true) => tr("Mouse released  |  click to play").to_string(),
+            _ => trf("{mouse} to free the mouse  |  {eject} for a free camera", &[("mouse", &key("play.release_mouse")), ("eject", &key("play.eject"))]),
+        };
+        self.viewport_hint(text, cx);
+    }
+
+    fn viewport_hint(&mut self, text: String, cx: &mut Context<Self>) {
+        self.run_brp("Play", cx, move |client| client.call(oxide_protocol::editing::methods::VIEW_HINT, Some(serde_json::json!({ "text": text }))).map(|_| ()), |_, _, _| {});
     }
 
     /// Le entità di prima non esistono più (Play, Stop, scena caricata).
@@ -1363,9 +1441,9 @@ impl Session {
         let (method, params) = match item {
             ShowItem::Colliders => (oxide_protocol::methods::PHYSICS_DEBUG_DRAW, serde_json::json!({ "enabled": visible })),
             ShowItem::Navmesh => (oxide_protocol::gameplay::methods::NAV_DEBUG_DRAW, serde_json::json!({ "enabled": visible })),
-            ShowItem::Grid | ShowItem::Gizmos => (
+            ShowItem::Grid | ShowItem::Gizmos | ShowItem::Skeletons => (
                 oxide_protocol::editing::methods::VIEW_SET_SHOW,
-                serde_json::json!({ "grid": self.shows(ShowItem::Grid), "gizmos": self.shows(ShowItem::Gizmos) }),
+                serde_json::json!({ "grid": self.shows(ShowItem::Grid), "gizmos": self.shows(ShowItem::Gizmos), "skeletons": self.shows(ShowItem::Skeletons) }),
             ),
         };
         self.run_brp("Show", cx, move |client| client.call(method, Some(params)).map(|_| ()), |_, _, _| {});

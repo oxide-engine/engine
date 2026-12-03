@@ -7942,9 +7942,7 @@ dependencies = [
 name = "oxide_animation"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
  "bevy",
- "image",
  "oxide_physics",
  "oxide_protocol",
  "oxide_remote",
@@ -8014,7 +8012,6 @@ name = "oxide_editor"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "base64 0.22.1",
  "gpui-base",
  "gpui-component",
  "gpui-kit-assets",
@@ -8102,6 +8099,7 @@ dependencies = [
  "ron",
  "serde",
  "serde_json",
+ "windows 0.61.3",
 ]
 
 [[package]]

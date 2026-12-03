@@ -12,6 +12,7 @@ pub mod editing;
 pub mod editor_control;
 pub mod gameplay;
 pub mod profiler;
+pub mod shared_image;
 pub mod material;
 pub mod render;
 pub mod ui;
@@ -196,6 +197,12 @@ pub struct EditorPoll {
     /// Cresce a ogni Play e a ogni Stop: le entità di prima non esistono più.
     #[serde(default)]
     pub play_revision: u64,
+    /// In Play ma staccati dalla camera del gioco.
+    #[serde(default)]
+    pub ejected: bool,
+    /// In Play con il mouse libero: l'input non va al gioco.
+    #[serde(default)]
+    pub mouse_released: bool,
     #[serde(default)]
     pub snap: editing::Snap,
     #[serde(default)]
