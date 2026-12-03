@@ -415,9 +415,18 @@ impl BasePanel for ViewportPanel {
 impl Render for ViewportPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let session = Session::global(cx);
-        // Un click nel gioco non passa dall'editor, ma gli toglie la tastiera.
+        // Un click nel gioco non passa dall'editor, ma gli toglie la tastiera:
+        // i menu aperti si chiudono come con un click fuori.
         if !window.is_window_active() {
             self.speed_open = false;
+            if window.context_stack().iter().any(|context| context.contains("PopupMenu")) {
+                // Fuori dall'aggiornamento del pannello: il tasto lo rilegge.
+                window.defer(cx, |window, cx| {
+                    if let Ok(escape) = gpui::Keystroke::parse("escape") {
+                        window.dispatch_keystroke(escape, cx);
+                    }
+                });
+            }
         }
         // La rotellina muove anche lo slider.
         let speed = session.read(cx).camera_speed.log2();
@@ -446,6 +455,7 @@ impl Render for ViewportPanel {
         let drop_bounds = self.game_bounds.clone();
         let playing = session.read(cx).playing;
         let border = if session.read(cx).ejected { EJECTED_COLOR } else { PLAYING_COLOR };
+        let speed_open = self.speed_open;
         let density = self.density.clone();
         let panel = cx.entity().downgrade();
 
@@ -516,7 +526,10 @@ impl Render for ViewportPanel {
                                 // Lo stato va ricalcolato a ogni disegno: il
                                 // pannello può essere appena passato in un'altra
                                 // finestra, o un trascinamento può essere appena finito.
-                                let visible = active && connected && !cx.has_active_drag() && !Workspace::viewport_hidden(window_id, cx);
+                                // Trascinare lo slider della velocità non è portare un
+                                // asset: il gioco resta in vista.
+                                let dragging = cx.has_active_drag() && !speed_open;
+                                let visible = active && connected && !dragging && !Workspace::viewport_hidden(window_id, cx);
                                 Workspace::track_viewport(bounds, window, cx);
                                 game_bounds.set(Some(bounds));
                                 let wanted = Density::for_width(bounds.size.width.into());
