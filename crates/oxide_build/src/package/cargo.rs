@@ -68,7 +68,9 @@ struct MetaTarget {
 impl GamePackage {
     /// `manifest` è il `Cargo.toml` del gioco.
     pub fn locate(manifest: &Path) -> anyhow::Result<Self> {
+        let manifest = &std::path::absolute(manifest)?;
         let output = Command::new(cargo())
+            .current_dir(manifest.parent().context("the manifest has no folder")?)
             .args(["metadata", "--format-version", "1", "--no-deps", "--manifest-path"])
             .arg(manifest)
             .stderr(Stdio::inherit())
@@ -175,6 +177,8 @@ pub struct BuildRequest<'a> {
 /// così com'è; i messaggi di rustc vengono raccolti e restituiti.
 pub fn build(request: &BuildRequest<'_>) -> anyhow::Result<BuildOutput> {
     let mut cmd = Command::new(cargo());
+    // Il toolchain e `.cargo/config.toml` dipendono dalla cartella di lavoro.
+    cmd.current_dir(&request.package.dir);
     cmd.args(["rustc", "--manifest-path"])
         .arg(&request.package.manifest_path)
         .args(["--bin", request.binary, "--profile", request.profile, "--target", TARGET])
