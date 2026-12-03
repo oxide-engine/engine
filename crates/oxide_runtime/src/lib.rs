@@ -84,7 +84,12 @@ impl PluginGroup for OxidePlugins {
         let remote = oxide_animation::register_methods(remote);
         let plugins = DefaultPlugins
             .build()
-            .set(LogPlugin { custom_layer: diagnostics::file_layer, ..default() })
+            .set(LogPlugin {
+                custom_layer: diagnostics::file_layer,
+                // Un gamepad senza mappatura non è un problema del progetto.
+                filter: format!("{},gilrs=error", bevy::log::DEFAULT_FILTER),
+                ..default()
+            })
             .set(WindowPlugin {
                 primary_window: Some(Window {
                     title: self.title,

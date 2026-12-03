@@ -138,7 +138,7 @@ impl SplashView {
             Loading::Building => (0.02, 0.45, session.status().0),
             Loading::Assets => (0.45, 0.5, tr("Importing assets…")),
             Loading::Game => (0.5, 0.7, tr("Loading the level…")),
-            Loading::Reflection => (0.7, 0.8, tr("Reading reflection data…")),
+            Loading::Reflection => (0.7, 0.8, tr("Preparing the editor…")),
             Loading::Scene => (0.8, 0.95, tr("Loading the scene…")),
             Loading::Done => (1., 1., tr("Ready")),
         };

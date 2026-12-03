@@ -116,7 +116,7 @@ pub fn compile(info: &ProductInfo, work_dir: &Path) -> anyhow::Result<PathBuf> {
         .with_context(|| format!("cannot start {}", rc.display()))?;
     if !output.status.success() {
         bail!(
-            "rc.exe è fallito:\n{}{}",
+            "rc.exe failed:\n{}{}",
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );

@@ -75,7 +75,7 @@ pub fn discard_draft(path: &str) {
 
 /// Gli asset il cui sorgente si modifica nel documento.
 pub fn is_editable(kind: AssetKind) -> bool {
-    matches!(kind, AssetKind::Shader | AssetKind::Effect | AssetKind::AudioMixer)
+    matches!(kind, AssetKind::Shader | AssetKind::Effect | AssetKind::AudioMixer | AssetKind::UiTheme | AssetKind::Locale)
 }
 
 /// Oltre questa dimensione il sorgente non si mostra per intero.
@@ -125,6 +125,7 @@ pub fn fill_area(area: &Entity<DockArea>, path: &str, kind: AssetKind, window: &
     let saved = crate::settings::Settings::global(cx)
         .document_layouts
         .get(project::kind_key(kind))
+        .filter(|layout| !never_shown(layout))
         .and_then(|value| serde_json::from_value::<DockAreaState>(value.clone()).ok());
     BUILDING.with(|building| *building.borrow_mut() = Some(path.to_owned()));
     let loaded = saved.is_some_and(|state| area.update(cx, |area, cx| area.load(state, window, cx)).is_ok());
@@ -137,11 +138,23 @@ pub fn fill_area(area: &Entity<DockArea>, path: &str, kind: AssetKind, window: &
         let preview = panel_handle(cx.new(|cx| AssetPreviewPanel::new(path.to_owned(), cx)));
         let details = panel_handle(cx.new(|cx| AssetDetailsPanel::new(path.to_owned(), cx)));
         let layout = DockLayout::h_split()
-            .child(DockLayout::tabs().panel_view(preview, cx), None)
+            // Anche qui una misura: un documento mai mostrato salverebbe il
+            // layout con l'anteprima ridotta al minimo.
+            .child(DockLayout::tabs().panel_view(preview, cx), Some(px(980.)))
             .child(DockLayout::tabs().panel_view(details, cx), Some(px(460.)));
         area.update(cx, |area, cx| area.set_center(layout, window, cx));
     }
     BUILDING.with(|building| *building.borrow_mut() = None);
+}
+
+/// Layout salvati (prima che le parti avessero tutte una misura) da documenti
+/// mai mostrati: l'anteprima era ridotta al minimo, 100 px contro 460.
+fn never_shown(layout: &serde_json::Value) -> bool {
+    let sizes = &layout["center"]["info"]["stack"]["sizes"];
+    match (sizes[0].as_f64(), sizes[1].as_f64(), sizes.get(2)) {
+        (Some(preview), Some(details), None) if details > 0. => (preview / details - 100. / 460.).abs() < 0.001,
+        _ => false,
+    }
 }
 
 /// Ricorda il layout del dock di un documento per il suo tipo di asset.
@@ -481,7 +494,6 @@ fn details<T: 'static>(path: &str, cx: &mut Context<T>) -> AnyElement {
         .child(header)
         .child(div().p_3().child(actions(kind, &record.path, source)))
         .child(import_settings::info(tr("Size"), import_settings::mib(record.size)))
-        .child(import_settings::info(tr("GUID"), record.guid.to_string()))
         .when(!outputs.is_empty(), |this| {
             this.child(import_settings::info(
                 tr("Imported as"),

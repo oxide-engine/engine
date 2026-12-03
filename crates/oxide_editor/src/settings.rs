@@ -103,6 +103,21 @@ pub struct RecentProject {
 /// Quanti progetti recenti si ricordano.
 pub const MAX_RECENT: usize = 12;
 
+impl Settings {
+    /// Solo ciò che si sceglie nelle Preferenze torna com'era: progetti
+    /// recenti e disposizioni dei pannelli restano.
+    pub fn reset_preferences(&mut self) {
+        let default = Settings::default();
+        self.font_size = default.font_size;
+        self.language = default.language;
+        self.text_antialiasing = default.text_antialiasing;
+        self.keybindings = default.keybindings;
+        self.show_splash = default.show_splash;
+        self.game_build = default.game_build;
+        self.game_tracy = default.game_tracy;
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {

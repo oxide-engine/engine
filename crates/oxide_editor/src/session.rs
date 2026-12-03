@@ -237,6 +237,20 @@ const TICK: Duration = Duration::from_millis(100);
 const DETAILS_REFRESH: Duration = Duration::from_millis(400);
 const STATS_REFRESH: Duration = Duration::from_millis(1000);
 
+/// Un livello pesante che si sta caricando può rispondere tardi: si riprova,
+/// finché il gioco c'è.
+fn patiently<T>(request: impl Fn() -> anyhow::Result<T>) -> anyhow::Result<T> {
+    let mut result = request();
+    for _ in 0..8 {
+        if result.is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+        result = request();
+    }
+    result
+}
+
 impl Session {
     pub fn init(cx: &mut App) -> Entity<Session> {
         let session = cx.new(|cx| {
@@ -489,13 +503,13 @@ impl Session {
             }
             let schema = if compatible {
                 let client = client.clone();
-                Some(cx.background_executor().spawn(async move { client.registry_schema() }).await)
+                Some(cx.background_executor().spawn(async move { patiently(|| client.registry_schema()) }).await)
             } else {
                 None
             };
             let view_modes = if compatible {
                 let client = client.clone();
-                cx.background_executor().spawn(async move { client.view_modes() }).await.unwrap_or_default()
+                cx.background_executor().spawn(async move { patiently(|| client.view_modes()) }).await.unwrap_or_default()
             } else {
                 Vec::new()
             };
@@ -875,7 +889,7 @@ impl Session {
                         trf("Components that cannot be serialized were not saved: {names}", &[("names", &saved.skipped_components.join(", "))]),
                     );
                 }
-                this.scene_path = Some(path);
+                this.scene_is_file(path, cx);
                 this.saved_changes = this.undo.changes();
                 this.forget_saved_copy(cx);
                 cx.notify();
@@ -902,7 +916,7 @@ impl Session {
             move |client| client.load_scene(&text),
             move |this, loaded, cx| {
                 this.log.editor(Level::Info, trf("Scene loaded from {path} ({count} entities)", &[("path", &path.display()), ("count", &loaded.entities)]));
-                this.scene_path = Some(path);
+                this.scene_is_file(path, cx);
                 this.saved_changes = this.undo.changes();
                 this.scene_touched();
                 // Le entità di prima non esistono più.

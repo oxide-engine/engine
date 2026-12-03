@@ -87,7 +87,7 @@ fn main() {
         match (project, args.game.clone()) {
             (Some(project), game) => {
                 if let Err(err) = enter_project(&project, game, cx) {
-                    eprintln!("cannot open the project {}: {err:#}", project.display());
+                    eprintln!("{err:#}");
                     session.update(cx, |session, cx| {
                         session.log.editor(log::Level::Error, format!("{err:#}"));
                         cx.notify();
@@ -135,7 +135,7 @@ fn open_workspace(cx: &mut App) -> Option<isize> {
 /// progetto precedente si ferma e parte quello nuovo.
 pub fn enter_project(path: &Path, game: Option<PathBuf>, cx: &mut App) -> Result<()> {
     let state = ProjectState::global(cx);
-    state.update(cx, |state, cx| state.open(path, cx)).with_context(|| format!("cannot open {}", path.display()))?;
+    state.update(cx, |state, cx| state.open(path, cx)).context("Cannot open the project")?;
     project_browser::close(cx);
     let session = Session::global(cx);
     let already_open = Workspace::try_global(cx).is_some();

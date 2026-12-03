@@ -106,9 +106,9 @@ pub struct FacetLoader {
 
 #[derive(Debug, thiserror::Error)]
 pub enum FacetLoadError {
-    #[error("lettura: {0}")]
+    #[error("cannot read the file: {0}")]
     Io(#[from] std::io::Error),
-    #[error("lettura delle pagine: {0}")]
+    #[error("cannot read the pages: {0}")]
     Pages(#[from] bevy::asset::ReadAssetBytesError),
     #[error("{0}")]
     Format(#[from] FormatError),

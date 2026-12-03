@@ -128,7 +128,9 @@ fn preview_method(
     // I grafi cambiano solo quando cambia ciò che l'editor manda.
     let node_text: String = nodes.iter().map(|n| format!("{}:{};", n.node, n.pin)).collect();
     let signature = fnv(&[request.graph.as_deref().unwrap_or(""), request.instance.as_deref().unwrap_or(""), &node_text]);
-    if sessions.signatures.get(&session) != Some(&signature) || (request.graph.is_some() && !state.is_live(&graph_key)) {
+    // Un'anteprima rimasta senza richieste si è smontata: i suoi grafi non ci sono più.
+    let lost = (request.graph.is_some() && !state.is_live(&graph_key)) || (request.instance.is_some() && !state.is_live(&instance_key));
+    if sessions.signatures.get(&session) != Some(&signature) || lost {
         sessions.signatures.insert(session.clone(), signature);
         match &request.graph {
             Some(text) => {
