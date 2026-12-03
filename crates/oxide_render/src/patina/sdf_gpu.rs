@@ -12,6 +12,7 @@ use bevy::asset::{embedded_asset, load_embedded_asset};
 use bevy::camera::Camera3d;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
+use bevy::tasks::ComputeTaskPool;
 use bevy::render::diagnostic::{DiagnosticsRecorder, RecordDiagnostics};
 use bevy::render::camera::ExtractedCamera;
 use bevy::render::extract_resource::ExtractResourcePlugin;
@@ -634,13 +635,13 @@ fn prepare_sdf_scene(
         let mut cards: Vec<GpuCard> = Vec::new();
         let mut tiles: Vec<u32> = Vec::new();
         let mut bounds: HashMap<Entity, (Vec3, Vec3, Mat4)> = HashMap::default();
+        let datas: HashMap<AssetId<Mesh>, &std::sync::Arc<super::sdf::MeshData>> =
+            snapshot.meshes.iter().map(|(id, data)| (*id, data)).collect();
         let mut objects = Vec::with_capacity(snapshot.instances.len());
         let mut cpu = Vec::with_capacity(snapshot.instances.len());
         for instance in &snapshot.instances {
             let Some(mesh) = gpu.meshes.get(&instance.mesh) else { continue };
-            let Some(data) = snapshot.meshes.iter().find(|(id, _)| *id == instance.mesh).map(|(_, d)| d.clone()) else {
-                continue;
-            };
+            let Some(data) = datas.get(&instance.mesh).map(|data| (*data).clone()) else { continue };
             let m = instance.world_from_local;
             let (scale, _, _) = m.to_scale_rotation_translation();
             let scale = scale.abs();
@@ -994,16 +995,87 @@ struct GpuCullInfo {
     size: [u32; 4],
 }
 
-/// Numero di slice del cull grid fino alla distanza di fine del trace delle card.
 /// Oggetti per cella del cull grid: quanti ne scorrono i raggi negli shader.
 const MAX_CULL_OBJECTS: u32 = 64;
 
+/// Numero di slice del cull grid fino alla distanza di fine del trace delle card.
 pub fn cull_slices() -> u32 {
     ((units::CARD_TRACE_END_DISTANCE_FROM_CAMERA).log2() * 4.0).max(0.0) as u32 + 1
 }
 
-fn cull_slice(depth: f32, slices: u32) -> u32 {
-    (((depth.max(0.0) + 1.0).log2() * 4.0).max(0.0) as u32).min(slices - 1)
+struct CullProjection {
+    /// Scala di proiezione in x e y.
+    scale: Vec2,
+    size: Vec2,
+    tiles: UVec2,
+    slices: u32,
+}
+
+/// Una slice del cull grid in costruzione; la memoria si riusa fra i frame.
+#[derive(Default)]
+struct CullSlice {
+    counts: Vec<u32>,
+    /// `MAX_CULL_OBJECTS` posti per cella.
+    objects: Vec<u32>,
+}
+
+impl CullSlice {
+    /// `spheres`: centro in spazio di vista, raggio allargato, indice; dalla più vicina.
+    fn fill(&mut self, slice: u32, spheres: &[(Vec3, f32, u32)], projection: &CullProjection) {
+        let tiles = projection.tiles;
+        let cells = (tiles.x * tiles.y) as usize;
+        self.counts.clear();
+        self.counts.resize(cells, 0);
+        self.objects.resize(cells * MAX_CULL_OBJECTS as usize, 0);
+        let slice_near = 2f32.powf(slice as f32 / 4.0) - 1.0;
+        let slice_far = 2f32.powf((slice + 1) as f32 / 4.0) - 1.0;
+        let last = slice + 1 == projection.slices;
+        let mut full = 0;
+        for &(center, r, index) in spheres {
+            let depth = -center.z;
+            if depth + r < slice_near || (depth - r > slice_far && !last) {
+                continue;
+            }
+            // Il rettangolo della sfera dentro la slice, non quello di tutta la
+            // sfera: gli oggetti vicini alla camera non coprono più tutto lo
+            // schermo in ogni slice.
+            let near = slice_near.max(depth - r).max(0.05);
+            let far = if last { (depth + r).max(near) } else { slice_far.min(depth + r).max(near) };
+            // Raggio della sezione della sfera più grande dentro la slice.
+            let closest = depth.clamp(near, far);
+            let section = (r * r - (closest - depth) * (closest - depth)).max(0.0).sqrt();
+            let mut lo = Vec2::splat(f32::MAX);
+            let mut hi = Vec2::splat(f32::MIN);
+            for z in [near, far] {
+                let a = (center.truncate() - Vec2::splat(section)) * projection.scale / z;
+                let b = (center.truncate() + Vec2::splat(section)) * projection.scale / z;
+                lo = lo.min(a).min(b);
+                hi = hi.max(a).max(b);
+            }
+            // Da NDC a pixel (y verso il basso).
+            let p0 = (Vec2::new(lo.x, hi.y) * Vec2::new(0.5, -0.5) + 0.5) * projection.size;
+            let p1 = (Vec2::new(hi.x, lo.y) * Vec2::new(0.5, -0.5) + 0.5) * projection.size;
+            if p1.x < 0.0 || p1.y < 0.0 || p0.x >= projection.size.x || p0.y >= projection.size.y {
+                continue;
+            }
+            let t0 = (p0.max(Vec2::ZERO).as_uvec2() / CULL_TILE).min(tiles - 1);
+            let t1 = (p1.max(Vec2::ZERO).as_uvec2() / CULL_TILE).min(tiles - 1);
+            for y in t0.y..=t1.y {
+                for x in t0.x..=t1.x {
+                    let cell = (y * tiles.x + x) as usize;
+                    let count = self.counts[cell];
+                    if count < MAX_CULL_OBJECTS {
+                        self.objects[cell * MAX_CULL_OBJECTS as usize + count as usize] = index;
+                        self.counts[cell] = count + 1;
+                        full += (count + 1 == MAX_CULL_OBJECTS) as usize;
+                    }
+                }
+            }
+            if full == cells {
+                break;
+            }
+        }
+    }
 }
 
 fn prepare_cull_grids(
@@ -1012,6 +1084,7 @@ fn prepare_cull_grids(
     device: Res<RenderDevice>,
     pipeline_cache: Res<PipelineCache>,
     views: Query<(Entity, &ExtractedView, &ExtractedCamera, &Patina)>,
+    mut scratch: Local<Vec<CullSlice>>,
 ) {
     for (entity, view, camera, patina) in &views {
         let Some(size) = camera.physical_viewport_size else { continue };
@@ -1023,81 +1096,45 @@ fn prepare_cull_grids(
         let trace = units::MESH_SDF_TRACE_DISTANCE;
         let far = units::CARD_TRACE_END_DISTANCE_FROM_CAMERA;
         let min_radius = units::MIN_OBJECT_RADIUS / patina.scene_detail.clamp(0.125, 8.0);
-        let mut counts = vec![0u32; cells];
-        let mut entries: Vec<(u32, u32)> = Vec::new();
-        // Gli oggetti dal più vicino: le celle tengono i primi MAX_CULL_OBJECTS,
-        // quanti ne guardano i raggi (gather e riflessioni).
-        let mut order: Vec<(f32, usize)> = gpu
+        // Gli oggetti dal più vicino, in spazio di vista: le celle tengono i primi
+        // MAX_CULL_OBJECTS, quanti ne guardano i raggi (gather e riflessioni).
+        let mut spheres: Vec<(Vec3, f32, u32)> = gpu
             .objects
             .iter()
             .enumerate()
             .filter(|(_, object)| object.radius > min_radius)
-            .map(|(index, object)| (-view_from_world.transform_point3(object.center).z - object.radius, index))
+            .map(|(index, object)| (view_from_world.transform_point3(object.center), object.radius + trace, index as u32))
+            .filter(|(center, r, _)| -center.z + r >= 0.0 && -center.z - r <= far)
             .collect();
-        order.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let scale = Vec2::new(projection.x_axis.x, projection.y_axis.y);
-        for (_, index) in order {
-            let object = &gpu.objects[index];
-            let center = view_from_world.transform_point3(object.center);
-            let depth = -center.z;
-            let r = object.radius + trace;
-            if depth + r < 0.0 || depth - r > far {
-                continue;
+        spheres.sort_by(|a, b| (-a.0.z - a.1).total_cmp(&(-b.0.z - b.1)));
+        let projection = CullProjection {
+            scale: Vec2::new(projection.x_axis.x, projection.y_axis.y),
+            size: size.as_vec2(),
+            tiles,
+            slices,
+        };
+        // Le slice sono indipendenti: una per task. Su Sponza (circa 1500 pezzi)
+        // un thread solo ci metteva più di 4 ms per frame.
+        scratch.resize_with(slices as usize, CullSlice::default);
+        ComputeTaskPool::get().scope(|scope| {
+            for (slice, out) in scratch.iter_mut().enumerate() {
+                let spheres = &spheres;
+                let projection = &projection;
+                scope.spawn(async move { out.fill(slice as u32, spheres, projection) });
             }
-            let s0 = cull_slice(depth - r, slices);
-            let s1 = cull_slice(depth + r, slices);
-            for s in s0..=s1 {
-                // Il rettangolo della sfera dentro la slice, non quello di tutta
-                // la sfera: gli oggetti vicini alla camera non coprono più tutto
-                // lo schermo in ogni slice.
-                let slab_near = (2f32.powf(s as f32 / 4.0) - 1.0).max(depth - r).max(0.05);
-                let slab_far = (2f32.powf((s + 1) as f32 / 4.0) - 1.0).min(depth + r).max(slab_near);
-                // Raggio della sezione della sfera più grande dentro la slab.
-                let closest = depth.clamp(slab_near, slab_far);
-                let section = (r * r - (closest - depth) * (closest - depth)).max(0.0).sqrt();
-                let mut lo = Vec2::splat(f32::MAX);
-                let mut hi = Vec2::splat(f32::MIN);
-                for z in [slab_near, slab_far] {
-                    let a = (center.truncate() - Vec2::splat(section)) * scale / z;
-                    let b = (center.truncate() + Vec2::splat(section)) * scale / z;
-                    lo = lo.min(a).min(b);
-                    hi = hi.max(a).max(b);
-                }
-                // Da NDC a pixel (y verso il basso).
-                let p0 = (Vec2::new(lo.x, hi.y) * Vec2::new(0.5, -0.5) + 0.5) * size.as_vec2();
-                let p1 = (Vec2::new(hi.x, lo.y) * Vec2::new(0.5, -0.5) + 0.5) * size.as_vec2();
-                if p1.x < 0.0 || p1.y < 0.0 || p0.x >= size.x as f32 || p0.y >= size.y as f32 {
-                    continue;
-                }
-                let x0 = (p0.x.max(0.0) as u32 / CULL_TILE).min(tiles.x - 1);
-                let x1 = (p1.x.max(0.0) as u32 / CULL_TILE).min(tiles.x - 1);
-                let y0 = (p0.y.max(0.0) as u32 / CULL_TILE).min(tiles.y - 1);
-                let y1 = (p1.y.max(0.0) as u32 / CULL_TILE).min(tiles.y - 1);
-                for y in y0..=y1 {
-                    for x in x0..=x1 {
-                        let cell = (s * tiles.y + y) * tiles.x + x;
-                        if counts[cell as usize] >= MAX_CULL_OBJECTS {
-                            continue;
-                        }
-                        counts[cell as usize] += 1;
-                        entries.push((cell, index as u32));
-                    }
-                }
+        });
+        let mut ranges: Vec<u32> = Vec::with_capacity(cells * 2);
+        let mut objects: Vec<u32> = Vec::with_capacity(scratch.iter().flat_map(|s| &s.counts).sum::<u32>() as usize + 1);
+        for slice in scratch.iter() {
+            for (cell, &count) in slice.counts.iter().enumerate() {
+                ranges.extend([objects.len() as u32, count]);
+                let first = cell * MAX_CULL_OBJECTS as usize;
+                objects.extend_from_slice(&slice.objects[first..first + count as usize]);
             }
         }
-        let mut starts = vec![0u32; cells];
-        let mut running = 0;
-        for (cell, count) in counts.iter().enumerate() {
-            starts[cell] = running;
-            running += count;
+        if objects.is_empty() {
+            objects.push(0);
         }
-        let mut objects = vec![0u32; running.max(1) as usize];
-        let mut fill = starts.clone();
-        for (cell, object) in &entries {
-            objects[fill[*cell as usize] as usize] = *object;
-            fill[*cell as usize] += 1;
-        }
-        let ranges: Vec<u32> = starts.iter().zip(&counts).flat_map(|(s, c)| [*s, *c]).collect();
         let info = GpuCullInfo { size: [tiles.x, tiles.y, slices, CULL_TILE] };
         let info_buffer = device.create_buffer_with_data(&BufferInitDescriptor {
             label: Some("patina_cull_info"),
