@@ -36,7 +36,7 @@ Esito: ✅ funziona, 🔧 era rotto ed è corretto, ⚠️ funziona con un limit
 | Il menu copre il livello solo dov'è | 🔧 l'apertura oscurava il viewport per un istante | clic |
 | Command Palette con un menu aperto | 🔧 il menu restava aperto | clic |
 | Editor Preferences, Keyboard Shortcuts, About | ✅ | clic |
-| Preferences: "Reset to Defaults" tiene progetti recenti e disposizione | 🔧 | codice, ➖ a schermo |
+| Preferences: "Reset to Defaults" tiene progetti recenti e disposizione | 🔧 | clic |
 
 ## Livello
 
@@ -53,7 +53,7 @@ Esito: ✅ funziona, 🔧 era rotto ed è corretto, ⚠️ funziona con un limit
 | Il gioco si chiude di colpo: il livello riparte com'era | ✅ in 4 s, con avviso e selezione | processo chiuso per PID |
 | L'editor si chiude di colpo: "Recover" alla riapertura | ✅ | processo chiuso per PID |
 | I suoni finiscono allo Stop e ripartono al Play | 🔧 | API, test |
-| Ascolto dei suoni dalla camera libera dopo Eject | ➖ | |
+| Dopo Eject si ascolta ancora dalla camera del gioco | ✅ | API |
 
 ## Pannelli
 
@@ -71,12 +71,20 @@ Esito: ✅ funziona, 🔧 era rotto ed è corretto, ⚠️ funziona con un limit
 | Materiale: nuovo, modifica, salva, assegna a una mesh, annulla, ripeti | ✅ | clic e API |
 | Istanza di un materiale | 🔧 senza un materiale selezionato il pulsante sembrava non fare nulla | clic |
 | Anteprima di un'istanza riaperta | 🔧 mostrava l'asset di prima | screenshot |
-| Particelle del livello nelle anteprime degli asset | 🔧 non compaiono più | codice, ➖ a schermo |
+| Particelle del livello nelle anteprime degli asset | 🔧 non compaiono più | screenshot |
 | Testi del gioco (`.oxloc`): modifica, salva, aggiornamento nel gioco | 🔧 prima erano in sola lettura | clic |
 | Animazioni: rinomina, salva, annulla | ✅ | clic |
 
+## Distribuzione
+
+| Voce | Esito | Come |
+|---|---|---|
+| Package Project (Shipping, zip) di un progetto nuovo | ✅ zip di 32 MB, circa 18 minuti la prima volta | API |
+| Il gioco distribuito si avvia da solo, con menu, personaggio, materiali ed effetti | ✅ | avviato dalla cartella del pacchetto |
+
 ## Limiti noti
 
+- **I livelli salvati nell'editor non entrano nel gioco distribuito**: il gioco parte dalla scena creata dal suo codice. Manca la scelta della scena iniziale del progetto.
 - Il viewport non ha "Frame Selected" (F).
 - File non ha "New Scene".
 - Se in una scena salvata c'è un glTF con scheletro creato dal codice del gioco, al caricamento torna fermo, senza animazione. Un glTF trascinato dal Content Browser non ha questo limite.
