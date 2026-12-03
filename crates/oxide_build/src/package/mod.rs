@@ -59,6 +59,8 @@ pub struct PackageOptions {
     /// Cartella di output. Default: `<target>/package`.
     pub out_dir: Option<PathBuf>,
     pub zip: bool,
+    /// Profilo cargo della build. Default: [`cargo::PROFILE`] (`dist`).
+    pub profile: String,
     /// Il sistema asset. Default: [`CopyDirPackager`] sulla cartella indicata
     /// in configurazione. Qui la Fase 2 passa il packager dell'asset database.
     pub assets: Option<Box<dyn AssetPackager>>,
@@ -66,12 +68,14 @@ pub struct PackageOptions {
     /// compilatore. Default: stderr. L'editor può mostrarli nella sua UI.
     /// L'avanzamento di cargo (`Compiling ...`) va comunque su stderr.
     pub progress: Option<Box<dyn Fn(&str)>>,
+    /// Riceve ogni crate appena compilato e quanti sono finora.
+    pub on_crate: Option<Box<dyn Fn(&str, usize)>>,
 }
 
 impl PackageOptions {
     /// Opzioni di default per il gioco con questo `Cargo.toml`.
     pub fn new(manifest: impl Into<PathBuf>) -> Self {
-        Self { manifest: manifest.into(), out_dir: None, zip: true, assets: None, progress: None }
+        Self { manifest: manifest.into(), out_dir: None, zip: true, profile: cargo::PROFILE.to_owned(), assets: None, progress: None, on_crate: None }
     }
 }
 
@@ -121,14 +125,20 @@ pub fn package(options: PackageOptions) -> anyhow::Result<PackageReport> {
     let work_dir = game.target_dir.join(cargo::TARGET).join("oxide-package").join(&bundle);
     std::fs::create_dir_all(&out_dir)?;
 
-    step(&format!("risorse di {} ({})", product.name, product.version));
+    step(&format!("resources of {} ({})", product.name, product.version));
     let res = resources::compile(&product, &work_dir)?;
 
-    step(&format!("build di distribuzione di {}/{binary}", game.name));
+    step(&format!("building {}/{binary}", game.name));
     let build = cargo::build(&cargo::BuildRequest {
         package: &game,
         binary: &binary,
         features: &config.build.features,
+        profile: &options.profile,
+        on_crate: &|name: &str, count| {
+            if let Some(on_crate) = &options.on_crate {
+                on_crate(name, count);
+            }
+        },
         on_diagnostic: &|rendered: &str| progress(rendered.trim_end()),
         link_args: vec![
             // Applicazione GUI: Windows non apre una console. Il punto di
@@ -141,10 +151,10 @@ pub fn package(options: PackageOptions) -> anyhow::Result<PackageReport> {
         ],
     })?;
 
-    step("cartella di distribuzione");
+    step("distribution folder");
     let dist_dir = out_dir.join(&bundle);
     if dist_dir.exists() {
-        std::fs::remove_dir_all(&dist_dir).with_context(|| format!("pulizia di {}", dist_dir.display()))?;
+        std::fs::remove_dir_all(&dist_dir).with_context(|| format!("cleaning {}", dist_dir.display()))?;
     }
     std::fs::create_dir_all(&dist_dir)?;
     let exe = dist_dir.join(format!("{}.exe", product.executable));
@@ -154,10 +164,10 @@ pub fn package(options: PackageOptions) -> anyhow::Result<PackageReport> {
         let source = config.build.assets.clone().unwrap_or_else(|| "assets".into());
         Box::new(CopyDirPackager { source, ..Default::default() })
     });
-    step(&format!("asset ({})", assets.name()));
+    step(&format!("assets ({})", assets.name()));
     let asset_report = assets.package(&AssetContext { game_dir: &game.dir, dist_dir: &dist_dir, product: &product })?;
 
-    step("licenze di terze parti");
+    step("third-party licenses");
     let licenses = licenses::write_third_party(&game, &product.name, &dist_dir.join(LICENSES_FILE))?;
 
     let symbols = match &build.pdb {
@@ -173,7 +183,7 @@ pub fn package(options: PackageOptions) -> anyhow::Result<PackageReport> {
         None => None,
     };
 
-    step("verifica delle DLL");
+    step("checking the DLLs");
     let dlls = dlls::check(&exe)?;
 
     let mut sizes = Sizes {

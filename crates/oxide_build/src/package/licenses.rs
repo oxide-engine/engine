@@ -83,13 +83,13 @@ pub fn write_third_party(game: &GamePackage, product: &str, out: &Path) -> anyho
         .arg(&game.manifest_path)
         .stderr(Stdio::inherit())
         .output()
-        .context("avvio di cargo metadata")?;
+        .context("cannot start cargo metadata")?;
     if !output.status.success() {
-        bail!("cargo metadata è fallito");
+        bail!("cargo metadata failed");
     }
-    let meta: Metadata = serde_json::from_slice(&output.stdout).context("output di cargo metadata")?;
+    let meta: Metadata = serde_json::from_slice(&output.stdout).context("cannot read the output of cargo metadata")?;
     let (text, report) = render(&meta, &game.id, product)?;
-    std::fs::write(out, text).with_context(|| format!("scrittura di {}", out.display()))?;
+    std::fs::write(out, text).with_context(|| format!("cannot write {}", out.display()))?;
     Ok(report)
 }
 
@@ -123,7 +123,7 @@ fn render(meta: &Metadata, root: &str, product: &str) -> anyhow::Result<(String,
     for pkg in sorted {
         let label = format!("{} {}", pkg.name, pkg.version);
         if pkg.source.is_none() {
-            engine.push(format!("{label} ({})", pkg.license.as_deref().unwrap_or("licenza non indicata")));
+            engine.push(format!("{label} ({})", pkg.license.as_deref().unwrap_or("license not stated")));
             continue;
         }
         report.crates += 1;
@@ -156,16 +156,16 @@ fn render(meta: &Metadata, root: &str, product: &str) -> anyhow::Result<(String,
 
     let mut out = String::new();
     let rule = "=".repeat(78);
-    let _ = writeln!(out, "{product}: licenze dei componenti di terze parti");
+    let _ = writeln!(out, "{product}: third-party component licenses");
     let _ = writeln!(out, "{rule}\n");
     let _ = writeln!(
         out,
-        "Questo programma include {} componenti open source (crate Rust).\n\
-         Seguono l'elenco per licenza e i testi delle licenze come pubblicati da\n\
-         ciascun componente.\n",
+        "This program includes {} open source components (Rust crates).\n\
+         Below are the list by license and the license texts as published by\n\
+         each component.\n",
         report.crates
     );
-    let _ = writeln!(out, "RIEPILOGO PER LICENZA\n{}", "-".repeat(78));
+    let _ = writeln!(out, "SUMMARY BY LICENSE\n{}", "-".repeat(78));
     for (license, crates) in &by_license {
         let _ = writeln!(out, "\n{license} ({}):", crates.len());
         for c in crates {
@@ -175,18 +175,18 @@ fn render(meta: &Metadata, root: &str, product: &str) -> anyhow::Result<(String,
     if !report.without_text.is_empty() {
         let _ = writeln!(
             out,
-            "\nI componenti seguenti non includono un file di licenza proprio; per loro\n\
-             vale il testo standard della licenza dichiarata, riportato più sotto\n\
-             quando un altro componente lo pubblica:\n  {}",
+            "\nThese components do not include their own license file: the standard text\n\
+             of the declared license applies, reproduced below when another component\n\
+             publishes it:\n  {}",
             report.without_text.join("\n  ")
         );
     }
     if !engine.is_empty() {
-        let _ = writeln!(out, "\nComponenti di OxideEngine e del gioco:\n  {}", engine.join("\n  "));
+        let _ = writeln!(out, "\nComponents of OxideEngine and of the game:\n  {}", engine.join("\n  "));
     }
-    let _ = writeln!(out, "\n\nTESTI DELLE LICENZE\n{}", "-".repeat(78));
+    let _ = writeln!(out, "\n\nLICENSE TEXTS\n{}", "-".repeat(78));
     for (text, (file, users)) in &texts {
-        let _ = writeln!(out, "\n{rule}\n{file} — usato da: {}\n{rule}\n\n{text}\n", users.join(", "));
+        let _ = writeln!(out, "\n{rule}\n{file} — used by: {}\n{rule}\n\n{text}\n", users.join(", "));
     }
     Ok((out, report))
 }

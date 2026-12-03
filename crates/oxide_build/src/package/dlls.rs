@@ -81,7 +81,7 @@ impl DllReport {
 }
 
 pub fn check(exe: &Path) -> anyhow::Result<DllReport> {
-    let data = std::fs::read(exe).with_context(|| format!("lettura di {}", exe.display()))?;
+    let data = std::fs::read(exe).with_context(|| format!("cannot read {}", exe.display()))?;
     let names = imported_dlls(&data)?;
     let system_dir = system_dir();
     let dlls = names
@@ -96,7 +96,7 @@ pub fn check(exe: &Path) -> anyhow::Result<DllReport> {
 
 /// Nomi delle DLL importate, ordinati, con il flag di delay-load.
 pub fn imported_dlls(data: &[u8]) -> anyhow::Result<Vec<(String, bool)>> {
-    let pe = PeFile64::parse(data).context("non è un PE a 64 bit")?;
+    let pe = PeFile64::parse(data).context("not a 64-bit PE")?;
     let mut out = Vec::new();
     if let Some(table) = pe.import_table()? {
         let mut descriptors = table.descriptors()?;

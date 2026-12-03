@@ -1663,7 +1663,7 @@ pub(crate) fn read_counters(
             c.post_clusters,
             c.overflow
         );
-        info!("Facet: {} viste, {} con buffer di vista", frame_stats.views, cache.0.len());
+        info!("Facet: {} views, {} with view buffers", frame_stats.views, cache.0.len());
         if let Some(streaming) = gpu.streaming.as_mut() {
             let s = streaming.stats;
             let worst = std::mem::take(&mut streaming.worst_frame);

@@ -341,7 +341,7 @@ impl Streaming {
                 self.arrived.insert((mesh, page), words);
             }
             Err(error) => {
-                bevy::log::warn!("Facet: lettura della pagina {page} della mesh {mesh} fallita: {error}");
+                bevy::log::warn!("Facet: cannot read page {page} of mesh {mesh}: {error}");
                 self.cancel(mesh, page);
             }
         }

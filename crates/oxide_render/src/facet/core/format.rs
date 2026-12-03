@@ -197,7 +197,7 @@ pub struct FacetFile {
 
 #[derive(Debug, thiserror::Error)]
 pub enum FormatError {
-    #[error("non è un file Facet")]
+    #[error("not a Facet file")]
     BadMagic,
     #[error("versione {0} del formato non supportata (attesa {VERSION})")]
     Version(u32),

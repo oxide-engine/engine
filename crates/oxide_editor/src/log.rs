@@ -59,6 +59,14 @@ fn starts_with_timestamp(text: &str) -> bool {
     bytes.len() > 11 && bytes[..4].iter().all(u8::is_ascii_digit) && bytes[4] == b'-' && bytes[10] == b'T'
 }
 
+/// `2026-12-02T13:37:20Z ERROR modulo::sotto: testo` → `testo`.
+fn message(text: &str) -> &str {
+    if !starts_with_timestamp(text) {
+        return text;
+    }
+    text.split_once(": ").map_or(text, |(_, message)| message)
+}
+
 impl LogBuffer {
     pub fn push(&mut self, entry: LogEntry) {
         match entry.level {
@@ -71,6 +79,21 @@ impl LogBuffer {
         }
         self.entries.push_back(entry);
         self.revision += 1;
+    }
+
+    /// Gli ultimi errori del gioco, senza ora e modulo.
+    pub fn last_problems(&self, count: usize) -> Vec<String> {
+        let mut lines: Vec<String> = self
+            .entries
+            .iter()
+            .rev()
+            .take(400)
+            .filter(|entry| entry.level == Level::Error)
+            .take(count)
+            .map(|entry| message(&entry.text).to_owned())
+            .collect();
+        lines.reverse();
+        lines
     }
 
     /// `(avvisi, errori)` dall'avvio.

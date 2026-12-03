@@ -27,7 +27,7 @@ fn apply_view_mode(
     mut backup: ResMut<UnlitBackup>,
 ) {
     // Durante il Play si vede il gioco com'è.
-    let mode = if state.playing { ViewMode::Lit } else { state.view_mode };
+    let mode = if state.viewing_game() { ViewMode::Lit } else { state.view_mode };
     let wire = mode == ViewMode::Wireframe;
     if wireframe.global != wire {
         wireframe.global = wire;

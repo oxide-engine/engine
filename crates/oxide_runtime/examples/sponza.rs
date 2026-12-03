@@ -129,7 +129,7 @@ fn setup(
 
     // Sole che entra dal lucernario del cortile.
     commands.spawn((
-        Name::new("Sole"),
+        Name::new("Sun"),
         DirectionalLight {
             illuminance: 40_000.0,
             shadow_maps_enabled: true,

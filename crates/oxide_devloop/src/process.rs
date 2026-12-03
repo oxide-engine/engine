@@ -131,7 +131,7 @@ impl Drop for GameProcess {
 
 /// Copia l'eseguibile con un nome nuovo a ogni avvio: la copia precedente può
 /// essere ancora in uso dal processo che sta per essere sostituito.
-fn stage_executable(built: &Path, run_dir: &Path) -> Result<PathBuf> {
+pub fn stage_executable(built: &Path, run_dir: &Path) -> Result<PathBuf> {
     std::fs::create_dir_all(run_dir)?;
     let stem = built.file_stem().unwrap_or(OsStr::new("game")).to_string_lossy();
     let stamp = std::time::SystemTime::now()
@@ -144,7 +144,13 @@ fn stage_executable(built: &Path, run_dir: &Path) -> Result<PathBuf> {
     // Copie orfane di sessioni precedenti: quelle in uso falliscono e restano.
     if let Ok(entries) = std::fs::read_dir(run_dir) {
         for entry in entries.flatten() {
-            if entry.path() != staged {
+            let path = entry.path();
+            let ours = path
+                .file_stem()
+                .and_then(|name| name.to_str())
+                .and_then(|name| name.strip_prefix(&format!("{stem}-")))
+                .is_some_and(|stamp| stamp.bytes().all(|b| b.is_ascii_digit()) && stamp.len() > 9);
+            if ours && path != staged {
                 let _ = std::fs::remove_file(entry.path());
             }
         }

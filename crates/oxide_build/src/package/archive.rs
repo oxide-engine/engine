@@ -11,8 +11,8 @@ use zip::write::{SimpleFileOptions, ZipWriter};
 /// Comprime `dir` in `zip_path`. Dentro lo zip i file stanno sotto una
 /// cartella con il nome di `dir`, così l'estrazione non sparpaglia file.
 pub fn zip_dir(dir: &Path, zip_path: &Path) -> anyhow::Result<u64> {
-    let root = dir.file_name().context("cartella senza nome")?.to_string_lossy().into_owned();
-    let file = File::create(zip_path).with_context(|| format!("creazione di {}", zip_path.display()))?;
+    let root = dir.file_name().context("folder without a name")?.to_string_lossy().into_owned();
+    let file = File::create(zip_path).with_context(|| format!("cannot create {}", zip_path.display()))?;
     let mut zip = ZipWriter::new(BufWriter::new(file));
     let options = SimpleFileOptions::default()
         .compression_method(CompressionMethod::Deflated)

@@ -312,7 +312,7 @@ fn collect_coins(
     }
     let total = coins.iter().count();
     if picked && coins.iter().all(|(coin, ..)| coin.collected) {
-        info!("vittoria: tutte le {total} monete");
+        info!("victory: all {total} coins");
         flow.write(GameFlow::End { result: MatchResult::Won, reason: "all coins".into() });
     }
 }
@@ -355,7 +355,7 @@ pub(crate) fn check_defeat(
     });
     let by_hunter = hunters.iter().any(|t| here.distance(planar(t.translation)) < player.radius + HUNTER_RADIUS);
     if by_guard || by_hunter {
-        info!("preso da {}", if by_hunter { "il cacciatore" } else { "una guardia" });
+        info!("caught by {}", if by_hunter { "the hunter" } else { "a guard" });
         flow.write(GameFlow::PlayerDied);
         if by_hunter {
             // Il cacciatore torna alla sua tana: non aspetta il giocatore sul

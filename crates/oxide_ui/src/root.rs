@@ -274,8 +274,13 @@ fn target_camera(
     cameras: Query<(Entity, &Camera, &bevy::camera::RenderTarget)>,
     primary: Query<(), With<bevy::window::PrimaryWindow>>,
     roots: Query<(Entity, Option<&UiTargetCamera>), Or<(With<UiTree>, With<UiOverlay>)>>,
+    editor: Option<Res<oxide_remote::editor::EditorState>>,
     mut commands: Commands,
 ) {
+    // Staccati dalla camera del gioco (F8) la UI resta sulla sua.
+    if editor.is_some_and(|editor| editor.playing && editor.ejected) {
+        return;
+    }
     let camera = cameras
         .iter()
         .filter(|(_, camera, target)| {

@@ -27,6 +27,7 @@ mod icons;
 mod log;
 mod material;
 mod panels;
+mod packaging;
 mod preferences;
 mod project;
 mod project_browser;
@@ -61,6 +62,13 @@ fn main() {
         actions::init(cx);
 
         let session = Session::init(cx);
+        // Chiuso dall'utente, che ha già deciso delle modifiche: non c'è niente
+        // da recuperare alla prossima apertura.
+        cx.on_app_quit(|cx| {
+            Session::global(cx).read(cx).forget_saved_copy(cx);
+            async {}
+        })
+        .detach();
         ProjectState::init(cx);
         Panels::init(cx);
         workspace::OutputDrawer::init(cx);
@@ -79,7 +87,7 @@ fn main() {
         match (project, args.game.clone()) {
             (Some(project), game) => {
                 if let Err(err) = enter_project(&project, game, cx) {
-                    eprintln!("impossibile aprire il progetto {}: {err:#}", project.display());
+                    eprintln!("cannot open the project {}: {err:#}", project.display());
                     session.update(cx, |session, cx| {
                         session.log.editor(log::Level::Error, format!("{err:#}"));
                         cx.notify();
@@ -115,7 +123,7 @@ fn open_workspace(cx: &mut App) -> Option<isize> {
     let wants_splash = settings::Settings::global(cx).show_splash && !cli::get().no_splash;
     let splash = wants_splash && splash::open(cx);
     let Some(main_hwnd) = Workspace::init(!splash, cx) else {
-        eprintln!("impossibile aprire la finestra dell'editor");
+        eprintln!("cannot open the editor window");
         return None;
     };
     Session::global(cx).update(cx, |session, cx| session.start(main_hwnd, cx));
@@ -143,7 +151,7 @@ pub fn enter_project(path: &Path, game: Option<PathBuf>, cx: &mut App) -> Result
         if let Some(workspace) = Workspace::try_global(cx) {
             workspace.update(cx, |workspace, cx| workspace.close_asset_documents(cx));
         }
-        session.update(cx, |session, cx| session.restart(cx));
+        session.update(cx, |session, cx| session.open_level(cx));
     } else {
         open_workspace(cx).context("cannot open the editor window")?;
     }

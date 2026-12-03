@@ -191,15 +191,15 @@ fn preview_method(
 /// `oxide.material.assign`: il materiale a grafo di un'entità con una mesh.
 fn assign_method(In(params): In<Option<Value>>, mut commands: Commands, entities: Query<(Has<Mesh3d>, Option<&GraphMaterial>)>) -> BrpResult {
     let request: protocol::Assign = parse_params(params)?;
-    let entity = Entity::try_from_bits(request.entity).ok_or_else(|| invalid_params("entità non valida"))?;
-    let (has_mesh, current) = entities.get(entity).map_err(|_| invalid_params("l'entità non esiste"))?;
+    let entity = Entity::try_from_bits(request.entity).ok_or_else(|| invalid_params("invalid entity"))?;
+    let (has_mesh, current) = entities.get(entity).map_err(|_| invalid_params("the entity does not exist"))?;
     let material = request.material.trim().replace('\\', "/");
     if material.is_empty() {
         commands.entity(entity).remove::<GraphMaterial>();
         return Ok(Value::Null);
     }
     if !has_mesh {
-        return Err(invalid_params("l'entità non ha una mesh (Mesh3d)"));
+        return Err(invalid_params("the entity has no mesh (Mesh3d)"));
     }
     // I parametri cambiati per l'entità restano, se il componente c'è già.
     let mut component = current.cloned().unwrap_or_default();

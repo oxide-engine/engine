@@ -27,6 +27,26 @@ pub fn focus(child: isize) {
     }
 }
 
+/// Ridà la tastiera alla finestra dell'editor che ospita il gioco, se ora è del gioco.
+pub fn focus_editor(child: isize) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
+    use windows::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor};
+    // SAFETY: come `focus`; la radice è la finestra dell'editor, con la coda collegata.
+    unsafe {
+        let root = GetAncestor(hwnd(child), GA_ROOT);
+        if GetFocus() == hwnd(child) && !root.is_invalid() && root != hwnd(child) {
+            let _ = SetFocus(Some(root));
+        }
+    }
+}
+
+/// `true` se la finestra dell'editor che ospita il gioco è in primo piano.
+pub fn in_foreground(child: isize) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, GetForegroundWindow};
+    // SAFETY: sole letture.
+    unsafe { GetAncestor(hwnd(child), GA_ROOT) == GetForegroundWindow() }
+}
+
 pub fn hwnd_of(handle: &RawHandleWrapper) -> Option<isize> {
     match handle.get_window_handle() {
         RawWindowHandle::Win32(win32) => Some(win32.hwnd.get()),

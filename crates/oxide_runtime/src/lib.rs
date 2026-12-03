@@ -13,6 +13,7 @@ pub mod editing;
 pub mod hot_restart;
 pub mod instances;
 pub mod play;
+mod recover;
 pub mod primitives;
 pub mod profiler;
 #[cfg(feature = "render")]
@@ -67,7 +68,7 @@ impl PluginGroup for OxidePlugins {
         let hosted = launch.parent_hwnd.is_some();
         // Prima di LogPlugin: il layer del file deve trovare il file già aperto.
         diagnostics::init(&self.title, hosted);
-        let remote = play::register(instances::register(editing::register(scene::register(OxideRemotePlugin::new(launch)))));
+        let remote = recover::register(play::register(instances::register(editing::register(scene::register(OxideRemotePlugin::new(launch))))));
         let remote = profiler::register(remote);
         #[cfg(feature = "physics")]
         let remote = oxide_physics::register_methods(remote);

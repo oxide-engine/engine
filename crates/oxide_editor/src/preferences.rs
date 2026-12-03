@@ -42,7 +42,7 @@ pub fn open(cx: &mut App) {
     });
     match opened {
         Ok(handle) => cx.set_global(OpenPreferences(handle)),
-        Err(err) => eprintln!("impossibile aprire le preferenze: {err}"),
+        Err(err) => eprintln!("cannot open the preferences: {err}"),
     }
 }
 
@@ -205,7 +205,7 @@ impl Render for PreferencesView {
                         Some(tr("Grayscale is the smoothest").to_string()),
                         antialiasing.into_any_element(),
                     ))
-                    .child(section("play", tr("Game")))
+                    .child(section("play", tr("Build")))
                     .child(row(
                         tr("Game build configuration"),
                         Some(build_hint(cx)),
@@ -214,7 +214,7 @@ impl Render for PreferencesView {
                     .child(div().h_1())
                     .child(row(
                         tr("Enable Tracy"),
-                        Some(tr("Rebuilds the game with Bevy's Tracy support: connect the Tracy profiler to see every system and render phase").to_string()),
+                        Some(tr("Recompiles the project with Bevy's Tracy support: connect the Tracy profiler to see every system and render phase").to_string()),
                         tracy.into_any_element(),
                     ))
                     .child(section("startup", tr("Startup")))
@@ -259,7 +259,7 @@ fn build_configuration(cx: &App) -> impl IntoElement {
                 settings::update(cx, |settings| settings.game_build = config);
                 let (_, source) = crate::session::Session::wanted_build_config(cx);
                 if source == "preferences" && crate::workspace::Workspace::try_global(cx).is_some() {
-                    crate::session::Session::global(cx).update(cx, |session, cx| session.restart(cx));
+                    crate::session::Session::global(cx).update(cx, |session, cx| session.compile(cx));
                 }
             },
         ));
@@ -275,14 +275,14 @@ pub fn set_tracy(enabled: bool, cx: &mut App) {
     }
     settings::update(cx, |settings| settings.game_tracy = enabled);
     if crate::workspace::Workspace::try_global(cx).is_some() {
-        crate::session::Session::global(cx).update(cx, |session, cx| session.restart(cx));
+        crate::session::Session::global(cx).update(cx, |session, cx| session.compile(cx));
     }
 }
 
 fn build_hint(cx: &App) -> String {
     match crate::session::Session::wanted_build_config(cx) {
         (config, "project") => trf("This project uses {config} ([game] profile in oxide.toml)", &[("config", &tr(config.label()))]),
-        _ => tr("Development is optimized and still quick to rebuild; changing it rebuilds the game").to_string(),
+        _ => tr("Development is optimized and still quick to rebuild; changing it recompiles the project").to_string(),
     }
 }
 

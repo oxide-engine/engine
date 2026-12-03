@@ -673,7 +673,7 @@ fn load_bindings(file: Option<Res<BindingsFile>>, mut map: ResMut<InputMap>) {
     match SavedBindings::from_ron(&text) {
         Ok(saved) => {
             let changed = map.apply_bindings(&saved);
-            info!("input: {changed} azioni con i binding di {}", file.0.display());
+            info!("input: {changed} actions with the bindings of {}", file.0.display());
         }
         Err(err) => warn!("input: {} ignorato: {err}", file.0.display()),
     }
@@ -700,7 +700,7 @@ pub fn save_bindings(map: &InputMap, path: PathBuf) {
                 .and_then(|text| crate::save::write_atomic(&path, text.as_bytes()).map_err(|err| err.to_string()));
             match result {
                 Ok(()) => info!("input: binding salvati in {}", path.display()),
-                Err(err) => error!("input: impossibile salvare {}: {err}", path.display()),
+                Err(err) => error!("input: cannot save {}: {err}", path.display()),
             }
         })
         .detach();
