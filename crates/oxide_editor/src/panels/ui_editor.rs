@@ -380,7 +380,7 @@ impl Render for UiPreviewPanel {
             cx.defer(move |cx| state.update(cx, |state, cx| state.set_previewing(true, cx)));
         }
         let placeholder: SharedString = if !connected {
-            session.read(cx).state.label()
+            session.read(cx).status().0
         } else if blocked {
             tr("Preview paused while the editor shows something on top")
         } else {

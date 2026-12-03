@@ -53,7 +53,9 @@ use std::path::PathBuf;
 /// - 14: profiler (`profiler.snapshot`, `profiler.history`,
 ///   `profiler.capture` con CSV, `profiler.overlay`), Tracy (`game.tracy`),
 ///   pannello `profiler`.
-pub const CONTROL_VERSION: u32 = 14;
+/// - 15: `viewport.show` (collider, navmesh, griglia, gizmo); packaging del
+///   progetto (`project.package`, `project.package_status`).
+pub const CONTROL_VERSION: u32 = 15;
 
 /// Variabile d'ambiente con cui si fissa la porta del server di controllo.
 /// Senza, l'editor sceglie una porta libera.
@@ -146,6 +148,10 @@ pub mod methods {
     pub const PLAY_START: &str = "play.start";
     /// Nessun parametro: ferma il Play e rimette la scena com'era.
     pub const PLAY_STOP: &str = "play.stop";
+    /// Nessun parametro: in Play si stacca dalla camera del gioco (F8).
+    pub const PLAY_EJECT: &str = "play.eject";
+    /// Nessun parametro: torna alla camera del gioco e all'input del giocatore.
+    pub const PLAY_POSSESS: &str = "play.possess";
     /// `{ "kind": "empty" | "cube" | "sphere" | "plane" | "cylinder" | "capsule"
     ///   | "directional_light" | "point_light" | "spot_light" | "camera",
     ///   "parent"?: id }`.
@@ -178,6 +184,14 @@ pub mod methods {
     /// Nessun parametro: i visualizer che il gioco collegato sa disegnare
     /// (`[{ id, label, group, description }]`).
     pub const VIEWPORT_VIEW_MODES: &str = "viewport.view_modes";
+    /// `{ "path"?: cartella, "configuration"?: "shipping" | "development", "zip"?: bool }`:
+    /// avvia il packaging del progetto aperto e risponde subito.
+    pub const PROJECT_PACKAGE: &str = "project.package";
+    /// Nessun parametro: `{ "state": "idle" | "running" | "done" | "failed", … }`.
+    pub const PROJECT_PACKAGE_STATUS: &str = "project.package_status";
+    /// `{ "colliders"?, "navmesh"?, "grid"?, "gizmos"? }` (bool): cosa si vede
+    /// sopra la scena. Risponde con lo stato; senza parametri lo legge soltanto.
+    pub const VIEWPORT_SHOW: &str = "viewport.show";
     /// Nessun parametro: FPS, tempo di frame, entità.
     pub const VIEWPORT_STATS: &str = "viewport.stats";
     /// Nessun parametro: camere, impostazioni globali, luci, probe, decal,
@@ -353,8 +367,9 @@ pub mod methods {
     pub const PROJECT_STATUS: &str = "project.status";
     /// I progetti recenti del Project Browser.
     pub const PROJECT_RECENT: &str = "project.recent";
-    /// `{ "path": cartella o oxide.toml, "game"?: exe }`: apre il progetto
-    /// (chiude il Project Browser, compila e lancia il gioco).
+    /// `{ "path": cartella o oxide.toml, "game"?: exe, "force"? }`: apre il progetto
+    /// (chiude il Project Browser, compila e lancia il gioco). Con modifiche non
+    /// salvate serve `force`.
     pub const PROJECT_OPEN: &str = "project.open";
     /// `{ "name", "location"? }`: crea un progetto dal template (come
     /// `oxide new`) in `location/name` e lo apre.
@@ -459,6 +474,8 @@ pub mod methods {
         (LOG_CLEAR, "{}"),
         (PLAY_START, "{}"),
         (PLAY_STOP, "{}"),
+        (PLAY_EJECT, "{}"),
+        (PLAY_POSSESS, "{}"),
         (ENTITY_CREATE, r#"{ "kind": "cube" | "sphere" | ... | "ui_root", "parent"?: <id> }"#),
         (ENTITY_DUPLICATE, r#"{ "entities"?: [<id>] }"#),
         (ENTITY_DELETE, r#"{ "entities"?: [<id>] }"#),
@@ -473,6 +490,9 @@ pub mod methods {
         (OUTLINER_FILTER, r#"{ "text": string }"#),
         (VIEWPORT_SNAP, r#"{ "translate"?: m | null, "rotate"?: deg | null, "scale"?: n | null }"#),
         (VIEWPORT_VIEW_MODE, r#"{ "mode": "lit" | "unlit" | "wireframe" }"#),
+        (PROJECT_PACKAGE, r#"{ "path"?: <folder>, "configuration"?: "shipping" | "development", "zip"?: bool }"#),
+        (PROJECT_PACKAGE_STATUS, "{}"),
+        (VIEWPORT_SHOW, r#"{ "colliders"?: bool, "navmesh"?: bool, "grid"?: bool, "gizmos"?: bool, "skeletons"?: bool }"#),
         (VIEWPORT_STATS, "{}"),
         (VIEWPORT_VIEW_MODES, "{}"),
         (RENDER_STATE, "{}"),
@@ -536,8 +556,8 @@ pub mod methods {
         (KEYBINDING_SET, r#"{ "command": <id>, "keystroke": "ctrl-shift-d" | "" | null }"#),
         (PROJECT_STATUS, "{}"),
         (PROJECT_RECENT, "{}"),
-        (PROJECT_OPEN, r#"{ "path": <folder or oxide.toml>, "game"?: <exe> }"#),
-        (PROJECT_NEW, r#"{ "name": string, "location"?: <folder> }"#),
+        (PROJECT_OPEN, r#"{ "path": <folder or oxide.toml>, "game"?: <exe>, "force"?: bool }"#),
+        (PROJECT_NEW, r#"{ "name": string, "location"?: <folder>, "force"?: bool }"#),
         (PROJECT_BROWSER, "{}"),
         (CONTENT_LIST, r#"{ "folder"?: string, "recursive"?: bool, "kind"?: "gltf" | "texture" | "hdr" | "buffer" | "shader" | "effect" | "audio" | "audio_mixer" | "material" | "material_instance" | "material_function" }"#),
         (CONTENT_SEARCH, r#"{ "text": string, "kind"?: <kind> }"#),

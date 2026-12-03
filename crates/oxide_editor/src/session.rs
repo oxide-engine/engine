@@ -14,7 +14,7 @@ use crate::log::{Level, LogBuffer};
 use crate::reflect::Schema;
 use crate::undo::{Command, Edit, Group, UndoLog};
 use crate::viewport::ViewportSync;
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use gpui::{App, AppContext as _, Context, Entity, Global, SharedString};
 use oxide_protocol::editing::{EntityKind, SerializedEntities, Snap, SpawnEntities, Stats, ViewMode};
 use oxide_protocol::{EditorPoll, GizmoMode, PROTOCOL_VERSION, TransformData};
@@ -24,6 +24,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
+
+pub mod level;
+pub use level::Code;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum GameState {
@@ -58,21 +61,6 @@ impl GameState {
         }
     }
 
-    /// Spiegazione per il tooltip della barra di stato.
-    pub fn explanation(&self) -> SharedString {
-        match self {
-            Self::Connected => tr(
-                "The game runs in its own process and the editor is connected to it: the viewport shows the game's window, and the Outliner and Details read and edit its world.",
-            ),
-            Self::NotStarted => tr("The game process has not been started yet."),
-            Self::Building(_) => tr("The project's game is being compiled with cargo; the viewport appears when it starts."),
-            Self::WaitingForAssets => tr("The game is built and waits for the first asset import to finish."),
-            Self::Starting => tr("The game process is starting; the editor connects to it as soon as it answers."),
-            Self::Incompatible(_) => tr("The game answers but speaks another version of the editor protocol: rebuild the game."),
-            Self::Exited(_) | Self::Failed(_) => tr("The game is not running: use Game › Restart Game. Details in the Output Log."),
-        }
-    }
-
     pub fn is_connected(&self) -> bool {
         matches!(self, Self::Connected)
     }
@@ -81,6 +69,15 @@ impl GameState {
     pub fn is_problem(&self) -> bool {
         matches!(self, Self::Incompatible(_) | Self::Exited(_) | Self::Failed(_))
     }
+}
+
+/// Il colore dello stato nella barra in basso.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    Ready,
+    Playing,
+    Busy,
+    Problem,
 }
 
 /// A che punto è il caricamento del gioco: lo mostra la splash di avvio.
@@ -110,18 +107,34 @@ pub struct Details {
 /// Un messaggio dal thread che compila il gioco.
 enum BuildMessage {
     Progress(String),
+    Percent(u8),
     Diagnostic(Level, String),
     /// La configurazione usata davvero (Debug se il progetto non ha il
     /// profilo `development`).
     Config(oxide_project::BuildConfiguration),
-    Done(Result<PathBuf, String>),
+    /// `None`: non è cambiato niente rispetto a ciò che gira.
+    Done(Result<Option<Built>, BuildError>),
+}
+
+/// Un eseguibile appena compilato.
+struct Built {
+    /// La copia da lanciare: quello di cargo resta libero per la prossima build.
+    executable: PathBuf,
+    /// Quando cargo lo ha scritto.
+    time: std::time::SystemTime,
+}
+
+struct BuildError {
+    errors: usize,
+    text: String,
 }
 
 pub struct Session {
     /// Eseguibile indicato a mano (`--game`): niente build.
     pub game_override: Option<PathBuf>,
-    /// La compilazione in corso, con la generazione che l'ha chiesta.
-    build: Option<(u64, Receiver<BuildMessage>)>,
+    /// La compilazione in corso.
+    build: Option<Receiver<BuildMessage>>,
+    level: level::Level,
     /// Compilato, da lanciare appena finisce il primo import.
     pending_launch: Option<PathBuf>,
     main_hwnd: isize,
@@ -140,6 +153,12 @@ pub struct Session {
     pub selection: Vec<u64>,
     /// Play-In-Editor in corso.
     pub playing: bool,
+    /// L'ultimo stato annunciato con la scritta nel viewport.
+    hinted: (bool, bool, bool),
+    /// In Play, staccati dalla camera del gioco.
+    pub ejected: bool,
+    /// In Play, con il mouse liberato.
+    pub mouse_released: bool,
     pub snap: Snap,
     pub view_mode: ViewMode,
     /// I visualizer che il gioco collegato sa disegnare (menu "Visualize").
@@ -160,6 +179,8 @@ pub struct Session {
     pub build_tracy: bool,
     /// L'overlay delle statistiche nel viewport (`stat unit` / `stat gpu`).
     pub stats_overlay: oxide_protocol::profiler::OverlayMode,
+    /// Gli elementi del menu Show accesi: restano tali quando il gioco riparte.
+    show: Vec<ShowItem>,
     /// `undo.changes()` all'ultimo salvataggio o caricamento della scena.
     saved_changes: u64,
     /// Revisioni lette dall'ultimo poll del runtime.
@@ -172,6 +193,40 @@ pub struct Session {
     last_details: Instant,
     /// Errori BRP consecutivi: oltre una soglia si ritenta il collegamento.
     failures: u32,
+}
+
+/// Una voce del menu Show del viewport.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShowItem {
+    Grid,
+    Gizmos,
+    Colliders,
+    Navmesh,
+    Skeletons,
+}
+
+impl ShowItem {
+    pub const ALL: [ShowItem; 5] = [Self::Grid, Self::Gizmos, Self::Colliders, Self::Navmesh, Self::Skeletons];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Grid => "grid",
+            Self::Gizmos => "gizmos",
+            Self::Colliders => "colliders",
+            Self::Navmesh => "navmesh",
+            Self::Skeletons => "skeletons",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Grid => "Grid",
+            Self::Gizmos => "Transform Gizmo",
+            Self::Colliders => "Colliders",
+            Self::Navmesh => "Navmesh",
+            Self::Skeletons => "Skeletons",
+        }
+    }
 }
 
 struct GlobalSession(Entity<Session>);
@@ -188,6 +243,7 @@ impl Session {
             let mut session = Self {
                 game_override: None,
                 build: None,
+                level: Default::default(),
                 pending_launch: None,
                 main_hwnd: 0,
                 state: GameState::NotStarted,
@@ -201,6 +257,9 @@ impl Session {
                 selected: None,
                 selection: Vec::new(),
                 playing: false,
+                hinted: Default::default(),
+                ejected: false,
+                mouse_released: false,
                 snap: Snap::default(),
                 view_mode: ViewMode::default(),
                 view_modes: Vec::new(),
@@ -215,6 +274,7 @@ impl Session {
                 build_config: None,
                 build_tracy: false,
                 stats_overlay: Default::default(),
+                show: vec![ShowItem::Grid, ShowItem::Gizmos],
                 scene_path: None,
                 saved_changes: 0,
                 runtime_selection_revision: 0,
@@ -252,20 +312,35 @@ impl Session {
     /// Avvia il gioco agganciandolo alla finestra principale dell'editor.
     pub fn start(&mut self, main_hwnd: isize, cx: &mut Context<Self>) {
         self.main_hwnd = main_hwnd;
-        self.restart(cx);
+        self.open_level(cx);
     }
 
-    /// Riavvia il gioco: con un progetto lo ricompila prima (come "Compile"
-    /// in Unreal), con `--game` rilancia l'eseguibile.
-    pub fn restart(&mut self, cx: &mut Context<Self>) {
-        self.stop_game();
+    /// Il livello di un progetto appena aperto: niente di prima vale più.
+    pub fn open_level(&mut self, cx: &mut Context<Self>) {
+        self.drop_process();
+        self.entities.clear();
+        self.selected = None;
+        self.selection.clear();
+        self.undo.clear();
+        self.mark_saved();
         self.build = None;
         self.pending_launch = None;
+        self.reset_level(cx);
+        self.compile(cx);
+    }
+
+    /// Compila il progetto. Il livello aperto resta com'è e passa al codice
+    /// nuovo solo se la compilazione riesce. Con `--game` rilancia l'eseguibile.
+    pub fn compile(&mut self, cx: &mut Context<Self>) {
         if let Some(executable) = self.game_override.clone() {
             // Un eseguibile dato da fuori (--game): la configurazione non si sa.
             self.build_config = None;
             self.build_tracy = false;
-            self.launch(executable, cx);
+            if self.game.is_some() {
+                self.reload_level(cx);
+            } else {
+                self.launch(executable, cx);
+            }
             return;
         }
         let game_dir = ProjectState::global(cx).read(cx).current.as_ref().map(|open| open.game_dir.clone());
@@ -282,20 +357,27 @@ impl Session {
         cx.notify();
     }
 
-    /// Ferma il gioco e dimentica il suo mondo.
-    fn stop_game(&mut self) {
+    /// Chiude il processo del livello. Ciò che si vedeva (entità, selezione,
+    /// annulla) resta: chi lo rilancia lo rimette.
+    fn drop_process(&mut self) {
+        if self.playing {
+            self.undo.unpark(&HashMap::new());
+            self.selection = std::mem::take(&mut self.level.selection);
+            self.selected = None;
+        }
         // Il vecchio processo (se c'è) muore qui: `Drop` lo termina.
         self.game = None;
         self.client = None;
         self.viewport.set_client(None);
         self.generation += 1;
-        self.entities.clear();
         self.details = None;
-        self.selected = None;
-        self.selection.clear();
         self.playing = false;
+        self.ejected = false;
+        self.mouse_released = false;
+        self.hinted = Default::default();
+        self.paused = true;
         self.play_revision = None;
-        self.undo.clear();
+        self.undo.unlock();
         self.world_revision = None;
         self.runtime_selection_revision = 0;
         self.poll_in_flight = false;
@@ -318,11 +400,15 @@ impl Session {
 
     fn start_build(&mut self, dir: PathBuf, config: oxide_project::BuildConfiguration, tracy: bool, cx: &mut Context<Self>) {
         let (sender, receiver) = mpsc::channel();
-        self.build = Some((self.generation, receiver));
+        self.build = Some(receiver);
         self.build_config = Some(config);
         self.build_tracy = tracy;
-        self.state = GameState::Building(String::new());
-        self.loading = Loading::Building;
+        self.compile_started();
+        if self.game.is_none() {
+            self.state = GameState::Building(String::new());
+            self.loading = Loading::Building;
+        }
+        let running = self.running_build();
         self.log.editor(
             Level::Info,
             trf("Building the game ({config}) in {path}…", &[("config", &config.label()), ("path", &dir.display())]),
@@ -331,7 +417,7 @@ impl Session {
             self.log.editor(Level::Info, tr("Tracy is enabled: connect the Tracy profiler to the game (see docs/profiler.md)"));
         }
         let spawned = std::thread::Builder::new().name("oxide-game-build".into()).spawn(move || {
-            let result = build_game(&dir, config, tracy, &sender).map_err(|err| format!("{err:#}"));
+            let result = build_game(&dir, config, tracy, running, &sender);
             let _ = sender.send(BuildMessage::Done(result));
         });
         if let Err(err) = spawned {
@@ -341,7 +427,9 @@ impl Session {
     }
 
     fn launch(&mut self, executable: PathBuf, cx: &mut Context<Self>) {
-        self.stop_game();
+        self.drop_process();
+        self.hide_level();
+        self.set_executable(&executable);
         let project = ProjectState::global(cx).read(cx).root().map(PathBuf::from);
         self.loading = Loading::Game;
         let (sender, receiver) = mpsc::channel();
@@ -415,6 +503,14 @@ impl Session {
                 if this.generation != generation {
                     return;
                 }
+                if !compatible && this.build.is_some() {
+                    // Un eseguibile di una versione precedente: si aspetta quello nuovo.
+                    this.drop_process();
+                    this.state = GameState::Building(String::new());
+                    this.loading = Loading::Building;
+                    cx.notify();
+                    return;
+                }
                 if !compatible {
                     this.state = GameState::Incompatible(hello.protocol_version);
                     this.log.editor(Level::Error, this.state.label().to_string());
@@ -423,7 +519,7 @@ impl Session {
                 }
                 match schema {
                     Some(Ok(schema)) => this.schema = Arc::new(Schema::from_registry(schema)),
-                    Some(Err(err)) => this.log.editor(Level::Warn, format!("Schema di reflection non disponibile: {err:#}")),
+                    Some(Err(err)) => this.log.editor(Level::Warn, format!("{}: {err:#}", tr("Reflection schema not available"))),
                     None => {}
                 }
                 this.view_modes = view_modes;
@@ -438,11 +534,22 @@ impl Session {
                     this.view_mode = mode;
                 }
                 this.state = GameState::Connected;
+                for item in [ShowItem::Grid, ShowItem::Colliders, ShowItem::Navmesh] {
+                    // Griglia, gizmo e scheletri viaggiano insieme; gli altri partono spenti.
+                    let changed = match item {
+                        ShowItem::Grid => !this.shows(item) || !this.shows(ShowItem::Gizmos) || this.shows(ShowItem::Skeletons),
+                        _ => this.shows(item),
+                    };
+                    if changed {
+                        this.send_show(item, cx);
+                    }
+                }
                 this.loading = Loading::Scene;
                 this.failures = 0;
                 this.log.editor(Level::Info, tr("Connected to the game").to_string());
                 // Il runtime parte con la simulazione in pausa.
                 this.paused = true;
+                this.restore_level(cx);
                 this.refresh_entities(cx);
                 cx.notify();
             })
@@ -452,12 +559,12 @@ impl Session {
     }
 
     fn tick(&mut self, cx: &mut Context<Self>) {
-        let mut changed = self.drain_build(cx);
-        if let Some(executable) = self.pending_launch.clone()
+        let mut changed = self.drain_build(cx) | self.keep_level(cx);
+        if !self.playing
             && ProjectState::global(cx).read(cx).current.as_ref().is_none_or(|open| open.imported)
+            && let Some(executable) = self.pending_launch.take().or_else(|| self.previous_executable())
         {
-            self.pending_launch = None;
-            self.launch(executable, cx);
+            self.switch_to(executable, cx);
             changed = true;
         }
         if let Some(output) = &self.output {
@@ -474,16 +581,7 @@ impl Session {
                 Some(code) => trf("exit code {code}", &[("code", &format!("{code:#x}"))]),
                 None => tr("terminated").to_string(),
             };
-            self.log.editor(Level::Error, trf("The game exited ({reason}). Use \"Restart Game\" to start it again.", &[("reason", &reason)]));
-            self.state = GameState::Exited(reason);
-            // Il mondo che si vedeva non esiste più.
-            self.entities.clear();
-            self.selected = None;
-            self.details = None;
-            self.undo.clear();
-            self.game = None;
-            self.client = None;
-            self.viewport.set_client(None);
+            self.level_exited(reason, status.success(), cx);
             changed = true;
         }
         if self.state.is_connected() {
@@ -540,13 +638,20 @@ impl Session {
     }
 
     fn apply_poll(&mut self, poll: EditorPoll, cx: &mut Context<Self>) {
-        let mut changed = false;
+        let mut changed = self.show_level(poll.ready);
+        self.level.camera = poll.camera.clone();
+        let keystrokes = poll.keystrokes.clone();
+        self.run_viewport_keystrokes(keystrokes, poll.playing && !poll.ejected, cx);
         // Play o Stop: le entità di prima non esistono più.
         if self.play_revision != Some(poll.play_revision) {
             let first = self.play_revision.is_none();
             self.play_revision = Some(poll.play_revision);
             if !first {
-                self.forget_world(cx);
+                // Allo Stop ci pensa `stop`, che sa gli id ricreati.
+                if poll.playing {
+                    self.level_parked();
+                    self.forget_world(cx);
+                }
                 changed = true;
             }
         }
@@ -594,12 +699,17 @@ impl Session {
         if self.gizmo_mode != poll.gizmo_mode
             || self.paused != poll.paused
             || self.playing != poll.playing
+            || self.ejected != poll.ejected
+            || self.mouse_released != poll.mouse_released
             || self.snap != poll.snap
             || self.view_mode != poll.view_mode
         {
             self.gizmo_mode = poll.gizmo_mode;
             self.paused = poll.paused;
             self.playing = poll.playing;
+            self.ejected = poll.ejected;
+            self.mouse_released = poll.mouse_released;
+            self.play_hint(cx);
             self.snap = poll.snap;
             self.view_mode = poll.view_mode;
             changed = true;
@@ -691,7 +801,7 @@ impl Session {
         then: impl FnOnce(&mut Self, R, &mut Context<Self>) + 'static,
     ) {
         let Some(client) = self.client.clone() else {
-            self.log.editor(Level::Warn, trf("{what}: the game is not connected", &[("what", &tr(what))]));
+            self.log.editor(Level::Warn, trf("{what}: the level is still loading", &[("what", &tr(what))]));
             cx.notify();
             return;
         };
@@ -750,7 +860,8 @@ impl Session {
         cx.notify();
     }
 
-    pub fn save_scene(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    /// Salva la scena; `then` solo se è riuscito.
+    pub fn save_scene_then(&mut self, path: PathBuf, then: impl FnOnce(&mut App) + 'static, cx: &mut Context<Self>) {
         let text = path.to_string_lossy().into_owned();
         self.run_brp(
             "Saving the scene",
@@ -766,7 +877,9 @@ impl Session {
                 }
                 this.scene_path = Some(path);
                 this.saved_changes = this.undo.changes();
+                this.forget_saved_copy(cx);
                 cx.notify();
+                cx.defer(then);
             },
         );
     }
@@ -791,6 +904,7 @@ impl Session {
                 this.log.editor(Level::Info, trf("Scene loaded from {path} ({count} entities)", &[("path", &path.display()), ("count", &loaded.entities)]));
                 this.scene_path = Some(path);
                 this.saved_changes = this.undo.changes();
+                this.scene_touched();
                 // Le entità di prima non esistono più.
                 this.forget_world(cx);
                 cx.notify();
@@ -801,11 +915,6 @@ impl Session {
     pub fn clear_log(&mut self, cx: &mut Context<Self>) {
         self.log.clear();
         cx.notify();
-    }
-
-    /// Porta del protocollo remoto del gioco, se il processo è partito.
-    pub fn game_port(&self) -> Option<u16> {
-        self.game.as_ref().map(|game| game.brp_port)
     }
 
     /// Il client BRP del gioco attuale, se il processo è partito.
@@ -841,8 +950,19 @@ fn build_game(
     dir: &std::path::Path,
     config: oxide_project::BuildConfiguration,
     tracy: bool,
+    running: Option<std::time::SystemTime>,
     sender: &mpsc::Sender<BuildMessage>,
-) -> Result<PathBuf> {
+) -> std::result::Result<Option<Built>, BuildError> {
+    run_build(dir, config, tracy, running, sender).unwrap_or_else(|err| Err(BuildError { errors: 0, text: format!("{err:#}") }))
+}
+
+fn run_build(
+    dir: &std::path::Path,
+    config: oxide_project::BuildConfiguration,
+    tracy: bool,
+    running: Option<std::time::SystemTime>,
+    sender: &mpsc::Sender<BuildMessage>,
+) -> Result<std::result::Result<Option<Built>, BuildError>> {
     use oxide_devloop::cargo::{self, BuildEvent};
     use oxide_project::BuildConfiguration;
     let project = cargo::Project::open(dir, None)?;
@@ -872,6 +992,7 @@ fn build_game(
     let outcome = cargo::build(&project, &options, |event| {
         let message = match event {
             BuildEvent::Progress(line) => BuildMessage::Progress(line.trim().to_owned()),
+            BuildEvent::Percent(percent) => BuildMessage::Percent(percent),
             BuildEvent::Diagnostic(diagnostic) => {
                 let level = match diagnostic.level {
                     oxide_devloop::Level::Error | oxide_devloop::Level::Ice => Level::Error,
@@ -884,7 +1005,8 @@ fn build_game(
         let _ = sender.send(message);
     })?;
     if !outcome.success {
-        anyhow::bail!("{} compile errors (see the Output Log)", outcome.errors().count());
+        let errors = outcome.errors().count();
+        return Ok(Err(BuildError { errors, text: if errors == 1 { "1 error".into() } else { format!("{errors} errors") } }));
     }
     let executable = outcome.executable.ok_or_else(|| anyhow::anyhow!("cargo did not produce an executable"))?;
     let _ = sender.send(BuildMessage::Progress(format!(
@@ -892,18 +1014,20 @@ fn build_game(
         executable.display(),
         outcome.duration.as_secs_f64()
     )));
-    Ok(executable)
+    let time = std::fs::metadata(&executable)?.modified()?;
+    if running == Some(time) {
+        return Ok(Ok(None));
+    }
+    let folder = executable.parent().context("the executable has no folder")?;
+    let staged = oxide_devloop::process::stage_executable(&executable, folder)?;
+    Ok(Ok(Some(Built { executable: staged, time })))
 }
 
 /// Build del gioco, hot reload e asset del progetto.
 impl Session {
     /// Righe della build in corso; a build finita lancia il gioco (o aspetta l'import).
     fn drain_build(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some((generation, receiver)) = &self.build else { return false };
-        if *generation != self.generation {
-            self.build = None;
-            return false;
-        }
+        let Some(receiver) = &self.build else { return false };
         let mut changed = false;
         let mut done = None;
         while let Ok(message) = receiver.try_recv() {
@@ -912,8 +1036,11 @@ impl Session {
                 BuildMessage::Progress(line) if line.is_empty() => {}
                 BuildMessage::Progress(line) => {
                     self.log.editor(Level::Info, format!("cargo: {line}"));
-                    self.state = GameState::Building(line);
+                    if matches!(self.state, GameState::Building(_)) {
+                        self.state = GameState::Building(line);
+                    }
                 }
+                BuildMessage::Percent(percent) => self.level.code = Code::Compiling(Some(percent)),
                 BuildMessage::Diagnostic(level, text) => self.log.editor(level, text),
                 BuildMessage::Config(config) => self.build_config = Some(config),
                 BuildMessage::Done(result) => done = Some(result),
@@ -921,24 +1048,28 @@ impl Session {
         }
         if let Some(result) = done {
             self.build = None;
-            match result {
-                Ok(executable) => {
-                    let ready = ProjectState::global(cx).read(cx).current.as_ref().is_none_or(|open| open.imported);
-                    if ready {
-                        self.launch(executable, cx);
-                    } else {
-                        self.state = GameState::WaitingForAssets;
-                        self.loading = Loading::Assets;
-                        self.pending_launch = Some(executable);
-                    }
-                }
-                Err(err) => {
-                    self.log.editor(Level::Error, trf("Game build failed: {error}", &[("error", &err)]));
-                    self.state = GameState::Failed(tr("build failed").to_string());
-                }
-            }
+            self.compile_finished(result, cx);
         }
         changed
+    }
+
+    /// Che cosa succede, detto a chi usa l'editor.
+    pub fn status(&self) -> (SharedString, Status) {
+        match self.level.code {
+            Code::Compiling(None) => return (tr("Compiling…"), Status::Busy),
+            Code::Compiling(Some(percent)) => return (trf("Compiling… ({percent}%)", &[("percent", &percent)]).into(), Status::Busy),
+            Code::Failed(1) => return (tr("Compile failed: 1 error"), Status::Problem),
+            Code::Failed(errors) if errors > 1 => return (trf("Compile failed: {count} errors", &[("count", &errors)]).into(), Status::Problem),
+            Code::Failed(_) => return (tr("Compile failed"), Status::Problem),
+            Code::UpToDate | Code::Changed => {}
+        }
+        match self.state {
+            GameState::Connected if !self.level_shown() => (tr("Loading level…"), Status::Busy),
+            GameState::Connected if self.playing => (tr("Playing"), Status::Playing),
+            GameState::Connected | GameState::NotStarted => (tr("Ready"), Status::Ready),
+            GameState::Incompatible(_) | GameState::Exited(_) | GameState::Failed(_) => (tr("The level could not be loaded"), Status::Problem),
+            GameState::Building(_) | GameState::WaitingForAssets | GameState::Starting => (tr("Loading level…"), Status::Busy),
+        }
     }
 
     /// `true` mentre il gioco si compila o aspetta gli asset.
@@ -1056,9 +1187,22 @@ impl Session {
         if self.playing {
             return;
         }
+        // Se il livello si chiude mentre si gioca, torna com'era adesso.
+        self.copy_scene(cx, Self::start_play);
+    }
+
+    fn start_play(&mut self, cx: &mut Context<Self>) {
         self.run_brp("Play", cx, |client| client.play_start(), |this, (), cx| {
+            this.level_parked();
             this.playing = true;
             this.paused = false;
+            this.play_hint(cx);
+            // Si gioca nel viewport: se davanti c'è un altro documento, si passa al livello.
+            cx.defer(|cx| {
+                if let Some(workspace) = crate::workspace::Workspace::try_global(cx) {
+                    workspace.update(cx, |workspace, cx| workspace.focus_document(None, cx));
+                }
+            });
             this.log.editor(Level::Info, tr("Play in editor started").to_string());
             cx.notify();
         });
@@ -1068,13 +1212,63 @@ impl Session {
         if !self.playing {
             return;
         }
-        self.run_brp("Stop", cx, |client| client.play_stop(), |this, (), cx| {
+        self.run_brp("Stop", cx, |client| client.play_stop(), |this, recovered, cx| {
             this.playing = false;
             this.paused = true;
-            this.forget_world(cx);
+            this.level_back(recovered.entities.into_iter().collect(), cx);
+            this.play_hint(cx);
             this.log.editor(Level::Info, tr("Play in editor stopped: the scene is back as it was").to_string());
             cx.notify();
         });
+    }
+
+    /// F8: si stacca dalla camera del gioco, o ci torna. Solo in Play.
+    pub fn toggle_eject(&mut self, cx: &mut Context<Self>) {
+        let view = oxide_protocol::editing::PlayView { ejected: Some(!self.ejected), mouse_released: None };
+        self.set_play_view(view, cx);
+    }
+
+    /// Shift+F1: il mouse torna all'editor, il gioco continua a girare.
+    pub fn release_mouse(&mut self, cx: &mut Context<Self>) {
+        self.set_play_view(oxide_protocol::editing::PlayView { ejected: None, mouse_released: Some(true) }, cx);
+    }
+
+    fn set_play_view(&mut self, view: oxide_protocol::editing::PlayView, cx: &mut Context<Self>) {
+        if !self.playing {
+            return;
+        }
+        // Lo stato nuovo arriva con il poll successivo.
+        let wants_back = view.ejected == Some(false);
+        self.run_brp("Play", cx, move |client| client.play_view(view), move |this, view, cx| {
+            if wants_back && view.ejected == Some(true) {
+                this.viewport_hint(tr("The level has no camera to go back to").to_string(), cx);
+            }
+        });
+    }
+
+    /// Dice nel viewport che cosa si controlla e come tornare indietro.
+    fn play_hint(&mut self, cx: &mut Context<Self>) {
+        let now = (self.playing, self.ejected, self.mouse_released);
+        if now == std::mem::replace(&mut self.hinted, now) {
+            return;
+        }
+        let key = |id: &str| {
+            crate::actions::find(id)
+                .and_then(|command| crate::actions::keystroke_for(command, cx))
+                .map(|key| crate::workspace::display_keystroke(&key).to_string())
+                .unwrap_or_else(|| "—".to_owned())
+        };
+        let text = match now {
+            (false, ..) => String::new(),
+            (_, true, _) => trf("Free camera  |  {key} to return to the player", &[("key", &key("play.eject"))]),
+            (_, _, true) => tr("Mouse released  |  click to play").to_string(),
+            _ => trf("{mouse} to free the mouse  |  {eject} for a free camera", &[("mouse", &key("play.release_mouse")), ("eject", &key("play.eject"))]),
+        };
+        self.viewport_hint(text, cx);
+    }
+
+    fn viewport_hint(&mut self, text: String, cx: &mut Context<Self>) {
+        self.run_brp("Play", cx, move |client| client.call(oxide_protocol::editing::methods::VIEW_HINT, Some(serde_json::json!({ "text": text }))).map(|_| ()), |_, _, _| {});
     }
 
     /// Le entità di prima non esistono più (Play, Stop, scena caricata).
@@ -1299,6 +1493,47 @@ impl Session {
         self.view_mode = mode;
         self.run_brp("View Mode", cx, move |client| client.set_view_mode(mode), |_, _, _| {});
         cx.notify();
+    }
+
+    pub fn shows(&self, item: ShowItem) -> bool {
+        self.show.contains(&item)
+    }
+
+    /// Mostra o nasconde un aiuto visivo del viewport (menu Show).
+    pub fn set_show(&mut self, item: ShowItem, visible: bool, cx: &mut Context<Self>) {
+        self.show.retain(|shown| *shown != item);
+        if visible {
+            self.show.push(item);
+        }
+        self.send_show(item, cx);
+        cx.notify();
+    }
+
+    fn send_show(&mut self, item: ShowItem, cx: &mut Context<Self>) {
+        let visible = self.shows(item);
+        let (method, params) = match item {
+            ShowItem::Colliders => (oxide_protocol::methods::PHYSICS_DEBUG_DRAW, serde_json::json!({ "enabled": visible })),
+            ShowItem::Navmesh => (oxide_protocol::gameplay::methods::NAV_DEBUG_DRAW, serde_json::json!({ "enabled": visible })),
+            ShowItem::Grid | ShowItem::Gizmos | ShowItem::Skeletons => (
+                oxide_protocol::editing::methods::VIEW_SET_SHOW,
+                serde_json::json!({ "grid": self.shows(ShowItem::Grid), "gizmos": self.shows(ShowItem::Gizmos), "skeletons": self.shows(ShowItem::Skeletons) }),
+            ),
+        };
+        self.run_brp("Show", cx, move |client| client.call(method, Some(params)).map(|_| ()), |_, _, _| {});
+    }
+
+    /// Le scorciatoie premute con il viewport a fuoco. La finestra perde il
+    /// fuoco interno (un campo di testo, un grafo): il comando è per la scena.
+    fn run_viewport_keystrokes(&self, keystrokes: Vec<String>, playing: bool, cx: &mut Context<Self>) {
+        for text in keystrokes {
+            let Some(command) = crate::actions::for_viewport_keystroke(&text, playing, cx) else { continue };
+            cx.defer(move |cx| {
+                if let Some(window) = cx.active_window() {
+                    window.update(cx, |_, window, cx| window.blur(cx)).ok();
+                }
+                crate::actions::run(command.id, cx);
+            });
+        }
     }
 
     /// Mostra o nasconde l'overlay delle statistiche nel viewport.

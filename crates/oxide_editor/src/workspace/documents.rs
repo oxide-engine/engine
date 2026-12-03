@@ -75,50 +75,17 @@ impl Workspace {
         self.active_document
     }
 
-    /// Chiude l'editor; con documenti modificati chiede prima se salvarli
-    /// (Save All / Don't Save / Cancel) nella finestra principale.
+    /// Chiude l'editor, chiedendo prima delle modifiche non salvate.
     pub fn request_quit(&mut self, cx: &mut Context<Self>) {
-        let dirty: Vec<String> = self
-            .dirty_documents()
-            .into_iter()
-            .filter_map(|id| self.document(id).map(|doc| doc.key()))
-            .collect();
-        if dirty.is_empty() {
-            self.save_now(cx);
-            cx.defer(|cx| cx.quit());
-            return;
-        }
-        let Some(main) = self.main_entry().cloned() else { return };
-        let names = dirty.iter().map(|path| project::file_name(path).to_owned()).collect::<Vec<_>>().join(", ");
         let workspace = cx.entity();
-        let _ = main.handle.update(cx, |_, window, cx| {
-            let answer = window.prompt(
-                gpui::PromptLevel::Warning,
-                &tr("Save the changes before closing?"),
-                Some(&crate::i18n::trf("Unsaved: {names}", &[("names", &names)])),
-                &[gpui::PromptButton::ok(tr("Save All")), gpui::PromptButton::new(tr("Don't Save")), gpui::PromptButton::cancel(tr("Cancel"))],
-                cx,
-            );
-            cx.spawn(async move |cx| {
-                let choice = answer.await;
-                let _ = cx.update(|cx| {
-                    match choice {
-                        Ok(0) => {
-                            for path in &dirty {
-                                if asset_document::save_draft(path, cx).is_err() {
-                                    return;
-                                }
-                            }
-                        }
-                        Ok(1) => dirty.iter().for_each(|path| asset_document::discard_draft(path)),
-                        _ => return,
-                    }
-                    workspace.update(cx, |this, cx| this.save_now(cx));
-                    cx.quit();
-                });
-            })
-            .detach();
-        });
+        super::unsaved::confirm_leaving(
+            super::unsaved::Leaving::Project,
+            move |cx| {
+                workspace.update(cx, |this, cx| this.save_now(cx));
+                cx.quit();
+            },
+            cx,
+        );
     }
 
     /// I documenti con modifiche non salvate (per la chiusura dell'editor).

@@ -296,7 +296,7 @@ pub(crate) fn prepare_material_bind_groups(
         })
         .collect();
     if overflow {
-        warn_once!("Facet: più di {MAX_ALPHA_TEXTURES} texture con alpha mask in un frame, le altre usano solo il colore base");
+        warn_once!("Facet: more than {MAX_ALPHA_TEXTURES} alpha-masked textures in a frame, the others only use the base color");
     }
     if alpha.is_empty() {
         alpha.push(bytemuck::Zeroable::zeroed());

@@ -245,6 +245,6 @@ impl bevy::asset::LoadFromPath for NoAssets {
         _type_id: std::any::TypeId,
         path: bevy::asset::AssetPath<'static>,
     ) -> bevy::asset::UntypedHandle {
-        panic!("la scena chiede l'asset {path}, ma non c'è un AssetServer")
+        panic!("the scene asks for the asset {path}, but there is no AssetServer")
     }
 }

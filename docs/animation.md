@@ -274,16 +274,19 @@ Costanti e tipi in `oxide_protocol::animation` (`PROTOCOL_VERSION` 10, control A
 | `oxide.animation.set_param` | `{entity, name, value}` | |
 | `oxide.animation.graph` | `{path}` (`.oxanim` o glTF) | definizione, errori, clip (durata, loop, root motion e distanza, retarget, eventi), ossa del modello |
 | `oxide.animation.save_graph` | `{path, graph}` | scrive il RON nel Content e lo ricarica subito |
-| `oxide.animation.preview.open` | `{graph}` o `{model}`, `size?` | apre lo studio dell'anteprima |
-| `oxide.animation.preview.set` | `clip?, playing?, looping?, time?, speed?, params?, orbit?, in_place?, restart?` | |
-| `oxide.animation.preview.frame` | — | ultima immagine (JPEG base64), tempo e durata, stato |
+| `oxide.animation.preview.open` | `{graph}` o `{model}`, `size?` | apre lo studio dell'anteprima (`size` in pixel) |
+| `oxide.animation.preview.set` | `clip?, playing?, looping?, time?, speed?, params?, orbit?, in_place?, restart?, size?, show?, bone?` | `show`: `mesh`, `skeleton`, `bone_names`, `root_motion`; `bone`: l'osso evidenziato |
+| `oxide.animation.preview.frame` | — | dove leggere l'ultima immagine, tempo e durata, stato |
 | `oxide.animation.preview.close` | — | |
 
 **Anteprima.** Lo studio sta sotto il livello (y = −5000), sul render layer 29
 che vede solo la sua camera: modello, pavimento, una luce direzionale e una
-puntiforme. La camera rende su un'immagine (`RenderTarget::Image`), il
-readback della GPU la riporta sulla CPU e un task la comprime in JPEG (al
-massimo 24 al secondo). Lo studio è `EditorOnly` e le parti del modello sono
+puntiforme. La camera rende su un'immagine (`RenderTarget::Image`) grande
+quanto il pannello in pixel fisici, il readback della GPU la riporta sulla CPU
+(al massimo 30 volte al secondo) e passa all'editor in memoria condivisa, senza
+compressione (`oxide_protocol::shared_image`). Se l'editor smette di chiederla
+la camera si spegne. Le ossa le disegna il gioco con i gizmo (`bone_view.rs`),
+quindi stanno nello stesso frame della mesh. Lo studio è `EditorOnly` e le parti del modello sono
 `AssetPart`: niente Outliner, niente scene salvate. Anima con il tempo reale:
 funziona anche con la simulazione in pausa. Il runtime tiene la camera fuori
 da impostazioni di rendering, cielo e GI della scena.
@@ -292,14 +295,18 @@ da impostazioni di rendering, cielo e GI della scena.
 
 **Editor delle animazioni.** Doppio click su un `.oxanim`, o su un glTF che
 contiene clip, nel Content Browser: si apre un documento (scheda in alto,
-come gli altri editor di asset) con tre pannelli suoi più Details.
+come gli altri editor di asset) con quattro pannelli suoi più Details.
 
 - **Preview**: il modello animato, reso dal gioco nello studio
   dell'anteprima e mostrato come immagine. Trascinando con il tasto sinistro
   si gira intorno al personaggio, la rotella avvicina. Sotto, la timeline:
   Play/Pause, Restart, Loop, la barra del tempo (trascinandola si va a un
   istante e l'anteprima si ferma), il tempo e la clip in corso; più sotto lo
-  stato corrente di ogni layer.
+  stato corrente di ogni layer. Il menu **Show** accende mesh, scheletro
+  (sempre sopra la mesh), nomi delle ossa e percorso del root motion.
+- **Skeleton** (scheda accanto a Clips): l'albero delle ossa; l'osso scelto si
+  evidenzia nell'anteprima. Per le entità della scena c'è **Show › Skeletons**
+  nel viewport.
 - **Clips**: le clip con durata e note (loop, root motion con i metri
   percorsi in un ciclo, retarget, numero di eventi). Un click suona una clip
   da sola; "State Machine" torna alla macchina a stati. Per un glTF, "+ Create
@@ -371,7 +378,7 @@ Dal vivo nell'editor (porta di controllo propria):
 | AnimTest: quattro manichini con lo stesso `.oxanim` | grafo pronto (14 clip, 3 layer, retarget compreso), `animation.list` con lo stato di ognuno; il Greeter saluta (layer del braccio), il Reacher porta la mano sulla sfera (IK), il Mocap esegue la clip RGBMocap convertita, il Player guarda il Greeter (`docs/animation/animtest-mocap-ik-lookat.png`) |
 | Gameplay Demo in Play con `oxide.input.inject` | il manichino corre: `speed` 6, `rate` 1,21, clip sprint, eventi `footstep` che fanno suonare i passi (`docs/animation/demo-giocatore-corsa.png`) |
 | Pannello Animation con il giocatore selezionato | grafo, stato, parametri modificabili, layer con lo stato corrente evidenziato e le clip con peso e tempo (`docs/animation/editor-pannello-animation.png`) |
-| Editor delle animazioni su `player.oxanim` | anteprima resa dal gioco (640×400, JPEG ~24 al secondo), clip, parametri dal vivo (speed 3 → blend walk/jog), layer, stati e transizioni (`docs/animation/editor-state-machine.png`) |
+| Editor delle animazioni su `player.oxanim` | anteprima resa dal gioco (allora 640×400 in JPEG), clip, parametri dal vivo (speed 3 → blend walk/jog), layer, stati e transizioni (`docs/animation/editor-state-machine.png`) |
 
 Trovato e corretto dal vivo: la texture dell'anteprima non aveva
 `COPY_SRC`, e la validazione di wgpu chiudeva il gioco alla prima immagine.
@@ -390,5 +397,5 @@ Machine" su un glTF.
 - Curve di animazione (valori float sulle clip) e morph target.
 - Compressione delle clip: oggi le curve sono quelle del glTF (o ricampionate
   a 30 Hz per retarget e additive).
-- Editor: creazione e cancellazione di stati e transizioni dall'interfaccia
-  (oggi si modificano i valori; il resto nel file, che si ricarica a caldo).
+- Editor: i blend space si creano e si modificano nel file (stati, transizioni,
+  condizioni e parametri si gestiscono dal pannello State Machine).

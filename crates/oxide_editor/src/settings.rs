@@ -188,7 +188,7 @@ fn write(settings: &Settings) {
         .map_or(Ok(()), std::fs::create_dir_all)
         .and_then(|()| std::fs::write(&path, serde_json::to_string_pretty(settings).unwrap_or_default()));
     if let Err(err) = result {
-        eprintln!("salvataggio delle preferenze fallito: {err}");
+        eprintln!("cannot save the preferences: {err}");
     }
 }
 
@@ -203,7 +203,7 @@ pub fn init(cx: &mut App) {
         include_bytes!("../assets/fonts/Lato-Regular.ttf").as_slice().into(),
     ];
     if let Err(err) = cx.text_system().add_fonts(fonts) {
-        eprintln!("impossibile caricare i font incorporati: {err}");
+        eprintln!("cannot load the embedded fonts: {err}");
     }
     let settings = read();
     apply(&settings, cx);

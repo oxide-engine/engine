@@ -229,7 +229,7 @@ fn sync_restored_state(
     mut last_seen: Local<Option<GameState>>,
 ) {
     if matches.is_changed() && *last_seen != Some(matches.state) && matches.state != *state.get() {
-        info!("flow: stato ripristinato {:?}", matches.state);
+        info!("flow: state restored {:?}", matches.state);
         next.set(matches.state);
     }
     *last_seen = Some(matches.state);

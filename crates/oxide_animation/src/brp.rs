@@ -260,7 +260,7 @@ fn preview_open(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     if !world.contains_resource::<AnimPreview>() {
         return Err(no_preview());
     }
-    let size = request.size.map(UVec2::from_array).unwrap_or(UVec2::new(640, 400));
+    let size = request.size.map(UVec2::from_array).unwrap_or(preview::DEFAULT_SIZE);
     let (key, model) = match (request.graph, request.model) {
         (Some(graph), model) => {
             // Il modello: quello indicato o quello della definizione.
@@ -312,8 +312,17 @@ fn preview_set(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     if request.time.is_some() {
         preview.playing = false;
     }
+    if let Some(show) = request.show {
+        preview.show = show;
+    }
+    if let Some(bone) = &request.bone {
+        preview.bone = (!bone.is_empty()).then(|| bone.clone());
+    }
     let model = preview.model;
     let clip_name = preview.clip.clone();
+    if let Some(size) = request.size {
+        preview::resize(world, UVec2::from_array(size));
+    }
     let Some(model) = model else { return to_json(json!({})) };
     if let Some(mut animator) = world.get_mut::<Animator>(model) {
         for (name, value) in &request.params {
@@ -374,20 +383,23 @@ fn seek(runtime: &mut AnimatorRuntime, time: f32) {
 }
 
 fn preview_frame(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let Some(preview) = world.get_resource::<AnimPreview>() else { return Err(no_preview()) };
+    let Some(mut preview) = world.get_resource_mut::<AnimPreview>() else { return Err(no_preview()) };
     let mut frame = PreviewFrame {
         open: preview.open,
         frame: preview.frame,
         width: preview.size.x,
         height: preview.size.y,
-        jpeg: (*preview.jpeg).clone(),
+        shared: preview.watch(),
+        show: preview.show,
+        bone: preview.bone.clone(),
         clip: preview.clip.clone(),
         playing: preview.playing,
         looping: preview.looping,
         error: preview.error.clone(),
         ..default()
     };
-    if let Some(model) = preview.model {
+    let model = preview.model;
+    if let Some(model) = model {
         if let Some(runtime) = world.get::<AnimatorRuntime>(model)
             && let Some(compiled) = &runtime.compiled
         {

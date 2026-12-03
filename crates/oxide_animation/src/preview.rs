@@ -1,8 +1,9 @@
 //! Anteprima dell'Asset Editor: il modello animato in uno "studio" fuori
 //! dalla scena (sotto il livello, sul render layer 29 che solo la camera
-//! dell'anteprima vede), ripreso su un'immagine che torna sulla CPU (readback
-//! della GPU), compressa in JPEG in un thread di lavoro e data all'editor con
-//! `oxide.animation.preview.frame`.
+//! dell'anteprima vede), ripreso su un'immagine grande quanto il pannello che
+//! torna sulla CPU (readback della GPU) e passa all'editor in memoria condivisa
+//! (`oxide_protocol::shared_image`). `oxide.animation.preview.frame` dice dove.
+//! Se l'editor smette di chiedere immagini lo studio non si rende più.
 //!
 //! Lo studio è `EditorOnly` e i nodi del modello sono `AssetPart`: niente
 //! Outliner, niente scene salvate. Anima con il tempo reale: si vede anche con
@@ -17,17 +18,20 @@ use bevy::gltf::GltfAssetLabel;
 use bevy::prelude::*;
 use bevy::render::gpu_readback::{Readback, ReadbackComplete};
 use bevy::render::render_resource::{TextureFormat, TextureUsages};
-use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
 use bevy::world_serialization::{WorldAssetRoot, WorldInstanceReady};
+use oxide_protocol::animation::PreviewShow;
+use oxide_protocol::shared_image::SharedImageWriter;
 use oxide_remote::{AssetPart, EditorOnly};
-use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// Il render layer dello studio.
 pub const PREVIEW_LAYER: usize = 29;
 /// Lontano dalla scena: niente ombre o luce del livello.
 const STUDIO_ORIGIN: Vec3 = Vec3::new(0.0, -5000.0, 0.0);
 /// Immagini al secondo inviate all'editor, al massimo.
-const MAX_FPS: f64 = 24.0;
+const MAX_FPS: f64 = 30.0;
+/// Dopo quanto tempo senza richieste lo studio smette di rendere.
+const WATCHED_FOR: Duration = Duration::from_millis(1500);
 
 /// La camera dell'anteprima (il runtime la tiene fuori dalle impostazioni di
 /// rendering della scena).
@@ -54,11 +58,24 @@ pub struct AnimPreview {
     pub looping: bool,
     pub playing: bool,
     pub frame: u64,
-    pub jpeg: Arc<String>,
     pub error: Option<String>,
-    raw: Option<Vec<u8>>,
-    last_encode: f64,
-    task: Option<Task<Option<String>>>,
+    pub show: PreviewShow,
+    /// L'osso evidenziato.
+    pub bone: Option<String>,
+    shared: Option<SharedImageWriter>,
+    /// Per dare un nome nuovo a ogni blocco condiviso.
+    blocks: u32,
+    last_readback: f64,
+    last_request: Option<Instant>,
+}
+
+impl AnimPreview {
+    /// Il blocco con l'ultima immagine, se ce n'è una. Chi lo chiede la sta
+    /// guardando: lo studio continua a rendere.
+    pub fn watch(&mut self) -> String {
+        self.last_request = Some(Instant::now());
+        self.shared.as_ref().filter(|_| self.frame > 0).map(|shared| shared.name().to_owned()).unwrap_or_default()
+    }
 }
 
 impl Default for AnimPreview {
@@ -71,39 +88,72 @@ impl Default for AnimPreview {
             model: None,
             camera: None,
             image: Handle::default(),
-            size: UVec2::new(640, 400),
+            size: DEFAULT_SIZE,
             orbit: Vec3::new(30.0, 8.0, 3.4),
             in_place: true,
             clip: None,
             looping: true,
             playing: true,
             frame: 0,
-            jpeg: Arc::new(String::new()),
             error: None,
-            raw: None,
-            last_encode: 0.0,
-            task: None,
+            show: PreviewShow::default(),
+            bone: None,
+            shared: None,
+            blocks: 0,
+            last_readback: 0.0,
+            last_request: None,
         }
     }
 }
 
 pub(crate) fn plugin(app: &mut App) {
     app.init_resource::<AnimPreview>()
-        .add_systems(Update, (frame_camera, follow_preview_settings, encode_frames))
+        .add_systems(Update, (frame_camera, follow_preview_settings, show_mesh, request_frames))
         .add_observer(mark_preview_parts);
+}
+
+pub const DEFAULT_SIZE: UVec2 = UVec2::new(960, 600);
+
+/// L'immagine su cui rende la camera e il blocco condiviso che la porta
+/// all'editor, della dimensione chiesta.
+fn new_target(world: &mut World, size: UVec2) -> Handle<Image> {
+    let size = size.clamp(UVec2::splat(64), UVec2::splat(4096));
+    // BGRA come la vuole l'interfaccia dell'editor: nessuna conversione.
+    let mut image = Image::new_target_texture(size.x, size.y, TextureFormat::Bgra8UnormSrgb, None);
+    image.asset_usage = RenderAssetUsages::default();
+    // Il readback copia la texture in un buffer: serve COPY_SRC.
+    image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
+    let image = world.resource_mut::<Assets<Image>>().add(image);
+    let mut preview = world.resource_mut::<AnimPreview>();
+    preview.blocks += 1;
+    let name = format!("Local\\OxideAnimPreview-{}-{}", std::process::id(), preview.blocks);
+    match SharedImageWriter::new(&name, size.x, size.y) {
+        Ok(shared) => preview.shared = Some(shared),
+        Err(err) => error!("the preview image cannot be shared with the editor: {err}"),
+    }
+    preview.size = size;
+    preview.frame = 0;
+    preview.image = image.clone();
+    image
+}
+
+/// Cambia la dimensione dell'immagine (il pannello è stato ridimensionato).
+pub fn resize(world: &mut World, size: UVec2) {
+    let preview = world.resource::<AnimPreview>();
+    let Some(camera) = preview.camera else { return };
+    if size == preview.size {
+        return;
+    }
+    let image = new_target(world, size);
+    if let Ok(mut camera) = world.get_entity_mut(camera) {
+        camera.remove::<Readback>().insert(RenderTarget::Image(image.into()));
+    }
 }
 
 /// Apre (o riapre) lo studio con un grafo o un modello.
 pub fn open(world: &mut World, key: String, model_path: String, size: UVec2) {
     close(world);
-    let size = UVec2::new(size.x.clamp(64, 2048).div_ceil(64) * 64, size.y.clamp(64, 2048));
-    let image = {
-        let mut image = Image::new_target_texture(size.x, size.y, TextureFormat::Rgba8UnormSrgb, None);
-        image.asset_usage = RenderAssetUsages::default();
-        // Il readback copia la texture in un buffer: serve COPY_SRC.
-        image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
-        world.resource_mut::<Assets<Image>>().add(image)
-    };
+    let image = new_target(world, size);
     let scene = world.resource::<AssetServer>().load(GltfAssetLabel::Scene(0).from_asset(model_path.clone()));
     let layer = RenderLayers::layer(PREVIEW_LAYER);
     let (ground_mesh, ground_material) = {
@@ -149,13 +199,14 @@ pub fn open(world: &mut World, key: String, model_path: String, size: UVec2) {
         .spawn((
             Name::new("Preview Camera"),
             Camera3d::default(),
+            // Le impostazioni di rendering della scena non toccano lo studio.
+            bevy::anti_alias::smaa::Smaa::default(),
             Camera { order: -20, clear_color: ClearColorConfig::Custom(Color::srgb(0.13, 0.135, 0.145)), ..default() },
-            RenderTarget::Image(image.clone().into()),
+            RenderTarget::Image(image.into()),
             Transform::default(),
             layer,
             AnimPreviewCamera,
             EditorOnly,
-            Readback::texture(image.clone()),
             ChildOf(root),
         ))
         .observe(receive_frame)
@@ -167,12 +218,7 @@ pub fn open(world: &mut World, key: String, model_path: String, size: UVec2) {
     preview.root = Some(root);
     preview.model = Some(model);
     preview.camera = Some(camera);
-    preview.image = image;
-    preview.size = size;
-    preview.frame = 0;
-    preview.jpeg = Arc::new(String::new());
-    preview.raw = None;
-    preview.task = None;
+    preview.last_request = Some(Instant::now());
     preview.clip = None;
     preview.playing = true;
     preview.error = None;
@@ -189,8 +235,7 @@ pub fn close(world: &mut World) {
     preview.open = false;
     preview.model = None;
     preview.camera = None;
-    preview.raw = None;
-    preview.task = None;
+    preview.shared = None;
 }
 
 /// I nodi della scena del modello vanno sul layer dello studio e restano
@@ -211,8 +256,52 @@ fn mark_preview_parts(
 }
 
 fn receive_frame(frame: On<ReadbackComplete>, mut preview: ResMut<AnimPreview>) {
-    if preview.open {
-        preview.raw = Some(frame.data.clone());
+    let UVec2 { x: width, y: height } = preview.size;
+    let stride = frame.data.len() / height as usize;
+    // Lo sfondo è opaco: con alpha 0 la camera non ha ancora reso (primo frame
+    // dopo l'apertura o un ridimensionamento) e l'editor tiene l'immagine che ha.
+    if !preview.open || frame.data.get(3).is_none_or(|alpha| *alpha == 0) {
+        return;
+    }
+    let number = preview.frame + 1;
+    // Una lettura della dimensione di prima non ci sta: si scarta.
+    let fits = frame.data.len() % height as usize == 0 && (stride == (width as usize * 4).next_multiple_of(256) || stride == width as usize * 4);
+    if fits && preview.shared.as_mut().is_some_and(|shared| shared.write(number, width, height, stride, &frame.data)) {
+        preview.frame = number;
+    }
+}
+
+/// Chiede alla GPU un'immagine ogni tanto (il componente resta per un solo
+/// frame) e spegne la camera se l'editor non guarda.
+fn request_frames(
+    time: Res<Time<Real>>,
+    mut preview: ResMut<AnimPreview>,
+    mut cameras: Query<(&mut Camera, Has<Readback>), With<AnimPreviewCamera>>,
+    mut commands: Commands,
+) {
+    let Some(entity) = preview.camera else { return };
+    let Ok((mut camera, reading)) = cameras.get_mut(entity) else { return };
+    let watched = preview.last_request.is_some_and(|last| last.elapsed() < WATCHED_FOR);
+    if camera.is_active != watched {
+        camera.is_active = watched;
+    }
+    let now = time.elapsed_secs_f64();
+    if reading {
+        commands.entity(entity).remove::<Readback>();
+    } else if watched && now - preview.last_readback >= 0.9 / MAX_FPS {
+        preview.last_readback = now;
+        commands.entity(entity).insert(Readback::texture(preview.image.clone()));
+    }
+}
+
+/// "Show › Mesh": nasconde le mesh del modello, non le ossa.
+fn show_mesh(preview: Res<AnimPreview>, mut meshes: Query<(&AssetPart, &mut Visibility), With<Mesh3d>>) {
+    let Some(model) = preview.model else { return };
+    let wanted = if preview.show.mesh { Visibility::Inherited } else { Visibility::Hidden };
+    for (part, mut visibility) in &mut meshes {
+        if part.instance == model {
+            visibility.set_if_neq(wanted);
+        }
     }
 }
 
@@ -253,49 +342,4 @@ fn follow_preview_settings(preview: Res<AnimPreview>, mut models: Query<(&mut An
             }
         }
     }
-}
-
-/// Comprime l'ultima immagine in JPEG su un thread di lavoro.
-fn encode_frames(time: Res<Time<Real>>, mut preview: ResMut<AnimPreview>) {
-    if let Some(task) = preview.task.as_mut()
-        && let Some(result) = block_on(poll_once(task))
-    {
-        preview.task = None;
-        if let Some(jpeg) = result {
-            preview.jpeg = Arc::new(jpeg);
-            preview.frame += 1;
-        }
-    }
-    if !preview.open || preview.task.is_some() {
-        return;
-    }
-    let now = time.elapsed_secs_f64();
-    if now - preview.last_encode < 1.0 / MAX_FPS {
-        return;
-    }
-    let Some(raw) = preview.raw.take() else { return };
-    preview.last_encode = now;
-    let size = preview.size;
-    preview.task = Some(AsyncComputeTaskPool::get().spawn(async move { encode_jpeg(&raw, size.x, size.y) }));
-}
-
-/// RGBA (righe eventualmente allineate) → JPEG in base64.
-pub fn encode_jpeg(raw: &[u8], width: u32, height: u32) -> Option<String> {
-    use base64::Engine;
-    let row = width as usize * 4;
-    let stride = if height > 0 { raw.len() / height as usize } else { 0 };
-    if stride < row {
-        return None;
-    }
-    let mut rgb = Vec::with_capacity(width as usize * height as usize * 3);
-    for y in 0..height as usize {
-        let line = &raw[y * stride..y * stride + row];
-        for px in line.chunks_exact(4) {
-            rgb.extend_from_slice(&px[..3]);
-        }
-    }
-    let mut out = Vec::new();
-    let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85);
-    encoder.encode(&rgb, width, height, image::ExtendedColorType::Rgb8).ok()?;
-    Some(base64::engine::general_purpose::STANDARD.encode(out))
 }

@@ -65,7 +65,7 @@ fn visualization_from_args(mut active: ResMut<ActiveVisualization>, registry: Re
     };
     match Visualization::from_id(id) {
         Some(mode) if registry.contains(mode) => active.0 = Some(mode),
-        _ => warn!("--oxide-view {id}: visualizer sconosciuto o non disponibile"),
+        _ => warn!("--oxide-view {id}: unknown or unavailable visualizer"),
     }
 }
 

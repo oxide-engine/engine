@@ -63,8 +63,8 @@ pub fn convert(
         .iter()
         .map(|b| match b["uri"].as_str() {
             Some(uri) if !uri.starts_with("data:") => buffer(uri),
-            Some(_) => bail!("buffer incorporati in data URI non supportati"),
-            None => bail!("buffer senza URI (GLB) non supportato"),
+            Some(_) => bail!("buffers embedded in data URIs are not supported"),
+            None => bail!("buffers without a URI (GLB) are not supported"),
         })
         .collect::<anyhow::Result<_>>()?;
     let reader = Accessors { doc, buffers: &buffers, options };
@@ -123,7 +123,7 @@ impl Accessors<'_> {
     fn primitive(&self, primitive: &Value) -> anyhow::Result<dag::SourceMesh> {
         let mode = primitive["mode"].as_u64().unwrap_or(4);
         if mode != 4 {
-            bail!("modo {mode} non triangolare");
+            bail!("mode {mode} is not triangles");
         }
         // Facet disegna materiali opachi e con alpha mask (il raster scarta i
         // pixel sotto la soglia); la trasparenza resta una mesh normale.
@@ -143,7 +143,7 @@ impl Accessors<'_> {
             None => Vec::new(),
         };
         let colors = if colors.iter().all(|c| c.iter().all(|&v| v >= 0.999)) { Vec::new() } else { colors };
-        let position = attributes["POSITION"].as_u64().context("senza POSITION")?;
+        let position = attributes["POSITION"].as_u64().context("no POSITION")?;
         let positions: Vec<[f32; 3]> = self.floats::<3>(position as usize)?;
         let normals = match attributes["NORMAL"].as_u64() {
             Some(a) => self.floats::<3>(a as usize)?,
@@ -181,24 +181,24 @@ impl Accessors<'_> {
     fn raw(&self, accessor: usize, components: usize) -> anyhow::Result<(&[u8], usize, usize, u64, bool)> {
         let a = &self.doc["accessors"][accessor];
         if !a["sparse"].is_null() {
-            bail!("accessor sparse non supportati");
+            bail!("sparse accessors are not supported");
         }
-        let count = a["count"].as_u64().context("accessor senza count")? as usize;
-        let component = a["componentType"].as_u64().context("accessor senza componentType")?;
+        let count = a["count"].as_u64().context("accessor without count")? as usize;
+        let component = a["componentType"].as_u64().context("accessor without componentType")?;
         let normalized = a["normalized"].as_bool().unwrap_or(false);
-        let view = &self.doc["bufferViews"][a["bufferView"].as_u64().context("accessor senza bufferView")? as usize];
+        let view = &self.doc["bufferViews"][a["bufferView"].as_u64().context("accessor without bufferView")? as usize];
         let buffer = self.buffers.get(view["buffer"].as_u64().unwrap_or(0) as usize).context("buffer mancante")?;
         let size = match component {
             FLOAT | UNSIGNED_INT => 4,
             UNSIGNED_SHORT => 2,
             UNSIGNED_BYTE => 1,
-            other => bail!("componentType {other} non supportato"),
+            other => bail!("componentType {other} is not supported"),
         };
         let element = size * components;
         let stride = view["byteStride"].as_u64().map(|s| s as usize).unwrap_or(element);
         let start = view["byteOffset"].as_u64().unwrap_or(0) as usize + a["byteOffset"].as_u64().unwrap_or(0) as usize;
         let end = if count == 0 { start } else { start + stride * (count - 1) + element };
-        let data = buffer.get(start..end).context("accessor oltre la fine del buffer")?;
+        let data = buffer.get(start..end).context("accessor past the end of the buffer")?;
         Ok((data, stride, count, component, normalized))
     }
 
@@ -222,7 +222,7 @@ impl Accessors<'_> {
             FLOAT => 4,
             UNSIGNED_SHORT => 2,
             UNSIGNED_BYTE => 1,
-            other => bail!("componentType {other} non supportato per attributi"),
+            other => bail!("componentType {other} is not supported for attributes"),
         };
         Ok((0..count).map(|i| std::array::from_fn(|k| read(i * stride + k * size))).collect())
     }
@@ -236,7 +236,7 @@ impl Accessors<'_> {
                     UNSIGNED_INT => u32::from_le_bytes(data[at..at + 4].try_into().unwrap()),
                     UNSIGNED_SHORT => u16::from_le_bytes(data[at..at + 2].try_into().unwrap()) as u32,
                     UNSIGNED_BYTE => data[at] as u32,
-                    other => bail!("componentType {other} non supportato per indici"),
+                    other => bail!("componentType {other} is not supported for indices"),
                 })
             })
             .collect()

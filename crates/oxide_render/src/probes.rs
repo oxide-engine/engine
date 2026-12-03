@@ -166,7 +166,7 @@ fn start_bakes(
             faces: vec![None; 6],
             readers: Vec::new(),
         });
-        info!("Probe: bake di {probe} ({size}×{size} per faccia) avviato");
+        info!("Probe: baking {probe} ({size}×{size} per face)");
     }
 }
 
@@ -202,8 +202,8 @@ fn advance_bakes(
         }
         *last = LastProbeBake { entity: Some(bake.probe), logical: bake.logical.clone(), error: None, finished: true };
         let Some(faces) = bake.faces.iter().map(|f| f.as_deref()).collect::<Option<Vec<&[u8]>>>() else {
-            last.error = Some("le facce non sono arrivate dalla GPU".into());
-            warn!("Probe: bake di {} fallito, facce mancanti", bake.probe);
+            last.error = Some("the faces never came back from the GPU".into());
+            warn!("Probe: baking {} failed, missing faces", bake.probe);
             continue;
         };
         let cube = assemble_cubemap(bake.size, bake.rotation, &faces);
@@ -211,8 +211,8 @@ fn advance_bakes(
             let ktx2 = ktx2_cubemap_rgba16f(bake.size, &cube);
             let written = output.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(output, &ktx2));
             if let Err(err) = written {
-                last.error = Some(format!("scrittura di {}: {err}", output.display()));
-                warn!("Probe: scrittura di {} fallita: {err}", output.display());
+                last.error = Some(format!("cannot write {}: {err}", output.display()));
+                warn!("Probe: cannot write {}: {err}", output.display());
             }
         }
         let mut image = Image::new(
@@ -230,7 +230,7 @@ fn advance_bakes(
         {
             probe.cubemap = bake.logical.clone();
         }
-        info!("Probe: bake di {} finito in {} ({} m dall'origine)", bake.probe, bake.logical, bake.origin.length());
+        info!("Probe: baked {} into {} ({} m from the origin)", bake.probe, bake.logical, bake.origin.length());
     }
 }
 

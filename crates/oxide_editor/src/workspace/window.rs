@@ -111,6 +111,7 @@ impl EditorWindow {
         let file = vec![
             command("file.open_project", true),
             command("file.import_assets", has_project),
+            command("file.package_project", has_project),
             MenuEntry::Separator,
             command("file.open_scene", connected),
             command("file.save_scene", connected),
@@ -155,6 +156,7 @@ impl EditorWindow {
             "",
             "add.audio_emitter",
             "add.particle_effect",
+            "add.ui_root",
         ]
         .into_iter()
         .map(|id| if id.is_empty() { MenuEntry::Separator } else { command(id, connected && !state.playing) })
@@ -185,15 +187,21 @@ impl EditorWindow {
             };
         }
         game.push(command("play.stop", state.playing));
+        game.push(command("play.eject", state.playing));
+        if let Some(MenuEntry::Item { label, .. }) = game.last_mut() {
+            *label = if state.ejected { tr("Possess") } else { tr("Eject") };
+        }
+        game.push(command("play.release_mouse", state.playing && !state.ejected));
         game.push(MenuEntry::Separator);
-        game.push(command("game.restart", true));
+        game.push(command("game.restart", !state.is_building()));
+        game.push(command("game.reload", !state.playing));
         let help = vec![command("help.shortcuts", true), MenuEntry::Separator, command("help.about", true)];
         vec![
             (tr("File"), file),
             (tr("Edit"), edit),
             (tr("Add"), add),
             (tr("Window"), windows),
-            (tr("Game"), game),
+            (tr("Build"), game),
             (tr("Help"), help),
         ]
     }
@@ -487,13 +495,6 @@ impl EditorWindow {
     fn render_status_bar(&self, cx: &App) -> impl IntoElement {
         let session = Session::global(cx);
         let state = session.read(cx);
-        let color = if state.state.is_problem() {
-            ui::ERROR
-        } else if state.state.is_connected() {
-            ui::OK
-        } else {
-            ui::WARN
-        };
         let selection = state
             .selected
             .map(|id| trf("Selected: {name}", &[("name", &state.display_name(id))]))
@@ -515,7 +516,7 @@ impl EditorWindow {
             .border_color(rgb(ui::BORDER))
             .text_xs()
             .text_color(rgb(ui::TEXT_DIM))
-            .child(game_status(cx, color))
+            .child(level_status(cx))
             .child(div().flex_shrink_0().text_color(rgb(ui::TEXT)).child(selection))
             .child(div().flex_1())
             // Il percorso della scena può essere lungo: si accorcia con "…".
@@ -738,58 +739,31 @@ fn output_log_button(cx: &App) -> impl IntoElement {
         .on_click(|event, _, cx| OutputDrawer::on_button_click(event.click_count(), cx))
 }
 
-/// Lo stato del gioco, in un posto solo: "Game: running · editing" (o
-/// "· playing", "· paused") con un tooltip che spiega che cosa vuol dire.
-fn game_status(cx: &App, color: u32) -> impl IntoElement {
-    let state = Session::global(cx).read(cx);
-    let mut label = state.state.label().to_string();
-    if state.state.is_connected() {
-        let mode = match (state.playing, state.paused) {
-            (false, _) => tr("editing"),
-            (true, false) => tr("playing"),
-            (true, true) => tr("play paused"),
-        };
-        label = format!("{label} · {mode}");
-        // Con un gioco compilato dall'editor (non --game) si vede come.
-        if let Some(config) = state.build_config {
-            label = format!("{label} · {}", tr(config.label()));
-            if state.build_tracy {
-                label = format!("{label} · Tracy");
-            }
-        }
-    }
-    let mut detail = format!("{label}
-
-{}", state.state.explanation());
-    if state.state.is_connected() {
-        let mode = if state.playing {
-            tr("Play-In-Editor is running: the game's own camera and simulation are active.")
-        } else {
-            tr("Editing: the simulation is stopped and the viewport uses the editor camera (hold the right mouse button to fly).")
-        };
-        detail = format!("{detail}
-
-{mode}");
-        if let Some(port) = state.game_port() {
-            detail = format!("{detail}
-{}", trf("Remote protocol on 127.0.0.1:{port}", &[("port", &port)]));
-        }
-    }
-    let detail: SharedString = detail.into();
+/// Una parola su che cosa succede: pronto, compila, carica, gioca. Con un
+/// problema, un click apre l'Output Log.
+fn level_status(cx: &App) -> impl IntoElement {
+    use crate::session::Status;
+    let (label, status) = Session::global(cx).read(cx).status();
+    let color = match status {
+        Status::Ready | Status::Playing => ui::OK,
+        Status::Busy => ui::WARN,
+        Status::Problem => ui::ERROR,
+    };
     div()
-        .id("status-game")
+        .id("status-level")
         .flex()
         .items_center()
         .gap_2()
         .px_1()
         .rounded(px(3.))
-        .hover(|this| this.bg(rgb(0x2a2a2a)))
-        .min_w(px(0.))
         .child(div().flex_shrink_0().size(px(8.)).rounded_full().bg(rgb(color)))
-        // Durante la compilazione la riga di cargo è lunga: si accorcia, il
-        // testo intero è nel tooltip.
-        .child(div().max_w(px(560.)).overflow_hidden().text_ellipsis().whitespace_nowrap().text_color(rgb(ui::TEXT)).child(label.clone()))
-        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(detail.clone()).build(window, cx))
+        .child(div().whitespace_nowrap().text_color(rgb(ui::TEXT)).child(label))
+        .when(status == Status::Problem, |this| {
+            this.cursor_pointer()
+                .hover(|this| this.bg(rgb(0x3a2a2a)))
+                .tooltip(ui::tooltip(tr("Show the errors in the Output Log")))
+                .on_click(|_, _, cx| OutputDrawer::reveal(cx))
+        })
 }
 
 /// L'icona dei comandi che ne hanno una, nei menu.
@@ -797,6 +771,7 @@ fn command_icon(id: &str) -> Option<&'static str> {
     Some(match id {
         "file.open_project" => "project-browser",
         "file.import_assets" => "import-settings",
+        "file.package_project" => "package",
         "file.open_scene" | "file.save_scene" | "file.save_scene_as" => "scene",
         "edit.preferences" => "appearance",
         "add.empty" => "empty",
@@ -811,10 +786,13 @@ fn command_icon(id: &str) -> Option<&'static str> {
         "add.decal" => "decal",
         "add.audio_emitter" => "audio",
         "add.particle_effect" => "particles",
+        "add.ui_root" => "ui",
         "window.command_palette" => "keyboard",
         "play.toggle" => "play",
         "play.stop" => "stop",
-        "game.restart" => "restart",
+        "play.eject" => "eject",
+        "game.restart" => "compile",
+        "game.reload" => "restart",
         "help.shortcuts" => "keyboard",
         "help.about" => "info",
         _ => return None,

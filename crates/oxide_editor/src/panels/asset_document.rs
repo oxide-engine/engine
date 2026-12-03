@@ -160,32 +160,16 @@ pub fn remember_layout(area: &Entity<DockArea>, kind: AssetKind, cx: &mut App) {
 }
 
 /// Apre una scena del Content nel livello, come il doppio click su una mappa
-/// in Unreal. Con modifiche non salvate chiede prima conferma.
-pub fn open_scene_in_level(path: &str, window: &mut Window, cx: &mut App) {
+/// in Unreal. Con modifiche non salvate chiede prima se salvarle.
+pub fn open_scene_in_level(path: &str, cx: &mut App) {
     let Some(file) = ProjectState::global(cx).read(cx).current.as_ref().map(|open| open.content_dir().join(path)) else {
         return;
     };
-    let session = Session::global(cx);
-    if !session.read(cx).has_unsaved_changes() {
-        session.update(cx, |session, cx| session.load_scene(file, cx));
+    let open = move |cx: &mut App| {
+        Session::global(cx).update(cx, |session, cx| session.load_scene(file, cx));
         Workspace::global(cx).update(cx, |workspace, cx| workspace.focus_document(None, cx));
-        return;
-    }
-    let name = project::file_name(path).to_owned();
-    let answer = window.prompt(
-        gpui::PromptLevel::Warning,
-        &tr("The current scene has unsaved changes."),
-        Some(&trf("Open {name} and discard them?", &[("name", &name)])),
-        &[gpui::PromptButton::ok(tr("Discard and Open")), gpui::PromptButton::cancel(tr("Cancel"))],
-        cx,
-    );
-    cx.spawn(async move |cx| {
-        if answer.await == Ok(0) {
-            let _ = session.update(cx, |session, cx| session.load_scene(file, cx));
-            let _ = cx.update(|cx| Workspace::global(cx).update(cx, |workspace, cx| workspace.focus_document(None, cx)));
-        }
-    })
-    .detach();
+    };
+    crate::workspace::unsaved::confirm_leaving(crate::workspace::unsaved::Leaving::Level, open, cx);
 }
 
 macro_rules! document_panel {
@@ -447,7 +431,7 @@ fn preview<T: 'static>(path: &str, cx: &mut Context<T>) -> AnyElement {
                 .justify_center()
                 .gap_3()
                 .child(div().text_size(px(72.)).text_color(rgb(super::content_browser::kind_color(AssetKind::Audio))).child("♪"))
-                .child(ui::tool_button("asset-preview-play", if playing { tr("■ Stop") } else { tr("▶ Play") }, playing, move |_, _, _| {
+                .child(ui::icon_button("asset-preview-play", if playing { "stop" } else { "play" }, Some(if playing { tr("Stop") } else { tr("Play") }), playing, move |_, _, _| {
                     crate::audio_preview::toggle(&path, source.clone());
                 }))
                 .into_any_element()
@@ -516,8 +500,8 @@ fn actions(kind: AssetKind, path: &str, source: PathBuf) -> impl IntoElement {
     match kind {
         AssetKind::Scene => {
             let path = path_owned.clone();
-            row = row.child(ui::tool_button("asset-open-level", tr("Open in Level"), false, move |_, window, cx| {
-                open_scene_in_level(&path, window, cx);
+            row = row.child(ui::tool_button("asset-open-level", tr("Open in Level"), false, move |_, _, cx| {
+                open_scene_in_level(&path, cx);
             }));
         }
         AssetKind::Gltf => {
@@ -536,7 +520,7 @@ fn actions(kind: AssetKind, path: &str, source: PathBuf) -> impl IntoElement {
         _ => {}
     }
     let reimport = path_owned.clone();
-    row.child(ui::tool_button("asset-reimport", tr("⟳ Reimport"), false, move |_, _, cx| {
+    row.child(ui::icon_button("asset-reimport", "restart", Some(tr("Reimport")), false, move |_, _, cx| {
         let path = reimport.clone();
         ProjectState::global(cx).update(cx, |state, cx| state.reimport(vec![path], cx));
     }))
