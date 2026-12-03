@@ -117,10 +117,13 @@ impl ContentBrowserPanel {
 
     fn toolbar(&self, search: &Entity<InputState>, cx: &mut Context<Self>) -> impl IntoElement {
         let state = ProjectState::global(cx);
-        let (busy, kind_filter, count, pending, has_project) = {
+        let (busy, kind_filter, count, pending, has_project, has_parent) = {
             let s = state.read(cx);
+            // Un'istanza nasce dal materiale selezionato.
+            let selected = s.current.as_ref().zip(s.selected.as_ref()).and_then(|(open, path)| open.record(path));
+            let has_parent = selected.is_some_and(|record| matches!(record.kind, AssetKind::Material | AssetKind::MaterialInstance));
             let count = s.current.as_ref().map_or(0, |open| open.db.assets.len());
-            (s.busy.clone(), s.kind_filter, count, s.thumbnails.pending(), s.current.is_some())
+            (s.busy.clone(), s.kind_filter, count, s.thumbnails.pending(), s.current.is_some(), has_parent)
         };
         let filter_button = |id: &'static str, label: &'static str, kind: Option<AssetKind>| {
             let state = state.clone();
@@ -160,8 +163,18 @@ impl ContentBrowserPanel {
                 ("content-new-function", "+ Function", crate::material::NewAsset::Function),
             ]
             .map(|(id, label, what)| {
+                let enabled = has_project && (has_parent || what != crate::material::NewAsset::Instance);
+                let tooltip = match what {
+                    crate::material::NewAsset::Material => tr("New material in this folder"),
+                    crate::material::NewAsset::Function => tr("New material function in this folder"),
+                    crate::material::NewAsset::Instance if has_parent => tr("New instance of the selected material"),
+                    crate::material::NewAsset::Instance => tr("Select a material first, then create its instance"),
+                };
                 // Nuovo materiale a grafo, istanza (dal materiale selezionato) o funzione, nella cartella corrente.
                 ui::tool_button(id, tr(label), false, move |_, _, cx| {
+                    if !enabled {
+                        return;
+                    }
                     if let Err(error) = crate::material::create(what, cx) {
                         crate::session::Session::global(cx).update(cx, |session, cx| {
                             session.log.editor(crate::log::Level::Warn, error);
@@ -169,7 +182,8 @@ impl ContentBrowserPanel {
                         });
                     }
                 })
-                .when(!has_project, |this| this.opacity(0.5))
+                .tooltip(ui::tooltip(tooltip))
+                .when(!enabled, |this| this.opacity(0.5))
             }))
             .child(div().w(px(220.)).child(Input::new(search).xsmall()))
             .child(filter_button("filter-all", "All", None))

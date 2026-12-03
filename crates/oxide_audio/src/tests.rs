@@ -177,5 +177,11 @@ fn autoplay_waits_for_play_in_editor() {
     assert!(!app.world().get::<EmitterPlayback>(entity).unwrap().playing, "niente autoplay fuori dal Play");
     app.world_mut().resource_mut::<oxide_remote::editor::EditorState>().playing = true;
     wait_playing(&mut app, entity);
+    // Allo Stop tace; al Play dopo ricomincia.
+    app.world_mut().resource_mut::<oxide_remote::editor::EditorState>().playing = false;
+    run(&mut app, 30);
+    assert!(!app.world().get::<EmitterPlayback>(entity).unwrap().playing, "dopo lo Stop tace");
+    app.world_mut().resource_mut::<oxide_remote::editor::EditorState>().playing = true;
+    wait_playing(&mut app, entity);
     let _ = std::fs::remove_dir_all(&content);
 }

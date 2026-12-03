@@ -1,0 +1,83 @@
+# Giro dell'editor da utente
+
+Ultimo giro: 3 dicembre 2026, build di debug dell'editor, RTX 4080, Vulkan.
+
+Progetti provati:
+
+- **Tour Game**: un progetto nuovo creato dal Project Browser con il template.
+- **Gameplay Demo**: `games/gameplay_demo`.
+- **Sponza**: i contenuti di New Sponza con il gioco di `games/sponza`.
+
+Come si è provato:
+
+- **clic**: clic e tasti mandati alla finestra dell'editor, poi uno screenshot.
+- **API**: i comandi del controllo dell'editor, gli stessi che usano i menu, con la verifica dell'effetto sulla scena.
+- **test**: test automatico nel repository.
+
+Esito: ✅ funziona, 🔧 era rotto ed è corretto, ⚠️ funziona con un limite, ➖ non provato.
+
+## Progetti e avvio
+
+| Voce | Esito | Come |
+|---|---|---|
+| Creare un progetto dal Project Browser e aprirlo | ✅ | clic |
+| Aprire una cartella che non è un progetto | 🔧 il messaggio ora dice che non è un progetto Oxide | clic, testo nuovo non rivisto a schermo |
+| "Remove from list" | ✅ | clic |
+| Riavvio dell'editor: ultima scena, documenti e disposizione | 🔧 prima riapriva la scena di partenza | API e screenshot |
+| Cambio di progetto con modifiche non salvate (Save, Don't Save, Cancel) | 🔧 | clic |
+| Uscita con scena e documento modificati insieme | 🔧 | clic |
+
+## Menu
+
+| Voce | Esito | Come |
+|---|---|---|
+| File, Edit, Add, Window, Build, Help: voci, icone, scorciatoie, voci disattivate | ✅ | clic |
+| Esc chiude il menu aperto | 🔧 | clic |
+| Il menu copre il livello solo dov'è | 🔧 l'apertura oscurava il viewport per un istante | clic |
+| Command Palette con un menu aperto | 🔧 il menu restava aperto | clic |
+| Editor Preferences, Keyboard Shortcuts, About | ✅ | clic |
+| Preferences: "Reset to Defaults" tiene progetti recenti e disposizione | 🔧 | codice, ➖ a schermo |
+
+## Livello
+
+| Voce | Esito | Come |
+|---|---|---|
+| Ogni voce di Add: crea, annulla, ripeti, annulla | ✅ sui tre progetti | API |
+| Duplica, copia, incolla, rinomina, modifica di un campo con annulla e ripeti | ✅ sui tre progetti | API |
+| View mode e tutte le voci di Visualize | ✅ | API |
+| Menu Show (collider, navmesh, griglia, gizmo) | ✅ | API |
+| Salvare la scena, modificarla, ricaricarla, confrontarla | 🔧 i glTF creati dal codice del gioco (Sponza) tornavano invisibili | API, screenshot, test |
+| Play e Stop per cinque volte, la scena torna com'era | ✅ sui tre progetti | API |
+| Eject e Possess, bordo e scritta che dicono che cosa si controlla | ✅ | API e screenshot |
+| Un pannello sopra il viewport durante il Play | 🔧 il viewport diventava tutto verde o blu | screenshot |
+| Il gioco si chiude di colpo: il livello riparte com'era | ✅ in 4 s, con avviso e selezione | processo chiuso per PID |
+| L'editor si chiude di colpo: "Recover" alla riapertura | ✅ | processo chiuso per PID |
+| I suoni finiscono allo Stop e ripartono al Play | 🔧 | API, test |
+| Ascolto dei suoni dalla camera libera dopo Eject | ➖ | |
+
+## Pannelli
+
+| Voce | Esito | Come |
+|---|---|---|
+| I 12 pannelli: mostra, stacca, riaggancia, chiudi, riapri | ✅ | API |
+| Output Log come cassetto e come pannello | ✅ | API |
+| Details: prima le cose da modificare, i dati calcolati in "Advanced" | 🔧 | screenshot |
+
+## Asset
+
+| Voce | Esito | Come |
+|---|---|---|
+| Aprire e chiudere un asset di ogni tipo presente | ✅ sui tre progetti | API |
+| Materiale: nuovo, modifica, salva, assegna a una mesh, annulla, ripeti | ✅ | clic e API |
+| Istanza di un materiale | 🔧 senza un materiale selezionato il pulsante sembrava non fare nulla | clic |
+| Anteprima di un'istanza riaperta | 🔧 mostrava l'asset di prima | screenshot |
+| Particelle del livello nelle anteprime degli asset | 🔧 non compaiono più | codice, ➖ a schermo |
+| Testi del gioco (`.oxloc`): modifica, salva, aggiornamento nel gioco | 🔧 prima erano in sola lettura | clic |
+| Animazioni: rinomina, salva, annulla | ✅ | clic |
+
+## Limiti noti
+
+- Il viewport non ha "Frame Selected" (F).
+- File non ha "New Scene".
+- Se in una scena salvata c'è un glTF con scheletro creato dal codice del gioco, al caricamento torna fermo, senza animazione. Un glTF trascinato dal Content Browser non ha questo limite.
+- Due entità nello stesso punto sfarfallano: non è un difetto dell'editor.

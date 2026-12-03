@@ -140,7 +140,7 @@ impl CommandPaletteState {
                             .border_color(rgb(0x4a4a4a))
                             .text_xs()
                             .text_color(rgb(ui::TEXT_DIM))
-                            .child(SharedString::from(key))
+                            .child(SharedString::from(super::display_keystroke(&key)))
                     }))
                     .on_click(move |_, _, cx| Self::run(index, cx)),
             );

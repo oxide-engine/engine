@@ -445,9 +445,10 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                 work: Box::new(move || Ok(serde_json::to_value(client.save_scene(&text)?)?)),
                 after: Some(Box::new(move |value: &Value, cx: &mut App| {
                     Session::global(cx).update(cx, |session, cx| {
-                        session.log.editor(Level::Info, format!("Scene saved to {} ({value})", path.display()));
-                        session.scene_path = Some(path);
+                        session.log.editor(Level::Info, format!("Scene saved to {} ({} entities)", path.display(), value["entities"]));
+                        session.scene_is_file(path, cx);
                         session.mark_saved();
+                        session.forget_saved_copy(cx);
                         cx.notify();
                     });
                 })),
@@ -461,10 +462,11 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                 work: Box::new(move || Ok(serde_json::to_value(client.load_scene(&text)?)?)),
                 after: Some(Box::new(move |value: &Value, cx: &mut App| {
                     Session::global(cx).update(cx, |session, cx| {
-                        session.log.editor(Level::Info, format!("Scene loaded from {} ({value})", path.display()));
-                        session.scene_path = Some(path);
+                        session.log.editor(Level::Info, format!("Scene loaded from {} ({} entities)", path.display(), value["entities"]));
+                        session.scene_is_file(path, cx);
                         session.undo.clear();
                         session.mark_saved();
+                        session.scene_touched();
                         session.selected = None;
                         session.details = None;
                         session.refresh_entities(cx);
