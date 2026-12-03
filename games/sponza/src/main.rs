@@ -281,6 +281,10 @@ fn fly_camera(
             direction += dir;
         }
     }
+    // Ferma, la camera non segna il Transform come cambiato.
+    if direction == Vec3::ZERO {
+        return;
+    }
     let speed = if keys.pressed(KeyCode::ShiftLeft) { 8.0 } else { 2.5 };
     transform.translation += direction.normalize_or_zero() * speed * time.delta_secs();
 }

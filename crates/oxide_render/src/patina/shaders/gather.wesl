@@ -4,12 +4,13 @@
 
 import bevy_render::view::View;
 import package::patina::shaders::sdf_scene::{
-    trace_mesh_sdf, MeshSdfHit, trace_global_sdf, shade_global_hit, sample_surface_cache, global_voxel_size,
+    trace_mesh_sdf, MeshSdfHit, trace_global_sdf, shade_global_hit, shade_mesh_hit, global_voxel_size,
     cull_slice, cull_cell, cull_objects,
 };
 import package::patina::shaders::radiance_cache_lookup::{
     radiance_cache_level, radiance_cache_min_distance, sample_radiance_cache, sample_radiance_cache_irradiance,
 };
+import package::patina::shaders::radiance_cache_common::rc_square_to_sphere;
 @if(HARDWARE_RT)
 import package::patina::shaders::hardware_rt::{hw_trace, hw_shade};
 
@@ -20,6 +21,7 @@ struct GatherParams {
     // x: pre-esposizione; y: distanza delle mesh SDF; z: distanza massima; w: peso del frame nuovo.
     values: vec4<f32>,
     // Radianza del cielo (lineare).
+    // w: radianza massima di un raggio (non pre-esposta).
     sky: vec4<f32>,
 };
 
@@ -129,8 +131,7 @@ fn trace_radiance(probe: Probe, dir: vec3<f32>) -> vec3<f32> {
         }
     }
     if best.hit {
-        let s = sample_surface_cache(best.object, origin + dir * best.t, best.normal, 0.2);
-        return select(vec3(0.0), s.lighting, s.weight > 0.0);
+        return shade_mesh_hit(best.object, origin + dir * best.t, best.normal).rgb;
     }
     // Senza mesh SDF (Medium) il global SDF parte a due voxel della clipmap più
     // fine: più vicino colpirebbe la superficie da cui parte il raggio.
@@ -194,7 +195,7 @@ fn trace(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) 
         // quelle sotto la superficie si riflettono nell'emisfero della normale.
         let j = hash(index * 9781u + params.size.z * 6271u);
         let jitter = vec2(f32(j & 0xFFFFu), f32(j >> 16u)) / 65536.0;
-        dir = octahedral_decode_unorm((vec2<f32>(local.xy) + jitter) / 8.0);
+        dir = rc_square_to_sphere((vec2<f32>(local.xy) + jitter) / 8.0);
         let n = probe.normal.xyz;
         let below = dot(dir, n);
         if below < 0.0 {
@@ -203,7 +204,7 @@ fn trace(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) 
         radiance = trace_radiance(probe, dir);
         // Limite d'intensità dei raggi prima dell'accumulo (R07-09).
         let peak = max(max(radiance.r, radiance.g), radiance.b);
-        radiance *= min(1.0, 40.0 / max(peak, 1e-6));
+        radiance *= min(1.0, params.sky.w * params.values.x / max(peak, 1e-6));
     }
     textureStore(probe_radiance, vec2<i32>(group.xy * 8u + local.xy), vec4(radiance, 1.0));
     // Proiezione su SH L1: campioni uniformi sull'emisfero, peso 2π/64.

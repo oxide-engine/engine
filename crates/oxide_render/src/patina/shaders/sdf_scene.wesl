@@ -362,6 +362,9 @@ struct GlobalSdfInfo {
 @group(2) @binding(4) var<storage, read> global_grid_objects: array<u32>;
 
 const GLOBAL_GRID_CELLS: u32 = 16u;
+// Oggetti guardati per cella: con le mesh divise in pezzi le celle di Sponza ne
+// hanno ben più di 24, e metà degli hit tornava nera.
+const GLOBAL_GRID_OBJECTS: u32 = 128u;
 
 // Radianza della surface cache a un hit del global SDF (cap. 05 §5.5): gli
 // oggetti della cella della clipmap vicini al punto (entro due voxel) si
@@ -375,25 +378,50 @@ fn shade_global_hit(clipmap: u32, p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
     let index = clipmap * GLOBAL_GRID_CELLS * GLOBAL_GRID_CELLS * GLOBAL_GRID_CELLS
         + (cell.z * GLOBAL_GRID_CELLS + cell.y) * GLOBAL_GRID_CELLS + cell.x;
     let first = global_grid_cells[index * 2u];
-    let count = min(global_grid_cells[index * 2u + 1u], 24u);
+    let count = min(global_grid_cells[index * 2u + 1u], GLOBAL_GRID_OBJECTS);
     let voxel = global_voxel_size(clipmap);
     var radiance = vec3(0.0);
     var weight = 0.0;
     for (var i = 0u; i < count; i++) {
         let object = global_grid_objects[first + i];
-        if object_distance(object, p) > 2.0 * voxel {
+        // Prima il test economico: quasi tutti gli oggetti della cella sono lontani.
+        let sphere = sdf_objects[object].sphere;
+        let offset = p - sphere.xyz;
+        let reach = sphere.w + 2.0 * voxel;
+        if dot(offset, offset) > reach * reach || object_distance(object, p) > 2.0 * voxel {
             continue;
         }
         let s = sample_surface_cache(object, p, n, voxel);
         if s.weight > 0.0 {
             radiance += s.lighting * s.weight;
             weight += s.weight;
+            // Un campione pieno basta: gli altri oggetti sono la stessa superficie.
+            if weight > 0.75 {
+                break;
+            }
         }
     }
     if weight > 0.0 {
         radiance /= weight;
     }
     return vec4(radiance, weight);
+}
+
+// Radianza della surface cache a un hit di una mesh SDF; `w` = peso (0 = niente).
+// Se l'oggetto colpito non ha un campione valido si cercano i vicini: due fogli
+// più vicini di un voxel (le pareti doppie di Sponza) si coprono a vicenda.
+fn shade_mesh_hit(object: u32, p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
+    let s = sample_surface_cache(object, p, n, 0.2);
+    if s.weight > 0.0 {
+        return vec4(s.lighting, s.weight);
+    }
+    for (var clipmap = 0u; clipmap < u32(global_info.params.y); clipmap++) {
+        let uvw = global_uvw(clipmap, p);
+        if all(uvw > vec3(0.0)) && all(uvw < vec3(1.0)) {
+            return shade_global_hit(clipmap, p, n);
+        }
+    }
+    return vec4(0.0);
 }
 
 fn global_voxel_size(clipmap: u32) -> f32 {
