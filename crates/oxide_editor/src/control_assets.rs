@@ -65,11 +65,13 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
         methods::PROJECT_OPEN => (|| {
             let path = PathBuf::from(str_param(params, "path")?);
             let game = params.get("game").and_then(Value::as_str).map(PathBuf::from);
+            check_unsaved(params, cx)?;
             crate::enter_project(&path, game, cx)?;
             Ok(Step::Done(project_status(cx)))
         })(),
         methods::PROJECT_NEW => (|| {
             let name = str_param(params, "name")?.to_owned();
+            check_unsaved(params, cx)?;
             let location = params
                 .get("location")
                 .and_then(Value::as_str)
@@ -468,6 +470,20 @@ fn screenshot(params: &Value, cx: &mut App) -> Result<Step> {
         }),
         after: None,
     })
+}
+
+/// Cambiare progetto dall'API non può chiedere niente: con modifiche non salvate
+/// (livello o asset aperti) serve `force`, altrimenti andrebbero perse in silenzio.
+fn check_unsaved(params: &Value, cx: &App) -> Result<()> {
+    if params.get("force").and_then(Value::as_bool) == Some(true) {
+        return Ok(());
+    }
+    let level = crate::session::Session::global(cx).read(cx).has_unsaved_changes();
+    let documents = crate::workspace::Workspace::try_global(cx).is_some_and(|workspace| !workspace.read(cx).dirty_documents().is_empty());
+    if level || documents {
+        bail!("the open project has unsaved changes: save them or pass force=true");
+    }
+    Ok(())
 }
 
 #[cfg(test)]
