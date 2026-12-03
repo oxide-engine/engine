@@ -115,24 +115,27 @@ impl GamePackage {
         }
     }
 
-    /// Il profilo `dist` deve stare nel `Cargo.toml` radice del workspace:
-    /// cargo ignora i profili dichiarati nei pacchetti membri.
-    pub fn check_dist_profile(&self) -> anyhow::Result<()> {
+    /// Il workspace del gioco dichiara il profilo `dist`? (Cargo ignora i
+    /// profili dei pacchetti membri, quindi conta solo il `Cargo.toml` radice.)
+    /// Se manca, [`build`] passa i valori di [`DIST_DEFAULTS`].
+    pub fn has_dist_profile(&self) -> anyhow::Result<bool> {
         let path = self.workspace_root.join("Cargo.toml");
         let text = std::fs::read_to_string(&path)?;
         let doc: toml::Table = toml::from_str(&text).with_context(|| format!("{} non valido", path.display()))?;
-        let has = doc.get("profile").and_then(|p| p.get(PROFILE)).is_some();
-        if !has {
-            bail!(
-                "manca [profile.{PROFILE}] in {}. Aggiungi per esempio:\n\n\
-                 [profile.{PROFILE}]\ninherits = \"release\"\nlto = \"thin\"\ncodegen-units = 1\npanic = \"abort\"\n",
-                path.display()
-            );
-        }
-        Ok(())
+        Ok(doc.get("profile").and_then(|p| p.get(PROFILE)).is_some())
     }
 }
 
+/// Il profilo `dist` dell'engine, per i giochi che non lo dichiarano (i progetti
+/// creati prima che il template lo avesse): stessi valori del `Cargo.toml` radice.
+const DIST_DEFAULTS: [&str; 6] = [
+    "profile.dist.inherits=\"release\"",
+    "profile.dist.lto=\"thin\"",
+    "profile.dist.codegen-units=1",
+    "profile.dist.panic=\"abort\"",
+    "profile.dist.debug=\"line-tables-only\"",
+    "profile.dist.strip=\"none\"",
+];
 /// Un messaggio del compilatore, già separato per livello e posizione.
 #[derive(Clone, Debug, Serialize)]
 pub struct Diagnostic {
@@ -173,6 +176,11 @@ pub fn build(request: &BuildRequest<'_>) -> anyhow::Result<BuildOutput> {
         .arg(&request.package.manifest_path)
         .args(["--bin", request.binary, "--profile", PROFILE, "--target", TARGET])
         .args(["--message-format", "json-diagnostic-rendered-ansi"]);
+    if !request.package.has_dist_profile()? {
+        for value in DIST_DEFAULTS {
+            cmd.args(["--config", value]);
+        }
+    }
     if !request.features.is_empty() {
         cmd.args(["--features", &request.features.join(",")]);
     }
