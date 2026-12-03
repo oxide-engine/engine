@@ -273,6 +273,7 @@ impl InstanceEditor {
             }
         }
         groups.sort();
+        let mut has_static = false;
         let mut body = div().flex().flex_col();
         for group in groups {
             body = body.child(
@@ -333,6 +334,7 @@ impl InstanceEditor {
                         },
                     }
                 };
+                has_static |= parameter.is_static;
                 let label = if parameter.is_static { format!("{name} ⚑") } else { name.clone() };
                 body = body.child(
                     div()
@@ -347,7 +349,11 @@ impl InstanceEditor {
                 );
             }
         }
-        body.child(div().p_3().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("Tick a parameter to override it. ⚑ static switch: changing it gives this instance its own shader.")))
+        body.child(div().p_3().text_xs().text_color(rgb(ui::TEXT_DIM)).child(if has_static {
+            tr("Tick a parameter to override it. Changing one marked ⚑ recompiles the material for this instance.")
+        } else {
+            tr("Tick a parameter to override it.")
+        }))
             .into_any_element()
     }
 }

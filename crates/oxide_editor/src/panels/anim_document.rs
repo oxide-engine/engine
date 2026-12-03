@@ -114,7 +114,7 @@ pub fn fill_area(area: &Entity<DockArea>, path: &str, details: Arc<dyn gpui_comp
     let skeleton = panel_handle(cx.new(|cx| AnimSkeletonPanel::new(path.to_owned(), cx)));
     let graph = panel_handle(cx.new(|cx| AnimGraphPanel::new(path.to_owned(), cx)));
     let layout = DockLayout::h_split()
-        .child(DockLayout::tabs().panel_view(clips, cx).panel_view(skeleton, cx).active_index(0), Some(px(230.)))
+        .child(DockLayout::tabs().panel_view(clips, cx).panel_view(skeleton, cx).active_index(0), Some(px(280.)))
         .child(DockLayout::tabs().panel_view(preview, cx), None)
         .child(DockLayout::tabs().panel_view(graph, cx).panel_view(details, cx).active_index(0), Some(px(420.)));
     area.update(cx, |area, cx| area.set_center(layout, window, cx));

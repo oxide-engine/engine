@@ -81,6 +81,8 @@ pub struct Level {
     compiling_since: Option<Instant>,
     watcher: Option<oxide_devloop::watch::SourceWatcher>,
     found: Option<Saved>,
+    /// Il livello aperto l'ultima volta: si riapre appena il gioco è pronto.
+    reopen: Option<PathBuf>,
 }
 
 impl Session {
@@ -136,6 +138,11 @@ impl Session {
                 .map(PathBuf::from)
                 .filter(|executable| executable.is_file() && self.game_override.is_none()),
             last_build_file: last,
+            reopen: state
+                .root()
+                .and_then(|root| std::fs::read_to_string(last_scene_file(root)).ok())
+                .map(PathBuf::from)
+                .filter(|scene| scene.is_file()),
             ..Default::default()
         };
         self.scene_path = None;
@@ -358,7 +365,11 @@ impl Session {
     /// Rimette nel livello appena partito scena, selezione e camera di prima.
     pub(super) fn restore_level(&mut self, cx: &mut Context<Self>) {
         let Some(client) = self.client.clone().filter(|_| std::mem::take(&mut self.level.restore)) else {
-            return self.scene_is_fresh();
+            self.scene_is_fresh();
+            if let Some(scene) = self.level.reopen.take() {
+                self.load_scene(scene, cx);
+            }
+            return;
         };
         // Finché la scena non è tornata non si copia quella appena creata.
         self.level.copied = Some(self.undo.changes());
@@ -397,6 +408,9 @@ impl Session {
                     Ok(None) => {
                         this.undo.clear();
                         this.scene_is_fresh();
+                        if let Some(scene) = this.level.reopen.take().or_else(|| this.scene_path.clone()) {
+                            this.load_scene(scene, cx);
+                        }
                     }
                     Err(err) => {
                         this.undo.clear();
@@ -433,6 +447,19 @@ impl Session {
 
     // ---- Copia su disco -----------------------------------------------------
 
+    /// Il livello aperto è questo file: la prossima volta si riapre.
+    pub fn scene_is_file(&mut self, path: PathBuf, cx: &App) {
+        if let Some(root) = ProjectState::global(cx).read(cx).root() {
+            let file = last_scene_file(root);
+            let written = std::fs::create_dir_all(root.join(".oxide")).and_then(|()| std::fs::write(&file, path.to_string_lossy().as_bytes()));
+            if let Err(err) = written {
+                eprintln!("cannot write {}: {err}", file.display());
+            }
+        }
+        self.level.reopen = None;
+        self.scene_path = Some(path);
+    }
+
     fn recovery_file(&self, cx: &App) -> Option<PathBuf> {
         Some(ProjectState::global(cx).read(cx).root()?.join(".oxide").join("recovery").join("scene.json"))
     }
@@ -464,9 +491,14 @@ impl Session {
             cx,
             move |client| client.recover_scene(&SceneCopy { data: saved.data }).map(|_| saved.scene_path),
             |this, scene_path, cx| {
-                this.scene_path = scene_path;
+                match scene_path {
+                    Some(path) => this.scene_is_file(path, cx),
+                    None => this.scene_path = None,
+                }
                 this.undo.touch();
                 this.scene_touched();
+                // Le entità ritrovate restano selezionate nel gioco: anche lì no.
+                this.set_selection(Vec::new(), cx);
                 this.forget_world(cx);
                 cx.notify();
             },
@@ -476,6 +508,10 @@ impl Session {
 
 fn last_build_file(project: &Path) -> PathBuf {
     project.join(".oxide").join("last_level.txt")
+}
+
+fn last_scene_file(project: &Path) -> PathBuf {
+    project.join(".oxide").join("last_scene.txt")
 }
 
 fn write_saved(file: &Path, saved: &Saved) -> Result<()> {

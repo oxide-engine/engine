@@ -214,13 +214,13 @@ impl Render for PreferencesView {
                     .child(div().h_1())
                     .child(row(
                         tr("Enable Tracy"),
-                        Some(tr("Recompiles the project with Bevy's Tracy support: connect the Tracy profiler to see every system and render phase").to_string()),
+                        Some(tr("Recompiles the project so that the Tracy profiler can connect and show every step of a frame").to_string()),
                         tracy.into_any_element(),
                     ))
                     .child(section("startup", tr("Startup")))
                     .child(row(
                         tr("Show splash screen"),
-                        Some(tr("Skip it once with --nosplash").to_string()),
+                        None,
                         splash.into_any_element(),
                     ))
                     .child(section("language", tr("Region & Language")))
@@ -236,7 +236,7 @@ impl Render for PreferencesView {
                     .border_t_1()
                     .border_color(rgb(ui::BORDER))
                     .child(ui::tool_button("preferences-reset", tr("Reset to Defaults"), false, |_, _, cx| {
-                        settings::update(cx, |settings| *settings = Settings::default())
+                        settings::update(cx, |settings| settings.reset_preferences())
                     })),
             )
     }
@@ -281,7 +281,7 @@ pub fn set_tracy(enabled: bool, cx: &mut App) {
 
 fn build_hint(cx: &App) -> String {
     match crate::session::Session::wanted_build_config(cx) {
-        (config, "project") => trf("This project uses {config} ([game] profile in oxide.toml)", &[("config", &tr(config.label()))]),
+        (config, "project") => trf("This project always uses {config}", &[("config", &tr(config.label()))]),
         _ => tr("Development is optimized and still quick to rebuild; changing it recompiles the project").to_string(),
     }
 }

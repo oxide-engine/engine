@@ -370,6 +370,8 @@ pub fn value_numbers<H: FieldHost>(
         Value::Float(x) => (vec![*x], &[""]),
         Value::Int(i) => (vec![*i as f32], &[""]),
         Value::Vec2(v) => (v.to_vec(), &["X", "Y"]),
+        // I pin di colore del materiale sono vettori: si leggono come colori.
+        Value::Vec3(v) if key.ends_with("color") || key.ends_with("emissive") => (v.to_vec(), &["R", "G", "B"]),
         Value::Vec3(v) => (v.to_vec(), &["X", "Y", "Z"]),
         Value::Vec4(v) => (v.to_vec(), &["X", "Y", "Z", "W"]),
         Value::Color(v) => (v.to_vec(), &["R", "G", "B", "A"]),
