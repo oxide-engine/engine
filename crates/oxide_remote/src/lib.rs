@@ -18,6 +18,7 @@ use serde_json::Value;
 
 pub mod editor;
 mod host_window;
+mod keyboard;
 
 pub use editor::{AssetPart, EditorOnly};
 
@@ -94,7 +95,7 @@ impl Plugin for OxideRemotePlugin {
                 holes: Vec::new(),
                 applied: None,
             })
-            .add_systems(Update, (sync_host_window, focus_on_click))
+            .add_systems(Update, (sync_host_window, keyboard::route))
             .add_plugins(editor::EditorToolsPlugin);
         }
     }
@@ -150,25 +151,6 @@ fn attach_viewport(In(params): In<Option<Value>>, host: Option<ResMut<EditorHost
     host.clip_height = attach.clip_height;
     host.holes = attach.holes;
     Ok(Value::Null)
-}
-
-/// Un click nella finestra del gioco le dà il focus della tastiera: così,
-/// per esempio, WASD con il tasto destro premuto muove la camera dell'editor
-/// anche dopo aver cliccato nell'Outliner. `NonSendMarker`: `SetFocus` va
-/// chiamata dal thread della finestra.
-fn focus_on_click(
-    mut clicks: MessageReader<bevy::input::mouse::MouseButtonInput>,
-    window: Query<&RawHandleWrapper, With<PrimaryWindow>>,
-    _main_thread: NonSendMarker,
-) {
-    if !clicks.read().any(|click| click.state.is_pressed()) {
-        return;
-    }
-    if let Ok(handle) = window.single()
-        && let Some(hwnd) = host_window::hwnd_of(handle)
-    {
-        host_window::focus(hwnd);
-    }
 }
 
 /// Tiene la finestra nativa allineata a quanto chiesto dall'editor: genitore,

@@ -172,8 +172,8 @@ pub struct Flight {
     /// Il tasto destro è stato visto premuto fisicamente in questo volo.
     physical: bool,
     mouse: MouseSource,
-    /// Posizione del cursore sullo schermo al frame prima (fisici).
-    last_cursor: Option<IVec2>,
+    /// Il cursore nascosto e senza limiti; torna com'era quando il volo finisce.
+    cursor: Option<crate::host_window::CapturedCursor>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -214,32 +214,26 @@ impl Flight {
 /// Per quanto una fonte del mouse che ha parlato zittisce quelle di riserva.
 const SOURCE_HOLD: f32 = 0.25;
 
-/// Da dove arriva il movimento del mouse: raw input, `CursorMoved`, posizione
-/// del cursore sullo schermo. Lo stesso movimento può arrivare da più fonti in
-/// frame diversi: finché una parla, le successive si ignorano.
+/// Da dove arriva il movimento del mouse quando il cursore non è preso: raw
+/// input o `CursorMoved`. Lo stesso movimento può arrivare da entrambi in frame
+/// diversi: finché il primo parla, il secondo si ignora.
 #[derive(Default)]
 struct MouseSource {
-    /// Quanto dura ancora il silenzio imposto da raw input e `CursorMoved`.
-    hold: [f32; 2],
+    /// Quanto dura ancora il silenzio imposto dal raw input.
+    hold: f32,
 }
 
 impl MouseSource {
-    fn pick(&mut self, deltas: [Vec2; 3], dt: f32) -> Vec2 {
-        for (index, delta) in deltas.into_iter().enumerate() {
-            if delta != Vec2::ZERO {
-                if let Some(hold) = self.hold.get_mut(index) {
-                    *hold = SOURCE_HOLD;
-                }
-                return delta;
-            }
-            if let Some(hold) = self.hold.get_mut(index)
-                && *hold > 0.0
-            {
-                *hold -= dt;
-                return Vec2::ZERO;
-            }
+    fn pick(&mut self, [raw, cursor]: [Vec2; 2], dt: f32) -> Vec2 {
+        if raw != Vec2::ZERO {
+            self.hold = SOURCE_HOLD;
+            return raw;
         }
-        Vec2::ZERO
+        if self.hold > 0.0 {
+            self.hold -= dt;
+            return Vec2::ZERO;
+        }
+        cursor
     }
 }
 
@@ -304,17 +298,15 @@ pub fn fly(
         crate::host_window::focus(hwnd);
     }
 
-    // Movimento del mouse: raw input, altrimenti i CursorMoved, altrimenti la
-    // posizione del cursore sullo schermo (quando la finestra non riceve
-    // nemmeno i movimenti, per esempio con la cattura presa dall'editor).
-    let screen = physical::cursor_position();
-    let screen_delta = match (flight.last_cursor, screen) {
-        // Senza il tasto fisico il cursore è di qualcun altro (messaggi della finestra).
-        (Some(last), Some(now)) if flight.physical => (now - last).as_vec2(),
-        _ => Vec2::ZERO,
+    // Il cursore si prende solo con il tasto premuto davvero: con i soli
+    // messaggi della finestra (test, controllo remoto) è di qualcun altro.
+    if flight.physical && flight.cursor.is_none() {
+        flight.cursor = hwnd.and_then(crate::host_window::CapturedCursor::take);
+    }
+    let delta = match &mut flight.cursor {
+        Some(cursor) => cursor.movement(),
+        None => flight.mouse.pick([*motion, cursor_delta], time.delta_secs()),
     };
-    flight.last_cursor = screen;
-    let delta = flight.mouse.pick([*motion, cursor_delta, screen_delta], time.delta_secs());
     camera.yaw -= delta.x * LOOK_SENSITIVITY;
     camera.pitch = (camera.pitch - delta.y * LOOK_SENSITIVITY).clamp(-1.54, 1.54);
     transform.rotation = Quat::from_euler(EulerRot::YXZ, camera.yaw, camera.pitch, 0.0);
@@ -355,7 +347,7 @@ fn release_stale_keys(keys: &mut ButtonInput<KeyCode>) {
 /// Lo stato fisico di tasti e mouse, letto dal sistema e non dagli eventi
 /// della finestra. `None` dove non si sa leggerlo.
 mod physical {
-    use bevy::prelude::{IVec2, KeyCode};
+    use bevy::prelude::KeyCode;
 
     #[cfg(windows)]
     fn down(vk: u16) -> bool {
@@ -399,19 +391,6 @@ mod physical {
             let _ = vk;
             None
         }
-    }
-
-    pub fn cursor_position() -> Option<IVec2> {
-        #[cfg(windows)]
-        {
-            use windows::Win32::Foundation::POINT;
-            use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
-            let mut point = POINT::default();
-            // SAFETY: `point` è una struttura valida da riempire.
-            unsafe { GetCursorPos(&mut point) }.ok().map(|_| IVec2::new(point.x, point.y))
-        }
-        #[cfg(not(windows))]
-        None
     }
 }
 
@@ -463,13 +442,13 @@ mod tests {
     fn the_same_mouse_movement_is_not_counted_twice() {
         let mut source = MouseSource::default();
         let step = Vec2::X;
-        assert_eq!(source.pick([step, step, step], 0.016), step);
+        assert_eq!(source.pick([step, step], 0.016), step);
         // Il cursore si muove un frame dopo il raw input: è lo stesso movimento.
-        assert_eq!(source.pick([Vec2::ZERO, step, step], 0.016), Vec2::ZERO);
-        // Il raw input tace davvero: subentra il cursore sullo schermo.
+        assert_eq!(source.pick([Vec2::ZERO, step], 0.016), Vec2::ZERO);
+        // Il raw input tace davvero: subentra il cursore.
         for _ in 0..20 {
-            source.pick([Vec2::ZERO; 3], 0.016);
+            source.pick([Vec2::ZERO; 2], 0.016);
         }
-        assert_eq!(source.pick([Vec2::ZERO, Vec2::ZERO, step], 0.016), step);
+        assert_eq!(source.pick([Vec2::ZERO, step], 0.016), step);
     }
 }
