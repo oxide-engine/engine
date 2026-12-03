@@ -89,6 +89,7 @@ thread_local! {
 
 /// Registra i costruttori dei pannelli per i layout salvati.
 pub fn register(cx: &mut App) {
+    super::anim_document::register(cx);
     register_panel(cx, PREVIEW_NAME, |_, _, cx| {
         let path = BUILDING.with(|building| building.borrow().clone()).unwrap_or_default();
         panel_handle(cx.new(|cx| AssetPreviewPanel::new(path, cx)))
@@ -102,6 +103,12 @@ pub fn register(cx: &mut App) {
 /// Riempie il dock di un documento: il layout salvato per il tipo, se c'è,
 /// altrimenti Preview a sinistra e Details a destra.
 pub fn fill_area(area: &Entity<DockArea>, path: &str, kind: AssetKind, window: &mut Window, cx: &mut App) {
+    // Macchine a stati e glTF con clip: l'editor delle animazioni.
+    if super::anim_document::handles(path, kind, cx) {
+        let details = panel_handle(cx.new(|cx| AssetDetailsPanel::new(path.to_owned(), cx)));
+        super::anim_document::fill_area(area, path, details, window, cx);
+        return;
+    }
     // I documenti della UI hanno il loro editor (Hierarchy, anteprima, proprietà).
     if kind == AssetKind::Ui {
         super::ui_editor::fill_area(area, path, window, cx);
@@ -128,6 +135,11 @@ pub fn fill_area(area: &Entity<DockArea>, path: &str, kind: AssetKind, window: &
 pub fn remember_layout(area: &Entity<DockArea>, kind: AssetKind, cx: &mut App) {
     let state = area.read(cx).dump(cx);
     if let Ok(value) = serde_json::to_value(state) {
+        // Il layout degli editor di animazione resta quello di default (e non
+        // deve finire sui glTF senza clip).
+        if super::anim_document::is_anim_layout(&value) {
+            return;
+        }
         crate::settings::update(cx, |settings| {
             settings.document_layouts.insert(project::kind_key(kind).to_owned(), value);
         });
@@ -399,7 +411,8 @@ fn preview<T: 'static>(path: &str, cx: &mut Context<T>) -> AnyElement {
         | AssetKind::Scene
         | AssetKind::Ui
         | AssetKind::UiTheme
-        | AssetKind::Locale => source_view(&source),
+        | AssetKind::Locale
+        | AssetKind::AnimGraph => source_view(&source),
         AssetKind::Font => message(tr("Font used by the game UI: themes and styles refer to it by path.")),
         AssetKind::Audio => {
             let playing = crate::audio_preview::now_playing().is_some_and(|now| now.path == record.path);

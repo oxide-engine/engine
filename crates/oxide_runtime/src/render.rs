@@ -277,7 +277,7 @@ fn follow_editor_view_mode(state: Option<Res<EditorState>>, mut active: ResMut<A
 fn patina_on_editor_camera(
     mut commands: Commands,
     game: Query<&Patina, (With<Camera3d>, Without<EditorOnly>)>,
-    editor: Query<(Entity, Option<&Patina>), (With<Camera3d>, With<EditorOnly>, Without<PatinaInternal>)>,
+    editor: Query<(Entity, Option<&Patina>), (With<Camera3d>, With<EditorOnly>, Without<PatinaInternal>, Without<RenderInternal>)>,
 ) {
     let source = game.iter().next();
     for (camera, current) in &editor {
@@ -300,7 +300,7 @@ fn patina_on_editor_camera(
 fn settings_on_editor_camera(
     mut commands: Commands,
     game: Query<(&Camera, &RenderSettings), (With<Camera3d>, Without<EditorOnly>)>,
-    editor: Query<(Entity, Option<&RenderSettings>), (With<Camera3d>, With<EditorOnly>, Without<PatinaInternal>)>,
+    editor: Query<(Entity, Option<&RenderSettings>), (With<Camera3d>, With<EditorOnly>, Without<PatinaInternal>, Without<RenderInternal>)>,
 ) {
     let source = game.iter().filter(|(camera, _)| camera.is_active).chain(game.iter()).map(|(_, s)| s).next();
     for (camera, current) in &editor {

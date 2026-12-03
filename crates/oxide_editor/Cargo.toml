@@ -20,13 +20,16 @@ kira.workspace = true
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "hdr"] }
 serde.workspace = true
 serde_json.workspace = true
-# I documenti della UI di gioco (`.oxui`) e i campi RON del UI Editor.
+# I documenti della UI di gioco (`.oxui`), i campi RON del UI Editor e le
+# bozze dei `.oxanim` dell'editor delle animazioni.
 ron = "0.12"
 anyhow.workspace = true
 ureq.workspace = true
 raw-window-handle = "0.6"
 tiny_http = "0.12"
 png = "0.17"
+# Anteprima delle animazioni: JPEG in base64 dal gioco.
+base64 = "0.22"
 windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",

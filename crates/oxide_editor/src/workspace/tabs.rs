@@ -168,6 +168,9 @@ impl TabGroupRenderer for OxideTabs {
                 match panel.panel_name(cx) {
                     crate::panels::asset_document::PREVIEW_NAME => "Preview",
                     crate::panels::asset_document::DETAILS_NAME => "Details",
+                    crate::panels::anim_document::PREVIEW_NAME => "Preview",
+                    crate::panels::anim_document::CLIPS_NAME => "Clips",
+                    crate::panels::anim_document::GRAPH_NAME => "State Machine",
                     crate::panels::ui_editor::HIERARCHY_NAME => "Hierarchy",
                     crate::panels::ui_editor::PREVIEW_NAME => "UI Preview",
                     crate::panels::ui_editor::WIDGET_NAME => "Widget",
@@ -177,6 +180,8 @@ impl TabGroupRenderer for OxideTabs {
             let icon_name = Panels::kind_of(id, cx).map(PanelKind::icon).unwrap_or_else(|| match panel.panel_name(cx) {
                 crate::panels::asset_document::PREVIEW_NAME => "visualize",
                 crate::panels::asset_document::DETAILS_NAME => "details",
+                crate::panels::anim_document::PREVIEW_NAME => "visualize",
+                crate::panels::anim_document::CLIPS_NAME | crate::panels::anim_document::GRAPH_NAME => "animation",
                 crate::panels::ui_editor::HIERARCHY_NAME => "outliner",
                 crate::panels::ui_editor::PREVIEW_NAME => "ui",
                 crate::panels::ui_editor::WIDGET_NAME => "details",
