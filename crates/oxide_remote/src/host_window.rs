@@ -139,20 +139,20 @@ pub fn place(child: isize, bounds: ViewportBounds, shown: bool) {
 
 /// Ritaglia la finestra lasciando la dimensione com'è: restano visibili le
 /// prime `clip_height` righe di pixel (sotto, l'editor disegna il cassetto
-/// dell'Output Log) tranne il rettangolo `hole` (x, y, larghezza, altezza),
-/// dove l'editor mostra un menu. Senza né l'uno né l'altro, nessun ritaglio.
-pub fn set_clip(child: isize, width: u32, height: u32, clip_height: Option<u32>, hole: Option<[i32; 4]>) {
+/// dell'Output Log) tranne i rettangoli `holes` (x, y, larghezza, altezza),
+/// dove l'editor mostra menu e avvisi. Senza né l'uno né gli altri, nessun ritaglio.
+pub fn set_clip(child: isize, width: u32, height: u32, clip_height: Option<u32>, holes: &[[i32; 4]]) {
     // SAFETY: `child` è la finestra viva di questo processo. Se `SetWindowRgn`
     // riesce, la regione passa al sistema; se fallisce va liberata qui. La
     // regione del buco è sempre nostra e si libera dopo averla sottratta.
     unsafe {
-        if clip_height.is_none() && hole.is_none() {
+        if clip_height.is_none() && holes.is_empty() {
             let _ = SetWindowRgn(hwnd(child), None, true);
             return;
         }
         let visible_height = clip_height.unwrap_or(height).min(height);
         let region = CreateRectRgn(0, 0, width.max(1) as i32, visible_height as i32);
-        if let Some([x, y, w, h]) = hole {
+        for &[x, y, w, h] in holes {
             let cut = CreateRectRgn(x, y, x + w, y + h);
             CombineRgn(Some(region), Some(region), Some(cut), RGN_DIFF);
             let _ = DeleteObject(HGDIOBJ(cut.0));

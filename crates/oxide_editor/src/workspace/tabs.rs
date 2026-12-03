@@ -293,8 +293,7 @@ impl TabGroupRenderer for OxideTabs {
                 .label("▾")
                 .ghost()
                 .compact()
-                .dropdown_menu(move |mut menu, window, cx| {
-                    crate::workspace::Workspace::note_popup_opened(window, cx);
+                .dropdown_menu(move |mut menu, _, _| {
                     for (ix, (title, icon)) in titles.iter().enumerate() {
                         let group = group.clone();
                         menu = menu.item(
