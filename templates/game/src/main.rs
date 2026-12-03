@@ -70,7 +70,7 @@ fn setup(mut commands: Commands) {
     // triplanari (niente UV).
     commands.spawn((
         Name::new("Ground"),
-        Shape::Plane { size: Vec2::splat(8.0) },
+        Shape::Plane { size: Vec2::splat(12.0) },
         GraphMaterial::new("materials/stone.oxmat"),
         Transform::default(),
     ));

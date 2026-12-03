@@ -79,6 +79,7 @@ pub struct LicenseReport {
 /// Scrive il file delle licenze e restituisce il riepilogo.
 pub fn write_third_party(game: &GamePackage, product: &str, out: &Path) -> anyhow::Result<LicenseReport> {
     let output = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+        .current_dir(&game.dir)
         .args(["metadata", "--format-version", "1", "--filter-platform", TARGET, "--manifest-path"])
         .arg(&game.manifest_path)
         .stderr(Stdio::inherit())

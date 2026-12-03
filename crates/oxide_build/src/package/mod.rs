@@ -116,7 +116,6 @@ pub fn package(options: PackageOptions) -> anyhow::Result<PackageReport> {
     let progress = options.progress.unwrap_or_else(|| Box::new(|msg: &str| eprintln!("{msg}")));
     let step = |what: &str| progress(&format!("[oxide-package] {what}"));
     let game = cargo::GamePackage::locate(&options.manifest)?;
-    game.check_dist_profile()?;
     let config = PackageConfig::load_or_default(&game.dir)?;
     let product = ProductInfo::resolve(&config.product, &game.dir, &game.name, &game.version);
     let binary = game.pick_binary(config.build.binary.as_deref())?;
