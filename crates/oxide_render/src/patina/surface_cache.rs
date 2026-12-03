@@ -15,7 +15,7 @@ use bevy::camera::{ClearColorConfig, ImageRenderTarget, RenderTarget, ScalingMod
 use bevy::core_pipeline::prepass::{DeferredPrepass, DepthPrepass};
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::image::Image;
-use bevy::platform::collections::HashMap;
+use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use bevy::render::extract_component::{ExtractComponent, ExtractComponentPlugin};
 use bevy::render::extract_resource::ExtractResource;
@@ -26,13 +26,15 @@ use super::core::atlas::{self, AtlasRect, PageAllocator};
 use super::core::cards::Card;
 use super::sdf::{MeshSdfLibrary, SdfSceneSnapshot};
 use super::settings::Patina;
+use crate::material_graph::GraphMaterialAsset;
+use crate::materials::CustomMaterial;
 
 /// Lato dell'atlas in texel: 16 × 16 pagine da 128.
 pub const ATLAS_SIZE: u32 = 2048;
 /// Card catturate al massimo per frame (camere di cattura).
 pub const CAPTURES_PER_FRAME: usize = 4;
-/// Card ricatturate per frame quando non ci sono richieste nuove (R03-20).
-const REFRESH_PER_FRAME: usize = 1;
+/// Frame fra due ricatture periodiche, quando nessuna card ne ha bisogno subito.
+const REFRESH_INTERVAL: u64 = 8;
 /// Primo layer di render delle camere di cattura.
 const CAPTURE_LAYER_BASE: usize = 24;
 
@@ -92,6 +94,7 @@ pub struct SurfaceCache {
     original_layers: HashMap<Entity, Option<RenderLayers>>,
     dirty: bool,
     revision: u64,
+    frame: u64,
     pub captured_total: u64,
     log_timer: std::time::Instant,
 }
@@ -104,6 +107,7 @@ impl Default for SurfaceCache {
             original_layers: HashMap::default(),
             dirty: false,
             revision: 0,
+            frame: 0,
             captured_total: 0,
             log_timer: std::time::Instant::now(),
         }
@@ -127,7 +131,15 @@ pub(super) fn build(app: &mut App) {
             // Prima della propagazione: la camera di cattura deve avere la
             // trasformazione giusta nel frame in cui disegna. Usa lo snapshot
             // della scena del frame prima (le istanze statiche non cambiano).
-            update_surface_cache.before(TransformSystems::Propagate),
+            (
+                recapture_edited_materials::<StandardMaterial>.run_if(resource_exists::<Messages<AssetEvent<StandardMaterial>>>),
+                recapture_edited_materials::<CustomMaterial>.run_if(resource_exists::<Messages<AssetEvent<CustomMaterial>>>),
+                recapture_edited_materials::<GraphMaterialAsset>
+                    .run_if(resource_exists::<Messages<AssetEvent<GraphMaterialAsset>>>),
+                update_surface_cache,
+            )
+                .chain()
+                .before(TransformSystems::Propagate),
         );
 }
 
@@ -185,6 +197,23 @@ fn world_axes(card: &Card, world_from_local: &Mat4) -> ([Vec3; 3], Vec3) {
     (out, extent)
 }
 
+/// Un materiale modificato o cambiato: le card delle sue entità si ricatturano subito.
+fn recapture_edited_materials<M: Material>(
+    mut events: MessageReader<AssetEvent<M>>,
+    entities: Query<(Entity, &MeshMaterial3d<M>)>,
+    swapped: Query<Entity, Changed<MeshMaterial3d<M>>>,
+    mut cache: ResMut<SurfaceCache>,
+) {
+    let edited: HashSet<AssetId<M>> =
+        events.read().filter_map(|event| if let AssetEvent::Modified { id } = event { Some(*id) } else { None }).collect();
+    let edited = entities.iter().filter(|(_, m)| !edited.is_empty() && edited.contains(&m.id())).map(|(entity, _)| entity);
+    for entity in edited.chain(&swapped) {
+        for (_, state) in cache.cards.get_mut(&entity).into_iter().flatten() {
+            state.captured_at = 0;
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn update_surface_cache(
     mut cache: ResMut<SurfaceCache>,
@@ -214,10 +243,12 @@ fn update_surface_cache(
                 && let Some((_, state)) = states.get_mut(job.card as usize)
                 && state.rect == Some(job.rect)
             {
+                // Una ricattura riscrive gli stessi texel: le card sulla GPU non
+                // cambiano, e rifare la tabella a ogni frame costava 1 ms di CPU.
+                cache.dirty |= !state.captured;
                 state.captured = true;
                 cache.captured_total += 1;
                 state.captured_at = cache.captured_total;
-                cache.dirty = true;
             }
         }
         camera.is_active = false;
@@ -297,27 +328,29 @@ fn update_surface_cache(
         jobs.push(CaptureJob { entity, card, rect, axes, ready: false, waited: 0 });
     }
 
-    // 3b. Ricattura periodica (R03-20): le camere rimaste libere rifanno le card
-    //     catturate da più tempo. Ripara anche le catture dei primi frame, quando
-    //     le pipeline della vista di cattura non sono ancora compilate.
+    // 3b. Ricattura (R03-20) della card catturata da più tempo. Costa una vista
+    //     intera di CPU, quindi ogni frame solo finché serve: le card del primo
+    //     giro (quando le pipeline di cattura non erano ancora compilate) e quelle
+    //     col materiale cambiato. Le altre ogni `REFRESH_INTERVAL` frame.
+    cache.frame = cache.frame.wrapping_add(1);
     if !free_cameras.is_empty() {
-        let mut oldest: Vec<(u64, Entity, u32, AtlasRect)> = cache
+        let mut captured = 0u64;
+        let oldest = cache
             .cards
             .iter()
-            .flat_map(|(entity, states)| {
-                states.iter().enumerate().filter_map(move |(i, (_, state))| match (state.rect, state.captured) {
-                    (Some(rect), true) => Some((state.captured_at, *entity, i as u32, rect)),
-                    _ => None,
-                })
+            .flat_map(|(entity, states)| states.iter().enumerate().map(move |(i, (_, state))| (*entity, i as u32, state)))
+            .filter(|(.., state)| state.captured)
+            .inspect(|_| captured += 1)
+            .filter_map(|(entity, card, state)| state.rect.map(|rect| (state.captured_at, entity, card, rect)))
+            .filter(|(_, entity, card, _)| {
+                !in_flight.contains(&(*entity, *card)) && !jobs.iter().any(|j| j.entity == *entity && j.card == *card)
             })
-            .filter(|(_, entity, card, _)| !in_flight.contains(&(*entity, *card)) && !jobs.iter().any(|j| j.entity == *entity && j.card == *card))
-            .collect();
-        oldest.sort_by_key(|(at, ..)| *at);
-        // Una sola ricattura per frame: è una frazione del budget, non tutto.
-        for (_, entity, card, rect) in oldest.into_iter().take(free_cameras.len().min(REFRESH_PER_FRAME)) {
-            let Some(instance) = alive.get(&entity).map(|&i| &scene.instances[i]) else { continue };
+            .min_by_key(|(at, ..)| *at);
+        if let Some((at, entity, card, rect)) = oldest
+            && (at <= captured || cache.frame % REFRESH_INTERVAL == 0)
+            && let Some(instance) = alive.get(&entity).map(|&i| &scene.instances[i])
+        {
             let (axes, _) = world_axes(&cache.cards[&entity][card as usize].0, &instance.world_from_local);
-            free_cameras.pop();
             jobs.push(CaptureJob { entity, card, rect, axes, ready: false, waited: 0 });
         }
     }
