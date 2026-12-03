@@ -103,6 +103,8 @@ impl Project {
 pub struct BuildOptions {
     pub features: Vec<String>,
     pub release: bool,
+    /// Un profilo cargo con nome (`development`); vince su `release`.
+    pub profile: Option<String>,
     /// Il binario da costruire quando il pacchetto ne ha più di uno.
     pub bin: Option<String>,
 }
@@ -148,7 +150,9 @@ pub fn build(project: &Project, options: &BuildOptions, mut on_event: impl FnMut
     {
         command.env("CARGO_BUILD_BUILD_DIR", dir);
     }
-    if options.release {
+    if let Some(profile) = &options.profile {
+        command.arg("--profile").arg(profile);
+    } else if options.release {
         command.arg("--release");
     }
     if !options.features.is_empty() {

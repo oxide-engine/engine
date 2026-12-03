@@ -128,57 +128,6 @@ pub fn serialize_entities(
     ))
 }
 
-/// Un'istantanea della scena in memoria, per il Play-In-Editor: come una scena
-/// salvata, ma senza passare dal testo, quindi con gli handle degli asset
-/// (mesh e materiali) che in un file non si possono scrivere. Senza, allo Stop
-/// tutto ciò che il gioco ha creato da un glTF (`WorldAssetRoot` di Bevy)
-/// tornerebbe senza mesh.
-pub fn snapshot(world: &mut World) -> DynamicWorld {
-    let entities = scene_entities(world);
-    let registry = world.resource::<AppTypeRegistry>().clone();
-    let registry = registry.read();
-    let mut scene = DynamicWorldBuilder::from_world(world, &registry)
-        .deny_all_resources()
-        .extract_entities(entities.into_iter())
-        .build();
-    for entity in &mut scene.entities {
-        let instance = entity.components.iter().any(|component| component.reflect_type_path() == ASSET_INSTANCE);
-        entity.components.retain(|component| {
-            let path = component.reflect_type_path();
-            if instance && path == CHILDREN {
-                return false;
-            }
-            is_authoring(path) || SNAPSHOT_ASSET_COMPONENTS.iter().any(|prefix| path.starts_with(prefix))
-        });
-    }
-    scene
-}
-
-/// Rimette la scena di un'istantanea, togliendo quella corrente.
-pub fn restore_snapshot(world: &mut World, scene: &DynamicWorld) -> Result<usize, String> {
-    for entity in scene_entities(world) {
-        if let Ok(entity) = world.get_entity_mut(entity) {
-            entity.despawn();
-        }
-    }
-    let mut entity_map = EntityHashMap::default();
-    scene.write_to_world(world, &mut entity_map).map_err(|err| err.to_string())?;
-    Ok(scene.entities.len())
-}
-
-/// I componenti con handle di asset che un'istantanea in memoria tiene.
-/// `WorldAssetRoot` no: rimesso su un'entità farebbe istanziare di nuovo il
-/// glTF, i cui pezzi sono già nell'istantanea.
-const SNAPSHOT_ASSET_COMPONENTS: &[&str] = &[
-    "bevy_mesh::components::Mesh3d",
-    "bevy_mesh::components::Mesh2d",
-    "bevy_pbr::mesh_material::MeshMaterial3d",
-    "bevy_mesh::skinning::SkinnedMesh",
-    "bevy_mesh::morph::MeshMorphWeights",
-    "bevy_light::NotShadowCaster",
-    "bevy_light::NotShadowReceiver",
-];
-
 /// Dei componenti di Bevy si salvano solo quelli che descrivono la scena.
 /// Gli altri sono stato calcolato (frustum, cascate, entità visibili,
 /// parametri di rendering della camera) o arrivano da soli come componenti

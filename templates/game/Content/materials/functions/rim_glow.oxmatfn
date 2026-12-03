@@ -1,0 +1,136 @@
+(
+    version: 1,
+    kind: Function,
+    settings: (
+        blend: Opaque,
+        shading: Lit,
+        two_sided: false,
+        opacity_mask_threshold: 0.333,
+    ),
+    nodes: [(
+        id: 3,
+        kind: "function_input",
+        pos: (-700.0, -120.0),
+        props: {
+            "default": Vec3((0.3, 0.7, 1.0)),
+            "name": Text("Color"),
+            "texture": Texture(""),
+            "type": Text("Vector 3"),
+        },
+    ), (
+        id: 4,
+        kind: "function_input",
+        pos: (-700.0, 60.0),
+        props: {
+            "default": Float(3.0),
+            "name": Text("Power"),
+            "texture": Texture(""),
+            "type": Text("Float"),
+        },
+    ), (
+        id: 5,
+        kind: "function_input",
+        pos: (-700.0, 240.0),
+        props: {
+            "default": Float(2.0),
+            "name": Text("Intensity"),
+            "texture": Texture(""),
+            "type": Text("Float"),
+        },
+    ), (
+        id: 6,
+        kind: "fresnel",
+        pos: (-420.0, 60.0),
+        inputs: {
+            "base": Float(0.0),
+        },
+    ), (
+        id: 7,
+        kind: "multiply",
+        pos: (-160.0, 140.0),
+    ), (
+        id: 8,
+        kind: "multiply",
+        pos: (80.0, -40.0),
+    ), (
+        id: 9,
+        kind: "function_output",
+        pos: (340.0, -40.0),
+        props: {
+            "name": Text("Glow"),
+        },
+    ), (
+        id: 10,
+        kind: "function_output",
+        pos: (340.0, 160.0),
+        props: {
+            "name": Text("Rim"),
+        },
+    )],
+    links: [(
+        from: (
+            node: 4,
+            pin: "out",
+        ),
+        to: (
+            node: 6,
+            pin: "exponent",
+        ),
+    ), (
+        from: (
+            node: 6,
+            pin: "out",
+        ),
+        to: (
+            node: 7,
+            pin: "a",
+        ),
+    ), (
+        from: (
+            node: 5,
+            pin: "out",
+        ),
+        to: (
+            node: 7,
+            pin: "b",
+        ),
+    ), (
+        from: (
+            node: 3,
+            pin: "out",
+        ),
+        to: (
+            node: 8,
+            pin: "a",
+        ),
+    ), (
+        from: (
+            node: 7,
+            pin: "out",
+        ),
+        to: (
+            node: 8,
+            pin: "b",
+        ),
+    ), (
+        from: (
+            node: 8,
+            pin: "out",
+        ),
+        to: (
+            node: 9,
+            pin: "value",
+        ),
+    ), (
+        from: (
+            node: 6,
+            pin: "out",
+        ),
+        to: (
+            node: 10,
+            pin: "value",
+        ),
+    )],
+    description: "Colored fresnel glow on the silhouette. Outputs the glow color and the raw rim mask.",
+    next_id: 11,
+)

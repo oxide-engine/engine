@@ -262,7 +262,8 @@ fn snapshot(
     library: Res<MeshSdfLibrary>,
     mut snapshot: ResMut<SdfSceneSnapshot>,
     cameras: Query<(), With<Patina>>,
-    instances: Query<(Entity, &Mesh3d, &GlobalTransform, &InheritedVisibility)>,
+    // Le mesh interne del renderer (anteprima dei materiali) non sono scena.
+    instances: Query<(Entity, &Mesh3d, &GlobalTransform, &InheritedVisibility), Without<crate::settings::RenderInternal>>,
 ) {
     snapshot.active = !cameras.is_empty();
     if snapshot.library_revision != library.revision {

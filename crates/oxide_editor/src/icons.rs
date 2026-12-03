@@ -25,6 +25,7 @@ const ICONS: &[(&str, &[u8])] = &[
     ("group", include_bytes!("../assets/icons/group.svg")),
     ("empty", include_bytes!("../assets/icons/empty.svg")),
     ("particles", include_bytes!("../assets/icons/particles.svg")),
+    ("animation", include_bytes!("../assets/icons/animation.svg")),
     ("ui", include_bytes!("../assets/icons/ui.svg")),
     ("font", include_bytes!("../assets/icons/font.svg")),
     ("audio", include_bytes!("../assets/icons/audio.svg")),
@@ -32,6 +33,10 @@ const ICONS: &[(&str, &[u8])] = &[
     ("probe", include_bytes!("../assets/icons/probe.svg")),
     ("fog", include_bytes!("../assets/icons/fog.svg")),
     ("render-settings", include_bytes!("../assets/icons/render-settings.svg")),
+    ("profiler", include_bytes!("../assets/icons/profiler.svg")),
+    ("material", include_bytes!("../assets/icons/material.svg")),
+    ("material-instance", include_bytes!("../assets/icons/material-instance.svg")),
+    ("material-function", include_bytes!("../assets/icons/material-function.svg")),
     // Interfaccia: pannelli, tipi di asset, toolbar, menu (icons-ui.ps1).
     ("viewport", include_bytes!("../assets/icons/viewport.svg")),
     ("outliner", include_bytes!("../assets/icons/outliner.svg")),
@@ -134,6 +139,8 @@ pub enum EntityIcon {
     Decal,
     AudioEmitter,
     Particles,
+    /// Entità con un `Animator` (personaggio animato).
+    Animated,
     /// Radice della UI di gioco.
     UiRoot,
     /// Istanza di un glTF (scena importata).
@@ -146,9 +153,11 @@ pub enum EntityIcon {
 }
 
 impl EntityIcon {
-    /// In ordine di precedenza: la prima che l'entità ha vince (una camera
-    /// con una mesh figlia resta una camera).
-    pub const DETECTED: [EntityIcon; 13] = [
+    /// In ordine di precedenza: la prima che l'entità ha vince. Prima i tipi
+    /// "principali" (camera, luci, volumi, decal, mesh), poi quelli che di
+    /// solito si aggiungono a un oggetto (suono, particelle): un cubo con un
+    /// Audio Emitter resta un cubo, con il suono come badge accanto al nome.
+    pub const DETECTED: [EntityIcon; 14] = [
         Self::Camera,
         Self::DirectionalLight,
         Self::PointLight,
@@ -157,11 +166,12 @@ impl EntityIcon {
         Self::FogVolume,
         Self::ReflectionProbe,
         Self::Decal,
-        Self::AudioEmitter,
-        Self::Particles,
         Self::UiRoot,
-        Self::Scene,
+        Self::Animated,
         Self::Mesh,
+        Self::Particles,
+        Self::AudioEmitter,
+        Self::Scene,
     ];
 
     /// Nomi brevi dei componenti che identificano il tipo: lo schema di
@@ -179,6 +189,7 @@ impl EntityIcon {
             Self::Decal => &["Decal", "ForwardDecal", "ClusteredDecal"],
             Self::AudioEmitter => &["AudioEmitter"],
             Self::Particles => &["ParticleEffect"],
+            Self::Animated => &["Animator"],
             // In Bevy 0.20 la radice di un glTF istanziato è `WorldAssetRoot`.
             Self::Scene => &["SceneRoot", "WorldAssetRoot", "ImportedScene", "AssetInstance"],
             Self::UiRoot => &["UiRoot"],
@@ -199,6 +210,7 @@ impl EntityIcon {
             Self::Decal => "decal",
             Self::AudioEmitter => "audio",
             Self::Particles => "particles",
+            Self::Animated => "animation",
             Self::UiRoot => "ui",
             Self::Scene => "scene",
             Self::Mesh => "mesh",
@@ -219,6 +231,7 @@ impl EntityIcon {
             Self::Decal => 0xd89a6a,
             Self::AudioEmitter => 0x9b6fd8,
             Self::Particles => 0xe0a03f,
+            Self::Animated => 0x4fc3a1,
             Self::UiRoot => 0x4fc1c9,
             Self::Scene => SCENE_COLOR,
             Self::Mesh => 0x6fa8dc,
@@ -239,6 +252,7 @@ impl EntityIcon {
             Self::Decal => "Decal",
             Self::AudioEmitter => "Audio Emitter",
             Self::Particles => "Particle Effect",
+            Self::Animated => "Animated Character",
             Self::UiRoot => "UI Root",
             Self::Scene => "Scene Instance",
             Self::Mesh => "Mesh",
@@ -268,6 +282,19 @@ pub fn detection_types(type_paths: impl Iterator<Item = String>) -> Vec<(EntityI
         }
     }
     out.sort_by_key(|(kind, path)| (EntityIcon::DETECTED.iter().position(|k| k == kind), path.clone()));
+    out
+}
+
+/// Gli altri tipi riconosciuti oltre a quello dell'icona, per i badge.
+pub fn extras(found: &[EntityIcon], primary: EntityIcon) -> Vec<EntityIcon> {
+    let mut out: Vec<EntityIcon> = Vec::new();
+    for kind in EntityIcon::DETECTED {
+        // Un decal ha anche componenti di mesh interni: non si contano.
+        let implied = kind == EntityIcon::Mesh && primary == EntityIcon::Decal;
+        if kind != primary && !implied && found.contains(&kind) && !out.contains(&kind) {
+            out.push(kind);
+        }
+    }
     out
 }
 
@@ -309,6 +336,10 @@ mod tests {
         );
         let kinds: Vec<EntityIcon> = types.iter().map(|(kind, _)| *kind).collect();
         assert_eq!(kinds, vec![EntityIcon::Camera, EntityIcon::PointLight, EntityIcon::Mesh]);
+        // Il cubo del template ha anche un Audio Emitter: resta una mesh, il suono è un badge.
+        let cube = [EntityIcon::AudioEmitter, EntityIcon::Mesh];
+        assert_eq!(classify(&cube, false), EntityIcon::Mesh);
+        assert_eq!(extras(&cube, EntityIcon::Mesh), vec![EntityIcon::AudioEmitter]);
         assert_eq!(classify(&[EntityIcon::Mesh, EntityIcon::Camera], false), EntityIcon::Camera);
         assert_eq!(classify(&[], true), EntityIcon::Group);
         assert_eq!(classify(&[], false), EntityIcon::Empty);

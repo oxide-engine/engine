@@ -43,6 +43,8 @@ pub struct AudioMixerPanel {
     state: Option<AudioState>,
     error: Option<String>,
     in_flight: bool,
+    /// L'ultima lettura non è arrivata: si mostra l'ultimo stato valido.
+    stale: bool,
     last: Option<Instant>,
     selected_bus: String,
     faders: HashMap<String, Fader>,
@@ -61,6 +63,7 @@ impl AudioMixerPanel {
             last: None,
             selected_bus: "Master".to_owned(),
             faders: HashMap::new(),
+            stale: false,
             meter_height: METER_HEIGHT,
         }
     }
@@ -88,11 +91,17 @@ impl AudioMixerPanel {
                 match result {
                     Ok(state) => {
                         this.state = Some(state);
+                        this.stale = false;
                         this.error = None;
                     }
+                    // Gioco lento: si tiene l'ultimo stato e si riprova; l'errore
+                    // diventa contenuto solo se non si è mai letto niente.
                     Err(err) => {
-                        this.state = None;
-                        this.error = Some(format!("{err:#}"));
+                        if this.state.is_some() {
+                            this.stale = true;
+                        } else {
+                            this.error = Some(format!("{err:#}"));
+                        }
                     }
                 }
                 cx.notify();
@@ -583,6 +592,7 @@ impl Render for AudioMixerPanel {
             .bg(rgb(ui::PANEL_BG))
             .text_color(rgb(ui::TEXT))
             .child(bounds_tracker(PanelKind::AudioMixer))
+            .when(self.stale, |this| this.child(super::stale_badge()))
             .child(div().bg(rgb(ui::HEADER_BG)).border_b_1().border_color(rgb(ui::BORDER)).child(toolbar))
             .when(!connected, |this| {
                 this.child(div().p_3().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("The game is not connected.")))
@@ -593,7 +603,7 @@ impl Render for AudioMixerPanel {
                         .p_3()
                         .text_sm()
                         .text_color(rgb(ui::TEXT_DIM))
-                        .child(self.error.clone().unwrap_or_else(|| tr("Reading the audio state…").to_string())),
+                        .child(if self.error.is_some() { tr("Waiting for the game… (retrying)").to_string() } else { tr("Reading the audio state…").to_string() }),
                 )
             })
             .when(state.is_some(), |this| {

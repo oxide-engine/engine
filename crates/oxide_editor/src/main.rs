@@ -17,12 +17,15 @@ mod audio_preview;
 mod cli;
 mod control;
 mod control_assets;
+mod control_profiler;
+mod control_material;
 mod control_ui;
 mod game_process;
 mod help;
 mod i18n;
 mod icons;
 mod log;
+mod material;
 mod panels;
 mod preferences;
 mod project;
@@ -62,6 +65,7 @@ fn main() {
         Panels::init(cx);
         workspace::OutputDrawer::init(cx);
         workspace::CommandPaletteState::init(cx);
+        material::init(cx);
         // Controllo esterno per CLI e agenti AI (`oxide editor …`): attivo
         // anche mentre si sceglie il progetto.
         control::start(cx);

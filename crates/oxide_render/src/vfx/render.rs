@@ -11,6 +11,7 @@
 //!   profondità della scena (Bevy e Facet) e le soft particles dalla depth del
 //!   prepass.
 
+use bevy::render::diagnostic::RecordDiagnostics;
 use bevy::asset::{AssetId, embedded_asset, load_embedded_asset};
 use bevy::core_pipeline::core_3d::{CORE_3D_DEPTH_FORMAT, main_transparent_pass_3d};
 use bevy::core_pipeline::prepass::ViewPrepassTextures;
@@ -486,6 +487,8 @@ fn particles_pass(
     let Some(view_binding) = view_uniforms.uniforms.binding() else { return };
     let Some(empty_group) = pipelines.empty_group.as_ref() else { return };
 
+    // Span del profiler (tempi GPU di simulazione e disegno).
+    let ctx_diagnostics = ctx.diagnostic_recorder();
     // Simulazione: una volta per frame, nella prima vista.
     if !emitters.simulated
         && let Some(simulate) = pipeline_cache.get_compute_pipeline(pipelines.simulate)
@@ -494,6 +497,8 @@ fn particles_pass(
         let mut pass = ctx
             .command_encoder()
             .begin_compute_pass(&ComputePassDescriptor { label: Some("particles_simulate"), timestamp_writes: None });
+        let diagnostics = ctx_diagnostics.as_deref();
+        let span = diagnostics.pass_span(&mut pass, "vfx_simulate");
         pass.set_pipeline(simulate);
         pass.set_bind_group(0, empty_group, &[]);
         for entity in &emitters.order {
@@ -502,6 +507,7 @@ fn particles_pass(
             pass.set_bind_group(1, group, &[]);
             pass.dispatch_workgroups(gpu.capacity.div_ceil(64), 1, 1);
         }
+        span.end(&mut pass);
     }
 
     let samples = msaa.map_or(1, |m| m.samples());
@@ -523,6 +529,8 @@ fn particles_pass(
         occlusion_query_set: None,
         multiview_mask: None,
     });
+    let diagnostics = ctx_diagnostics.as_deref();
+    let span = diagnostics.pass_span(&mut pass, "vfx_draw");
     if let Some(viewport) = camera.viewport.as_ref() {
         pass.set_camera_viewport(viewport);
     }
@@ -537,4 +545,5 @@ fn particles_pass(
         pass.set_bind_group(1, group, &[]);
         pass.draw(0..6, 0..gpu.capacity);
     }
+    span.end(&mut pass);
 }

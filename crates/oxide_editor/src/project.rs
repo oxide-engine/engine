@@ -121,7 +121,11 @@ impl OpenProject {
                     parent == folder
                 };
                 in_folder
-                    && kind.is_none_or(|kind| record.kind == kind)
+                    // Il filtro "Materials" mostra anche istanze e funzioni.
+                    && kind.is_none_or(|kind| {
+                        record.kind == kind
+                            || (kind == AssetKind::Material && matches!(record.kind, AssetKind::MaterialInstance | AssetKind::MaterialFunction))
+                    })
                     && (text.is_empty() || record.path.to_lowercase().contains(&text))
             })
             .collect();
@@ -143,9 +147,12 @@ pub fn file_name(path: &str) -> &str {
 }
 
 /// Tutti i tipi di asset, nell'ordine dei filtri.
-pub const ALL_KINDS: [AssetKind; 13] = [
+pub const ALL_KINDS: [AssetKind; 17] = [
     AssetKind::Scene,
     AssetKind::Gltf,
+    AssetKind::Material,
+    AssetKind::MaterialInstance,
+    AssetKind::MaterialFunction,
     AssetKind::Buffer,
     AssetKind::Texture,
     AssetKind::HdrTexture,
@@ -157,6 +164,7 @@ pub const ALL_KINDS: [AssetKind; 13] = [
     AssetKind::UiTheme,
     AssetKind::Locale,
     AssetKind::Font,
+    AssetKind::AnimGraph,
 ];
 
 /// Nome inglese di un tipo di asset, per l'interfaccia.
@@ -169,8 +177,12 @@ pub fn kind_label(kind: AssetKind) -> &'static str {
         AssetKind::Shader => "Shader",
         AssetKind::Audio => "Sound",
         AssetKind::AudioMixer => "Audio Mixer",
+        AssetKind::AnimGraph => "Animation State Machine",
         AssetKind::Effect => "Particle Effect",
         AssetKind::Scene => "Scene",
+        AssetKind::Material => "Material",
+        AssetKind::MaterialInstance => "Material Instance",
+        AssetKind::MaterialFunction => "Material Function",
         AssetKind::Ui => "UI",
         AssetKind::UiTheme => "UI Theme",
         AssetKind::Locale => "String Table",
@@ -188,8 +200,12 @@ pub fn kind_key(kind: AssetKind) -> &'static str {
         AssetKind::Shader => "shader",
         AssetKind::Audio => "audio",
         AssetKind::AudioMixer => "audio_mixer",
+        AssetKind::AnimGraph => "animation",
         AssetKind::Effect => "effect",
         AssetKind::Scene => "scene",
+        AssetKind::Material => "material",
+        AssetKind::MaterialInstance => "material_instance",
+        AssetKind::MaterialFunction => "material_function",
         AssetKind::Ui => "ui",
         AssetKind::UiTheme => "ui_theme",
         AssetKind::Locale => "locale",

@@ -1,0 +1,206 @@
+//! Prove con l'app di Bevy: scheletro costruito come lo costruirebbe il loader
+//! glTF (stessi `AnimationTargetId`), grafo compilato, sistemi veri.
+
+use crate::compile::{Sources, compile};
+use crate::curves::TransformFields;
+use crate::library::{AnimGraphLibrary, GraphEntry, GraphStatus};
+use crate::{AnimNotify, Animator, AnimatorRuntime, OxideAnimationPlugin};
+use bevy::animation::{AnimatedBy, AnimationClip, AnimationPlayer, AnimationTargetId};
+use bevy::gltf::{Gltf, GltfNode};
+use bevy::prelude::*;
+use bevy::time::TimeUpdateStrategy;
+use oxide_protocol::animation::*;
+use std::sync::Arc;
+use std::time::Duration;
+
+const BONES: [(&str, Option<usize>, [f32; 3]); 5] =
+    [("Armature", None, [0.0; 3]), ("root", Some(0), [0.0; 3]), ("hips", Some(1), [0.0, 1.0, 0.0]), ("spine", Some(2), [0.0, 0.3, 0.0]), ("Head", Some(3), [0.0, 0.5, 0.0])];
+
+fn path_of(index: usize) -> Vec<Name> {
+    let mut path = Vec::new();
+    let mut cursor = Some(index);
+    while let Some(i) = cursor {
+        path.push(Name::new(BONES[i].0));
+        cursor = BONES[i].1;
+    }
+    path.reverse();
+    path
+}
+
+fn target(index: usize) -> AnimationTargetId {
+    AnimationTargetId::from_names(path_of(index).iter())
+}
+
+fn def() -> AnimGraphDef {
+    let clip = |name: &str, src: &str| ClipDef { name: name.into(), source: format!("m.glb#{src}"), ..Default::default() };
+    let mut walk = clip("walk", "Walk");
+    walk.root_motion = true;
+    walk.events = vec![EventDef { time: 0.05, name: "step".into(), sound: String::new() }];
+    AnimGraphDef {
+        model: "m.glb".into(),
+        root_bone: "root".into(),
+        parameters: vec![ParamDef { name: "speed".into(), default: ParamValue::Float(0.0) }, ParamDef { name: "wave".into(), default: ParamValue::Bool(false) }],
+        clips: vec![clip("idle", "Idle"), walk, clip("wave", "Wave")],
+        layers: vec![
+            LayerDef {
+                name: "Base".into(),
+                default_state: "Move".into(),
+                states: vec![StateDef {
+                    name: "Move".into(),
+                    motion: Motion::BlendSpace1D { param: "speed".into(), points: vec![(0.0, "idle".into()), (1.0, "walk".into())] },
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            LayerDef {
+                name: "Head".into(),
+                weight_param: "wave".into(),
+                fade: 0.0,
+                mask: vec!["Head".into()],
+                default_state: "Wave".into(),
+                states: vec![StateDef { name: "Wave".into(), motion: Motion::Clip("wave".into()), ..Default::default() }],
+                ..Default::default()
+            },
+        ],
+    }
+}
+
+/// Una clip con: traslazione dell'osso radice da `root_from` a `root_to`,
+/// rotazione della schiena e (facoltativa) della testa.
+fn clip(fields: &TransformFields, root_to: Vec3, spine: Quat, head: Option<Quat>) -> AnimationClip {
+    let mut clip = AnimationClip::default();
+    clip.add_variable_curve_to_target(target(1), fields.translation_curve(vec![(0.0, Vec3::ZERO), (1.0, root_to)]).unwrap());
+    clip.add_variable_curve_to_target(target(1), fields.rotation_curve(vec![(0.0, Quat::IDENTITY), (1.0, Quat::IDENTITY)]).unwrap());
+    clip.add_variable_curve_to_target(target(2), fields.translation_curve(vec![(0.0, Vec3::Y), (1.0, Vec3::Y)]).unwrap());
+    clip.add_variable_curve_to_target(target(3), fields.rotation_curve(vec![(0.0, spine), (1.0, spine)]).unwrap());
+    let head = head.unwrap_or(Quat::IDENTITY);
+    clip.add_variable_curve_to_target(target(4), fields.rotation_curve(vec![(0.0, head), (1.0, head)]).unwrap());
+    clip
+}
+
+fn app() -> (App, Entity, Vec<Entity>) {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, AssetPlugin::default(), TransformPlugin, OxideAnimationPlugin));
+    app.init_asset::<Gltf>().init_asset::<GltfNode>();
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(100)));
+
+    // Nodi e clip, come li darebbe il loader glTF.
+    let fields = TransformFields::default();
+    let world = app.world_mut();
+    let mut node_handles: Vec<Handle<GltfNode>> = Vec::new();
+    {
+        let mut nodes = world.resource_mut::<Assets<GltfNode>>();
+        let mut ids = Vec::new();
+        for _ in BONES {
+            ids.push(nodes.reserve_handle());
+        }
+        for (i, (name, _, t)) in BONES.iter().enumerate() {
+            let children = BONES.iter().enumerate().filter(|(_, b)| b.1 == Some(i)).map(|(c, _)| ids[c].clone()).collect();
+            let node = GltfNode {
+                index: i,
+                name: (*name).to_owned(),
+                children,
+                mesh: None,
+                skin: None,
+                transform: Transform::from_translation(Vec3::from_array(*t)),
+                is_animation_root: i == 0,
+                extras: None,
+            };
+            nodes.insert(&ids[i], node).unwrap();
+        }
+        node_handles.extend(ids);
+    }
+    let clips: Vec<Handle<AnimationClip>> = {
+        let mut clips = world.resource_mut::<Assets<AnimationClip>>();
+        vec![
+            clips.add(clip(&fields, Vec3::ZERO, Quat::from_rotation_z(0.2), None)),
+            clips.add(clip(&fields, Vec3::new(0.0, 0.0, 1.0), Quat::from_rotation_z(-0.2), None)),
+            clips.add(clip(&fields, Vec3::ZERO, Quat::IDENTITY, Some(Quat::from_rotation_y(0.5)))),
+        ]
+    };
+    let gltf = Gltf {
+        scenes: Vec::new(),
+        named_scenes: Default::default(),
+        meshes: Vec::new(),
+        named_meshes: Default::default(),
+        materials: Vec::new(),
+        named_materials: Default::default(),
+        nodes: node_handles,
+        named_nodes: Default::default(),
+        skins: Vec::new(),
+        named_skins: Default::default(),
+        default_scene: None,
+        animations: clips.clone(),
+        named_animations: [("Idle".into(), clips[0].clone()), ("Walk".into(), clips[1].clone()), ("Wave".into(), clips[2].clone())].into_iter().collect(),
+        source: None,
+    };
+    let compiled = world.resource_scope(|world, mut clips: Mut<Assets<AnimationClip>>| {
+        world.resource_scope(|world, mut graphs: Mut<Assets<bevy::animation::graph::AnimationGraph>>| {
+            let nodes = world.resource::<Assets<GltfNode>>();
+            let sources = Sources { gltfs: [("m.glb".to_owned(), &gltf)].into_iter().collect(), nodes };
+            compile("test.oxanim", &def(), &sources, &mut clips, &mut graphs, 1).expect("compilazione")
+        })
+    });
+    world.resource_mut::<AnimGraphLibrary>().entries.insert(
+        "test.oxanim".into(),
+        GraphEntry { asset: None, gltfs: Vec::new(), status: GraphStatus::Ready, compiled: Some(Arc::new(compiled)), dirty: false, last_used: 0 },
+    );
+
+    // Entità: il personaggio con l'Animator e lo scheletro sotto.
+    let character = world.spawn((Animator::new("test.oxanim"), Transform::default())).id();
+    let mut bones: Vec<Entity> = Vec::new();
+    for (i, (name, parent, t)) in BONES.iter().enumerate() {
+        let parent = parent.map_or(character, |p| bones[p]);
+        let player = bones.first().copied();
+        let mut e = world.spawn((Name::new(*name), Transform::from_translation(Vec3::from_array(*t)), target(i), ChildOf(parent)));
+        if i == 0 {
+            e.insert(AnimationPlayer::default());
+        }
+        let id = e.id();
+        world.entity_mut(id).insert(AnimatedBy(player.unwrap_or(id)));
+        bones.push(id);
+    }
+    (app, character, bones)
+}
+
+fn rotation(app: &App, e: Entity) -> Quat {
+    app.world().get::<Transform>(e).unwrap().rotation
+}
+
+#[test]
+fn blend_space_root_motion_maschere_ed_eventi() {
+    let (mut app, character, bones) = app();
+    for _ in 0..4 {
+        app.update();
+    }
+    assert!(app.world().get::<AnimatorRuntime>(character).unwrap().compiled.is_some(), "collegato al grafo");
+    assert!(rotation(&app, bones[3]).angle_between(Quat::from_rotation_z(0.2)) < 1e-3, "idle sulla schiena: {:?}", rotation(&app, bones[3]));
+
+    // Cammina: la schiena segue la clip, l'osso radice resta fermo e l'entità
+    // avanza con il root motion (1 m/s).
+    app.world_mut().get_mut::<Animator>(character).unwrap().set_float("speed", 1.0);
+    let start = app.world().get::<Transform>(character).unwrap().translation;
+    let mut steps = 0;
+    // La fase del blend space è a 0,3 (idle da 1 s per tre aggiornamenti dopo
+    // il collegamento): 8 passi portano la camminata da 0,4 a 1,1,
+    // attraverso l'evento a 0,05.
+    for _ in 0..8 {
+        app.update();
+        let mut reader = app.world_mut().resource_mut::<Messages<AnimNotify>>();
+        steps += reader.drain().filter(|n| n.name == "step").count();
+    }
+    assert!(rotation(&app, bones[3]).angle_between(Quat::from_rotation_z(-0.2)) < 1e-3);
+    let root = app.world().get::<Transform>(bones[1]).unwrap().translation;
+    assert!(root.x.abs() < 1e-5 && root.z.abs() < 1e-5, "root motion tolto dalla posa: {root}");
+    let moved = app.world().get::<Transform>(character).unwrap().translation - start;
+    assert!((moved.z - 0.8).abs() < 0.06, "8 passi da 0,1 s a 1 m/s: {moved}");
+    assert_eq!(steps, 1, "un passo nel ciclo");
+
+    // Il layer della testa: solo la testa cambia.
+    app.world_mut().get_mut::<Animator>(character).unwrap().set_bool("wave", true);
+    for _ in 0..2 {
+        app.update();
+    }
+    assert!(rotation(&app, bones[4]).angle_between(Quat::from_rotation_y(0.5)) < 1e-2, "testa: {:?}", rotation(&app, bones[4]));
+    assert!(rotation(&app, bones[3]).angle_between(Quat::from_rotation_z(-0.2)) < 1e-3, "schiena fuori dalla maschera");
+}

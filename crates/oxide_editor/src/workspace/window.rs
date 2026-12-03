@@ -750,6 +750,13 @@ fn game_status(cx: &App, color: u32) -> impl IntoElement {
             (true, true) => tr("play paused"),
         };
         label = format!("{label} · {mode}");
+        // Con un gioco compilato dall'editor (non --game) si vede come.
+        if let Some(config) = state.build_config {
+            label = format!("{label} · {}", tr(config.label()));
+            if state.build_tracy {
+                label = format!("{label} · Tracy");
+            }
+        }
     }
     let mut detail = format!("{label}
 

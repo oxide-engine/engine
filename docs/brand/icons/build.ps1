@@ -1,4 +1,4 @@
-# Rigenera le icone dell'editor (Outliner, schede, Content Browser) con VectorCraft.
+﻿# Rigenera le icone dell'editor (Outliner, schede, Content Browser) con VectorCraft.
 # Stile del marchio OE: forme piene e arrotondate, svuotate con i Pathfinder, un colore solo
 # (l'editor le colora da sé: lo SVG fa da maschera). Tela 64x64.
 #
@@ -146,8 +146,40 @@ function Icon-render-settings {
     Minus @($g, $hole[0]) | Out-Null
 }
 
+function Icon-material {
+    # Una sfera di materiale: disco con il riflesso scavato e l'ombra a falce in basso.
+    $ball = Shapes @((Circ 32 32 26))
+    $shine = Shapes @((Ell 15 13 17 11))
+    $b = Minus @($ball[0], $shine[0])
+    $rim = Shapes @((Circ 32 32 26)); $rimCut = Shapes @((Circ 27 26 24))
+    $crescent = Minus @($rim[0], $rimCut[0])
+    $gap = Shapes @((Circ 28.5 27.5 24.5)); $gapCut = Shapes @((Circ 27 26 24))
+    $slit = Minus @($gap[0], $gapCut[0])
+    $body = Minus @($b, $slit)
+    Unite @($body, $crescent) | Out-Null
+}
+function Icon-material-instance {
+    # Due sfere: quella davanti è l'istanza, staccata dal genitore da una fessura.
+    $parent = Shapes @((Circ 25 25 20))
+    $gap = Shapes @((Circ 43 43 18))
+    $p = Minus @($parent[0], $gap[0])
+    $child = Shapes @((Circ 43 43 14))
+    $shine = Shapes @((Ell 35 35 9 6))
+    $c = Minus @($child[0], $shine[0])
+    Unite @($p, $c) | Out-Null
+}
+function Icon-material-function {
+    # Un nodo del grafo con dentro una sfera: cornice, due pin, il materiale al centro.
+    $frame = Shapes @((Box 8 10 48 44 9))
+    $hole = Shapes @((Box 14 16 36 32 4))
+    $f = Minus @($frame[0], $hole[0])
+    $parts = Shapes @((Circ 32 32 10), (Circ 8 32 6), (Circ 56 32 6))
+    Unite (@($f) + $parts) | Out-Null
+}
+
 $icons = 'camera', 'light-point', 'light-directional', 'light-spot', 'mesh', 'scene', 'group', 'empty',
-'particles', 'audio', 'decal', 'probe', 'fog', 'render-settings'
+'particles', 'audio', 'decal', 'probe', 'fog', 'render-settings',
+'material', 'material-instance', 'material-function'
 . "$here\icons-ui.ps1"
 $icons += $UiIcons
 # Con -Only si rigenerano solo le icone indicate.
