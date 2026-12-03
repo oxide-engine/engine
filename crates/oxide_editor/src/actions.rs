@@ -239,8 +239,16 @@ pub fn apply_keybindings(cx: &mut App) {
 
 /// Le scorciatoie senza Ctrl, Alt o Cmd (W/E/R, Canc, F2…) valgono solo
 /// fuori dai campi di testo, altrimenti ruberebbero i tasti a chi scrive.
+/// I tasti funzione non scrivono niente: F8 torna al gioco da ovunque. F2
+/// resta fuori, rinominerebbe qualcosa mentre si sta già scrivendo un nome.
 fn binding_context(key: &str) -> Option<&'static str> {
-    let plain = key.split(' ').all(|chord| !["ctrl-", "alt-", "cmd-"].iter().any(|modifier| chord.contains(modifier)));
+    let function_key = |chord: &str| {
+        let name = chord.rsplit('-').next().unwrap_or(chord);
+        name != "f2" && name.strip_prefix('f').is_some_and(|number| number.parse::<u8>().is_ok())
+    };
+    let plain = key
+        .split(' ')
+        .all(|chord| !function_key(chord) && !["ctrl-", "alt-", "cmd-"].iter().any(|modifier| chord.contains(modifier)));
     plain.then_some("!Input")
 }
 
