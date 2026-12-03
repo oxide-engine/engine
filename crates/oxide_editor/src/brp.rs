@@ -123,6 +123,19 @@ impl BrpClient {
         self.call_typed(methods::SCENE_SAVE, ScenePath { path: path.to_owned() })
     }
 
+    pub fn copy_scene(&self) -> Result<editing::SceneCopy> {
+        self.call_typed(editing::methods::SCENE_COPY, Value::Null)
+    }
+
+    pub fn recover_scene(&self, copy: &editing::SceneCopy) -> Result<editing::SceneRecovered> {
+        self.call_typed(editing::methods::SCENE_RECOVER, copy)
+    }
+
+    pub fn set_editor_camera(&self, pose: &editing::CameraPose) -> Result<()> {
+        self.call(editing::methods::VIEW_CAMERA, Some(serde_json::to_value(pose)?))?;
+        Ok(())
+    }
+
     pub fn load_scene(&self, path: &str) -> Result<SceneLoaded> {
         self.call_typed(methods::SCENE_LOAD, ScenePath { path: path.to_owned() })
     }
@@ -279,9 +292,8 @@ impl BrpClient {
         Ok(())
     }
 
-    pub fn play_stop(&self) -> Result<()> {
-        self.call(editing::methods::PLAY_STOP, None)?;
-        Ok(())
+    pub fn play_stop(&self) -> Result<editing::SceneRecovered> {
+        Ok(serde_json::from_value(self.call(editing::methods::PLAY_STOP, None)?)?)
     }
 
     pub fn play_view(&self, view: editing::PlayView) -> Result<editing::PlayView> {

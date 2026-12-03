@@ -43,7 +43,8 @@ pub mod visualization;
 /// - 11: materiali a grafo ([`material`]): stato, grafo dal vivo, anteprima
 ///   renderizzata dal gioco, assegnazione a una mesh.
 /// - 12: `oxide.view.set_show` (griglia e gizmo); `EditorPoll::keystrokes`.
-pub const PROTOCOL_VERSION: u32 = 12;
+/// - 13: `oxide.scene.copy`/`recover`, `oxide.view.camera`; camera nel poll.
+pub const PROTOCOL_VERSION: u32 = 13;
 
 /// Porta BRP (HTTP su localhost) usata quando l'editor non ne indica una.
 pub const DEFAULT_BRP_PORT: u16 = 15702;
@@ -212,6 +213,12 @@ pub struct EditorPoll {
     /// quindi l'editor non li riceve da sé.
     #[serde(default)]
     pub keystrokes: Vec<String>,
+    /// Dov'è la camera dell'editor: ci torna se il gioco riparte.
+    #[serde(default)]
+    pub camera: Option<editing::CameraPose>,
+    /// Gli shader di ciò che si vede sono compilati (o ci mettono troppo).
+    #[serde(default)]
+    pub ready: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

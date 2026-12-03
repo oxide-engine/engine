@@ -424,7 +424,7 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
             done(json!({ "gizmo_mode": gizmo_name(mode) }))
         }
         methods::RESTART_GAME => {
-            session.update(cx, |session, cx| session.restart(cx));
+            session.update(cx, |session, cx| session.compile(cx));
             done(json!("restarting"))
         }
         methods::BRP => {
@@ -804,7 +804,7 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                 if crate::settings::Settings::global(cx).game_build != config {
                     crate::settings::update(cx, |settings| settings.game_build = config);
                     if Session::wanted_build_config(cx).1 == "preferences" {
-                        Session::global(cx).update(cx, |session, cx| session.restart(cx));
+                        Session::global(cx).update(cx, |session, cx| session.compile(cx));
                     }
                 }
             }

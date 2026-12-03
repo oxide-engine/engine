@@ -24,6 +24,7 @@ actions!(
         SaveSceneAs,
         ResetLayout,
         RestartGame,
+        ReloadLevel,
         TogglePlay,
         Stop,
         ToggleEject,
@@ -136,7 +137,8 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("play.stop", "Stop", "Play", Some("shift-escape"), Stop),
     command!("play.eject", "Eject / Possess", "Play", Some("f8"), ToggleEject),
     command!("play.release_mouse", "Release Mouse", "Play", Some("shift-f1"), ReleaseMouse),
-    command!("game.restart", "Restart Game", "Play", None, RestartGame),
+    command!("game.restart", "Compile", "Build", Some("ctrl-alt-f11"), RestartGame),
+    command!("game.reload", "Reload Level", "Build", None, ReloadLevel),
     command!("viewport.translate", "Gizmo: Move", "Viewport", Some("w"), GizmoTranslate),
     command!("viewport.rotate", "Gizmo: Rotate", "Viewport", Some("e"), GizmoRotate),
     command!("viewport.scale", "Gizmo: Scale", "Viewport", Some("r"), GizmoScale),
@@ -258,7 +260,8 @@ pub fn init(cx: &mut App) {
     let session = |cx: &mut App| Session::global(cx);
     cx.on_action(move |_: &Undo, cx| session(cx).update(cx, |session, cx| session.undo(cx)));
     cx.on_action(move |_: &Redo, cx| session(cx).update(cx, |session, cx| session.redo(cx)));
-    cx.on_action(move |_: &RestartGame, cx| session(cx).update(cx, |session, cx| session.restart(cx)));
+    cx.on_action(move |_: &ReloadLevel, cx| session(cx).update(cx, |session, cx| session.reload_level(cx)));
+    cx.on_action(move |_: &RestartGame, cx| session(cx).update(cx, |session, cx| session.compile(cx)));
     cx.on_action(move |_: &TogglePlay, cx| {
         session(cx).update(cx, |session, cx| {
             if session.playing {
