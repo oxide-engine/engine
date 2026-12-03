@@ -53,11 +53,11 @@ pub struct SourceMesh {
 pub enum SourceError {
     #[error("the index count ({0}) is not a multiple of 3")]
     NotTriangles(usize),
-    #[error("indice {index} fuori dai {vertices} vertici")]
+    #[error("index {index} is outside the {vertices} vertices")]
     IndexOutOfRange { index: u32, vertices: usize },
-    #[error("{attribute}: {found} valori per {expected} vertici")]
+    #[error("{attribute}: {found} values for {expected} vertices")]
     AttributeCount { attribute: &'static str, found: usize, expected: usize },
-    #[error("mesh vuota")]
+    #[error("empty mesh")]
     Empty,
 }
 

@@ -391,7 +391,9 @@ impl Render for ViewportPanel {
                     .flex_1()
                     .min_h(px(0.))
                     // Durante il Play il viewport ha un bordo colorato, come in Unreal.
-                    .when(playing, |this| this.bg(rgb(border)))
+                    .when(playing, |this| {
+                        this.child(div().absolute().top_0().left_0().size_full().border_3().border_color(rgb(border)))
+                    })
                     .flex()
                     .items_center()
                     .justify_center()

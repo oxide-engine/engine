@@ -11,10 +11,11 @@ use crate::i18n::{tr, trf};
 use crate::settings::{self, RecentProject, Settings};
 use crate::ui;
 use crate::workspace::titlebar;
+use crate::workspace::unsaved::{Leaving, confirm_leaving};
 use anyhow::{Context as _, Result, bail};
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, Global, IntoElement, PathPromptOptions, Render,
-    SharedString, Subscription, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, div, prelude::*,
+    SharedString, Subscription, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions, div, prelude::*,
     px, rgb, size,
 };
 use gpui_component::Root;
@@ -110,6 +111,15 @@ pub fn create_project(location: &Path, name: &str) -> Result<PathBuf> {
     Ok(project.root)
 }
 
+fn enter(path: &Path, browser: &WeakEntity<ProjectBrowser>, cx: &mut App) {
+    if let Err(err) = crate::enter_project(path, None, cx) {
+        let _ = browser.update(cx, |this, cx| {
+            this.error = Some(format!("{err:#}"));
+            cx.notify();
+        });
+    }
+}
+
 struct ProjectBrowser {
     name: Option<(Entity<InputState>, Subscription)>,
     location: Option<(Entity<InputState>, Subscription)>,
@@ -155,6 +165,16 @@ impl ProjectBrowser {
         if self.busy.is_some() {
             return;
         }
+        // Prima si chiede delle modifiche del progetto aperto: con Cancel non
+        // resta un progetto nuovo a metà.
+        let this = cx.weak_entity();
+        let create = move |cx: &mut App| {
+            let _ = this.update(cx, |this, cx| this.create_now(cx));
+        };
+        confirm_leaving(Leaving::Project, create, cx);
+    }
+
+    fn create_now(&mut self, cx: &mut Context<Self>) {
         let (name, location) = self.values(cx);
         self.error = None;
         self.busy = Some(trf("Creating {name}…", &[("name", &name)]));
@@ -165,7 +185,8 @@ impl ProjectBrowser {
                 this.busy = None;
                 match created {
                     Ok(root) => {
-                        this.enter(root, cx);
+                        let this = cx.weak_entity();
+                        cx.defer(move |cx| enter(&root, &this, cx));
                     }
                     Err(err) => this.error = Some(format!("{err:#}")),
                 }
@@ -179,15 +200,7 @@ impl ProjectBrowser {
     /// quello aperto.
     fn enter(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let this = cx.weak_entity();
-        let enter = move |cx: &mut App| {
-            if let Err(err) = crate::enter_project(&path, None, cx) {
-                let _ = this.update(cx, |this, cx| {
-                    this.error = Some(format!("{err:#}"));
-                    cx.notify();
-                });
-            }
-        };
-        crate::workspace::unsaved::confirm_leaving(crate::workspace::unsaved::Leaving::Project, enter, cx);
+        confirm_leaving(Leaving::Project, move |cx| enter(&path, &this, cx), cx);
     }
 
     fn open_from_disk(&mut self, cx: &mut Context<Self>) {
@@ -271,7 +284,7 @@ impl ProjectBrowser {
                             .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(if exists {
                                 trf("Last opened {when}", &[("when", &ago(project.opened))])
                             } else {
-                                tr("Missing: oxide.toml not found").to_string()
+                                tr("Missing: the project folder was moved or deleted").to_string()
                             })),
                     )
                     .child(ui::tool_button(("recent-forget", index), tr("Remove from list"), false, move |_, _, cx| {

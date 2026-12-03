@@ -538,6 +538,9 @@ impl DetailsPanel {
     }
 }
 
+/// La sezione dei valori calcolati, in `DetailsPanel::collapsed` quando è aperta.
+const ADVANCED: &str = "advanced";
+
 /// Componenti calcolati da Bevy: si mostrano chiusi e in sola lettura,
 /// come le proprietà avanzate di Unreal.
 const DERIVED: &[&str] = &[
@@ -700,19 +703,50 @@ impl Render for DetailsPanel {
                         .and_then(|(_, value)| value.get("material").and_then(Value::as_str).map(str::to_owned));
                     body = body.child(material_row(entity, current));
                 }
+                // Ciò che calcola il motore sta in fondo, chiuso, come le
+                // proprietà avanzate di Unreal.
+                let (derived, values): (Vec<_>, Vec<_>) = values.into_iter().partition(|(name, _)| DERIVED.contains(&name.as_str()));
                 for (component, value) in values {
                     body = body.child(self.render_component(entity, &component, &value, &schema, window, cx));
                 }
-                if !components.unreadable.is_empty() {
-                    let names: Vec<&str> = components.unreadable.iter().map(|(name, _)| short(name)).collect();
-                    body = body.child(
-                        div()
-                            .px_2()
-                            .py_2()
-                            .text_xs()
-                            .text_color(rgb(ui::TEXT_DIM))
-                            .child(trf("Not readable over BRP: {names}", &[("names", &names.join(", "))])),
-                    );
+                let open = self.collapsed.contains(ADVANCED);
+                body = body.child(
+                    div()
+                        .id("details-advanced")
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .px_2()
+                        .h(px(24.))
+                        .border_t_1()
+                        .border_color(rgb(ui::BORDER))
+                        .cursor_pointer()
+                        .text_sm()
+                        .text_color(rgb(ui::TEXT_DIM))
+                        .child(div().text_xs().child(if open { "▼" } else { "▶" }))
+                        .child(tr("Advanced"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if !this.collapsed.remove(ADVANCED) {
+                                this.collapsed.insert(ADVANCED.to_owned());
+                            }
+                            cx.notify();
+                        })),
+                );
+                if open {
+                    for (component, value) in derived {
+                        body = body.child(self.render_component(entity, &component, &value, &schema, window, cx));
+                    }
+                    if !components.unreadable.is_empty() {
+                        let names: Vec<&str> = components.unreadable.iter().map(|(name, _)| short(name)).collect();
+                        body = body.child(
+                            div()
+                                .px_2()
+                                .py_2()
+                                .text_xs()
+                                .text_color(rgb(ui::TEXT_DIM))
+                                .child(trf("Not editable here: {names}", &[("names", &names.join(", "))])),
+                        );
+                    }
                 }
             }
         }
@@ -810,11 +844,7 @@ impl DetailsPanel {
         let derived = DERIVED.contains(&component);
         // `collapsed` contiene le sezioni il cui stato è stato invertito a mano.
         let collapsed = derived != self.collapsed.contains(component);
-        let title = if derived {
-            trf("{name} (computed)", &[("name", &short(component))])
-        } else {
-            short(component).to_owned()
-        };
+        let title = short(component).to_owned();
         let toggle_key = component.to_owned();
         // Name e Transform restano: senza, l'entità sparirebbe dall'Outliner.
         let removable = !derived && component != brp::NAME && component != brp::TRANSFORM;

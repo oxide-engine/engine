@@ -315,4 +315,24 @@ mod tests {
         assert!(text.contains("props/sedia.gltf"));
         assert!(!text.contains("Children"), "{text}");
     }
+
+    /// Un glTF istanziato dal codice del gioco: dopo salva e ricarica si vede ancora.
+    #[test]
+    fn meshes_from_files_survive_save_and_load() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default(), TransformPlugin));
+        app.init_asset::<Mesh>().register_asset_reflect::<Mesh>().register_type::<Mesh3d>().register_type::<Name>();
+        let world = app.world_mut();
+        let mesh = world.resource::<AssetServer>().load::<Mesh>("house.gltf#Mesh0/Primitive0");
+        world.spawn((Name::new("Wall"), Transform::default(), Mesh3d(mesh)));
+        world.spawn((Name::new("Code"), Transform::default(), Mesh3d::default()));
+        let (text, _) = crate::scene::serialize(world).unwrap();
+        crate::scene::replace_scene(world, &text).unwrap();
+        let meshes: Vec<String> = world
+            .query::<&Mesh3d>()
+            .iter(world)
+            .filter_map(|mesh| mesh.0.path().map(ToString::to_string))
+            .collect();
+        assert_eq!(meshes, ["house.gltf#Mesh0/Primitive0"], "{text}");
+    }
 }

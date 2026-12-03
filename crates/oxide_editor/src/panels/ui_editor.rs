@@ -68,7 +68,7 @@ pub fn fill_area(area: &Entity<DockArea>, path: &str, window: &mut Window, cx: &
         let widget = panel_handle(cx.new(|cx| UiWidgetPanel::new(path.to_owned(), cx)));
         let layout = DockLayout::h_split()
             .child(DockLayout::tabs().panel_view(hierarchy, cx), Some(px(280.)))
-            .child(DockLayout::tabs().panel_view(preview, cx), None)
+            .child(DockLayout::tabs().panel_view(preview, cx), Some(px(820.)))
             .child(DockLayout::tabs().panel_view(widget, cx), Some(px(400.)));
         area.update(cx, |area, cx| area.set_center(layout, window, cx));
     }

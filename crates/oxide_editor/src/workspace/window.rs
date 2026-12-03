@@ -62,7 +62,30 @@ impl EditorWindow {
             subscriptions.push(cx.observe(&Session::global(cx), |_, _, cx| cx.notify()));
             subscriptions.push(cx.observe(&Workspace::global(cx), |_, _, cx| cx.notify()));
             subscriptions.push(cx.observe(&OutputDrawer::global(cx), |_, _, cx| cx.notify()));
-            subscriptions.push(cx.observe(&super::CommandPaletteState::global(cx), |_, _, cx| cx.notify()));
+            subscriptions.push(cx.observe(&super::CommandPaletteState::global(cx), move |this, _, cx| {
+                // La palette prende il posto del menu.
+                if super::CommandPaletteState::is_open(cx) && this.open_menu.take().is_some() {
+                    Workspace::global(cx).update(cx, |this, cx| this.popup_closed(window_id, cx));
+                }
+                cx.notify();
+            }));
+            // Esc chiude il menu aperto, prima di arrivare al pannello attivo.
+            let view = cx.entity().downgrade();
+            subscriptions.push(cx.intercept_keystrokes(move |event, window, cx| {
+                if event.keystroke.key != "escape" || window.window_handle().window_id() != window_id {
+                    return;
+                }
+                let closed = view.update(cx, |this, cx| {
+                    let open = this.open_menu.is_some();
+                    if open {
+                        this.set_menu(None, window, cx);
+                    }
+                    open
+                });
+                if closed.unwrap_or(false) {
+                    cx.stop_propagation();
+                }
+            }));
         }
         window.on_window_should_close(cx, move |window, cx| {
             let workspace = Workspace::global(cx);
@@ -210,10 +233,9 @@ impl EditorWindow {
         let was_open = self.open_menu.is_some();
         self.open_menu = menu;
         let id = window.window_handle().window_id();
-        match (was_open, menu.is_some()) {
-            (false, true) => Workspace::note_popup_opened(window, cx),
-            (true, false) => Workspace::global(cx).update(cx, |this, cx| this.popup_closed(id, cx)),
-            _ => {}
+        // All'apertura il gioco si ritaglia quando il menu si è misurato.
+        if was_open && menu.is_none() {
+            Workspace::global(cx).update(cx, |this, cx| this.popup_closed(id, cx));
         }
         cx.notify();
     }
@@ -502,7 +524,11 @@ impl EditorWindow {
         let scene = state
             .scene_path
             .as_ref()
-            .map(|path| trf("Scene: {path}", &[("path", &path.display())]))
+            .map(|path| {
+                let root = crate::project::ProjectState::global(cx).read(cx).root();
+                let shown = root.and_then(|root| path.strip_prefix(root).ok()).unwrap_or(path);
+                trf("Scene: {path}", &[("path", &shown.display())])
+            })
             .unwrap_or_else(|| tr("Scene not saved").to_string());
         div()
             .flex()
