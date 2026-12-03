@@ -641,6 +641,8 @@ fn patina_composite(
             gather.reflections_view(),
         )),
     );
+    let diagnostics = ctx.diagnostic_recorder();
+    let diagnostics = diagnostics.as_deref();
     let mut pass = ctx.command_encoder().begin_render_pass(&RenderPassDescriptor {
         label: Some("patina_composite"),
         color_attachments: &[Some(target.get_color_attachment())],
@@ -649,7 +651,9 @@ fn patina_composite(
         occlusion_query_set: None,
         multiview_mask: None,
     });
+    let span = diagnostics.pass_span(&mut pass, "patina_composite");
     pass.set_pipeline(render_pipeline);
     pass.set_bind_group(0, &bind_group, &[view_offset.offset]);
     pass.draw(0..3, 0..1);
+    span.end(&mut pass);
 }

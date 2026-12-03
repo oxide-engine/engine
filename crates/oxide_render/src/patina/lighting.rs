@@ -11,6 +11,7 @@ use bevy::asset::{embedded_asset, load_embedded_asset};
 use bevy::camera::Exposure;
 use bevy::light::{DirectionalLight, GlobalAmbientLight, PointLight, SpotLight};
 use bevy::prelude::*;
+use bevy::render::diagnostic::{DiagnosticsRecorder, RecordDiagnostics};
 use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
 use bevy::render::render_resource::binding_types::{
     storage_buffer_read_only_sized, storage_buffer_sized, texture_2d, texture_storage_2d, uniform_buffer_sized,
@@ -262,6 +263,7 @@ fn light_surface_cache(
     queue: Res<RenderQueue>,
     pipeline_cache: Res<PipelineCache>,
     views: Query<&Patina>,
+    recorder: Option<Res<DiagnosticsRecorder>>,
 ) {
     let (Some(surface), Some(lights)) = (surface, lights) else { return };
     // La luce della cache è una sola per tutte le viste: conta la più alta.
@@ -359,6 +361,8 @@ fn light_surface_cache(
         )),
     );
     let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor { label: Some("patina_surface_cache_lighting") });
+    let recorder = recorder.as_deref();
+    let span = recorder.time_span(&mut encoder, "patina_surface_cache_lighting");
     for (i, (group, scene)) in [(&direct_group, scene_none), (&radiosity_group, scene_final), (&combine_group, scene_none)]
         .into_iter()
         .enumerate()
@@ -370,6 +374,7 @@ fn light_surface_cache(
         pass.set_bind_group(2, global, &[]);
         pass.dispatch_workgroups(count as u32, 1, 1);
     }
+    span.end(&mut encoder);
     queue.submit([encoder.finish()]);
 }
 
