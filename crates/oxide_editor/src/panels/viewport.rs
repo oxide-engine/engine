@@ -419,14 +419,14 @@ impl Render for ViewportPanel {
         // i menu aperti si chiudono come con un click fuori.
         if !window.is_window_active() {
             self.speed_open = false;
-            if window.context_stack().iter().any(|context| context.contains("PopupMenu")) {
-                // Fuori dall'aggiornamento del pannello: il tasto lo rilegge.
-                window.defer(cx, |window, cx| {
-                    if let Ok(escape) = gpui::Keystroke::parse("escape") {
-                        window.dispatch_keystroke(escape, cx);
-                    }
-                });
-            }
+            // A disegno finito: il tasto rilegge il pannello, e al primo disegno
+            // di una finestra GPUI non ha ancora contesti e va in panico.
+            window.defer(cx, |window, cx| {
+                let menu_open = window.context_stack().iter().any(|context| context.contains("PopupMenu"));
+                if menu_open && let Ok(escape) = gpui::Keystroke::parse("escape") {
+                    window.dispatch_keystroke(escape, cx);
+                }
+            });
         }
         // La rotellina muove anche lo slider.
         let speed = session.read(cx).camera_speed.log2();
