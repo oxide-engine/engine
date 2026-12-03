@@ -430,6 +430,7 @@ fn update_overlay(world: &mut World) {
             .spawn((
                 Name::new("Stats Overlay"),
                 EditorOnly,
+                oxide_remote::editor::ViewportOverlay,
                 Node {
                     position_type: PositionType::Absolute,
                     top: Val::Px(8.0),

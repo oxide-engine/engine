@@ -14,17 +14,21 @@
 use bevy::diagnostic::{DiagnosticsStore, EntityCountDiagnosticsPlugin, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
 use bevy::remote::{BrpResult, RemotePlugin};
-use oxide_protocol::editing::{Snap, Stats, ViewMode, methods as editing_methods};
+use oxide_protocol::editing::{ShowFlags, Snap, Stats, ViewMode, methods as editing_methods};
 use oxide_protocol::{EditorPoll, GizmoMode, PickRequest, PickResult, Selection, Simulation, TransformData, TransformEdit, methods};
 use serde_json::Value;
 
 mod camera;
 mod gizmo;
+mod keystrokes;
 mod picking;
+mod play_view;
+mod ready;
 mod view;
 
 pub use camera::EditorCamera;
 pub use gizmo::EditorGizmos;
+pub use play_view::ViewportOverlay;
 
 /// Entità dell'editor (camera, aiuti visivi): l'outliner non le mostra e le
 /// scene non le salvano.
@@ -61,9 +65,29 @@ pub struct EditorState {
     /// Play-In-Editor in corso.
     pub playing: bool,
     pub play_revision: u64,
+    /// In Play ma staccati dalla camera del gioco (F8).
+    pub ejected: bool,
+    /// In Play con il mouse libero (Shift+F1): l'input non va al gioco.
+    pub mouse_released: bool,
+    /// Dov'era la camera dell'editor prima di staccarsi: ci torna allo Stop.
+    pub camera_before_eject: Option<Transform>,
+    pub show: ShowFlags,
+    /// Scorciatoie premute nel viewport che l'editor non ha ancora letto.
+    pub keystrokes: Vec<String>,
 }
 
 impl EditorState {
+    /// Si guarda la scena dalla camera del gioco: gli strumenti dell'editor
+    /// stanno fermi.
+    pub fn viewing_game(&self) -> bool {
+        self.playing && !self.ejected
+    }
+
+    /// In Play, ma tastiera e mouse non vanno al gioco.
+    pub fn input_is_for_editor(&self) -> bool {
+        self.playing && (self.ejected || self.mouse_released)
+    }
+
     pub fn primary(&self) -> Option<Entity> {
         self.selection.last().copied()
     }
@@ -100,7 +124,7 @@ impl Plugin for EditorToolsPlugin {
             app.add_plugins(EntityCountDiagnosticsPlugin::default());
         }
         app.init_resource::<EditorState>()
-            .add_plugins((gizmo::plugin, view::plugin))
+            .add_plugins((gizmo::plugin, view::plugin, play_view::plugin, ready::plugin))
             .add_systems(Startup, pause_simulation)
             .add_systems(PostStartup, camera::spawn_editor_camera)
             .add_systems(
@@ -109,6 +133,7 @@ impl Plugin for EditorToolsPlugin {
                     camera::choose_active_camera,
                     camera::fly,
                     (gizmo::interact, picking::click_to_select).chain().after(camera::fly),
+                    keystrokes::collect.after(gizmo::interact),
                     drop_dead_selection,
                     track_world_revision,
                 ),
@@ -157,6 +182,10 @@ pub fn register_methods(remote: RemotePlugin) -> RemotePlugin {
         .with_method_main(methods::SIMULATION_SET, set_simulation)
         .with_method_main(editing_methods::GIZMO_SET_SNAP, set_snap)
         .with_method_main(editing_methods::VIEW_SET_MODE, set_view_mode)
+        .with_method_main(editing_methods::VIEW_SET_SHOW, set_show)
+        .with_method_main(editing_methods::PLAY_VIEW, play_view::set)
+        .with_method_main(editing_methods::VIEW_HINT, play_view::show_hint)
+        .with_method_main(editing_methods::VIEW_CAMERA, camera::set)
         .with_method_main(editing_methods::STATS, stats)
 }
 
@@ -201,8 +230,15 @@ fn select(In(params): In<Option<Value>>, state: Option<ResMut<EditorState>>, ent
     Ok(Value::Null)
 }
 
-fn poll(In(_): In<Option<Value>>, state: Option<ResMut<EditorState>>, time: Res<Time<Virtual>>) -> BrpResult {
+fn poll(
+    In(_): In<Option<Value>>,
+    state: Option<ResMut<EditorState>>,
+    time: Res<Time<Virtual>>,
+    camera: Query<&Transform, With<camera::EditorCamera>>,
+    ready: Option<Res<ready::Ready>>,
+) -> BrpResult {
     let mut state = editor_state(state)?;
+    let place = state.camera_before_eject.or_else(|| camera.single().ok().copied());
     let reply = EditorPoll {
         selection_revision: state.selection_revision,
         selected: state.primary().map(Entity::to_bits),
@@ -213,8 +249,16 @@ fn poll(In(_): In<Option<Value>>, state: Option<ResMut<EditorState>>, time: Res<
         selection: state.selection.iter().map(|entity| entity.to_bits()).collect(),
         playing: state.playing,
         play_revision: state.play_revision,
+        ejected: state.ejected,
+        mouse_released: state.mouse_released,
         snap: state.snap,
         view_mode: state.view_mode,
+        keystrokes: std::mem::take(&mut state.keystrokes),
+        camera: place.map(|place| oxide_protocol::editing::CameraPose {
+            translation: place.translation.to_array(),
+            rotation: place.rotation.to_array(),
+        }),
+        ready: ready.is_none_or(|ready| ready.get()),
     };
     to_json(reply)
 }
@@ -234,6 +278,12 @@ fn set_snap(In(params): In<Option<Value>>, state: Option<ResMut<EditorState>>) -
 fn set_view_mode(In(params): In<Option<Value>>, state: Option<ResMut<EditorState>>) -> BrpResult {
     let mode: ViewMode = crate::parse_params(params)?;
     editor_state(state)?.view_mode = mode;
+    Ok(Value::Null)
+}
+
+fn set_show(In(params): In<Option<Value>>, state: Option<ResMut<EditorState>>) -> BrpResult {
+    let show: ShowFlags = crate::parse_params(params)?;
+    editor_state(state)?.show = show;
     Ok(Value::Null)
 }
 

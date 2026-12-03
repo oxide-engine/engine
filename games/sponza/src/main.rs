@@ -121,7 +121,7 @@ fn setup(mut commands: Commands, mut window: Single<&mut Window, With<PrimaryWin
     window.present_mode = PresentMode::AutoNoVsync;
 
     commands.spawn((
-        Name::new("Sole"),
+        Name::new("Sun"),
         DirectionalLight { illuminance: 40_000.0, shadow_maps_enabled: true, ..default() },
         Transform::from_xyz(2.0, 20.0, 4.0).looking_at(Vec3::new(-1.0, 0.0, -1.5), Vec3::Y),
         CascadeShadowConfigBuilder { maximum_distance: 60.0, ..default() }.build(),
@@ -142,7 +142,7 @@ fn setup(mut commands: Commands, mut window: Single<&mut Window, With<PrimaryWin
         commands.entity(camera).insert(oxide_runtime::renderer::patina::Patina::default());
     }
     commands.spawn((
-        Name::new("Indicatore"),
+        Name::new("HUD"),
         Hud,
         Text::new(""),
         TextFont { font_size: FontSize::Px(18.0), ..default() },

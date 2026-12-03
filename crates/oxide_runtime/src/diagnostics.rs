@@ -144,11 +144,11 @@ fn install_panic_hook() {
             }
             if !state.hosted {
                 let detail = if written {
-                    format!("Il report è stato salvato in:\n{}", path.display())
+                    format!("The report was saved to:\n{}", path.display())
                 } else {
-                    "Non è stato possibile salvare il report.".to_owned()
+                    "The report could not be saved.".to_owned()
                 };
-                show_error(&state.title, &format!("{} si è chiuso per un errore.\n\n{detail}", state.title));
+                show_error(&state.title, &format!("{} closed because of an error.\n\n{detail}", state.title));
             }
         }
         previous(info);
@@ -166,7 +166,7 @@ fn panic_report(
     } else if let Some(s) = info.payload().downcast_ref::<String>() {
         s.clone()
     } else {
-        "(payload non testuale)".to_owned()
+        "(non-text payload)".to_owned()
     };
     let location = info
         .location()
@@ -176,18 +176,18 @@ fn panic_report(
     let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
 
     let mut out = String::new();
-    let _ = writeln!(out, "=== Crash report di {title} ===");
+    let _ = writeln!(out, "=== Crash report of {title} ===");
     let _ = writeln!(out, "Ora locale:  {}", local_timestamp());
     let _ = writeln!(out, "Eseguibile:  {exe}");
     let _ = writeln!(out, "Processo:    {}", std::process::id());
-    let _ = writeln!(out, "Thread:      {}", thread.name().unwrap_or("(senza nome)"));
+    let _ = writeln!(out, "Thread:      {}", thread.name().unwrap_or("(unnamed)"));
     let _ = writeln!(out, "Posizione:   {location}");
     let _ = writeln!(out, "Messaggio:   {message}");
     let _ = writeln!(out);
     // Il .pdb non si distribuisce, quindi sul campo std non risolve i nomi.
     // Modulo e offset invece bastano per risolverli dopo, con il .pdb
     // conservato al packaging (WinDbg: `ln OxideSandbox+0x1234`).
-    let _ = writeln!(out, "Stack (modulo+offset, da risolvere con il .pdb della stessa build):");
+    let _ = writeln!(out, "Stack (module+offset, resolve it with the .pdb of the same build):");
     for (i, frame) in raw_frames().iter().enumerate() {
         let _ = writeln!(out, "  {i:>2}: {frame}");
     }

@@ -45,14 +45,14 @@ impl Picker<'_, '_> {
 /// Click sinistro nel viewport (che non sia sul gizmo né a camera in volo):
 /// seleziona quello che c'è sotto il cursore, o niente.
 pub fn click_to_select(
-    buttons: Res<ButtonInput<MouseButton>>,
-    keys: Res<ButtonInput<KeyCode>>,
+    input: Res<super::play_view::EditorInput>,
     window: Query<&Window, With<PrimaryWindow>>,
     drag: Res<GizmoDrag>,
     mut state: ResMut<EditorState>,
     mut picker: Picker,
 ) {
-    if state.playing || !buttons.just_pressed(MouseButton::Left) || buttons.pressed(MouseButton::Right) || drag.is_active() {
+    let (buttons, keys) = (&input.buttons, &input.keys);
+    if state.viewing_game() || !buttons.just_pressed(MouseButton::Left) || buttons.pressed(MouseButton::Right) || drag.is_active() {
         return;
     }
     let Some(cursor) = window.single().ok().and_then(Window::cursor_position) else {

@@ -22,6 +22,7 @@ mod layout;
 mod palette;
 mod tabs;
 pub mod titlebar;
+pub mod unsaved;
 mod window;
 
 pub use drawer::OutputDrawer;
@@ -128,6 +129,9 @@ pub enum ViewportOverlay {
 /// verso il basso a seconda dello spazio, quindi la fascia è alta quanto la
 /// finestra.
 const ESTIMATED_MENU: (f32, f32) = (220., 560.);
+/// Altezza di una riga dei menu e larghezza del pulsante che li apre.
+const DROPDOWN_ROW: f32 = 27.;
+const DROPDOWN_BUTTON: f32 = 80.;
 
 struct GlobalWorkspace(Entity<Workspace>);
 
@@ -955,10 +959,24 @@ impl Workspace {
     /// Un menu o popup si è aperto nella finestra: la finestra di gioco si
     /// nasconde finché non si chiude.
     pub fn note_popup_opened(window: &mut Window, cx: &mut App) {
-        let id = window.window_handle().window_id();
         let mouse = window.mouse_position();
         let height = window.viewport_size().height;
         let rect = Bounds::new(point(mouse.x - px(ESTIMATED_MENU.0), px(0.)), size(px(ESTIMATED_MENU.0 + ESTIMATED_MENU.1), height));
+        Self::note_popup_at(rect, window, cx);
+    }
+
+    /// Un menu della barra del viewport, che scende dal pulsante: si sa quante
+    /// righe ha, e il gioco si copre solo lì.
+    pub fn note_dropdown(rows: usize, width: f32, window: &mut Window, cx: &mut App) {
+        let mouse = window.mouse_position();
+        let size = size(px(width + DROPDOWN_BUTTON), px(rows as f32 * DROPDOWN_ROW + 24.));
+        let right = (window.viewport_size().width - size.width).max(px(0.));
+        let rect = Bounds::new(point((mouse.x - px(DROPDOWN_BUTTON)).clamp(px(0.), right), mouse.y), size);
+        Self::note_popup_at(rect, window, cx);
+    }
+
+    fn note_popup_at(rect: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+        let id = window.window_handle().window_id();
         Self::global(cx).update(cx, |this, _| {
             this.popups.insert(id, Popup { since: Instant::now(), rect: Some(rect), measured: false });
         });
@@ -1050,7 +1068,7 @@ impl Workspace {
         }
         match layout::write_layout(&text) {
             Ok(()) => self.last_saved = Some(text),
-            Err(err) => eprintln!("salvataggio del layout fallito: {err}"),
+            Err(err) => eprintln!("cannot save the layout: {err}"),
         }
     }
 

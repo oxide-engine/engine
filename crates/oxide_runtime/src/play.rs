@@ -21,22 +21,22 @@
 //! - le entità distrutte giocando si ricreano con tutti i loro componenti (non
 //!   i pezzi di un glTF distrutto: li rispawna la sua radice).
 //!
-//! L'editor sa da `play_revision` che la scena è cambiata e svuota selezione e
-//! annulla (gli id delle entità ricreate cambiano).
+//! L'editor sa da `play_revision` che la scena è cambiata; lo Stop restituisce
+//! gli id delle entità ricreate, con cui aggiorna annulla e selezione.
 
 use crate::scene;
 use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
 use bevy::world_serialization::{DynamicEntity, DynamicWorld, DynamicWorldBuilder, WorldAssetRoot};
-use oxide_protocol::editing::methods;
+use oxide_protocol::editing::{SceneRecovered, methods};
 use oxide_remote::editor::EditorState;
 use oxide_remote::{OxideRemotePlugin, internal_error};
 use serde_json::Value;
 
-/// La scena com'era al Play.
+/// La scena com'era al Play, e cosa era selezionato.
 #[derive(Resource)]
-struct PlaySnapshot(DynamicWorld);
+struct PlaySnapshot(DynamicWorld, Vec<Entity>);
 
 pub(crate) fn register(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
     plugin
@@ -52,7 +52,8 @@ pub fn start(world: &mut World) -> Result<(), String> {
         return Err("already playing".to_owned());
     }
     let snapshot = snapshot(world);
-    world.insert_resource(PlaySnapshot(snapshot));
+    let selection = world.resource::<EditorState>().selection.clone();
+    world.insert_resource(PlaySnapshot(snapshot, selection));
     let mut state = world.resource_mut::<EditorState>();
     state.playing = true;
     state.play_revision += 1;
@@ -62,22 +63,23 @@ pub fn start(world: &mut World) -> Result<(), String> {
     Ok(())
 }
 
-pub fn stop(world: &mut World) -> Result<(), String> {
-    let Some(PlaySnapshot(snapshot)) = world.remove_resource::<PlaySnapshot>() else {
+/// Restituisce i nuovi id delle entità distrutte giocando e ricreate.
+pub fn stop(world: &mut World) -> Result<SceneRecovered, String> {
+    let Some(PlaySnapshot(snapshot, selection)) = world.remove_resource::<PlaySnapshot>() else {
         return Err("not playing".to_owned());
     };
     world.resource_mut::<Time<Virtual>>().pause();
-    let restored = restore(world, snapshot)?;
+    let (restored, entities) = restore(world, snapshot)?;
     if let Some(mut state) = world.get_resource_mut::<EditorState>() {
         state.playing = false;
         state.play_revision += 1;
-        state.select(Vec::new());
+        state.select(selection.into_iter().map(|entity| entities.iter().find(|(old, _)| *old == entity.to_bits()).map_or(entity, |(_, new)| Entity::from_bits(*new))).collect());
     }
     info!(
         "play in editor: stopped, scene restored ({} entities, {} removed, {} recreated)",
         restored.kept, restored.removed, restored.recreated
     );
-    Ok(())
+    Ok(SceneRecovered { entities })
 }
 
 fn start_method(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
@@ -86,8 +88,8 @@ fn start_method(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
 }
 
 fn stop_method(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
-    stop(world).map_err(internal_error)?;
-    Ok(Value::Null)
+    let recovered = stop(world).map_err(internal_error)?;
+    serde_json::to_value(recovered).map_err(|err| internal_error(err.to_string()))
 }
 
 /// Tutte le entità della scena con tutti i componenti riflessi.
@@ -108,7 +110,7 @@ struct Restored {
     recreated: usize,
 }
 
-fn restore(world: &mut World, snapshot: DynamicWorld) -> Result<Restored, String> {
+fn restore(world: &mut World, snapshot: DynamicWorld) -> Result<(Restored, Vec<(u64, u64)>), String> {
     let before: EntityHashSet = snapshot.entities.iter().map(|e| e.entity).collect();
     let alive = |world: &World, entity: Entity| world.get_entity(entity).is_ok();
 
@@ -125,14 +127,6 @@ fn restore(world: &mut World, snapshot: DynamicWorld) -> Result<Restored, String
     }
 
     // 2. Separa le entità rimaste da quelle distrutte giocando.
-    let parent_of = |entity: &DynamicEntity| {
-        entity.components.iter().find(|c| c.reflect_type_path() == scene::CHILD_OF).and_then(|c| {
-            c.try_downcast_ref::<ChildOf>().map(|c| c.parent()).or_else(|| {
-                // Componente dinamico: il campo 0 è il genitore.
-                c.reflect_ref().as_tuple_struct().ok()?.field(0)?.try_downcast_ref::<Entity>().copied()
-            })
-        })
-    };
     let has_root = |entity: &DynamicEntity| entity.components.iter().any(|c| c.represents::<WorldAssetRoot>());
     let mut kept = Vec::new();
     let mut dead = Vec::new();
@@ -206,12 +200,23 @@ fn restore(world: &mut World, snapshot: DynamicWorld) -> Result<Restored, String
             }
         }
     }
-    Ok(Restored { kept: kept_count, removed, recreated })
+    let renamed = map.into_iter().filter(|(old, new)| old != new).map(|(old, new)| (old.to_bits(), new.to_bits())).collect();
+    Ok((Restored { kept: kept_count, removed, recreated }, renamed))
+}
+
+/// Il genitore di un'entità serializzata.
+pub(crate) fn parent_of(entity: &DynamicEntity) -> Option<Entity> {
+    entity.components.iter().find(|c| c.reflect_type_path() == scene::CHILD_OF).and_then(|c| {
+        c.try_downcast_ref::<ChildOf>().map(|c| c.parent()).or_else(|| {
+            // Componente dinamico: il campo 0 è il genitore.
+            c.reflect_ref().as_tuple_struct().ok()?.field(0)?.try_downcast_ref::<Entity>().copied()
+        })
+    })
 }
 
 /// L'entità sta sotto una radice di scena glTF (`WorldAssetRoot`) che esisteva
 /// già al Play: è il contenuto della scena caricato dopo.
-fn inside_scene_instance(world: &World, entity: Entity, before: &EntityHashSet) -> bool {
+pub(crate) fn inside_scene_instance(world: &World, entity: Entity, before: &EntityHashSet) -> bool {
     let mut current = entity;
     while let Some(parent) = world.get::<ChildOf>(current).map(ChildOf::parent) {
         if before.contains(&parent) && world.get::<WorldAssetRoot>(parent).is_some() {
@@ -223,7 +228,7 @@ fn inside_scene_instance(world: &World, entity: Entity, before: &EntityHashSet) 
 }
 
 /// `entity` discende da una delle `roots` (gerarchia dello snapshot).
-fn below(entity: Entity, roots: &EntityHashSet, parents: &EntityHashMap<Option<Entity>>) -> bool {
+pub(crate) fn below(entity: Entity, roots: &EntityHashSet, parents: &EntityHashMap<Option<Entity>>) -> bool {
     let mut current = parents.get(&entity).copied().flatten();
     let mut steps = 0;
     while let Some(parent) = current {
@@ -240,7 +245,7 @@ fn below(entity: Entity, roots: &EntityHashSet, parents: &EntityHashMap<Option<E
 }
 
 /// Toglie da `entity` i componenti di authoring che al Play non aveva.
-fn remove_added_components(world: &mut World, entity: Entity, had: &[String], registry: &bevy::reflect::TypeRegistry) {
+pub(crate) fn remove_added_components(world: &mut World, entity: Entity, had: &[String], registry: &bevy::reflect::TypeRegistry) {
     let Ok(entity_ref) = world.get_entity(entity) else { return };
     let mut to_remove = Vec::new();
     for component in entity_ref.archetype().iter_components() {
@@ -307,7 +312,7 @@ mod tests {
         world.entity_mut(crate_).despawn();
         let bullet = world.spawn((Name::new("Bullet"), Transform::default())).id();
 
-        let restored = restore(&mut world, snapshot).unwrap();
+        let (restored, _) = restore(&mut world, snapshot).unwrap();
         assert_eq!(restored, Restored { kept: 2, removed: 1, recreated: 1 });
         let p = world.entity(player);
         assert_eq!(p.get::<Transform>().unwrap().translation, Vec3::ZERO);

@@ -5,6 +5,7 @@
 
 use crate::i18n::tr;
 use crate::session::Session;
+use crate::workspace::unsaved::{Leaving, confirm_leaving};
 use crate::workspace::{OutputDrawer, Workspace};
 use gpui::{Action, App, KeyBinding, NoAction, PathPromptOptions, actions};
 use oxide_protocol::GizmoMode;
@@ -18,13 +19,17 @@ actions!(
         Redo,
         OpenProject,
         ImportAssets,
+        PackageProject,
         OpenScene,
         SaveScene,
         SaveSceneAs,
         ResetLayout,
         RestartGame,
+        ReloadLevel,
         TogglePlay,
         Stop,
+        ToggleEject,
+        ReleaseMouse,
         OpenPreferences,
         ShowShortcuts,
         ShowAbout,
@@ -95,6 +100,7 @@ macro_rules! command {
 pub const COMMANDS: &[CommandDef] = &[
     command!("file.open_project", "Open Project…", "File", None, OpenProject),
     command!("file.import_assets", "Import All Assets", "File", None, ImportAssets),
+    command!("file.package_project", "Package Project…", "File", None, PackageProject),
     command!("file.open_scene", "Open Scene…", "File", Some("ctrl-o"), OpenScene),
     command!("file.save_scene", "Save Scene", "File", Some("ctrl-s"), SaveScene),
     command!("file.save_scene_as", "Save Scene As…", "File", None, SaveSceneAs),
@@ -130,7 +136,10 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("add.ui_root", "Add UI Root", "Add", None, AddUiRoot),
     command!("play.toggle", "Play / Pause", "Play", Some("alt-p"), TogglePlay),
     command!("play.stop", "Stop", "Play", Some("shift-escape"), Stop),
-    command!("game.restart", "Restart Game", "Play", None, RestartGame),
+    command!("play.eject", "Eject / Possess", "Play", Some("f8"), ToggleEject),
+    command!("play.release_mouse", "Release Mouse", "Play", Some("shift-f1"), ReleaseMouse),
+    command!("game.restart", "Compile", "Build", Some("ctrl-alt-f11"), RestartGame),
+    command!("game.reload", "Reload Level", "Build", None, ReloadLevel),
     command!("viewport.translate", "Gizmo: Move", "Viewport", Some("w"), GizmoTranslate),
     command!("viewport.rotate", "Gizmo: Rotate", "Viewport", Some("e"), GizmoRotate),
     command!("viewport.scale", "Gizmo: Scale", "Viewport", Some("r"), GizmoScale),
@@ -160,6 +169,29 @@ pub fn keystroke_for(command: &CommandDef, cx: &App) -> Option<String> {
         Some(key) => Some(key),
         None => command.default_key.map(str::to_owned),
     }
+}
+
+/// Testo di un tooltip: che cosa fa il pulsante e la scorciatoia in vigore.
+pub fn tip(text: &str, command: &str, cx: &App) -> String {
+    match find(command).and_then(|command| keystroke_for(command, cx)) {
+        Some(key) => format!("{text} ({})", crate::workspace::display_keystroke(&key)),
+        None => text.to_owned(),
+    }
+}
+
+/// Il comando per un tasto premuto nel viewport (la tastiera lì è del gioco).
+/// Durante il Play valgono solo i comandi di Play: il resto è del gioco.
+pub fn for_viewport_keystroke(text: &str, playing: bool, cx: &App) -> Option<&'static CommandDef> {
+    let pressed = gpui::Keystroke::parse_with_os(text, gpui::OperatingSystem::Windows).ok()?;
+    let matches = |key: &str| gpui::Keystroke::parse_with_os(key, gpui::OperatingSystem::Windows).is_ok_and(|key| key.key == pressed.key && key.modifiers == pressed.modifiers);
+    if !playing && text == "ctrl-shift-z" {
+        return find("edit.redo");
+    }
+    COMMANDS
+        .iter()
+        // I comandi del grafo dei materiali condividono i tasti con altri (Tab, F, C, P).
+        .filter(|command| command.category != "Material Graph" && (!playing || command.category == "Play"))
+        .find(|command| keystroke_for(command, cx).is_some_and(|key| matches(&key)))
 }
 
 /// Esegue un comando come se fosse stato scelto da menu.
@@ -229,7 +261,8 @@ pub fn init(cx: &mut App) {
     let session = |cx: &mut App| Session::global(cx);
     cx.on_action(move |_: &Undo, cx| session(cx).update(cx, |session, cx| session.undo(cx)));
     cx.on_action(move |_: &Redo, cx| session(cx).update(cx, |session, cx| session.redo(cx)));
-    cx.on_action(move |_: &RestartGame, cx| session(cx).update(cx, |session, cx| session.restart(cx)));
+    cx.on_action(move |_: &ReloadLevel, cx| session(cx).update(cx, |session, cx| session.reload_level(cx)));
+    cx.on_action(move |_: &RestartGame, cx| session(cx).update(cx, |session, cx| session.compile(cx)));
     cx.on_action(move |_: &TogglePlay, cx| {
         session(cx).update(cx, |session, cx| {
             if session.playing {
@@ -241,24 +274,21 @@ pub fn init(cx: &mut App) {
         })
     });
     cx.on_action(move |_: &Stop, cx| session(cx).update(cx, |session, cx| session.stop(cx)));
+    cx.on_action(move |_: &ToggleEject, cx| session(cx).update(cx, |session, cx| session.toggle_eject(cx)));
+    cx.on_action(move |_: &ReleaseMouse, cx| session(cx).update(cx, |session, cx| session.release_mouse(cx)));
     cx.on_action(|_: &ResetLayout, cx| Workspace::global(cx).update(cx, |this, cx| this.reset_layout(cx)));
     cx.on_action(|_: &Quit, cx| Workspace::global(cx).update(cx, |this, cx| this.request_quit(cx)));
-    cx.on_action(|_: &OpenScene, cx| open_scene(cx));
+    cx.on_action(|_: &OpenScene, cx| confirm_leaving(Leaving::Level, open_scene, cx));
     cx.on_action(|_: &OpenProject, cx| crate::project_browser::open(cx));
     cx.on_action(|_: &ImportAssets, cx| {
         crate::project::ProjectState::global(cx).update(cx, |state, cx| state.import_all(tr("File menu").to_string(), cx))
     });
+    cx.on_action(|_: &PackageProject, cx| crate::packaging::open(cx));
     cx.on_action(|_: &OpenPreferences, cx| crate::preferences::open(cx));
     cx.on_action(|_: &ShowShortcuts, cx| crate::help::open_shortcuts(cx));
     cx.on_action(|_: &ShowAbout, cx| crate::help::open_about(cx));
-    cx.on_action(|_: &SaveScene, cx| {
-        let path = Session::global(cx).read(cx).scene_path.clone();
-        match path {
-            Some(path) => Session::global(cx).update(cx, |session, cx| session.save_scene(path, cx)),
-            None => save_scene_as(cx),
-        }
-    });
-    cx.on_action(|_: &SaveSceneAs, cx| save_scene_as(cx));
+    cx.on_action(|_: &SaveScene, cx| save_scene(|_| {}, cx));
+    cx.on_action(|_: &SaveSceneAs, cx| save_scene_as(|_| {}, cx));
 
     cx.on_action(move |_: &Duplicate, cx| {
         session(cx).update(cx, |session, cx| {
@@ -368,14 +398,22 @@ fn open_scene(cx: &mut App) {
     .detach();
 }
 
-fn save_scene_as(cx: &mut App) {
+/// Salva il livello (la prima volta chiede dove), poi `then`.
+pub fn save_scene(then: impl FnOnce(&mut App) + 'static, cx: &mut App) {
+    match Session::global(cx).read(cx).scene_path.clone() {
+        Some(path) => Session::global(cx).update(cx, |session, cx| session.save_scene_then(path, then, cx)),
+        None => save_scene_as(then, cx),
+    }
+}
+
+fn save_scene_as(then: impl FnOnce(&mut App) + 'static, cx: &mut App) {
     let dir = scenes_dir(cx);
     let _ = std::fs::create_dir_all(&dir);
     let receiver = cx.prompt_for_new_path(&dir, Some("scene.scn.ron"));
     let session = Session::global(cx);
     cx.spawn(async move |cx| {
         if let Ok(Ok(Some(path))) = receiver.await {
-            let _ = session.update(cx, |session, cx| session.save_scene(path, cx));
+            let _ = session.update(cx, |session, cx| session.save_scene_then(path, then, cx));
         }
     })
     .detach();

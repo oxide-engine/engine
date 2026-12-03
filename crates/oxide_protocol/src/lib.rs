@@ -12,6 +12,7 @@ pub mod editing;
 pub mod editor_control;
 pub mod gameplay;
 pub mod profiler;
+pub mod shared_image;
 pub mod material;
 pub mod render;
 pub mod ui;
@@ -41,7 +42,9 @@ pub mod visualization;
 ///   stati `.oxanim`, anteprima dell'Asset Editor.
 /// - 11: materiali a grafo ([`material`]): stato, grafo dal vivo, anteprima
 ///   renderizzata dal gioco, assegnazione a una mesh.
-pub const PROTOCOL_VERSION: u32 = 11;
+/// - 12: `oxide.view.set_show` (griglia e gizmo); `EditorPoll::keystrokes`.
+/// - 13: `oxide.scene.copy`/`recover`, `oxide.view.camera`; camera nel poll.
+pub const PROTOCOL_VERSION: u32 = 13;
 
 /// Porta BRP (HTTP su localhost) usata quando l'editor non ne indica una.
 pub const DEFAULT_BRP_PORT: u16 = 15702;
@@ -195,10 +198,27 @@ pub struct EditorPoll {
     /// Cresce a ogni Play e a ogni Stop: le entità di prima non esistono più.
     #[serde(default)]
     pub play_revision: u64,
+    /// In Play ma staccati dalla camera del gioco.
+    #[serde(default)]
+    pub ejected: bool,
+    /// In Play con il mouse libero: l'input non va al gioco.
+    #[serde(default)]
+    pub mouse_released: bool,
     #[serde(default)]
     pub snap: editing::Snap,
     #[serde(default)]
     pub view_mode: editing::ViewMode,
+    /// Tasti premuti nel viewport e non usati dal gioco, nella sintassi delle
+    /// scorciatoie (`ctrl-z`, `delete`): il focus è della finestra del gioco,
+    /// quindi l'editor non li riceve da sé.
+    #[serde(default)]
+    pub keystrokes: Vec<String>,
+    /// Dov'è la camera dell'editor: ci torna se il gioco riparte.
+    #[serde(default)]
+    pub camera: Option<editing::CameraPose>,
+    /// Gli shader di ciò che si vede sono compilati (o ci mettono troppo).
+    #[serde(default)]
+    pub ready: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

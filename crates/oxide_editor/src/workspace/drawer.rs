@@ -174,6 +174,16 @@ impl OutputDrawer {
         Self::toggle(cx);
     }
 
+    /// Mostra l'Output Log, dov'è.
+    pub fn reveal(cx: &mut App) {
+        let workspace = Workspace::global(cx);
+        if workspace.read(cx).locate(PanelKind::OutputLog, cx).is_some() {
+            workspace.update(cx, |workspace, cx| workspace.show_panel(PanelKind::OutputLog, cx));
+        } else {
+            Self::global(cx).update(cx, |drawer, cx| drawer.set_open(true, cx));
+        }
+    }
+
     /// Apre o chiude il cassetto; se l'Output Log è nel layout lo mostra lì.
     pub fn toggle(cx: &mut App) {
         let drawer = Self::global(cx);
