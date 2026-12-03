@@ -20,6 +20,7 @@ actions!(
         OpenProject,
         ImportAssets,
         PackageProject,
+        NewScene,
         OpenScene,
         SaveScene,
         SaveSceneAs,
@@ -63,6 +64,7 @@ actions!(
         GizmoTranslate,
         GizmoRotate,
         GizmoScale,
+        FrameSelected,
         ViewLit,
         ViewUnlit,
         ViewWireframe,
@@ -101,6 +103,7 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("file.open_project", "Open Project…", "File", None, OpenProject),
     command!("file.import_assets", "Import All Assets", "File", None, ImportAssets),
     command!("file.package_project", "Package Project…", "File", None, PackageProject),
+    command!("file.new_scene", "New Scene", "File", Some("ctrl-n"), NewScene),
     command!("file.open_scene", "Open Scene…", "File", Some("ctrl-o"), OpenScene),
     command!("file.save_scene", "Save Scene", "File", Some("ctrl-s"), SaveScene),
     command!("file.save_scene_as", "Save Scene As…", "File", None, SaveSceneAs),
@@ -143,6 +146,7 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("viewport.translate", "Gizmo: Move", "Viewport", Some("w"), GizmoTranslate),
     command!("viewport.rotate", "Gizmo: Rotate", "Viewport", Some("e"), GizmoRotate),
     command!("viewport.scale", "Gizmo: Scale", "Viewport", Some("r"), GizmoScale),
+    command!("viewport.frame", "Frame Selected", "Viewport", Some("f"), FrameSelected),
     command!("viewport.lit", "View Mode: Lit", "Viewport", Some("alt-4"), ViewLit),
     command!("viewport.unlit", "View Mode: Unlit", "Viewport", Some("alt-3"), ViewUnlit),
     command!("viewport.wireframe", "View Mode: Wireframe", "Viewport", Some("alt-2"), ViewWireframe),
@@ -278,6 +282,11 @@ pub fn init(cx: &mut App) {
     cx.on_action(move |_: &ReleaseMouse, cx| session(cx).update(cx, |session, cx| session.release_mouse(cx)));
     cx.on_action(|_: &ResetLayout, cx| Workspace::global(cx).update(cx, |this, cx| this.reset_layout(cx)));
     cx.on_action(|_: &Quit, cx| Workspace::global(cx).update(cx, |this, cx| this.request_quit(cx)));
+    cx.on_action(|_: &NewScene, cx| {
+        let new_scene = |cx: &mut App| Session::global(cx).update(cx, |session, cx| session.new_scene(cx));
+        confirm_leaving(Leaving::Level, new_scene, cx)
+    });
+    cx.on_action(move |_: &FrameSelected, cx| session(cx).update(cx, |session, cx| session.frame_selection(cx)));
     cx.on_action(|_: &OpenScene, cx| confirm_leaving(Leaving::Level, open_scene, cx));
     cx.on_action(|_: &OpenProject, cx| crate::project_browser::open(cx));
     cx.on_action(|_: &ImportAssets, cx| {
