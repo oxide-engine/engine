@@ -186,8 +186,15 @@ fn apply_variant(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     mut selection: ResMut<Selection>,
+    roots: Query<(Entity, &Name), Without<ChildOf>>,
 ) {
     let Some(variant) = selection.pending.take() else { return };
+    // L'editor può aver ricaricato la scena: le radici sono entità nuove, o
+    // non ci sono più.
+    selection.parts.retain_mut(|part| {
+        let root = roots.get(part.root).ok().or_else(|| roots.iter().find(|(_, name)| name.as_str() == part.path));
+        root.map(|(root, _)| part.root = root).is_some()
+    });
     selection.active = variant;
     selection.since = Instant::now();
     selection.load_time = None;
@@ -207,7 +214,7 @@ fn apply_variant(
         let visibility = if wanted.contains(&part.path) { Visibility::Inherited } else { Visibility::Hidden };
         commands.entity(part.root).insert(visibility);
     }
-    info!("variante {}: {}", variant + 1, VARIANTS[variant].name);
+    info!("variant {}: {}", variant + 1, VARIANTS[variant].name);
 }
 
 fn track_loading(asset_server: Res<AssetServer>, mut selection: ResMut<Selection>) {
@@ -223,7 +230,7 @@ fn track_loading(asset_server: Res<AssetServer>, mut selection: ResMut<Selection
     if ready {
         let seconds = selection.since.elapsed().as_secs_f32();
         selection.load_time = Some(seconds);
-        info!("variante {} pronta in {seconds:.2} s", selection.active + 1);
+        info!("variant {} ready in {seconds:.2} s", selection.active + 1);
     }
 }
 

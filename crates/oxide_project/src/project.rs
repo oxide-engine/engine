@@ -200,7 +200,7 @@ impl Project {
                 return Self::open(dir);
             }
         }
-        bail!("no {PROJECT_FILE} in {} or its parent folders", start.display())
+        bail!("{} is not an Oxide project (there is no {PROJECT_FILE} in it or in the folders above)", start.display())
     }
 
     pub fn open(root: &Path) -> anyhow::Result<Self> {
