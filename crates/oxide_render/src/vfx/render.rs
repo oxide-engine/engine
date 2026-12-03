@@ -12,6 +12,7 @@
 //!   prepass.
 
 use bevy::render::diagnostic::RecordDiagnostics;
+use bevy::camera::visibility::RenderLayers;
 use bevy::asset::{AssetId, embedded_asset, load_embedded_asset};
 use bevy::core_pipeline::core_3d::{CORE_3D_DEPTH_FORMAT, main_transparent_pass_3d};
 use bevy::core_pipeline::prepass::ViewPrepassTextures;
@@ -471,6 +472,7 @@ fn particles_pass(
         &ViewUniformOffset,
         Option<&ViewPrepassTextures>,
         Option<&Msaa>,
+        Option<&RenderLayers>,
     )>,
     pipelines: Option<Res<ParticlePipelines>>,
     pipeline_cache: Res<PipelineCache>,
@@ -479,7 +481,7 @@ fn particles_pass(
     device: Res<RenderDevice>,
     mut ctx: RenderContext,
 ) {
-    let (camera, target, depth, view_offset, prepass, msaa) = view.into_inner();
+    let (camera, target, depth, view_offset, prepass, msaa, layers) = view.into_inner();
     let Some(pipelines) = pipelines else { return };
     if emitters.order.is_empty() {
         return;
@@ -510,6 +512,11 @@ fn particles_pass(
         span.end(&mut pass);
     }
 
+    // Gli effetti stanno nel layer della scena: le anteprime degli asset
+    // (materiali, animazioni) guardano altri layer.
+    if layers.is_some_and(|layers| !layers.intersects(&RenderLayers::default())) {
+        return;
+    }
     let samples = msaa.map_or(1, |m| m.samples());
     // Soft particles dalla depth del prepass (non multicampionata).
     let prepass_depth = prepass.and_then(|p| p.depth.as_ref()).filter(|_| samples == 1);

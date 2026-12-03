@@ -192,7 +192,7 @@ pub(crate) struct VoiceSlot {
     applied_volume: f32,
     applied_rate: f64,
     last_position: Option<Vec3>,
-    autoplayed: bool,
+    pub(crate) autoplayed: bool,
     /// Un Play chiesto prima che la clip fosse pronta.
     pending_play: bool,
 }

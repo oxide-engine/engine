@@ -269,7 +269,7 @@ fn project_settings(open: &OpenProject) -> AnyElement {
     div()
         .flex()
         .flex_col()
-        .child(section(tr("Project Import Settings (oxide.toml)")))
+        .child(section(tr("Project Import Settings")))
         .child(row(tr("BCn quality"), qualities))
         .child(row(tr("Max texture size"), sizes))
         .child(row(tr("Point light budget"), budgets))

@@ -95,6 +95,10 @@ pub fn serialize_entities(
         // salvano: la loro lista punterebbe a entità che non esistono.
         let instance = entity.components.iter().any(|component| component.reflect_type_path() == ASSET_INSTANCE);
         entity.components.retain(|component| {
+            // I pezzi di un glTF creato dal gioco tengono mesh e materiale.
+            if comes_from_file(component.as_ref()) {
+                return true;
+            }
             if !is_authoring(component.reflect_type_path()) {
                 return false;
             }
@@ -144,6 +148,7 @@ const BEVY_AUTHORING_COMPONENTS: &[&str] = &[
     "bevy_camera::components::Camera3d",
     "bevy_camera::components::Camera2d",
     "bevy_camera::projection::Projection",
+    "bevy_render::view::Msaa",
     "bevy_light::directional_light::DirectionalLight",
     "bevy_light::point_light::PointLight",
     "bevy_light::spot_light::SpotLight",
@@ -164,6 +169,13 @@ pub(crate) fn is_authoring(type_path: &str) -> bool {
         return false;
     }
     !type_path.starts_with("bevy_") || BEVY_AUTHORING_COMPONENTS.contains(&type_path)
+}
+
+/// Una mesh o un materiale con un percorso (`casa.gltf#Mesh0/Primitive0`): la
+/// scena salva il percorso e al caricamento l'handle torna.
+fn comes_from_file(component: &dyn PartialReflect) -> bool {
+    component.try_downcast_ref::<Mesh3d>().is_some_and(|mesh| mesh.0.path().is_some())
+        || component.try_downcast_ref::<MeshMaterial3d<StandardMaterial>>().is_some_and(|material| material.0.path().is_some())
 }
 
 fn is_serializable(component: &dyn PartialReflect, registry: &TypeRegistry) -> bool {

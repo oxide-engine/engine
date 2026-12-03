@@ -288,16 +288,12 @@ impl AudioMixerPanel {
                     .text_color(rgb(ui::TEXT_DIM))
                     .child(bus.config.parent.clone().map_or_else(|| tr("output").to_string(), |p| format!("→ {p}"))),
             )
-            // Volume, voci ed effetti sotto il nome: restano visibili anche
+            // Volume ed effetti sotto il nome: restano visibili anche
             // quando il pannello è basso e il fader viene accorciato.
-            .child(div().text_xs().whitespace_nowrap().child(format!(
-                "{:+.1} dB · {}",
-                bus.config.volume_db,
-                match bus.config.effects.len() {
-                    0 => trf("{voices} v", &[("voices", &bus.voices)]).to_string(),
-                    fx => trf("{voices} v · {fx} FX", &[("voices", &bus.voices), ("fx", &fx)]).to_string(),
-                }
-            )))
+            .child(div().text_xs().whitespace_nowrap().child(match bus.config.effects.len() {
+                0 => format!("{:+.1} dB", bus.config.volume_db),
+                fx => format!("{:+.1} dB · {}", bus.config.volume_db, trf("{fx} FX", &[("fx", &fx)])),
+            }))
             // I pulsanti stanno sopra il fader: si vedono e si premono anche
             // quando il pannello è così basso da tagliare il resto.
             .child(
