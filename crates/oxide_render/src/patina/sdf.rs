@@ -165,7 +165,7 @@ fn request_bakes(
             let parts = chunks::split(&positions, &indices);
             let baked: Option<Vec<ChunkData>> = parts
                 .par_iter()
-                .map(|part| bake_chunk(&part.positions, &part.indices, two_sided))
+                .map(|part| bake_chunk(&part.positions, &part.indices, two_sided, parts.len() > 1))
                 .collect();
             let result = baked.filter(|c| !c.is_empty()).map(|chunks| {
                 debug!(
@@ -185,11 +185,15 @@ fn request_bakes(
 }
 
 /// Distance field e card di un pezzo, dalla cache su disco o calcolati.
-fn bake_chunk(positions: &[[f32; 3]], indices: &[u32], two_sided: bool) -> Option<ChunkData> {
+/// `split`: il pezzo viene da una mesh divisa. Quei pezzi sono densi (archi,
+/// colonne e pareti insieme in 4 m): 12 card non bastano a coprirli e i punti
+/// restano fuori dai box delle card, quindi ne prendono fino a 32.
+fn bake_chunk(positions: &[[f32; 3]], indices: &[u32], two_sided: bool, split: bool) -> Option<ChunkData> {
     let sdf_settings = MeshSdfSettings::default();
-    let card_settings = CardSettings { two_sided, ..default() };
+    let max_cards = if split { cards::MAX_CARDS } else { cards::DEFAULT_MAX_CARDS };
+    let card_settings = CardSettings { two_sided, max_cards };
     let key = mesh_sdf::content_key(positions, indices, &sdf_settings);
-    let card_key = key ^ ((cards::FORMAT_VERSION as u64) << 48) ^ ((two_sided as u64) << 63);
+    let card_key = key ^ ((cards::FORMAT_VERSION as u64) << 48) ^ ((max_cards as u64) << 40) ^ ((two_sided as u64) << 63);
     let dir = cache_dir();
     let sdf_path = dir.as_ref().map(|dir| dir.join(format!("{key:016x}.psdf")));
     let card_path = dir.as_ref().map(|dir| dir.join(format!("{card_key:016x}.pcard")));

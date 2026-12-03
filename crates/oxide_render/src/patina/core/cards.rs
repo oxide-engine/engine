@@ -276,6 +276,64 @@ fn build_cluster(surfels: &[Surfel], assigned: &[bool], direction: u8, plane: u3
     Some(Cluster { direction, min, max, weighted, members }).filter(|_| density > MIN_DENSITY / 3.0)
 }
 
+/// I cluster di un piano, uno per gruppo connesso di colonne (8-vicinato nel
+/// piano della card). Con un solo box per piano, in una mesh densa i surfel
+/// sparsi su tutto il piano davano una densità troppo bassa: nessuna card e
+/// superfici intere senza copertura (le pareti interne di Sponza).
+fn build_clusters(surfels: &[Surfel], assigned: &[bool], direction: u8, plane: u32) -> Vec<Cluster> {
+    let mut columns: std::collections::HashMap<(u32, u32), Vec<usize>> = std::collections::HashMap::new();
+    for (i, s) in surfels.iter().enumerate() {
+        if assigned[i] || s.coord[2] < plane || s.min_ray_z > plane {
+            continue;
+        }
+        columns.entry((s.coord[0], s.coord[1])).or_default().push(i);
+    }
+    let mut seen: std::collections::HashSet<(u32, u32)> = std::collections::HashSet::new();
+    let mut keys: Vec<(u32, u32)> = columns.keys().copied().collect();
+    keys.sort_unstable();
+    let mut clusters = Vec::new();
+    for start in keys {
+        if !seen.insert(start) {
+            continue;
+        }
+        let mut stack = vec![start];
+        let mut members: Vec<usize> = Vec::new();
+        while let Some((x, y)) = stack.pop() {
+            members.extend(&columns[&(x, y)]);
+            for dy in -1i64..=1 {
+                for dx in -1i64..=1 {
+                    let (nx, ny) = (x as i64 + dx, y as i64 + dy);
+                    if nx < 0 || ny < 0 {
+                        continue;
+                    }
+                    let key = (nx as u32, ny as u32);
+                    if columns.contains_key(&key) && seen.insert(key) {
+                        stack.push(key);
+                    }
+                }
+            }
+        }
+        let mut min = [u32::MAX; 3];
+        let mut max = [0; 3];
+        let mut coverage = 0.0;
+        let mut weighted = 0.0;
+        for &i in &members {
+            let s = &surfels[i];
+            for k in 0..3 {
+                min[k] = min[k].min(s.coord[k]);
+                max[k] = max[k].max(s.coord[k]);
+            }
+            coverage += s.coverage;
+            weighted += s.weighted;
+        }
+        let area = ((max[0] - min[0] + 1) * (max[1] - min[1] + 1)) as f32;
+        if coverage / area > MIN_DENSITY / 3.0 {
+            clusters.push(Cluster { direction, min, max, weighted, members });
+        }
+    }
+    clusters
+}
+
 fn min_coverage(plane: u32, size: [u32; 3]) -> f32 {
     if plane > 0 {
         return 15.0;
@@ -337,8 +395,8 @@ pub fn generate(positions: &[Vec3], indices: &[u32], settings: &CardSettings) ->
         }
         if !settings.two_sided {
             loop {
-                let best = (1..depth)
-                    .filter_map(|plane| build_cluster(surfels, &assigned, direction, plane))
+                let best = (0..depth)
+                    .flat_map(|plane| build_clusters(surfels, &assigned, direction, plane))
                     .filter(|c| c.weighted >= min_coverage(1, grid.size))
                     .max_by(|a, b| a.weighted.total_cmp(&b.weighted));
                 match best {
@@ -406,7 +464,7 @@ pub fn generate(positions: &[Vec3], indices: &[u32], settings: &CardSettings) ->
 
 const MAGIC: &[u8; 4] = b"PCRD";
 /// Versione del formato delle card: cambia la chiave della cache.
-pub const FORMAT_VERSION: u32 = 2;
+pub const FORMAT_VERSION: u32 = 3;
 
 /// Serializzazione delle card per la cache su disco.
 pub fn to_bytes(cards: &[Card]) -> Vec<u8> {
