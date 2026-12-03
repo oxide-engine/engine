@@ -2,7 +2,7 @@
 //! creare, rinominare e cancellare stati, transizioni e parametri tenendo
 //! coerenti i riferimenti. Solo dati, niente interfaccia.
 
-use oxide_protocol::animation::{ANY_STATE, AnimGraphDef, Condition, Motion, ParamDef, ParamValue, StateDef, Test, TransitionDef};
+use oxide_protocol::animation::{ANY_STATE, AnimGraphDef, ClipDef, Condition, LayerDef, Motion, ParamDef, ParamValue, StateDef, Test, TransitionDef};
 
 /// `base`, o `base 2`, `base 3`… se il nome è già preso.
 fn unique<'a>(base: &str, taken: impl Iterator<Item = &'a str> + Clone) -> String {
@@ -10,6 +10,22 @@ fn unique<'a>(base: &str, taken: impl Iterator<Item = &'a str> + Clone) -> Strin
         return base.to_owned();
     }
     (2..).map(|n| format!("{base} {n}")).find(|name| !taken.clone().any(|t| t == name)).expect("la serie è infinita")
+}
+
+/// Una macchina a stati nuova per un personaggio: tutte le sue animazioni, e
+/// uno stato che mostra la prima.
+pub fn new_graph(character: &str, animations: &[String]) -> anyhow::Result<String> {
+    let mut def = AnimGraphDef {
+        model: character.to_owned(),
+        clips: animations.iter().map(|name| ClipDef { name: name.clone(), source: format!("{character}#{name}"), ..Default::default() }).collect(),
+        layers: vec![LayerDef { name: "Base".into(), ..Default::default() }],
+        ..Default::default()
+    };
+    let state = add_state(&mut def, 0);
+    if let Some(first) = animations.first() {
+        rename_state(&mut def, 0, state, first).map_err(anyhow::Error::msg)?;
+    }
+    super::anim_document::to_ron(&def).map_err(anyhow::Error::msg)
 }
 
 /// Il test sensato per un parametro appena scelto in una condizione.

@@ -25,6 +25,34 @@ fn hwnd(raw: isize) -> HWND {
     HWND(raw as *mut c_void)
 }
 
+/// Manda dei file nel Cestino di Windows.
+pub fn recycle(files: &[std::path::PathBuf]) -> anyhow::Result<()> {
+    use std::os::windows::ffi::OsStrExt as _;
+    use windows::Win32::UI::Shell::{
+        FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING, SHFILEOPSTRUCTW, SHFileOperationW,
+    };
+    if files.is_empty() {
+        return Ok(());
+    }
+    // I percorsi uno dopo l'altro, e uno zero in più alla fine.
+    let mut from: Vec<u16> = Vec::new();
+    for file in files {
+        from.extend(std::path::absolute(file)?.as_os_str().encode_wide().chain([0]));
+    }
+    from.push(0);
+    let mut operation = SHFILEOPSTRUCTW {
+        wFunc: FO_DELETE,
+        pFrom: windows::core::PCWSTR(from.as_ptr()),
+        // Dove un Cestino non c'è, Windows chiede prima di cancellare davvero.
+        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT | FOF_WANTNUKEWARNING).0 as u16,
+        ..Default::default()
+    };
+    // SAFETY: `operation` e il testo a cui punta vivono per tutta la chiamata.
+    let code = unsafe { SHFileOperationW(&mut operation) };
+    anyhow::ensure!(code == 0 && !operation.fAnyOperationsAborted.as_bool(), "Windows could not move the file to the Recycle Bin ({code})");
+    Ok(())
+}
+
 /// Posizione del cursore sullo schermo, in pixel fisici.
 pub fn cursor_position() -> Option<(i32, i32)> {
     let mut point = POINT::default();

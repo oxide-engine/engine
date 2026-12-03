@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 pub mod anim_document;
-mod anim_edit;
+pub mod anim_edit;
 pub mod animation;
 pub mod asset_document;
 pub mod ui_editor;

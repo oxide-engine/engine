@@ -122,7 +122,7 @@ pub fn fill_area(area: &Entity<DockArea>, path: &str, details: Arc<dyn gpui_comp
 }
 
 /// La definizione in RON, come la scrive il gioco (`oxide_animation::asset::to_ron`).
-fn to_ron(def: &AnimGraphDef) -> Result<String, String> {
+pub fn to_ron(def: &AnimGraphDef) -> Result<String, String> {
     let config = ron::ser::PrettyConfig::new().indentor("    ".to_owned()).struct_names(false);
     let mut text = ron::ser::to_string_pretty(def, config).map_err(|err| err.to_string())?;
     text.push_str("\n");

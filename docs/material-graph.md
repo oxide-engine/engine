@@ -26,7 +26,7 @@ Sono tutti RON, versionabili e leggibili. Il codice sta in `crates/oxide_render/
 
 ## Usarlo
 
-1. Nel Content Browser: **+ Material** crea `NewMaterial.oxmat` nella cartella corrente e apre il suo documento (una scheda accanto alla scena). **+ Function** crea una funzione, **+ Instance** un'istanza del materiale selezionato.
+1. Nel Content Browser: **Create** apre la scelta di che cosa creare: un materiale, una funzione o un'istanza, con nome e cartella; poi si apre il suo documento (una scheda accanto alla scena). Per un'istanza basta anche il tasto destro sul materiale, **Create Material Instance**.
 2. Nel grafo: click destro (o Tab) apre la ricerca dei nodi; si tira un filo da un pin a un altro; lasciandolo nel vuoto la ricerca mostra solo i nodi compatibili con quel tipo e collega quello scelto.
 3. Il materiale si assegna a una mesh trascinandolo dal Content Browser sul viewport (sulla mesh sotto il cursore) o sulla riga **Material** del pannello Details, oppure con **Apply to Selection** dalla barra del documento.
 4. **Save** (Ctrl+S) scrive il file: l'import lo copia e il gioco lo ricarica a caldo. Con **Live** acceso le mesh della scena seguono le modifiche anche prima di salvare.

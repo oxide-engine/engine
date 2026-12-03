@@ -402,6 +402,15 @@ pub mod methods {
     /// `{ "folder"?, "search"?, "kind"?: tipo | null, "select"?: path | null }`:
     /// cambia quello che mostra il Content Browser (e Import Settings).
     pub const CONTENT_BROWSE: &str = "content.browse";
+    /// `{ "kind", "name", "folder"?, "parent"? }`: crea un asset e lo apre.
+    /// `parent`: il materiale di un'istanza, il personaggio di un'animazione.
+    pub const CONTENT_CREATE: &str = "content.create";
+    /// `{ "path" }`: una copia accanto all'originale.
+    pub const CONTENT_DUPLICATE: &str = "content.duplicate";
+    /// `{ "path", "name" }`: senza estensione; aggiorna chi lo usa.
+    pub const CONTENT_RENAME: &str = "content.rename";
+    /// `{ "path" }`: nel Cestino, senza chiedere. Risponde con chi lo usava.
+    pub const CONTENT_DELETE: &str = "content.delete";
     /// `{}`: scansione e import di tutto il progetto (con la cache).
     pub const CONTENT_IMPORT: &str = "content.import";
     /// `{ "path" | "paths": [..] }`: rifà i processati anche se la cache è valida.
@@ -582,6 +591,10 @@ pub mod methods {
         (CONTENT_SEARCH, r#"{ "text": string, "kind"?: <kind> }"#),
         (CONTENT_INFO, r#"{ "path": <content path> }"#),
         (CONTENT_BROWSE, r#"{ "folder"?: string, "search"?: string, "kind"?: <kind> | null, "select"?: <content path> | null }"#),
+        (CONTENT_CREATE, r#"{ "kind": "scene" | "material" | "material_instance" | "material_function" | "effect" | "animation" | "ui" | "ui_theme" | "locale", "name": string, "folder"?: string, "parent"?: <content path> }"#),
+        (CONTENT_DUPLICATE, r#"{ "path": <content path> }"#),
+        (CONTENT_RENAME, r#"{ "path": <content path>, "name": string }"#),
+        (CONTENT_DELETE, r#"{ "path": <content path> }"#),
         (CONTENT_IMPORT, "{}"),
         (CONTENT_REIMPORT, r#"{ "path": <content path> } | { "paths": [<content path>] }"#),
         (CONTENT_SETTINGS, r#"{ "path", "role"?: "auto" | "color" | "color_alpha" | "normal" | "linear", "max_size"?: n | null, "merge_point_lights"?: bool | null, "max_point_lights"?: n | null }"#),

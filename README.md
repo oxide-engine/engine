@@ -74,7 +74,9 @@ Una modifica in `Content/` reimporta da sola e il gioco ricarica gli asset cambi
 
 L'interfaccia è in inglese, con supporto per altre lingue (`crates/oxide_editor/src/i18n.rs`: il testo inglese è la chiave, una lingua è una tabella JSON di traduzioni). Per ora non ci sono traduzioni. Il font è Roboto 3 (SIL OFL 1.1, in `crates/oxide_editor/assets/fonts`), incorporato nell'eseguibile. **Edit › Editor Preferences…** imposta dimensione del font (11–18 px), lingua e antialiasing del testo (scala di grigi, ClearType o quello di sistema), salvati in `%APPDATA%\OxideEngine\editor_settings.json`.
 
-Il pulsante **Output Log** in fondo alla barra di stato apre il log come cassetto che sale dal basso, come il drawer della console di Unreal. Si chiude con un altro click, con Esc o cliccando fuori, e l'altezza si cambia trascinandone il bordo superiore. Il doppio click stacca il log in una finestra. Se l'Output Log è già nel layout, il pulsante lo porta in primo piano; "Dock in Layout" lo rimette sotto il viewport. Un pallino segnala avvisi o errori non ancora visti. Il cassetto scorre sopra il viewport: il gioco tiene la sua dimensione e viene solo ritagliato (`SetWindowRgn`) dove c'è il cassetto.
+Il pulsante **Output Log** in fondo alla barra di stato apre il log come cassetto che sale dal basso, come il drawer della console di Unreal. Si chiude con un altro click, con Esc o cliccando fuori, e l'altezza si cambia trascinandone il bordo superiore. Il doppio click stacca il log in una finestra. Se l'Output Log è già nel layout, il pulsante lo porta in primo piano; "Dock in Layout" lo rimette sotto il viewport. Un pallino segnala avvisi o errori non ancora visti. Il cassetto scorre sopra il viewport: il gioco tiene la sua dimensione e viene solo ritagliato (`SetWindowRgn`) dove c'è il cassetto. In alto a sinistra si sceglie il log da guardare, **Editor** o **Package**: il secondo ha tutto l'output di File › Package Project, con una riga evidente all'inizio e una alla fine. Aprendo un progetto, il log dell'editor mette una riga di separazione con il suo nome.
+
+**Avvisi**: gli esiti che non si vedrebbero altrove (salvataggio, compilazione o import non riusciti, il packaging) compaiono in basso a destra, anche sopra il gioco. Si chiudono con la ✕ e restano nella **campanellina** accanto a Output Log, dove si ritrova anche un'attività ancora in corso. Dal codice: `Toast::error(titolo).text(…).show_log().show(cx)` (`crates/oxide_editor/src/toasts.rs`); dalla CLI `toast.list`, `toast.show`, `toast.dismiss` e `toast.action`.
 
 Nel viewport, come in Unreal: click per selezionare (Ctrl+click aggiunge o toglie), tasto destro tenuto + WASD/Q/E per volare (rotellina per la velocità, Shift per correre), W/E/R per spostare, ruotare, scalare col gizmo (anche con il focus su Outliner o Details, ma non mentre si scrive in un campo), che agisce su tutte le entità selezionate. La barra del viewport accende lo snap di spostamento, rotazione e scala (la freccia cambia passo) e passa fra Lit, Unlit e Wireframe; a destra mostra FPS, tempo di frame ed entità. La griglia è disegnata dal gioco, solo nell'editor. Un click nel viewport gli dà il focus della tastiera (la finestra del gioco è di un altro processo). I menu dell'editor si aprono sopra il gioco, che resta visibile attorno (la sua finestra viene ritagliata dove c'è il menu); si nasconde solo con la palette dei comandi o trascinando un pannello.
 
@@ -107,7 +109,7 @@ Ogni azione è disponibile anche da `oxide editor` (`oxide editor command.list` 
 
 Le scene sono file `.scn.ron` (un `DynamicWorld` di Bevy). Solo il modulo `oxide_runtime::scene` conosce il formato.
 
-GPUI su Windows non sa disegnare sopra una finestra nativa: durante un trascinamento di schede o con un menu aperto la finestra di gioco si nasconde e resta un segnaposto.
+GPUI su Windows non sa disegnare sopra una finestra nativa: la finestra di gioco viene ritagliata dove l'editor disegna qualcosa sopra il viewport (menu, sottomenu, avvisi). Nessuno deve dichiararlo: a ogni disegno si guarda dove il viewport non è in cima, quindi basta che l'elemento usi `occlude()` (`workspace/overlays.rs`). Si nasconde del tutto solo con la palette dei comandi o trascinando un pannello.
 
 ## Asset
 
@@ -127,7 +129,7 @@ Le sorgenti vanno in `Content/`; `oxide import` scrive i processati in `.oxide/i
 
 ## Materiali a grafo
 
-I materiali si disegnano come grafi di nodi (`.oxmat`), con funzioni riusabili (`.oxmatfn`) e istanze (`.oxmatinst`): **+ Material** nel Content Browser, doppio click per aprire l'editor a nodi, trascinamento sul viewport o sulla riga Material del Details per assegnarli. Il gioco compila il grafo in uno shader WESL agganciato alle passate di `StandardMaterial` (deferred, ombre, Patina) e lo ricarica a caldo. Dettagli, libreria dei nodi, control API e CLI (`oxide material …`) in [docs/material-graph.md](docs/material-graph.md).
+I materiali si disegnano come grafi di nodi (`.oxmat`), con funzioni riusabili (`.oxmatfn`) e istanze (`.oxmatinst`): **Create** nel Content Browser, doppio click per aprire l'editor a nodi, trascinamento sul viewport o sulla riga Material del Details per assegnarli. Il gioco compila il grafo in uno shader WESL agganciato alle passate di `StandardMaterial` (deferred, ombre, Patina) e lo ricarica a caldo. Dettagli, libreria dei nodi, control API e CLI (`oxide material …`) in [docs/material-graph.md](docs/material-graph.md).
 
 ## Regole
 
