@@ -44,7 +44,8 @@ pub mod visualization;
 ///   renderizzata dal gioco, assegnazione a una mesh.
 /// - 12: `oxide.view.set_show` (griglia e gizmo); `EditorPoll::keystrokes`.
 /// - 13: `oxide.scene.copy`/`recover`, `oxide.view.camera`; camera nel poll.
-pub const PROTOCOL_VERSION: u32 = 13;
+/// - 14: `oxide.scene.new`, `oxide.view.frame`.
+pub const PROTOCOL_VERSION: u32 = 14;
 
 /// Porta BRP (HTTP su localhost) usata quando l'editor non ne indica una.
 pub const DEFAULT_BRP_PORT: u16 = 15702;
@@ -76,6 +77,9 @@ pub mod methods {
     pub const SCENE_SAVE: &str = "oxide.scene.save";
     /// Parametri: [`super::ScenePath`]. Risponde con [`super::SceneLoaded`].
     pub const SCENE_LOAD: &str = "oxide.scene.load";
+    /// Nessun parametro. Al posto della scena ne mette una vuota, con una luce
+    /// e una camera. Risponde con [`super::SceneLoaded`].
+    pub const SCENE_NEW: &str = "oxide.scene.new";
     /// Parametri facoltativi: [`super::PhysicsDebugDraw`]; senza parametri
     /// inverte lo stato. Risponde con [`super::PhysicsDebugDraw`]: il disegno
     /// dei collider attivo o no. Esiste solo nei giochi con la fisica.

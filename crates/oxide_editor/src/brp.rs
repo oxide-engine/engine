@@ -136,6 +136,15 @@ impl BrpClient {
         Ok(())
     }
 
+    pub fn frame_selection(&self) -> Result<()> {
+        self.call(editing::methods::VIEW_FRAME, None)?;
+        Ok(())
+    }
+
+    pub fn new_scene(&self) -> Result<SceneLoaded> {
+        Ok(serde_json::from_value(self.call(methods::SCENE_NEW, None)?)?)
+    }
+
     pub fn load_scene(&self, path: &str) -> Result<SceneLoaded> {
         self.call_typed(methods::SCENE_LOAD, ScenePath { path: path.to_owned() })
     }

@@ -19,7 +19,9 @@ use bevy::reflect::{PartialReflect, TypeRegistry};
 use bevy::remote::BrpResult;
 use bevy::world_serialization::serde::WorldDeserializer;
 use bevy::world_serialization::{DynamicWorld, DynamicWorldBuilder};
+use oxide_protocol::editing::EntityKind;
 use oxide_protocol::{SceneLoaded, SceneSaved, ScenePath, methods};
+use oxide_remote::editor::EditorCamera;
 use oxide_remote::{AssetPart, EditorOnly, OxideRemotePlugin, internal_error, parse_params};
 use serde::de::DeserializeSeed;
 use serde_json::Value;
@@ -32,6 +34,7 @@ pub(crate) fn register(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
     plugin
         .with_method(methods::SCENE_SAVE, save_method)
         .with_method(methods::SCENE_LOAD, load_method)
+        .with_method(methods::SCENE_NEW, new_method)
 }
 
 fn save_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
@@ -44,6 +47,38 @@ fn load_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let request: ScenePath = parse_params(params)?;
     let loaded = load(world, Path::new(&request.path)).map_err(|err| internal_error(format!("{err:#}")))?;
     serde_json::to_value(loaded).map_err(|err| internal_error(err.to_string()))
+}
+
+fn new_method(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let entities = new_scene(world);
+    serde_json::to_value(SceneLoaded { entities }).map_err(|err| internal_error(err.to_string()))
+}
+
+/// Al posto della scena corrente, una luce e una camera. Restituisce il numero
+/// di entità create.
+pub fn new_scene(world: &mut World) -> usize {
+    clear(world);
+    let light = crate::editing::create(world, EntityKind::DirectionalLight, None);
+    world.entity_mut(light).insert((
+        DirectionalLight { shadow_maps_enabled: true, ..default() },
+        Transform::from_xyz(3.0, 6.0, 4.0).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
+    let camera = crate::editing::create(world, EntityKind::Camera, None);
+    world.entity_mut(camera).insert(Transform::from_xyz(0.0, 2.0, 8.0).looking_at(Vec3::ZERO, Vec3::Y));
+    // Si lavora attorno all'origine, anche se prima si guardava lontano.
+    for (mut transform, mut camera) in world.query::<(&mut Transform, &mut EditorCamera)>().iter_mut(world) {
+        camera.look_from(&mut transform, Transform::from_xyz(-5.0, 4.0, 9.0).looking_at(Vec3::ZERO, Vec3::Y));
+    }
+    2
+}
+
+fn clear(world: &mut World) {
+    for entity in scene_entities(world) {
+        // Le figlie possono essere già sparite con il genitore.
+        if let Ok(entity) = world.get_entity_mut(entity) {
+            entity.despawn();
+        }
+    }
 }
 
 /// Le entità che appartengono alla scena.
@@ -224,12 +259,7 @@ pub fn load(world: &mut World, path: &Path) -> Result<SceneLoaded, String> {
 /// il numero di entità create.
 pub fn replace_scene(world: &mut World, text: &str) -> Result<usize, String> {
     let scene = deserialize(world, text)?;
-    for entity in scene_entities(world) {
-        // Le figlie possono essere già sparite con il genitore.
-        if let Ok(entity) = world.get_entity_mut(entity) {
-            entity.despawn();
-        }
-    }
+    clear(world);
     let mut entity_map = EntityHashMap::default();
     scene
         .write_to_world(world, &mut entity_map)
