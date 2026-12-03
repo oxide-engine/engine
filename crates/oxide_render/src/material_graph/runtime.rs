@@ -26,7 +26,7 @@
 //! il materiale d'errore (magenta) e l'errore va nel log, con il nodo che lo
 //! causa; [`GraphMaterials::status`] lo riporta all'editor.
 
-use super::core::codegen::{CompileOptions, Compiled, Diagnostic, MAX_PARAMS, MAX_TEXTURES, Severity};
+use super::core::codegen::{CompileOptions, INTERNAL_PREFIX, Compiled, Diagnostic, MAX_PARAMS, MAX_TEXTURES, Severity};
 use super::core::graph::{BlendMode, MaterialGraph, PinRef, ShadingModel};
 use super::core::instance::{self, InstanceError, MaterialInstance};
 use super::core::types::Value;
@@ -246,14 +246,16 @@ pub struct MaterialStatus {
     pub parameters: usize,
     pub textures: usize,
     pub uses_wpo: bool,
+    /// Cambia da solo nel tempo.
+    pub animated: bool,
 }
 
 /// Un grafo in modifica nell'editor, non (ancora) salvato: vince sul file.
 #[derive(Clone, Debug)]
 pub struct LiveGraph {
     pub graph: MaterialGraph,
-    /// Anteprima di un nodo: la sua uscita come colore senza luce.
-    pub preview: Option<PinRef>,
+    /// Miniature: le uscite dei nodi da mostrare come colore senza luce.
+    pub previews: Vec<PinRef>,
 }
 
 enum Variant {
@@ -275,7 +277,13 @@ pub struct GraphMaterials {
     /// Shader per hash del WESL: lo stesso codice è la stessa pipeline.
     shaders: HashMap<u64, Handle<Shader>>,
     /// Materiali di Bevy condivisi fra le entità con lo stesso risultato.
-    materials: HashMap<String, Handle<GraphMaterialAsset>>,
+    /// La generazione è l'ultima in cui qualcuno lo ha usato.
+    materials: HashMap<String, (Handle<GraphMaterialAsset>, u64)>,
+    /// Il gioco gira dentro l'editor: i valori del grafo vanno nell'uniform, e
+    /// modificarli non ricompila lo shader.
+    pub live_values: bool,
+    /// Le anteprime mostrano i materiali senza luce.
+    preview_unlit: bool,
     status: BTreeMap<String, MaterialStatus>,
     failed_textures: HashSet<String>,
     samplers: Option<(Handle<Image>, Handle<Image>)>,
@@ -289,15 +297,19 @@ impl GraphMaterials {
     /// (anteprime).
     pub fn set_live(&mut self, path: &str, live: Option<LiveGraph>) {
         let path = normalize(path);
+        // Una funzione può essere dentro qualunque materiale; un materiale no.
+        let function = path.ends_with(".oxmatfn");
         match live {
             Some(live) => {
-                self.live.insert(path, live);
+                self.live.insert(path.clone(), live);
             }
-            None => {
-                self.live.remove(&path);
-            }
+            None if self.live.remove(&path).is_none() => return,
+            None => {}
         }
-        self.invalidate();
+        // Si rifà solo ciò che è cambiato: i materiali di Bevy restano e
+        // ricevono i valori nuovi sul posto.
+        self.variants.retain(|key, _| !function && key.0 != path);
+        self.generation += 1;
     }
 
     /// Usa `instance` al posto del file `path` (un `.oxmatinst`); `None` torna al file.
@@ -308,20 +320,26 @@ impl GraphMaterials {
             None => self.live_instances.remove(&path).is_some(),
         };
         if changed {
-            self.invalidate();
+            self.generation += 1;
         }
     }
 
-    /// Toglie i grafi delle anteprime (l'editor ha smesso di chiederle).
-    pub fn clear_previews(&mut self) {
-        let before = self.live.len();
-        self.live.retain(|path, _| !path.starts_with(super::preview::PREVIEW_PREFIX));
-        self.status.retain(|path, _| !path.starts_with(super::preview::PREVIEW_PREFIX));
-        let instances_before = self.live_instances.len();
-        self.live_instances.retain(|path, _| !path.starts_with(super::preview::PREVIEW_PREFIX));
-        if self.live.len() != before || self.live_instances.len() != instances_before {
-            self.invalidate();
+    /// Anteprime senza luce: vale solo per loro, non per la scena.
+    pub fn set_preview_unlit(&mut self, unlit: bool) {
+        if self.preview_unlit != unlit {
+            self.preview_unlit = unlit;
+            self.generation += 1;
         }
+    }
+
+    /// Toglie i grafi delle anteprime (l'editor ha smesso di chiederle). I
+    /// materiali della scena non si toccano.
+    pub fn clear_previews(&mut self) {
+        let scene = |path: &str| !path.starts_with(super::preview::PREVIEW_PREFIX);
+        self.live.retain(|path, _| scene(path));
+        self.status.retain(|path, _| scene(path));
+        self.live_instances.retain(|path, _| scene(path));
+        self.variants.retain(|key, _| scene(&key.0));
     }
 
     pub fn is_live(&self, path: &str) -> bool {
@@ -462,7 +480,7 @@ fn build_graph_materials(
             continue;
         }
         let mut ctx = Resolver { state: &mut state, assets: &assets, graphs: &graphs, instances: &instances, shaders: &mut shaders, materials: &mut materials };
-        let (resolved, textures) = ctx.resolve(source);
+        let (resolved, textures) = ctx.resolve(entity, source);
         let was_failed = built.get(&entity).is_some_and(|b| b.failed);
         match resolved {
             Resolved::Pending => {
@@ -481,6 +499,9 @@ fn build_graph_materials(
             }
         }
     }
+    // I materiali che nessuno usa più da qualche modifica si lasciano andare.
+    let generation = state.generation;
+    state.materials.retain(|_, (_, used)| *used + 8 >= generation);
     // Uno shader che Bevy non riesce a compilare si scopre qualche frame dopo:
     // i materiali pronti si ricontrollano finché restano in vista.
     let broken: Vec<String> = state
@@ -570,7 +591,7 @@ impl Resolver<'_> {
         }
     }
 
-    fn resolve(&mut self, source: &GraphMaterial) -> (Resolved, Vec<(String, Handle<Image>)>) {
+    fn resolve(&mut self, entity: Entity, source: &GraphMaterial) -> (Resolved, Vec<(String, Handle<Image>)>) {
         let path = normalize(&source.material);
         if path.is_empty() {
             return (self.fail(&path, "no material assigned".to_owned(), Vec::new()), Vec::new());
@@ -630,7 +651,8 @@ impl Resolver<'_> {
         let key = (chain.graph.clone(), statics.iter().map(|(name, value)| (name.clone(), *value)).collect::<Vec<_>>());
         if !self.state.variants.contains_key(&key) {
             let functions_pending = Cell::new(false);
-            let preview = self.state.live.get(&chain.graph).and_then(|live| live.preview.clone());
+            let previews = self.state.live.get(&chain.graph).map(|live| live.previews.clone()).unwrap_or_default();
+            let live_values = self.state.live_values;
             let result = {
                 let live = &self.state.live;
                 let handles = RefCell::new(&mut self.state.graphs);
@@ -650,7 +672,7 @@ impl Resolver<'_> {
                         }
                     }
                 };
-                super::core::compile(&graph, &library, &CompileOptions { static_overrides: statics.clone(), preview })
+                super::core::compile(&graph, &library, &CompileOptions { static_overrides: statics.clone(), previews, live_values })
             };
             if functions_pending.get() {
                 // Una funzione sta ancora arrivando: si riprova al prossimo frame.
@@ -695,9 +717,27 @@ impl Resolver<'_> {
             textures[slot] = Some(handle);
         }
         let values = instance::uniform_values(&compiled, &overrides);
-        let material_key = format!("{}|{:?}|{:x}|{:?}|{:?}", chain.graph, key.1, compiled.hash, values, texture_paths);
-        let material = match self.state.materials.get(&material_key) {
-            Some(material) => material.clone(),
+        // La chiave non comprende i valori: quando cambiano si riscrive l'uniform
+        // del materiale che c'è, senza toccare le mesh. Le entità con parametri
+        // loro hanno un materiale loro.
+        let owner = (!source.parameters.is_empty() || !source.textures.is_empty()).then_some(entity);
+        let unlit = compiled.settings.shading == ShadingModel::Unlit || (self.state.preview_unlit && path.starts_with(super::preview::PREVIEW_PREFIX));
+        let material_key = format!("{path}|{owner:?}|{unlit}|{:?}|{:x}|{:?}|{texture_paths:?}", key.1, compiled.hash, compiled.settings);
+        let generation = self.state.generation;
+        let params = GraphParams { v: values.map(Vec4::from_array) };
+        let existing = self.state.materials.get_mut(&material_key).map(|(material, used)| {
+            *used = generation;
+            material.clone()
+        });
+        let material = match existing.filter(|material| self.materials.contains(material)) {
+            Some(material) => {
+                if self.materials.get(&material).is_some_and(|current| current.extension.params != params)
+                    && let Some(mut current) = self.materials.get_mut(&material)
+                {
+                    current.extension.params = params;
+                }
+                material
+            }
             None => {
                 let settings = &compiled.settings;
                 let (repeat, clamp) = self.state.samplers.clone().unzip();
@@ -711,13 +751,13 @@ impl Resolver<'_> {
                             BlendMode::Translucent => AlphaMode::Blend,
                             BlendMode::Additive => AlphaMode::Add,
                         },
-                        unlit: settings.shading == ShadingModel::Unlit,
+                        unlit,
                         double_sided: settings.two_sided,
                         cull_mode: if settings.two_sided { None } else { Some(Face::Back) },
                         ..default()
                     },
                     extension: GraphShader {
-                        params: GraphParams { v: values.map(Vec4::from_array) },
+                        params,
                         texture0,
                         texture1,
                         texture2,
@@ -732,7 +772,7 @@ impl Resolver<'_> {
                         uses_wpo: compiled.uses_wpo,
                     },
                 });
-                self.state.materials.insert(material_key, material.clone());
+                self.state.materials.insert(material_key, (material.clone(), generation));
                 material
             }
         };
@@ -747,9 +787,10 @@ impl Resolver<'_> {
                 error: None,
                 diagnostics: compiled.warnings.clone(),
                 shader_hash: Some(compiled.hash),
-                parameters: compiled.params.len(),
+                parameters: compiled.params.iter().filter(|slot| !slot.name.starts_with(INTERNAL_PREFIX)).count(),
                 textures: compiled.textures.len(),
                 uses_wpo: compiled.uses_wpo,
+                animated: compiled.body.contains("in.time"),
             },
         );
         (Resolved::Ready(material), watched)

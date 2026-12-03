@@ -112,7 +112,7 @@ fn load(file: &Path, project: Option<&str>) -> anyhow::Result<Loaded> {
     let load_instance = |path: &str| if path == relative { Some(own.clone()) } else { read_instance(path) };
     let resolved = instance::resolve(&relative, &load_instance).with_context(|| file.display().to_string())?;
     let graph = read_graph(&content.join(&resolved.graph))?;
-    let options = CompileOptions { static_overrides: instance::static_overrides(&graph, &resolved.overrides), preview: None };
+    let options = CompileOptions { static_overrides: instance::static_overrides(&graph, &resolved.overrides), ..Default::default() };
     Ok(Loaded { graph, options, content, chain: resolved.chain })
 }
 

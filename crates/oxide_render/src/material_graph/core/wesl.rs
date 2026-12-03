@@ -16,7 +16,7 @@
 //! a quella del frame precedente: i motion vector seguono l'oggetto ma non
 //! l'animazione dello spostamento.
 
-use super::graph::{BlendMode, MaterialSettings, ShadingModel};
+use super::graph::{BlendMode, MaterialSettings};
 
 const IMPORTS: &str = r#"// Generato da Oxide Engine dal grafo di un materiale: non modificare a mano.
 import bevy_pbr::render::{
@@ -114,7 +114,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var pbr_input = pbr_input_from_standard_material(in, is_front);
     let surface = oxmat_surface(oxmat_inputs(in, pbr_input.world_normal));
 
-    pbr_input.material.base_color = vec4<f32>(surface.base_color, OXMAT_ALPHA);
+    // Base Color è quanta luce la superficie rimanda: oltre 1 non ha senso (e
+    // il G-buffer lo taglierebbe comunque). La luce propria va in Emissive.
+    pbr_input.material.base_color = vec4<f32>(saturate(surface.base_color), OXMAT_ALPHA);
     // Opaco: alpha 1. Masked: scarta sotto la soglia (`alpha_cutoff` del materiale).
     pbr_input.material.base_color = pbr_functions::alpha_discard(
         pbr_input.material.flags,
@@ -127,7 +129,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.material.emissive = vec4<f32>(surface.emissive, pbr_input.material.emissive.a);
     pbr_input.diffuse_occlusion = pbr_input.diffuse_occlusion * saturate(surface.ambient_occlusion);
     pbr_input.N = surface.normal;
-    OXMAT_UNLIT_COLOR
+    // Senza luce il colore è Base Color + Emissive (nel G-buffer va in base
+    // color, che per gli unlit è ciò che si vede). Si decide a runtime: così
+    // l'editor passa da Lit a Unlit senza ricompilare.
+    if (pbr_input.material.flags & pbr_types::STANDARD_MATERIAL_FLAGS_UNLIT_BIT) != 0u {
+        pbr_input.material.base_color = vec4<f32>(pbr_input.material.base_color.rgb + surface.emissive, pbr_input.material.base_color.a);
+        pbr_input.material.emissive = vec4<f32>(0.0, 0.0, 0.0, pbr_input.material.emissive.a);
+    }
 
 @if(PREPASS_PIPELINE)
     var out = deferred_output(in, pbr_input);
@@ -344,15 +352,6 @@ pub fn module(body: &str, settings: &MaterialSettings, uses_wpo: bool) -> String
         BlendMode::Masked => "surface.opacity_mask",
         BlendMode::Opaque | BlendMode::Translucent | BlendMode::Additive => "saturate(surface.opacity)",
     };
-    // Senza luce il colore è Base Color + Emissive (nel G-buffer va in base
-    // color, che per gli unlit è ciò che si vede).
-    let unlit = match settings.shading {
-        ShadingModel::Unlit => {
-            "pbr_input.material.base_color = vec4<f32>(surface.base_color + surface.emissive, pbr_input.material.base_color.a);\n    \
-             pbr_input.material.emissive = vec4<f32>(0.0, 0.0, 0.0, pbr_input.material.emissive.a);"
-        }
-        ShadingModel::Lit => "",
-    };
     let mut module = String::with_capacity(body.len() + IMPORTS.len() + PRELUDE.len() + FRAGMENT.len() + VERTEX_IMPORTS.len() + VERTEX.len());
     module.push_str(IMPORTS);
     if uses_wpo {
@@ -360,7 +359,7 @@ pub fn module(body: &str, settings: &MaterialSettings, uses_wpo: bool) -> String
     }
     module.push_str(PRELUDE);
     module.push_str(&body.replace("@group(OXMAT_GROUP)", "@group(constants::MATERIAL_BIND_GROUP)"));
-    module.push_str(&FRAGMENT.replace("OXMAT_ALPHA", alpha).replace("OXMAT_UNLIT_COLOR", unlit));
+    module.push_str(&FRAGMENT.replace("OXMAT_ALPHA", alpha));
     // Il vertex del grafo c'è solo con World Position Offset: senza, resta quello di Bevy.
     if uses_wpo {
         module.push_str(VERTEX);

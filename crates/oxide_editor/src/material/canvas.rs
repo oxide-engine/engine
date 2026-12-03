@@ -258,7 +258,6 @@ impl MaterialEditor {
                             header
                                 .child(div().flex_1().overflow_hidden().child(SharedString::from(node_title(node))))
                                 .when(has_error, |header| header.child(div().text_color(rgb(0xffd0c8)).child("✕")))
-                                .when(node.preview, |header| header.child(div().text_color(rgb(0xd0e8ff)).child("◉")))
                         }),
                 );
             // Etichette dei pin.
@@ -311,8 +310,41 @@ impl MaterialEditor {
                     );
                 }
             }
+            // Il campione di colore: un click apre il picker.
+            if let Some((origin, size)) = layout::swatch_rect(node) {
+                let rgba = layout::color_prop(&node.kind).and_then(|prop| node.props.get(prop)).and_then(super::fields::as_rgba).unwrap_or([1.; 4]);
+                element = element.child(
+                    div()
+                        .absolute()
+                        .left(px(origin[0] * zoom))
+                        .top(px(origin[1] * zoom))
+                        .w(px(size[0] * zoom))
+                        .h(px(size[1] * zoom))
+                        .rounded(px(3. * zoom))
+                        .border_1()
+                        .border_color(rgb(0x151515))
+                        .cursor_pointer()
+                        .bg(swatch_color(rgba))
+                        .when(show_text && super::fields::is_bright(rgba), |swatch| {
+                            // Più luminoso del bianco: quanto lo dice l'etichetta.
+                            let brightest = rgba[0].max(rgba[1]).max(rgba[2]);
+                            swatch.child(
+                                div()
+                                    .absolute()
+                                    .right(px(3. * zoom))
+                                    .bottom(px(3. * zoom))
+                                    .px(px(4. * zoom))
+                                    .rounded(px(2. * zoom))
+                                    .bg(ui::with_alpha(0x000000, 0.65))
+                                    .text_size(px(10. * zoom))
+                                    .text_color(rgb(0xffffff))
+                                    .child(format!("×{}", super::fields::format_number(f64::from((brightest * 10.).round() / 10.)))),
+                            )
+                        }),
+                );
+            }
             // Anteprima del nodo.
-            if node.preview {
+            if layout::shows_thumbnail(node, pins) {
                 let side = THUMBNAIL * zoom;
                 let picture: AnyElement = match self.preview.thumbnails.get(&node.id) {
                     Some(image) => gpui::img(gpui::ImageSource::Render(image.clone())).size(px(side)).into_any_element(),
