@@ -5,6 +5,7 @@
 use crate::i18n;
 use gpui::{App, Global, TextRenderingMode, px};
 use gpui_component::Theme;
+use oxide_protocol::editing::CameraSpeed;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -89,6 +90,8 @@ pub struct Settings {
     /// Compila il gioco con Tracy (`oxide_runtime/tracy`, cioè `trace_tracy`
     /// di Bevy) per collegargli il profiler Tracy.
     pub game_tracy: bool,
+    /// Velocità della camera del viewport, in metri al secondo.
+    pub camera_speed: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -136,6 +139,7 @@ impl Default for Settings {
             document_layouts: Default::default(),
             game_build: oxide_project::BuildConfiguration::default(),
             game_tracy: false,
+            camera_speed: CameraSpeed::DEFAULT,
         }
     }
 }
@@ -152,6 +156,7 @@ impl Settings {
         }
         // I limiti in pixel li applica il cassetto, che conosce la finestra.
         self.output_drawer_height = self.output_drawer_height.clamp(0.05, crate::workspace::drawer::MAX_FRACTION);
+        self.camera_speed = CameraSpeed::clamp(self.camera_speed);
         self
     }
 

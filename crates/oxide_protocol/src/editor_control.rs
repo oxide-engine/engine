@@ -55,7 +55,8 @@ use std::path::PathBuf;
 ///   pannello `profiler`.
 /// - 15: `viewport.show` (collider, navmesh, griglia, gizmo); packaging del
 ///   progetto (`project.package`, `project.package_status`).
-pub const CONTROL_VERSION: u32 = 15;
+/// - 16: `viewport.camera_speed`.
+pub const CONTROL_VERSION: u32 = 16;
 
 /// Variabile d'ambiente con cui si fissa la porta del server di controllo.
 /// Senza, l'editor sceglie una porta libera.
@@ -192,6 +193,8 @@ pub mod methods {
     /// `{ "colliders"?, "navmesh"?, "grid"?, "gizmos"? }` (bool): cosa si vede
     /// sopra la scena. Risponde con lo stato; senza parametri lo legge soltanto.
     pub const VIEWPORT_SHOW: &str = "viewport.show";
+    /// `{ "speed": m/s }`: la velocità della camera. Senza parametri la legge.
+    pub const VIEWPORT_CAMERA_SPEED: &str = "viewport.camera_speed";
     /// Nessun parametro: FPS, tempo di frame, entità.
     pub const VIEWPORT_STATS: &str = "viewport.stats";
     /// Nessun parametro: camere, impostazioni globali, luci, probe, decal,
@@ -492,6 +495,7 @@ pub mod methods {
         (VIEWPORT_VIEW_MODE, r#"{ "mode": "lit" | "unlit" | "wireframe" }"#),
         (PROJECT_PACKAGE, r#"{ "path"?: <folder>, "configuration"?: "shipping" | "development", "zip"?: bool }"#),
         (PROJECT_PACKAGE_STATUS, "{}"),
+        (VIEWPORT_CAMERA_SPEED, r#"{ "speed"?: m/s }"#),
         (VIEWPORT_SHOW, r#"{ "colliders"?: bool, "navmesh"?: bool, "grid"?: bool, "gizmos"?: bool, "skeletons"?: bool }"#),
         (VIEWPORT_STATS, "{}"),
         (VIEWPORT_VIEW_MODES, "{}"),

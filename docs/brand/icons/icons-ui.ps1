@@ -150,6 +150,20 @@ function Icon-visualize {
     $pupil = Shapes @((Circ 32 32 7))
     Unite @($e, $pupil[0]) | Out-Null
 }
+# Velocità della camera: un tachimetro con la lancetta.
+function Icon-camera-speed {
+    $r = Ring 32 38 28 28 7
+    $cut = Shapes @((Path 'M0 50 L64 50 L64 70 L0 70 Z'))
+    $arc = Minus @($r, $cut[0])
+    $n = Shapes @((Strip 32 38 48 20 6), (Circ 32 38 6.5))
+    Unite (@($arc) + $n) | Out-Null
+}
+# Qualità della vista: uno schermo con i pixel da grandi a piccoli.
+function Icon-view-quality {
+    $f = Frame 3 6 58 42 7 5
+    $c = Shapes @((Box 24 48 16 6), (Box 16 53 32 6 3), (Box 13 16 14 14), (Box 13 32 7 7), (Box 30 16 9 9), (Box 30 28 6 6), (Box 42 16 5 5), (Box 42 24 4 4))
+    Unite (@($f) + $c) | Out-Null
+}
 # Facet: la geometria a cluster di triangoli.
 function Icon-facet {
     Unite (Shapes @((Path 'M32 4 L46 28 L18 28 Z'), (Path 'M16 32 L30 56 L2 56 Z'), (Path 'M48 32 L62 56 L34 56 Z'), (Path 'M20 30 L44 30 L32 52 Z'))) | Out-Null
@@ -204,5 +218,5 @@ function Icon-info {
 
 $script:UiIcons = 'viewport', 'outliner', 'details', 'content-browser', 'output-log', 'import-settings', 'audio-mixer', 'document',
 'project-browser', 'folder', 'texture', 'hdr', 'shader', 'buffer', 'play', 'pause', 'stop', 'restart', 'move', 'rotate', 'scale',
-'snap-grid', 'snap-angle', 'snap-scale', 'lit', 'unlit', 'wireframe', 'visualize', 'facet', 'patina', 'appearance', 'startup',
+'snap-grid', 'snap-angle', 'snap-scale', 'lit', 'unlit', 'wireframe', 'visualize', 'camera-speed', 'view-quality', 'facet', 'patina', 'appearance', 'startup',
 'language', 'keyboard', 'info'

@@ -634,6 +634,13 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
             let packaging = crate::packaging::Packaging::global(cx);
             done(packaging.read(cx).to_json())
         }
+        methods::VIEWPORT_CAMERA_SPEED => {
+            if let Some(speed) = params.get("speed") {
+                let speed = speed.as_f64().context("`speed` must be a number (meters per second)")?;
+                session.update(cx, |session, cx| session.set_camera_speed(speed as f32, cx));
+            }
+            done(json!({ "speed": session.read(cx).camera_speed }))
+        }
         methods::VIEWPORT_SHOW => {
             for item in crate::session::ShowItem::ALL {
                 if let Some(value) = params.get(item.key()) {
