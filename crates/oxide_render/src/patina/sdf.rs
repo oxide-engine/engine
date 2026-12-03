@@ -45,6 +45,18 @@ pub struct ChunkData {
     pub cards: Vec<Card>,
 }
 
+impl ChunkData {
+    /// Le distanze nei brick sono in voxel: basta cambiare le misure del volume.
+    fn rescale(&mut self, factor: f32) {
+        self.sdf.volume_min = self.sdf.volume_min.map(|x| x * factor);
+        self.sdf.voxel_size *= factor;
+        for card in &mut self.cards {
+            card.center = card.center.map(|x| x * factor);
+            card.extent = card.extent.map(|x| x * factor);
+        }
+    }
+}
+
 /// I dati di Patina di una mesh. Le mesh grandi sono divise in pezzi
 /// (`core::chunks`), ognuno un oggetto di Patina; le piccole hanno un pezzo.
 pub struct MeshData {
@@ -171,11 +183,20 @@ fn mesh_triangles(mesh: &Mesh) -> Option<(Vec<[f32; 3]>, Vec<u32>)> {
     (indices.len() >= 3).then_some((positions, indices))
 }
 
+/// Quanto è grande in scena un'unità della mesh, quando è molto meno di un metro.
+/// I modelli di Megascans sono in centimetri, con scala 0,01: presa in metri,
+/// un'aloe diventava un edificio di 100 m e da sola riempiva gli atlas.
+fn meters_per_unit(scales: impl Iterator<Item = Vec3>) -> f32 {
+    let largest = scales.map(|scale| scale.abs().max_element()).fold(0.0, f32::max);
+    if largest > 1e-6 && largest < 0.5 { largest } else { 1.0 }
+}
+
 fn request_bakes(
     mut library: ResMut<MeshSdfLibrary>,
     meshes: Res<Assets<Mesh>>,
     materials: Res<Assets<StandardMaterial>>,
     instances: Query<(Entity, &Mesh3d, Option<&MeshMaterial3d<StandardMaterial>>)>,
+    transforms: Query<(&Mesh3d, &GlobalTransform)>,
     scene_materials: SceneMaterials,
     cameras: Query<(), With<Patina>>,
 ) {
@@ -205,15 +226,24 @@ fn request_bakes(
     // Prima le mesh piccole: le grandi non devono far aspettare tutta la scena.
     pending.sort_by_key(|(_, _, indices, _)| indices.len());
     for (id, positions, indices, two_sided) in pending {
+        let unit = meters_per_unit(transforms.iter().filter(|(mesh, _)| mesh.id() == id).map(|(_, t)| t.scale()));
         let (sender, receiver) = std::sync::mpsc::channel();
         bake_pool().spawn(move || {
             let started = std::time::Instant::now();
+            // Pezzi, voxel e card si decidono in metri, poi tornano nelle unità della mesh.
+            let mut positions = positions;
+            if unit != 1.0 {
+                positions.iter_mut().flatten().for_each(|x| *x *= unit);
+            }
             let parts = chunks::split(&positions, &indices);
             let baked: Option<Vec<ChunkData>> = parts
                 .par_iter()
                 .map(|part| bake_chunk(&part.positions, &part.indices, two_sided, parts.len() > 1))
                 .collect();
-            let result = baked.filter(|c| !c.is_empty()).map(|chunks| {
+            let result = baked.filter(|c| !c.is_empty()).map(|mut chunks| {
+                if unit != 1.0 {
+                    chunks.iter_mut().for_each(|chunk| chunk.rescale(1.0 / unit));
+                }
                 debug!(
                     "patina: {} triangoli, {} pezzi, {} brick, {} card in {:.0} ms",
                     indices.len() / 3,
@@ -341,6 +371,24 @@ fn snapshot(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_shrunk_meshes_are_measured_in_the_scene() {
+        assert_eq!(meters_per_unit([Vec3::splat(0.01), Vec3::splat(0.02)].into_iter()), 0.02);
+        assert_eq!(meters_per_unit([Vec3::splat(0.01), Vec3::ONE].into_iter()), 1.0);
+        assert_eq!(meters_per_unit([Vec3::new(30.0, 6.0, 30.0)].into_iter()), 1.0);
+        assert_eq!(meters_per_unit(std::iter::empty()), 1.0);
+    }
+
+    #[test]
+    fn rescaled_chunks_keep_their_distances() {
+        let p = [[-0.5, 0.0, -0.5], [0.5, 0.0, -0.5], [0.5, 0.0, 0.5], [-0.5, 0.0, 0.5]];
+        let sdf = mesh_sdf::bake(&p, &[0, 2, 1, 0, 3, 2], &MeshSdfSettings::default()).unwrap();
+        let near = sdf.sample([0.1, 0.1, 0.1]);
+        let mut chunk = ChunkData { sdf, cards: Vec::new() };
+        chunk.rescale(100.0);
+        assert!((chunk.sdf.sample([10.0, 10.0, 10.0]) - 100.0 * near).abs() < 0.5);
+    }
 
     #[test]
     fn only_blended_materials_leave_the_gi_scene() {
