@@ -201,7 +201,7 @@ impl AudioMixerPanel {
         let fader = self.fader(&format!("vol:{name}"), -60.0, 12.0, 0.5, bus.config.volume_db, window, cx);
         let builtin = audio_protocol::BUILTIN_BUSES.contains(&name.as_str());
         let id = |what: &str| SharedString::from(format!("audio-{what}-{name}"));
-        let toggle = |what: &'static str, label: &'static str, active: bool, color: u32, field: &'static str, name: String, cx: &mut Context<Self>| {
+        let toggle = |what: &'static str, label: &'static str, tip: &'static str, active: bool, color: u32, field: &'static str, name: String, cx: &mut Context<Self>| {
             div()
                 .id(SharedString::from(format!("audio-{what}-{name}")))
                 .w(px(24.))
@@ -216,7 +216,11 @@ impl AudioMixerPanel {
                 .text_color(rgb(if active { 0x101010 } else { ui::TEXT }))
                 .border_1()
                 .border_color(rgb(0x3c3c3c))
-                .child(label)
+                .map(|this| match label {
+                    "pause" => this.child(crate::icons::icon("pause", if active { 0x101010 } else { ui::TEXT }, 11.)),
+                    _ => this.child(label),
+                })
+                .tooltip(ui::tooltip(tr(tip)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.send(methods::SET_BUS, json!({ "bus": name, field: !active }), cx);
                 }))
@@ -271,6 +275,7 @@ impl AudioMixerPanel {
                                 .cursor_pointer()
                                 .hover(|s| s.text_color(rgb(ui::ERROR)))
                                 .child("✕")
+                                .tooltip(ui::tooltip(tr("Remove Bus")))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.send(methods::REMOVE_BUS, json!({ "bus": name }), cx);
                                 })),
@@ -299,9 +304,9 @@ impl AudioMixerPanel {
                 div()
                     .flex()
                     .gap_1()
-                    .child(toggle("mute", "M", bus.config.muted, ui::ERROR, "muted", name.clone(), cx))
-                    .child(toggle("solo", "S", bus.config.solo, ui::WARN, "solo", name.clone(), cx))
-                    .child(toggle("pause", "⏸", bus.config.pause_with_game, ui::ACCENT, "pause_with_game", name.clone(), cx)),
+                    .child(toggle("mute", "M", "Mute", bus.config.muted, ui::ERROR, "muted", name.clone(), cx))
+                    .child(toggle("solo", "S", "Solo: hear only this bus", bus.config.solo, ui::WARN, "solo", name.clone(), cx))
+                    .child(toggle("pause", "pause", "Pause with the game", bus.config.pause_with_game, ui::ACCENT, "pause_with_game", name.clone(), cx)),
             )
             .child(
                 div()
@@ -353,6 +358,7 @@ impl AudioMixerPanel {
                     effects.remove(index);
                     this.send(methods::SET_EFFECTS, json!({ "bus": bus, "effects": effects }), cx);
                 }))
+                .tooltip(ui::tooltip(tr("Remove Effect")))
             };
             let mut card = div()
                 .flex()
@@ -402,9 +408,10 @@ impl AudioMixerPanel {
                     .on_click(cx.listener(move |_, _, _, cx| {
                         Session::global(cx).update(cx, |session, cx| session.select(Some(entity), cx));
                     }))
-                    .child(ui::tool_button(
+                    .child(ui::icon_button(
                         SharedString::from(format!("audio-emitter-play-{entity}")),
-                        if playing { "■" } else { "▶" },
+                        if playing { "stop" } else { "play" },
+                        None,
                         playing,
                         cx.listener(move |this, _, _, cx| {
                             let action = if playing { "stop" } else { "play" };
@@ -543,7 +550,7 @@ impl Render for AudioMixerPanel {
             .child(ui::tool_button("audio-save", if dirty { tr("Save Mixer ●") } else { tr("Save Mixer") }, dirty, cx.listener(|this, _, _, cx| {
                 this.send(methods::SAVE_MIXER, Value::Null, cx);
             })))
-            .child(ui::tool_button("audio-stop-previews", tr("■ Stop Previews"), false, cx.listener(|this, _, _, cx| {
+            .child(ui::icon_button("audio-stop-previews", "stop", Some(tr("Stop Previews")), false, cx.listener(|this, _, _, cx| {
                 crate::audio_preview::stop();
                 this.send(methods::STOP_PREVIEWS, Value::Null, cx);
             })))

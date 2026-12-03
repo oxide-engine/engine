@@ -308,7 +308,7 @@ pub fn stale_badge() -> impl IntoElement {
         .py(gpui::px(1.))
         .text_xs()
         .text_color(gpui::rgb(crate::ui::TEXT_DIM))
-        .child(crate::i18n::tr("⟳ Updating…"))
+        .child(crate::i18n::tr("Updating…"))
         .tooltip(crate::ui::tooltip(crate::i18n::tr(
             "The level is busy: the values shown are the last ones read.",
         )))
