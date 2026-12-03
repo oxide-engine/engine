@@ -384,8 +384,10 @@ impl Default for VolumetricFogSettings {
 /// componenti non leggibili via BRP.
 #[derive(Resource, Default)]
 struct Managed {
-    /// Impostazioni già tradotte per camera, e se con l'atmosfera pronta.
+    /// Impostazioni già tradotte per camera, e se il cielo fisico (quando c'è) era pronto.
     applied: bevy::platform::collections::HashMap<Entity, (RenderSettings, bool)>,
+    /// Le camere che disegnano il cielo fisico.
+    sky_cameras: Vec<Entity>,
     /// La luce a cui si è dato il disco del sole.
     sun: Option<Entity>,
     /// La luce a cui si è data la `VolumetricLight`.
@@ -458,7 +460,7 @@ fn global_settings<'a>(settings: &'a Query<(Entity, &RenderSettings), Without<Ca
 type CameraQuery<'w, 's> = Query<
     'w,
     's,
-    (Entity, Option<&'static RenderSettings>, Option<&'static Msaa>),
+    (Entity, Option<&'static RenderSettings>, Option<&'static Msaa>, &'static Camera),
     (With<Camera3d>, Without<RenderInternal>, Without<crate::patina::surface_cache::PatinaInternal>),
 >;
 
@@ -466,9 +468,9 @@ type CameraQuery<'w, 's> = Query<
 fn resolved<'a>(
     settings: &'a Query<(Entity, &RenderSettings), Without<Camera>>,
     cameras: &'a CameraQuery,
-) -> impl Iterator<Item = (Entity, Option<&'a RenderSettings>, Option<&'a Msaa>)> {
+) -> impl Iterator<Item = (Entity, Option<&'a RenderSettings>, Option<&'a Msaa>, &'a Camera)> {
     let global = global_settings(settings);
-    cameras.iter().map(move |(camera, own, msaa)| (camera, own.or(global), msaa))
+    cameras.iter().map(move |(camera, own, msaa, view)| (camera, own.or(global), msaa, view))
 }
 
 fn apply_to_cameras(
@@ -480,8 +482,14 @@ fn apply_to_cameras(
 ) {
     let planet_ready = !planets.is_empty();
     let mut seen = Vec::new();
-    for (camera, wanted, msaa) in resolved(&settings, &cameras) {
+    let mut sky_cameras = Vec::new();
+    for (camera, wanted, msaa, view) in resolved(&settings, &cameras) {
         seen.push(camera);
+        // L'atmosfera solo sulle camere accese. Bevy prende le tabelle del cielo
+        // per la luce ambientale dalla prima camera che ne ha: quelle di una
+        // camera spenta (quella del gioco, mentre si modifica) non si calcolano
+        // mai, e le ombre di tutte le altre restavano nere.
+        let sky_ready = planet_ready && view.is_active;
         match wanted {
             None => {
                 if managed.applied.remove(&camera).is_some() {
@@ -489,15 +497,38 @@ fn apply_to_cameras(
                 }
             }
             Some(wanted) => {
-                let state = (wanted.clone(), planet_ready);
+                // Accendere o spegnere una camera senza cielo fisico non la tocca.
+                let state = (wanted.clone(), sky_ready || wanted.sky.mode != SkyMode::Atmosphere);
                 if managed.applied.get(&camera) != Some(&state) {
-                    apply(&mut commands.entity(camera), wanted, msaa, planet_ready);
+                    apply(&mut commands.entity(camera), wanted, msaa, sky_ready);
                     managed.applied.insert(camera, state);
+                }
+                if sky_ready && wanted.sky.mode == SkyMode::Atmosphere {
+                    sky_cameras.push(camera);
+                    // Se una camera ha smesso di disegnare il cielo, le altre
+                    // potrebbero usare ancora le sue tabelle, ormai ferme:
+                    // rimettere il componente le fa scegliere di nuovo.
+                    let lost = managed.sky_cameras.iter().any(|old| !is_sky_camera(*old, &settings, &cameras));
+                    if lost && wanted.sky.environment_lighting {
+                        commands.entity(camera).insert(environment_light(wanted));
+                    }
                 }
             }
         }
     }
     managed.applied.retain(|camera, _| seen.contains(camera));
+    managed.sky_cameras = sky_cameras;
+}
+
+/// La camera è accesa e usa il cielo fisico.
+fn is_sky_camera(camera: Entity, settings: &Query<(Entity, &RenderSettings), Without<Camera>>, cameras: &CameraQuery) -> bool {
+    cameras.get(camera).is_ok_and(|(_, own, _, view)| {
+        view.is_active && own.or(global_settings(settings)).is_some_and(|s| s.sky.mode == SkyMode::Atmosphere)
+    })
+}
+
+fn environment_light(s: &RenderSettings) -> AtmosphereEnvironmentMapLight {
+    AtmosphereEnvironmentMapLight { intensity: s.sky.environment_intensity, ..default() }
 }
 
 /// Toglie tutto ciò che [`apply`] può aggiungere (Hdr, Msaa e i prepass restano).
@@ -507,7 +538,7 @@ fn clear(camera: &mut EntityCommands) {
     camera.insert((Tonemapping::default(), Exposure::default(), ColorGrading::default()));
 }
 
-fn apply(camera: &mut EntityCommands, s: &RenderSettings, msaa: Option<&Msaa>, planet_ready: bool) {
+fn apply(camera: &mut EntityCommands, s: &RenderSettings, msaa: Option<&Msaa>, sky_ready: bool) {
     clear(camera);
     let atmosphere = s.sky.mode == SkyMode::Atmosphere;
     let needs_hdr = s.bloom.enabled || s.exposure.mode == ExposureMode::Auto || atmosphere;
@@ -602,10 +633,10 @@ fn apply(camera: &mut EntityCommands, s: &RenderSettings, msaa: Option<&Msaa>, p
             jitter: v.jitter,
         });
     }
-    if atmosphere && planet_ready {
+    if atmosphere && sky_ready {
         camera.insert(AtmosphereSettings::default());
         if s.sky.environment_lighting {
-            camera.insert(AtmosphereEnvironmentMapLight { intensity: s.sky.environment_intensity, ..default() });
+            camera.insert(environment_light(s));
         }
     }
 }
@@ -622,7 +653,7 @@ fn apply_to_scene(
     mut managed: ResMut<Managed>,
 ) {
     let Some(media) = media else { return };
-    let wanted: Vec<&RenderSettings> = resolved(&settings, &cameras).filter_map(|(_, s, _)| s).collect();
+    let wanted: Vec<&RenderSettings> = resolved(&settings, &cameras).filter_map(|(_, s, _, _)| s).collect();
     let sky = wanted.iter().find(|s| s.sky.mode == SkyMode::Atmosphere).copied();
     let volumetric = wanted.iter().any(|s| s.volumetric_fog.enabled);
 
