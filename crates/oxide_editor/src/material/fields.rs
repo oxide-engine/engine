@@ -293,7 +293,8 @@ fn scrub_end<H: FieldHost>(host: &mut H, window: &mut Window, cx: &mut Context<H
 }
 
 /// Durante un trascinamento il mouse si segue in tutta la finestra: chi
-/// ospita i campi aggiunge questo elemento quando [`Fields::scrubbing`].
+/// ospita i campi aggiunge sempre questo elemento, perché in un click veloce
+/// il rilascio arriva prima del disegno che segue la pressione.
 pub fn scrub_listeners<H: FieldHost>(cx: &mut Context<H>) -> AnyElement {
     let host = cx.entity().downgrade();
     canvas(

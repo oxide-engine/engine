@@ -686,6 +686,9 @@ impl MaterialEditor {
     }
 
     pub(super) fn drag_move(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if self.drag.is_none() {
+            return;
+        }
         let p = self.to_graph(event.position);
         self.cursor = p;
         let zoom = self.zoom;
@@ -1644,8 +1647,6 @@ impl Render for MaterialEditor {
         let details = self.details(window, cx);
         let side = self.side_panel(window, cx);
         let graph_canvas = self.render_canvas(window, cx);
-        let dragging = self.drag.is_some();
-        let scrubbing = self.fields.scrubbing();
         let menu_open = self.menu.is_some();
 
         div()
@@ -1739,8 +1740,9 @@ impl Render for MaterialEditor {
                     .child(side),
             )
             .children(self.picker.as_ref().map(|(picker, at, _)| picker_overlay(picker.clone(), *at)))
-            // Durante un trascinamento il mouse si segue in tutta la finestra.
-            .when(dragging, |root| {
+            // Durante un trascinamento il mouse si segue in tutta la finestra. Si
+            // ascolta sempre: in un click veloce il rilascio arriva prima di un disegno.
+            .map(|root| {
                 let editor = cx.entity().downgrade();
                 root.child(
                     canvas(
@@ -1764,7 +1766,7 @@ impl Render for MaterialEditor {
                     .size_0(),
                 )
             })
-            .when(scrubbing, |root| root.child(fields::scrub_listeners(cx)))
+            .child(fields::scrub_listeners(cx))
     }
 }
 

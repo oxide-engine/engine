@@ -374,8 +374,6 @@ impl Render for ColorPicker {
             })))
             .child(half("picker-after", self.picked.linear()));
 
-        let dragging = self.drag.is_some();
-        let scrubbing = self.fields.scrubbing();
         div()
             .id("color-picker")
             .track_focus(&self.focus)
@@ -414,7 +412,7 @@ impl Render for ColorPicker {
             .child(div().flex().items_center().gap_1().child(label("Hex")).child(hex))
             .children(alpha.map(|alpha| div().flex().items_center().gap_1().child(label("Opacity")).child(alpha)))
             .child(div().flex().items_center().gap_1().child(label("Intensity")).child(intensity))
-            .when(dragging, |root| {
+            .map(|root| {
                 // Il trascinamento continua anche fuori dal picker.
                 let picker = cx.entity().downgrade();
                 root.child(
@@ -448,7 +446,7 @@ impl Render for ColorPicker {
                     .size_0(),
                 )
             })
-            .when(scrubbing, |root| root.child(fields::scrub_listeners(cx)))
+            .child(fields::scrub_listeners(cx))
     }
 }
 
