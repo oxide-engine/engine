@@ -126,7 +126,7 @@
     ), (
         id: 20,
         kind: "scalar_parameter",
-        pos: (220.0, -180.0),
+        pos: (220.0, -140.0),
         props: {
             "default": Float(0.55),
             "group": Text("Color"),
@@ -155,7 +155,7 @@
     ), (
         id: 23,
         kind: "depth_fade",
-        pos: (480.0, -60.0),
+        pos: (480.0, -40.0),
     ), (
         id: 24,
         kind: "multiply",

@@ -17,6 +17,8 @@ use std::time::{Duration, Instant};
 
 /// Fra due richieste.
 const INTERVAL: Duration = Duration::from_millis(110);
+/// Le miniature si aggiornano più di rado: sono un'immagine grande.
+const THUMBNAILS_INTERVAL: Duration = Duration::from_millis(400);
 /// Se la vista non si disegna da questo tempo non si chiede più.
 const VISIBLE_FOR: Duration = Duration::from_millis(1500);
 
@@ -51,6 +53,9 @@ pub struct Preview {
     pub error: Option<String>,
     frame_serial: u64,
     thumbnails_serial: u64,
+    /// I nodi delle miniature che si hanno, e quando sono arrivate.
+    thumbnails_of: Vec<(NodeId, String)>,
+    thumbnails_at: Option<Instant>,
     in_flight: bool,
     last: Option<Instant>,
     last_render: Instant,
@@ -74,6 +79,8 @@ impl Default for Preview {
             error: None,
             frame_serial: 0,
             thumbnails_serial: 0,
+            thumbnails_of: Vec::new(),
+            thumbnails_at: None,
             in_flight: false,
             last: None,
             last_render: Instant::now(),
@@ -165,6 +172,10 @@ fn request<H: PreviewHost>(host: &mut H, cx: &mut Context<H>) {
         host.preview().looping = false;
         return;
     }
+    // Un disegno ogni tanto anche se non cambia nulla: dice che la vista si vede ancora.
+    if host.preview().last_render.elapsed() > VISIBLE_FOR / 3 {
+        cx.notify();
+    }
     let again = |cx: &mut Context<H>, after: Duration| {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(after).await;
@@ -207,7 +218,9 @@ fn request<H: PreviewHost>(host: &mut H, cx: &mut Context<H>) {
         nodes: source.nodes.iter().map(|(node, pin)| PreviewNode { node: node.0, pin: pin.clone() }).collect(),
         thumbnail_size: 96,
         have_frame: preview.frame_serial,
-        have_thumbnails: preview.thumbnails_serial,
+        have_thumbnails: if preview.thumbnails_of == nodes { preview.thumbnails_serial } else { 0 },
+        skip_thumbnails: nodes.is_empty()
+            || preview.thumbnails_of == nodes && preview.thumbnails_at.is_some_and(|at| at.elapsed() < THUMBNAILS_INTERVAL),
     };
     let count = nodes.len();
     cx.spawn(async move |this, cx| {
@@ -240,12 +253,11 @@ fn request<H: PreviewHost>(host: &mut H, cx: &mut Context<H>) {
                         preview.frame_serial = decoded.reply.frame_serial;
                         preview.stale.extend(preview.image.replace(image));
                         changed = true;
-                    } else if decoded.reply.frame_serial < preview.frame_serial {
-                        // Il gioco è ripartito (o ha rifatto lo studio): si riparte da capo.
-                        preview.frame_serial = 0;
                     }
                     if !decoded.thumbnails.is_empty() {
                         preview.thumbnails_serial = decoded.reply.thumbnails_serial;
+                        preview.thumbnails_at = Some(Instant::now());
+                        preview.thumbnails_of = nodes.clone();
                         let old: Vec<_> = preview.thumbnails.drain().map(|(_, image)| image).collect();
                         preview.stale.extend(old);
                         for ((node, _), (cell, data)) in nodes.iter().zip(decoded.thumbnails) {
@@ -254,7 +266,7 @@ fn request<H: PreviewHost>(host: &mut H, cx: &mut Context<H>) {
                             }
                         }
                         changed = true;
-                    } else if decoded.reply.thumbnails_serial < preview.thumbnails_serial || (count == 0 && !preview.thumbnails.is_empty()) {
+                    } else if count == 0 && !preview.thumbnails.is_empty() {
                         preview.thumbnails_serial = 0;
                         let old: Vec<_> = preview.thumbnails.drain().map(|(_, image)| image).collect();
                         preview.stale.extend(old);

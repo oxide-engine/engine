@@ -15,6 +15,7 @@
 //! richieste per qualche secondo gli studi si smontano: a editor chiuso non
 //! costano nulla.
 
+use super::core::codegen::CELL_PARAM;
 use super::runtime::{GraphMaterial, GraphMaterials};
 use crate::settings::RenderInternal;
 use bevy::asset::RenderAssetUsages;
@@ -36,8 +37,8 @@ pub const THUMBNAIL_LAYER: usize = 29;
 pub const PREVIEW_PREFIX: &str = "@preview/";
 /// Senza richieste per questo tempo gli studi si smontano.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(4);
-/// Miniature al più (ognuna è uno shader).
-pub const MAX_THUMBNAILS: usize = 16;
+/// Miniature al più (uno shader solo per tutte, una cella dell'immagine ciascuna).
+pub const MAX_THUMBNAILS: usize = 64;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum PreviewMesh {
@@ -71,8 +72,10 @@ pub struct PreviewRequest {
     pub yaw: f32,
     pub pitch: f32,
     pub distance: f32,
-    /// I materiali delle miniature dei nodi, nell'ordine delle celle.
-    pub thumbnails: Vec<String>,
+    /// Il materiale delle miniature dei nodi e quante sono: ogni cella sceglie
+    /// la sua con il parametro [`CELL_PARAM`].
+    pub thumbnails: String,
+    pub thumbnail_count: usize,
     /// Lato di una miniatura, in pixel.
     pub thumbnail_size: u32,
 }
@@ -83,7 +86,7 @@ pub struct PreviewFrame {
     pub width: u32,
     pub height: u32,
     pub data: Vec<u8>,
-    /// Cresce a ogni immagine nuova.
+    /// Cambia a ogni immagine diversa dalla precedente, anche se il gioco riparte.
     pub serial: u64,
 }
 
@@ -101,6 +104,8 @@ pub struct MaterialPreview {
     grid: Option<Grid>,
     environment: Option<Handle<Image>>,
     backdrop: Option<Handle<StandardMaterial>>,
+    /// Il numero dell'ultima immagine.
+    serial: u64,
     /// Studi da smontare all'inizio del prossimo frame (vedi [`bury`]).
     graveyard: Vec<Entity>,
 }
@@ -302,35 +307,37 @@ fn update_preview(
     }
 
     // ----- miniature dei nodi
-    let wanted: Vec<String> = request.thumbnails.iter().take(MAX_THUMBNAILS).cloned().collect();
+    let count = request.thumbnail_count.min(MAX_THUMBNAILS);
     let cell_size = request.thumbnail_size.clamp(32, 256);
-    let columns = (wanted.len() as f32).sqrt().ceil().max(1.0) as u32;
-    let rows = (wanted.len() as u32).div_ceil(columns).max(1);
-    let stale = preview.grid.as_ref().is_some_and(|g| g.cells.len() != wanted.len() || g.cell_size != cell_size);
-    if stale || (wanted.is_empty() && preview.grid.is_some()) {
+    let columns = (count as f32).sqrt().ceil().max(1.0) as u32;
+    let rows = (count as u32).div_ceil(columns).max(1);
+    let stale = preview.grid.as_ref().is_some_and(|g| g.cells.len() != count || g.cell_size != cell_size);
+    if stale || (count == 0 && preview.grid.is_some()) {
         if let Some(grid) = preview.grid.take() {
             preview.graveyard.push(grid.root);
         }
         preview.thumbnails = None;
     }
-    if preview.grid.is_none() && !wanted.is_empty() {
+    if preview.grid.is_none() && count > 0 {
         let image = images.add(target_image(columns * cell_size, rows * cell_size));
         let layer = RenderLayers::layer(THUMBNAIL_LAYER);
         let root = commands.spawn((Name::new("Material Node Previews"), RenderInternal, Transform::default(), Visibility::default())).id();
         let quad = meshes.add(Rectangle::new(1.0, 1.0));
         let mut cells = Vec::new();
-        for (index, material) in wanted.iter().enumerate() {
+        for index in 0..count {
             let column = (index as u32 % columns) as f32;
             let row = (index as u32 / columns) as f32;
             // La cella (0, 0) è in alto a sinistra nell'immagine.
             let position = Vec3::new(column - (columns as f32 - 1.0) * 0.5, (rows as f32 - 1.0) * 0.5 - row, 0.0);
+            let mut material = GraphMaterial::new(request.thumbnails.clone());
+            material.set(CELL_PARAM, Vec4::splat(index as f32));
             cells.push(
                 commands
                     .spawn((
                         Name::new("Material Node Preview"),
                         RenderInternal,
                         Mesh3d(quad.clone()),
-                        GraphMaterial::new(material.clone()),
+                        material,
                         Transform::from_translation(position),
                         NotShadowCaster,
                         layer.clone(),
@@ -365,11 +372,11 @@ fn update_preview(
     if let Some(grid) = &preview.grid {
         let _ = (&grid.image, grid.reader, grid.rows);
         preview.thumbnail_columns = grid.columns;
-        for (cell, material) in grid.cells.iter().zip(&wanted) {
+        for cell in &grid.cells {
             if let Ok(mut subject) = subjects.get_mut(*cell)
-                && subject.material != *material
+                && subject.material != request.thumbnails
             {
-                subject.material = material.clone();
+                subject.material = request.thumbnails.clone();
             }
         }
     }
@@ -401,8 +408,14 @@ fn collect_frame(
     for row in 0..height {
         data.extend_from_slice(&event.data[row * padded..row * padded + width * 4]);
     }
-    let serial = slot.as_ref().map_or(1, |frame| frame.serial + 1);
-    *slot = Some(PreviewFrame { width: width as u32, height: height as u32, data, serial });
+    // Un'immagine uguale a quella di prima non è nuova: l'editor non la riscarica.
+    if slot.as_ref().is_some_and(|frame| frame.data == data) {
+        return;
+    }
+    // Da un numero che cresce anche se il gioco riparte.
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_millis() as u64);
+    preview.serial = now.max(preview.serial + 1);
+    *slot = Some(PreviewFrame { width: width as u32, height: height as u32, data, serial: preview.serial });
 }
 
 /// Una mappa d'ambiente a gradiente (cielo chiaro, orizzonte, suolo scuro):

@@ -120,8 +120,9 @@ pub struct TextureSlot {
 pub struct CompileOptions {
     /// Valori degli switch statici (dalle istanze); gli altri usano il default.
     pub static_overrides: BTreeMap<String, bool>,
-    /// Anteprima di un nodo: la sua uscita diventa il colore di un materiale unlit.
-    pub preview: Option<PinRef>,
+    /// Miniature dei nodi: le uscite da mostrare come colore di un materiale
+    /// senza luce. Uno shader solo per tutte: quale, lo dice il parametro [`CELL_PARAM`].
+    pub previews: Vec<PinRef>,
     /// Per l'editor: i valori scritti nel grafo (costanti, ingressi non
     /// collegati) vanno nell'uniform invece che nel codice. Trascinando un
     /// colore cambia solo l'uniform: lo shader resta lo stesso. Il gioco
@@ -132,6 +133,8 @@ pub struct CompileOptions {
 /// I parametri interni (valori dal vivo) hanno un nome che comincia così: non
 /// sono esposti e non compaiono fra quelli del materiale.
 pub const INTERNAL_PREFIX: char = '@';
+/// Il parametro interno che sceglie quale delle [`CompileOptions::previews`] mostrare.
+pub const CELL_PARAM: &str = "@cell";
 /// Quanti slot dell'uniform al più possono occupare i valori dal vivo, insieme
 /// ai parametri: gli altri restano per chi viene dopo.
 const LIVE_SLOTS: usize = 56;
@@ -909,7 +912,7 @@ pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &Compi
     let mut pin_types = BTreeMap::new();
     let mut failed = false;
 
-    if output.is_none() && options.preview.is_none() {
+    if output.is_none() && options.previews.is_empty() {
         shared.push(Diagnostic { node: None, pin: None, severity: Severity::Error, message: "The graph has no Material Output node".to_owned() });
         failed = true;
     }
@@ -931,27 +934,35 @@ pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &Compi
     let mut surface_lines = Vec::new();
     let mut surface = BTreeMap::new();
     let mut uses_normal = false;
+    if !options.previews.is_empty() {
+        let slot = shared.params.len();
+        shared.params.push(ParamSlot { name: CELL_PARAM.to_owned(), ty: PinType::Float, default: Value::Float(0.), slot });
+    }
     {
         let mut em = Emitter::new(lib, Stage::Fragment, &mut shared);
-        if let Some(preview) = &options.preview {
-            // Anteprima di un nodo: la sua uscita come colore, senza luce.
+        if !options.previews.is_empty() {
             settings = MaterialSettings { blend: BlendMode::Opaque, shading: ShadingModel::Unlit, two_sided: true, ..settings };
-            match em.eval_output(&frame, preview, (preview.node, &preview.pin)) {
-                Ok((expr, ty)) => {
-                    let color = match ty {
-                        PinType::Float => format!("vec3<f32>({expr})"),
-                        PinType::Bool => format!("vec3<f32>(select(0.0, 1.0, {expr}))"),
-                        PinType::Vec2 => format!("vec3<f32>({expr}, 0.0)"),
-                        PinType::Vec3 => expr,
-                        PinType::Vec4 | PinType::Color => format!("({expr}).rgb"),
-                        PinType::Texture2d => format!("textureSample({expr}, oxmat_sampler_repeat, in.uv0).rgb"),
-                        PinType::Sampler => "vec3<f32>(0.0)".to_owned(),
-                    };
-                    surface.insert("emissive", color);
-                    surface.insert("base_color", "vec3<f32>(0.0)".to_owned());
-                }
-                Err(Reported) => failed = true,
+            em.lines.push("    var oxmat_cell = vec3<f32>(0.0);".to_owned());
+            for (cell, pin) in options.previews.iter().enumerate() {
+                let before = em.shared.diagnostics.len();
+                let Ok((expr, ty)) = em.eval_output(&frame, pin, (pin.node, &pin.pin)) else {
+                    // Un nodo con un errore ha la miniatura nera: gli altri si vedono.
+                    em.shared.diagnostics.truncate(before);
+                    continue;
+                };
+                let color = match ty {
+                    PinType::Float => format!("vec3<f32>({expr})"),
+                    PinType::Bool => format!("vec3<f32>(select(0.0, 1.0, {expr}))"),
+                    PinType::Vec2 => format!("vec3<f32>({expr}, 0.0)"),
+                    PinType::Vec3 => expr,
+                    PinType::Vec4 | PinType::Color => format!("({expr}).rgb"),
+                    PinType::Texture2d => format!("textureSample({expr}, oxmat_sampler_repeat, in.uv0).rgb"),
+                    PinType::Sampler => "vec3<f32>(0.0)".to_owned(),
+                };
+                em.lines.push(format!("    if u32(oxmat.v[0].x + 0.5) == {cell}u {{ oxmat_cell = {color}; }}"));
             }
+            surface.insert("emissive", "oxmat_cell".to_owned());
+            surface.insert("base_color", "vec3<f32>(0.0)".to_owned());
         } else if let Some(output) = output {
             let mut ctx = NodeCtx { em: &mut em, frame: &frame, node: output, def: output_def };
             for pin in &output_def.inputs {
@@ -983,7 +994,7 @@ pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &Compi
     // ----- sola opacità (prepass di profondità e ombre)
     let mut opacity_lines = Vec::new();
     let mut opacity_expr = "1.0".to_owned();
-    if options.preview.is_none()
+    if options.previews.is_empty()
         && let Some(output) = output
     {
         let pin = match settings.blend {
@@ -1005,7 +1016,7 @@ pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &Compi
     // ----- World Position Offset (vertex)
     let mut wpo_lines = Vec::new();
     let mut wpo_expr = "vec3<f32>(0.0)".to_owned();
-    let uses_wpo = options.preview.is_none() && connected("world_position_offset");
+    let uses_wpo = options.previews.is_empty() && connected("world_position_offset");
     if uses_wpo && let Some(output) = output {
         let mut em = Emitter::new(lib, Stage::Vertex, &mut shared);
         let mut ctx = NodeCtx { em: &mut em, frame: &frame, node: output, def: output_def };

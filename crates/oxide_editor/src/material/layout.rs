@@ -2,8 +2,8 @@
 //! usano sia il disegno sia il "che cosa c'è sotto il mouse", così coincidono.
 
 use oxide_render::material_graph::core::codegen::NodePins;
-use oxide_render::material_graph::core::nodes;
-use oxide_render::material_graph::core::{Comment, MaterialGraph, Node, NodeId};
+use oxide_render::material_graph::core::nodes::{self, PinKind};
+use oxide_render::material_graph::core::{Comment, MaterialGraph, Node, NodeId, PinType};
 use std::collections::BTreeMap;
 
 pub const NODE_WIDTH: f32 = 190.;
@@ -52,6 +52,26 @@ pub fn swatch_rect(node: &Node) -> Option<(Point, Point)> {
     color_prop(&node.kind).map(|_| ([PADDING, HEADER + PADDING], [112., SWATCH_ROWS * ROW - PADDING]))
 }
 
+thread_local! {
+    /// Node Preview: la preferenza vale per tutti i grafi aperti, e con le
+    /// miniature i nodi sono più alti ovunque si calcoli la loro forma.
+    static NODE_PREVIEWS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Accende o spegne le miniature di tutti i nodi.
+pub fn set_node_previews(on: bool) {
+    NODE_PREVIEWS.set(on);
+}
+
+/// Il nodo mostra la miniatura della sua prima uscita. Un valore solo (una
+/// costante, il tempo) sarebbe un quadrato di un colore: lì non serve.
+pub fn shows_thumbnail(node: &Node, pins: &NodePins) -> bool {
+    let Some((_, _, kind)) = pins.outputs.first().filter(|_| NODE_PREVIEWS.get() && !is_reroute(node)) else { return false };
+    let flat = matches!(node.kind.as_str(), "time" | "sine_time" | "object_position" | "camera_position")
+        || nodes::find(&node.kind).is_some_and(|def| def.inputs.is_empty() && matches!(def.category, "Constants" | "Parameters"));
+    !flat || *kind == PinKind::Fixed(PinType::Texture2d)
+}
+
 /// Larghezza e altezza di un nodo.
 pub fn node_size(node: &Node, pins: &NodePins) -> Point {
     if is_reroute(node) {
@@ -59,7 +79,7 @@ pub fn node_size(node: &Node, pins: &NodePins) -> Point {
     }
     let rows = pins.inputs.len().max(pins.outputs.len()).max(1) as f32;
     let rows = if color_prop(&node.kind).is_some() { rows.max(SWATCH_ROWS) } else { rows };
-    let thumbnail = if node.preview { THUMBNAIL + PADDING } else { 0. };
+    let thumbnail = if shows_thumbnail(node, pins) { THUMBNAIL + PADDING } else { 0. };
     [node_width(node), HEADER + rows * ROW + PADDING + thumbnail]
 }
 
@@ -307,8 +327,10 @@ mod tests {
         let noise = graph.add_node("noise_gradient", [0., 0.]);
         let pins = pins_for(&graph);
         let plain = node_size(graph.node(noise).unwrap(), &pins[&noise]);
-        graph.node_mut(noise).unwrap().preview = true;
+        set_node_previews(true);
         let tall = node_size(graph.node(noise).unwrap(), &pins[&noise]);
         assert_eq!(tall[1] - plain[1], THUMBNAIL + PADDING);
+        let output = graph.output_node().unwrap();
+        assert!(!shows_thumbnail(output, &pins[&output.id]), "Material Output ha già l'anteprima del materiale");
     }
 }
