@@ -200,7 +200,7 @@ impl Render for ParticlesPanel {
             .when(self.stale, |this| this.child(super::stale_badge()))
             .child(div().bg(rgb(ui::HEADER_BG)).border_b_1().border_color(rgb(ui::BORDER)).child(toolbar))
             .when(!connected, |this| {
-                this.child(div().p_3().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("The game is not connected.")))
+                this.child(div().p_3().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("Loading level…")))
             })
             .when(connected, |this| {
                 this.child(list).child(

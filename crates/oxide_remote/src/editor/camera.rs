@@ -22,6 +22,18 @@ impl EditorCamera {
     }
 }
 
+/// `oxide.view.camera`: la camera dell'editor torna dov'era.
+pub(super) fn set(
+    In(params): In<Option<serde_json::Value>>,
+    mut camera: Query<(&mut Transform, &mut EditorCamera)>,
+) -> bevy::remote::BrpResult {
+    let pose: oxide_protocol::editing::CameraPose = crate::parse_params(params)?;
+    let (mut transform, mut camera) = camera.single_mut().map_err(|_| crate::internal_error("editor tools are not active"))?;
+    let place = Transform::from_translation(Vec3::from_array(pose.translation)).with_rotation(Quat::from_array(pose.rotation).normalize());
+    camera.look_from(&mut transform, place);
+    Ok(serde_json::Value::Null)
+}
+
 const LOOK_SENSITIVITY: f32 = 0.004;
 const MIN_SPEED: f32 = 0.5;
 const MAX_SPEED: f32 = 200.0;

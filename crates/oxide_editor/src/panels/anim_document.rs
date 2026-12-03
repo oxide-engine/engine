@@ -264,7 +264,7 @@ impl AnimSession {
             (session.client(), session.brp_port())
         };
         let Some(client) = client else {
-            self.error = Some(tr("The game is not running: the preview needs it.").to_string());
+            self.error = Some(tr("Loading…").to_string());
             return;
         };
         // Lo studio del gioco: lo prende questo documento (anche dopo un
@@ -911,7 +911,10 @@ impl Render for AnimClipsPanel {
                         flags.push("retarget".to_owned());
                     }
                     if !clip.events.is_empty() {
-                        flags.push(format!("{} events", clip.events.len()));
+                        flags.push(match clip.events.len() {
+                            1 => "1 event".to_string(),
+                            count => format!("{count} events"),
+                        });
                     }
                     list = list.child(
                         div()

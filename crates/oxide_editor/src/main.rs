@@ -62,6 +62,13 @@ fn main() {
         actions::init(cx);
 
         let session = Session::init(cx);
+        // Chiuso dall'utente, che ha già deciso delle modifiche: non c'è niente
+        // da recuperare alla prossima apertura.
+        cx.on_app_quit(|cx| {
+            Session::global(cx).read(cx).forget_saved_copy(cx);
+            async {}
+        })
+        .detach();
         ProjectState::init(cx);
         Panels::init(cx);
         workspace::OutputDrawer::init(cx);
@@ -144,7 +151,7 @@ pub fn enter_project(path: &Path, game: Option<PathBuf>, cx: &mut App) -> Result
         if let Some(workspace) = Workspace::try_global(cx) {
             workspace.update(cx, |workspace, cx| workspace.close_asset_documents(cx));
         }
-        session.update(cx, |session, cx| session.restart(cx));
+        session.update(cx, |session, cx| session.open_level(cx));
     } else {
         open_workspace(cx).context("cannot open the editor window")?;
     }

@@ -329,7 +329,7 @@ impl Render for AnimationPanel {
         self.refresh(cx);
         let mut body = div().flex().flex_col();
         if Session::global(cx).read(cx).client().is_none() {
-            body = body.child(dim(tr("The game is not running.")));
+            body = body.child(dim(tr("Loading level…")));
         } else if let Some(state) = self.state.clone() {
             let graph = state.graph.clone();
             let status: AnyElement = match (&state.error, state.ready) {

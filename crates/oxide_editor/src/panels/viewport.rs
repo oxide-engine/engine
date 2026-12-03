@@ -78,7 +78,7 @@ impl ViewportPanel {
         let snap = state.snap;
         let view_mode = state.view_mode;
         let view_modes = state.view_modes.clone();
-        let stats = state.stats.map(|stats| {
+        let stats = state.stats.filter(|_| connected).map(|stats| {
             let fps = stats.fps.map(|fps| format!("{fps:.0} FPS")).unwrap_or_else(|| "– FPS".to_owned());
             let frame = stats.frame_time.map(|ms| format!("{ms:.1} ms")).unwrap_or_default();
             let draws = stats.draw_calls.map(|calls| format!(" · {calls} draws")).unwrap_or_default();
@@ -211,18 +211,100 @@ impl ViewportPanel {
                         .child(if ejected { tr("EJECTED") } else { tr("PLAYING") }),
                 )
             })
-            // Lo stato del gioco sta nella barra di stato, in un posto solo.
-            .when(density < Density::Overflow && !playing, |this| {
-                let session = session.clone();
-                let label = (density == Density::Full).then(|| tr("Restart Game"));
-                this.child(
-                    ui::icon_button("restart", "restart", label, false, move |_, _, cx| {
-                        session.update(cx, |session, cx| session.restart(cx));
-                    })
-                    .tooltip(ui::tooltip(tr("Restart Game"))),
-                )
-            })
+            .when(density < Density::Overflow && !playing, |this| this.child(compile_button(session.clone(), density, cx)))
     }
+}
+
+/// "Compile": l'icona dice se il codice è aggiornato, cambiato o con errori.
+fn compile_button(session: gpui::Entity<Session>, density: Density, cx: &gpui::App) -> impl IntoElement {
+    use crate::session::Code;
+    let (icon, color, tip) = match session.read(cx).level().code {
+        Code::UpToDate => ("compile", 0xc8c8c8, tr("Compile: the code is up to date")),
+        Code::Changed => ("compile-stale", ui::WARN, tr("Compile: the code has changed")),
+        Code::Compiling(_) => ("compile-stale", ui::TEXT_DIM, tr("Compiling…")),
+        Code::Failed(_) => ("compile-error", ui::ERROR, tr("Compile: the last one failed")),
+    };
+    let busy = session.read(cx).is_building();
+    let tip = crate::actions::tip(&tip, "game.restart", cx);
+    ui::tool_button("compile", "", false, move |_, _, cx| {
+        if !busy {
+            session.update(cx, |session, cx| session.compile(cx));
+        }
+    })
+    .flex()
+    .items_center()
+    .gap_1()
+    .child(crate::icons::icon(icon, color, 14.))
+    .children((density == Density::Full).then(|| tr("Compile")))
+    .when(busy, |this| this.opacity(0.5))
+    .tooltip(ui::tooltip(tip))
+}
+
+/// Un avviso sottile sopra il viewport, con i suoi pulsanti.
+fn notice_bar(session: gpui::Entity<Session>, notice: &crate::session::level::Notice) -> gpui::AnyElement {
+    use crate::session::level::Notice;
+    let recovery = *notice == Notice::Recovery;
+    let text = if recovery {
+        tr("The editor closed with unsaved changes to this level.")
+    } else {
+        tr("The level was reloaded after an error.")
+    };
+    let close = session.clone();
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_2()
+        .px_3()
+        .py_1()
+        .bg(rgb(0x3a3320))
+        .border_b_1()
+        .border_color(rgb(ui::BORDER))
+        .text_sm()
+        .child(text)
+        .child(if recovery {
+            ui::tool_button("notice-recover", tr("Recover"), true, move |_, _, cx| session.update(cx, |session, cx| session.recover_saved_copy(cx)))
+        } else {
+            ui::tool_button("notice-log", tr("Show Log"), false, |_, _, cx| crate::workspace::OutputDrawer::reveal(cx))
+        })
+        .child(div().flex_1())
+        .child(ui::tool_button("notice-close", if recovery { tr("Discard") } else { "✕".into() }, false, move |_, _, cx| {
+            close.update(cx, |session, cx| session.dismiss_notice(cx))
+        }))
+        .into_any_element()
+}
+
+/// Il livello non si può mostrare: perché, con le ultime righe del log.
+fn level_problem(session: gpui::Entity<Session>, cx: &gpui::App) -> gpui::AnyElement {
+    let state = session.read(cx);
+    let lines = state.log.last_problems(6);
+    div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .p_4()
+        .max_w(px(760.))
+        .child(div().text_base().text_color(rgb(ui::TEXT)).child(state.status().0))
+        .when(!lines.is_empty(), |this| {
+            this.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .p_2()
+                    .rounded(px(4.))
+                    .bg(rgb(0x141414))
+                    .text_xs()
+                    .children(lines.into_iter().map(|line| div().w_full().overflow_hidden().text_ellipsis().whitespace_nowrap().child(line))),
+            )
+        })
+        .child(
+            div()
+                .flex()
+                .gap_2()
+                .child(ui::tool_button("level-retry", tr("Try Again"), true, move |_, _, cx| session.update(cx, |session, cx| session.try_again(cx))))
+                .child(ui::tool_button("level-log", tr("Open Log"), false, |_, _, cx| crate::workspace::OutputDrawer::reveal(cx))),
+        )
+        .into_any_element()
 }
 
 /// Passi dello snap, come i menu di Unreal (metri, gradi, scala).
@@ -269,12 +351,15 @@ impl BasePanel for ViewportPanel {
 impl Render for ViewportPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let session = Session::global(cx);
-        let connected = session.read(cx).state.is_connected();
+        let connected = session.read(cx).level_shown();
         let window_id = window.window_handle().window_id();
         let blocked = Workspace::overlay_blocks_viewport(window_id, cx);
         let dragging_asset = content_browser::asset_drag_active(cx);
-        let placeholder: SharedString = if !connected {
-            session.read(cx).state.label()
+        let problem = !connected && session.read(cx).state.is_problem();
+        let placeholder: SharedString = if problem {
+            "".into()
+        } else if !connected {
+            session.read(cx).status().0
         } else if dragging_asset {
             tr("Drop the asset here to place it in the level")
         } else if blocked {
@@ -299,6 +384,7 @@ impl Render for ViewportPanel {
             .bg(rgb(ui::DARK_BG))
             .text_color(rgb(ui::TEXT))
             .child(self.toolbar(cx))
+            .children(session.read(cx).notice().cloned().map(|notice| notice_bar(session.clone(), &notice)))
             .child(
                 div()
                     .relative()
@@ -312,6 +398,7 @@ impl Render for ViewportPanel {
                     .text_color(rgb(ui::TEXT_DIM))
                     .text_sm()
                     .child(placeholder)
+                    .when(problem, |this| this.child(level_problem(session.clone(), cx)))
                     // Un asset del Content Browser rilasciato qui entra nella scena
                     // nel punto sotto il cursore.
                     .drag_over::<DraggedAsset>(|style, _, _, _| style.border_2().border_color(rgb(ui::ACCENT)))
@@ -457,7 +544,7 @@ fn overflow_menu(session: gpui::Entity<Session>) -> impl IntoElement {
         }
         let session = session.clone();
         menu.separator()
-            .item(PopupMenuItem::new(tr("Restart Game")).on_click(move |_, _, cx| session.update(cx, |session, cx| session.restart(cx))))
+            .item(PopupMenuItem::new(tr("Compile")).on_click(move |_, _, cx| session.update(cx, |session, cx| session.compile(cx))))
     })
 }
 

@@ -308,9 +308,9 @@ pub fn stale_badge() -> impl IntoElement {
         .py(gpui::px(1.))
         .text_xs()
         .text_color(gpui::rgb(crate::ui::TEXT_DIM))
-        .child(crate::i18n::tr("⟳ Waiting for the game… (showing the last state)"))
+        .child(crate::i18n::tr("⟳ Updating…"))
         .tooltip(crate::ui::tooltip(crate::i18n::tr(
-            "The game did not answer in time (it may be slow or loading). The panel keeps the last state it read and retries.",
+            "The level is busy: the values shown are the last ones read.",
         )))
 }
 

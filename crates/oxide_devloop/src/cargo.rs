@@ -114,6 +114,8 @@ pub struct BuildOptions {
 pub enum BuildEvent {
     /// Una riga di avanzamento di cargo (`Compiling ...`).
     Progress(String),
+    /// Quanto manca, da 0 a 100.
+    Percent(u8),
     Diagnostic(Diagnostic),
 }
 
@@ -142,6 +144,9 @@ pub fn build(project: &Project, options: &BuildOptions, mut on_event: impl FnMut
         .arg(&project.manifest)
         .arg("--target-dir")
         .arg(&project.target_dir)
+        // La barra di cargo, anche senza un terminale: dice quanto manca.
+        .env("CARGO_TERM_PROGRESS_WHEN", "always")
+        .env("CARGO_TERM_PROGRESS_WIDTH", "80")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     // Chi ha già scelto una build-dir esplicita (variabile d'ambiente) la tiene.
@@ -168,9 +173,18 @@ pub fn build(project: &Project, options: &BuildOptions, mut on_event: impl FnMut
     let stderr = child.stderr.take().expect("stderr è piped");
     let (progress_tx, progress_rx) = std::sync::mpsc::channel();
     let stderr_thread = std::thread::spawn(move || {
-        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-            if progress_tx.send(line).is_err() {
-                break;
+        // La barra si riscrive con `\r`, senza andare a capo.
+        for part in BufReader::new(stderr).split(b'\r').map_while(Result::ok) {
+            for line in String::from_utf8_lossy(&part).split('\n') {
+                let line = strip_escapes(line);
+                let event = match percent(&line) {
+                    Some(percent) => BuildEvent::Percent(percent),
+                    None if line.trim().is_empty() || line.trim_start().starts_with("Building [") => continue,
+                    None => BuildEvent::Progress(line),
+                };
+                if progress_tx.send(event).is_err() {
+                    return;
+                }
             }
         }
     });
@@ -183,7 +197,7 @@ pub fn build(project: &Project, options: &BuildOptions, mut on_event: impl FnMut
     for line in BufReader::new(stdout).lines() {
         let line = line?;
         for progress in progress_rx.try_iter() {
-            on_event(BuildEvent::Progress(progress));
+            on_event(progress);
         }
         let Ok(message) = serde_json::from_str::<Value>(&line) else {
             continue;
@@ -225,7 +239,7 @@ pub fn build(project: &Project, options: &BuildOptions, mut on_event: impl FnMut
     let status = child.wait()?;
     let _ = stderr_thread.join();
     for progress in progress_rx.try_iter() {
-        on_event(BuildEvent::Progress(progress));
+        on_event(progress);
     }
     let success = success && status.success();
     Ok(BuildOutcome {
@@ -234,6 +248,29 @@ pub fn build(project: &Project, options: &BuildOptions, mut on_event: impl FnMut
         diagnostics,
         duration: started.elapsed(),
     })
+}
+
+/// `Building [=====>      ] 120/480: bevy_pbr` → 25.
+fn percent(line: &str) -> Option<u8> {
+    let (_, counts) = line.trim_start().strip_prefix("Building [")?.split_once("] ")?;
+    let (done, rest) = counts.split_once('/')?;
+    let total: u32 = rest.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()?;
+    let done: u32 = done.trim().parse().ok()?;
+    (total > 0).then(|| (done * 100 / total).min(100) as u8)
+}
+
+/// Toglie le sequenze con cui la barra cancella la riga.
+fn strip_escapes(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            chars.by_ref().find(|c| c.is_ascii_alphabetic());
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// Confronto di percorsi Windows: maiuscole e separatori non contano.

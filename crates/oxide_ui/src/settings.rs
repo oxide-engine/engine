@@ -117,7 +117,7 @@ fn load_settings(file: Option<Res<SettingsFile>>, mut settings: ResMut<GameSetti
             info!("ui: settings from {}", file.0.display());
             *settings = loaded;
         }
-        Err(err) => warn!("ui: {} ignorato: {err}", file.0.display()),
+        Err(err) => warn!("ui: {} ignored: {err}", file.0.display()),
     }
 }
 
@@ -132,7 +132,7 @@ fn save_settings(mut requests: MessageReader<SaveSettingsRequest>, file: Option<
         .spawn(async move {
             let result = oxide_gameplay::save::write_atomic(&path, text.as_bytes());
             match result {
-                Ok(()) => info!("ui: impostazioni salvate in {}", path.display()),
+                Ok(()) => info!("ui: settings saved to {}", path.display()),
                 Err(err) => error!("ui: cannot save {}: {err}", path.display()),
             }
         })
@@ -147,7 +147,7 @@ fn apply_language(settings: Res<GameSettings>, mut localization: ResMut<Localiza
     if localization.language != language {
         localization.language = language.to_owned();
         localization.generation += 1;
-        info!("ui: lingua {language}");
+        info!("ui: language {language}");
     }
 }
 

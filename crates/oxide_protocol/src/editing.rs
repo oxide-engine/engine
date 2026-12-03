@@ -16,6 +16,14 @@ pub mod methods {
     /// Parametri: [`super::PlayView`]. In Play: si stacca dalla camera del gioco
     /// o libera il mouse. Risponde con lo stato nuovo.
     pub const PLAY_VIEW: &str = "oxide.play.view";
+    /// Nessun parametro. Risponde con [`super::SceneCopy`]: la scena com'è,
+    /// per rimetterla in un processo nuovo.
+    pub const SCENE_COPY: &str = "oxide.scene.copy";
+    /// Parametri: [`super::SceneCopy`]. Rimette la scena della copia sopra
+    /// quella appena creata dal gioco; risponde con [`super::SceneRecovered`].
+    pub const SCENE_RECOVER: &str = "oxide.scene.recover";
+    /// Parametri: [`super::CameraPose`]. Mette lì la camera dell'editor.
+    pub const VIEW_CAMERA: &str = "oxide.view.camera";
     /// Parametri: [`super::ViewHint`]. Una scritta nel viewport che sparisce da sola.
     pub const VIEW_HINT: &str = "oxide.view.hint";
     /// Parametri: [`super::CreateEntity`]. Risponde con [`super::EntityId`].
@@ -59,6 +67,25 @@ pub struct PlayView {
     pub ejected: Option<bool>,
     /// Mouse libero: la camera resta quella del gioco.
     pub mouse_released: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SceneCopy {
+    /// Formato del runtime, da rimandargli così com'è.
+    pub data: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct SceneRecovered {
+    /// Coppie `(id nella copia, id nuovo)`.
+    pub entities: Vec<(u64, u64)>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CameraPose {
+    pub translation: [f32; 3],
+    /// Quaternione xyzw.
+    pub rotation: [f32; 4],
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]

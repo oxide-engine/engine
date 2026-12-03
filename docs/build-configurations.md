@@ -17,9 +17,9 @@ riavvia il gioco. Un progetto può fissarla in `oxide.toml`:
 profile = "development"   # debug | development | release
 ```
 
-La configurazione del gioco che gira si vede nella barra di stato
-("Game: running · editing · Development"). Con `--game <exe>` la decide chi ha
-compilato l'eseguibile, e la barra non la mostra.
+La configurazione usata si legge nell'Output Log ("Building the game
+(Development)…") e con `oxide editor game.build_config`. Con `--game <exe>` la
+decide chi ha compilato l'eseguibile.
 
 Il profilo `development` sta nel `Cargo.toml` dell'engine e in quello del
 template dei progetti. Un progetto creato prima non lo ha: l'editor lo compila in

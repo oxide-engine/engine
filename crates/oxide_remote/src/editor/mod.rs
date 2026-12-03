@@ -23,6 +23,7 @@ mod gizmo;
 mod keystrokes;
 mod picking;
 mod play_view;
+mod ready;
 mod view;
 
 pub use camera::EditorCamera;
@@ -123,7 +124,7 @@ impl Plugin for EditorToolsPlugin {
             app.add_plugins(EntityCountDiagnosticsPlugin::default());
         }
         app.init_resource::<EditorState>()
-            .add_plugins((gizmo::plugin, view::plugin, play_view::plugin))
+            .add_plugins((gizmo::plugin, view::plugin, play_view::plugin, ready::plugin))
             .add_systems(Startup, pause_simulation)
             .add_systems(PostStartup, camera::spawn_editor_camera)
             .add_systems(
@@ -184,6 +185,7 @@ pub fn register_methods(remote: RemotePlugin) -> RemotePlugin {
         .with_method_main(editing_methods::VIEW_SET_SHOW, set_show)
         .with_method_main(editing_methods::PLAY_VIEW, play_view::set)
         .with_method_main(editing_methods::VIEW_HINT, play_view::show_hint)
+        .with_method_main(editing_methods::VIEW_CAMERA, camera::set)
         .with_method_main(editing_methods::STATS, stats)
 }
 
@@ -228,8 +230,15 @@ fn select(In(params): In<Option<Value>>, state: Option<ResMut<EditorState>>, ent
     Ok(Value::Null)
 }
 
-fn poll(In(_): In<Option<Value>>, state: Option<ResMut<EditorState>>, time: Res<Time<Virtual>>) -> BrpResult {
+fn poll(
+    In(_): In<Option<Value>>,
+    state: Option<ResMut<EditorState>>,
+    time: Res<Time<Virtual>>,
+    camera: Query<&Transform, With<camera::EditorCamera>>,
+    ready: Option<Res<ready::Ready>>,
+) -> BrpResult {
     let mut state = editor_state(state)?;
+    let place = state.camera_before_eject.or_else(|| camera.single().ok().copied());
     let reply = EditorPoll {
         selection_revision: state.selection_revision,
         selected: state.primary().map(Entity::to_bits),
@@ -245,6 +254,11 @@ fn poll(In(_): In<Option<Value>>, state: Option<ResMut<EditorState>>, time: Res<
         snap: state.snap,
         view_mode: state.view_mode,
         keystrokes: std::mem::take(&mut state.keystrokes),
+        camera: place.map(|place| oxide_protocol::editing::CameraPose {
+            translation: place.translation.to_array(),
+            rotation: place.rotation.to_array(),
+        }),
+        ready: ready.is_none_or(|ready| ready.get()),
     };
     to_json(reply)
 }
