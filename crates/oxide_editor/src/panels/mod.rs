@@ -354,12 +354,9 @@ macro_rules! panel_presentation {
             fn dropdown_menu(
                 &mut self,
                 menu: gpui_component::menu::PopupMenu,
-                window: &mut gpui::Window,
-                cx: &mut gpui::Context<Self>,
+                _: &mut gpui::Window,
+                _: &mut gpui::Context<Self>,
             ) -> gpui_component::menu::PopupMenu {
-                // Il menu della scheda può finire sopra il viewport: la finestra
-                // di gioco si nasconde finché resta aperto.
-                crate::workspace::Workspace::note_popup_opened(window, cx);
                 // Come in Unreal: uno strumento può diventare un documento di
                 // primo livello, accanto alla scena.
                 let kind = $kind;

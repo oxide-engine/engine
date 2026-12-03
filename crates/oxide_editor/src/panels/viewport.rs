@@ -353,7 +353,7 @@ impl Render for ViewportPanel {
         let session = Session::global(cx);
         let connected = session.read(cx).level_shown();
         let window_id = window.window_handle().window_id();
-        let blocked = Workspace::overlay_blocks_viewport(window_id, cx);
+        let blocked = Workspace::viewport_hidden(window_id, cx);
         let dragging_asset = content_browser::asset_drag_active(cx);
         let problem = !connected && session.read(cx).state.is_problem();
         let placeholder: SharedString = if problem {
@@ -443,15 +443,8 @@ impl Render for ViewportPanel {
                                 // Lo stato va ricalcolato a ogni disegno: il
                                 // pannello può essere appena passato in un'altra
                                 // finestra, o un trascinamento può essere appena finito.
-                                let overlay = Workspace::viewport_overlay(window_id, cx);
-                                let visible = active
-                                    && connected
-                                    && !cx.has_active_drag()
-                                    && overlay != crate::workspace::ViewportOverlay::Hide;
-                                let hole = match overlay {
-                                    crate::workspace::ViewportOverlay::Hole(rect) => Some(rect),
-                                    _ => None,
-                                };
+                                let visible = active && connected && !cx.has_active_drag() && !Workspace::viewport_hidden(window_id, cx);
+                                Workspace::track_viewport(bounds, window, cx);
                                 game_bounds.set(Some(bounds));
                                 let wanted = Density::for_width(bounds.size.width.into());
                                 if density.replace(wanted) != wanted {
@@ -473,7 +466,7 @@ impl Render for ViewportPanel {
                                 // in Unreal: il gioco tiene la sua dimensione e viene solo
                                 // ritagliato dove c'è il cassetto.
                                 let clip = crate::workspace::OutputDrawer::cover_top(window, cx).filter(|top| *top < bounds.bottom());
-                                viewport.update(hwnd, bounds, window.scale_factor(), visible, clip, hole);
+                                viewport.update(hwnd, bounds, window.scale_factor(), visible, clip);
                             },
                             |_, _, _, _| {},
                         )
@@ -503,8 +496,7 @@ fn show_menu(session: gpui::Entity<Session>, density: Density) -> impl IntoEleme
         .label(menu_label("Show ▾", density))
         .xsmall()
         .tooltip(tr("Show or hide colliders, navmesh, grid and gizmo"))
-        .dropdown_menu(move |mut menu, window, cx| {
-            Workspace::note_dropdown(ShowItem::ALL.len(), 160., window, cx);
+        .dropdown_menu(move |mut menu, _, cx| {
             for item in ShowItem::ALL {
                 let shown = session.read(cx).shows(item);
                 let session = session.clone();
@@ -530,8 +522,7 @@ fn overflow_menu(session: gpui::Entity<Session>) -> impl IntoElement {
         ("Angle snap (rotate)", 15.0, |snap| &mut snap.rotate),
         ("Scale snap", 0.25, |snap| &mut snap.scale),
     ];
-    Button::new("view-more").label("⋯").xsmall().tooltip(tr("More")).dropdown_menu(move |mut menu, window, cx| {
-        Workspace::note_dropdown(SNAPS.len() + 2, 190., window, cx);
+    Button::new("view-more").label("⋯").xsmall().tooltip(tr("More")).dropdown_menu(move |mut menu, _, cx| {
         for (label, step, field) in SNAPS {
             let mut snap = session.read(cx).snap;
             let on = field(&mut snap).is_some();
@@ -563,8 +554,7 @@ fn stats_menu(session: gpui::Entity<Session>, density: Density) -> impl IntoElem
         .label(menu_label("Stats ▾", density))
         .xsmall()
         .tooltip(tr("Statistics overlay in the viewport"))
-        .dropdown_menu(move |mut menu, window, cx| {
-            Workspace::note_dropdown(5, 250., window, cx);
+        .dropdown_menu(move |mut menu, _, cx| {
             let current = session.read(cx).stats_overlay;
             for (label, mode) in [("Off", OverlayMode::Off), ("Unit (frame, game, render, GPU)", OverlayMode::Unit), ("GPU passes", OverlayMode::Gpu)] {
                 let session = session.clone();
@@ -611,9 +601,6 @@ fn visualize_menu(
         .xsmall()
         .selected(matches!(view_mode, ViewMode::Visualize(_)))
         .dropdown_menu(move |mut menu, window, cx| {
-            // Il menu scende sopra la finestra di gioco: lì va ritagliata.
-            let (levels, rows) = tree.extent();
-            Workspace::note_dropdown(rows + 3, 200. * levels as f32, window, cx);
             let current = session.read(cx).view_mode;
             for (label, icon, mode) in [("Lit", "lit", ViewMode::Lit), ("Unlit", "unlit", ViewMode::Unlit), ("Wireframe", "wireframe", ViewMode::Wireframe)] {
                 let session = session.clone();
@@ -658,15 +645,6 @@ impl VisualizeNode {
             node.items.push((info.label.clone().into(), ViewMode::Visualize(info.id)));
         }
         root
-    }
-
-    /// Quanti sottomenu si aprono uno accanto all'altro, e fino a che riga.
-    fn extent(&self) -> (usize, usize) {
-        let own = self.items.len() + self.children.len();
-        self.children.iter().enumerate().fold((1, own), |(levels, rows), (index, (_, child))| {
-            let (inner_levels, inner_rows) = child.extent();
-            (levels.max(inner_levels + 1), rows.max(self.items.len() + index + inner_rows))
-        })
     }
 
     fn contains(&self, mode: ViewMode) -> bool {

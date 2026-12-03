@@ -742,8 +742,7 @@ fn preview_show_menu(session: Entity<AnimSession>) -> impl IntoElement {
         ("Bone Names", |show| &mut show.bone_names),
         ("Root Motion", |show| &mut show.root_motion),
     ];
-    Button::new("anim-show").icon(crate::icons::component("show")).label(tr("Show ▾")).xsmall().dropdown_menu(move |mut menu, window, cx| {
-        Workspace::note_popup_opened(window, cx);
+    Button::new("anim-show").icon(crate::icons::component("show")).label(tr("Show ▾")).xsmall().dropdown_menu(move |mut menu, _, cx| {
         for (label, field) in ITEMS {
             let mut show = session.read(cx).show;
             let on = *field(&mut show);
@@ -1112,8 +1111,7 @@ fn choice<T: Clone + PartialEq + 'static>(
     items: Vec<(String, T)>,
     on_pick: impl Fn(T, &mut App) + Clone + 'static,
 ) -> impl IntoElement {
-    Button::new(id).label(SharedString::from(format!("{label} ▾"))).xsmall().dropdown_menu(move |mut menu, window, cx| {
-        Workspace::note_popup_opened(window, cx);
+    Button::new(id).label(SharedString::from(format!("{label} ▾"))).xsmall().dropdown_menu(move |mut menu, _, _| {
         for (label, value) in &items {
             let (value, pick) = (value.clone(), on_pick.clone());
             menu = menu.item(
