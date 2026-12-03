@@ -111,6 +111,7 @@ impl EditorWindow {
         let file = vec![
             command("file.open_project", true),
             command("file.import_assets", has_project),
+            command("file.package_project", has_project),
             MenuEntry::Separator,
             command("file.open_scene", connected),
             command("file.save_scene", connected),
@@ -155,6 +156,7 @@ impl EditorWindow {
             "",
             "add.audio_emitter",
             "add.particle_effect",
+            "add.ui_root",
         ]
         .into_iter()
         .map(|id| if id.is_empty() { MenuEntry::Separator } else { command(id, connected && !state.playing) })
@@ -797,6 +799,7 @@ fn command_icon(id: &str) -> Option<&'static str> {
     Some(match id {
         "file.open_project" => "project-browser",
         "file.import_assets" => "import-settings",
+        "file.package_project" => "folder",
         "file.open_scene" | "file.save_scene" | "file.save_scene_as" => "scene",
         "edit.preferences" => "appearance",
         "add.empty" => "empty",
@@ -811,6 +814,7 @@ fn command_icon(id: &str) -> Option<&'static str> {
         "add.decal" => "decal",
         "add.audio_emitter" => "audio",
         "add.particle_effect" => "particles",
+        "add.ui_root" => "ui",
         "window.command_palette" => "keyboard",
         "play.toggle" => "play",
         "play.stop" => "stop",

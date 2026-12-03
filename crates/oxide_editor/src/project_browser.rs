@@ -55,7 +55,7 @@ pub fn open(cx: &mut App) {
     });
     match opened {
         Ok(handle) => cx.set_global(OpenBrowser(handle)),
-        Err(err) => eprintln!("impossibile aprire il Project Browser: {err}"),
+        Err(err) => eprintln!("cannot open the Project Browser: {err}"),
     }
 }
 
@@ -258,11 +258,11 @@ impl ProjectBrowser {
                                 tr("Missing: oxide.toml not found").to_string()
                             })),
                     )
-                    .when(!exists, |row| {
-                        row.child(ui::tool_button(("recent-forget", index), tr("Remove"), false, move |_, _, cx| {
-                            settings::forget_project(&forget, cx);
-                        }))
-                    })
+                    .child(ui::tool_button(("recent-forget", index), tr("Remove from list"), false, move |_, _, cx| {
+                        // Senza, il click aprirebbe anche il progetto della riga.
+                        cx.stop_propagation();
+                        settings::forget_project(&forget, cx);
+                    }))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if !exists {
                             return;

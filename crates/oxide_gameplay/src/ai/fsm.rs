@@ -191,7 +191,7 @@ pub(crate) fn tick_machines(
             return;
         }
         let Some(def) = machines.get(&machine.machine) else {
-            warn_once!("ai: macchina a stati \"{}\" non registrata", machine.machine);
+            warn_once!("ai: state machine \"{}\" is not registered", machine.machine);
             return;
         };
         if machine.just_entered {

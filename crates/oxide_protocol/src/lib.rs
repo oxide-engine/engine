@@ -41,7 +41,8 @@ pub mod visualization;
 ///   stati `.oxanim`, anteprima dell'Asset Editor.
 /// - 11: materiali a grafo ([`material`]): stato, grafo dal vivo, anteprima
 ///   renderizzata dal gioco, assegnazione a una mesh.
-pub const PROTOCOL_VERSION: u32 = 11;
+/// - 12: `oxide.view.set_show` (griglia e gizmo); `EditorPoll::keystrokes`.
+pub const PROTOCOL_VERSION: u32 = 12;
 
 /// Porta BRP (HTTP su localhost) usata quando l'editor non ne indica una.
 pub const DEFAULT_BRP_PORT: u16 = 15702;
@@ -199,6 +200,11 @@ pub struct EditorPoll {
     pub snap: editing::Snap,
     #[serde(default)]
     pub view_mode: editing::ViewMode,
+    /// Tasti premuti nel viewport e non usati dal gioco, nella sintassi delle
+    /// scorciatoie (`ctrl-z`, `delete`): il focus è della finestra del gioco,
+    /// quindi l'editor non li riceve da sé.
+    #[serde(default)]
+    pub keystrokes: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

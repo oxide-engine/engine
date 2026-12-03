@@ -114,7 +114,7 @@ fn load_settings(file: Option<Res<SettingsFile>>, mut settings: ResMut<GameSetti
     let Ok(text) = std::fs::read_to_string(&file.0) else { return };
     match ron::from_str::<GameSettings>(&text) {
         Ok(loaded) => {
-            info!("ui: impostazioni da {}", file.0.display());
+            info!("ui: settings from {}", file.0.display());
             *settings = loaded;
         }
         Err(err) => warn!("ui: {} ignorato: {err}", file.0.display()),
@@ -133,7 +133,7 @@ fn save_settings(mut requests: MessageReader<SaveSettingsRequest>, file: Option<
             let result = oxide_gameplay::save::write_atomic(&path, text.as_bytes());
             match result {
                 Ok(()) => info!("ui: impostazioni salvate in {}", path.display()),
-                Err(err) => error!("ui: impossibile salvare {}: {err}", path.display()),
+                Err(err) => error!("ui: cannot save {}: {err}", path.display()),
             }
         })
         .detach();

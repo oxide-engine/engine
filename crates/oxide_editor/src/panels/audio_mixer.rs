@@ -26,7 +26,7 @@ const STRIP_WIDTH: f32 = 112.;
 /// Altezza dei fader e dei meter: si adatta al pannello, fra questi limiti,
 /// così i canali stanno interi anche in un gruppo basso del dock.
 const METER_HEIGHT: f32 = 84.;
-const MIN_METER_HEIGHT: f32 = 56.;
+const MIN_METER_HEIGHT: f32 = 40.;
 const MAX_METER_HEIGHT: f32 = 220.;
 /// Quanto occupano, oltre al fader, la barra in alto e il resto del canale.
 const STRIP_OVERHEAD: f32 = 150.;
@@ -293,22 +293,23 @@ impl AudioMixerPanel {
                     fx => trf("{voices} v · {fx} FX", &[("voices", &bus.voices), ("fx", &fx)]).to_string(),
                 }
             )))
+            // I pulsanti stanno sopra il fader: si vedono e si premono anche
+            // quando il pannello è così basso da tagliare il resto.
+            .child(
+                div()
+                    .flex()
+                    .gap_1()
+                    .child(toggle("mute", "M", bus.config.muted, ui::ERROR, "muted", name.clone(), cx))
+                    .child(toggle("solo", "S", bus.config.solo, ui::WARN, "solo", name.clone(), cx))
+                    .child(toggle("pause", "⏸", bus.config.pause_with_game, ui::ACCENT, "pause_with_game", name.clone(), cx)),
+            )
             .child(
                 div()
                     .flex()
                     .gap_1()
                     .items_end()
                     .child(meters)
-                    .child(div().h(px(self.meter_height)).overflow_hidden().child(Slider::new(&fader).vertical().h(px(self.meter_height))))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(toggle("mute", "M", bus.config.muted, ui::ERROR, "muted", name.clone(), cx))
-                            .child(toggle("solo", "S", bus.config.solo, ui::WARN, "solo", name.clone(), cx))
-                            .child(toggle("pause", "⏸", bus.config.pause_with_game, ui::ACCENT, "pause_with_game", name.clone(), cx)),
-                    ),
+                    .child(div().h(px(self.meter_height)).overflow_hidden().child(Slider::new(&fader).vertical().h(px(self.meter_height)))),
             )
     }
 
@@ -568,9 +569,7 @@ impl Render for AudioMixerPanel {
             // Lo spazio attorno al fader è testo: cresce con la dimensione del font
             // (16 px di rem con il font predefinito).
             let overhead = STRIP_OVERHEAD * f32::from(window.rem_size()) / 16.;
-            // Il fader non scende sotto la colonna dei pulsanti M/S/⏸ (testo anche quella).
-            let min = MIN_METER_HEIGHT.max(5.5 * f32::from(window.rem_size()));
-            let wanted = (f32::from(bounds.size.height) - overhead).clamp(min, MAX_METER_HEIGHT.max(min)).round();
+            let wanted = (f32::from(bounds.size.height) - overhead).clamp(MIN_METER_HEIGHT, MAX_METER_HEIGHT).round();
             if (wanted - self.meter_height).abs() >= 1. {
                 self.meter_height = wanted;
             }

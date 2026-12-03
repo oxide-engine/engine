@@ -73,17 +73,17 @@ impl GamePackage {
             .arg(manifest)
             .stderr(Stdio::inherit())
             .output()
-            .context("avvio di cargo metadata")?;
+            .context("cannot start cargo metadata")?;
         if !output.status.success() {
-            bail!("cargo metadata è fallito per {}", manifest.display());
+            bail!("cargo metadata failed for {}", manifest.display());
         }
-        let meta: Metadata = serde_json::from_slice(&output.stdout).context("output di cargo metadata")?;
+        let meta: Metadata = serde_json::from_slice(&output.stdout).context("cannot read the output of cargo metadata")?;
         let manifest = std::fs::canonicalize(manifest)?;
         let package = meta
             .packages
             .into_iter()
             .find(|p| std::fs::canonicalize(&p.manifest_path).is_ok_and(|m| m == manifest))
-            .with_context(|| format!("{} non è un pacchetto del workspace", manifest.display()))?;
+            .with_context(|| format!("{} is not a package of the workspace", manifest.display()))?;
         let binaries = package
             .targets
             .iter()
@@ -106,11 +106,11 @@ impl GamePackage {
     pub fn pick_binary(&self, wanted: Option<&str>) -> anyhow::Result<String> {
         match wanted {
             Some(name) if self.binaries.iter().any(|b| b == name) => Ok(name.to_owned()),
-            Some(name) => bail!("il pacchetto {} non ha un binario {name}", self.name),
+            Some(name) => bail!("the package {} has no binary {name}", self.name),
             None => match self.binaries.as_slice() {
                 [only] => Ok(only.clone()),
-                [] => bail!("il pacchetto {} non ha binari", self.name),
-                many => bail!("il pacchetto {} ha più binari ({}): indicane uno", self.name, many.join(", ")),
+                [] => bail!("the package {} has no binaries", self.name),
+                many => bail!("the package {} has several binaries ({}): choose one", self.name, many.join(", ")),
             },
         }
     }
@@ -159,6 +159,9 @@ pub struct BuildRequest<'a> {
     pub package: &'a GamePackage,
     pub binary: &'a str,
     pub features: &'a [String],
+    pub profile: &'a str,
+    /// Nome del crate appena compilato e quanti sono finora.
+    pub on_crate: &'a dyn Fn(&str, usize),
     /// Argomenti per il linker, solo per il binario finale.
     pub link_args: Vec<String>,
     /// Riceve il testo di errori e avvisi, come lo stamperebbe rustc.
@@ -171,7 +174,7 @@ pub fn build(request: &BuildRequest<'_>) -> anyhow::Result<BuildOutput> {
     let mut cmd = Command::new(cargo());
     cmd.args(["rustc", "--manifest-path"])
         .arg(&request.package.manifest_path)
-        .args(["--bin", request.binary, "--profile", PROFILE, "--target", TARGET])
+        .args(["--bin", request.binary, "--profile", request.profile, "--target", TARGET])
         .args(["--message-format", "json-diagnostic-rendered-ansi"]);
     if !request.features.is_empty() {
         cmd.args(["--features", &request.features.join(",")]);
@@ -186,10 +189,11 @@ pub fn build(request: &BuildRequest<'_>) -> anyhow::Result<BuildOutput> {
     cmd.stdout(Stdio::piped()).stderr(Stdio::inherit());
 
     let start = Instant::now();
-    let mut child = cmd.spawn().context("avvio di cargo rustc")?;
+    let mut child = cmd.spawn().context("cannot start cargo rustc")?;
     let stdout = child.stdout.take().unwrap();
     let mut diagnostics = Vec::new();
     let mut executable = None;
+    let mut compiled = 0;
     for line in BufReader::new(stdout).lines() {
         let line = line?;
         let Ok(msg) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
@@ -204,6 +208,10 @@ pub fn build(request: &BuildRequest<'_>) -> anyhow::Result<BuildOutput> {
                     diagnostics.push(diag);
                 }
             }
+            Some("compiler-artifact") if msg["fresh"].as_bool() == Some(false) && msg["package_id"].as_str() != Some(&request.package.id) => {
+                compiled += 1;
+                (request.on_crate)(msg["target"]["name"].as_str().unwrap_or_default(), compiled);
+            }
             Some("compiler-artifact") if msg["package_id"].as_str() == Some(&request.package.id) => {
                 if let Some(exe) = msg["executable"].as_str() {
                     executable = Some(PathBuf::from(exe));
@@ -216,9 +224,9 @@ pub fn build(request: &BuildRequest<'_>) -> anyhow::Result<BuildOutput> {
     let duration = start.elapsed();
     if !status.success() {
         let errors = diagnostics.iter().filter(|d| d.level == "error").count();
-        bail!("la build di distribuzione è fallita ({errors} errori)");
+        bail!("the build failed ({errors} errors)");
     }
-    let executable = executable.context("cargo non ha riportato l'eseguibile prodotto")?;
+    let executable = executable.context("cargo did not report the executable")?;
     let pdb = executable.with_extension("pdb");
     Ok(BuildOutput { pdb: pdb.is_file().then_some(pdb), executable, duration, diagnostics })
 }

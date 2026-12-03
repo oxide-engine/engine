@@ -14,6 +14,8 @@ gpui-kit-assets.workspace = true
 oxide_protocol.workspace = true
 oxide_project.workspace = true
 oxide_import.workspace = true
+# File › Package Project….
+oxide_build.workspace = true
 # Il nucleo dei materiali a grafo (senza Bevy): modello, validazione, libreria dei nodi.
 oxide_render.workspace = true
 oxide_devloop.workspace = true

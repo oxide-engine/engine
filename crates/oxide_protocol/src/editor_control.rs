@@ -53,7 +53,9 @@ use std::path::PathBuf;
 /// - 14: profiler (`profiler.snapshot`, `profiler.history`,
 ///   `profiler.capture` con CSV, `profiler.overlay`), Tracy (`game.tracy`),
 ///   pannello `profiler`.
-pub const CONTROL_VERSION: u32 = 14;
+/// - 15: `viewport.show` (collider, navmesh, griglia, gizmo); packaging del
+///   progetto (`project.package`, `project.package_status`).
+pub const CONTROL_VERSION: u32 = 15;
 
 /// Variabile d'ambiente con cui si fissa la porta del server di controllo.
 /// Senza, l'editor sceglie una porta libera.
@@ -178,6 +180,14 @@ pub mod methods {
     /// Nessun parametro: i visualizer che il gioco collegato sa disegnare
     /// (`[{ id, label, group, description }]`).
     pub const VIEWPORT_VIEW_MODES: &str = "viewport.view_modes";
+    /// `{ "path"?: cartella, "configuration"?: "shipping" | "development", "zip"?: bool }`:
+    /// avvia il packaging del progetto aperto e risponde subito.
+    pub const PROJECT_PACKAGE: &str = "project.package";
+    /// Nessun parametro: `{ "state": "idle" | "running" | "done" | "failed", … }`.
+    pub const PROJECT_PACKAGE_STATUS: &str = "project.package_status";
+    /// `{ "colliders"?, "navmesh"?, "grid"?, "gizmos"? }` (bool): cosa si vede
+    /// sopra la scena. Risponde con lo stato; senza parametri lo legge soltanto.
+    pub const VIEWPORT_SHOW: &str = "viewport.show";
     /// Nessun parametro: FPS, tempo di frame, entità.
     pub const VIEWPORT_STATS: &str = "viewport.stats";
     /// Nessun parametro: camere, impostazioni globali, luci, probe, decal,
@@ -473,6 +483,9 @@ pub mod methods {
         (OUTLINER_FILTER, r#"{ "text": string }"#),
         (VIEWPORT_SNAP, r#"{ "translate"?: m | null, "rotate"?: deg | null, "scale"?: n | null }"#),
         (VIEWPORT_VIEW_MODE, r#"{ "mode": "lit" | "unlit" | "wireframe" }"#),
+        (PROJECT_PACKAGE, r#"{ "path"?: <folder>, "configuration"?: "shipping" | "development", "zip"?: bool }"#),
+        (PROJECT_PACKAGE_STATUS, "{}"),
+        (VIEWPORT_SHOW, r#"{ "colliders"?: bool, "navmesh"?: bool, "grid"?: bool, "gizmos"?: bool }"#),
         (VIEWPORT_STATS, "{}"),
         (VIEWPORT_VIEW_MODES, "{}"),
         (RENDER_STATE, "{}"),

@@ -33,6 +33,8 @@ pub mod methods {
     pub const GIZMO_SET_SNAP: &str = "oxide.gizmo.set_snap";
     /// Parametri: [`super::ViewMode`].
     pub const VIEW_SET_MODE: &str = "oxide.view.set_mode";
+    /// Parametri: [`super::ShowFlags`]. Aiuti visivi dell'editor nel viewport.
+    pub const VIEW_SET_SHOW: &str = "oxide.view.set_show";
     /// Nessun parametro. Risponde con [`super::Stats`].
     pub const STATS: &str = "oxide.stats";
     /// Parametri: [`super::SpawnAsset`]. Crea un'istanza di un asset del
@@ -41,6 +43,21 @@ pub mod methods {
     /// Parametri: [`super::ReloadAssets`]. Rilegge il manifest dei processati
     /// e ricarica gli asset indicati; risponde con [`super::ReloadedAssets`].
     pub const ASSET_RELOAD: &str = "oxide.asset.reload";
+}
+
+/// Cosa disegna l'editor sopra la scena (menu Show del viewport).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ShowFlags {
+    pub grid: bool,
+    /// Il gizmo di trasformazione sulla selezione.
+    pub gizmos: bool,
+}
+
+impl Default for ShowFlags {
+    fn default() -> Self {
+        Self { grid: true, gizmos: true }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

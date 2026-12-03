@@ -27,6 +27,7 @@ mod icons;
 mod log;
 mod material;
 mod panels;
+mod packaging;
 mod preferences;
 mod project;
 mod project_browser;
@@ -79,7 +80,7 @@ fn main() {
         match (project, args.game.clone()) {
             (Some(project), game) => {
                 if let Err(err) = enter_project(&project, game, cx) {
-                    eprintln!("impossibile aprire il progetto {}: {err:#}", project.display());
+                    eprintln!("cannot open the project {}: {err:#}", project.display());
                     session.update(cx, |session, cx| {
                         session.log.editor(log::Level::Error, format!("{err:#}"));
                         cx.notify();
@@ -115,7 +116,7 @@ fn open_workspace(cx: &mut App) -> Option<isize> {
     let wants_splash = settings::Settings::global(cx).show_splash && !cli::get().no_splash;
     let splash = wants_splash && splash::open(cx);
     let Some(main_hwnd) = Workspace::init(!splash, cx) else {
-        eprintln!("impossibile aprire la finestra dell'editor");
+        eprintln!("cannot open the editor window");
         return None;
     };
     Session::global(cx).update(cx, |session, cx| session.start(main_hwnd, cx));

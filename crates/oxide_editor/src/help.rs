@@ -70,7 +70,6 @@ const VIEWPORT_KEYS: &[(&str, &str)] = &[
     ("Shift (while flying)", "Fly faster"),
     ("Left click", "Select"),
     ("Ctrl + left click", "Add to or remove from the selection"),
-    ("W / E / R (game window focused)", "Move / Rotate / Scale gizmo"),
 ];
 
 struct ShortcutsView;

@@ -14,12 +14,13 @@
 use bevy::diagnostic::{DiagnosticsStore, EntityCountDiagnosticsPlugin, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
 use bevy::remote::{BrpResult, RemotePlugin};
-use oxide_protocol::editing::{Snap, Stats, ViewMode, methods as editing_methods};
+use oxide_protocol::editing::{ShowFlags, Snap, Stats, ViewMode, methods as editing_methods};
 use oxide_protocol::{EditorPoll, GizmoMode, PickRequest, PickResult, Selection, Simulation, TransformData, TransformEdit, methods};
 use serde_json::Value;
 
 mod camera;
 mod gizmo;
+mod keystrokes;
 mod picking;
 mod view;
 
@@ -61,6 +62,9 @@ pub struct EditorState {
     /// Play-In-Editor in corso.
     pub playing: bool,
     pub play_revision: u64,
+    pub show: ShowFlags,
+    /// Scorciatoie premute nel viewport che l'editor non ha ancora letto.
+    pub keystrokes: Vec<String>,
 }
 
 impl EditorState {
@@ -109,6 +113,7 @@ impl Plugin for EditorToolsPlugin {
                     camera::choose_active_camera,
                     camera::fly,
                     (gizmo::interact, picking::click_to_select).chain().after(camera::fly),
+                    keystrokes::collect.after(gizmo::interact),
                     drop_dead_selection,
                     track_world_revision,
                 ),
@@ -157,6 +162,7 @@ pub fn register_methods(remote: RemotePlugin) -> RemotePlugin {
         .with_method_main(methods::SIMULATION_SET, set_simulation)
         .with_method_main(editing_methods::GIZMO_SET_SNAP, set_snap)
         .with_method_main(editing_methods::VIEW_SET_MODE, set_view_mode)
+        .with_method_main(editing_methods::VIEW_SET_SHOW, set_show)
         .with_method_main(editing_methods::STATS, stats)
 }
 
@@ -215,6 +221,7 @@ fn poll(In(_): In<Option<Value>>, state: Option<ResMut<EditorState>>, time: Res<
         play_revision: state.play_revision,
         snap: state.snap,
         view_mode: state.view_mode,
+        keystrokes: std::mem::take(&mut state.keystrokes),
     };
     to_json(reply)
 }
@@ -234,6 +241,12 @@ fn set_snap(In(params): In<Option<Value>>, state: Option<ResMut<EditorState>>) -
 fn set_view_mode(In(params): In<Option<Value>>, state: Option<ResMut<EditorState>>) -> BrpResult {
     let mode: ViewMode = crate::parse_params(params)?;
     editor_state(state)?.view_mode = mode;
+    Ok(Value::Null)
+}
+
+fn set_show(In(params): In<Option<Value>>, state: Option<ResMut<EditorState>>) -> BrpResult {
+    let show: ShowFlags = crate::parse_params(params)?;
+    editor_state(state)?.show = show;
     Ok(Value::Null)
 }
 

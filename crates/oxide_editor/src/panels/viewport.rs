@@ -26,6 +26,32 @@ pub struct ViewportPanel {
     /// Dove sta la finestra del gioco (coordinate della finestra dell'editor):
     /// serve a tradurre il punto di rilascio di un asset.
     game_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Quanto è stretta la barra: si ricalcola quando cambia la larghezza.
+    density: Rc<Cell<Density>>,
+}
+
+/// La barra sta sempre su una riga: meno spazio c'è, più si comprime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Density {
+    /// Icone ed etichette.
+    Full,
+    /// Solo icone per modi di vista, menu e Restart.
+    Icons,
+    /// Via anche le statistiche e i passi dello snap.
+    Tight,
+    /// Snap, modi di vista e Restart nel menu "⋯".
+    Overflow,
+}
+
+impl Density {
+    fn for_width(width: f32) -> Self {
+        match width {
+            w if w >= 1180. => Self::Full,
+            w if w >= 860. => Self::Icons,
+            w if w >= 600. => Self::Tight,
+            _ => Self::Overflow,
+        }
+    }
 }
 
 impl ViewportPanel {
@@ -36,11 +62,13 @@ impl ViewportPanel {
             focus: cx.focus_handle(),
             active: true,
             game_bounds: Rc::new(Cell::new(None)),
+            density: Rc::new(Cell::new(Density::Icons)),
         }
     }
 
     fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let session = Session::global(cx);
+        let density = self.density.get();
         let state = session.read(cx);
         let paused = state.paused;
         let playing = state.playing;
@@ -74,9 +102,10 @@ impl ViewportPanel {
         };
         let view_button = |id: &'static str, icon: &'static str, label: &'static str, button_mode: ViewMode| {
             let session = session.clone();
-            ui::icon_button(id, icon, Some(tr(label)), view_mode == button_mode, move |_, _, cx| {
+            ui::icon_button(id, icon, (density == Density::Full).then(|| tr(label)), view_mode == button_mode, move |_, _, cx| {
                 session.update(cx, |session, cx| session.set_view_mode(button_mode, cx));
             })
+            .tooltip(ui::tooltip(tr(label)))
         };
         // Snap come in Unreal: un click accende o spegne, la freccia cambia passo.
         let snap_control = |id: &'static str, icon: &'static str, tip: &'static str, value: Option<f32>, steps: &'static [f32], unit: &'static str, set: fn(&mut Snap, Option<f32>)| {
@@ -86,7 +115,8 @@ impl ViewportPanel {
             let cycle_session = session.clone();
             div()
                 .flex()
-                .child(ui::icon_button(id, icon, Some(text), value.is_some(), move |_, _, cx| {
+                .flex_none()
+                .child(ui::icon_button(id, icon, (density <= Density::Icons).then_some(text), value.is_some(), move |_, _, cx| {
                     toggle_session.update(cx, |session, cx| {
                         let mut snap = session.snap;
                         set(&mut snap, if value.is_some() { None } else { Some(current) });
@@ -105,7 +135,9 @@ impl ViewportPanel {
 
         div()
             .flex()
-            .flex_wrap()
+            .flex_none()
+            .overflow_hidden()
+            .whitespace_nowrap()
             .items_center()
             .gap_1()
             .px_2()
@@ -142,6 +174,7 @@ impl ViewportPanel {
             .child(mode_button("gizmo-move", "move", "Move", "viewport.translate", GizmoMode::Translate))
             .child(mode_button("gizmo-rotate", "rotate", "Rotate", "viewport.rotate", GizmoMode::Rotate))
             .child(mode_button("gizmo-scale", "scale", "Scale", "viewport.scale", GizmoMode::Scale))
+            .when(density < Density::Overflow, |this| this
             .child(div().w(px(8.)))
             .child(snap_control("snap-move", "snap-grid", "Grid snap (move)", snap.translate, &TRANSLATE_STEPS, " m", |snap, value| snap.translate = value))
             .child(snap_control("snap-rotate", "snap-angle", "Angle snap (rotate)", snap.rotate, &ROTATE_STEPS, "°", |snap, value| snap.rotate = value))
@@ -149,11 +182,13 @@ impl ViewportPanel {
             .child(div().w(px(8.)))
             .child(view_button("view-lit", "lit", "Lit", ViewMode::Lit))
             .child(view_button("view-unlit", "unlit", "Unlit", ViewMode::Unlit))
-            .child(view_button("view-wireframe", "wireframe", "Wireframe", ViewMode::Wireframe))
-            .child(visualize_menu(session.clone(), view_mode, &view_modes))
-            .child(stats_menu(session.clone()))
+            .child(view_button("view-wireframe", "wireframe", "Wireframe", ViewMode::Wireframe)))
+            .child(visualize_menu(session.clone(), view_mode, &view_modes, density))
+            .child(show_menu(session.clone(), density))
+            .child(stats_menu(session.clone(), density))
+            .when(density == Density::Overflow, |this| this.child(overflow_menu(session.clone())))
             .child(div().flex_1())
-            .children(stats.map(|stats| div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(stats)))
+            .children(stats.filter(|_| density < Density::Tight).map(|stats| div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(stats)))
             .when(playing, |this| {
                 this.child(
                     div()
@@ -166,11 +201,15 @@ impl ViewportPanel {
                 )
             })
             // Lo stato del gioco sta nella barra di stato, in un posto solo.
-            .child({
+            .when(density < Density::Overflow, |this| {
                 let session = session.clone();
-                ui::icon_button("restart", "restart", Some(tr("Restart Game")), false, move |_, _, cx| {
-                    session.update(cx, |session, cx| session.restart(cx));
-                })
+                let label = (density == Density::Full).then(|| tr("Restart Game"));
+                this.child(
+                    ui::icon_button("restart", "restart", label, false, move |_, _, cx| {
+                        session.update(cx, |session, cx| session.restart(cx));
+                    })
+                    .tooltip(ui::tooltip(tr("Restart Game"))),
+                )
             })
     }
 }
@@ -235,6 +274,8 @@ impl Render for ViewportPanel {
         let game_bounds = self.game_bounds.clone();
         let drop_bounds = self.game_bounds.clone();
         let playing = session.read(cx).playing;
+        let density = self.density.clone();
+        let panel = cx.entity().downgrade();
 
         div()
             .track_focus(&self.focus)
@@ -309,6 +350,14 @@ impl Render for ViewportPanel {
                                     _ => None,
                                 };
                                 game_bounds.set(Some(bounds));
+                                let wanted = Density::for_width(bounds.size.width.into());
+                                if density.replace(wanted) != wanted {
+                                    // Non si può ridisegnare mentre si disegna.
+                                    let panel = panel.clone();
+                                    window.on_next_frame(move |_, cx| {
+                                        panel.update(cx, |_, cx| cx.notify()).ok();
+                                    });
+                                }
                                 let mut bounds = bounds;
                                 if playing {
                                     let inset = px(PLAYING_BORDER);
@@ -334,9 +383,73 @@ impl Render for ViewportPanel {
     }
 }
 
+/// L'etichetta di un menu della barra: senza spazio resta solo la freccia.
+fn menu_label(label: &'static str, density: Density) -> SharedString {
+    if density == Density::Full { tr(label) } else { "▾".into() }
+}
+
+/// Il menu "Show": aiuti visivi sopra la scena, come in Unreal.
+fn show_menu(session: gpui::Entity<Session>, density: Density) -> impl IntoElement {
+    use crate::session::ShowItem;
+    use gpui_component::Sizable;
+    use gpui_component::button::Button;
+    use gpui_component::menu::{DropdownMenu, PopupMenuItem};
+
+    Button::new("view-show")
+        .icon(crate::icons::component("show"))
+        .label(menu_label("Show ▾", density))
+        .xsmall()
+        .tooltip(tr("Show or hide colliders, navmesh, grid and gizmo"))
+        .dropdown_menu(move |mut menu, window, cx| {
+            Workspace::note_popup_opened(window, cx);
+            for item in ShowItem::ALL {
+                let shown = session.read(cx).shows(item);
+                let session = session.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(tr(item.label()))
+                        .checked(shown)
+                        .on_click(move |_, _, cx| session.update(cx, |session, cx| session.set_show(item, !shown, cx))),
+                );
+            }
+            menu
+        })
+}
+
+/// Il menu "⋯" di un viewport molto stretto: quello che non sta nella barra.
+fn overflow_menu(session: gpui::Entity<Session>) -> impl IntoElement {
+    use gpui_component::Sizable;
+    use gpui_component::button::Button;
+    use gpui_component::menu::{DropdownMenu, PopupMenuItem};
+
+    type SnapField = fn(&mut Snap) -> &mut Option<f32>;
+    const SNAPS: [(&str, f32, SnapField); 3] = [
+        ("Grid snap (move)", 0.5, |snap| &mut snap.translate),
+        ("Angle snap (rotate)", 15.0, |snap| &mut snap.rotate),
+        ("Scale snap", 0.25, |snap| &mut snap.scale),
+    ];
+    Button::new("view-more").label("⋯").xsmall().tooltip(tr("More")).dropdown_menu(move |mut menu, window, cx| {
+        Workspace::note_popup_opened(window, cx);
+        for (label, step, field) in SNAPS {
+            let mut snap = session.read(cx).snap;
+            let on = field(&mut snap).is_some();
+            let session = session.clone();
+            menu = menu.item(PopupMenuItem::new(tr(label)).checked(on).on_click(move |_, _, cx| {
+                session.update(cx, |session, cx| {
+                    let mut snap = session.snap;
+                    *field(&mut snap) = (!on).then_some(step);
+                    session.set_snap(snap, cx);
+                })
+            }));
+        }
+        let session = session.clone();
+        menu.separator()
+            .item(PopupMenuItem::new(tr("Restart Game")).on_click(move |_, _, cx| session.update(cx, |session, cx| session.restart(cx))))
+    })
+}
+
 /// Il menu "Stats": l'overlay delle statistiche nel viewport, come
 /// `stat unit` e `stat gpu` di Unreal; il dettaglio sta nel pannello Profiler.
-fn stats_menu(session: gpui::Entity<Session>) -> impl IntoElement {
+fn stats_menu(session: gpui::Entity<Session>, density: Density) -> impl IntoElement {
     use gpui_component::button::Button;
     use gpui_component::menu::{DropdownMenu, PopupMenuItem};
     use gpui_component::Sizable;
@@ -344,7 +457,7 @@ fn stats_menu(session: gpui::Entity<Session>) -> impl IntoElement {
 
     Button::new("view-stats")
         .icon(crate::icons::component("profiler"))
-        .label(tr("Stats ▾"))
+        .label(menu_label("Stats ▾", density))
         .xsmall()
         .tooltip(tr("Statistics overlay in the viewport"))
         .dropdown_menu(move |mut menu, window, cx| {
@@ -374,6 +487,7 @@ fn visualize_menu(
     session: gpui::Entity<Session>,
     view_mode: ViewMode,
     modes: &[oxide_protocol::visualization::VisualizationInfo],
+    density: Density,
 ) -> impl IntoElement {
     use gpui_component::button::Button;
     use gpui_component::menu::{DropdownMenu, PopupMenuItem};
@@ -385,7 +499,7 @@ fn visualize_menu(
             .find(|info| info.id == id)
             .map(|info| SharedString::from(format!("{} ▾", info.label)))
             .unwrap_or_else(|| tr("Visualize ▾")),
-        _ => tr("Visualize ▾"),
+        _ => menu_label("Visualize ▾", density),
     };
     let tree = std::rc::Rc::new(VisualizeNode::build(modes));
     Button::new("view-visualize")
