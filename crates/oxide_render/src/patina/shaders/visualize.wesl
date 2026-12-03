@@ -4,7 +4,7 @@
 import bevy_render::view::View;
 import package::patina::shaders::sdf_scene::{
     trace_mesh_sdf, trace_global_sdf, MeshSdfHit, cull_slice, cull_cell, cull_info, cull_objects,
-    sample_surface_cache, sdf_objects, cards, card_axes, cache_albedo, cache_depth,
+    sample_surface_cache, shade_mesh_hit, sdf_objects, cards, card_axes, cache_albedo, cache_depth,
 };
 import package::patina::shaders::radiance_cache_lookup::{
     rc_params, rc_records, rc_atlas, radiance_cache_level, radiance_cache_probe, radiance_cache_probe_radiance,
@@ -431,6 +431,10 @@ fn visualize_surface_cache(mode: u32, pixel: vec2<i32>) -> vec3<f32> {
         // Giallo: oggetto senza card; rosa: card presenti ma nessun campione valido.
         if object.info.z == 0u {
             return vec3(1.0, 1.0, 0.0);
+        }
+        // Come i raggi della GI: se l'oggetto non ha il campione, i vicini.
+        if s.weight <= 0.0 && shade_mesh_hit(hit.object, p, hit.normal).w > 0.0 {
+            return vec3(shade(hit.normal) * 0.4 + 0.1);
         }
         if s.weight <= 0.0 {
             // Ciano: l'hit del distance field non è la superficie visibile

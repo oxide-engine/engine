@@ -8,6 +8,7 @@
 //! luce finale del frame prima (R04-23).
 
 use bevy::asset::{embedded_asset, load_embedded_asset};
+use bevy::camera::Exposure;
 use bevy::light::{DirectionalLight, GlobalAmbientLight, PointLight, SpotLight};
 use bevy::prelude::*;
 use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
@@ -53,7 +54,8 @@ impl PatinaLights {
                 light.position.map(f32::to_bits).hash(hasher);
             }
         }
-        self.sky.map(f32::to_bits).hash(hasher);
+        // Non `w`: il limite dei raggi segue l'esposizione, non la luce.
+        self.sky[..3].iter().for_each(|v| v.to_bits().hash(hasher));
     }
 }
 
@@ -62,8 +64,16 @@ impl PatinaLights {
 #[extract_app(RenderApp)]
 pub struct PatinaLights {
     pub lights: Vec<GpuLight>,
-    /// Radianza del cielo (lineare).
+    /// Radianza del cielo (lineare); `w` è la radianza massima di un raggio.
     pub sky: [f32; 4],
+}
+
+/// Radianza massima di un raggio della GI, contro le lucciole (R04-17, R07-09):
+/// 40 volte il bianco della camera, ma mai meno di una superficie bianca in
+/// pieno sole. Un limite fisso nelle unità della cache tagliava del 90% il
+/// rimbalzo di una parete al sole, e le ombre di Sponza restavano quasi nere.
+fn ray_radiance_limit(exposure: f32, sun_illuminance: f32) -> f32 {
+    (40.0 / exposure.max(1e-9)).max(sun_illuminance / std::f32::consts::PI)
 }
 
 #[repr(C)]
@@ -94,7 +104,7 @@ fn linear(color: Color) -> Vec3 {
 fn gather_lights(
     mut out: ResMut<PatinaLights>,
     ambient: Res<GlobalAmbientLight>,
-    cameras: Query<(), With<Patina>>,
+    cameras: Query<Option<&Exposure>, With<Patina>>,
     directional: Query<(&DirectionalLight, &GlobalTransform, &InheritedVisibility)>,
     point: Query<(&PointLight, &GlobalTransform, &InheritedVisibility)>,
     spot: Query<(&SpotLight, &GlobalTransform, &InheritedVisibility)>,
@@ -154,8 +164,10 @@ fn gather_lights(
     });
     lights.truncate(MAX_LIGHTS);
     let sky = linear(ambient.color) * ambient.brightness;
+    let exposure = cameras.iter().map(|e| e.copied().unwrap_or_default().exposure()).fold(f32::MAX, f32::min);
+    let sun = lights.iter().filter(|l| l.position[3] == 0.0).flat_map(|l| l.color[..3].to_vec()).fold(0.0, f32::max);
     out.lights = lights;
-    out.sky = [sky.x, sky.y, sky.z, 0.0];
+    out.sky = [sky.x, sky.y, sky.z, ray_radiance_limit(exposure, sun)];
 }
 
 #[derive(Resource)]
@@ -370,6 +382,15 @@ mod global_key_tests {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         lights.global_key(&mut hasher);
         hasher.finish()
+    }
+
+    #[test]
+    fn the_ray_limit_never_cuts_the_bounce_of_the_sun() {
+        // Sole a 40.000 lux, esposizione di Bevy e quella di un interno buio.
+        for ev100 in [9.7, 5.0, 15.0] {
+            let limit = ray_radiance_limit(Exposure { ev100 }.exposure(), 40_000.0);
+            assert!(limit >= 40_000.0 / std::f32::consts::PI, "{ev100}: {limit}");
+        }
     }
 
     #[test]

@@ -20,6 +20,7 @@ use bevy::render::render_resource::TextureUsages;
 use bevy::solari::pathtracer::{Pathtracer, PathtracingPlugin};
 use bevy::solari::scene::RaytracingMesh3d;
 
+use super::sdf::SceneMaterials;
 use super::settings::Patina;
 use super::surface_cache::PatinaInternal;
 
@@ -92,12 +93,17 @@ fn reference_meshes(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut copies: ResMut<ReferenceCopies>,
+    materials: SceneMaterials,
     entities: Query<
         (Entity, &Mesh3d),
         (With<MeshMaterial3d<StandardMaterial>>, Without<RaytracingMesh3d>, Without<PatinaInternal>),
     >,
 ) {
     for (entity, mesh3d) in &entities {
+        // Per il path tracer tutto è opaco: i decal coprirebbero le pareti.
+        if materials.is_translucent(entity) {
+            continue;
+        }
         let id = mesh3d.id();
         let copy = match copies.0.get(&id) {
             Some(copy) => copy.clone(),
