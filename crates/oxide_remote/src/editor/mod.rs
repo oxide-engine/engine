@@ -186,6 +186,7 @@ pub fn register_methods(remote: RemotePlugin) -> RemotePlugin {
         .with_method_main(editing_methods::PLAY_VIEW, play_view::set)
         .with_method_main(editing_methods::VIEW_HINT, play_view::show_hint)
         .with_method_main(editing_methods::VIEW_CAMERA, camera::set)
+        .with_method_main(editing_methods::VIEW_FRAME, camera::frame)
         .with_method_main(editing_methods::STATS, stats)
 }
 

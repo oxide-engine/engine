@@ -46,6 +46,8 @@ Esito: ✅ funziona, 🔧 era rotto ed è corretto, ⚠️ funziona con un limit
 | Duplica, copia, incolla, rinomina, modifica di un campo con annulla e ripeti | ✅ sui tre progetti | API |
 | View mode e tutte le voci di Visualize | ✅ | API |
 | Menu Show (collider, navmesh, griglia, gizmo) | ✅ | API |
+| File > New Scene: luce e camera, con la domanda di salvataggio se serve | 🔧 mancava | clic |
+| Frame Selected (F): dal viewport e dall'Outliner; non scrivendo in un campo, non durante il Play | 🔧 mancava | clic |
 | Salvare la scena, modificarla, ricaricarla, confrontarla | 🔧 i glTF creati dal codice del gioco (Sponza) tornavano invisibili | API, screenshot, test |
 | Play e Stop per cinque volte, la scena torna com'era | ✅ sui tre progetti | API |
 | Eject e Possess, bordo e scritta che dicono che cosa si controlla | ✅ | API e screenshot |
@@ -85,7 +87,6 @@ Esito: ✅ funziona, 🔧 era rotto ed è corretto, ⚠️ funziona con un limit
 ## Limiti noti
 
 - **I livelli salvati nell'editor non entrano nel gioco distribuito**: il gioco parte dalla scena creata dal suo codice. Manca la scelta della scena iniziale del progetto.
-- Il viewport non ha "Frame Selected" (F).
-- File non ha "New Scene".
+- **Non spiegato**: una volta su tre, con modifiche non salvate e l'avviso "Recover" in vista, il clic su un altro progetto nel Project Browser non ha mostrato la domanda di salvataggio, e da lì la finestra del browser non rispondeva più. Riprovato con la versione nuova, con clic simulati, per otto volte: non è più successo, ma la causa non è nota. Da ora la domanda si apre sul Project Browser e non sull'editor dietro, ce n'è una sola alla volta, e un errore nell'aprirla finisce nell'Output Log.
 - Se in una scena salvata c'è un glTF con scheletro creato dal codice del gioco, al caricamento torna fermo, senza animazione. Un glTF trascinato dal Content Browser non ha questo limite.
 - Due entità nello stesso punto sfarfallano: non è un difetto dell'editor.

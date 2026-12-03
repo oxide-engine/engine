@@ -34,6 +34,67 @@ pub(super) fn set(
     Ok(serde_json::Value::Null)
 }
 
+/// Raggio di ciò che non ha un volume (luci, camere, entità vuote).
+const POINT_RADIUS: f32 = 1.0;
+/// Quanto spazio resta attorno alla selezione inquadrata.
+const FRAME_MARGIN: f32 = 1.15;
+
+/// `oxide.view.frame`: la camera dell'editor inquadra la selezione, con tutto
+/// ciò che contiene, senza girarsi.
+pub(super) fn frame(
+    In(_): In<Option<serde_json::Value>>,
+    state: Res<super::EditorState>,
+    places: Query<(&GlobalTransform, Option<&bevy::camera::primitives::Aabb>)>,
+    children: Query<&Children>,
+    mut camera: Query<(&mut Transform, &mut EditorCamera, &Projection)>,
+) -> bevy::remote::BrpResult {
+    let (mut transform, mut camera, projection) = camera.single_mut().map_err(|_| crate::internal_error("editor tools are not active"))?;
+    let mut bounds: Option<(Vec3, Vec3)> = None;
+    let mut grow = |point: Vec3| {
+        if point.is_finite() {
+            let (min, max) = bounds.unwrap_or((point, point));
+            bounds = Some((min.min(point), max.max(point)));
+        }
+    };
+    for &root in &state.selection {
+        let mut volume = false;
+        for entity in std::iter::once(root).chain(children.iter_descendants(root)) {
+            let Ok((place, Some(aabb))) = places.get(entity) else { continue };
+            volume = true;
+            for corner in 0..8 {
+                let side = Vec3::new(sign(corner, 1), sign(corner, 2), sign(corner, 4));
+                grow(place.transform_point(Vec3::from(aabb.center) + Vec3::from(aabb.half_extents) * side));
+            }
+        }
+        if !volume && let Ok((place, _)) = places.get(root) {
+            let half = Vec3::splat(POINT_RADIUS / 3f32.sqrt());
+            grow(place.translation() - half);
+            grow(place.translation() + half);
+        }
+    }
+    let Some((min, max)) = bounds else { return Ok(serde_json::Value::Null) };
+    let place = framing((min + max) / 2.0, (max - min).length() / 2.0, *transform, projection);
+    camera.look_from(&mut transform, place);
+    Ok(serde_json::Value::Null)
+}
+
+fn sign(corner: u32, bit: u32) -> f32 {
+    if corner & bit == 0 { -1.0 } else { 1.0 }
+}
+
+/// Da dove la camera, girata com'è, vede tutta la sfera.
+fn framing(center: Vec3, radius: f32, camera: Transform, projection: &Projection) -> Transform {
+    let half_angle = match projection {
+        Projection::Perspective(view) => {
+            let vertical = view.fov / 2.0;
+            vertical.min((vertical.tan() * view.aspect_ratio).atan())
+        }
+        _ => std::f32::consts::FRAC_PI_8,
+    };
+    let distance = radius.max(0.1) * FRAME_MARGIN / half_angle.sin().max(0.01);
+    camera.with_translation(center - camera.forward() * distance)
+}
+
 const LOOK_SENSITIVITY: f32 = 0.004;
 const MIN_SPEED: f32 = 0.5;
 const MAX_SPEED: f32 = 200.0;
