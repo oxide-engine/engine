@@ -252,6 +252,13 @@ impl Workspace {
     }
 
     /// Chiude i documenti degli asset (cambio di progetto: non esistono più).
+    pub fn close_asset_document(&mut self, path: &str, cx: &mut Context<Self>) {
+        let id = self.documents.iter().find(|doc| matches!(&doc.kind, DocumentKind::Asset(open, _) if open == path)).map(|doc| doc.id);
+        if let Some(id) = id {
+            self.close_document(id, cx);
+        }
+    }
+
     pub fn close_asset_documents(&mut self, cx: &mut Context<Self>) {
         let ids: Vec<DocumentId> =
             self.documents.iter().filter(|doc| matches!(doc.kind, DocumentKind::Asset(..))).map(|doc| doc.id).collect();
