@@ -460,6 +460,12 @@ impl Session {
         self.scene_path = Some(path);
     }
 
+    /// Una scena nuova non ha ancora un file.
+    pub fn scene_is_new(&mut self) {
+        self.level.reopen = None;
+        self.scene_path = None;
+    }
+
     fn recovery_file(&self, cx: &App) -> Option<PathBuf> {
         Some(ProjectState::global(cx).read(cx).root()?.join(".oxide").join("recovery").join("scene.json"))
     }

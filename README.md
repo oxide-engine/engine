@@ -97,7 +97,8 @@ Editing, tutto annullabile:
 
 **Ctrl+P** apre la palette dei comandi. Le scorciatoie si cambiano in **Edit › Editor Preferences… › Keyboard Shortcuts** e si salvano nelle impostazioni. Quelle predefinite sono:
 - Ctrl+Z/Ctrl+Y annullano e ripetono;
-- Ctrl+S salva la scena, Ctrl+O la apre;
+- Ctrl+S salva la scena, Ctrl+O la apre, Ctrl+N ne crea una nuova;
+- F inquadra la selezione;
 - Alt+P avvia il Play, Shift+Esc lo ferma;
 - Alt+4/3/2 scelgono Lit, Unlit e Wireframe;
 - Ctrl+Spazio apre l'Output Log.

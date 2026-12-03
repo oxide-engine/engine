@@ -926,6 +926,26 @@ impl Session {
         );
     }
 
+    /// Una scena vuota, con una luce e una camera.
+    pub fn new_scene(&mut self, cx: &mut Context<Self>) {
+        self.run_brp("New Scene", cx, |client| client.new_scene(), |this, _, cx| {
+            this.log.editor(Level::Info, tr("New scene").to_string());
+            this.scene_is_new();
+            this.saved_changes = this.undo.changes();
+            this.scene_touched();
+            this.set_selection(Vec::new(), cx);
+            this.forget_world(cx);
+            cx.notify();
+        });
+    }
+
+    /// La camera dell'editor inquadra la selezione. Giocando la vista è del gioco.
+    pub fn frame_selection(&mut self, cx: &mut Context<Self>) {
+        if !self.playing && !self.selection.is_empty() {
+            self.run_brp("Frame Selected", cx, |client| client.frame_selection(), |_, _, _| {});
+        }
+    }
+
     pub fn clear_log(&mut self, cx: &mut Context<Self>) {
         self.log.clear();
         cx.notify();

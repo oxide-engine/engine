@@ -5,8 +5,9 @@ use super::Workspace;
 use crate::i18n::{tr, trf};
 use crate::panels::asset_document;
 use crate::project;
+use crate::log::Level;
 use crate::session::Session;
-use gpui::{App, PromptButton, PromptLevel};
+use gpui::{AnyWindowHandle, App, Global, PromptButton, PromptLevel};
 use std::time::Duration;
 
 /// Che cosa si sta per lasciare.
@@ -17,6 +18,11 @@ pub enum Leaving {
     /// Tutto il progetto, o l'editor.
     Project,
 }
+
+/// La domanda aperta, con la finestra che la mostra.
+struct Asking(AnyWindowHandle);
+
+impl Global for Asking {}
 
 /// Esegue `then` quando non c'è più niente da salvare: subito, o dopo la
 /// risposta (Save, Don't Save; con Cancel non succede niente).
@@ -59,14 +65,25 @@ fn ask(leaving: Leaving, then: impl FnOnce(&mut App) + 'static, cx: &mut App) {
     if !level && documents.is_empty() {
         return then(cx);
     }
-    let Some(main) = workspace.read(cx).main_entry().cloned() else { return };
+    // Una domanda alla volta: le altre aspetterebbero nascoste dietro la prima.
+    if let Some(open) = cx.try_global::<Asking>().map(|asking| asking.0)
+        && open.update(cx, |_, window, _| window.activate_window()).is_ok()
+    {
+        return;
+    }
+    let Some(main) = workspace.read(cx).main_entry().map(|main| main.handle.into()) else { return };
+    // Chi cambia progetto guarda il Project Browser: lì la domanda si vede.
+    let place: AnyWindowHandle = match leaving {
+        Leaving::Level => main,
+        Leaving::Project => crate::project_browser::window(cx).filter(|window| cx.windows().contains(window)).unwrap_or(main),
+    };
     let mut names: Vec<String> = Vec::new();
     if level {
         let path = session.read(cx).scene_path.clone();
         names.push(path.and_then(|path| Some(path.file_name()?.to_string_lossy().into_owned())).unwrap_or_else(|| tr("the level").to_string()));
     }
     names.extend(documents.iter().map(|path| project::file_name(path).to_owned()));
-    let _ = main.handle.update(cx, |_, window, cx| {
+    let asked = place.update(cx, |_, window, cx| {
         window.activate_window();
         let answer = window.prompt(
             PromptLevel::Warning,
@@ -79,8 +96,10 @@ fn ask(leaving: Leaving, then: impl FnOnce(&mut App) + 'static, cx: &mut App) {
             ],
             cx,
         );
+        cx.set_global(Asking(place));
         cx.spawn(async move |cx| {
             let choice = answer.await;
+            cx.update(|cx| cx.remove_global::<Asking>());
             cx.update(|cx| match choice {
                 Ok(0) => {
                     if documents.iter().any(|path| asset_document::save_draft(path, cx).is_err()) {
@@ -103,4 +122,8 @@ fn ask(leaving: Leaving, then: impl FnOnce(&mut App) + 'static, cx: &mut App) {
         })
         .detach();
     });
+    if let Err(err) = asked {
+        let text = trf("Cannot ask about unsaved changes: {error}", &[("error", &err)]);
+        Session::global(cx).update(cx, |session, _| session.log_editor(Level::Error, text));
+    }
 }

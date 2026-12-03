@@ -24,6 +24,8 @@ pub mod methods {
     pub const SCENE_RECOVER: &str = "oxide.scene.recover";
     /// Parametri: [`super::CameraPose`]. Mette lì la camera dell'editor.
     pub const VIEW_CAMERA: &str = "oxide.view.camera";
+    /// Nessun parametro. La camera dell'editor inquadra la selezione.
+    pub const VIEW_FRAME: &str = "oxide.view.frame";
     /// Parametri: [`super::ViewHint`]. Una scritta nel viewport che sparisce da sola.
     pub const VIEW_HINT: &str = "oxide.view.hint";
     /// Parametri: [`super::CreateEntity`]. Risponde con [`super::EntityId`].
