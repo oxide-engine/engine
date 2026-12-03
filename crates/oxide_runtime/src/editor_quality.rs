@@ -3,6 +3,7 @@
 //! viewport. La scena e il gioco in Play restano come sono.
 
 use bevy::anti_alias::taa::TemporalAntiAliasing;
+use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::light::{DirectionalLightShadowMap, PointLightShadowMap};
 use bevy::prelude::*;
 use bevy::render::camera::MipBias;
@@ -110,6 +111,11 @@ pub fn adjust(settings: &mut RenderSettings, quality: &ViewQuality, mode: ViewMo
         settings.ambient_occlusion.enabled = false;
         settings.fog.enabled = false;
         settings.volumetric_fog.enabled = false;
+    }
+    // Unlit mostra i colori dei materiali come sono stati scelti.
+    if mode == ViewMode::Unlit {
+        settings.tonemapping = Tonemapping::None;
+        settings.color_grading = default();
     }
 }
 
