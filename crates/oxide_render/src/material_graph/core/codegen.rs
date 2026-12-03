@@ -122,7 +122,19 @@ pub struct CompileOptions {
     pub static_overrides: BTreeMap<String, bool>,
     /// Anteprima di un nodo: la sua uscita diventa il colore di un materiale unlit.
     pub preview: Option<PinRef>,
+    /// Per l'editor: i valori scritti nel grafo (costanti, ingressi non
+    /// collegati) vanno nell'uniform invece che nel codice. Trascinando un
+    /// colore cambia solo l'uniform: lo shader resta lo stesso. Il gioco
+    /// distribuito li tiene nel codice, dove il compilatore li semplifica.
+    pub live_values: bool,
 }
+
+/// I parametri interni (valori dal vivo) hanno un nome che comincia così: non
+/// sono esposti e non compaiono fra quelli del materiale.
+pub const INTERNAL_PREFIX: char = '@';
+/// Quanti slot dell'uniform al più possono occupare i valori dal vivo, insieme
+/// ai parametri: gli altri restano per chi viene dopo.
+const LIVE_SLOTS: usize = 56;
 
 /// Uno shader generato da un grafo.
 #[derive(Clone, Debug)]
@@ -260,6 +272,8 @@ fn function_input_default(node: &Node, ty: PinType) -> Option<Value> {
 
 struct Shared<'o> {
     statics: &'o BTreeMap<String, bool>,
+    /// Slot dell'uniform concessi ai valori dal vivo (0 = nel codice).
+    live_slots: usize,
     params: Vec<ParamSlot>,
     textures: Vec<TextureSlot>,
     static_switches: BTreeMap<String, bool>,
@@ -544,6 +558,17 @@ fn can_bind(ty: PinType) -> bool {
     !matches!(ty, PinType::Texture2d | PinType::Sampler)
 }
 
+/// L'espressione che legge uno slot dell'uniform nel tipo dato.
+fn slot_expr(slot: usize, ty: PinType) -> String {
+    match ty {
+        PinType::Float => format!("oxmat.v[{slot}].x"),
+        PinType::Vec2 => format!("oxmat.v[{slot}].xy"),
+        PinType::Vec3 => format!("oxmat.v[{slot}].xyz"),
+        PinType::Bool => format!("(oxmat.v[{slot}].x > 0.5)"),
+        _ => format!("oxmat.v[{slot}]"),
+    }
+}
+
 fn sanitize(name: &str) -> String {
     name.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' }).collect()
 }
@@ -613,6 +638,32 @@ impl<'c, 'a, 'o, 'g> NodeCtx<'c, 'a, 'o, 'g> {
         name
     }
 
+    /// Un valore scritto nel grafo: un letterale, o (nell'editor) uno slot
+    /// dell'uniform, così cambiarlo non cambia lo shader. `what` distingue i
+    /// valori dello stesso nodo.
+    pub fn value(&mut self, what: &str, value: &Value) -> String {
+        let literal = value.wgsl().unwrap_or_default();
+        let Some(ty) = value.pin_type().filter(|ty| ty.is_numeric()) else { return literal };
+        // Dentro una funzione di materiale i valori restano nel codice.
+        if self.em.shared.live_slots == 0 || !self.frame.prefix.is_empty() {
+            return literal;
+        }
+        let name = format!("{INTERNAL_PREFIX}{}.{what}", self.node.id);
+        let slot = match self.em.shared.params.iter().find(|slot| slot.name == name) {
+            Some(slot) => slot.slot,
+            None => {
+                let internal = self.em.shared.params.iter().filter(|slot| slot.name.starts_with(INTERNAL_PREFIX)).count();
+                let slot = self.em.shared.params.len();
+                if internal >= self.em.shared.live_slots || slot >= MAX_PARAMS {
+                    return literal;
+                }
+                self.em.shared.params.push(ParamSlot { name, ty, default: value.clone(), slot });
+                slot
+            }
+        };
+        slot_expr(slot, ty)
+    }
+
     /// Un ingresso così com'è: espressione e tipo di ciò che è collegato, o il default.
     pub fn input(&mut self, pin: &str) -> R<(String, PinType)> {
         if let Some(source) = self.frame.graph.source_of(self.node.id, pin) {
@@ -622,10 +673,11 @@ impl<'c, 'a, 'o, 'g> NodeCtx<'c, 'a, 'o, 'g> {
         let Some(def) = self.def.inputs.iter().find(|p| p.name == pin) else {
             return self.em.error(self.frame, self.node.id, Some(pin), format!("The node has no input '{pin}'"));
         };
-        if let Some(value) = self.node.inputs.get(pin)
-            && let (Some(expr), Some(ty)) = (value.wgsl(), value.pin_type())
+        if let Some(value) = self.node.inputs.get(pin).cloned()
+            && value.wgsl().is_some()
+            && let Some(ty) = value.pin_type()
         {
-            return Ok((expr, ty));
+            return Ok((self.value(pin, &value), ty));
         }
         match &def.default {
             PinDefault::Value(value) => match (value.wgsl(), value.pin_type()) {
@@ -753,13 +805,7 @@ impl<'c, 'a, 'o, 'g> NodeCtx<'c, 'a, 'o, 'g> {
                 slot
             }
         };
-        Ok(match ty {
-            PinType::Float => format!("oxmat.v[{slot}].x"),
-            PinType::Vec2 => format!("oxmat.v[{slot}].xy"),
-            PinType::Vec3 => format!("oxmat.v[{slot}].xyz"),
-            PinType::Bool => format!("(oxmat.v[{slot}].x > 0.5)"),
-            _ => format!("oxmat.v[{slot}]"),
-        })
+        Ok(slot_expr(slot, ty))
     }
 
     /// Il valore di uno switch statico: quello dell'istanza o il default.
@@ -848,6 +894,8 @@ struct OxParams {
 pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &CompileOptions) -> Result<Compiled, Vec<Diagnostic>> {
     let mut shared = Shared {
         statics: &options.static_overrides,
+        // I parametri esposti del grafo hanno la precedenza sui valori dal vivo.
+        live_slots: if options.live_values { LIVE_SLOTS.saturating_sub(graph.parameters().len()) } else { 0 },
         params: Vec::new(),
         textures: Vec::new(),
         static_switches: BTreeMap::new(),
@@ -1053,6 +1101,7 @@ pub fn validate(graph: &MaterialGraph, lib: &dyn FunctionLibrary) -> Validation 
     let statics = BTreeMap::new();
     let mut shared = Shared {
         statics: &statics,
+        live_slots: 0,
         params: Vec::new(),
         textures: Vec::new(),
         static_switches: BTreeMap::new(),

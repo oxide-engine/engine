@@ -5,6 +5,7 @@
 //! ricompilano lo shader.
 
 use super::fields::{self, FieldEdit, FieldHost, Fields, NumberOptions};
+use super::picker::{ColorPicker, PickerEvent};
 use super::preview::{self, Preview, PreviewHost, PreviewSource};
 use crate::actions;
 use crate::i18n::{tr, tr_dyn, trf};
@@ -74,6 +75,8 @@ pub struct InstanceEditor {
     fields: Fields<Target>,
     preview: Preview,
     orbit: Option<gpui::Point<gpui::Pixels>>,
+    /// Il color picker aperto e dove sta nella finestra.
+    picker: Option<(gpui::Entity<ColorPicker>, gpui::Point<gpui::Pixels>, gpui::Subscription)>,
     live_sent: Option<MaterialInstance>,
     live_pending: bool,
     toast: Option<(SharedString, bool, Instant)>,
@@ -102,6 +105,7 @@ impl InstanceEditor {
             fields: Fields::default(),
             preview: Preview::default(),
             orbit: None,
+            picker: None,
             live_sent: None,
             live_pending: false,
             toast: None,
@@ -218,7 +222,6 @@ impl InstanceEditor {
         let request = protocol::SetLive { path: self.path.clone(), graph: None, instance: Some(wanted.to_ron()) };
         self.live_pending = true;
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(60)).await;
             let result = cx
                 .background_executor()
                 .spawn(async move { client.call(protocol::methods::SET_LIVE, Some(serde_json::to_value(&request)?)).map(|_| ()) })
@@ -311,7 +314,7 @@ impl InstanceEditor {
                 let editor: AnyElement = if !overridden {
                     div().flex_1().text_xs().text_color(rgb(0x6f6f6f)).child(super::editor::short_value(&value)).into_any_element()
                 } else {
-                    let options = NumberOptions { min: parameter.min.map(f64::from), max: parameter.max.map(f64::from), step: None };
+                    let options = NumberOptions { min: parameter.min.map(f64::from), max: parameter.max.map(f64::from), ..Default::default() };
                     let target_name = name.clone();
                     let key = format!("override|{name}");
                     match fields::value_numbers(self, &key, &value, options, move |index| Target::Override { name: target_name.clone(), index }, window, cx) {
@@ -367,6 +370,30 @@ impl FieldHost for InstanceEditor {
 
     fn begin_scrub(&mut self, _: &Target, _: &mut Context<Self>) {
         self.checkpoint();
+    }
+
+    fn open_color(&mut self, target: &Target, value: &Value, at: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(rgba), Target::Override { name, .. }) = (fields::as_rgba(value), target.clone()) else { return };
+        let picker = cx.new(|cx| ColorPicker::new(rgba, !matches!(value, Value::Vec3(_)), cx));
+        picker.read(cx).focus_handle(cx).focus(window, cx);
+        let like = value.clone();
+        let subscription = cx.subscribe(&picker, move |this, _, event: &PickerEvent, cx| {
+            match event {
+                PickerEvent::Begin => this.checkpoint(),
+                PickerEvent::Change(rgba) => {
+                    this.instance.overrides.insert(name.clone(), fields::with_rgba(&like, *rgba));
+                }
+                // Un trascinamento tornato al punto di partenza non lascia un passo di annulla.
+                PickerEvent::End if this.undo.last() == Some(&this.instance) => {
+                    this.undo.pop();
+                }
+                PickerEvent::End => {}
+                PickerEvent::Close => this.picker = None,
+            }
+            cx.notify();
+        });
+        self.picker = Some((picker, at, subscription));
+        cx.notify();
     }
 
     fn apply_field(&mut self, target: &Target, edit: FieldEdit, live: bool, _: &mut Window, cx: &mut Context<Self>) {
@@ -597,6 +624,7 @@ impl Render for InstanceEditor {
                             .child(rows),
                     ),
             )
+            .children(self.picker.as_ref().map(|(picker, at, _)| super::editor::picker_overlay(picker.clone(), *at)))
             .when(orbiting, |root| {
                 let editor = cx.entity().downgrade();
                 root.child(

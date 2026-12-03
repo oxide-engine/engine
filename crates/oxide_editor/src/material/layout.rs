@@ -13,6 +13,8 @@ pub const ROW: f32 = 22.;
 pub const PADDING: f32 = 8.;
 /// Lato dell'anteprima dentro il nodo.
 pub const THUMBNAIL: f32 = 96.;
+/// Righe occupate al minimo da un nodo con il campione di colore.
+const SWATCH_ROWS: f32 = 3.;
 pub const REROUTE: f32 = 22.;
 /// Raggio entro cui un pin "prende" il mouse.
 pub const PIN_GRAB: f32 = 10.;
@@ -36,12 +38,27 @@ pub fn node_width(node: &Node) -> f32 {
     }
 }
 
+/// La proprietà con il colore, per i nodi che mostrano un campione.
+pub fn color_prop(kind: &str) -> Option<&'static str> {
+    match kind {
+        "color" | "constant3" | "constant4" => Some("value"),
+        "color_parameter" => Some("default"),
+        _ => None,
+    }
+}
+
+/// Il campione di colore di un nodo: posizione nel nodo e dimensione.
+pub fn swatch_rect(node: &Node) -> Option<(Point, Point)> {
+    color_prop(&node.kind).map(|_| ([PADDING, HEADER + PADDING], [112., SWATCH_ROWS * ROW - PADDING]))
+}
+
 /// Larghezza e altezza di un nodo.
 pub fn node_size(node: &Node, pins: &NodePins) -> Point {
     if is_reroute(node) {
         return [REROUTE, REROUTE];
     }
     let rows = pins.inputs.len().max(pins.outputs.len()).max(1) as f32;
+    let rows = if color_prop(&node.kind).is_some() { rows.max(SWATCH_ROWS) } else { rows };
     let thumbnail = if node.preview { THUMBNAIL + PADDING } else { 0. };
     [node_width(node), HEADER + rows * ROW + PADDING + thumbnail]
 }
@@ -103,6 +120,8 @@ fn inside(p: Point, origin: Point, size: Point) -> bool {
 pub enum Hit {
     Pin { node: NodeId, pin: String, output: bool },
     Node(NodeId),
+    /// Il campione di colore di un nodo.
+    Swatch(NodeId),
     CommentTitle(NodeId),
     CommentResize(NodeId),
     /// Indice in `graph.links`.
@@ -141,6 +160,11 @@ pub fn hit_test(graph: &MaterialGraph, pins: &BTreeMap<NodeId, NodePins>, p: Poi
     }
     for node in graph.nodes.iter().rev() {
         if !is_reroute(node) && inside(p, node.pos, node_size(node, pins_of(node))) {
+            if let Some((origin, size)) = swatch_rect(node)
+                && inside(p, [node.pos[0] + origin[0], node.pos[1] + origin[1]], size)
+            {
+                return Hit::Swatch(node.id);
+            }
             return Hit::Node(node.id);
         }
     }
@@ -259,6 +283,22 @@ mod tests {
         let (origin, size) = bounds_of(&graph, &pins, [reroute, inside_node].into_iter()).unwrap();
         assert_eq!(origin, [-180., -140.]);
         assert!(size[0] > 280. && size[1] > 240.);
+    }
+
+    #[test]
+    fn color_nodes_have_a_swatch_to_click() {
+        let mut graph = MaterialGraph::new_material();
+        for kind in ["color", "constant3", "color_parameter"] {
+            let id = graph.add_node(kind, [1000., 1000.]);
+            let pins = pins_for(&graph);
+            let node = graph.node(id).unwrap();
+            let (origin, size) = swatch_rect(node).unwrap();
+            let extent = node_size(node, &pins[&id]);
+            assert!(origin[0] + size[0] < extent[0] && origin[1] + size[1] < extent[1], "{kind}: il campione sta nel nodo");
+            assert_eq!(hit_test(&graph, &pins, [1000. + origin[0] + 20., 1000. + origin[1] + 20.]), Hit::Swatch(id));
+            assert_eq!(hit_test(&graph, &pins, [1010., 1010.]), Hit::Node(id));
+            graph.remove_node(id);
+        }
     }
 
     #[test]
