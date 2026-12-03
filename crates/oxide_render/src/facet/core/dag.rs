@@ -51,7 +51,7 @@ pub struct SourceMesh {
 
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum SourceError {
-    #[error("il numero di indici ({0}) non è multiplo di 3")]
+    #[error("the index count ({0}) is not a multiple of 3")]
     NotTriangles(usize),
     #[error("indice {index} fuori dai {vertices} vertici")]
     IndexOutOfRange { index: u32, vertices: usize },

@@ -54,9 +54,9 @@ fn vfx_restart_method(In(params): In<Option<Value>>, mut commands: Commands, eff
         entity: u64,
     }
     let request: Restart = parse_params(params)?;
-    let entity = Entity::try_from_bits(request.entity).ok_or_else(|| invalid_params("entità non valida"))?;
+    let entity = Entity::try_from_bits(request.entity).ok_or_else(|| invalid_params("invalid entity"))?;
     if !effects.contains(entity) {
-        return Err(invalid_params("l'entità non ha un ParticleEffect"));
+        return Err(invalid_params("the entity has no ParticleEffect"));
     }
     commands.entity(entity).insert(RestartEffect);
     Ok(Value::Null)
@@ -70,12 +70,12 @@ fn vfx_save_method(
     assets: Option<Res<crate::assets::ProjectAssets>>,
 ) -> BrpResult {
     let request: oxide_protocol::vfx::SaveEffect = parse_params(params)?;
-    let entity = Entity::try_from_bits(request.entity).ok_or_else(|| invalid_params("entità non valida"))?;
-    let (name, mut effect) = effects.get_mut(entity).map_err(|_| invalid_params("l'entità non ha un ParticleEffect"))?;
+    let entity = Entity::try_from_bits(request.entity).ok_or_else(|| invalid_params("invalid entity"))?;
+    let (name, mut effect) = effects.get_mut(entity).map_err(|_| invalid_params("the entity has no ParticleEffect"))?;
     let content = assets
         .as_ref()
         .and_then(|a| a.content_dir())
-        .ok_or_else(|| invalid_params("nessun progetto aperto: il Content non è scrivibile"))?;
+        .ok_or_else(|| invalid_params("no project open: the Content cannot be written"))?;
     let path = match request.path {
         Some(path) => path.trim().replace('\\', "/").trim_start_matches('/').to_owned(),
         None => {
@@ -89,10 +89,10 @@ fn vfx_save_method(
         }
     };
     if !path.ends_with(".oxfx") {
-        return Err(invalid_params("il file di un effetto finisce in .oxfx"));
+        return Err(invalid_params("an effect file must end in .oxfx"));
     }
     if path.split('/').any(|part| part.is_empty() || part == "." || part == ".." || part.contains(':')) {
-        return Err(invalid_params("il percorso deve restare dentro il Content"));
+        return Err(invalid_params("the path must stay inside the Content"));
     }
     let file = path.split('/').fold(content.to_path_buf(), |file, part| file.join(part));
     write_effect(&file, &effect.definition).map_err(|err| BrpError::internal(format!("{}: {err}", file.display())))?;
@@ -126,14 +126,14 @@ fn write_back_effects(
         }
         let file = content.join(&source.path);
         if let Err(err) = write_effect(&file, &effect.definition) {
-            warn!("effetto {}: scrittura fallita: {err}", file.display());
+            warn!("effect {}: cannot write: {err}", file.display());
             continue;
         }
         source.from_file = Some(effect.definition.clone());
         if let Some(mut asset) = files.get_mut(&source.handle) {
             asset.0 = effect.definition.clone();
         }
-        info!("effetto {} salvato", source.path);
+        info!("effect {} saved", source.path);
     }
 }
 
@@ -228,8 +228,8 @@ fn bake_probe_method(
     mut last: ResMut<LastProbeBake>,
 ) -> BrpResult {
     let request: render_protocol::BakeProbe = parse_params(params)?;
-    let entity = Entity::try_from_bits(request.entity).ok_or_else(|| invalid_params("entità non valida"))?;
-    let name = probes.get(entity).map_err(|_| invalid_params("l'entità non ha una ReflectionProbe"))?;
+    let entity = Entity::try_from_bits(request.entity).ok_or_else(|| invalid_params("invalid entity"))?;
+    let name = probes.get(entity).map_err(|_| invalid_params("the entity has no ReflectionProbe"))?;
     let stem: String = name
         .map(|n| n.as_str().to_owned())
         .unwrap_or_else(|| format!("probe-{}", entity.index()))

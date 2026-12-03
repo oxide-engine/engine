@@ -42,7 +42,7 @@ pub fn open(cx: &mut App) {
     });
     match opened {
         Ok(handle) => cx.set_global(OpenPreferences(handle)),
-        Err(err) => eprintln!("impossibile aprire le preferenze: {err}"),
+        Err(err) => eprintln!("cannot open the preferences: {err}"),
     }
 }
 

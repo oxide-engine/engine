@@ -18,6 +18,7 @@ actions!(
         Redo,
         OpenProject,
         ImportAssets,
+        PackageProject,
         OpenScene,
         SaveScene,
         SaveSceneAs,
@@ -95,6 +96,7 @@ macro_rules! command {
 pub const COMMANDS: &[CommandDef] = &[
     command!("file.open_project", "Open Project…", "File", None, OpenProject),
     command!("file.import_assets", "Import All Assets", "File", None, ImportAssets),
+    command!("file.package_project", "Package Project…", "File", None, PackageProject),
     command!("file.open_scene", "Open Scene…", "File", Some("ctrl-o"), OpenScene),
     command!("file.save_scene", "Save Scene", "File", Some("ctrl-s"), SaveScene),
     command!("file.save_scene_as", "Save Scene As…", "File", None, SaveSceneAs),
@@ -160,6 +162,21 @@ pub fn keystroke_for(command: &CommandDef, cx: &App) -> Option<String> {
         Some(key) => Some(key),
         None => command.default_key.map(str::to_owned),
     }
+}
+
+/// Il comando per un tasto premuto nel viewport (la tastiera lì è del gioco).
+/// Durante il Play valgono solo i comandi di Play: il resto è del gioco.
+pub fn for_viewport_keystroke(text: &str, playing: bool, cx: &App) -> Option<&'static CommandDef> {
+    let pressed = gpui::Keystroke::parse_with_os(text, gpui::OperatingSystem::Windows).ok()?;
+    let matches = |key: &str| gpui::Keystroke::parse_with_os(key, gpui::OperatingSystem::Windows).is_ok_and(|key| key.key == pressed.key && key.modifiers == pressed.modifiers);
+    if !playing && text == "ctrl-shift-z" {
+        return find("edit.redo");
+    }
+    COMMANDS
+        .iter()
+        // I comandi del grafo dei materiali condividono i tasti con altri (Tab, F, C, P).
+        .filter(|command| command.category != "Material Graph" && (!playing || command.category == "Play"))
+        .find(|command| keystroke_for(command, cx).is_some_and(|key| matches(&key)))
 }
 
 /// Esegue un comando come se fosse stato scelto da menu.
@@ -248,6 +265,7 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &ImportAssets, cx| {
         crate::project::ProjectState::global(cx).update(cx, |state, cx| state.import_all(tr("File menu").to_string(), cx))
     });
+    cx.on_action(|_: &PackageProject, cx| crate::packaging::open(cx));
     cx.on_action(|_: &OpenPreferences, cx| crate::preferences::open(cx));
     cx.on_action(|_: &ShowShortcuts, cx| crate::help::open_shortcuts(cx));
     cx.on_action(|_: &ShowAbout, cx| crate::help::open_about(cx));

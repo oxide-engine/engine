@@ -20,6 +20,7 @@
 //! I tre pannelli condividono una [`AnimSession`] per asset. Lo studio del
 //! gioco è uno solo: lo prende il documento disegnato per ultimo.
 
+use super::anim_edit;
 use super::animation::{ParamSliders, ParamTarget, dim, layer_view, params_view, section};
 use crate::i18n::{tr, trf};
 use crate::project::ProjectState;
@@ -31,9 +32,13 @@ use gpui::{
     ObjectFit, Point, Render, ScrollEvent, SharedString, Subscription, Window, div, img, prelude::*, px, rgb,
 };
 use gpui_component::dock::{BasePanel, DockArea, DockLayout, PanelEvent, panel_handle, register_panel};
+use gpui_component::Sizable as _;
+use gpui_component::button::Button;
+use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::slider::{Slider, SliderEvent, SliderState};
 use oxide_protocol::animation::{
-    AnimGraphDef, ClipDef, GraphInfo, LayerDef, Motion, PreviewFrame, StateDef, TransitionDef, methods,
+    ANY_STATE, AnimGraphDef, ParamValue, Test, ClipDef, GraphInfo, LayerDef, Motion, PreviewFrame, StateDef, TransitionDef, methods,
 };
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -49,6 +54,10 @@ pub const GRAPH_NAME: &str = "oxide.anim_graph";
 const FRAME_INTERVAL: Duration = Duration::from_millis(60);
 /// Ogni quanto si rilegge la definizione (clip, errori).
 const INFO_INTERVAL: Duration = Duration::from_millis(1500);
+/// Quanto si aspetta che il gioco ricarichi il file appena salvato.
+const SAVED_HOLD: Duration = Duration::from_secs(15);
+/// Passi di annulla tenuti per documento.
+const MAX_UNDO: usize = 100;
 
 thread_local! {
     static BUILDING: RefCell<Option<String>> = const { RefCell::new(None) };
@@ -123,6 +132,7 @@ fn log(level: crate::log::Level, text: String, cx: &mut App) {
 pub enum Selection {
     State(usize, usize),
     Transition(usize, usize),
+    Param(usize),
 }
 
 pub struct AnimSession {
@@ -136,6 +146,13 @@ pub struct AnimSession {
     pub selection: Option<Selection>,
     /// Definizione modificata e non ancora salvata.
     pub edited: Option<AnimGraphDef>,
+    /// Appena salvata: vale finché il gioco non ha ricaricato il file,
+    /// altrimenti la modifica dopo partirebbe dalla versione vecchia.
+    saved: Option<(AnimGraphDef, Instant)>,
+    undo: Vec<AnimGraphDef>,
+    redo: Vec<AnimGraphDef>,
+    /// Perché l'ultima modifica è stata rifiutata.
+    pub refused: Option<String>,
     pub orbit: [f32; 3],
     frame_in_flight: bool,
     last_frame: Option<Instant>,
@@ -174,6 +191,10 @@ impl AnimSession {
             selected_layer: 0,
             selection: None,
             edited: None,
+            saved: None,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            refused: None,
             orbit: [30.0, 8.0, 3.4],
             frame_in_flight: false,
             last_frame: None,
@@ -187,7 +208,10 @@ impl AnimSession {
 
     /// La definizione da mostrare: quella modificata o quella del gioco.
     pub fn def(&self) -> Option<&AnimGraphDef> {
-        self.edited.as_ref().or(self.info.as_ref()?.graph.as_ref())
+        self.edited
+            .as_ref()
+            .or(self.saved.as_ref().map(|(def, _)| def))
+            .or_else(|| self.info.as_ref()?.graph.as_ref())
     }
 
     /// Chiede immagini e definizione al gioco, al ritmo giusto. La chiama il
@@ -195,7 +219,19 @@ impl AnimSession {
     pub fn tick(&mut self, cx: &mut Context<Self>) {
         // Bozza salvata o buttata altrove (chiusura del documento, control API).
         if self.edited.is_some() && !super::asset_document::is_dirty(&self.path) {
-            self.edited = None;
+            let edited = self.edited.take().expect("controllato sopra");
+            let file = ProjectState::global(cx).read(cx).current.as_ref().map(|open| open.content_dir().join(&self.path));
+            let on_disk = file.and_then(|file| std::fs::read_to_string(file).ok());
+            if on_disk.is_some() && on_disk == to_ron(&edited).ok() {
+                self.saved = Some((edited, Instant::now()));
+            } else {
+                self.forget_history();
+            }
+        }
+        if let Some((def, since)) = &self.saved
+            && (since.elapsed() > SAVED_HOLD || self.info.as_ref().and_then(|info| info.graph.as_ref()) == Some(def))
+        {
+            self.saved = None;
         }
         let (client, port) = {
             let session = Session::global(cx).read(cx);
@@ -344,7 +380,7 @@ impl AnimSession {
         if let Err(err) = super::asset_document::save_draft(&self.path, cx) {
             self.error = Some(format!("{err:#}"));
         } else {
-            self.edited = None;
+            self.saved = self.edited.take().map(|def| (def, Instant::now()));
             self.last_info = None;
         }
         Workspace::global(cx).update(cx, |_, cx| cx.notify());
@@ -355,6 +391,7 @@ impl AnimSession {
     pub fn revert(&mut self, cx: &mut Context<Self>) {
         super::asset_document::discard_draft(&self.path);
         self.edited = None;
+        self.forget_history();
         Workspace::global(cx).update(cx, |_, cx| cx.notify());
         cx.notify();
     }
@@ -362,15 +399,67 @@ impl AnimSession {
     /// Modifica la definizione: la copia modificata diventa la bozza del
     /// documento (● sulla scheda, Save/Revert, conferma alla chiusura).
     pub fn edit(&mut self, change: impl FnOnce(&mut AnimGraphDef), cx: &mut Context<Self>) {
-        if self.edited.is_none() {
-            self.edited = self.info.as_ref().and_then(|i| i.graph.clone());
-        }
-        let Some(def) = self.edited.as_mut() else { return };
-        change(def);
-        match to_ron(def) {
+        self.try_edit(|def| { change(def); Ok(()) }, cx);
+    }
+
+    /// Come `edit`, ma la modifica può essere rifiutata: allora non cambia nulla.
+    pub fn try_edit<R>(&mut self, change: impl FnOnce(&mut AnimGraphDef) -> Result<R, String>, cx: &mut Context<Self>) -> Option<R> {
+        let before = self.def()?.clone();
+        let mut def = before.clone();
+        let result = match change(&mut def) {
+            Ok(result) => {
+                self.refused = None;
+                if def != before {
+                    self.undo.push(before);
+                    if self.undo.len() > MAX_UNDO {
+                        self.undo.remove(0);
+                    }
+                    self.redo.clear();
+                    self.put_draft(def, cx);
+                }
+                Some(result)
+            }
+            Err(reason) => {
+                self.refused = Some(reason);
+                None
+            }
+        };
+        cx.notify();
+        result
+    }
+
+    fn forget_history(&mut self) {
+        self.undo.clear();
+        self.redo.clear();
+        self.selection = None;
+        self.refused = None;
+    }
+
+    pub fn undo(&mut self, cx: &mut Context<Self>) {
+        self.step_history(true, cx);
+    }
+
+    pub fn redo(&mut self, cx: &mut Context<Self>) {
+        self.step_history(false, cx);
+    }
+
+    fn step_history(&mut self, back: bool, cx: &mut Context<Self>) {
+        let Some(now) = self.def().cloned() else { return };
+        let (from, to) = if back { (&mut self.undo, &mut self.redo) } else { (&mut self.redo, &mut self.undo) };
+        let Some(def) = from.pop() else { return };
+        to.push(now);
+        // Gli indici della selezione possono non esistere più.
+        self.selection = None;
+        self.refused = None;
+        self.put_draft(def, cx);
+    }
+
+    fn put_draft(&mut self, def: AnimGraphDef, cx: &mut Context<Self>) {
+        match to_ron(&def) {
             Ok(text) => super::asset_document::set_draft(&self.path, text),
             Err(err) => self.error = Some(err),
         }
+        self.edited = Some(def);
         Workspace::global(cx).update(cx, |_, cx| cx.notify());
         cx.notify();
     }
@@ -717,6 +806,8 @@ pub struct AnimGraphPanel {
     focus: FocusHandle,
     session: Entity<AnimSession>,
     sliders: ParamSliders,
+    /// Il campo del nome dell'elemento scelto.
+    name: Option<(Selection, String, Entity<InputState>, Subscription)>,
     _observe: Subscription,
 }
 
@@ -736,11 +827,75 @@ impl AnimGraphPanel {
     fn new(path: String, cx: &mut Context<Self>) -> Self {
         let session = AnimSession::get(&path, cx);
         let observe = cx.observe(&session, |_, _, cx| cx.notify());
-        Self { focus: cx.focus_handle(), session, sliders: ParamSliders::default(), _observe: observe }
+        Self { focus: cx.focus_handle(), session, sliders: ParamSliders::default(), name: None, _observe: observe }
     }
 
     fn edit(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut AnimGraphDef)) {
         self.session.update(cx, |s, cx| s.edit(change, cx));
+    }
+
+    /// Il nome dell'elemento scelto, modificabile: Invio o l'uscita dal campo
+    /// lo applicano a tutti i riferimenti.
+    fn name_field(&mut self, selection: Selection, current: &str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if self.name.as_ref().is_none_or(|(of, name, ..)| *of != selection || name != current) {
+            let input = cx.new(|cx| {
+                let mut input = InputState::new(window, cx);
+                input.set_value(current.to_owned(), window, cx);
+                input
+            });
+            let before = current.to_owned();
+            let subscription = cx.subscribe(&input, move |this, input, event: &InputEvent, cx| {
+                if !matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                    return;
+                }
+                let name = input.read(cx).value().trim().to_owned();
+                if name == before {
+                    return;
+                }
+                let done = this.session.update(cx, |s, cx| {
+                    s.try_edit(
+                        |def| match selection {
+                            Selection::State(layer, state) => anim_edit::rename_state(def, layer, state, &name),
+                            Selection::Param(param) => anim_edit::rename_param(def, param, &name),
+                            Selection::Transition(..) => Ok(()),
+                        },
+                        cx,
+                    )
+                });
+                if done.is_none() {
+                    // Nome rifiutato: il campo torna a quello vero.
+                    this.name = None;
+                }
+            });
+            self.name = Some((selection, current.to_owned(), input, subscription));
+        }
+        let input = &self.name.as_ref().expect("creato sopra").2;
+        field_row(tr("Name"), div().flex_1().child(Input::new(input).small())).into_any_element()
+    }
+
+    /// Cancella l'elemento scelto (pulsante Delete o tasto Canc).
+    fn delete_selected(&mut self, cx: &mut Context<Self>) {
+        self.session.update(cx, |s, cx| {
+            let Some(selection) = s.selection else { return };
+            let done = s.try_edit(
+                |def| match selection {
+                    Selection::State(layer, state) => anim_edit::remove_state(def, layer, state),
+                    Selection::Transition(layer, transition) => {
+                        def.layers[layer].transitions.remove(transition);
+                        Ok(())
+                    }
+                    Selection::Param(param) => anim_edit::remove_param(def, param),
+                },
+                cx,
+            );
+            if done.is_some() {
+                s.selection = None;
+            }
+        });
+    }
+
+    fn delete_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        div().px_2().py_1().child(ui::tool_button("anim-delete", tr("Delete"), false, cx.listener(|this, _, _, cx| this.delete_selected(cx))))
     }
 }
 
@@ -762,14 +917,54 @@ fn transition_label(t: &TransitionDef) -> String {
     parts.join(" & ")
 }
 
-/// Un campo numerico con − e +.
+fn field_row(label: SharedString, control: impl IntoElement) -> gpui::Div {
+    div().flex().items_center().gap_2().px_2().py_1().child(div().w(px(110.)).flex_none().text_xs().child(label)).child(control)
+}
+
+/// Un menu a tendina: etichetta corrente e voci con il loro valore.
+fn choice<T: Clone + PartialEq + 'static>(
+    id: impl Into<gpui::ElementId>,
+    label: String,
+    current: Option<T>,
+    items: Vec<(String, T)>,
+    on_pick: impl Fn(T, &mut App) + Clone + 'static,
+) -> impl IntoElement {
+    Button::new(id).label(SharedString::from(format!("{label} ▾"))).xsmall().dropdown_menu(move |mut menu, window, cx| {
+        Workspace::note_popup_opened(window, cx);
+        for (label, value) in &items {
+            let (value, pick) = (value.clone(), on_pick.clone());
+            menu = menu.item(
+                PopupMenuItem::new(SharedString::from(label.clone()))
+                    .checked(current.as_ref() == Some(&value))
+                    .on_click(move |_, _, cx| pick(value.clone(), cx)),
+            );
+        }
+        menu.scrollable(true)
+    })
+}
+
+fn test_label(test: Test) -> &'static str {
+    match test {
+        Test::IsTrue => "is true",
+        Test::IsFalse => "is false",
+        Test::Greater(_) => ">",
+        Test::Less(_) => "<",
+        Test::Triggered => "triggered",
+    }
+}
+
+/// Un campo numerico con − e +, mai sotto zero.
 fn stepper(id: &'static str, value: f32, step: f32, on_change: impl Fn(f32, &mut App) + Clone + 'static) -> impl IntoElement {
+    signed_stepper(id, value, step, move |v, cx| on_change(v.max(0.0), cx))
+}
+
+fn signed_stepper(id: &'static str, value: f32, step: f32, on_change: impl Fn(f32, &mut App) + Clone + 'static) -> impl IntoElement {
     let minus = on_change.clone();
     div()
         .flex()
         .items_center()
         .gap_1()
-        .child(ui::tool_button((id, 0usize), "−", false, move |_, _, cx| minus((value - step).max(0.0), cx)))
+        .child(ui::tool_button((id, 0usize), "−", false, move |_, _, cx| minus(value - step, cx)))
         .child(div().w(px(56.)).text_xs().text_center().child(format!("{value:.2}")))
         .child(ui::tool_button((id, 1usize), "+", false, move |_, _, cx| on_change(value + step, cx)))
 }
@@ -785,6 +980,8 @@ impl Render for AnimGraphPanel {
         let selection = session.selection;
         let selected_layer = session.selected_layer;
         let is_graph = session.is_graph;
+        let refused = session.refused.clone();
+        let (can_undo, can_redo) = (!session.undo.is_empty(), !session.redo.is_empty());
         let mut body = div().flex().flex_col();
         let Some(def) = def else {
             return div().track_focus(&self.focus).size_full().bg(rgb(ui::PANEL_BG)).child(dim(tr("Loading…"))).into_any_element();
@@ -802,6 +999,8 @@ impl Render for AnimGraphPanel {
                     .bg(rgb(ui::HEADER_BG))
                     .child(ui::tool_button("anim-save", tr("Save"), dirty, move |_, _, cx| save.update(cx, |s, cx| s.save(cx))).when(!dirty, |d| d.opacity(0.5)))
                     .child(ui::tool_button("anim-revert", tr("Revert"), false, move |_, _, cx| revert.update(cx, |s, cx| s.revert(cx))).when(!dirty, |d| d.opacity(0.5)))
+                    .child(ui::tool_button("anim-undo", tr("Undo"), false, cx.listener(|this, _, _, cx| this.session.update(cx, |s, cx| s.undo(cx)))).when(!can_undo, |d| d.opacity(0.5)))
+                    .child(ui::tool_button("anim-redo", tr("Redo"), false, cx.listener(|this, _, _, cx| this.session.update(cx, |s, cx| s.redo(cx)))).when(!can_redo, |d| d.opacity(0.5)))
                     .child(div().flex_1())
                     .child(div().text_xs().text_color(rgb(if dirty { ui::WARN } else { ui::TEXT_DIM })).child(if dirty { tr("● Unsaved changes") } else { tr("Saved") })),
             );
@@ -810,6 +1009,33 @@ impl Render for AnimGraphPanel {
             for err in &info.errors {
                 body = body.child(div().px_2().pt_1().text_xs().text_color(rgb(ui::ERROR)).child(err.clone()));
             }
+        }
+        if let Some(reason) = refused {
+            body = body.child(div().px_2().pt_1().text_xs().text_color(rgb(ui::WARN)).child(reason));
+        }
+        // Parametri della macchina: un click li apre nell'inspector.
+        if is_graph {
+            let add = self.session.clone();
+            let mut chips = div().flex().flex_wrap().gap_1().px_2();
+            for (index, param) in def.parameters.iter().enumerate() {
+                let s = self.session.clone();
+                let selected = selection == Some(Selection::Param(index));
+                chips = chips.child(ui::tool_button(("anim-param", index), format!("{} · {}", param.name, param.default.kind()), selected, move |_, _, cx| {
+                    s.update(cx, |s, cx| {
+                        s.selection = Some(Selection::Param(index));
+                        cx.notify();
+                    })
+                }));
+            }
+            let kinds = [("Float", ParamValue::Float(0.0)), ("Bool", ParamValue::Bool(false)), ("Trigger", ParamValue::Trigger)];
+            chips = chips.child(choice("anim-add-param", tr("+ Parameter").to_string(), None, kinds.map(|(l, v)| (l.to_owned(), v)).to_vec(), move |value, cx| {
+                add.update(cx, |s, cx| {
+                    if let Some(index) = s.try_edit(|def| Ok(anim_edit::add_param(def, value)), cx) {
+                        s.selection = Some(Selection::Param(index));
+                    }
+                })
+            }));
+            body = body.child(section(tr("Parameters"))).child(chips);
         }
         // Parametri dal vivo.
         if let Some(state) = &state {
@@ -883,6 +1109,15 @@ impl Render for AnimGraphPanel {
                     }),
             );
         }
+        if is_graph {
+            body = body.child(div().px_2().pt_1().flex().child(ui::tool_button("anim-add-state", tr("+ State"), false, cx.listener(move |this, _, _, cx| {
+                this.session.update(cx, |s, cx| {
+                    if let Some(index) = s.try_edit(|def| Ok(anim_edit::add_state(def, selected_layer)), cx) {
+                        s.selection = Some(Selection::State(selected_layer, index));
+                    }
+                })
+            }))));
+        }
         // Transizioni.
         body = body.child(section(tr("Transitions")));
         for (ti, t) in layer.transitions.iter().enumerate() {
@@ -914,6 +1149,19 @@ impl Render for AnimGraphPanel {
                     }),
             );
         }
+        if is_graph {
+            let from = match selection {
+                Some(Selection::State(layer, state)) if layer == selected_layer => Some(state),
+                _ => None,
+            };
+            body = body.child(div().px_2().pt_1().flex().child(ui::tool_button("anim-add-transition", tr("+ Transition"), false, cx.listener(move |this, _, _, cx| {
+                this.session.update(cx, |s, cx| {
+                    if let Some(index) = s.try_edit(|def| anim_edit::add_transition(def, selected_layer, from), cx) {
+                        s.selection = Some(Selection::Transition(selected_layer, index));
+                    }
+                })
+            }))));
+        }
         // Inspector.
         body = body.child(section(tr("Inspector")));
         let entity = cx.entity();
@@ -921,8 +1169,30 @@ impl Render for AnimGraphPanel {
             Some(Selection::State(li, si)) if li == selected_layer => {
                 if let Some(st) = layer.states.get(si) {
                     let e = entity.clone();
+                    let pick_clip = entity.clone();
+                    let make_default = entity.clone();
+                    let is_default = st.name == layer.default_state;
+                    let state_name = st.name.clone();
+                    let clip = match &st.motion {
+                        Motion::Clip(clip) => Some(clip.clone()),
+                        _ => None,
+                    };
+                    let clips = def.clips.iter().map(|clip| (clip.name.clone(), clip.name.clone())).collect();
                     body = body
-                        .child(div().px_2().text_sm().child(st.name.clone()))
+                        .child(self.name_field(Selection::State(li, si), &st.name, window, cx))
+                        .child(field_row(
+                            tr("Clip"),
+                            choice("anim-state-clip", clip.clone().unwrap_or_else(|| tr("Blend space").to_string()), clip, clips, move |clip, cx| {
+                                pick_clip.update(cx, |this, cx| this.edit(cx, |def| def.layers[li].states[si].motion = Motion::Clip(clip)))
+                            }),
+                        ))
+                        .child(field_row(
+                            tr("Starting state"),
+                            ui::tool_button("anim-state-default", if is_default { tr("Yes") } else { tr("Make default") }, is_default, move |_, _, cx| {
+                                let name = state_name.clone();
+                                make_default.update(cx, |this, cx| this.edit(cx, |def| def.layers[li].default_state = name))
+                            }),
+                        ))
                         .child(div().px_2().text_xs().text_color(rgb(ui::TEXT_DIM)).child(motion_label(&st.motion)))
                         .child(div().flex().items_center().gap_2().px_2().py_1().child(div().w(px(110.)).text_xs().child(tr("Speed"))).child(stepper(
                             "anim-state-speed",
@@ -959,15 +1229,94 @@ impl Render for AnimGraphPanel {
                             );
                         }
                     }
+                    body = body.child(self.delete_button(cx));
                 }
             }
             Some(Selection::Transition(li, ti)) if li == selected_layer => {
                 if let Some(t) = layer.transitions.get(ti) {
                     let (e1, e2, e3) = (entity.clone(), entity.clone(), entity.clone());
                     let exit = t.exit_time;
+                    let states: Vec<(String, String)> = layer.states.iter().map(|state| (state.name.clone(), state.name.clone())).collect();
+                    let mut sources = vec![(tr("Any state").to_string(), ANY_STATE.to_owned())];
+                    sources.extend(states.clone());
+                    let (pick_from, pick_to) = (entity.clone(), entity.clone());
                     body = body
-                        .child(div().px_2().text_sm().child(format!("{} → {}", t.from, t.to)))
-                        .child(div().px_2().text_xs().text_color(rgb(ui::TEXT_DIM)).child(transition_label(t)))
+                        .child(field_row(tr("From"), choice("anim-tr-from", t.from.clone(), Some(t.from.clone()), sources, move |name, cx| {
+                            pick_from.update(cx, |this, cx| this.edit(cx, |def| def.layers[li].transitions[ti].from = name))
+                        })))
+                        .child(field_row(tr("To"), choice("anim-tr-to", t.to.clone(), Some(t.to.clone()), states, move |name, cx| {
+                            pick_to.update(cx, |this, cx| this.edit(cx, |def| def.layers[li].transitions[ti].to = name))
+                        })));
+                    for (index, condition) in t.when.iter().enumerate() {
+                        let params: Vec<_> = def.parameters.iter().map(|p| (p.name.clone(), p.name.clone())).collect();
+                        let kind = def.param(&condition.param).map(|p| p.default);
+                        let tests = kind.map(anim_edit::tests_for).unwrap_or_default();
+                        let value = match condition.test {
+                            Test::Greater(value) | Test::Less(value) => Some(value),
+                            _ => None,
+                        };
+                        let (pick_param, pick_test, pick_value, remove) = (entity.clone(), entity.clone(), entity.clone(), entity.clone());
+                        body = body.child(field_row(
+                            if index == 0 { tr("When") } else { tr("and") },
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap_1()
+                                .child(choice(("anim-cond-param", index), condition.param.clone(), Some(condition.param.clone()), params, move |name, cx| {
+                                    pick_param.update(cx, |this, cx| {
+                                        this.edit(cx, |def| {
+                                            if let Some(param) = def.param(&name) {
+                                                def.layers[li].transitions[ti].when[index] = anim_edit::condition_for(&param.clone());
+                                            }
+                                        })
+                                    })
+                                }))
+                                .child(choice(
+                                    ("anim-cond-test", index),
+                                    test_label(condition.test).to_owned(),
+                                    None,
+                                    tests.into_iter().map(|test| (test_label(test).to_owned(), test)).collect(),
+                                    move |test, cx| {
+                                        // Cambiando verso il numero resta quello.
+                                        let test = match (test, value) {
+                                            (Test::Greater(_), Some(value)) => Test::Greater(value),
+                                            (Test::Less(_), Some(value)) => Test::Less(value),
+                                            (test, _) => test,
+                                        };
+                                        pick_test.update(cx, |this, cx| this.edit(cx, |def| def.layers[li].transitions[ti].when[index].test = test))
+                                    },
+                                ))
+                                .when_some(value, |d, value| {
+                                    d.child(div().id(("anim-cond-value", index)).child(signed_stepper("anim-cond-step", value, 0.1, move |v, cx| {
+                                        pick_value.update(cx, |this, cx| {
+                                            this.edit(cx, |def| {
+                                                if let Test::Greater(value) | Test::Less(value) = &mut def.layers[li].transitions[ti].when[index].test {
+                                                    *value = v;
+                                                }
+                                            })
+                                        })
+                                    })))
+                                })
+                                .child(ui::tool_button(("anim-cond-remove", index), "×", false, move |_, _, cx| {
+                                    remove.update(cx, |this, cx| this.edit(cx, |def| anim_edit::remove_condition(&mut def.layers[li].transitions[ti], index)))
+                                })),
+                        ));
+                    }
+                    if !def.parameters.is_empty() {
+                        let add = entity.clone();
+                        let params = def.parameters.iter().map(|p| (p.name.clone(), p.name.clone())).collect();
+                        body = body.child(field_row("".into(), choice("anim-cond-add", tr("+ Condition").to_string(), None, params, move |name: String, cx| {
+                            add.update(cx, |this, cx| {
+                                this.edit(cx, |def| {
+                                    if let Some(param) = def.param(&name).cloned() {
+                                        def.layers[li].transitions[ti].when.push(anim_edit::condition_for(&param));
+                                    }
+                                })
+                            })
+                        })));
+                    }
+                    body = body
                         .child(div().flex().items_center().gap_2().px_2().py_1().child(div().w(px(110.)).text_xs().child(tr("Blend time (s)"))).child(stepper(
                             "anim-tr-duration",
                             t.duration,
@@ -983,20 +1332,50 @@ impl Render for AnimGraphPanel {
                                 .py_1()
                                 .child(div().w(px(110.)).text_xs().child(tr("Exit time")))
                                 .child(ui::tool_button("anim-tr-exit", if exit.is_some() { tr("On") } else { tr("Off") }, exit.is_some(), move |_, _, cx| {
-                                    e2.update(cx, |this, cx| this.edit(cx, |def| def.layers[li].transitions[ti].exit_time = if exit.is_some() { None } else { Some(0.9) }))
+                                    e2.update(cx, |this, cx| this.edit(cx, |def| {
+                                        let transition = &mut def.layers[li].transitions[ti];
+                                        transition.exit_time = if exit.is_some() { None } else { Some(0.9) };
+                                        anim_edit::ensure_fires(transition);
+                                    }))
                                 }))
                                 .when_some(exit, |d, value| {
                                     d.child(stepper("anim-tr-exit-value", value, 0.05, move |v, cx| {
                                         e3.update(cx, |this, cx| this.edit(cx, |def| def.layers[li].transitions[ti].exit_time = Some(v.min(1.0))))
                                     }))
                                 }),
-                        );
+                        )
+                        .child(self.delete_button(cx));
+                }
+            }
+            Some(Selection::Param(index)) => {
+                if let Some(param) = def.parameters.get(index) {
+                    let e = entity.clone();
+                    body = body.child(self.name_field(Selection::Param(index), &param.name, window, cx));
+                    match param.default {
+                        ParamValue::Float(value) => {
+                            body = body.child(field_row(tr("Default"), signed_stepper("anim-param-default", value, 0.1, move |v, cx| {
+                                e.update(cx, |this, cx| this.edit(cx, |def| def.parameters[index].default = ParamValue::Float(v)))
+                            })));
+                        }
+                        ParamValue::Bool(on) => {
+                            body = body.child(field_row(tr("Default"), ui::tool_button("anim-param-default", if on { tr("On") } else { tr("Off") }, on, move |_, _, cx| {
+                                e.update(cx, |this, cx| this.edit(cx, |def| def.parameters[index].default = ParamValue::Bool(!on)))
+                            })));
+                        }
+                        ParamValue::Trigger => {}
+                    }
+                    body = body.child(self.delete_button(cx));
                 }
             }
             _ => body = body.child(dim(tr("Select a state or a transition to edit it."))),
         }
         div()
             .track_focus(&self.focus)
+            .key_context("AnimGraph")
+            .on_action(cx.listener(|this, _: &crate::actions::Undo, _, cx| this.session.update(cx, |s, cx| s.undo(cx))))
+            .on_action(cx.listener(|this, _: &crate::actions::Redo, _, cx| this.session.update(cx, |s, cx| s.redo(cx))))
+            .on_action(cx.listener(|this, _: &crate::actions::Delete, _, cx| this.delete_selected(cx)))
+            .on_action(cx.listener(|this, _: &crate::actions::SaveScene, _, cx| this.session.update(cx, |s, cx| s.save(cx))))
             .id("anim-graph")
             .size_full()
             .overflow_y_scroll()

@@ -160,6 +160,8 @@ pub struct Session {
     pub build_tracy: bool,
     /// L'overlay delle statistiche nel viewport (`stat unit` / `stat gpu`).
     pub stats_overlay: oxide_protocol::profiler::OverlayMode,
+    /// Gli elementi del menu Show accesi: restano tali quando il gioco riparte.
+    show: Vec<ShowItem>,
     /// `undo.changes()` all'ultimo salvataggio o caricamento della scena.
     saved_changes: u64,
     /// Revisioni lette dall'ultimo poll del runtime.
@@ -172,6 +174,37 @@ pub struct Session {
     last_details: Instant,
     /// Errori BRP consecutivi: oltre una soglia si ritenta il collegamento.
     failures: u32,
+}
+
+/// Una voce del menu Show del viewport.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShowItem {
+    Grid,
+    Gizmos,
+    Colliders,
+    Navmesh,
+}
+
+impl ShowItem {
+    pub const ALL: [ShowItem; 4] = [Self::Grid, Self::Gizmos, Self::Colliders, Self::Navmesh];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Grid => "grid",
+            Self::Gizmos => "gizmos",
+            Self::Colliders => "colliders",
+            Self::Navmesh => "navmesh",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Grid => "Grid",
+            Self::Gizmos => "Transform Gizmo",
+            Self::Colliders => "Colliders",
+            Self::Navmesh => "Navmesh",
+        }
+    }
 }
 
 struct GlobalSession(Entity<Session>);
@@ -215,6 +248,7 @@ impl Session {
                 build_config: None,
                 build_tracy: false,
                 stats_overlay: Default::default(),
+                show: vec![ShowItem::Grid, ShowItem::Gizmos],
                 scene_path: None,
                 saved_changes: 0,
                 runtime_selection_revision: 0,
@@ -423,7 +457,7 @@ impl Session {
                 }
                 match schema {
                     Some(Ok(schema)) => this.schema = Arc::new(Schema::from_registry(schema)),
-                    Some(Err(err)) => this.log.editor(Level::Warn, format!("Schema di reflection non disponibile: {err:#}")),
+                    Some(Err(err)) => this.log.editor(Level::Warn, format!("{}: {err:#}", tr("Reflection schema not available"))),
                     None => {}
                 }
                 this.view_modes = view_modes;
@@ -438,6 +472,13 @@ impl Session {
                     this.view_mode = mode;
                 }
                 this.state = GameState::Connected;
+                for item in [ShowItem::Grid, ShowItem::Colliders, ShowItem::Navmesh] {
+                    // Griglia e gizmo viaggiano insieme; gli altri partono spenti.
+                    let default = item == ShowItem::Grid;
+                    if this.shows(item) != default || (default && !this.shows(ShowItem::Gizmos)) {
+                        this.send_show(item, cx);
+                    }
+                }
                 this.loading = Loading::Scene;
                 this.failures = 0;
                 this.log.editor(Level::Info, tr("Connected to the game").to_string());
@@ -541,6 +582,8 @@ impl Session {
 
     fn apply_poll(&mut self, poll: EditorPoll, cx: &mut Context<Self>) {
         let mut changed = false;
+        let keystrokes = poll.keystrokes.clone();
+        self.run_viewport_keystrokes(keystrokes, poll.playing, cx);
         // Play o Stop: le entità di prima non esistono più.
         if self.play_revision != Some(poll.play_revision) {
             let first = self.play_revision.is_none();
@@ -1299,6 +1342,47 @@ impl Session {
         self.view_mode = mode;
         self.run_brp("View Mode", cx, move |client| client.set_view_mode(mode), |_, _, _| {});
         cx.notify();
+    }
+
+    pub fn shows(&self, item: ShowItem) -> bool {
+        self.show.contains(&item)
+    }
+
+    /// Mostra o nasconde un aiuto visivo del viewport (menu Show).
+    pub fn set_show(&mut self, item: ShowItem, visible: bool, cx: &mut Context<Self>) {
+        self.show.retain(|shown| *shown != item);
+        if visible {
+            self.show.push(item);
+        }
+        self.send_show(item, cx);
+        cx.notify();
+    }
+
+    fn send_show(&mut self, item: ShowItem, cx: &mut Context<Self>) {
+        let visible = self.shows(item);
+        let (method, params) = match item {
+            ShowItem::Colliders => (oxide_protocol::methods::PHYSICS_DEBUG_DRAW, serde_json::json!({ "enabled": visible })),
+            ShowItem::Navmesh => (oxide_protocol::gameplay::methods::NAV_DEBUG_DRAW, serde_json::json!({ "enabled": visible })),
+            ShowItem::Grid | ShowItem::Gizmos => (
+                oxide_protocol::editing::methods::VIEW_SET_SHOW,
+                serde_json::json!({ "grid": self.shows(ShowItem::Grid), "gizmos": self.shows(ShowItem::Gizmos) }),
+            ),
+        };
+        self.run_brp("Show", cx, move |client| client.call(method, Some(params)).map(|_| ()), |_, _, _| {});
+    }
+
+    /// Le scorciatoie premute con il viewport a fuoco. La finestra perde il
+    /// fuoco interno (un campo di testo, un grafo): il comando è per la scena.
+    fn run_viewport_keystrokes(&self, keystrokes: Vec<String>, playing: bool, cx: &mut Context<Self>) {
+        for text in keystrokes {
+            let Some(command) = crate::actions::for_viewport_keystroke(&text, playing, cx) else { continue };
+            cx.defer(move |cx| {
+                if let Some(window) = cx.active_window() {
+                    window.update(cx, |_, window, cx| window.blur(cx)).ok();
+                }
+                crate::actions::run(command.id, cx);
+            });
+        }
     }
 
     /// Mostra o nasconde l'overlay delle statistiche nel viewport.

@@ -606,6 +606,38 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
             done(json!({ "mode": mode.name() }))
         }
         methods::VIEWPORT_VIEW_MODES => done(serde_json::to_value(&session.read(cx).view_modes)?),
+        methods::PROJECT_PACKAGE => {
+            use crate::packaging::{Configuration, Packaging, default_request};
+            let mut request = default_request(cx).context("no project is open")?;
+            if let Some(path) = params.get("path").and_then(Value::as_str) {
+                request.out_dir = path.into();
+            }
+            if let Some(name) = params.get("configuration").and_then(Value::as_str) {
+                request.configuration =
+                    Configuration::ALL.into_iter().find(|item| item.key() == name).context("`configuration`: shipping or development")?;
+            }
+            if let Some(zip) = params.get("zip") {
+                request.zip = zip.as_bool().context("`zip` must be true or false")?;
+            }
+            let packaging = Packaging::global(cx);
+            packaging.update(cx, |packaging, cx| packaging.start(request, cx))?;
+            done(packaging.read(cx).to_json())
+        }
+        methods::PROJECT_PACKAGE_STATUS => {
+            let packaging = crate::packaging::Packaging::global(cx);
+            done(packaging.read(cx).to_json())
+        }
+        methods::VIEWPORT_SHOW => {
+            for item in crate::session::ShowItem::ALL {
+                if let Some(value) = params.get(item.key()) {
+                    let visible = value.as_bool().with_context(|| format!("`{}` must be true or false", item.key()))?;
+                    client(cx)?;
+                    session.update(cx, |session, cx| session.set_show(item, visible, cx));
+                }
+            }
+            let state = session.read(cx);
+            done(Value::Object(crate::session::ShowItem::ALL.into_iter().map(|item| (item.key().to_owned(), json!(state.shows(item)))).collect()))
+        }
         methods::VIEWPORT_STATS => {
             let client = client(cx)?;
             Ok(Step::Offload {

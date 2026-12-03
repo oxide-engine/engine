@@ -136,8 +136,9 @@ statistiche per zona.
    tracing, come una configurazione nuova: circa 10 minuti e 25 GB nella
    build-dir.
 2. Scarica il **profiler Tracy** per Windows dalle release di GitHub. La
-   versione deve essere quella del client che Bevy usa: `tracy-client` 0.19
-   (`tracy-client-sys` in `Cargo.lock`), cioè Tracy **0.12.x**. Il protocollo
+   versione deve essere quella del client che Bevy usa: si legge in
+   `tracy/common/TracyVersion.hpp` nel crate `tracy-client-sys` indicato da
+   `Cargo.lock`. Il protocollo
    cambia fra versioni minori: con la versione sbagliata Tracy rifiuta la
    connessione.
 3. Avvia `tracy-profiler.exe` e premi **Connect** su `127.0.0.1`. Il gioco

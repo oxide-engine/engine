@@ -233,7 +233,7 @@ fn probe_support(mut commands: Commands, device: Res<RenderDevice>, adapter: Res
     };
     if support.supported() {
         info!(
-            "Facet: {} — buffer max {} MiB, binding storage max {} MiB, workgroup per dimensione {}",
+            "Facet: {} — buffer max {} MiB, max storage binding {} MiB, workgroups per dimension {}",
             support.adapter,
             support.max_buffer_size >> 20,
             support.max_storage_buffer_binding_size >> 20,
@@ -241,7 +241,7 @@ fn probe_support(mut commands: Commands, device: Res<RenderDevice>, adapter: Res
         );
     } else {
         error!(
-            "Facet disattivato su {}: mancano le feature {:?} (elementi delle binding array: {})",
+            "Facet is off on {}: missing features {:?} (binding array elements: {})",
             support.adapter, support.missing, support.max_binding_array_elements
         );
     }

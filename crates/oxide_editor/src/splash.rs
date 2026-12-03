@@ -73,7 +73,7 @@ pub fn open(cx: &mut App) -> bool {
     match cx.open_window(options, |_, cx| cx.new(|cx| SplashView::new(cx))) {
         Ok(_) => true,
         Err(err) => {
-            eprintln!("impossibile aprire la splash: {err}");
+            eprintln!("cannot open the splash screen: {err}");
             false
         }
     }
