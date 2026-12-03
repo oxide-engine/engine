@@ -14,6 +14,7 @@ use crate::i18n::{tr, trf};
 use crate::log::Level;
 use crate::session::Session;
 use crate::thumbnails::Thumbnails;
+use crate::toasts::Toast;
 use anyhow::{Context as _, Result};
 use gpui::{App, AppContext as _, Context, Entity, Global};
 use notify::{EventKind, RecursiveMode, Watcher as _};
@@ -325,6 +326,12 @@ impl ProjectState {
         };
         let project = Project::discover(start)?;
         self.generation += 1;
+        // Da qui il log parla di questo progetto.
+        let name = project.config.project.name.clone();
+        Session::global(cx).update(cx, |session, cx| {
+            session.log.divider(Level::Info, name);
+            cx.notify();
+        });
         let game_dir = project.game_dir().map_err(|err| format!("{err:#}"));
         // Il database in cache si mostra subito; la scansione lo aggiorna.
         let db = AssetDatabase::load(&project);
@@ -420,7 +427,11 @@ impl ProjectState {
                         outcome.summary.seconds = started.elapsed().as_secs_f64();
                         this.apply_import(outcome, cx);
                     }
-                    Err(err) => log(Level::Error, trf("Import failed: {error}", &[("error", &format!("{err:#}"))]), cx),
+                    Err(err) => {
+                        let error = format!("{err:#}");
+                        log(Level::Error, trf("Import failed: {error}", &[("error", &error)]), cx);
+                        Toast::error(tr("Import failed")).text(error).show_log().show(cx);
+                    }
                 }
                 if let Some(next) = this.queued.take() {
                     this.request_import(next, cx);
@@ -441,6 +452,13 @@ impl ProjectState {
         }
         for warning in &summary.warnings {
             log(Level::Warn, warning.clone(), cx);
+        }
+        // Solo i problemi nuovi: gli altri ci sono già da quando si è aperto il progetto.
+        let known = open.last_import.as_ref().map(|last| last.warnings.as_slice()).unwrap_or_default();
+        let fresh: Vec<&str> = summary.warnings.iter().filter(|warning| !known.contains(warning)).map(String::as_str).collect();
+        if !first && !fresh.is_empty() {
+            let title = if fresh.len() == 1 { tr("An asset was not imported correctly") } else { tr("Some assets were not imported correctly") };
+            Toast::warning(title).text(fresh.join("\n")).show_log().show(cx);
         }
         for (path, merge) in &summary.lights_merged {
             if !open.last_import.as_ref().is_some_and(|last| last.lights_merged.iter().any(|(p, m)| p == path && m == merge)) {

@@ -196,6 +196,9 @@ fn run(method: &str, params: Value, jobs: &Sender<Job>) -> Result<Value> {
 fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
     // Stato, catture, uscita, progetti e Content Browser: anche senza le
     // finestre dell'editor (Project Browser aperto).
+    if let Some(result) = crate::toasts::control(method, &params, cx) {
+        return result.map(Step::Done);
+    }
     if let Some(step) = crate::control_assets::dispatch(method, &params, cx) {
         return step;
     }
@@ -483,10 +486,14 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                 Some(name) => parse_level(name)?,
                 None => Level::Trace,
             };
-            let s = session.read(cx);
-            let total = s.log.len();
+            let packaging = crate::packaging::Packaging::global(cx);
+            let log = match params.get("log").and_then(Value::as_str) {
+                Some("package") => &packaging.read(cx).log,
+                _ => &session.read(cx).log,
+            };
+            let total = log.len();
             let lines: Vec<Value> = (since.min(total)..total)
-                .filter_map(|index| s.log.get(index).map(|entry| (index, entry)))
+                .filter_map(|index| log.get(index).map(|entry| (index, entry)))
                 .filter(|(_, entry)| entry.level >= min_level)
                 .take(limit)
                 .map(|(index, entry)| log_json(index, entry))
@@ -1224,7 +1231,7 @@ fn log_json(index: usize, entry: &LogEntry) -> Value {
     json!({
         "index": index,
         "level": format!("{:?}", entry.level).to_lowercase(),
-        "source": match entry.source { Source::Game => "game", Source::Editor => "editor" },
+        "source": match entry.source { Source::Game => "game", Source::Editor => "editor", Source::Divider => "divider" },
         "text": entry.text,
     })
 }

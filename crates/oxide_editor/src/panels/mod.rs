@@ -35,7 +35,7 @@ pub use particles::ParticlesPanel;
 pub use profiler::ProfilerPanel;
 pub use render_settings::RenderSettingsPanel;
 pub use outliner::OutlinerPanel;
-pub use output_log::OutputLogPanel;
+pub use output_log::{LogView, OutputLogPanel};
 pub use viewport::ViewportPanel;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -17,6 +17,8 @@ pub enum Level {
 pub enum Source {
     Game,
     Editor,
+    /// Una riga che separa: un altro progetto, l'inizio e la fine del package.
+    Divider,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -141,6 +143,11 @@ impl LogBuffer {
             source: Source::Editor,
             text: text.into(),
         });
+    }
+
+    /// Una riga di separazione, del colore di `level`.
+    pub fn divider(&mut self, level: Level, text: impl Into<String>) {
+        self.push(LogEntry { level, source: Source::Divider, text: text.into() });
     }
 
     pub fn clear(&mut self) {

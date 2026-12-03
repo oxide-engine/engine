@@ -36,6 +36,7 @@ mod session;
 mod settings;
 mod splash;
 mod thumbnails;
+mod toasts;
 mod ui;
 mod ui_editor;
 mod undo;
