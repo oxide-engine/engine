@@ -8,7 +8,7 @@
 
 use crate::i18n::tr;
 use super::{PanelKind, bounds_tracker, panel_presentation};
-use crate::session::Session;
+use crate::session::{GameState, Session};
 use crate::ui;
 use crate::win32;
 use crate::workspace::Workspace;
@@ -334,9 +334,31 @@ fn notice_bar(session: gpui::Entity<Session>, notice: &crate::session::level::No
         .into_any_element()
 }
 
+/// Il progetto usa un'altra versione dell'engine: si può aggiornare da qui.
+fn other_version(session: gpui::Entity<Session>, title: SharedString) -> gpui::AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .p_4()
+        .max_w(px(520.))
+        .text_color(rgb(ui::TEXT))
+        .child(div().text_base().child(title))
+        .child(div().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("Update it to open it here. Your levels and assets stay as they are.")))
+        .child(div().flex().child(ui::tool_button("project-update", tr("Update Project"), true, move |_, _, cx| {
+            if let Err(err) = session.update(cx, |session, cx| session.update_project(cx)) {
+                crate::toasts::Toast::error(tr("The project could not be updated")).text(format!("{err:#}")).show(cx);
+            }
+        })))
+        .into_any_element()
+}
+
 /// Il livello non si può mostrare: perché, con le ultime righe del log.
 fn level_problem(session: gpui::Entity<Session>, cx: &gpui::App) -> gpui::AnyElement {
     let state = session.read(cx);
+    if matches!(state.state, GameState::Incompatible(_)) {
+        return other_version(session.clone(), state.status().0);
+    }
     let lines = state.log.last_problems(6);
     div()
         .flex()
@@ -344,7 +366,8 @@ fn level_problem(session: gpui::Entity<Session>, cx: &gpui::App) -> gpui::AnyEle
         .gap_3()
         .p_4()
         .max_w(px(760.))
-        .child(div().text_base().text_color(rgb(ui::TEXT)).child(state.status().0))
+        .text_color(rgb(ui::TEXT))
+        .child(div().text_base().child(state.status().0))
         .when(!lines.is_empty(), |this| {
             this.child(
                 div()
@@ -354,6 +377,7 @@ fn level_problem(session: gpui::Entity<Session>, cx: &gpui::App) -> gpui::AnyEle
                     .rounded(px(4.))
                     .bg(rgb(0x141414))
                     .text_xs()
+                    .text_color(rgb(ui::TEXT_DIM))
                     .children(lines.into_iter().map(|line| div().w_full().overflow_hidden().text_ellipsis().whitespace_nowrap().child(line))),
             )
         })

@@ -59,7 +59,8 @@ use std::path::PathBuf;
 ///   `log.read` con `log: "package"`; `content.create`, `content.duplicate`,
 ///   `content.rename` e `content.delete`.
 /// - 17: `viewport.camera_speed`, `viewport.quality`.
-pub const CONTROL_VERSION: u32 = 17;
+/// - 18: `project.update`.
+pub const CONTROL_VERSION: u32 = 18;
 
 /// Variabile d'ambiente con cui si fissa la porta del server di controllo.
 /// Senza, l'editor sceglie una porta libera.
@@ -397,6 +398,9 @@ pub mod methods {
     /// (chiude il Project Browser, compila e lancia il gioco). Con modifiche non
     /// salvate serve `force`.
     pub const PROJECT_OPEN: &str = "project.open";
+    /// Passa il progetto aperto all'engine di questo editor (se ne usava
+    /// un'altra versione) e lo ricompila.
+    pub const PROJECT_UPDATE: &str = "project.update";
     /// `{ "name", "location"? }`: crea un progetto dal template (come
     /// `oxide new`) in `location/name` e lo apre.
     pub const PROJECT_NEW: &str = "project.new";
@@ -599,6 +603,7 @@ pub mod methods {
         (PROJECT_STATUS, "{}"),
         (PROJECT_RECENT, "{}"),
         (PROJECT_OPEN, r#"{ "path": <folder or oxide.toml>, "game"?: <exe>, "force"?: bool }"#),
+        (PROJECT_UPDATE, "{}"),
         (PROJECT_NEW, r#"{ "name": string, "location"?: <folder>, "force"?: bool }"#),
         (PROJECT_BROWSER, "{}"),
         (CONTENT_LIST, r#"{ "folder"?: string, "recursive"?: bool, "kind"?: "gltf" | "texture" | "hdr" | "buffer" | "shader" | "effect" | "audio" | "audio_mixer" | "material" | "material_instance" | "material_function" }"#),
