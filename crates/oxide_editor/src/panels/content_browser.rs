@@ -10,11 +10,12 @@
 use super::{PanelKind, bounds_tracker, panel_presentation};
 use crate::i18n::{tr, trf};
 use crate::project::{self, ProjectState};
+use crate::session::Session;
 use crate::thumbnails::Thumbnails;
 use crate::ui;
 use gpui::{
-    AnyElement, Context, Entity, FocusHandle, Focusable as _, ObjectFit, Render, SharedString, Subscription, Window, WindowId, div, img,
-    prelude::*, px, rgb,
+    AnyElement, Context, Entity, FocusHandle, Focusable as _, MouseButton, MouseDownEvent, ObjectFit, Pixels, Point, Render, SharedString, Subscription,
+    Window, WindowId, anchored, deferred, div, img, prelude::*, px, rgb,
 };
 use gpui_component::Sizable as _;
 use gpui_component::dock::BasePanel;
@@ -72,13 +73,20 @@ pub struct ContentBrowserPanel {
     focus: FocusHandle,
     search: Option<(Entity<InputState>, Subscription)>,
     inputs_window: Option<WindowId>,
+    /// Menu contestuale aperto: dove, e su quale asset (nessuno: lo sfondo).
+    menu: Option<(Point<Pixels>, Option<String>)>,
+    /// Rinomina in corso: l'asset e la casella.
+    renaming: Option<(String, Entity<InputState>, Subscription)>,
 }
+
+/// Che cosa fa una voce del menu contestuale.
+type MenuAction = fn(&mut ContentBrowserPanel, String, &mut Window, &mut Context<ContentBrowserPanel>);
 
 impl ContentBrowserPanel {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let state = ProjectState::global(cx);
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
-        Self { focus: cx.focus_handle(), search: None, inputs_window: None }
+        Self { focus: cx.focus_handle(), search: None, inputs_window: None, menu: None, renaming: None }
     }
 
     fn ensure_search(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
@@ -86,6 +94,7 @@ impl ContentBrowserPanel {
         if self.inputs_window != Some(window_id) {
             self.inputs_window = Some(window_id);
             self.search = None;
+            self.renaming = None;
         }
         if self.search.is_none() {
             let input = cx.new(|cx| {
@@ -115,15 +124,145 @@ impl ContentBrowserPanel {
         input
     }
 
+    fn open_menu(&mut self, position: Point<Pixels>, asset: Option<String>, cx: &mut Context<Self>) {
+        if let Some(path) = &asset {
+            let path = path.clone();
+            ProjectState::global(cx).update(cx, |state, cx| {
+                state.selected = Some(path);
+                cx.notify();
+            });
+        }
+        self.menu = Some((position, asset));
+        cx.notify();
+    }
+
+    /// Il nome si cambia nel riquadro dell'asset.
+    fn start_rename(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
+        let stem = crate::asset_actions::split_extension(project::file_name(&path)).0.to_owned();
+        let input = cx.new(|cx| {
+            let mut input = InputState::new(window, cx);
+            input.set_value(stem, window, cx);
+            input.focus(window, cx);
+            input.select_all(window, cx);
+            input
+        });
+        let subscription = cx.subscribe(&input, |this, input, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur)
+                && let Some((path, ..)) = this.renaming.take()
+            {
+                let name = input.read(cx).value().to_string();
+                cx.defer(move |cx| {
+                    let renamed = crate::asset_actions::rename(&path, &name, cx);
+                    crate::asset_actions::report(renamed, tr("Cannot rename the asset"), cx);
+                });
+                cx.notify();
+            }
+        });
+        self.renaming = Some((path, input, subscription));
+        cx.notify();
+    }
+
+    fn render_menu(&self, position: Point<Pixels>, asset: Option<String>, cx: &mut Context<Self>) -> AnyElement {
+        const OPEN: (&str, &str, MenuAction) = ("open", "Open", |_, path, _, cx| crate::asset_actions::open_asset(&path, cx));
+        const INSTANCE: (&str, &str, MenuAction) = ("material-instance", "Create Material Instance", |_, path, _, cx| {
+            cx.defer(move |cx| {
+                let created = crate::asset_actions::create_instance(&path, cx);
+                crate::asset_actions::report(created, tr("Cannot create the asset"), cx);
+            })
+        });
+        const PLACE: (&str, &str, MenuAction) = ("create", "Add to Level", |_, path, _, cx| {
+            Session::global(cx).update(cx, |session, cx| session.spawn_asset(path, Some([0.5, 0.5]), None, cx))
+        });
+        const RENAME: (&str, &str, MenuAction) = ("rename", "Rename", |this, path, window, cx| this.start_rename(path, window, cx));
+        const DUPLICATE: (&str, &str, MenuAction) = ("duplicate", "Duplicate", |_, path, _, cx| {
+            cx.defer(move |cx| {
+                let copied = crate::asset_actions::duplicate(&path, cx);
+                crate::asset_actions::report(copied, tr("Cannot duplicate the asset"), cx);
+            })
+        });
+        const REIMPORT: (&str, &str, MenuAction) = ("restart", "Reimport", |_, path, _, cx| {
+            ProjectState::global(cx).update(cx, |state, cx| state.reimport(vec![path], cx))
+        });
+        const EXPLORER: (&str, &str, MenuAction) = ("folder", "Show in Explorer", |_, path, _, cx| {
+            if let Some(open) = &ProjectState::global(cx).read(cx).current {
+                cx.reveal_path(&open.content_dir().join(path));
+            }
+        });
+        const DELETE: (&str, &str, MenuAction) = ("trash", "Delete", |_, path, window, cx| crate::asset_actions::ask_delete(path, window, cx));
+        const CREATE: (&str, &str, MenuAction) = ("create", "Create…", |_, _, _, cx| crate::create_asset::open(None, cx));
+        const IMPORT: (&str, &str, MenuAction) = ("restart", "Import", |_, _, _, cx| {
+            ProjectState::global(cx).update(cx, |state, cx| state.import_all(tr("Import button").to_string(), cx))
+        });
+        let groups: Vec<Vec<(&str, &str, MenuAction)>> = match asset.as_deref().map(AssetKind::from_path) {
+            None => vec![vec![CREATE], vec![IMPORT, EXPLORER]],
+            Some(kind) => {
+                let mut first = vec![OPEN];
+                match kind {
+                    Some(AssetKind::Material | AssetKind::MaterialInstance) => first.push(INSTANCE),
+                    Some(AssetKind::Gltf | AssetKind::Audio | AssetKind::Ui | AssetKind::Effect) => first.push(PLACE),
+                    _ => {}
+                }
+                let mut tools = vec![EXPLORER];
+                if matches!(kind, Some(AssetKind::Gltf | AssetKind::Texture | AssetKind::HdrTexture | AssetKind::Audio)) {
+                    tools.insert(0, REIMPORT);
+                }
+                vec![first, vec![RENAME, DUPLICATE], tools, vec![DELETE]]
+            }
+        };
+        let path = asset.unwrap_or_else(|| ProjectState::global(cx).read(cx).folder.clone());
+        let mut list = div()
+            .id("content-menu")
+            .occlude()
+            .min_w(px(200.))
+            .py_1()
+            .bg(rgb(0x262626))
+            .border_1()
+            .border_color(rgb(0x4a4a4a))
+            .rounded(px(4.))
+            .shadow_lg()
+            .text_sm()
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.menu = None;
+                cx.notify();
+            }));
+        for (index, group) in groups.into_iter().enumerate() {
+            if index > 0 {
+                list = list.child(div().my_1().h(px(1.)).bg(rgb(0x3a3a3a)));
+            }
+            for (icon, label, run) in group {
+                let path = path.clone();
+                let danger = icon == "trash";
+                let color = if danger { ui::ERROR } else { ui::TEXT };
+                list = list.child(
+                    div()
+                        .id(label)
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .px_3()
+                        .py(px(4.))
+                        .cursor_pointer()
+                        .text_color(rgb(color))
+                        .hover(|this| this.bg(rgb(if danger { 0x5a2626 } else { ui::SELECTED })).text_color(rgb(0xffffff)))
+                        .child(crate::icons::icon(icon, color, 13.))
+                        .child(tr(label))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.menu = None;
+                            cx.notify();
+                            run(this, path.clone(), window, cx);
+                        })),
+                );
+            }
+        }
+        deferred(anchored().position(position).snap_to_window_with_margin(px(6.)).child(list)).into_any_element()
+    }
+
     fn toolbar(&self, search: &Entity<InputState>, cx: &mut Context<Self>) -> impl IntoElement {
         let state = ProjectState::global(cx);
-        let (busy, kind_filter, count, pending, has_project, has_parent) = {
+        let (busy, kind_filter, count, pending, has_project) = {
             let s = state.read(cx);
-            // Un'istanza nasce dal materiale selezionato.
-            let selected = s.current.as_ref().zip(s.selected.as_ref()).and_then(|(open, path)| open.record(path));
-            let has_parent = selected.is_some_and(|record| matches!(record.kind, AssetKind::Material | AssetKind::MaterialInstance));
             let count = s.current.as_ref().map_or(0, |open| open.db.assets.len());
-            (s.busy.clone(), s.kind_filter, count, s.thumbnails.pending(), s.current.is_some(), has_parent)
+            (s.busy.clone(), s.kind_filter, count, s.thumbnails.pending(), s.current.is_some())
         };
         let filter_button = |id: &'static str, label: &'static str, kind: Option<AssetKind>| {
             let state = state.clone();
@@ -150,6 +289,27 @@ impl ContentBrowserPanel {
             .bg(rgb(ui::HEADER_BG))
             .border_b_1()
             .border_color(rgb(ui::BORDER))
+            .child(
+                div()
+                    .id("content-create")
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .px_3()
+                    .py(px(3.))
+                    .rounded(px(3.))
+                    .cursor_pointer()
+                    .text_xs()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(rgb(0xffffff))
+                    .bg(rgb(crate::create_asset::GREEN))
+                    .hover(|this| this.bg(rgb(0x3aa75d)))
+                    .child(crate::icons::icon("create", 0xffffff, 12.))
+                    .child(tr("Create"))
+                    .tooltip(ui::tooltip(tr("Create a new asset in this folder")))
+                    .on_click(|_, _, cx| crate::create_asset::open(None, cx))
+                    .when(!has_project, |this| this.opacity(0.5)),
+            )
             .child({
                 let state = state.clone();
                 ui::icon_button("content-import", "restart", Some(tr("Import")), false, move |_, _, cx| {
@@ -157,34 +317,6 @@ impl ContentBrowserPanel {
                 })
                 .when(!has_project || busy.is_some(), |this| this.opacity(0.5))
             })
-            .children([
-                ("content-new-material", "+ Material", crate::material::NewAsset::Material),
-                ("content-new-instance", "+ Instance", crate::material::NewAsset::Instance),
-                ("content-new-function", "+ Function", crate::material::NewAsset::Function),
-            ]
-            .map(|(id, label, what)| {
-                let enabled = has_project && (has_parent || what != crate::material::NewAsset::Instance);
-                let tooltip = match what {
-                    crate::material::NewAsset::Material => tr("New material in this folder"),
-                    crate::material::NewAsset::Function => tr("New material function in this folder"),
-                    crate::material::NewAsset::Instance if has_parent => tr("New instance of the selected material"),
-                    crate::material::NewAsset::Instance => tr("Select a material first, then create its instance"),
-                };
-                // Nuovo materiale a grafo, istanza (dal materiale selezionato) o funzione, nella cartella corrente.
-                ui::tool_button(id, tr(label), false, move |_, _, cx| {
-                    if !enabled {
-                        return;
-                    }
-                    if let Err(error) = crate::material::create(what, cx) {
-                        crate::session::Session::global(cx).update(cx, |session, cx| {
-                            session.log.editor(crate::log::Level::Warn, error);
-                            cx.notify();
-                        });
-                    }
-                })
-                .tooltip(ui::tooltip(tooltip))
-                .when(!enabled, |this| this.opacity(0.5))
-            }))
             .child(div().w(px(220.)).child(Input::new(search).xsmall()))
             .child(filter_button("filter-all", "All", None))
             .child(filter_button("filter-scene", "Scenes", Some(AssetKind::Scene)))
@@ -270,6 +402,8 @@ impl ContentBrowserPanel {
         // Le miniature si chiedono tutte in un passo: quelle mancanti vanno in coda.
         let thumbnails: Vec<Option<PathBuf>> =
             state.update(cx, |state, _| records.iter().map(|record| state.thumbnail(&record.path)).collect());
+
+        let renaming = self.renaming.as_ref().map(|(path, input, _)| (path.clone(), input.clone()));
 
         let mut grid = div().flex().flex_wrap().gap_2().p_2();
         if let Some(parent) = project::parent_folder(&folder).filter(|_| !searching && has_project) {
@@ -363,16 +497,25 @@ impl ContentBrowserPanel {
                             .child(picture)
                             .children(preview_button),
                     )
-                    .child(
-                        div()
+                    .child(match renaming.as_ref().filter(|(renamed, _)| *renamed == path) {
+                        Some((_, input)) => div().w_full().id("content-rename").on_click(|_, _, cx| cx.stop_propagation()).child(Input::new(input).xsmall()).into_any_element(),
+                        None => div()
                             .w_full()
                             .text_xs()
                             .text_center()
                             .overflow_hidden()
                             .text_ellipsis()
                             .whitespace_nowrap()
-                            .child(name.clone()),
-                    )
+                            .child(name.clone())
+                            .into_any_element(),
+                    })
+                    .on_mouse_down(MouseButton::Right, {
+                        let path = path.clone();
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.open_menu(event.position, Some(path.clone()), cx);
+                        })
+                    })
                     .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr(project::kind_label(kind))))
                     .on_click(move |event, _, cx| {
                         let selected = path.clone();
@@ -390,20 +533,7 @@ impl ContentBrowserPanel {
                                     crate::audio_preview::toggle(&path, source);
                                 }
                             }
-                            2 => match kind {
-                                AssetKind::Scene => super::asset_document::open_scene_in_level(&path, cx),
-                                _ => {
-                                    // Fuori dall'evento: il documento si crea nella
-                                    // finestra principale, che ora è in aggiornamento.
-                                    let path = path.clone();
-                                    let workspace = crate::workspace::Workspace::global(cx);
-                                    cx.defer(move |cx| {
-                                        workspace.update(cx, |workspace, cx| {
-                                            workspace.open_asset_document(path, cx);
-                                        })
-                                    });
-                                }
-                            },
+                            2 => crate::asset_actions::open_asset(&path, cx),
                             _ => {}
                         }
                     })
@@ -422,7 +552,15 @@ impl ContentBrowserPanel {
             .flex()
             .flex_col()
             .children(searching.then(|| filter_bar(records.len(), cx)))
-            .child(div().id("content-grid").flex_1().min_h(px(0.)).overflow_y_scroll().child(grid))
+            .child(
+                div()
+                    .id("content-grid")
+                    .flex_1()
+                    .min_h(px(0.))
+                    .overflow_y_scroll()
+                    .on_mouse_down(MouseButton::Right, cx.listener(|this, event: &MouseDownEvent, _, cx| this.open_menu(event.position, None, cx)))
+                    .child(grid),
+            )
             .into_any_element()
     }
 }
@@ -631,5 +769,6 @@ impl Render for ContentBrowserPanel {
                             .child(div().flex_1().min_h(px(0.)).child(self.grid(cx))),
                     ),
             )
+            .children(self.menu.clone().map(|(position, asset)| self.render_menu(position, asset, cx)))
     }
 }

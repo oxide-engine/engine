@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 pub mod anim_document;
-mod anim_edit;
+pub mod anim_edit;
 pub mod animation;
 pub mod asset_document;
 pub mod ui_editor;
@@ -35,7 +35,7 @@ pub use particles::ParticlesPanel;
 pub use profiler::ProfilerPanel;
 pub use render_settings::RenderSettingsPanel;
 pub use outliner::OutlinerPanel;
-pub use output_log::OutputLogPanel;
+pub use output_log::{LogView, OutputLogPanel};
 pub use viewport::ViewportPanel;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
