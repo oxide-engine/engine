@@ -22,6 +22,10 @@ pub fn register(remote: OxideRemotePlugin) -> OxideRemotePlugin {
 
 pub fn build(app: &mut App) {
     app.init_resource::<PreviewSessions>();
+    // Dentro l'editor le modifiche ai valori non devono ricompilare gli shader.
+    app.add_systems(Startup, |mut materials: ResMut<GraphMaterials>| {
+        materials.live_values = oxide_protocol::LaunchArgs::from_env().parent_hwnd.is_some();
+    });
 }
 
 /// Che cosa ogni sessione di anteprima ha già mandato: lo stesso grafo non si

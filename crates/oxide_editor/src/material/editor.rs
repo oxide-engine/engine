@@ -14,6 +14,7 @@
 use super::document::Document;
 use super::fields::{self, FieldEdit, FieldHost, Fields};
 use super::layout::{self, Hit};
+use super::picker::{ColorPicker, PickerEvent};
 use super::preview::{self, Preview, PreviewHost, PreviewSource};
 use crate::actions;
 use crate::i18n::{tr, tr_dyn, trf};
@@ -150,6 +151,10 @@ pub struct MaterialEditor {
     pub(super) canvas: Rc<Cell<Bounds<Pixels>>>,
     pub(super) drag: Option<Drag>,
     pub(super) menu: Option<NodeMenu>,
+    /// Il color picker aperto e dove sta nella finestra.
+    picker: Option<(Entity<ColorPicker>, Point<Pixels>, Subscription)>,
+    /// Il campione premuto: se il nodo non si trascina, si apre il picker.
+    pressed_swatch: Option<NodeId>,
     fields: Fields<Target>,
     side_tab: SideTab,
     palette_query: String,
@@ -194,6 +199,8 @@ impl MaterialEditor {
             canvas: Rc::new(Cell::new(Bounds::default())),
             drag: None,
             menu: None,
+            picker: None,
+            pressed_swatch: None,
             fields: Fields::default(),
             side_tab: SideTab::Parameters,
             palette_query: String::new(),
@@ -334,8 +341,7 @@ impl MaterialEditor {
         let request = protocol::SetLive { path: self.doc.path.clone(), graph: self.live.then(|| self.graph_ron()), instance: None };
         self.live_pending = true;
         cx.spawn(async move |this, cx| {
-            // Un piccolo ritardo raggruppa le modifiche di un trascinamento.
-            cx.background_executor().timer(Duration::from_millis(80)).await;
+            // Un invio alla volta: le modifiche arrivate intanto partono insieme dopo.
             let result = cx
                 .background_executor()
                 .spawn(async move { client.call(protocol::methods::SET_LIVE, Some(serde_json::to_value(&request)?)).map(|_| ()) })
@@ -625,7 +631,14 @@ impl MaterialEditor {
             return;
         }
         let additive = event.modifiers.control || event.modifiers.shift;
-        match layout::hit_test(&self.doc.graph, &self.doc.pins, p) {
+        self.pressed_swatch = None;
+        let hit = layout::hit_test(&self.doc.graph, &self.doc.pins, p);
+        if let Hit::Swatch(id) = hit
+            && !additive
+        {
+            self.pressed_swatch = Some(id);
+        }
+        match hit {
             Hit::Pin { node, pin, output } => {
                 if event.modifiers.alt {
                     self.doc.disconnect_pin(node, &pin, output);
@@ -638,7 +651,7 @@ impl MaterialEditor {
                     self.drag = Some(Drag::Wire { from: PinRef::new(node, &pin), output, mouse: p });
                 }
             }
-            Hit::Node(id) | Hit::CommentTitle(id) => {
+            Hit::Node(id) | Hit::Swatch(id) | Hit::CommentTitle(id) => {
                 if additive {
                     self.doc.toggle_selected(id);
                 } else if !self.doc.selection.contains(&id) {
@@ -755,6 +768,10 @@ impl MaterialEditor {
                     self.drag = Some(drag);
                     return;
                 }
+                let still = matches!(drag, Drag::Nodes { moved: false, .. });
+                if let Some(node) = self.pressed_swatch.take().filter(|_| still) {
+                    self.open_node_picker(node, event.position, window, cx);
+                }
                 self.doc.discard_checkpoint_if_unchanged();
                 // Solo ora pin e validazione (uno spostamento non li cambia, ma il salvataggio sì).
                 self.doc.edit_live(|_| {});
@@ -798,6 +815,81 @@ impl MaterialEditor {
         let origin = self.canvas.get().origin;
         self.pan = [f32::from(event.position.x - origin.x) - before[0] * self.zoom, f32::from(event.position.y - origin.y) - before[1] * self.zoom];
         cx.notify();
+    }
+
+    // ----- colori ----------------------------------------------------------
+
+    /// Apre il color picker sul valore di `target`, accanto a `at` (nella finestra).
+    pub fn open_picker(&mut self, target: Target, value: &Value, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(rgba) = fields::as_rgba(value) else { return };
+        let picker = cx.new(|cx| ColorPicker::new(rgba, !matches!(value, Value::Vec3(_)), cx));
+        picker.read(cx).focus_handle(cx).focus(window, cx);
+        let (like, written) = (value.clone(), target.clone());
+        let subscription = cx.subscribe_in(&picker, window, move |this, _, event: &PickerEvent, window, cx| {
+            match event {
+                // Un solo passo di annulla per tutto il trascinamento.
+                PickerEvent::Begin => this.doc.checkpoint("Edit Color"),
+                PickerEvent::Change(rgba) => {
+                    let value = fields::with_rgba(&like, *rgba);
+                    this.doc.edit_live(|graph| match &written {
+                        Target::Prop { node, name, .. } => graph.set_prop(*node, name, value),
+                        Target::Input { node, pin, .. } => graph.set_input(*node, pin, value),
+                        _ => {}
+                    });
+                }
+                PickerEvent::End => this.doc.discard_checkpoint_if_unchanged(),
+                PickerEvent::Close => {
+                    this.picker = None;
+                    this.focus.focus(window, cx);
+                }
+            }
+            cx.notify();
+        });
+        self.picker = Some((picker, at, subscription));
+        cx.notify();
+    }
+
+    /// Apre il picker del campione disegnato su un nodo.
+    fn open_node_picker(&mut self, node: NodeId, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(node) = self.doc.graph.node(node) else { return };
+        let Some(name) = layout::color_prop(&node.kind) else { return };
+        let Some(value) = node.props.get(name).cloned() else { return };
+        // Sotto il campione, così si vede cambiare.
+        let at = match layout::swatch_rect(node) {
+            Some((origin, size)) => {
+                let corner = self.to_screen([node.pos[0] + origin[0], node.pos[1] + origin[1] + size[1]]);
+                point(corner.x + self.canvas.get().origin.x - px(14.), corner.y + self.canvas.get().origin.y)
+            }
+            None => at,
+        };
+        self.open_picker(Target::Prop { node: node.id, name: name.to_owned(), index: 0 }, &value, at, window, cx);
+    }
+
+    /// Un colore scritto come 0–255 (255, 0, 0): una riga che lo porta nella
+    /// scala giusta con un click.
+    fn byte_color_hint(&self, node: NodeId, prop: &str, value: &Value, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let rgba = fields::as_rgba(value).and_then(fields::from_bytes)?;
+        let (prop, like) = (prop.to_owned(), value.clone());
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .mx_2()
+                .my_1()
+                .px_2()
+                .py_1()
+                .rounded(px(3.))
+                .bg(ui::with_alpha(ui::WARN, 0.12))
+                .text_xs()
+                .child(div().flex_1().min_w(px(0.)).child(tr("Colors go from 0 to 1. Were these 0–255 values?")))
+                .child(ui::tool_button("mat-bytes", tr("Convert"), false, cx.listener(move |this, _, _, cx| {
+                    let value = fields::with_rgba(&like, rgba);
+                    this.doc.edit("Edit Color", |graph| graph.set_prop(node, &prop, value));
+                    cx.notify();
+                })))
+                .into_any_element(),
+        )
     }
 
     // ----- pannelli --------------------------------------------------------
@@ -1036,6 +1128,8 @@ impl MaterialEditor {
                 }
                 let (id, name) = (node.id, prop.name.to_owned());
                 let mut options = fields::NumberOptions::default();
+                let is_color = layout::color_prop(def.kind) == Some(prop.name);
+                options.color = is_color;
                 if prop.name == "default" && def.kind == "scalar_parameter" {
                     options.min = node.prop_f32("min").map(f64::from);
                     options.max = node.prop_f32("max").map(f64::from);
@@ -1051,6 +1145,9 @@ impl MaterialEditor {
                     cx,
                 );
                 body = body.child(Self::row(tr_dyn(prop.label), editor));
+                if is_color {
+                    body = body.children(self.byte_color_hint(node.id, prop.name, &value, cx));
+                }
             }
         }
         // Valori dei pin non collegati.
@@ -1146,7 +1243,7 @@ impl MaterialEditor {
             .child(Self::row(tr("Shading"), shading.into_any_element()))
             .child(Self::row(tr("Faces"), two_sided.into_any_element()));
         if settings.blend == BlendMode::Masked {
-            let options = fields::NumberOptions { min: Some(0.), max: Some(1.), step: Some(0.004) };
+            let options = fields::NumberOptions { min: Some(0.), max: Some(1.), step: Some(0.004), ..Default::default() };
             let threshold = fields::number_field(self, "mask-threshold", f64::from(settings.opacity_mask_threshold), None, options, Target::MaskThreshold, window, cx);
             rows = rows.child(Self::row(tr("Mask Threshold"), threshold));
         }
@@ -1281,7 +1378,7 @@ impl MaterialEditor {
             body = body.child(Self::section(if group.is_empty() { tr("Parameters") } else { SharedString::from(group.clone()) }));
             for parameter in parameters.iter().filter(|p| p.group == group) {
                 let node = parameter.node;
-                let options = fields::NumberOptions { min: parameter.min.map(f64::from), max: parameter.max.map(f64::from), step: None };
+                let options = fields::NumberOptions { min: parameter.min.map(f64::from), max: parameter.max.map(f64::from), ..Default::default() };
                 let editor = self.value_editor(
                     &format!("param|{}", parameter.name),
                     &parameter.default,
@@ -1405,6 +1502,10 @@ impl FieldHost for MaterialEditor {
 
     fn begin_scrub(&mut self, _: &Target, _: &mut Context<Self>) {
         self.doc.checkpoint("Edit Value");
+    }
+
+    fn open_color(&mut self, target: &Target, value: &Value, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_picker(target.clone(), value, at, window, cx);
     }
 
     fn apply_field(&mut self, target: &Target, edit: FieldEdit, live: bool, _: &mut Window, cx: &mut Context<Self>) {
@@ -1550,6 +1651,7 @@ impl Render for MaterialEditor {
             self.window = Some(window_id);
             self.fields = Fields::default();
             self.menu = None;
+            self.picker = None;
         }
         if self.needs_frame {
             self.frame(false);
@@ -1663,6 +1765,7 @@ impl Render for MaterialEditor {
                     )
                     .child(side),
             )
+            .children(self.picker.as_ref().map(|(picker, at, _)| picker_overlay(picker.clone(), *at)))
             // Durante un trascinamento il mouse si segue in tutta la finestra.
             .when(dragging, |root| {
                 let editor = cx.entity().downgrade();
@@ -1690,6 +1793,11 @@ impl Render for MaterialEditor {
             })
             .when(scrubbing, |root| root.child(fields::scrub_listeners(cx)))
     }
+}
+
+/// Il picker sopra tutto il resto, dentro la finestra.
+pub fn picker_overlay(picker: Entity<ColorPicker>, at: Point<Pixels>) -> impl IntoElement {
+    gpui::deferred(gpui::anchored().position(point(at.x + px(14.), at.y + px(10.))).snap_to_window_with_margin(px(8.)).child(picker)).with_priority(2)
 }
 
 /// Il colore di un tipo di pin.

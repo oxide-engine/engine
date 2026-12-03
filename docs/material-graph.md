@@ -344,6 +344,10 @@ Le scorciatoie proprie del grafo (Tab, F, C, P) sono comandi della categoria *Ma
 - **Pin**: colorati per tipo (verde scalare, azzurro `Vector 2`, giallo `Vector 3`, arancio `Vector 4`, rosa colore, rosso bool, viola texture, grigio sampler); pieni se collegati. Accanto a un ingresso non collegato si legge il valore che vale.
 - **Errori**: i nodi con un errore hanno il bordo rosso e una ✕; il messaggio è nel Details del nodo e nell'elenco Problems, da cui un click porta al nodo.
 - **Anteprima del materiale**: sfera, cubo, piano o cilindro; si orbita trascinando, la rotella avvicina. La rende il gioco in uno studio a parte (due luci, un cielo a gradiente, fondale a scacchi per le trasparenze), quindi mostra lo shader vero. Senza gioco collegato non c'è.
+- **Colori**: Color, Constant 3, Constant 4 e Color Parameter mostrano il colore in un campione grande nel nodo. Un click (nel nodo, nei dettagli o in un'istanza) apre il color picker; trascinando, nodo, anteprima e scena seguono in tempo reale senza ricompilare lo shader, con un solo passo di annulla per gesto.
+  - I valori del grafo sono **lineari**, 0–1. Il campione è lo stesso colore a schermo (sRGB), cioè ciò che si vede sull'oggetto senza luce.
+  - Oltre 1 un colore è una luce: serve per Emissive. Il campione lo mostra com'è a schermo, con accanto quanto è più luminoso del bianco (×4); il picker ha Intensity. Base Color si ferma a 1.
+  - Un colore scritto in 0–255 (255, 0, 0) si riconosce: i dettagli propongono Convert, e il picker lo legge già come #FF0000.
 - **Anteprima per nodo**: P (o ◉ Node Preview) mostra nel nodo una miniatura della sua prima uscita, come colore senza luce. Al più 16 insieme: ognuna è uno shader.
 - **Documento**: la scheda mostra ● con modifiche non salvate; **Save** e **Revert** nella barra; chiudendo si chiede se salvare. Staccare il documento in una finestra non perde il lavoro in corso.
 
