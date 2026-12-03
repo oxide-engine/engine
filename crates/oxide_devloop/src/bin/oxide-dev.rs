@@ -113,7 +113,7 @@ fn build(args: Args) -> Result<()> {
         BuildEvent::Diagnostic(d) if json => println!("{}", serde_json::to_string(&d).expect("serializzabile")),
         BuildEvent::Diagnostic(d) => print_diagnostic(&d),
         BuildEvent::Progress(line) if !json => eprintln!("{line}"),
-        BuildEvent::Progress(_) => {}
+        BuildEvent::Progress(_) | BuildEvent::Percent(_) => {}
     })?;
     if !json {
         match &outcome.executable {
@@ -208,7 +208,7 @@ fn print_event(event: DevEvent) {
     match event {
         DevEvent::BuildStarted => println!("[oxide-dev] compilazione..."),
         DevEvent::Build(BuildEvent::Diagnostic(d)) => print_diagnostic(&d),
-        DevEvent::Build(BuildEvent::Progress(_)) => {}
+        DevEvent::Build(BuildEvent::Progress(_) | BuildEvent::Percent(_)) => {}
         DevEvent::BuildFinished { .. } => {}
         DevEvent::SnapshotTaken { bytes, duration } => {
             println!("[oxide-dev] snapshot: {bytes} byte in {duration:.2?}")

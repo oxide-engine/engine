@@ -231,7 +231,7 @@ fn serialize_component(
     match serde_json::to_value(&serializer) {
         Ok(value) => Some((type_path.to_owned(), value)),
         Err(err) => {
-            warn_once!("hot-restart: `{type_path}` non è serializzabile e non verrà preservato: {err}");
+            warn_once!("hot-restart: `{type_path}` cannot be serialized and will not be kept: {err}");
             None
         }
     }
@@ -277,9 +277,9 @@ fn deserialize_value(
 ) -> Result<Box<dyn PartialReflect>, String> {
     let registration = registry
         .get_with_type_path(type_path)
-        .ok_or_else(|| format!("{type_path}: tipo non più registrato"))?;
+        .ok_or_else(|| format!("{type_path}: type no longer registered"))?;
     if registration.data::<ReflectComponent>().is_none() {
-        return Err(format!("{type_path}: manca #[reflect(Component)]"));
+        return Err(format!("{type_path}: missing #[reflect(Component)]"));
     }
     TypedReflectDeserializer::new(registration, registry)
         .deserialize(value)
@@ -343,7 +343,7 @@ fn apply_snapshot(world: &mut World, snapshot: WorldSnapshot) -> RestoreReport {
             }
             None => report
                 .skipped
-                .push(format!("risorsa {type_path}: non più presente")),
+                .push(format!("resource {type_path}: no longer present")),
         }
     }
     report
@@ -357,7 +357,7 @@ fn restore_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult
     let snapshot: WorldSnapshot = params
         .ok_or_else(|| BrpError {
             code: error_codes::INVALID_PARAMS,
-            message: "manca lo snapshot".to_owned(),
+            message: "missing snapshot".to_owned(),
             data: None,
         })
         .and_then(|value| serde_json::from_value(value).map_err(internal))?;
@@ -379,7 +379,7 @@ fn restore_at_startup(world: &mut World) {
     let report = match snapshot {
         Ok(snapshot) => apply_snapshot(world, snapshot),
         Err(err) => {
-            error!("hot-restart: impossibile leggere {}: {err}", path.display());
+            error!("hot-restart: cannot read {}: {err}", path.display());
             RestoreReport {
                 skipped: vec![format!("snapshot illeggibile: {err}")],
                 ..default()
@@ -387,7 +387,7 @@ fn restore_at_startup(world: &mut World) {
         }
     };
     info!(
-        "hot-restart: {} entità ritrovate, {} valori ripristinati, {} mancanti, {} scartati",
+        "hot-restart: {} entities found, {} values restored, {} missing, {} discarded",
         report.matched_entities,
         report.restored_values,
         report.missing_entities.len(),

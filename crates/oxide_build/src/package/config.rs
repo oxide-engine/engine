@@ -71,8 +71,8 @@ impl PackageConfig {
             return Ok(Self::default());
         }
         let text =
-            std::fs::read_to_string(&path).with_context(|| format!("lettura di {}", path.display()))?;
-        toml::from_str(&text).with_context(|| format!("{} non valido", path.display()))
+            std::fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display()))?;
+        toml::from_str(&text).with_context(|| format!("{} is not valid", path.display()))
     }
 }
 

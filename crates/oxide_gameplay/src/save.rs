@@ -273,11 +273,11 @@ pub fn capture(world: &mut World, slot: &str, label: &str) -> SaveFile {
         .into_iter()
         .filter(|(_, id)| {
             if id.is_empty() {
-                warn_once!("save: un'entità Saveable senza id né Name non viene salvata");
+                warn_once!("save: a Saveable entity without id or Name is not saved");
                 return false;
             }
             if !seen.insert(id.clone()) {
-                warn!("save: id \"{id}\" ripetuto, salvata solo la prima entità");
+                warn!("save: id \"{id}\" is repeated, only the first entity is saved");
                 return false;
             }
             true
@@ -324,7 +324,7 @@ fn serialize_component(
     match serde_json::to_value(TypedReflectSerializer::new(reflected.as_partial_reflect(), registry)) {
         Ok(value) => Some((type_path.to_owned(), value)),
         Err(err) => {
-            warn_once!("save: `{type_path}` non è serializzabile: {err}");
+            warn_once!("save: `{type_path}` cannot be serialized: {err}");
             None
         }
     }

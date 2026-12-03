@@ -499,7 +499,7 @@ pub(crate) fn tick_trees(time: Res<Time>, trees: Res<BehaviorTrees>, mut agents:
             }
             None => {
                 if runner.status != BtStatus::Failure {
-                    warn_once!("ai: behavior tree \"{}\" non registrato", runner.tree);
+                    warn_once!("ai: behavior tree \"{}\" is not registered", runner.tree);
                     runner.status = BtStatus::Failure;
                 }
             }

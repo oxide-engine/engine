@@ -455,7 +455,7 @@ impl Render for InstanceEditor {
         let side = 300.;
         let picture: AnyElement = match (&self.preview.image, self.preview.connected) {
             (Some(image), _) => gpui::img(gpui::ImageSource::Render(image.clone())).size(px(side)).into_any_element(),
-            (None, false) => div().p_4().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("The preview is rendered by the game: start it to see the material.")).into_any_element(),
+            (None, false) => div().p_4().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("Loading…")).into_any_element(),
             (None, true) => div().p_4().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("Rendering…")).into_any_element(),
         };
         let mut meshes = div().flex().gap_1();

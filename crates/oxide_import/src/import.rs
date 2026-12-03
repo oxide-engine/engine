@@ -67,7 +67,7 @@ pub fn parse_quality(name: &str) -> anyhow::Result<ctt::Quality> {
         "basic" => ctt::Quality::Basic,
         "slow" => ctt::Quality::Slow,
         "veryslow" => ctt::Quality::VerySlow,
-        other => bail!("qualità sconosciuta {other:?}: una fra {}", QUALITY_NAMES.join(", ")),
+        other => bail!("unknown quality {other:?}: one of {}", QUALITY_NAMES.join(", ")),
     })
 }
 
@@ -197,7 +197,7 @@ pub fn import(
                 let source = std::fs::read(content.join(&record.path))?;
                 source_bytes.fetch_add(source.len() as u64, Ordering::Relaxed);
                 let ktx2 = compress_texture(&source, job, options.quality)
-                    .with_context(|| format!("compressione di {}", record.path))?;
+                    .with_context(|| format!("compressing {}", record.path))?;
                 write_atomic(&out, &ktx2)?;
                 processed.fetch_add(1, Ordering::Relaxed);
             }
@@ -318,11 +318,11 @@ fn material_texture_roles(db: &AssetDatabase, content: &Path, report: &mut Impor
         match record.kind {
             AssetKind::Material | AssetKind::MaterialFunction => match read_graph(&record.path) {
                 Some(graph) => roles.extend(texture_usage(&graph).paths.into_iter().map(|(path, usage)| (path, role(usage)))),
-                None => report.warnings.push(format!("{}: grafo di materiale non valido", record.path)),
+                None => report.warnings.push(format!("{}: invalid material graph", record.path)),
             },
             AssetKind::MaterialInstance => {
                 let Some(own) = read_instance(&record.path) else {
-                    report.warnings.push(format!("{}: istanza di materiale non valida", record.path));
+                    report.warnings.push(format!("{}: invalid material instance", record.path));
                     continue;
                 };
                 // L'uso di un parametro texture lo decide il grafo in cima alla catena.
@@ -579,7 +579,7 @@ fn compress_texture(
     };
     match ctt::convert(image, settings)? {
         ctt::PipelineOutput::Encoded(bytes) => Ok(bytes),
-        ctt::PipelineOutput::Raw(_) => bail!("ctt ha restituito un'immagine non codificata"),
+        ctt::PipelineOutput::Raw(_) => bail!("ctt returned an unencoded image"),
     }
 }
 

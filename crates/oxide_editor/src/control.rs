@@ -424,7 +424,7 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
             done(json!({ "gizmo_mode": gizmo_name(mode) }))
         }
         methods::RESTART_GAME => {
-            session.update(cx, |session, cx| session.restart(cx));
+            session.update(cx, |session, cx| session.compile(cx));
             done(json!("restarting"))
         }
         methods::BRP => {
@@ -502,6 +502,11 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
         methods::PLAY_STOP => {
             session.update(cx, |session, cx| session.stop(cx));
             done(json!("stopping"))
+        }
+        methods::PLAY_EJECT | methods::PLAY_POSSESS => {
+            let view = oxide_protocol::editing::PlayView { ejected: Some(method == methods::PLAY_EJECT), mouse_released: None };
+            let client = client(cx)?;
+            Ok(Step::Offload { work: Box::new(move || Ok(serde_json::to_value(client.play_view(view)?)?)), after: None })
         }
         methods::ENTITY_CREATE => {
             let kind = EntityKind::from_key(str_param(&params, "kind")?)
@@ -606,6 +611,38 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
             done(json!({ "mode": mode.name() }))
         }
         methods::VIEWPORT_VIEW_MODES => done(serde_json::to_value(&session.read(cx).view_modes)?),
+        methods::PROJECT_PACKAGE => {
+            use crate::packaging::{Configuration, Packaging, default_request};
+            let mut request = default_request(cx).context("no project is open")?;
+            if let Some(path) = params.get("path").and_then(Value::as_str) {
+                request.out_dir = path.into();
+            }
+            if let Some(name) = params.get("configuration").and_then(Value::as_str) {
+                request.configuration =
+                    Configuration::ALL.into_iter().find(|item| item.key() == name).context("`configuration`: shipping or development")?;
+            }
+            if let Some(zip) = params.get("zip") {
+                request.zip = zip.as_bool().context("`zip` must be true or false")?;
+            }
+            let packaging = Packaging::global(cx);
+            packaging.update(cx, |packaging, cx| packaging.start(request, cx))?;
+            done(packaging.read(cx).to_json())
+        }
+        methods::PROJECT_PACKAGE_STATUS => {
+            let packaging = crate::packaging::Packaging::global(cx);
+            done(packaging.read(cx).to_json())
+        }
+        methods::VIEWPORT_SHOW => {
+            for item in crate::session::ShowItem::ALL {
+                if let Some(value) = params.get(item.key()) {
+                    let visible = value.as_bool().with_context(|| format!("`{}` must be true or false", item.key()))?;
+                    client(cx)?;
+                    session.update(cx, |session, cx| session.set_show(item, visible, cx));
+                }
+            }
+            let state = session.read(cx);
+            done(Value::Object(crate::session::ShowItem::ALL.into_iter().map(|item| (item.key().to_owned(), json!(state.shows(item)))).collect()))
+        }
         methods::VIEWPORT_STATS => {
             let client = client(cx)?;
             Ok(Step::Offload {
@@ -735,12 +772,7 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                         // Il gioco applica il comando al frame dopo.
                         std::thread::sleep(Duration::from_millis(80));
                     }
-                    let mut frame = client.call(animation::methods::PREVIEW_FRAME, None)?;
-                    if let Some(object) = frame.as_object_mut() {
-                        let bytes = object.remove("jpeg").and_then(|j| j.as_str().map(str::len)).unwrap_or(0);
-                        object.insert("jpeg_base64_bytes".into(), json!(bytes));
-                    }
-                    Ok(frame)
+                    client.call(animation::methods::PREVIEW_FRAME, None)
                 }),
                 after: None,
             })
@@ -772,7 +804,7 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                 if crate::settings::Settings::global(cx).game_build != config {
                     crate::settings::update(cx, |settings| settings.game_build = config);
                     if Session::wanted_build_config(cx).1 == "preferences" {
-                        Session::global(cx).update(cx, |session, cx| session.restart(cx));
+                        Session::global(cx).update(cx, |session, cx| session.compile(cx));
                     }
                 }
             }
@@ -918,6 +950,7 @@ pub(crate) fn short_status(cx: &App) -> Value {
         },
         "paused": s.paused,
         "playing": s.playing,
+        "ejected": s.ejected,
         "gizmo_mode": gizmo_name(s.gizmo_mode),
         "scene_path": s.scene_path,
         "selected": s.selected,

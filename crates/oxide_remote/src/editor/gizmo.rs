@@ -129,7 +129,7 @@ pub fn draw(
     camera: Query<&GlobalTransform, With<EditorCamera>>,
     mut gizmos: Gizmos<EditorGizmos>,
 ) {
-    if state.playing {
+    if state.viewing_game() || !state.show.gizmos {
         return;
     }
     let (Some(entity), Ok(camera)) = (state.primary(), camera.single()) else {
@@ -174,7 +174,7 @@ pub fn draw(
 /// La griglia sul piano XZ, solo nell'editor (non durante il Play). Con lo
 /// snap della traslazione attivo le celle hanno quel passo.
 pub fn draw_grid(state: Res<EditorState>, mut gizmos: Gizmos<GridGizmos>) {
-    if state.playing {
+    if state.viewing_game() || !state.show.grid {
         return;
     }
     let spacing = state.snap.translate.filter(|step| *step >= 0.05).unwrap_or(1.0);
@@ -191,8 +191,7 @@ pub fn draw_grid(state: Res<EditorState>, mut gizmos: Gizmos<GridGizmos>) {
 
 #[allow(clippy::too_many_arguments)]
 pub fn interact(
-    buttons: Res<ButtonInput<MouseButton>>,
-    keys: Res<ButtonInput<KeyCode>>,
+    input: Res<super::play_view::EditorInput>,
     window: Query<&Window, With<PrimaryWindow>>,
     camera: Query<(&Camera, &GlobalTransform), With<EditorCamera>>,
     mut state: ResMut<EditorState>,
@@ -200,23 +199,12 @@ pub fn interact(
     mut transforms: Query<(&mut Transform, &GlobalTransform)>,
     parents: Query<&ChildOf>,
 ) {
-    if state.playing {
+    if state.viewing_game() || !state.show.gizmos {
         drag.active = None;
         drag.hovered = None;
         return;
     }
-    // W/E/R come in Unreal, ma solo quando la camera non è in volo (lì WASD muovono).
-    if !buttons.pressed(MouseButton::Right) && drag.active.is_none() {
-        for (key, mode) in [
-            (KeyCode::KeyW, GizmoMode::Translate),
-            (KeyCode::KeyE, GizmoMode::Rotate),
-            (KeyCode::KeyR, GizmoMode::Scale),
-        ] {
-            if keys.just_pressed(key) {
-                state.gizmo_mode = mode;
-            }
-        }
-    }
+    let (buttons, keys) = (&input.buttons, &input.keys);
 
     let (Ok(window), Ok((camera, camera_transform))) = (window.single(), camera.single()) else {
         return;

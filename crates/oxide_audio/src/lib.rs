@@ -188,12 +188,14 @@ fn update_listener(
     editor: Option<Res<EditorState>>,
 ) {
     let editing = edit_mode(&editor);
+    // Staccati dalla camera del gioco (F8) si ascolta ancora da lì, anche se è spenta.
+    let ejected = editor.as_ref().is_some_and(|editor| editor.playing && editor.ejected);
     let chosen = explicit.iter().next().or_else(|| {
         // La camera attiva del gioco con l'ordine più alto; nell'editor fuori
         // dal Play si ascolta dalla camera dell'editor.
         let mut candidates: Vec<_> = cameras
             .iter()
-            .filter(|(_, camera, _, editor_only)| camera.is_active && *editor_only == editing)
+            .filter(|(_, camera, _, editor_only)| (camera.is_active || ejected) && *editor_only == editing)
             .collect();
         candidates.sort_by_key(|(_, camera, _, _)| std::cmp::Reverse(camera.order));
         candidates

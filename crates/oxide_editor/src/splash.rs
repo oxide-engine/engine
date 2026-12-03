@@ -73,7 +73,7 @@ pub fn open(cx: &mut App) -> bool {
     match cx.open_window(options, |_, cx| cx.new(|cx| SplashView::new(cx))) {
         Ok(_) => true,
         Err(err) => {
-            eprintln!("impossibile aprire la splash: {err}");
+            eprintln!("cannot open the splash screen: {err}");
             false
         }
     }
@@ -122,7 +122,7 @@ impl SplashView {
         let session = Session::global(cx);
         let session = session.read(cx);
         if session.state.is_problem() {
-            return (self.shown, session.state.label(), true);
+            return (self.shown, session.status().0, true);
         }
         let loading = session.loading;
         let since = match self.step {
@@ -135,9 +135,9 @@ impl SplashView {
         };
         let (from, to, label) = match loading {
             // La compilazione può durare minuti: la riga di cargo dice a che punto è.
-            Loading::Building => (0.02, 0.45, session.state.label()),
+            Loading::Building => (0.02, 0.45, session.status().0),
             Loading::Assets => (0.45, 0.5, tr("Importing assets…")),
-            Loading::Game => (0.5, 0.7, tr("Starting the game…")),
+            Loading::Game => (0.5, 0.7, tr("Loading the level…")),
             Loading::Reflection => (0.7, 0.8, tr("Reading reflection data…")),
             Loading::Scene => (0.8, 0.95, tr("Loading the scene…")),
             Loading::Done => (1., 1., tr("Ready")),

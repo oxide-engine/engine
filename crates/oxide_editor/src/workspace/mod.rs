@@ -1050,7 +1050,7 @@ impl Workspace {
         }
         match layout::write_layout(&text) {
             Ok(()) => self.last_saved = Some(text),
-            Err(err) => eprintln!("salvataggio del layout fallito: {err}"),
+            Err(err) => eprintln!("cannot save the layout: {err}"),
         }
     }
 
