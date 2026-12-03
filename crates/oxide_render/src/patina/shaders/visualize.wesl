@@ -496,12 +496,17 @@ fn coverage_failure(object_index: u32, p_world: vec3<f32>, n_world: vec3<f32>) -
     var facing_cards = 0u;
     var inside = 0u;
     var captured = 0u;
+    var empty = 0u;
+    var in_front = 0u;
+    var behind = 0u;
     // Distanza (nel mondo, circa) dal box della card rivolta più vicina.
     var nearest = 1e9;
     for (var i = 0u; i < object.info.z; i++) {
         let card = cards[object.info.y + i];
         let axes = card_axes(u32(card.center_direction.w));
-        if dot(n, axes[2]) <= 0.0 {
+        // Solo le card che guardano davvero la superficie (entro 60°): quelle di
+        // taglio contengono il punto ma non possono vederlo.
+        if dot(n, axes[2]) < 0.5 {
             continue;
         }
         facing_cards += 1u;
@@ -515,6 +520,19 @@ fn coverage_failure(object_index: u32, p_world: vec3<f32>, n_world: vec3<f32>) -
         inside += 1u;
         if card.atlas.w > 0u {
             captured += 1u;
+            // Che cosa c'è nella cattura, nel texel più vicino al punto.
+            let uv = clamp(vec2(local.x / card.extent.x * 0.5 + 0.5, 0.5 - local.y / card.extent.y * 0.5), vec2(0.0), vec2(0.999));
+            let t = vec2<i32>(card.atlas.xy) + vec2<i32>(uv * vec2<f32>(card.atlas.zw));
+            let d = textureLoad(cache_depth, t, 0).r;
+            let hit_depth = 0.5 - 0.5 * local.z / card.extent.z;
+            if d >= 1.0 {
+                empty += 1u;
+            } else if d < hit_depth {
+                // La superficie catturata sta davanti al punto (un occlusore).
+                in_front += 1u;
+            } else {
+                behind += 1u;
+            }
         }
     }
     if facing_cards == 0u {
@@ -527,7 +545,15 @@ fn coverage_failure(object_index: u32, p_world: vec3<f32>, n_world: vec3<f32>) -
     if captured == 0u {
         return vec3(0.0, 0.3, 1.0);
     }
-    return vec3(1.0, 0.0, 1.0);
+    // Rosa: superficie catturata davanti al punto; verde: dietro (il distance
+    // field ha colpito dove non c'è niente); viola: texel vuoto nella cattura.
+    if in_front > 0u {
+        return vec3(1.0, 0.0, 1.0);
+    }
+    if behind > 0u {
+        return vec3(0.0, 1.0, 0.0);
+    }
+    return vec3(0.15, 0.0, 0.4);
 }
 
 fn visualize_mode(mode: u32, pixel: vec2<i32>) -> vec3<f32> {

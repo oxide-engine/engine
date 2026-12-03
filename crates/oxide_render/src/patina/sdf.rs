@@ -27,6 +27,9 @@ use super::core::chunks;
 use rayon::prelude::*;
 use super::core::mesh_sdf::{self, MeshSdf, MeshSdfSettings};
 use super::settings::Patina;
+use crate::material_graph::GraphMaterialAsset;
+use crate::materials::CustomMaterial;
+use bevy::ecs::system::SystemParam;
 
 /// Stato del distance field di ogni mesh vista finora.
 #[derive(Resource, Default)]
@@ -109,6 +112,45 @@ pub(super) fn build(app: &mut App) {
         .add_systems(PostUpdate, (request_bakes, collect_bakes, snapshot).chain().after(TransformSystems::Propagate));
 }
 
+/// I materiali della scena, per sapere quali entità sono traslucide.
+///
+/// Le superfici traslucide (vetri, decal di sporco) non stanno nella scena della
+/// GI: non scrivono il G-buffer, quindi le loro card restano vuote, e i raggi
+/// che le colpiscono tornano neri. Su Sponza i decal di sporco coprono quasi
+/// tutte le pareti e le rendevano nere.
+#[derive(SystemParam)]
+pub(super) struct SceneMaterials<'w, 's> {
+    standard: Res<'w, Assets<StandardMaterial>>,
+    custom: Option<Res<'w, Assets<CustomMaterial>>>,
+    graph: Option<Res<'w, Assets<GraphMaterialAsset>>>,
+    handles: Query<
+        'w,
+        's,
+        (
+            Option<&'static MeshMaterial3d<StandardMaterial>>,
+            Option<&'static MeshMaterial3d<CustomMaterial>>,
+            Option<&'static MeshMaterial3d<GraphMaterialAsset>>,
+        ),
+    >,
+}
+
+impl SceneMaterials<'_, '_> {
+    /// `false` anche per i materiali non ancora caricati.
+    pub(super) fn is_translucent(&self, entity: Entity) -> bool {
+        let Ok((standard, custom, graph)) = self.handles.get(entity) else { return false };
+        let mode = standard
+            .and_then(|m| self.standard.get(m.id()).map(|m| m.alpha_mode))
+            .or_else(|| custom.and_then(|m| self.custom.as_ref()?.get(m.id()).map(Material::alpha_mode)))
+            .or_else(|| graph.and_then(|m| self.graph.as_ref()?.get(m.id()).map(Material::alpha_mode)));
+        mode.is_some_and(translucent_mode)
+    }
+}
+
+/// I modi che Bevy disegna nella passata dei traslucidi, senza G-buffer.
+fn translucent_mode(mode: AlphaMode) -> bool {
+    matches!(mode, AlphaMode::Blend | AlphaMode::Premultiplied | AlphaMode::Add | AlphaMode::Multiply)
+}
+
 fn cache_dir() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(|base| PathBuf::from(base).join("OxideEngine").join("patina-cache"))
 }
@@ -133,16 +175,20 @@ fn request_bakes(
     mut library: ResMut<MeshSdfLibrary>,
     meshes: Res<Assets<Mesh>>,
     materials: Res<Assets<StandardMaterial>>,
-    instances: Query<(&Mesh3d, Option<&MeshMaterial3d<StandardMaterial>>)>,
+    instances: Query<(Entity, &Mesh3d, Option<&MeshMaterial3d<StandardMaterial>>)>,
+    scene_materials: SceneMaterials,
     cameras: Query<(), With<Patina>>,
 ) {
     if cameras.is_empty() {
         return;
     }
     let mut pending: Vec<(AssetId<Mesh>, Vec<[f32; 3]>, Vec<u32>, bool)> = Vec::new();
-    for (mesh3d, material) in &instances {
+    for (entity, mesh3d, material) in &instances {
         let id = mesh3d.id();
-        if library.entries.contains_key(&id) || pending.iter().any(|(p, ..)| *p == id) {
+        if library.entries.contains_key(&id)
+            || pending.iter().any(|(p, ..)| *p == id)
+            || scene_materials.is_translucent(entity)
+        {
             continue;
         }
         let Some(mesh) = meshes.get(id) else { continue };
@@ -268,6 +314,7 @@ fn snapshot(
     cameras: Query<(), With<Patina>>,
     // Le mesh interne del renderer (anteprima dei materiali) non sono scena.
     instances: Query<(Entity, &Mesh3d, &GlobalTransform, &InheritedVisibility), Without<crate::settings::RenderInternal>>,
+    scene_materials: SceneMaterials,
 ) {
     snapshot.active = !cameras.is_empty();
     if snapshot.library_revision != library.revision {
@@ -276,7 +323,9 @@ fn snapshot(
     }
     let mut current: Vec<SdfInstance> = instances
         .iter()
-        .filter(|(_, mesh, _, visibility)| visibility.get() && library.get(mesh.id()).is_some())
+        .filter(|(entity, mesh, _, visibility)| {
+            visibility.get() && library.get(mesh.id()).is_some() && !scene_materials.is_translucent(*entity)
+        })
         .map(|(entity, mesh, transform, _)| SdfInstance { entity, mesh: mesh.id(), world_from_local: transform.to_matrix() })
         .collect();
     // Ordine stabile: l'ordine della query cambia quando un'entità cambia
@@ -286,5 +335,21 @@ fn snapshot(
     if current != snapshot.instances {
         snapshot.instances = current;
         snapshot.instances_revision += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_blended_materials_leave_the_gi_scene() {
+        for mode in [AlphaMode::Blend, AlphaMode::Premultiplied, AlphaMode::Add, AlphaMode::Multiply] {
+            assert!(translucent_mode(mode), "{mode:?}");
+        }
+        // La vegetazione ritagliata scrive il G-buffer: resta nella scena.
+        for mode in [AlphaMode::Opaque, AlphaMode::Mask(0.5), AlphaMode::AlphaToCoverage] {
+            assert!(!translucent_mode(mode), "{mode:?}");
+        }
     }
 }
