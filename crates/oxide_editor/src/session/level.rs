@@ -189,6 +189,7 @@ impl Session {
             Err(error) => {
                 self.level.code = Code::Failed(error.errors);
                 self.log.editor(super::Level::Error, trf("Compile failed: {error}", &[("error", &error.text)]));
+                crate::toasts::Toast::error(tr("Compile failed")).text(error.text.clone()).show_log().show(cx);
                 if self.game.is_none() && self.level.previous.is_none() {
                     self.state = GameState::Failed(tr("build failed").to_string());
                 }

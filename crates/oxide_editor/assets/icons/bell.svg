@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>bell</title>
+  <path fill-rule="evenodd" d="M32 4 C35.300 4 38 6.700 38 10 L38 11.500 C46.500 14 52 21.500 52 30 L52 42 L58 48 L58 52 L6 52 L6 48 L12 42 L12 30 C12 21.500 17.500 14 26 11.500 L26 10 C26 6.700 28.700 4 32 4 Z M23 55 L41 55 C41 59.500 37 62 32 62 C27 62 23 59.500 23 55 Z" fill="#ffffff"/>
+</svg>

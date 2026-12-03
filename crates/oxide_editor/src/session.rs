@@ -12,6 +12,7 @@ use crate::game_process::{GameProcess, OutputLine};
 use crate::project::ProjectState;
 use crate::log::{Level, LogBuffer};
 use crate::reflect::Schema;
+use crate::toasts::Toast;
 use crate::undo::{Command, Edit, Group, UndoLog};
 use crate::viewport::ViewportSync;
 use anyhow::{Context as _, Result};
@@ -841,6 +842,10 @@ impl Session {
                     Ok(value) => then(this, value, cx),
                     Err(err) => {
                         this.log.editor(Level::Error, format!("{}: {err:#}", tr(what)));
+                        // Gli altri si vedono da sé: il comando non ha avuto effetto.
+                        if matches!(what, "Saving the scene" | "Loading the scene" | "New Scene" | "New scene" | "Save Effect" | "Place Asset" | "Assign Material" | "Play") {
+                            Toast::error(trf("{what} failed", &[("what", &tr(what))])).text(format!("{err:#}")).show_log().show(cx);
+                        }
                         cx.notify();
                     }
                 }

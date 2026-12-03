@@ -160,21 +160,29 @@ pub struct BuildOutput {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+/// Che cosa dice cargo mentre compila.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CargoOutput {
+    /// Una riga (`Compiling ...`).
+    Line(String),
+    /// Quanto è fatto, da 0 a 100.
+    Percent(u8),
+}
+
 pub struct BuildRequest<'a> {
     pub package: &'a GamePackage,
     pub binary: &'a str,
     pub features: &'a [String],
     pub profile: &'a str,
-    /// Nome del crate appena compilato e quanti sono finora.
-    pub on_crate: &'a dyn Fn(&str, usize),
+    /// L'avanzamento di cargo; senza, va su stderr così com'è.
+    pub on_cargo: Option<&'a dyn Fn(CargoOutput)>,
     /// Argomenti per il linker, solo per il binario finale.
     pub link_args: Vec<String>,
     /// Riceve il testo di errori e avvisi, come lo stamperebbe rustc.
     pub on_diagnostic: &'a dyn Fn(&str),
 }
 
-/// Esegue la build. L'avanzamento di cargo (`Compiling ...`) passa su stderr
-/// così com'è; i messaggi di rustc vengono raccolti e restituiti.
+/// Esegue la build. I messaggi di rustc vengono raccolti e restituiti.
 pub fn build(request: &BuildRequest<'_>) -> anyhow::Result<BuildOutput> {
     let mut cmd = Command::new(cargo());
     // Il toolchain e `.cargo/config.toml` dipendono dalla cartella di lavoro.
@@ -198,16 +206,62 @@ pub fn build(request: &BuildRequest<'_>) -> anyhow::Result<BuildOutput> {
     // Separatore di CARGO_ENCODED_RUSTFLAGS: 0x1f.
     cmd.env("CARGO_ENCODED_RUSTFLAGS", "-Ctarget-feature=+crt-static");
     cmd.env_remove("RUSTFLAGS");
-    cmd.stdout(Stdio::piped()).stderr(Stdio::inherit());
+    cmd.stdout(Stdio::piped());
+    if request.on_cargo.is_some() {
+        // La barra di cargo, anche senza un terminale: dice quanto manca.
+        cmd.env("CARGO_TERM_COLOR", "never").env("CARGO_TERM_PROGRESS_WHEN", "always").env("CARGO_TERM_PROGRESS_WIDTH", "80");
+        cmd.stderr(Stdio::piped());
+    } else {
+        cmd.stderr(Stdio::inherit());
+    }
 
     let start = Instant::now();
     let mut child = cmd.spawn().context("cannot start cargo rustc")?;
+    // Chiudendo l'editor la compilazione non resta accesa da sola.
+    let job = oxide_devloop::process::bind_to_us(&child);
     let stdout = child.stdout.take().unwrap();
+    // Le due uscite arrivano insieme: l'avanzamento non aspetta rustc.
+    let (sender, lines) = std::sync::mpsc::channel();
+    if let Some(stderr) = child.stderr.take() {
+        let sender = sender.clone();
+        std::thread::spawn(move || {
+            // La barra si riscrive con `\r`, senza andare a capo.
+            for part in BufReader::new(stderr).split(b'\r').map_while(Result::ok) {
+                for output in String::from_utf8_lossy(&part).split('\n').filter_map(parse_cargo) {
+                    if sender.send(Output::Cargo(output)).is_err() {
+                        return;
+                    }
+                }
+            }
+        });
+    }
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if sender.send(Output::Rustc(line)).is_err() {
+                return;
+            }
+        }
+    });
     let mut diagnostics = Vec::new();
     let mut executable = None;
-    let mut compiled = 0;
-    for line in BufReader::new(stdout).lines() {
-        let line = line?;
+    // Un errore di cargo e non del codice: un profilo che manca, una dipendenza.
+    let mut cargo_error = None;
+    for line in lines {
+        let line = match line {
+            Output::Rustc(line) => line,
+            Output::Cargo(output) => {
+                if let CargoOutput::Line(text) = &output
+                    && let Some(text) = text.trim().strip_prefix("error: ")
+                    && cargo_error.is_none()
+                {
+                    cargo_error = Some(text.to_owned());
+                }
+                if let Some(on_cargo) = request.on_cargo {
+                    on_cargo(output);
+                }
+                continue;
+            }
+        };
         let Ok(msg) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
         match msg["reason"].as_str() {
             Some("compiler-message") => {
@@ -220,10 +274,6 @@ pub fn build(request: &BuildRequest<'_>) -> anyhow::Result<BuildOutput> {
                     diagnostics.push(diag);
                 }
             }
-            Some("compiler-artifact") if msg["fresh"].as_bool() == Some(false) && msg["package_id"].as_str() != Some(&request.package.id) => {
-                compiled += 1;
-                (request.on_crate)(msg["target"]["name"].as_str().unwrap_or_default(), compiled);
-            }
             Some("compiler-artifact") if msg["package_id"].as_str() == Some(&request.package.id) => {
                 if let Some(exe) = msg["executable"].as_str() {
                     executable = Some(PathBuf::from(exe));
@@ -233,14 +283,49 @@ pub fn build(request: &BuildRequest<'_>) -> anyhow::Result<BuildOutput> {
         }
     }
     let status = child.wait()?;
+    if let Some(job) = job {
+        job.release();
+    }
     let duration = start.elapsed();
     if !status.success() {
         let errors = diagnostics.iter().filter(|d| d.level == "error").count();
-        bail!("the build failed ({errors} errors)");
+        match cargo_error {
+            Some(error) if errors == 0 => bail!("{error}"),
+            _ => bail!("the build failed ({errors} errors)"),
+        }
     }
     let executable = executable.context("cargo did not report the executable")?;
     let pdb = executable.with_extension("pdb");
     Ok(BuildOutput { pdb: pdb.is_file().then_some(pdb), executable, duration, diagnostics })
+}
+
+enum Output {
+    Rustc(String),
+    Cargo(CargoOutput),
+}
+
+/// Una riga di cargo, senza i codici con cui la barra si cancella.
+fn parse_cargo(line: &str) -> Option<CargoOutput> {
+    let mut text = String::with_capacity(line.len());
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            chars.by_ref().find(|c| c.is_ascii_alphabetic());
+        } else {
+            text.push(c);
+        }
+    }
+    let text = text.trim_end();
+    match text.trim_start().strip_prefix("Building [") {
+        // `Building [=====>      ] 120/480: bevy_pbr`
+        Some(bar) => {
+            let (done, rest) = bar.split_once("] ")?.1.split_once('/')?;
+            let total: u32 = rest.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()?;
+            let done: u32 = done.trim().parse().ok()?;
+            (total > 0).then(|| CargoOutput::Percent((done * 100 / total).min(100) as u8))
+        }
+        None => (!text.trim().is_empty()).then(|| CargoOutput::Line(text.to_owned())),
+    }
 }
 
 fn parse_diagnostic(msg: &serde_json::Value) -> Option<Diagnostic> {
@@ -272,6 +357,13 @@ fn cargo() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn avanzamento_di_cargo() {
+        assert_eq!(parse_cargo("\u{1b}[K   Compiling bevy_pbr v0.20.1"), Some(CargoOutput::Line("   Compiling bevy_pbr v0.20.1".into())));
+        assert_eq!(parse_cargo("    Building [=====>      ] 120/480: bevy_pbr"), Some(CargoOutput::Percent(25)));
+        assert_eq!(parse_cargo("  \u{1b}[K "), None);
+    }
 
     #[test]
     fn diagnostica_da_json() {

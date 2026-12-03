@@ -9,7 +9,7 @@ use crate::panels::PanelKind;
 use crate::session::Session;
 use crate::ui;
 use gpui::{
-    AnyElement, App, Context, DispatchPhase, Entity, MouseDownEvent, MouseMoveEvent, MouseUpEvent, SharedString, Subscription, Window,
+    AnyElement, App, Context, DispatchPhase, Entity, MouseMoveEvent, MouseUpEvent, SharedString, Subscription, Window,
     anchored, canvas, deferred, div, prelude::*, px, rgb,
 };
 use super::documents::{DocumentId, DocumentKind};
@@ -62,10 +62,12 @@ impl EditorWindow {
             subscriptions.push(cx.observe(&Session::global(cx), |_, _, cx| cx.notify()));
             subscriptions.push(cx.observe(&Workspace::global(cx), |_, _, cx| cx.notify()));
             subscriptions.push(cx.observe(&OutputDrawer::global(cx), |_, _, cx| cx.notify()));
+            let toasts = crate::toasts::Toasts::global(cx);
+            subscriptions.push(cx.observe(&toasts, |_, _, cx| cx.notify()));
             subscriptions.push(cx.observe(&super::CommandPaletteState::global(cx), move |this, _, cx| {
                 // La palette prende il posto del menu.
-                if super::CommandPaletteState::is_open(cx) && this.open_menu.take().is_some() {
-                    Workspace::global(cx).update(cx, |this, cx| this.popup_closed(window_id, cx));
+                if super::CommandPaletteState::is_open(cx) {
+                    this.open_menu = None;
                 }
                 cx.notify();
             }));
@@ -78,7 +80,7 @@ impl EditorWindow {
                 let closed = view.update(cx, |this, cx| {
                     let open = this.open_menu.is_some();
                     if open {
-                        this.set_menu(None, window, cx);
+                        this.set_menu(None, cx);
                     }
                     open
                 });
@@ -231,14 +233,8 @@ impl EditorWindow {
         ]
     }
 
-    fn set_menu(&mut self, menu: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
-        let was_open = self.open_menu.is_some();
+    fn set_menu(&mut self, menu: Option<usize>, cx: &mut Context<Self>) {
         self.open_menu = menu;
-        let id = window.window_handle().window_id();
-        // All'apertura il gioco si ritaglia quando il menu si è misurato.
-        if was_open && menu.is_none() {
-            Workspace::global(cx).update(cx, |this, cx| this.popup_closed(id, cx));
-        }
         cx.notify();
     }
 
@@ -258,14 +254,14 @@ impl EditorWindow {
                 .when(open, |this| this.bg(rgb(0x3a3a3a)))
                 .hover(|this| this.bg(rgb(0x333333)))
                 .child(title)
-                .on_click(cx.listener(move |this, _, window, cx| {
+                .on_click(cx.listener(move |this, _, _, cx| {
                     let next = if this.open_menu == Some(index) { None } else { Some(index) };
-                    this.set_menu(next, window, cx);
+                    this.set_menu(next, cx);
                 }))
                 // Con un menu già aperto, passare sopra un altro titolo lo apre.
-                .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
+                .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                     if *hovered && this.open_menu.is_some() && this.open_menu != Some(index) {
-                        this.set_menu(Some(index), window, cx);
+                        this.set_menu(Some(index), cx);
                     }
                 }));
             if open {
@@ -293,15 +289,7 @@ impl EditorWindow {
             .rounded(px(4.))
             .shadow_lg()
             .text_sm()
-            .on_mouse_down_out(cx.listener(|this, _, window, cx| this.set_menu(None, window, cx)))
-            // Si misura il menu: il gioco sotto viene ritagliato solo lì.
-            .child(
-                gpui::canvas(|bounds, window, cx| Workspace::note_popup_bounds(window, bounds, cx), |_, _, _, _| {})
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full(),
-            );
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.set_menu(None, cx)));
         for (index, entry) in entries.into_iter().enumerate() {
             list = list.child(match entry {
                 MenuEntry::Separator => div().my_1().h(px(1.)).bg(rgb(0x3a3a3a)).into_any_element(),
@@ -331,7 +319,7 @@ impl EditorWindow {
                         if !enabled {
                             return;
                         }
-                        this.set_menu(None, window, cx);
+                        this.set_menu(None, cx);
                         action(window, cx);
                     }))
                     .into_any_element(),
@@ -516,7 +504,7 @@ impl EditorWindow {
         bar
     }
 
-    fn render_status_bar(&self, cx: &App) -> impl IntoElement {
+    fn render_status_bar(&self, cx: &mut App) -> impl IntoElement + use<> {
         let session = Session::global(cx);
         let state = session.read(cx);
         let selection = state
@@ -529,7 +517,7 @@ impl EditorWindow {
             .map(|path| {
                 let root = crate::project::ProjectState::global(cx).read(cx).root();
                 let shown = root.and_then(|root| path.strip_prefix(root).ok()).unwrap_or(path);
-                trf("Scene: {path}", &[("path", &shown.display())])
+                trf("Scene: {path}", &[("path", &shown.display().to_string().replace(std::path::MAIN_SEPARATOR, "/"))])
             })
             .unwrap_or_else(|| tr("Scene not saved").to_string());
         div()
@@ -549,6 +537,7 @@ impl EditorWindow {
             .child(div().flex_1())
             // Il percorso della scena può essere lungo: si accorcia con "…".
             .child(div().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(scene))
+            .child(crate::toasts::bell(cx))
             .child(output_log_button(cx))
     }
 
@@ -632,9 +621,9 @@ impl Render for EditorWindow {
         let hover = workspace.read(cx).hover_for(window_id);
 
         // Ascoltatori in fase di cattura: vedono il rilascio del mouse prima
-        // che GPUI chiuda il trascinamento, e i click che chiudono i popup.
+        // che GPUI chiuda il trascinamento.
         let listeners = canvas(
-            |_, _, _| {},
+            |_, window, cx| Workspace::watch_overlays(window, cx),
             {
                 let workspace = workspace.clone();
                 move |_, _, window, _| {
@@ -642,12 +631,6 @@ impl Render for EditorWindow {
                     window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
                         if phase == DispatchPhase::Capture {
                             up.update(cx, |this, cx| this.on_mouse_up(window_id, cx));
-                        }
-                    });
-                    let down = workspace.clone();
-                    window.on_mouse_event(move |_: &MouseDownEvent, phase, _, cx| {
-                        if phase == DispatchPhase::Capture {
-                            down.update(cx, |this, cx| this.on_mouse_down(window_id, cx));
                         }
                     });
                 }
@@ -701,6 +684,7 @@ impl Render for EditorWindow {
                         });
                     })
             })
+            .when(self.main, |this| this.children(crate::toasts::render_visible(drawer::STATUS_BAR_HEIGHT, cx)))
             .when_some(hover, |this, hover| {
                 this.child(
                     div()

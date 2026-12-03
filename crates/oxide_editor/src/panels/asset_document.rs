@@ -279,10 +279,14 @@ impl AssetPreviewPanel {
                     self.saved = text;
                 }
             }
-            Err(err) => Session::global(cx).update(cx, |session, cx| {
-                session.log.editor(crate::log::Level::Error, trf("Cannot save {path}: {error}", &[("path", &self.path), ("error", &format!("{err:#}"))]));
-                cx.notify();
-            }),
+            Err(err) => {
+                let error = format!("{err:#}");
+                Session::global(cx).update(cx, |session, cx| {
+                    session.log.editor(crate::log::Level::Error, trf("Cannot save {path}: {error}", &[("path", &self.path), ("error", &error)]));
+                    cx.notify();
+                });
+                crate::toasts::Toast::error(trf("Cannot save {path}", &[("path", &self.path)])).text(error).show(cx);
+            }
         }
         Workspace::global(cx).update(cx, |_, cx| cx.notify());
         cx.notify();

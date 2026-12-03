@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>search</title>
+  <path fill-rule="evenodd" d="M27 6 A21 21 0 1 1 27 48 A21 21 0 1 1 27 6 Z M27 14 A13 13 0 1 0 27 40 A13 13 0 1 0 27 14 Z M40 46 L46 40 L60 54 L54 60 Z" fill="#ffffff"/>
+</svg>

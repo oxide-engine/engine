@@ -31,6 +31,7 @@ pub struct ViewportPanel {
     density: Rc<Cell<Density>>,
     /// Lo slider della velocità della camera: in scala logaritmica, come la rotellina.
     speed_slider: Entity<SliderState>,
+    speed_open: bool,
 }
 
 /// La barra sta sempre su una riga: meno spazio c'è, più si comprime.
@@ -73,11 +74,54 @@ impl ViewportPanel {
         .detach();
         Self {
             speed_slider,
+            speed_open: false,
             focus: cx.focus_handle(),
             active: true,
             game_bounds: Rc::new(Cell::new(None)),
             density: Rc::new(Cell::new(Density::Icons)),
         }
+    }
+
+    /// La velocità della camera: il valore nella barra, lo slider nel menu. La
+    /// rotellina durante il volo muove lo stesso valore.
+    fn speed_control(&self, density: Density, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui_component::Sizable;
+        use gpui_component::button::Button;
+        use gpui_component::popover::Popover;
+
+        let session = Session::global(cx);
+        let speed = session.read(cx).camera_speed;
+        let slider = self.speed_slider.clone();
+        let panel = cx.weak_entity();
+        Popover::new("view-speed")
+            .trigger(
+                Button::new("view-speed-button")
+                    .icon(crate::icons::component("camera-speed"))
+                    .when(density < Density::Overflow, |this| this.label(speed_text(speed)))
+                    .xsmall()
+                    .tooltip(tr("Camera speed (right mouse button + wheel)")),
+            )
+            .open(self.speed_open)
+            .on_open_change(move |open, _, cx| {
+                let open = *open;
+                panel
+                    .update(cx, |panel, cx| {
+                        panel.speed_open = open;
+                        cx.notify();
+                    })
+                    .ok();
+            })
+            .content(move |_, _, cx| {
+                let speed = session.read(cx).camera_speed;
+                div()
+                    .w(px(220.))
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .text_sm()
+                    .child(div().flex().justify_between().child(tr("Camera Speed")).child(format!("{} m/s", speed_text(speed))))
+                    .child(Slider::new(&slider))
+            })
     }
 
     fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -210,7 +254,7 @@ impl ViewportPanel {
             .child(visualize_menu(session.clone(), view_mode, &view_modes, density))
             .child(show_menu(session.clone(), density))
             .child(stats_menu(session.clone(), density))
-            .child(speed_control(session.clone(), &self.speed_slider, density, cx))
+            .child(self.speed_control(density, cx))
             .child(quality_menu(session.clone(), cx))
             .when(density == Density::Overflow, |this| this.child(overflow_menu(session.clone())))
             .child(div().flex_1())
@@ -338,8 +382,6 @@ const PLAYING_BORDER: f32 = 3.;
 /// Il bottone della qualità quando la risoluzione è ridotta.
 const REDUCED_COLOR: u32 = 0xe8c14a;
 
-/// Margine e bordo del popover attorno al suo contenuto.
-const POPOVER_PADDING: f32 = 14.;
 
 fn trim_number(value: f32) -> String {
     let text = format!("{value:.4}");
@@ -373,6 +415,10 @@ impl BasePanel for ViewportPanel {
 impl Render for ViewportPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let session = Session::global(cx);
+        // Un click nel gioco non passa dall'editor, ma gli toglie la tastiera.
+        if !window.is_window_active() {
+            self.speed_open = false;
+        }
         // La rotellina muove anche lo slider.
         let speed = session.read(cx).camera_speed.log2();
         if (self.speed_slider.read(cx).value().start() - speed).abs() > 0.03 {
@@ -380,7 +426,7 @@ impl Render for ViewportPanel {
         }
         let connected = session.read(cx).level_shown();
         let window_id = window.window_handle().window_id();
-        let blocked = Workspace::overlay_blocks_viewport(window_id, cx);
+        let blocked = Workspace::viewport_hidden(window_id, cx);
         let dragging_asset = content_browser::asset_drag_active(cx);
         let problem = !connected && session.read(cx).state.is_problem();
         let placeholder: SharedString = if problem {
@@ -470,15 +516,8 @@ impl Render for ViewportPanel {
                                 // Lo stato va ricalcolato a ogni disegno: il
                                 // pannello può essere appena passato in un'altra
                                 // finestra, o un trascinamento può essere appena finito.
-                                let overlay = Workspace::viewport_overlay(window_id, cx);
-                                let visible = active
-                                    && connected
-                                    && !cx.has_active_drag()
-                                    && overlay != crate::workspace::ViewportOverlay::Hide;
-                                let hole = match overlay {
-                                    crate::workspace::ViewportOverlay::Hole(rect) => Some(rect),
-                                    _ => None,
-                                };
+                                let visible = active && connected && !cx.has_active_drag() && !Workspace::viewport_hidden(window_id, cx);
+                                Workspace::track_viewport(bounds, window, cx);
                                 game_bounds.set(Some(bounds));
                                 let wanted = Density::for_width(bounds.size.width.into());
                                 if density.replace(wanted) != wanted {
@@ -500,7 +539,7 @@ impl Render for ViewportPanel {
                                 // in Unreal: il gioco tiene la sua dimensione e viene solo
                                 // ritagliato dove c'è il cassetto.
                                 let clip = crate::workspace::OutputDrawer::cover_top(window, cx).filter(|top| *top < bounds.bottom());
-                                viewport.update(hwnd, bounds, window.scale_factor(), visible, clip, hole);
+                                viewport.update(hwnd, bounds, window.scale_factor(), visible, clip);
                             },
                             |_, _, _, _| {},
                         )
@@ -530,8 +569,7 @@ fn show_menu(session: gpui::Entity<Session>, density: Density) -> impl IntoEleme
         .label(menu_label("Show ▾", density))
         .xsmall()
         .tooltip(tr("Show or hide colliders, navmesh, grid and gizmo"))
-        .dropdown_menu(move |mut menu, window, cx| {
-            Workspace::note_dropdown(ShowItem::ALL.len(), 160., window, cx);
+        .dropdown_menu(move |mut menu, _, cx| {
             for item in ShowItem::ALL {
                 let shown = session.read(cx).shows(item);
                 let session = session.clone();
@@ -542,44 +580,6 @@ fn show_menu(session: gpui::Entity<Session>, density: Density) -> impl IntoEleme
                 );
             }
             menu
-        })
-}
-
-/// La velocità della camera: il valore nella barra, lo slider nel menu. La
-/// rotellina durante il volo muove lo stesso valore.
-fn speed_control(session: Entity<Session>, slider: &Entity<SliderState>, density: Density, cx: &gpui::App) -> impl IntoElement {
-    use gpui_component::Sizable;
-    use gpui_component::button::Button;
-    use gpui_component::popover::Popover;
-
-    let speed = session.read(cx).camera_speed;
-    let slider = slider.clone();
-    Popover::new("view-speed")
-        .trigger(
-            Button::new("view-speed-button")
-                .icon(crate::icons::component("camera-speed"))
-                .when(density < Density::Overflow, |this| this.label(speed_text(speed)))
-                .xsmall()
-                .tooltip(tr("Camera speed (right mouse button + wheel)")),
-        )
-        .on_open_change(|open, window, cx| {
-            if !open {
-                let id = window.window_handle().window_id();
-                Workspace::global(cx).update(cx, |workspace, cx| workspace.popup_closed(id, cx));
-            }
-        })
-        .content(move |_, _, cx| {
-            let speed = session.read(cx).camera_speed;
-            over_game(
-                div()
-                    .w(px(220.))
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .text_sm()
-                    .child(div().flex().justify_between().child(tr("Camera Speed")).child(format!("{} m/s", speed_text(speed))))
-                    .child(Slider::new(&slider)),
-            )
         })
 }
 
@@ -636,7 +636,6 @@ fn quality_menu(session: Entity<Session>, cx: &gpui::App) -> impl IntoElement {
         .xsmall()
         .tooltip(tr("Viewport rendering: anti-aliasing, quality and resolution"))
         .dropdown_menu(move |mut menu, window, cx| {
-            Workspace::note_dropdown(9, 360., window, cx);
             let current = crate::settings::Settings::global(cx).view_quality;
             {
                 let session = session.clone();
@@ -666,33 +665,6 @@ fn quality_menu(session: Entity<Session>, cx: &gpui::App) -> impl IntoElement {
         })
 }
 
-/// Un riquadro che sta sopra la finestra del gioco: il gioco lì si ritaglia.
-fn over_game(content: gpui::Div) -> gpui::Div {
-    let bounds = Rc::new(Cell::new(None));
-    let drawn = bounds.clone();
-    div()
-        .relative()
-        .child(content)
-        .child(
-            canvas(
-                move |area: Bounds<Pixels>, window, cx| {
-                    // Anche il margine e il bordo del popover.
-                    let area = area.dilate(px(POPOVER_PADDING));
-                    drawn.set(Some(area));
-                    Workspace::note_popup_bounds(window, area, cx);
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .size_full(),
-        )
-        // Un click chiude il ritaglio dei menu: questo riquadro resta aperto.
-        .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
-            let Some(area) = bounds.get() else { return };
-            window.defer(cx, move |window, cx| Workspace::note_popup_bounds(window, area, cx));
-        })
-}
-
 /// Il menu "⋯" di un viewport molto stretto: quello che non sta nella barra.
 fn overflow_menu(session: gpui::Entity<Session>) -> impl IntoElement {
     use gpui_component::Sizable;
@@ -705,8 +677,7 @@ fn overflow_menu(session: gpui::Entity<Session>) -> impl IntoElement {
         ("Angle snap (rotate)", 15.0, |snap| &mut snap.rotate),
         ("Scale snap", 0.25, |snap| &mut snap.scale),
     ];
-    Button::new("view-more").label("⋯").xsmall().tooltip(tr("More")).dropdown_menu(move |mut menu, window, cx| {
-        Workspace::note_dropdown(SNAPS.len() + 2, 190., window, cx);
+    Button::new("view-more").label("⋯").xsmall().tooltip(tr("More")).dropdown_menu(move |mut menu, _, cx| {
         for (label, step, field) in SNAPS {
             let mut snap = session.read(cx).snap;
             let on = field(&mut snap).is_some();
@@ -738,8 +709,7 @@ fn stats_menu(session: gpui::Entity<Session>, density: Density) -> impl IntoElem
         .label(menu_label("Stats ▾", density))
         .xsmall()
         .tooltip(tr("Statistics overlay in the viewport"))
-        .dropdown_menu(move |mut menu, window, cx| {
-            Workspace::note_dropdown(5, 250., window, cx);
+        .dropdown_menu(move |mut menu, _, cx| {
             let current = session.read(cx).stats_overlay;
             for (label, mode) in [("Off", OverlayMode::Off), ("Unit (frame, game, render, GPU)", OverlayMode::Unit), ("GPU passes", OverlayMode::Gpu)] {
                 let session = session.clone();
@@ -786,9 +756,6 @@ fn visualize_menu(
         .xsmall()
         .selected(matches!(view_mode, ViewMode::Visualize(_)))
         .dropdown_menu(move |mut menu, window, cx| {
-            // Il menu scende sopra la finestra di gioco: lì va ritagliata.
-            let (levels, rows) = tree.extent();
-            Workspace::note_dropdown(rows + 3, 200. * levels as f32, window, cx);
             let current = session.read(cx).view_mode;
             for (label, icon, mode) in [("Lit", "lit", ViewMode::Lit), ("Unlit", "unlit", ViewMode::Unlit), ("Wireframe", "wireframe", ViewMode::Wireframe)] {
                 let session = session.clone();
@@ -833,15 +800,6 @@ impl VisualizeNode {
             node.items.push((info.label.clone().into(), ViewMode::Visualize(info.id)));
         }
         root
-    }
-
-    /// Quanti sottomenu si aprono uno accanto all'altro, e fino a che riga.
-    fn extent(&self) -> (usize, usize) {
-        let own = self.items.len() + self.children.len();
-        self.children.iter().enumerate().fold((1, own), |(levels, rows), (index, (_, child))| {
-            let (inner_levels, inner_rows) = child.extent();
-            (levels.max(inner_levels + 1), rows.max(self.items.len() + index + inner_rows))
-        })
     }
 
     fn contains(&self, mode: ViewMode) -> bool {

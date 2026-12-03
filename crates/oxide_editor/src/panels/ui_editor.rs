@@ -297,8 +297,7 @@ impl UiPreviewPanel {
         let resolutions = Button::new("ui-resolution")
             .label(SharedString::from(format!("{} ▾", tr(resolution_label))))
             .xsmall()
-            .dropdown_menu(move |mut menu, window, cx| {
-                Workspace::note_popup_opened(window, cx);
+            .dropdown_menu(move |mut menu, _, _| {
                 for (value, label) in RESOLUTIONS {
                     let state = res_state.clone();
                     let value = *value;
@@ -373,7 +372,7 @@ impl Render for UiPreviewPanel {
         let session = Session::global(cx);
         let connected = session.read(cx).state.is_connected();
         let window_id = window.window_handle().window_id();
-        let blocked = Workspace::overlay_blocks_viewport(window_id, cx);
+        let blocked = Workspace::viewport_hidden(window_id, cx);
         // Il pannello si disegna: l'anteprima va mostrata.
         if self.active && connected && !self.state.read(cx).previewing {
             let state = self.state.clone();
@@ -412,14 +411,10 @@ impl Render for UiPreviewPanel {
                             move |bounds, window, cx| {
                                 let Some(hwnd) = win32::hwnd_of(window) else { return };
                                 let window_id = window.window_handle().window_id();
-                                let overlay = Workspace::viewport_overlay(window_id, cx);
-                                let visible = active && connected && !cx.has_active_drag() && overlay != crate::workspace::ViewportOverlay::Hide;
-                                let hole = match overlay {
-                                    crate::workspace::ViewportOverlay::Hole(rect) => Some(rect),
-                                    _ => None,
-                                };
+                                let visible = active && connected && !cx.has_active_drag() && !Workspace::viewport_hidden(window_id, cx);
+                                Workspace::track_viewport(bounds, window, cx);
                                 let clip = crate::workspace::OutputDrawer::cover_top(window, cx).filter(|top| *top < bounds.bottom());
-                                viewport.update(hwnd, bounds, window.scale_factor(), visible, clip, hole);
+                                viewport.update(hwnd, bounds, window.scale_factor(), visible, clip);
                             },
                             |_, _, _, _| {},
                         )

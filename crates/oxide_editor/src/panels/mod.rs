@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 pub mod anim_document;
-mod anim_edit;
+pub mod anim_edit;
 pub mod animation;
 pub mod asset_document;
 pub mod ui_editor;
@@ -35,7 +35,7 @@ pub use particles::ParticlesPanel;
 pub use profiler::ProfilerPanel;
 pub use render_settings::RenderSettingsPanel;
 pub use outliner::OutlinerPanel;
-pub use output_log::OutputLogPanel;
+pub use output_log::{LogView, OutputLogPanel};
 pub use viewport::ViewportPanel;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -354,12 +354,9 @@ macro_rules! panel_presentation {
             fn dropdown_menu(
                 &mut self,
                 menu: gpui_component::menu::PopupMenu,
-                window: &mut gpui::Window,
-                cx: &mut gpui::Context<Self>,
+                _: &mut gpui::Window,
+                _: &mut gpui::Context<Self>,
             ) -> gpui_component::menu::PopupMenu {
-                // Il menu della scheda può finire sopra il viewport: la finestra
-                // di gioco si nasconde finché resta aperto.
-                crate::workspace::Workspace::note_popup_opened(window, cx);
                 // Come in Unreal: uno strumento può diventare un documento di
                 // primo livello, accanto alla scena.
                 let kind = $kind;

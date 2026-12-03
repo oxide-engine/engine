@@ -55,8 +55,11 @@ use std::path::PathBuf;
 ///   pannello `profiler`.
 /// - 15: `viewport.show` (collider, navmesh, griglia, gizmo); packaging del
 ///   progetto (`project.package`, `project.package_status`).
-/// - 16: `viewport.camera_speed`, `viewport.quality`.
-pub const CONTROL_VERSION: u32 = 16;
+/// - 16: avvisi (`toast.list`, `toast.show`, `toast.dismiss`, `toast.action`);
+///   `log.read` con `log: "package"`; `content.create`, `content.duplicate`,
+///   `content.rename` e `content.delete`.
+/// - 17: `viewport.camera_speed`, `viewport.quality`.
+pub const CONTROL_VERSION: u32 = 17;
 
 /// Variabile d'ambiente con cui si fissa la porta del server di controllo.
 /// Senza, l'editor sceglie una porta libera.
@@ -141,9 +144,21 @@ pub mod methods {
     /// `{ "path" }`.
     pub const SCENE_LOAD: &str = "scene.load";
 
-    /// `{ "since"?: index, "limit"?: n, "min_level"?: "trace"…"error" }`.
+    /// `{ "since"?: index, "limit"?: n, "min_level"?: "trace"…"error",
+    ///   "log"?: "editor" | "package" }`.
     pub const LOG: &str = "log.read";
     pub const LOG_CLEAR: &str = "log.clear";
+
+    /// Gli avvisi dell'editor, dal più vecchio: anche quelli già chiusi, che
+    /// restano nella campanellina. Gli altri metodi rispondono allo stesso modo.
+    pub const TOAST_LIST: &str = "toast.list";
+    /// `{ "kind"?: "info" | "success" | "warning" | "error", "title"?, "text"?,
+    ///   "progress"?: 0..1 | null, "id"? }`: con `id` sostituisce quell'avviso.
+    pub const TOAST_SHOW: &str = "toast.show";
+    /// `{ "id" }`: lo toglie dallo schermo, come la sua X.
+    pub const TOAST_DISMISS: &str = "toast.dismiss";
+    /// `{ "id", "index"? }`: preme uno dei suoi pulsanti.
+    pub const TOAST_ACTION: &str = "toast.action";
 
     /// Nessun parametro: Play-In-Editor (salva la scena e la fa partire).
     pub const PLAY_START: &str = "play.start";
@@ -394,6 +409,15 @@ pub mod methods {
     /// `{ "folder"?, "search"?, "kind"?: tipo | null, "select"?: path | null }`:
     /// cambia quello che mostra il Content Browser (e Import Settings).
     pub const CONTENT_BROWSE: &str = "content.browse";
+    /// `{ "kind", "name", "folder"?, "parent"? }`: crea un asset e lo apre.
+    /// `parent`: il materiale di un'istanza, il personaggio di un'animazione.
+    pub const CONTENT_CREATE: &str = "content.create";
+    /// `{ "path" }`: una copia accanto all'originale.
+    pub const CONTENT_DUPLICATE: &str = "content.duplicate";
+    /// `{ "path", "name" }`: senza estensione; aggiorna chi lo usa.
+    pub const CONTENT_RENAME: &str = "content.rename";
+    /// `{ "path" }`: nel Cestino, senza chiedere. Risponde con chi lo usava.
+    pub const CONTENT_DELETE: &str = "content.delete";
     /// `{}`: scansione e import di tutto il progetto (con la cache).
     pub const CONTENT_IMPORT: &str = "content.import";
     /// `{ "path" | "paths": [..] }`: rifà i processati anche se la cache è valida.
@@ -477,8 +501,12 @@ pub mod methods {
         (BRP, r#"{ "method": string, "params"?: <json> }"#),
         (SCENE_SAVE, r#"{ "path": string }"#),
         (SCENE_LOAD, r#"{ "path": string }"#),
-        (LOG, r#"{ "since"?: <index>, "limit"?: n, "min_level"?: "trace" | "debug" | "info" | "warn" | "error" }"#),
+        (LOG, r#"{ "since"?: <index>, "limit"?: n, "min_level"?: "trace" | "debug" | "info" | "warn" | "error", "log"?: "editor" | "package" }"#),
         (LOG_CLEAR, "{}"),
+        (TOAST_LIST, "{}"),
+        (TOAST_SHOW, r#"{ "kind"?: "info" | "success" | "warning" | "error", "title"?: string, "text"?: string, "progress"?: 0..1 | null, "id"?: <toast> }"#),
+        (TOAST_DISMISS, r#"{ "id": <toast> }"#),
+        (TOAST_ACTION, r#"{ "id": <toast>, "index"?: 0 | 1 }"#),
         (PLAY_START, "{}"),
         (PLAY_STOP, "{}"),
         (PLAY_EJECT, "{}"),
@@ -572,6 +600,10 @@ pub mod methods {
         (CONTENT_SEARCH, r#"{ "text": string, "kind"?: <kind> }"#),
         (CONTENT_INFO, r#"{ "path": <content path> }"#),
         (CONTENT_BROWSE, r#"{ "folder"?: string, "search"?: string, "kind"?: <kind> | null, "select"?: <content path> | null }"#),
+        (CONTENT_CREATE, r#"{ "kind": "scene" | "material" | "material_instance" | "material_function" | "effect" | "animation" | "ui" | "ui_theme" | "locale", "name": string, "folder"?: string, "parent"?: <content path> }"#),
+        (CONTENT_DUPLICATE, r#"{ "path": <content path> }"#),
+        (CONTENT_RENAME, r#"{ "path": <content path>, "name": string }"#),
+        (CONTENT_DELETE, r#"{ "path": <content path> }"#),
         (CONTENT_IMPORT, "{}"),
         (CONTENT_REIMPORT, r#"{ "path": <content path> } | { "paths": [<content path>] }"#),
         (CONTENT_SETTINGS, r#"{ "path", "role"?: "auto" | "color" | "color_alpha" | "normal" | "linear", "max_size"?: n | null, "merge_point_lights"?: bool | null, "max_point_lights"?: n | null }"#),
