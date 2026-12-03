@@ -92,7 +92,7 @@ fn main() {
                         session.log.editor(log::Level::Error, format!("{err:#}"));
                         cx.notify();
                     });
-                    project_browser::open(cx);
+                    project_browser::open_with(Some(format!("{err:#}")), cx);
                 }
             }
             (None, Some(_)) => {

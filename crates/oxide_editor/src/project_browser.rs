@@ -28,6 +28,11 @@ impl Global for OpenBrowser {}
 
 /// Apre (o porta in primo piano) il Project Browser.
 pub fn open(cx: &mut App) {
+    open_with(None, cx);
+}
+
+/// Come [`open`], con l'errore del progetto che non si è aperto.
+pub fn open_with(error: Option<String>, cx: &mut App) {
     if let Some(handle) = cx.try_global::<OpenBrowser>().map(|open| open.0)
         && handle.update(cx, |_, window, _| window.activate_window()).is_ok()
     {
@@ -50,7 +55,7 @@ pub fn open(cx: &mut App) {
             }
             true
         });
-        let view = cx.new(|_| ProjectBrowser { name: None, location: None, error: None, busy: None });
+        let view = cx.new(|_| ProjectBrowser { name: None, location: None, error, busy: None });
         cx.new(|cx| Root::new(view, window, cx))
     });
     match opened {
@@ -160,9 +165,7 @@ impl ProjectBrowser {
                 this.busy = None;
                 match created {
                     Ok(root) => {
-                        if let Err(err) = crate::enter_project(&root, None, cx) {
-                            this.error = Some(format!("{err:#}"));
-                        }
+                        this.enter(root, cx);
                     }
                     Err(err) => this.error = Some(format!("{err:#}")),
                 }
@@ -170,6 +173,21 @@ impl ProjectBrowser {
             });
         })
         .detach();
+    }
+
+    /// Passa al progetto, chiedendo prima delle modifiche non salvate di
+    /// quello aperto.
+    fn enter(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        let enter = move |cx: &mut App| {
+            if let Err(err) = crate::enter_project(&path, None, cx) {
+                let _ = this.update(cx, |this, cx| {
+                    this.error = Some(format!("{err:#}"));
+                    cx.notify();
+                });
+            }
+        };
+        crate::workspace::unsaved::confirm_leaving(crate::workspace::unsaved::Leaving::Project, enter, cx);
     }
 
     fn open_from_disk(&mut self, cx: &mut Context<Self>) {
@@ -196,10 +214,8 @@ impl ProjectBrowser {
                     }
                     Err(_) => None,
                 };
-                if let Some(path) = path
-                    && let Err(err) = crate::enter_project(&path, None, cx)
-                {
-                    this.error = Some(format!("{err:#}"));
+                if let Some(path) = path {
+                    this.enter(path, cx);
                 }
                 cx.notify();
             });
@@ -211,7 +227,7 @@ impl ProjectBrowser {
         let mut list = div().id("recent-projects").flex_1().min_h(px(0.)).overflow_y_scroll().flex().flex_col().gap_1().p_2();
         if recent.is_empty() {
             list = list.child(
-                div().p_4().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("No recent projects. Create one or open an oxide.toml.")),
+                div().p_4().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("No recent projects. Create a new one, or open one from disk.")),
             );
         }
         for (index, project) in recent.iter().enumerate() {
@@ -267,10 +283,7 @@ impl ProjectBrowser {
                         if !exists {
                             return;
                         }
-                        if let Err(err) = crate::enter_project(&path, None, cx) {
-                            this.error = Some(format!("{err:#}"));
-                            cx.notify();
-                        }
+                        this.enter(path.clone(), cx);
                     })),
             );
         }
@@ -370,7 +383,7 @@ impl Render for ProjectBrowser {
                                     .px_3()
                                     .text_xs()
                                     .text_color(rgb(ui::TEXT_DIM))
-                                    .child(tr("A Rust game crate from the template, with oxide.toml and a Content folder.")),
+                                    .child(tr("A small level to start from, with a character, sounds and menus you can change.")),
                             )
                             .child(div().px_3().text_sm().child(tr("Name")))
                             .child(div().px_3().child(Input::new(&name_input).small()))

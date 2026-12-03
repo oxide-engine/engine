@@ -489,7 +489,7 @@ impl DetailsPanel {
                     let field = self.number_field(key(name), &input, Some((letter, rgb(ui::TEXT_DIM).into())), cx);
                     row = row.child(field);
                 }
-                row.child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(variant.clone())).into_any_element()
+                row.into_any_element()
             }
             FieldKind::Choice { selected, options } => {
                 let mut row = div().flex().gap_1().flex_wrap();
@@ -843,6 +843,7 @@ impl DetailsPanel {
                         .text_color(rgb(ui::TEXT_DIM))
                         .hover(|this| this.bg(rgb(0x5a2a2a)).text_color(rgb(0xffffff)))
                         .child("✕")
+                        .tooltip(ui::tooltip(tr("Remove Component")))
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();
                             let component = remove_path.clone();

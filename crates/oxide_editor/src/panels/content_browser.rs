@@ -149,7 +149,7 @@ impl ContentBrowserPanel {
             .border_color(rgb(ui::BORDER))
             .child({
                 let state = state.clone();
-                ui::tool_button("content-import", tr("⟳ Import"), false, move |_, _, cx| {
+                ui::icon_button("content-import", "restart", Some(tr("Import")), false, move |_, _, cx| {
                     state.update(cx, |state, cx| state.import_all(tr("Import button").to_string(), cx))
                 })
                 .when(!has_project || busy.is_some(), |this| this.opacity(0.5))
@@ -311,7 +311,7 @@ impl ContentBrowserPanel {
                     .text_xs()
                     .bg(rgb(if previewing { ui::ACCENT } else { 0x3a3a3a }))
                     .hover(|b| b.bg(rgb(ui::ACCENT)))
-                    .child(if previewing { "■" } else { "▶" })
+                    .child(crate::icons::icon(if previewing { "stop" } else { "play" }, 0xffffff, 11.))
                     .on_click(move |event, _, cx| {
                         cx.stop_propagation();
                         // Un doppio click sul pulsante non fa partire e fermare il suono.
@@ -360,7 +360,7 @@ impl ContentBrowserPanel {
                             .child(name.clone()),
                     )
                     .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr(project::kind_label(kind))))
-                    .on_click(move |event, window, cx| {
+                    .on_click(move |event, _, cx| {
                         let selected = path.clone();
                         state.update(cx, |state, cx| {
                             state.selected = Some(selected);
@@ -377,7 +377,7 @@ impl ContentBrowserPanel {
                                 }
                             }
                             2 => match kind {
-                                AssetKind::Scene => super::asset_document::open_scene_in_level(&path, window, cx),
+                                AssetKind::Scene => super::asset_document::open_scene_in_level(&path, cx),
                                 _ => {
                                     // Fuori dall'evento: il documento si crea nella
                                     // finestra principale, che ora è in aggiornamento.
@@ -444,7 +444,7 @@ fn filter_bar(shown: usize, cx: &mut Context<ContentBrowserPanel>) -> impl IntoE
         .child(div().text_color(rgb(0xffffff)).child(label))
         .child(div().text_color(rgb(ui::TEXT_DIM)).child(format!("· {count} · {}", tr("all subfolders"))))
         .child(div().flex_1())
-        .child(ui::tool_button("content-clear-filters", tr("✕ Clear"), false, move |_, _, cx| {
+        .child(ui::tool_button("content-clear-filters", tr("Clear"), false, move |_, _, cx| {
             state.update(cx, |state, cx| {
                 state.clear_filters();
                 cx.notify();

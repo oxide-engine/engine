@@ -820,7 +820,7 @@ impl Render for AnimSkeletonPanel {
                     .id(("anim-bone", index))
                     .flex()
                     .items_center()
-                    .pl(px(6. + depth[index] as f32 * 12.))
+                    .pl(px(6. + depth[index] as f32 * 8.))
                     .py(px(2.))
                     .cursor_pointer()
                     .when(active, |d| d.bg(rgb(0x1d3d5e)))
@@ -1080,17 +1080,24 @@ anim_panel!(AnimGraphPanel, GRAPH_NAME, "State Machine");
 fn motion_label(motion: &Motion) -> String {
     match motion {
         Motion::Clip(c) => c.clone(),
-        Motion::BlendSpace1D { param, points } => format!("1D({param}): {}", points.iter().map(|(x, c)| format!("{c}@{x}")).collect::<Vec<_>>().join(", ")),
-        Motion::BlendSpace2D { x, y, points } => format!("2D({x}, {y}): {} clips", points.len()),
+        Motion::BlendSpace1D { param, points } => format!("Blend by {param}: {}", points.iter().map(|(_, clip)| clip.as_str()).collect::<Vec<_>>().join(", ")),
+        Motion::BlendSpace2D { x, y, points } => format!("Blend by {x} and {y}: {} clips", points.len()),
     }
 }
 
 fn transition_label(t: &TransitionDef) -> String {
-    let mut parts: Vec<String> = t.when.iter().map(|c| format!("{} {:?}", c.param, c.test)).collect();
+    let mut parts: Vec<String> = t
+        .when
+        .iter()
+        .map(|c| match c.test {
+            Test::Greater(value) | Test::Less(value) => format!("{} {} {value}", c.param, test_label(c.test)),
+            test => format!("{} {}", c.param, test_label(test)),
+        })
+        .collect();
     if let Some(e) = t.exit_time {
-        parts.push(format!("exit ≥ {:.0}%", e * 100.0));
+        parts.push(format!("after {:.0}%", e * 100.0));
     }
-    parts.join(" & ")
+    parts.join(" and ")
 }
 
 fn field_row(label: SharedString, control: impl IntoElement) -> gpui::Div {
@@ -1314,7 +1321,7 @@ impl Render for AnimGraphPanel {
                     .border_1()
                     .border_color(rgb(if selected { 0xffffff } else { 0x2c2c2c }))
                     .hover(|d| d.bg(rgb(ui::ROW_HOVER)))
-                    .child(div().w(px(170.)).text_xs().overflow_hidden().text_ellipsis().child(format!("{} → {}", t.from, t.to)))
+                    .child(div().w(px(170.)).text_xs().overflow_hidden().text_ellipsis().child(format!("{} → {}", if t.from == ANY_STATE { tr("Any state").to_string() } else { t.from.clone() }, t.to)))
                     .child(div().flex_1().text_xs().text_color(rgb(ui::TEXT_DIM)).overflow_hidden().text_ellipsis().child(transition_label(t)))
                     .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(format!("{:.2} s", t.duration)))
                     .on_click(move |_, _, cx| {
@@ -1369,13 +1376,13 @@ impl Render for AnimGraphPanel {
                                 make_default.update(cx, |this, cx| this.edit(cx, |def| def.layers[li].default_state = name))
                             }),
                         ))
-                        .child(div().px_2().text_xs().text_color(rgb(ui::TEXT_DIM)).child(motion_label(&st.motion)))
                         .child(div().flex().items_center().gap_2().px_2().py_1().child(div().w(px(110.)).text_xs().child(tr("Speed"))).child(stepper(
                             "anim-state-speed",
                             st.speed,
                             0.05,
                             move |v, cx| e.update(cx, |this, cx| this.edit(cx, |def| def.layers[li].states[si].speed = v)),
                         )));
+                    body = body.child(section(tr("Clips of this state")));
                     for clip_name in st.motion.clips() {
                         if let Some(ci) = def.clips.iter().position(|c| c.name == clip_name) {
                             let clip = &def.clips[ci];

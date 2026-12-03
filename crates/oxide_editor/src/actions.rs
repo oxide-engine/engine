@@ -5,6 +5,7 @@
 
 use crate::i18n::tr;
 use crate::session::Session;
+use crate::workspace::unsaved::{Leaving, confirm_leaving};
 use crate::workspace::{OutputDrawer, Workspace};
 use gpui::{Action, App, KeyBinding, NoAction, PathPromptOptions, actions};
 use oxide_protocol::GizmoMode;
@@ -277,7 +278,7 @@ pub fn init(cx: &mut App) {
     cx.on_action(move |_: &ReleaseMouse, cx| session(cx).update(cx, |session, cx| session.release_mouse(cx)));
     cx.on_action(|_: &ResetLayout, cx| Workspace::global(cx).update(cx, |this, cx| this.reset_layout(cx)));
     cx.on_action(|_: &Quit, cx| Workspace::global(cx).update(cx, |this, cx| this.request_quit(cx)));
-    cx.on_action(|_: &OpenScene, cx| open_scene(cx));
+    cx.on_action(|_: &OpenScene, cx| confirm_leaving(Leaving::Level, open_scene, cx));
     cx.on_action(|_: &OpenProject, cx| crate::project_browser::open(cx));
     cx.on_action(|_: &ImportAssets, cx| {
         crate::project::ProjectState::global(cx).update(cx, |state, cx| state.import_all(tr("File menu").to_string(), cx))
@@ -286,14 +287,8 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &OpenPreferences, cx| crate::preferences::open(cx));
     cx.on_action(|_: &ShowShortcuts, cx| crate::help::open_shortcuts(cx));
     cx.on_action(|_: &ShowAbout, cx| crate::help::open_about(cx));
-    cx.on_action(|_: &SaveScene, cx| {
-        let path = Session::global(cx).read(cx).scene_path.clone();
-        match path {
-            Some(path) => Session::global(cx).update(cx, |session, cx| session.save_scene(path, cx)),
-            None => save_scene_as(cx),
-        }
-    });
-    cx.on_action(|_: &SaveSceneAs, cx| save_scene_as(cx));
+    cx.on_action(|_: &SaveScene, cx| save_scene(|_| {}, cx));
+    cx.on_action(|_: &SaveSceneAs, cx| save_scene_as(|_| {}, cx));
 
     cx.on_action(move |_: &Duplicate, cx| {
         session(cx).update(cx, |session, cx| {
@@ -403,14 +398,22 @@ fn open_scene(cx: &mut App) {
     .detach();
 }
 
-fn save_scene_as(cx: &mut App) {
+/// Salva il livello (la prima volta chiede dove), poi `then`.
+pub fn save_scene(then: impl FnOnce(&mut App) + 'static, cx: &mut App) {
+    match Session::global(cx).read(cx).scene_path.clone() {
+        Some(path) => Session::global(cx).update(cx, |session, cx| session.save_scene_then(path, then, cx)),
+        None => save_scene_as(then, cx),
+    }
+}
+
+fn save_scene_as(then: impl FnOnce(&mut App) + 'static, cx: &mut App) {
     let dir = scenes_dir(cx);
     let _ = std::fs::create_dir_all(&dir);
     let receiver = cx.prompt_for_new_path(&dir, Some("scene.scn.ron"));
     let session = Session::global(cx);
     cx.spawn(async move |cx| {
         if let Ok(Ok(Some(path))) = receiver.await {
-            let _ = session.update(cx, |session, cx| session.save_scene(path, cx));
+            let _ = session.update(cx, |session, cx| session.save_scene_then(path, then, cx));
         }
     })
     .detach();

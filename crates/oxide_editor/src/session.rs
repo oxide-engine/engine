@@ -860,7 +860,8 @@ impl Session {
         cx.notify();
     }
 
-    pub fn save_scene(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    /// Salva la scena; `then` solo se è riuscito.
+    pub fn save_scene_then(&mut self, path: PathBuf, then: impl FnOnce(&mut App) + 'static, cx: &mut Context<Self>) {
         let text = path.to_string_lossy().into_owned();
         self.run_brp(
             "Saving the scene",
@@ -878,6 +879,7 @@ impl Session {
                 this.saved_changes = this.undo.changes();
                 this.forget_saved_copy(cx);
                 cx.notify();
+                cx.defer(then);
             },
         );
     }

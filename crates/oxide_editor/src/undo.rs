@@ -300,6 +300,21 @@ mod tests {
     }
 
     #[test]
+    fn the_history_of_the_level_survives_play() {
+        let mut log = UndoLog::default();
+        log.record(edit(1, json!(0), json!(1)));
+        let changes = log.changes();
+        log.park();
+        assert!(!log.can_undo());
+        log.record(edit(9, json!(0), json!(1)));
+        log.park();
+        log.unpark(&HashMap::from([(1, 10)]));
+        assert_eq!(log.changes(), changes);
+        assert_eq!(log.begin_undo().unwrap(), edit(10, json!(0), json!(1)));
+        assert!(!log.can_undo());
+    }
+
+    #[test]
     fn remap_updates_every_reference() {
         let mut log = UndoLog::default();
         log.record(edit(7, json!(0), json!(1)));
