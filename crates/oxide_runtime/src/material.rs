@@ -8,7 +8,7 @@ use oxide_protocol::material::{self as protocol, DiagnosticRow, FrameData, Mater
 use oxide_remote::{EditorOnly, OxideRemotePlugin, invalid_params, parse_params};
 use oxide_render::material_graph::core::codegen::Severity;
 use oxide_render::material_graph::core::{MaterialGraph, MaterialInstance, PinRef};
-use oxide_render::material_graph::preview::{MAX_THUMBNAILS, MaterialPreview, PREVIEW_PREFIX, PreviewFrame, PreviewMesh, PreviewRequest};
+use oxide_render::material_graph::preview::{MAX_THUMBNAILS, MaterialPreview, PREVIEW_PREFIX, PreviewCamera, PreviewFrame, PreviewMesh, PreviewRequest};
 use oxide_render::material_graph::{self, GraphMaterial, GraphMaterials, LiveGraph};
 use serde_json::Value;
 
@@ -22,6 +22,10 @@ pub fn register(remote: OxideRemotePlugin) -> OxideRemotePlugin {
 
 pub fn build(app: &mut App) {
     app.init_resource::<PreviewSessions>();
+    // Dentro l'editor le modifiche ai valori non devono ricompilare gli shader.
+    app.add_systems(Startup, |mut materials: ResMut<GraphMaterials>| {
+        materials.live_values = oxide_protocol::LaunchArgs::from_env().parent_hwnd.is_some();
+    });
 }
 
 /// Che cosa ogni sessione di anteprima ha già mandato: lo stesso grafo non si
@@ -81,7 +85,7 @@ fn set_live_method(In(params): In<Option<Value>>, mut state: ResMut<GraphMateria
     match (&request.graph, &request.instance) {
         (Some(text), _) => {
             let graph = MaterialGraph::from_ron(text).map_err(|e| invalid_params(e.to_string()))?;
-            state.set_live(&request.path, Some(LiveGraph { graph, preview: None }));
+            state.set_live(&request.path, Some(LiveGraph { graph, previews: Vec::new() }));
         }
         (None, Some(text)) => {
             let instance = MaterialInstance::from_ron(text).map_err(|e| invalid_params(e.to_string()))?;
@@ -117,12 +121,13 @@ fn preview_method(
     mut state: ResMut<GraphMaterials>,
     mut preview: ResMut<MaterialPreview>,
     mut sessions: ResMut<PreviewSessions>,
+    mut cameras: Query<&mut GlobalTransform, With<PreviewCamera>>,
 ) -> BrpResult {
     let request: protocol::PreviewParams = parse_params(params)?;
     let session: String = request.session.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
     let graph_key = format!("{PREVIEW_PREFIX}{session}.oxmat");
     let instance_key = format!("{PREVIEW_PREFIX}{session}.oxmatinst");
-    let node_key = |index: usize| format!("{PREVIEW_PREFIX}{session}.n{index}.oxmat");
+    let nodes_key = format!("{PREVIEW_PREFIX}{session}.nodes.oxmat");
     let nodes: Vec<&protocol::PreviewNode> = request.nodes.iter().take(MAX_THUMBNAILS).collect();
 
     // I grafi cambiano solo quando cambia ciò che l'editor manda.
@@ -135,17 +140,13 @@ fn preview_method(
         match &request.graph {
             Some(text) => {
                 let graph = MaterialGraph::from_ron(text).map_err(|e| invalid_params(e.to_string()))?;
-                for (index, node) in nodes.iter().enumerate() {
-                    let preview_pin = PinRef::new(material_graph::core::NodeId(node.node), &node.pin);
-                    state.set_live(&node_key(index), Some(LiveGraph { graph: graph.clone(), preview: Some(preview_pin) }));
-                }
-                state.set_live(&graph_key, Some(LiveGraph { graph, preview: None }));
+                let previews: Vec<PinRef> = nodes.iter().map(|node| PinRef::new(material_graph::core::NodeId(node.node), &node.pin)).collect();
+                state.set_live(&nodes_key, (!previews.is_empty()).then(|| LiveGraph { graph: graph.clone(), previews }));
+                state.set_live(&graph_key, Some(LiveGraph { graph, previews: Vec::new() }));
             }
-            None => state.set_live(&graph_key, None),
-        }
-        for index in nodes.len()..MAX_THUMBNAILS {
-            if state.is_live(&node_key(index)) {
-                state.set_live(&node_key(index), None);
+            None => {
+                state.set_live(&nodes_key, None);
+                state.set_live(&graph_key, None);
             }
         }
         match &request.instance {
@@ -164,24 +165,33 @@ fn preview_method(
     } else {
         request.material.clone().unwrap_or_default()
     };
+    state.set_preview_unlit(request.unlit);
     preview.request(PreviewRequest {
+        unlit: request.unlit,
         material: material.clone(),
         mesh: PreviewMesh::from_name(&request.mesh),
         size: request.size,
         yaw: request.yaw,
         pitch: request.pitch,
         distance: request.distance,
-        thumbnails: if request.graph.is_some() { (0..nodes.len()).map(node_key).collect() } else { Vec::new() },
+        thumbnails: nodes_key,
+        thumbnail_count: if request.graph.is_some() { nodes.len() } else { 0 },
         thumbnail_size: request.thumbnail_size,
     });
 
+    if let Some((camera, pose)) = preview.camera()
+        && let Ok(mut current) = cameras.get_mut(camera)
+    {
+        *current = pose;
+    }
+
     let reply = PreviewReply {
         status: status_of(&state, &material),
-        frame: preview.frame.as_ref().filter(|f| f.serial > request.have_frame || request.have_frame > f.serial + 1000).map(frame_data),
+        frame: preview.frame.as_ref().filter(|f| f.serial != request.have_frame).map(frame_data),
         thumbnails: preview
             .thumbnails
             .as_ref()
-            .filter(|f| f.serial > request.have_thumbnails || request.have_thumbnails > f.serial + 1000)
+            .filter(|f| !request.skip_thumbnails && f.serial != request.have_thumbnails)
             .map(frame_data),
         thumbnail_columns: preview.thumbnail_columns,
         frame_serial: preview.frame.as_ref().map_or(0, |f| f.serial),

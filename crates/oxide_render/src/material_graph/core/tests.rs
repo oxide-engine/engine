@@ -389,7 +389,7 @@ fn every_node_generates_valid_wgsl() {
         assert!(found.is_empty(), "{}: {found:?}", def.kind);
         // Ogni uscita, come anteprima del nodo: copre tutti i tipi di uscita.
         for output in &def.outputs {
-            let options = CompileOptions { preview: Some(PinRef::new(node, &output.name)), ..Default::default() };
+            let options = CompileOptions { previews: vec![PinRef::new(node, &output.name)], ..Default::default() };
             let compiled = compile(&graph, &NoFunctions, &options).unwrap_or_else(|d| panic!("{}.{}: {d:#?}", def.kind, output.name));
             naga_check(&compiled.validation_wgsl());
             checked += 1;
@@ -586,10 +586,11 @@ fn normal_and_masked_settings_reach_the_module() {
     assert!(!opacity.contains("oxmat_unpack_normal"));
     naga_check(&compiled.validation_wgsl());
 
+    // Lit o Unlit si decide a runtime: stesso shader, flag diverso nel materiale.
     graph.settings.shading = ShadingModel::Unlit;
     let unlit = compile_ok(&graph);
-    assert!(unlit.wesl.contains("surface.base_color + surface.emissive"));
-    assert_ne!(unlit.hash, compiled.hash);
+    assert!(unlit.wesl.contains("STANDARD_MATERIAL_FLAGS_UNLIT_BIT"));
+    assert_eq!(unlit.settings.shading, ShadingModel::Unlit);
 }
 
 #[test]
@@ -724,7 +725,7 @@ fn node_preview_shows_one_output_unlit() {
     let unrelated = graph.add_node("noise_fbm", [0.0, 0.0]);
     graph.link(unrelated, "out", output_id(&graph), "roughness");
     graph.settings.blend = BlendMode::Translucent;
-    let options = CompileOptions { preview: Some(PinRef::new(noise, "cell")), ..Default::default() };
+    let options = CompileOptions { previews: vec![PinRef::new(noise, "cell")], ..Default::default() };
     let compiled = compile(&graph, &NoFunctions, &options).expect("compila");
     assert_eq!(compiled.settings.shading, ShadingModel::Unlit);
     assert_eq!(compiled.settings.blend, BlendMode::Opaque);
@@ -920,7 +921,7 @@ fn example_materials_compile_and_match_the_template() {
     let foliage = compile_ok(&examples::foliage());
     assert!(foliage.uses_wpo && foliage.settings.two_sided && foliage.settings.blend == BlendMode::Masked);
     // Con lo switch acceso il fogliame legge l'alpha della texture.
-    let options = CompileOptions { static_overrides: BTreeMap::from([("Use Texture".to_owned(), true)]), preview: None };
+    let options = CompileOptions { static_overrides: BTreeMap::from([("Use Texture".to_owned(), true)]), ..Default::default() };
     let textured = compile(&examples::foliage(), &NoFunctions, &options).expect("compila");
     assert_eq!(textured.textures.len(), 1);
     assert!(foliage.textures.is_empty());
@@ -940,5 +941,63 @@ fn imports_come_before_every_declaration() {
                 seen_declaration = true;
             }
         }
+    }
+}
+
+// ----- valori dal vivo -------------------------------------------------------
+
+#[test]
+fn live_values_change_the_uniform_and_not_the_shader() {
+    let live = CompileOptions { live_values: true, ..Default::default() };
+    let build = |color: [f32; 3], roughness: f32| {
+        let mut graph = MaterialGraph::new_material();
+        let out = output_id(&graph);
+        let constant = graph.add_node("constant3", [0.0, 0.0]);
+        graph.set_prop(constant, "value", Value::Vec3(color));
+        graph.link(constant, "out", out, "base_color");
+        graph.set_input(out, "roughness", Value::Float(roughness));
+        compile(&graph, &NoFunctions, &live).expect("compila")
+    };
+    let (a, b) = (build([1.0, 0.0, 0.0], 0.2), build([0.1, 0.6, 0.3], 0.9));
+    assert_eq!(a.hash, b.hash, "trascinando un valore lo shader non cambia");
+    assert_ne!(instance::uniform_values(&a, &BTreeMap::new()), instance::uniform_values(&b, &BTreeMap::new()));
+    assert!(a.params.iter().all(|slot| slot.name.starts_with(super::codegen::INTERNAL_PREFIX)));
+    naga_check(&a.validation_wgsl());
+
+    // Con tanti valori gli slot finiscono: gli altri restano nel codice, e i
+    // parametri esposti trovano sempre posto.
+    let mut graph = MaterialGraph::new_material();
+    let mut previous = graph.add_node("scalar_parameter", [0.0, 0.0]);
+    for index in 0..80 {
+        let constant = graph.add_node("constant", [0.0, 0.0]);
+        graph.set_prop(constant, "value", Value::Float(index as f32));
+        let add = graph.add_node("add", [0.0, 0.0]);
+        graph.link(previous, "out", add, "a");
+        graph.link(constant, "out", add, "b");
+        previous = add;
+    }
+    graph.link(previous, "out", output_id(&graph), "roughness");
+    let compiled = compile(&graph, &NoFunctions, &live).expect("compila");
+    assert!(compiled.params.len() <= super::codegen::MAX_PARAMS);
+    naga_check(&compiled.validation_wgsl());
+}
+
+#[test]
+fn one_shader_shows_every_node() {
+    let mut graph = MaterialGraph::new_material();
+    let noise = graph.add_node("noise_gradient", [0., 0.]);
+    let broken = graph.add_node("normal_map", [0., 0.]);
+    let color = graph.add_node("constant3", [0., 0.]);
+    let pin = |node: NodeId| {
+        let def = nodes::find(&graph.node(node).unwrap().kind).unwrap();
+        PinRef::new(node, &def.outputs[0].name)
+    };
+    let previews = vec![pin(noise), pin(broken), pin(color)];
+    let options = CompileOptions { previews, live_values: true, ..Default::default() };
+    let compiled = compile(&graph, &NoFunctions, &options).unwrap();
+    assert_eq!(compiled.params[0].name, super::codegen::CELL_PARAM);
+    assert_eq!(compiled.params[0].slot, 0);
+    for cell in [0, 2] {
+        assert!(compiled.body.contains(&format!("== {cell}u")), "{}", compiled.body);
     }
 }

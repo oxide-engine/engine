@@ -158,7 +158,7 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("graph.add_node", "Material Graph: Add Node", "Material Graph", Some("tab"), GraphAddNode),
     command!("graph.frame", "Material Graph: Frame Selection", "Material Graph", Some("f"), GraphFrame),
     command!("graph.comment", "Material Graph: Add Comment", "Material Graph", Some("c"), GraphComment),
-    command!("graph.node_preview", "Material Graph: Toggle Node Preview", "Material Graph", Some("p"), GraphNodePreview),
+    command!("graph.node_preview", "Material Graph: Node Preview", "Material Graph", Some("p"), GraphNodePreview),
 ];
 
 pub fn find(id: &str) -> Option<&'static CommandDef> {
