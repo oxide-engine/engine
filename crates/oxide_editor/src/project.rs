@@ -373,6 +373,15 @@ impl ProjectState {
         Ok(())
     }
 
+    /// Fa usare al progetto la copia dell'engine in `engine`.
+    pub fn update_engine(&mut self, engine: &Path, cx: &mut Context<Self>) -> Result<()> {
+        let open = self.current.as_mut().context("no project is open")?;
+        oxide_devloop::engine::update_project(&mut open.project, engine)?;
+        open.game_dir = open.project.game_dir().map_err(|err| format!("{err:#}"));
+        cx.notify();
+        Ok(())
+    }
+
     /// Scansione e import di tutto il progetto (la cache rende veloce ciò che non è cambiato).
     pub fn import_all(&mut self, reason: String, cx: &mut Context<Self>) {
         self.request_import(ImportRequest { reason, force: Vec::new() }, cx);

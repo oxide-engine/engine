@@ -70,6 +70,9 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
             crate::enter_project(&path, game, cx)?;
             Ok(Step::Done(project_status(cx)))
         })(),
+        methods::PROJECT_UPDATE => crate::session::Session::global(cx)
+            .update(cx, |session, cx| session.update_project(cx))
+            .map(|()| Step::Done(project_status(cx))),
         methods::PROJECT_NEW => (|| {
             let name = str_param(params, "name")?.to_owned();
             check_unsaved(params, cx)?;

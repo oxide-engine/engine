@@ -38,7 +38,7 @@ pub enum GameState {
     WaitingForAssets,
     Starting,
     Connected,
-    /// Il gioco risponde ma parla un'altra versione del protocollo.
+    /// Il progetto usa un'altra versione dell'engine (il suo protocollo; 0 se non si sa).
     Incompatible(u32),
     /// Il processo è terminato da solo.
     Exited(String),
@@ -242,6 +242,14 @@ const TICK: Duration = Duration::from_millis(100);
 const DETAILS_REFRESH: Duration = Duration::from_millis(400);
 const STATS_REFRESH: Duration = Duration::from_millis(1000);
 
+/// Il protocollo dell'engine usato dal gioco, se non è quello di questo editor.
+fn other_engine(game_dir: &std::path::Path) -> Option<u32> {
+    let engine = oxide_devloop::engine::engine_of(game_dir)?;
+    // Una copia che non c'è più vale come un'altra versione.
+    let version = oxide_devloop::engine::protocol_of(&engine).unwrap_or(0);
+    (version != PROTOCOL_VERSION).then_some(version)
+}
+
 /// Un livello pesante che si sta caricando può rispondere tardi: si riprova,
 /// finché il gioco c'è.
 fn patiently<T>(request: impl Fn() -> anyhow::Result<T>) -> anyhow::Result<T> {
@@ -350,6 +358,16 @@ impl Session {
         self.compile(cx);
     }
 
+    /// "Update Project": il progetto passa all'engine di questo editor.
+    pub fn update_project(&mut self, cx: &mut Context<Self>) -> Result<()> {
+        anyhow::ensure!(matches!(self.state, GameState::Incompatible(_)), "the project already uses this version of OxideEngine");
+        let engine = oxide_devloop::template::engine_root_from_build().context("the OxideEngine folder is unknown")?;
+        ProjectState::global(cx).update(cx, |state, cx| state.update_engine(&engine, cx))?;
+        self.log.editor(Level::Info, tr("The project now uses this version of OxideEngine").to_string());
+        self.open_level(cx);
+        Ok(())
+    }
+
     /// Compila il progetto. Il livello aperto resta com'è e passa al codice
     /// nuovo solo se la compilazione riesce. Con `--game` rilancia l'eseguibile.
     pub fn compile(&mut self, cx: &mut Context<Self>) {
@@ -368,7 +386,14 @@ impl Session {
         let config = Self::wanted_build_config(cx).0;
         let tracy = crate::settings::Settings::global(cx).game_tracy;
         match game_dir {
-            Some(Ok(dir)) => self.start_build(dir, config, tracy, cx),
+            Some(Ok(dir)) => match other_engine(&dir) {
+                // Compilarlo prenderebbe minuti per finire comunque qui.
+                Some(version) => {
+                    self.state = GameState::Incompatible(version);
+                    self.log.editor(Level::Error, self.state.label().to_string());
+                }
+                None => self.start_build(dir, config, tracy, cx),
+            },
             Some(Err(err)) => {
                 self.state = GameState::Failed(err.clone());
                 self.log.editor(Level::Error, err);
@@ -1117,7 +1142,8 @@ impl Session {
             GameState::Connected if !self.level_shown() => (tr("Loading level…"), Status::Busy),
             GameState::Connected if self.playing => (tr("Playing"), Status::Playing),
             GameState::Connected | GameState::NotStarted => (tr("Ready"), Status::Ready),
-            GameState::Incompatible(_) | GameState::Exited(_) | GameState::Failed(_) => (tr("The level could not be loaded"), Status::Problem),
+            GameState::Incompatible(_) => (tr("This project uses another version of OxideEngine"), Status::Problem),
+            GameState::Exited(_) | GameState::Failed(_) => (tr("The level could not be loaded"), Status::Problem),
             GameState::Building(_) | GameState::WaitingForAssets | GameState::Starting => (tr("Loading level…"), Status::Busy),
         }
     }
