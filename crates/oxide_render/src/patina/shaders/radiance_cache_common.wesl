@@ -33,6 +33,7 @@ struct CacheParams {
     // w: angolo massimo del filtro spaziale (radianti).
     values: vec4<f32>,
     // Radianza del cielo (lineare).
+    // w: radianza massima di un raggio (non pre-esposta).
     sky: vec4<f32>,
 };
 

@@ -108,7 +108,7 @@ fn trace(@builtin(global_invocation_id) id: vec3<u32>) {
             let dir = rc_square_to_sphere((cell + direction_jitter) / 3.0);
             var radiance = froxel_ray(p, dir);
             let peak = max(max(radiance.r, radiance.g), radiance.b);
-            radiance *= min(1.0, 20.0 / max(peak, 1e-6));
+            radiance *= min(1.0, params.sky.w * params.values.x / max(peak, 1e-6));
             ambient += radiance / 9.0;
             let luminance = dot(radiance, vec3(0.2126, 0.7152, 0.0722));
             directional += vec3(dir.y, dir.z, dir.x) * 0.488603 * luminance * (4.0 * RC_PI / 9.0);
