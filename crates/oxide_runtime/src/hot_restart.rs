@@ -96,6 +96,7 @@ impl Default for HotRestartPolicy {
                 .into_iter()
                 .chain(gameplay_types())
                 .chain(audio_types())
+                .chain(animation_types())
                 .map(str::to_owned)
                 .collect(),
             exclude: HashSet::new(),
@@ -122,6 +123,14 @@ fn audio_types() -> impl Iterator<Item = &'static str> {
     #[cfg(feature = "audio")]
     return oxide_audio::persistent_type_paths().into_iter();
     #[cfg(not(feature = "audio"))]
+    std::iter::empty()
+}
+
+/// Macchina a stati, look-at e IK di un'entità sono dati della scena del gioco.
+fn animation_types() -> impl Iterator<Item = &'static str> {
+    #[cfg(feature = "animation")]
+    return oxide_animation::persistent_type_paths().into_iter();
+    #[cfg(not(feature = "animation"))]
     std::iter::empty()
 }
 

@@ -41,6 +41,14 @@ Nell'editor (il percorso del gioco va dato assoluto: quello relativo l'editor no
   partita), con i test che girano senza finestra (`cargo test -p gameplay_demo`).
 - `src/hunter.rs`: il cacciatore (navmesh, behavior tree, vista con raycast).
 - `src/level.rs`: entità del livello e camera che segue il giocatore.
+- `src/anim.rs`: il giocatore animato, il manichino della Universal Animation
+  Library di Quaternius (CC0, `Content/characters/mannequin/Mannequin.glb`)
+  con la macchina a stati `Content/characters/mannequin/player.oxanim`:
+  idle/camminata/corsa/sprint dalla velocità del character controller,
+  salto in tre fasi, colpo (layer additivo), morte, saluto alla vittoria,
+  testa che segue la minaccia più vicina; i passi suonano dagli eventi delle
+  clip (vedi `docs/animation.md`). Il modello si vede quando il gioco ha gli
+  asset del progetto: nell'editor con `--project games/gameplay_demo`.
 - `src/input.rs`: azioni e contesti di input.
 - `src/ui.rs`: HUD e menu.
 - `Content/ai/hunter.bt.ron`, `Content/ai/guard.fsm.ron`: l'AI in RON.

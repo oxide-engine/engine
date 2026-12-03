@@ -12,13 +12,17 @@ use oxide_runtime::renderer::materials::ShaderMaterial;
 use oxide_runtime::renderer::vfx::ParticleEffect;
 
 mod rotator;
+mod stroller;
 
+use oxide_runtime::animation::Animator;
+use oxide_runtime::instances::AssetInstance;
 use rotator::Rotator;
+use stroller::Stroller;
 
 fn main() {
     App::new()
         .add_plugins(OxidePlugins::new("{{title}}"))
-        .add_plugins(rotator::plugin)
+        .add_plugins((rotator::plugin, stroller::plugin))
         // Menu principale e pausa standard (`Content/ui/screens/*.oxui`, da
         // modificare col UI Editor): il gioco parte dal menu, Esc mette in pausa.
         .insert_resource(StandardScreens { hud: None, match_over: None, ..default() })
@@ -83,6 +87,24 @@ fn setup(mut commands: Commands) {
         },
         Transform::from_xyz(3.0, 6.0, 4.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
+    // Un personaggio animato (`src/stroller.rs`): il modello glTF è un figlio
+    // qualsiasi, l'`Animator` con la macchina a stati del Content sta sopra.
+    commands
+        .spawn((
+            Name::new("Mannequin"),
+            Stroller { center: Vec3::new(2.0, 0.0, -1.0), ..default() },
+            Animator::new("characters/mannequin/mannequin.oxanim"),
+            Transform::from_xyz(4.5, 0.0, -1.0),
+            Visibility::default(),
+        ))
+        .with_children(|mannequin| {
+            mannequin.spawn((
+                Name::new("Mannequin Model"),
+                AssetInstance { path: "characters/mannequin/Mannequin.glb".into() },
+                Transform::default(),
+                Visibility::default(),
+            ));
+        });
     commands.spawn((
         Name::new("Camera"),
         Camera3d::default(),

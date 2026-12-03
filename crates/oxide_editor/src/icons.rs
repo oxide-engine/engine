@@ -25,6 +25,7 @@ const ICONS: &[(&str, &[u8])] = &[
     ("group", include_bytes!("../assets/icons/group.svg")),
     ("empty", include_bytes!("../assets/icons/empty.svg")),
     ("particles", include_bytes!("../assets/icons/particles.svg")),
+    ("animation", include_bytes!("../assets/icons/animation.svg")),
     ("ui", include_bytes!("../assets/icons/ui.svg")),
     ("font", include_bytes!("../assets/icons/font.svg")),
     ("audio", include_bytes!("../assets/icons/audio.svg")),
@@ -135,6 +136,8 @@ pub enum EntityIcon {
     Decal,
     AudioEmitter,
     Particles,
+    /// Entità con un `Animator` (personaggio animato).
+    Animated,
     /// Radice della UI di gioco.
     UiRoot,
     /// Istanza di un glTF (scena importata).
@@ -151,7 +154,7 @@ impl EntityIcon {
     /// "principali" (camera, luci, volumi, decal, mesh), poi quelli che di
     /// solito si aggiungono a un oggetto (suono, particelle): un cubo con un
     /// Audio Emitter resta un cubo, con il suono come badge accanto al nome.
-    pub const DETECTED: [EntityIcon; 13] = [
+    pub const DETECTED: [EntityIcon; 14] = [
         Self::Camera,
         Self::DirectionalLight,
         Self::PointLight,
@@ -161,6 +164,7 @@ impl EntityIcon {
         Self::ReflectionProbe,
         Self::Decal,
         Self::UiRoot,
+        Self::Animated,
         Self::Mesh,
         Self::Particles,
         Self::AudioEmitter,
@@ -182,6 +186,7 @@ impl EntityIcon {
             Self::Decal => &["Decal", "ForwardDecal", "ClusteredDecal"],
             Self::AudioEmitter => &["AudioEmitter"],
             Self::Particles => &["ParticleEffect"],
+            Self::Animated => &["Animator"],
             // In Bevy 0.20 la radice di un glTF istanziato è `WorldAssetRoot`.
             Self::Scene => &["SceneRoot", "WorldAssetRoot", "ImportedScene", "AssetInstance"],
             Self::UiRoot => &["UiRoot"],
@@ -202,6 +207,7 @@ impl EntityIcon {
             Self::Decal => "decal",
             Self::AudioEmitter => "audio",
             Self::Particles => "particles",
+            Self::Animated => "animation",
             Self::UiRoot => "ui",
             Self::Scene => "scene",
             Self::Mesh => "mesh",
@@ -222,6 +228,7 @@ impl EntityIcon {
             Self::Decal => 0xd89a6a,
             Self::AudioEmitter => 0x9b6fd8,
             Self::Particles => 0xe0a03f,
+            Self::Animated => 0x4fc3a1,
             Self::UiRoot => 0x4fc1c9,
             Self::Scene => SCENE_COLOR,
             Self::Mesh => 0x6fa8dc,
@@ -242,6 +249,7 @@ impl EntityIcon {
             Self::Decal => "Decal",
             Self::AudioEmitter => "Audio Emitter",
             Self::Particles => "Particle Effect",
+            Self::Animated => "Animated Character",
             Self::UiRoot => "UI Root",
             Self::Scene => "Scene Instance",
             Self::Mesh => "Mesh",

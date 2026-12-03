@@ -55,6 +55,8 @@ Content/ (sorgente)  ──scan──▶  assets.json (GUID, hash, dipendenze)
 | Sorgente | Processato |
 |---|---|
 | glTF + `.bin` | glTF con URI immagini riscritti in `.ktx2`, luci a intensità 0 rimosse, `range` calcolato per le luci che non lo hanno; `.bin` identico |
+| GLB | copiato così com'è (buffer e immagini incorporati: niente BCn per le texture interne, niente geometria virtuale) |
+| `.oxanim` | copiato così com'è; dipende dai glTF che nomina (vedi [animation.md](animation.md)) |
 | PNG / JPEG | KTX2, BC7 (colore/dati) o BC5 (normal), mip completi, supercompressione zstd |
 | HDR / EXR | copiato (BC6H e cubemap: da fare) |
 | FBX, USD | non supportati: si convertono a glTF fuori dall'engine (Blender) finché non serve davvero |

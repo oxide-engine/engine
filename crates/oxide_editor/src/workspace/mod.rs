@@ -185,6 +185,7 @@ impl Workspace {
             workspace.add_render_panels_once(cx);
             workspace.add_audio_panel_once(cx);
             workspace.add_particles_panel_once(cx);
+            workspace.add_animation_panel_once(cx);
         });
         main
     }
@@ -508,6 +509,28 @@ impl Workspace {
             });
         }
         crate::settings::update(cx, |settings| settings.particles_panel_added = true);
+    }
+
+    /// Animation, una volta sola, come scheda accanto a Details.
+    pub fn add_animation_panel_once(&mut self, cx: &mut Context<Self>) {
+        if crate::settings::Settings::global(cx).animation_panel_added {
+            return;
+        }
+        if self.locate(PanelKind::Animation, cx).is_none()
+            && let Some(main) = self.main_entry().cloned()
+        {
+            let details = Panels::id(PanelKind::Details, cx);
+            let id = Panels::id(PanelKind::Animation, cx);
+            let _ = main.handle.update(cx, |_, window, cx| {
+                main.area.update(cx, |area, cx| {
+                    area.add_panel_view(Panels::handle(PanelKind::Animation, cx), DockPlacement::Center, None, window, cx);
+                    if let Some(node) = find_group(area, details) {
+                        area.move_panel(id, InsertTarget::Tabs { node, ix: None, activate: false }, window, cx);
+                    }
+                });
+            });
+        }
+        crate::settings::update(cx, |settings| settings.animation_panel_added = true);
     }
 
     pub fn dock_below_viewport(&mut self, kind: PanelKind, cx: &mut Context<Self>) {
@@ -1084,6 +1107,7 @@ fn default_layout(cx: &App) -> DockLayout {
                         .panel_view(Panels::handle(PanelKind::RenderSettings, cx), cx)
                         .panel_view(Panels::handle(PanelKind::Lights, cx), cx)
                         .panel_view(Panels::handle(PanelKind::Particles, cx), cx)
+                        .panel_view(Panels::handle(PanelKind::Animation, cx), cx)
                         .active_index(0),
                     None,
                 ),

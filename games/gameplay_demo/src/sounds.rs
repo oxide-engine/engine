@@ -2,8 +2,9 @@
 //!
 //! - la musica: un `AudioEmitter` non spaziale sul bus Music, in loop;
 //! - i passi del giocatore: colpi singoli spaziali sul bus Footsteps (figlio di
-//!   SFX, definito in `Content/audio/main.oxmixer`), uno ogni tanti metri
-//!   percorsi a terra, con un pitch che varia un po';
+//!   SFX, definito in `Content/audio/main.oxmixer`), quando il piede tocca
+//!   terra nell'animazione (eventi `footstep` delle clip, vedi `anim.rs`), con
+//!   un pitch che alterna i due piedi;
 //! - le monete e i colpi subiti: colpi singoli spaziali dove succedono;
 //! - il cacciatore: un ronzio spaziale in loop sul suo corpo (col doppler si
 //!   sente passare) e un allarme quando avvista il giocatore.
@@ -13,7 +14,7 @@
 use bevy::prelude::*;
 use oxide_runtime::audio::prelude::*;
 use oxide_runtime::gameplay::prelude::*;
-use oxide_runtime::physics::CharacterState;
+use oxide_runtime::animation::AnimNotify;
 
 use crate::game::{Coin, GameSet, Player};
 use crate::hunter::Hunter;
@@ -24,9 +25,6 @@ pub const COIN: &str = "audio/coin.wav";
 pub const HURT: &str = "audio/hurt.wav";
 pub const ALARM: &str = "audio/alarm.wav";
 pub const HUM: &str = "audio/hum.wav";
-
-/// Metri a terra fra due passi.
-const STRIDE: f32 = 1.4;
 
 pub fn plugin(app: &mut App) {
     app.add_systems(Startup, (spawn_music, load_clips))
@@ -58,25 +56,17 @@ pub fn hunter_hum() -> AudioEmitter {
 fn footsteps(
     clips: Res<Clips>,
     mut sounds: MessageWriter<PlaySound>,
-    players: Query<(&Transform, &CharacterState), With<Player>>,
-    mut walked: Local<f32>,
-    mut last: Local<Option<Vec3>>,
+    mut notifies: MessageReader<AnimNotify>,
+    players: Query<(), With<Player>>,
     mut left: Local<bool>,
 ) {
-    let Ok((transform, state)) = players.single() else { return };
-    let position = transform.translation;
-    let step = last.map_or(0.0, |previous| (position - previous).with_y(0.0).length());
-    *last = Some(position);
-    // Un teletrasporto (rinascita, caricamento) non è un passo.
-    if !state.grounded || step > 1.0 {
-        return;
-    }
-    *walked += step;
-    if *walked >= STRIDE {
-        *walked = 0.0;
+    for notify in notifies.read() {
+        if notify.name != "footstep" || players.get(notify.entity).is_err() {
+            continue;
+        }
         *left = !*left;
         let pitch = if *left { 0.94 } else { 1.06 };
-        sounds.write(PlaySound::new(clips.step.clone(), "Footsteps").at(position - Vec3::Y * 0.8).pitch(pitch));
+        sounds.write(PlaySound::new(clips.step.clone(), "Footsteps").at(notify.position - Vec3::Y * 0.5).pitch(pitch));
     }
 }
 

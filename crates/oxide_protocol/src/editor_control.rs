@@ -43,7 +43,10 @@ use std::path::PathBuf;
 ///   tipi `ui`, `ui_theme`, `locale`, `font` nel Content.
 /// - 11: configurazione di build del gioco (`game.build_config`: Debug,
 ///   Development, Release).
-/// - 12 e 13: prenotate (animazione, grafo dei materiali).
+/// - 12: animazione: `animation.*` (entità animate, ispezione, parametri,
+///   definizioni `.oxanim`, salvataggio, anteprima dell'editor delle
+///   animazioni); pannello `animation`; tipo `animation` nel Content.
+/// - 13: prenotata (grafo dei materiali).
 /// - 14: profiler (`profiler.snapshot`, `profiler.history`,
 ///   `profiler.capture` con CSV, `profiler.overlay`), Tracy (`game.tracy`),
 ///   pannello `profiler`.
@@ -210,6 +213,29 @@ pub mod methods {
     /// (anteprima del Content Browser, senza bisogno del gioco). Con
     /// `{ "stop": true }` la ferma. Risponde con cosa suona.
     pub const AUDIO_PREVIEW: &str = "audio.preview";
+    /// Nessun parametro: le entità animate del gioco (nome, grafo, stato
+    /// corrente di ogni layer, errori).
+    pub const ANIMATION_LIST: &str = "animation.list";
+    /// `{ "entity": <id> }`: stato dell'animazione di un'entità (layer, stati,
+    /// clip con peso e tempo, parametri, eventi, root motion).
+    pub const ANIMATION_INSPECT: &str = "animation.inspect";
+    /// `{ "entity": <id>, "name", "value": number | bool }`: cambia un
+    /// parametro (un `Trigger` si accende con `true`).
+    pub const ANIMATION_SET_PARAM: &str = "animation.set_param";
+    /// `{ "path": <.oxanim o glTF> }`: definizione, errori, clip (durata,
+    /// root motion, retarget, eventi) e ossa del modello.
+    pub const ANIMATION_GRAPH: &str = "animation.graph";
+    /// `{ "path": <.oxanim>, "graph": <definizione come in animation.graph> }`:
+    /// scrive il file nel Content e lo ricarica nel gioco.
+    pub const ANIMATION_SAVE: &str = "animation.save_graph";
+    /// `{ "path": <.oxanim o glTF con clip> }`: apre l'editor delle animazioni
+    /// (come il doppio click nel Content Browser).
+    pub const ANIMATION_OPEN: &str = "animation.open";
+    /// Controlla l'anteprima dell'editor delle animazioni: `{ "clip"?: <nome,
+    /// "" = macchina a stati>, "playing"?, "looping"?, "time"?: s, "speed"?,
+    /// "params"?: { nome: valore }, "orbit"?: [gradi, gradi, m], "in_place"?,
+    /// "restart"? }`. Risponde con lo stato dell'anteprima (senza immagine).
+    pub const ANIMATION_PREVIEW: &str = "animation.preview";
     /// `{ "path": <content path> }`: apre l'asset come il doppio click del
     /// Content Browser (una scheda dell'Asset Editor; una scena nel livello).
     /// `{ "close": <content path> }` chiude la scheda. Risponde con le schede.
@@ -365,7 +391,7 @@ pub mod methods {
         (WINDOWS, "{}"),
         (SCREENSHOT, r#"{ "path"?: string, "window"?: "main" | <id> | <panel> }"#),
         (QUIT, "{}"),
-        (PANEL_SHOW, r#"{ "panel": "viewport" | "outliner" | "details" | "output_log" | "content_browser" | "import_settings" | "render_settings" | "lights" | "audio_mixer" | "particles" | "profiler" }"#),
+        (PANEL_SHOW, r#"{ "panel": "viewport" | "outliner" | "details" | "output_log" | "content_browser" | "import_settings" | "render_settings" | "lights" | "audio_mixer" | "particles" | "profiler" | "animation" }"#),
         (PANEL_FLOAT, r#"{ "panel", "x"?: px, "y"?: px }"#),
         (PANEL_DOCK, r#"{ "panel", "window"?: "main" | <id>, "next_to"?: <panel>, "zone"?: "center" | "left" | "right" | "top" | "bottom" }"#),
         (PANEL_CLOSE, r#"{ "panel": <panel> }"#),
@@ -420,6 +446,13 @@ pub mod methods {
         (AUDIO_PLAY, r#"{ "clip": <content path>, "bus"?: <bus>, "position"?: [x, y, z], "volume_db"?: dB, "looping"?: bool }"#),
         (AUDIO_STOP, "{}"),
         (AUDIO_PREVIEW, r#"{ "path": <content path> } | { "stop": true }"#),
+        (ANIMATION_LIST, "{}"),
+        (ANIMATION_INSPECT, r#"{ "entity": <id> }"#),
+        (ANIMATION_SET_PARAM, r#"{ "entity": <id>, "name", "value": number | bool }"#),
+        (ANIMATION_GRAPH, r#"{ "path": <.oxanim or glTF> }"#),
+        (ANIMATION_SAVE, r#"{ "path": <.oxanim>, "graph": <definition> }"#),
+        (ANIMATION_OPEN, r#"{ "path": <.oxanim or glTF with clips> }"#),
+        (ANIMATION_PREVIEW, r#"{ "clip"?: <name, "" = state machine>, "playing"?, "looping"?, "time"?, "speed"?, "params"?: {..}, "orbit"?: [yaw, pitch, dist], "in_place"?, "restart"? }"#),
         (ASSET_OPEN, r#"{ "path": <content path>, "force"?: bool } | { "close": <content path> }"#),
         (DOCUMENT_LIST, "{}"),
         (GAME_BUILD_CONFIG, r#"{ "config"?: "debug" | "development" | "release" }"#),

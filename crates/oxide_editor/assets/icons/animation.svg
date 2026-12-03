@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>animation</title>
+  <!-- Figura che corre: testa, busto, braccia e gambe come capsule. -->
+  <circle cx="39" cy="9" r="6.5" fill="#ffffff"/>
+  <rect x="-4" y="0" width="8" height="22" rx="4" transform="translate(36 17) rotate(18)" fill="#ffffff"/>
+  <rect x="-3" y="0" width="6" height="15" rx="3" transform="translate(35 20) rotate(75)" fill="#ffffff"/>
+  <rect x="-3" y="0" width="6" height="13" rx="3" transform="translate(22 23) rotate(-20)" fill="#ffffff"/>
+  <rect x="-3" y="0" width="6" height="15" rx="3" transform="translate(37 21) rotate(-60)" fill="#ffffff"/>
+  <rect x="-3" y="0" width="6" height="11" rx="3" transform="translate(50 28) rotate(-150)" fill="#ffffff"/>
+  <rect x="-3.5" y="0" width="7" height="17" rx="3.5" transform="translate(31 36) rotate(-40)" fill="#ffffff"/>
+  <rect x="-3.5" y="0" width="7" height="16" rx="3.5" transform="translate(42 47) rotate(10)" fill="#ffffff"/>
+  <rect x="-3.5" y="0" width="7" height="17" rx="3.5" transform="translate(30 37) rotate(30)" fill="#ffffff"/>
+  <rect x="-3.5" y="0" width="7" height="16" rx="3.5" transform="translate(22 51) rotate(70)" fill="#ffffff"/>
+</svg>

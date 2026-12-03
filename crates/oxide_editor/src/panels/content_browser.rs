@@ -164,6 +164,7 @@ impl ContentBrowserPanel {
             .child(filter_button("filter-audio", "Audio", Some(AssetKind::Audio)))
             .child(filter_button("filter-effect", "Effects", Some(AssetKind::Effect)))
             .child(filter_button("filter-ui", "UI", Some(AssetKind::Ui)))
+            .child(filter_button("filter-animation", "Animation", Some(AssetKind::AnimGraph)))
             .child(filter_button("filter-buffer", "Buffers", Some(AssetKind::Buffer)))
             .child(div().flex_1())
             .child(div().text_xs().text_color(rgb(if busy.is_some() { ui::WARN } else { ui::TEXT_DIM })).child(status))
@@ -471,6 +472,7 @@ pub fn kind_color(kind: AssetKind) -> u32 {
         AssetKind::Shader => 0x6fbf73,
         AssetKind::Audio => 0x9b6fd8,
         AssetKind::AudioMixer => 0xb48ae6,
+        AssetKind::AnimGraph => 0x4fc3a1,
         AssetKind::Effect => 0xe0a03f,
         AssetKind::Scene => crate::icons::SCENE_COLOR,
         AssetKind::Ui => 0x4fc1c9,
@@ -490,6 +492,7 @@ pub fn kind_icon_name(kind: AssetKind) -> &'static str {
         AssetKind::Shader => "shader",
         AssetKind::Audio => "audio",
         AssetKind::AudioMixer => "audio-mixer",
+        AssetKind::AnimGraph => "animation",
         AssetKind::Effect => "particles",
         AssetKind::Scene => "scene",
         AssetKind::Ui => "ui",

@@ -19,7 +19,7 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use gpui::{App, Bounds, Pixels, WindowId, point, px};
 use oxide_protocol::editor_control::{CONTROL_VERSION, Discovery, ENV_CONTROL_PORT, discovery_path, methods};
 use oxide_protocol::editing::{EntityKind, ViewMode};
-use oxide_protocol::{GizmoMode, PROTOCOL_VERSION, audio};
+use oxide_protocol::{GizmoMode, PROTOCOL_VERSION, animation, audio};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -704,6 +704,43 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
             let params = (!params.is_null()).then_some(params);
             Ok(Step::Offload { work: Box::new(move || client.call(game_method, params)), after: None })
         }
+        methods::ANIMATION_LIST | methods::ANIMATION_INSPECT | methods::ANIMATION_SET_PARAM | methods::ANIMATION_GRAPH | methods::ANIMATION_SAVE => {
+            let client = client(cx)?;
+            let game_method = match method {
+                methods::ANIMATION_LIST => animation::methods::LIST,
+                methods::ANIMATION_INSPECT => animation::methods::INSPECT,
+                methods::ANIMATION_SET_PARAM => animation::methods::SET_PARAM,
+                methods::ANIMATION_GRAPH => animation::methods::GRAPH,
+                _ => animation::methods::SAVE_GRAPH,
+            };
+            let params = (!params.is_null()).then_some(params);
+            Ok(Step::Offload { work: Box::new(move || client.call(game_method, params)), after: None })
+        }
+        methods::ANIMATION_OPEN => {
+            let path = params.get("path").and_then(Value::as_str).context("path required")?.to_owned();
+            open_asset_or_scene(&path, &params, cx)?;
+            done(documents_json(cx))
+        }
+        methods::ANIMATION_PREVIEW => {
+            let client = client(cx)?;
+            let has_params = params.as_object().is_some_and(|o| !o.is_empty());
+            Ok(Step::Offload {
+                work: Box::new(move || {
+                    if has_params {
+                        client.call(animation::methods::PREVIEW_SET, Some(params))?;
+                        // Il gioco applica il comando al frame dopo.
+                        std::thread::sleep(Duration::from_millis(80));
+                    }
+                    let mut frame = client.call(animation::methods::PREVIEW_FRAME, None)?;
+                    if let Some(object) = frame.as_object_mut() {
+                        let bytes = object.remove("jpeg").and_then(|j| j.as_str().map(str::len)).unwrap_or(0);
+                        object.insert("jpeg_base64_bytes".into(), json!(bytes));
+                    }
+                    Ok(frame)
+                }),
+                after: None,
+            })
+        }
         methods::AUDIO_STOP => {
             crate::audio_preview::stop();
             match client(cx) {
@@ -1014,7 +1051,7 @@ fn parse_panel(name: &str) -> Result<PanelKind> {
         .into_iter()
         .find(|kind| kind.name() == normalized || kind.name().trim_start_matches("oxide.") == normalized)
         .with_context(|| {
-            format!("unknown panel {name:?}: viewport, outliner, details, output_log, content_browser, import_settings, render_settings, lights, audio_mixer, particles, profiler")
+            format!("unknown panel {name:?}: viewport, outliner, details, output_log, content_browser, import_settings, render_settings, lights, audio_mixer, particles, profiler, animation")
         })
 }
 

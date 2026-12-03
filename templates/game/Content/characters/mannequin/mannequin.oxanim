@@ -1,0 +1,40 @@
+// Macchina a stati del manichino del template (Quaternius, Universal
+// Animation Library, CC0). Le posizioni del blend space sono le velocità del
+// root motion delle clip: a quelle velocità i piedi non scivolano.
+(
+    model: "characters/mannequin/Mannequin.glb",
+    root_bone: "root",
+    parameters: [
+        (name: "speed", default: Float(0.0)),
+        (name: "wave", default: Bool(false)),
+    ],
+    clips: [
+        (name: "idle", source: "characters/mannequin/Mannequin.glb#Idle_Loop"),
+        (name: "walk", source: "characters/mannequin/Mannequin.glb#Walk_Loop", events: [
+            (time: 0.033, name: "footstep"),
+            (time: 0.7, name: "footstep"),
+        ]),
+        (name: "jog", source: "characters/mannequin/Mannequin.glb#Jog_Fwd_Loop", events: [
+            (time: 0.1, name: "footstep"),
+            (time: 0.533, name: "footstep"),
+        ]),
+        (name: "wave", source: "characters/mannequin/Mannequin.glb#Wave"),
+    ],
+    layers: [
+        (
+            name: "Base",
+            default_state: "Locomotion",
+            states: [
+                (name: "Locomotion", motion: BlendSpace1D(param: "speed", points: [(0.0, "idle"), (0.975, "walk"), (5.26, "jog")])),
+            ],
+        ),
+        (
+            name: "Wave",
+            weight_param: "wave",
+            fade: 0.4,
+            mask: ["clavicle_r"],
+            default_state: "Wave",
+            states: [(name: "Wave", motion: Clip("wave"))],
+        ),
+    ],
+)

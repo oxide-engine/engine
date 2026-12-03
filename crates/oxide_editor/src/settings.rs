@@ -76,6 +76,8 @@ pub struct Settings {
     pub audio_panel_added: bool,
     /// Particles già aggiunto a un layout salvato prima che esistesse.
     pub particles_panel_added: bool,
+    /// Animation già aggiunto a un layout salvato prima che esistesse.
+    pub animation_panel_added: bool,
     /// La splash all'avvio. `--nosplash` la salta per un solo avvio.
     pub show_splash: bool,
     /// Il layout del dock dei documenti degli asset, per tipo (`texture`,
@@ -114,6 +116,7 @@ impl Default for Settings {
             render_panels_added: false,
             audio_panel_added: false,
             particles_panel_added: false,
+            animation_panel_added: false,
             show_splash: true,
             document_layouts: Default::default(),
             game_build: oxide_project::BuildConfiguration::default(),
