@@ -243,7 +243,7 @@ fn update_surface_cache(
     for instance in &scene.instances {
         let Some(data) = library.get(instance.mesh) else { continue };
         let states = cache.cards.entry(instance.entity).or_insert_with(|| {
-            data.cards.iter().map(|card| (*card, CardState { rect: None, captured: false, captured_at: 0 })).collect()
+            data.cards().map(|card| (*card, CardState { rect: None, captured: false, captured_at: 0 })).collect()
         });
         for (index, (card, state)) in states.iter().enumerate() {
             let (axes, extent) = world_axes(card, &instance.world_from_local);

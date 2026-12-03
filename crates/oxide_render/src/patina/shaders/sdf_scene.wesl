@@ -152,6 +152,12 @@ fn trace_mesh_sdf(object_index: u32, origin_world: vec3<f32>, dir_world: vec3<f3
     // Normale nel mondo: trasposta di world_to_volume (scala non uniforme).
     let n = (transpose(object.world_to_volume) * vec4(g, 0.0)).xyz;
     result.normal = select(-dir_world, normalize(n), length(n) > 1e-6);
+    // Mesh aperte o con i triangoli girati hanno il segno del distance field
+    // sbagliato: la normale va sempre verso l'origine del raggio, altrimenti
+    // nessuna card guarda il punto e il campione della cache si scarta.
+    if dot(result.normal, dir_world) > 0.0 {
+        result.normal = -result.normal;
+    }
     result.t = min(t, t_limit) / volume_per_world;
     return result;
 }
@@ -439,6 +445,9 @@ fn trace_global_sdf(origin: vec3<f32>, dir: vec3<f32>, t_min: f32, t_max: f32) -
                     sample_global_sdf(clipmap, uvw + vec3(0.0, 0.0, e)) - sample_global_sdf(clipmap, uvw - vec3(0.0, 0.0, e)),
                 );
                 result.normal = select(-dir, normalize(g), length(g) > 1e-3 * voxel);
+                if dot(result.normal, dir) > 0.0 {
+                    result.normal = -result.normal;
+                }
                 return result;
             }
             t += max(distance, 0.25 * voxel);
