@@ -57,12 +57,16 @@ pub(super) struct Hint(Timer);
 
 const HINT_SECONDS: f32 = 4.0;
 const HINT_FADE: f32 = 0.5;
+/// Lo stesso carattere dell'editor.
+const HINT_FONT: &[u8] = include_bytes!("../../../oxide_ui/builtin/ui/fonts/Roboto-Regular.ttf");
 
 /// Dice che cosa si controlla e come tornare; una sola per volta. Testo vuoto: via.
 pub(super) fn show_hint(
     In(params): In<Option<serde_json::Value>>,
     old: Query<Entity, With<Hint>>,
     scale: Option<Res<UiScale>>,
+    mut fonts: ResMut<Assets<Font>>,
+    mut font: Local<Option<Handle<Font>>>,
     mut commands: Commands,
 ) -> bevy::remote::BrpResult {
     let request: ViewHint = crate::parse_params(params)?;
@@ -72,6 +76,7 @@ pub(super) fn show_hint(
     if !request.text.is_empty() {
         // L'interfaccia del gioco può essere scalata: la scritta no.
         let px = |size: f32| size / scale.as_ref().map_or(1.0, |scale| scale.0.max(0.01));
+        let font = font.get_or_insert_with(|| fonts.add(Font::from_bytes(HINT_FONT.to_vec()))).clone();
         commands.spawn((
             Name::new("Viewport Hint"),
             EditorOnly,
@@ -84,7 +89,7 @@ pub(super) fn show_hint(
                 Node { padding: UiRect::axes(Val::Px(px(14.0)), Val::Px(px(7.0))), border_radius: BorderRadius::all(Val::Px(px(6.0))), ..default() },
                 BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.7)),
                 bevy::picking::Pickable::IGNORE,
-                children![(Text::new(request.text), TextFont { font_size: FontSize::Px(px(18.0)), ..default() }, TextColor(Color::WHITE), bevy::picking::Pickable::IGNORE)],
+                children![(Text::new(request.text), TextFont { font: font.into(), font_size: FontSize::Px(px(16.0)), ..default() }, TextColor(Color::WHITE), bevy::picking::Pickable::IGNORE)],
             )],
         ));
     }
