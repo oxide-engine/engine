@@ -491,8 +491,6 @@ impl Render for InstanceEditor {
         let game_error = self.preview.status.as_ref().filter(|status| status.state == protocol::MaterialState::Failed).and_then(|status| status.error.clone());
         let problem = self.inherited.error.clone().or(game_error);
         let chain = (self.inherited.chain.len() > 1).then(|| self.inherited.chain[1..].join("  →  "));
-        let orbiting = self.orbit.is_some();
-        let scrubbing = self.fields.scrubbing();
 
         let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
         div()
@@ -610,7 +608,7 @@ impl Render for InstanceEditor {
                     ),
             )
             .children(self.picker.as_ref().map(|(picker, at, _)| super::editor::picker_overlay(picker.clone(), *at)))
-            .when(orbiting, |root| {
+            .map(|root| {
                 let editor = cx.entity().downgrade();
                 root.child(
                     canvas(
@@ -620,7 +618,8 @@ impl Render for InstanceEditor {
                             window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
                                 if phase == gpui::DispatchPhase::Capture {
                                     let _ = moved.update(cx, |this, cx| {
-                                        if let Some(last) = this.orbit.replace(event.position) {
+                                        if let Some(last) = this.orbit {
+                                            this.orbit = Some(event.position);
                                             this.preview.orbit(f32::from(event.position.x - last.x), f32::from(event.position.y - last.y));
                                             cx.notify();
                                         }
@@ -631,8 +630,9 @@ impl Render for InstanceEditor {
                             window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
                                 if phase == gpui::DispatchPhase::Capture {
                                     let _ = released.update(cx, |this, cx| {
-                                        this.orbit = None;
-                                        cx.notify();
+                                        if this.orbit.take().is_some() {
+                                            cx.notify();
+                                        }
                                     });
                                 }
                             });
@@ -642,7 +642,7 @@ impl Render for InstanceEditor {
                     .size_0(),
                 )
             })
-            .when(scrubbing, |root| root.child(fields::scrub_listeners(cx)))
+            .child(fields::scrub_listeners(cx))
     }
 }
 
