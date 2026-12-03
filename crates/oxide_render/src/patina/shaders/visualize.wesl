@@ -433,7 +433,18 @@ fn visualize_surface_cache(mode: u32, pixel: vec2<i32>) -> vec3<f32> {
             return vec3(1.0, 1.0, 0.0);
         }
         if s.weight <= 0.0 {
-            return vec3(1.0, 0.0, 1.0);
+            // Ciano: l'hit del distance field non è la superficie visibile
+            // (più di 30 cm dal punto del G-buffer).
+            let raw = textureLoad(depth_buffer, pixel, 0);
+            if raw > 0.0 {
+                let size = vec2<f32>(textureDimensions(depth_buffer));
+                let uv = (vec2<f32>(pixel) + 0.5) / size;
+                let w = view.world_from_clip * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, raw, 1.0);
+                if distance(w.xyz / w.w, p) > 0.3 {
+                    return vec3(0.0, 1.0, 1.0);
+                }
+            }
+            return coverage_failure(hit.object, p, hit.normal);
         }
         return vec3(dot(s.albedo, vec3(0.3, 0.59, 0.11))) * shade(hit.normal) * 0.8 + 0.1;
     }
@@ -471,6 +482,52 @@ fn visualize_surface_cache(mode: u32, pixel: vec2<i32>) -> vec3<f32> {
             return turbo((log2(texels) - 3.0) / 4.0) * shade(hit.normal);
         }
     }
+}
+
+
+// Perché un punto non ha campione della surface cache (visualizer coverage):
+// rosso = nessuna card guarda la normale; arancio = card rivolte giuste ma il
+// punto è fuori dai loro box; blu = card non ancora catturata; rosa = card
+// catturata ma la profondità non torna (la superficie catturata è altrove).
+fn coverage_failure(object_index: u32, p_world: vec3<f32>, n_world: vec3<f32>) -> vec3<f32> {
+    let object = sdf_objects[object_index];
+    let p = (object.world_to_volume * vec4(p_world, 1.0)).xyz;
+    let n = normalize((transpose(object.volume_to_world) * vec4(n_world, 0.0)).xyz);
+    var facing_cards = 0u;
+    var inside = 0u;
+    var captured = 0u;
+    // Distanza (nel mondo, circa) dal box della card rivolta più vicina.
+    var nearest = 1e9;
+    for (var i = 0u; i < object.info.z; i++) {
+        let card = cards[object.info.y + i];
+        let axes = card_axes(u32(card.center_direction.w));
+        if dot(n, axes[2]) <= 0.0 {
+            continue;
+        }
+        facing_cards += 1u;
+        let q = p - card.center_direction.xyz;
+        let local = vec3(dot(q, axes[0]), dot(q, axes[1]), dot(q, axes[2]));
+        let outside = max(abs(local) - card.extent.xyz, vec3(0.0));
+        nearest = min(nearest, length(outside) * object.scale.x);
+        if any(abs(local) > card.extent.xyz * 1.05 + vec3(0.05)) {
+            continue;
+        }
+        inside += 1u;
+        if card.atlas.w > 0u {
+            captured += 1u;
+        }
+    }
+    if facing_cards == 0u {
+        return vec3(1.0, 0.0, 0.0);
+    }
+    if inside == 0u {
+        // Arancio scuro: fuori di poco (meno di 25 cm); arancio: lontano.
+        return select(vec3(1.0, 0.5, 0.0), vec3(0.45, 0.25, 0.0), nearest < 0.25);
+    }
+    if captured == 0u {
+        return vec3(0.0, 0.3, 1.0);
+    }
+    return vec3(1.0, 0.0, 1.0);
 }
 
 fn visualize_mode(mode: u32, pixel: vec2<i32>) -> vec3<f32> {

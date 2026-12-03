@@ -124,7 +124,13 @@ fn trace_mesh_sdf(object_index: u32, origin_world: vec3<f32>, dir_world: vec3<f3
     let voxel = sdf_assets[asset_index].volume_min_voxel.w;
     let bias = 0.25 * voxel;
     var t = span.x;
-    for (var step = 0u; step < 64u; step++) {
+    // 96 passi con un passo minimo di un quarto di voxel: con i voxel da 10 cm
+    // dei pezzi, i raggi radenti (una parete vista lungo il corridoio) a 1/16
+    // di voxel finivano i passi a pochi cm dall'origine e l'esaurimento,
+    // che conta come colpo, metteva un hit fantasma davanti alla superficie.
+    // Un quarto di voxel non salta la superficie: dentro la banda la distanza
+    // è negativa e il colpo si vede al passo dopo.
+    for (var step = 0u; step < 96u; step++) {
         let p = o + d * t;
         let distance = sample_mesh_sdf(asset_index, p);
         result.steps = step + 1u;
@@ -135,7 +141,7 @@ fn trace_mesh_sdf(object_index: u32, origin_world: vec3<f32>, dir_world: vec3<f3
             result.hit = true;
             break;
         }
-        t += max(distance, voxel * (1.0 / 16.0));
+        t += max(distance, voxel * 0.25);
         if t >= t_limit {
             return result;
         }
