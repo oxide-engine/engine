@@ -7,8 +7,11 @@
 
 use bevy::prelude::*;
 use bevy::render::RenderApp;
+use bevy::render::extract_component::ExtractComponentPlugin;
 use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
 use oxide_protocol::visualization::{Visualization, VisualizationInfo};
+
+use crate::settings::RenderInternal;
 
 /// I visualizer disponibili in questo gioco, nell'ordine del menu.
 #[derive(Resource, Default, Clone, Debug)]
@@ -39,7 +42,7 @@ impl VisualizationRegistry {
 }
 
 /// Il visualizer da disegnare al posto dell'immagine finale; `None` per
-/// l'immagine normale. Vale per tutte le camere 3D.
+/// l'immagine normale. Vale per le camere 3D, tranne quelle interne (anteprime).
 #[derive(Resource, Default, Clone, Copy, Debug, PartialEq, Eq, ExtractResource)]
 #[extract_app(RenderApp)]
 pub struct ActiveVisualization(pub Option<Visualization>);
@@ -50,7 +53,10 @@ impl Plugin for VisualizePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<VisualizationRegistry>()
             .init_resource::<ActiveVisualization>()
-            .add_plugins(ExtractResourcePlugin::<ActiveVisualization>::default())
+            .add_plugins((
+                ExtractResourcePlugin::<ActiveVisualization>::default(),
+                ExtractComponentPlugin::<RenderInternal>::default(),
+            ))
             .add_systems(Startup, visualization_from_args)
             .add_systems(Update, screenshot_from_args);
     }

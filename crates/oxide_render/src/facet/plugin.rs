@@ -216,6 +216,11 @@ impl Plugin for FacetPlugin {
                         .after(main_opaque_pass_3d)
                         .before(main_transparent_pass_3d)
                         .in_set(Core3dSystems::MainPass),
+                    // Sopra la sagoma scura delle viste in Wireframe.
+                    render::wireframe_pass
+                        .after(crate::view_style::wireframe_base_pass)
+                        .before(main_transparent_pass_3d)
+                        .in_set(Core3dSystems::MainPass),
                 ),
             );
     }

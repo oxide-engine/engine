@@ -30,12 +30,17 @@ use bevy::pbr::{AtmosphereSettings, DistanceFog, FogFalloff, ScreenSpaceAmbientO
 use bevy::post_process::auto_exposure::{AutoExposure, AutoExposurePlugin};
 use bevy::post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
 use bevy::prelude::*;
+use bevy::render::RenderApp;
+use bevy::render::extract_component::ExtractComponent;
 use bevy::render::view::{ColorGrading, Msaa};
 
 /// Le entità create dal renderer per conto della scena (pianeta
 /// dell'atmosfera): non sono del gioco, il runtime le nasconde all'editor e
-/// non le salva.
-#[derive(Component, Default)]
+/// non le salva. Sulle camere vale anche nel renderer: i visualizer del
+/// viewport le saltano.
+#[derive(Component, Clone, Default, ExtractComponent)]
+#[extract_component_filter(With<Camera>)]
+#[extract_app(RenderApp)]
 pub struct RenderInternal;
 
 #[derive(Component, Reflect, Clone, PartialEq, Debug)]

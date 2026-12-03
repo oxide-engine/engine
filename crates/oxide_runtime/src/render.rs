@@ -8,7 +8,7 @@ use oxide_protocol::editing::ViewMode;
 use oxide_protocol::visualization::methods;
 use oxide_remote::EditorOnly;
 use oxide_remote::OxideRemotePlugin;
-use oxide_remote::editor::EditorState;
+use oxide_remote::editor::{EditorCamera, EditorState};
 use oxide_render::material_graph::preview::PreviewCamera;
 use oxide_render::patina::Patina;
 use oxide_render::patina::surface_cache::PatinaInternal;
@@ -19,6 +19,7 @@ use oxide_render::probes::{BakeProbe, LastProbeBake, ReflectionProbe};
 use oxide_render::settings::{RenderInternal, RenderSettings};
 use oxide_render::vfx::{EffectDef, EffectSources, ParticleEffect, ParticleEffectAsset, RestartEffect};
 use bevy::light::FogVolume;
+use oxide_render::view_style::ViewStyle;
 use oxide_render::visualize::{ActiveVisualization, VisualizationRegistry};
 use serde_json::Value;
 
@@ -250,7 +251,7 @@ impl Plugin for RenderGluePlugin {
     fn build(&self, app: &mut App) {
         crate::material::build(app);
         app.add_plugins(oxide_render::OxideRenderPlugin::default())
-            .add_systems(PostUpdate, (follow_editor_view_mode, patina_on_editor_camera, settings_on_editor_camera))
+            .add_systems(PostUpdate, (follow_editor_view_mode, view_style_on_editor_camera, patina_on_editor_camera, settings_on_editor_camera))
             .add_systems(Update, write_back_effects)
             .add_systems(PreUpdate, hide_internal_entities);
     }
@@ -271,6 +272,26 @@ fn follow_editor_view_mode(state: Option<Res<EditorState>>, mut active: ResMut<A
     };
     if active.0 != wanted {
         active.0 = wanted;
+    }
+}
+
+/// Unlit e Wireframe valgono solo per la camera del viewport: le camere del
+/// gioco e le anteprime (materiali, animazioni) hanno il loro [`ViewStyle`].
+fn view_style_on_editor_camera(
+    mut commands: Commands,
+    state: Option<Res<EditorState>>,
+    cameras: Query<(Entity, Option<&ViewStyle>), With<EditorCamera>>,
+) {
+    let Some(state) = state else { return };
+    let wanted = match state.view_mode {
+        ViewMode::Unlit => ViewStyle::Unlit,
+        ViewMode::Wireframe => ViewStyle::Wireframe,
+        _ => ViewStyle::Lit,
+    };
+    for (camera, current) in &cameras {
+        if current.copied().unwrap_or_default() != wanted {
+            commands.entity(camera).insert(wanted);
+        }
     }
 }
 
