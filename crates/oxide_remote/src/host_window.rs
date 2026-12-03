@@ -1,5 +1,6 @@
 //! Win32: finestra di gioco come figlia di una finestra dell'editor.
 
+use bevy::math::{IVec2, Vec2};
 use bevy::window::RawHandleWrapper;
 use oxide_protocol::ViewportBounds;
 use raw_window_handle::RawWindowHandle;
@@ -12,39 +13,149 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetWindowPos, ShowWindow, WS_CAPTION, WS_CHILD, WS_CLIPSIBLINGS, WS_POPUP, WS_THICKFRAME,
 };
 
-/// Dà il focus della tastiera a `child`. La finestra del gioco è figlia di
-/// una finestra di un altro processo: Windows non le passa il focus quando
-/// la si clicca (attiva la finestra dell'editor, che lo tiene per sé), quindi
-/// i tasti finirebbero all'editor.
+/// Dà la tastiera a `child`. La finestra del gioco è figlia di una finestra di
+/// un altro processo, con una coda di input sua: `SetFocus` sposterebbe il focus
+/// dentro la coda del gioco, mentre i tasti vanno a quella in primo piano.
 pub fn focus(child: isize) {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
-    // SAFETY: `child` è la finestra viva di questo processo; le code di input
-    // dei due processi sono collegate da `SetParent`, quindi `SetFocus` è lecita.
-    unsafe {
-        if GetFocus() != hwnd(child) {
-            let _ = SetFocus(Some(hwnd(child)));
-        }
+    // Mai davanti a un'altra applicazione.
+    if in_foreground(child) && !is_focused(child) {
+        give_keyboard(hwnd(child));
     }
+}
+
+/// La tastiera è di `child` adesso.
+pub fn is_focused(child: isize) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{GUITHREADINFO, GetGUIThreadInfo};
+    let mut info = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+    // SAFETY: `info` è una struttura valida da riempire; 0 è il thread in primo piano.
+    unsafe { GetGUIThreadInfo(0, &mut info) }.is_ok() && info.hwndFocus == hwnd(child)
+}
+
+/// Porta la tastiera alla finestra dell'editor o a quella del gioco, con
+/// l'editor già in primo piano. Collegare le code di input dei due processi
+/// basterebbe, ma un gioco bloccato bloccherebbe anche l'editor.
+fn give_keyboard(to: HWND) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_MOUSE, SendInput};
+    use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+    // Può cambiare la finestra in primo piano solo il processo che ha ricevuto
+    // l'ultimo input: uno vuoto (non muove e non preme niente) basta.
+    let nothing = INPUT { r#type: INPUT_MOUSE, ..Default::default() };
+    // SAFETY: strutture valide; su una finestra chiusa la chiamata fallisce.
+    unsafe {
+        SendInput(&[nothing], size_of::<INPUT>() as i32);
+        let _ = SetForegroundWindow(to);
+    }
+}
+
+/// Un pulsante del mouse è premuto adesso, anche fuori dalla nostra finestra.
+pub fn any_button_down() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON};
+    // SAFETY: sola lettura.
+    [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].iter().any(|button| unsafe { GetAsyncKeyState(i32::from(button.0)) } as u16 & 0x8000 != 0)
+}
+
+/// Il cursore è sull'editor che ospita `child`, ma non su `child` (le parti
+/// ritagliate, dove si vedono i menu, sono dell'editor).
+pub fn cursor_on_editor(child: isize) -> bool {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, WindowFromPoint};
+    let Some(at) = cursor_position() else { return false };
+    // SAFETY: sole letture.
+    unsafe {
+        let under = WindowFromPoint(POINT { x: at.x, y: at.y });
+        under != hwnd(child) && GetAncestor(under, GA_ROOT) == GetAncestor(hwnd(child), GA_ROOT)
+    }
+}
+
+/// Il mouse preso per guardarsi intorno: cursore nascosto e spostamento senza
+/// limiti. Il cursore vero sta vicino al centro della finestra e ci torna
+/// quando se ne allontana. Distruggerlo rimette il cursore com'era e dov'era:
+/// vale per ogni modo in cui il volo può finire. Si crea e si distrugge sul
+/// thread della finestra.
+pub struct CapturedCursor {
+    home: IVec2,
+    center: IVec2,
+    last: IVec2,
+    /// Oltre questa distanza dal centro il cursore ci torna.
+    reach: i32,
+}
+
+impl CapturedCursor {
+    pub fn take(child: isize) -> Option<Self> {
+        use windows::Win32::Foundation::RECT;
+        use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, ShowCursor};
+        let home = cursor_position()?;
+        let mut rect = RECT::default();
+        // SAFETY: `rect` è una struttura valida da riempire.
+        unsafe { GetWindowRect(hwnd(child), &mut rect) }.ok()?;
+        let mut cursor = Self {
+            home,
+            center: IVec2::new((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2),
+            last: home,
+            reach: ((rect.right - rect.left).min(rect.bottom - rect.top) / 4).max(8),
+        };
+        // SAFETY: il contatore di `ShowCursor` si riequilibra in `drop`; se il
+        // processo muore Windows toglie da solo il nostro contributo.
+        unsafe { ShowCursor(false) };
+        cursor.recenter();
+        Some(cursor)
+    }
+
+    /// Di quanto si è mosso il mouse dall'ultima volta.
+    pub fn movement(&mut self) -> Vec2 {
+        let Some(now) = cursor_position() else { return Vec2::ZERO };
+        let delta = now - self.last;
+        self.last = now;
+        if (now - self.center).abs().max_element() > self.reach {
+            self.recenter();
+        }
+        delta.as_vec2()
+    }
+
+    fn recenter(&mut self) {
+        set_cursor_position(self.center);
+        // Riletta: ai bordi degli schermi il sistema può averla corretta.
+        self.last = cursor_position().unwrap_or(self.center);
+    }
+}
+
+impl Drop for CapturedCursor {
+    fn drop(&mut self) {
+        set_cursor_position(self.home);
+        // SAFETY: riequilibra la chiamata di `take`.
+        unsafe { windows::Win32::UI::WindowsAndMessaging::ShowCursor(true) };
+    }
+}
+
+/// Posizione del cursore sullo schermo, in pixel fisici.
+pub fn cursor_position() -> Option<IVec2> {
+    let mut point = windows::Win32::Foundation::POINT::default();
+    // SAFETY: `point` è una struttura valida da riempire.
+    unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut point) }.ok().map(|_| IVec2::new(point.x, point.y))
+}
+
+fn set_cursor_position(to: IVec2) {
+    // SAFETY: nessuna precondizione. Fallisce solo con il desktop bloccato.
+    let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::SetCursorPos(to.x, to.y) };
 }
 
 /// Ridà la tastiera alla finestra dell'editor che ospita il gioco, se ora è del gioco.
 pub fn focus_editor(child: isize) {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
     use windows::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor};
-    // SAFETY: come `focus`; la radice è la finestra dell'editor, con la coda collegata.
-    unsafe {
-        let root = GetAncestor(hwnd(child), GA_ROOT);
-        if GetFocus() == hwnd(child) && !root.is_invalid() && root != hwnd(child) {
-            let _ = SetFocus(Some(root));
-        }
+    // SAFETY: sola lettura.
+    let root = unsafe { GetAncestor(hwnd(child), GA_ROOT) };
+    if is_focused(child) && !root.is_invalid() && root != hwnd(child) {
+        give_keyboard(root);
     }
 }
 
 /// `true` se la finestra dell'editor che ospita il gioco è in primo piano.
+/// Con la tastiera al gioco Windows dà come finestra in primo piano quella del
+/// gioco, che è figlia: si confrontano le radici.
 pub fn in_foreground(child: isize) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, GetForegroundWindow};
     // SAFETY: sole letture.
-    unsafe { GetAncestor(hwnd(child), GA_ROOT) == GetForegroundWindow() }
+    unsafe { GetAncestor(hwnd(child), GA_ROOT) == GetAncestor(GetForegroundWindow(), GA_ROOT) }
 }
 
 pub fn hwnd_of(handle: &RawHandleWrapper) -> Option<isize> {
