@@ -28,6 +28,8 @@ pub mod surface_cache;
 #[cfg(feature = "bevy")]
 mod surface_cache_gpu;
 #[cfg(feature = "bevy")]
+mod reference;
+#[cfg(feature = "bevy")]
 mod translucency_volume;
 #[cfg(feature = "bevy")]
 mod visualize;
@@ -107,6 +109,7 @@ mod plugin {
             super::radiance_cache::build(app);
             super::gather::build(app);
             super::translucency_volume::build(app);
+            super::reference::build(app);
             visualize::build(app);
         }
 

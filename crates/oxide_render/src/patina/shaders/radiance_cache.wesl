@@ -308,7 +308,7 @@ fn trace(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) 
     }
     // Lo stesso limite d'intensità dei raggi del gather.
     let peak = max(max(radiance.r, radiance.g), radiance.b);
-    radiance *= min(1.0, 40.0 / max(peak, 1e-6));
+    radiance *= min(1.0, params.sky.w * params.values.x / max(peak, 1e-6));
     let texel = vec2<i32>(rc_atlas_origin(probe, RC_RES) + local.xy);
     textureStore(radiance_out, texel, vec4(radiance, 1.0));
     textureStore(depth_out, texel, vec4(distance, 0.0, 0.0, 0.0));

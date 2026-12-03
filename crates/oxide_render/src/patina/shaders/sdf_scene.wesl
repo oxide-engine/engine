@@ -124,7 +124,13 @@ fn trace_mesh_sdf(object_index: u32, origin_world: vec3<f32>, dir_world: vec3<f3
     let voxel = sdf_assets[asset_index].volume_min_voxel.w;
     let bias = 0.25 * voxel;
     var t = span.x;
-    for (var step = 0u; step < 64u; step++) {
+    // 96 passi con un passo minimo di un quarto di voxel: con i voxel da 10 cm
+    // dei pezzi, i raggi radenti (una parete vista lungo il corridoio) a 1/16
+    // di voxel finivano i passi a pochi cm dall'origine e l'esaurimento,
+    // che conta come colpo, metteva un hit fantasma davanti alla superficie.
+    // Un quarto di voxel non salta la superficie: dentro la banda la distanza
+    // è negativa e il colpo si vede al passo dopo.
+    for (var step = 0u; step < 96u; step++) {
         let p = o + d * t;
         let distance = sample_mesh_sdf(asset_index, p);
         result.steps = step + 1u;
@@ -135,7 +141,7 @@ fn trace_mesh_sdf(object_index: u32, origin_world: vec3<f32>, dir_world: vec3<f3
             result.hit = true;
             break;
         }
-        t += max(distance, voxel * (1.0 / 16.0));
+        t += max(distance, voxel * 0.25);
         if t >= t_limit {
             return result;
         }
@@ -152,6 +158,12 @@ fn trace_mesh_sdf(object_index: u32, origin_world: vec3<f32>, dir_world: vec3<f3
     // Normale nel mondo: trasposta di world_to_volume (scala non uniforme).
     let n = (transpose(object.world_to_volume) * vec4(g, 0.0)).xyz;
     result.normal = select(-dir_world, normalize(n), length(n) > 1e-6);
+    // Mesh aperte o con i triangoli girati hanno il segno del distance field
+    // sbagliato: la normale va sempre verso l'origine del raggio, altrimenti
+    // nessuna card guarda il punto e il campione della cache si scarta.
+    if dot(result.normal, dir_world) > 0.0 {
+        result.normal = -result.normal;
+    }
     result.t = min(t, t_limit) / volume_per_world;
     return result;
 }
@@ -350,6 +362,9 @@ struct GlobalSdfInfo {
 @group(2) @binding(4) var<storage, read> global_grid_objects: array<u32>;
 
 const GLOBAL_GRID_CELLS: u32 = 16u;
+// Oggetti guardati per cella: con le mesh divise in pezzi le celle di Sponza ne
+// hanno ben più di 24, e metà degli hit tornava nera.
+const GLOBAL_GRID_OBJECTS: u32 = 128u;
 
 // Radianza della surface cache a un hit del global SDF (cap. 05 §5.5): gli
 // oggetti della cella della clipmap vicini al punto (entro due voxel) si
@@ -363,25 +378,50 @@ fn shade_global_hit(clipmap: u32, p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
     let index = clipmap * GLOBAL_GRID_CELLS * GLOBAL_GRID_CELLS * GLOBAL_GRID_CELLS
         + (cell.z * GLOBAL_GRID_CELLS + cell.y) * GLOBAL_GRID_CELLS + cell.x;
     let first = global_grid_cells[index * 2u];
-    let count = min(global_grid_cells[index * 2u + 1u], 24u);
+    let count = min(global_grid_cells[index * 2u + 1u], GLOBAL_GRID_OBJECTS);
     let voxel = global_voxel_size(clipmap);
     var radiance = vec3(0.0);
     var weight = 0.0;
     for (var i = 0u; i < count; i++) {
         let object = global_grid_objects[first + i];
-        if object_distance(object, p) > 2.0 * voxel {
+        // Prima il test economico: quasi tutti gli oggetti della cella sono lontani.
+        let sphere = sdf_objects[object].sphere;
+        let offset = p - sphere.xyz;
+        let reach = sphere.w + 2.0 * voxel;
+        if dot(offset, offset) > reach * reach || object_distance(object, p) > 2.0 * voxel {
             continue;
         }
         let s = sample_surface_cache(object, p, n, voxel);
         if s.weight > 0.0 {
             radiance += s.lighting * s.weight;
             weight += s.weight;
+            // Un campione pieno basta: gli altri oggetti sono la stessa superficie.
+            if weight > 0.75 {
+                break;
+            }
         }
     }
     if weight > 0.0 {
         radiance /= weight;
     }
     return vec4(radiance, weight);
+}
+
+// Radianza della surface cache a un hit di una mesh SDF; `w` = peso (0 = niente).
+// Se l'oggetto colpito non ha un campione valido si cercano i vicini: due fogli
+// più vicini di un voxel (le pareti doppie di Sponza) si coprono a vicenda.
+fn shade_mesh_hit(object: u32, p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
+    let s = sample_surface_cache(object, p, n, 0.2);
+    if s.weight > 0.0 {
+        return vec4(s.lighting, s.weight);
+    }
+    for (var clipmap = 0u; clipmap < u32(global_info.params.y); clipmap++) {
+        let uvw = global_uvw(clipmap, p);
+        if all(uvw > vec3(0.0)) && all(uvw < vec3(1.0)) {
+            return shade_global_hit(clipmap, p, n);
+        }
+    }
+    return vec4(0.0);
 }
 
 fn global_voxel_size(clipmap: u32) -> f32 {
@@ -439,6 +479,9 @@ fn trace_global_sdf(origin: vec3<f32>, dir: vec3<f32>, t_min: f32, t_max: f32) -
                     sample_global_sdf(clipmap, uvw + vec3(0.0, 0.0, e)) - sample_global_sdf(clipmap, uvw - vec3(0.0, 0.0, e)),
                 );
                 result.normal = select(-dir, normalize(g), length(g) > 1e-3 * voxel);
+                if dot(result.normal, dir) > 0.0 {
+                    result.normal = -result.normal;
+                }
                 return result;
             }
             t += max(distance, 0.25 * voxel);

@@ -23,8 +23,13 @@ use bevy::render::RenderApp;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use super::core::cards::{self, Card, CardSettings};
+use super::core::chunks;
+use rayon::prelude::*;
 use super::core::mesh_sdf::{self, MeshSdf, MeshSdfSettings};
 use super::settings::Patina;
+use crate::material_graph::GraphMaterialAsset;
+use crate::materials::CustomMaterial;
+use bevy::ecs::system::SystemParam;
 
 /// Stato del distance field di ogni mesh vista finora.
 #[derive(Resource, Default)]
@@ -34,10 +39,23 @@ pub struct MeshSdfLibrary {
     pub revision: u64,
 }
 
-/// I dati di Patina di una mesh: distance field e card della surface cache.
-pub struct MeshData {
+/// Un pezzo di una mesh (o la mesh intera): distance field e card.
+pub struct ChunkData {
     pub sdf: MeshSdf,
     pub cards: Vec<Card>,
+}
+
+/// I dati di Patina di una mesh. Le mesh grandi sono divise in pezzi
+/// (`core::chunks`), ognuno un oggetto di Patina; le piccole hanno un pezzo.
+pub struct MeshData {
+    pub chunks: Vec<ChunkData>,
+}
+
+impl MeshData {
+    /// Le card di tutti i pezzi, nell'ordine in cui le tiene la surface cache.
+    pub fn cards(&self) -> impl Iterator<Item = &Card> {
+        self.chunks.iter().flat_map(|c| c.cards.iter())
+    }
 }
 
 enum Entry {
@@ -94,6 +112,45 @@ pub(super) fn build(app: &mut App) {
         .add_systems(PostUpdate, (request_bakes, collect_bakes, snapshot).chain().after(TransformSystems::Propagate));
 }
 
+/// I materiali della scena, per sapere quali entità sono traslucide.
+///
+/// Le superfici traslucide (vetri, decal di sporco) non stanno nella scena della
+/// GI: non scrivono il G-buffer, quindi le loro card restano vuote, e i raggi
+/// che le colpiscono tornano neri. Su Sponza i decal di sporco coprono quasi
+/// tutte le pareti e le rendevano nere.
+#[derive(SystemParam)]
+pub(super) struct SceneMaterials<'w, 's> {
+    standard: Res<'w, Assets<StandardMaterial>>,
+    custom: Option<Res<'w, Assets<CustomMaterial>>>,
+    graph: Option<Res<'w, Assets<GraphMaterialAsset>>>,
+    handles: Query<
+        'w,
+        's,
+        (
+            Option<&'static MeshMaterial3d<StandardMaterial>>,
+            Option<&'static MeshMaterial3d<CustomMaterial>>,
+            Option<&'static MeshMaterial3d<GraphMaterialAsset>>,
+        ),
+    >,
+}
+
+impl SceneMaterials<'_, '_> {
+    /// `false` anche per i materiali non ancora caricati.
+    pub(super) fn is_translucent(&self, entity: Entity) -> bool {
+        let Ok((standard, custom, graph)) = self.handles.get(entity) else { return false };
+        let mode = standard
+            .and_then(|m| self.standard.get(m.id()).map(|m| m.alpha_mode))
+            .or_else(|| custom.and_then(|m| self.custom.as_ref()?.get(m.id()).map(Material::alpha_mode)))
+            .or_else(|| graph.and_then(|m| self.graph.as_ref()?.get(m.id()).map(Material::alpha_mode)));
+        mode.is_some_and(translucent_mode)
+    }
+}
+
+/// I modi che Bevy disegna nella passata dei traslucidi, senza G-buffer.
+fn translucent_mode(mode: AlphaMode) -> bool {
+    matches!(mode, AlphaMode::Blend | AlphaMode::Premultiplied | AlphaMode::Add | AlphaMode::Multiply)
+}
+
 fn cache_dir() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(|base| PathBuf::from(base).join("OxideEngine").join("patina-cache"))
 }
@@ -118,16 +175,20 @@ fn request_bakes(
     mut library: ResMut<MeshSdfLibrary>,
     meshes: Res<Assets<Mesh>>,
     materials: Res<Assets<StandardMaterial>>,
-    instances: Query<(&Mesh3d, Option<&MeshMaterial3d<StandardMaterial>>)>,
+    instances: Query<(Entity, &Mesh3d, Option<&MeshMaterial3d<StandardMaterial>>)>,
+    scene_materials: SceneMaterials,
     cameras: Query<(), With<Patina>>,
 ) {
     if cameras.is_empty() {
         return;
     }
     let mut pending: Vec<(AssetId<Mesh>, Vec<[f32; 3]>, Vec<u32>, bool)> = Vec::new();
-    for (mesh3d, material) in &instances {
+    for (entity, mesh3d, material) in &instances {
         let id = mesh3d.id();
-        if library.entries.contains_key(&id) || pending.iter().any(|(p, ..)| *p == id) {
+        if library.entries.contains_key(&id)
+            || pending.iter().any(|(p, ..)| *p == id)
+            || scene_materials.is_translucent(entity)
+        {
             continue;
         }
         let Some(mesh) = meshes.get(id) else { continue };
@@ -146,46 +207,61 @@ fn request_bakes(
     for (id, positions, indices, two_sided) in pending {
         let (sender, receiver) = std::sync::mpsc::channel();
         bake_pool().spawn(move || {
-            let result = (|| {
-            let sdf_settings = MeshSdfSettings::default();
-            let card_settings = CardSettings { two_sided, ..default() };
-            let key = mesh_sdf::content_key(&positions, &indices, &sdf_settings);
-            let card_key = key ^ ((cards::FORMAT_VERSION as u64) << 48) ^ ((two_sided as u64) << 63);
-            let dir = cache_dir();
-            let sdf_path = dir.as_ref().map(|dir| dir.join(format!("{key:016x}.psdf")));
-            let card_path = dir.as_ref().map(|dir| dir.join(format!("{card_key:016x}.pcard")));
-            let cached_sdf = sdf_path.as_ref().and_then(|p| std::fs::read(p).ok()).and_then(|b| MeshSdf::from_bytes(&b));
-            let cached_cards = card_path.as_ref().and_then(|p| std::fs::read(p).ok()).and_then(|b| cards::from_bytes(&b));
             let started = std::time::Instant::now();
-            let sdf = match cached_sdf {
-                Some(sdf) => sdf,
-                None => {
-                    let sdf = mesh_sdf::bake(&positions, &indices, &sdf_settings)?;
-                    write_cache(sdf_path.as_deref(), &sdf.to_bytes());
-                    sdf
-                }
-            };
-            let cards = match cached_cards {
-                Some(cards) => cards,
-                None => {
-                    let cards = cards::generate(&positions, &indices, &card_settings).unwrap_or_default();
-                    write_cache(card_path.as_deref(), &cards::to_bytes(&cards));
-                    cards
-                }
-            };
-            debug!(
-                "patina: {} triangoli, {} brick, {} card in {:.0} ms",
-                indices.len() / 3,
-                sdf.brick_count(),
-                cards.len(),
-                started.elapsed().as_secs_f64() * 1000.0
-            );
-            Some(Arc::new(MeshData { sdf, cards }))
-            })();
+            let parts = chunks::split(&positions, &indices);
+            let baked: Option<Vec<ChunkData>> = parts
+                .par_iter()
+                .map(|part| bake_chunk(&part.positions, &part.indices, two_sided, parts.len() > 1))
+                .collect();
+            let result = baked.filter(|c| !c.is_empty()).map(|chunks| {
+                debug!(
+                    "patina: {} triangoli, {} pezzi, {} brick, {} card in {:.0} ms",
+                    indices.len() / 3,
+                    chunks.len(),
+                    chunks.iter().map(|c| c.sdf.brick_count()).sum::<usize>(),
+                    chunks.iter().map(|c| c.cards.len()).sum::<usize>(),
+                    started.elapsed().as_secs_f64() * 1000.0
+                );
+                Arc::new(MeshData { chunks })
+            });
             let _ = sender.send(result);
         });
         library.entries.insert(id, Entry::Baking(std::sync::Mutex::new(receiver)));
     }
+}
+
+/// Distance field e card di un pezzo, dalla cache su disco o calcolati.
+/// `split`: il pezzo viene da una mesh divisa. Quei pezzi sono densi (archi,
+/// colonne e pareti insieme in 4 m): 12 card non bastano a coprirli e i punti
+/// restano fuori dai box delle card, quindi ne prendono fino a 32.
+fn bake_chunk(positions: &[[f32; 3]], indices: &[u32], two_sided: bool, split: bool) -> Option<ChunkData> {
+    let sdf_settings = MeshSdfSettings::default();
+    let max_cards = if split { cards::MAX_CARDS } else { cards::DEFAULT_MAX_CARDS };
+    let card_settings = CardSettings { two_sided, max_cards };
+    let key = mesh_sdf::content_key(positions, indices, &sdf_settings);
+    let card_key = key ^ ((cards::FORMAT_VERSION as u64) << 48) ^ ((max_cards as u64) << 40) ^ ((two_sided as u64) << 63);
+    let dir = cache_dir();
+    let sdf_path = dir.as_ref().map(|dir| dir.join(format!("{key:016x}.psdf")));
+    let card_path = dir.as_ref().map(|dir| dir.join(format!("{card_key:016x}.pcard")));
+    let cached_sdf = sdf_path.as_ref().and_then(|p| std::fs::read(p).ok()).and_then(|b| MeshSdf::from_bytes(&b));
+    let cached_cards = card_path.as_ref().and_then(|p| std::fs::read(p).ok()).and_then(|b| cards::from_bytes(&b));
+    let sdf = match cached_sdf {
+        Some(sdf) => sdf,
+        None => {
+            let sdf = mesh_sdf::bake(positions, indices, &sdf_settings)?;
+            write_cache(sdf_path.as_deref(), &sdf.to_bytes());
+            sdf
+        }
+    };
+    let cards = match cached_cards {
+        Some(cards) => cards,
+        None => {
+            let cards = cards::generate(positions, indices, &card_settings).unwrap_or_default();
+            write_cache(card_path.as_deref(), &cards::to_bytes(&cards));
+            cards
+        }
+    };
+    Some(ChunkData { sdf, cards })
 }
 
 /// Scrittura atomica nella cache: un gioco chiuso a metà non lascia file rotti.
@@ -238,6 +314,7 @@ fn snapshot(
     cameras: Query<(), With<Patina>>,
     // Le mesh interne del renderer (anteprima dei materiali) non sono scena.
     instances: Query<(Entity, &Mesh3d, &GlobalTransform, &InheritedVisibility), Without<crate::settings::RenderInternal>>,
+    scene_materials: SceneMaterials,
 ) {
     snapshot.active = !cameras.is_empty();
     if snapshot.library_revision != library.revision {
@@ -246,7 +323,9 @@ fn snapshot(
     }
     let mut current: Vec<SdfInstance> = instances
         .iter()
-        .filter(|(_, mesh, _, visibility)| visibility.get() && library.get(mesh.id()).is_some())
+        .filter(|(entity, mesh, _, visibility)| {
+            visibility.get() && library.get(mesh.id()).is_some() && !scene_materials.is_translucent(*entity)
+        })
         .map(|(entity, mesh, transform, _)| SdfInstance { entity, mesh: mesh.id(), world_from_local: transform.to_matrix() })
         .collect();
     // Ordine stabile: l'ordine della query cambia quando un'entità cambia
@@ -256,5 +335,21 @@ fn snapshot(
     if current != snapshot.instances {
         snapshot.instances = current;
         snapshot.instances_revision += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_blended_materials_leave_the_gi_scene() {
+        for mode in [AlphaMode::Blend, AlphaMode::Premultiplied, AlphaMode::Add, AlphaMode::Multiply] {
+            assert!(translucent_mode(mode), "{mode:?}");
+        }
+        // La vegetazione ritagliata scrive il G-buffer: resta nella scena.
+        for mode in [AlphaMode::Opaque, AlphaMode::Mask(0.5), AlphaMode::AlphaToCoverage] {
+            assert!(!translucent_mode(mode), "{mode:?}");
+        }
     }
 }
