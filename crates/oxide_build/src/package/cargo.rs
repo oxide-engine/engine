@@ -217,6 +217,8 @@ pub fn build(request: &BuildRequest<'_>) -> anyhow::Result<BuildOutput> {
 
     let start = Instant::now();
     let mut child = cmd.spawn().context("cannot start cargo rustc")?;
+    // Chiudendo l'editor la compilazione non resta accesa da sola.
+    let job = oxide_devloop::process::bind_to_us(&child);
     let stdout = child.stdout.take().unwrap();
     // Le due uscite arrivano insieme: l'avanzamento non aspetta rustc.
     let (sender, lines) = std::sync::mpsc::channel();
@@ -281,6 +283,9 @@ pub fn build(request: &BuildRequest<'_>) -> anyhow::Result<BuildOutput> {
         }
     }
     let status = child.wait()?;
+    if let Some(job) = job {
+        job.release();
+    }
     let duration = start.elapsed();
     if !status.success() {
         let errors = diagnostics.iter().filter(|d| d.level == "error").count();
