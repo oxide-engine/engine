@@ -15,12 +15,14 @@
 //! solo le istanze delle scene modificate.
 
 use crate::assets::ProjectAssets;
+use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
 use bevy::gltf::GltfAssetLabel;
+use bevy::mesh::skinning::SkinnedMesh;
 use bevy::picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings, RayCastVisibility};
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
 use bevy::window::PrimaryWindow;
-use bevy::world_serialization::{WorldAssetRoot, WorldInstanceReady};
+use bevy::world_serialization::{WorldAssetRoot, WorldInstance, WorldInstanceReady, WorldInstanceSpawner};
 use oxide_protocol::editing::{EntityId, ReloadAssets, ReloadedAssets, SpawnAsset, methods};
 use oxide_remote::editor::{EditorCamera, EditorState};
 use oxide_remote::{AssetPart, EditorOnly, OxideRemotePlugin, internal_error, invalid_params, parse_params};
@@ -43,11 +45,16 @@ const FALLBACK_DISTANCE: f32 = 5.0;
 /// volte, e nelle scene salvate.
 #[derive(Component, Reflect, Clone, Debug, Default, PartialEq)]
 #[reflect(Component, Default)]
-pub struct ImportedScene;
+pub struct ImportedScene {
+    /// Solo nelle scene salvate: il file da istanziare di nuovo al
+    /// caricamento (vedi [`reloadable_scenes`]). Vuoto: i pezzi sono salvati
+    /// uno per uno.
+    pub path: String,
+}
 
 pub(crate) fn plugin(app: &mut App) {
     app.register_type::<ImportedScene>()
-        .add_systems(PostUpdate, (instantiate, mark_imported_scenes))
+        .add_systems(PostUpdate, (instantiate, mark_imported_scenes, reload_scenes))
         .add_observer(mark_parts);
 }
 
@@ -56,8 +63,58 @@ fn mark_imported_scenes(
     roots: Query<Entity, (Added<bevy::world_serialization::WorldAssetRoot>, Without<ImportedScene>)>,
 ) {
     for root in &roots {
-        commands.entity(root).insert(ImportedScene);
+        commands.entity(root).insert(ImportedScene::default());
     }
+}
+
+/// Una scena salvata chiede di istanziare di nuovo il suo file.
+fn reload_scenes(
+    mut commands: Commands,
+    server: Res<AssetServer>,
+    mut scenes: Query<(Entity, &mut ImportedScene, Has<WorldAssetRoot>), Changed<ImportedScene>>,
+) {
+    for (entity, mut scene, instantiated) in &mut scenes {
+        if scene.path.is_empty() {
+            continue;
+        }
+        let path = std::mem::take(&mut scene.path);
+        if !instantiated {
+            commands.entity(entity).insert(WorldAssetRoot(server.load(path)));
+        }
+    }
+}
+
+/// I glTF istanziati dal gioco che una scena salva come riferimento al file, e
+/// i loro pezzi, che allora restano fuori. Sono quelli animati, perché
+/// scheletro e animazioni non si possono scrivere pezzo per pezzo, e quelli
+/// ancora in caricamento, che pezzi non ne hanno. Se qualcosa è attaccato a un
+/// pezzo (una spada alla mano) si salvano i pezzi, per non perderlo.
+pub(crate) fn reloadable_scenes(world: &World, entities: &[Entity]) -> (EntityHashMap<String>, EntityHashSet) {
+    let mut roots = EntityHashMap::default();
+    let mut parts = EntityHashSet::default();
+    let Some(spawner) = world.get_resource::<WorldInstanceSpawner>() else { return (roots, parts) };
+    for &entity in entities {
+        let Ok(root) = world.get_entity(entity) else { continue };
+        let Some(path) = root.get::<WorldAssetRoot>().and_then(|root| root.0.path()) else { continue };
+        if root.contains::<AssetInstance>() {
+            continue;
+        }
+        let inside: EntityHashSet =
+            root.get::<WorldInstance>().map(|instance| spawner.iter_instance_entities(**instance).collect()).unwrap_or_default();
+        let animated = |part: &Entity| world.get::<SkinnedMesh>(*part).is_some() || world.get::<AnimationPlayer>(*part).is_some();
+        if !inside.is_empty() && !inside.iter().any(animated) {
+            continue;
+        }
+        let attached = |entity: &Entity| {
+            !inside.contains(entity) && world.get::<ChildOf>(*entity).is_some_and(|child_of| inside.contains(&child_of.parent()))
+        };
+        if entities.iter().any(attached) {
+            continue;
+        }
+        roots.insert(entity, path.to_string());
+        parts.extend(inside);
+    }
+    (roots, parts)
 }
 
 pub(crate) fn register(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
@@ -262,7 +319,7 @@ fn reload_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult 
         }
         for instance in stale {
             if let Ok(mut entity) = world.get_entity_mut(instance) {
-                entity.remove::<(WorldAssetRoot, bevy::world_serialization::WorldInstance)>();
+                entity.remove::<(WorldAssetRoot, WorldInstance)>();
                 if let Some(mut data) = entity.get_mut::<AssetInstance>() {
                     data.set_changed();
                 }
@@ -334,5 +391,46 @@ mod tests {
             .filter_map(|mesh| mesh.0.path().map(ToString::to_string))
             .collect();
         assert_eq!(meshes, ["house.gltf#Mesh0/Primitive0"], "{text}");
+    }
+
+    /// Un oggetto messo sotto un modello resta suo figlio dopo salva e ricarica.
+    #[test]
+    fn children_of_an_instance_survive_save_and_load() {
+        let mut app = App::new();
+        app.add_plugins(TransformPlugin);
+        app.register_type::<AssetInstance>().register_type::<Name>();
+        let world = app.world_mut();
+        let table = world.spawn((Name::new("Table"), Transform::default(), AssetInstance { path: "props/table.gltf".into() })).id();
+        world.spawn((Name::new("Lamp"), Transform::default(), ChildOf(table)));
+        let (text, _) = crate::scene::serialize(world).unwrap();
+        crate::scene::replace_scene(world, &text).unwrap();
+        let children: Vec<usize> = world.query_filtered::<&Children, With<AssetInstance>>().iter(world).map(|c| c.len()).collect();
+        assert_eq!(children, [1], "{text}");
+    }
+
+    /// Un glTF del gioco salvato mentre carica si istanzia di nuovo; una scena
+    /// salvata prima, senza percorso, si legge ancora.
+    #[test]
+    fn scenes_created_by_the_game_are_instantiated_again() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default(), TransformPlugin));
+        app.init_asset::<bevy::world_serialization::WorldAsset>().init_resource::<WorldInstanceSpawner>();
+        app.register_type::<ImportedScene>().register_type::<Name>().add_systems(PostUpdate, (mark_imported_scenes, reload_scenes).chain());
+        let root = WorldAssetRoot(app.world().resource::<AssetServer>().load("hero.glb#Scene0"));
+        app.world_mut().spawn((Name::new("Hero"), Transform::default(), root));
+        app.update();
+        let (text, _) = crate::scene::serialize(app.world_mut()).unwrap();
+        crate::scene::replace_scene(app.world_mut(), &text).unwrap();
+        app.update();
+        let paths = |world: &mut World| -> Vec<String> {
+            world.query::<&WorldAssetRoot>().iter(world).filter_map(|root| root.0.path().map(ToString::to_string)).collect()
+        };
+        assert_eq!(paths(app.world_mut()), ["hero.glb#Scene0"], "{text}");
+
+        let old = text.lines().filter(|line| !line.contains("hero.glb")).collect::<Vec<_>>().join("\n");
+        assert!(!old.contains("hero.glb"), "{old}");
+        crate::scene::replace_scene(app.world_mut(), &old).unwrap();
+        app.update();
+        assert!(paths(app.world_mut()).is_empty());
     }
 }
