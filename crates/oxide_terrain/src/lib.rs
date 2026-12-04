@@ -2,10 +2,19 @@
 
 mod collision;
 pub mod core;
+pub mod foliage;
+mod gi;
+pub mod query;
+pub mod remote;
 pub mod render;
 pub mod store;
+pub mod tool;
 
+pub use query::{TerrainPoint, TerrainQuery};
 pub use render::{TerrainChunk, TerrainSystems};
+pub use remote::{TerrainContent, register_methods};
+/// Le richieste di [`TerrainQuery`].
+pub use oxide_protocol::terrain::{TerrainArea, TerrainScatter};
 pub use store::{Terrain, TerrainAsset, Terrains};
 
 use bevy::camera::visibility::VisibilitySystems;
@@ -32,7 +41,9 @@ impl Plugin for OxideTerrainPlugin {
             .add_systems(PostUpdate, store::begin_frame.in_set(TerrainSystems::Begin))
             .init_resource::<collision::TerrainColliders>()
             .add_systems(PostUpdate, collision::update_colliders.in_set(TerrainSystems::Follow))
-            .add_plugins(render::TerrainRenderPlugin);
+            .init_resource::<gi::TerrainProxies>()
+            .add_systems(PostUpdate, gi::update_proxies.after(TerrainSystems::Render))
+            .add_plugins((render::TerrainRenderPlugin, foliage::plugin, tool::plugin));
     }
 }
 

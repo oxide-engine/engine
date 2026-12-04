@@ -347,6 +347,18 @@ impl BrpClient {
         Ok(changed.entities)
     }
 
+    /// Crea un terreno e un'entità che lo mostra.
+    pub fn create_terrain(&self, request: &oxide_protocol::terrain::CreateTerrain) -> Result<(u64, editing::SerializedEntities)> {
+        let reply = self.call(oxide_protocol::terrain::methods::CREATE, Some(serde_json::to_value(request)?))?;
+        let created: editing::EntityId = serde_json::from_value(reply)?;
+        Ok((created.entity, self.serialize_entities(&[created.entity])?))
+    }
+
+    /// Una modifica del terreno; `None` se non ha cambiato niente.
+    pub fn edit_terrain(&self, method: &str, params: Value) -> Result<Option<oxide_protocol::terrain::TerrainEdit>> {
+        Ok(serde_json::from_value(self.call(method, Some(params))?)?)
+    }
+
     pub fn add_default_component(&self, entity: u64, component: &str) -> Result<Value> {
         self.call(
             editing::methods::COMPONENT_ADD_DEFAULT,

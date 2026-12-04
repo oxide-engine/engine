@@ -1,0 +1,229 @@
+//! La control API del terreno (`terrain.*`, `foliage.*`): le stesse operazioni
+//! del pannello Landscape, per la CLI e gli agenti. Ogni modifica entra nella
+//! storia dell'annulla.
+
+use crate::brp::BrpClient;
+use crate::control::{Step, client};
+use crate::panels::Panels;
+use crate::project::ProjectState;
+use crate::session::Session;
+use anyhow::{Context as _, Result, anyhow, bail};
+use gpui::App;
+use oxide_protocol::editor_control::methods;
+use oxide_protocol::terrain::{
+    self, CHUNK_QUADS, CreateTerrain, FoliageType, SetTerrain, StrokeTerrain, TerrainDef, TerrainEdit, TerrainInfo, TerrainLayer, TerrainList, Tool, ToolBrush,
+};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Map, Value, json};
+
+/// `Some` se il metodo è di questo modulo.
+pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Step>> {
+    if !method.starts_with("terrain.") && !method.starts_with("foliage.") {
+        return None;
+    }
+    Some(run(method, params.clone(), cx))
+}
+
+fn run(method: &str, params: Value, cx: &mut App) -> Result<Step> {
+    let client = client(cx)?;
+    Ok(match method {
+        methods::TERRAIN_LIST => ask(move || client.call(terrain::methods::STATE, None)),
+        methods::TERRAIN_SAMPLE => ask(move || client.call(terrain::methods::SAMPLE, Some(params))),
+        methods::TERRAIN_AREA => ask(move || client.call(terrain::methods::AREA, Some(params))),
+        methods::TERRAIN_SCATTER => ask(move || client.call(terrain::methods::SCATTER, Some(params))),
+        methods::TERRAIN_CREATE => {
+            let size = number(&params, "size")?.unwrap_or(512.0) as u32;
+            let chunks = (size / CHUNK_QUADS).max(1);
+            let request = CreateTerrain {
+                asset: text(&params, "asset").unwrap_or_default(),
+                def: Some(TerrainDef { chunks: [chunks; 2], ..Default::default() }),
+                heightmap: text(&params, "heightmap"),
+            };
+            Session::global(cx).update(cx, |session, cx| session.create_terrain(request, cx));
+            Step::Done(json!("creating"))
+        }
+        methods::TERRAIN_SET => change(client, params, |def, patch| merge(def, patch)),
+        methods::TERRAIN_LAYER => change(client, params, |def, patch| {
+            let layer = patch.remove("layer").context("`layer`: name or index, or a new name")?;
+            let i = match layer_index(def, &layer) {
+                Some(i) => i,
+                None => {
+                    let name = layer.as_str().context("there is no such layer")?.to_owned();
+                    if def.layers.len() == terrain::MAX_LAYERS {
+                        bail!("a terrain has at most {} layers", terrain::MAX_LAYERS);
+                    }
+                    def.layers.push(TerrainLayer { name, ..Default::default() });
+                    def.layers.len() - 1
+                }
+            };
+            if patch.remove("remove") == Some(json!(true)) {
+                def.layers.remove(i);
+                return Ok(());
+            }
+            merge(&mut def.layers[i], patch)
+        }),
+        methods::FOLIAGE_SET => {
+            if let Some(mesh) = text(&params, "mesh")
+                && ProjectState::global(cx).read(cx).current.as_ref().is_some_and(|open| open.record(&mesh).is_none())
+            {
+                bail!("{mesh} is not in the project");
+            }
+            change(client, params, |def, patch| {
+                let name = patch.get("name").and_then(Value::as_str).context("`name` required")?.to_owned();
+                let found = def.foliage.iter().position(|kind| kind.name == name);
+                if patch.remove("remove") == Some(json!(true)) {
+                    def.foliage.remove(found.context("there is no such plant")?);
+                    return Ok(());
+                }
+                let i = found.unwrap_or_else(|| {
+                    def.foliage.push(FoliageType::default());
+                    def.foliage.len() - 1
+                });
+                merge(&mut def.foliage[i], patch)
+            })
+        }
+        methods::TERRAIN_IMPORT => {
+            let file = text(&params, "file").context("`file` required")?;
+            edit(move || {
+                let asset = find(&client, &params)?.asset;
+                client.edit_terrain(terrain::methods::IMPORT, json!({ "asset": asset, "file": file }))
+            })
+        }
+        methods::TERRAIN_STROKE | methods::FOLIAGE_PAINT => {
+            let foliage = method == methods::FOLIAGE_PAINT;
+            edit(move || {
+                let info = find(&client, &params)?;
+                let mut brush = brush(&info, &params)?;
+                if foliage {
+                    brush.tool = Tool::Foliage;
+                }
+                let points = serde_json::from_value(params.get("points").cloned().context("`points`: [[x, z], …]")?)?;
+                let seconds = number(&params, "seconds")?.unwrap_or(0.5);
+                client.edit_terrain(terrain::methods::STROKE, serde_json::to_value(StrokeTerrain { asset: info.asset, brush, points, seconds })?)
+            })
+        }
+        // Lo strumento del mouse: lo tiene il pannello Landscape.
+        methods::TERRAIN_TOOL => {
+            if params.get("tool").is_some_and(Value::is_null) {
+                let panel = cx.global::<Panels>().landscape.clone();
+                panel.update(cx, |panel, cx| panel.choose(None, cx));
+                return Ok(Step::Done(json!({ "brush": null })));
+            }
+            Step::Offload {
+                work: Box::new(move || Ok(serde_json::to_value(brush(&find(&client, &params)?, &params)?)?)),
+                after: Some(Box::new(|value, cx| {
+                    let brush = serde_json::from_value(value.clone()).ok();
+                    let panel = cx.global::<Panels>().landscape.clone();
+                    panel.update(cx, |panel, cx| panel.choose(brush, cx));
+                })),
+            }
+        }
+        other => bail!("unknown method {other}"),
+    })
+}
+
+fn text(params: &Value, key: &str) -> Option<String> {
+    params.get(key).and_then(Value::as_str).map(str::to_owned)
+}
+
+fn number(params: &Value, key: &str) -> Result<Option<f32>> {
+    match params.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => value.as_f64().map(|v| Some(v as f32)).ok_or_else(|| anyhow!("`{key}` must be a number")),
+    }
+}
+
+fn ask(work: impl FnOnce() -> Result<Value> + Send + 'static) -> Step {
+    Step::Offload { work: Box::new(work), after: None }
+}
+
+/// Una modifica: il gioco la fa, la storia dell'editor la ricorda.
+fn edit(work: impl FnOnce() -> Result<Option<TerrainEdit>> + Send + 'static) -> Step {
+    Step::Offload {
+        work: Box::new(move || Ok(serde_json::to_value(work()?)?)),
+        after: Some(Box::new(|value, cx| {
+            if let Ok(Some(edit)) = serde_json::from_value::<Option<TerrainEdit>>(value.clone()) {
+                Session::global(cx).update(cx, |session, cx| session.record_terrain(edit, cx));
+            }
+        })),
+    }
+}
+
+/// Cambia la definizione con i campi ricevuti (tutti tranne `terrain`).
+fn change(client: std::sync::Arc<BrpClient>, params: Value, apply: impl FnOnce(&mut TerrainDef, &mut Map<String, Value>) -> Result<()> + Send + 'static) -> Step {
+    edit(move || {
+        let info = find(&client, &params)?;
+        let mut def = info.def.context("the terrain is still loading")?;
+        let mut patch = params.as_object().cloned().unwrap_or_default();
+        patch.remove("terrain");
+        apply(&mut def, &mut patch)?;
+        client.edit_terrain(terrain::methods::SET, serde_json::to_value(SetTerrain { asset: info.asset, def })?)
+    })
+}
+
+/// Il terreno indicato da `terrain` (file o nome), o il primo.
+fn find(client: &BrpClient, params: &Value) -> Result<TerrainInfo> {
+    let list: TerrainList = serde_json::from_value(client.call(terrain::methods::STATE, None)?)?;
+    let wanted = text(params, "terrain");
+    let found = list.terrains.into_iter().find(|info| wanted.as_ref().is_none_or(|wanted| info.asset == *wanted || info.name == *wanted));
+    found.context("there is no such terrain in the level: create it with terrain.create")
+}
+
+/// Cambia i campi indicati; quelli che non esistono sono un errore.
+fn merge<T: Serialize + DeserializeOwned>(value: &mut T, patch: &Map<String, Value>) -> Result<()> {
+    let mut whole = serde_json::to_value(&*value)?;
+    let fields = whole.as_object_mut().context("not an object")?;
+    for (key, new) in patch {
+        match fields.get_mut(key) {
+            Some(old) => *old = new.clone(),
+            None => bail!("unknown field `{key}`; one of {}", fields.keys().cloned().collect::<Vec<_>>().join(", ")),
+        }
+    }
+    *value = serde_json::from_value(whole)?;
+    Ok(())
+}
+
+fn layer_index(def: &TerrainDef, layer: &Value) -> Option<usize> {
+    match layer {
+        Value::Number(i) => i.as_u64().map(|i| i as usize).filter(|i| *i < def.layers.len()),
+        Value::String(name) => def.layers.iter().position(|layer| layer.name == *name),
+        _ => None,
+    }
+}
+
+/// Il pennello descritto dai parametri; il layer si può dire per nome.
+fn brush(info: &TerrainInfo, params: &Value) -> Result<ToolBrush> {
+    let mut brush = ToolBrush::default();
+    let mut patch = params.as_object().cloned().unwrap_or_default();
+    for other in ["terrain", "points", "seconds"] {
+        patch.remove(other);
+    }
+    if let Some(layer) = patch.get_mut("layer") {
+        let def = info.def.as_ref().context("the terrain is still loading")?;
+        *layer = json!(layer_index(def, layer).context("there is no such layer")?);
+    }
+    merge(&mut brush, &patch)?;
+    Ok(brush)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_named_fields_change() {
+        let mut layer = TerrainLayer::default();
+        merge(&mut layer, json!({ "tiling": 8.0, "color": [1.0, 0.0, 0.0] }).as_object().unwrap()).unwrap();
+        assert_eq!((layer.tiling, layer.color), (8.0, [1.0, 0.0, 0.0]));
+        assert!(merge(&mut layer, json!({ "colour": 1 }).as_object().unwrap()).is_err());
+    }
+
+    #[test]
+    fn layers_by_name_or_index() {
+        let def = TerrainDef::default();
+        assert_eq!(layer_index(&def, &json!("Rock")), Some(2));
+        assert_eq!(layer_index(&def, &json!(1)), Some(1));
+        assert_eq!(layer_index(&def, &json!(9)), None);
+    }
+}

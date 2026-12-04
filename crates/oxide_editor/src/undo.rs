@@ -12,6 +12,7 @@
 //! [`UndoLog::remap`], che aggiorna tutti i comandi in memoria.
 
 use oxide_protocol::editing::RootInfo;
+use oxide_protocol::terrain::TerrainEdit;
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -54,12 +55,16 @@ pub enum Command {
     },
     AddComponent { entity: u64, component: String, value: Value },
     RemoveComponent { entity: u64, component: String, value: Value },
+    /// Una pennellata o un'impostazione del terreno: la storia la tiene il
+    /// gioco, qui c'è solo dove andare.
+    Terrain(TerrainEdit),
 }
 
 impl Command {
     pub fn label(&self) -> String {
         match self {
             Self::Write(edit) => edit.label.clone(),
+            Self::Terrain(edit) => edit.label.clone(),
             Self::Batch { label, .. }
             | Self::Spawned { label, .. }
             | Self::Despawned { label, .. }
@@ -96,6 +101,7 @@ impl Command {
         };
         match self {
             Self::Write(edit) => id(&mut edit.entity),
+            Self::Terrain(_) => {}
             Self::Batch { commands, .. } => commands.iter_mut().for_each(|command| command.remap(map)),
             Self::Spawned { group, created, .. } => {
                 group.roots.iter_mut().for_each(root);

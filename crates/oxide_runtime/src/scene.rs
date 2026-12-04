@@ -39,19 +39,29 @@ pub(crate) fn register(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
 
 fn save_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let request: ScenePath = parse_params(params)?;
+    #[cfg(feature = "terrain")]
+    oxide_terrain::remote::save(world).map_err(internal_error)?;
     let saved = save(world, Path::new(&request.path)).map_err(|err| internal_error(format!("{err:#}")))?;
     serde_json::to_value(saved).map_err(|err| internal_error(err.to_string()))
 }
 
 fn load_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let request: ScenePath = parse_params(params)?;
+    forget_terrains(world);
     let loaded = load(world, Path::new(&request.path)).map_err(|err| internal_error(format!("{err:#}")))?;
     serde_json::to_value(loaded).map_err(|err| internal_error(err.to_string()))
 }
 
 fn new_method(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
+    forget_terrains(world);
     let entities = new_scene(world);
     serde_json::to_value(SceneLoaded { entities }).map_err(|err| internal_error(err.to_string()))
+}
+
+/// Le modifiche non salvate ai terreni vanno con il livello che si chiude.
+fn forget_terrains(_world: &mut World) {
+    #[cfg(feature = "terrain")]
+    oxide_terrain::remote::forget(_world);
 }
 
 /// Al posto della scena corrente, una luce e una camera. Restituisce il numero

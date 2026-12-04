@@ -17,6 +17,7 @@ pub mod audio_mixer;
 pub mod content_browser;
 pub mod details;
 pub mod import_settings;
+pub mod landscape;
 pub mod lights;
 mod log_map;
 pub mod outliner;
@@ -31,6 +32,7 @@ pub use audio_mixer::AudioMixerPanel;
 pub use content_browser::ContentBrowserPanel;
 pub use details::DetailsPanel;
 pub use import_settings::ImportSettingsPanel;
+pub use landscape::LandscapePanel;
 pub use lights::LightsPanel;
 pub use particles::ParticlesPanel;
 pub use profiler::ProfilerPanel;
@@ -53,10 +55,11 @@ pub enum PanelKind {
     Particles,
     Profiler,
     Animation,
+    Landscape,
 }
 
 impl PanelKind {
-    pub const ALL: [PanelKind; 12] = [
+    pub const ALL: [PanelKind; 13] = [
         Self::Viewport,
         Self::Outliner,
         Self::Details,
@@ -69,6 +72,7 @@ impl PanelKind {
         Self::Particles,
         Self::Profiler,
         Self::Animation,
+        Self::Landscape,
     ];
 
     /// Nome nel layout salvato. Una volta scelto non si cambia.
@@ -86,6 +90,7 @@ impl PanelKind {
             Self::Particles => "oxide.particles",
             Self::Profiler => "oxide.profiler",
             Self::Animation => "oxide.animation",
+            Self::Landscape => "oxide.landscape",
         }
     }
 
@@ -103,6 +108,7 @@ impl PanelKind {
             Self::Particles => "Particles",
             Self::Profiler => "Profiler",
             Self::Animation => "Animation",
+            Self::Landscape => "Landscape",
         }
     }
 
@@ -121,6 +127,7 @@ impl PanelKind {
             Self::Particles => "particles",
             Self::Profiler => "profiler",
             Self::Animation => "animation",
+            Self::Landscape => "terrain",
         }
     }
 
@@ -143,6 +150,7 @@ pub struct Panels {
     pub particles: Entity<ParticlesPanel>,
     pub profiler: Entity<ProfilerPanel>,
     pub animation: Entity<AnimationPanel>,
+    pub landscape: Entity<LandscapePanel>,
 }
 
 impl Global for Panels {}
@@ -162,6 +170,7 @@ impl Panels {
             particles: cx.new(ParticlesPanel::new),
             profiler: cx.new(ProfilerPanel::new),
             animation: cx.new(AnimationPanel::new),
+            landscape: cx.new(LandscapePanel::new),
         };
         cx.set_global(panels);
         cx.set_global(PanelBounds::default());
@@ -189,6 +198,7 @@ impl Panels {
             PanelKind::Particles => panel_handle(panels.particles.clone()),
             PanelKind::Profiler => panel_handle(panels.profiler.clone()),
             PanelKind::Animation => panel_handle(panels.animation.clone()),
+            PanelKind::Landscape => panel_handle(panels.landscape.clone()),
         }
     }
 
@@ -207,6 +217,7 @@ impl Panels {
             PanelKind::Particles => panels.particles.entity_id(),
             PanelKind::Profiler => panels.profiler.entity_id(),
             PanelKind::Animation => panels.animation.entity_id(),
+            PanelKind::Landscape => panels.landscape.entity_id(),
         };
         PanelId::from(entity_id)
     }
@@ -265,6 +276,10 @@ impl Panels {
             }
             PanelKind::Animation => {
                 let panel = panels.animation.clone();
+                area.remove_panel(panel, window, cx)
+            }
+            PanelKind::Landscape => {
+                let panel = panels.landscape.clone();
                 area.remove_panel(panel, window, cx)
             }
         }

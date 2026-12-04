@@ -752,7 +752,7 @@ mod tests {
 
     fn chunk(x: f32, bump: f32) -> NavShape {
         let samples = UVec2::splat(17);
-        let heights = (0..17 * 17).map(|i| if i == 8 * 17 + 8 { bump } else { (i % 17) as f32 * 0.05 }).collect();
+        let heights = (0..17 * 17).map(|i| if i == 8 * 17 + 8 { bump } else { ((i % 17) as f32 - 8.0).abs() * 0.05 }).collect();
         let field = Arc::new(Heightfield { samples, heights, extent: Vec2::splat(16.0) });
         NavShape::heightfield(field, Affine3A::from_translation(Vec3::new(x, 0.0, 0.0))).unwrap()
     }

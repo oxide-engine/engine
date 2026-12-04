@@ -47,6 +47,14 @@ pub enum AssetKind {
     /// Istanza di materiale (`.oxmatinst`, RON): un genitore più i parametri
     /// che cambiano.
     MaterialInstance,
+    /// Terreno (`.oxterrain`, RON): dimensioni, layer e vegetazione. Altezze e
+    /// pesi stanno nel file accanto (`.oxterraindata`), che non è un asset a sé.
+    Terrain,
+}
+
+/// Il file che accompagna sempre un asset (i dati di un terreno), se quel tipo ne ha uno.
+pub fn companion(path: &str) -> Option<String> {
+    (AssetKind::from_path(path) == Some(AssetKind::Terrain)).then(|| format!("{path}data"))
 }
 
 impl AssetKind {
@@ -73,6 +81,7 @@ impl AssetKind {
             "oxloc" => Self::Locale,
             "ttf" | "otf" => Self::Font,
             "oxanim" => Self::AnimGraph,
+            "oxterrain" => Self::Terrain,
             _ => return None,
         })
     }

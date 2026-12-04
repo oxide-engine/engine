@@ -27,7 +27,7 @@ pub mod project;
 
 pub use db::{AssetDatabase, AssetRecord, ScanReport};
 pub use guid::AssetGuid;
-pub use kind::AssetKind;
+pub use kind::{AssetKind, companion};
 pub use manifest::{Manifest, ManifestEntry};
 pub use meta::{AssetMeta, GltfSettings, TextureRole, TextureSettings};
 pub use project::{BuildConfiguration, Project, ProjectConfig};

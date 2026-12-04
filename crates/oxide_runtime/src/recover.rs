@@ -27,11 +27,15 @@ pub(crate) fn register(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
 
 fn copy_method(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
     let (data, _) = scene::serialize(world).map_err(internal_error)?;
+    #[cfg(feature = "terrain")]
+    oxide_terrain::remote::keep_copy(world, false);
     serde_json::to_value(SceneCopy { data }).map_err(|err| internal_error(err.to_string()))
 }
 
 fn recover_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let request: SceneCopy = parse_params(params)?;
+    #[cfg(feature = "terrain")]
+    oxide_terrain::remote::recover(world);
     let map = recover(world, &request.data).map_err(internal_error)?;
     info!("scene recovered ({} entities)", map.len());
     let entities = map.into_iter().map(|(old, new)| (old.to_bits(), new.to_bits())).collect();

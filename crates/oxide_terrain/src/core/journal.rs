@@ -251,8 +251,8 @@ mod tests {
         Content { def, data: Arc::new(data) }
     }
 
-    fn edit(data: &mut Content, tile: UVec2, value: u16) -> Edit {
-        let before = read_tile(&data.data.heights, data.data.size, tile);
+    fn edit(content: &mut Content, tile: UVec2, value: u16) -> Edit {
+        let before = read_tile(&content.data.heights, content.data.size, tile);
         let after = vec![value; before.len()];
         let edit = Edit { heights: vec![Tile { tile, before, after }], ..Default::default() };
         edit.redo(content);

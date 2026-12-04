@@ -189,6 +189,43 @@ impl Compiled {
     }
 }
 
+impl Compiled {
+    /// Le funzioni del grafo come layer di un materiale che ne mescola diversi
+    /// (il terreno): ogni nome prende il prefisso `prefix`, i parametri si
+    /// leggono da `params` (un'espressione di tipo `OxParams`), le texture dalle
+    /// variabili `textures` (una per slot). [`layer_types`] va incluso una volta.
+    pub fn layer_wgsl(&self, prefix: &str, params: &str, textures: &[String]) -> String {
+        let body = self.body.strip_prefix(BODY_HEADER).unwrap_or(&self.body);
+        let mut out = String::with_capacity(body.len() + body.len() / 8);
+        let mut rest = body;
+        while let Some(at) = rest.find("oxmat") {
+            let boundary = !rest[..at].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_');
+            out.push_str(&rest[..at]);
+            let end = rest[at..].find(|c: char| !c.is_ascii_alphanumeric() && c != '_').map_or(rest.len(), |n| at + n);
+            let name = &rest[at..end];
+            let texture = name.strip_prefix("oxmat_tex").and_then(|n| n.parse::<usize>().ok()).and_then(|n| textures.get(n));
+            match (boundary, texture) {
+                (true, Some(texture)) => out.push_str(texture),
+                (true, None) if name == "oxmat" => out.push_str(params),
+                (true, None) if name.starts_with("oxmat_sampler_") => out.push_str(name),
+                (true, None) => {
+                    out.push_str(prefix);
+                    out.push_str(name);
+                }
+                (false, _) => out.push_str(name),
+            }
+            rest = &rest[end..];
+        }
+        out.push_str(rest);
+        out
+    }
+}
+
+/// I tipi usati da [`Compiled::layer_wgsl`], senza i binding.
+pub fn layer_types() -> &'static str {
+    BODY_HEADER.split("@group").next().unwrap_or_default()
+}
+
 /// Il risultato della validazione: i problemi e il tipo dei pin d'uscita.
 #[derive(Clone, Debug, Default)]
 pub struct Validation {

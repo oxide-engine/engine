@@ -52,6 +52,8 @@ pub fn start(world: &mut World) -> Result<(), String> {
         return Err("already playing".to_owned());
     }
     let snapshot = snapshot(world);
+    #[cfg(feature = "terrain")]
+    oxide_terrain::remote::play_started(world);
     let selection = world.resource::<EditorState>().selection.clone();
     world.insert_resource(PlaySnapshot(snapshot, selection));
     let mut state = world.resource_mut::<EditorState>();
@@ -70,6 +72,8 @@ pub fn stop(world: &mut World) -> Result<SceneRecovered, String> {
     };
     world.resource_mut::<Time<Virtual>>().pause();
     let (restored, entities) = restore(world, snapshot)?;
+    #[cfg(feature = "terrain")]
+    oxide_terrain::remote::play_stopped(world);
     if let Some(mut state) = world.get_resource_mut::<EditorState>() {
         state.playing = false;
         state.play_revision += 1;

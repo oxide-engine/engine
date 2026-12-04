@@ -21,6 +21,7 @@ mod control;
 mod control_assets;
 mod control_profiler;
 mod control_material;
+mod control_terrain;
 mod control_ui;
 mod create_asset;
 mod game_process;

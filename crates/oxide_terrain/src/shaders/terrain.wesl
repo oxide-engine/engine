@@ -17,6 +17,7 @@ import bevy_pbr::render::{
     view_transformations::position_world_to_clip,
     pbr_fragment::pbr_input_from_standard_material,
 };
+import bevy_render::globals::Globals;
 
 @if(PREPASS_PIPELINE)
 import bevy_pbr::{
@@ -25,20 +26,25 @@ import bevy_pbr::{
     render::pbr_prepass_functions,
 };
 @else
-import bevy_pbr::render::forward_io::{VertexOutput, FragmentOutput};
+import bevy_pbr::render::{
+    forward_io::{VertexOutput, FragmentOutput},
+    mesh_view_bindings::globals,
+};
 
 struct Layer {
     // rgb: colore, a: rugosità.
     color: vec4<f32>,
     // Ripetizioni al metro, forza della normale, metallo, flag.
     params: vec4<f32>,
+    // Texture di colore, normale e superficie (NO_TEXTURE: nessuna).
+    textures: vec4<u32>,
 }
 
-const LAYER_NORMAL: u32 = 1u;
-const LAYER_SURFACE: u32 = 2u;
-const LAYER_PACKED: u32 = 4u;
-const LAYER_TRIPLANAR: u32 = 8u;
-const LAYER_ALBEDO: u32 = 16u;
+const LAYER_PACKED: u32 = 1u;
+const LAYER_TRIPLANAR: u32 = 2u;
+// Lo disegna un materiale a grafo.
+const LAYER_GRAPH: u32 = 4u;
+const NO_TEXTURE: u32 = 255u;
 
 struct TerrainUniform {
     // Campioni per lato.
@@ -60,39 +66,61 @@ struct TerrainUniform {
 @group(constants::MATERIAL_BIND_GROUP) @binding(104) var weights_a: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(105) var weights_b: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(106) var layer_sampler: sampler;
-@group(constants::MATERIAL_BIND_GROUP) @binding(110) var albedo_0: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(111) var albedo_1: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(112) var albedo_2: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(113) var albedo_3: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(114) var albedo_4: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(115) var albedo_5: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(116) var albedo_6: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(117) var albedo_7: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(118) var normal_0: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(119) var normal_1: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(120) var normal_2: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(121) var normal_3: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(122) var normal_4: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(123) var normal_5: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(124) var normal_6: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(125) var normal_7: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(126) var surface_0: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(127) var surface_1: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(128) var surface_2: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(129) var surface_3: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(130) var surface_4: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(131) var surface_5: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(132) var surface_6: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(133) var surface_7: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(108) var clamp_sampler: sampler;
+// Le texture di tutti i layer.
+@group(constants::MATERIAL_BIND_GROUP) @binding(110) var layer_0: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(111) var layer_1: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(112) var layer_2: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(113) var layer_3: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(114) var layer_4: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(115) var layer_5: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(116) var layer_6: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(117) var layer_7: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(118) var layer_8: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(119) var layer_9: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(120) var layer_10: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(121) var layer_11: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(122) var layer_12: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(123) var layer_13: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(124) var layer_14: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(125) var layer_15: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(126) var layer_16: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(127) var layer_17: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(128) var layer_18: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(129) var layer_19: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(130) var layer_20: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(131) var layer_21: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(132) var layer_22: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(133) var layer_23: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(134) var layer_24: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(135) var layer_25: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(136) var layer_26: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(137) var layer_27: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(138) var layer_28: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(139) var layer_29: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(140) var layer_30: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(141) var layer_31: texture_2d<f32>;
+
+// Nel layout di vista del prepass `globals` sta in binding 1.
+@if(PREPASS_PIPELINE)
+@group(0) @binding(1) var<uniform> prepass_globals: Globals;
+
+fn terrain_time() -> f32 {
+@if(PREPASS_PIPELINE)
+    return prepass_globals.time;
+@if(!PREPASS_PIPELINE)
+    return globals.time;
+}
 
 // ---------------------------------------------------------------------------
 // Vertici
 
 const CHUNK_QUADS: u32 = 64u;
 
-// Coordinata lungo un bordo, agganciata al vicino se è più grezzo.
+// Coordinata lungo un bordo, agganciata al vicino se è più grezzo, verso l'angolo più vicino.
 fn snap(value: u32, lod: u32, neighbor: u32) -> u32 {
-    return select(value, (value >> neighbor) << neighbor, neighbor > lod);
+    let up = select(0u, (1u << neighbor) - 1u, value > CHUNK_QUADS / 2u);
+    return select(value, ((value + up) >> neighbor) << neighbor, neighbor > lod);
 }
 
 // `tag`: chunk x e y (6 bit ciascuno), livello del chunk e dei vicini a -X,
@@ -168,54 +196,61 @@ struct Surface {
     roughness: f32,
     metallic: f32,
     occlusion: f32,
+    emissive: vec3<f32>,
 }
 
-fn sample_albedo(layer: u32, p: Projection) -> vec3<f32> {
-    switch layer {
-        case 0u: { return textureSampleGrad(albedo_0, layer_sampler, p.uv, p.ddx, p.ddy).rgb; }
-        case 1u: { return textureSampleGrad(albedo_1, layer_sampler, p.uv, p.ddx, p.ddy).rgb; }
-        case 2u: { return textureSampleGrad(albedo_2, layer_sampler, p.uv, p.ddx, p.ddy).rgb; }
-        case 3u: { return textureSampleGrad(albedo_3, layer_sampler, p.uv, p.ddx, p.ddy).rgb; }
-        case 4u: { return textureSampleGrad(albedo_4, layer_sampler, p.uv, p.ddx, p.ddy).rgb; }
-        case 5u: { return textureSampleGrad(albedo_5, layer_sampler, p.uv, p.ddx, p.ddy).rgb; }
-        case 6u: { return textureSampleGrad(albedo_6, layer_sampler, p.uv, p.ddx, p.ddy).rgb; }
-        default: { return textureSampleGrad(albedo_7, layer_sampler, p.uv, p.ddx, p.ddy).rgb; }
+fn sample_layer(slot: u32, p: Projection) -> vec4<f32> {
+    switch slot {
+        case 0u: { return textureSampleGrad(layer_0, layer_sampler, p.uv, p.ddx, p.ddy); }
+        case 1u: { return textureSampleGrad(layer_1, layer_sampler, p.uv, p.ddx, p.ddy); }
+        case 2u: { return textureSampleGrad(layer_2, layer_sampler, p.uv, p.ddx, p.ddy); }
+        case 3u: { return textureSampleGrad(layer_3, layer_sampler, p.uv, p.ddx, p.ddy); }
+        case 4u: { return textureSampleGrad(layer_4, layer_sampler, p.uv, p.ddx, p.ddy); }
+        case 5u: { return textureSampleGrad(layer_5, layer_sampler, p.uv, p.ddx, p.ddy); }
+        case 6u: { return textureSampleGrad(layer_6, layer_sampler, p.uv, p.ddx, p.ddy); }
+        case 7u: { return textureSampleGrad(layer_7, layer_sampler, p.uv, p.ddx, p.ddy); }
+        case 8u: { return textureSampleGrad(layer_8, layer_sampler, p.uv, p.ddx, p.ddy); }
+        case 9u: { return textureSampleGrad(layer_9, layer_sampler, p.uv, p.ddx, p.ddy); }
+        case 10u: { return textureSampleGrad(layer_10, layer_sampler, p.uv, p.ddx, p.ddy); }
+        case 11u: { return textureSampleGrad(layer_11, layer_sampler, p.uv, p.ddx, p.ddy); }
+        case 12u: { return textureSampleGrad(layer_12, layer_sampler, p.uv, p.ddx, p.ddy); }
+        case 13u: { return textureSampleGrad(layer_13, layer_sampler, p.uv, p.ddx, p.ddy); }
+        case 14u: { return textureSampleGrad(layer_14, layer_sampler, p.uv, p.ddx, p.ddy); }
+        case 15u: { return textureSampleGrad(layer_15, layer_sampler, p.uv, p.ddx, p.ddy); }
+        case 16u: { return textureSampleGrad(layer_16, layer_sampler, p.uv, p.ddx, p.ddy); }
+        case 17u: { return textureSampleGrad(layer_17, layer_sampler, p.uv, p.ddx, p.ddy); }
+        case 18u: { return textureSampleGrad(layer_18, layer_sampler, p.uv, p.ddx, p.ddy); }
+        case 19u: { return textureSampleGrad(layer_19, layer_sampler, p.uv, p.ddx, p.ddy); }
+        case 20u: { return textureSampleGrad(layer_20, layer_sampler, p.uv, p.ddx, p.ddy); }
+        case 21u: { return textureSampleGrad(layer_21, layer_sampler, p.uv, p.ddx, p.ddy); }
+        case 22u: { return textureSampleGrad(layer_22, layer_sampler, p.uv, p.ddx, p.ddy); }
+        case 23u: { return textureSampleGrad(layer_23, layer_sampler, p.uv, p.ddx, p.ddy); }
+        case 24u: { return textureSampleGrad(layer_24, layer_sampler, p.uv, p.ddx, p.ddy); }
+        case 25u: { return textureSampleGrad(layer_25, layer_sampler, p.uv, p.ddx, p.ddy); }
+        case 26u: { return textureSampleGrad(layer_26, layer_sampler, p.uv, p.ddx, p.ddy); }
+        case 27u: { return textureSampleGrad(layer_27, layer_sampler, p.uv, p.ddx, p.ddy); }
+        case 28u: { return textureSampleGrad(layer_28, layer_sampler, p.uv, p.ddx, p.ddy); }
+        case 29u: { return textureSampleGrad(layer_29, layer_sampler, p.uv, p.ddx, p.ddy); }
+        case 30u: { return textureSampleGrad(layer_30, layer_sampler, p.uv, p.ddx, p.ddy); }
+        default: { return textureSampleGrad(layer_31, layer_sampler, p.uv, p.ddx, p.ddy); }
     }
 }
 
 // La normal map può avere solo due canali (BC5): il terzo si ricava.
-fn sample_normal(layer: u32, p: Projection, strength: f32) -> vec3<f32> {
-    var raw: vec2<f32>;
-    switch layer {
-        case 0u: { raw = textureSampleGrad(normal_0, layer_sampler, p.uv, p.ddx, p.ddy).rg; }
-        case 1u: { raw = textureSampleGrad(normal_1, layer_sampler, p.uv, p.ddx, p.ddy).rg; }
-        case 2u: { raw = textureSampleGrad(normal_2, layer_sampler, p.uv, p.ddx, p.ddy).rg; }
-        case 3u: { raw = textureSampleGrad(normal_3, layer_sampler, p.uv, p.ddx, p.ddy).rg; }
-        case 4u: { raw = textureSampleGrad(normal_4, layer_sampler, p.uv, p.ddx, p.ddy).rg; }
-        case 5u: { raw = textureSampleGrad(normal_5, layer_sampler, p.uv, p.ddx, p.ddy).rg; }
-        case 6u: { raw = textureSampleGrad(normal_6, layer_sampler, p.uv, p.ddx, p.ddy).rg; }
-        default: { raw = textureSampleGrad(normal_7, layer_sampler, p.uv, p.ddx, p.ddy).rg; }
-    }
-    let xy = (raw * 2.0 - 1.0) * strength;
+fn unpack_normal(texel: vec4<f32>, strength: f32) -> vec3<f32> {
+    let xy = (texel.rg * 2.0 - 1.0) * strength;
     return vec3<f32>(xy, sqrt(max(1.0 - dot(xy, xy), 0.01)));
 }
 
-fn sample_surface(layer: u32, p: Projection) -> vec3<f32> {
-    switch layer {
-        case 0u: { return textureSampleGrad(surface_0, layer_sampler, p.uv, p.ddx, p.ddy).rgb; }
-        case 1u: { return textureSampleGrad(surface_1, layer_sampler, p.uv, p.ddx, p.ddy).rgb; }
-        case 2u: { return textureSampleGrad(surface_2, layer_sampler, p.uv, p.ddx, p.ddy).rgb; }
-        case 3u: { return textureSampleGrad(surface_3, layer_sampler, p.uv, p.ddx, p.ddy).rgb; }
-        case 4u: { return textureSampleGrad(surface_4, layer_sampler, p.uv, p.ddx, p.ddy).rgb; }
-        case 5u: { return textureSampleGrad(surface_5, layer_sampler, p.uv, p.ddx, p.ddy).rgb; }
-        case 6u: { return textureSampleGrad(surface_6, layer_sampler, p.uv, p.ddx, p.ddy).rgb; }
-        default: { return textureSampleGrad(surface_7, layer_sampler, p.uv, p.ddx, p.ddy).rgb; }
-    }
+//<graph
+fn graph_surface(layer: u32, axis: u32, p: Projection, position: vec3<f32>, normal: vec3<f32>, pixel: vec4<f32>) -> Surface {
+    return Surface(vec3<f32>(0.0), normal, 1.0, 0.0, 1.0, vec3<f32>(0.0));
 }
+//graph>
 
 // Un layer visto da una proiezione, con la normale già nello spazio del mondo.
 // `axis`: 0 da destra, 1 dall'alto, 2 di fronte.
-fn project(layer: u32, axis: u32, position: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, normal: vec3<f32>) -> Surface {
+fn project(layer: u32, axis: u32, position: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, normal: vec3<f32>, pixel: vec4<f32>) -> Surface {
     let data = terrain.layers[layer];
     let flags = u32(data.params.w);
     let scale = data.params.x;
@@ -230,16 +265,20 @@ fn project(layer: u32, axis: u32, position: vec3<f32>, dx: vec3<f32>, dy: vec3<f
         let up = vec2<f32>(scale, -scale);
         p = Projection(position.xy * up, dx.xy * up, dy.xy * up);
     }
+    if (flags & LAYER_GRAPH) != 0u {
+        return graph_surface(layer, axis, p, position, normal, pixel);
+    }
     var out: Surface;
+    out.emissive = vec3<f32>(0.0);
     out.albedo = data.color.rgb;
-    if (flags & LAYER_ALBEDO) != 0u {
-        out.albedo *= sample_albedo(layer, p);
+    if data.textures.x != NO_TEXTURE {
+        out.albedo *= sample_layer(data.textures.x, p).rgb;
     }
     out.roughness = data.color.a;
     out.metallic = data.params.z;
     out.occlusion = 1.0;
-    if (flags & LAYER_SURFACE) != 0u {
-        let texel = sample_surface(layer, p);
+    if data.textures.z != NO_TEXTURE {
+        let texel = sample_layer(data.textures.z, p);
         out.roughness *= texel.g;
         if (flags & LAYER_PACKED) != 0u {
             out.occlusion = texel.r;
@@ -247,10 +286,10 @@ fn project(layer: u32, axis: u32, position: vec3<f32>, dx: vec3<f32>, dy: vec3<f
         }
     }
     out.normal = normal;
-    if (flags & LAYER_NORMAL) != 0u {
+    if data.textures.y != NO_TEXTURE {
         // Whiteout: i dettagli si sommano alla pendenza del terreno. Il verde
         // della normal map punta verso l'alto dell'immagine, cioè contro la V.
-        let t = sample_normal(layer, p, data.params.y);
+        let t = unpack_normal(sample_layer(data.textures.y, p), data.params.y);
         if axis == 1u {
             out.normal = normalize(vec3<f32>(normal.x + t.x * normal.y, normal.y * t.z, normal.z - t.y * normal.y));
         } else if axis == 0u {
@@ -268,6 +307,7 @@ fn add(sum: ptr<function, Surface>, s: Surface, weight: f32) {
     (*sum).roughness += s.roughness * weight;
     (*sum).metallic += s.metallic * weight;
     (*sum).occlusion += s.occlusion * weight;
+    (*sum).emissive += s.emissive * weight;
 }
 
 // La normale del terreno dalla heightmap piena: non cambia con il livello di dettaglio.
@@ -276,7 +316,7 @@ fn terrain_normal(uv: vec2<f32>, instance_index: u32) -> vec3<f32> {
     return normalize(mesh_functions::mesh_normal_local_to_world(vec3<f32>(-slope.x, 1.0, -slope.y), instance_index));
 }
 
-fn terrain_surface(uv: vec2<f32>, position: vec3<f32>, normal: vec3<f32>) -> Surface {
+fn terrain_surface(uv: vec2<f32>, position: vec3<f32>, normal: vec3<f32>, pixel: vec4<f32>) -> Surface {
     let a = textureSample(weights_a, data_sampler, uv);
     let b = textureSample(weights_b, data_sampler, uv);
     let dx = dpdx(position);
@@ -285,7 +325,7 @@ fn terrain_surface(uv: vec2<f32>, position: vec3<f32>, normal: vec3<f32>) -> Sur
     var blend = pow(abs(normal), vec3<f32>(6.0));
     blend /= blend.x + blend.y + blend.z;
 
-    var sum = Surface(vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0, 0.0);
+    var sum = Surface(vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0, 0.0, vec3<f32>(0.0));
     var total = 0.0;
     for (var layer = 0u; layer < terrain.layer_count; layer++) {
         var weight: f32;
@@ -300,12 +340,12 @@ fn terrain_surface(uv: vec2<f32>, position: vec3<f32>, normal: vec3<f32>) -> Sur
         }
         total += weight;
         if (u32(terrain.layers[layer].params.w) & LAYER_TRIPLANAR) == 0u {
-            add(&sum, project(layer, 1u, position, dx, dy, normal), weight);
+            add(&sum, project(layer, 1u, position, dx, dy, normal, pixel), weight);
             continue;
         }
         for (var axis = 0u; axis < 3u; axis++) {
             if blend[axis] > 0.01 {
-                add(&sum, project(layer, axis, position, dx, dy, normal), weight * blend[axis]);
+                add(&sum, project(layer, axis, position, dx, dy, normal, pixel), weight * blend[axis]);
             }
         }
     }
@@ -316,6 +356,7 @@ fn terrain_surface(uv: vec2<f32>, position: vec3<f32>, normal: vec3<f32>) -> Sur
     out.roughness = sum.roughness * scale;
     out.metallic = sum.metallic * scale;
     out.occlusion = sum.occlusion * scale;
+    out.emissive = sum.emissive * scale;
     return out;
 }
 
@@ -325,10 +366,11 @@ fn terrain_surface(uv: vec2<f32>, position: vec3<f32>, normal: vec3<f32>) -> Sur
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(in, is_front);
     let normal = terrain_normal(in.uv, in.instance_index);
-    let surface = terrain_surface(in.uv, in.world_position.xyz, normal);
+    let surface = terrain_surface(in.uv, in.world_position.xyz, normal, in.position);
     pbr_input.material.base_color = vec4<f32>(surface.albedo, 1.0);
     pbr_input.material.metallic = saturate(surface.metallic);
     pbr_input.material.perceptual_roughness = clamp(surface.roughness, 0.045, 1.0);
+    pbr_input.material.emissive = vec4<f32>(surface.emissive, pbr_input.material.emissive.a);
     pbr_input.diffuse_occlusion = pbr_input.diffuse_occlusion * surface.occlusion;
     pbr_input.world_normal = normal;
     pbr_input.N = surface.normal;
@@ -355,7 +397,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     out.frag_depth = in.unclipped_depth;
 @if(NORMAL_PREPASS) {
     let normal = terrain_normal(in.uv, in.instance_index);
-    out.normal = vec4<f32>(terrain_surface(in.uv, in.world_position.xyz, normal).normal * 0.5 + vec3<f32>(0.5), 1.0);
+    out.normal = vec4<f32>(terrain_surface(in.uv, in.world_position.xyz, normal, in.position).normal * 0.5 + vec3<f32>(0.5), 1.0);
 }
 @if(MOTION_VECTOR_PREPASS)
     out.motion_vector = pbr_prepass_functions::calculate_motion_vector(in.world_position, in.previous_world_position);

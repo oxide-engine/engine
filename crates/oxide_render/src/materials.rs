@@ -70,7 +70,8 @@ pub struct OxideShaderKey {
 /// Gli shader dei materiali custom, per indice (l'indice 0 non si usa).
 static SHADERS: std::sync::RwLock<Vec<Handle<Shader>>> = std::sync::RwLock::new(Vec::new());
 
-pub(crate) fn shader_index(shader: &Handle<Shader>) -> u32 {
+/// Il numero di uno shader per la chiave di una pipeline (0 è libero).
+pub fn shader_index(shader: &Handle<Shader>) -> u32 {
     let mut shaders = SHADERS.write().unwrap_or_else(|e| e.into_inner());
     match shaders.iter().position(|s| s == shader) {
         Some(index) => index as u32 + 1,
@@ -102,7 +103,7 @@ const RELOAD_MARGIN: Duration = Duration::from_secs(1);
 /// questo tempo è un errore.
 const IMPORT_TIMEOUT: Duration = Duration::from_secs(15);
 
-pub(crate) fn shader_by_index(index: u32) -> Option<Handle<Shader>> {
+pub fn shader_by_index(index: u32) -> Option<Handle<Shader>> {
     let shaders = SHADERS.read().unwrap_or_else(|e| e.into_inner());
     index.checked_sub(1).and_then(|i| shaders.get(i as usize).cloned())
 }

@@ -423,6 +423,7 @@ fn preview<T: 'static>(path: &str, cx: &mut Context<T>) -> AnyElement {
         | AssetKind::Effect
         | AssetKind::AudioMixer
         | AssetKind::Scene
+        | AssetKind::Terrain
         | AssetKind::Ui
         | AssetKind::UiTheme
         | AssetKind::Locale
