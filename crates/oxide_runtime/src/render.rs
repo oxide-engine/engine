@@ -8,7 +8,7 @@ use oxide_protocol::editing::ViewMode;
 use oxide_protocol::visualization::methods;
 use oxide_remote::EditorOnly;
 use oxide_remote::OxideRemotePlugin;
-use oxide_remote::editor::EditorState;
+use oxide_remote::editor::{EditorCamera, EditorState};
 use oxide_render::material_graph::preview::PreviewCamera;
 use oxide_render::patina::Patina;
 use oxide_render::patina::surface_cache::PatinaInternal;
@@ -19,6 +19,7 @@ use oxide_render::probes::{BakeProbe, LastProbeBake, ReflectionProbe};
 use oxide_render::settings::{RenderInternal, RenderSettings};
 use oxide_render::vfx::{EffectDef, EffectSources, ParticleEffect, ParticleEffectAsset, RestartEffect};
 use bevy::light::FogVolume;
+use oxide_render::view_style::ViewStyle;
 use oxide_render::visualize::{ActiveVisualization, VisualizationRegistry};
 use serde_json::Value;
 
@@ -54,9 +55,9 @@ fn vfx_restart_method(In(params): In<Option<Value>>, mut commands: Commands, eff
         entity: u64,
     }
     let request: Restart = parse_params(params)?;
-    let entity = Entity::try_from_bits(request.entity).ok_or_else(|| invalid_params("entità non valida"))?;
+    let entity = Entity::try_from_bits(request.entity).ok_or_else(|| invalid_params("invalid entity"))?;
     if !effects.contains(entity) {
-        return Err(invalid_params("l'entità non ha un ParticleEffect"));
+        return Err(invalid_params("the entity has no ParticleEffect"));
     }
     commands.entity(entity).insert(RestartEffect);
     Ok(Value::Null)
@@ -70,12 +71,12 @@ fn vfx_save_method(
     assets: Option<Res<crate::assets::ProjectAssets>>,
 ) -> BrpResult {
     let request: oxide_protocol::vfx::SaveEffect = parse_params(params)?;
-    let entity = Entity::try_from_bits(request.entity).ok_or_else(|| invalid_params("entità non valida"))?;
-    let (name, mut effect) = effects.get_mut(entity).map_err(|_| invalid_params("l'entità non ha un ParticleEffect"))?;
+    let entity = Entity::try_from_bits(request.entity).ok_or_else(|| invalid_params("invalid entity"))?;
+    let (name, mut effect) = effects.get_mut(entity).map_err(|_| invalid_params("the entity has no ParticleEffect"))?;
     let content = assets
         .as_ref()
         .and_then(|a| a.content_dir())
-        .ok_or_else(|| invalid_params("nessun progetto aperto: il Content non è scrivibile"))?;
+        .ok_or_else(|| invalid_params("no project open: the Content cannot be written"))?;
     let path = match request.path {
         Some(path) => path.trim().replace('\\', "/").trim_start_matches('/').to_owned(),
         None => {
@@ -89,10 +90,10 @@ fn vfx_save_method(
         }
     };
     if !path.ends_with(".oxfx") {
-        return Err(invalid_params("il file di un effetto finisce in .oxfx"));
+        return Err(invalid_params("an effect file must end in .oxfx"));
     }
     if path.split('/').any(|part| part.is_empty() || part == "." || part == ".." || part.contains(':')) {
-        return Err(invalid_params("il percorso deve restare dentro il Content"));
+        return Err(invalid_params("the path must stay inside the Content"));
     }
     let file = path.split('/').fold(content.to_path_buf(), |file, part| file.join(part));
     write_effect(&file, &effect.definition).map_err(|err| BrpError::internal(format!("{}: {err}", file.display())))?;
@@ -126,14 +127,14 @@ fn write_back_effects(
         }
         let file = content.join(&source.path);
         if let Err(err) = write_effect(&file, &effect.definition) {
-            warn!("effetto {}: scrittura fallita: {err}", file.display());
+            warn!("effect {}: cannot write: {err}", file.display());
             continue;
         }
         source.from_file = Some(effect.definition.clone());
         if let Some(mut asset) = files.get_mut(&source.handle) {
             asset.0 = effect.definition.clone();
         }
-        info!("effetto {} salvato", source.path);
+        info!("effect {} saved", source.path);
     }
 }
 
@@ -228,8 +229,8 @@ fn bake_probe_method(
     mut last: ResMut<LastProbeBake>,
 ) -> BrpResult {
     let request: render_protocol::BakeProbe = parse_params(params)?;
-    let entity = Entity::try_from_bits(request.entity).ok_or_else(|| invalid_params("entità non valida"))?;
-    let name = probes.get(entity).map_err(|_| invalid_params("l'entità non ha una ReflectionProbe"))?;
+    let entity = Entity::try_from_bits(request.entity).ok_or_else(|| invalid_params("invalid entity"))?;
+    let name = probes.get(entity).map_err(|_| invalid_params("the entity has no ReflectionProbe"))?;
     let stem: String = name
         .map(|n| n.as_str().to_owned())
         .unwrap_or_else(|| format!("probe-{}", entity.index()))
@@ -249,8 +250,8 @@ pub struct RenderGluePlugin;
 impl Plugin for RenderGluePlugin {
     fn build(&self, app: &mut App) {
         crate::material::build(app);
-        app.add_plugins(oxide_render::OxideRenderPlugin::default())
-            .add_systems(PostUpdate, (follow_editor_view_mode, patina_on_editor_camera, settings_on_editor_camera))
+        app.add_plugins((oxide_render::OxideRenderPlugin::default(), crate::editor_quality::plugin))
+            .add_systems(PostUpdate, (follow_editor_view_mode, view_style_on_editor_camera, patina_on_editor_camera, settings_on_editor_camera))
             .add_systems(Update, write_back_effects)
             .add_systems(PreUpdate, hide_internal_entities);
     }
@@ -274,18 +275,43 @@ fn follow_editor_view_mode(state: Option<Res<EditorState>>, mut active: ResMut<A
     }
 }
 
+/// Unlit e Wireframe valgono solo per la camera del viewport: le camere del
+/// gioco e le anteprime (materiali, animazioni) hanno il loro [`ViewStyle`].
+fn view_style_on_editor_camera(
+    mut commands: Commands,
+    state: Option<Res<EditorState>>,
+    cameras: Query<(Entity, Option<&ViewStyle>), With<EditorCamera>>,
+) {
+    let Some(state) = state else { return };
+    let wanted = match state.view_mode {
+        ViewMode::Unlit => ViewStyle::Unlit,
+        ViewMode::Wireframe => ViewStyle::Wireframe,
+        _ => ViewStyle::Lit,
+    };
+    for (camera, current) in &cameras {
+        if current.copied().unwrap_or_default() != wanted {
+            commands.entity(camera).insert(wanted);
+        }
+    }
+}
+
 /// La camera dell'editor guarda la stessa scena del gioco: se una camera del
 /// gioco usa Patina, la usa anche lei, con le stesse impostazioni.
 fn patina_on_editor_camera(
     mut commands: Commands,
+    state: Option<Res<EditorState>>,
     game: Query<&Patina, (With<Camera3d>, Without<EditorOnly>)>,
     editor: Query<(Entity, Option<&Patina>), (With<Camera3d>, With<EditorOnly>, Without<PatinaInternal>, Without<RenderInternal>, Without<PreviewCamera>)>,
 ) {
+    let limit = state.and_then(|state| crate::editor_quality::patina_limit(state.quality.effects));
     let source = game.iter().next();
     for (camera, current) in &editor {
         match (source, current) {
-            (Some(patina), None) => {
-                commands.entity(camera).insert(patina.clone());
+            (Some(patina), current) => {
+                let quality = limit.map_or(patina.quality, |limit| patina.quality.min(limit));
+                if current.is_none_or(|current| current.quality != quality) {
+                    commands.entity(camera).insert(Patina { quality, ..patina.clone() });
+                }
             }
             (None, Some(_)) => {
                 commands.entity(camera).remove::<Patina>();
@@ -301,10 +327,23 @@ fn patina_on_editor_camera(
 /// sue e segue le globali come il gioco.
 fn settings_on_editor_camera(
     mut commands: Commands,
+    state: Option<Res<EditorState>>,
+    global: Query<(Entity, &RenderSettings), Without<Camera>>,
     game: Query<(&Camera, &RenderSettings), (With<Camera3d>, Without<EditorOnly>)>,
     editor: Query<(Entity, Option<&RenderSettings>), (With<Camera3d>, With<EditorOnly>, Without<PatinaInternal>, Without<RenderInternal>, Without<PreviewCamera>)>,
 ) {
     let source = game.iter().filter(|(camera, _)| camera.is_active).chain(game.iter()).map(|(_, s)| s).next();
+    // Con una qualità o un modo di vista suoi, la camera dell'editor ha sempre
+    // una copia sua, anche quando la scena usa le impostazioni globali.
+    let own = state.map(|state| (state.quality, state.view_mode)).filter(|(quality, mode)| !crate::editor_quality::untouched(quality, *mode));
+    let adjusted = own.and_then(|(quality, mode)| {
+        let scene = source.or_else(|| global.iter().min_by_key(|(entity, _)| *entity).map(|(_, settings)| settings)).cloned();
+        // Unlit toglie il tonemapping anche a una scena senza impostazioni.
+        let mut settings = scene.or_else(|| (mode == ViewMode::Unlit).then(RenderSettings::default))?;
+        crate::editor_quality::adjust(&mut settings, &quality, mode);
+        Some(settings)
+    });
+    let source = adjusted.as_ref().or(source);
     for (camera, current) in &editor {
         match (source, current) {
             (Some(settings), current) if current != Some(settings) => {

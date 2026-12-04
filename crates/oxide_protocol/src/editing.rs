@@ -13,6 +13,23 @@ pub mod methods {
     pub const PLAY_START: &str = "oxide.play.start";
     /// Nessun parametro. Ferma la simulazione e rimette la scena com'era al Play.
     pub const PLAY_STOP: &str = "oxide.play.stop";
+    /// Parametri: [`super::PlayView`]. In Play: si stacca dalla camera del gioco
+    /// o libera il mouse. Risponde con lo stato nuovo.
+    pub const PLAY_VIEW: &str = "oxide.play.view";
+    /// Nessun parametro. Risponde con [`super::SceneCopy`]: la scena com'è,
+    /// per rimetterla in un processo nuovo.
+    pub const SCENE_COPY: &str = "oxide.scene.copy";
+    /// Parametri: [`super::SceneCopy`]. Rimette la scena della copia sopra
+    /// quella appena creata dal gioco; risponde con [`super::SceneRecovered`].
+    pub const SCENE_RECOVER: &str = "oxide.scene.recover";
+    /// Parametri: [`super::CameraPose`]. Mette lì la camera dell'editor.
+    pub const VIEW_CAMERA: &str = "oxide.view.camera";
+    /// Parametri: [`super::CameraSpeed`]. Quanto va veloce la camera dell'editor.
+    pub const VIEW_CAMERA_SPEED: &str = "oxide.view.camera_speed";
+    /// Nessun parametro. La camera dell'editor inquadra la selezione.
+    pub const VIEW_FRAME: &str = "oxide.view.frame";
+    /// Parametri: [`super::ViewHint`]. Una scritta nel viewport che sparisce da sola.
+    pub const VIEW_HINT: &str = "oxide.view.hint";
     /// Parametri: [`super::CreateEntity`]. Risponde con [`super::EntityId`].
     pub const ENTITY_CREATE: &str = "oxide.entity.create";
     /// Parametri: [`super::EntityList`]. Risponde con [`super::SerializedEntities`]:
@@ -26,6 +43,8 @@ pub mod methods {
     /// Parametri: [`super::Reparent`]. Risponde con [`super::EntityList`]: le
     /// entità che hanno davvero cambiato genitore.
     pub const ENTITY_REPARENT: &str = "oxide.entity.reparent";
+    /// Parametri: [`super::EntityId`]. Risponde con [`super::EntityAssets`].
+    pub const ENTITY_ASSETS: &str = "oxide.entity.assets";
     /// Parametri: [`super::ComponentRef`]. Inserisce il componente con il suo
     /// valore di default e risponde con il valore inserito (JSON).
     pub const COMPONENT_ADD_DEFAULT: &str = "oxide.component.add_default";
@@ -33,6 +52,10 @@ pub mod methods {
     pub const GIZMO_SET_SNAP: &str = "oxide.gizmo.set_snap";
     /// Parametri: [`super::ViewMode`].
     pub const VIEW_SET_MODE: &str = "oxide.view.set_mode";
+    /// Parametri: [`super::ViewQuality`]. Come si disegna la vista dell'editor.
+    pub const VIEW_QUALITY: &str = "oxide.view.quality";
+    /// Parametri: [`super::ShowFlags`]. Aiuti visivi dell'editor nel viewport.
+    pub const VIEW_SET_SHOW: &str = "oxide.view.set_show";
     /// Nessun parametro. Risponde con [`super::Stats`].
     pub const STATS: &str = "oxide.stats";
     /// Parametri: [`super::SpawnAsset`]. Crea un'istanza di un asset del
@@ -41,6 +64,137 @@ pub mod methods {
     /// Parametri: [`super::ReloadAssets`]. Rilegge il manifest dei processati
     /// e ricarica gli asset indicati; risponde con [`super::ReloadedAssets`].
     pub const ASSET_RELOAD: &str = "oxide.asset.reload";
+}
+
+/// Chi guarda e chi riceve l'input durante il Play; i campi assenti restano
+/// com'erano.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct PlayView {
+    /// Camera dell'editor, con la simulazione che continua.
+    pub ejected: Option<bool>,
+    /// Mouse libero: la camera resta quella del gioco.
+    pub mouse_released: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SceneCopy {
+    /// Formato del runtime, da rimandargli così com'è.
+    pub data: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct SceneRecovered {
+    /// Coppie `(id nella copia, id nuovo)`.
+    pub entities: Vec<(u64, u64)>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CameraPose {
+    pub translation: [f32; 3],
+    /// Quaternione xyzw.
+    pub rotation: [f32; 4],
+}
+
+/// Antialiasing della vista dell'editor.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ViewAntiAliasing {
+    /// Quello della scena: la vista somiglia al gioco.
+    #[default]
+    Scene,
+    Off,
+    Fxaa,
+    Smaa,
+    Taa,
+}
+
+/// Quanto la vista dell'editor rinuncia rispetto alla scena.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum QualityLevel {
+    Low,
+    Medium,
+    /// Come nel gioco.
+    #[default]
+    High,
+}
+
+/// Come si disegna la vista dell'editor, per lavorare più fluidi: non cambia
+/// la scena, e durante il Play si vede il gioco com'è.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ViewQuality {
+    pub anti_aliasing: ViewAntiAliasing,
+    pub textures: QualityLevel,
+    pub shadows: QualityLevel,
+    /// Illuminazione globale, riflessioni, occlusione ambientale, nebbia volumetrica.
+    pub effects: QualityLevel,
+    /// Risoluzione interna, in percentuale per lato.
+    pub resolution: u32,
+}
+
+impl ViewQuality {
+    pub const RESOLUTIONS: [u32; 3] = [50, 75, 100];
+
+    /// Una risoluzione non prevista torna al 100%.
+    pub fn sanitized(mut self) -> Self {
+        if !Self::RESOLUTIONS.contains(&self.resolution) {
+            self.resolution = 100;
+        }
+        self
+    }
+}
+
+impl Default for ViewQuality {
+    fn default() -> Self {
+        Self {
+            anti_aliasing: ViewAntiAliasing::default(),
+            textures: QualityLevel::default(),
+            shadows: QualityLevel::default(),
+            effects: QualityLevel::default(),
+            resolution: 100,
+        }
+    }
+}
+
+/// Velocità della camera dell'editor, in metri al secondo.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct CameraSpeed {
+    pub speed: f32,
+}
+
+impl CameraSpeed {
+    pub const MIN: f32 = 0.5;
+    pub const MAX: f32 = 200.0;
+    pub const DEFAULT: f32 = 5.0;
+
+    /// Dentro i limiti; un valore che non è un numero torna al predefinito.
+    pub fn clamp(speed: f32) -> f32 {
+        if speed.is_finite() { speed.clamp(Self::MIN, Self::MAX) } else { Self::DEFAULT }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ViewHint {
+    pub text: String,
+}
+
+/// Cosa disegna l'editor sopra la scena (menu Show del viewport).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ShowFlags {
+    pub grid: bool,
+    /// Il gizmo di trasformazione sulla selezione.
+    pub gizmos: bool,
+    /// Lo scheletro delle entità animate.
+    pub skeletons: bool,
+}
+
+impl Default for ShowFlags {
+    fn default() -> Self {
+        Self { grid: true, gizmos: true, skeletons: false }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -154,6 +308,12 @@ pub struct CreateEntity {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub struct EntityId {
     pub entity: u64,
+}
+
+/// Gli asset del Content che un'entità usa (modello, materiali, texture).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct EntityAssets {
+    pub assets: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]

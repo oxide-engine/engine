@@ -9,7 +9,7 @@ use crate::panels::PanelKind;
 use crate::session::Session;
 use crate::ui;
 use gpui::{
-    AnyElement, App, Context, DispatchPhase, Entity, MouseDownEvent, MouseMoveEvent, MouseUpEvent, SharedString, Subscription, Window,
+    AnyElement, App, Context, DispatchPhase, Entity, MouseMoveEvent, MouseUpEvent, SharedString, Subscription, Window,
     anchored, canvas, deferred, div, prelude::*, px, rgb,
 };
 use super::documents::{DocumentId, DocumentKind};
@@ -58,11 +58,37 @@ impl EditorWindow {
                 });
             }),
         ];
+        subscriptions.push(cx.observe(&crate::asset_picker::AssetPicker::global(cx), |_, _, cx| cx.notify()));
         if main {
             subscriptions.push(cx.observe(&Session::global(cx), |_, _, cx| cx.notify()));
             subscriptions.push(cx.observe(&Workspace::global(cx), |_, _, cx| cx.notify()));
             subscriptions.push(cx.observe(&OutputDrawer::global(cx), |_, _, cx| cx.notify()));
-            subscriptions.push(cx.observe(&super::CommandPaletteState::global(cx), |_, _, cx| cx.notify()));
+            let toasts = crate::toasts::Toasts::global(cx);
+            subscriptions.push(cx.observe(&toasts, |_, _, cx| cx.notify()));
+            subscriptions.push(cx.observe(&super::CommandPaletteState::global(cx), move |this, _, cx| {
+                // La palette prende il posto del menu.
+                if super::CommandPaletteState::is_open(cx) {
+                    this.open_menu = None;
+                }
+                cx.notify();
+            }));
+            // Esc chiude il menu aperto, prima di arrivare al pannello attivo.
+            let view = cx.entity().downgrade();
+            subscriptions.push(cx.intercept_keystrokes(move |event, window, cx| {
+                if event.keystroke.key != "escape" || window.window_handle().window_id() != window_id {
+                    return;
+                }
+                let closed = view.update(cx, |this, cx| {
+                    let open = this.open_menu.is_some();
+                    if open {
+                        this.set_menu(None, cx);
+                    }
+                    open
+                });
+                if closed.unwrap_or(false) {
+                    cx.stop_propagation();
+                }
+            }));
         }
         window.on_window_should_close(cx, move |window, cx| {
             let workspace = Workspace::global(cx);
@@ -111,7 +137,9 @@ impl EditorWindow {
         let file = vec![
             command("file.open_project", true),
             command("file.import_assets", has_project),
+            command("file.package_project", has_project),
             MenuEntry::Separator,
+            command("file.new_scene", connected),
             command("file.open_scene", connected),
             command("file.save_scene", connected),
             command("file.save_scene_as", connected),
@@ -127,9 +155,11 @@ impl EditorWindow {
             command("edit.duplicate", has_selection),
             command("edit.delete", has_selection),
             command("edit.rename", state.selected.is_some()),
+            command("edit.browse", has_selection),
             MenuEntry::Separator,
             command("edit.select_all", connected),
             command("edit.select_none", has_selection),
+            command("viewport.frame", has_selection && !state.playing),
             MenuEntry::Separator,
             command("edit.preferences", true),
         ];
@@ -155,6 +185,7 @@ impl EditorWindow {
             "",
             "add.audio_emitter",
             "add.particle_effect",
+            "add.ui_root",
         ]
         .into_iter()
         .map(|id| if id.is_empty() { MenuEntry::Separator } else { command(id, connected && !state.playing) })
@@ -185,28 +216,27 @@ impl EditorWindow {
             };
         }
         game.push(command("play.stop", state.playing));
+        game.push(command("play.eject", state.playing));
+        if let Some(MenuEntry::Item { label, .. }) = game.last_mut() {
+            *label = if state.ejected { tr("Possess") } else { tr("Eject") };
+        }
+        game.push(command("play.release_mouse", state.playing && !state.ejected));
         game.push(MenuEntry::Separator);
-        game.push(command("game.restart", true));
+        game.push(command("game.restart", !state.is_building()));
+        game.push(command("game.reload", !state.playing));
         let help = vec![command("help.shortcuts", true), MenuEntry::Separator, command("help.about", true)];
         vec![
             (tr("File"), file),
             (tr("Edit"), edit),
             (tr("Add"), add),
             (tr("Window"), windows),
-            (tr("Game"), game),
+            (tr("Build"), game),
             (tr("Help"), help),
         ]
     }
 
-    fn set_menu(&mut self, menu: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
-        let was_open = self.open_menu.is_some();
+    fn set_menu(&mut self, menu: Option<usize>, cx: &mut Context<Self>) {
         self.open_menu = menu;
-        let id = window.window_handle().window_id();
-        match (was_open, menu.is_some()) {
-            (false, true) => Workspace::note_popup_opened(window, cx),
-            (true, false) => Workspace::global(cx).update(cx, |this, cx| this.popup_closed(id, cx)),
-            _ => {}
-        }
         cx.notify();
     }
 
@@ -226,14 +256,14 @@ impl EditorWindow {
                 .when(open, |this| this.bg(rgb(0x3a3a3a)))
                 .hover(|this| this.bg(rgb(0x333333)))
                 .child(title)
-                .on_click(cx.listener(move |this, _, window, cx| {
+                .on_click(cx.listener(move |this, _, _, cx| {
                     let next = if this.open_menu == Some(index) { None } else { Some(index) };
-                    this.set_menu(next, window, cx);
+                    this.set_menu(next, cx);
                 }))
                 // Con un menu già aperto, passare sopra un altro titolo lo apre.
-                .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
+                .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                     if *hovered && this.open_menu.is_some() && this.open_menu != Some(index) {
-                        this.set_menu(Some(index), window, cx);
+                        this.set_menu(Some(index), cx);
                     }
                 }));
             if open {
@@ -261,15 +291,7 @@ impl EditorWindow {
             .rounded(px(4.))
             .shadow_lg()
             .text_sm()
-            .on_mouse_down_out(cx.listener(|this, _, window, cx| this.set_menu(None, window, cx)))
-            // Si misura il menu: il gioco sotto viene ritagliato solo lì.
-            .child(
-                gpui::canvas(|bounds, window, cx| Workspace::note_popup_bounds(window, bounds, cx), |_, _, _, _| {})
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full(),
-            );
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.set_menu(None, cx)));
         for (index, entry) in entries.into_iter().enumerate() {
             list = list.child(match entry {
                 MenuEntry::Separator => div().my_1().h(px(1.)).bg(rgb(0x3a3a3a)).into_any_element(),
@@ -299,7 +321,7 @@ impl EditorWindow {
                         if !enabled {
                             return;
                         }
-                        this.set_menu(None, window, cx);
+                        this.set_menu(None, cx);
                         action(window, cx);
                     }))
                     .into_any_element(),
@@ -484,16 +506,9 @@ impl EditorWindow {
         bar
     }
 
-    fn render_status_bar(&self, cx: &App) -> impl IntoElement {
+    fn render_status_bar(&self, cx: &mut App) -> impl IntoElement + use<> {
         let session = Session::global(cx);
         let state = session.read(cx);
-        let color = if state.state.is_problem() {
-            ui::ERROR
-        } else if state.state.is_connected() {
-            ui::OK
-        } else {
-            ui::WARN
-        };
         let selection = state
             .selected
             .map(|id| trf("Selected: {name}", &[("name", &state.display_name(id))]))
@@ -501,7 +516,11 @@ impl EditorWindow {
         let scene = state
             .scene_path
             .as_ref()
-            .map(|path| trf("Scene: {path}", &[("path", &path.display())]))
+            .map(|path| {
+                let root = crate::project::ProjectState::global(cx).read(cx).root();
+                let shown = root.and_then(|root| path.strip_prefix(root).ok()).unwrap_or(path);
+                trf("Scene: {path}", &[("path", &shown.display().to_string().replace(std::path::MAIN_SEPARATOR, "/"))])
+            })
             .unwrap_or_else(|| tr("Scene not saved").to_string());
         div()
             .flex()
@@ -515,11 +534,13 @@ impl EditorWindow {
             .border_color(rgb(ui::BORDER))
             .text_xs()
             .text_color(rgb(ui::TEXT_DIM))
-            .child(game_status(cx, color))
+            .child(level_status(cx))
             .child(div().flex_shrink_0().text_color(rgb(ui::TEXT)).child(selection))
             .child(div().flex_1())
             // Il percorso della scena può essere lungo: si accorcia con "…".
             .child(div().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(scene))
+            .children(crate::toasts::activity(cx))
+            .child(crate::toasts::bell(cx))
             .child(output_log_button(cx))
     }
 
@@ -603,9 +624,9 @@ impl Render for EditorWindow {
         let hover = workspace.read(cx).hover_for(window_id);
 
         // Ascoltatori in fase di cattura: vedono il rilascio del mouse prima
-        // che GPUI chiuda il trascinamento, e i click che chiudono i popup.
+        // che GPUI chiuda il trascinamento.
         let listeners = canvas(
-            |_, _, _| {},
+            |_, window, cx| Workspace::watch_overlays(window, cx),
             {
                 let workspace = workspace.clone();
                 move |_, _, window, _| {
@@ -613,12 +634,6 @@ impl Render for EditorWindow {
                     window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
                         if phase == DispatchPhase::Capture {
                             up.update(cx, |this, cx| this.on_mouse_up(window_id, cx));
-                        }
-                    });
-                    let down = workspace.clone();
-                    window.on_mouse_event(move |_: &MouseDownEvent, phase, _, cx| {
-                        if phase == DispatchPhase::Capture {
-                            down.update(cx, |this, cx| this.on_mouse_down(window_id, cx));
                         }
                     });
                 }
@@ -672,6 +687,8 @@ impl Render for EditorWindow {
                         });
                     })
             })
+            .children(crate::asset_picker::AssetPicker::render(window, cx))
+            .when(self.main, |this| this.children(crate::toasts::render_visible(drawer::STATUS_BAR_HEIGHT, cx)))
             .when_some(hover, |this, hover| {
                 this.child(
                     div()
@@ -738,58 +755,31 @@ fn output_log_button(cx: &App) -> impl IntoElement {
         .on_click(|event, _, cx| OutputDrawer::on_button_click(event.click_count(), cx))
 }
 
-/// Lo stato del gioco, in un posto solo: "Game: running · editing" (o
-/// "· playing", "· paused") con un tooltip che spiega che cosa vuol dire.
-fn game_status(cx: &App, color: u32) -> impl IntoElement {
-    let state = Session::global(cx).read(cx);
-    let mut label = state.state.label().to_string();
-    if state.state.is_connected() {
-        let mode = match (state.playing, state.paused) {
-            (false, _) => tr("editing"),
-            (true, false) => tr("playing"),
-            (true, true) => tr("play paused"),
-        };
-        label = format!("{label} · {mode}");
-        // Con un gioco compilato dall'editor (non --game) si vede come.
-        if let Some(config) = state.build_config {
-            label = format!("{label} · {}", tr(config.label()));
-            if state.build_tracy {
-                label = format!("{label} · Tracy");
-            }
-        }
-    }
-    let mut detail = format!("{label}
-
-{}", state.state.explanation());
-    if state.state.is_connected() {
-        let mode = if state.playing {
-            tr("Play-In-Editor is running: the game's own camera and simulation are active.")
-        } else {
-            tr("Editing: the simulation is stopped and the viewport uses the editor camera (hold the right mouse button to fly).")
-        };
-        detail = format!("{detail}
-
-{mode}");
-        if let Some(port) = state.game_port() {
-            detail = format!("{detail}
-{}", trf("Remote protocol on 127.0.0.1:{port}", &[("port", &port)]));
-        }
-    }
-    let detail: SharedString = detail.into();
+/// Una parola su che cosa succede: pronto, compila, carica, gioca. Con un
+/// problema, un click apre l'Output Log.
+fn level_status(cx: &App) -> impl IntoElement {
+    use crate::session::Status;
+    let (label, status) = Session::global(cx).read(cx).status();
+    let color = match status {
+        Status::Ready | Status::Playing => ui::OK,
+        Status::Busy => ui::WARN,
+        Status::Problem => ui::ERROR,
+    };
     div()
-        .id("status-game")
+        .id("status-level")
         .flex()
         .items_center()
         .gap_2()
         .px_1()
         .rounded(px(3.))
-        .hover(|this| this.bg(rgb(0x2a2a2a)))
-        .min_w(px(0.))
         .child(div().flex_shrink_0().size(px(8.)).rounded_full().bg(rgb(color)))
-        // Durante la compilazione la riga di cargo è lunga: si accorcia, il
-        // testo intero è nel tooltip.
-        .child(div().max_w(px(560.)).overflow_hidden().text_ellipsis().whitespace_nowrap().text_color(rgb(ui::TEXT)).child(label.clone()))
-        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(detail.clone()).build(window, cx))
+        .child(div().whitespace_nowrap().text_color(rgb(ui::TEXT)).child(label))
+        .when(status == Status::Problem, |this| {
+            this.cursor_pointer()
+                .hover(|this| this.bg(rgb(0x3a2a2a)))
+                .tooltip(ui::tooltip(tr("Show the errors in the Output Log")))
+                .on_click(|_, _, cx| OutputDrawer::reveal(cx))
+        })
 }
 
 /// L'icona dei comandi che ne hanno una, nei menu.
@@ -797,8 +787,10 @@ fn command_icon(id: &str) -> Option<&'static str> {
     Some(match id {
         "file.open_project" => "project-browser",
         "file.import_assets" => "import-settings",
-        "file.open_scene" | "file.save_scene" | "file.save_scene_as" => "scene",
+        "file.package_project" => "package",
+        "file.new_scene" | "file.open_scene" | "file.save_scene" | "file.save_scene_as" => "scene",
         "edit.preferences" => "appearance",
+        "edit.browse" => "browse",
         "add.empty" => "empty",
         "add.cube" | "add.sphere" | "add.plane" | "add.cylinder" | "add.capsule" => "mesh",
         "add.directional_light" => "light-directional",
@@ -811,10 +803,13 @@ fn command_icon(id: &str) -> Option<&'static str> {
         "add.decal" => "decal",
         "add.audio_emitter" => "audio",
         "add.particle_effect" => "particles",
+        "add.ui_root" => "ui",
         "window.command_palette" => "keyboard",
         "play.toggle" => "play",
         "play.stop" => "stop",
-        "game.restart" => "restart",
+        "play.eject" => "eject",
+        "game.restart" => "compile",
+        "game.reload" => "restart",
         "help.shortcuts" => "keyboard",
         "help.about" => "info",
         _ => return None,

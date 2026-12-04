@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>compile-stale</title>
+  <g transform="translate(26 27) rotate(-45)">
+    <rect x="-16" y="-21" width="32" height="16" rx="3" fill="#ffffff"/>
+    <rect x="-5" y="-8" width="10" height="33" rx="3" fill="#ffffff"/>
+  </g>
+  <path fill-rule="evenodd" d="M48 34 A14 14 0 1 0 48 62 A14 14 0 1 0 48 34 Z M39.500 46 L43.500 46 L43.500 50 L39.500 50 Z M46 46 L50 46 L50 50 L46 50 Z M52.500 46 L56.500 46 L56.500 50 L52.500 50 Z" fill="#ffffff"/>
+</svg>

@@ -15,6 +15,7 @@
 //! richieste per qualche secondo gli studi si smontano: a editor chiuso non
 //! costano nulla.
 
+use super::core::codegen::CELL_PARAM;
 use super::runtime::{GraphMaterial, GraphMaterials};
 use crate::settings::RenderInternal;
 use bevy::asset::RenderAssetUsages;
@@ -22,11 +23,21 @@ use bevy::camera::visibility::RenderLayers;
 use bevy::camera::{ImageRenderTarget, RenderTarget, ScalingMode};
 use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
 use bevy::light::{GeneratedEnvironmentMapLight, NotShadowCaster};
+use bevy::pbr::wireframe::NoWireframe;
 use bevy::prelude::*;
 use bevy::render::gpu_readback::{Readback, ReadbackComplete};
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages, TextureViewDescriptor, TextureViewDimension};
 use bevy::render::view::Msaa;
 use std::time::{Duration, Instant};
+
+/// Da ferma, ogni quanti frame l'anteprima si ridisegna comunque (texture e
+/// shader che finiscono di caricarsi).
+const IDLE_FRAMES: u32 = 48;
+/// E per quanti frame di fila.
+const IDLE_BURST: u32 = 6;
+/// Quanti frame lasciar passare dopo un cambio di materiale prima di leggere
+/// l'immagine: i primi possono ancora mostrare quello di prima.
+const WARM_FRAMES: u32 = 3;
 
 /// Render layer dello studio del materiale.
 pub const PREVIEW_LAYER: usize = 30;
@@ -36,8 +47,8 @@ pub const THUMBNAIL_LAYER: usize = 29;
 pub const PREVIEW_PREFIX: &str = "@preview/";
 /// Senza richieste per questo tempo gli studi si smontano.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(4);
-/// Miniature al più (ognuna è uno shader).
-pub const MAX_THUMBNAILS: usize = 16;
+/// Miniature al più (uno shader solo per tutte, una cella dell'immagine ciascuna).
+pub const MAX_THUMBNAILS: usize = 64;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum PreviewMesh {
@@ -71,10 +82,24 @@ pub struct PreviewRequest {
     pub yaw: f32,
     pub pitch: f32,
     pub distance: f32,
-    /// I materiali delle miniature dei nodi, nell'ordine delle celle.
-    pub thumbnails: Vec<String>,
+    /// Senza luce: i colori arrivano all'immagine così come sono.
+    pub unlit: bool,
+    /// Il materiale delle miniature dei nodi e quante sono: ogni cella sceglie
+    /// la sua con il parametro [`CELL_PARAM`].
+    pub thumbnails: String,
+    pub thumbnail_count: usize,
     /// Lato di una miniatura, in pixel.
     pub thumbnail_size: u32,
+}
+
+impl PreviewRequest {
+    /// Dove sta la camera dello studio.
+    fn eye(&self) -> Transform {
+        let yaw = self.yaw.to_radians();
+        let pitch = self.pitch.clamp(-89.0, 89.0).to_radians();
+        let direction = Vec3::new(yaw.sin() * pitch.cos(), pitch.sin(), yaw.cos() * pitch.cos());
+        Transform::from_translation(direction * self.distance.clamp(0.8, 20.0)).looking_at(Vec3::ZERO, Vec3::Y)
+    }
 }
 
 /// Un'immagine letta dalla GPU: RGBA8 sRGB, righe senza padding.
@@ -83,7 +108,7 @@ pub struct PreviewFrame {
     pub width: u32,
     pub height: u32,
     pub data: Vec<u8>,
-    /// Cresce a ogni immagine nuova.
+    /// Cambia a ogni immagine diversa dalla precedente, anche se il gioco riparte.
     pub serial: u64,
 }
 
@@ -101,6 +126,14 @@ pub struct MaterialPreview {
     grid: Option<Grid>,
     environment: Option<Handle<Image>>,
     backdrop: Option<Handle<StandardMaterial>>,
+    /// Che cosa mostrano gli studi (richiesta e generazione dei materiali) e
+    /// per quanti frame vanno ancora ridisegnati.
+    drawn: Option<(PreviewRequest, u64)>,
+    studio_fresh: u32,
+    grid_fresh: u32,
+    frames: u32,
+    /// Il numero dell'ultima immagine.
+    serial: u64,
     /// Studi da smontare all'inizio del prossimo frame (vedi [`bury`]).
     graveyard: Vec<Entity>,
 }
@@ -109,8 +142,22 @@ impl MaterialPreview {
     /// Chiede (o rinnova) l'anteprima. Va richiamata a intervalli: senza
     /// richieste l'anteprima si spegne.
     pub fn request(&mut self, request: PreviewRequest) {
+        // Un'immagine vale solo per il materiale con cui è stata resa.
+        if self.request.as_ref().is_none_or(|old| old.material != request.material) {
+            self.frame = None;
+        }
+        if self.request.as_ref().is_none_or(|old| old.thumbnails != request.thumbnails) {
+            self.thumbnails = None;
+        }
         self.request = Some(request);
         self.touched = Some(Instant::now());
+    }
+
+    /// La camera dello studio e dove deve stare. Le richieste arrivano a fine
+    /// frame: chi le riceve la sposta subito, così l'immagine di questo frame è
+    /// già quella giusta.
+    pub fn camera(&self) -> Option<(Entity, GlobalTransform)> {
+        Some((self.studio.as_ref()?.camera, GlobalTransform::from(self.request.as_ref()?.eye())))
     }
 
     pub fn active(&self) -> bool {
@@ -122,16 +169,42 @@ struct Studio {
     root: Entity,
     camera: Entity,
     subject: Entity,
+    material: String,
     image: Handle<Image>,
-    reader: Entity,
+    reader: Reader,
     size: u32,
     mesh: PreviewMesh,
+    shape: Handle<Mesh>,
+    unlit: bool,
+}
+
+/// Con la luce l'immagine è quella del gioco; senza, il colore del materiale
+/// arriva intatto, uguale al campione nel nodo.
+fn tonemapping(unlit: bool) -> Tonemapping {
+    if unlit { Tonemapping::None } else { Tonemapping::TonyMcMapface }
+}
+
+/// Chi rilegge un'immagine dalla GPU. A ogni cambio di materiale se ne fa uno
+/// nuovo: le letture ancora in volo sono di quello vecchio e non contano.
+struct Reader {
+    entity: Entity,
+    reading: bool,
+    warm: u32,
+}
+
+impl Reader {
+    fn spawn(commands: &mut Commands, root: Entity) -> Self {
+        let entity = commands.spawn((Name::new("Material Preview Readback"), RenderInternal, ChildOf(root))).id();
+        Self { entity, reading: false, warm: WARM_FRAMES }
+    }
 }
 
 struct Grid {
     root: Entity,
+    camera: Entity,
+    material: String,
     image: Handle<Image>,
-    reader: Entity,
+    reader: Reader,
     cells: Vec<Entity>,
     cell_size: u32,
     columns: u32,
@@ -142,12 +215,6 @@ struct Grid {
 /// né impostazioni di rendering della scena).
 #[derive(Component, Default)]
 pub struct PreviewCamera;
-
-#[derive(Component)]
-struct StudioReader;
-
-#[derive(Component)]
-struct GridReader;
 
 pub(super) fn build(app: &mut App) {
     app.init_resource::<MaterialPreview>()
@@ -162,7 +229,7 @@ pub(super) fn build(app: &mut App) {
 fn bury(mut commands: Commands, mut preview: ResMut<MaterialPreview>) {
     for root in std::mem::take(&mut preview.graveyard) {
         if let Ok(mut entity) = commands.get_entity(root) {
-            entity.despawn();
+            entity.try_despawn();
         }
     }
 }
@@ -188,7 +255,8 @@ fn update_preview(
     mut meshes: ResMut<Assets<Mesh>>,
     mut standard: ResMut<Assets<StandardMaterial>>,
     mut transforms: Query<&mut Transform>,
-    mut subjects: Query<&mut GraphMaterial>,
+    mut cameras: Query<&mut Camera, With<PreviewCamera>>,
+    time: Option<Res<Time<Virtual>>>,
 ) {
     let preview = preview.as_mut();
     let expired = preview.touched.is_none_or(|at| at.elapsed() > IDLE_TIMEOUT);
@@ -231,17 +299,8 @@ fn update_preview(
         };
         let mesh = mesh.clone().with_generated_tangents().unwrap_or(mesh);
         let root = commands.spawn((Name::new("Material Preview"), RenderInternal, Transform::default(), Visibility::default())).id();
-        let subject = commands
-            .spawn((
-                Name::new("Material Preview Mesh"),
-                RenderInternal,
-                Mesh3d(meshes.add(mesh)),
-                GraphMaterial::new(request.material.clone()),
-                NotShadowCaster,
-                layer.clone(),
-                ChildOf(root),
-            ))
-            .id();
+        let mesh = meshes.add(mesh);
+        let subject = spawn_subject(&mut commands, root, mesh.clone(), &request.material);
         let camera = commands
             .spawn((
                 Name::new("Material Preview Camera"),
@@ -251,7 +310,7 @@ fn update_preview(
                 Camera { order: -90, clear_color: ClearColorConfig::Custom(Color::srgb(0.07, 0.07, 0.08)), ..default() },
                 RenderTarget::Image(ImageRenderTarget::from(image.clone())),
                 Msaa::Off,
-                Tonemapping::TonyMcMapface,
+                tonemapping(request.unlit),
                 Projection::Perspective(PerspectiveProjection { fov: 30f32.to_radians(), aspect_ratio: 1.0, near: 0.05, ..default() }),
                 GeneratedEnvironmentMapLight { environment_map: environment, intensity: 600.0, ..default() },
                 layer.clone(),
@@ -266,6 +325,7 @@ fn update_preview(
             MeshMaterial3d(backdrop),
             Transform::from_xyz(0.0, 0.0, -9.0),
             NotShadowCaster,
+            NoWireframe,
             layer.clone(),
             ChildOf(camera),
         ));
@@ -279,67 +339,74 @@ fn update_preview(
                 ChildOf(root),
             ));
         }
-        let reader = commands.spawn((Name::new("Material Preview Readback"), RenderInternal, Readback::texture(image.clone()), StudioReader, ChildOf(root))).id();
-        preview.studio = Some(Studio { root, camera, subject, image, reader, size, mesh: request.mesh });
+        let reader = Reader::spawn(&mut commands, root);
+        let material = request.material.clone();
+        preview.studio = Some(Studio { root, camera, subject, material, image, reader, size, mesh: request.mesh, shape: mesh, unlit: request.unlit });
     }
-    if let Some(studio) = &preview.studio {
-        let _ = (&studio.image, studio.reader);
+    if let Some(studio) = &mut preview.studio {
+        if studio.unlit != request.unlit {
+            studio.unlit = request.unlit;
+            commands.entity(studio.camera).insert(tonemapping(request.unlit));
+        }
         if let Ok(mut transform) = transforms.get_mut(studio.camera) {
-            let yaw = request.yaw.to_radians();
-            let pitch = request.pitch.clamp(-89.0, 89.0).to_radians();
-            let distance = request.distance.clamp(0.8, 20.0);
-            let eye = Vec3::new(yaw.sin() * pitch.cos(), pitch.sin(), yaw.cos() * pitch.cos()) * distance;
-            let wanted = Transform::from_translation(eye).looking_at(Vec3::ZERO, Vec3::Y);
+            let wanted = request.eye();
             if *transform != wanted {
                 *transform = wanted;
             }
         }
-        if let Ok(mut subject) = subjects.get_mut(studio.subject)
-            && subject.material != request.material
-        {
-            subject.material = request.material.clone();
+        if studio.material != request.material {
+            // Una mesh nuova: quella vecchia terrebbe il suo materiale finché
+            // l'altro non è pronto.
+            preview.graveyard.extend([studio.subject, studio.reader.entity]);
+            studio.material = request.material.clone();
+            studio.subject = spawn_subject(&mut commands, studio.root, studio.shape.clone(), &request.material);
+            studio.reader = Reader::spawn(&mut commands, studio.root);
+            preview.frame = None;
         }
     }
 
     // ----- miniature dei nodi
-    let wanted: Vec<String> = request.thumbnails.iter().take(MAX_THUMBNAILS).cloned().collect();
+    let count = request.thumbnail_count.min(MAX_THUMBNAILS);
     let cell_size = request.thumbnail_size.clamp(32, 256);
-    let columns = (wanted.len() as f32).sqrt().ceil().max(1.0) as u32;
-    let rows = (wanted.len() as u32).div_ceil(columns).max(1);
-    let stale = preview.grid.as_ref().is_some_and(|g| g.cells.len() != wanted.len() || g.cell_size != cell_size);
-    if stale || (wanted.is_empty() && preview.grid.is_some()) {
+    let columns = (count as f32).sqrt().ceil().max(1.0) as u32;
+    let rows = (count as u32).div_ceil(columns).max(1);
+    let stale = preview.grid.as_ref().is_some_and(|g| g.cells.len() != count || g.cell_size != cell_size || g.material != request.thumbnails);
+    if stale || (count == 0 && preview.grid.is_some()) {
         if let Some(grid) = preview.grid.take() {
             preview.graveyard.push(grid.root);
         }
         preview.thumbnails = None;
     }
-    if preview.grid.is_none() && !wanted.is_empty() {
+    if preview.grid.is_none() && count > 0 {
         let image = images.add(target_image(columns * cell_size, rows * cell_size));
         let layer = RenderLayers::layer(THUMBNAIL_LAYER);
         let root = commands.spawn((Name::new("Material Node Previews"), RenderInternal, Transform::default(), Visibility::default())).id();
         let quad = meshes.add(Rectangle::new(1.0, 1.0));
         let mut cells = Vec::new();
-        for (index, material) in wanted.iter().enumerate() {
+        for index in 0..count {
             let column = (index as u32 % columns) as f32;
             let row = (index as u32 / columns) as f32;
             // La cella (0, 0) è in alto a sinistra nell'immagine.
             let position = Vec3::new(column - (columns as f32 - 1.0) * 0.5, (rows as f32 - 1.0) * 0.5 - row, 0.0);
+            let mut material = GraphMaterial::new(request.thumbnails.clone());
+            material.set(CELL_PARAM, Vec4::splat(index as f32));
             cells.push(
                 commands
                     .spawn((
                         Name::new("Material Node Preview"),
                         RenderInternal,
                         Mesh3d(quad.clone()),
-                        GraphMaterial::new(material.clone()),
+                        material,
                         Transform::from_translation(position),
                         NotShadowCaster,
+                        NoWireframe,
                         layer.clone(),
                         ChildOf(root),
                     ))
                     .id(),
             );
         }
-        commands.spawn((
+        let camera = commands.spawn((
             Name::new("Material Node Preview Camera"),
             RenderInternal,
             PreviewCamera,
@@ -358,40 +425,111 @@ fn update_preview(
             Transform::from_xyz(0.0, 0.0, 5.0).looking_at(Vec3::ZERO, Vec3::Y),
             layer.clone(),
             ChildOf(root),
-        ));
-        let reader = commands.spawn((Name::new("Material Node Preview Readback"), RenderInternal, Readback::texture(image.clone()), GridReader, ChildOf(root))).id();
-        preview.grid = Some(Grid { root, image, reader, cells, cell_size, columns, rows });
+        )).id();
+        let reader = Reader::spawn(&mut commands, root);
+        preview.grid = Some(Grid { root, camera, material: request.thumbnails.clone(), image, reader, cells, cell_size, columns, rows });
     }
     if let Some(grid) = &preview.grid {
-        let _ = (&grid.image, grid.reader, grid.rows);
+        let _ = grid.rows;
         preview.thumbnail_columns = grid.columns;
-        for (cell, material) in grid.cells.iter().zip(&wanted) {
-            if let Ok(mut subject) = subjects.get_mut(*cell)
-                && subject.material != *material
-            {
-                subject.material = material.clone();
-            }
-        }
     }
+
+    // ----- quando disegnare
+    let generation = materials_state.generation();
+    let (same_view, same_materials, same_nodes) = match &preview.drawn {
+        Some((drawn, seen)) => (
+            *drawn == request,
+            *seen == generation,
+            drawn.thumbnails == request.thumbnails && drawn.thumbnail_count == request.thumbnail_count && drawn.thumbnail_size == request.thumbnail_size,
+        ),
+        None => (false, false, false),
+    };
+    if !same_view || !same_materials {
+        // Chi sta girando la vista la girerà ancora: la camera resta accesa.
+        preview.studio_fresh = 20;
+        preview.drawn = Some((request.clone(), generation));
+    }
+    if !same_nodes || !same_materials {
+        preview.grid_fresh = IDLE_BURST;
+    }
+    preview.frames = preview.frames.wrapping_add(1);
+    // Fuori da Play il tempo è fermo, e con lui anche i materiali animati.
+    let animated = !time.is_some_and(|time| time.is_paused()) && materials_state.status(&request.material).is_some_and(|status| status.animated);
+    let studio_now = preview.studio_fresh > 0 || animated || preview.frames % IDLE_FRAMES < IDLE_BURST;
+    // Le miniature non nello stesso frame dello studio, quando sono ferme.
+    let grid_now = preview.grid_fresh > 0 || (preview.frames + IDLE_FRAMES / 2) % IDLE_FRAMES < IDLE_BURST;
+    preview.studio_fresh = preview.studio_fresh.saturating_sub(1);
+    preview.grid_fresh = preview.grid_fresh.saturating_sub(1);
+    if let Some(studio) = &mut preview.studio {
+        wake(&mut commands, &mut cameras, studio.camera, &mut studio.reader, &studio.image, studio_now);
+    }
+    if let Some(grid) = &mut preview.grid {
+        wake(&mut commands, &mut cameras, grid.camera, &mut grid.reader, &grid.image, grid_now);
+    }
+}
+
+fn spawn_subject(commands: &mut Commands, root: Entity, mesh: Handle<Mesh>, material: &str) -> Entity {
+    commands
+        .spawn((
+            Name::new("Material Preview Mesh"),
+            RenderInternal,
+            Mesh3d(mesh),
+            GraphMaterial::new(material.to_owned()),
+            NotShadowCaster,
+            NoWireframe,
+            RenderLayers::layer(PREVIEW_LAYER),
+            ChildOf(root),
+        ))
+        .id()
+}
+
+/// Disegna (e rilegge) uno studio solo nei frame in cui serve.
+fn wake(commands: &mut Commands, cameras: &mut Query<&mut Camera, With<PreviewCamera>>, camera: Entity, reader: &mut Reader, image: &Handle<Image>, on: bool) {
+    // Nel frame in cui nasce la camera non c'è ancora: è già accesa.
+    if let Ok(mut camera) = cameras.get_mut(camera)
+        && camera.is_active != on
+    {
+        camera.is_active = on;
+    }
+    let reading = on && reader.warm == 0;
+    if on {
+        reader.warm = reader.warm.saturating_sub(1);
+    }
+    if reading == reader.reading {
+        return;
+    }
+    reader.reading = reading;
+    if reading {
+        commands.entity(reader.entity).insert(Readback::texture(image.clone()));
+    } else {
+        commands.entity(reader.entity).remove::<Readback>();
+    }
+}
+
+/// Un'immagine con dentro nulla, nemmeno il fondale: tutta del colore di sfondo
+/// (scuro, appena più blu che rosso), che nessun materiale lascia da solo.
+fn is_blank(data: &[u8]) -> bool {
+    let Some(first) = data.first_chunk::<4>() else { return true };
+    first[0] < 32 && first[2] > first[0] && data.chunks_exact(4).all(|pixel| pixel == first)
 }
 
 /// Le immagini lette dalla GPU: via il padding delle righe (multipli di 256 byte).
 fn collect_frame(
     event: On<ReadbackComplete>,
-    studio_readers: Query<(), With<StudioReader>>,
-    grid_readers: Query<(), With<GridReader>>,
     images: Res<Assets<Image>>,
     mut preview: ResMut<MaterialPreview>,
 ) {
     let preview = preview.as_mut();
-    let (image, slot) = if studio_readers.contains(event.entity) {
-        (preview.studio.as_ref().map(|s| s.image.clone()), &mut preview.frame)
-    } else if grid_readers.contains(event.entity) {
-        (preview.grid.as_ref().map(|g| g.image.clone()), &mut preview.thumbnails)
-    } else {
-        return;
+    // La richiesta può essere già di un altro materiale, e lo studio non ancora.
+    let Some(request) = &preview.request else { return };
+    let studio = preview.studio.as_ref().filter(|s| s.reader.entity == event.entity && s.material == request.material);
+    let grid = preview.grid.as_ref().filter(|g| g.reader.entity == event.entity && g.material == request.thumbnails);
+    let (image, slot) = match (studio, grid) {
+        (Some(studio), _) => (studio.image.clone(), &mut preview.frame),
+        (_, Some(grid)) => (grid.image.clone(), &mut preview.thumbnails),
+        _ => return,
     };
-    let Some(size) = image.and_then(|handle| images.get(&handle).map(|image| image.size())) else { return };
+    let Some(size) = images.get(&image).map(|image| image.size()) else { return };
     let (width, height) = (size.x as usize, size.y as usize);
     let padded = (width * 4).div_ceil(256) * 256;
     if event.data.len() < padded * (height - 1) + width * 4 {
@@ -401,8 +539,18 @@ fn collect_frame(
     for row in 0..height {
         data.extend_from_slice(&event.data[row * padded..row * padded + width * 4]);
     }
-    let serial = slot.as_ref().map_or(1, |frame| frame.serial + 1);
-    *slot = Some(PreviewFrame { width: width as u32, height: height as u32, data, serial });
+    // Solo il colore di sfondo: il gioco sta ancora preparando i suoi shader.
+    if studio.is_some() && is_blank(&data) {
+        return;
+    }
+    // Un'immagine uguale a quella di prima non è nuova: l'editor non la riscarica.
+    if slot.as_ref().is_some_and(|frame| frame.data == data) {
+        return;
+    }
+    // Da un numero che cresce anche se il gioco riparte.
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_millis() as u64);
+    preview.serial = now.max(preview.serial + 1);
+    *slot = Some(PreviewFrame { width: width as u32, height: height as u32, data, serial: preview.serial });
 }
 
 /// Una mappa d'ambiente a gradiente (cielo chiaro, orizzonte, suolo scuro):
@@ -484,6 +632,16 @@ fn checker_image() -> Image {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_empty_background_is_blank() {
+        assert!(is_blank(&[17, 17, 19, 255].repeat(16)));
+        // Un materiale nero che riempie l'immagine è un'immagine vera.
+        assert!(!is_blank(&[0, 0, 0, 255].repeat(16)));
+        let mut drawn = [17, 17, 19, 255].repeat(16);
+        drawn[20] = 90;
+        assert!(!is_blank(&drawn));
+    }
 
     #[test]
     fn half_floats() {

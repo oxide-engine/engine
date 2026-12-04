@@ -14,6 +14,7 @@ struct LightingParams {
     // x: pre-esposizione della cache; y: bias delle ombre (m); z: distanza massima dei raggi.
     values: vec4<f32>,
     // Radianza del cielo (lineare, non pre-esposta).
+    // w: radianza massima di un raggio (non pre-esposta).
     sky: vec4<f32>,
 };
 
@@ -196,7 +197,7 @@ fn radiosity(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_
         }
         // Limite all'intensità dei raggi (R04-17), relativo alla pre-esposizione.
         let peak = max(max(radiance.r, radiance.g), radiance.b);
-        radiance *= min(1.0, 40.0 / max(peak, 1e-6));
+        radiance *= min(1.0, params.sky.w * params.values.x / max(peak, 1e-6));
         sample = vec4(radiance, 1.0);
     }
     ray_radiance[index] = sample;

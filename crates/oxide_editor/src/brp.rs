@@ -51,6 +51,8 @@ pub struct EntityComponents {
     pub values: Vec<(String, Value)>,
     /// Componenti presenti ma non leggibili (non serializzabili), con il motivo.
     pub unreadable: Vec<(String, String)>,
+    /// Gli asset del Content usati attraverso gli handle.
+    pub assets: Vec<String>,
 }
 
 impl BrpClient {
@@ -123,6 +125,28 @@ impl BrpClient {
         self.call_typed(methods::SCENE_SAVE, ScenePath { path: path.to_owned() })
     }
 
+    pub fn copy_scene(&self) -> Result<editing::SceneCopy> {
+        self.call_typed(editing::methods::SCENE_COPY, Value::Null)
+    }
+
+    pub fn recover_scene(&self, copy: &editing::SceneCopy) -> Result<editing::SceneRecovered> {
+        self.call_typed(editing::methods::SCENE_RECOVER, copy)
+    }
+
+    pub fn set_editor_camera(&self, pose: &editing::CameraPose) -> Result<()> {
+        self.call(editing::methods::VIEW_CAMERA, Some(serde_json::to_value(pose)?))?;
+        Ok(())
+    }
+
+    pub fn frame_selection(&self) -> Result<()> {
+        self.call(editing::methods::VIEW_FRAME, None)?;
+        Ok(())
+    }
+
+    pub fn new_scene(&self) -> Result<SceneLoaded> {
+        Ok(serde_json::from_value(self.call(methods::SCENE_NEW, None)?)?)
+    }
+
     pub fn load_scene(&self, path: &str) -> Result<SceneLoaded> {
         self.call_typed(methods::SCENE_LOAD, ScenePath { path: path.to_owned() })
     }
@@ -182,6 +206,10 @@ impl BrpClient {
                     (name.clone(), message)
                 })
                 .collect();
+        }
+        // Un gioco compilato con un engine più vecchio non lo sa dire.
+        if let Ok(used) = self.call(oxide_protocol::editing::methods::ENTITY_ASSETS, Some(json!({ "entity": entity }))) {
+            out.assets = serde_json::from_value::<oxide_protocol::editing::EntityAssets>(used)?.assets;
         }
         out.values.sort_by(|a, b| a.0.cmp(&b.0));
         out.unreadable.sort_by(|a, b| a.0.cmp(&b.0));
@@ -279,9 +307,12 @@ impl BrpClient {
         Ok(())
     }
 
-    pub fn play_stop(&self) -> Result<()> {
-        self.call(editing::methods::PLAY_STOP, None)?;
-        Ok(())
+    pub fn play_stop(&self) -> Result<editing::SceneRecovered> {
+        Ok(serde_json::from_value(self.call(editing::methods::PLAY_STOP, None)?)?)
+    }
+
+    pub fn play_view(&self, view: editing::PlayView) -> Result<editing::PlayView> {
+        self.call_typed(editing::methods::PLAY_VIEW, view)
     }
 
     pub fn create_entity(&self, kind: editing::EntityKind, parent: Option<u64>) -> Result<u64> {
@@ -346,6 +377,16 @@ impl BrpClient {
 
     pub fn set_view_mode(&self, mode: editing::ViewMode) -> Result<()> {
         self.call(editing::methods::VIEW_SET_MODE, Some(serde_json::to_value(mode)?))?;
+        Ok(())
+    }
+
+    pub fn set_camera_speed(&self, speed: f32) -> Result<()> {
+        self.call(editing::methods::VIEW_CAMERA_SPEED, Some(serde_json::to_value(editing::CameraSpeed { speed })?))?;
+        Ok(())
+    }
+
+    pub fn set_view_quality(&self, quality: editing::ViewQuality) -> Result<()> {
+        self.call(editing::methods::VIEW_QUALITY, Some(serde_json::to_value(quality)?))?;
         Ok(())
     }
 

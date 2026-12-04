@@ -80,19 +80,19 @@ impl Default for CopyDirPackager {
 
 impl AssetPackager for CopyDirPackager {
     fn name(&self) -> String {
-        format!("copia di {}/", self.source.display())
+        format!("copy of {}/", self.source.display())
     }
 
     fn package(&self, ctx: &AssetContext<'_>) -> anyhow::Result<AssetReport> {
         let source = ctx.game_dir.join(&self.source);
         let mut report = AssetReport::default();
         if !source.is_dir() {
-            report.summary = format!("nessuna cartella {}: niente asset", self.source.display());
+            report.summary = format!("no {} folder: no assets", self.source.display());
             return Ok(report);
         }
         let dest = ctx.dist_dir.join(&self.dest);
         copy_tree(&source, &dest, &mut report)?;
-        report.summary = format!("{} file da {}/", report.files, self.source.display());
+        report.summary = format!("{} files from {}/", report.files, self.source.display());
         Ok(report)
     }
 }
@@ -100,7 +100,7 @@ impl AssetPackager for CopyDirPackager {
 fn copy_tree(from: &Path, to: &Path, report: &mut AssetReport) -> anyhow::Result<()> {
     std::fs::create_dir_all(to)?;
     let mut entries: Vec<_> = std::fs::read_dir(from)
-        .with_context(|| format!("lettura di {}", from.display()))?
+        .with_context(|| format!("cannot read {}", from.display()))?
         .collect::<Result<_, _>>()?;
     entries.sort_by_key(|e| e.file_name());
     for entry in entries {
@@ -109,7 +109,7 @@ fn copy_tree(from: &Path, to: &Path, report: &mut AssetReport) -> anyhow::Result
         // File di sviluppo che non devono finire nel gioco.
         let lossy = name.to_string_lossy();
         if lossy.starts_with('.') || lossy.ends_with(".meta") {
-            report.warnings.push(format!("escluso {}", path.display()));
+            report.warnings.push(format!("excluded {}", path.display()));
             continue;
         }
         let kind = entry.file_type()?;
@@ -117,10 +117,10 @@ fn copy_tree(from: &Path, to: &Path, report: &mut AssetReport) -> anyhow::Result
             copy_tree(&path, &to.join(&name), report)?;
         } else if kind.is_file() {
             report.bytes += std::fs::copy(&path, to.join(&name))
-                .with_context(|| format!("copia di {}", path.display()))?;
+                .with_context(|| format!("cannot copy {}", path.display()))?;
             report.files += 1;
         } else {
-            report.warnings.push(format!("ignorato (non è un file): {}", path.display()));
+            report.warnings.push(format!("ignored (not a file): {}", path.display()));
         }
     }
     Ok(())

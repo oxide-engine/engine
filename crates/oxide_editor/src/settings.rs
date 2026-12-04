@@ -5,6 +5,7 @@
 use crate::i18n;
 use gpui::{App, Global, TextRenderingMode, px};
 use gpui_component::Theme;
+use oxide_protocol::editing::{CameraSpeed, ViewQuality};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -86,9 +87,15 @@ pub struct Settings {
     /// Come compilare il gioco (Debug / Development / Release); un progetto
     /// può fissarla con `[game] profile` in oxide.toml.
     pub game_build: oxide_project::BuildConfiguration,
+    /// Nei materiali ogni nodo mostra la sua anteprima (Node Preview).
+    pub material_node_previews: bool,
     /// Compila il gioco con Tracy (`oxide_runtime/tracy`, cioè `trace_tracy`
     /// di Bevy) per collegargli il profiler Tracy.
     pub game_tracy: bool,
+    /// Velocità della camera del viewport, in metri al secondo.
+    pub camera_speed: f32,
+    /// Come si disegna il viewport: antialiasing, qualità e risoluzione.
+    pub view_quality: ViewQuality,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -102,6 +109,21 @@ pub struct RecentProject {
 
 /// Quanti progetti recenti si ricordano.
 pub const MAX_RECENT: usize = 12;
+
+impl Settings {
+    /// Solo ciò che si sceglie nelle Preferenze torna com'era: progetti
+    /// recenti e disposizioni dei pannelli restano.
+    pub fn reset_preferences(&mut self) {
+        let default = Settings::default();
+        self.font_size = default.font_size;
+        self.language = default.language;
+        self.text_antialiasing = default.text_antialiasing;
+        self.keybindings = default.keybindings;
+        self.show_splash = default.show_splash;
+        self.game_build = default.game_build;
+        self.game_tracy = default.game_tracy;
+    }
+}
 
 impl Default for Settings {
     fn default() -> Self {
@@ -120,7 +142,10 @@ impl Default for Settings {
             show_splash: true,
             document_layouts: Default::default(),
             game_build: oxide_project::BuildConfiguration::default(),
+            material_node_previews: false,
             game_tracy: false,
+            camera_speed: CameraSpeed::DEFAULT,
+            view_quality: ViewQuality::default(),
         }
     }
 }
@@ -137,6 +162,8 @@ impl Settings {
         }
         // I limiti in pixel li applica il cassetto, che conosce la finestra.
         self.output_drawer_height = self.output_drawer_height.clamp(0.05, crate::workspace::drawer::MAX_FRACTION);
+        self.camera_speed = CameraSpeed::clamp(self.camera_speed);
+        self.view_quality = self.view_quality.sanitized();
         self
     }
 
@@ -188,7 +215,7 @@ fn write(settings: &Settings) {
         .map_or(Ok(()), std::fs::create_dir_all)
         .and_then(|()| std::fs::write(&path, serde_json::to_string_pretty(settings).unwrap_or_default()));
     if let Err(err) = result {
-        eprintln!("salvataggio delle preferenze fallito: {err}");
+        eprintln!("cannot save the preferences: {err}");
     }
 }
 
@@ -203,7 +230,7 @@ pub fn init(cx: &mut App) {
         include_bytes!("../assets/fonts/Lato-Regular.ttf").as_slice().into(),
     ];
     if let Err(err) = cx.text_system().add_fonts(fonts) {
-        eprintln!("impossibile caricare i font incorporati: {err}");
+        eprintln!("cannot load the embedded fonts: {err}");
     }
     let settings = read();
     apply(&settings, cx);

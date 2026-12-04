@@ -115,7 +115,7 @@ fn forward_lines(stream: impl Read + Send + 'static, kind: Stream, output: Sende
         }
     });
     if let Err(err) = spawned {
-        eprintln!("impossibile leggere l'output del gioco: {err}");
+        eprintln!("cannot read the game output: {err}");
     }
 }
 

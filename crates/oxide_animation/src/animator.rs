@@ -19,6 +19,7 @@ use bevy::animation::graph::{AnimationGraphHandle, AnimationNodeIndex};
 use bevy::animation::{AnimationPlayer, AnimationTargetId};
 use bevy::prelude::*;
 use oxide_protocol::animation::ParamValue;
+use oxide_remote::editor::EditorState;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -295,9 +296,11 @@ pub(crate) fn bind_animators(
 pub(crate) fn update_animators(
     time: Res<Time>,
     real: Res<Time<Real>>,
+    editor: Option<Res<EditorState>>,
     mut animators: Query<(&mut Animator, &mut AnimatorRuntime)>,
 ) {
     let dt_game = time.delta_secs();
+    let editing = dt_game == 0.0 && editor.is_some_and(|editor| !editor.playing);
     let dt_real = real.delta_secs();
     animators.par_iter_mut().for_each(|(mut animator, mut runtime)| {
         let runtime = &mut *runtime;
@@ -306,6 +309,18 @@ pub(crate) fn update_animators(
             return;
         }
         let def = &compiled.machine;
+        // Mentre si modifica il livello i parametri li ha lasciati un gioco
+        // fermo (es. "non tocca terra"): si mostra la posa iniziale.
+        if editing && !runtime.real_time {
+            runtime.machine = MachineState::new(def);
+            runtime.values = machine::default_params(def);
+            runtime.dt = 0.0;
+            machine::update(def, &mut runtime.machine, &mut runtime.values, 0.0, &mut runtime.output);
+            runtime.root_delta = (Vec3::ZERO, 0.0);
+            runtime.root_weight = 0.0;
+            runtime.fired.clear();
+            return;
+        }
         // Parametri dal componente (per nome).
         let mut triggered = false;
         for param in &animator.params {

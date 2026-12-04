@@ -155,10 +155,10 @@ impl Render for ParticlesPanel {
                     .cursor_pointer()
                     .when(active, |this| this.bg(rgb(ui::ACCENT)))
                     .hover(|this| this.bg(rgb(0x2f3b4a)))
-                    .child(div().text_xs().text_color(rgb(0xe0a03f)).child("✦"))
+                    .child(crate::icons::icon("particles", 0xe0a03f, 13.))
                     .child(div().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_sm().child(row.name.clone()))
                     .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).overflow_hidden().whitespace_nowrap().child(source))
-                    .child(div().w(px(14.)).text_xs().child(if row.playing { "▶" } else { "■" }))
+                    .child(crate::icons::icon(if row.playing { "play" } else { "stop" }, ui::TEXT_DIM, 11.))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.selected = Some(id);
                         Session::global(cx).update(cx, |session, cx| session.select(Some(id), cx));
@@ -200,7 +200,7 @@ impl Render for ParticlesPanel {
             .when(self.stale, |this| this.child(super::stale_badge()))
             .child(div().bg(rgb(ui::HEADER_BG)).border_b_1().border_color(rgb(ui::BORDER)).child(toolbar))
             .when(!connected, |this| {
-                this.child(div().p_3().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("The game is not connected.")))
+                this.child(div().p_3().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("Loading level…")))
             })
             .when(connected, |this| {
                 this.child(list).child(

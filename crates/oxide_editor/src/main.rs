@@ -12,6 +12,8 @@
 //! ```
 
 mod actions;
+mod asset_actions;
+mod asset_picker;
 mod brp;
 mod audio_preview;
 mod cli;
@@ -20,6 +22,7 @@ mod control_assets;
 mod control_profiler;
 mod control_material;
 mod control_ui;
+mod create_asset;
 mod game_process;
 mod help;
 mod i18n;
@@ -27,6 +30,7 @@ mod icons;
 mod log;
 mod material;
 mod panels;
+mod packaging;
 mod preferences;
 mod project;
 mod project_browser;
@@ -35,6 +39,7 @@ mod session;
 mod settings;
 mod splash;
 mod thumbnails;
+mod toasts;
 mod ui;
 mod ui_editor;
 mod undo;
@@ -56,15 +61,25 @@ fn main() {
     gpui_platform::application().with_assets(icons::EditorAssets).run(move |cx: &mut App| {
         gpui_component::init(cx);
         Theme::change(ThemeMode::Dark, None, cx);
+        // Le barre di scorrimento si vedono sempre, come in Unreal.
+        Theme::set_scrollbar_mode(gpui_component::scroll::ScrollbarMode::Always, cx);
         // Font incorporati, lingua, dimensione del testo, antialiasing.
         settings::init(cx);
         actions::init(cx);
 
         let session = Session::init(cx);
+        // Chiuso dall'utente, che ha già deciso delle modifiche: non c'è niente
+        // da recuperare alla prossima apertura.
+        cx.on_app_quit(|cx| {
+            Session::global(cx).read(cx).forget_saved_copy(cx);
+            async {}
+        })
+        .detach();
         ProjectState::init(cx);
         Panels::init(cx);
         workspace::OutputDrawer::init(cx);
         workspace::CommandPaletteState::init(cx);
+        asset_picker::AssetPicker::init(cx);
         material::init(cx);
         // Controllo esterno per CLI e agenti AI (`oxide editor …`): attivo
         // anche mentre si sceglie il progetto.
@@ -79,12 +94,12 @@ fn main() {
         match (project, args.game.clone()) {
             (Some(project), game) => {
                 if let Err(err) = enter_project(&project, game, cx) {
-                    eprintln!("impossibile aprire il progetto {}: {err:#}", project.display());
+                    eprintln!("{err:#}");
                     session.update(cx, |session, cx| {
                         session.log.editor(log::Level::Error, format!("{err:#}"));
                         cx.notify();
                     });
-                    project_browser::open(cx);
+                    project_browser::open_with(Some(format!("{err:#}")), cx);
                 }
             }
             (None, Some(_)) => {
@@ -115,7 +130,7 @@ fn open_workspace(cx: &mut App) -> Option<isize> {
     let wants_splash = settings::Settings::global(cx).show_splash && !cli::get().no_splash;
     let splash = wants_splash && splash::open(cx);
     let Some(main_hwnd) = Workspace::init(!splash, cx) else {
-        eprintln!("impossibile aprire la finestra dell'editor");
+        eprintln!("cannot open the editor window");
         return None;
     };
     Session::global(cx).update(cx, |session, cx| session.start(main_hwnd, cx));
@@ -127,7 +142,7 @@ fn open_workspace(cx: &mut App) -> Option<isize> {
 /// progetto precedente si ferma e parte quello nuovo.
 pub fn enter_project(path: &Path, game: Option<PathBuf>, cx: &mut App) -> Result<()> {
     let state = ProjectState::global(cx);
-    state.update(cx, |state, cx| state.open(path, cx)).with_context(|| format!("cannot open {}", path.display()))?;
+    state.update(cx, |state, cx| state.open(path, cx)).context("Cannot open the project")?;
     project_browser::close(cx);
     let session = Session::global(cx);
     let already_open = Workspace::try_global(cx).is_some();
@@ -143,7 +158,7 @@ pub fn enter_project(path: &Path, game: Option<PathBuf>, cx: &mut App) -> Result
         if let Some(workspace) = Workspace::try_global(cx) {
             workspace.update(cx, |workspace, cx| workspace.close_asset_documents(cx));
         }
-        session.update(cx, |session, cx| session.restart(cx));
+        session.update(cx, |session, cx| session.open_level(cx));
     } else {
         open_workspace(cx).context("cannot open the editor window")?;
     }

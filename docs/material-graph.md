@@ -26,7 +26,7 @@ Sono tutti RON, versionabili e leggibili. Il codice sta in `crates/oxide_render/
 
 ## Usarlo
 
-1. Nel Content Browser: **+ Material** crea `NewMaterial.oxmat` nella cartella corrente e apre il suo documento (una scheda accanto alla scena). **+ Function** crea una funzione, **+ Instance** un'istanza del materiale selezionato.
+1. Nel Content Browser: **Create** apre la scelta di che cosa creare: un materiale, una funzione o un'istanza, con nome e cartella; poi si apre il suo documento (una scheda accanto alla scena). Per un'istanza basta anche il tasto destro sul materiale, **Create Material Instance**.
 2. Nel grafo: click destro (o Tab) apre la ricerca dei nodi; si tira un filo da un pin a un altro; lasciandolo nel vuoto la ricerca mostra solo i nodi compatibili con quel tipo e collega quello scelto.
 3. Il materiale si assegna a una mesh trascinandolo dal Content Browser sul viewport (sulla mesh sotto il cursore) o sulla riga **Material** del pannello Details, oppure con **Apply to Selection** dalla barra del documento.
 4. **Save** (Ctrl+S) scrive il file: l'import lo copia e il gioco lo ricarica a caldo. Con **Live** acceso le mesh della scena seguono le modifiche anche prima di salvare.
@@ -65,7 +65,7 @@ fn glow(mut materials: Query<&mut GraphMaterial>) {
 )
 ```
 
-- **Nodi**: `kind` è il nome nella libreria; `props` le proprietà (nome del parametro, maschera, modalità); `inputs` i valori dei pin non collegati, quando diversi dal default; `note` un testo sopra il nodo; `preview` accende la miniatura.
+- **Nodi**: `kind` è il nome nella libreria; `props` le proprietà (nome del parametro, maschera, modalità); `inputs` i valori dei pin non collegati, quando diversi dal default; `note` un testo sopra il nodo.
 - **Collegamenti**: da un'uscita a un ingresso. Un ingresso ha un solo collegamento.
 - **Commenti**: riquadri con un titolo; trascinando il titolo si muovono i nodi che contengono.
 - **Parametri esposti**: li dichiarano i nodi parametro. Due nodi con lo stesso nome sono lo stesso parametro (devono avere lo stesso tipo).
@@ -336,15 +336,19 @@ Il documento di un materiale ha il grafo al centro, **Preview** e **Details** a 
 | destro o centrale trascinando, rotella | sposta la vista, zoom sul cursore |
 | Ctrl trascinando un nodo | senza aggancio alla griglia |
 | doppio click su una funzione | apre la funzione |
-| F, C, P | inquadra la selezione, commento intorno alla selezione, anteprima del nodo |
+| F, C, P | inquadra la selezione, commento intorno alla selezione, anteprime dei nodi |
 | Ctrl+Z/Y, Ctrl+C/V/D, Canc, Ctrl+A, Ctrl+S | annulla/ripeti, copia/incolla/duplica, elimina, seleziona tutto, salva |
 
 Le scorciatoie proprie del grafo (Tab, F, C, P) sono comandi della categoria *Material Graph* in Editor Preferences › Shortcuts e si possono cambiare; le altre sono quelle dell'editor, che con il grafo a fuoco agiscono sul grafo.
 
 - **Pin**: colorati per tipo (verde scalare, azzurro `Vector 2`, giallo `Vector 3`, arancio `Vector 4`, rosa colore, rosso bool, viola texture, grigio sampler); pieni se collegati. Accanto a un ingresso non collegato si legge il valore che vale.
 - **Errori**: i nodi con un errore hanno il bordo rosso e una ✕; il messaggio è nel Details del nodo e nell'elenco Problems, da cui un click porta al nodo.
-- **Anteprima del materiale**: sfera, cubo, piano o cilindro; si orbita trascinando, la rotella avvicina. La rende il gioco in uno studio a parte (due luci, un cielo a gradiente, fondale a scacchi per le trasparenze), quindi mostra lo shader vero. Senza gioco collegato non c'è.
-- **Anteprima per nodo**: P (o ◉ Node Preview) mostra nel nodo una miniatura della sua prima uscita, come colore senza luce. Al più 16 insieme: ognuna è uno shader.
+- **Anteprima del materiale**: sfera, cubo, piano o cilindro; si orbita trascinando, la rotella avvicina, Reset View torna alla vista di partenza. Lit e Unlit sono suoi, indipendenti dalla vista del viewport; in Unlit i pixel sono esattamente i colori del materiale. La rende il gioco in uno studio a parte (due luci, un cielo a gradiente, fondale a scacchi per le trasparenze), quindi mostra lo shader vero. Senza gioco collegato non c'è.
+- **Colori**: Color, Constant 3, Constant 4 e Color Parameter mostrano il colore in un campione grande nel nodo. Un click (nel nodo, nei dettagli o in un'istanza) apre il color picker; trascinando, nodo, anteprima e scena seguono in tempo reale senza ricompilare lo shader, con un solo passo di annulla per gesto.
+  - I valori del grafo sono **lineari**, 0–1. Il campione è lo stesso colore a schermo (sRGB), cioè ciò che si vede sull'oggetto senza luce.
+  - Oltre 1 un colore è una luce: serve per Emissive. Il campione lo mostra com'è a schermo, con accanto quanto è più luminoso del bianco (×4); il picker ha Intensity. Base Color si ferma a 1.
+  - Un colore scritto in 0–255 (255, 0, 0) si riconosce: i dettagli propongono Convert, e il picker lo legge già come #FF0000.
+- **Node Preview**: un interruttore nella barra (o P), uguale per tutti i grafi e ricordato. Acceso, ogni nodo mostra la sua prima uscita come colore senza luce (non le costanti, che sarebbero un quadrato uniforme). È uno shader solo per tutti i nodi (al più 64).
 - **Documento**: la scheda mostra ● con modifiche non salvate; **Save** e **Revert** nella barra; chiudendo si chiede se salvare. Staccare il documento in una finestra non perde il lavoro in corso.
 
 ## Facet
@@ -395,7 +399,8 @@ oxide material check Content/materials/metal.oxmat --json
 | `material.remove` | `path`, `nodes` | |
 | `material.connect` | `path`, `from: [nodo, pin]`, `to: [nodo, pin]` | errore se i tipi non vanno o nasce un ciclo |
 | `material.disconnect` | `path`, `node`, `pin`, `output`? | |
-| `material.set` | `path`, `node`, `prop` \| `input` \| `pos`, `value`, `preview`? | |
+| `material.set` | `path`, `node`, `prop` \| `input` \| `pos`, `value` | |
+| `material.preview` | `path`, `mesh`?, `unlit`?, `yaw`?, `pitch`?, `distance`?, `reset`?, `node_previews`? | la vista dell'anteprima; riporta anche `latency_ms`, quanto ci ha messo l'immagine a seguire l'ultimo gesto |
 | `material.settings` | `path`, `blend`?, `shading`?, `two_sided`?, `mask_threshold`? | |
 | `material.undo`, `material.redo`, `material.save`, `material.revert` | `path` | |
 | `material.instance_state`, `material.instance_set` | `path`, `parent`?, `name`?, `value`? | `value: null` toglie l'override |

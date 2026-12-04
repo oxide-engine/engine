@@ -47,6 +47,10 @@ use super::core::residency;
 use super::core::format::PAGE_BYTES;
 use super::streaming::{Loader, REQUEST_CAPACITY, Streaming};
 use super::{FacetDebugView, FacetStats};
+use crate::view_style::ViewStyle;
+
+/// `MODE_WIREFRAME` di `facet.wesl`: non è una vista di debug, la sceglie la camera.
+const MODE_WIREFRAME: u32 = 11;
 
 /// Vertici per istanza del raster hardware: 128 triangoli × 3.
 const RASTER_VERTICES: u32 = 128 * 3;
@@ -1471,6 +1475,31 @@ pub(crate) fn main_pass<const DEFERRED: bool>(
     ctx.command_encoder().pop_debug_group();
 }
 
+/// I bordi dei triangoli di Facet, per le viste in Wireframe: ridisegna dal
+/// visibility buffer i pixel dove Facet è davanti.
+pub(crate) fn wireframe_pass(
+    view: ViewQuery<(
+        &ExtractedCamera,
+        &ViewTarget,
+        &ViewDepthStencilTexture,
+        &ViewUniformOffset,
+        &FacetViewResources,
+        &FacetViewBindGroups,
+        &ViewStyle,
+    )>,
+    pipelines: Option<Res<FacetPipelines>>,
+    pipeline_cache: Res<PipelineCache>,
+    mut ctx: RenderContext,
+) {
+    let (camera, target, depth, view_offset, res, groups, style) = view.into_inner();
+    let Some(pipelines) = pipelines else { return };
+    if *style == ViewStyle::Wireframe
+        && let Some(p) = Pipelines::get(&pipelines, &pipeline_cache, res.format)
+    {
+        resolve_color(&mut ctx, &p, camera, target, depth, groups, view_offset.offset, MODE_WIREFRAME);
+    }
+}
+
 /// Raster software e hardware dei cluster della passata `pass`.
 fn raster(
     ctx: &mut RenderContext,
@@ -1663,7 +1692,7 @@ pub(crate) fn read_counters(
             c.post_clusters,
             c.overflow
         );
-        info!("Facet: {} viste, {} con buffer di vista", frame_stats.views, cache.0.len());
+        info!("Facet: {} views, {} with view buffers", frame_stats.views, cache.0.len());
         if let Some(streaming) = gpu.streaming.as_mut() {
             let s = streaming.stats;
             let worst = std::mem::take(&mut streaming.worst_frame);

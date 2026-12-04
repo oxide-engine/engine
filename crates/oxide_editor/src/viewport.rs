@@ -37,7 +37,7 @@ impl ViewportSync {
                 loop {
                     // Con un invio fallito in sospeso (il gioco non è ancora
                     // pronto) si riprova a intervalli; altrimenti si aspetta.
-                    let received = match pending {
+                    let received = match &pending {
                         Some(_) => receiver.recv_timeout(Duration::from_millis(100)),
                         None => receiver.recv().map_err(|_| RecvTimeoutError::Disconnected),
                     };
@@ -45,7 +45,7 @@ impl ViewportSync {
                         Ok(Message::State(state)) => pending = Some(state),
                         Ok(Message::Client(new_client)) => {
                             client = new_client;
-                            pending = *thread_last.lock().unwrap();
+                            pending = thread_last.lock().unwrap().clone();
                         }
                         Err(RecvTimeoutError::Timeout) => {}
                         Err(RecvTimeoutError::Disconnected) => return,
@@ -56,12 +56,12 @@ impl ViewportSync {
                             Message::State(state) => pending = Some(state),
                             Message::Client(new_client) => {
                                 client = new_client;
-                                pending = *thread_last.lock().unwrap();
+                                pending = thread_last.lock().unwrap().clone();
                             }
                         }
                     }
-                    if let (Some(state), Some(client)) = (pending, &client)
-                        && client.attach_viewport(state).is_ok()
+                    if let (Some(state), Some(client)) = (&pending, &client)
+                        && client.attach_viewport(state.clone()).is_ok()
                     {
                         pending = None;
                     }
@@ -78,7 +78,6 @@ impl ViewportSync {
     /// Da chiamare a ogni disegno del pannello viewport.
     /// `clip_bottom`: dove comincia, in coordinate della finestra, qualcosa
     /// dell'editor disegnato sopra il viewport (il cassetto dell'Output Log).
-    /// `hole`: un menu sopra il viewport, in coordinate della finestra.
     pub fn update(
         &self,
         parent_hwnd: isize,
@@ -86,17 +85,8 @@ impl ViewportSync {
         scale_factor: f32,
         visible: bool,
         clip_bottom: Option<Pixels>,
-        hole: Option<Bounds<Pixels>>,
     ) {
         let physical = |value: Pixels| (f32::from(value) * scale_factor).round();
-        let hole = hole.map(|hole| hole.intersect(&bounds)).filter(|cut| cut.size.width > Pixels::ZERO && cut.size.height > Pixels::ZERO).map(|cut| {
-            [
-                (physical(cut.origin.x) - physical(bounds.origin.x)) as i32,
-                (physical(cut.origin.y) - physical(bounds.origin.y)) as i32,
-                physical(cut.size.width) as i32 + 1,
-                physical(cut.size.height) as i32 + 1,
-            ]
-        });
         let bounds = ViewportBounds {
             x: physical(bounds.origin.x) as i32,
             y: physical(bounds.origin.y) as i32,
@@ -104,19 +94,31 @@ impl ViewportSync {
             height: physical(bounds.size.height).max(1.0) as u32,
         };
         let clip_height = clip_bottom.map(|bottom| physical(bottom).max(0.0) as i32 - bounds.y).filter(|height| *height < bounds.height as i32).map(|height| height.max(0) as u32);
-        self.send(ViewportAttach {
-            parent_hwnd,
-            bounds,
-            visible,
-            clip_height,
-            hole,
-        });
+        // In un'istruzione a sé: `send` riprende lo stesso lucchetto.
+        let holes = self.last.lock().unwrap().as_ref().map(|last| last.holes.clone()).unwrap_or_default();
+        self.send(ViewportAttach { parent_hwnd, bounds, visible, clip_height, holes });
+    }
+
+    /// I rettangoli della finestra `parent_hwnd`, in coordinate sue, dove
+    /// l'editor disegna sopra il gioco.
+    pub fn set_holes(&self, parent_hwnd: isize, holes: Vec<Bounds<Pixels>>, scale_factor: f32) {
+        let last = self.last.lock().unwrap().clone();
+        let Some(state) = last.filter(|last| last.parent_hwnd == parent_hwnd) else { return };
+        let physical = |value: Pixels| (f32::from(value) * scale_factor).round() as i32;
+        let holes = holes
+            .into_iter()
+            .map(|hole| {
+                let (x, y) = (physical(hole.left()), physical(hole.top()));
+                [x - state.bounds.x, y - state.bounds.y, physical(hole.right()) - x, physical(hole.bottom()) - y]
+            })
+            .collect();
+        self.send(ViewportAttach { holes, ..state });
     }
 
     /// Nasconde la finestra di gioco lasciandola dov'è (scheda non visibile,
     /// pannello chiuso).
     pub fn hide(&self) {
-        let last = *self.last.lock().unwrap();
+        let last = self.last.lock().unwrap().clone();
         if let Some(state) = last {
             self.send(ViewportAttach { visible: false, ..state });
         }
@@ -126,20 +128,20 @@ impl ViewportSync {
     /// di chiudere la finestra che lo ospita: solo il gioco può spostare la
     /// propria finestra.
     pub fn park(&self, parent_hwnd: isize) {
-        let bounds = self.last.lock().unwrap().map(|state| state.bounds).unwrap_or_default();
+        let bounds = self.last.lock().unwrap().as_ref().map(|state| state.bounds).unwrap_or_default();
         self.send(ViewportAttach {
             parent_hwnd,
             bounds,
             visible: false,
             clip_height: None,
-            hole: None,
+            holes: Vec::new(),
         });
     }
 
     fn send(&self, state: ViewportAttach) {
         let mut last = self.last.lock().unwrap();
-        if *last != Some(state) {
-            *last = Some(state);
+        if last.as_ref() != Some(&state) {
+            *last = Some(state.clone());
             // Fallisce solo se il thread è morto: non c'è nulla da recuperare qui.
             let _ = self.sender.send(Message::State(state));
         }

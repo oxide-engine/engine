@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>possess</title>
+  <circle cx="32" cy="18" r="12" fill="#ffffff"/>
+  <path d="M8 58 C8 43 18 35 32 35 C46 35 56 43 56 58 Z" fill="#ffffff"/>
+</svg>

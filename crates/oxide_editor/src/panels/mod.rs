@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 pub mod anim_document;
+pub mod anim_edit;
 pub mod animation;
 pub mod asset_document;
 pub mod ui_editor;
@@ -17,6 +18,7 @@ pub mod content_browser;
 pub mod details;
 pub mod import_settings;
 pub mod lights;
+mod log_map;
 pub mod outliner;
 pub mod output_log;
 pub mod particles;
@@ -34,7 +36,7 @@ pub use particles::ParticlesPanel;
 pub use profiler::ProfilerPanel;
 pub use render_settings::RenderSettingsPanel;
 pub use outliner::OutlinerPanel;
-pub use output_log::OutputLogPanel;
+pub use output_log::{LogView, OutputLogPanel};
 pub use viewport::ViewportPanel;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -307,9 +309,9 @@ pub fn stale_badge() -> impl IntoElement {
         .py(gpui::px(1.))
         .text_xs()
         .text_color(gpui::rgb(crate::ui::TEXT_DIM))
-        .child(crate::i18n::tr("⟳ Waiting for the game… (showing the last state)"))
+        .child(crate::i18n::tr("Updating…"))
         .tooltip(crate::ui::tooltip(crate::i18n::tr(
-            "The game did not answer in time (it may be slow or loading). The panel keeps the last state it read and retries.",
+            "The level is busy: the values shown are the last ones read.",
         )))
 }
 
@@ -353,12 +355,9 @@ macro_rules! panel_presentation {
             fn dropdown_menu(
                 &mut self,
                 menu: gpui_component::menu::PopupMenu,
-                window: &mut gpui::Window,
-                cx: &mut gpui::Context<Self>,
+                _: &mut gpui::Window,
+                _: &mut gpui::Context<Self>,
             ) -> gpui_component::menu::PopupMenu {
-                // Il menu della scheda può finire sopra il viewport: la finestra
-                // di gioco si nasconde finché resta aperto.
-                crate::workspace::Workspace::note_popup_opened(window, cx);
                 // Come in Unreal: uno strumento può diventare un documento di
                 // primo livello, accanto alla scena.
                 let kind = $kind;

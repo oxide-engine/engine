@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
 };
 use windows::core::PCWSTR;
@@ -131,7 +131,7 @@ impl Drop for GameProcess {
 
 /// Copia l'eseguibile con un nome nuovo a ogni avvio: la copia precedente può
 /// essere ancora in uso dal processo che sta per essere sostituito.
-fn stage_executable(built: &Path, run_dir: &Path) -> Result<PathBuf> {
+pub fn stage_executable(built: &Path, run_dir: &Path) -> Result<PathBuf> {
     std::fs::create_dir_all(run_dir)?;
     let stem = built.file_stem().unwrap_or(OsStr::new("game")).to_string_lossy();
     let stamp = std::time::SystemTime::now()
@@ -144,7 +144,13 @@ fn stage_executable(built: &Path, run_dir: &Path) -> Result<PathBuf> {
     // Copie orfane di sessioni precedenti: quelle in uso falliscono e restano.
     if let Ok(entries) = std::fs::read_dir(run_dir) {
         for entry in entries.flatten() {
-            if entry.path() != staged {
+            let path = entry.path();
+            let ours = path
+                .file_stem()
+                .and_then(|name| name.to_str())
+                .and_then(|name| name.strip_prefix(&format!("{stem}-")))
+                .is_some_and(|stamp| stamp.bytes().all(|b| b.is_ascii_digit()) && stamp.len() > 9);
+            if ours && path != staged {
                 let _ = std::fs::remove_file(entry.path());
             }
         }
@@ -173,32 +179,53 @@ fn free_local_port() -> Result<u16> {
     Ok(TcpListener::bind(("127.0.0.1", 0))?.local_addr()?.port())
 }
 
-/// Il gioco termina quando questo handle si chiude, anche se l'orchestratore
-/// crasha o viene ucciso senza eseguire `Drop`.
-struct KillOnCloseJob(HANDLE);
+/// Il processo assegnato, con i suoi figli, termina quando questo handle si
+/// chiude, anche se l'orchestratore crasha o viene ucciso senza eseguire `Drop`.
+pub struct KillOnCloseJob(HANDLE);
 
 impl KillOnCloseJob {
-    fn new() -> windows::core::Result<Self> {
+    pub fn new() -> windows::core::Result<Self> {
         // SAFETY: chiamate Win32 con argomenti validi; l'handle restituito è
         // posseduto da `Self` e chiuso in `Drop`.
         unsafe {
             let job = Self(CreateJobObjectW(None, PCWSTR::null())?);
-            let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-            SetInformationJobObject(
-                job.0,
-                JobObjectExtendedLimitInformation,
-                &info as *const _ as *const c_void,
-                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-            )?;
+            job.set_limits(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)?;
             Ok(job)
         }
     }
 
-    fn assign(&self, child: &Child) -> windows::core::Result<()> {
+    fn set_limits(&self, flags: JOB_OBJECT_LIMIT) -> windows::core::Result<()> {
+        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        info.BasicLimitInformation.LimitFlags = flags;
+        // SAFETY: l'handle è nostro e `info` vive per tutta la chiamata.
+        unsafe {
+            SetInformationJobObject(
+                self.0,
+                JobObjectExtendedLimitInformation,
+                &info as *const _ as *const c_void,
+                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            )
+        }
+    }
+
+    /// Il lavoro è finito: ciò che è rimasto acceso continua. Il linker, per
+    /// esempio, lascia un servizio che può essere in uso da un'altra build.
+    pub fn release(self) {
+        let _ = self.set_limits(JOB_OBJECT_LIMIT::default());
+    }
+
+    pub fn assign(&self, child: &Child) -> windows::core::Result<()> {
         // SAFETY: `child` è vivo per tutta la chiamata, quindi il suo handle è valido.
         unsafe { AssignProcessToJobObject(self.0, HANDLE(child.as_raw_handle() as *mut c_void)) }
     }
+}
+
+/// Un processo che non deve sopravvivere a chi l'ha lanciato: tenere il
+/// risultato finché serve, e [`KillOnCloseJob::release`] alla fine. Se Windows non lo permette, il processo va avanti da sé.
+pub fn bind_to_us(child: &Child) -> Option<KillOnCloseJob> {
+    let job = KillOnCloseJob::new().ok()?;
+    job.assign(child).ok()?;
+    Some(job)
 }
 
 impl Drop for KillOnCloseJob {

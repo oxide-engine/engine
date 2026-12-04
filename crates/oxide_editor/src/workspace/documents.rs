@@ -75,50 +75,17 @@ impl Workspace {
         self.active_document
     }
 
-    /// Chiude l'editor; con documenti modificati chiede prima se salvarli
-    /// (Save All / Don't Save / Cancel) nella finestra principale.
+    /// Chiude l'editor, chiedendo prima delle modifiche non salvate.
     pub fn request_quit(&mut self, cx: &mut Context<Self>) {
-        let dirty: Vec<String> = self
-            .dirty_documents()
-            .into_iter()
-            .filter_map(|id| self.document(id).map(|doc| doc.key()))
-            .collect();
-        if dirty.is_empty() {
-            self.save_now(cx);
-            cx.defer(|cx| cx.quit());
-            return;
-        }
-        let Some(main) = self.main_entry().cloned() else { return };
-        let names = dirty.iter().map(|path| project::file_name(path).to_owned()).collect::<Vec<_>>().join(", ");
         let workspace = cx.entity();
-        let _ = main.handle.update(cx, |_, window, cx| {
-            let answer = window.prompt(
-                gpui::PromptLevel::Warning,
-                &tr("Save the changes before closing?"),
-                Some(&crate::i18n::trf("Unsaved: {names}", &[("names", &names)])),
-                &[gpui::PromptButton::ok(tr("Save All")), gpui::PromptButton::new(tr("Don't Save")), gpui::PromptButton::cancel(tr("Cancel"))],
-                cx,
-            );
-            cx.spawn(async move |cx| {
-                let choice = answer.await;
-                let _ = cx.update(|cx| {
-                    match choice {
-                        Ok(0) => {
-                            for path in &dirty {
-                                if asset_document::save_draft(path, cx).is_err() {
-                                    return;
-                                }
-                            }
-                        }
-                        Ok(1) => dirty.iter().for_each(|path| asset_document::discard_draft(path)),
-                        _ => return,
-                    }
-                    workspace.update(cx, |this, cx| this.save_now(cx));
-                    cx.quit();
-                });
-            })
-            .detach();
-        });
+        super::unsaved::confirm_leaving(
+            super::unsaved::Leaving::Project,
+            move |cx| {
+                workspace.update(cx, |this, cx| this.save_now(cx));
+                cx.quit();
+            },
+            cx,
+        );
     }
 
     /// I documenti con modifiche non salvate (per la chiusura dell'editor).
@@ -135,6 +102,22 @@ impl Workspace {
     pub fn main_document_area(&self) -> Option<Entity<DockArea>> {
         let id = self.active_document?;
         self.document(id).filter(|doc| doc.window.is_none()).map(|doc| doc.area.clone())
+    }
+
+    /// L'asset aperto in una finestra, se davanti c'è il suo documento.
+    pub fn asset_in_window(&self, window: WindowId) -> Option<&str> {
+        let front = self.active_document.filter(|_| self.main_entry().is_some_and(|main| main.handle.window_id() == window));
+        self.documents.iter().find_map(|doc| match &doc.kind {
+            DocumentKind::Asset(path, _) if doc.window.map_or(front == Some(doc.id), |own| own == window) => Some(path.as_str()),
+            _ => None,
+        })
+    }
+
+    /// Il documento di un asset si vede? Staccato, oppure davanti agli altri.
+    pub fn shows_asset(&self, path: &str) -> bool {
+        self.documents.iter().any(|doc| {
+            matches!(&doc.kind, DocumentKind::Asset(open, _) if open == path) && (doc.window.is_some() || self.active_document == Some(doc.id))
+        })
     }
 
     /// Porta davanti un documento (`None`: la scena). Un documento staccato
@@ -285,6 +268,13 @@ impl Workspace {
     }
 
     /// Chiude i documenti degli asset (cambio di progetto: non esistono più).
+    pub fn close_asset_document(&mut self, path: &str, cx: &mut Context<Self>) {
+        let id = self.documents.iter().find(|doc| matches!(&doc.kind, DocumentKind::Asset(open, _) if open == path)).map(|doc| doc.id);
+        if let Some(id) = id {
+            self.close_document(id, cx);
+        }
+    }
+
     pub fn close_asset_documents(&mut self, cx: &mut Context<Self>) {
         let ids: Vec<DocumentId> =
             self.documents.iter().filter(|doc| matches!(doc.kind, DocumentKind::Asset(..))).map(|doc| doc.id).collect();

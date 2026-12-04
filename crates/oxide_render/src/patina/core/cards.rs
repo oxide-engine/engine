@@ -276,6 +276,64 @@ fn build_cluster(surfels: &[Surfel], assigned: &[bool], direction: u8, plane: u3
     Some(Cluster { direction, min, max, weighted, members }).filter(|_| density > MIN_DENSITY / 3.0)
 }
 
+/// I cluster di un piano, uno per gruppo connesso di colonne (8-vicinato nel
+/// piano della card). Con un solo box per piano, in una mesh densa i surfel
+/// sparsi su tutto il piano davano una densità troppo bassa: nessuna card e
+/// superfici intere senza copertura (le pareti interne di Sponza).
+fn build_clusters(surfels: &[Surfel], assigned: &[bool], direction: u8, plane: u32) -> Vec<Cluster> {
+    let mut columns: std::collections::HashMap<(u32, u32), Vec<usize>> = std::collections::HashMap::new();
+    for (i, s) in surfels.iter().enumerate() {
+        if assigned[i] || s.coord[2] < plane || s.min_ray_z > plane {
+            continue;
+        }
+        columns.entry((s.coord[0], s.coord[1])).or_default().push(i);
+    }
+    let mut seen: std::collections::HashSet<(u32, u32)> = std::collections::HashSet::new();
+    let mut keys: Vec<(u32, u32)> = columns.keys().copied().collect();
+    keys.sort_unstable();
+    let mut clusters = Vec::new();
+    for start in keys {
+        if !seen.insert(start) {
+            continue;
+        }
+        let mut stack = vec![start];
+        let mut members: Vec<usize> = Vec::new();
+        while let Some((x, y)) = stack.pop() {
+            members.extend(&columns[&(x, y)]);
+            for dy in -1i64..=1 {
+                for dx in -1i64..=1 {
+                    let (nx, ny) = (x as i64 + dx, y as i64 + dy);
+                    if nx < 0 || ny < 0 {
+                        continue;
+                    }
+                    let key = (nx as u32, ny as u32);
+                    if columns.contains_key(&key) && seen.insert(key) {
+                        stack.push(key);
+                    }
+                }
+            }
+        }
+        let mut min = [u32::MAX; 3];
+        let mut max = [0; 3];
+        let mut coverage = 0.0;
+        let mut weighted = 0.0;
+        for &i in &members {
+            let s = &surfels[i];
+            for k in 0..3 {
+                min[k] = min[k].min(s.coord[k]);
+                max[k] = max[k].max(s.coord[k]);
+            }
+            coverage += s.coverage;
+            weighted += s.weighted;
+        }
+        let area = ((max[0] - min[0] + 1) * (max[1] - min[1] + 1)) as f32;
+        if coverage / area > MIN_DENSITY / 3.0 {
+            clusters.push(Cluster { direction, min, max, weighted, members });
+        }
+    }
+    clusters
+}
+
 fn min_coverage(plane: u32, size: [u32; 3]) -> f32 {
     if plane > 0 {
         return 15.0;
@@ -337,8 +395,8 @@ pub fn generate(positions: &[Vec3], indices: &[u32], settings: &CardSettings) ->
         }
         if !settings.two_sided {
             loop {
-                let best = (1..depth)
-                    .filter_map(|plane| build_cluster(surfels, &assigned, direction, plane))
+                let best = (0..depth)
+                    .flat_map(|plane| build_clusters(surfels, &assigned, direction, plane))
                     .filter(|c| c.weighted >= min_coverage(1, grid.size))
                     .max_by(|a, b| a.weighted.total_cmp(&b.weighted));
                 match best {
@@ -406,7 +464,7 @@ pub fn generate(positions: &[Vec3], indices: &[u32], settings: &CardSettings) ->
 
 const MAGIC: &[u8; 4] = b"PCRD";
 /// Versione del formato delle card: cambia la chiave della cache.
-pub const FORMAT_VERSION: u32 = 2;
+pub const FORMAT_VERSION: u32 = 3;
 
 /// Serializzazione delle card per la cache su disco.
 pub fn to_bytes(cards: &[Card]) -> Vec<u8> {
@@ -484,6 +542,96 @@ mod tests {
         // La card +X copre tutta la faccia +X.
         let px = cards.iter().find(|c| c.direction == 1).unwrap();
         assert!((px.extent[0] - 0.5).abs() < 0.11 && (px.extent[1] - 0.75).abs() < 0.11, "{px:?}");
+    }
+
+    /// Copertura delle card su geometria vera, senza GPU. Le mesh si leggono da
+    /// `PATINA_MESHES` (per mesh: lunghezza del nome, vertici, indici, poi nome,
+    /// posizioni f32×3 e indici u32). Uso:
+    /// `cargo test -p oxide_render --no-default-features --release --lib card_coverage -- --ignored --nocapture`
+    #[test]
+    #[ignore = "serve un file di mesh"]
+    fn card_coverage_of_real_meshes() {
+        use super::super::chunks;
+        let bytes = std::fs::read(std::env::var("PATINA_MESHES").expect("PATINA_MESHES")).unwrap();
+        let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+        let mut at = 0;
+        let mut meshes = Vec::new();
+        while at < bytes.len() {
+            let (name, vertices, count) = (word(at) as usize, word(at + 4) as usize, word(at + 8) as usize);
+            at += 12;
+            let label = String::from_utf8_lossy(&bytes[at..at + name]).into_owned();
+            at += name;
+            let positions: Vec<Vec3> =
+                (0..vertices).map(|i| [0, 1, 2].map(|k| f32::from_bits(word(at + i * 12 + k * 4)))).collect();
+            at += vertices * 12;
+            let indices: Vec<u32> = (0..count).map(|i| word(at + i * 4)).collect();
+            at += count * 4;
+            meshes.push((label, positions, indices));
+        }
+        // Per mesh: area totale, coperta, senza card rivolte, fuori dai box, e card.
+        let mut rows: Vec<(String, [f32; 4], usize, usize)> = meshes
+            .par_iter()
+            .map(|(label, positions, indices)| {
+                let parts = chunks::split(positions, indices);
+                let max_cards = if parts.len() > 1 { MAX_CARDS } else { DEFAULT_MAX_CARDS };
+                let mut area = [0.0f32; 4];
+                let mut total_cards = 0;
+                for part in &parts {
+                    let cards =
+                        generate(&part.positions, &part.indices, &CardSettings { max_cards, two_sided: false }).unwrap_or_default();
+                    total_cards += cards.len();
+                    for t in part.indices.chunks_exact(3) {
+                        let [a, b, c] = [0, 1, 2].map(|k| part.positions[t[k] as usize]);
+                        let cross = super::super::bvh::cross(sub(b, a), sub(c, a));
+                        let double = length_sq(cross).sqrt();
+                        if double < 1e-9 {
+                            continue;
+                        }
+                        let n = scale(cross, 1.0 / double);
+                        let p = scale(add(add(a, b), c), 1.0 / 3.0);
+                        let (mut facing, mut inside) = (false, false);
+                        for card in &cards {
+                            let axes = card.axes();
+                            if dot(n, axes[2]) < 0.5 {
+                                continue;
+                            }
+                            facing = true;
+                            let q = sub(p, card.center);
+                            inside |= (0..3).all(|k| dot(q, axes[k]).abs() <= card.extent[k] + 0.05);
+                        }
+                        area[0] += 0.5 * double;
+                        if inside {
+                            area[1] += 0.5 * double;
+                        } else if facing {
+                            area[3] += 0.5 * double;
+                        } else {
+                            area[2] += 0.5 * double;
+                        }
+                    }
+                }
+                (label.clone(), area, parts.len(), total_cards)
+            })
+            .collect();
+        let sum = rows.iter().fold([0.0f32; 4], |s, r| [0, 1, 2, 3].map(|k| s[k] + r.1[k]));
+        println!(
+            "area {:.0} m², coperta {:.1}%, nessuna card rivolta {:.1}%, fuori dai box {:.1}%, card {}",
+            sum[0],
+            100.0 * sum[1] / sum[0],
+            100.0 * sum[2] / sum[0],
+            100.0 * sum[3] / sum[0],
+            rows.iter().map(|r| r.3).sum::<usize>()
+        );
+        rows.sort_by(|a, b| (b.1[0] - b.1[1]).total_cmp(&(a.1[0] - a.1[1])));
+        for (label, area, parts, cards) in rows.iter().take(14) {
+            println!(
+                "{:>6.0} m² scoperti su {:>6.0} ({:>3.0}% coperto, rivolte {:>3.0}%, box {:>3.0}%), {parts} pezzi, {cards} card  {label}",
+                area[0] - area[1],
+                area[0],
+                100.0 * area[1] / area[0],
+                100.0 * area[2] / area[0],
+                100.0 * area[3] / area[0]
+            );
+        }
     }
 
     #[test]

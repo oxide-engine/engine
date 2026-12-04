@@ -14,7 +14,7 @@ specifica sono nella sezione di ogni fase.
 |---|---|
 | F0 Fondamenta | fatta |
 | F1 Distance field | fatta |
-| F2 Scena proxy e surface cache | fatta, con limiti (card di Sponza poco coperte) |
+| F2 Scena proxy e surface cache | fatta (Sponza coperta al 98,8%) |
 | F3 Luce della surface cache | fatta, semplificata |
 | F4 Final gather e composite | fatta, semplificata |
 | F5 Radiance cache | fatta |
@@ -46,25 +46,89 @@ Flag per le prove, validi per ogni gioco con Patina:
     raggio (F4);
   - riflessioni che leggono la radiance cache e denoiser completo (F6);
   - probe adattivi e supersampling della cache (F5);
-  - rilocazione e test di occlusione dei probe dell'irradiance field (F8);
-  - copertura delle card sulle mesh grandi e accorpate (Sponza, F2).
+  - rilocazione e test di occlusione dei probe dell'irradiance field (F8).
 - Mai provato su una GPU senza ray query.
 
-### Misure da rifare a macchina scarica
+### Ombre quasi nere su Sponza (corretto)
 
-Tutte le misure sono state prese mentre altre sessioni compilavano o facevano
-girare giochi sulla stessa GPU: i tempi totali dei frame oscillano di qualche
-ms tra un giro e l'altro. Sono più affidabili i tempi GPU delle singole passate
-(`--oxide-timing`). Da rifare:
-- `sponza --bench` e `patina_test --bench`, con e senza Patina, per i quattro
-  livelli di qualità;
-- final gather e radiance cache con e senza cache (F5), distance field contro
-  ray tracing (F7) e la variante 3 di Sponza con RT (+1,7 ms misurati);
-- il volume della nebbia (0,52 ms su `patina_test --fog`);
-- le passate della surface cache e del global SDF, mai misurate perché girano
-  in encoder propri fuori dal grafo (la diagnostica di Bevy non le vede);
-- il bilancio dei 4 ms del piano (1600×900, RTX 4080) su una scena con card
-  ben coperte.
+Le zone in ombra ricevevano un terzo della luce giusta, misurata col path
+tracer di Solari. Le cause, dalla più grave:
+
+| Causa | Correzione |
+|---|---|
+| I decal trasparenti coprono quasi tutte le pareti; non scrivono il G-buffer, quindi la loro card è vuota e i raggi tornavano neri | I materiali traslucidi non entrano in distance field, card e copie RT |
+| Gli hit del global SDF guardavano 24 oggetti per cella: il 55% tornava nero | Tutta la cella (128), con uno scarto a sfera e l'uscita al primo campione pieno |
+| Il limite alle lucciole era fisso nelle unità della cache e tagliava del 90% il rimbalzo di una parete al sole | 40 volte il bianco della camera, mai meno di una superficie bianca in pieno sole |
+| Una card per lato non basta a una mesh larga 30 m | Le mesh oltre 6 m si dividono in pezzi da 4 m, con card e distance field propri |
+| Dietro un foglio aperto il distance field aveva un guscio fantasma di 4 voxel | Negativo solo se il punto è davvero racchiuso; il foglio è una lastra di un voxel |
+| Due pareti a meno di un voxel si coprono a vicenda | Se l'oggetto colpito non ha il campione si cercano i vicini |
+| I raggi degli screen probe non erano equi-area | Mappa equi-area |
+
+| Sponza, 1600×900, release | Prima | Dopo |
+|---|---|---|
+| Copertura della surface cache, variante 1 / 2 / 3 | 11,5 / 30,6 / 11,5% | 98,8 / 98,7 / 98,8% |
+| Ombre, media lineare (riferimento 0,0183) | 0,0089 (*) | 0,0193 |
+| Irradianza indiretta, luminanza media della vista | 34,6 | 73,2 |
+| GPU di Patina, variante 1 / 2 / 3 (Development: 1,8 / 1,8 / 1,8) | 1,3 ms (**) | 1,9 / 1,7 / 1,8 ms |
+| Frame con Patina, variante 1 | 14–16 ms | 6,9 ms (limite dei 144 Hz) |
+
+(*) Con i traslucidi già esclusi: all'inizio era più basso ancora.
+(**) Solo gather, radiance cache e riflessioni: le altre passate non avevano un
+timer. Le mediane di due giri differiscono di 0,1 ms al massimo. Low 0,8 ms,
+Medium 1,5 ms, Epic 1,75 ms, con ray tracing hardware 1,5 ms.
+
+Zone ancora sotto il riferimento: la volta e la parete di sinistra (0,5–0,6).
+
+Immagini in [`patina/`](patina/): [prima](patina/sponza_lit_prima.jpg),
+[dopo](patina/sponza_lit_dopo.jpg),
+[path tracer](patina/sponza_riferimento_path_tracer.jpg) e
+[Patina con le stesse luci](patina/sponza_patina_senza_cielo.jpg), overview
+[prima](patina/sponza_overview_prima.jpg) e [dopo](patina/sponza_overview_dopo.jpg).
+
+**Confronto col path tracer** (serve una GPU con ray query):
+`--oxide-pathtrace-reference --oxide-no-ambient` contro `--oxide-no-ambient`, a
+camera ferma e con `--oxide-screenshot-delay 100`. Il path tracer non conosce la
+luce ambiente e le luci puntiformi.
+
+Strade provate e lasciate, perché i numeri non si muovevano: più card per mesh
+con una griglia di card (copertura dall'11,5 al 7,9%), più frame di attesa
+prima della cattura, normali girate per mesh con i triangoli rovesciati.
+
+**Costo CPU.** Il cull grid si costruisce in parallelo per slice (da 4,5 a 1 ms);
+una ricattura non rifà la tabella delle card. Le ricatture periodiche costano
+una vista intera: subito per le card del primo giro e per quelle col materiale
+modificato, le altre una ogni 8 frame. Nei primi secondi dopo il caricamento,
+mentre si catturano le card, il frame resta più lungo.
+
+**Buio all'apertura.** La luce indiretta manca finché le card non sono catturate,
+e su Sponza ci volevano 22–28 s. Ora le camere di cattura sono 16 invece di 4
+quando la coda è lunga, e si parte dalle card grandi e vicine: 10–12 s in tutto,
+e il grosso della luce subito.
+
+| Luminanza media della vista Lit (a regime 41,2) | Prima | Dopo |
+|---|---|---|
+| 4 s dopo l'avvio | 11,5 | 29–31 |
+| 8 s dopo l'avvio | 21,6 | 40 |
+
+A regime restano 144 FPS (variante 1) e 114 FPS (candele). Provato e lasciato:
+togliere a Bevy le cascate d'ombra delle camere di cattura, i tempi non cambiano.
+
+**Progetto da template: ombre quasi nere con il cielo fisico.** Non era Patina:
+succedeva anche con la GI spenta. Bevy prende le tabelle del cielo per la luce
+ambientale dalla prima camera che ha l'atmosfera; mentre si modifica, quella del
+gioco è spenta, le sue tabelle non si calcolano mai e l'ambiente restava nero per
+tutte. Ora l'atmosfera va solo sulle camere accese
+([`settings.rs`](../crates/oxide_render/src/settings.rs)).
+
+| Colore di un'ombra a terra (sRGB), cielo Atmosphere | Prima | Dopo |
+|---|---|---|
+| GI spenta | 34 / 30 / 25 | 60 / 67 / 77 |
+| Patina | 48 / 40 / 34 | 65 / 70 / 79 |
+
+Il valore resta lo stesso dopo cambi di cielo, GI e bloom, Play, Eject e Stop.
+[Immagine](patina/template_dopo.jpg). Limite: la luce del cielo fisico la aggiunge
+Bevy senza occlusione, quindi Patina non la traccia e gli interni possono
+sembrare piatti e azzurri.
 
 ## Uso
 

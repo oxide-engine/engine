@@ -244,7 +244,7 @@ impl Render for RenderSettingsPanel {
             .when(self.stale, |this| this.child(super::stale_badge()))
             .child(div().bg(rgb(ui::HEADER_BG)).border_b_1().border_color(rgb(ui::BORDER)).child(targets))
             .when(!connected, |this| {
-                this.child(div().p_3().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("The game is not connected.")))
+                this.child(div().p_3().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("Loading level…")))
             })
             .when(connected, |this| {
                 this.child(
@@ -254,7 +254,7 @@ impl Render for RenderSettingsPanel {
                         .gap_2()
                         .px_2()
                         .py_1()
-                        .child(div().flex_1().text_xs().text_color(rgb(ui::TEXT_DIM)).child(hint))
+                        .child(div().flex_1().min_w(px(0.)).text_xs().text_color(rgb(ui::TEXT_DIM)).child(hint))
                         .when(entity.is_none(), |this| {
                             this.child(ui::tool_button("rs-create", create_label, false, {
                                 let this = cx.entity();

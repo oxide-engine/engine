@@ -53,7 +53,15 @@ use std::path::PathBuf;
 /// - 14: profiler (`profiler.snapshot`, `profiler.history`,
 ///   `profiler.capture` con CSV, `profiler.overlay`), Tracy (`game.tracy`),
 ///   pannello `profiler`.
-pub const CONTROL_VERSION: u32 = 14;
+/// - 15: `viewport.show` (collider, navmesh, griglia, gizmo); packaging del
+///   progetto (`project.package`, `project.package_status`).
+/// - 16: avvisi (`toast.list`, `toast.show`, `toast.dismiss`, `toast.action`);
+///   `log.read` con `log: "package"`; `content.create`, `content.duplicate`,
+///   `content.rename` e `content.delete`.
+/// - 17: `viewport.camera_speed`, `viewport.quality`.
+/// - 18: `project.update`.
+/// - 19: `project.package_cancel`, `content.reveal`.
+pub const CONTROL_VERSION: u32 = 19;
 
 /// Variabile d'ambiente con cui si fissa la porta del server di controllo.
 /// Senza, l'editor sceglie una porta libera.
@@ -138,14 +146,30 @@ pub mod methods {
     /// `{ "path" }`.
     pub const SCENE_LOAD: &str = "scene.load";
 
-    /// `{ "since"?: index, "limit"?: n, "min_level"?: "trace"…"error" }`.
+    /// `{ "since"?: index, "limit"?: n, "min_level"?: "trace"…"error",
+    ///   "log"?: "editor" | "package" }`.
     pub const LOG: &str = "log.read";
     pub const LOG_CLEAR: &str = "log.clear";
+
+    /// Gli avvisi dell'editor, dal più vecchio: anche quelli già chiusi, che
+    /// restano nella campanellina. Gli altri metodi rispondono allo stesso modo.
+    pub const TOAST_LIST: &str = "toast.list";
+    /// `{ "kind"?: "info" | "success" | "warning" | "error", "title"?, "text"?,
+    ///   "progress"?: 0..1 | null, "id"? }`: con `id` sostituisce quell'avviso.
+    pub const TOAST_SHOW: &str = "toast.show";
+    /// `{ "id" }`: lo toglie dallo schermo, come la sua X.
+    pub const TOAST_DISMISS: &str = "toast.dismiss";
+    /// `{ "id", "index"? }`: preme uno dei suoi pulsanti.
+    pub const TOAST_ACTION: &str = "toast.action";
 
     /// Nessun parametro: Play-In-Editor (salva la scena e la fa partire).
     pub const PLAY_START: &str = "play.start";
     /// Nessun parametro: ferma il Play e rimette la scena com'era.
     pub const PLAY_STOP: &str = "play.stop";
+    /// Nessun parametro: in Play si stacca dalla camera del gioco (F8).
+    pub const PLAY_EJECT: &str = "play.eject";
+    /// Nessun parametro: torna alla camera del gioco e all'input del giocatore.
+    pub const PLAY_POSSESS: &str = "play.possess";
     /// `{ "kind": "empty" | "cube" | "sphere" | "plane" | "cylinder" | "capsule"
     ///   | "directional_light" | "point_light" | "spot_light" | "camera",
     ///   "parent"?: id }`.
@@ -178,6 +202,22 @@ pub mod methods {
     /// Nessun parametro: i visualizer che il gioco collegato sa disegnare
     /// (`[{ id, label, group, description }]`).
     pub const VIEWPORT_VIEW_MODES: &str = "viewport.view_modes";
+    /// `{ "path"?: cartella, "configuration"?: "shipping" | "development", "zip"?: bool }`:
+    /// avvia il packaging del progetto aperto e risponde subito.
+    pub const PROJECT_PACKAGE: &str = "project.package";
+    /// Nessun parametro: `{ "state": "idle" | "running" | "done" | "failed", … }`.
+    pub const PROJECT_PACKAGE_STATUS: &str = "project.package_status";
+    /// Ferma il packaging in corso.
+    pub const PROJECT_PACKAGE_CANCEL: &str = "project.package_cancel";
+    /// `{ "colliders"?, "navmesh"?, "grid"?, "gizmos"? }` (bool): cosa si vede
+    /// sopra la scena. Risponde con lo stato; senza parametri lo legge soltanto.
+    pub const VIEWPORT_SHOW: &str = "viewport.show";
+    /// `{ "speed": m/s }`: la velocità della camera. Senza parametri la legge.
+    pub const VIEWPORT_CAMERA_SPEED: &str = "viewport.camera_speed";
+    /// `{ "anti_aliasing"?, "textures"?, "shadows"?, "effects"?, "resolution"? }`:
+    /// come si disegna il viewport (`oxide_protocol::editing::ViewQuality`).
+    /// Senza parametri lo legge.
+    pub const VIEWPORT_QUALITY: &str = "viewport.quality";
     /// Nessun parametro: FPS, tempo di frame, entità.
     pub const VIEWPORT_STATS: &str = "viewport.stats";
     /// Nessun parametro: camere, impostazioni globali, luci, probe, decal,
@@ -318,11 +358,15 @@ pub mod methods {
     pub const MATERIAL_CONNECT: &str = "material.connect";
     /// `{ "path", "node", "pin", "output"?: bool }`: toglie i collegamenti del pin.
     pub const MATERIAL_DISCONNECT: &str = "material.disconnect";
-    /// `{ "path", "node", "prop" | "input" | "pos", "value", "preview"?: bool }`:
+    /// `{ "path", "node", "prop" | "input" | "pos", "value" }`:
     /// una proprietà, il valore di un ingresso non collegato o la posizione.
     pub const MATERIAL_SET: &str = "material.set";
     /// `{ "path", "blend"?, "shading"?, "two_sided"?, "mask_threshold"? }`.
     pub const MATERIAL_SETTINGS: &str = "material.settings";
+    /// `{ "path", "mesh"?, "unlit"?, "yaw"?, "pitch"?, "distance"?, "reset"?, "node_previews"? }`:
+    /// la vista dell'anteprima (materiale o istanza) e le anteprime nei nodi;
+    /// riporta anche quanto ci ha messo l'immagine a seguire l'ultimo gesto.
+    pub const MATERIAL_PREVIEW: &str = "material.preview";
     /// `{ "path" }`: annulla / ripete l'ultima modifica del documento.
     pub const MATERIAL_UNDO: &str = "material.undo";
     pub const MATERIAL_REDO: &str = "material.redo";
@@ -353,9 +397,13 @@ pub mod methods {
     pub const PROJECT_STATUS: &str = "project.status";
     /// I progetti recenti del Project Browser.
     pub const PROJECT_RECENT: &str = "project.recent";
-    /// `{ "path": cartella o oxide.toml, "game"?: exe }`: apre il progetto
-    /// (chiude il Project Browser, compila e lancia il gioco).
+    /// `{ "path": cartella o oxide.toml, "game"?: exe, "force"? }`: apre il progetto
+    /// (chiude il Project Browser, compila e lancia il gioco). Con modifiche non
+    /// salvate serve `force`.
     pub const PROJECT_OPEN: &str = "project.open";
+    /// Passa il progetto aperto all'engine di questo editor (se ne usava
+    /// un'altra versione) e lo ricompila.
+    pub const PROJECT_UPDATE: &str = "project.update";
     /// `{ "name", "location"? }`: crea un progetto dal template (come
     /// `oxide new`) in `location/name` e lo apre.
     pub const PROJECT_NEW: &str = "project.new";
@@ -372,6 +420,18 @@ pub mod methods {
     /// `{ "folder"?, "search"?, "kind"?: tipo | null, "select"?: path | null }`:
     /// cambia quello che mostra il Content Browser (e Import Settings).
     pub const CONTENT_BROWSE: &str = "content.browse";
+    /// Parametri: `path`. Come "Show in Content Browser": apre il pannello
+    /// nella cartella dell'asset e lo seleziona.
+    pub const CONTENT_REVEAL: &str = "content.reveal";
+    /// `{ "kind", "name", "folder"?, "parent"? }`: crea un asset e lo apre.
+    /// `parent`: il materiale di un'istanza, il personaggio di un'animazione.
+    pub const CONTENT_CREATE: &str = "content.create";
+    /// `{ "path" }`: una copia accanto all'originale.
+    pub const CONTENT_DUPLICATE: &str = "content.duplicate";
+    /// `{ "path", "name" }`: senza estensione; aggiorna chi lo usa.
+    pub const CONTENT_RENAME: &str = "content.rename";
+    /// `{ "path" }`: nel Cestino, senza chiedere. Risponde con chi lo usava.
+    pub const CONTENT_DELETE: &str = "content.delete";
     /// `{}`: scansione e import di tutto il progetto (con la cache).
     pub const CONTENT_IMPORT: &str = "content.import";
     /// `{ "path" | "paths": [..] }`: rifà i processati anche se la cache è valida.
@@ -455,10 +515,16 @@ pub mod methods {
         (BRP, r#"{ "method": string, "params"?: <json> }"#),
         (SCENE_SAVE, r#"{ "path": string }"#),
         (SCENE_LOAD, r#"{ "path": string }"#),
-        (LOG, r#"{ "since"?: <index>, "limit"?: n, "min_level"?: "trace" | "debug" | "info" | "warn" | "error" }"#),
+        (LOG, r#"{ "since"?: <index>, "limit"?: n, "min_level"?: "trace" | "debug" | "info" | "warn" | "error", "log"?: "editor" | "package" }"#),
         (LOG_CLEAR, "{}"),
+        (TOAST_LIST, "{}"),
+        (TOAST_SHOW, r#"{ "kind"?: "info" | "success" | "warning" | "error", "title"?: string, "text"?: string, "progress"?: 0..1 | null, "id"?: <toast> }"#),
+        (TOAST_DISMISS, r#"{ "id": <toast> }"#),
+        (TOAST_ACTION, r#"{ "id": <toast>, "index"?: 0 | 1 }"#),
         (PLAY_START, "{}"),
         (PLAY_STOP, "{}"),
+        (PLAY_EJECT, "{}"),
+        (PLAY_POSSESS, "{}"),
         (ENTITY_CREATE, r#"{ "kind": "cube" | "sphere" | ... | "ui_root", "parent"?: <id> }"#),
         (ENTITY_DUPLICATE, r#"{ "entities"?: [<id>] }"#),
         (ENTITY_DELETE, r#"{ "entities"?: [<id>] }"#),
@@ -473,6 +539,12 @@ pub mod methods {
         (OUTLINER_FILTER, r#"{ "text": string }"#),
         (VIEWPORT_SNAP, r#"{ "translate"?: m | null, "rotate"?: deg | null, "scale"?: n | null }"#),
         (VIEWPORT_VIEW_MODE, r#"{ "mode": "lit" | "unlit" | "wireframe" }"#),
+        (PROJECT_PACKAGE, r#"{ "path"?: <folder>, "configuration"?: "shipping" | "development", "zip"?: bool }"#),
+        (PROJECT_PACKAGE_STATUS, "{}"),
+        (PROJECT_PACKAGE_CANCEL, "{}"),
+        (VIEWPORT_CAMERA_SPEED, r#"{ "speed"?: m/s }"#),
+        (VIEWPORT_QUALITY, r#"{ "anti_aliasing"?: "scene" | "off" | "fxaa" | "smaa" | "taa", "textures"?, "shadows"?, "effects"?: "low" | "medium" | "high", "resolution"?: 50 | 75 | 100 }"#),
+        (VIEWPORT_SHOW, r#"{ "colliders"?: bool, "navmesh"?: bool, "grid"?: bool, "gizmos"?: bool, "skeletons"?: bool }"#),
         (VIEWPORT_STATS, "{}"),
         (VIEWPORT_VIEW_MODES, "{}"),
         (RENDER_STATE, "{}"),
@@ -505,8 +577,9 @@ pub mod methods {
         (MATERIAL_REMOVE, r#"{ "path", "nodes": [<node id>] }"#),
         (MATERIAL_CONNECT, r#"{ "path", "from": [<node id>, "pin"], "to": [<node id>, "pin"] }"#),
         (MATERIAL_DISCONNECT, r#"{ "path", "node": <id>, "pin": string, "output"?: bool }"#),
-        (MATERIAL_SET, r#"{ "path", "node": <id>, "prop" | "input": string, "value": <json> } | { .., "pos": [x, y] }, "preview"?: bool"#),
+        (MATERIAL_SET, r#"{ "path", "node": <id>, "prop" | "input": string, "value": <json> } | { .., "pos": [x, y] }"#),
         (MATERIAL_SETTINGS, r#"{ "path", "blend"?: "opaque" | "masked" | "translucent" | "additive", "shading"?: "lit" | "unlit", "two_sided"?: bool, "mask_threshold"?: number }"#),
+        (MATERIAL_PREVIEW, r#"{ "path", "mesh"?: "sphere" | "cube" | "plane" | "cylinder", "unlit"?: bool, "yaw"?, "pitch"?: degrees, "distance"?, "reset"?: bool, "node_previews"?: bool }"#),
         (MATERIAL_UNDO, r#"{ "path" }"#),
         (MATERIAL_REDO, r#"{ "path" }"#),
         (MATERIAL_SAVE, r#"{ "path" }"#),
@@ -536,13 +609,19 @@ pub mod methods {
         (KEYBINDING_SET, r#"{ "command": <id>, "keystroke": "ctrl-shift-d" | "" | null }"#),
         (PROJECT_STATUS, "{}"),
         (PROJECT_RECENT, "{}"),
-        (PROJECT_OPEN, r#"{ "path": <folder or oxide.toml>, "game"?: <exe> }"#),
-        (PROJECT_NEW, r#"{ "name": string, "location"?: <folder> }"#),
+        (PROJECT_OPEN, r#"{ "path": <folder or oxide.toml>, "game"?: <exe>, "force"?: bool }"#),
+        (PROJECT_UPDATE, "{}"),
+        (PROJECT_NEW, r#"{ "name": string, "location"?: <folder>, "force"?: bool }"#),
         (PROJECT_BROWSER, "{}"),
         (CONTENT_LIST, r#"{ "folder"?: string, "recursive"?: bool, "kind"?: "gltf" | "texture" | "hdr" | "buffer" | "shader" | "effect" | "audio" | "audio_mixer" | "material" | "material_instance" | "material_function" }"#),
         (CONTENT_SEARCH, r#"{ "text": string, "kind"?: <kind> }"#),
         (CONTENT_INFO, r#"{ "path": <content path> }"#),
         (CONTENT_BROWSE, r#"{ "folder"?: string, "search"?: string, "kind"?: <kind> | null, "select"?: <content path> | null }"#),
+        (CONTENT_REVEAL, r#"{ "path": <content path> }"#),
+        (CONTENT_CREATE, r#"{ "kind": "scene" | "material" | "material_instance" | "material_function" | "effect" | "animation" | "ui" | "ui_theme" | "locale", "name": string, "folder"?: string, "parent"?: <content path> }"#),
+        (CONTENT_DUPLICATE, r#"{ "path": <content path> }"#),
+        (CONTENT_RENAME, r#"{ "path": <content path>, "name": string }"#),
+        (CONTENT_DELETE, r#"{ "path": <content path> }"#),
         (CONTENT_IMPORT, "{}"),
         (CONTENT_REIMPORT, r#"{ "path": <content path> } | { "paths": [<content path>] }"#),
         (CONTENT_SETTINGS, r#"{ "path", "role"?: "auto" | "color" | "color_alpha" | "normal" | "linear", "max_size"?: n | null, "merge_point_lights"?: bool | null, "max_point_lights"?: n | null }"#),

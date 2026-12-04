@@ -12,6 +12,7 @@ pub mod editing;
 pub mod editor_control;
 pub mod gameplay;
 pub mod profiler;
+pub mod shared_image;
 pub mod material;
 pub mod render;
 pub mod terrain;
@@ -42,7 +43,13 @@ pub mod visualization;
 ///   stati `.oxanim`, anteprima dell'Asset Editor.
 /// - 11: materiali a grafo ([`material`]): stato, grafo dal vivo, anteprima
 ///   renderizzata dal gioco, assegnazione a una mesh.
-pub const PROTOCOL_VERSION: u32 = 11;
+/// - 12: `oxide.view.set_show` (griglia e gizmo); `EditorPoll::keystrokes`.
+/// - 13: `oxide.scene.copy`/`recover`, `oxide.view.camera`; camera nel poll.
+/// - 14: `oxide.scene.new`, `oxide.view.frame`.
+/// - 15: più ritagli nel viewport (`ViewportAttach::holes`).
+/// - 16: `oxide.view.camera_speed`, `oxide.view.quality`; `EditorPoll::camera_speed`.
+/// - 17: `oxide.entity.assets`.
+pub const PROTOCOL_VERSION: u32 = 17;
 
 /// Porta BRP (HTTP su localhost) usata quando l'editor non ne indica una.
 pub const DEFAULT_BRP_PORT: u16 = 15702;
@@ -74,6 +81,9 @@ pub mod methods {
     pub const SCENE_SAVE: &str = "oxide.scene.save";
     /// Parametri: [`super::ScenePath`]. Risponde con [`super::SceneLoaded`].
     pub const SCENE_LOAD: &str = "oxide.scene.load";
+    /// Nessun parametro. Al posto della scena ne mette una vuota, con una luce
+    /// e una camera. Risponde con [`super::SceneLoaded`].
+    pub const SCENE_NEW: &str = "oxide.scene.new";
     /// Parametri facoltativi: [`super::PhysicsDebugDraw`]; senza parametri
     /// inverte lo stato. Risponde con [`super::PhysicsDebugDraw`]: il disegno
     /// dei collider attivo o no. Esiste solo nei giochi con la fisica.
@@ -96,7 +106,7 @@ pub struct ViewportBounds {
 }
 
 /// Dove deve stare la finestra di gioco.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ViewportAttach {
     /// Finestra dell'editor (principale o flottante) che ospita il viewport.
     pub parent_hwnd: isize,
@@ -109,11 +119,11 @@ pub struct ViewportAttach {
     /// qualcosa sopra, come il cassetto dell'Output Log. `None`: tutto visibile.
     #[serde(default)]
     pub clip_height: Option<u32>,
-    /// Un rettangolo (x, y, larghezza, altezza in pixel fisici, relativi al
-    /// viewport) da ritagliare: lì l'editor mostra un menu sopra il gioco, che
-    /// resta visibile tutto attorno. `None`: nessun buco.
+    /// I rettangoli (x, y, larghezza, altezza in pixel fisici, relativi al
+    /// viewport) da ritagliare: lì l'editor mostra menu e avvisi sopra il
+    /// gioco, che resta visibile tutto attorno.
     #[serde(default)]
-    pub hole: Option<[i32; 4]>,
+    pub holes: Vec<[i32; 4]>,
 }
 
 /// Coordinate in pixel fisici, relative all'angolo del viewport.
@@ -196,10 +206,30 @@ pub struct EditorPoll {
     /// Cresce a ogni Play e a ogni Stop: le entità di prima non esistono più.
     #[serde(default)]
     pub play_revision: u64,
+    /// In Play ma staccati dalla camera del gioco.
+    #[serde(default)]
+    pub ejected: bool,
+    /// In Play con il mouse libero: l'input non va al gioco.
+    #[serde(default)]
+    pub mouse_released: bool,
     #[serde(default)]
     pub snap: editing::Snap,
     #[serde(default)]
     pub view_mode: editing::ViewMode,
+    /// Tasti premuti nel viewport e non usati dal gioco, nella sintassi delle
+    /// scorciatoie (`ctrl-z`, `delete`): il focus è della finestra del gioco,
+    /// quindi l'editor non li riceve da sé.
+    #[serde(default)]
+    pub keystrokes: Vec<String>,
+    /// Dov'è la camera dell'editor: ci torna se il gioco riparte.
+    #[serde(default)]
+    pub camera: Option<editing::CameraPose>,
+    /// La velocità della camera, se la rotellina l'ha cambiata dall'ultima volta.
+    #[serde(default)]
+    pub camera_speed: Option<f32>,
+    /// Gli shader di ciò che si vede sono compilati (o ci mettono troppo).
+    #[serde(default)]
+    pub ready: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -290,9 +320,9 @@ mod tests {
             bounds: ViewportBounds { x: 10, y: 20, width: 640, height: 480 },
             visible: false,
             clip_height: Some(300),
-            hole: Some([10, 20, 200, 300]),
+            holes: vec![[10, 20, 200, 300], [400, 20, 50, 60]],
         };
-        let json = serde_json::to_value(attach).unwrap();
+        let json = serde_json::to_value(&attach).unwrap();
         assert_eq!(serde_json::from_value::<ViewportAttach>(json).unwrap(), attach);
 
         let poll = EditorPoll {

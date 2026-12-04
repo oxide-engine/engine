@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>trash</title>
+  <path fill-rule="evenodd" d="M24 4 L40 4 L42 10 L56 10 L56 17 L8 17 L8 10 L22 10 Z M12 21 L52 21 L48.500 56 C48.200 58.800 46.500 60 44 60 L20 60 C17.500 60 15.800 58.800 15.500 56 Z M23 27 L25 53 L29 53 L28 27 Z M36 27 L35 53 L39 53 L41 27 Z" fill="#ffffff"/>
+</svg>

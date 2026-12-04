@@ -106,13 +106,13 @@ pub struct FacetLoader {
 
 #[derive(Debug, thiserror::Error)]
 pub enum FacetLoadError {
-    #[error("lettura: {0}")]
+    #[error("cannot read the file: {0}")]
     Io(#[from] std::io::Error),
-    #[error("lettura delle pagine: {0}")]
+    #[error("cannot read the pages: {0}")]
     Pages(#[from] bevy::asset::ReadAssetBytesError),
     #[error("{0}")]
     Format(#[from] FormatError),
-    #[error("le pagine di streaming hanno {found} byte, il .facet ne indica {expected}")]
+    #[error("the streaming pages have {found} bytes, the .facet says {expected}")]
     PagesSize { found: u64, expected: u64 },
 }
 
@@ -235,7 +235,7 @@ pub(crate) fn replace_gltf_meshes(
                 }
             }
             None if asset_server.load_state(&handle).is_failed() => {
-                warn!("Facet: caricamento fallito, resta la mesh normale");
+                warn!("Facet: loading failed, keeping the regular mesh");
             }
             None => still_waiting.push((entity, handle, label, original)),
         }

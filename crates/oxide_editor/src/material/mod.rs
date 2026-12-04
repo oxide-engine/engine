@@ -16,6 +16,7 @@ pub mod editor;
 pub mod fields;
 pub mod instance;
 pub mod layout;
+pub mod picker;
 pub mod preview;
 
 pub use editor::MaterialEditor;

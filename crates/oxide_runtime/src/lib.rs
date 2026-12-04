@@ -12,13 +12,17 @@ pub mod diagnostics;
 pub mod editing;
 pub mod hot_restart;
 pub mod instances;
+pub mod used_assets;
 pub mod play;
+mod recover;
 pub mod primitives;
 pub mod profiler;
 #[cfg(feature = "render")]
 pub mod material;
 #[cfg(feature = "render")]
 pub mod render;
+#[cfg(feature = "render")]
+mod editor_quality;
 pub mod scene;
 
 use bevy::app::PluginGroupBuilder;
@@ -67,7 +71,7 @@ impl PluginGroup for OxidePlugins {
         let hosted = launch.parent_hwnd.is_some();
         // Prima di LogPlugin: il layer del file deve trovare il file già aperto.
         diagnostics::init(&self.title, hosted);
-        let remote = play::register(instances::register(editing::register(scene::register(OxideRemotePlugin::new(launch)))));
+        let remote = used_assets::register(recover::register(play::register(instances::register(editing::register(scene::register(OxideRemotePlugin::new(launch)))))));
         let remote = profiler::register(remote);
         #[cfg(feature = "physics")]
         let remote = oxide_physics::register_methods(remote);
@@ -83,7 +87,12 @@ impl PluginGroup for OxidePlugins {
         let remote = oxide_animation::register_methods(remote);
         let plugins = DefaultPlugins
             .build()
-            .set(LogPlugin { custom_layer: diagnostics::file_layer, ..default() })
+            .set(LogPlugin {
+                custom_layer: diagnostics::file_layer,
+                // Un gamepad senza mappatura non è un problema del progetto.
+                filter: format!("{},gilrs=error", bevy::log::DEFAULT_FILTER),
+                ..default()
+            })
             .set(WindowPlugin {
                 primary_window: Some(Window {
                     title: self.title,

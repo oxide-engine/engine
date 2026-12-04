@@ -30,16 +30,16 @@ impl Args {
                 Some("--nosplash" | "--no-splash") => parsed.no_splash = true,
                 Some("--project") => match args.next() {
                     Some(path) => parsed.project = Some(PathBuf::from(path)),
-                    None => eprintln!("--project vuole la cartella del progetto"),
+                    None => eprintln!("--project needs the project folder"),
                 },
                 Some("--game") => match args.next() {
                     Some(path) => parsed.game = Some(PathBuf::from(path)),
-                    None => eprintln!("--game vuole il percorso del gioco"),
+                    None => eprintln!("--game needs the path of the game"),
                 },
                 // Un'opzione sconosciuta non deve diventare il percorso del gioco.
-                Some(flag) if flag.starts_with("--") => eprintln!("opzione sconosciuta ignorata: {flag}"),
+                Some(flag) if flag.starts_with("--") => eprintln!("unknown option ignored: {flag}"),
                 _ if parsed.game.is_none() => parsed.game = Some(PathBuf::from(arg)),
-                _ => eprintln!("argomento in più ignorato: {}", arg.to_string_lossy()),
+                _ => eprintln!("extra argument ignored: {}", arg.to_string_lossy()),
             }
         }
         parsed

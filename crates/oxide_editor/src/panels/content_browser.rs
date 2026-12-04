@@ -7,19 +7,22 @@
 //! [`crate::thumbnails`]. Un asset si trascina nel viewport per metterlo
 //! nella scena; un click lo mostra in Import Settings.
 
+use super::outliner::{INDENT, tree_guides};
 use super::{PanelKind, bounds_tracker, panel_presentation};
 use crate::i18n::{tr, trf};
 use crate::project::{self, ProjectState};
+use crate::session::Session;
 use crate::thumbnails::Thumbnails;
 use crate::ui;
 use gpui::{
-    AnyElement, Context, Entity, FocusHandle, Focusable as _, ObjectFit, Render, SharedString, Subscription, Window, WindowId, div, img,
-    prelude::*, px, rgb,
+    Animation, AnimationExt as _, AnyElement, Context, Entity, FocusHandle, Focusable as _, MouseButton, MouseDownEvent, ObjectFit, Pixels, Point, Render,
+    ScrollHandle, SharedString, Subscription, Window, WindowId, anchored, deferred, div, img, prelude::*, px, rgb,
 };
 use gpui_component::Sizable as _;
 use gpui_component::dock::BasePanel;
 use gpui_component::input::{Input, InputEvent, InputState};
 use oxide_project::AssetKind;
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 /// Un asset trascinato dal Content Browser.
@@ -72,13 +75,79 @@ pub struct ContentBrowserPanel {
     focus: FocusHandle,
     search: Option<(Entity<InputState>, Subscription)>,
     inputs_window: Option<WindowId>,
+    /// Menu contestuale aperto: dove, e su quale asset (nessuno: lo sfondo).
+    menu: Option<(Point<Pixels>, Option<String>)>,
+    /// Rinomina in corso: l'asset e la casella.
+    renaming: Option<(String, Entity<InputState>, Subscription)>,
+    /// Le cartelle aperte nell'albero.
+    expanded: HashSet<String>,
+    /// L'ultima cartella mostrata: quando cambia l'albero si apre fin lì.
+    shown_folder: Option<String>,
+    /// La cartella selezionata nella griglia, con un click solo.
+    selected_folder: Option<String>,
+    tree_scroll: ScrollHandle,
+    grid_scroll: ScrollHandle,
+    /// L'ultimo "Show in Content Browser" a cui si è già scorso.
+    revealed: u64,
 }
+
+/// Una riga dell'albero delle cartelle.
+#[derive(Debug, PartialEq)]
+struct FolderRow {
+    path: String,
+    depth: usize,
+    has_children: bool,
+    open: bool,
+    is_last: bool,
+    guides: Vec<bool>,
+}
+
+/// L'albero delle cartelle, senza ciò che sta in quelle chiuse. `folders`
+/// comincia dalla radice ("").
+fn folder_rows(folders: &[String], expanded: &HashSet<String>) -> Vec<FolderRow> {
+    fn add(path: &str, depth: usize, is_last: bool, guides: Vec<bool>, folders: &[String], expanded: &HashSet<String>, out: &mut Vec<FolderRow>) {
+        let mut children: Vec<&String> = folders.iter().filter(|folder| project::parent_folder(folder) == Some(path)).collect();
+        children.sort_by_key(|folder| folder.to_lowercase());
+        let open = !children.is_empty() && expanded.contains(path);
+        out.push(FolderRow { path: path.to_owned(), depth, has_children: !children.is_empty(), open, is_last, guides: guides.clone() });
+        if open {
+            let mut below = guides;
+            if depth >= 1 {
+                below.push(!is_last);
+            }
+            let count = children.len();
+            for (index, child) in children.into_iter().enumerate() {
+                add(child, depth + 1, index + 1 == count, below.clone(), folders, expanded, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    if !folders.is_empty() {
+        add("", 0, true, Vec::new(), folders, expanded, &mut out);
+    }
+    out
+}
+
+/// Che cosa fa una voce del menu contestuale.
+type MenuAction = fn(&mut ContentBrowserPanel, String, &mut Window, &mut Context<ContentBrowserPanel>);
 
 impl ContentBrowserPanel {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let state = ProjectState::global(cx);
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
-        Self { focus: cx.focus_handle(), search: None, inputs_window: None }
+        Self {
+            focus: cx.focus_handle(),
+            search: None,
+            inputs_window: None,
+            menu: None,
+            renaming: None,
+            expanded: HashSet::from([String::new()]),
+            shown_folder: None,
+            selected_folder: None,
+            tree_scroll: ScrollHandle::new(),
+            grid_scroll: ScrollHandle::new(),
+            revealed: 0,
+        }
     }
 
     fn ensure_search(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
@@ -86,6 +155,7 @@ impl ContentBrowserPanel {
         if self.inputs_window != Some(window_id) {
             self.inputs_window = Some(window_id);
             self.search = None;
+            self.renaming = None;
         }
         if self.search.is_none() {
             let input = cx.new(|cx| {
@@ -113,6 +183,139 @@ impl ContentBrowserPanel {
             input.update(cx, |input, cx| input.set_value(wanted, window, cx));
         }
         input
+    }
+
+    fn open_menu(&mut self, position: Point<Pixels>, asset: Option<String>, cx: &mut Context<Self>) {
+        if let Some(path) = &asset {
+            let path = path.clone();
+            ProjectState::global(cx).update(cx, |state, cx| {
+                state.selected = Some(path);
+                cx.notify();
+            });
+        }
+        self.menu = Some((position, asset));
+        cx.notify();
+    }
+
+    /// Il nome si cambia nel riquadro dell'asset.
+    fn start_rename(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
+        let stem = crate::asset_actions::split_extension(project::file_name(&path)).0.to_owned();
+        let input = cx.new(|cx| {
+            let mut input = InputState::new(window, cx);
+            input.set_value(stem, window, cx);
+            input.focus(window, cx);
+            input.select_all(window, cx);
+            input
+        });
+        let subscription = cx.subscribe(&input, |this, input, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur)
+                && let Some((path, ..)) = this.renaming.take()
+            {
+                let name = input.read(cx).value().to_string();
+                cx.defer(move |cx| {
+                    let renamed = crate::asset_actions::rename(&path, &name, cx);
+                    crate::asset_actions::report(renamed, tr("Cannot rename the asset"), cx);
+                });
+                cx.notify();
+            }
+        });
+        self.renaming = Some((path, input, subscription));
+        cx.notify();
+    }
+
+    fn render_menu(&self, position: Point<Pixels>, asset: Option<String>, cx: &mut Context<Self>) -> AnyElement {
+        const OPEN: (&str, &str, MenuAction) = ("open", "Open", |_, path, _, cx| crate::asset_actions::open_asset(&path, cx));
+        const INSTANCE: (&str, &str, MenuAction) = ("material-instance", "Create Material Instance", |_, path, _, cx| {
+            cx.defer(move |cx| {
+                let created = crate::asset_actions::create_instance(&path, cx);
+                crate::asset_actions::report(created, tr("Cannot create the asset"), cx);
+            })
+        });
+        const PLACE: (&str, &str, MenuAction) = ("create", "Add to Level", |_, path, _, cx| {
+            Session::global(cx).update(cx, |session, cx| session.spawn_asset(path, Some([0.5, 0.5]), None, cx))
+        });
+        const RENAME: (&str, &str, MenuAction) = ("rename", "Rename", |this, path, window, cx| this.start_rename(path, window, cx));
+        const DUPLICATE: (&str, &str, MenuAction) = ("duplicate", "Duplicate", |_, path, _, cx| {
+            cx.defer(move |cx| {
+                let copied = crate::asset_actions::duplicate(&path, cx);
+                crate::asset_actions::report(copied, tr("Cannot duplicate the asset"), cx);
+            })
+        });
+        const REIMPORT: (&str, &str, MenuAction) = ("restart", "Reimport", |_, path, _, cx| {
+            ProjectState::global(cx).update(cx, |state, cx| state.reimport(vec![path], cx))
+        });
+        const EXPLORER: (&str, &str, MenuAction) = ("folder", "Show in Explorer", |_, path, _, cx| {
+            if let Some(open) = &ProjectState::global(cx).read(cx).current {
+                cx.reveal_path(&open.content_dir().join(path));
+            }
+        });
+        const DELETE: (&str, &str, MenuAction) = ("trash", "Delete", |_, path, window, cx| crate::asset_actions::ask_delete(path, window, cx));
+        const CREATE: (&str, &str, MenuAction) = ("create", "Create…", |_, _, _, cx| crate::create_asset::open(None, cx));
+        const IMPORT: (&str, &str, MenuAction) = ("restart", "Import", |_, _, _, cx| {
+            ProjectState::global(cx).update(cx, |state, cx| state.import_all(tr("Import button").to_string(), cx))
+        });
+        let groups: Vec<Vec<(&str, &str, MenuAction)>> = match asset.as_deref().map(AssetKind::from_path) {
+            None => vec![vec![CREATE], vec![IMPORT, EXPLORER]],
+            Some(kind) => {
+                let mut first = vec![OPEN];
+                match kind {
+                    Some(AssetKind::Material | AssetKind::MaterialInstance) => first.push(INSTANCE),
+                    Some(AssetKind::Gltf | AssetKind::Audio | AssetKind::Ui | AssetKind::Effect) => first.push(PLACE),
+                    _ => {}
+                }
+                let mut tools = vec![EXPLORER];
+                if matches!(kind, Some(AssetKind::Gltf | AssetKind::Texture | AssetKind::HdrTexture | AssetKind::Audio)) {
+                    tools.insert(0, REIMPORT);
+                }
+                vec![first, vec![RENAME, DUPLICATE], tools, vec![DELETE]]
+            }
+        };
+        let path = asset.unwrap_or_else(|| ProjectState::global(cx).read(cx).folder.clone());
+        let mut list = div()
+            .id("content-menu")
+            .occlude()
+            .min_w(px(200.))
+            .py_1()
+            .bg(rgb(0x262626))
+            .border_1()
+            .border_color(rgb(0x4a4a4a))
+            .rounded(px(4.))
+            .shadow_lg()
+            .text_sm()
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.menu = None;
+                cx.notify();
+            }));
+        for (index, group) in groups.into_iter().enumerate() {
+            if index > 0 {
+                list = list.child(div().my_1().h(px(1.)).bg(rgb(0x3a3a3a)));
+            }
+            for (icon, label, run) in group {
+                let path = path.clone();
+                let danger = icon == "trash";
+                let color = if danger { ui::ERROR } else { ui::TEXT };
+                list = list.child(
+                    div()
+                        .id(label)
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .px_3()
+                        .py(px(4.))
+                        .cursor_pointer()
+                        .text_color(rgb(color))
+                        .hover(|this| this.bg(rgb(if danger { 0x5a2626 } else { ui::SELECTED })).text_color(rgb(0xffffff)))
+                        .child(crate::icons::icon(icon, color, 13.))
+                        .child(tr(label))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.menu = None;
+                            cx.notify();
+                            run(this, path.clone(), window, cx);
+                        })),
+                );
+            }
+        }
+        deferred(anchored().position(position).snap_to_window_with_margin(px(6.)).child(list)).into_any_element()
     }
 
     fn toolbar(&self, search: &Entity<InputState>, cx: &mut Context<Self>) -> impl IntoElement {
@@ -147,30 +350,34 @@ impl ContentBrowserPanel {
             .bg(rgb(ui::HEADER_BG))
             .border_b_1()
             .border_color(rgb(ui::BORDER))
+            .child(
+                div()
+                    .id("content-create")
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .px_3()
+                    .py(px(3.))
+                    .rounded(px(3.))
+                    .cursor_pointer()
+                    .text_xs()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(rgb(0xffffff))
+                    .bg(rgb(crate::create_asset::GREEN))
+                    .hover(|this| this.bg(rgb(0x3aa75d)))
+                    .child(crate::icons::icon("create", 0xffffff, 12.))
+                    .child(tr("Create"))
+                    .tooltip(ui::tooltip(tr("Create a new asset in this folder")))
+                    .on_click(|_, _, cx| crate::create_asset::open(None, cx))
+                    .when(!has_project, |this| this.opacity(0.5)),
+            )
             .child({
                 let state = state.clone();
-                ui::tool_button("content-import", tr("⟳ Import"), false, move |_, _, cx| {
+                ui::icon_button("content-import", "restart", Some(tr("Import")), false, move |_, _, cx| {
                     state.update(cx, |state, cx| state.import_all(tr("Import button").to_string(), cx))
                 })
                 .when(!has_project || busy.is_some(), |this| this.opacity(0.5))
             })
-            .children([
-                ("content-new-material", "+ Material", crate::material::NewAsset::Material),
-                ("content-new-instance", "+ Instance", crate::material::NewAsset::Instance),
-                ("content-new-function", "+ Function", crate::material::NewAsset::Function),
-            ]
-            .map(|(id, label, what)| {
-                // Nuovo materiale a grafo, istanza (dal materiale selezionato) o funzione, nella cartella corrente.
-                ui::tool_button(id, tr(label), false, move |_, _, cx| {
-                    if let Err(error) = crate::material::create(what, cx) {
-                        crate::session::Session::global(cx).update(cx, |session, cx| {
-                            session.log.editor(crate::log::Level::Warn, error);
-                            cx.notify();
-                        });
-                    }
-                })
-                .when(!has_project, |this| this.opacity(0.5))
-            }))
             .child(div().w(px(220.)).child(Input::new(search).xsmall()))
             .child(filter_button("filter-all", "All", None))
             .child(filter_button("filter-scene", "Scenes", Some(AssetKind::Scene)))
@@ -188,46 +395,86 @@ impl ContentBrowserPanel {
             .child(div().text_xs().text_color(rgb(if busy.is_some() { ui::WARN } else { ui::TEXT_DIM })).child(status))
     }
 
-    fn folder_tree(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Cambiata la cartella, l'albero si apre fin lì e la griglia torna in cima.
+    fn follow_folder(&mut self, rows_changed: &str) {
+        if self.shown_folder.as_deref() == Some(rows_changed) {
+            return;
+        }
+        let mut path = rows_changed;
+        while let Some(parent) = project::parent_folder(path) {
+            self.expanded.insert(parent.to_owned());
+            path = parent;
+        }
+        self.shown_folder = Some(rows_changed.to_owned());
+        self.selected_folder = None;
+        self.grid_scroll.set_offset(Point::default());
+    }
+
+    fn folder_tree(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let state = ProjectState::global(cx);
         let (folders, current) = {
             let s = state.read(cx);
             (s.current.as_ref().map(|open| open.folders()).unwrap_or_default(), s.folder.clone())
         };
-        let mut tree = div().id("content-folders").flex().flex_col().py_1().overflow_y_scroll().size_full();
-        for (index, folder) in folders.into_iter().enumerate() {
-            let depth = if folder.is_empty() { 0 } else { folder.matches('/').count() + 1 };
-            let label = if folder.is_empty() { tr("Content").to_string() } else { project::file_name(&folder).to_owned() };
-            let selected = folder == current;
-            let state = state.clone();
-            tree = tree.child(
+        self.follow_folder(&current);
+        let rows: Vec<AnyElement> = folder_rows(&folders, &self.expanded)
+            .into_iter()
+            .enumerate()
+            .map(|(index, row)| {
+                let label = if row.path.is_empty() { tr("Content").to_string() } else { project::file_name(&row.path).to_owned() };
+                let selected = row.path == current;
+                let open = row.open || (selected && !row.has_children);
+                let (folder, toggled) = (row.path.clone(), row.path.clone());
                 div()
                     .id(("content-folder", index))
+                    .relative()
                     .flex()
                     .items_center()
-                    .gap_1()
-                    .pl(px(6. + depth as f32 * 12.))
-                    .pr_2()
-                    .py(px(2.))
+                    .min_h(px(22.))
+                    .pl(px(6. + row.depth as f32 * INDENT))
+                    .pr_3()
                     .text_sm()
                     .cursor_pointer()
-                    .when(selected, |row| row.bg(rgb(ui::SELECTED)).text_color(rgb(0xffffff)))
-                    .when(!selected, |row| row.hover(|row| row.bg(rgb(ui::ROW_HOVER))))
-                    .child(crate::icons::icon("folder", 0xd8b45a, 14.))
-                    .child(label)
-                    .on_click(move |_, _, cx| {
-                        let folder = folder.clone();
-                        state.update(cx, |state, cx| {
-                            state.folder = folder;
-                            cx.notify();
-                        })
-                    }),
-            );
-        }
-        tree
+                    .when(selected, |this| this.bg(rgb(ui::SELECTED)).text_color(rgb(0xffffff)))
+                    .when(!selected, |this| this.hover(|this| this.bg(rgb(ui::ROW_HOVER))))
+                    .children(tree_guides(row.depth, row.has_children, row.is_last, &row.guides))
+                    .child(
+                        div()
+                            .id(("content-folder-toggle", index))
+                            .w(px(INDENT))
+                            .flex_none()
+                            .text_xs()
+                            .text_color(rgb(if selected { 0xffffff } else { ui::TEXT_DIM }))
+                            .when(row.has_children, |toggle| {
+                                toggle.child(if row.open { "▼" } else { "▶" }).on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.toggle_folder(&toggled, cx);
+                                }))
+                            }),
+                    )
+                    .child(div().mr(px(6.)).flex_none().child(crate::icons::icon(if open { "folder-open" } else { "folder" }, FOLDER_COLOR, 14.)))
+                    .child(div().flex_1().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(label))
+                    .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+                        if event.click_count() >= 2 {
+                            this.toggle_folder(&folder, cx);
+                        } else {
+                            open_folder(&folder, cx);
+                        }
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+        div().size_full().flex().flex_col().child(ui::scroll_column("content-folders", &self.tree_scroll, |this| this.py_1().children(rows)))
     }
 
-    fn grid(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn toggle_folder(&mut self, folder: &str, cx: &mut Context<Self>) {
+        if !self.expanded.remove(folder) {
+            self.expanded.insert(folder.to_owned());
+        }
+        cx.notify();
+    }
+
+    fn grid(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let state = ProjectState::global(cx);
         let now_playing = crate::audio_preview::now_playing().map(|now| now.path);
         if now_playing.is_some() {
@@ -257,28 +504,27 @@ impl ContentBrowserPanel {
         let thumbnails: Vec<Option<PathBuf>> =
             state.update(cx, |state, _| records.iter().map(|record| state.thumbnail(&record.path)).collect());
 
-        let mut grid = div().flex().flex_wrap().gap_2().p_2();
+        let renaming = self.renaming.as_ref().map(|(path, input, _)| (path.clone(), input.clone()));
+
+        // Tutti i riquadri, in ordine: si può scorrere fino a uno di loro.
+        let mut tiles: Vec<AnyElement> = Vec::new();
         if let Some(parent) = project::parent_folder(&folder).filter(|_| !searching && has_project) {
-            let parent = parent.to_owned();
-            let state = state.clone();
-            grid = grid.child(folder_tile("content-up", "..".into(), move |cx| {
-                let parent = parent.clone();
-                state.update(cx, |state, cx| {
-                    state.folder = parent;
-                    cx.notify();
-                })
-            }));
+            let name = if parent.is_empty() { tr("Content").to_string() } else { project::file_name(parent).to_owned() };
+            let tip = trf("Double-click to go back to {name}", &[("name", &name)]);
+            tiles.push(self.folder_tile(FolderTile { id: "content-up".into(), icon: "folder-up", label: "..".into(), folder: parent.to_owned() }, cx).tooltip(ui::tooltip(tip)).into_any_element());
         }
         for (index, subfolder) in subfolders.into_iter().enumerate() {
-            let state = state.clone();
             let label: SharedString = project::file_name(&subfolder).to_owned().into();
-            grid = grid.child(folder_tile(("content-subfolder", index), label, move |cx| {
-                let subfolder = subfolder.clone();
-                state.update(cx, |state, cx| {
-                    state.folder = subfolder;
-                    cx.notify();
-                })
-            }));
+            tiles.push(self.folder_tile(FolderTile { id: ("content-subfolder", index).into(), icon: "folder", label, folder: subfolder }, cx).into_any_element());
+        }
+        // "Show in Content Browser": si scorre all'asset, che lampeggia.
+        let reveal = state.read(cx).revealed.clone();
+        if let Some((path, serial)) = &reveal
+            && *serial != self.revealed
+            && let Some(position) = records.iter().position(|record| record.path == *path)
+        {
+            self.revealed = *serial;
+            self.grid_scroll.scroll_to_item(tiles.len() + position);
         }
         for (index, (record, thumbnail)) in records.iter().zip(thumbnails).enumerate() {
             let path = record.path.clone();
@@ -311,7 +557,7 @@ impl ContentBrowserPanel {
                     .text_xs()
                     .bg(rgb(if previewing { ui::ACCENT } else { 0x3a3a3a }))
                     .hover(|b| b.bg(rgb(ui::ACCENT)))
-                    .child(if previewing { "■" } else { "▶" })
+                    .child(crate::icons::icon(if previewing { "stop" } else { "play" }, 0xffffff, 11.))
                     .on_click(move |event, _, cx| {
                         cx.stop_propagation();
                         // Un doppio click sul pulsante non fa partire e fermare il suono.
@@ -322,9 +568,11 @@ impl ContentBrowserPanel {
                         }
                     })
             });
-            grid = grid.child(
+            let flash = reveal.as_ref().filter(|(revealed, _)| *revealed == path).map(|(_, serial)| flash(*serial));
+            tiles.push(
                 div()
                     .id(("content-asset", index))
+                    .relative()
                     .w(px(TILE))
                     .flex()
                     .flex_col()
@@ -349,18 +597,27 @@ impl ContentBrowserPanel {
                             .child(picture)
                             .children(preview_button),
                     )
-                    .child(
-                        div()
+                    .child(match renaming.as_ref().filter(|(renamed, _)| *renamed == path) {
+                        Some((_, input)) => div().w_full().id("content-rename").on_click(|_, _, cx| cx.stop_propagation()).child(Input::new(input).xsmall()).into_any_element(),
+                        None => div()
                             .w_full()
                             .text_xs()
                             .text_center()
                             .overflow_hidden()
                             .text_ellipsis()
                             .whitespace_nowrap()
-                            .child(name.clone()),
-                    )
+                            .child(name.clone())
+                            .into_any_element(),
+                    })
+                    .on_mouse_down(MouseButton::Right, {
+                        let path = path.clone();
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.open_menu(event.position, Some(path.clone()), cx);
+                        })
+                    })
                     .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr(project::kind_label(kind))))
-                    .on_click(move |event, window, cx| {
+                    .on_click(move |event, _, cx| {
                         let selected = path.clone();
                         state.update(cx, |state, cx| {
                             state.selected = Some(selected);
@@ -376,20 +633,7 @@ impl ContentBrowserPanel {
                                     crate::audio_preview::toggle(&path, source);
                                 }
                             }
-                            2 => match kind {
-                                AssetKind::Scene => super::asset_document::open_scene_in_level(&path, window, cx),
-                                _ => {
-                                    // Fuori dall'evento: il documento si crea nella
-                                    // finestra principale, che ora è in aggiornamento.
-                                    let path = path.clone();
-                                    let workspace = crate::workspace::Workspace::global(cx);
-                                    cx.defer(move |cx| {
-                                        workspace.update(cx, |workspace, cx| {
-                                            workspace.open_asset_document(path, cx);
-                                        })
-                                    });
-                                }
-                            },
+                            2 => crate::asset_actions::open_asset(&path, cx),
                             _ => {}
                         }
                     })
@@ -397,18 +641,30 @@ impl ContentBrowserPanel {
                         let thumbnail = preview_thumb.clone();
                         ASSET_DRAG.store(true, std::sync::atomic::Ordering::Relaxed);
                         cx.new(|_| DragPreview { label: drag.label.clone(), thumbnail })
-                    }),
+                    })
+                    .tooltip(crate::asset_picker::tooltip(record.path.clone()))
+                    .children(flash)
+                    .into_any_element(),
             );
         }
         if records.is_empty() && searching {
-            grid = grid.child(div().p_2().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("No assets match the search.")));
+            tiles.push(div().p_2().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("No assets match the search.")).into_any_element());
         }
         div()
             .size_full()
             .flex()
             .flex_col()
             .children(searching.then(|| filter_bar(records.len(), cx)))
-            .child(div().id("content-grid").flex_1().min_h(px(0.)).overflow_y_scroll().child(grid))
+            .child(ui::scroll_column("content-grid", &self.grid_scroll, |this| {
+                this.flex()
+                    .flex_wrap()
+                    .content_start()
+                    .gap_2()
+                    .p_2()
+                    .pr_4()
+                    .on_mouse_down(MouseButton::Right, cx.listener(|this, event: &MouseDownEvent, _, cx| this.open_menu(event.position, None, cx)))
+                    .children(tiles)
+            }))
             .into_any_element()
     }
 }
@@ -444,7 +700,7 @@ fn filter_bar(shown: usize, cx: &mut Context<ContentBrowserPanel>) -> impl IntoE
         .child(div().text_color(rgb(0xffffff)).child(label))
         .child(div().text_color(rgb(ui::TEXT_DIM)).child(format!("· {count} · {}", tr("all subfolders"))))
         .child(div().flex_1())
-        .child(ui::tool_button("content-clear-filters", tr("✕ Clear"), false, move |_, _, cx| {
+        .child(ui::tool_button("content-clear-filters", tr("Clear"), false, move |_, _, cx| {
             state.update(cx, |state, cx| {
                 state.clear_filters();
                 cx.notify();
@@ -452,32 +708,105 @@ fn filter_bar(shown: usize, cx: &mut Context<ContentBrowserPanel>) -> impl IntoE
         }))
 }
 
-fn folder_tile(
-    id: impl Into<gpui::ElementId>,
-    label: SharedString,
-    open: impl Fn(&mut gpui::App) + 'static,
-) -> impl IntoElement {
-    div()
-        .id(id)
-        .w(px(TILE))
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap_1()
-        .p_1()
-        .rounded(px(4.))
-        .cursor_pointer()
-        .hover(|tile| tile.bg(rgb(ui::ROW_HOVER)))
-        .child(
+/// La cartella aperta, un pezzo alla volta: ognuno ci porta.
+fn breadcrumb(cx: &gpui::App) -> Vec<AnyElement> {
+    let state = ProjectState::global(cx).read(cx);
+    let mut parts = vec![(tr("Content").to_string(), String::new())];
+    let mut path = String::new();
+    for part in state.folder.split('/').filter(|part| !part.is_empty()) {
+        path = if path.is_empty() { part.to_owned() } else { format!("{path}/{part}") };
+        parts.push((part.to_owned(), path.clone()));
+    }
+    let last = parts.len() - 1;
+    parts
+        .into_iter()
+        .enumerate()
+        .map(|(index, (label, folder))| {
             div()
-                .size(px(THUMB))
                 .flex()
                 .items_center()
-                .justify_center()
-                .child(crate::icons::icon("folder", 0xd8b45a, 52.)),
-        )
-        .child(div().w_full().text_xs().text_center().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label))
-        .on_click(move |_, _, cx| open(cx))
+                .when(index > 0, |this| this.child(div().px(px(2.)).child("›")))
+                .child(
+                    div()
+                        .id(("content-crumb", index))
+                        .px_1()
+                        .rounded(px(3.))
+                        .cursor_pointer()
+                        .when(index == last, |this| this.text_color(rgb(ui::TEXT)))
+                        .hover(|this| this.bg(rgb(ui::ROW_HOVER)).text_color(rgb(0xffffff)))
+                        .child(label)
+                        .on_click(move |_, _, cx| open_folder(&folder, cx)),
+                )
+                .into_any_element()
+        })
+        .collect()
+}
+
+/// Il giallo delle cartelle.
+const FOLDER_COLOR: u32 = 0xd8b45a;
+
+fn open_folder(folder: &str, cx: &mut gpui::App) {
+    ProjectState::global(cx).update(cx, |state, cx| {
+        state.folder = folder.to_owned();
+        cx.notify();
+    });
+}
+
+/// Il lampeggio di un asset appena trovato con "Show in Content Browser".
+fn flash(serial: u64) -> AnyElement {
+    const BLINKS: f32 = 2.;
+    div()
+        .absolute()
+        .inset_0()
+        .rounded(px(4.))
+        .border_2()
+        .border_color(rgb(0xffffff))
+        .bg(ui::with_alpha(ui::ACCENT, 0.55))
+        .with_animation(("content-flash", serial as usize), Animation::new(std::time::Duration::from_millis(1500)), |this, delta| {
+            let blink = 0.5 - 0.5 * (delta * BLINKS * std::f32::consts::TAU).cos();
+            this.opacity(if delta >= 1. { 0. } else { blink })
+        })
+        .into_any_element()
+}
+
+struct FolderTile {
+    id: gpui::ElementId,
+    icon: &'static str,
+    label: SharedString,
+    folder: String,
+}
+
+impl ContentBrowserPanel {
+    /// Un click seleziona la cartella, due la aprono.
+    fn folder_tile(&self, tile: FolderTile, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let selected = self.selected_folder.as_deref() == Some(tile.folder.as_str()) && ProjectState::global(cx).read(cx).selected.is_none();
+        let folder = tile.folder;
+        div()
+            .id(tile.id)
+            .w(px(TILE))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_1()
+            .p_1()
+            .rounded(px(4.))
+            .cursor_pointer()
+            .when(selected, |tile| tile.bg(rgb(ui::SELECTED)))
+            .when(!selected, |tile| tile.hover(|tile| tile.bg(rgb(ui::ROW_HOVER))))
+            .child(div().size(px(THUMB)).flex().items_center().justify_center().child(crate::icons::icon(tile.icon, FOLDER_COLOR, 52.)))
+            .child(div().w_full().text_xs().text_center().overflow_hidden().text_ellipsis().whitespace_nowrap().child(tile.label))
+            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+                if event.click_count() >= 2 {
+                    open_folder(&folder, cx);
+                } else {
+                    this.selected_folder = Some(folder.clone());
+                    ProjectState::global(cx).update(cx, |state, cx| {
+                        state.selected = None;
+                        cx.notify();
+                    });
+                }
+            }))
+    }
 }
 
 /// Colore della striscia sotto la miniatura, come in Unreal.
@@ -558,20 +887,7 @@ impl BasePanel for ContentBrowserPanel {
 impl Render for ContentBrowserPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let search = self.ensure_search(window, cx);
-        let breadcrumb = {
-            let state = ProjectState::global(cx);
-            let s = state.read(cx);
-            let name = s.current.as_ref().map(|open| open.project.name().to_owned()).unwrap_or_default();
-            let mut crumb = format!("{name} › Content");
-            for part in s.folder.split('/').filter(|part| !part.is_empty()) {
-                crumb.push_str(" › ");
-                crumb.push_str(part);
-            }
-            if !s.search.trim().is_empty() {
-                crumb.push_str(&format!("   ({})", trf("search: \"{text}\"", &[("text", &s.search.trim())])));
-            }
-            crumb
-        };
+        let breadcrumb = breadcrumb(cx);
         div()
             .track_focus(&self.focus)
             .size_full()
@@ -610,12 +926,34 @@ impl Render for ContentBrowserPanel {
                                     .border_b_1()
                                     .border_color(rgb(ui::BORDER))
                                     .overflow_hidden()
-                                    .text_ellipsis()
                                     .whitespace_nowrap()
-                                    .child(breadcrumb),
+                                    .flex()
+                                    .items_center()
+                                    .children(breadcrumb),
                             )
                             .child(div().flex_1().min_h(px(0.)).child(self.grid(cx))),
                     ),
             )
+            .children(self.menu.clone().map(|(position, asset)| self.render_menu(position, asset, cx)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closed_folders_hide_their_content() {
+        let folders: Vec<String> = ["", "a", "a-b", "a/x", "a/x/y", "b"].map(str::to_owned).to_vec();
+        let view = |expanded: &[&str]| -> Vec<(String, usize, bool)> {
+            let expanded = expanded.iter().map(|path| (*path).to_owned()).collect();
+            folder_rows(&folders, &expanded).into_iter().map(|row| (row.path, row.depth, row.open)).collect()
+        };
+        assert_eq!(view(&[]), [("".into(), 0, false)]);
+        // I figli stanno sotto il loro genitore, anche con nomi che comincia uguale.
+        assert_eq!(
+            view(&["", "a"]),
+            [("".into(), 0, true), ("a".into(), 1, true), ("a/x".into(), 2, false), ("a-b".into(), 1, false), ("b".into(), 1, false)]
+        );
     }
 }

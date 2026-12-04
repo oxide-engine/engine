@@ -19,7 +19,9 @@ use bevy::reflect::{PartialReflect, TypeRegistry};
 use bevy::remote::BrpResult;
 use bevy::world_serialization::serde::WorldDeserializer;
 use bevy::world_serialization::{DynamicWorld, DynamicWorldBuilder};
+use oxide_protocol::editing::EntityKind;
 use oxide_protocol::{SceneLoaded, SceneSaved, ScenePath, methods};
+use oxide_remote::editor::EditorCamera;
 use oxide_remote::{AssetPart, EditorOnly, OxideRemotePlugin, internal_error, parse_params};
 use serde::de::DeserializeSeed;
 use serde_json::Value;
@@ -32,6 +34,7 @@ pub(crate) fn register(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
     plugin
         .with_method(methods::SCENE_SAVE, save_method)
         .with_method(methods::SCENE_LOAD, load_method)
+        .with_method(methods::SCENE_NEW, new_method)
 }
 
 fn save_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
@@ -44,6 +47,38 @@ fn load_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let request: ScenePath = parse_params(params)?;
     let loaded = load(world, Path::new(&request.path)).map_err(|err| internal_error(format!("{err:#}")))?;
     serde_json::to_value(loaded).map_err(|err| internal_error(err.to_string()))
+}
+
+fn new_method(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let entities = new_scene(world);
+    serde_json::to_value(SceneLoaded { entities }).map_err(|err| internal_error(err.to_string()))
+}
+
+/// Al posto della scena corrente, una luce e una camera. Restituisce il numero
+/// di entità create.
+pub fn new_scene(world: &mut World) -> usize {
+    clear(world);
+    let light = crate::editing::create(world, EntityKind::DirectionalLight, None);
+    world.entity_mut(light).insert((
+        DirectionalLight { shadow_maps_enabled: true, ..default() },
+        Transform::from_xyz(3.0, 6.0, 4.0).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
+    let camera = crate::editing::create(world, EntityKind::Camera, None);
+    world.entity_mut(camera).insert(Transform::from_xyz(0.0, 2.0, 8.0).looking_at(Vec3::ZERO, Vec3::Y));
+    // Si lavora attorno all'origine, anche se prima si guardava lontano.
+    for (mut transform, mut camera) in world.query::<(&mut Transform, &mut EditorCamera)>().iter_mut(world) {
+        camera.look_from(&mut transform, Transform::from_xyz(-5.0, 4.0, 9.0).looking_at(Vec3::ZERO, Vec3::Y));
+    }
+    2
+}
+
+fn clear(world: &mut World) {
+    for entity in scene_entities(world) {
+        // Le figlie possono essere già sparite con il genitore.
+        if let Ok(entity) = world.get_entity_mut(entity) {
+            entity.despawn();
+        }
+    }
 }
 
 /// Le entità che appartengono alla scena.
@@ -95,6 +130,10 @@ pub fn serialize_entities(
         // salvano: la loro lista punterebbe a entità che non esistono.
         let instance = entity.components.iter().any(|component| component.reflect_type_path() == ASSET_INSTANCE);
         entity.components.retain(|component| {
+            // I pezzi di un glTF creato dal gioco tengono mesh e materiale.
+            if comes_from_file(component.as_ref()) {
+                return true;
+            }
             if !is_authoring(component.reflect_type_path()) {
                 return false;
             }
@@ -144,6 +183,7 @@ const BEVY_AUTHORING_COMPONENTS: &[&str] = &[
     "bevy_camera::components::Camera3d",
     "bevy_camera::components::Camera2d",
     "bevy_camera::projection::Projection",
+    "bevy_render::view::Msaa",
     "bevy_light::directional_light::DirectionalLight",
     "bevy_light::point_light::PointLight",
     "bevy_light::spot_light::SpotLight",
@@ -164,6 +204,13 @@ pub(crate) fn is_authoring(type_path: &str) -> bool {
         return false;
     }
     !type_path.starts_with("bevy_") || BEVY_AUTHORING_COMPONENTS.contains(&type_path)
+}
+
+/// Una mesh o un materiale con un percorso (`casa.gltf#Mesh0/Primitive0`): la
+/// scena salva il percorso e al caricamento l'handle torna.
+fn comes_from_file(component: &dyn PartialReflect) -> bool {
+    component.try_downcast_ref::<Mesh3d>().is_some_and(|mesh| mesh.0.path().is_some())
+        || component.try_downcast_ref::<MeshMaterial3d<StandardMaterial>>().is_some_and(|material| material.0.path().is_some())
 }
 
 fn is_serializable(component: &dyn PartialReflect, registry: &TypeRegistry) -> bool {
@@ -212,12 +259,7 @@ pub fn load(world: &mut World, path: &Path) -> Result<SceneLoaded, String> {
 /// il numero di entità create.
 pub fn replace_scene(world: &mut World, text: &str) -> Result<usize, String> {
     let scene = deserialize(world, text)?;
-    for entity in scene_entities(world) {
-        // Le figlie possono essere già sparite con il genitore.
-        if let Ok(entity) = world.get_entity_mut(entity) {
-            entity.despawn();
-        }
-    }
+    clear(world);
     let mut entity_map = EntityHashMap::default();
     scene
         .write_to_world(world, &mut entity_map)
@@ -245,6 +287,6 @@ impl bevy::asset::LoadFromPath for NoAssets {
         _type_id: std::any::TypeId,
         path: bevy::asset::AssetPath<'static>,
     ) -> bevy::asset::UntypedHandle {
-        panic!("la scena chiede l'asset {path}, ma non c'è un AssetServer")
+        panic!("the scene asks for the asset {path}, but there is no AssetServer")
     }
 }

@@ -144,7 +144,7 @@ pub fn lava() -> MaterialGraph {
     let intensity = b.scalar("Intensity", "Glow", 6.0, 20.0, -480.0, 480.0);
     let pulse = b.node("sine_time", -480.0, 340.0);
     b.input(pulse, "speed", Value::Float(0.2));
-    let breathing = b.node("lerp", -200.0, 340.0);
+    let breathing = b.node("lerp", -200.0, 380.0);
     b.input(breathing, "a", Value::Float(0.75)).input(breathing, "b", Value::Float(1.0)).link(pulse, "out", breathing, "alpha");
     let power = b.node("multiply", -200.0, 180.0);
     b.link(heat, "out", power, "a").link(intensity, "out", power, "b");
@@ -211,11 +211,11 @@ pub fn water() -> MaterialGraph {
     let color = b.node("lerp", 480.0, -560.0);
     b.link(deep, "rgb", color, "a").link(shallow, "rgb", color, "b").link(fresnel, "out", color, "alpha");
 
-    let opacity = b.scalar("Opacity", "Color", 0.55, 1.0, 220.0, -180.0);
+    let opacity = b.scalar("Opacity", "Color", 0.55, 1.0, 220.0, -140.0);
     let see_through = b.node("lerp", 480.0, -260.0);
     b.link(opacity, "out", see_through, "a").input(see_through, "b", Value::Float(0.96)).link(fresnel, "out", see_through, "alpha");
     let edge = b.scalar("Edge Fade", "Color", 0.35, 3.0, 220.0, -20.0);
-    let fade = b.node("depth_fade", 480.0, -60.0);
+    let fade = b.node("depth_fade", 480.0, -40.0);
     b.link(edge, "out", fade, "distance");
     let alpha = b.node("multiply", 740.0, -180.0);
     b.link(see_through, "out", alpha, "a").link(fade, "out", alpha, "b");
@@ -249,7 +249,7 @@ pub fn foliage() -> MaterialGraph {
     b.link(squashed, "out", radius, "value");
     let inside = b.node("one_minus", -460.0, -120.0);
     b.link(radius, "out", inside, "value");
-    let ragged = b.node("noise_gradient", -980.0, 60.0);
+    let ragged = b.node("noise_gradient", -980.0, 80.0);
     b.input(ragged, "scale", Value::Float(14.0)).link(uv, "uv", ragged, "position");
     let ragged_centered = b.node("subtract", -720.0, 60.0);
     b.link(ragged, "out", ragged_centered, "a").input(ragged_centered, "b", Value::Float(0.5));

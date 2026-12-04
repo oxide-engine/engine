@@ -26,7 +26,7 @@ const STRIP_WIDTH: f32 = 112.;
 /// Altezza dei fader e dei meter: si adatta al pannello, fra questi limiti,
 /// così i canali stanno interi anche in un gruppo basso del dock.
 const METER_HEIGHT: f32 = 84.;
-const MIN_METER_HEIGHT: f32 = 56.;
+const MIN_METER_HEIGHT: f32 = 40.;
 const MAX_METER_HEIGHT: f32 = 220.;
 /// Quanto occupano, oltre al fader, la barra in alto e il resto del canale.
 const STRIP_OVERHEAD: f32 = 150.;
@@ -201,7 +201,7 @@ impl AudioMixerPanel {
         let fader = self.fader(&format!("vol:{name}"), -60.0, 12.0, 0.5, bus.config.volume_db, window, cx);
         let builtin = audio_protocol::BUILTIN_BUSES.contains(&name.as_str());
         let id = |what: &str| SharedString::from(format!("audio-{what}-{name}"));
-        let toggle = |what: &'static str, label: &'static str, active: bool, color: u32, field: &'static str, name: String, cx: &mut Context<Self>| {
+        let toggle = |what: &'static str, label: &'static str, tip: &'static str, active: bool, color: u32, field: &'static str, name: String, cx: &mut Context<Self>| {
             div()
                 .id(SharedString::from(format!("audio-{what}-{name}")))
                 .w(px(24.))
@@ -216,7 +216,11 @@ impl AudioMixerPanel {
                 .text_color(rgb(if active { 0x101010 } else { ui::TEXT }))
                 .border_1()
                 .border_color(rgb(0x3c3c3c))
-                .child(label)
+                .map(|this| match label {
+                    "pause" => this.child(crate::icons::icon("pause", if active { 0x101010 } else { ui::TEXT }, 11.)),
+                    _ => this.child(label),
+                })
+                .tooltip(ui::tooltip(tr(tip)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.send(methods::SET_BUS, json!({ "bus": name, field: !active }), cx);
                 }))
@@ -271,6 +275,7 @@ impl AudioMixerPanel {
                                 .cursor_pointer()
                                 .hover(|s| s.text_color(rgb(ui::ERROR)))
                                 .child("✕")
+                                .tooltip(ui::tooltip(tr("Remove Bus")))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.send(methods::REMOVE_BUS, json!({ "bus": name }), cx);
                                 })),
@@ -283,32 +288,29 @@ impl AudioMixerPanel {
                     .text_color(rgb(ui::TEXT_DIM))
                     .child(bus.config.parent.clone().map_or_else(|| tr("output").to_string(), |p| format!("→ {p}"))),
             )
-            // Volume, voci ed effetti sotto il nome: restano visibili anche
+            // Volume ed effetti sotto il nome: restano visibili anche
             // quando il pannello è basso e il fader viene accorciato.
-            .child(div().text_xs().whitespace_nowrap().child(format!(
-                "{:+.1} dB · {}",
-                bus.config.volume_db,
-                match bus.config.effects.len() {
-                    0 => trf("{voices} v", &[("voices", &bus.voices)]).to_string(),
-                    fx => trf("{voices} v · {fx} FX", &[("voices", &bus.voices), ("fx", &fx)]).to_string(),
-                }
-            )))
+            .child(div().text_xs().whitespace_nowrap().child(match bus.config.effects.len() {
+                0 => format!("{:+.1} dB", bus.config.volume_db),
+                fx => format!("{:+.1} dB · {}", bus.config.volume_db, trf("{fx} FX", &[("fx", &fx)])),
+            }))
+            // I pulsanti stanno sopra il fader: si vedono e si premono anche
+            // quando il pannello è così basso da tagliare il resto.
+            .child(
+                div()
+                    .flex()
+                    .gap_1()
+                    .child(toggle("mute", "M", "Mute", bus.config.muted, ui::ERROR, "muted", name.clone(), cx))
+                    .child(toggle("solo", "S", "Solo: hear only this bus", bus.config.solo, ui::WARN, "solo", name.clone(), cx))
+                    .child(toggle("pause", "pause", "Pause with the game", bus.config.pause_with_game, ui::ACCENT, "pause_with_game", name.clone(), cx)),
+            )
             .child(
                 div()
                     .flex()
                     .gap_1()
                     .items_end()
                     .child(meters)
-                    .child(div().h(px(self.meter_height)).overflow_hidden().child(Slider::new(&fader).vertical().h(px(self.meter_height))))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(toggle("mute", "M", bus.config.muted, ui::ERROR, "muted", name.clone(), cx))
-                            .child(toggle("solo", "S", bus.config.solo, ui::WARN, "solo", name.clone(), cx))
-                            .child(toggle("pause", "⏸", bus.config.pause_with_game, ui::ACCENT, "pause_with_game", name.clone(), cx)),
-                    ),
+                    .child(div().h(px(self.meter_height)).overflow_hidden().child(Slider::new(&fader).vertical().h(px(self.meter_height)))),
             )
     }
 
@@ -352,6 +354,7 @@ impl AudioMixerPanel {
                     effects.remove(index);
                     this.send(methods::SET_EFFECTS, json!({ "bus": bus, "effects": effects }), cx);
                 }))
+                .tooltip(ui::tooltip(tr("Remove Effect")))
             };
             let mut card = div()
                 .flex()
@@ -401,9 +404,10 @@ impl AudioMixerPanel {
                     .on_click(cx.listener(move |_, _, _, cx| {
                         Session::global(cx).update(cx, |session, cx| session.select(Some(entity), cx));
                     }))
-                    .child(ui::tool_button(
+                    .child(ui::icon_button(
                         SharedString::from(format!("audio-emitter-play-{entity}")),
-                        if playing { "■" } else { "▶" },
+                        if playing { "stop" } else { "play" },
+                        None,
                         playing,
                         cx.listener(move |this, _, _, cx| {
                             let action = if playing { "stop" } else { "play" };
@@ -542,7 +546,7 @@ impl Render for AudioMixerPanel {
             .child(ui::tool_button("audio-save", if dirty { tr("Save Mixer ●") } else { tr("Save Mixer") }, dirty, cx.listener(|this, _, _, cx| {
                 this.send(methods::SAVE_MIXER, Value::Null, cx);
             })))
-            .child(ui::tool_button("audio-stop-previews", tr("■ Stop Previews"), false, cx.listener(|this, _, _, cx| {
+            .child(ui::icon_button("audio-stop-previews", "stop", Some(tr("Stop Previews")), false, cx.listener(|this, _, _, cx| {
                 crate::audio_preview::stop();
                 this.send(methods::STOP_PREVIEWS, Value::Null, cx);
             })))
@@ -568,9 +572,7 @@ impl Render for AudioMixerPanel {
             // Lo spazio attorno al fader è testo: cresce con la dimensione del font
             // (16 px di rem con il font predefinito).
             let overhead = STRIP_OVERHEAD * f32::from(window.rem_size()) / 16.;
-            // Il fader non scende sotto la colonna dei pulsanti M/S/⏸ (testo anche quella).
-            let min = MIN_METER_HEIGHT.max(5.5 * f32::from(window.rem_size()));
-            let wanted = (f32::from(bounds.size.height) - overhead).clamp(min, MAX_METER_HEIGHT.max(min)).round();
+            let wanted = (f32::from(bounds.size.height) - overhead).clamp(MIN_METER_HEIGHT, MAX_METER_HEIGHT).round();
             if (wanted - self.meter_height).abs() >= 1. {
                 self.meter_height = wanted;
             }
@@ -595,7 +597,7 @@ impl Render for AudioMixerPanel {
             .when(self.stale, |this| this.child(super::stale_badge()))
             .child(div().bg(rgb(ui::HEADER_BG)).border_b_1().border_color(rgb(ui::BORDER)).child(toolbar))
             .when(!connected, |this| {
-                this.child(div().p_3().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("The game is not connected.")))
+                this.child(div().p_3().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("Loading level…")))
             })
             .when(connected && state.is_none(), |this| {
                 this.child(
@@ -603,7 +605,7 @@ impl Render for AudioMixerPanel {
                         .p_3()
                         .text_sm()
                         .text_color(rgb(ui::TEXT_DIM))
-                        .child(if self.error.is_some() { tr("Waiting for the game… (retrying)").to_string() } else { tr("Reading the audio state…").to_string() }),
+                        .child(tr("Loading…")),
                 )
             })
             .when(state.is_some(), |this| {

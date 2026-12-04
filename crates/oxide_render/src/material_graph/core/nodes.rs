@@ -719,7 +719,8 @@ fn emit_constant(ctx: &mut NodeCtx<'_, '_, '_, '_>) -> R<Vec<Out>> {
         _ => PinType::Float,
     };
     let value = ctx.prop("value").coerce(ty).unwrap_or_else(|| Value::default_for(ty));
-    Ok(vec![out("out", value.wgsl().unwrap_or_default(), ty)])
+    let expr = ctx.value("value", &value);
+    Ok(vec![out("out", expr, ty)])
 }
 
 fn color_outputs(expr: &str) -> Vec<Out> {
@@ -728,7 +729,8 @@ fn color_outputs(expr: &str) -> Vec<Out> {
 
 fn emit_color_constant(ctx: &mut NodeCtx<'_, '_, '_, '_>) -> R<Vec<Out>> {
     let value = ctx.prop("value").coerce(PinType::Color).unwrap_or(Value::Color([1.0; 4]));
-    let name = ctx.bind(PinType::Color, &value.wgsl().unwrap_or_default());
+    let expr = ctx.value("value", &value);
+    let name = ctx.bind(PinType::Color, &expr);
     Ok(color_outputs(&name))
 }
 

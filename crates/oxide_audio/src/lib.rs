@@ -188,12 +188,14 @@ fn update_listener(
     editor: Option<Res<EditorState>>,
 ) {
     let editing = edit_mode(&editor);
+    // Staccati dalla camera del gioco (F8) si ascolta ancora da lì, anche se è spenta.
+    let ejected = editor.as_ref().is_some_and(|editor| editor.playing && editor.ejected);
     let chosen = explicit.iter().next().or_else(|| {
         // La camera attiva del gioco con l'ordine più alto; nell'editor fuori
         // dal Play si ascolta dalla camera dell'editor.
         let mut candidates: Vec<_> = cameras
             .iter()
-            .filter(|(_, camera, _, editor_only)| camera.is_active && *editor_only == editing)
+            .filter(|(_, camera, _, editor_only)| (camera.is_active || ejected) && *editor_only == editing)
             .collect();
         candidates.sort_by_key(|(_, camera, _, _)| std::cmp::Reverse(camera.order));
         candidates
@@ -227,13 +229,26 @@ fn drive_emitters(
     server: Res<AssetServer>,
     listener: Res<ListenerState>,
     editor: Option<Res<EditorState>>,
+    mut was_playing: Local<bool>,
 ) {
+    let inner = engine.inner.get();
+    // Finito il Play le entità restano: ciò che suonavano no, e al prossimo
+    // Play l'autoplay riparte.
+    let playing = editor.as_ref().is_some_and(|editor| editor.playing);
+    if std::mem::replace(&mut *was_playing, playing) && !playing {
+        for (_, mut playback, _) in &mut emitters {
+            playback.stop();
+            playback.voice.get().autoplayed = false;
+        }
+        for shot in &mut inner.oneshots {
+            shot.voice.stop();
+        }
+    }
     for command in commands.read() {
         if let Ok((_, mut playback, _)) = emitters.get_mut(command.entity) {
             playback.request = Some(command.play);
         }
     }
-    let inner = engine.inner.get();
     let Some(frame) = listener_frame(inner, &listener) else { return };
     let allow_autoplay = !edit_mode(&editor);
     for (emitter, mut playback, transform) in &mut emitters {

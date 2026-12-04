@@ -404,6 +404,7 @@ const MODE_RASTER: u32 = 7u;
 const MODE_OVERDRAW: u32 = 8u;
 const MODE_OCCLUSION_PASS: u32 = 9u;
 const MODE_PAGES: u32 = 10u;
+const MODE_WIREFRAME: u32 = 11u;
 
 struct ResolveOutput {
     @location(0) color: vec4<f32>,
@@ -425,6 +426,52 @@ fn id_color(id: u32) -> vec3<f32> {
 fn ramp(t: f32) -> vec3<f32> {
     let c = clamp(t, 0.0, 1.0);
     return clamp(vec3(1.5 - abs(4.0 * c - 3.0), 1.5 - abs(4.0 * c - 2.0), 1.5 - abs(4.0 * c - 1.0)), vec3(0.0), vec3(1.0));
+}
+
+/// Distanza in pixel di `p` dal segmento `a`-`b`.
+fn segment_distance(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
+    let ab = b - a;
+    let t = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
+    return length(p - a - ab * t);
+}
+
+/// I bordi dei triangoli come nella vista Wireframe delle mesh normali. Dove i
+/// triangoli sono di pochi pixel i bordi riempirebbero tutto di un colore
+/// solo: lì si vede ogni triangolo con un tono suo.
+fn wireframe_color(pixel: vec2<f32>, item: vec4<u32>, packed: u32) -> vec3<f32> {
+    let instance = instances[item.x];
+    let grid = meshes[instance.mesh].grid;
+    let page = item.y;
+    let c = cluster_base(page, item.z);
+    let tri = triangle_indices(page, c, packed & 127u);
+    var screen: array<vec2<f32>, 3>;
+    var behind = false;
+    for (var i = 0u; i < 3u; i++) {
+        let world = instance.world_from_local * vec4(decode_position(page, c, tri[i], grid), 1.0);
+        let clip = view.clip_from_world * vec4(world.xyz, 1.0);
+        behind = behind || clip.w <= 1e-4;
+        screen[i] = (clip.xy / clip.w * vec2(0.5, -0.5) + 0.5) * view.viewport.zw;
+    }
+    let tone = 0.75 + 0.5 * id_color(packed).x;
+    let fill = vec3(0.03, 0.033, 0.04) * tone;
+    // Un triangolo che passa dietro la camera non ha bordi sullo schermo.
+    if behind {
+        return fill;
+    }
+    let distance = min(
+        segment_distance(pixel, screen[0], screen[1]),
+        min(segment_distance(pixel, screen[1], screen[2]), segment_distance(pixel, screen[2], screen[0])),
+    );
+    let e0 = screen[1] - screen[0];
+    let e1 = screen[2] - screen[0];
+    let e2 = screen[2] - screen[1];
+    let area = abs(e0.x * e1.y - e0.y * e1.x);
+    let height = area / max(sqrt(max(dot(e0, e0), max(dot(e1, e1), dot(e2, e2)))), 1e-3);
+    let wire = vec3(1.0, 0.262, 0.01);
+    // Triangoli piccoli: dal filo pieno al tono di ogni triangolo.
+    let dense = wire * 0.55 * (0.35 + 0.9 * id_color(packed).x);
+    let line = 1.0 - smoothstep(0.35, 1.1, distance);
+    return mix(dense, mix(fill, wire, line), smoothstep(2.0, 6.0, height));
 }
 
 @fragment
@@ -479,6 +526,8 @@ fn resolve(in: FullscreenVertexOutput) -> ResolveOutput {
     } else if mode == MODE_OVERDRAW {
         let writes = textureLoad(overdraw_read, pixel).r;
         color = ramp(f32(writes) / 12.0);
+    } else if mode == MODE_WIREFRAME {
+        color = wireframe_color(in.position.xy, item, packed);
     } else {
         // Ombreggiatura provvisoria finché non c'è il materiale: normale
         // interpolata con le baricentriche del punto del pixel sul triangolo.
@@ -669,8 +718,10 @@ fn material_fragment(in: MaterialVertexOutput) -> GBuffer {
     let raw_ddy = uv0 * by.x + uv1 * by.y + uv2 * by.z - raw_uv;
     let uv_matrix = mat2x2<f32>(material.uv_x, material.uv_y);
     let uv = uv_matrix * raw_uv + material.uv_offset;
-    let ddx = uv_matrix * raw_ddx;
-    let ddy = uv_matrix * raw_ddy;
+    // Texture più leggere nella vista dell'editor (`MipBias` positivo).
+    let blur = exp2(max(view.mip_bias, 0.0));
+    let ddx = uv_matrix * raw_ddx * blur;
+    let ddy = uv_matrix * raw_ddy * blur;
 
     var base_color = material.base_color;
     if (material.flags & MATERIAL_BASE_TEXTURE) != 0u {

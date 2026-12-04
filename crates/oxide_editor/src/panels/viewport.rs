@@ -8,17 +8,18 @@
 
 use crate::i18n::tr;
 use super::{PanelKind, bounds_tracker, panel_presentation};
-use crate::session::Session;
+use crate::session::{GameState, Session};
 use crate::ui;
 use crate::win32;
 use crate::workspace::Workspace;
 use super::content_browser::{self, DraggedAsset};
-use gpui::{Bounds, Context, FocusHandle, Pixels, SharedString, Window, canvas, div, prelude::*, px, rgb};
+use gpui::{Bounds, Context, Entity, FocusHandle, Pixels, SharedString, Window, canvas, div, prelude::*, px, rgb};
 use std::cell::Cell;
 use std::rc::Rc;
 use gpui_component::dock::{BasePanel, TabGroup};
 use oxide_protocol::GizmoMode;
-use oxide_protocol::editing::{Snap, ViewMode};
+use gpui_component::slider::{Slider, SliderEvent, SliderState};
+use oxide_protocol::editing::{CameraSpeed, QualityLevel, Snap, ViewAntiAliasing, ViewMode, ViewQuality};
 
 pub struct ViewportPanel {
     focus: FocusHandle,
@@ -26,30 +27,116 @@ pub struct ViewportPanel {
     /// Dove sta la finestra del gioco (coordinate della finestra dell'editor):
     /// serve a tradurre il punto di rilascio di un asset.
     game_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Quanto è stretta la barra: si ricalcola quando cambia la larghezza.
+    density: Rc<Cell<Density>>,
+    /// Lo slider della velocità della camera: in scala logaritmica, come la rotellina.
+    speed_slider: Entity<SliderState>,
+    speed_open: bool,
+}
+
+/// La barra sta sempre su una riga: meno spazio c'è, più si comprime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Density {
+    /// Icone ed etichette.
+    Full,
+    /// Solo icone per modi di vista, menu e Restart.
+    Icons,
+    /// Via anche le statistiche e i passi dello snap.
+    Tight,
+    /// Snap, modi di vista e Restart nel menu "⋯".
+    Overflow,
+}
+
+impl Density {
+    fn for_width(width: f32) -> Self {
+        match width {
+            w if w >= 1180. => Self::Full,
+            w if w >= 860. => Self::Icons,
+            w if w >= 600. => Self::Tight,
+            _ => Self::Overflow,
+        }
+    }
 }
 
 impl ViewportPanel {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let session = Session::global(cx);
         cx.observe(&session, |_, _, cx| cx.notify()).detach();
+        let speed = session.read(cx).camera_speed;
+        let speed_slider = cx.new(|_| {
+            SliderState::new().min(CameraSpeed::MIN.log2()).max(CameraSpeed::MAX.log2()).step(0.02).default_value(speed.log2())
+        });
+        cx.subscribe(&speed_slider, |_, _, event: &SliderEvent, cx| {
+            let SliderEvent::Change(value) = event else { return };
+            let speed = value.start().exp2();
+            Session::global(cx).update(cx, |session, cx| session.set_camera_speed(speed, cx));
+        })
+        .detach();
         Self {
+            speed_slider,
+            speed_open: false,
             focus: cx.focus_handle(),
             active: true,
             game_bounds: Rc::new(Cell::new(None)),
+            density: Rc::new(Cell::new(Density::Icons)),
         }
+    }
+
+    /// La velocità della camera: il valore nella barra, lo slider nel menu. La
+    /// rotellina durante il volo muove lo stesso valore.
+    fn speed_control(&self, density: Density, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui_component::Sizable;
+        use gpui_component::button::Button;
+        use gpui_component::popover::Popover;
+
+        let session = Session::global(cx);
+        let speed = session.read(cx).camera_speed;
+        let slider = self.speed_slider.clone();
+        let panel = cx.weak_entity();
+        Popover::new("view-speed")
+            .trigger(
+                Button::new("view-speed-button")
+                    .icon(crate::icons::component("camera-speed"))
+                    .when(density < Density::Overflow, |this| this.label(speed_text(speed)))
+                    .xsmall()
+                    .tooltip(tr("Camera speed (right mouse button + wheel)")),
+            )
+            .open(self.speed_open)
+            .on_open_change(move |open, _, cx| {
+                let open = *open;
+                panel
+                    .update(cx, |panel, cx| {
+                        panel.speed_open = open;
+                        cx.notify();
+                    })
+                    .ok();
+            })
+            .content(move |_, _, cx| {
+                let speed = session.read(cx).camera_speed;
+                div()
+                    .w(px(220.))
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .text_sm()
+                    .child(div().flex().justify_between().child(tr("Camera Speed")).child(format!("{} m/s", speed_text(speed))))
+                    .child(Slider::new(&slider))
+            })
     }
 
     fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let session = Session::global(cx);
+        let density = self.density.get();
         let state = session.read(cx);
         let paused = state.paused;
         let playing = state.playing;
+        let ejected = state.ejected;
         let connected = state.state.is_connected();
         let mode = state.gizmo_mode;
         let snap = state.snap;
         let view_mode = state.view_mode;
         let view_modes = state.view_modes.clone();
-        let stats = state.stats.map(|stats| {
+        let stats = state.stats.filter(|_| connected).map(|stats| {
             let fps = stats.fps.map(|fps| format!("{fps:.0} FPS")).unwrap_or_else(|| "– FPS".to_owned());
             let frame = stats.frame_time.map(|ms| format!("{ms:.1} ms")).unwrap_or_default();
             let draws = stats.draw_calls.map(|calls| format!(" · {calls} draws")).unwrap_or_default();
@@ -60,13 +147,7 @@ impl ViewportPanel {
         // (anche se personalizzata) nel tooltip.
         let mode_button = |id: &'static str, icon: &'static str, label: &'static str, command: &'static str, button_mode: GizmoMode| {
             let session = session.clone();
-            let key = crate::actions::find(command)
-                .and_then(|def| crate::actions::keystroke_for(def, cx))
-                .map(|key| crate::workspace::display_keystroke(&key));
-            let tip = match key {
-                Some(key) => format!("{} ({key})", tr(label)),
-                None => tr(label).to_string(),
-            };
+            let tip = crate::actions::tip(&tr(label), command, cx);
             ui::icon_button(id, icon, None, mode == button_mode, move |_, _, cx| {
                 session.update(cx, |session, cx| session.set_gizmo_mode(button_mode, cx));
             })
@@ -74,9 +155,10 @@ impl ViewportPanel {
         };
         let view_button = |id: &'static str, icon: &'static str, label: &'static str, button_mode: ViewMode| {
             let session = session.clone();
-            ui::icon_button(id, icon, Some(tr(label)), view_mode == button_mode, move |_, _, cx| {
+            ui::icon_button(id, icon, (density == Density::Full).then(|| tr(label)), view_mode == button_mode, move |_, _, cx| {
                 session.update(cx, |session, cx| session.set_view_mode(button_mode, cx));
             })
+            .tooltip(ui::tooltip(tr(label)))
         };
         // Snap come in Unreal: un click accende o spegne, la freccia cambia passo.
         let snap_control = |id: &'static str, icon: &'static str, tip: &'static str, value: Option<f32>, steps: &'static [f32], unit: &'static str, set: fn(&mut Snap, Option<f32>)| {
@@ -86,7 +168,8 @@ impl ViewportPanel {
             let cycle_session = session.clone();
             div()
                 .flex()
-                .child(ui::icon_button(id, icon, Some(text), value.is_some(), move |_, _, cx| {
+                .flex_none()
+                .child(ui::icon_button(id, icon, (density <= Density::Icons).then_some(text), value.is_some(), move |_, _, cx| {
                     toggle_session.update(cx, |session, cx| {
                         let mut snap = session.snap;
                         set(&mut snap, if value.is_some() { None } else { Some(current) });
@@ -105,7 +188,9 @@ impl ViewportPanel {
 
         div()
             .flex()
-            .flex_wrap()
+            .flex_none()
+            .overflow_hidden()
+            .whitespace_nowrap()
             .items_center()
             .gap_1()
             .px_2()
@@ -121,7 +206,7 @@ impl ViewportPanel {
                     (true, true) => ("play", tr("Resume")),
                     (true, false) => ("pause", tr("Pause")),
                 };
-                ui::icon_button("play", icon, Some(label), playing && !paused, move |_, _, cx| {
+                ui::icon_button("play", icon, Some(label.clone()), playing && !paused, move |_, _, cx| {
                     session.update(cx, |session, cx| {
                         if playing {
                             session.set_paused(!paused, cx);
@@ -130,18 +215,34 @@ impl ViewportPanel {
                         }
                     });
                 })
+                .tooltip(ui::tooltip(crate::actions::tip(&label, "play.toggle", cx)))
                 .when(!connected, |this| this.opacity(0.4))
             })
             .when(playing, |this| {
                 let session = session.clone();
                 this.child(ui::icon_button("stop", "stop", Some(tr("Stop")), false, move |_, _, cx| {
                     session.update(cx, |session, cx| session.stop(cx));
-                }))
+                }).tooltip(ui::tooltip(crate::actions::tip(&tr("Stop"), "play.stop", cx))))
+            })
+            .when(playing, |this| {
+                let session = session.clone();
+                let (icon, label, tip) = if ejected {
+                    ("possess", "Possess", "Go back to the game's camera and controls")
+                } else {
+                    ("eject", "Eject", "Leave the game's camera and fly around while it keeps running")
+                };
+                this.child(
+                    ui::icon_button("eject", icon, (density < Density::Tight).then(|| tr(label)), ejected, move |_, _, cx| {
+                        session.update(cx, |session, cx| session.toggle_eject(cx));
+                    })
+                    .tooltip(ui::tooltip(crate::actions::tip(&tr(tip), "play.eject", cx))),
+                )
             })
             .child(div().w(px(8.)))
             .child(mode_button("gizmo-move", "move", "Move", "viewport.translate", GizmoMode::Translate))
             .child(mode_button("gizmo-rotate", "rotate", "Rotate", "viewport.rotate", GizmoMode::Rotate))
             .child(mode_button("gizmo-scale", "scale", "Scale", "viewport.scale", GizmoMode::Scale))
+            .when(density < Density::Overflow, |this| this
             .child(div().w(px(8.)))
             .child(snap_control("snap-move", "snap-grid", "Grid snap (move)", snap.translate, &TRANSLATE_STEPS, " m", |snap, value| snap.translate = value))
             .child(snap_control("snap-rotate", "snap-angle", "Angle snap (rotate)", snap.rotate, &ROTATE_STEPS, "°", |snap, value| snap.rotate = value))
@@ -149,30 +250,145 @@ impl ViewportPanel {
             .child(div().w(px(8.)))
             .child(view_button("view-lit", "lit", "Lit", ViewMode::Lit))
             .child(view_button("view-unlit", "unlit", "Unlit", ViewMode::Unlit))
-            .child(view_button("view-wireframe", "wireframe", "Wireframe", ViewMode::Wireframe))
-            .child(visualize_menu(session.clone(), view_mode, &view_modes))
-            .child(stats_menu(session.clone()))
+            .child(view_button("view-wireframe", "wireframe", "Wireframe", ViewMode::Wireframe)))
+            .child(visualize_menu(session.clone(), view_mode, &view_modes, density))
+            .child(show_menu(session.clone(), density))
+            .child(stats_menu(session.clone(), density))
+            .child(self.speed_control(density, cx))
+            .child(quality_menu(session.clone(), cx))
+            .when(density == Density::Overflow, |this| this.child(overflow_menu(session.clone())))
             .child(div().flex_1())
-            .children(stats.map(|stats| div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(stats)))
-            .when(playing, |this| {
+            .children(stats.filter(|_| density < if playing { Density::Icons } else { Density::Tight }).map(|stats| div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(stats)))
+            // Il bordo colorato lo dice già: la targhetta solo se c'è posto.
+            .when(playing && density == Density::Full, |this| {
                 this.child(
                     div()
                         .px_2()
                         .rounded(px(3.))
-                        .bg(rgb(PLAYING_COLOR))
+                        .bg(rgb(if ejected { EJECTED_COLOR } else { PLAYING_COLOR }))
                         .text_xs()
                         .text_color(rgb(0x111111))
-                        .child(tr("PLAYING")),
+                        .child(if ejected { tr("EJECTED") } else { tr("PLAYING") }),
                 )
             })
-            // Lo stato del gioco sta nella barra di stato, in un posto solo.
-            .child({
-                let session = session.clone();
-                ui::icon_button("restart", "restart", Some(tr("Restart Game")), false, move |_, _, cx| {
-                    session.update(cx, |session, cx| session.restart(cx));
-                })
-            })
+            .when(density < Density::Overflow && !playing, |this| this.child(compile_button(session.clone(), density, cx)))
     }
+}
+
+/// "Compile": l'icona dice se il codice è aggiornato, cambiato o con errori.
+fn compile_button(session: gpui::Entity<Session>, density: Density, cx: &gpui::App) -> impl IntoElement {
+    use crate::session::Code;
+    let (icon, color, tip) = match session.read(cx).level().code {
+        Code::UpToDate => ("compile", 0xc8c8c8, tr("Compile: the code is up to date")),
+        Code::Changed => ("compile-stale", ui::WARN, tr("Compile: the code has changed")),
+        Code::Compiling(_) => ("compile-stale", ui::TEXT_DIM, tr("Compiling…")),
+        Code::Failed(_) => ("compile-error", ui::ERROR, tr("Compile: the last one failed")),
+    };
+    let busy = session.read(cx).is_building();
+    let tip = crate::actions::tip(&tip, "game.restart", cx);
+    ui::tool_button("compile", "", false, move |_, _, cx| {
+        if !busy {
+            session.update(cx, |session, cx| session.compile(cx));
+        }
+    })
+    .flex()
+    .items_center()
+    .gap_1()
+    .child(crate::icons::icon(icon, color, 14.))
+    .children((density == Density::Full).then(|| tr("Compile")))
+    .when(busy, |this| this.opacity(0.5))
+    .tooltip(ui::tooltip(tip))
+}
+
+/// Un avviso sottile sopra il viewport, con i suoi pulsanti.
+fn notice_bar(session: gpui::Entity<Session>, notice: &crate::session::level::Notice) -> gpui::AnyElement {
+    use crate::session::level::Notice;
+    let recovery = *notice == Notice::Recovery;
+    let text = if recovery {
+        tr("The editor closed with unsaved changes to this level.")
+    } else {
+        tr("The level was reloaded after an error.")
+    };
+    let close = session.clone();
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_2()
+        .px_3()
+        .py_1()
+        .bg(rgb(0x3a3320))
+        .border_b_1()
+        .border_color(rgb(ui::BORDER))
+        .text_sm()
+        .child(text)
+        .child(if recovery {
+            ui::tool_button("notice-recover", tr("Recover"), true, move |_, _, cx| session.update(cx, |session, cx| session.recover_saved_copy(cx)))
+        } else {
+            ui::tool_button("notice-log", tr("Show Log"), false, |_, _, cx| crate::workspace::OutputDrawer::reveal(cx))
+        })
+        .child(div().flex_1())
+        .child(ui::tool_button("notice-close", if recovery { tr("Discard") } else { "✕".into() }, false, move |_, _, cx| {
+            close.update(cx, |session, cx| session.dismiss_notice(cx))
+        }).when(!recovery, |this| this.tooltip(ui::tooltip(tr("Dismiss")))))
+        .into_any_element()
+}
+
+/// Il progetto usa un'altra versione dell'engine: si può aggiornare da qui.
+fn other_version(session: gpui::Entity<Session>, title: SharedString) -> gpui::AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .p_4()
+        .max_w(px(520.))
+        .text_color(rgb(ui::TEXT))
+        .child(div().text_base().child(title))
+        .child(div().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("Update it to open it here. Your levels and assets stay as they are.")))
+        .child(div().flex().child(ui::tool_button("project-update", tr("Update Project"), true, move |_, _, cx| {
+            if let Err(err) = session.update(cx, |session, cx| session.update_project(cx)) {
+                crate::toasts::Toast::error(tr("The project could not be updated")).text(format!("{err:#}")).show(cx);
+            }
+        })))
+        .into_any_element()
+}
+
+/// Il livello non si può mostrare: perché, con le ultime righe del log.
+fn level_problem(session: gpui::Entity<Session>, cx: &gpui::App) -> gpui::AnyElement {
+    let state = session.read(cx);
+    if matches!(state.state, GameState::Incompatible(_)) {
+        return other_version(session.clone(), state.status().0);
+    }
+    let lines = state.log.last_problems(6);
+    div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .p_4()
+        .max_w(px(760.))
+        .text_color(rgb(ui::TEXT))
+        .child(div().text_base().child(state.status().0))
+        .when(!lines.is_empty(), |this| {
+            this.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .p_2()
+                    .rounded(px(4.))
+                    .bg(rgb(0x141414))
+                    .text_xs()
+                    .text_color(rgb(ui::TEXT_DIM))
+                    .children(lines.into_iter().map(|line| div().w_full().overflow_hidden().text_ellipsis().whitespace_nowrap().child(line))),
+            )
+        })
+        .child(
+            div()
+                .flex()
+                .gap_2()
+                .child(ui::tool_button("level-retry", tr("Try Again"), true, move |_, _, cx| session.update(cx, |session, cx| session.try_again(cx))))
+                .child(ui::tool_button("level-log", tr("Open Log"), false, |_, _, cx| crate::workspace::OutputDrawer::reveal(cx))),
+        )
+        .into_any_element()
 }
 
 /// Passi dello snap, come i menu di Unreal (metri, gradi, scala).
@@ -181,9 +397,15 @@ const ROTATE_STEPS: [f32; 7] = [1.0, 5.0, 10.0, 15.0, 30.0, 45.0, 90.0];
 const SCALE_STEPS: [f32; 5] = [0.0625, 0.125, 0.25, 0.5, 1.0];
 /// Colore del bordo del viewport durante il Play-In-Editor.
 const PLAYING_COLOR: u32 = 0x7fc84a;
+/// E quando si è staccati dalla camera del gioco.
+const EJECTED_COLOR: u32 = 0x4aa8ff;
 /// Spessore del bordo: la finestra del gioco si rimpicciolisce di tanto per
 /// lasciarlo vedere.
 const PLAYING_BORDER: f32 = 3.;
+
+/// Il bottone della qualità quando la risoluzione è ridotta.
+const REDUCED_COLOR: u32 = 0xe8c14a;
+
 
 fn trim_number(value: f32) -> String {
     let text = format!("{value:.4}");
@@ -217,12 +439,33 @@ impl BasePanel for ViewportPanel {
 impl Render for ViewportPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let session = Session::global(cx);
-        let connected = session.read(cx).state.is_connected();
+        // Un click nel gioco non passa dall'editor, ma gli toglie la tastiera:
+        // i menu aperti si chiudono come con un click fuori.
+        if !window.is_window_active() {
+            self.speed_open = false;
+            // A disegno finito: il tasto rilegge il pannello, e al primo disegno
+            // di una finestra GPUI non ha ancora contesti e va in panico.
+            window.defer(cx, |window, cx| {
+                let menu_open = window.context_stack().iter().any(|context| context.contains("PopupMenu"));
+                if menu_open && let Ok(escape) = gpui::Keystroke::parse("escape") {
+                    window.dispatch_keystroke(escape, cx);
+                }
+            });
+        }
+        // La rotellina muove anche lo slider.
+        let speed = session.read(cx).camera_speed.log2();
+        if (self.speed_slider.read(cx).value().start() - speed).abs() > 0.03 {
+            self.speed_slider.update(cx, |slider, cx| slider.set_value(speed, window, cx));
+        }
+        let connected = session.read(cx).level_shown();
         let window_id = window.window_handle().window_id();
-        let blocked = Workspace::overlay_blocks_viewport(window_id, cx);
+        let blocked = Workspace::viewport_hidden(window_id, cx);
         let dragging_asset = content_browser::asset_drag_active(cx);
-        let placeholder: SharedString = if !connected {
-            session.read(cx).state.label()
+        let problem = !connected && session.read(cx).state.is_problem();
+        let placeholder: SharedString = if problem {
+            "".into()
+        } else if !connected {
+            session.read(cx).status().0
         } else if dragging_asset {
             tr("Drop the asset here to place it in the level")
         } else if blocked {
@@ -235,6 +478,10 @@ impl Render for ViewportPanel {
         let game_bounds = self.game_bounds.clone();
         let drop_bounds = self.game_bounds.clone();
         let playing = session.read(cx).playing;
+        let border = if session.read(cx).ejected { EJECTED_COLOR } else { PLAYING_COLOR };
+        let speed_open = self.speed_open;
+        let density = self.density.clone();
+        let panel = cx.entity().downgrade();
 
         div()
             .track_focus(&self.focus)
@@ -244,19 +491,23 @@ impl Render for ViewportPanel {
             .bg(rgb(ui::DARK_BG))
             .text_color(rgb(ui::TEXT))
             .child(self.toolbar(cx))
+            .children(session.read(cx).notice().cloned().map(|notice| notice_bar(session.clone(), &notice)))
             .child(
                 div()
                     .relative()
                     .flex_1()
                     .min_h(px(0.))
                     // Durante il Play il viewport ha un bordo colorato, come in Unreal.
-                    .when(playing, |this| this.bg(rgb(PLAYING_COLOR)))
+                    .when(playing, |this| {
+                        this.child(div().absolute().top_0().left_0().size_full().border_3().border_color(rgb(border)))
+                    })
                     .flex()
                     .items_center()
                     .justify_center()
                     .text_color(rgb(ui::TEXT_DIM))
                     .text_sm()
                     .child(placeholder)
+                    .when(problem, |this| this.child(level_problem(session.clone(), cx)))
                     // Un asset del Content Browser rilasciato qui entra nella scena
                     // nel punto sotto il cursore.
                     .drag_over::<DraggedAsset>(|style, _, _, _| style.border_2().border_color(rgb(ui::ACCENT)))
@@ -299,16 +550,20 @@ impl Render for ViewportPanel {
                                 // Lo stato va ricalcolato a ogni disegno: il
                                 // pannello può essere appena passato in un'altra
                                 // finestra, o un trascinamento può essere appena finito.
-                                let overlay = Workspace::viewport_overlay(window_id, cx);
-                                let visible = active
-                                    && connected
-                                    && !cx.has_active_drag()
-                                    && overlay != crate::workspace::ViewportOverlay::Hide;
-                                let hole = match overlay {
-                                    crate::workspace::ViewportOverlay::Hole(rect) => Some(rect),
-                                    _ => None,
-                                };
+                                // Trascinare lo slider della velocità non è portare un
+                                // asset: il gioco resta in vista.
+                                let dragging = cx.has_active_drag() && !speed_open;
+                                let visible = active && connected && !dragging && !Workspace::viewport_hidden(window_id, cx);
+                                Workspace::track_viewport(bounds, window, cx);
                                 game_bounds.set(Some(bounds));
+                                let wanted = Density::for_width(bounds.size.width.into());
+                                if density.replace(wanted) != wanted {
+                                    // Non si può ridisegnare mentre si disegna.
+                                    let panel = panel.clone();
+                                    window.on_next_frame(move |_, cx| {
+                                        panel.update(cx, |_, cx| cx.notify()).ok();
+                                    });
+                                }
                                 let mut bounds = bounds;
                                 if playing {
                                     let inset = px(PLAYING_BORDER);
@@ -321,7 +576,7 @@ impl Render for ViewportPanel {
                                 // in Unreal: il gioco tiene la sua dimensione e viene solo
                                 // ritagliato dove c'è il cassetto.
                                 let clip = crate::workspace::OutputDrawer::cover_top(window, cx).filter(|top| *top < bounds.bottom());
-                                viewport.update(hwnd, bounds, window.scale_factor(), visible, clip, hole);
+                                viewport.update(hwnd, bounds, window.scale_factor(), visible, clip);
                             },
                             |_, _, _, _| {},
                         )
@@ -334,9 +589,153 @@ impl Render for ViewportPanel {
     }
 }
 
+/// L'etichetta di un menu della barra: senza spazio resta solo la freccia.
+fn menu_label(label: &'static str, density: Density) -> SharedString {
+    if density == Density::Full { tr(label) } else { "▾".into() }
+}
+
+/// Il menu "Show": aiuti visivi sopra la scena, come in Unreal.
+fn show_menu(session: gpui::Entity<Session>, density: Density) -> impl IntoElement {
+    use crate::session::ShowItem;
+    use gpui_component::Sizable;
+    use gpui_component::button::Button;
+    use gpui_component::menu::{DropdownMenu, PopupMenuItem};
+
+    Button::new("view-show")
+        .icon(crate::icons::component("show"))
+        .label(menu_label("Show ▾", density))
+        .xsmall()
+        .tooltip(tr("Show or hide colliders, navmesh, grid and gizmo"))
+        .dropdown_menu(move |mut menu, _, cx| {
+            for item in ShowItem::ALL {
+                let shown = session.read(cx).shows(item);
+                let session = session.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(tr(item.label()))
+                        .checked(shown)
+                        .on_click(move |_, _, cx| session.update(cx, |session, cx| session.set_show(item, !shown, cx))),
+                );
+            }
+            menu
+        })
+}
+
+fn speed_text(speed: f32) -> String {
+    if speed < 10. { format!("{speed:.1}") } else { format!("{speed:.0}") }
+}
+
+/// Come si disegna il viewport: antialiasing, qualità e risoluzione. Con la
+/// risoluzione ridotta il bottone è giallo: l'immagine sgranata è una scelta.
+fn quality_menu(session: Entity<Session>, cx: &gpui::App) -> impl IntoElement {
+    use gpui_component::button::Button;
+    use gpui_component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
+    use gpui_component::Sizable;
+
+    const ANTI_ALIASING: [(&str, ViewAntiAliasing); 5] = [
+        ("As in Game", ViewAntiAliasing::Scene),
+        ("Off", ViewAntiAliasing::Off),
+        ("FXAA", ViewAntiAliasing::Fxaa),
+        ("SMAA", ViewAntiAliasing::Smaa),
+        ("TAA", ViewAntiAliasing::Taa),
+    ];
+    const LEVELS: [(&str, QualityLevel); 3] = [("High", QualityLevel::High), ("Medium", QualityLevel::Medium), ("Low", QualityLevel::Low)];
+    type LevelField = fn(&mut ViewQuality) -> &mut QualityLevel;
+    const GROUPS: [(&str, LevelField); 3] = [
+        ("Textures", |quality| &mut quality.textures),
+        ("Shadows", |quality| &mut quality.shadows),
+        ("Effects", |quality| &mut quality.effects),
+    ];
+
+    /// Una voce spuntata se è quella in vigore.
+    fn choice(menu: PopupMenu, label: SharedString, session: &Entity<Session>, current: ViewQuality, wanted: ViewQuality) -> PopupMenu {
+        let session = session.clone();
+        menu.item(
+            PopupMenuItem::new(label)
+                .checked(current == wanted)
+                .on_click(move |_, _, cx| session.update(cx, |session, cx| session.set_view_quality(wanted, cx))),
+        )
+    }
+
+    let resolution = crate::settings::Settings::global(cx).view_quality.resolution;
+    let reduced = resolution < 100;
+    let mut icon = crate::icons::component("view-quality");
+    if reduced {
+        icon = icon.text_color(rgb(REDUCED_COLOR));
+    }
+    Button::new("view-quality")
+        .icon(icon)
+        .when(reduced, |this| {
+            this.label(format!("{resolution}%"))
+                .text_color(rgb(REDUCED_COLOR))
+                .border_1()
+                .border_color(rgb(REDUCED_COLOR))
+        })
+        .xsmall()
+        .tooltip(tr("Viewport rendering: anti-aliasing, quality and resolution"))
+        .dropdown_menu(move |mut menu, window, cx| {
+            let current = crate::settings::Settings::global(cx).view_quality;
+            {
+                let session = session.clone();
+                menu = menu.submenu(tr("Anti-Aliasing"), window, cx, move |mut menu, _, _| {
+                    for (label, wanted) in ANTI_ALIASING {
+                        menu = choice(menu, tr(label), &session, current, ViewQuality { anti_aliasing: wanted, ..current });
+                    }
+                    menu
+                });
+            }
+            for (label, field) in GROUPS {
+                let session = session.clone();
+                menu = menu.submenu(tr(label), window, cx, move |mut menu, _, _| {
+                    for (label, level) in LEVELS {
+                        let mut wanted = current;
+                        *field(&mut wanted) = level;
+                        menu = choice(menu, tr(label), &session, current, wanted);
+                    }
+                    menu
+                });
+            }
+            menu = menu.separator().label(tr("Resolution Scale"));
+            for percent in ViewQuality::RESOLUTIONS {
+                menu = choice(menu, format!("{percent}%").into(), &session, current, ViewQuality { resolution: percent, ..current });
+            }
+            menu
+        })
+}
+
+/// Il menu "⋯" di un viewport molto stretto: quello che non sta nella barra.
+fn overflow_menu(session: gpui::Entity<Session>) -> impl IntoElement {
+    use gpui_component::Sizable;
+    use gpui_component::button::Button;
+    use gpui_component::menu::{DropdownMenu, PopupMenuItem};
+
+    type SnapField = fn(&mut Snap) -> &mut Option<f32>;
+    const SNAPS: [(&str, f32, SnapField); 3] = [
+        ("Grid snap (move)", 0.5, |snap| &mut snap.translate),
+        ("Angle snap (rotate)", 15.0, |snap| &mut snap.rotate),
+        ("Scale snap", 0.25, |snap| &mut snap.scale),
+    ];
+    Button::new("view-more").label("⋯").xsmall().tooltip(tr("More")).dropdown_menu(move |mut menu, _, cx| {
+        for (label, step, field) in SNAPS {
+            let mut snap = session.read(cx).snap;
+            let on = field(&mut snap).is_some();
+            let session = session.clone();
+            menu = menu.item(PopupMenuItem::new(tr(label)).checked(on).on_click(move |_, _, cx| {
+                session.update(cx, |session, cx| {
+                    let mut snap = session.snap;
+                    *field(&mut snap) = (!on).then_some(step);
+                    session.set_snap(snap, cx);
+                })
+            }));
+        }
+        let session = session.clone();
+        menu.separator()
+            .item(PopupMenuItem::new(tr("Compile")).on_click(move |_, _, cx| session.update(cx, |session, cx| session.compile(cx))))
+    })
+}
+
 /// Il menu "Stats": l'overlay delle statistiche nel viewport, come
 /// `stat unit` e `stat gpu` di Unreal; il dettaglio sta nel pannello Profiler.
-fn stats_menu(session: gpui::Entity<Session>) -> impl IntoElement {
+fn stats_menu(session: gpui::Entity<Session>, density: Density) -> impl IntoElement {
     use gpui_component::button::Button;
     use gpui_component::menu::{DropdownMenu, PopupMenuItem};
     use gpui_component::Sizable;
@@ -344,11 +743,10 @@ fn stats_menu(session: gpui::Entity<Session>) -> impl IntoElement {
 
     Button::new("view-stats")
         .icon(crate::icons::component("profiler"))
-        .label(tr("Stats ▾"))
+        .label(menu_label("Stats ▾", density))
         .xsmall()
         .tooltip(tr("Statistics overlay in the viewport"))
-        .dropdown_menu(move |mut menu, window, cx| {
-            Workspace::note_popup_opened(window, cx);
+        .dropdown_menu(move |mut menu, _, cx| {
             let current = session.read(cx).stats_overlay;
             for (label, mode) in [("Off", OverlayMode::Off), ("Unit (frame, game, render, GPU)", OverlayMode::Unit), ("GPU passes", OverlayMode::Gpu)] {
                 let session = session.clone();
@@ -374,6 +772,7 @@ fn visualize_menu(
     session: gpui::Entity<Session>,
     view_mode: ViewMode,
     modes: &[oxide_protocol::visualization::VisualizationInfo],
+    density: Density,
 ) -> impl IntoElement {
     use gpui_component::button::Button;
     use gpui_component::menu::{DropdownMenu, PopupMenuItem};
@@ -385,17 +784,15 @@ fn visualize_menu(
             .find(|info| info.id == id)
             .map(|info| SharedString::from(format!("{} ▾", info.label)))
             .unwrap_or_else(|| tr("Visualize ▾")),
-        _ => tr("Visualize ▾"),
+        _ => menu_label("Visualize ▾", density),
     };
     let tree = std::rc::Rc::new(VisualizeNode::build(modes));
     Button::new("view-visualize")
-        .icon(crate::icons::component("visualize"))
+        .icon(crate::icons::component("layers"))
         .label(label)
         .xsmall()
         .selected(matches!(view_mode, ViewMode::Visualize(_)))
         .dropdown_menu(move |mut menu, window, cx| {
-            // Il menu scende sopra la finestra di gioco: lì va ritagliata.
-            Workspace::note_popup_opened(window, cx);
             let current = session.read(cx).view_mode;
             for (label, icon, mode) in [("Lit", "lit", ViewMode::Lit), ("Unlit", "unlit", ViewMode::Unlit), ("Wireframe", "wireframe", ViewMode::Wireframe)] {
                 let session = session.clone();

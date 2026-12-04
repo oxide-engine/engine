@@ -19,7 +19,7 @@ use crate::ui;
 use crate::undo::Edit;
 use gpui::{
     AnyElement, Context, CursorStyle, DispatchPhase, Entity, FocusHandle, Focusable as _, Hsla, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, SharedString, Subscription, Window, WindowId, canvas, div, prelude::*, px, rgb, rgba,
+    MouseMoveEvent, MouseUpEvent, Pixels, ScrollHandle, SharedString, Subscription, Window, WindowId, canvas, div, prelude::*, px, rgb, rgba,
 };
 use gpui_component::Sizable as _;
 use gpui_component::dock::BasePanel;
@@ -71,6 +71,7 @@ pub struct DetailsPanel {
     editing: Option<String>,
     /// Trascinamento in corso su un campo numerico.
     scrub: Option<Scrub>,
+    scroll: ScrollHandle,
 }
 
 /// Un campo numerico trascinato a destra o a sinistra, come in Unreal: il
@@ -121,6 +122,7 @@ impl DetailsPanel {
             pinned: None,
             editing: None,
             scrub: None,
+            scroll: ScrollHandle::new(),
         }
     }
 
@@ -410,6 +412,13 @@ impl DetailsPanel {
                 let input = self.input(&key(""), binding(Slot::Int, value.to_string()), window, cx);
                 self.number_field(key(""), &input, None, cx)
             }
+            FieldKind::Text(text) if let Some(kinds) = crate::asset_picker::kinds(component, &field.path, text, cx) => {
+                let (panel, component, field) = (cx.entity().downgrade(), component.to_owned(), field.clone());
+                let pick = move |path: String, _: &mut Window, cx: &mut gpui::App| {
+                    let _ = panel.update(cx, |this, cx| this.write(entity, &component, &field, json!(path), cx));
+                };
+                crate::asset_picker::field(key("asset"), text, kinds, pick, cx)
+            }
             FieldKind::Text(text) => {
                 let slot = if component == brp::NAME && field.path.is_empty() { Slot::Name } else { Slot::Text };
                 let input = self.input(&key(""), binding(slot, text.clone()), window, cx);
@@ -489,7 +498,7 @@ impl DetailsPanel {
                     let field = self.number_field(key(name), &input, Some((letter, rgb(ui::TEXT_DIM).into())), cx);
                     row = row.child(field);
                 }
-                row.child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(variant.clone())).into_any_element()
+                row.into_any_element()
             }
             FieldKind::Choice { selected, options } => {
                 let mut row = div().flex().gap_1().flex_wrap();
@@ -537,6 +546,9 @@ impl DetailsPanel {
             .into_any_element()
     }
 }
+
+/// La sezione dei valori calcolati, in `DetailsPanel::collapsed` quando è aperta.
+const ADVANCED: &str = "advanced";
 
 /// Componenti calcolati da Bevy: si mostrano chiusi e in sola lettura,
 /// come le proprietà avanzate di Unreal.
@@ -698,21 +710,55 @@ impl Render for DetailsPanel {
                         .iter()
                         .find(|(name, _)| name == oxide_protocol::material::GRAPH_MATERIAL)
                         .and_then(|(_, value)| value.get("material").and_then(Value::as_str).map(str::to_owned));
-                    body = body.child(material_row(entity, current));
+                    body = body.child(material_row(entity, current, cx));
                 }
+                if !pinned {
+                    body = body.children(used_assets(entity, &values, &components.assets, cx));
+                }
+                // Ciò che calcola il motore sta in fondo, chiuso, come le
+                // proprietà avanzate di Unreal.
+                let (derived, values): (Vec<_>, Vec<_>) = values.into_iter().partition(|(name, _)| DERIVED.contains(&name.as_str()));
                 for (component, value) in values {
                     body = body.child(self.render_component(entity, &component, &value, &schema, window, cx));
                 }
-                if !components.unreadable.is_empty() {
-                    let names: Vec<&str> = components.unreadable.iter().map(|(name, _)| short(name)).collect();
-                    body = body.child(
-                        div()
-                            .px_2()
-                            .py_2()
-                            .text_xs()
-                            .text_color(rgb(ui::TEXT_DIM))
-                            .child(trf("Not readable over BRP: {names}", &[("names", &names.join(", "))])),
-                    );
+                let open = self.collapsed.contains(ADVANCED);
+                body = body.child(
+                    div()
+                        .id("details-advanced")
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .px_2()
+                        .h(px(24.))
+                        .border_t_1()
+                        .border_color(rgb(ui::BORDER))
+                        .cursor_pointer()
+                        .text_sm()
+                        .text_color(rgb(ui::TEXT_DIM))
+                        .child(div().text_xs().child(if open { "▼" } else { "▶" }))
+                        .child(tr("Advanced"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if !this.collapsed.remove(ADVANCED) {
+                                this.collapsed.insert(ADVANCED.to_owned());
+                            }
+                            cx.notify();
+                        })),
+                );
+                if open {
+                    for (component, value) in derived {
+                        body = body.child(self.render_component(entity, &component, &value, &schema, window, cx));
+                    }
+                    if !components.unreadable.is_empty() {
+                        let names: Vec<&str> = components.unreadable.iter().map(|(name, _)| short(name)).collect();
+                        body = body.child(
+                            div()
+                                .px_2()
+                                .py_2()
+                                .text_xs()
+                                .text_color(rgb(ui::TEXT_DIM))
+                                .child(trf("Not editable here: {names}", &[("names", &names.join(", "))])),
+                        );
+                    }
                 }
             }
         }
@@ -762,12 +808,7 @@ impl Render for DetailsPanel {
                 _ => None,
             })
             .child(
-                div()
-                    .id("details-scroll")
-                    .flex_1()
-                    .min_h(px(0.))
-                    .overflow_y_scroll()
-                    .child(body),
+                ui::scroll_column("details-scroll", &self.scroll, |this| this.child(body.pr(px(10.)))),
             )
             // Durante un trascinamento il mouse si segue in tutta la finestra.
             .when(self.scrub.is_some(), |this| {
@@ -777,9 +818,13 @@ impl Render for DetailsPanel {
                         |_, _, _| {},
                         move |_, _, window, _| {
                             let moved = panel.clone();
-                            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                                 if phase == DispatchPhase::Capture {
-                                    let _ = moved.update(cx, |this, cx| this.scrub_move(event, cx));
+                                    let _ = moved.update(cx, |this, cx| match event.pressed_button {
+                                        Some(MouseButton::Left) => this.scrub_move(event, cx),
+                                        // Un click veloce finisce prima che si cominci ad ascoltare.
+                                        _ => this.scrub_end(window, cx),
+                                    });
                                 }
                             });
                             let released = panel.clone();
@@ -810,11 +855,7 @@ impl DetailsPanel {
         let derived = DERIVED.contains(&component);
         // `collapsed` contiene le sezioni il cui stato è stato invertito a mano.
         let collapsed = derived != self.collapsed.contains(component);
-        let title = if derived {
-            trf("{name} (computed)", &[("name", &short(component))])
-        } else {
-            short(component).to_owned()
-        };
+        let title = short(component).to_owned();
         let toggle_key = component.to_owned();
         // Name e Transform restano: senza, l'entità sparirebbe dall'Outliner.
         let removable = !derived && component != brp::NAME && component != brp::TRANSFORM;
@@ -843,6 +884,7 @@ impl DetailsPanel {
                         .text_color(rgb(ui::TEXT_DIM))
                         .hover(|this| this.bg(rgb(0x5a2a2a)).text_color(rgb(0xffffff)))
                         .child("✕")
+                        .tooltip(ui::tooltip(tr("Remove Component")))
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();
                             let component = remove_path.clone();
@@ -964,70 +1006,72 @@ impl DetailsPanel {
     }
 }
 
-/// La riga "Material" delle entità con una mesh: mostra il materiale a grafo
-/// assegnato, ne accetta uno trascinato dal Content Browser, lo apre o lo toglie.
-fn material_row(entity: u64, current: Option<String>) -> AnyElement {
-    use super::content_browser::DraggedAsset;
+/// La riga "Material" delle entità con una mesh: il materiale assegnato, che si
+/// sceglie dall'elenco o si trascina dal Content Browser.
+fn material_row(entity: u64, current: Option<String>, cx: &mut Context<DetailsPanel>) -> AnyElement {
     use oxide_project::AssetKind;
-    let label = match &current {
-        Some(path) if !path.is_empty() => path.clone(),
-        _ => tr("none: drop a material here").to_string(),
+    let pick = move |path: String, _: &mut Window, cx: &mut gpui::App| {
+        Session::global(cx).update(cx, |session, cx| {
+            if path.is_empty() {
+                session.remove_component(entity, oxide_protocol::material::GRAPH_MATERIAL.to_owned(), cx);
+            } else {
+                session.assign_material(entity, path, cx);
+            }
+        });
     };
-    let assigned = current.clone().filter(|path| !path.is_empty());
-    let mut row = div()
-        .id(("details-material", entity as usize))
+    let field = crate::asset_picker::field(
+        format!("details-material-{entity}"),
+        current.as_deref().unwrap_or_default(),
+        vec![AssetKind::Material, AssetKind::MaterialInstance],
+        pick,
+        cx,
+    );
+    asset_row(tr("Material"), field)
+}
+
+fn asset_row(label: SharedString, field: AnyElement) -> AnyElement {
+    div()
         .flex()
         .items_center()
-        .gap_2()
-        .px_2()
-        .py_1()
-        .border_b_1()
-        .border_color(rgb(ui::BORDER))
-        .child(crate::icons::icon("material", 0x5fc98f, 14.))
-        .child(div().w(px(70.)).flex_none().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("Material")))
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.))
-                .px_2()
-                .py(px(2.))
-                .rounded(px(3.))
-                .bg(rgb(ui::INPUT_BG))
-                .border_1()
-                .border_color(rgb(0x3a3a3a))
-                .text_xs()
-                .text_color(rgb(if assigned.is_some() { ui::TEXT } else { ui::TEXT_DIM }))
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .child(label),
-        )
-        .drag_over::<DraggedAsset>(|style, _, _, _| style.bg(ui::with_alpha(ui::ACCENT, 0.25)))
-        .on_drop(move |asset: &DraggedAsset, _, cx| {
-            let path = asset.path.clone();
-            let is_material = matches!(asset.kind, AssetKind::Material | AssetKind::MaterialInstance);
-            Session::global(cx).update(cx, |session, cx| {
-                if is_material {
-                    session.assign_material(entity, path, cx);
-                } else {
-                    session.log.editor(crate::log::Level::Warn, trf("{path} is not a material", &[("path", &path)]));
-                    cx.notify();
-                }
-            });
+        .min_h(px(30.))
+        .pr_2()
+        .child(row_label(&label, 0))
+        .child(div().flex().flex_1().min_w(px(0.)).child(field))
+        .into_any_element()
+}
+
+/// Quanti asset si elencano al massimo.
+const USED_ASSETS: usize = 8;
+
+/// Gli asset che il gioco ha caricato per l'entità (il modello, i materiali) e
+/// che nessun campo mostra già.
+fn used_assets(entity: u64, values: &[(String, Value)], loaded: &[String], cx: &mut Context<DetailsPanel>) -> Vec<AnyElement> {
+    let mut shown = HashSet::new();
+    for (_, value) in values {
+        crate::asset_actions::strings(value, &mut |text| {
+            shown.insert(text.to_owned());
         });
-    if let Some(path) = assigned {
-        let open = path.clone();
-        row = row
-            .child(ui::tool_button(("details-material-open", entity as usize), tr("Open"), false, move |_, _, cx| {
-                let path = open.clone();
-                crate::workspace::Workspace::global(cx).update(cx, |workspace, cx| {
-                    workspace.open_asset_document(path, cx);
-                });
-            }))
-            .child(ui::tool_button(("details-material-clear", entity as usize), tr("Clear"), false, move |_, _, cx| {
-                Session::global(cx).update(cx, |session, cx| session.remove_component(entity, oxide_protocol::material::GRAPH_MATERIAL.to_owned(), cx));
-            }));
     }
-    row.into_any_element()
+    let mut found: Vec<(String, oxide_project::AssetKind)> = Vec::new();
+    if let Some(project) = &crate::project::ProjectState::global(cx).read(cx).current {
+        for path in loaded {
+            if let Some(source) = crate::asset_actions::source_of(path, project)
+                && !shown.contains(&source)
+                && let Some(record) = project.record(&source)
+            {
+                shown.insert(source.clone());
+                found.push((source, record.kind));
+            }
+        }
+    }
+    found
+        .into_iter()
+        .take(USED_ASSETS)
+        .map(|(path, kind)| {
+            let reference = crate::asset_picker::reference(format!("{entity}|{path}"), &path, cx);
+            asset_row(tr(crate::project::kind_label(kind)), reference)
+        })
+        .collect()
 }
 
 /// `true` se fra i componenti c'è una mesh (anche non leggibile via BRP).

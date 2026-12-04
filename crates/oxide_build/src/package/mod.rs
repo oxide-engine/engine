@@ -35,6 +35,7 @@
 
 pub mod archive;
 pub mod assets;
+pub mod cancel;
 pub mod cargo;
 pub mod config;
 pub mod dlls;
@@ -48,6 +49,7 @@ use anyhow::Context;
 use serde::Serialize;
 
 pub use assets::{AssetContext, AssetPackager, AssetReport, CopyDirPackager};
+pub use cancel::{Cancel, Canceled};
 pub use config::{PackageConfig, ProductInfo};
 
 pub const LICENSES_FILE: &str = "THIRD_PARTY_LICENSES.txt";
@@ -59,19 +61,24 @@ pub struct PackageOptions {
     /// Cartella di output. Default: `<target>/package`.
     pub out_dir: Option<PathBuf>,
     pub zip: bool,
+    /// Profilo cargo della build. Default: [`cargo::PROFILE`] (`dist`).
+    pub profile: String,
     /// Il sistema asset. Default: [`CopyDirPackager`] sulla cartella indicata
     /// in configurazione. Qui la Fase 2 passa il packager dell'asset database.
     pub assets: Option<Box<dyn AssetPackager>>,
     /// Riceve i passi del packaging e il testo degli errori e avvisi del
     /// compilatore. Default: stderr. L'editor può mostrarli nella sua UI.
-    /// L'avanzamento di cargo (`Compiling ...`) va comunque su stderr.
     pub progress: Option<Box<dyn Fn(&str)>>,
+    /// Riceve l'avanzamento di cargo. Default: stderr.
+    pub on_cargo: Option<Box<dyn Fn(cargo::CargoOutput)>>,
+    /// Per fermarlo da un altro thread: finisce con l'errore [`Canceled`].
+    pub cancel: Cancel,
 }
 
 impl PackageOptions {
     /// Opzioni di default per il gioco con questo `Cargo.toml`.
     pub fn new(manifest: impl Into<PathBuf>) -> Self {
-        Self { manifest: manifest.into(), out_dir: None, zip: true, assets: None, progress: None }
+        Self { manifest: manifest.into(), out_dir: None, zip: true, profile: cargo::PROFILE.to_owned(), assets: None, progress: None, on_cargo: None, cancel: Cancel::default() }
     }
 }
 
@@ -107,12 +114,31 @@ pub struct Timings {
     pub total_s: f64,
 }
 
+/// Ciò che il packaging sta scrivendo: se lo si ferma non resta a metà.
+struct Unfinished<'a> {
+    cancel: &'a Cancel,
+    dist_dir: PathBuf,
+    zip: PathBuf,
+}
+
+impl Drop for Unfinished<'_> {
+    fn drop(&mut self) {
+        if self.cancel.requested() {
+            let _ = std::fs::remove_dir_all(&self.dist_dir);
+            let _ = std::fs::remove_file(&self.zip);
+        }
+    }
+}
+
 pub fn package(options: PackageOptions) -> anyhow::Result<PackageReport> {
     let start = Instant::now();
     let progress = options.progress.unwrap_or_else(|| Box::new(|msg: &str| eprintln!("{msg}")));
-    let step = |what: &str| progress(&format!("[oxide-package] {what}"));
+    let cancel = options.cancel;
+    let step = |what: &str| {
+        progress(&format!("[oxide-package] {what}"));
+        cancel.check()
+    };
     let game = cargo::GamePackage::locate(&options.manifest)?;
-    game.check_dist_profile()?;
     let config = PackageConfig::load_or_default(&game.dir)?;
     let product = ProductInfo::resolve(&config.product, &game.dir, &game.name, &game.version);
     let binary = game.pick_binary(config.build.binary.as_deref())?;
@@ -122,14 +148,17 @@ pub fn package(options: PackageOptions) -> anyhow::Result<PackageReport> {
     let work_dir = game.target_dir.join(cargo::TARGET).join("oxide-package").join(&bundle);
     std::fs::create_dir_all(&out_dir)?;
 
-    step(&format!("risorse di {} ({})", product.name, product.version));
+    step(&format!("resources of {} ({})", product.name, product.version))?;
     let res = resources::compile(&product, &work_dir)?;
 
-    step(&format!("build di distribuzione di {}/{binary}", game.name));
+    step(&format!("building {}/{binary}", game.name))?;
     let build = cargo::build(&cargo::BuildRequest {
         package: &game,
         binary: &binary,
         features: &config.build.features,
+        profile: &options.profile,
+        on_cargo: options.on_cargo.as_deref(),
+        cancel: &cancel,
         on_diagnostic: &|rendered: &str| progress(rendered.trim_end()),
         link_args: vec![
             // Applicazione GUI: Windows non apre una console. Il punto di
@@ -142,10 +171,12 @@ pub fn package(options: PackageOptions) -> anyhow::Result<PackageReport> {
         ],
     })?;
 
-    step("cartella di distribuzione");
+    step("distribution folder")?;
     let dist_dir = out_dir.join(&bundle);
+    let zip_path = out_dir.join(format!("{bundle}.zip"));
+    let unfinished = Unfinished { cancel: &cancel, dist_dir: dist_dir.clone(), zip: zip_path.clone() };
     if dist_dir.exists() {
-        std::fs::remove_dir_all(&dist_dir).with_context(|| format!("pulizia di {}", dist_dir.display()))?;
+        std::fs::remove_dir_all(&dist_dir).with_context(|| format!("cleaning {}", dist_dir.display()))?;
     }
     std::fs::create_dir_all(&dist_dir)?;
     let exe = dist_dir.join(format!("{}.exe", product.executable));
@@ -155,10 +186,10 @@ pub fn package(options: PackageOptions) -> anyhow::Result<PackageReport> {
         let source = config.build.assets.clone().unwrap_or_else(|| "assets".into());
         Box::new(CopyDirPackager { source, ..Default::default() })
     });
-    step(&format!("asset ({})", assets.name()));
+    step(&format!("assets ({})", assets.name()))?;
     let asset_report = assets.package(&AssetContext { game_dir: &game.dir, dist_dir: &dist_dir, product: &product })?;
 
-    step("licenze di terze parti");
+    step("third-party licenses")?;
     let licenses = licenses::write_third_party(&game, &product.name, &dist_dir.join(LICENSES_FILE))?;
 
     let symbols = match &build.pdb {
@@ -174,7 +205,7 @@ pub fn package(options: PackageOptions) -> anyhow::Result<PackageReport> {
         None => None,
     };
 
-    step("verifica delle DLL");
+    step("checking the DLLs")?;
     let dlls = dlls::check(&exe)?;
 
     let mut sizes = Sizes {
@@ -184,13 +215,16 @@ pub fn package(options: PackageOptions) -> anyhow::Result<PackageReport> {
         zip: None,
     };
     let zip = if options.zip {
-        step("zip");
-        let path = out_dir.join(format!("{bundle}.zip"));
-        sizes.zip = Some(archive::zip_dir(&dist_dir, &path)?);
-        Some(path)
+        step("zip")?;
+        sizes.zip = Some(archive::zip_dir(&dist_dir, &zip_path, &cancel)?);
+        Some(zip_path)
     } else {
         None
     };
+
+    cancel.check()?;
+    // Da qui è finito: un annulla arrivato tardi non cancella niente.
+    std::mem::forget(unfinished);
 
     let report = PackageReport {
         product,

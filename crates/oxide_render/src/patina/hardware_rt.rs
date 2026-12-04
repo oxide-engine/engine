@@ -147,6 +147,7 @@ fn sync_raytracing_meshes(
     >,
     proxies: Query<(Entity, Has<RaytracingMesh3d>), With<PatinaRtProxy>>,
     cameras: Query<&super::settings::Patina>,
+    scene_materials: super::sdf::SceneMaterials,
 ) {
     let supported = device.is_some_and(|d| d.features().contains(SolariPlugins::required_wgpu_features()));
     let epic = cameras.iter().any(|p| p.quality == super::settings::PatinaQuality::Epic);
@@ -173,7 +174,8 @@ fn sync_raytracing_meshes(
     let mut pending = 0;
     let mut active_proxies = 0;
     for (entity, mesh3d, visibility, proxy) in &sources {
-        let visible = visibility.get();
+        // I traslucidi non stanno nella scena della GI (vedi `SceneMaterials`).
+        let visible = visibility.get() && !scene_materials.is_translucent(entity);
         if let Some(&HasRtProxy(proxy)) = proxy {
             let Ok((_, traced)) = proxies.get(proxy) else { continue };
             match (visible, traced) {

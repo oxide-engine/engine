@@ -22,6 +22,7 @@
 pub mod animator;
 pub mod asset;
 pub mod blend;
+pub mod bone_view;
 pub mod brp;
 pub mod compile;
 pub mod curves;
@@ -114,6 +115,7 @@ impl Plugin for OxideAnimationPlugin {
             );
         if app.is_plugin_added::<bevy::render::RenderPlugin>() {
             preview::plugin(app);
+            bone_view::plugin(app);
         }
     }
 }

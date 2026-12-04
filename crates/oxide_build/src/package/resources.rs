@@ -100,7 +100,7 @@ pub fn compile(info: &ProductInfo, work_dir: &Path) -> anyhow::Result<PathBuf> {
         Some(path) => {
             check_icon(path)?;
             std::fs::copy(path, work_dir.join("app.ico"))
-                .with_context(|| format!("copia dell'icona {}", path.display()))?;
+                .with_context(|| format!("cannot copy the icon {}", path.display()))?;
             Some("app.ico")
         }
         None => None,
@@ -113,10 +113,10 @@ pub fn compile(info: &ProductInfo, work_dir: &Path) -> anyhow::Result<PathBuf> {
         .current_dir(work_dir)
         .args(["/nologo", "/fo", "app.res", "app.rc"])
         .output()
-        .with_context(|| format!("avvio di {}", rc.display()))?;
+        .with_context(|| format!("cannot start {}", rc.display()))?;
     if !output.status.success() {
         bail!(
-            "rc.exe è fallito:\n{}{}",
+            "rc.exe failed:\n{}{}",
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );
@@ -126,10 +126,10 @@ pub fn compile(info: &ProductInfo, work_dir: &Path) -> anyhow::Result<PathBuf> {
 
 /// Controllo minimo: rc.exe dà errori poco chiari su file che non sono `.ico`.
 fn check_icon(path: &Path) -> anyhow::Result<()> {
-    let bytes = std::fs::read(path).with_context(|| format!("lettura dell'icona {}", path.display()))?;
+    let bytes = std::fs::read(path).with_context(|| format!("cannot read the icon {}", path.display()))?;
     // ICONDIR: reserved = 0, type = 1 (icona), count > 0.
     if bytes.len() < 6 || bytes[0..4] != [0, 0, 1, 0] || u16::from_le_bytes([bytes[4], bytes[5]]) == 0 {
-        bail!("{} non è un file .ico valido", path.display());
+        bail!("{} is not a valid .ico file", path.display());
     }
     Ok(())
 }

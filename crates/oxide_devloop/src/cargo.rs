@@ -24,6 +24,15 @@ pub struct Project {
     pub build_dir: Option<PathBuf>,
 }
 
+/// `cargo` lanciato da `dir`: rustup e cargo scelgono il toolchain
+/// (`rust-toolchain.toml`) e la configurazione (`.cargo/config.toml`) dalla
+/// cartella di lavoro, non dal manifest. Quella dell'editor può essere qualunque.
+fn cargo_in(dir: &Path) -> Command {
+    let mut command = Command::new("cargo");
+    command.current_dir(dir);
+    command
+}
+
 /// Variabile d'ambiente che forza la cartella di build condivisa dei giochi.
 pub const ENV_GAMES_BUILD_DIR: &str = "OXIDE_GAMES_BUILD_DIR";
 
@@ -39,7 +48,7 @@ fn shared_build_dir() -> Option<PathBuf> {
                 return Some(PathBuf::from(dir));
             }
             let engine = crate::template::engine_root_from_build()?;
-            let output = Command::new("cargo")
+            let output = cargo_in(&engine)
                 .args(["metadata", "--no-deps", "--format-version", "1", "--manifest-path"])
                 .arg(engine.join("Cargo.toml"))
                 .output()
@@ -60,7 +69,7 @@ impl Project {
         if !manifest.is_file() {
             bail!("{} has no Cargo.toml", dir.display());
         }
-        let metadata = Command::new("cargo")
+        let metadata = cargo_in(&dir)
             .args(["metadata", "--no-deps", "--format-version", "1", "--manifest-path"])
             .arg(&manifest)
             .output()
@@ -114,6 +123,8 @@ pub struct BuildOptions {
 pub enum BuildEvent {
     /// Una riga di avanzamento di cargo (`Compiling ...`).
     Progress(String),
+    /// Quanto manca, da 0 a 100.
+    Percent(u8),
     Diagnostic(Diagnostic),
 }
 
@@ -136,12 +147,15 @@ impl BuildOutcome {
 
 pub fn build(project: &Project, options: &BuildOptions, mut on_event: impl FnMut(BuildEvent)) -> Result<BuildOutcome> {
     let started = Instant::now();
-    let mut command = Command::new("cargo");
+    let mut command = cargo_in(&project.dir);
     command
         .args(["build", "--message-format=json", "--color", "never", "--manifest-path"])
         .arg(&project.manifest)
         .arg("--target-dir")
         .arg(&project.target_dir)
+        // La barra di cargo, anche senza un terminale: dice quanto manca.
+        .env("CARGO_TERM_PROGRESS_WHEN", "always")
+        .env("CARGO_TERM_PROGRESS_WIDTH", "80")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     // Chi ha già scelto una build-dir esplicita (variabile d'ambiente) la tiene.
@@ -162,15 +176,27 @@ pub fn build(project: &Project, options: &BuildOptions, mut on_event: impl FnMut
         command.arg("--bin").arg(bin);
     }
     let mut child = command.spawn().context("could not start cargo")?;
+    // Chiudendo l'editor la compilazione non resta accesa da sola.
+    let job = crate::process::bind_to_us(&child);
 
     // stderr ha solo l'avanzamento in testo libero: lo si inoltra da un thread
     // a parte per non bloccare cargo se il buffer si riempie.
     let stderr = child.stderr.take().expect("stderr è piped");
     let (progress_tx, progress_rx) = std::sync::mpsc::channel();
     let stderr_thread = std::thread::spawn(move || {
-        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-            if progress_tx.send(line).is_err() {
-                break;
+        let mut meter = Meter::default();
+        // La barra si riscrive con `\r`, senza andare a capo.
+        for part in BufReader::new(stderr).split(b'\r').map_while(Result::ok) {
+            for line in String::from_utf8_lossy(&part).split('\n') {
+                let line = strip_escapes(line);
+                let event = match meter.read(&line) {
+                    Some(percent) => BuildEvent::Percent(percent),
+                    None if line.trim().is_empty() || line.trim_start().starts_with("Building [") => continue,
+                    None => BuildEvent::Progress(line),
+                };
+                if progress_tx.send(event).is_err() {
+                    return;
+                }
             }
         }
     });
@@ -183,7 +209,7 @@ pub fn build(project: &Project, options: &BuildOptions, mut on_event: impl FnMut
     for line in BufReader::new(stdout).lines() {
         let line = line?;
         for progress in progress_rx.try_iter() {
-            on_event(BuildEvent::Progress(progress));
+            on_event(progress);
         }
         let Ok(message) = serde_json::from_str::<Value>(&line) else {
             continue;
@@ -223,9 +249,12 @@ pub fn build(project: &Project, options: &BuildOptions, mut on_event: impl FnMut
         }
     }
     let status = child.wait()?;
+    if let Some(job) = job {
+        job.release();
+    }
     let _ = stderr_thread.join();
     for progress in progress_rx.try_iter() {
-        on_event(BuildEvent::Progress(progress));
+        on_event(progress);
     }
     let success = success && status.success();
     Ok(BuildOutcome {
@@ -236,7 +265,70 @@ pub fn build(project: &Project, options: &BuildOptions, mut on_event: impl FnMut
     })
 }
 
+/// Quanto ha fatto cargo, contando solo ciò che c'era davvero da compilare: i
+/// pacchetti già pronti li spunta tutti nei primi istanti, e con loro si
+/// partirebbe quasi da 100.
+#[derive(Debug, Default)]
+pub struct Meter {
+    started: Option<Instant>,
+    ready: u32,
+}
+
+/// In quanto tempo cargo spunta i pacchetti già pronti.
+const READY: Duration = Duration::from_millis(1500);
+
+impl Meter {
+    /// `Building [=====>      ] 120/480: bevy_pbr` → 25, senza niente di pronto.
+    pub fn read(&mut self, line: &str) -> Option<u8> {
+        let (_, counts) = line.trim_start().strip_prefix("Building [")?.split_once("] ")?;
+        let (done, rest) = counts.split_once('/')?;
+        let total: u32 = rest.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()?;
+        let done: u32 = done.trim().parse().ok()?;
+        (total > 0).then(|| self.advance(done, total, Instant::now()))
+    }
+
+    fn advance(&mut self, done: u32, total: u32, now: Instant) -> u8 {
+        let started = *self.started.get_or_insert(now);
+        if now.duration_since(started) < READY {
+            self.ready = done;
+        }
+        let left = total.saturating_sub(self.ready).max(1);
+        (done.saturating_sub(self.ready) * 100 / left).min(100) as u8
+    }
+}
+
+/// Toglie le sequenze con cui la barra cancella la riga.
+fn strip_escapes(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            chars.by_ref().find(|c| c.is_ascii_alphabetic());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// Confronto di percorsi Windows: maiuscole e separatori non contano.
 fn normalize(path: &Path) -> String {
     path.to_string_lossy().replace('/', "\\").to_lowercase()
+}
+
+#[cfg(test)]
+mod meter_tests {
+    use super::*;
+
+    #[test]
+    fn counts_only_what_had_to_be_compiled() {
+        let mut meter = Meter::default();
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        assert_eq!(meter.advance(0, 480, at(0)), 0);
+        // 470 pacchetti erano già pronti: ne restano 10.
+        assert_eq!(meter.advance(470, 480, at(1)), 0);
+        assert_eq!(meter.advance(475, 480, at(40)), 50);
+        assert_eq!(meter.advance(480, 480, at(90)), 100);
+    }
 }
