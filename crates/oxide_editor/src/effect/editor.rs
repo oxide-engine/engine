@@ -17,6 +17,7 @@ use gpui::{
     Pixels, Point, Render, ScrollEvent, SharedString, Subscription, Window, canvas, div, img, prelude::*, px, relative, rgb,
 };
 use gpui_component::input::{Editor as TextEditor, EditorState, InputEvent};
+use oxide_project::AssetKind;
 use oxide_render::effect_model::EffectModel;
 use oxide_render::material_graph::core::Value;
 use std::cell::Cell;
@@ -632,11 +633,6 @@ impl EffectEditor {
             .into_any_element()
     }
 
-    /// La texture delle particelle.
-    fn texture_field(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        fields::text_field(self, "texture", path, "textures/name.png", Target { field: "texture", index: 0 }, window, cx)
-    }
-
     fn number(
         &mut self,
         field: &'static str,
@@ -720,7 +716,7 @@ impl EffectEditor {
                         .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| this.pick_color(name, event.position(), window, cx))),
                 )
                 .into_any_element(),
-            (Widget::Texture, Value::Texture(path)) => self.texture_field(path, window, cx),
+            (Widget::Texture, Value::Texture(path)) => fields::asset_field("texture", path, vec![AssetKind::Texture], Target { field: "texture", index: 0 }, cx),
             _ => return None,
         })
     }

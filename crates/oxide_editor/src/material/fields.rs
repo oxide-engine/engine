@@ -167,6 +167,15 @@ pub fn text_field<H: FieldHost>(host: &mut H, key: &str, text: &str, placeholder
     div().flex_1().min_w(px(40.)).child(Input::new(&input).xsmall()).into_any_element()
 }
 
+/// Un asset del progetto, da scegliere dall'elenco.
+pub fn asset_field<H: FieldHost>(key: &str, current: &str, kinds: Vec<oxide_project::AssetKind>, target: H::Target, cx: &mut Context<H>) -> AnyElement {
+    let host = cx.entity().downgrade();
+    let pick = move |path: String, window: &mut Window, cx: &mut gpui::App| {
+        let _ = host.update(cx, |host, cx| host.apply_field(&target, FieldEdit::Text(path), false, window, cx));
+    };
+    crate::asset_picker::field(format!("{}|{key}", cx.entity_id()), current, kinds, pick, cx)
+}
+
 /// Opzioni di un campo numerico.
 #[derive(Clone, Copy, Default)]
 pub struct NumberOptions {

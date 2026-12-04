@@ -87,7 +87,7 @@ Il primo passo utile prima di un grafo sarebbero più emettitori nello stesso `.
 
 ### Control API
 
-Versione 19. Ogni metodo apre il documento se serve e, tranne `list` e `text`, risponde con lo stato: campi, modifiche non salvate, anteprima.
+Versione 20. Ogni metodo apre il documento se serve e, tranne `list` e `text`, risponde con lo stato: campi, modifiche non salvate, anteprima.
 
 | Metodo | Parametri |
 |---|---|

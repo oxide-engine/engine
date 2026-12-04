@@ -170,13 +170,17 @@ enum Step {
 }
 
 fn next(editor: &mut EffectEditor, cx: &mut Context<EffectEditor>) -> Step {
+    let shown = crate::workspace::Workspace::global(cx).read(cx).shows_asset(&editor.doc.path);
     let effect = editor.doc.model().to_ron();
     let session = editor.doc.path.clone();
     let preview = &mut editor.preview;
-    if preview.last_render.elapsed() > VISIBLE_FOR {
+    // Passati a un'altra scheda ci si ferma: si riparte al prossimo disegno.
+    if !shown || preview.last_render.elapsed() > VISIBLE_FOR {
         preview.looping_requests = false;
         // Può essere stata una risposta lenta: se si vede ancora, si riparte.
-        cx.notify();
+        if shown {
+            cx.notify();
+        }
         return Step::Stop;
     }
     // Un disegno ogni tanto anche in pausa: dice che il documento si vede ancora.

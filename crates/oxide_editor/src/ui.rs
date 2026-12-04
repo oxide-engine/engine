@@ -1,7 +1,8 @@
 //! Colori e piccoli elementi condivisi dai pannelli. La tavolozza imita
 //! quella scura di Unreal Engine.
 
-use gpui::{App, ClickEvent, Div, ElementId, Hsla, Rgba, SharedString, Stateful, Window, div, prelude::*, px, rgb};
+use gpui::{App, ClickEvent, Div, ElementId, Hsla, Rgba, ScrollHandle, SharedString, Stateful, Window, div, prelude::*, px, rgb};
+use gpui_component::scroll::ScrollableElement as _;
 
 pub const PANEL_BG: u32 = 0x242424;
 pub const DARK_BG: u32 = 0x161616;
@@ -67,6 +68,17 @@ pub fn icon_button(
         crate::icons::icon(icon, if active { 0xffffff } else { 0xc8c8c8 }, 13.).into_any_element()
     };
     tool_button(id, "", active, on_click).flex().items_center().gap_1().child(picture).children(label)
+}
+
+/// Riempie lo spazio che resta in una colonna e scorre in verticale, con la
+/// barra sempre in vista. `content` è ciò che scorre.
+pub fn scroll_column(id: impl Into<ElementId>, scroll: &ScrollHandle, content: impl FnOnce(Stateful<Div>) -> Stateful<Div>) -> Div {
+    div()
+        .relative()
+        .flex_1()
+        .min_h(px(0.))
+        .child(content(div().id(id).size_full().overflow_y_scroll().track_scroll(scroll)))
+        .vertical_scrollbar(scroll)
 }
 
 /// Un tooltip con un testo, per `.tooltip(...)`.

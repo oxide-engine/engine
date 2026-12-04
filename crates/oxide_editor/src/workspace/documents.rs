@@ -104,6 +104,22 @@ impl Workspace {
         self.document(id).filter(|doc| doc.window.is_none()).map(|doc| doc.area.clone())
     }
 
+    /// L'asset aperto in una finestra, se davanti c'è il suo documento.
+    pub fn asset_in_window(&self, window: WindowId) -> Option<&str> {
+        let front = self.active_document.filter(|_| self.main_entry().is_some_and(|main| main.handle.window_id() == window));
+        self.documents.iter().find_map(|doc| match &doc.kind {
+            DocumentKind::Asset(path, _) if doc.window.map_or(front == Some(doc.id), |own| own == window) => Some(path.as_str()),
+            _ => None,
+        })
+    }
+
+    /// Il documento di un asset si vede? Staccato, oppure davanti agli altri.
+    pub fn shows_asset(&self, path: &str) -> bool {
+        self.documents.iter().any(|doc| {
+            matches!(&doc.kind, DocumentKind::Asset(open, _) if open == path) && (doc.window.is_some() || self.active_document == Some(doc.id))
+        })
+    }
+
     /// Porta davanti un documento (`None`: la scena). Un documento staccato
     /// porta davanti la sua finestra.
     pub fn focus_document(&mut self, id: Option<DocumentId>, cx: &mut Context<Self>) {

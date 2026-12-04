@@ -20,7 +20,7 @@ use gpui::{
 };
 use gpui_component::Root;
 use oxide_build::package::cargo::CargoOutput;
-use oxide_build::package::{PackageOptions, package};
+use oxide_build::package::{Cancel, PackageOptions, package};
 use oxide_import::{ImportOptions, OxpakPackager};
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -70,9 +70,48 @@ pub struct Request {
 #[derive(Debug, Clone)]
 enum Status {
     Idle,
-    Running { step: SharedString, fraction: f32, since: Instant },
+    Running(Progress),
     Done { dist_dir: PathBuf, summary: String },
     Failed(String),
+}
+
+#[derive(Debug, Clone)]
+struct Progress {
+    step: SharedString,
+    fraction: f32,
+    since: Instant,
+    /// Quando è cambiata `fraction`, e quanto mancava allora.
+    estimate: Option<(Instant, Duration)>,
+}
+
+impl Progress {
+    fn new() -> Self {
+        Self { step: tr("Starting…"), fraction: 0., since: Instant::now(), estimate: None }
+    }
+
+    fn advance(&mut self, done: f32) {
+        if done > self.fraction {
+            self.fraction = done;
+            self.estimate = remaining(self.since.elapsed(), done).map(|left| (Instant::now(), left));
+        }
+    }
+
+    /// "about 4 min left", quando c'è di che stimarlo.
+    fn left(&self) -> Option<String> {
+        let (at, left) = self.estimate?;
+        Some(match left.saturating_sub(at.elapsed()).as_secs() {
+            0 if self.fraction > 0.9 => tr("almost done").to_string(),
+            // Ci vuole più di quanto si pensava: meglio non dire niente.
+            0 => return None,
+            1..=60 => tr("less than a minute left").to_string(),
+            seconds => trf("about {minutes} min left", &[("minutes", &seconds.div_ceil(60))]),
+        })
+    }
+}
+
+/// Quanto manca, se il resto va come quello già fatto. Troppo presto non si sa.
+fn remaining(elapsed: Duration, done: f32) -> Option<Duration> {
+    (elapsed >= Duration::from_secs(8) && done > 0.02).then(|| elapsed.mul_f32((1. - done).max(0.) / done))
 }
 
 enum Message {
@@ -90,10 +129,15 @@ pub struct Packaging {
     /// Il nome del progetto in corso e il suo avviso.
     name: String,
     toast: ToastId,
+    /// Ferma quello in corso.
+    cancel: Cancel,
 }
 
 /// Quanta parte del lavoro è la compilazione.
 const COMPILING: f32 = 0.9;
+/// Cargo conta i pacchetti, ma l'ultimo è il gioco intero ottimizzato: prende
+/// da solo il tempo che resta fino a [`COMPILING`].
+const CRATES: f32 = 0.75;
 
 /// Un passo di `oxide_build`, detto a chi guarda, e quanto è già fatto.
 fn stage(step: &str) -> (SharedString, f32) {
@@ -117,21 +161,38 @@ impl Packaging {
         if let Some(packaging) = cx.try_global::<GlobalPackaging>() {
             return packaging.0.clone();
         }
-        let packaging = cx.new(|_| Packaging { status: Status::Idle, log: LogBuffer::default(), name: String::new(), toast: 0 });
+        let packaging = cx.new(|_| Packaging { status: Status::Idle, log: LogBuffer::default(), name: String::new(), toast: 0, cancel: Cancel::default() });
         cx.set_global(GlobalPackaging(packaging.clone()));
         packaging
     }
 
     pub fn running(&self) -> bool {
-        matches!(self.status, Status::Running { .. })
+        matches!(self.status, Status::Running(_))
+    }
+
+    /// Ferma il packaging in corso. Ci mette poco: si ferma anche la compilazione.
+    pub fn cancel(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.running() || self.cancel.requested() {
+            return false;
+        }
+        self.cancel.cancel();
+        self.log.editor(Level::Warn, tr("Canceling…"));
+        self.progress_toast().replace(self.toast, cx);
+        cx.notify();
+        true
     }
 
     pub fn to_json(&self) -> Value {
         match &self.status {
             Status::Idle => json!({ "state": "idle" }),
-            Status::Running { step, fraction, since } => {
-                json!({ "state": "running", "step": step.as_str(), "progress": fraction, "seconds": since.elapsed().as_secs() })
-            }
+            Status::Running(progress) => json!({
+                "state": "running",
+                "step": progress.step.as_str(),
+                "progress": progress.fraction,
+                "seconds": progress.since.elapsed().as_secs(),
+                "left": progress.left(),
+                "canceling": self.cancel.requested(),
+            }),
             Status::Done { dist_dir, summary } => json!({ "state": "done", "path": dist_dir, "summary": summary }),
             Status::Failed(error) => json!({ "state": "failed", "error": error }),
         }
@@ -148,28 +209,35 @@ impl Packaging {
         self.log.divider(Level::Info, trf("Packaging {name} ({configuration})", &names));
         self.log.editor(Level::Info, trf("Output folder: {path}", &[("path", &request.out_dir.display())]));
         log(Level::Info, trf("Packaging {name}: the details are in the Package log", &[("name", &self.name)]).to_string(), cx);
-        self.status = Status::Running { step: tr("Starting…"), fraction: 0., since: Instant::now() };
+        self.cancel = Cancel::default();
+        let cancel = self.cancel.clone();
+        self.status = Status::Running(Progress::new());
         self.toast = self.progress_toast().show(cx);
         std::thread::Builder::new()
             .name("packaging".into())
             .spawn(move || {
-                let result = run(project, request, &sender);
+                let result = run(project, request, cancel, &sender);
                 let _ = sender.send(Message::Done(result));
             })
             .context("cannot start the packaging thread")?;
         cx.spawn(async move |this, cx| {
+            // Il tempo che manca si aggiorna anche quando non c'è altro da dire.
+            let mut told = Instant::now();
             loop {
                 cx.background_executor().timer(Duration::from_millis(200)).await;
                 let messages: Vec<Message> = receiver.try_iter().collect();
+                let news = !messages.is_empty() || told.elapsed() >= Duration::from_secs(1);
+                if news {
+                    told = Instant::now();
+                }
                 let running = this.update(cx, |this, cx| {
-                    let news = !messages.is_empty();
                     for message in messages {
                         this.apply(message, cx);
                     }
                     if news && this.running() {
                         this.progress_toast().replace(this.toast, cx);
+                        cx.notify();
                     }
-                    cx.notify();
                     this.running()
                 });
                 if !matches!(running, Ok(true)) {
@@ -183,11 +251,20 @@ impl Packaging {
     }
 
     fn progress_toast(&self) -> Toast {
-        let Status::Running { step, fraction, .. } = &self.status else { unreachable!("solo mentre lavora") };
-        Toast::info(trf("Packaging {name}", &[("name", &self.name)]))
-            .text(step.clone())
-            .progress((*fraction > 0.).then_some(*fraction))
-            .action(tr("Show Log"), |cx| OutputLogPanel::reveal(LogView::Package, cx))
+        let Status::Running(progress) = &self.status else { unreachable!("solo mentre lavora") };
+        let canceling = self.cancel.requested();
+        let text = match progress.left() {
+            _ if canceling => tr("Canceling…"),
+            Some(left) => format!("{} {left}", progress.step).into(),
+            None => progress.step.clone(),
+        };
+        let toast = Toast::info(trf("Packaging {name}", &[("name", &self.name)]))
+            .text(text)
+            .progress((progress.fraction > 0. && !canceling).then_some(progress.fraction))
+            .action(tr("Show Log"), |cx| OutputLogPanel::reveal(LogView::Package, cx));
+        if canceling { toast } else { toast.cancel(|cx| {
+            Packaging::global(cx).update(cx, |packaging, cx| packaging.cancel(cx));
+        }) }
     }
 
     fn apply(&mut self, message: Message, cx: &mut Context<Self>) {
@@ -197,7 +274,7 @@ impl Packaging {
                 let (label, done) = stage(&text);
                 self.advance(Some(label), done);
             }
-            Message::Cargo(CargoOutput::Percent(percent)) => self.advance(None, f32::from(percent) / 100. * COMPILING),
+            Message::Cargo(CargoOutput::Percent(percent)) => self.advance(None, f32::from(percent) / 100. * CRATES),
             Message::Cargo(CargoOutput::Line(text)) => self.log.editor(Level::Info, text),
             Message::Diagnostic(text) => {
                 let level = if text.trim_start().starts_with("error") { Level::Error } else { Level::Warn };
@@ -218,6 +295,13 @@ impl Packaging {
                     .replace(self.toast, cx);
                 self.status = Status::Done { dist_dir, summary };
             }
+            Message::Done(Err(_)) if self.cancel.requested() => {
+                let title = trf("Packaging {name} canceled", &[("name", &self.name)]);
+                self.log.divider(Level::Warn, title.clone());
+                log(Level::Info, title.clone(), cx);
+                Toast::info(title).text(tr("What was already compiled is kept: the next one starts from there.")).replace(self.toast, cx);
+                self.status = Status::Idle;
+            }
             Message::Done(Err(err)) => {
                 let text = format!("{err:#}");
                 let title = trf("Packaging {name} failed", &[("name", &self.name)]);
@@ -231,10 +315,10 @@ impl Packaging {
     }
 
     fn advance(&mut self, label: Option<SharedString>, done: f32) {
-        if let Status::Running { step, fraction, .. } = &mut self.status {
-            *fraction = fraction.max(done);
+        if let Status::Running(progress) = &mut self.status {
+            progress.advance(done);
             if let Some(label) = label {
-                *step = label;
+                progress.step = label;
             }
         }
     }
@@ -247,13 +331,14 @@ fn log(level: Level, text: String, cx: &mut App) {
     });
 }
 
-fn run(project: oxide_project::Project, request: Request, sender: &mpsc::Sender<Message>) -> Result<(PathBuf, String)> {
+fn run(project: oxide_project::Project, request: Request, cancel: Cancel, sender: &mpsc::Sender<Message>) -> Result<(PathBuf, String)> {
     let manifest = project.game_dir()?.join("Cargo.toml");
     let packager = OxpakPackager { project: Some(project.root.clone()), import: ImportOptions::for_project(&project)? };
     let (steps, compiling) = (sender.clone(), sender.clone());
     let report = package(PackageOptions {
         out_dir: Some(request.out_dir),
         zip: request.zip,
+        cancel,
         profile: request.configuration.profile().to_owned(),
         assets: Some(Box::new(packager)),
         progress: Some(Box::new(move |text: &str| {
@@ -367,7 +452,8 @@ impl Render for PackagingView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         window.set_rem_size(px(crate::settings::Settings::global(cx).rem_size()));
         let status = self.packaging.read(cx).status.clone();
-        let running = matches!(status, Status::Running { .. });
+        let running = matches!(status, Status::Running(_));
+        let canceling = running && self.packaging.read(cx).cancel.requested();
         let configuration = self.request.configuration;
         let zip = self.request.zip;
         let mut configurations = div().flex().gap_1();
@@ -379,7 +465,11 @@ impl Render for PackagingView {
         }
         let (text, color) = match &status {
             Status::Idle => (tr("The first Shipping build compiles everything and can take many minutes.").to_string(), ui::TEXT_DIM),
-            Status::Running { step, fraction, since } => (format!("{step} {:.0}% · {} s", fraction * 100., since.elapsed().as_secs()), ui::ACCENT),
+            Status::Running(_) if canceling => (tr("Canceling…").to_string(), ui::WARN),
+            Status::Running(progress) => {
+                let left = progress.left().map(|left| format!(" · {left}")).unwrap_or_default();
+                (format!("{} {:.0}%{left}", progress.step, progress.fraction * 100.), ui::ACCENT)
+            }
             Status::Done { summary, .. } => (summary.clone(), ui::OK),
             Status::Failed(error) => (trf("Failed: {error}", &[("error", error)]).to_string(), ui::ERROR),
         };
@@ -449,8 +539,9 @@ impl Render for PackagingView {
                             .gap_2()
                             .children(done.map(|dir| ui::tool_button("package-open", tr("Open Folder"), false, move |_, _, cx| cx.reveal_path(&dir))))
                             .child(
-                                ui::tool_button("package-start", if running { tr("Packaging…") } else { tr("Package") }, !running, cx.listener(move |this, _, window, cx| {
+                                ui::tool_button("package-start", if running { tr("Cancel Packaging") } else { tr("Package") }, !running, cx.listener(move |this, _, window, cx| {
                                     if running {
+                                        this.packaging.update(cx, |packaging, cx| packaging.cancel(cx));
                                         return;
                                     }
                                     let request = this.request.clone();
@@ -461,7 +552,7 @@ impl Render for PackagingView {
                                     }
                                     cx.notify();
                                 }))
-                                .when(running, |this| this.opacity(0.5)),
+                                .when(canceling, |this| this.opacity(0.5)),
                             ),
                     ),
             )
@@ -470,6 +561,19 @@ impl Render for PackagingView {
 
 #[cfg(test)]
 mod tests {
+    use super::remaining;
+    use std::time::Duration;
+
+    #[test]
+    fn the_time_left_follows_what_is_done() {
+        let seconds = Duration::from_secs;
+        assert_eq!(remaining(seconds(60), 0.25), Some(seconds(180)));
+        // All'inizio non c'è di che stimare.
+        assert_eq!(remaining(seconds(2), 0.25), None);
+        assert_eq!(remaining(seconds(60), 0.), None);
+        assert_eq!(remaining(seconds(60), 1.), Some(seconds(0)));
+    }
+
     #[test]
     fn colors_are_removed_from_compiler_messages() {
         assert_eq!(super::strip_ansi("\u{1b}[1m\u{1b}[31merror\u{1b}[0m: no"), "error: no");

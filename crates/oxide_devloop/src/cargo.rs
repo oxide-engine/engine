@@ -184,11 +184,12 @@ pub fn build(project: &Project, options: &BuildOptions, mut on_event: impl FnMut
     let stderr = child.stderr.take().expect("stderr è piped");
     let (progress_tx, progress_rx) = std::sync::mpsc::channel();
     let stderr_thread = std::thread::spawn(move || {
+        let mut meter = Meter::default();
         // La barra si riscrive con `\r`, senza andare a capo.
         for part in BufReader::new(stderr).split(b'\r').map_while(Result::ok) {
             for line in String::from_utf8_lossy(&part).split('\n') {
                 let line = strip_escapes(line);
-                let event = match percent(&line) {
+                let event = match meter.read(&line) {
                     Some(percent) => BuildEvent::Percent(percent),
                     None if line.trim().is_empty() || line.trim_start().starts_with("Building [") => continue,
                     None => BuildEvent::Progress(line),
@@ -264,13 +265,36 @@ pub fn build(project: &Project, options: &BuildOptions, mut on_event: impl FnMut
     })
 }
 
-/// `Building [=====>      ] 120/480: bevy_pbr` → 25.
-fn percent(line: &str) -> Option<u8> {
-    let (_, counts) = line.trim_start().strip_prefix("Building [")?.split_once("] ")?;
-    let (done, rest) = counts.split_once('/')?;
-    let total: u32 = rest.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()?;
-    let done: u32 = done.trim().parse().ok()?;
-    (total > 0).then(|| (done * 100 / total).min(100) as u8)
+/// Quanto ha fatto cargo, contando solo ciò che c'era davvero da compilare: i
+/// pacchetti già pronti li spunta tutti nei primi istanti, e con loro si
+/// partirebbe quasi da 100.
+#[derive(Debug, Default)]
+pub struct Meter {
+    started: Option<Instant>,
+    ready: u32,
+}
+
+/// In quanto tempo cargo spunta i pacchetti già pronti.
+const READY: Duration = Duration::from_millis(1500);
+
+impl Meter {
+    /// `Building [=====>      ] 120/480: bevy_pbr` → 25, senza niente di pronto.
+    pub fn read(&mut self, line: &str) -> Option<u8> {
+        let (_, counts) = line.trim_start().strip_prefix("Building [")?.split_once("] ")?;
+        let (done, rest) = counts.split_once('/')?;
+        let total: u32 = rest.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()?;
+        let done: u32 = done.trim().parse().ok()?;
+        (total > 0).then(|| self.advance(done, total, Instant::now()))
+    }
+
+    fn advance(&mut self, done: u32, total: u32, now: Instant) -> u8 {
+        let started = *self.started.get_or_insert(now);
+        if now.duration_since(started) < READY {
+            self.ready = done;
+        }
+        let left = total.saturating_sub(self.ready).max(1);
+        (done.saturating_sub(self.ready) * 100 / left).min(100) as u8
+    }
 }
 
 /// Toglie le sequenze con cui la barra cancella la riga.
@@ -290,4 +314,21 @@ fn strip_escapes(line: &str) -> String {
 /// Confronto di percorsi Windows: maiuscole e separatori non contano.
 fn normalize(path: &Path) -> String {
     path.to_string_lossy().replace('/', "\\").to_lowercase()
+}
+
+#[cfg(test)]
+mod meter_tests {
+    use super::*;
+
+    #[test]
+    fn counts_only_what_had_to_be_compiled() {
+        let mut meter = Meter::default();
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        assert_eq!(meter.advance(0, 480, at(0)), 0);
+        // 470 pacchetti erano già pronti: ne restano 10.
+        assert_eq!(meter.advance(470, 480, at(1)), 0);
+        assert_eq!(meter.advance(475, 480, at(40)), 50);
+        assert_eq!(meter.advance(480, 480, at(90)), 100);
+    }
 }
