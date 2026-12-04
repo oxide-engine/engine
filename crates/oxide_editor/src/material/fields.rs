@@ -296,7 +296,10 @@ fn scrub_end<H: FieldHost>(host: &mut H, window: &mut Window, cx: &mut Context<H
         let input = input.clone();
         host.fields().editing = Some(scrub.key.clone());
         input.update(cx, |input, cx| input.focus(window, cx));
-        window.dispatch_action(Box::new(gpui_component::input::SelectAll), cx);
+        // La casella riceve le azioni solo dopo il suo primo disegno.
+        window.on_next_frame(|window, _| {
+            window.on_next_frame(|window, cx| window.dispatch_action(Box::new(gpui_component::input::SelectAll), cx));
+        });
     }
     cx.notify();
 }
