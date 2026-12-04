@@ -28,8 +28,6 @@ controlli. Da aggiungere:
 ## Animazione
 
 - I piedi non si appoggiano alle pendenze.
-- Un modello con scheletro creato dal codice del gioco resta senza animazione
-  dopo aver ricaricato una scena salvata.
 
 ## Altro
 

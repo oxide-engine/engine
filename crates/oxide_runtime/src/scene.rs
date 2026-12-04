@@ -12,6 +12,7 @@
 //! componenti che non si possono serializzare (per esempio gli handle di asset
 //! creati a runtime) restano fuori e vengono elencati.
 
+use crate::instances::ImportedScene;
 use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
 use bevy::prelude::*;
 use bevy::reflect::serde::TypedReflectSerializer;
@@ -100,9 +101,11 @@ pub fn serialize(world: &mut World) -> Result<(String, SceneSaved), String> {
 /// genitore non viaggia con loro.
 pub fn serialize_entities(
     world: &mut World,
-    entities: Vec<Entity>,
+    mut entities: Vec<Entity>,
     detach: &EntityHashSet,
 ) -> Result<(String, SceneSaved), String> {
+    let (reloadable, parts) = crate::instances::reloadable_scenes(world, &entities);
+    entities.retain(|entity| !parts.contains(entity));
     // Le mesh create dal codice (`meshes.add(...)`) hanno un handle senza
     // percorso: la scena non le può salvare e al caricamento l'entità resta
     // senza mesh. Si segnalano insieme ai componenti saltati.
@@ -128,7 +131,12 @@ pub fn serialize_entities(
         let root = detach.contains(&entity.entity);
         // I figli di un'istanza di asset sono i pezzi del glTF, che non si
         // salvano: la loro lista punterebbe a entità che non esistono.
-        let instance = entity.components.iter().any(|component| component.reflect_type_path() == ASSET_INSTANCE);
+        let mut instance = entity.components.iter().any(|component| component.reflect_type_path() == ASSET_INSTANCE);
+        if let Some(path) = reloadable.get(&entity.entity) {
+            entity.components.retain(|component| !component.represents::<ImportedScene>());
+            entity.components.push(Box::new(ImportedScene { path: path.clone() }));
+            instance = true;
+        }
         entity.components.retain(|component| {
             // I pezzi di un glTF creato dal gioco tengono mesh e materiale.
             if comes_from_file(component.as_ref()) {
@@ -264,7 +272,23 @@ pub fn replace_scene(world: &mut World, text: &str) -> Result<usize, String> {
     scene
         .write_to_world(world, &mut entity_map)
         .map_err(|err| err.to_string())?;
+    link_children(world, &entity_map);
     Ok(scene.entities.len())
+}
+
+/// I figli di un'istanza di asset: la sua lista `Children` non si salva, e
+/// scrivendo una scena Bevy non la ricava da `ChildOf`.
+fn link_children(world: &mut World, entities: &EntityHashMap<Entity>) {
+    let mut written: Vec<Entity> = entities.values().copied().collect();
+    written.sort();
+    let linked: EntityHashSet =
+        written.iter().filter_map(|entity| world.get::<Children>(*entity)).flat_map(|children| children.iter()).collect();
+    for entity in written {
+        let Some(parent) = world.get::<ChildOf>(entity).map(ChildOf::parent) else { continue };
+        if !linked.contains(&entity) && world.get_entity(parent).is_ok() {
+            world.entity_mut(entity).insert(ChildOf(parent));
+        }
+    }
 }
 
 /// Aggiunge al mondo le entità descritte da `text` (senza togliere nulla).
@@ -275,6 +299,7 @@ pub fn spawn_from_text(world: &mut World, text: &str) -> Result<EntityHashMap<En
     scene
         .write_to_world(world, &mut entity_map)
         .map_err(|err| err.to_string())?;
+    link_children(world, &entity_map);
     Ok(entity_map)
 }
 
