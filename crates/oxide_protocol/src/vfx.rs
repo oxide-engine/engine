@@ -15,6 +15,10 @@ pub mod methods {
     /// [`super::SaveEffect`] → [`super::SavedEffect`]: la definizione
     /// dell'effetto in un file `.oxfx` del Content, che l'effetto poi usa.
     pub const SAVE: &str = "oxide.vfx.save";
+    /// [`super::PreviewParams`] → [`super::PreviewReply`]: un effetto da solo,
+    /// anche non salvato, reso fuori dalla scena. Va richiamato a intervalli:
+    /// senza richieste il gioco smonta l'anteprima.
+    pub const PREVIEW: &str = "oxide.vfx.preview";
 }
 
 /// Percorso del componente (per BRP e scene).
@@ -27,6 +31,42 @@ pub struct EffectRow {
     /// File `.oxfx`; vuoto se la definizione è nel componente.
     pub effect: String,
     pub playing: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PreviewParams {
+    /// Il documento che chiede: ognuno ha il suo studio.
+    pub session: String,
+    /// RON dell'effetto (quello di un `.oxfx`).
+    pub effect: String,
+    /// Pixel dell'immagine.
+    pub size: [u32; 2],
+    /// Orbita della camera: gradi, distanza in metri e punto guardato.
+    pub yaw: f32,
+    pub pitch: f32,
+    pub distance: f32,
+    pub target: [f32; 3],
+    pub paused: bool,
+    /// 1 = tempo reale.
+    pub speed: f32,
+    /// Un effetto che finisce da solo ricomincia.
+    pub looping: bool,
+    pub floor: bool,
+    /// Quando cambia, l'effetto riparte da zero.
+    pub restart: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct PreviewReply {
+    /// Il blocco con l'ultima immagine (BGRA, vedi [`crate::shared_image`]);
+    /// vuoto finché non ce n'è una.
+    pub shared: String,
+    /// Cambia a ogni immagine nuova.
+    pub frame: u64,
+    /// Particelle vive.
+    pub alive: u32,
+    /// Secondi dall'ultima partenza.
+    pub time: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

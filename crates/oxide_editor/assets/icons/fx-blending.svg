@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>fx-blending</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path fill-rule="evenodd" d="M24 12 C27.500 12 30.800 12.900 33.700 14.500 C28.500 18.500 25 24.900 25 32 C25 39.100 28.500 45.500 33.700 49.500 C30.800 51.100 27.500 52 24 52 C13 52 4 43 4 32 C4 21 13 12 24 12 Z M40 12 C51 12 60 21 60 32 C60 43 51 52 40 52 C36.500 52 33.200 51.100 30.300 49.500 C35.500 45.500 39 39.100 39 32 C39 24.900 35.500 18.500 30.300 14.500 C33.200 12.900 36.500 12 40 12 Z" fill="#ffffff"/>
+  </g>
+</svg>

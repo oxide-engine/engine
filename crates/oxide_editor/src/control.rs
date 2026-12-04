@@ -202,6 +202,10 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
     if let Some(step) = crate::control_assets::dispatch(method, &params, cx) {
         return step;
     }
+    // Gli effetti di particelle: i moduli del documento aperto.
+    if let Some(result) = crate::control_effect::dispatch(method, &params, cx) {
+        return result.map(Step::Done);
+    }
     // I materiali a grafo: il grafo aperto si legge e si modifica da qui.
     if let Some(result) = crate::control_material::dispatch(method, &params, cx) {
         return result.map(Step::Done);
