@@ -87,8 +87,9 @@ impl GameProcess {
 
 impl Drop for GameProcess {
     fn drop(&mut self) {
+        // Senza aspettare che sparisca: mentre carica un livello il driver video può
+        // metterci secondi a liberarlo, e l'editor resterebbe fermo.
         let _ = self.child.kill();
-        let _ = self.child.wait();
         let _ = &self.job;
     }
 }

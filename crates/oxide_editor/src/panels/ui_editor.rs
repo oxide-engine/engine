@@ -23,7 +23,7 @@ use gpui_component::dock::{BasePanel, DockArea, DockLayout, PanelEvent, panel_ha
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::{Selectable, Sizable};
-use oxide_protocol::ui::{Binding, Style, UiAction, UiDocument, WidgetKind, format_widget_path};
+use oxide_protocol::ui::{Binding, Style, UiAction, UiDocument, WidgetKind};
 use serde_json::Value;
 
 use crate::i18n::tr;
@@ -711,13 +711,10 @@ impl BasePanel for UiWidgetPanel {
 
 impl Render for UiWidgetPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (widget, selected) = {
-            let state = self.state.read(cx);
-            (state.selected_widget().cloned(), state.selected.clone())
-        };
+        let widget = self.state.read(cx).selected_widget().cloned();
         let mut body: Vec<AnyElement> = Vec::new();
         if let Some(widget) = widget {
-            body.push(header(&format!("{}  {}  ({})", glyph(&widget.kind), widget.kind.class(), format_widget_path(&selected))));
+            body.push(header(&format!("{}  {}", glyph(&widget.kind), widget.kind.class())));
             body.push(self.row("id", "id", Target::Widget("id".into()), Field::Text { optional: false }, window, cx));
             // Tipo: si cambia dal menu.
             let state = self.state.clone();
