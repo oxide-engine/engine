@@ -10,6 +10,14 @@ commands.spawn(Terrain::new("terrains/valley.oxterrain"));
 
 L'esempio è `games/terrain_demo`.
 
+> **Stato (4 dicembre 2026): lavoro in pausa.** Compilano e passano i test
+> `oxide_protocol`, `oxide_physics`, `oxide_gameplay` e `oxide_terrain`. Il resto
+> (runtime, import, editor, CLI, esempio) non è mai stato compilato con questo
+> codice, e niente è stato provato dal vivo: gli shader non hanno mai girato su
+> una GPU. Questo documento descrive come il terreno è scritto, non cosa è
+> verificato. All'esempio manca ancora `Content/terrains/valley.oxterrain`, da
+> fare con l'editor.
+
 ## Nell'editor
 
 1. **Add › Terrain** mette un terreno nel livello e apre il pannello **Landscape**
