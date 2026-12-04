@@ -105,13 +105,20 @@ fn vfx_save_method(
 
 /// `oxide.vfx.preview`: aggiorna ciò che l'anteprima di un effetto mostra e
 /// dice dov'è l'ultima immagine.
-fn vfx_preview_method(In(params): In<Option<Value>>, mut previews: ResMut<EffectPreviews>) -> BrpResult {
+fn vfx_preview_method(
+    In(params): In<Option<Value>>,
+    mut previews: ResMut<EffectPreviews>,
+    assets: Option<Res<crate::assets::ProjectAssets>>,
+) -> BrpResult {
     let request: oxide_protocol::vfx::PreviewParams = parse_params(params)?;
     let definition = EffectDef::from_ron(&request.effect).map_err(|err| invalid_params(err.to_string()))?;
+    let content = assets.as_ref().and_then(|assets| assets.content_dir());
+    let texture = content.filter(|_| !definition.texture.trim().is_empty()).map(|content| content.join(definition.texture.trim()));
     let state = previews.request(
         &request.session,
         PreviewView {
             definition,
+            texture,
             size: UVec2::from_array(request.size),
             yaw: request.yaw,
             pitch: request.pitch,

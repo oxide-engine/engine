@@ -322,10 +322,15 @@ impl EffectModel {
         let (mut low, mut high) = (Vec3::ZERO, Vec3::ZERO);
         for direction in directions {
             for speed in self.speed {
-                let (mut position, mut velocity) = (Vec3::ZERO, direction * speed);
+                let (mut position, mut velocity, mut rose) = (Vec3::ZERO, direction * speed, false);
                 for _ in 0..48 {
                     velocity = (velocity + Vec3::from(self.gravity) * step) * (1.0 - self.drag.max(0.0) * step).max(0.0);
                     position += velocity * step;
+                    // Ciò che è salito e ricade finisce sotto il pavimento: non si guarda.
+                    rose |= position.y > 0.05;
+                    if rose && position.y < 0.0 {
+                        break;
+                    }
                     (low, high) = (low.min(position), high.max(position));
                 }
             }

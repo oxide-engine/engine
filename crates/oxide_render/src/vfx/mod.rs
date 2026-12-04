@@ -318,6 +318,10 @@ fn sync_from_files(
     }
 }
 
+/// Un'immagine già pronta al posto della texture del Content (anteprima).
+#[derive(Component)]
+pub(crate) struct EffectPicture(pub Handle<Image>);
+
 /// La `PointLight` interna degli effetti con la luce accesa, con il tremolio.
 fn effect_lights(
     mut commands: Commands,

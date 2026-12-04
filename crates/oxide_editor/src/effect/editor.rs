@@ -692,7 +692,7 @@ impl EffectEditor {
                 row.into_any_element()
             }
             (Widget::Choice(choices), Value::Text(current)) => {
-                let mut row = row().flex_wrap();
+                let mut row = row().flex_wrap().gap(px(3.));
                 for (index, (choice, label)) in choices.iter().copied().enumerate() {
                     row = row.child(ui::tool_button(
                         SharedString::from(format!("fx-{name}-{index}")),
@@ -702,7 +702,7 @@ impl EffectEditor {
                             this.doc.set(name, &Value::Text(choice.to_owned()));
                             cx.notify();
                         }),
-                    ));
+                    ).px(px(6.)));
                 }
                 row.into_any_element()
             }

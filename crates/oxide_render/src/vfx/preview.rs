@@ -5,7 +5,7 @@
 //! quanto il pannello dell'editor e gli arriva in memoria condivisa. Senza
 //! richieste per qualche secondo lo studio si smonta.
 
-use super::{EffectClock, EffectCounter, EffectDef, ParticleEffect, RestartEffect};
+use super::{EffectClock, EffectCounter, EffectDef, EffectPicture, ParticleEffect, RestartEffect};
 use crate::material_graph::preview::PreviewCamera;
 use crate::settings::RenderInternal;
 use bevy::asset::RenderAssetUsages;
@@ -13,7 +13,7 @@ use bevy::camera::visibility::RenderLayers;
 use bevy::camera::{Hdr, RenderTarget};
 use bevy::core_pipeline::prepass::DepthPrepass;
 use bevy::core_pipeline::tonemapping::Tonemapping;
-use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
+use bevy::image::{CompressedImageFormats, ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor, ImageType};
 use bevy::light::NotShadowCaster;
 use bevy::math::Affine2;
 use bevy::pbr::wireframe::NoWireframe;
@@ -25,6 +25,7 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, T
 use bevy::render::storage::ShaderBuffer;
 use bevy::render::view::Msaa;
 use oxide_protocol::shared_image::SharedImageWriter;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// Il layer del primo studio; gli altri lo seguono.
@@ -44,6 +45,8 @@ const FLOOR_SIZE: f32 = 60.0;
 #[derive(Clone, PartialEq, Debug)]
 pub struct PreviewView {
     pub definition: EffectDef,
+    /// Il file della texture: appena scelta non è ancora stata importata.
+    pub texture: Option<PathBuf>,
     pub size: UVec2,
     pub yaw: f32,
     pub pitch: f32,
@@ -92,6 +95,7 @@ struct Studio {
     reader: Entity,
     counter: Entity,
     image: Handle<Image>,
+    texture: Option<PathBuf>,
     size: UVec2,
     restart: u32,
 }
@@ -244,7 +248,7 @@ fn drive(
                 ))
                 .id();
             let reader = commands.spawn((Name::new("Effect Preview Readback"), RenderInternal, ChildOf(root))).id();
-            preview.studio = Some(Studio { root, effect, camera, floor, reader, counter, image, size: view.size, restart: view.restart });
+            preview.studio = Some(Studio { root, effect, camera, floor, reader, counter, image, texture: None, size: view.size, restart: view.restart });
             share(preview, &mut previews.blocks);
         }
         let Some(studio) = &mut preview.studio else { continue };
@@ -260,6 +264,13 @@ fn drive(
         let Some(studio) = &mut preview.studio else { continue };
 
         // ----- l'effetto
+        if studio.texture != view.texture {
+            studio.texture = view.texture.clone();
+            match view.texture.as_deref().and_then(read_picture) {
+                Some(picture) => commands.entity(studio.effect).insert(EffectPicture(images.add(picture))),
+                None => commands.entity(studio.effect).remove::<EffectPicture>(),
+            };
+        }
         let dt = if view.paused { 0.0 } else { time.delta_secs().min(0.1) * view.speed };
         preview.time += dt;
         let ended = one_shot_length(&view.definition).is_some_and(|length| preview.time > length + LOOP_GAP);
@@ -359,6 +370,16 @@ fn target_image(size: UVec2) -> Image {
     image
 }
 
+/// Un'immagine com'è su disco. Le altre (HDR, KTX2) passano dall'import.
+fn read_picture(file: &Path) -> Option<Image> {
+    let extension = file.extension()?.to_str()?.to_ascii_lowercase();
+    if !matches!(extension.as_str(), "png" | "jpg" | "jpeg") {
+        return None;
+    }
+    let bytes = std::fs::read(file).ok()?;
+    Image::from_buffer(&bytes, ImageType::Extension(&extension), CompressedImageFormats::NONE, true, ImageSampler::linear(), RenderAssetUsages::RENDER_WORLD).ok()
+}
+
 /// Una cella della griglia del pavimento (un metro), con i mip: da lontano le
 /// linee non sfarfallano.
 fn grid_image() -> Image {
@@ -426,6 +447,7 @@ mod tests {
             speed: f32::NAN,
             looping: true,
             floor: true,
+            texture: None,
             restart: 0,
         }
     }

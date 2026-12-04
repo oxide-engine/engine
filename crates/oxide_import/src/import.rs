@@ -157,7 +157,7 @@ pub fn import(
         documents.push((record, doc));
     }
 
-    // 1b. Le texture usate dai materiali a grafo: senza un glTF che le usi
+    // 1b. Le texture usate da materiali a grafo ed effetti: senza un glTF che le usi
     //     non avrebbero un ruolo e non verrebbero importate.
     for (path, role) in material_texture_roles(db, &content, &mut report) {
         if let Some(texture) = db.by_path(&path) {
@@ -300,11 +300,12 @@ pub fn import(
     Ok(report)
 }
 
-/// Il ruolo delle texture usate da materiali, funzioni e istanze a grafo:
+/// Il ruolo delle texture usate da effetti, materiali, funzioni e istanze a grafo:
 /// normal map per chi le legge con Normal Map o Triplanar Normal, colore con
 /// alpha per le altre. Un file che non si legge è un avviso, non un errore
 /// dell'import (lo segnala l'editor sul materiale).
 fn material_texture_roles(db: &AssetDatabase, content: &Path, report: &mut ImportReport) -> Vec<(String, TextureRole)> {
+    use oxide_render::effect_model::EffectModel;
     use oxide_render::material_graph::core::usage::{TextureUse, texture_usage};
     use oxide_render::material_graph::core::{MaterialGraph, MaterialInstance, Value, instance};
     let role = |usage: TextureUse| match usage {
@@ -338,6 +339,15 @@ fn material_texture_roles(db: &AssetDatabase, content: &Path, report: &mut Impor
                         let usage = parameters.get(name).copied().unwrap_or(TextureUse::Color);
                         roles.push((path.trim().replace('\\', "/"), role(usage)));
                     }
+                }
+            }
+            AssetKind::Effect => {
+                // Testo non valido: lo dice l'editor dell'effetto.
+                let text = std::fs::read_to_string(content.join(&record.path)).unwrap_or_default();
+                if let Ok(effect) = EffectModel::from_ron(&text)
+                    && !effect.texture.trim().is_empty()
+                {
+                    roles.push((effect.texture.trim().replace('\\', "/"), TextureRole::ColorAlpha));
                 }
             }
             _ => {}

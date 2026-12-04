@@ -60,14 +60,20 @@ pub(super) fn build(app: &mut App) {
 #[derive(Resource, Default)]
 struct EffectTextures(HashMap<Entity, (String, Handle<Image>)>);
 
-fn load_textures(effects: Query<(Entity, &ParticleEffect)>, assets: Res<AssetServer>, mut textures: ResMut<EffectTextures>) {
+fn load_textures(effects: Query<(Entity, &ParticleEffect, Option<&super::EffectPicture>)>, assets: Res<AssetServer>, mut textures: ResMut<EffectTextures>) {
     let mut seen = Vec::new();
-    for (entity, effect) in &effects {
+    for (entity, effect, picture) in &effects {
         let path = effect.definition.texture.trim();
         if path.is_empty() {
             continue;
         }
         seen.push(entity);
+        if let Some(super::EffectPicture(handle)) = picture {
+            if textures.0.get(&entity).is_none_or(|(_, current)| current != handle) {
+                textures.0.insert(entity, (path.to_owned(), handle.clone()));
+            }
+            continue;
+        }
         if textures.0.get(&entity).is_some_and(|(p, _)| p == path) {
             continue;
         }
