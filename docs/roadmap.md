@@ -34,6 +34,3 @@ controlli. Da aggiungere:
 ## Altro
 
 - Il codice Rust del gioco si ricompila e riparte, ma non si aggiorna a caldo.
-- Chiudere l'editor mentre il gioco carica il livello può richiedere più di 10 s,
-  invece di 1. Causa non trovata: fermare il gioco prima di chiudere le finestre
-  non basta.

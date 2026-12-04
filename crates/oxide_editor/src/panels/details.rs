@@ -370,7 +370,11 @@ impl DetailsPanel {
             let input = input.clone();
             self.editing = Some(scrub.key.clone());
             input.update(cx, |input, cx| input.focus(window, cx));
-            window.dispatch_action(Box::new(gpui_component::input::SelectAll), cx);
+            // La casella riceve le azioni solo dopo il suo primo disegno: prima,
+            // quello che si scrive si aggiungerebbe al numero vecchio.
+            window.on_next_frame(|window, _| {
+                window.on_next_frame(|window, cx| window.dispatch_action(Box::new(gpui_component::input::SelectAll), cx));
+            });
         }
         cx.notify();
     }
@@ -898,33 +902,33 @@ impl Render for DetailsPanel {
                 ui::scroll_column("details-scroll", &self.scroll, |this| this.child(body.pr(px(10.)))),
             )
             // Durante un trascinamento il mouse si segue in tutta la finestra.
-            .when(self.scrub.is_some(), |this| {
+            // Sempre in ascolto: in un click veloce il rilascio arriva prima del
+            // disegno che segue la pressione.
+            .child({
                 let panel = cx.entity().downgrade();
-                this.child(
-                    canvas(
-                        |_, _, _| {},
-                        move |_, _, window, _| {
-                            let moved = panel.clone();
-                            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                                if phase == DispatchPhase::Capture {
-                                    let _ = moved.update(cx, |this, cx| match event.pressed_button {
-                                        Some(MouseButton::Left) => this.scrub_move(event, cx),
-                                        // Un click veloce finisce prima che si cominci ad ascoltare.
-                                        _ => this.scrub_end(window, cx),
-                                    });
-                                }
-                            });
-                            let released = panel.clone();
-                            window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-                                if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
-                                    let _ = released.update(cx, |this, cx| this.scrub_end(window, cx));
-                                }
-                            });
-                        },
-                    )
-                    .absolute()
-                    .size_0(),
+                canvas(
+                    |_, _, _| {},
+                    move |_, _, window, _| {
+                        let moved = panel.clone();
+                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                            if phase == DispatchPhase::Capture {
+                                let _ = moved.update(cx, |this, cx| match event.pressed_button {
+                                    Some(MouseButton::Left) => this.scrub_move(event, cx),
+                                    // Il rilascio è avvenuto fuori dalla finestra.
+                                    _ => this.scrub_end(window, cx),
+                                });
+                            }
+                        });
+                        let released = panel.clone();
+                        window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                            if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                                let _ = released.update(cx, |this, cx| this.scrub_end(window, cx));
+                            }
+                        });
+                    },
                 )
+                .absolute()
+                .size_0()
             })
     }
 }
