@@ -167,6 +167,16 @@ fn simulate(@builtin(global_invocation_id) id: vec3<u32>) {
     particles[index] = p;
 }
 
+/// Quante particelle sono vive (solo per l'anteprima dell'editor).
+@group(1) @binding(5) var<storage, read_write> alive: atomic<u32>;
+
+@compute @workgroup_size(64, 1, 1)
+fn count_alive(@builtin(global_invocation_id) id: vec3<u32>) {
+    if id.x < arrayLength(&particles) && particles[id.x].age < particles[id.x].lifetime {
+        atomicAdd(&alive, 1u);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Disegno.
 
