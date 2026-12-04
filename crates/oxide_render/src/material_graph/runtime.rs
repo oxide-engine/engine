@@ -546,6 +546,69 @@ struct Resolver<'a> {
     materials: &'a mut Assets<GraphMaterialAsset>,
 }
 
+struct Evaluated {
+    path: String,
+    compiled: Arc<Compiled>,
+    shader: Handle<Shader>,
+    overrides: BTreeMap<String, Value>,
+    /// Gli switch statici della variante.
+    statics: Vec<(String, bool)>,
+}
+
+/// Un materiale a grafo da usare come layer di un altro (il terreno).
+#[derive(Clone)]
+pub struct LayerMaterial {
+    pub compiled: Arc<Compiled>,
+    pub params: GraphParams,
+    /// Percorsi delle texture nel Content, per slot (vuoto: bianca).
+    pub textures: Vec<String>,
+}
+
+pub enum LayerState {
+    Pending,
+    Ready(LayerMaterial),
+    Failed,
+}
+
+/// I materiali a grafo per chi ne mescola diversi nello stesso shader.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct LayerMaterials<'w> {
+    state: ResMut<'w, GraphMaterials>,
+    assets: Res<'w, AssetServer>,
+    graphs: Res<'w, Assets<MaterialGraphAsset>>,
+    instances: Res<'w, Assets<MaterialInstanceAsset>>,
+    shaders: ResMut<'w, Assets<Shader>>,
+    materials: ResMut<'w, Assets<GraphMaterialAsset>>,
+}
+
+impl LayerMaterials<'_> {
+    /// Cresce quando un materiale può essere cambiato.
+    pub fn generation(&self) -> u64 {
+        self.state.generation
+    }
+
+    /// Il materiale (`.oxmat`) o l'istanza (`.oxmatinst`) al percorso `path`.
+    pub fn get(&mut self, path: &str) -> LayerState {
+        let mut resolver = Resolver {
+            state: self.state.bypass_change_detection(),
+            assets: &self.assets,
+            graphs: &self.graphs,
+            instances: &self.instances,
+            shaders: &mut self.shaders,
+            materials: &mut self.materials,
+        };
+        match resolver.evaluate(&GraphMaterial::new(path)) {
+            Ok(e) => LayerState::Ready(LayerMaterial {
+                params: GraphParams { v: instance::uniform_values(&e.compiled, &e.overrides).map(Vec4::from_array) },
+                textures: instance::texture_paths(&e.compiled, &e.overrides).into_iter().collect(),
+                compiled: e.compiled,
+            }),
+            Err(Resolved::Failed) => LayerState::Failed,
+            Err(_) => LayerState::Pending,
+        }
+    }
+}
+
 /// Un file chiesto all'asset server: caricato, in arrivo o mancante.
 enum Loaded<T> {
     Ready(T),
@@ -591,10 +654,12 @@ impl Resolver<'_> {
         }
     }
 
-    fn resolve(&mut self, entity: Entity, source: &GraphMaterial) -> (Resolved, Vec<(String, Handle<Image>)>) {
+    /// Il grafo compilato di un materiale o di un'istanza, con i valori da usare.
+    /// Come errore torna l'esito da riportare: in arrivo o fallito.
+    fn evaluate(&mut self, source: &GraphMaterial) -> Result<Evaluated, Resolved> {
         let path = normalize(&source.material);
         if path.is_empty() {
-            return (self.fail(&path, "no material assigned".to_owned(), Vec::new()), Vec::new());
+            return Err(self.fail(&path, "no material assigned".to_owned(), Vec::new()));
         }
         // 1. La catena delle istanze, fino al grafo.
         let pending = Cell::new(false);
@@ -626,17 +691,17 @@ impl Resolver<'_> {
         };
         let chain = match chain {
             Ok(chain) => chain,
-            Err(InstanceError::MissingParent(_)) if pending.get() => return (self.pending(&path), Vec::new()),
+            Err(InstanceError::MissingParent(_)) if pending.get() => return Err(self.pending(&path)),
             Err(error) => {
                 let detail = missing.into_inner().map(|e| format!(" ({e})")).unwrap_or_default();
-                return (self.fail(&path, format!("{error}{detail}"), Vec::new()), Vec::new());
+                return Err(self.fail(&path, format!("{error}{detail}"), Vec::new()));
             }
         };
         // 2. Il grafo.
         let graph = match self.graph(&chain.graph) {
             Loaded::Ready(graph) => graph,
-            Loaded::Pending => return (self.pending(&path), Vec::new()),
-            Loaded::Missing(error) => return (self.fail(&path, format!("cannot load '{}': {error}", chain.graph), Vec::new()), Vec::new()),
+            Loaded::Pending => return Err(self.pending(&path)),
+            Loaded::Missing(error) => return Err(self.fail(&path, format!("cannot load '{}': {error}", chain.graph), Vec::new())),
         };
         // 3. Gli override: quelli delle istanze, poi quelli dell'entità.
         let mut overrides = chain.overrides.clone();
@@ -676,7 +741,7 @@ impl Resolver<'_> {
             };
             if functions_pending.get() {
                 // Una funzione sta ancora arrivando: si riprova al prossimo frame.
-                return (self.pending(&path), Vec::new());
+                return Err(self.pending(&path));
             }
             let variant = match result {
                 Ok(compiled) => {
@@ -700,9 +765,17 @@ impl Resolver<'_> {
             Some(Variant::Failed(diagnostics)) => {
                 let diagnostics = diagnostics.clone();
                 let count = diagnostics.iter().filter(|d| d.severity == Severity::Error).count();
-                return (self.fail(&path, format!("the graph has {count} error(s)"), diagnostics), Vec::new());
+                return Err(self.fail(&path, format!("the graph has {count} error(s)"), diagnostics));
             }
-            None => return (Resolved::Pending, Vec::new()),
+            None => return Err(Resolved::Pending),
+        };
+        Ok(Evaluated { path, compiled, shader, overrides, statics: key.1 })
+    }
+
+    fn resolve(&mut self, entity: Entity, source: &GraphMaterial) -> (Resolved, Vec<(String, Handle<Image>)>) {
+        let Evaluated { path, compiled, shader, overrides, statics } = match self.evaluate(source) {
+            Ok(evaluated) => evaluated,
+            Err(resolved) => return (resolved, Vec::new()),
         };
         // 5. Il materiale di Bevy, condiviso da chi ha lo stesso risultato.
         let texture_paths = instance::texture_paths(&compiled, &overrides);
@@ -722,7 +795,7 @@ impl Resolver<'_> {
         // loro hanno un materiale loro.
         let owner = (!source.parameters.is_empty() || !source.textures.is_empty()).then_some(entity);
         let unlit = compiled.settings.shading == ShadingModel::Unlit || (self.state.preview_unlit && path.starts_with(super::preview::PREVIEW_PREFIX));
-        let material_key = format!("{path}|{owner:?}|{unlit}|{:?}|{:x}|{:?}|{texture_paths:?}", key.1, compiled.hash, compiled.settings);
+        let material_key = format!("{path}|{owner:?}|{unlit}|{:?}|{:x}|{:?}|{texture_paths:?}", statics, compiled.hash, compiled.settings);
         let generation = self.state.generation;
         let params = GraphParams { v: values.map(Vec4::from_array) };
         let existing = self.state.materials.get_mut(&material_key).map(|(material, used)| {

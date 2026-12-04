@@ -165,6 +165,23 @@ pub fn import(
         }
     }
 
+    // 1c. E quelle dei layer dei terreni.
+    for record in db.assets.values().filter(|r| r.kind == AssetKind::Terrain) {
+        let text = std::fs::read_to_string(content.join(&record.path)).unwrap_or_default();
+        match oxide_protocol::terrain::TerrainDef::from_ron(&text) {
+            Ok(def) => {
+                for layer in &def.layers {
+                    for (path, role) in [(&layer.albedo, TextureRole::Color), (&layer.normal, TextureRole::Normal), (&layer.surface, TextureRole::Linear)] {
+                        if let Some(texture) = db.by_path(path) {
+                            roles.entry(texture.guid).or_insert(role);
+                        }
+                    }
+                }
+            }
+            Err(error) => report.warnings.push(format!("{}: {error}", record.path)),
+        }
+    }
+
     // 2. Texture, in parallelo.
     let texture_start = Instant::now();
     let jobs: Vec<(&AssetRecord, TextureJob)> = db
@@ -288,10 +305,21 @@ pub fn import(
                 | AssetKind::Locale
                 | AssetKind::Font
                 | AssetKind::AnimGraph
+                | AssetKind::Terrain
         )
     }) {
         let entry = copy_blob(&content, &imported, record, options.force, &mut report)?;
         manifest.entries.insert(record.path.clone(), entry);
+        // I dati di un terreno: stesso asset, un altro file.
+        if let Some(path) = oxide_project::companion(&record.path).filter(|path| content.join(path).is_file()) {
+            let bytes = std::fs::read(content.join(&path))?;
+            let blob = format!("{}.{}", &blake3::hash(&bytes).to_hex()[..32], "oxterraindata");
+            let out = imported.join(&blob);
+            if options.force || !out.is_file() {
+                write_atomic(&out, &bytes)?;
+            }
+            manifest.entries.insert(path, ManifestEntry { source: record.guid, blob, size: bytes.len() as u64 });
+        }
     }
 
     report.output_bytes = manifest.entries.values().map(|e| e.size).sum();

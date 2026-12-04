@@ -129,7 +129,7 @@ pub fn draw(
     camera: Query<&GlobalTransform, With<EditorCamera>>,
     mut gizmos: Gizmos<EditorGizmos>,
 ) {
-    if state.viewing_game() || !state.show.gizmos {
+    if state.viewing_game() || state.brush_active || !state.show.gizmos {
         return;
     }
     let (Some(entity), Ok(camera)) = (state.primary(), camera.single()) else {
@@ -199,7 +199,7 @@ pub fn interact(
     mut transforms: Query<(&mut Transform, &GlobalTransform)>,
     parents: Query<&ChildOf>,
 ) {
-    if state.viewing_game() || !state.show.gizmos {
+    if state.viewing_game() || state.brush_active || !state.show.gizmos {
         drag.active = None;
         drag.hovered = None;
         return;

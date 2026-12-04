@@ -17,15 +17,13 @@ pub struct Picker<'w, 's> {
 }
 
 impl Picker<'_, '_> {
-    /// `physical` è in pixel fisici dall'angolo del viewport, come lo manda l'editor.
-    pub fn pick(&mut self, physical: Vec2) -> Option<Entity> {
-        let scale = self.window.single().map(Window::scale_factor).unwrap_or(1.0);
-        self.pick_logical(physical / scale)
+    pub fn ray(&self, logical: Vec2) -> Option<Ray3d> {
+        let (camera, camera_transform) = self.camera.single().ok()?;
+        camera.viewport_to_world(camera_transform, logical).ok()
     }
 
-    pub fn pick_logical(&mut self, logical: Vec2) -> Option<Entity> {
-        let (camera, camera_transform) = self.camera.single().ok()?;
-        let ray = camera.viewport_to_world(camera_transform, logical).ok()?;
+    /// L'entità colpita e la sua distanza.
+    fn cast(&mut self, ray: Ray3d) -> Option<(Entity, f32)> {
         let editor_only = &self.editor_only;
         let parents = &self.parents;
         // Un'entità dell'editor, o figlia di una, non si seleziona.
@@ -36,10 +34,39 @@ impl Picker<'_, '_> {
         let settings = MeshRayCastSettings::default()
             .with_visibility(RayCastVisibility::VisibleInView)
             .with_filter(&filter);
-        let hit = self.ray_cast.cast_ray(ray, &settings).first().map(|(entity, _)| *entity)?;
+        let (hit, distance) = self.ray_cast.cast_ray(ray, &settings).first().map(|(entity, hit)| (*entity, hit.distance))?;
         // Un pezzo di un asset (una mesh di un glTF): si seleziona l'istanza intera.
-        Some(self.parts.get(hit).map(|part| part.instance).unwrap_or(hit))
+        Some((self.parts.get(hit).map(|part| part.instance).unwrap_or(hit), distance))
     }
+}
+
+/// Raggi contro superfici che non sono mesh (il terreno): l'entità e la distanza.
+#[derive(Resource, Default, Clone)]
+pub struct SurfaceRaycasts(pub Vec<fn(&World, Ray3d) -> Option<(Entity, f32)>>);
+
+impl SurfaceRaycasts {
+    /// La superficie più vicina lungo il raggio.
+    pub fn cast(world: &World, ray: Ray3d) -> Option<(Entity, f32)> {
+        let casts = world.get_resource::<Self>()?;
+        casts.0.iter().filter_map(|cast| cast(world, ray)).min_by(|a, b| a.1.total_cmp(&b.1))
+    }
+}
+
+/// L'entità sotto un punto del viewport, in pixel logici.
+pub fn pick(world: &mut World, logical: Vec2) -> Option<Entity> {
+    let (ray, mesh) = world.run_system_cached_with(pick_mesh, logical).ok()??;
+    let surface = SurfaceRaycasts::cast(world, ray);
+    match (mesh, surface) {
+        (Some(mesh), Some(surface)) if surface.1 < mesh.1 => Some(surface.0),
+        (mesh, surface) => mesh.or(surface).map(|hit| hit.0),
+    }
+}
+
+type MeshHit = Option<(Entity, f32)>;
+
+fn pick_mesh(In(logical): In<Vec2>, mut picker: Picker) -> Option<(Ray3d, MeshHit)> {
+    let ray = picker.ray(logical)?;
+    Some((ray, picker.cast(ray)))
 }
 
 /// Click sinistro nel viewport (che non sia sul gizmo né a camera in volo):
@@ -48,22 +75,25 @@ pub fn click_to_select(
     input: Res<super::play_view::EditorInput>,
     window: Query<&Window, With<PrimaryWindow>>,
     drag: Res<GizmoDrag>,
-    mut state: ResMut<EditorState>,
-    mut picker: Picker,
+    state: Res<EditorState>,
+    mut commands: Commands,
 ) {
     let (buttons, keys) = (&input.buttons, &input.keys);
-    if state.viewing_game() || !buttons.just_pressed(MouseButton::Left) || buttons.pressed(MouseButton::Right) || drag.is_active() {
+    if state.viewing_game() || state.brush_active || !buttons.just_pressed(MouseButton::Left) || buttons.pressed(MouseButton::Right) || drag.is_active() {
         return;
     }
     let Some(cursor) = window.single().ok().and_then(Window::cursor_position) else {
         return;
     };
-    let hit = picker.pick_logical(cursor);
     // Ctrl+click aggiunge o toglie dalla selezione, come in Unreal.
     let additive = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
-    match (hit, additive) {
-        (Some(entity), true) => state.toggle(entity),
-        (None, true) => {}
-        (hit, false) => state.select(hit.into_iter().collect()),
-    }
+    commands.queue(move |world: &mut World| {
+        let hit = pick(world, cursor);
+        let mut state = world.resource_mut::<EditorState>();
+        match (hit, additive) {
+            (Some(entity), true) => state.toggle(entity),
+            (None, true) => {}
+            (hit, false) => state.select(hit.into_iter().collect()),
+        }
+    });
 }

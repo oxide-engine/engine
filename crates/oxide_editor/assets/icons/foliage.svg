@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>foliage</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M10 34 C13 16 34 10 58 6 C60 34 50 54 28 54 C24.304 54 21.166 53.303 18.586 52.094 C26.677 38.819 34.349 30.121 47 20 L46 18 C31.964 27.358 22.792 35.499 14.692 46.692 L17 49 C13 54 11 58 9 62 L4 60 C7.486 54.771 10.212 51.062 12.841 47.547 L12.841 47.547 C9.965 43.821 9.018 38.91 10 34 Z" fill="#ffffff"/>
+  </g>
+</svg>

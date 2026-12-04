@@ -105,7 +105,12 @@ pub fn grid(lod: usize) -> (Vec<[f32; 2]>, Vec<u16>) {
 /// `neighbors`: livelli dei vicini a -X, +X, -Z, +Z.
 pub fn snap(mut p: UVec2, lod: u8, neighbors: [u8; 4]) -> UVec2 {
     let end = CHUNK_QUADS;
-    let along = |v: u32, n: u8| if n > lod { v >> n << n } else { v };
+    // Verso l'angolo più vicino: così negli angoli i triangoli non si rovesciano.
+    let along = |v: u32, n: u8| match n > lod {
+        true if v > end / 2 => v.next_multiple_of(1 << n),
+        true => v >> n << n,
+        false => v,
+    };
     let from = p;
     if from.x == 0 {
         p.y = along(p.y, neighbors[0]);

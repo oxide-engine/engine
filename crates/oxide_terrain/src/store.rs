@@ -126,6 +126,23 @@ pub struct TerrainState {
     pub(crate) generation: u64,
     /// File scritti da noi: quando il reimport li ricarica non c'è niente di nuovo.
     own_saves: HashSet<u64>,
+    /// Cambiato dall'ultima copia di recupero.
+    uncopied: bool,
+}
+
+/// Un terreno com'era a un certo momento, da rimettere con [`TerrainState::restore`].
+pub struct Saved {
+    path: String,
+    epoch: u64,
+    content: Content,
+    position: usize,
+    unsaved: bool,
+}
+
+impl Saved {
+    pub fn path(&self) -> &str {
+        &self.path
+    }
 }
 
 impl TerrainState {
@@ -141,6 +158,7 @@ impl TerrainState {
             current: Dirty::default(),
             generation,
             own_saves: HashSet::default(),
+            uncopied: true,
         }
     }
 
@@ -162,6 +180,42 @@ impl TerrainState {
 
     pub fn unsaved(&self) -> bool {
         self.unsaved
+    }
+
+    /// La vita di questi dati: una modifica di prima di una ricarica non si
+    /// può più annullare.
+    pub fn epoch(&self) -> u64 {
+        self.generation >> 32
+    }
+
+    /// `true` se è cambiato dall'ultima volta che lo si è chiesto.
+    pub fn take_changed_since_copy(&mut self) -> bool {
+        std::mem::take(&mut self.uncopied)
+    }
+
+    pub fn remember(&self) -> Saved {
+        Saved {
+            path: self.path.clone(),
+            epoch: self.epoch(),
+            content: self.content.clone(),
+            position: self.journal.position(),
+            unsaved: self.unsaved,
+        }
+    }
+
+    /// Rimette il terreno com'era, qualunque cosa sia successa nel frattempo.
+    pub fn restore(&mut self, saved: Saved) {
+        if saved.epoch != self.epoch() {
+            return;
+        }
+        self.seek(saved.position);
+        self.unsaved = saved.unsaved;
+        if Arc::ptr_eq(&self.content.data, &saved.content.data) && self.content.def == saved.content.def {
+            return;
+        }
+        let (def, size) = (self.content.def.clone(), self.content.data.size);
+        self.content = saved.content;
+        self.after_change(&def, size, Dirty::all(size));
     }
 
     /// Modifica i dati dal vivo (una pennellata in corso). La modifica entra
@@ -237,6 +291,7 @@ impl TerrainState {
         if dirty.is_empty() {
             return;
         }
+        self.uncopied = true;
         self.pending.merge(dirty);
         let Some(rect) = dirty.heights else { return };
         let (data, scale, chunks) = (&*self.content.data, &self.scale, self.content.data.chunks());
@@ -305,6 +360,24 @@ impl Terrains {
         self.loaded.get_mut(&normalize(path))
     }
 
+    /// Dimentica tutto: i terreni della scena si rileggono dai file.
+    pub fn clear(&mut self) {
+        self.loaded.clear();
+        self.handles.clear();
+        self.failed.clear();
+    }
+
+    /// La prima cambia a ogni avvio: le modifiche di un gioco già chiuso non si
+    /// scambiano per quelle di adesso.
+    fn next_generation(&mut self) -> u64 {
+        if self.generation == 0 {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |t| t.as_secs());
+            self.generation = (now & 0xf_ffff) << 32;
+        }
+        self.generation += 1 << 32;
+        self.generation
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = &TerrainState> {
         self.loaded.values()
     }
@@ -324,8 +397,8 @@ impl Terrains {
         let path = normalize(path);
         let data = data.filter(|d| d.size == UVec2::from(def.size())).unwrap_or_else(|| TerrainData::flat(&def));
         let infos = Arc::new(all_infos(&data, &Scale::new(&def)));
-        self.generation += 1 << 32;
-        let mut state = TerrainState::new(path.clone(), TerrainAsset { content: Content { def, data: Arc::new(data) }, infos, hash: 0 }, self.generation);
+        let generation = self.next_generation();
+        let mut state = TerrainState::new(path.clone(), TerrainAsset { content: Content { def, data: Arc::new(data) }, infos, hash: 0 }, generation);
         state.unsaved = true;
         self.failed.remove(&path);
         self.loaded.insert(path.clone(), state);
@@ -342,24 +415,21 @@ impl Terrains {
             warn!("terrain: {path} changed on disk, unsaved changes in the editor are kept");
             return;
         }
-        self.generation += 1 << 32;
+        let generation = self.next_generation();
         self.failed.remove(path);
-        self.loaded.insert(path.to_owned(), TerrainState::new(path.to_owned(), asset.clone(), self.generation));
+        self.loaded.insert(path.to_owned(), TerrainState::new(path.to_owned(), asset.clone(), generation));
     }
 }
 
 /// Carica i file dei terreni in scena e passa i dati arrivati a [`Terrains`].
 pub(crate) fn load_terrains(
     mut terrains: ResMut<Terrains>,
-    scene: Query<Ref<Terrain>>,
+    scene: Query<&Terrain>,
     server: Res<AssetServer>,
     assets: Res<Assets<TerrainAsset>>,
     mut events: MessageReader<AssetEvent<TerrainAsset>>,
 ) {
     for terrain in &scene {
-        if !terrain.is_changed() {
-            continue;
-        }
         let path = normalize(&terrain.asset);
         if !path.is_empty() && !terrains.loaded.contains_key(&path) && !terrains.handles.contains_key(&path) {
             let handle = server.load(path.clone());
@@ -375,7 +445,7 @@ pub(crate) fn load_terrains(
         .collect();
     let paths: Vec<(String, AssetId<TerrainAsset>)> = terrains.handles.iter().map(|(p, h)| (p.clone(), h.id())).collect();
     for (path, id) in paths {
-        if arrived.contains(&id)
+        if (arrived.contains(&id) || !terrains.loaded.contains_key(&path))
             && let Some(asset) = assets.get(id)
         {
             terrains.receive(&path, asset);

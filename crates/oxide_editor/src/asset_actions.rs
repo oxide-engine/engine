@@ -189,6 +189,11 @@ pub fn open_asset(path: &str, cx: &mut App) {
         crate::panels::asset_document::open_scene_in_level(path, cx);
         return;
     }
+    // Un terreno si modifica nel livello.
+    if AssetKind::from_path(path) == Some(AssetKind::Terrain) {
+        Workspace::global(cx).update(cx, |workspace, cx| workspace.show_panel(crate::panels::PanelKind::Landscape, cx));
+        return;
+    }
     // Fuori dall'evento: il documento si crea nella finestra principale, che
     // potrebbe essere quella in aggiornamento.
     let (path, workspace) = (path.to_owned(), Workspace::global(cx));
@@ -207,6 +212,9 @@ pub fn duplicate(path: &str, cx: &mut App) -> Result<String> {
     let name = material::unique_name(&dir, stem, extension);
     let copy = dir.join(&name);
     std::fs::copy(&source, &copy)?;
+    if let Some((from, to)) = companions(&source, &copy) {
+        std::fs::copy(from, to)?;
+    }
     // Un asset diverso, quindi un altro identificatore.
     let sidecar = AssetMeta::sidecar_path(&source);
     if sidecar.is_file() {
@@ -220,6 +228,13 @@ pub fn duplicate(path: &str, cx: &mut App) -> Result<String> {
         state.import_all(trf("New {path}", &[("path", &path)]), cx);
     });
     Ok(path)
+}
+
+/// I dati che accompagnano un asset, dove sono e dove andrebbero con l'altro nome.
+fn companions(from: &Path, to: &Path) -> Option<(PathBuf, PathBuf)> {
+    let data = |path: &Path| oxide_project::companion(&path.to_string_lossy()).map(PathBuf::from);
+    let (from, to) = (data(from)?, data(to)?);
+    from.is_file().then_some((from, to))
 }
 
 /// Un'istanza accanto al suo materiale, con il nome del materiale.
@@ -256,7 +271,7 @@ pub fn users(project: &OpenProject, path: &str) -> Vec<String> {
 /// no: usano nomi relativi, e li conosce il database.
 fn is_text(kind: AssetKind) -> bool {
     use AssetKind::*;
-    matches!(kind, Scene | Material | MaterialInstance | MaterialFunction | Effect | Ui | UiTheme | Locale | AnimGraph | AudioMixer)
+    matches!(kind, Scene | Material | MaterialInstance | MaterialFunction | Effect | Ui | UiTheme | Locale | AnimGraph | AudioMixer | Terrain)
 }
 
 /// `"percorso"` o `"percorso#parte"` fra virgolette.
@@ -313,7 +328,8 @@ pub fn delete(path: &str, cx: &mut App) -> Result<()> {
     // Prima la scheda: il suo testo non deve poter riscrivere il file.
     crate::panels::asset_document::discard_draft(path);
     Workspace::global(cx).update(cx, |workspace, cx| workspace.close_asset_document(path, cx));
-    let files: Vec<PathBuf> = [source, sidecar].into_iter().filter(|file| file.exists()).collect();
+    let data = oxide_project::companion(&source.to_string_lossy()).map(PathBuf::from);
+    let files: Vec<PathBuf> = [source, sidecar].into_iter().chain(data).filter(|file| file.exists()).collect();
     let path = path.to_owned();
     // Fuori dal thread dell'interfaccia: con un disco occupato il Cestino può
     // metterci parecchio, e l'editor resterebbe fermo.
@@ -365,6 +381,9 @@ pub fn rename(path: &str, name: &str, cx: &mut App) -> Result<String> {
     }
     Workspace::global(cx).update(cx, |workspace, cx| workspace.close_asset_document(path, cx));
     std::fs::rename(&from, &to)?;
+    if let Some((from, to)) = companions(&from, &to) {
+        std::fs::rename(from, to)?;
+    }
     let sidecar = AssetMeta::sidecar_path(&from);
     if sidecar.is_file() {
         std::fs::rename(&sidecar, AssetMeta::sidecar_path(&to))?;

@@ -8,6 +8,7 @@
 
 pub mod brush;
 pub mod data;
+pub mod foliage;
 pub mod heightmap;
 pub mod journal;
 pub mod lod;

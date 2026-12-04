@@ -16,6 +16,8 @@ mod readback;
 #[cfg(feature = "bevy")]
 mod asset;
 #[cfg(feature = "bevy")]
+mod bulk;
+#[cfg(feature = "bevy")]
 mod material;
 #[cfg(feature = "bevy")]
 mod plugin;
@@ -28,6 +30,8 @@ pub use streaming::StreamingStats;
 
 #[cfg(feature = "bevy")]
 pub use asset::{FacetAsset, FacetLoader, FacetMesh3d, FacetPageReader, FacetPageSource, FacetSources, PageData};
+#[cfg(feature = "bevy")]
+pub use bulk::{BulkInstance, FacetInstances};
 #[cfg(feature = "bevy")]
 pub use plugin::{FacetDebugView, FacetPlugin, FacetStats, FacetSupport};
 #[cfg(feature = "bevy")]

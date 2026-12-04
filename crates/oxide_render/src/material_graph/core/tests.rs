@@ -398,6 +398,45 @@ fn every_node_generates_valid_wgsl() {
     assert!(checked > 100, "uscite provate: {checked}");
 }
 
+/// Due materiali nello stesso modulo, come layer del terreno.
+#[test]
+fn materials_can_be_layers_of_one_shader() {
+    let mut module = super::codegen::layer_types().to_owned();
+    module.push_str("@group(3) @binding(0) var<uniform> all: array<OxParams, 8>;
+");
+    module.push_str("@group(3) @binding(1) var shared_texture: texture_2d<f32>;
+@group(3) @binding(2) var oxmat_sampler_repeat: sampler;
+");
+    module.push_str("@group(3) @binding(3) var oxmat_sampler_clamp: sampler;
+");
+    let options = CompileOptions { live_values: true, ..Default::default() };
+    let mut calls = String::new();
+    let mut layers = 0;
+    for def in nodes::all() {
+        if matches!(def.kind, nodes::MATERIAL_OUTPUT | nodes::FUNCTION_INPUT | nodes::FUNCTION_OUTPUT | nodes::FUNCTION_CALL) || layers == 8 {
+            continue;
+        }
+        let (mut graph, node) = graph_with(def.kind);
+        let Some(output) = def.outputs.iter().find(|o| matches!(o.kind, PinKind::Fixed(PinType::Vec3 | PinType::Float | PinType::Color))) else { continue };
+        let out = output_id(&graph);
+        graph.link(node, &output.name, out, "base_color");
+        let Ok(compiled) = compile(&graph, &NoFunctions, &options) else { continue };
+        let textures = vec!["shared_texture".to_owned(); compiled.textures.len()];
+        module.push_str(&compiled.layer_wgsl(&format!("l{layers}_"), &format!("all[{layers}]"), &textures));
+        calls.push_str(&format!("    c += l{layers}_oxmat_surface(in).base_color;
+"));
+        layers += 1;
+    }
+    assert_eq!(layers, 8);
+    module.push_str(&format!("@fragment fn main() -> @location(0) vec4<f32> {{
+    var in: OxIn;
+    var c = vec3<f32>(0.0);
+{calls}    return vec4<f32>(c, 1.0);
+}}
+"));
+    naga_check(&module);
+}
+
 #[test]
 fn every_vertex_capable_node_works_in_world_position_offset() {
     for def in nodes::all() {

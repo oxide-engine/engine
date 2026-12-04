@@ -18,6 +18,7 @@ use crate::viewport::ViewportSync;
 use anyhow::{Context as _, Result};
 use gpui::{App, AppContext as _, Context, Entity, Global, SharedString};
 use oxide_protocol::editing::{EntityKind, SerializedEntities, Snap, SpawnEntities, Stats, ViewMode, ViewQuality};
+use oxide_protocol::terrain;
 use oxide_protocol::{EditorPoll, GizmoMode, PROTOCOL_VERSION, TransformData};
 use std::collections::HashMap;
 use serde_json::{Value, json};
@@ -743,6 +744,10 @@ impl Session {
                 commands: edits,
             }),
         }
+        for edit in poll.terrain_edits {
+            self.undo.record(Command::Terrain(edit));
+            changed = true;
+        }
         if self.world_revision != Some(poll.world_revision) {
             self.world_revision = Some(poll.world_revision);
             self.refresh_entities(cx);
@@ -868,7 +873,7 @@ impl Session {
                     Err(err) => {
                         this.log.editor(Level::Error, format!("{}: {err:#}", tr(what)));
                         // Gli altri si vedono da sé: il comando non ha avuto effetto.
-                        if matches!(what, "Saving the scene" | "Loading the scene" | "New Scene" | "New scene" | "Save Effect" | "Place Asset" | "Assign Material" | "Play") {
+                        if matches!(what, "Saving the scene" | "Loading the scene" | "New Scene" | "New scene" | "Save Effect" | "Place Asset" | "Assign Material" | "Play" | "Add Terrain" | "Import Heightmap") {
                             Toast::error(trf("{what} failed", &[("what", &tr(what))])).text(format!("{err:#}")).show_log().show(cx);
                         }
                         cx.notify();
@@ -1376,6 +1381,10 @@ impl Session {
                 });
                 this.refresh_entities(cx);
                 this.set_selection(vec![id], cx);
+                // Un terreno si crea per modellarlo.
+                if kind == EntityKind::Terrain {
+                    crate::workspace::Workspace::global(cx).update(cx, |workspace, cx| workspace.show_panel(crate::panels::PanelKind::Landscape, cx));
+                }
             },
         );
     }
@@ -1682,6 +1691,39 @@ impl Session {
         .detach();
     }
 
+    /// Un terreno nuovo nel livello.
+    pub fn create_terrain(&mut self, request: terrain::CreateTerrain, cx: &mut Context<Self>) {
+        self.run_brp(
+            "Add Terrain",
+            cx,
+            move |client| client.create_terrain(&request),
+            |this, (id, group), cx| {
+                this.undo.record(Command::Spawned { label: tr("Add Terrain").to_string(), group: Group { data: group.data, roots: group.roots }, created: vec![id] });
+                this.refresh_entities(cx);
+                this.set_selection(vec![id], cx);
+            },
+        );
+    }
+
+    pub fn import_heightmap(&mut self, request: terrain::ImportHeightmap, cx: &mut Context<Self>) {
+        self.run_brp(
+            "Import Heightmap",
+            cx,
+            move |client| client.edit_terrain(terrain::methods::IMPORT, serde_json::to_value(request)?),
+            |this, edit, cx| {
+                if let Some(edit) = edit {
+                    this.record_terrain(edit, cx);
+                }
+            },
+        );
+    }
+
+    /// Una modifica del terreno già fatta dal gioco entra nella storia.
+    pub fn record_terrain(&mut self, edit: terrain::TerrainEdit, cx: &mut Context<Self>) {
+        self.undo.record(Command::Terrain(edit));
+        cx.notify();
+    }
+
     // ---- Annulla / ripeti ---------------------------------------------------
 
     pub fn undo(&mut self, cx: &mut Context<Self>) {
@@ -1735,7 +1777,12 @@ impl Session {
                     }
                     Err(err) => {
                         this.log.editor(Level::Error, trf("Undo/Redo failed: {error}", &[("error", &format!("{err:#}"))]));
-                        this.undo.abort(command, undo);
+                        // Il terreno è stato ricaricato: la sua storia di prima non c'è
+                        // più, e tenerla fermerebbe quella di tutto il resto.
+                        match command {
+                            Command::Terrain(_) => this.undo.unlock(),
+                            command => this.undo.abort(command, undo),
+                        }
                     }
                 }
                 this.refresh_entities(cx);
@@ -1795,6 +1842,11 @@ fn execute(client: &BrpClient, command: &mut Command, undo: bool, remap: &mut Ha
                 alive.clear();
             }
             Ok(())
+        }
+        Command::Terrain(edit) => {
+            let position = if undo { edit.before } else { edit.after };
+            let seek = terrain::SeekTerrain { asset: edit.asset.clone(), epoch: edit.epoch, position };
+            client.call(terrain::methods::SEEK, Some(serde_json::to_value(seek)?)).map(|_| ())
         }
         Command::Reparent { entities, before, after, .. } => {
             if undo {

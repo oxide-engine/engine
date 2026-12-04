@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>terrain-smooth</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M22 22 L32 6 L42 18 L38 22 L32 14 L22 30 L14 18 L8 29 L4 26 L14 10 Z M2 44 C20 44 24 30 38 30 C50 30 54 44 62 44 L62 60 L2 60 Z" fill="#ffffff"/>
+  </g>
+</svg>

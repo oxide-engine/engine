@@ -14,6 +14,7 @@
 use bevy::diagnostic::{DiagnosticsStore, EntityCountDiagnosticsPlugin, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
 use bevy::remote::{BrpResult, RemotePlugin};
+use bevy::window::PrimaryWindow;
 use oxide_protocol::editing::{ShowFlags, Snap, Stats, ViewMode, ViewQuality, methods as editing_methods};
 use oxide_protocol::{EditorPoll, GizmoMode, PickRequest, PickResult, Selection, Simulation, TransformData, TransformEdit, methods};
 use serde_json::Value;
@@ -28,7 +29,8 @@ mod view;
 
 pub use camera::EditorCamera;
 pub use gizmo::EditorGizmos;
-pub use play_view::ViewportOverlay;
+pub use play_view::{EditorInput, ViewportOverlay};
+pub use picking::SurfaceRaycasts;
 
 /// Entità dell'editor (camera, aiuti visivi): l'outliner non le mostra e le
 /// scene non le salvano.
@@ -74,6 +76,10 @@ pub struct EditorState {
     /// Dov'era la camera dell'editor prima di staccarsi: ci torna allo Stop.
     pub camera_before_eject: Option<Transform>,
     pub show: ShowFlags,
+    /// Un pennello usa il tasto sinistro: gizmo e selezione col click tacciono.
+    pub brush_active: bool,
+    /// Pennellate sul terreno che l'editor non ha ancora letto.
+    pub terrain_edits: Vec<oxide_protocol::terrain::TerrainEdit>,
     /// Scorciatoie premute nel viewport che l'editor non ha ancora letto.
     pub keystrokes: Vec<String>,
 }
@@ -126,6 +132,7 @@ impl Plugin for EditorToolsPlugin {
             app.add_plugins(EntityCountDiagnosticsPlugin::default());
         }
         app.init_resource::<EditorState>()
+            .init_resource::<SurfaceRaycasts>()
             .add_plugins((gizmo::plugin, view::plugin, play_view::plugin, ready::plugin))
             .add_systems(Startup, pause_simulation)
             .add_systems(PostStartup, camera::spawn_editor_camera)
@@ -202,14 +209,15 @@ fn to_json(value: impl serde::Serialize) -> BrpResult {
     serde_json::to_value(value).map_err(|err| crate::internal_error(err.to_string()))
 }
 
-fn pick(
-    In(params): In<Option<Value>>,
-    state: Option<ResMut<EditorState>>,
-    mut picker: picking::Picker,
-) -> BrpResult {
+fn pick(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let request: PickRequest = crate::parse_params(params)?;
-    let mut state = editor_state(state)?;
-    let hit = picker.pick(Vec2::new(request.x, request.y));
+    if !world.contains_resource::<EditorState>() {
+        return Err(crate::internal_error("editor tools are not active"));
+    }
+    let physical = Vec2::new(request.x, request.y);
+    let scale = world.query_filtered::<&Window, With<PrimaryWindow>>().single(world).map(Window::scale_factor).unwrap_or(1.0);
+    let hit = picking::pick(world, physical / scale);
+    let mut state = world.resource_mut::<EditorState>();
     state.select(hit.into_iter().collect());
     to_json(PickResult {
         entity: hit.map(Entity::to_bits),
@@ -265,6 +273,7 @@ fn poll(
             rotation: place.rotation.to_array(),
         }),
         camera_speed: camera.as_mut().and_then(|(_, camera)| camera.take_changed_speed()),
+        terrain_edits: std::mem::take(&mut state.terrain_edits),
         ready: ready.is_none_or(|ready| ready.get()),
     };
     to_json(reply)

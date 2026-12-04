@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>terrain-flatten</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M20 9 C20 7.343 21.343 6 23 6 L41 6 C42.657 6 44 7.343 44 9 L44 10 C44 11.657 42.657 13 41 13 L36 13 L36 28 L51 28 C52.657 28 54 29.343 54 31 L54 32 C54 33.657 52.657 35 51 35 L13 35 C11.343 35 10 33.657 10 32 L10 31 C10 29.343 11.343 28 13 28 L28 28 L28 13 L23 13 C21.343 13 20 11.657 20 10 Z M4 43 C4 41.343 5.343 40 7 40 L57 40 C58.657 40 60 41.343 60 43 L60 55 C60 56.657 58.657 58 57 58 L7 58 C5.343 58 4 56.657 4 55 Z" fill="#ffffff"/>
+  </g>
+</svg>

@@ -22,7 +22,7 @@ use bevy::remote::BrpResult;
 use bevy::window::PrimaryWindow;
 use bevy::world_serialization::{WorldAssetRoot, WorldInstanceReady};
 use oxide_protocol::editing::{EntityId, ReloadAssets, ReloadedAssets, SpawnAsset, methods};
-use oxide_remote::editor::{EditorCamera, EditorState};
+use oxide_remote::editor::{EditorCamera, EditorState, SurfaceRaycasts};
 use oxide_remote::{AssetPart, EditorOnly, OxideRemotePlugin, internal_error, invalid_params, parse_params};
 use serde_json::Value;
 
@@ -138,9 +138,16 @@ pub fn spawn(world: &mut World, request: &SpawnAsset) -> Result<Entity, String> 
     }
     let position = match (request.position, request.viewport) {
         (Some(position), _) => Vec3::from_array(position),
-        (None, viewport) => world
-            .run_system_cached_with(drop_point, viewport.map(Vec2::from_array))
-            .map_err(|err| err.to_string())?,
+        (None, viewport) => {
+            let (point, ray) = world
+                .run_system_cached_with(drop_point, viewport.map(Vec2::from_array))
+                .map_err(|err| err.to_string())?;
+            // Il terreno non è una mesh da colpire: si chiede a lui.
+            match ray.and_then(|(ray, limit)| Some((ray, SurfaceRaycasts::cast(world, ray)?.1, limit))) {
+                Some((ray, distance, limit)) if distance < limit => ray.get_point(distance),
+                _ => point,
+            }
+        }
     };
     let snap = world.get_resource::<EditorState>().and_then(|state| state.snap.translate);
     let position = match snap {
@@ -184,24 +191,25 @@ pub fn spawn(world: &mut World, request: &SpawnAsset) -> Result<Entity, String> 
     Ok(entity)
 }
 
-/// Il punto del mondo sotto `viewport` (0..1 nella finestra del gioco).
+/// Il punto del mondo sotto `viewport` (0..1 nella finestra del gioco), con il
+/// raggio e la distanza a cui ha toccato una mesh.
 fn drop_point(
     In(viewport): In<Option<Vec2>>,
     mut ray_cast: MeshRayCast,
     camera: Query<(&Camera, &GlobalTransform), With<EditorCamera>>,
     window: Query<&Window, With<PrimaryWindow>>,
     editor_only: Query<(), With<EditorOnly>>,
-) -> Vec3 {
+) -> (Vec3, Option<(Ray3d, f32)>) {
     let Ok((camera, camera_transform)) = camera.single() else {
-        return Vec3::ZERO;
+        return (Vec3::ZERO, None);
     };
     let in_front = camera_transform.translation() + camera_transform.forward().as_vec3() * FALLBACK_DISTANCE;
     let (Some(viewport), Ok(window)) = (viewport, window.single()) else {
-        return in_front;
+        return (in_front, None);
     };
     let logical = Vec2::new(viewport.x * window.width(), viewport.y * window.height());
     let Ok(ray) = camera.viewport_to_world(camera_transform, logical) else {
-        return in_front;
+        return (in_front, None);
     };
     // I gizmo e gli aiuti dell'editor non contano.
     let filter = |entity: Entity| editor_only.get(entity).is_err();
@@ -209,16 +217,16 @@ fn drop_point(
         .with_visibility(RayCastVisibility::VisibleInView)
         .with_filter(&filter);
     if let Some((_, hit)) = ray_cast.cast_ray(ray, &settings).first() {
-        return hit.point;
+        return (hit.point, Some((ray, hit.distance)));
     }
     // Niente sotto il cursore: il piano a quota 0, se il raggio scende.
     if ray.direction.y < -1e-4 {
         let distance = -ray.origin.y / ray.direction.y;
         if distance > 0.0 && distance < 500.0 {
-            return ray.origin + ray.direction.as_vec3() * distance;
+            return (ray.get_point(distance), Some((ray, f32::INFINITY)));
         }
     }
-    ray.origin + ray.direction.as_vec3() * FALLBACK_DISTANCE
+    (ray.get_point(FALLBACK_DISTANCE), Some((ray, f32::INFINITY)))
 }
 
 fn file_stem(path: &str) -> String {
@@ -242,7 +250,11 @@ fn reload_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult 
         for path in request.paths.iter().filter(|path| is_instantiable(path)) {
             let users: Vec<Entity> =
                 instances.iter(world).filter(|(_, instance)| instance.path == *path).map(|(entity, _)| entity).collect();
-            if users.is_empty() {
+            #[cfg(feature = "terrain")]
+            let plants = world.get_resource_mut::<oxide_terrain::foliage::Foliage>().is_some_and(|mut foliage| foliage.reload(path));
+            #[cfg(not(feature = "terrain"))]
+            let plants = false;
+            if users.is_empty() && !plants {
                 continue;
             }
             assets.bump(path);

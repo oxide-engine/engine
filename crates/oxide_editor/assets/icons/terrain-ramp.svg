@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>terrain-ramp</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M42 10 C42 6.686 44.686 4 48 4 C51.314 4 54 6.686 54 10 C54 13.314 51.314 16 48 16 C46.676 16 45.453 15.571 44.46 14.845 L15.799 34.456 C15.93 34.948 16 35.466 16 36 C16 39.314 13.314 42 10 42 C6.686 42 4 39.314 4 36 C4 32.686 6.686 30 10 30 C11.324 30 12.547 30.429 13.54 31.155 L42.201 11.544 C42.07 11.052 42 10.534 42 10 Z M14 50 L48 24 L62 24 L62 58 L2 58 L2 50 Z" fill="#ffffff"/>
+  </g>
+</svg>

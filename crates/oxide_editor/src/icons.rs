@@ -97,6 +97,16 @@ const ICONS: &[(&str, &[u8])] = &[
     ("language", include_bytes!("../assets/icons/language.svg")),
     ("keyboard", include_bytes!("../assets/icons/keyboard.svg")),
     ("info", include_bytes!("../assets/icons/info.svg")),
+    // Terreno (icons-terrain.ps1).
+    ("terrain", include_bytes!("../assets/icons/terrain.svg")),
+    ("terrain-raise", include_bytes!("../assets/icons/terrain-raise.svg")),
+    ("terrain-lower", include_bytes!("../assets/icons/terrain-lower.svg")),
+    ("terrain-smooth", include_bytes!("../assets/icons/terrain-smooth.svg")),
+    ("terrain-flatten", include_bytes!("../assets/icons/terrain-flatten.svg")),
+    ("terrain-noise", include_bytes!("../assets/icons/terrain-noise.svg")),
+    ("terrain-ramp", include_bytes!("../assets/icons/terrain-ramp.svg")),
+    ("terrain-paint", include_bytes!("../assets/icons/terrain-paint.svg")),
+    ("foliage", include_bytes!("../assets/icons/foliage.svg")),
 ];
 
 const PREFIX: &str = "icons/oxide/";
@@ -165,6 +175,7 @@ pub enum EntityIcon {
     Particles,
     /// Entità con un `Animator` (personaggio animato).
     Animated,
+    Terrain,
     /// Radice della UI di gioco.
     UiRoot,
     /// Istanza di un glTF (scena importata).
@@ -181,7 +192,7 @@ impl EntityIcon {
     /// "principali" (camera, luci, volumi, decal, mesh), poi quelli che di
     /// solito si aggiungono a un oggetto (suono, particelle): un cubo con un
     /// Audio Emitter resta un cubo, con il suono come badge accanto al nome.
-    pub const DETECTED: [EntityIcon; 14] = [
+    pub const DETECTED: [EntityIcon; 15] = [
         Self::Camera,
         Self::DirectionalLight,
         Self::PointLight,
@@ -190,6 +201,7 @@ impl EntityIcon {
         Self::FogVolume,
         Self::ReflectionProbe,
         Self::Decal,
+        Self::Terrain,
         Self::UiRoot,
         Self::Animated,
         Self::Mesh,
@@ -216,6 +228,7 @@ impl EntityIcon {
             Self::Animated => &["Animator"],
             // In Bevy 0.20 la radice di un glTF istanziato è `WorldAssetRoot`.
             Self::Scene => &["SceneRoot", "WorldAssetRoot", "ImportedScene", "AssetInstance"],
+            Self::Terrain => &["Terrain"],
             Self::UiRoot => &["UiRoot"],
             Self::Mesh => &["Mesh3d", "Shape"],
             Self::Group | Self::Empty => &[],
@@ -235,6 +248,7 @@ impl EntityIcon {
             Self::AudioEmitter => "audio",
             Self::Particles => "particles",
             Self::Animated => "animation",
+            Self::Terrain => "terrain",
             Self::UiRoot => "ui",
             Self::Scene => "scene",
             Self::Mesh => "mesh",
@@ -256,6 +270,7 @@ impl EntityIcon {
             Self::AudioEmitter => 0x9b6fd8,
             Self::Particles => 0xe0a03f,
             Self::Animated => 0x4fc3a1,
+            Self::Terrain => 0x8fb86a,
             Self::UiRoot => 0x4fc1c9,
             Self::Scene => SCENE_COLOR,
             Self::Mesh => 0x6fa8dc,
@@ -277,6 +292,7 @@ impl EntityIcon {
             Self::AudioEmitter => "Audio Emitter",
             Self::Particles => "Particle Effect",
             Self::Animated => "Animated Character",
+            Self::Terrain => "Terrain",
             Self::UiRoot => "UI Root",
             Self::Scene => "Scene Instance",
             Self::Mesh => "Mesh",

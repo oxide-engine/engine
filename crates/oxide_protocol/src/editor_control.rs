@@ -61,7 +61,9 @@ use std::path::PathBuf;
 /// - 17: `viewport.camera_speed`, `viewport.quality`.
 /// - 18: `project.update`.
 /// - 19: `project.package_cancel`, `content.reveal`.
-pub const CONTROL_VERSION: u32 = 19;
+/// - 21: terreno e vegetazione: `terrain.*`, `foliage.*`, pannello
+///   `landscape`; `entity.create` accetta `terrain`; tipo `terrain` nel Content.
+pub const CONTROL_VERSION: u32 = 21;
 
 /// Variabile d'ambiente con cui si fissa la porta del server di controllo.
 /// Senza, l'editor sceglie una porta libera.
@@ -487,6 +489,31 @@ pub mod methods {
     /// opzioni dell'anteprima nel gioco.
     pub const UI_PREVIEW: &str = "ui.preview";
 
+    /// I terreni del livello, con layer, vegetazione e strumento attivo.
+    pub const TERRAIN_LIST: &str = "terrain.list";
+    /// Un terreno nuovo nel livello; `size` in metri per lato.
+    pub const TERRAIN_CREATE: &str = "terrain.create";
+    /// Dimensioni e quote: i campi di `TerrainDef`.
+    pub const TERRAIN_SET: &str = "terrain.set";
+    /// Cambia, aggiunge o toglie un layer: i campi di `TerrainLayer`.
+    pub const TERRAIN_LAYER: &str = "terrain.layer";
+    /// Altezze da un'immagine (PNG a 16 bit, R16, RAW).
+    pub const TERRAIN_IMPORT: &str = "terrain.import_heightmap";
+    /// Lo strumento del mouse nel viewport; `null` lo lascia.
+    pub const TERRAIN_TOOL: &str = "terrain.tool";
+    /// Una pennellata che passa per i punti (x, z del mondo).
+    pub const TERRAIN_STROKE: &str = "terrain.stroke";
+    /// Quota, normale e layer in un punto.
+    pub const TERRAIN_SAMPLE: &str = "terrain.sample";
+    /// Quote, pendenze e layer di una zona.
+    pub const TERRAIN_AREA: &str = "terrain.area";
+    /// Punti distribuiti su una zona, con filtri.
+    pub const TERRAIN_SCATTER: &str = "terrain.scatter";
+    /// Cambia, aggiunge o toglie un tipo di pianta: i campi di `FoliageType`.
+    pub const FOLIAGE_SET: &str = "foliage.set";
+    /// Dipinge o cancella piante lungo i punti.
+    pub const FOLIAGE_PAINT: &str = "foliage.paint";
+
     /// Tutti i metodi, nell'ordine in cui `editor.help` li elenca.
     pub const ALL: &[(&str, &str)] = &[
         (HELP, "{}"),
@@ -494,7 +521,7 @@ pub mod methods {
         (WINDOWS, "{}"),
         (SCREENSHOT, r#"{ "path"?: string, "window"?: "main" | <id> | <panel> }"#),
         (QUIT, "{}"),
-        (PANEL_SHOW, r#"{ "panel": "viewport" | "outliner" | "details" | "output_log" | "content_browser" | "import_settings" | "render_settings" | "lights" | "audio_mixer" | "particles" | "profiler" | "animation" }"#),
+        (PANEL_SHOW, r#"{ "panel": "viewport" | "outliner" | "details" | "output_log" | "content_browser" | "import_settings" | "render_settings" | "lights" | "audio_mixer" | "particles" | "profiler" | "animation" | "landscape" }"#),
         (PANEL_FLOAT, r#"{ "panel", "x"?: px, "y"?: px }"#),
         (PANEL_DOCK, r#"{ "panel", "window"?: "main" | <id>, "next_to"?: <panel>, "zone"?: "center" | "left" | "right" | "top" | "bottom" }"#),
         (PANEL_CLOSE, r#"{ "panel": <panel> }"#),
@@ -628,6 +655,18 @@ pub mod methods {
         (CONTENT_PROJECT_SETTINGS, r#"{ "quality"?: "ultrafast" | "veryfast" | "fast" | "basic" | "slow" | "veryslow", "max_texture_size"?: n | null, "max_point_lights"?: n | null }"#),
         (CONTENT_THUMBNAIL, r#"{ "path": <content path> }"#),
         (CONTENT_SPAWN, r#"{ "path": <glTF, sound or .oxui content path>, "x"?: 0..1, "y"?: 0..1, "position"?: [x, y, z] }"#),
+        (TERRAIN_LIST, "{}"),
+        (TERRAIN_CREATE, r#"{ "size"?: meters, "heightmap"?: <file>, "asset"?: <content path .oxterrain> }"#),
+        (TERRAIN_SET, r#"{ "terrain"?: <content path or name>, "chunks"?: [x, z], "spacing"?: m, "min_height"?: m, "max_height"?: m }"#),
+        (TERRAIN_LAYER, r#"{ "terrain"?, "layer": <name or index, new name to add>, "name"?, "material"?: <.oxmat or .oxmatinst>, "albedo"?, "normal"?, "surface"?, "color"?: [r, g, b], "roughness"?, "metallic"?, "tiling"?: m, "normal_strength"?, "triplanar"?: bool, "remove"?: true }"#),
+        (TERRAIN_IMPORT, r#"{ "terrain"?, "file": <PNG, R16 or RAW file> }"#),
+        (TERRAIN_TOOL, r#"{ "tool": "raise" | "lower" | "smooth" | "flatten" | "noise" | "ramp" | "paint" | "foliage" | null, "radius"?: m, "strength"?: 0..1, "falloff"?: 0..1, "layer"?: <name or index>, "noise_size"?: m, "foliage"?: [<plant>], "erase"?: bool }"#),
+        (TERRAIN_STROKE, r#"{ "terrain"?, "tool", "points": [[x, z]], "seconds"?: per point, ...the brush fields of terrain.tool }"#),
+        (TERRAIN_SAMPLE, r#"{ "x", "z", "y"?: for the distance } or { "entity": id }"#),
+        (TERRAIN_AREA, r#"{ "x", "z", "radius": m }"#),
+        (TERRAIN_SCATTER, r#"{ "center": [x, z], "radius": m, "spacing"?: m, "seed"?, "slope"?: [min, max] degrees, "altitude"?: [min, max], "layer"?, "layer_threshold"? }"#),
+        (FOLIAGE_SET, r#"{ "terrain"?, "name": string, "mesh"?: <glTF>, "density"?: plants per 100 m², "scale"?: [min, max], "random_yaw"?, "align"?, "offset"?, "slope"?: [min, max] degrees, "altitude"?: [min, max], "layer"?: <layer where it grows by itself>, "layer_threshold"?, "draw_distance"?: m, "cast_shadows"?, "wind"?, "remove"?: true }"#),
+        (FOLIAGE_PAINT, r#"{ "terrain"?, "points": [[x, z]], "radius"?, "strength"?, "foliage"?: [<plant>], "erase"?: bool, "seconds"? }"#),
         (UI_OPEN, r#"{ "path": <.oxui> }"#),
         (UI_NEW, r#"{ "path": <.oxui> }"#),
         (UI_TREE, r#"{ "path" }"#),

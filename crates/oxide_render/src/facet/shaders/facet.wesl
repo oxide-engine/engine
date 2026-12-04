@@ -19,9 +19,12 @@ struct Instance {
     world_from_local: mat4x4<f32>,
     local_from_world: mat4x4<f32>,
     mesh: u32,
+    /// Indice del materiale.
     _pad0: u32,
-    _pad1: u32,
-    _pad2: u32,
+    /// Distanza dalla camera oltre la quale non si disegna (0 = sempre).
+    draw_distance: f32,
+    /// Vento nei 16 bit bassi, bit 31: non proietta ombre.
+    flags: u32,
 }
 
 struct MeshInfo {
@@ -194,6 +197,30 @@ struct RasterOutput {
     @location(3) alpha: f32,
 }
 
+/// Tempo di questo frame, nell'istanza 0 (vedi `bulk.rs`).
+fn wind_time() -> f32 {
+    return instances[0].world_from_local[0].x;
+}
+
+/// Un punto della mesh nel mondo, piegato dal vento se l'istanza lo vuole. Si
+/// piega di più ciò che sta più in alto; piante vicine non vanno a tempo.
+fn place(instance: Instance, local: vec3<f32>, time: f32) -> vec3<f32> {
+    var world = (instance.world_from_local * vec4(local, 1.0)).xyz;
+    let wind = f32(instance.flags & 0xffffu) / 1024.0;
+    if wind == 0.0 {
+        return world;
+    }
+    let origin = instance.world_from_local[3].xyz;
+    let height = max(world.y - origin.y, 0.0);
+    let phase = dot(origin.xz, vec2(0.11, 0.17));
+    let gust = 0.6 + 0.4 * sin(time * 0.7 + phase);
+    let sway = sin(time * 2.1 + phase * 5.0) + 0.4 * sin(time * 4.7 + phase * 11.0 + dot(local, vec3(1.7, 0.9, 1.3)));
+    let bend = wind * 0.12 * height * height / (1.0 + height) * (gust + 0.35 * sway * gust);
+    world += vec3(0.86, 0.0, 0.5) * bend;
+    world.y -= min(bend * bend / max(2.0 * height, 0.01), height * 0.5);
+    return world;
+}
+
 @vertex
 fn raster_vertex(@builtin(instance_index) instance_index: u32, @builtin(vertex_index) vertex: u32) -> RasterOutput {
     // I cluster per il raster hardware stanno in cima alla lista, al contrario.
@@ -209,7 +236,7 @@ fn raster_vertex(@builtin(instance_index) instance_index: u32, @builtin(vertex_i
     let corner = triangle_indices(page, c, triangle)[vertex % 3u];
     let instance = instances[item.x];
     let local = decode_position(page, c, corner, meshes[instance.mesh].grid);
-    let world = instance.world_from_local * vec4(local, 1.0);
+    let world = vec4(place(instance, local, wind_time()), 1.0);
     let material = instance._pad0;
     var uv = vec2(0.0);
     var alpha = 1.0;
@@ -290,7 +317,7 @@ fn raster_software(
     let vertex_count = pages[c] & 255u;
     let triangle_count = (pages[c] >> 8u) & 255u;
     for (var v = lane; v < vertex_count; v += 128u) {
-        let world = instance.world_from_local * vec4(decode_position(page, c, v, grid), 1.0);
+        let world = vec4(place(instance, decode_position(page, c, v, grid), wind_time()), 1.0);
         let clip = view.clip_from_world * world;
         let ndc = clip.xyz / clip.w;
         screen[v] = vec3((ndc.x * 0.5 + 0.5) * view.viewport.z, (0.5 - ndc.y * 0.5) * view.viewport.w, ndc.z);
@@ -447,8 +474,8 @@ fn wireframe_color(pixel: vec2<f32>, item: vec4<u32>, packed: u32) -> vec3<f32> 
     var screen: array<vec2<f32>, 3>;
     var behind = false;
     for (var i = 0u; i < 3u; i++) {
-        let world = instance.world_from_local * vec4(decode_position(page, c, tri[i], grid), 1.0);
-        let clip = view.clip_from_world * vec4(world.xyz, 1.0);
+        let world = place(instance, decode_position(page, c, tri[i], grid), wind_time());
+        let clip = view.clip_from_world * vec4(world, 1.0);
         behind = behind || clip.w <= 1e-4;
         screen[i] = (clip.xy / clip.w * vec2(0.5, -0.5) + 0.5) * view.viewport.zw;
     }
@@ -535,9 +562,9 @@ fn resolve(in: FullscreenVertexOutput) -> ResolveOutput {
         let grid = meshes[instance.mesh].grid;
         let tri = triangle_indices(page, c, triangle);
         let m = instance.world_from_local;
-        let p0 = (m * vec4(decode_position(page, c, tri.x, grid), 1.0)).xyz;
-        let p1 = (m * vec4(decode_position(page, c, tri.y, grid), 1.0)).xyz;
-        let p2 = (m * vec4(decode_position(page, c, tri.z, grid), 1.0)).xyz;
+        let p0 = place(instance, decode_position(page, c, tri.x, grid), wind_time());
+        let p1 = place(instance, decode_position(page, c, tri.y, grid), wind_time());
+        let p2 = place(instance, decode_position(page, c, tri.z, grid), wind_time());
         let ndc = vec2<f32>(in.uv.x * 2.0 - 1.0, 1.0 - in.uv.y * 2.0);
         let h = view.world_from_clip * vec4(ndc, depth, 1.0);
         let p = h.xyz / h.w;
@@ -580,6 +607,17 @@ fn resolve(in: FullscreenVertexOutput) -> ResolveOutput {
 @group(0) @binding(26) var view_depth: texture_depth_2d;
 /// Per istanza: `clip_from_local` del frame precedente, senza jitter (motion vector).
 @group(0) @binding(29) var<storage, read> previous_clip_from_local: array<mat4x4<f32>>;
+
+/// Dove stava il punto nel frame precedente, in clip space. Le prime due voci
+/// sono per le istanze in blocco, che non si muovono: la vista precedente e da
+/// quale indice cominciano le altre.
+fn previous_clip(index: u32, instance: Instance, local: vec3<f32>) -> vec4<f32> {
+    let first = u32(previous_clip_from_local[1][0].x);
+    if index >= first {
+        return previous_clip_from_local[2u + index - first] * vec4(local, 1.0);
+    }
+    return previous_clip_from_local[0] * vec4(place(instance, local, instances[0].world_from_local[0].y), 1.0);
+}
 
 /// `GpuMaterial` in `material.rs`.
 struct Material {
@@ -698,9 +736,9 @@ fn material_fragment(in: MaterialVertexOutput) -> GBuffer {
     let l0 = decode_position(page, c, tri.x, grid);
     let l1 = decode_position(page, c, tri.y, grid);
     let l2 = decode_position(page, c, tri.z, grid);
-    let p0 = (m * vec4(l0, 1.0)).xyz;
-    let p1 = (m * vec4(l1, 1.0)).xyz;
-    let p2 = (m * vec4(l2, 1.0)).xyz;
+    let p0 = place(instance, l0, wind_time());
+    let p1 = place(instance, l1, wind_time());
+    let p2 = place(instance, l2, wind_time());
 
     // Baricentriche nel pixel e nei vicini: le differenze danno le derivate
     // delle UV per il livello di mip.
@@ -801,7 +839,7 @@ fn material_fragment(in: MaterialVertexOutput) -> GBuffer {
     // clip space (senza jitter) tra questo frame e il precedente.
     let local = l0 * b.x + l1 * b.y + l2 * b.z;
     let clip = view.unjittered_clip_from_world * vec4(world, 1.0);
-    let previous = previous_clip_from_local[item.x] * vec4(local, 1.0);
+    let previous = previous_clip(item.x, instance, local);
     let motion_vector = (clip.xy / clip.w - previous.xy / previous.w) * vec2(0.5, -0.5);
     return GBuffer(deferred, 1u, vec4(n * 0.5 + 0.5, 1.0), motion_vector);
 }

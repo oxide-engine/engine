@@ -9,7 +9,7 @@ use crate::core::data::TerrainData;
 use crate::core::lod::{self, LODS};
 use crate::core::{Rect, Scale};
 use crate::store::{Terrain, TerrainState, Terrains, normalize};
-use bevy::asset::{LoadState, RenderAssetUsages, embedded_asset, load_embedded_asset};
+use bevy::asset::{LoadState, RenderAssetUsages};
 use bevy::camera::primitives::Aabb;
 use bevy::camera::visibility::NoAutoAabb;
 use bevy::ecs::entity::EntityHashMap;
@@ -31,16 +31,21 @@ use bevy::tasks::ComputeTaskPool;
 use half::f16;
 use oxide_protocol::terrain::{CHUNK_QUADS, MAX_LAYERS};
 use oxide_remote::EditorOnly;
+use oxide_render::material_graph::{GraphParams, LayerMaterial, LayerMaterials, LayerState};
+use oxide_render::materials::{shader_by_index, shader_index};
 use oxide_render::patina::surface_cache::PatinaInternal;
 use oxide_render::settings::RenderInternal;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 /// Livelli di mip delle normali e dei pesi.
 const MIPS: u32 = 5;
 /// Lato dei riquadri con cui si caricano le texture.
 const UPLOAD_TILE: u32 = 256;
 
-static SHADER: OnceLock<Handle<Shader>> = OnceLock::new();
+/// Texture al più fra tutti i layer (i binding dello shader).
+pub const MAX_TEXTURES: usize = 32;
+
+const SHADER: &str = include_str!("shaders/terrain.wesl");
 
 pub type TerrainMaterial = ExtendedMaterial<StandardMaterial, TerrainShader>;
 
@@ -48,6 +53,7 @@ pub type TerrainMaterial = ExtendedMaterial<StandardMaterial, TerrainShader>;
 pub struct LayerUniform {
     color: Vec4,
     params: Vec4,
+    textures: UVec4,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType)]
@@ -61,11 +67,16 @@ pub struct TerrainUniform {
     layers: [LayerUniform; MAX_LAYERS],
 }
 
-const LAYER_NORMAL: u32 = 1;
-const LAYER_SURFACE: u32 = 2;
-const LAYER_PACKED: u32 = 4;
-const LAYER_TRIPLANAR: u32 = 8;
-const LAYER_ALBEDO: u32 = 16;
+const LAYER_PACKED: u32 = 1;
+const LAYER_TRIPLANAR: u32 = 2;
+const LAYER_GRAPH: u32 = 4;
+const NO_TEXTURE: u32 = 255;
+
+/// I parametri dei materiali a grafo, uno per layer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType)]
+pub struct GraphUniform {
+    layers: [GraphParams; MAX_LAYERS],
+}
 
 /// L'estensione di `StandardMaterial` che disegna il terreno. I binding sono
 /// quelli di `shaders/terrain.wesl`.
@@ -87,54 +98,78 @@ pub struct TerrainShader {
     #[texture(107)]
     #[sampler(106)]
     layer_sampler: Handle<Image>,
+    #[texture(109)]
+    #[sampler(108)]
+    clamp_sampler: Handle<Image>,
     #[texture(110)]
-    albedo_0: Option<Handle<Image>>,
+    layer_0: Option<Handle<Image>>,
     #[texture(111)]
-    albedo_1: Option<Handle<Image>>,
+    layer_1: Option<Handle<Image>>,
     #[texture(112)]
-    albedo_2: Option<Handle<Image>>,
+    layer_2: Option<Handle<Image>>,
     #[texture(113)]
-    albedo_3: Option<Handle<Image>>,
+    layer_3: Option<Handle<Image>>,
     #[texture(114)]
-    albedo_4: Option<Handle<Image>>,
+    layer_4: Option<Handle<Image>>,
     #[texture(115)]
-    albedo_5: Option<Handle<Image>>,
+    layer_5: Option<Handle<Image>>,
     #[texture(116)]
-    albedo_6: Option<Handle<Image>>,
+    layer_6: Option<Handle<Image>>,
     #[texture(117)]
-    albedo_7: Option<Handle<Image>>,
+    layer_7: Option<Handle<Image>>,
     #[texture(118)]
-    normal_0: Option<Handle<Image>>,
+    layer_8: Option<Handle<Image>>,
     #[texture(119)]
-    normal_1: Option<Handle<Image>>,
+    layer_9: Option<Handle<Image>>,
     #[texture(120)]
-    normal_2: Option<Handle<Image>>,
+    layer_10: Option<Handle<Image>>,
     #[texture(121)]
-    normal_3: Option<Handle<Image>>,
+    layer_11: Option<Handle<Image>>,
     #[texture(122)]
-    normal_4: Option<Handle<Image>>,
+    layer_12: Option<Handle<Image>>,
     #[texture(123)]
-    normal_5: Option<Handle<Image>>,
+    layer_13: Option<Handle<Image>>,
     #[texture(124)]
-    normal_6: Option<Handle<Image>>,
+    layer_14: Option<Handle<Image>>,
     #[texture(125)]
-    normal_7: Option<Handle<Image>>,
+    layer_15: Option<Handle<Image>>,
     #[texture(126)]
-    surface_0: Option<Handle<Image>>,
+    layer_16: Option<Handle<Image>>,
     #[texture(127)]
-    surface_1: Option<Handle<Image>>,
+    layer_17: Option<Handle<Image>>,
     #[texture(128)]
-    surface_2: Option<Handle<Image>>,
+    layer_18: Option<Handle<Image>>,
     #[texture(129)]
-    surface_3: Option<Handle<Image>>,
+    layer_19: Option<Handle<Image>>,
     #[texture(130)]
-    surface_4: Option<Handle<Image>>,
+    layer_20: Option<Handle<Image>>,
     #[texture(131)]
-    surface_5: Option<Handle<Image>>,
+    layer_21: Option<Handle<Image>>,
     #[texture(132)]
-    surface_6: Option<Handle<Image>>,
+    layer_22: Option<Handle<Image>>,
     #[texture(133)]
-    surface_7: Option<Handle<Image>>,
+    layer_23: Option<Handle<Image>>,
+    #[texture(134)]
+    layer_24: Option<Handle<Image>>,
+    #[texture(135)]
+    layer_25: Option<Handle<Image>>,
+    #[texture(136)]
+    layer_26: Option<Handle<Image>>,
+    #[texture(137)]
+    layer_27: Option<Handle<Image>>,
+    #[texture(138)]
+    layer_28: Option<Handle<Image>>,
+    #[texture(139)]
+    layer_29: Option<Handle<Image>>,
+    #[texture(140)]
+    layer_30: Option<Handle<Image>>,
+    #[texture(141)]
+    layer_31: Option<Handle<Image>>,
+    #[uniform(142)]
+    #[reflect(ignore)]
+    graph: GraphUniform,
+    #[reflect(ignore)]
+    shader: Option<Handle<Shader>>,
     /// Disegna una mesh normale (la controfigura per la GI) invece dei chunk.
     proxy: bool,
 }
@@ -142,11 +177,12 @@ pub struct TerrainShader {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TerrainKey {
     proxy: bool,
+    shader: u32,
 }
 
 impl From<&TerrainShader> for TerrainKey {
     fn from(shader: &TerrainShader) -> Self {
-        Self { proxy: shader.proxy }
+        Self { proxy: shader.proxy, shader: shader.shader.as_ref().map_or(0, shader_index) }
     }
 }
 
@@ -157,7 +193,7 @@ impl MaterialExtension for TerrainShader {
         layout: &MeshVertexBufferLayoutRef,
         key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
-        let Some(shader) = SHADER.get() else { return Ok(()) };
+        let Some(shader) = shader_by_index(key.bind_group_data.shader) else { return Ok(()) };
         let proxy = key.bind_group_data.proxy;
         if let Some(fragment) = descriptor.fragment.as_mut() {
             fragment.shader = shader.clone();
@@ -166,7 +202,7 @@ impl MaterialExtension for TerrainShader {
             }
         }
         if !proxy {
-            descriptor.vertex.shader = shader.clone();
+            descriptor.vertex.shader = shader;
             descriptor.vertex.buffers = vec![layout.0.get_layout(&[Mesh::ATTRIBUTE_UV_0.at_shader_location(0)])?];
         }
         Ok(())
@@ -199,12 +235,18 @@ pub struct TerrainGpu {
     /// Texture dei layer: percorso, handle, se è pronta.
     textures: Vec<(String, Handle<Image>)>,
     waiting: bool,
+    /// Le texture che non si sono caricate, un bit ciascuna.
+    missing: u32,
+    /// Materiali a grafo dei layer, visti a questa generazione.
+    graphs: u64,
 }
 
 #[derive(Resource, Default)]
 pub struct TerrainGpus {
     pub terrains: HashMap<String, TerrainGpu>,
-    sampler: Handle<Image>,
+    samplers: [Handle<Image>; 2],
+    /// Uno shader per insieme di materiali a grafo (vuoto: nessuno).
+    shaders: HashMap<String, Handle<Shader>>,
     /// Griglie per livello di dettaglio.
     grids: Vec<Handle<Mesh>>,
 }
@@ -233,9 +275,6 @@ pub(crate) struct TerrainRenderPlugin;
 
 impl Plugin for TerrainRenderPlugin {
     fn build(&self, app: &mut App) {
-        embedded_asset!(app, "shaders/terrain.wesl");
-        let shader = load_embedded_asset!(app.world().resource::<AssetServer>(), "shaders/terrain.wesl");
-        let _ = SHADER.set(shader);
         let uploads = TerrainUploads::default();
         app.add_plugins(MaterialPlugin::<TerrainMaterial>::default())
             .insert_resource(uploads.clone())
@@ -273,7 +312,7 @@ fn create_grids(mut gpus: ResMut<TerrainGpus>, mut meshes: ResMut<Assets<Mesh>>,
             )
         })
         .collect();
-    gpus.sampler = images.add(sampler_image(ImageAddressMode::Repeat, 8));
+    gpus.samplers = [ImageAddressMode::Repeat, ImageAddressMode::ClampToEdge].map(|mode| images.add(sampler_image(mode, 8)));
 }
 
 fn sampler_image(address: ImageAddressMode, anisotropy: u16) -> Image {
@@ -312,7 +351,7 @@ fn update_textures(
     scene: Query<&Terrain>,
     mut gpus: ResMut<TerrainGpus>,
     mut images: ResMut<Assets<Image>>,
-    mut materials: ResMut<Assets<TerrainMaterial>>,
+    materials: ResMut<Assets<TerrainMaterial>>,
     uploads: Res<TerrainUploads>,
 ) {
     let used: Vec<String> = scene.iter().map(|t| normalize(&t.asset)).collect();
@@ -338,6 +377,8 @@ fn update_textures(
                 proxy_material: old.as_ref().map_or_else(|| materials.reserve_handle(), |old| old.proxy_material.clone()),
                 textures: old.map(|old| old.textures).unwrap_or_default(),
                 waiting: true,
+                missing: 0,
+                graphs: 0,
             };
             gpus.terrains.insert(path.clone(), gpu);
         }
@@ -488,58 +529,187 @@ fn write_uploads(uploads: Res<TerrainUploads>, images: Res<RenderAssets<GpuImage
 
 /// Uniform e texture dei layer. Una texture entra nel materiale quando è
 /// caricata: finché manca (o se non esiste) resta il colore del layer.
+#[allow(clippy::too_many_arguments)]
 fn update_materials(
     terrains: Res<Terrains>,
     server: Res<AssetServer>,
     mut gpus: ResMut<TerrainGpus>,
     mut materials: ResMut<Assets<TerrainMaterial>>,
+    mut graphs: LayerMaterials,
+    mut shaders: ResMut<Assets<Shader>>,
 ) {
     let gpus = &mut *gpus;
-    let sampler = gpus.sampler.clone();
     for (path, gpu) in &mut gpus.terrains {
         let Some(state) = terrains.get(path) else { continue };
         let def = state.def();
-        let changed = state.current.def || state.current.heights.is_some_and(|r| r == Rect::full(state.data().size));
+        let uses_graphs = def.layers.iter().any(|l| !l.material.trim().is_empty());
+        let generation = graphs.generation();
+        let changed = state.current.def
+            || state.current.heights.is_some_and(|r| r == Rect::full(state.data().size))
+            || (uses_graphs && gpu.graphs != generation)
+            // Una texture che mancava è stata importata adesso.
+            || gpu.textures.iter().enumerate().any(|(i, (_, handle))| {
+                gpu.missing & (1 << i) != 0 && matches!(server.load_state(handle), LoadState::Loaded)
+            });
         if !changed && !gpu.waiting {
             continue;
         }
-        if changed || gpu.textures.is_empty() {
-            let wanted = def.layers.iter().flat_map(|l| [&l.albedo, &l.normal, &l.surface]).filter(|p| !p.trim().is_empty());
-            let mut textures: Vec<(String, Handle<Image>)> = Vec::new();
-            for source in wanted {
-                if !textures.iter().any(|(p, _)| p == source) {
-                    let old = gpu.textures.iter().find(|(p, _)| p == source);
-                    let handle = old.map_or_else(|| server.load(oxide_render::decals::content_texture_path(source)), |(_, h)| h.clone());
-                    textures.push((source.clone(), handle));
+        // I materiali a grafo dei layer: finché uno arriva resta il suo colore.
+        let mut waiting = false;
+        let layers: Vec<Option<LayerMaterial>> = def
+            .layers
+            .iter()
+            .map(|layer| match layer.material.trim() {
+                "" => None,
+                material => match graphs.get(material) {
+                    LayerState::Ready(material) => Some(material),
+                    LayerState::Pending => {
+                        waiting = true;
+                        None
+                    }
+                    LayerState::Failed => None,
+                },
+            })
+            .collect();
+        gpu.graphs = generation;
+
+        // Le texture che servono, ognuna una volta sola.
+        let mut wanted: Vec<&str> = Vec::new();
+        for (layer, graph) in def.layers.iter().zip(&layers) {
+            let used: Vec<&String> = match graph {
+                Some(graph) => graph.textures.iter().collect(),
+                None => vec![&layer.albedo, &layer.normal, &layer.surface],
+            };
+            for source in used.into_iter().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                if !wanted.contains(&source) {
+                    wanted.push(source);
                 }
             }
-            gpu.textures = textures;
         }
+        if wanted.len() > MAX_TEXTURES {
+            warn_once!("terrain: {path} uses {} textures, only the first {MAX_TEXTURES} are drawn", wanted.len());
+            wanted.truncate(MAX_TEXTURES);
+        }
+        gpu.textures = wanted
+            .into_iter()
+            .map(|source| {
+                let old = gpu.textures.iter().find(|(p, _)| p == source);
+                let handle = old.map_or_else(|| server.load(oxide_render::decals::content_texture_path(source)), |(_, h)| h.clone());
+                (source.to_owned(), handle)
+            })
+            .collect();
         let states: Vec<LoadState> = gpu.textures.iter().map(|(_, handle)| server.load_state(handle)).collect();
-        let waiting = states.iter().any(|s| !matches!(s, LoadState::Loaded | LoadState::Failed(_)));
+        waiting |= states.iter().any(|s| !matches!(s, LoadState::Loaded | LoadState::Failed(_)));
         // Mentre le texture arrivano il materiale si rifà una volta sola, alla fine.
         if waiting && !changed && materials.contains(&gpu.material) {
             continue;
         }
         gpu.waiting = waiting;
-        let ready = |source: &String| {
-            let i = gpu.textures.iter().position(|(p, _)| p == source)?;
-            matches!(states[i], LoadState::Loaded).then(|| gpu.textures[i].1.clone())
+        gpu.missing = states.iter().enumerate().filter(|(_, s)| matches!(s, LoadState::Failed(_))).fold(0, |bits, (i, _)| bits | 1 << i);
+        let slot = |source: &str| {
+            let i = gpu.textures.iter().position(|(p, _)| p == source.trim())?;
+            matches!(states[i], LoadState::Loaded).then_some(i)
         };
-        let shader = shader(state, gpu, &sampler, ready);
+        let source = graph_source(&layers, &slot);
+        let code = gpus
+            .shaders
+            .entry(source)
+            .or_insert_with_key(|source| {
+                let text = match source.as_str() {
+                    "" => SHADER.to_owned(),
+                    source => {
+                        let (before, rest) = SHADER.split_once("//<graph").expect("segno nello shader");
+                        let (_, after) = rest.split_once("//graph>").expect("segno nello shader");
+                        format!("{before}{source}{after}")
+                    }
+                };
+                let name = oxide_render::material_graph::core::graph::fnv1a(text.as_bytes());
+                shaders.add(Shader::from_wesl(text, format!("oxide_terrain/t{name:016x}.wesl")))
+            })
+            .clone();
+        let textures: Vec<Option<Handle<Image>>> =
+            (0..MAX_TEXTURES).map(|i| gpu.textures.get(i).filter(|_| matches!(states[i], LoadState::Loaded)).map(|t| t.1.clone())).collect();
+        let shader = shader(state, gpu, &gpus.samplers, textures, &layers, code, slot);
         let base = StandardMaterial { perceptual_roughness: 1.0, ..default() };
         let proxy = TerrainShader { proxy: true, ..shader.clone() };
-        // Le mesh della controfigura sono chiuse: si vedono anche da sotto.
         let _ = materials.insert(&gpu.proxy_material, TerrainMaterial { base: base.clone(), extension: proxy });
         let _ = materials.insert(&gpu.material, TerrainMaterial { base, extension: shader });
     }
 }
 
+/// Il codice dei materiali a grafo dei layer, vuoto se non ce ne sono.
+fn graph_source(layers: &[Option<LayerMaterial>], slot: &impl Fn(&str) -> Option<usize>) -> String {
+    use std::fmt::Write;
+    if layers.iter().all(Option::is_none) {
+        return String::new();
+    }
+    let mut out = String::from(oxide_render::material_graph::core::codegen::layer_types());
+    out.push_str(
+        "struct GraphParams {\n    layers: array<OxParams, 8>,\n}\n\n\
+         @group(constants::MATERIAL_BIND_GROUP) @binding(142) var<uniform> graph_params: GraphParams;\n\
+         @group(constants::MATERIAL_BIND_GROUP) @binding(107) var white_texture: texture_2d<f32>;\n\n",
+    );
+    let mut cases = String::new();
+    for (i, layer) in layers.iter().enumerate() {
+        let Some(layer) = layer else { continue };
+        let textures: Vec<String> =
+            layer.textures.iter().map(|t| slot(t).map_or_else(|| "white_texture".to_owned(), |s| format!("layer_{s}"))).collect();
+        let code = layer.compiled.layer_wgsl(&format!("l{i}_"), &format!("graph_params.layers[{i}]"), &textures);
+        out.push_str(&code.replace("oxmat_sampler_repeat", "layer_sampler").replace("oxmat_sampler_clamp", "clamp_sampler"));
+        let _ = writeln!(cases, "        case {i}u: {{ s = l{i}_oxmat_surface(in); }}");
+    }
+    out.push_str(&GRAPH_SURFACE.replace("CASES", cases.trim_end()));
+    out
+}
+
+/// Dai dati del terreno a quelli che un materiale a grafo si aspetta.
+const GRAPH_SURFACE: &str = r#"
+fn graph_surface(layer: u32, axis: u32, p: Projection, position: vec3<f32>, normal: vec3<f32>, pixel: vec4<f32>) -> Surface {
+    var in: OxIn;
+    in.world_position = position;
+    in.world_normal = normal;
+    // La bitangente va verso l'alto dell'immagine.
+    if axis == 1u {
+        in.world_tangent = vec4<f32>(1.0, 0.0, 0.0, 1.0);
+    } else if axis == 0u {
+        in.world_tangent = vec4<f32>(0.0, 0.0, 1.0, select(1.0, -1.0, normal.x > 0.0));
+    } else {
+        in.world_tangent = vec4<f32>(1.0, 0.0, 0.0, select(-1.0, 1.0, normal.z > 0.0));
+    }
+    in.uv0 = p.uv;
+    in.uv1 = p.uv;
+    in.vertex_color = vec4<f32>(1.0);
+    in.frag_coord = pixel;
+    in.screen_uv = (pixel.xy - view.viewport.xy) / view.viewport.zw;
+    in.camera_position = view.world_position;
+    in.view_dir = pbr_functions::calculate_view(vec4<f32>(position, 1.0), view.clip_from_view[3].w == 1.0);
+    in.pixel_depth = -(view.view_from_world * vec4<f32>(position, 1.0)).z;
+    in.scene_depth = in.pixel_depth;
+    in.object_position = vec3<f32>(0.0);
+    in.local_position = position;
+    in.time = terrain_time();
+    in.world_from_local = mat4x4<f32>(
+        vec4<f32>(1.0, 0.0, 0.0, 0.0), vec4<f32>(0.0, 1.0, 0.0, 0.0), vec4<f32>(0.0, 0.0, 1.0, 0.0), vec4<f32>(0.0, 0.0, 0.0, 1.0),
+    );
+    in.view_from_world = view.view_from_world;
+    var s: OxSurface;
+    switch layer {
+CASES
+        default: {}
+    }
+    return Surface(saturate(s.base_color), s.normal, s.roughness, s.metallic, s.ambient_occlusion, s.emissive);
+}
+"#;
+
+#[allow(clippy::too_many_arguments)]
 fn shader(
     state: &TerrainState,
     gpu: &TerrainGpu,
-    sampler: &Handle<Image>,
-    ready: impl Fn(&String) -> Option<Handle<Image>>,
+    samplers: &[Handle<Image>; 2],
+    textures: Vec<Option<Handle<Image>>>,
+    graphs: &[Option<LayerMaterial>],
+    code: Handle<Shader>,
+    slot: impl Fn(&str) -> Option<usize>,
 ) -> TerrainShader {
     let (def, scale) = (state.def(), state.scale());
     let mut uniform = TerrainUniform {
@@ -551,64 +721,41 @@ fn shader(
         layer_count: def.layers.len() as u32,
         ..default()
     };
-    let mut textures: [[Option<Handle<Image>>; MAX_LAYERS]; 3] = default();
+    let mut graph = GraphUniform::default();
     for (i, layer) in def.layers.iter().enumerate() {
         let mut flags = 0;
-        for (slot, (source, flag)) in
-            [(&layer.albedo, LAYER_ALBEDO), (&layer.normal, LAYER_NORMAL), (&layer.surface, LAYER_SURFACE)].into_iter().enumerate()
-        {
-            textures[slot][i] = ready(source);
-            if textures[slot][i].is_some() {
-                flags |= flag;
-            }
-        }
         if layer.packed {
             flags |= LAYER_PACKED;
         }
         if layer.triplanar {
             flags |= LAYER_TRIPLANAR;
         }
+        if let Some(material) = &graphs[i] {
+            flags |= LAYER_GRAPH;
+            graph.layers[i] = material.params;
+        }
+        let at = |source: &str| slot(source).map_or(NO_TEXTURE, |s| s as u32);
         uniform.layers[i] = LayerUniform {
             color: Vec3::from(layer.color).extend(layer.roughness),
             params: Vec4::new(1.0 / layer.tiling, layer.normal_strength, layer.metallic, flags as f32),
+            textures: UVec4::new(at(&layer.albedo), at(&layer.normal), at(&layer.surface), 0),
         };
     }
-    let [albedo, normal, surface] = textures;
-    let [albedo_0, albedo_1, albedo_2, albedo_3, albedo_4, albedo_5, albedo_6, albedo_7] = albedo;
-    let [normal_0, normal_1, normal_2, normal_3, normal_4, normal_5, normal_6, normal_7] = normal;
-    let [surface_0, surface_1, surface_2, surface_3, surface_4, surface_5, surface_6, surface_7] = surface;
+    let textures: [Option<Handle<Image>>; MAX_TEXTURES] = textures.try_into().unwrap_or_default();
+    let [layer_0, layer_1, layer_2, layer_3, layer_4, layer_5, layer_6, layer_7, layer_8, layer_9, layer_10, layer_11, layer_12, layer_13, layer_14, layer_15, layer_16, layer_17, layer_18, layer_19, layer_20, layer_21, layer_22, layer_23, layer_24, layer_25, layer_26, layer_27, layer_28, layer_29, layer_30, layer_31] = textures;
     let [weights_a, weights_b] = gpu.weights.clone();
+    let [layer_sampler, clamp_sampler] = samplers.clone();
     TerrainShader {
         uniform,
         heights: gpu.heights.clone(),
         slopes: gpu.slopes.clone(),
         weights_a,
         weights_b,
-        layer_sampler: sampler.clone(),
-        albedo_0,
-        albedo_1,
-        albedo_2,
-        albedo_3,
-        albedo_4,
-        albedo_5,
-        albedo_6,
-        albedo_7,
-        normal_0,
-        normal_1,
-        normal_2,
-        normal_3,
-        normal_4,
-        normal_5,
-        normal_6,
-        normal_7,
-        surface_0,
-        surface_1,
-        surface_2,
-        surface_3,
-        surface_4,
-        surface_5,
-        surface_6,
-        surface_7,
+        layer_sampler,
+        clamp_sampler,
+        layer_0, layer_1, layer_2, layer_3, layer_4, layer_5, layer_6, layer_7, layer_8, layer_9, layer_10, layer_11, layer_12, layer_13, layer_14, layer_15, layer_16, layer_17, layer_18, layer_19, layer_20, layer_21, layer_22, layer_23, layer_24, layer_25, layer_26, layer_27, layer_28, layer_29, layer_30, layer_31,
+        graph,
+        shader: Some(code),
         proxy: false,
     }
 }

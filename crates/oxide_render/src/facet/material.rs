@@ -139,12 +139,12 @@ pub(crate) struct ExtractedMaterials(HashMap<AssetId<StandardMaterial>, Extracte
 
 pub(crate) fn extract_materials(
     instances: Extract<Query<&MeshMaterial3d<StandardMaterial>, With<super::FacetMesh3d>>>,
+    bulk: Extract<Query<&super::FacetInstances>>,
     assets: Extract<Res<Assets<StandardMaterial>>>,
     mut materials: ResMut<ExtractedMaterials>,
 ) {
     materials.0.clear();
-    for handle in &instances {
-        let id = handle.id();
+    for id in instances.iter().map(|h| h.id()).chain(bulk.iter().map(|b| b.material.id())) {
         if let Some(material) = assets.get(id) {
             materials.0.entry(id).or_insert_with(|| ExtractedMaterial::new(material));
         }

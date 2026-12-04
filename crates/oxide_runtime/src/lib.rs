@@ -48,6 +48,8 @@ pub use oxide_ui as ui;
 mod ui_glue;
 #[cfg(feature = "animation")]
 pub use oxide_animation as animation;
+#[cfg(feature = "terrain")]
+pub use oxide_terrain as terrain;
 
 /// I plugin di Bevy più quelli dell'engine. Lo stesso eseguibile gira sia da
 /// solo sia dentro l'editor: la differenza la fanno gli argomenti di avvio.
@@ -85,6 +87,8 @@ impl PluginGroup for OxidePlugins {
         let remote = oxide_ui::register_methods(remote);
         #[cfg(feature = "animation")]
         let remote = oxide_animation::register_methods(remote);
+        #[cfg(feature = "terrain")]
+        let remote = oxide_terrain::register_methods(remote);
         let plugins = DefaultPlugins
             .build()
             .set(LogPlugin {
@@ -128,6 +132,8 @@ impl PluginGroup for OxidePlugins {
         let plugins = plugins.add(oxide_ui::OxideUiPlugin).add(ui_glue::UiGluePlugin { title: ui_title });
         #[cfg(feature = "animation")]
         let plugins = plugins.add(oxide_animation::OxideAnimationPlugin).add(AnimationGluePlugin);
+        #[cfg(feature = "terrain")]
+        let plugins = plugins.add(oxide_terrain::OxideTerrainPlugin).add(TerrainGluePlugin);
         // Gli asset del progetto, se il progetto è indicato (l'editor imposta
         // OXIDE_PROJECT; il gioco distribuito ha il suo `.oxpak`). Un gioco
         // può sostituirlo con `assets::use_project_assets`.
@@ -194,6 +200,23 @@ impl Plugin for AnimationGluePlugin {
     fn finish(&self, app: &mut App) {
         let content_dir = app.world().get_resource::<assets::ProjectAssets>().and_then(|a| a.content_dir().map(std::path::Path::to_path_buf));
         app.insert_resource(oxide_animation::AnimationContent { content_dir });
+    }
+}
+
+/// Il Content del progetto per il terreno: dove si salva e come si chiamano le mesh.
+#[cfg(feature = "terrain")]
+struct TerrainGluePlugin;
+
+#[cfg(feature = "terrain")]
+impl Plugin for TerrainGluePlugin {
+    fn build(&self, _app: &mut App) {}
+
+    fn finish(&self, app: &mut App) {
+        let Some(assets) = app.world().get_resource::<assets::ProjectAssets>().cloned() else { return };
+        if let Some(content) = assets.content_dir() {
+            app.insert_resource(oxide_terrain::TerrainContent(content.to_path_buf()));
+        }
+        app.insert_resource(oxide_terrain::foliage::AssetPaths(std::sync::Arc::new(move |path| assets.versioned(path))));
     }
 }
 

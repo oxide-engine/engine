@@ -49,7 +49,10 @@ pub mod visualization;
 /// - 15: più ritagli nel viewport (`ViewportAttach::holes`).
 /// - 16: `oxide.view.camera_speed`, `oxide.view.quality`; `EditorPoll::camera_speed`.
 /// - 17: `oxide.entity.assets`.
-pub const PROTOCOL_VERSION: u32 = 17;
+/// - 18: effetti.
+/// - 19: terreno ([`terrain`]): `oxide.terrain.*`, `EditorPoll::terrain_edits`,
+///   `EntityKind::Terrain`.
+pub const PROTOCOL_VERSION: u32 = 19;
 
 /// Porta BRP (HTTP su localhost) usata quando l'editor non ne indica una.
 pub const DEFAULT_BRP_PORT: u16 = 15702;
@@ -227,6 +230,9 @@ pub struct EditorPoll {
     /// La velocità della camera, se la rotellina l'ha cambiata dall'ultima volta.
     #[serde(default)]
     pub camera_speed: Option<f32>,
+    /// Pennellate sul terreno finite dall'ultima volta.
+    #[serde(default)]
+    pub terrain_edits: Vec<terrain::TerrainEdit>,
     /// Gli shader di ciò che si vede sono compilati (o ci mettono troppo).
     #[serde(default)]
     pub ready: bool,

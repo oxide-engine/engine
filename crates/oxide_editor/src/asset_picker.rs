@@ -42,6 +42,7 @@ pub fn kinds(component: &str, path: &str, value: &str, cx: &App) -> Option<Vec<A
         (true, "Animator", ".graph") => &[AssetKind::AnimGraph],
         (true, "AudioEmitter", ".clip") => &[AssetKind::Audio],
         (true, "AssetInstance", ".path") => &[AssetKind::Gltf],
+        (true, "Terrain", ".asset") => &[AssetKind::Terrain],
         (true, "UiRoot", ".document") => &[AssetKind::Ui],
         (true, "GraphMaterial", ".material") => &[AssetKind::Material, AssetKind::MaterialInstance],
         _ => &[],

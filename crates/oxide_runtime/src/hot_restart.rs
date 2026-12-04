@@ -97,6 +97,7 @@ impl Default for HotRestartPolicy {
                 .chain(gameplay_types())
                 .chain(audio_types())
                 .chain(animation_types())
+                .chain(terrain_types())
                 .map(str::to_owned)
                 .collect(),
             exclude: HashSet::new(),
@@ -131,6 +132,14 @@ fn animation_types() -> impl Iterator<Item = &'static str> {
     #[cfg(feature = "animation")]
     return oxide_animation::persistent_type_paths().into_iter();
     #[cfg(not(feature = "animation"))]
+    std::iter::empty()
+}
+
+/// Il terreno di un'entità è un dato della scena del gioco.
+fn terrain_types() -> impl Iterator<Item = &'static str> {
+    #[cfg(feature = "terrain")]
+    return oxide_terrain::persistent_type_paths().into_iter();
+    #[cfg(not(feature = "terrain"))]
     std::iter::empty()
 }
 
@@ -350,6 +359,9 @@ fn apply_snapshot(world: &mut World, snapshot: WorldSnapshot) -> RestoreReport {
 }
 
 fn snapshot_method(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
+    // Subito dopo il processo si chiude.
+    #[cfg(feature = "terrain")]
+    oxide_terrain::remote::keep_copy(world, true);
     serde_json::to_value(take_snapshot(world)).map_err(internal)
 }
 
@@ -373,6 +385,8 @@ fn restore_at_startup(world: &mut World) {
     let Some(PendingRestore(path)) = world.remove_resource::<PendingRestore>() else {
         return;
     };
+    #[cfg(feature = "terrain")]
+    oxide_terrain::remote::recover(world);
     let snapshot = std::fs::read(&path)
         .map_err(|err| err.to_string())
         .and_then(|bytes| serde_json::from_slice::<WorldSnapshot>(&bytes).map_err(|err| err.to_string()));

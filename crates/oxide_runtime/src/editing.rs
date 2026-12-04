@@ -140,6 +140,16 @@ pub fn create(world: &mut World, kind: EntityKind, parent: Option<Entity>) -> En
             #[cfg(feature = "ui")]
             entity.insert(oxide_ui::UiRoot::default());
         }
+        // Nell'origine: è grande, davanti alla camera sarebbe fuori posto.
+        EntityKind::Terrain => {
+            #[cfg(feature = "terrain")]
+            match entity.world_scope(|world| oxide_terrain::remote::new_asset(world, &Default::default())) {
+                Ok(asset) => {
+                    entity.insert((oxide_terrain::Terrain::new(asset), Transform::default()));
+                }
+                Err(err) => error!("terrain: {err}"),
+            }
+        }
     }
     let id = entity.id();
     if let Some(parent) = parent {

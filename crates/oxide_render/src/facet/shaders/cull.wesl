@@ -25,9 +25,12 @@ struct Instance {
     world_from_local: mat4x4<f32>,
     local_from_world: mat4x4<f32>,
     mesh: u32,
+    /// Indice del materiale.
     _pad0: u32,
-    _pad1: u32,
-    _pad2: u32,
+    /// Distanza dalla camera oltre la quale non si disegna (0 = sempre).
+    draw_distance: f32,
+    /// Vento nei 16 bit bassi, bit 31: non proietta ombre.
+    flags: u32,
 }
 
 struct MeshInfo {
@@ -269,13 +272,26 @@ fn push_post(counter: u32) -> u32 {
 // ---------------------------------------------------------------------------
 // Istanze.
 
+/// Le istanze in blocco spariscono oltre una distanza e possono non fare ombra.
+fn wanted(instance: Instance) -> bool {
+    if (instance.flags & 0x80000000u) != 0u && occlusion.frustum_planes == 4u {
+        return false;
+    }
+    return instance.draw_distance <= 0.0
+        || distance(instance.world_from_local[3].xyz, occlusion.lod_camera.xyz) <= instance.draw_distance;
+}
+
 @compute @workgroup_size(64, 1, 1)
 fn cull_instances(@builtin(global_invocation_id) id: vec3<u32>) {
-    let i = id.x;
-    if i >= immediates.count {
+    if id.x >= immediates.count {
         return;
     }
+    // `level` qui è la prima istanza della serie.
+    let i = immediates.level + id.x;
     let instance = instances[i];
+    if instance.mesh == NONE || !wanted(instance) {
+        return;
+    }
     let mesh = meshes[instance.mesh];
     if !in_frustum(mesh.aabb_min, mesh.aabb_max, instance.world_from_local) {
         return;

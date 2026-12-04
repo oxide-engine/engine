@@ -44,6 +44,7 @@ actions!(
         Rename,
         BrowseToAsset,
         CommandPalette,
+        ShowLandscape,
         ToggleOutputLog,
         AddEmpty,
         AddCube,
@@ -61,6 +62,7 @@ actions!(
         AddDecal,
         AddAudioEmitter,
         AddParticleEffect,
+        AddTerrain,
         AddUiRoot,
         GizmoTranslate,
         GizmoRotate,
@@ -138,6 +140,7 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("add.decal", "Add Decal", "Add", None, AddDecal),
     command!("add.audio_emitter", "Add Audio Emitter", "Add", None, AddAudioEmitter),
     command!("add.particle_effect", "Add Particle Effect", "Add", None, AddParticleEffect),
+    command!("add.terrain", "Add Terrain", "Add", None, AddTerrain),
     command!("add.ui_root", "Add UI Root", "Add", None, AddUiRoot),
     command!("play.toggle", "Play / Pause", "Play", Some("alt-p"), TogglePlay),
     command!("play.stop", "Stop", "Play", Some("shift-escape"), Stop),
@@ -153,6 +156,7 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("viewport.unlit", "View Mode: Unlit", "Viewport", Some("alt-3"), ViewUnlit),
     command!("viewport.wireframe", "View Mode: Wireframe", "Viewport", Some("alt-2"), ViewWireframe),
     command!("window.command_palette", "Command Palette", "Window", Some("ctrl-p"), CommandPalette),
+    command!("window.landscape", "Landscape", "Window", Some("shift-2"), ShowLandscape),
     command!("window.output_log", "Output Log", "Window", Some("ctrl-space"), ToggleOutputLog),
     command!("window.reset_layout", "Reset Layout", "Window", None, ResetLayout),
     // Editor dei materiali a grafo: valgono con il grafo a fuoco. Lì Undo,
@@ -290,6 +294,7 @@ pub fn init(cx: &mut App) {
     cx.on_action(move |_: &Stop, cx| session(cx).update(cx, |session, cx| session.stop(cx)));
     cx.on_action(move |_: &ToggleEject, cx| session(cx).update(cx, |session, cx| session.toggle_eject(cx)));
     cx.on_action(move |_: &ReleaseMouse, cx| session(cx).update(cx, |session, cx| session.release_mouse(cx)));
+    cx.on_action(|_: &ShowLandscape, cx| Workspace::global(cx).update(cx, |this, cx| this.show_panel(crate::panels::PanelKind::Landscape, cx)));
     cx.on_action(|_: &ResetLayout, cx| Workspace::global(cx).update(cx, |this, cx| this.reset_layout(cx)));
     cx.on_action(|_: &Quit, cx| Workspace::global(cx).update(cx, |this, cx| this.request_quit(cx)));
     cx.on_action(|_: &NewScene, cx| {
@@ -389,6 +394,7 @@ fn register_add(kind: EntityKind, cx: &mut App) {
         EntityKind::Decal => cx.on_action(move |_: &AddDecal, cx| create(cx)),
         EntityKind::AudioEmitter => cx.on_action(move |_: &AddAudioEmitter, cx| create(cx)),
         EntityKind::ParticleEffect => cx.on_action(move |_: &AddParticleEffect, cx| create(cx)),
+        EntityKind::Terrain => cx.on_action(move |_: &AddTerrain, cx| create(cx)),
         EntityKind::UiRoot => cx.on_action(move |_: &AddUiRoot, cx| create(cx)),
     };
 }

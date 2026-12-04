@@ -52,6 +52,9 @@ use crate::view_style::ViewStyle;
 /// `MODE_WIREFRAME` di `facet.wesl`: non è una vista di debug, la sceglie la camera.
 const MODE_WIREFRAME: u32 = 11;
 
+/// Istanza da non disegnare (posto libero nel buffer).
+pub(crate) const NO_MESH: u32 = u32::MAX;
+
 /// Vertici per istanza del raster hardware: 128 triangoli × 3.
 const RASTER_VERTICES: u32 = 128 * 3;
 
@@ -488,7 +491,22 @@ pub(crate) struct FacetGpuMeshes {
     /// Livelli della gerarchia più profonda: quante passate di `cull_nodes`.
     depth: u32,
     dirty: bool,
+    /// Cresce quando le mesh si rinumerano.
+    revision: u64,
     streaming: Option<Streaming>,
+}
+
+impl FacetGpuMeshes {
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Indice negli shader di una mesh già in GPU.
+    pub(crate) fn mesh_index(&self, asset: AssetId<FacetAsset>, mesh: u32) -> Option<u32> {
+        let (asset, first) = self.assets.get(&asset)?;
+        let index = first + mesh;
+        ((mesh as usize) < asset.meshes.len() && (index as usize) < self.meshes.len()).then_some(index)
+    }
 }
 
 struct MeshBuffers {
@@ -605,6 +623,7 @@ pub(crate) fn prepare_meshes(
         return;
     }
     gpu.dirty = false;
+    gpu.revision += 1;
     let gpu = &mut *gpu;
     gpu.meshes.clear();
     let mut ids: Vec<AssetId<FacetAsset>> = gpu.assets.keys().copied().collect();
@@ -741,11 +760,13 @@ pub(crate) fn update_streaming(
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct GpuInstance {
-    world_from_local: [[f32; 4]; 4],
-    local_from_world: [[f32; 4]; 4],
-    mesh: u32,
-    _pad: [u32; 3],
+pub(crate) struct GpuInstance {
+    pub world_from_local: [[f32; 4]; 4],
+    pub local_from_world: [[f32; 4]; 4],
+    pub mesh: u32,
+    /// Materiale, distanza di scomparsa (bit di un f32), vento e ombra
+    /// (vedi `bulk.rs`): le istanze normali usano solo il primo.
+    pub _pad: [u32; 3],
 }
 
 /// `Occlusion` in `cull.wesl` (112 byte).
@@ -879,10 +900,13 @@ pub(crate) struct FacetViewBufferCache(HashMap<Entity, ViewBuffers>);
 
 #[derive(Component)]
 pub(crate) struct FacetViewResources {
+    /// Condiviso tra le viste: prima le istanze in blocco, poi quelle di ogni vista.
     instances: Buffer,
-    /// `clip_from_local` del frame precedente per istanza (motion vector).
+    /// `clip_from_local` del frame precedente per istanza (motion vector),
+    /// dopo due voci per le istanze in blocco.
     previous_instances: Buffer,
-    instance_count: u32,
+    /// (prima, quante) delle istanze da esaminare: in blocco e della vista.
+    ranges: [(u32, u32); 2],
     visbuffer: CachedTexture,
     overdraw: CachedTexture,
     dummy: CachedTexture,
@@ -950,11 +974,17 @@ pub(crate) fn prepare_views(
     prefetch: Res<Prefetch>,
     mut stats: ResMut<FacetStats>,
     mut materials: ResMut<super::material::FacetMaterials>,
+    mut bulk: ResMut<super::bulk::BulkInstances>,
+    time: Option<Res<Time>>,
 ) {
     let mut frame_stats = FacetStats::default();
     let mut gpu_instances = Vec::new();
     let mut previous_world = Vec::new();
     materials.clear();
+    let time = time.map_or([0.0; 2], |t| [t.elapsed_secs_wrapped(), t.elapsed_secs_wrapped() - t.delta_secs()]);
+    let dynamic = instances.0.len() as u32 * views.iter().len() as u32;
+    bulk.prepare(dynamic, time, &gpu, &mut materials, &device, &queue);
+    let mut base = bulk.len();
     let mut resolved = Vec::new();
     for instance in &instances.0 {
         let Some((_, first)) = gpu.assets.get(&instance.asset) else { continue };
@@ -981,12 +1011,14 @@ pub(crate) fn prepare_views(
         let mut view_previous = Vec::new();
         for &(index, mesh, world_from_local, layers) in &resolved {
             if layers.intersects(&view_layers) {
-                view_resolved.push((view_instances.len() as u32, mesh, world_from_local));
+                view_resolved.push((base + view_instances.len() as u32, mesh, world_from_local));
                 view_instances.push(gpu_instances[index as usize]);
                 view_previous.push(previous_world[index as usize]);
             }
         }
-        if msaa.is_some_and(|m| m.samples() > 1) || view_resolved.is_empty() || gpu.buffers.is_none() {
+        let bulk_count = if view_layers.intersects(&RenderLayers::default()) && !bulk.is_empty() { bulk.len() } else { 0 };
+        let nothing = view_resolved.is_empty() && bulk_count == 0;
+        if msaa.is_some_and(|m| m.samples() > 1) || nothing || gpu.buffers.is_none() {
             commands.entity(entity).remove::<FacetViewResources>();
             continue;
         }
@@ -1069,19 +1101,20 @@ pub(crate) fn prepare_views(
         // Motion vector: clip del frame precedente per ogni istanza, dalla
         // vista e dalla trasformazione precedenti (senza jitter, come Bevy).
         let motion_clip = buffers.motion_clip_from_world.replace(clip_from_world).unwrap_or(clip_from_world);
-        let previous_clip_from_local: Vec<[[f32; 4]; 4]> =
-            view_previous.iter().map(|world| (motion_clip * *world).to_cols_array_2d()).collect();
+        let mut previous_clip_from_local = Vec::with_capacity(view_previous.len() + 2);
+        previous_clip_from_local.push(motion_clip.to_cols_array_2d());
+        previous_clip_from_local.push([[base as f32, 0.0, 0.0, 0.0]; 4]);
+        previous_clip_from_local.extend(view_previous.iter().map(|world| (motion_clip * *world).to_cols_array_2d()));
         let previous_instances = device.create_buffer_with_data(&BufferInitDescriptor {
             label: Some("facet_previous_instances"),
             contents: bytemuck::cast_slice(&previous_clip_from_local),
             usage: BufferUsages::STORAGE,
         });
 
-        let instances = device.create_buffer_with_data(&BufferInitDescriptor {
-            label: Some("facet_instances"),
-            contents: bytemuck::cast_slice(&view_instances),
-            usage: BufferUsages::STORAGE,
-        });
+        let Some(instances) = bulk.buffer().cloned() else { continue };
+        queue.write_buffer(&instances, base as u64 * size_of::<GpuInstance>() as u64, bytemuck::cast_slice(&view_instances));
+        let ranges = [(0, bulk_count), (base, view_instances.len() as u32)];
+        base += view_instances.len() as u32;
         let mut texture = |label: &'static str, format, usage| {
             texture_cache.get(
                 &device,
@@ -1105,7 +1138,7 @@ pub(crate) fn prepare_views(
         commands.entity(entity).insert(FacetViewResources {
             instances,
             previous_instances,
-            instance_count: view_instances.len() as u32,
+            ranges,
             visbuffer,
             overdraw,
             dummy,
@@ -1307,6 +1340,17 @@ impl<'a> Pipelines<'a> {
     }
 }
 
+/// Il culling di tutte le istanze di una vista.
+fn cull_all_instances(ctx: &mut RenderContext, bind_group: &BindGroup, offset: u32, pipeline: &ComputePipeline, res: &FacetViewResources) {
+    for (first, count) in res.ranges {
+        if count > 0 {
+            cull_dispatch(ctx, bind_group, offset, pipeline, [first, count], |pass| {
+                pass.dispatch_workgroups(count.div_ceil(64), 1, 1);
+            });
+        }
+    }
+}
+
 /// Una dispatch di culling con il suo bind group.
 fn cull_dispatch(
     ctx: &mut RenderContext,
@@ -1376,9 +1420,7 @@ pub(crate) fn main_pass<const DEFERRED: bool>(
     // Passata 1: culling con la piramide del frame precedente.
     if !res.cpu_cut {
         let g = &groups.cull[0];
-        cull_dispatch(&mut ctx, g, offset, p.cull_instances, [0, res.instance_count], |pass| {
-            pass.dispatch_workgroups(res.instance_count.div_ceil(64), 1, 1);
-        });
+        cull_all_instances(&mut ctx, g, offset, p.cull_instances, res);
         for level in 0..levels {
             sync(&mut ctx, 0);
             cull_dispatch(&mut ctx, g, offset, p.cull_nodes, [level, 0], |pass| {
@@ -2024,9 +2066,7 @@ pub(crate) fn shadow_pass(
         let offset = offset.offset;
         ctx.command_encoder().copy_buffer_to_buffer(&shadow.initial_args, 0, &b.args[0], 0, Some(args_bytes));
         let g = &groups.cull;
-        cull_dispatch(&mut ctx, g, offset, p.cull_instances, [0, res.instance_count], |pass| {
-            pass.dispatch_workgroups(res.instance_count.div_ceil(64), 1, 1);
-        });
+        cull_all_instances(&mut ctx, g, offset, p.cull_instances, res);
         for level in 0..levels {
             sync(&mut ctx);
             cull_dispatch(&mut ctx, g, offset, p.cull_nodes, [level, 0], |pass| {

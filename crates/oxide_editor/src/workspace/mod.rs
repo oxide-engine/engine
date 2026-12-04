@@ -364,6 +364,12 @@ impl Workspace {
         let _ = main.handle.update(cx, |_, window, cx| {
             main.area.update(cx, |area, cx| {
                 area.add_panel_view(Panels::handle(kind, cx), DockPlacement::Center, None, window, cx);
+                // Gli strumenti del terreno si usano guardando il viewport: di lato.
+                if kind == PanelKind::Landscape
+                    && let Some(node) = find_group(area, Panels::id(PanelKind::Details, cx))
+                {
+                    area.move_panel(id, InsertTarget::Tabs { node, ix: None, activate: true }, window, cx);
+                }
             });
         });
     }

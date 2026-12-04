@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>terrain-lower</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M28 8 C28 6.895 28.895 6 30 6 L34 6 C35.105 6 36 6.895 36 8 L36 28 L46 28 L32 44 L18 28 L28 28 Z M2 60 L2 38 C16 38 20 52 32 52 C44 52 48 38 62 38 L62 60 Z" fill="#ffffff"/>
+  </g>
+</svg>

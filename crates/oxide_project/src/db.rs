@@ -287,19 +287,23 @@ impl AssetDatabase {
             record.animations = gltf::animations(&doc);
             record.joints = gltf::joint_count(&doc);
         }
-        // Le macchine a stati dipendono dai glTF che nominano (modello e clip):
-        // il pacchetto li porta con sé.
+        // Le macchine a stati dipendono dai glTF che nominano (modello e clip),
+        // i terreni da texture, materiali e piante: il pacchetto li porta con sé.
         let graphs: Vec<_> = self
             .assets
             .values()
-            .filter(|record| record.kind == AssetKind::AnimGraph)
-            .map(|record| (record.guid, record.path.clone()))
+            .filter(|record| matches!(record.kind, AssetKind::AnimGraph | AssetKind::Terrain))
+            .map(|record| (record.guid, record.path.clone(), record.kind))
             .collect();
-        for (guid, path) in graphs {
+        for (guid, path, kind) in graphs {
             let text = std::fs::read_to_string(content.join(&path)).unwrap_or_default();
             let mut dependencies = Vec::new();
             let mut missing = Vec::new();
-            for target in anim_graph_dependencies(&text) {
+            let targets = match kind {
+                AssetKind::Terrain => terrain_dependencies(&text),
+                _ => anim_graph_dependencies(&text),
+            };
+            for target in targets {
                 match self.by_path.get(&target) {
                     Some(dep) if !dependencies.contains(dep) => dependencies.push(*dep),
                     Some(_) => {}
@@ -326,6 +330,18 @@ pub fn anim_graph_dependencies(text: &str) -> Vec<String> {
         let file = part.split('#').next().unwrap_or(part);
         let lower = file.to_ascii_lowercase();
         if (lower.ends_with(".glb") || lower.ends_with(".gltf")) && !out.iter().any(|f| f == file) {
+            out.push(file.to_owned());
+        }
+    }
+    out
+}
+
+/// Gli asset nominati da un `.oxterrain`.
+pub fn terrain_dependencies(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for part in text.split('"').skip(1).step_by(2) {
+        let file = part.split('#').next().unwrap_or(part);
+        if AssetKind::from_path(file).is_some() && !out.iter().any(|f| f == file) {
             out.push(file.to_owned());
         }
     }

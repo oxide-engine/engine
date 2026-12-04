@@ -157,6 +157,7 @@ impl Plugin for FacetPlugin {
         render_app
             .init_resource::<render::FacetGpuMeshes>()
             .init_resource::<render::ExtractedInstances>()
+            .init_resource::<super::bulk::BulkInstances>()
             .init_resource::<render::FacetViewBufferCache>()
             .init_resource::<render::FacetReadbacks>()
             .init_resource::<render::StreamingFeedback>()
@@ -181,7 +182,7 @@ impl Plugin for FacetPlugin {
             .init_resource::<material::FacetMaterials>()
             .add_systems(
                 ExtractSchedule,
-                (render::extract_assets, render::extract_instances, material::extract_materials),
+                (render::extract_assets, render::extract_instances, super::bulk::extract_bulk, material::extract_materials),
             )
             .add_systems(
                 Render,
