@@ -31,6 +31,7 @@ mod icons;
 mod log;
 mod effect;
 mod material;
+mod tarsia_editor;
 mod panels;
 mod packaging;
 mod preferences;

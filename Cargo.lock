@@ -8021,6 +8021,7 @@ dependencies = [
  "gpui-pre-platform",
  "image",
  "kira",
+ "lsp-types",
  "notify",
  "oxide_build",
  "oxide_devloop",
@@ -8028,9 +8029,11 @@ dependencies = [
  "oxide_project",
  "oxide_protocol",
  "oxide_render",
+ "oxide_tarsia",
  "png 0.17.16",
  "raw-window-handle",
  "ron",
+ "ropey",
  "serde",
  "serde_json",
  "tiny_http",
@@ -8152,6 +8155,15 @@ dependencies = [
  "serde",
  "serde_json",
  "windows 0.61.3",
+]
+
+[[package]]
+name = "oxide_tarsia"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "serde",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
