@@ -133,7 +133,7 @@ I materiali si disegnano come grafi di nodi (`.oxmat`), con funzioni riusabili (
 
 ## Prossimi passi
 
-Le cose decise e non ancora cominciate sono in [docs/roadmap.md](docs/roadmap.md); la proposta per il linguaggio di scripting in [docs/scripting-language.md](docs/scripting-language.md).
+Le cose decise e non ancora cominciate sono in [docs/roadmap.md](docs/roadmap.md); la specifica di Tarsia, il linguaggio di gameplay (`.ox`), è in [docs/tarsia.md](docs/tarsia.md).
 
 ## Regole
 
