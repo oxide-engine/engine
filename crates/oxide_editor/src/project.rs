@@ -148,7 +148,7 @@ pub fn file_name(path: &str) -> &str {
 }
 
 /// Tutti i tipi di asset, nell'ordine dei filtri.
-pub const ALL_KINDS: [AssetKind; 18] = [
+pub const ALL_KINDS: [AssetKind; 19] = [
     AssetKind::Scene,
     AssetKind::Terrain,
     AssetKind::Gltf,
