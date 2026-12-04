@@ -42,6 +42,7 @@ actions!(
         SelectAll,
         SelectNone,
         Rename,
+        BrowseToAsset,
         CommandPalette,
         ToggleOutputLog,
         AddEmpty,
@@ -115,6 +116,7 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("edit.duplicate", "Duplicate", "Edit", Some("ctrl-d"), Duplicate),
     command!("edit.delete", "Delete", "Edit", Some("delete"), Delete),
     command!("edit.rename", "Rename", "Edit", Some("f2"), Rename),
+    command!("edit.browse", "Show in Content Browser", "Edit", Some("ctrl-b"), BrowseToAsset),
     command!("edit.select_all", "Select All", "Edit", Some("ctrl-a"), SelectAll),
     command!("edit.select_none", "Select None", "Edit", None, SelectNone),
     command!("edit.preferences", "Editor Preferences…", "Edit", None, OpenPreferences),
@@ -334,6 +336,12 @@ pub fn init(cx: &mut App) {
     });
     cx.on_action(move |_: &SelectNone, cx| session(cx).update(cx, |session, cx| session.set_selection(Vec::new(), cx)));
     cx.on_action(|_: &Rename, cx| crate::panels::OutlinerPanel::start_rename_selected(cx));
+    cx.on_action(|_: &BrowseToAsset, cx| match crate::asset_actions::assets_of_selected(cx).first() {
+        Some(path) => crate::asset_actions::show_in_content_browser(path, cx),
+        None => {
+            crate::toasts::Toast::info(tr("The selection uses no asset of the project")).show(cx);
+        }
+    });
     cx.on_action(|_: &CommandPalette, cx| crate::workspace::CommandPaletteState::toggle(cx));
     cx.on_action(|_: &ToggleOutputLog, cx| OutputDrawer::toggle(cx));
 

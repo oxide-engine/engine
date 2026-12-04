@@ -58,6 +58,7 @@ impl EditorWindow {
                 });
             }),
         ];
+        subscriptions.push(cx.observe(&crate::asset_picker::AssetPicker::global(cx), |_, _, cx| cx.notify()));
         if main {
             subscriptions.push(cx.observe(&Session::global(cx), |_, _, cx| cx.notify()));
             subscriptions.push(cx.observe(&Workspace::global(cx), |_, _, cx| cx.notify()));
@@ -154,6 +155,7 @@ impl EditorWindow {
             command("edit.duplicate", has_selection),
             command("edit.delete", has_selection),
             command("edit.rename", state.selected.is_some()),
+            command("edit.browse", has_selection),
             MenuEntry::Separator,
             command("edit.select_all", connected),
             command("edit.select_none", has_selection),
@@ -537,6 +539,7 @@ impl EditorWindow {
             .child(div().flex_1())
             // Il percorso della scena può essere lungo: si accorcia con "…".
             .child(div().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(scene))
+            .children(crate::toasts::activity(cx))
             .child(crate::toasts::bell(cx))
             .child(output_log_button(cx))
     }
@@ -684,6 +687,7 @@ impl Render for EditorWindow {
                         });
                     })
             })
+            .children(crate::asset_picker::AssetPicker::render(window, cx))
             .when(self.main, |this| this.children(crate::toasts::render_visible(drawer::STATUS_BAR_HEIGHT, cx)))
             .when_some(hover, |this, hover| {
                 this.child(
@@ -786,6 +790,7 @@ fn command_icon(id: &str) -> Option<&'static str> {
         "file.package_project" => "package",
         "file.new_scene" | "file.open_scene" | "file.save_scene" | "file.save_scene_as" => "scene",
         "edit.preferences" => "appearance",
+        "edit.browse" => "browse",
         "add.empty" => "empty",
         "add.cube" | "add.sphere" | "add.plane" | "add.cylinder" | "add.capsule" => "mesh",
         "add.directional_light" => "light-directional",

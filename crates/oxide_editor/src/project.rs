@@ -267,6 +267,8 @@ pub struct ProjectState {
     pub search: String,
     /// Un asset appena creato, da aprire quando l'import l'ha visto.
     pub open_when_imported: Option<String>,
+    /// L'ultimo asset cercato con "Show in Content Browser", numerato.
+    pub revealed: Option<(String, u64)>,
     /// Filtro per tipo del Content Browser.
     pub kind_filter: Option<AssetKind>,
     /// Cresce a ogni progetto aperto: i risultati di uno precedente si scartano.
@@ -304,6 +306,7 @@ impl ProjectState {
                 folder: String::new(),
                 search: String::new(),
                 open_when_imported: None,
+                revealed: None,
                 kind_filter: None,
                 generation: 0,
             }
@@ -578,6 +581,16 @@ impl ProjectState {
     /// `true` con un testo di ricerca o un filtro per tipo attivo.
     pub fn filtering(&self) -> bool {
         !self.search.trim().is_empty() || self.kind_filter.is_some()
+    }
+
+    /// Porta il Content Browser alla cartella dell'asset e lo seleziona.
+    pub fn reveal(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.clear_filters();
+        self.folder = parent_folder(path).unwrap_or("").to_owned();
+        self.selected = Some(path.to_owned());
+        let serial = self.revealed.as_ref().map_or(0, |(_, serial)| *serial);
+        self.revealed = Some((path.to_owned(), serial + 1));
+        cx.notify();
     }
 
     /// Toglie ricerca e filtro per tipo.

@@ -398,6 +398,68 @@ pub fn rename(path: &str, name: &str, cx: &mut App) -> Result<String> {
     Ok(new_path)
 }
 
+/// Porta all'asset nel Content Browser: il pannello davanti, la sua cartella,
+/// l'asset selezionato e messo in evidenza.
+pub fn show_in_content_browser(path: &str, cx: &mut App) {
+    use crate::panels::PanelKind;
+    ProjectState::global(cx).update(cx, |state, cx| state.reveal(path, cx));
+    let workspace = Workspace::global(cx);
+    // A fine evento: il click può venire da una finestra che va aggiornata.
+    cx.defer(move |cx| {
+        workspace.update(cx, |workspace, cx| {
+            // Il documento aperto copre i pannelli della scena.
+            if workspace.active_document().is_some() && workspace.locate(PanelKind::ContentBrowser, cx).is_none_or(|entry| entry.main) {
+                workspace.focus_document(None, cx);
+            }
+            workspace.show_panel_now(PanelKind::ContentBrowser, cx);
+        });
+    });
+}
+
+/// L'asset del Content da cui viene un file caricato dal gioco (una texture
+/// importata ha un altro nome).
+pub fn source_of(path: &str, project: &OpenProject) -> Option<String> {
+    if project.record(path).is_some() {
+        return Some(path.to_owned());
+    }
+    let entry = project.manifest.entries.get(path)?;
+    project.db.get(entry.source).map(|record| record.path.clone())
+}
+
+/// Gli asset usati dall'entità selezionata: prima quelli indicati nei suoi
+/// componenti, poi quelli che il gioco ha caricato per lei.
+pub fn assets_of_selected(cx: &App) -> Vec<String> {
+    let session = Session::global(cx).read(cx);
+    let Some(details) = session.details.as_ref().filter(|details| Some(details.entity) == session.selected) else { return Vec::new() };
+    let Some(project) = &ProjectState::global(cx).read(cx).current else { return Vec::new() };
+    let mut found = Vec::new();
+    for (_, value) in &details.components.values {
+        strings(value, &mut |text| {
+            if project.record(text).is_some() && !found.iter().any(|path| path == text) {
+                found.push(text.to_owned());
+            }
+        });
+    }
+    for path in &details.components.assets {
+        if let Some(source) = source_of(path, project)
+            && !found.contains(&source)
+        {
+            found.push(source);
+        }
+    }
+    found
+}
+
+/// Tutti i testi dentro un valore JSON.
+pub fn strings(value: &serde_json::Value, visit: &mut dyn FnMut(&str)) {
+    match value {
+        serde_json::Value::String(text) => visit(text),
+        serde_json::Value::Array(items) => items.iter().for_each(|item| strings(item, visit)),
+        serde_json::Value::Object(fields) => fields.values().for_each(|item| strings(item, visit)),
+        _ => {}
+    }
+}
+
 /// Un'azione non riuscita si vede: non finisce solo nel log.
 pub fn report<T>(result: Result<T>, title: impl Into<gpui::SharedString>, cx: &mut App) {
     if let Err(err) = result {

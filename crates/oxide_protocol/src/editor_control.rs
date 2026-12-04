@@ -60,7 +60,8 @@ use std::path::PathBuf;
 ///   `content.rename` e `content.delete`.
 /// - 17: `viewport.camera_speed`, `viewport.quality`.
 /// - 18: `project.update`.
-pub const CONTROL_VERSION: u32 = 18;
+/// - 19: `project.package_cancel`, `content.reveal`.
+pub const CONTROL_VERSION: u32 = 19;
 
 /// Variabile d'ambiente con cui si fissa la porta del server di controllo.
 /// Senza, l'editor sceglie una porta libera.
@@ -206,6 +207,8 @@ pub mod methods {
     pub const PROJECT_PACKAGE: &str = "project.package";
     /// Nessun parametro: `{ "state": "idle" | "running" | "done" | "failed", … }`.
     pub const PROJECT_PACKAGE_STATUS: &str = "project.package_status";
+    /// Ferma il packaging in corso.
+    pub const PROJECT_PACKAGE_CANCEL: &str = "project.package_cancel";
     /// `{ "colliders"?, "navmesh"?, "grid"?, "gizmos"? }` (bool): cosa si vede
     /// sopra la scena. Risponde con lo stato; senza parametri lo legge soltanto.
     pub const VIEWPORT_SHOW: &str = "viewport.show";
@@ -417,6 +420,9 @@ pub mod methods {
     /// `{ "folder"?, "search"?, "kind"?: tipo | null, "select"?: path | null }`:
     /// cambia quello che mostra il Content Browser (e Import Settings).
     pub const CONTENT_BROWSE: &str = "content.browse";
+    /// Parametri: `path`. Come "Show in Content Browser": apre il pannello
+    /// nella cartella dell'asset e lo seleziona.
+    pub const CONTENT_REVEAL: &str = "content.reveal";
     /// `{ "kind", "name", "folder"?, "parent"? }`: crea un asset e lo apre.
     /// `parent`: il materiale di un'istanza, il personaggio di un'animazione.
     pub const CONTENT_CREATE: &str = "content.create";
@@ -535,6 +541,7 @@ pub mod methods {
         (VIEWPORT_VIEW_MODE, r#"{ "mode": "lit" | "unlit" | "wireframe" }"#),
         (PROJECT_PACKAGE, r#"{ "path"?: <folder>, "configuration"?: "shipping" | "development", "zip"?: bool }"#),
         (PROJECT_PACKAGE_STATUS, "{}"),
+        (PROJECT_PACKAGE_CANCEL, "{}"),
         (VIEWPORT_CAMERA_SPEED, r#"{ "speed"?: m/s }"#),
         (VIEWPORT_QUALITY, r#"{ "anti_aliasing"?: "scene" | "off" | "fxaa" | "smaa" | "taa", "textures"?, "shadows"?, "effects"?: "low" | "medium" | "high", "resolution"?: 50 | 75 | 100 }"#),
         (VIEWPORT_SHOW, r#"{ "colliders"?: bool, "navmesh"?: bool, "grid"?: bool, "gizmos"?: bool, "skeletons"?: bool }"#),
@@ -610,6 +617,7 @@ pub mod methods {
         (CONTENT_SEARCH, r#"{ "text": string, "kind"?: <kind> }"#),
         (CONTENT_INFO, r#"{ "path": <content path> }"#),
         (CONTENT_BROWSE, r#"{ "folder"?: string, "search"?: string, "kind"?: <kind> | null, "select"?: <content path> | null }"#),
+        (CONTENT_REVEAL, r#"{ "path": <content path> }"#),
         (CONTENT_CREATE, r#"{ "kind": "scene" | "material" | "material_instance" | "material_function" | "effect" | "animation" | "ui" | "ui_theme" | "locale", "name": string, "folder"?: string, "parent"?: <content path> }"#),
         (CONTENT_DUPLICATE, r#"{ "path": <content path> }"#),
         (CONTENT_RENAME, r#"{ "path": <content path>, "name": string }"#),

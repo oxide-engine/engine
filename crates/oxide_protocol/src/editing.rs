@@ -43,6 +43,8 @@ pub mod methods {
     /// Parametri: [`super::Reparent`]. Risponde con [`super::EntityList`]: le
     /// entità che hanno davvero cambiato genitore.
     pub const ENTITY_REPARENT: &str = "oxide.entity.reparent";
+    /// Parametri: [`super::EntityId`]. Risponde con [`super::EntityAssets`].
+    pub const ENTITY_ASSETS: &str = "oxide.entity.assets";
     /// Parametri: [`super::ComponentRef`]. Inserisce il componente con il suo
     /// valore di default e risponde con il valore inserito (JSON).
     pub const COMPONENT_ADD_DEFAULT: &str = "oxide.component.add_default";
@@ -306,6 +308,12 @@ pub struct CreateEntity {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub struct EntityId {
     pub entity: u64,
+}
+
+/// Gli asset del Content che un'entità usa (modello, materiali, texture).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct EntityAssets {
+    pub assets: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
