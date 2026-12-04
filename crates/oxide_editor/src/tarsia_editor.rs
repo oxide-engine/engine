@@ -27,7 +27,7 @@ use oxide_tarsia::checker::ReferenceTarget;
 use oxide_tarsia::diagnostic::{Diagnostic as TarsiaDiagnostic, Severity};
 use oxide_tarsia::ide::{CompletionKind, IdeAnalysis, SemanticKind, SemanticToken, StateGraph};
 use oxide_tarsia::span::{FileId, LineIndex, Span};
-use oxide_tarsia::types::{PrefabSchema, WorldSchema};
+use oxide_tarsia::types::{ComponentSchema, PrefabSchema, WorldSchema};
 use ropey::Rope;
 
 use crate::i18n::{tr, trf};
@@ -44,7 +44,7 @@ fn current_doc_uri() -> Uri {
     Uri::from_str("file:///tarsia/current.ox").expect("valid uri")
 }
 
-/// Costruisce lo `WorldSchema` combinando i builtin del motore e gli asset del progetto aperto.
+/// Costruisce lo `WorldSchema` combinando i builtin del motore, gli asset del progetto e lo schema live via BRP.
 fn build_world_schema(cx: &App) -> WorldSchema {
     let mut schema = WorldSchema::with_oxide_builtins();
     if let Some(open) = ProjectState::global(cx).read(cx).current.as_ref() {
@@ -60,6 +60,24 @@ fn build_world_schema(cx: &App) -> WorldSchema {
                 });
             }
         }
+    }
+    let session = Session::global(cx).read(cx);
+    for row in &session.entities {
+        if let Some(name) = &row.name {
+            if !name.is_empty() && !schema.scene_entities.contains(name) {
+                schema.scene_entities.push(name.clone());
+            }
+        }
+    }
+    for path in session.schema.component_paths() {
+        let short = path.rsplit("::").next().unwrap_or(&path).to_string();
+        schema.components.entry(short.clone()).or_insert_with(|| ComponentSchema {
+            name: short,
+            doc: Some(format!("Componente Rust riflesso: `{path}`")),
+            fields: Vec::new(),
+            methods: Vec::new(),
+            rust_source: None,
+        });
     }
     schema
 }
@@ -609,6 +627,29 @@ impl TarsiaEditorPanel {
                 if let Some(t) = dirty_text {
                     self.saved = t;
                 }
+                let script_path = self.path.clone();
+                let source_text = self.saved.clone();
+                Session::global(cx).update(cx, |session, cx| {
+                    if session.state.is_connected() {
+                        session.run_brp(
+                            "Hot-reload Tarsia",
+                            cx,
+                            move |client| {
+                                client.call(
+                                    "oxide.tarsia.reload",
+                                    Some(serde_json::json!({
+                                        "script": script_path,
+                                        "source": source_text,
+                                    })),
+                                )
+                            },
+                            |this, _, cx| {
+                                this.log.editor(crate::log::Level::Info, "Tarsia: hot-reload applicato al gioco");
+                                cx.notify();
+                            },
+                        );
+                    }
+                });
             }
             Err(err) => {
                 let msg = format!("{err:#}");

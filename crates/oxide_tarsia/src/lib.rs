@@ -11,3 +11,6 @@ pub mod parser;
 pub mod span;
 pub mod types;
 pub mod vm;
+
+#[cfg(feature = "bevy")]
+pub mod bevy_runtime;

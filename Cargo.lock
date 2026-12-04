@@ -8150,6 +8150,7 @@ dependencies = [
  "oxide_protocol",
  "oxide_remote",
  "oxide_render",
+ "oxide_tarsia",
  "oxide_ui",
  "ron",
  "serde",

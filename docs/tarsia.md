@@ -1,6 +1,6 @@
 # Tarsia: linguaggio di gameplay (`.ox`)
 
-Stato: **Sprint A e Sprint B completati** (`crates/oxide_tarsia` + editor `.ox` nativo in `oxide_editor` con syntax highlighting, completamento, `Ctrl+Click`, hover/tooltip, diagnostica/insight e outline stati). Prossimo passo: Sprint C (aggancio live a `oxide_runtime` / Bevy e hot-reload < 200 ms).
+Stato: **Sprint A, B e C completati** (`crates/oxide_tarsia` + editor `.ox` in `oxide_editor` + `TarsiaPlugin` e BRP hot-reload in `oxide_runtime`). Prossimo passo: completamento dei costrutti `race`/`sync`/`ask`/`for` nella VM e Language Server esterno.
 
 Tarsia è il linguaggio di programmazione per il gameplay di OxideEngine, accanto a [Facet](facet.md) e [Patina](patina-plan.md). I file sorgente usano l'estensione `.ox`; il bytecode compilato negli archivi `.oxpak` usa `.oxbc`.
 
