@@ -919,7 +919,7 @@ impl Render for TarsiaEditorPanel {
                             .flex_1()
                             .min_w_0()
                             .h_full()
-                            .child(Editor::new(&editor).bordered(false).appearance(false)),
+                            .child(Editor::new(&editor).h_full().bordered(false).appearance(false)),
                     )
                     .child(graph_list),
             );
