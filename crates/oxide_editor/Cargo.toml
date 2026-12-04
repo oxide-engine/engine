@@ -19,6 +19,9 @@ oxide_build.workspace = true
 # Il nucleo dei materiali a grafo (senza Bevy): modello, validazione, libreria dei nodi.
 oxide_render.workspace = true
 oxide_devloop.workspace = true
+oxide_tarsia.workspace = true
+lsp-types = "0.97"
+ropey = "=2.0.0-beta.1"
 notify = "9"
 kira.workspace = true
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "hdr"] }

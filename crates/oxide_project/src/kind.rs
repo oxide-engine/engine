@@ -47,6 +47,8 @@ pub enum AssetKind {
     /// Istanza di materiale (`.oxmatinst`, RON): un genitore più i parametri
     /// che cambiano.
     MaterialInstance,
+    /// Script di gameplay Tarsia (`.ox`).
+    Script,
 }
 
 impl AssetKind {
@@ -73,6 +75,7 @@ impl AssetKind {
             "oxloc" => Self::Locale,
             "ttf" | "otf" => Self::Font,
             "oxanim" => Self::AnimGraph,
+            "ox" => Self::Script,
             _ => return None,
         })
     }

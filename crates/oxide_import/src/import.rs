@@ -288,6 +288,7 @@ pub fn import(
                 | AssetKind::Locale
                 | AssetKind::Font
                 | AssetKind::AnimGraph
+                | AssetKind::Script
         )
     }) {
         let entry = copy_blob(&content, &imported, record, options.force, &mut report)?;

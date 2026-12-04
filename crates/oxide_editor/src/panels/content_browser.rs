@@ -829,6 +829,7 @@ pub fn kind_color(kind: AssetKind) -> u32 {
         AssetKind::UiTheme => 0x7fb7d4,
         AssetKind::Locale => 0xa0b46a,
         AssetKind::Font => 0xc9c9c9,
+        AssetKind::Script => 0x56d4dd,
     }
 }
 
@@ -852,6 +853,7 @@ pub fn kind_icon_name(kind: AssetKind) -> &'static str {
         AssetKind::UiTheme => "appearance",
         AssetKind::Locale => "language",
         AssetKind::Font => "font",
+        AssetKind::Script => "shader",
     }
 }
 
