@@ -10,13 +10,16 @@ commands.spawn(Terrain::new("terrains/valley.oxterrain"));
 
 L'esempio è `games/terrain_demo`.
 
-> **Stato (4 dicembre 2026): lavoro in pausa.** Compilano e passano i test
-> `oxide_protocol`, `oxide_physics`, `oxide_gameplay` e `oxide_terrain`. Il resto
-> (runtime, import, editor, CLI, esempio) non è mai stato compilato con questo
-> codice, e niente è stato provato dal vivo: gli shader non hanno mai girato su
-> una GPU. Questo documento descrive come il terreno è scritto, non cosa è
-> verificato. All'esempio manca ancora `Content/terrains/valley.oxterrain`, da
-> fare con l'editor.
+> **Stato (4 dicembre 2026).** Provati dal vivo: creare un terreno, Raise e la
+> pittura dei layer col mouse, annulla, erba che cresce da sola, salvare e
+> riaprire, collisioni e navmesh. Da fare: gli altri pennelli, la vegetazione
+> dipinta col mouse, l'importazione di una heightmap, i materiali a grafo sui
+> layer, la luce indiretta, le misure di velocità e i test di tutto il workspace.
+> All'esempio manca `Content/terrains/valley.oxterrain`.
+>
+> Difetti noti: parte dei fili d'erba è nera; Frame Selected non inquadra il
+> terreno; nel pannello Landscape la barra di scorrimento copre il bordo destro;
+> la navmesh finisce con un bordo dritto, da capire.
 
 ## Nell'editor
 
