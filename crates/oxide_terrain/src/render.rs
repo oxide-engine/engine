@@ -536,7 +536,6 @@ fn update_materials(
     mut gpus: ResMut<TerrainGpus>,
     mut materials: ResMut<Assets<TerrainMaterial>>,
     mut graphs: LayerMaterials,
-    mut shaders: ResMut<Assets<Shader>>,
 ) {
     let gpus = &mut *gpus;
     for (path, gpu) in &mut gpus.terrains {
@@ -624,7 +623,7 @@ fn update_materials(
                     }
                 };
                 let name = oxide_render::material_graph::core::graph::fnv1a(text.as_bytes());
-                shaders.add(Shader::from_wesl(text, format!("oxide_terrain/t{name:016x}.wesl")))
+                graphs.shaders.add(Shader::from_wesl(text, format!("oxide_terrain/t{name:016x}.wesl")))
             })
             .clone();
         let textures: Vec<Option<Handle<Image>>> =

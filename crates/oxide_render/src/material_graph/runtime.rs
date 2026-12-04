@@ -577,7 +577,7 @@ pub struct LayerMaterials<'w> {
     assets: Res<'w, AssetServer>,
     graphs: Res<'w, Assets<MaterialGraphAsset>>,
     instances: Res<'w, Assets<MaterialInstanceAsset>>,
-    shaders: ResMut<'w, Assets<Shader>>,
+    pub shaders: ResMut<'w, Assets<Shader>>,
     materials: ResMut<'w, Assets<GraphMaterialAsset>>,
 }
 

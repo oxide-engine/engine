@@ -384,7 +384,9 @@ impl LandscapePanel {
                         _ => this.edit = Some(edit),
                     },
                     Ok(None) => {}
-                    Err(err) => Toast::error(tr("Cannot change the terrain")).text(format!("{err:#}")).show(cx),
+                    Err(err) => {
+                        Toast::error(tr("Cannot change the terrain")).text(format!("{err:#}")).show(cx);
+                    }
                 }
                 this.push_def(cx);
                 cx.notify();
