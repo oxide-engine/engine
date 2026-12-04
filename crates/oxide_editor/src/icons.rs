@@ -51,6 +51,7 @@ const ICONS: &[(&str, &[u8])] = &[
     ("folder-open", include_bytes!("../assets/icons/folder-open.svg")),
     ("folder-up", include_bytes!("../assets/icons/folder-up.svg")),
     ("browse", include_bytes!("../assets/icons/browse.svg")),
+    ("reset", include_bytes!("../assets/icons/reset.svg")),
     ("texture", include_bytes!("../assets/icons/texture.svg")),
     ("hdr", include_bytes!("../assets/icons/hdr.svg")),
     ("shader", include_bytes!("../assets/icons/shader.svg")),
