@@ -28,12 +28,7 @@ controlli. Da aggiungere:
 ## Animazione
 
 - I piedi non si appoggiano alle pendenze.
-- Un modello con scheletro creato dal codice del gioco resta senza animazione
-  dopo aver ricaricato una scena salvata.
 
 ## Altro
 
 - Il codice Rust del gioco si ricompila e riparte, ma non si aggiorna a caldo.
-- Chiudere l'editor mentre il gioco carica il livello può richiedere più di 10 s,
-  invece di 1. Causa non trovata: fermare il gioco prima di chiudere le finestre
-  non basta.
