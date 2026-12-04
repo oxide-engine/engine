@@ -7,7 +7,7 @@
 //! degli altri pannelli, che esistono una volta sola, questi si creano per
 //! ogni documento; il layout del dock si ricorda per tipo di asset.
 //!
-//! Shader, effetti di particelle e mixer audio si modificano nel Preview: le
+//! Shader e mixer audio si modificano nel Preview: le
 //! modifiche non salvate (le "bozze") stanno qui, per asset, e non nel
 //! pannello, così sopravvivono a uno stacco o riaggancio del documento; chiudere
 //! un documento con una bozza chiede se salvarla. Le impostazioni d'import si
@@ -73,9 +73,17 @@ pub fn discard_draft(path: &str) {
     DRAFTS.with(|drafts| drafts.borrow_mut().remove(path));
 }
 
+pub fn draft_text(path: &str) -> Option<String> {
+    DRAFTS.with(|drafts| drafts.borrow().get(path).cloned())
+}
+
+pub fn draft_or(path: &str, fallback: &str) -> String {
+    draft_text(path).unwrap_or_else(|| fallback.to_owned())
+}
+
 /// Gli asset il cui sorgente si modifica nel documento.
 pub fn is_editable(kind: AssetKind) -> bool {
-    matches!(kind, AssetKind::Shader | AssetKind::Effect | AssetKind::AudioMixer | AssetKind::UiTheme | AssetKind::Locale)
+    matches!(kind, AssetKind::Shader | AssetKind::Effect | AssetKind::AudioMixer | AssetKind::UiTheme | AssetKind::Locale | AssetKind::Script)
 }
 
 /// Oltre questa dimensione il sorgente non si mostra per intero.
@@ -102,6 +110,14 @@ pub fn register(cx: &mut App) {
         let path = BUILDING.with(|building| building.borrow().clone()).unwrap_or_default();
         panel_handle(cx.new(|cx| crate::material::MaterialPanel::new(path, cx)))
     });
+    register_panel(cx, crate::effect::PANEL_NAME, |_, _, cx| {
+        let path = BUILDING.with(|building| building.borrow().clone()).unwrap_or_default();
+        panel_handle(cx.new(|cx| crate::effect::EffectPanel::new(path, cx)))
+    });
+    register_panel(cx, crate::tarsia_editor::PANEL_NAME, |_, _, cx| {
+        let path = BUILDING.with(|building| building.borrow().clone()).unwrap_or_default();
+        panel_handle(cx.new(|cx| crate::tarsia_editor::TarsiaEditorPanel::new(path, cx)))
+    });
     register_panel(cx, DETAILS_NAME, |_, _, cx| {
         let path = BUILDING.with(|building| building.borrow().clone()).unwrap_or_default();
         panel_handle(cx.new(|cx| AssetDetailsPanel::new(path, cx)))
@@ -122,6 +138,13 @@ pub fn fill_area(area: &Entity<DockArea>, path: &str, kind: AssetKind, window: &
         super::ui_editor::fill_area(area, path, window, cx);
         return;
     }
+    // Gli effetti di particelle: un solo pannello, l'editor con l'anteprima.
+    if kind == AssetKind::Effect {
+        let editor = panel_handle(cx.new(|cx| crate::effect::EffectPanel::new(path.to_owned(), cx)));
+        let layout = DockLayout::tabs().panel_view(editor, cx);
+        area.update(cx, |area, cx| area.set_center(layout, window, cx));
+        return;
+    }
     let saved = crate::settings::Settings::global(cx)
         .document_layouts
         .get(project::kind_key(kind))
@@ -129,7 +152,11 @@ pub fn fill_area(area: &Entity<DockArea>, path: &str, kind: AssetKind, window: &
         .and_then(|value| serde_json::from_value::<DockAreaState>(value.clone()).ok());
     BUILDING.with(|building| *building.borrow_mut() = Some(path.to_owned()));
     let loaded = saved.is_some_and(|state| area.update(cx, |area, cx| area.load(state, window, cx)).is_ok());
-    if !loaded && crate::material::handles(kind) {
+    if !loaded && kind == AssetKind::Script {
+        let editor = panel_handle(cx.new(|cx| crate::tarsia_editor::TarsiaEditorPanel::new(path.to_owned(), cx)));
+        let layout = DockLayout::tabs().panel_view(editor, cx);
+        area.update(cx, |area, cx| area.set_center(layout, window, cx));
+    } else if !loaded && crate::material::handles(kind) {
         // Materiali, funzioni e istanze: un solo pannello, l'editor.
         let editor = panel_handle(cx.new(|cx| crate::material::MaterialPanel::new(path.to_owned(), cx)));
         let layout = DockLayout::tabs().panel_view(editor, cx);
@@ -427,7 +454,8 @@ fn preview<T: 'static>(path: &str, cx: &mut Context<T>) -> AnyElement {
         | AssetKind::Ui
         | AssetKind::UiTheme
         | AssetKind::Locale
-        | AssetKind::AnimGraph => source_view(&source),
+        | AssetKind::AnimGraph
+        | AssetKind::Script => source_view(&source),
         AssetKind::Font => message(tr("Font used by the game UI: themes and styles refer to it by path.")),
         AssetKind::Material | AssetKind::MaterialFunction | AssetKind::MaterialInstance => source_view(&source),
         AssetKind::Audio => {

@@ -30,7 +30,8 @@ use bevy::render::texture::{FallbackImage, GpuImage};
 use bevy::render::view::{Msaa, ViewDepthStencilTexture, ViewTarget, ViewUniform, ViewUniformOffset, ViewUniforms};
 use bevy::render::{Extract, Render, RenderApp, RenderStartup, RenderSystems};
 
-use super::{EffectDef, EmitterShape, ParticleBlend, ParticleEffect, RestartEffect};
+use super::{EffectClock, EffectCounter, EffectDef, EmitterShape, ParticleBlend, ParticleEffect, RestartEffect};
+use bevy::render::storage::{GpuShaderBuffer, ShaderBuffer};
 
 /// Particelle al più per emettitore.
 const MAX_CAPACITY: u32 = 1 << 20;
@@ -59,14 +60,20 @@ pub(super) fn build(app: &mut App) {
 #[derive(Resource, Default)]
 struct EffectTextures(HashMap<Entity, (String, Handle<Image>)>);
 
-fn load_textures(effects: Query<(Entity, &ParticleEffect)>, assets: Res<AssetServer>, mut textures: ResMut<EffectTextures>) {
+fn load_textures(effects: Query<(Entity, &ParticleEffect, Option<&super::EffectPicture>)>, assets: Res<AssetServer>, mut textures: ResMut<EffectTextures>) {
     let mut seen = Vec::new();
-    for (entity, effect) in &effects {
+    for (entity, effect, picture) in &effects {
         let path = effect.definition.texture.trim();
         if path.is_empty() {
             continue;
         }
         seen.push(entity);
+        if let Some(super::EffectPicture(handle)) = picture {
+            if textures.0.get(&entity).is_none_or(|(_, current)| current != handle) {
+                textures.0.insert(entity, (path.to_owned(), handle.clone()));
+            }
+            continue;
+        }
         if textures.0.get(&entity).is_some_and(|(p, _)| p == path) {
             continue;
         }
@@ -93,6 +100,9 @@ struct ExtractedEmitter {
     playing: bool,
     restart: bool,
     texture: Option<AssetId<Image>>,
+    layers: RenderLayers,
+    clock: Option<EffectClock>,
+    counter: Option<AssetId<ShaderBuffer>>,
 }
 
 #[derive(Resource, Default)]
@@ -104,7 +114,16 @@ struct ExtractedEmitters {
 
 #[allow(clippy::type_complexity)]
 fn extract_emitters(
-    effects: Extract<Query<(Entity, &ParticleEffect, &GlobalTransform, &InheritedVisibility, Has<RestartEffect>)>>,
+    effects: Extract<
+        Query<(
+            Entity,
+            &ParticleEffect,
+            &GlobalTransform,
+            &InheritedVisibility,
+            Has<RestartEffect>,
+            (Option<&RenderLayers>, Option<&EffectClock>, Option<&EffectCounter>),
+        )>,
+    >,
     textures: Extract<Res<EffectTextures>>,
     time: Extract<Res<Time<Real>>>,
     mut extracted: ResMut<ExtractedEmitters>,
@@ -114,7 +133,7 @@ fn extract_emitters(
     // nell'editor, come l'anteprima dei Niagara di Unreal.
     extracted.dt = time.delta_secs().min(0.1);
     extracted.elapsed = time.elapsed_secs_wrapped();
-    for (entity, effect, transform, visibility, restart) in &effects {
+    for (entity, effect, transform, visibility, restart, (layers, clock, counter)) in &effects {
         if !visibility.get() {
             continue;
         }
@@ -125,6 +144,9 @@ fn extract_emitters(
             playing: effect.playing,
             restart,
             texture: textures.0.get(&entity).map(|(_, h)| h.id()),
+            layers: layers.cloned().unwrap_or_default(),
+            clock: clock.copied(),
+            counter: counter.map(|counter| counter.0.id()),
         });
     }
 }
@@ -167,6 +189,9 @@ struct GpuEmitter {
     draw_group: Option<BindGroup>,
     /// Il bind group di disegno ha già la texture (non quella di ripiego).
     texture_bound: bool,
+    /// Chi lo vede: le camere con un layer in comune.
+    layers: RenderLayers,
+    counter: Option<AssetId<ShaderBuffer>>,
 }
 
 #[derive(Resource, Default)]
@@ -187,9 +212,9 @@ fn prepare_emitters(
     let emitters = &mut *emitters;
     emitters.simulated = false;
     emitters.order.clear();
-    let dt = extracted.dt;
     for e in &extracted.emitters {
         let def = &e.def;
+        let EffectClock { dt, elapsed } = e.clock.unwrap_or(EffectClock { dt: extracted.dt, elapsed: extracted.elapsed });
         let capacity = def.capacity.clamp(16, MAX_CAPACITY);
         let recreate = e.restart || emitters.map.get(&e.entity).is_none_or(|g| g.capacity != capacity);
         if recreate {
@@ -222,11 +247,15 @@ fn prepare_emitters(
                     compute_group: None,
                     draw_group: None,
                     texture_bound: false,
+                    layers: RenderLayers::default(),
+                    counter: None,
                 },
             );
         }
         let gpu = emitters.map.get_mut(&e.entity).expect("appena inserito");
         emitters.order.push(e.entity);
+        gpu.layers = e.layers.clone();
+        gpu.counter = e.counter;
 
         // Quante nascono: spawn rate con accumulo e raffiche.
         let mut count = 0u32;
@@ -277,7 +306,7 @@ fn prepare_emitters(
             size: [def.size_start.max(0.0), def.size_end.max(0.0), def.size_random.clamp(0.0, 1.0), def.stretch.max(0.0)],
             spin_turb: [def.spin.x.to_radians(), def.spin.y.to_radians(), def.turbulence, def.color_mid_time],
             flipbook: [def.flipbook_columns.max(1) as f32, def.flipbook_rows.max(1) as f32, def.flipbook_fps, def.intensity.max(0.0)],
-            misc: [def.soft_distance.max(0.0), e.texture.is_some() as u32 as f32, extracted.elapsed, dt],
+            misc: [def.soft_distance.max(0.0), e.texture.is_some() as u32 as f32, elapsed, dt],
             spawn: [start, count, capacity, gpu.frame.wrapping_mul(2654435761)],
         };
         queue.write_buffer(&gpu.params, 0, bytemuck::bytes_of(&params));
@@ -296,6 +325,8 @@ struct ParticlePipelines {
     compute_layout: BindGroupLayoutDescriptor,
     draw_layout: BindGroupLayoutDescriptor,
     simulate: CachedComputePipelineId,
+    count_layout: BindGroupLayoutDescriptor,
+    count: CachedComputePipelineId,
     draw: HashMap<(TextureFormat, u32, ParticleBlend), CachedRenderPipelineId>,
     shader: Handle<Shader>,
     /// Profondità finta per le viste senza prepass (soft particles spente).
@@ -342,6 +373,20 @@ fn init_pipelines(
         entry_point: Some("simulate".into()),
         ..default()
     });
+    let count_layout = BindGroupLayoutDescriptor::new(
+        "particle_count_layout",
+        &BindGroupLayoutEntries::with_indices(
+            ShaderStages::COMPUTE,
+            ((1, storage_buffer_sized(false, None)), (5, storage_buffer_sized(false, None))),
+        ),
+    );
+    let count = pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
+        label: Some("particle_count".into()),
+        layout: vec![empty_layout.clone(), count_layout.clone()],
+        shader: shader.clone(),
+        entry_point: Some("count_alive".into()),
+        ..default()
+    });
     let dummy = device.create_texture(&TextureDescriptor {
         label: Some("particle_dummy_depth"),
         size: Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
@@ -358,6 +403,8 @@ fn init_pipelines(
         compute_layout,
         draw_layout,
         simulate,
+        count_layout,
+        count,
         draw: HashMap::default(),
         shader,
         dummy_depth: dummy.create_view(&TextureViewDescriptor::default()),
@@ -478,6 +525,7 @@ fn particles_pass(
     pipeline_cache: Res<PipelineCache>,
     mut emitters: ResMut<Emitters>,
     view_uniforms: Res<ViewUniforms>,
+    counters: Res<RenderAssets<GpuShaderBuffer>>,
     device: Res<RenderDevice>,
     mut ctx: RenderContext,
 ) {
@@ -510,11 +558,14 @@ fn particles_pass(
             pass.dispatch_workgroups(gpu.capacity.div_ceil(64), 1, 1);
         }
         span.end(&mut pass);
+        drop(pass);
+        count_alive(&mut ctx, &pipelines, &pipeline_cache, &emitters, &counters, &device);
     }
 
-    // Gli effetti stanno nel layer della scena: le anteprime degli asset
-    // (materiali, animazioni) guardano altri layer.
-    if layers.is_some_and(|layers| !layers.intersects(&RenderLayers::default())) {
+    // Una vista disegna solo gli effetti dei suoi layer: le anteprime degli
+    // asset ne hanno di loro.
+    let layers = layers.cloned().unwrap_or_default();
+    if !emitters.map.values().any(|gpu| gpu.layers.intersects(&layers)) {
         return;
     }
     let samples = msaa.map_or(1, |m| m.samples());
@@ -543,7 +594,7 @@ fn particles_pass(
     }
     pass.set_bind_group(0, &view_group, &[view_offset.offset]);
     for entity in &emitters.order {
-        let Some(gpu) = emitters.map.get(entity) else { continue };
+        let Some(gpu) = emitters.map.get(entity).filter(|gpu| gpu.layers.intersects(&layers)) else { continue };
         let Some(group) = gpu.draw_group.as_ref() else { continue };
         let Some(id) = pipelines.draw.get(&(format, samples, gpu.blend)) else { continue };
         let Some(pipeline) = pipeline_cache.get_render_pipeline(*id) else { continue };
@@ -553,4 +604,31 @@ fn particles_pass(
         pass.draw(0..6, 0..gpu.capacity);
     }
     span.end(&mut pass);
+}
+
+/// Conta le particelle vive degli effetti che lo chiedono ([`EffectCounter`]).
+fn count_alive(
+    ctx: &mut RenderContext,
+    pipelines: &ParticlePipelines,
+    cache: &PipelineCache,
+    emitters: &Emitters,
+    counters: &RenderAssets<GpuShaderBuffer>,
+    device: &RenderDevice,
+) {
+    let (Some(count), Some(empty_group)) = (cache.get_compute_pipeline(pipelines.count), pipelines.empty_group.as_ref()) else { return };
+    for gpu in emitters.map.values() {
+        let Some(counter) = gpu.counter.and_then(|id| counters.get(id)) else { continue };
+        let group = device.create_bind_group(
+            "particle_count",
+            &cache.get_bind_group_layout(&pipelines.count_layout),
+            &BindGroupEntries::with_indices(((1, gpu.particles.as_entire_binding()), (5, counter.buffer.as_entire_binding()))),
+        );
+        let encoder = ctx.command_encoder();
+        encoder.clear_buffer(&counter.buffer, 0, None);
+        let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor { label: Some("particles_count"), timestamp_writes: None });
+        pass.set_pipeline(count);
+        pass.set_bind_group(0, empty_group, &[]);
+        pass.set_bind_group(1, &group, &[]);
+        pass.dispatch_workgroups(gpu.capacity.div_ceil(64), 1, 1);
+    }
 }

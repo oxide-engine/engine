@@ -50,6 +50,8 @@ pub enum AssetKind {
     /// Terreno (`.oxterrain`, RON): dimensioni, layer e vegetazione. Altezze e
     /// pesi stanno nel file accanto (`.oxterraindata`), che non è un asset a sé.
     Terrain,
+    /// Script di gameplay Tarsia (`.ox`).
+    Script,
 }
 
 /// Il file che accompagna sempre un asset (i dati di un terreno), se quel tipo ne ha uno.
@@ -81,6 +83,7 @@ impl AssetKind {
             "oxloc" => Self::Locale,
             "ttf" | "otf" => Self::Font,
             "oxanim" => Self::AnimGraph,
+            "ox" => Self::Script,
             "oxterrain" => Self::Terrain,
             _ => return None,
         })

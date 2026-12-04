@@ -75,11 +75,11 @@ impl Workspace {
         self.active_document
     }
 
-    /// Chiude l'editor, chiedendo prima delle modifiche non salvate.
+    /// Chiude l'editor, chiedendo prima del packaging in corso e delle
+    /// modifiche non salvate.
     pub fn request_quit(&mut self, cx: &mut Context<Self>) {
         let workspace = cx.entity();
-        super::unsaved::confirm_leaving(
-            super::unsaved::Leaving::Project,
+        super::unsaved::confirm_quit(
             move |cx| {
                 workspace.update(cx, |this, cx| this.save_now(cx));
                 cx.quit();
@@ -381,6 +381,7 @@ impl Workspace {
                 asset_document::discard_draft(path);
                 // L'editor di un materiale a grafo si butta, e il gioco torna al file.
                 crate::material::closed(path, cx);
+                crate::effect::closed(path);
                 asset_document::remember_layout(&doc.area, *kind, cx);
                 if *kind == oxide_project::AssetKind::Ui {
                     crate::ui_editor::UiEditorState::close(path, cx);

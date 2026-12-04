@@ -178,7 +178,7 @@ pub fn hunter_bundle(hunter: Hunter) -> impl Bundle {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::tests::{app, player_position, run, spawn_box};
+    use crate::game::tests::{app, run, spawn_box};
 
     /// Aspetta la prima navmesh (si genera in un thread di lavoro).
     fn wait_navmesh(app: &mut App) {

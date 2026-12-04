@@ -51,6 +51,7 @@ const ICONS: &[(&str, &[u8])] = &[
     ("folder-open", include_bytes!("../assets/icons/folder-open.svg")),
     ("folder-up", include_bytes!("../assets/icons/folder-up.svg")),
     ("browse", include_bytes!("../assets/icons/browse.svg")),
+    ("reset", include_bytes!("../assets/icons/reset.svg")),
     ("texture", include_bytes!("../assets/icons/texture.svg")),
     ("hdr", include_bytes!("../assets/icons/hdr.svg")),
     ("shader", include_bytes!("../assets/icons/shader.svg")),
@@ -97,6 +98,14 @@ const ICONS: &[(&str, &[u8])] = &[
     ("language", include_bytes!("../assets/icons/language.svg")),
     ("keyboard", include_bytes!("../assets/icons/keyboard.svg")),
     ("info", include_bytes!("../assets/icons/info.svg")),
+    // Editor degli effetti di particelle (scritte a mano, non da icons-ui.ps1).
+    ("loop", include_bytes!("../assets/icons/loop.svg")),
+    ("fx-emission", include_bytes!("../assets/icons/fx-emission.svg")),
+    ("fx-shape", include_bytes!("../assets/icons/fx-shape.svg")),
+    ("fx-motion", include_bytes!("../assets/icons/fx-motion.svg")),
+    ("fx-color", include_bytes!("../assets/icons/fx-color.svg")),
+    ("fx-size", include_bytes!("../assets/icons/fx-size.svg")),
+    ("fx-blending", include_bytes!("../assets/icons/fx-blending.svg")),
     // Terreno (icons-terrain.ps1).
     ("terrain", include_bytes!("../assets/icons/terrain.svg")),
     ("terrain-raise", include_bytes!("../assets/icons/terrain-raise.svg")),

@@ -1,13 +1,28 @@
-oxide new <cartella> [--name <nome>] [--engine <radice>] [--no-game]
-oxide scan    [--project <cartella>]
-oxide import  [--project <cartella>] [--force] [--quality ultrafast|veryfast|fast|basic|slow|veryslow]
-oxide assets  [--project <cartella>] [--json]
-oxide deps <percorso in Content> [--project <cartella>]
-oxide facet <glTF in Content> [--project <cartella>]
-oxide pack    [--project <cartella>] [--out <file.oxpak>]
-oxide package [--project <cartella>] [--game <cartella o Cargo.toml>] [--no-zip]
-oxide material new <file.oxmat|.oxmatfn|.oxmatinst> [--parent <materiale>]
-oxide material check <file> [--project <cartella>] [--json]   |   oxide material wesl <file> [--body]
-oxide material nodes [--json|--markdown]   |   oxide material examples <cartella Content> [--force]
-oxide editor launch [--project <cartella> | --game <exe>]  |  oxide editor wait  |  oxide editor help
-oxide editor <metodo> [<json> | chiave=valore ...] [--port <n>]
+Oxide Engine command line
+
+Projects
+  oxide new <folder> [--name <name>] [--engine <engine folder>] [--no-game]
+  oxide package [--project <folder>] [--game <folder or Cargo.toml>] [--no-zip]
+
+Assets
+  oxide scan    [--project <folder>]
+  oxide import  [--project <folder>] [--force] [--quality ultrafast|veryfast|fast|basic|slow|veryslow]
+  oxide assets  [--project <folder>] [--json]
+  oxide deps    <path in Content> [--project <folder>]
+  oxide facet   <glTF in Content> [--project <folder>]
+  oxide pack    [--project <folder>] [--out <file.oxpak>]
+
+Materials
+  oxide material new <file.oxmat|.oxmatfn|.oxmatinst> [--parent <material>]
+  oxide material check <file> [--project <folder>] [--json]
+  oxide material wesl <file> [--project <folder>] [--body]
+  oxide material nodes [--json|--markdown]
+  oxide material examples <Content folder> [--force]
+
+Editor
+  oxide editor launch [--project <folder> | --game <exe>] [--port <n>] [--nosplash]
+  oxide editor wait [--timeout <seconds>]
+  oxide editor help
+  oxide editor <method> [<json> | key=value ...] [--port <n>]
+
+  oxide --help, oxide --version

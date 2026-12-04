@@ -27,6 +27,8 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
+mod animator;
+
 /// Cosa rappresenta una casella di testo dell'inspector.
 #[derive(Clone)]
 enum Slot {
@@ -39,6 +41,8 @@ enum Slot {
     /// Un angolo euleriano (gradi) di una rotazione: si riscrive il quaternione.
     Euler(usize, [f64; 3]),
     ColorChannel(String),
+    /// Un parametro numerico di un `Animator`: si riscrive l'elenco.
+    AnimParam(String),
 }
 
 /// Il legame fra una casella e il campo che modifica, aggiornato a ogni disegno.
@@ -72,6 +76,8 @@ pub struct DetailsPanel {
     /// Trascinamento in corso su un campo numerico.
     scrub: Option<Scrub>,
     scroll: ScrollHandle,
+    /// Il grafo di animazione dell'`Animator` mostrato.
+    anim_graph: Option<animator::LoadedGraph>,
 }
 
 /// Un campo numerico trascinato a destra o a sinistra, come in Unreal: il
@@ -123,6 +129,7 @@ impl DetailsPanel {
             editing: None,
             scrub: None,
             scroll: ScrollHandle::new(),
+            anim_graph: None,
         }
     }
 
@@ -515,6 +522,7 @@ impl DetailsPanel {
                 }
                 row.into_any_element()
             }
+            FieldKind::List { items, new } => return self.render_list(entity, component, field, items, new.as_ref(), depth, window, cx),
             FieldKind::ReadOnly(text) => div()
                 .text_xs()
                 .text_color(rgb(ui::TEXT_DIM))
@@ -530,7 +538,11 @@ impl DetailsPanel {
                 // Un gruppo senza etichetta (newtype) non aggiunge un livello.
                 let child_depth = if label.is_empty() { depth } else { depth + 1 };
                 for child in children {
-                    column = column.child(self.render_field(entity, component, child, child_depth, window, cx));
+                    let row = match component {
+                        animator::ANIMATOR if child.path == ".params" => self.animator_params(entity, &field.raw, child, window, cx),
+                        _ => self.render_field(entity, component, child, child_depth, window, cx),
+                    };
+                    column = column.child(row);
                 }
                 return column.into_any_element();
             }
@@ -545,6 +557,80 @@ impl DetailsPanel {
             .child(div().flex().flex_1().min_w(px(0.)).child(editor))
             .into_any_element()
     }
+}
+
+/// Gli elementi di una lista mostrati: oltre, si legge solo quanti sono.
+const LIST_SHOWN: usize = 64;
+
+impl DetailsPanel {
+    /// Una lista: quanti elementi, un pulsante per aggiungerne uno e per ogni
+    /// elemento uno per toglierlo.
+    #[allow(clippy::too_many_arguments)]
+    fn render_list(&mut self, entity: u64, component: &str, field: &Field, items: &[Field], new: Option<&Value>, depth: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let id = |what: &str| SharedString::from(format!("{entity}|{component}|{}|{what}", field.path));
+        let list = field.raw.as_array().cloned().unwrap_or_default();
+        let count = match items.len() {
+            0 => tr("Empty"),
+            1 => tr("1 element"),
+            n => trf("{count} elements", &[("count", &n)]).into(),
+        };
+        let add = new.map(|new| {
+            let after: Vec<Value> = list.iter().chain([new]).cloned().collect();
+            row_button(id("add"), "create", tr("Add Element")).on_click(writes(entity, component, field, json!(after), cx))
+        });
+        let value_label = tr("value");
+        let mut column = div().flex().flex_col().child(
+            div()
+                .flex()
+                .items_center()
+                .min_h(px(24.))
+                .pr_2()
+                .child(row_label(if field.label.is_empty() { &value_label } else { &field.label }, depth))
+                .child(div().flex_1().text_xs().text_color(rgb(ui::TEXT_DIM)).child(count))
+                .children(add),
+        );
+        for (index, item) in items.iter().take(LIST_SHOWN).enumerate() {
+            let mut after = list.clone();
+            after.remove(index);
+            let remove = row_button(id(&format!("remove-{index}")), "trash", tr("Remove Element")).on_click(writes(entity, component, field, json!(after), cx));
+            column = column.child(
+                div()
+                    .flex()
+                    .pr_2()
+                    .child(div().flex_1().min_w(px(0.)).child(self.render_field(entity, component, item, depth + 1, window, cx)))
+                    .child(div().h(px(24.)).flex().items_center().child(remove)),
+            );
+        }
+        if items.len() > LIST_SHOWN {
+            let more = trf("and {count} more", &[("count", &(items.len() - LIST_SHOWN))]);
+            column = column.child(div().pl(px(130.)).text_xs().text_color(rgb(ui::TEXT_DIM)).child(more));
+        }
+        column.into_any_element()
+    }
+}
+
+/// Un click che scrive `after` nel campo.
+fn writes(entity: u64, component: &str, field: &Field, after: Value, cx: &mut Context<DetailsPanel>) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + use<> {
+    let (panel, component, field) = (cx.entity().downgrade(), component.to_owned(), field.clone());
+    move |_, _, cx| {
+        let _ = panel.update(cx, |this, cx| this.write(entity, &component, &field, after.clone(), cx));
+    }
+}
+
+/// Un pulsante con la sola icona, in fondo alla riga di un campo.
+fn row_button(id: SharedString, icon: &str, hint: SharedString) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .size(px(20.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(3.))
+        .cursor_pointer()
+        .hover(|this| this.bg(rgb(0x3d3d3d)))
+        .child(crate::icons::icon(icon, 0xa0a0a0, 12.))
+        .tooltip(ui::tooltip(hint))
 }
 
 /// La sezione dei valori calcolati, in `DetailsPanel::collapsed` quando è aperta.
@@ -593,6 +679,7 @@ fn number_value(binding: &Binding, v: f64) -> Option<Value> {
             Some(json!(reflect::euler_deg_to_quat(euler)))
         }
         Slot::ColorChannel(channel) => reflect::color_with_channel(&binding.raw, channel, v),
+        Slot::AnimParam(name) => Some(animator::with_param(&binding.raw, name, Some(json!({ "Float": v })))),
     }
 }
 
@@ -915,6 +1002,7 @@ impl DetailsPanel {
 fn read_only(field: Field) -> Field {
     let kind = match field.kind {
         FieldKind::Group(children) => FieldKind::Group(children.into_iter().map(read_only).collect()),
+        FieldKind::List { items, .. } => FieldKind::Group(items.into_iter().take(LIST_SHOWN).map(read_only).collect()),
         FieldKind::ReadOnly(text) => FieldKind::ReadOnly(text),
         FieldKind::Float(value) => FieldKind::ReadOnly(format_float(value)),
         FieldKind::Vector { values, .. } => {

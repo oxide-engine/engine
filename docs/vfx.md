@@ -21,7 +21,8 @@ Il sistema nostro copre ciò che serve, aggiunge le soft particles e si integra 
 
 ## Uso
 
-- **Nell'editor**: *Add › Particle Effect* (o *+ Particle Effect* nel pannello Particles) crea un effetto con la definizione nel componente; *Save as Asset* la scrive in `Content/effects/<nome>.oxfx` e collega l'effetto al file.
+- **L'editor degli effetti**: doppio click su un `.oxfx` nel Content Browser (vedi sotto).
+- **Nella scena**: *Add › Particle Effect* (o *+ Particle Effect* nel pannello Particles) crea un effetto con la definizione nel componente; *Save as Asset* la scrive in `Content/effects/<nome>.oxfx` e collega l'effetto al file.
 - **Nel codice**: `ParticleEffect { effect: "effects/fire.oxfx".into(), ..default() }` su un'entità con `Transform`.
 - **Il template** di `oxide new` ha un falò (`Campfire`) con `effects/fire.oxfx` (fuoco additivo con luce), `effects/smoke.oxfx` (fumo trasparente con soft particles) ed `effects/sparks.oxfx` (scintille a raffica, allungate, con gravità).
 
@@ -62,7 +63,41 @@ I `.oxfx` del Content sono asset di tipo *Effect* (filtro "Effects" nel Content 
 - **Tempo.** Il tempo reale: nell'editor le particelle si muovono anche con la simulazione in pausa, come l'anteprima di Unreal.
 - **Luce emessa.** Una `PointLight` interna figlia dell'effetto (nascosta all'Outliner, non salvata), con un tremolio di tre sinusoidi. Patina la illumina come le altre luci.
 
-## Nell'editor
+## L'editor degli effetti
+
+Un `.oxfx` si apre in un documento suo (`crates/oxide_editor/src/effect/`): l'anteprima a sinistra, i moduli a destra.
+
+**Anteprima.** La rende il gioco fuori schermo (`oxide.vfx.preview`, `oxide_render::vfx::preview`) e arriva in memoria condivisa. Ogni documento ha il suo studio, su un render layer proprio e con un suo orologio: pausa, velocità e viewport non si toccano. Si orbita trascinando, si sposta con il tasto destro (o Maiusc), si ingrandisce con la rotella. Restart, Pause, Loop, velocità da 0,1× a 2×, griglia del pavimento, Reset View (inquadra le traiettorie dell'effetto) e il numero di particelle vive, contate sulla GPU.
+
+**Moduli**, in ordine di vita della particella: Emission, Emitter Shape, Motion, Color over Life, Size over Life, Texture & Flipbook, Blending, Light. Sono una tabella in `modules.rs`: un campo nuovo è una riga, e un test controlla che ci siano tutti. I campi che non contano con i valori di adesso (il raggio di un punto) non si vedono. Le modifiche si vedono subito nell'anteprima; gli effetti della scena si aggiornano salvando. *Edit as Text* mostra il RON; un testo non valido non si può salvare dai moduli, e l'anteprima resta all'ultimo valido.
+
+**I file.** L'editor non usa Bevy: legge e scrive `.oxfx` con `oxide_render::effect_model`, che ha gli stessi campi di `EffectDef` (lo controlla un test). Salvando dai moduli restano i commenti in testa al file, non quelli fra i campi.
+
+### Moduli a pila, non un grafo
+
+Il sistema ha parametri fissi: una particella fa sempre gli stessi passi, nello stesso ordine, e una modifica cambia solo degli uniform. Un grafo avrebbe un nodo per modulo e un solo modo di collegarli: più lavoro per chi lo usa, nessun effetto in più. Anche Niagara usa una pila, e tiene il grafo per scrivere i moduli.
+
+Un grafo avrebbe senso con:
+- moduli arbitrari, cioè uno shader di simulazione generato per effetto (come fa già `material_graph` per i materiali);
+- attributi per particella scelti dall'utente, da leggere e scrivere fra moduli;
+- eventi (nascita, morte, collisione) che fanno partire altri emettitori;
+- più emettitori in un effetto, con ribbon e mesh oltre ai quad.
+
+Il primo passo utile prima di un grafo sarebbero più emettitori nello stesso `.oxfx`: oggi il falò del template ne usa tre, in tre entità.
+
+### Control API
+
+Versione 20. Ogni metodo apre il documento se serve e, tranne `list` e `text`, risponde con lo stato: campi, modifiche non salvate, anteprima.
+
+| Metodo | Parametri |
+|---|---|
+| `effect.list` | — |
+| `effect.state`, `effect.undo`, `effect.redo`, `effect.save`, `effect.revert` | `{ "path" }` |
+| `effect.set` | `{ "path", "field", "value" }`: un campo di `EffectDef`, per la luce `light.range` e simili |
+| `effect.preview` | `{ "path", "restart"?, "paused"?, "speed"?, "looping"?, "floor"?, "yaw"?, "pitch"?, "distance"?, "reset"? }` |
+| `effect.text` | `{ "path", "text"?, "edit"? }`: legge o sostituisce il RON; `edit` mostra il testo o i moduli |
+
+## Gli effetti della scena
 
 ![Il falò del template nell'editor, con il pannello Particles](rendering/vfx-editor.png)
 
@@ -87,7 +122,7 @@ I valori si cambiano con `entity.set_field component=oxide_render::vfx::Particle
 
 - Le particelle `Alpha` non sono ordinate per profondità: con molte sovrapposizioni dello stesso emettitore l'ordine può vedersi. Le `Additive` non hanno il problema.
 - Particelle non illuminate: colore e intensità sono quelli dell'effetto.
-- Si disegnano in tutte le viste 3D, compresi i bake delle probe; i `RenderLayers` non si applicano.
+- Si disegnano in tutte le viste 3D con un render layer in comune, compresi i bake delle probe.
 - Niente collisioni, ribbon/trail o moduli arbitrari: per quelli vedi `bevy_hanabi` sopra.
 - Un effetto appena salvato con *Save as Asset* finisce nella cache del progetto solo dopo l'import dell'editor: fino ad allora l'`AssetServer` scrive nel log `Path not found` e l'effetto usa la sua definizione, poi il file viene caricato.
 

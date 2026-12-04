@@ -7,6 +7,7 @@
 
 use bevy::ecs::system::NonSendMarker;
 use bevy::prelude::*;
+use bevy::remote::builtin_methods::BRP_MUTATE_COMPONENTS_METHOD;
 use bevy::remote::http::RemoteHttpPlugin;
 use bevy::remote::{BrpError, BrpResult, RemotePlugin, error_codes};
 use bevy::window::{PrimaryWindow, RawHandleWrapper};
@@ -19,6 +20,7 @@ use serde_json::Value;
 pub mod editor;
 mod host_window;
 mod keyboard;
+mod mutate;
 
 pub use editor::{AssetPart, EditorOnly};
 
@@ -74,6 +76,8 @@ impl Plugin for OxideRemotePlugin {
     fn build(&self, app: &mut App) {
         let mut remote = RemotePlugin::default()
             .with_method_main(methods::HELLO, hello)
+            // Al posto di quello di Bevy.
+            .with_method_main(BRP_MUTATE_COMPONENTS_METHOD, mutate::mutate_components)
             .with_method_main(methods::VIEWPORT_SET_BOUNDS, set_viewport_bounds)
             .with_method_main(methods::VIEWPORT_ATTACH, attach_viewport);
         remote = editor::register_methods(remote);
