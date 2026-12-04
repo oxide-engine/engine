@@ -47,8 +47,9 @@ pub mod visualization;
 /// - 14: `oxide.scene.new`, `oxide.view.frame`.
 /// - 15: più ritagli nel viewport (`ViewportAttach::holes`).
 /// - 16: `oxide.view.camera_speed`, `oxide.view.quality`; `EditorPoll::camera_speed`.
-/// - 17: `oxide.vfx.preview`.
-pub const PROTOCOL_VERSION: u32 = 17;
+/// - 17: `oxide.entity.assets`.
+/// - 18: `oxide.vfx.preview`.
+pub const PROTOCOL_VERSION: u32 = 18;
 
 /// Porta BRP (HTTP su localhost) usata quando l'editor non ne indica una.
 pub const DEFAULT_BRP_PORT: u16 = 15702;

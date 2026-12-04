@@ -18,6 +18,7 @@ pub mod content_browser;
 pub mod details;
 pub mod import_settings;
 pub mod lights;
+mod log_map;
 pub mod outliner;
 pub mod output_log;
 pub mod particles;

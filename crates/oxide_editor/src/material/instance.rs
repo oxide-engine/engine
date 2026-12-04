@@ -331,7 +331,8 @@ impl InstanceEditor {
                                 .into_any_element()
                             }
                             Value::Texture(path) | Value::Text(path) => {
-                                fields::text_field(self, &key, path, "textures/name.png", Target::Override { name: name.clone(), index: 0 }, window, cx)
+                                let kinds = vec![oxide_project::AssetKind::Texture, oxide_project::AssetKind::HdrTexture];
+                                fields::asset_field(&key, path, kinds, Target::Override { name: name.clone(), index: 0 }, cx)
                             }
                             _ => div().into_any_element(),
                         },
@@ -460,30 +461,8 @@ impl Render for InstanceEditor {
         let dirty = self.is_dirty();
         let toast = self.toast.as_ref().filter(|(_, _, at)| at.elapsed() < Duration::from_secs(5)).map(|(text, error, _)| (text.clone(), *error));
         let parent = self.instance.parent.clone();
-        let parent_field = fields::text_field(self, "parent", &parent, "materials/name.oxmat", Target::Parent, window, cx);
-        // I materiali del progetto, per scegliere il genitore con un click.
-        let candidates: Vec<String> = {
-            let state = ProjectState::global(cx).read(cx);
-            state.current.as_ref().map_or_else(Vec::new, |open| {
-                open.db
-                    .assets
-                    .values()
-                    .filter(|record| matches!(record.kind, oxide_project::AssetKind::Material | oxide_project::AssetKind::MaterialInstance))
-                    .filter(|record| record.path != self.path && record.path != parent)
-                    .map(|record| record.path.clone())
-                    .collect()
-            })
-        };
-        let mut parents = div().flex().flex_wrap().gap_1().px_3().pb_2();
-        for (index, path) in candidates.into_iter().take(12).enumerate() {
-            let label = crate::project::file_name(&path).to_owned();
-            parents = parents.child(ui::tool_button(
-                ("inst-parent", index),
-                label,
-                false,
-                cx.listener(move |this, _, window, cx| this.apply_field(&Target::Parent, FieldEdit::Text(path.clone()), false, window, cx)),
-            ));
-        }
+        let kinds = vec![oxide_project::AssetKind::Material, oxide_project::AssetKind::MaterialInstance];
+        let parent_field = fields::asset_field("parent", &parent, kinds, Target::Parent, cx);
         let rows = self.parameter_rows(window, cx);
         let side = 300.;
         let picture = preview::picture(&self.preview, side);
@@ -601,7 +580,6 @@ impl Render for InstanceEditor {
                             .overflow_y_scroll()
                             .child(div().px_3().py_1().bg(rgb(0x2a2a2a)).border_b_1().border_color(rgb(ui::BORDER)).text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("Parent")))
                             .child(Self::row(tr("Parent Material"), parent_field))
-                            .child(parents)
                             .children(chain.map(|chain| div().px_3().pb_2().text_xs().text_color(rgb(ui::TEXT_DIM)).child(trf("Inherits from: {chain}", &[("chain", &chain)]))))
                             .children(problem.map(|error| div().mx_3().mb_2().px_2().py_1().rounded(px(3.)).bg(ui::with_alpha(ui::ERROR, 0.15)).text_xs().text_color(rgb(ui::ERROR)).child(error)))
                             .child(rows),

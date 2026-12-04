@@ -1027,46 +1027,14 @@ impl MaterialEditor {
                 row.into_any_element()
             }
             (Value::Text(current) | Value::Texture(current), kind) => {
-                let placeholder = match kind {
-                    PropKind::Texture => "textures/name.png",
-                    PropKind::Function => "materials/functions/name.oxmatfn",
-                    _ => "",
-                };
-                let field = fields::text_field(self, key, current, placeholder, target(0), window, cx);
-                // Texture e funzioni si scelgono anche dall'elenco del progetto.
+                use oxide_project::AssetKind;
+                // Texture e funzioni sono asset: si scelgono dall'elenco.
                 let wanted = match (value, kind) {
-                    (Value::Texture(_), _) | (_, PropKind::Texture) => Some(oxide_project::AssetKind::Texture),
-                    (_, PropKind::Function) => Some(oxide_project::AssetKind::MaterialFunction),
-                    _ => None,
+                    (Value::Texture(_), _) | (_, PropKind::Texture) => vec![AssetKind::Texture, AssetKind::HdrTexture],
+                    (_, PropKind::Function) => vec![AssetKind::MaterialFunction],
+                    _ => return fields::text_field(self, key, current, "", target(0), window, cx),
                 };
-                let Some(wanted) = wanted else { return field };
-                let candidates: Vec<String> = {
-                    let state = ProjectState::global(cx).read(cx);
-                    state.current.as_ref().map_or_else(Vec::new, |open| {
-                        open.db.assets.values().filter(|record| record.kind == wanted && record.path != self.doc.path).map(|record| record.path.clone()).collect()
-                    })
-                };
-                let mut list = div().flex().flex_col().gap_px().mt(px(2.));
-                let needle = current.to_lowercase();
-                let shown = candidates.iter().filter(|path| *path != current && (needle.is_empty() || path.to_lowercase().contains(&needle))).take(if current.is_empty() { 6 } else { 4 });
-                for (index, path) in shown.enumerate() {
-                    let (target, path) = (target(0), path.clone());
-                    list = list.child(
-                        div()
-                            .id(SharedString::from(format!("matpick|{key}|{index}")))
-                            .px_1()
-                            .rounded(px(3.))
-                            .text_xs()
-                            .text_color(rgb(ui::TEXT_DIM))
-                            .cursor_pointer()
-                            .hover(|row| row.bg(rgb(ui::ROW_HOVER)).text_color(rgb(ui::TEXT)))
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .child(path.clone())
-                            .on_click(cx.listener(move |this, _, window, cx| this.apply_field(&target, FieldEdit::Text(path.clone()), false, window, cx))),
-                    );
-                }
-                div().flex_1().min_w(px(0.)).flex().flex_col().child(field).child(list).into_any_element()
+                fields::asset_field(key, current, wanted, target(0), cx)
             }
             _ => div().into_any_element(),
         }

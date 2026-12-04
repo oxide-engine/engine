@@ -51,6 +51,8 @@ pub struct EntityComponents {
     pub values: Vec<(String, Value)>,
     /// Componenti presenti ma non leggibili (non serializzabili), con il motivo.
     pub unreadable: Vec<(String, String)>,
+    /// Gli asset del Content usati attraverso gli handle.
+    pub assets: Vec<String>,
 }
 
 impl BrpClient {
@@ -204,6 +206,10 @@ impl BrpClient {
                     (name.clone(), message)
                 })
                 .collect();
+        }
+        // Un gioco compilato con un engine più vecchio non lo sa dire.
+        if let Ok(used) = self.call(oxide_protocol::editing::methods::ENTITY_ASSETS, Some(json!({ "entity": entity }))) {
+            out.assets = serde_json::from_value::<oxide_protocol::editing::EntityAssets>(used)?.assets;
         }
         out.values.sort_by(|a, b| a.0.cmp(&b.0));
         out.unreadable.sort_by(|a, b| a.0.cmp(&b.0));
