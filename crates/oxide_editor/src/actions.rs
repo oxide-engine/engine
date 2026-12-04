@@ -230,10 +230,10 @@ pub fn apply_keybindings(cx: &mut App) {
         if let Some(default) = command.default_key
             && current.as_deref() != Some(default)
         {
-            bindings.push(KeyBinding::new(default, NoAction, binding_context(default)));
+            bindings.push(KeyBinding::new(default, NoAction, binding_context(command.id, default)));
         }
         if let Some(key) = current
-            && let Ok(binding) = KeyBinding::load(&key, (command.action)(), binding_predicate(&key), false, None, cx)
+            && let Ok(binding) = KeyBinding::load(&key, (command.action)(), binding_predicate(command.id, &key), false, None, cx)
         {
             bindings.push(binding);
         }
@@ -247,7 +247,13 @@ pub fn apply_keybindings(cx: &mut App) {
 /// fuori dai campi di testo, altrimenti ruberebbero i tasti a chi scrive.
 /// I tasti funzione non scrivono niente: F8 torna al gioco da ovunque. F2
 /// resta fuori, rinominerebbe qualcosa mentre si sta già scrivendo un nome.
-fn binding_context(key: &str) -> Option<&'static str> {
+fn binding_context(command_id: &str, key: &str) -> Option<&'static str> {
+    if matches!(
+        command_id,
+        "edit.copy" | "edit.paste" | "edit.select_all" | "edit.undo" | "edit.redo" | "edit.delete" | "edit.duplicate"
+    ) {
+        return Some("!Input");
+    }
     let function_key = |chord: &str| {
         let name = chord.rsplit('-').next().unwrap_or(chord);
         name != "f2" && name.strip_prefix('f').is_some_and(|number| number.parse::<u8>().is_ok())
@@ -258,8 +264,8 @@ fn binding_context(key: &str) -> Option<&'static str> {
     plain.then_some("!Input")
 }
 
-fn binding_predicate(key: &str) -> Option<std::rc::Rc<gpui::KeyBindingContextPredicate>> {
-    binding_context(key).and_then(|context| gpui::KeyBindingContextPredicate::parse(context).ok()).map(std::rc::Rc::new)
+fn binding_predicate(command_id: &str, key: &str) -> Option<std::rc::Rc<gpui::KeyBindingContextPredicate>> {
+    binding_context(command_id, key).and_then(|context| gpui::KeyBindingContextPredicate::parse(context).ok()).map(std::rc::Rc::new)
 }
 
 /// Una scorciatoia nella sintassi di GPUI (`ctrl-shift-d`, `f2`, `alt-p`).

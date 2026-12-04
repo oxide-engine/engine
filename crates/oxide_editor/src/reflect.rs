@@ -91,6 +91,8 @@ pub enum FieldKind {
     /// Enum senza dati: una scelta fra nomi.
     Choice { selected: String, options: Vec<String> },
     Group(Vec<Field>),
+    /// Una lista: gli elementi e, se si sa farne uno, un elemento nuovo.
+    List { items: Vec<Field>, new: Option<Value> },
     ReadOnly(String),
 }
 
@@ -196,10 +198,25 @@ fn build_kind(schema: &Schema, type_path: Option<&str>, path: &str, value: &Valu
             },
             None => FieldKind::Text(text.clone()),
         },
+        Value::Array(items) if kind == "List" => {
+            let item_type = type_schema.and_then(|s| s.get("items")).and_then(type_ref);
+            let new = items.last().cloned().or_else(|| default_value(schema, item_type?, 0));
+            let items = items
+                .iter()
+                .enumerate()
+                .map(|(index, item)| {
+                    // Chi ha un nome si presenta con quello.
+                    let name = item.get("name").and_then(Value::as_str).filter(|name| !name.is_empty());
+                    let label = name.map_or_else(|| index.to_string(), str::to_owned);
+                    build_field(schema, item_type, &label, &format!("{path}[{index}]"), item)
+                })
+                .collect();
+            FieldKind::List { items, new }
+        }
         Value::Array(items) => {
             if let Some(numbers) = as_numbers(items)
                 && (2..=4).contains(&numbers.len())
-                && matches!(kind, "Struct" | "Array" | "List" | "")
+                && matches!(kind, "Struct" | "Array" | "")
             {
                 if type_path == Some(QUAT) && numbers.len() == 4 {
                     return FieldKind::Rotation([numbers[0], numbers[1], numbers[2], numbers[3]]);
@@ -256,6 +273,53 @@ fn struct_fields(schema: &Schema, type_schema: Option<&Value>, path: &str, map: 
         }
     }
     fields
+}
+
+/// Un valore di partenza per un tipo, nella forma in cui il gioco lo legge.
+fn default_value(schema: &Schema, type_path: &str, depth: usize) -> Option<Value> {
+    match type_path {
+        "glam::Vec2" => return Some(json!([0.0, 0.0])),
+        "glam::Vec3" => return Some(json!([0.0, 0.0, 0.0])),
+        "glam::Vec4" => return Some(json!([0.0, 0.0, 0.0, 0.0])),
+        QUAT => return Some(json!([0.0, 0.0, 0.0, 1.0])),
+        _ if depth > 6 => return None,
+        _ => {}
+    }
+    let ty = schema.get(type_path)?;
+    let fields = |of: &Value| -> Option<Value> {
+        let mut map = Map::new();
+        for (name, ty) in ordered_properties(of) {
+            map.insert(name, default_value(schema, &ty?, depth + 1)?);
+        }
+        Some(Value::Object(map))
+    };
+    let of_kind = |name: &str| ty.get("kind").and_then(Value::as_str) == Some(name);
+    if of_kind("List") {
+        return Some(json!([]));
+    }
+    if of_kind("Struct") {
+        return fields(ty);
+    }
+    if of_kind("Enum") {
+        let first = ty.get("oneOf")?.as_array()?.first()?;
+        if first.is_string() {
+            return Some(first.clone());
+        }
+        let name = first.get("shortPath")?.as_str()?;
+        let content = match (first.get("kind")?.as_str()?, first.get("prefixItems").and_then(Value::as_array)) {
+            ("Struct", _) => fields(first)?,
+            ("Tuple", Some(items)) if items.len() == 1 => default_value(schema, type_ref(&items[0])?, depth + 1)?,
+            _ => return None,
+        };
+        return Some(json!({ name: content }));
+    }
+    match ty.get("type")?.as_str()? {
+        "float" => Some(json!(0.0)),
+        "int" | "uint" => Some(json!(0)),
+        "boolean" => Some(json!(false)),
+        "string" => Some(json!("")),
+        _ => None,
+    }
 }
 
 fn unit_variants(type_schema: Option<&Value>) -> Option<Vec<String>> {
@@ -437,6 +501,12 @@ mod tests {
             "f32": { "kind": "Value", "type": "float" },
             "u32": { "kind": "Value", "type": "uint" },
             "bool": { "kind": "Value", "type": "boolean" },
+            "String": { "kind": "Value", "type": "string" },
+            "Weights": { "kind": "List", "items": {"type": {"$ref": "#/$defs/f32"}} },
+            "Parts": { "kind": "List", "items": {"type": {"$ref": "#/$defs/Part"}} },
+            "Part": { "kind": "Struct",
+                "properties": { "size": {"type": {"$ref": "#/$defs/glam::Vec3"}}, "name": {"type": {"$ref": "#/$defs/String"}} },
+                "required": ["size", "name"] },
             "glam::Vec3": { "kind": "Struct", "shortPath": "Vec3",
                 "properties": { "x": {"type": {"$ref": "#/$defs/f32"}}, "y": {"type": {"$ref": "#/$defs/f32"}}, "z": {"type": {"$ref": "#/$defs/f32"}} },
                 "required": ["x", "y", "z"] },
@@ -516,6 +586,26 @@ mod tests {
         let FieldKind::Group(children) = field.kind else { panic!() };
         assert_eq!(children[0].path, ".0");
         assert!(matches!(children[0].kind, FieldKind::Color { .. }));
+    }
+
+    #[test]
+    fn lists_are_editable_items() {
+        let value = json!([{ "size": [1.0, 2.0, 3.0], "name": "Box" }, { "size": [0.0, 0.0, 0.0], "name": "" }]);
+        let field = build_field(&schema(), Some("Parts"), "parts", ".parts", &value);
+        let FieldKind::List { items, new } = field.kind else { panic!() };
+        assert_eq!(items.iter().map(|item| item.label.as_str()).collect::<Vec<_>>(), ["Box", "1"]);
+        let FieldKind::Group(fields) = &items[0].kind else { panic!() };
+        assert!(fields.iter().any(|field| field.path == ".parts[0].size"));
+        assert_eq!(new, Some(value[1].clone()));
+        // Da una lista vuota si parte dai valori di default.
+        let empty = build_field(&schema(), Some("Parts"), "parts", ".parts", &json!([]));
+        assert_eq!(empty.kind, FieldKind::List { items: vec![], new: Some(json!({ "size": [0.0, 0.0, 0.0], "name": "" })) });
+    }
+
+    #[test]
+    fn a_list_of_numbers_is_not_a_vector() {
+        let field = build_field(&schema(), Some("Weights"), "", "", &json!([1.0, 2.0]));
+        assert!(matches!(field.kind, FieldKind::List { .. }));
     }
 
     #[test]

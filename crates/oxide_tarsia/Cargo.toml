@@ -1,0 +1,17 @@
+[package]
+name = "oxide_tarsia"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# Integrazione Bevy (TarsiaPlugin, TarsiaRegistry, sistemi dinamici, BRP).
+# Senza questa feature resta il nucleo puro usato da oxide_editor, oxide_cli e LSP.
+bevy = ["dep:bevy"]
+
+[dependencies]
+bevy = { workspace = true, optional = true }
+serde = { workspace = true }
+thiserror = "2"

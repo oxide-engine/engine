@@ -25,11 +25,13 @@ pub enum NewAsset {
     Ui,
     Theme,
     Locale,
+    Script,
 }
 
 impl NewAsset {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Level,
+        Self::Script,
         Self::Material,
         Self::MaterialInstance,
         Self::MaterialFunction,
@@ -51,6 +53,7 @@ impl NewAsset {
             Self::Ui => AssetKind::Ui,
             Self::Theme => AssetKind::UiTheme,
             Self::Locale => AssetKind::Locale,
+            Self::Script => AssetKind::Script,
         }
     }
 
@@ -58,6 +61,7 @@ impl NewAsset {
     pub fn describe(self) -> (&'static str, &'static str) {
         match self {
             Self::Level => ("Level", "A new place to build: it starts with a light and a camera."),
+            Self::Script => ("Tarsia Script", "Gameplay behavior, states and tasks (.ox)."),
             Self::Material => ("Material", "How a surface looks, built by connecting nodes."),
             Self::MaterialInstance => ("Material Instance", "A variation of a material: same nodes, different colors and values."),
             Self::MaterialFunction => ("Material Function", "A group of nodes to reuse in several materials."),
@@ -80,6 +84,7 @@ impl NewAsset {
             Self::Ui => "oxui",
             Self::Theme => "oxtheme",
             Self::Locale => "oxloc",
+            Self::Script => "ox",
         }
     }
 
@@ -94,6 +99,7 @@ impl NewAsset {
             Self::Ui => "NewInterface",
             Self::Theme => "NewTheme",
             Self::Locale => "NewLanguage",
+            Self::Script => "NewScript",
         }
     }
 
@@ -101,6 +107,7 @@ impl NewAsset {
     fn text(self, parent: Option<&str>, clips: &[String]) -> Result<String> {
         Ok(match self {
             Self::Level => include_str!("../assets/new/level.scn.ron").to_owned(),
+            Self::Script => "component NewBehavior {\n    /// Velocità di movimento.\n    @range(0.0..20.0) @unit(\"m/s\")\n    speed: float = 3.0\n\n    initial state Idle {\n        wait tick\n    }\n}\n".to_owned(),
             Self::Material => material::new_asset_text(material::NewAsset::Material, None).context("no material")?,
             Self::MaterialFunction => material::new_asset_text(material::NewAsset::Function, None).context("no function")?,
             Self::MaterialInstance => {

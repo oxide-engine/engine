@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>loop</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path fill-rule="evenodd" d="M14 12 H42 V4 L58 17 L42 30 V22 H20 C18 22 16 24 16 26 V32 H6 V20 C6 15.5 9.5 12 14 12 Z M50 52 H22 V60 L6 47 L22 34 V42 H44 C46 42 48 40 48 38 V32 H58 V44 C58 48.5 54.5 52 50 52 Z" fill="#ffffff"/>
+  </g>
+</svg>

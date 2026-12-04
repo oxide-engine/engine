@@ -49,7 +49,7 @@ pub mod visualization;
 /// - 15: più ritagli nel viewport (`ViewportAttach::holes`).
 /// - 16: `oxide.view.camera_speed`, `oxide.view.quality`; `EditorPoll::camera_speed`.
 /// - 17: `oxide.entity.assets`.
-/// - 18: effetti.
+/// - 18: `oxide.vfx.preview`.
 /// - 19: terreno ([`terrain`]): `oxide.terrain.*`, `EditorPoll::terrain_edits`,
 ///   `EntityKind::Terrain`.
 pub const PROTOCOL_VERSION: u32 = 19;

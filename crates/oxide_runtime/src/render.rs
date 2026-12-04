@@ -17,6 +17,7 @@ use oxide_remote::{invalid_params, parse_params};
 use oxide_render::decals::Decal;
 use oxide_render::probes::{BakeProbe, LastProbeBake, ReflectionProbe};
 use oxide_render::settings::{RenderInternal, RenderSettings};
+use oxide_render::vfx::preview::{EffectPreviews, PreviewView};
 use oxide_render::vfx::{EffectDef, EffectSources, ParticleEffect, ParticleEffectAsset, RestartEffect};
 use bevy::light::FogVolume;
 use oxide_render::view_style::ViewStyle;
@@ -31,6 +32,7 @@ pub fn register(remote: OxideRemotePlugin) -> OxideRemotePlugin {
         .with_method(oxide_protocol::vfx::methods::STATE, vfx_state_method)
         .with_method(oxide_protocol::vfx::methods::RESTART, vfx_restart_method)
         .with_method(oxide_protocol::vfx::methods::SAVE, vfx_save_method)
+        .with_method(oxide_protocol::vfx::methods::PREVIEW, vfx_preview_method)
 }
 
 /// `oxide.vfx.state`: gli effetti di particelle della scena.
@@ -99,6 +101,38 @@ fn vfx_save_method(
     write_effect(&file, &effect.definition).map_err(|err| BrpError::internal(format!("{}: {err}", file.display())))?;
     effect.effect = path.clone();
     serde_json::to_value(oxide_protocol::vfx::SavedEffect { path, file: file.display().to_string() }).map_err(BrpError::internal)
+}
+
+/// `oxide.vfx.preview`: aggiorna ciò che l'anteprima di un effetto mostra e
+/// dice dov'è l'ultima immagine.
+fn vfx_preview_method(
+    In(params): In<Option<Value>>,
+    mut previews: ResMut<EffectPreviews>,
+    assets: Option<Res<crate::assets::ProjectAssets>>,
+) -> BrpResult {
+    let request: oxide_protocol::vfx::PreviewParams = parse_params(params)?;
+    let definition = EffectDef::from_ron(&request.effect).map_err(|err| invalid_params(err.to_string()))?;
+    let content = assets.as_ref().and_then(|assets| assets.content_dir());
+    let texture = content.filter(|_| !definition.texture.trim().is_empty()).map(|content| content.join(definition.texture.trim()));
+    let state = previews.request(
+        &request.session,
+        PreviewView {
+            definition,
+            texture,
+            size: UVec2::from_array(request.size),
+            yaw: request.yaw,
+            pitch: request.pitch,
+            distance: request.distance,
+            target: Vec3::from_array(request.target),
+            paused: request.paused,
+            speed: request.speed,
+            looping: request.looping,
+            floor: request.floor,
+            restart: request.restart,
+        },
+    );
+    let reply = oxide_protocol::vfx::PreviewReply { shared: state.shared, frame: state.frame, alive: state.alive, time: state.time };
+    serde_json::to_value(reply).map_err(BrpError::internal)
 }
 
 fn write_effect(file: &std::path::Path, definition: &EffectDef) -> std::io::Result<()> {

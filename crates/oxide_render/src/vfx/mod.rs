@@ -12,14 +12,18 @@
 //! - [`render`]: simulazione (compute) e disegno (quad orientati alla camera)
 //!   dopo la passata trasparente, con la profondità della scena (Bevy e Facet)
 //!   e soft particles dalla depth del prepass.
+//! - [`preview`]: un effetto da solo su un'immagine, per l'editor.
 //! - La luce emessa è una `PointLight` figlia dell'effetto (interna: non si
 //!   salva né si vede nell'Outliner), che Patina illumina come le altre.
 
+pub mod preview;
 pub mod render;
 
 use bevy::asset::io::Reader;
 use bevy::asset::{AssetLoader, LoadContext};
+use bevy::camera::visibility::RenderLayers;
 use bevy::prelude::*;
+use bevy::render::storage::ShaderBuffer;
 use serde::{Deserialize, Serialize};
 
 use crate::settings::RenderInternal;
@@ -180,9 +184,7 @@ impl EffectDef {
 
     /// Particelle vive a regime: quante il buffer deve tenere almeno.
     pub fn steady_count(&self) -> f32 {
-        let lifetime = self.lifetime.x.max(self.lifetime.y).max(0.0);
-        let bursts = if self.burst_interval > 0.0 { self.burst_count as f32 * (lifetime / self.burst_interval).ceil().max(1.0) } else { self.burst_count as f32 };
-        self.spawn_rate.max(0.0) * lifetime + bursts
+        crate::effect_model::steady_count(self.lifetime.to_array(), self.spawn_rate, self.burst_count, self.burst_interval)
     }
 }
 
@@ -233,6 +235,18 @@ impl Default for ParticleEffect {
 #[derive(Component, Default)]
 pub struct RestartEffect;
 
+/// Un effetto con un orologio suo (anteprima: pausa e velocità) al posto del
+/// tempo reale.
+#[derive(Component, Clone, Copy, Default)]
+pub struct EffectClock {
+    pub dt: f32,
+    pub elapsed: f32,
+}
+
+/// Chiede alla GPU quante particelle dell'effetto sono vive: un `u32` nel buffer.
+#[derive(Component, Clone)]
+pub struct EffectCounter(pub Handle<ShaderBuffer>);
+
 /// Il file di un effetto che ne indica uno.
 pub struct EffectSource {
     pub path: String,
@@ -261,6 +275,7 @@ impl Plugin for VfxPlugin {
             .init_resource::<EffectSources>()
             .add_systems(Update, (load_sources, sync_from_files, effect_lights).chain());
         render::build(app);
+        preview::build(app);
     }
 }
 
@@ -303,17 +318,21 @@ fn sync_from_files(
     }
 }
 
+/// Un'immagine già pronta al posto della texture del Content (anteprima).
+#[derive(Component)]
+pub(crate) struct EffectPicture(pub Handle<Image>);
+
 /// La `PointLight` interna degli effetti con la luce accesa, con il tremolio.
 fn effect_lights(
     mut commands: Commands,
-    effects: Query<(Entity, &ParticleEffect)>,
+    effects: Query<(Entity, &ParticleEffect, Option<&RenderLayers>, Has<EffectClock>)>,
     mut lights: Query<(Entity, &EffectLightOf, &mut PointLight)>,
     time: Res<Time<Real>>,
 ) {
     let t = time.elapsed_secs();
     let mut has_light = Vec::new();
     for (light_entity, owner, mut light) in &mut lights {
-        let Ok((_, effect)) = effects.get(owner.0) else {
+        let Ok((_, effect, ..)) = effects.get(owner.0) else {
             commands.entity(light_entity).despawn();
             continue;
         };
@@ -331,10 +350,10 @@ fn effect_lights(
         light.range = def.range;
         light.shadow_maps_enabled = def.shadows;
     }
-    for (entity, effect) in &effects {
+    for (entity, effect, layers, preview) in &effects {
         if effect.definition.light.enabled && effect.playing && !has_light.contains(&entity) {
             let def = &effect.definition.light;
-            commands.spawn((
+            let mut spawned = commands.spawn((
                 Name::new("Effect Light"),
                 RenderInternal,
                 EffectLightOf(entity),
@@ -345,9 +364,14 @@ fn effect_lights(
                     shadow_maps_enabled: def.shadows,
                     ..default()
                 },
-                Transform::default(),
+                // Nell'anteprima l'emettitore sta sul pavimento: da lì non lo illuminerebbe.
+                Transform::from_xyz(0.0, if preview { 0.35 } else { 0.0 }, 0.0),
                 ChildOf(entity),
             ));
+            // Un effetto su un altro layer (anteprima) illumina solo quello.
+            if let Some(layers) = layers {
+                spawned.insert(layers.clone());
+            }
         }
     }
 }

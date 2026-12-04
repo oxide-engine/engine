@@ -61,6 +61,7 @@ use std::path::PathBuf;
 /// - 17: `viewport.camera_speed`, `viewport.quality`.
 /// - 18: `project.update`.
 /// - 19: `project.package_cancel`, `content.reveal`.
+/// - 20: editor degli effetti di particelle (`effect.*`).
 /// - 21: terreno e vegetazione: `terrain.*`, `foliage.*`, pannello
 ///   `landscape`; `entity.create` accetta `terrain`; tipo `terrain` nel Content.
 pub const CONTROL_VERSION: u32 = 21;
@@ -340,6 +341,26 @@ pub mod methods {
     /// `{ "entity": <id>, "path"?: <content path .oxfx> }`: salva la
     /// definizione in un file del Content e collega l'effetto al file.
     pub const VFX_SAVE: &str = "vfx.save";
+    /// Nessun parametro: gli editor di effetti aperti (`[{ path, dirty }]`).
+    pub const EFFECT_LIST: &str = "effect.list";
+    /// `{ "path" }`: apre il documento dell'effetto e ne riporta campi,
+    /// modifiche non salvate e anteprima (lo riportano anche gli altri `effect.*`).
+    pub const EFFECT_STATE: &str = "effect.state";
+    /// `{ "path", "field", "value" }`: cambia un campo (`spawn_rate`,
+    /// `light.range`…), con annulla; si vede subito nell'anteprima.
+    pub const EFFECT_SET: &str = "effect.set";
+    /// `{ "path", "restart"?, "paused"?, "speed"?, "looping"?, "floor"?,
+    /// "yaw"?, "pitch"?, "distance"?, "reset"? }`: l'anteprima.
+    pub const EFFECT_PREVIEW: &str = "effect.preview";
+    /// `{ "path", "text"?, "edit"? }`: legge o sostituisce il testo del file;
+    /// `edit` mostra il testo al posto dei moduli, o viceversa.
+    pub const EFFECT_TEXT: &str = "effect.text";
+    /// `{ "path" }`.
+    pub const EFFECT_UNDO: &str = "effect.undo";
+    pub const EFFECT_REDO: &str = "effect.redo";
+    /// `{ "path" }`: salva (gli effetti della scena si aggiornano) / torna al file.
+    pub const EFFECT_SAVE: &str = "effect.save";
+    pub const EFFECT_REVERT: &str = "effect.revert";
     /// Nessun parametro: gli editor di materiali aperti (`[{ path, dirty }]`).
     pub const MATERIAL_LIST: &str = "material.list";
     /// Nessun parametro: la libreria dei nodi (kind, pin, proprietà).
@@ -596,6 +617,15 @@ pub mod methods {
         (ANIMATION_OPEN, r#"{ "path": <.oxanim or glTF with clips> }"#),
         (ANIMATION_PREVIEW, r#"{ "clip"?: <name, "" = state machine>, "playing"?, "looping"?, "time"?, "speed"?, "params"?: {..}, "orbit"?: [yaw, pitch, dist], "in_place"?, "restart"? }"#),
         (ASSET_OPEN, r#"{ "path": <content path>, "force"?: bool } | { "close": <content path> }"#),
+        (EFFECT_LIST, "{}"),
+        (EFFECT_STATE, r#"{ "path": <.oxfx> }"#),
+        (EFFECT_SET, r#"{ "path", "field": <effect field>, "value": <json> }"#),
+        (EFFECT_PREVIEW, r#"{ "path", "restart"?: bool, "paused"?: bool, "speed"?: number, "looping"?: bool, "floor"?: bool, "yaw"?, "pitch"?: degrees, "distance"?, "reset"?: bool }"#),
+        (EFFECT_TEXT, r#"{ "path", "text"?: string, "edit"?: bool }"#),
+        (EFFECT_UNDO, r#"{ "path" }"#),
+        (EFFECT_REDO, r#"{ "path" }"#),
+        (EFFECT_SAVE, r#"{ "path" }"#),
+        (EFFECT_REVERT, r#"{ "path" }"#),
         (MATERIAL_LIST, "{}"),
         (MATERIAL_NODE_TYPES, "{}"),
         (MATERIAL_NEW, r#"{ "kind"?: "material" | "function" | "instance", "folder"?: string, "parent"?: <content path> }"#),

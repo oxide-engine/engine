@@ -36,9 +36,9 @@ pub struct MaterialArgs<'a> {
 
 pub fn run(args: MaterialArgs<'_>) -> anyhow::Result<()> {
     let Some(command) = args.positional.first() else {
-        bail!("uso: oxide material new|check|wesl|nodes|examples …");
+        bail!("usage: oxide material new|check|wesl|nodes|examples …");
     };
-    let file = || args.positional.get(1).map(PathBuf::from).context("manca il file");
+    let file = || args.positional.get(1).map(PathBuf::from).context("missing file");
     match command.as_str() {
         "new" => new(&file()?, args.parent),
         "check" => check(&file()?, args.project, args.json),
@@ -48,7 +48,7 @@ pub fn run(args: MaterialArgs<'_>) -> anyhow::Result<()> {
             Ok(())
         }
         "examples" => write_examples(&file()?, args.force),
-        other => bail!("comando sconosciuto 'material {other}': new, check, wesl, nodes, examples"),
+        other => bail!("unknown command 'material {other}': new, check, wesl, nodes, examples"),
     }
 }
 
@@ -58,19 +58,19 @@ fn extension(file: &Path) -> String {
 
 fn new(file: &Path, parent: Option<&str>) -> anyhow::Result<()> {
     if file.exists() {
-        bail!("{} esiste già", file.display());
+        bail!("{} already exists", file.display());
     }
     let text = match extension(file).as_str() {
         "oxmat" => MaterialGraph::new_material().to_ron(),
         "oxmatfn" => MaterialGraph::new_function().to_ron(),
-        "oxmatinst" => MaterialInstance::new(parent.context("un'istanza vuole --parent <materiale nel Content>")?).to_ron(),
-        other => bail!("estensione '{other}' sconosciuta: .oxmat, .oxmatfn o .oxmatinst"),
+        "oxmatinst" => MaterialInstance::new(parent.context("an instance needs --parent <material in Content>")?).to_ron(),
+        other => bail!("unknown extension '{other}': .oxmat, .oxmatfn or .oxmatinst"),
     };
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir)?;
     }
     std::fs::write(file, text)?;
-    println!("creato {}", file.display());
+    println!("created {}", file.display());
     Ok(())
 }
 
@@ -99,7 +99,7 @@ struct Loaded {
 fn load(file: &Path, project: Option<&str>) -> anyhow::Result<Loaded> {
     let content = content_dir(file, project);
     let read_graph = |path: &Path| -> anyhow::Result<MaterialGraph> {
-        let text = std::fs::read_to_string(path).with_context(|| format!("lettura di {}", path.display()))?;
+        let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
         MaterialGraph::from_ron(&text).with_context(|| path.display().to_string())
     };
     if extension(file) != "oxmatinst" {
@@ -164,25 +164,25 @@ fn check(file: &Path, project: Option<&str>, as_json: bool) -> anyhow::Result<()
         });
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
-        println!("{}: {} nodi, {} collegamenti", file.display(), loaded.graph.nodes.len(), loaded.graph.links.len());
+        println!("{}: {} nodes, {} links", file.display(), loaded.graph.nodes.len(), loaded.graph.links.len());
         if !loaded.chain.is_empty() {
-            println!("istanza di: {}", loaded.chain[1..].join(" → "));
+            println!("instance of: {}", loaded.chain[1..].join(" → "));
         }
         for diagnostic in &validation.diagnostics {
-            let level = if diagnostic.severity == Severity::Error { "errore" } else { "avviso" };
+            let level = if diagnostic.severity == Severity::Error { "error" } else { "warning" };
             match diagnostic.node {
-                Some(node) => println!("{level}: nodo {node} ({}): {}", node_title(node), diagnostic.message),
+                Some(node) => println!("{level}: node {node} ({}): {}", node_title(node), diagnostic.message),
                 None => println!("{level}: {}", diagnostic.message),
             }
         }
         for parameter in loaded.graph.parameters() {
             let kind = parameter.default.pin_type().map_or("?", |t| t.label());
             let group = if parameter.group.is_empty() { String::new() } else { format!(" [{}]", parameter.group) };
-            println!("parametro: {}{group}: {kind}{}", parameter.name, if parameter.is_static { " (statico)" } else { "" });
+            println!("parameter: {}{group}: {kind}{}", parameter.name, if parameter.is_static { " (static)" } else { "" });
         }
         if let Some(compiled) = &compiled {
             println!(
-                "shader: {:016x}, {} byte di WESL, {} parametri, {} texture, {}, {}{}{}",
+                "shader: {:016x}, {} bytes of WESL, {} parameters, {} textures, {}, {}{}{}",
                 compiled.hash,
                 compiled.wesl.len(),
                 compiled.params.len(),
@@ -193,7 +193,7 @@ fn check(file: &Path, project: Option<&str>, as_json: bool) -> anyhow::Result<()
                 if compiled.uses_wpo { ", world position offset" } else { "" },
             );
         }
-        println!("{}", if errors == 0 { "ok".to_owned() } else { format!("{errors} errori") });
+        println!("{}", if errors == 0 { "ok".to_owned() } else { format!("{errors} errors") });
     }
     if errors > 0 {
         std::process::exit(1);
@@ -213,7 +213,7 @@ fn wesl(file: &Path, project: Option<&str>, body: bool) -> anyhow::Result<()> {
             for diagnostic in diagnostics {
                 eprintln!("{diagnostic}");
             }
-            bail!("il grafo non compila");
+            bail!("the graph does not compile");
         }
     }
 }
@@ -271,7 +271,7 @@ fn node_list(as_json: bool, markdown: bool) {
         }
     }
     if !markdown {
-        println!("{} nodi", nodes::all().len());
+        println!("{} nodes", nodes::all().len());
     }
 }
 
@@ -286,7 +286,7 @@ fn write_examples(content: &Path, force: bool) -> anyhow::Result<()> {
     let mut write = |path: &str, bytes: &[u8]| -> anyhow::Result<()> {
         let target = content.join(path);
         if target.exists() && !force {
-            println!("già presente: {path} (--force per riscriverlo)");
+            println!("already there: {path} (--force to overwrite it)");
             return Ok(());
         }
         if let Some(dir) = target.parent() {
@@ -302,6 +302,6 @@ fn write_examples(content: &Path, force: bool) -> anyhow::Result<()> {
     for (path, bytes) in EXAMPLE_TEXTURES {
         write(path, bytes)?;
     }
-    println!("{written} file scritti in {}", content.display());
+    println!("{written} files written to {}", content.display());
     Ok(())
 }
