@@ -24,6 +24,8 @@ pub mod render;
 #[cfg(feature = "render")]
 mod editor_quality;
 pub mod scene;
+#[cfg(feature = "tarsia")]
+pub mod tarsia;
 
 use bevy::app::PluginGroupBuilder;
 use bevy::log::LogPlugin;
@@ -48,6 +50,8 @@ pub use oxide_ui as ui;
 mod ui_glue;
 #[cfg(feature = "animation")]
 pub use oxide_animation as animation;
+#[cfg(feature = "tarsia")]
+pub use oxide_tarsia as tarsia_lang;
 
 /// I plugin di Bevy più quelli dell'engine. Lo stesso eseguibile gira sia da
 /// solo sia dentro l'editor: la differenza la fanno gli argomenti di avvio.
@@ -85,6 +89,8 @@ impl PluginGroup for OxidePlugins {
         let remote = oxide_ui::register_methods(remote);
         #[cfg(feature = "animation")]
         let remote = oxide_animation::register_methods(remote);
+        #[cfg(feature = "tarsia")]
+        let remote = tarsia::register(remote);
         let plugins = DefaultPlugins
             .build()
             .set(LogPlugin {
@@ -128,6 +134,8 @@ impl PluginGroup for OxidePlugins {
         let plugins = plugins.add(oxide_ui::OxideUiPlugin).add(ui_glue::UiGluePlugin { title: ui_title });
         #[cfg(feature = "animation")]
         let plugins = plugins.add(oxide_animation::OxideAnimationPlugin).add(AnimationGluePlugin);
+        #[cfg(feature = "tarsia")]
+        let plugins = plugins.add(tarsia::TarsiaGluePlugin);
         // Gli asset del progetto, se il progetto è indicato (l'editor imposta
         // OXIDE_PROJECT; il gioco distribuito ha il suo `.oxpak`). Un gioco
         // può sostituirlo con `assets::use_project_assets`.
