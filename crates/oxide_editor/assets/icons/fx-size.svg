@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>fx-size</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path fill-rule="evenodd" d="M4 46 C4 43.800 5.800 42 8 42 C10.200 42 12 43.800 12 46 C12 48.200 10.200 50 8 50 C5.800 50 4 48.200 4 46 Z M15 42 C15 38.100 18.100 35 22 35 C25.900 35 29 38.100 29 42 C29 45.900 25.900 49 22 49 C18.100 49 15 45.900 15 42 Z M32 32 C32 24.300 38.300 18 46 18 C53.700 18 60 24.300 60 32 C60 39.700 53.700 46 46 46 C38.300 46 32 39.700 32 32 Z" fill="#ffffff"/>
+  </g>
+</svg>

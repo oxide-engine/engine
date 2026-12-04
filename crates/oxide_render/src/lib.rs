@@ -3,14 +3,16 @@
 //! - [`facet`]: geometria virtualizzata (cluster, DAG di LOD, streaming).
 //! - [`patina`]: illuminazione globale dinamica e riflessioni.
 //! - [`material_graph`]: i materiali a grafo (`.oxmat`), dal modello al WESL.
+//! - [`effect_model`]: gli effetti di particelle (`.oxfx`) come li vede l'editor.
 //! - [`view_style`]: come una camera mostra la scena (Lit, Unlit, Wireframe).
 //! - [`visualize`]: i visualizer del viewport (buffer intermedi), condivisi da
 //!   tutti i sottosistemi del renderer.
 //!
 //! Con `default-features = false` il crate non dipende da Bevy e offre solo i
-//! nuclei CPU (`facet::core`, `patina::core`, `material_graph::core`): li usano l'import degli asset,
+//! nuclei CPU (`facet::core`, `patina::core`, `material_graph::core`, `effect_model`): li usano l'import degli asset,
 //! la CLI e l'editor.
 
+pub mod effect_model;
 pub mod facet;
 pub mod material_graph;
 pub mod patina;

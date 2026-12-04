@@ -9,6 +9,7 @@
 
 use bevy::asset::{embedded_asset, load_embedded_asset};
 use bevy::camera::Exposure;
+use bevy::camera::visibility::RenderLayers;
 use bevy::light::{DirectionalLight, GlobalAmbientLight, PointLight, SpotLight};
 use bevy::prelude::*;
 use bevy::render::diagnostic::{DiagnosticsRecorder, RecordDiagnostics};
@@ -106,16 +107,18 @@ fn gather_lights(
     mut out: ResMut<PatinaLights>,
     ambient: Res<GlobalAmbientLight>,
     cameras: Query<Option<&Exposure>, With<Patina>>,
-    directional: Query<(&DirectionalLight, &GlobalTransform, &InheritedVisibility)>,
-    point: Query<(&PointLight, &GlobalTransform, &InheritedVisibility)>,
-    spot: Query<(&SpotLight, &GlobalTransform, &InheritedVisibility)>,
+    directional: Query<(&DirectionalLight, &GlobalTransform, &InheritedVisibility, Option<&RenderLayers>)>,
+    point: Query<(&PointLight, &GlobalTransform, &InheritedVisibility, Option<&RenderLayers>)>,
+    spot: Query<(&SpotLight, &GlobalTransform, &InheritedVisibility, Option<&RenderLayers>)>,
 ) {
     if cameras.is_empty() {
         return;
     }
+    // Le luci delle anteprime degli asset stanno su layer loro: non sono scena.
+    let outside = |layers: Option<&RenderLayers>| layers.is_some_and(|layers| !layers.intersects(&RenderLayers::default()));
     let mut lights = Vec::new();
-    for (light, transform, visible) in &directional {
-        if !visible.get() {
+    for (light, transform, visible, layers) in &directional {
+        if !visible.get() || outside(layers) {
             continue;
         }
         // Verso la luce: opposto alla direzione in cui la luce guarda.
@@ -128,8 +131,8 @@ fn gather_lights(
             spot: [0.0; 4],
         });
     }
-    for (light, transform, visible) in &point {
-        if !visible.get() {
+    for (light, transform, visible, layers) in &point {
+        if !visible.get() || outside(layers) {
             continue;
         }
         let p = transform.translation();
@@ -142,8 +145,8 @@ fn gather_lights(
             spot: [0.0; 4],
         });
     }
-    for (light, transform, visible) in &spot {
-        if !visible.get() {
+    for (light, transform, visible, layers) in &spot {
+        if !visible.get() || outside(layers) {
             continue;
         }
         let p = transform.translation();
