@@ -13,6 +13,7 @@
 
 mod actions;
 mod asset_actions;
+mod asset_picker;
 mod brp;
 mod audio_preview;
 mod cli;
@@ -60,6 +61,8 @@ fn main() {
     gpui_platform::application().with_assets(icons::EditorAssets).run(move |cx: &mut App| {
         gpui_component::init(cx);
         Theme::change(ThemeMode::Dark, None, cx);
+        // Le barre di scorrimento si vedono sempre, come in Unreal.
+        Theme::set_scrollbar_mode(gpui_component::scroll::ScrollbarMode::Always, cx);
         // Font incorporati, lingua, dimensione del testo, antialiasing.
         settings::init(cx);
         actions::init(cx);
@@ -76,6 +79,7 @@ fn main() {
         Panels::init(cx);
         workspace::OutputDrawer::init(cx);
         workspace::CommandPaletteState::init(cx);
+        asset_picker::AssetPicker::init(cx);
         material::init(cx);
         // Controllo esterno per CLI e agenti AI (`oxide editor …`): attivo
         // anche mentre si sceglie il progetto.

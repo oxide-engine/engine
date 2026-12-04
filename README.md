@@ -131,6 +131,10 @@ Le sorgenti vanno in `Content/`; `oxide import` scrive i processati in `.oxide/i
 
 I materiali si disegnano come grafi di nodi (`.oxmat`), con funzioni riusabili (`.oxmatfn`) e istanze (`.oxmatinst`): **Create** nel Content Browser, doppio click per aprire l'editor a nodi, trascinamento sul viewport o sulla riga Material del Details per assegnarli. Il gioco compila il grafo in uno shader WESL agganciato alle passate di `StandardMaterial` (deferred, ombre, Patina) e lo ricarica a caldo. Dettagli, libreria dei nodi, control API e CLI (`oxide material …`) in [docs/material-graph.md](docs/material-graph.md).
 
+## Prossimi passi
+
+Le cose decise e non ancora cominciate sono in [docs/roadmap.md](docs/roadmap.md); la proposta per il linguaggio di scripting in [docs/scripting-language.md](docs/scripting-language.md).
+
 ## Regole
 
 - Bevy si dichiara solo in `[workspace.dependencies]` e lo usano solo `oxide_runtime`, `oxide_remote`, `oxide_physics` e (in futuro) `oxide_render`. L'editor non linka mai Bevy.

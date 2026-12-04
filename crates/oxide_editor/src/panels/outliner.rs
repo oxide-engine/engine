@@ -15,7 +15,7 @@ use crate::session::Session;
 use crate::ui;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, MouseButton, MouseDownEvent, Pixels, Point,
-    Render, SharedString, Subscription, Window, WindowId, anchored, deferred, div, prelude::*, px, rgb,
+    Render, ScrollHandle, SharedString, Subscription, Window, WindowId, anchored, deferred, div, prelude::*, px, rgb,
 };
 use gpui_component::Sizable as _;
 use gpui_component::dock::BasePanel;
@@ -62,6 +62,7 @@ pub struct OutlinerPanel {
     anchor: Option<u64>,
     /// Menu contestuale aperto: posizione e riga su cui si è cliccato.
     menu: Option<(Point<Pixels>, Option<u64>)>,
+    scroll: ScrollHandle,
 }
 
 /// Una riga dell'albero, già nell'ordine di visualizzazione.
@@ -159,39 +160,39 @@ pub fn flatten(entities: &[EntityRow], collapsed: &HashSet<u64>, filter: &str) -
 }
 
 /// Rientro di un livello dell'albero, in pixel.
-const INDENT: f32 = 14.;
+pub(super) const INDENT: f32 = 14.;
 const GUIDE_COLOR: u32 = 0x686868;
 
 /// Le linee guida di una riga, come nell'Outliner di Unreal: le verticali
 /// degli antenati che hanno altri fratelli sotto e il gomito verso la riga.
 /// Le colonne sono centrate sul triangolino di ogni livello.
-fn tree_guides(row: &TreeRow) -> Vec<AnyElement> {
+pub(super) fn tree_guides(depth: usize, has_children: bool, is_last: bool, guides: &[bool]) -> Vec<AnyElement> {
     let mut out = Vec::new();
-    if row.depth == 0 {
+    if depth == 0 {
         return out;
     }
     let column = |level: usize| 6. + level as f32 * INDENT + INDENT / 2.;
-    for (level, continues) in row.guides.iter().enumerate() {
+    for (level, continues) in guides.iter().enumerate() {
         if *continues {
             out.push(div().absolute().top_0().bottom_0().left(px(column(level))).w(px(1.)).bg(rgb(GUIDE_COLOR)).into_any_element());
         }
     }
-    let level = row.depth - 1;
+    let level = depth - 1;
     let x = column(level);
     // Verticale del genitore: fino a metà riga se è l'ultimo figlio.
     out.push(
         div()
             .absolute()
             .top_0()
-            .when(row.is_last, |line| line.h(px(11.)))
-            .when(!row.is_last, |line| line.bottom_0())
+            .when(is_last, |line| line.h(px(11.)))
+            .when(!is_last, |line| line.bottom_0())
             .left(px(x))
             .w(px(1.))
             .bg(rgb(GUIDE_COLOR))
             .into_any_element(),
     );
     // Il braccio orizzontale arriva al triangolino, o all'icona se non ci sono figli.
-    let reach = if row.has_children { INDENT / 2. - 2. } else { INDENT + 1. };
+    let reach = if has_children { INDENT / 2. - 2. } else { INDENT + 1. };
     out.push(div().absolute().top(px(11.)).left(px(x)).w(px(INDENT / 2. + reach)).h(px(1.)).bg(rgb(GUIDE_COLOR)).into_any_element());
     out
 }
@@ -236,6 +237,7 @@ impl OutlinerPanel {
             rename_request: None,
             anchor: None,
             menu: None,
+            scroll: ScrollHandle::new(),
         }
     }
 
@@ -314,6 +316,7 @@ impl OutlinerPanel {
         entries.push((tr("Paste"), Some("edit.paste"), Session::global(cx).read(cx).clipboard.is_some()));
         entries.push((tr("Delete"), Some("edit.delete"), has_selection));
 
+        let mut separator = false;
         let mut list = div()
             .id("outliner-menu")
             .occlude()
@@ -326,6 +329,31 @@ impl OutlinerPanel {
             .shadow_lg()
             .text_sm()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_menu(cx)));
+        for (index, path) in (if row.is_some() { crate::asset_actions::assets_of_selected(cx) } else { Vec::new() }).into_iter().take(MENU_ASSETS).enumerate() {
+            let name = crate::asset_picker::display_name(&path);
+            list = list.child(
+                div()
+                    .id(("outliner-menu-asset", index))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .py(px(4.))
+                    .cursor_pointer()
+                    .hover(|this| this.bg(rgb(ui::SELECTED)))
+                    .child(crate::icons::icon("browse", 0xb8b8b8, 14.))
+                    .child(trf("Show {name} in Content Browser", &[("name", &name)]))
+                    .tooltip(crate::asset_picker::tooltip(path.clone()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.close_menu(cx);
+                        crate::asset_actions::show_in_content_browser(&path, cx);
+                    })),
+            );
+            separator = true;
+        }
+        if separator {
+            list = list.child(div().my_1().h(px(1.)).bg(rgb(0x3a3a3a)));
+        }
         for (index, (label, id, enabled)) in entries.into_iter().enumerate() {
             let Some(id) = id else {
                 list = list.child(div().my_1().h(px(1.)).bg(rgb(0x3a3a3a)));
@@ -351,6 +379,9 @@ impl OutlinerPanel {
         deferred(anchored().position(position).child(list)).into_any_element()
     }
 }
+
+/// Quanti asset dell'entità elenca il menu.
+const MENU_ASSETS: usize = 5;
 
 fn add_id(kind: EntityKind) -> &'static str {
     match kind {
@@ -449,7 +480,7 @@ impl Render for OutlinerPanel {
                         .child(row.label.clone())
                         .into_any_element(),
                 };
-                let guides = tree_guides(&row);
+                let guides = tree_guides(row.depth, row.has_children, row.is_last, &row.guides);
                 div()
                     .id(("outliner-row", id))
                     .relative()
@@ -567,11 +598,7 @@ impl Render for OutlinerPanel {
                     .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(trf("{count} entities", &[("count", &count)]))),
             )
             .child(
-                div()
-                    .id("outliner-rows")
-                    .flex_1()
-                    .min_h(px(0.))
-                    .overflow_y_scroll()
+                ui::scroll_column("outliner-rows", &self.scroll, |this| this
                     .py_1()
                     .children(items)
                     // Click nel vuoto: niente selezione; rilascio nel vuoto:
@@ -593,7 +620,7 @@ impl Render for OutlinerPanel {
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(|this, event: &MouseDownEvent, _, cx| this.open_menu(event.position, None, cx)),
-                    ),
+                    )),
             )
             .children(menu)
     }

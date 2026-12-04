@@ -90,6 +90,12 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
             Ok(Step::Done(json!("open")))
         }
 
+        methods::CONTENT_REVEAL => (|| {
+            let path = str_param(params, "path")?;
+            open_project(ProjectState::global(cx).read(cx).current.as_ref())?.record(path).with_context(|| format!("no asset `{path}`"))?;
+            asset_actions::show_in_content_browser(path, cx);
+            Ok(Step::Done(json!({ "path": path })))
+        })(),
         methods::CONTENT_CREATE => (|| {
             let kind = kind_param(params)?;
             let what = NewAsset::ALL.into_iter().find(|what| Some(what.kind()) == kind).context("`kind`: this type cannot be created")?;

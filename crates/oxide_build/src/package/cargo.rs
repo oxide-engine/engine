@@ -22,9 +22,11 @@
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
+use oxide_devloop::cargo::Meter;
 use serde::{Deserialize, Serialize};
 
 pub const TARGET: &str = "x86_64-pc-windows-msvc";
@@ -176,6 +178,8 @@ pub struct BuildRequest<'a> {
     pub profile: &'a str,
     /// L'avanzamento di cargo; senza, va su stderr così com'è.
     pub on_cargo: Option<&'a dyn Fn(CargoOutput)>,
+    /// Ferma la compilazione, con tutti i suoi processi.
+    pub cancel: &'a super::Cancel,
     /// Argomenti per il linker, solo per il binario finale.
     pub link_args: Vec<String>,
     /// Riceve il testo di errori e avvisi, come lo stamperebbe rustc.
@@ -225,9 +229,10 @@ pub fn build(request: &BuildRequest<'_>) -> anyhow::Result<BuildOutput> {
     if let Some(stderr) = child.stderr.take() {
         let sender = sender.clone();
         std::thread::spawn(move || {
+            let mut meter = Meter::default();
             // La barra si riscrive con `\r`, senza andare a capo.
             for part in BufReader::new(stderr).split(b'\r').map_while(Result::ok) {
-                for output in String::from_utf8_lossy(&part).split('\n').filter_map(parse_cargo) {
+                for output in String::from_utf8_lossy(&part).split('\n').filter_map(|line| parse_cargo(line, &mut meter)) {
                     if sender.send(Output::Cargo(output)).is_err() {
                         return;
                     }
@@ -246,7 +251,19 @@ pub fn build(request: &BuildRequest<'_>) -> anyhow::Result<BuildOutput> {
     let mut executable = None;
     // Un errore di cargo e non del codice: un profilo che manca, una dipendenza.
     let mut cargo_error = None;
-    for line in lines {
+    loop {
+        if request.cancel.requested() {
+            // Chiudere il job ferma cargo e i compilatori che ha lanciato.
+            drop(job);
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(super::Canceled.into());
+        }
+        let line = match lines.recv_timeout(CANCEL_POLL) {
+            Ok(line) => line,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => break,
+        };
         let line = match line {
             Output::Rustc(line) => line,
             Output::Cargo(output) => {
@@ -299,13 +316,16 @@ pub fn build(request: &BuildRequest<'_>) -> anyhow::Result<BuildOutput> {
     Ok(BuildOutput { pdb: pdb.is_file().then_some(pdb), executable, duration, diagnostics })
 }
 
+/// Ogni quanto si guarda se la compilazione va fermata.
+const CANCEL_POLL: Duration = Duration::from_millis(200);
+
 enum Output {
     Rustc(String),
     Cargo(CargoOutput),
 }
 
 /// Una riga di cargo, senza i codici con cui la barra si cancella.
-fn parse_cargo(line: &str) -> Option<CargoOutput> {
+fn parse_cargo(line: &str, meter: &mut Meter) -> Option<CargoOutput> {
     let mut text = String::with_capacity(line.len());
     let mut chars = line.chars();
     while let Some(c) = chars.next() {
@@ -316,16 +336,10 @@ fn parse_cargo(line: &str) -> Option<CargoOutput> {
         }
     }
     let text = text.trim_end();
-    match text.trim_start().strip_prefix("Building [") {
-        // `Building [=====>      ] 120/480: bevy_pbr`
-        Some(bar) => {
-            let (done, rest) = bar.split_once("] ")?.1.split_once('/')?;
-            let total: u32 = rest.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()?;
-            let done: u32 = done.trim().parse().ok()?;
-            (total > 0).then(|| CargoOutput::Percent((done * 100 / total).min(100) as u8))
-        }
-        None => (!text.trim().is_empty()).then(|| CargoOutput::Line(text.to_owned())),
+    if text.trim_start().starts_with("Building [") {
+        return meter.read(text).map(CargoOutput::Percent);
     }
+    (!text.trim().is_empty()).then(|| CargoOutput::Line(text.to_owned()))
 }
 
 fn parse_diagnostic(msg: &serde_json::Value) -> Option<Diagnostic> {
@@ -360,8 +374,10 @@ mod tests {
 
     #[test]
     fn avanzamento_di_cargo() {
+        let mut meter = Meter::default();
+        let mut parse_cargo = |line| super::parse_cargo(line, &mut meter);
         assert_eq!(parse_cargo("\u{1b}[K   Compiling bevy_pbr v0.20.1"), Some(CargoOutput::Line("   Compiling bevy_pbr v0.20.1".into())));
-        assert_eq!(parse_cargo("    Building [=====>      ] 120/480: bevy_pbr"), Some(CargoOutput::Percent(25)));
+        assert_eq!(parse_cargo("    Building [=====>      ] 120/480: bevy_pbr"), Some(CargoOutput::Percent(0)));
         assert_eq!(parse_cargo("  \u{1b}[K "), None);
     }
 

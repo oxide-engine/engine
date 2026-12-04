@@ -637,6 +637,11 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
             packaging.update(cx, |packaging, cx| packaging.start(request, cx))?;
             done(packaging.read(cx).to_json())
         }
+        methods::PROJECT_PACKAGE_CANCEL => {
+            let packaging = crate::packaging::Packaging::global(cx);
+            let canceled = packaging.update(cx, |packaging, cx| packaging.cancel(cx));
+            done(json!({ "canceled": canceled }))
+        }
         methods::PROJECT_PACKAGE_STATUS => {
             let packaging = crate::packaging::Packaging::global(cx);
             done(packaging.read(cx).to_json())

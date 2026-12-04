@@ -6,6 +6,9 @@
 //! Toast::success(tr("Package ready")).action(tr("Open Folder"), open).replace(id, cx);
 //! ```
 //!
+//! Un'attività in corso si vede anche accanto alla campanellina, e da lì si
+//! può interrompere ([`Toast::cancel`]).
+//!
 //! Un avviso con la barra di avanzamento resta finché non viene sostituito. Si
 //! può chiudere sempre: continua a vedersi, e ad aggiornarsi, nella campanellina.
 
@@ -17,6 +20,8 @@ use gpui::{
     Animation, AnimationExt as _, AnyElement, App, AppContext as _, Context, Entity, Global, SharedString, div, prelude::*, px, relative, rgb,
 };
 use serde_json::{Value, json};
+use gpui_component::Sizable as _;
+use gpui_component::spinner::Spinner;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -73,13 +78,15 @@ pub struct Toast {
     actions: Vec<Action>,
     /// Attività in corso: da 0 a 1, o `None` se non si sa quanto manca.
     progress: Option<Option<f32>>,
+    /// Interrompe l'attività in corso.
+    cancel: Option<Rc<dyn Fn(&mut App)>>,
 }
 
 pub type ToastId = u64;
 
 impl Toast {
     pub fn new(kind: Kind) -> Self {
-        Self { kind, title: None, text: None, actions: Vec::new(), progress: None }
+        Self { kind, title: None, text: None, actions: Vec::new(), progress: None, cancel: None }
     }
 
     pub fn info(title: impl Into<SharedString>) -> Self {
@@ -122,6 +129,12 @@ impl Toast {
 
     pub fn progress(mut self, fraction: Option<f32>) -> Self {
         self.progress = Some(fraction);
+        self
+    }
+
+    /// Il pulsante Cancel di un'attività in corso.
+    pub fn cancel(mut self, run: impl Fn(&mut App) + 'static) -> Self {
+        self.cancel = Some(Rc::new(run));
         self
     }
 
@@ -249,10 +262,23 @@ impl Toasts {
         cx.notify();
     }
 
+    fn toggle(&mut self, cx: &mut Context<Self>) {
+        let just_closed = self.closed_at.take().is_some_and(|at| at.elapsed() < Duration::from_millis(300));
+        self.set_open(!self.open && !just_closed, cx);
+    }
+
     fn clear(&mut self, cx: &mut Context<Self>) {
         self.entries.retain(|entry| entry.toast.progress.is_some());
         cx.notify();
     }
+}
+
+/// Interrompe l'attività dell'avviso.
+fn run_cancel(id: ToastId, cx: &mut App) -> bool {
+    let run = Toasts::global(cx).read(cx).entries.iter().find(|entry| entry.id == id).and_then(|entry| entry.toast.cancel.clone());
+    let Some(run) = run else { return false };
+    run(cx);
+    true
 }
 
 fn run_action(id: ToastId, index: usize, cx: &mut App) -> bool {
@@ -285,21 +311,30 @@ fn card(entry: &Entry, listed: bool) -> AnyElement {
     let key = move |part: &str| SharedString::from(format!("{prefix}-{part}-{id}"));
     let bar = toast.progress.map(|fraction| {
         let bar = div().h_full().rounded_full().bg(rgb(color));
-        div().mt_1().h(px(4.)).w_full().rounded_full().overflow_hidden().bg(rgb(0x141414)).child(match fraction {
+        let track = div().h(px(4.)).flex_1().rounded_full().overflow_hidden().bg(rgb(0x141414)).child(match fraction {
             Some(fraction) => bar.w(relative(fraction.clamp(0.02, 1.))).into_any_element(),
             None => bar
                 .w(relative(0.3))
                 .with_animation(key("bar"), Animation::new(Duration::from_millis(1600)).repeat(), |bar, delta| bar.ml(relative(delta * 1.3 - 0.3)))
                 .into_any_element(),
-        })
+        });
+        let percent = fraction.map(|fraction| div().flex_none().w(px(32.)).text_right().text_xs().child(percent(fraction)));
+        div().mt_1().flex().items_center().gap_2().child(track).children(percent)
     });
-    let actions = (!toast.actions.is_empty()).then(|| {
+    let actions = (!toast.actions.is_empty() || toast.cancel.is_some()).then(|| {
+        let cancel = toast.cancel.is_some().then(|| {
+            ui::tool_button(key("cancel"), tr("Cancel"), false, move |_, _, cx| {
+                cx.stop_propagation();
+                run_cancel(id, cx);
+            })
+        });
         div().flex().gap_2().mt_1().children(toast.actions.iter().enumerate().map(|(index, action)| {
             ui::tool_button(key(if index == 0 { "first" } else { "second" }), action.label.clone(), index == 0, move |_, _, cx| {
                 cx.stop_propagation();
                 run_action(id, index, cx);
             })
         }))
+        .children(cancel)
     });
     let close = (!listed).then(|| {
         div()
@@ -381,6 +416,56 @@ pub fn render_visible(bottom: f32, cx: &mut App) -> Option<AnyElement> {
         .then(|| div().absolute().right(px(12.)).bottom(px(bottom + 10.)).w(px(WIDTH)).flex().flex_col().gap_2().children(cards).into_any_element())
 }
 
+fn percent(fraction: f32) -> String {
+    format!("{:.0}%", fraction.clamp(0., 1.) * 100.)
+}
+
+/// Accanto alla campanellina: che cosa sta lavorando, a che punto è, e il
+/// pulsante per interromperlo. Un click apre la lista.
+pub fn activity(cx: &mut App) -> Option<impl IntoElement + use<>> {
+    let toasts = Toasts::global(cx);
+    let state = toasts.read(cx);
+    let entry = state.entries.iter().rev().find(|entry| entry.toast.progress.is_some())?;
+    let (id, title, fraction) = (entry.id, entry.toast.title.clone().or(entry.toast.text.clone()), entry.toast.progress.flatten());
+    let stop = entry.toast.cancel.is_some().then(|| {
+        div()
+            .id("activity-cancel")
+            .size(px(16.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(3.))
+            .text_color(rgb(ui::TEXT_DIM))
+            .hover(|this| this.bg(rgb(0x7a2e2e)).text_color(rgb(0xffffff)))
+            .child("✕")
+            .tooltip(ui::tooltip(tr("Cancel")))
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                run_cancel(id, cx);
+            })
+    });
+    Some(
+        div()
+            .id("activity")
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_2()
+            .h(px(20.))
+            .px_2()
+            .rounded(px(3.))
+            .cursor_pointer()
+            .text_color(rgb(ui::TEXT))
+            .bg(rgb(0x1d3d5e))
+            .hover(|this| this.bg(rgb(0x27507a)))
+            .child(Spinner::new().xsmall())
+            .children(title)
+            .children(fraction.map(percent))
+            .children(stop)
+            .on_click(move |_, _, cx| toasts.update(cx, |toasts, cx| toasts.toggle(cx))),
+    )
+}
+
 /// La campanellina della barra di stato.
 pub fn bell(cx: &mut App) -> impl IntoElement + use<> {
     let toasts = Toasts::global(cx);
@@ -408,13 +493,7 @@ pub fn bell(cx: &mut App) -> impl IntoElement + use<> {
         .child(icons::icon("bell", if running { ui::ACCENT } else { 0xc8c8c8 }, 12.))
         .children(badge.map(|color| div().absolute().top(px(1.)).right(px(3.)).size(px(7.)).rounded_full().bg(rgb(color))))
         .when(!open, |this| this.tooltip(ui::tooltip(tooltip)))
-        .on_click(move |_, _, cx| {
-            toasts.update(cx, |toasts, cx| {
-                let just_closed = toasts.closed_at.take().is_some_and(|at| at.elapsed() < Duration::from_millis(300));
-                let open = !toasts.open && !just_closed;
-                toasts.set_open(open, cx);
-            })
-        })
+        .on_click(move |_, _, cx| toasts.update(cx, |toasts, cx| toasts.toggle(cx)))
 }
 
 fn history(bottom: f32, cx: &mut App) -> impl IntoElement + use<> {
@@ -501,6 +580,7 @@ pub fn control(method: &str, params: &Value, cx: &mut App) -> Option<Result<Valu
                     "actions": entry.toast.actions.iter().map(|action| action.label.to_string()).collect::<Vec<_>>(),
                     "in_progress": entry.toast.progress.is_some(),
                     "progress": entry.toast.progress.flatten(),
+                    "cancelable": entry.toast.cancel.is_some(),
                     "visible": entry.visible,
                 })
             })

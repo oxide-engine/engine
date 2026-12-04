@@ -7,6 +7,7 @@
 //! [`crate::thumbnails`]. Un asset si trascina nel viewport per metterlo
 //! nella scena; un click lo mostra in Import Settings.
 
+use super::outliner::{INDENT, tree_guides};
 use super::{PanelKind, bounds_tracker, panel_presentation};
 use crate::i18n::{tr, trf};
 use crate::project::{self, ProjectState};
@@ -14,13 +15,14 @@ use crate::session::Session;
 use crate::thumbnails::Thumbnails;
 use crate::ui;
 use gpui::{
-    AnyElement, Context, Entity, FocusHandle, Focusable as _, MouseButton, MouseDownEvent, ObjectFit, Pixels, Point, Render, SharedString, Subscription,
-    Window, WindowId, anchored, deferred, div, img, prelude::*, px, rgb,
+    Animation, AnimationExt as _, AnyElement, Context, Entity, FocusHandle, Focusable as _, MouseButton, MouseDownEvent, ObjectFit, Pixels, Point, Render,
+    ScrollHandle, SharedString, Subscription, Window, WindowId, anchored, deferred, div, img, prelude::*, px, rgb,
 };
 use gpui_component::Sizable as _;
 use gpui_component::dock::BasePanel;
 use gpui_component::input::{Input, InputEvent, InputState};
 use oxide_project::AssetKind;
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 /// Un asset trascinato dal Content Browser.
@@ -77,6 +79,53 @@ pub struct ContentBrowserPanel {
     menu: Option<(Point<Pixels>, Option<String>)>,
     /// Rinomina in corso: l'asset e la casella.
     renaming: Option<(String, Entity<InputState>, Subscription)>,
+    /// Le cartelle aperte nell'albero.
+    expanded: HashSet<String>,
+    /// L'ultima cartella mostrata: quando cambia l'albero si apre fin lì.
+    shown_folder: Option<String>,
+    /// La cartella selezionata nella griglia, con un click solo.
+    selected_folder: Option<String>,
+    tree_scroll: ScrollHandle,
+    grid_scroll: ScrollHandle,
+    /// L'ultimo "Show in Content Browser" a cui si è già scorso.
+    revealed: u64,
+}
+
+/// Una riga dell'albero delle cartelle.
+#[derive(Debug, PartialEq)]
+struct FolderRow {
+    path: String,
+    depth: usize,
+    has_children: bool,
+    open: bool,
+    is_last: bool,
+    guides: Vec<bool>,
+}
+
+/// L'albero delle cartelle, senza ciò che sta in quelle chiuse. `folders`
+/// comincia dalla radice ("").
+fn folder_rows(folders: &[String], expanded: &HashSet<String>) -> Vec<FolderRow> {
+    fn add(path: &str, depth: usize, is_last: bool, guides: Vec<bool>, folders: &[String], expanded: &HashSet<String>, out: &mut Vec<FolderRow>) {
+        let mut children: Vec<&String> = folders.iter().filter(|folder| project::parent_folder(folder) == Some(path)).collect();
+        children.sort_by_key(|folder| folder.to_lowercase());
+        let open = !children.is_empty() && expanded.contains(path);
+        out.push(FolderRow { path: path.to_owned(), depth, has_children: !children.is_empty(), open, is_last, guides: guides.clone() });
+        if open {
+            let mut below = guides;
+            if depth >= 1 {
+                below.push(!is_last);
+            }
+            let count = children.len();
+            for (index, child) in children.into_iter().enumerate() {
+                add(child, depth + 1, index + 1 == count, below.clone(), folders, expanded, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    if !folders.is_empty() {
+        add("", 0, true, Vec::new(), folders, expanded, &mut out);
+    }
+    out
 }
 
 /// Che cosa fa una voce del menu contestuale.
@@ -86,7 +135,19 @@ impl ContentBrowserPanel {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let state = ProjectState::global(cx);
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
-        Self { focus: cx.focus_handle(), search: None, inputs_window: None, menu: None, renaming: None }
+        Self {
+            focus: cx.focus_handle(),
+            search: None,
+            inputs_window: None,
+            menu: None,
+            renaming: None,
+            expanded: HashSet::from([String::new()]),
+            shown_folder: None,
+            selected_folder: None,
+            tree_scroll: ScrollHandle::new(),
+            grid_scroll: ScrollHandle::new(),
+            revealed: 0,
+        }
     }
 
     fn ensure_search(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
@@ -334,46 +395,86 @@ impl ContentBrowserPanel {
             .child(div().text_xs().text_color(rgb(if busy.is_some() { ui::WARN } else { ui::TEXT_DIM })).child(status))
     }
 
-    fn folder_tree(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Cambiata la cartella, l'albero si apre fin lì e la griglia torna in cima.
+    fn follow_folder(&mut self, rows_changed: &str) {
+        if self.shown_folder.as_deref() == Some(rows_changed) {
+            return;
+        }
+        let mut path = rows_changed;
+        while let Some(parent) = project::parent_folder(path) {
+            self.expanded.insert(parent.to_owned());
+            path = parent;
+        }
+        self.shown_folder = Some(rows_changed.to_owned());
+        self.selected_folder = None;
+        self.grid_scroll.set_offset(Point::default());
+    }
+
+    fn folder_tree(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let state = ProjectState::global(cx);
         let (folders, current) = {
             let s = state.read(cx);
             (s.current.as_ref().map(|open| open.folders()).unwrap_or_default(), s.folder.clone())
         };
-        let mut tree = div().id("content-folders").flex().flex_col().py_1().overflow_y_scroll().size_full();
-        for (index, folder) in folders.into_iter().enumerate() {
-            let depth = if folder.is_empty() { 0 } else { folder.matches('/').count() + 1 };
-            let label = if folder.is_empty() { tr("Content").to_string() } else { project::file_name(&folder).to_owned() };
-            let selected = folder == current;
-            let state = state.clone();
-            tree = tree.child(
+        self.follow_folder(&current);
+        let rows: Vec<AnyElement> = folder_rows(&folders, &self.expanded)
+            .into_iter()
+            .enumerate()
+            .map(|(index, row)| {
+                let label = if row.path.is_empty() { tr("Content").to_string() } else { project::file_name(&row.path).to_owned() };
+                let selected = row.path == current;
+                let open = row.open || (selected && !row.has_children);
+                let (folder, toggled) = (row.path.clone(), row.path.clone());
                 div()
                     .id(("content-folder", index))
+                    .relative()
                     .flex()
                     .items_center()
-                    .gap_1()
-                    .pl(px(6. + depth as f32 * 12.))
-                    .pr_2()
-                    .py(px(2.))
+                    .min_h(px(22.))
+                    .pl(px(6. + row.depth as f32 * INDENT))
+                    .pr_3()
                     .text_sm()
                     .cursor_pointer()
-                    .when(selected, |row| row.bg(rgb(ui::SELECTED)).text_color(rgb(0xffffff)))
-                    .when(!selected, |row| row.hover(|row| row.bg(rgb(ui::ROW_HOVER))))
-                    .child(crate::icons::icon("folder", 0xd8b45a, 14.))
-                    .child(label)
-                    .on_click(move |_, _, cx| {
-                        let folder = folder.clone();
-                        state.update(cx, |state, cx| {
-                            state.folder = folder;
-                            cx.notify();
-                        })
-                    }),
-            );
-        }
-        tree
+                    .when(selected, |this| this.bg(rgb(ui::SELECTED)).text_color(rgb(0xffffff)))
+                    .when(!selected, |this| this.hover(|this| this.bg(rgb(ui::ROW_HOVER))))
+                    .children(tree_guides(row.depth, row.has_children, row.is_last, &row.guides))
+                    .child(
+                        div()
+                            .id(("content-folder-toggle", index))
+                            .w(px(INDENT))
+                            .flex_none()
+                            .text_xs()
+                            .text_color(rgb(if selected { 0xffffff } else { ui::TEXT_DIM }))
+                            .when(row.has_children, |toggle| {
+                                toggle.child(if row.open { "▼" } else { "▶" }).on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.toggle_folder(&toggled, cx);
+                                }))
+                            }),
+                    )
+                    .child(div().mr(px(6.)).flex_none().child(crate::icons::icon(if open { "folder-open" } else { "folder" }, FOLDER_COLOR, 14.)))
+                    .child(div().flex_1().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(label))
+                    .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+                        if event.click_count() >= 2 {
+                            this.toggle_folder(&folder, cx);
+                        } else {
+                            open_folder(&folder, cx);
+                        }
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+        div().size_full().flex().flex_col().child(ui::scroll_column("content-folders", &self.tree_scroll, |this| this.py_1().children(rows)))
     }
 
-    fn grid(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn toggle_folder(&mut self, folder: &str, cx: &mut Context<Self>) {
+        if !self.expanded.remove(folder) {
+            self.expanded.insert(folder.to_owned());
+        }
+        cx.notify();
+    }
+
+    fn grid(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let state = ProjectState::global(cx);
         let now_playing = crate::audio_preview::now_playing().map(|now| now.path);
         if now_playing.is_some() {
@@ -405,28 +506,25 @@ impl ContentBrowserPanel {
 
         let renaming = self.renaming.as_ref().map(|(path, input, _)| (path.clone(), input.clone()));
 
-        let mut grid = div().flex().flex_wrap().gap_2().p_2();
+        // Tutti i riquadri, in ordine: si può scorrere fino a uno di loro.
+        let mut tiles: Vec<AnyElement> = Vec::new();
         if let Some(parent) = project::parent_folder(&folder).filter(|_| !searching && has_project) {
-            let parent = parent.to_owned();
-            let state = state.clone();
-            grid = grid.child(folder_tile("content-up", "..".into(), move |cx| {
-                let parent = parent.clone();
-                state.update(cx, |state, cx| {
-                    state.folder = parent;
-                    cx.notify();
-                })
-            }));
+            let name = if parent.is_empty() { tr("Content").to_string() } else { project::file_name(parent).to_owned() };
+            let tip = trf("Double-click to go back to {name}", &[("name", &name)]);
+            tiles.push(self.folder_tile(FolderTile { id: "content-up".into(), icon: "folder-up", label: "..".into(), folder: parent.to_owned() }, cx).tooltip(ui::tooltip(tip)).into_any_element());
         }
         for (index, subfolder) in subfolders.into_iter().enumerate() {
-            let state = state.clone();
             let label: SharedString = project::file_name(&subfolder).to_owned().into();
-            grid = grid.child(folder_tile(("content-subfolder", index), label, move |cx| {
-                let subfolder = subfolder.clone();
-                state.update(cx, |state, cx| {
-                    state.folder = subfolder;
-                    cx.notify();
-                })
-            }));
+            tiles.push(self.folder_tile(FolderTile { id: ("content-subfolder", index).into(), icon: "folder", label, folder: subfolder }, cx).into_any_element());
+        }
+        // "Show in Content Browser": si scorre all'asset, che lampeggia.
+        let reveal = state.read(cx).revealed.clone();
+        if let Some((path, serial)) = &reveal
+            && *serial != self.revealed
+            && let Some(position) = records.iter().position(|record| record.path == *path)
+        {
+            self.revealed = *serial;
+            self.grid_scroll.scroll_to_item(tiles.len() + position);
         }
         for (index, (record, thumbnail)) in records.iter().zip(thumbnails).enumerate() {
             let path = record.path.clone();
@@ -470,9 +568,11 @@ impl ContentBrowserPanel {
                         }
                     })
             });
-            grid = grid.child(
+            let flash = reveal.as_ref().filter(|(revealed, _)| *revealed == path).map(|(_, serial)| flash(*serial));
+            tiles.push(
                 div()
                     .id(("content-asset", index))
+                    .relative()
                     .w(px(TILE))
                     .flex()
                     .flex_col()
@@ -541,26 +641,30 @@ impl ContentBrowserPanel {
                         let thumbnail = preview_thumb.clone();
                         ASSET_DRAG.store(true, std::sync::atomic::Ordering::Relaxed);
                         cx.new(|_| DragPreview { label: drag.label.clone(), thumbnail })
-                    }),
+                    })
+                    .tooltip(crate::asset_picker::tooltip(record.path.clone()))
+                    .children(flash)
+                    .into_any_element(),
             );
         }
         if records.is_empty() && searching {
-            grid = grid.child(div().p_2().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("No assets match the search.")));
+            tiles.push(div().p_2().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("No assets match the search.")).into_any_element());
         }
         div()
             .size_full()
             .flex()
             .flex_col()
             .children(searching.then(|| filter_bar(records.len(), cx)))
-            .child(
-                div()
-                    .id("content-grid")
-                    .flex_1()
-                    .min_h(px(0.))
-                    .overflow_y_scroll()
+            .child(ui::scroll_column("content-grid", &self.grid_scroll, |this| {
+                this.flex()
+                    .flex_wrap()
+                    .content_start()
+                    .gap_2()
+                    .p_2()
+                    .pr_4()
                     .on_mouse_down(MouseButton::Right, cx.listener(|this, event: &MouseDownEvent, _, cx| this.open_menu(event.position, None, cx)))
-                    .child(grid),
-            )
+                    .children(tiles)
+            }))
             .into_any_element()
     }
 }
@@ -604,32 +708,105 @@ fn filter_bar(shown: usize, cx: &mut Context<ContentBrowserPanel>) -> impl IntoE
         }))
 }
 
-fn folder_tile(
-    id: impl Into<gpui::ElementId>,
-    label: SharedString,
-    open: impl Fn(&mut gpui::App) + 'static,
-) -> impl IntoElement {
-    div()
-        .id(id)
-        .w(px(TILE))
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap_1()
-        .p_1()
-        .rounded(px(4.))
-        .cursor_pointer()
-        .hover(|tile| tile.bg(rgb(ui::ROW_HOVER)))
-        .child(
+/// La cartella aperta, un pezzo alla volta: ognuno ci porta.
+fn breadcrumb(cx: &gpui::App) -> Vec<AnyElement> {
+    let state = ProjectState::global(cx).read(cx);
+    let mut parts = vec![(tr("Content").to_string(), String::new())];
+    let mut path = String::new();
+    for part in state.folder.split('/').filter(|part| !part.is_empty()) {
+        path = if path.is_empty() { part.to_owned() } else { format!("{path}/{part}") };
+        parts.push((part.to_owned(), path.clone()));
+    }
+    let last = parts.len() - 1;
+    parts
+        .into_iter()
+        .enumerate()
+        .map(|(index, (label, folder))| {
             div()
-                .size(px(THUMB))
                 .flex()
                 .items_center()
-                .justify_center()
-                .child(crate::icons::icon("folder", 0xd8b45a, 52.)),
-        )
-        .child(div().w_full().text_xs().text_center().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label))
-        .on_click(move |_, _, cx| open(cx))
+                .when(index > 0, |this| this.child(div().px(px(2.)).child("›")))
+                .child(
+                    div()
+                        .id(("content-crumb", index))
+                        .px_1()
+                        .rounded(px(3.))
+                        .cursor_pointer()
+                        .when(index == last, |this| this.text_color(rgb(ui::TEXT)))
+                        .hover(|this| this.bg(rgb(ui::ROW_HOVER)).text_color(rgb(0xffffff)))
+                        .child(label)
+                        .on_click(move |_, _, cx| open_folder(&folder, cx)),
+                )
+                .into_any_element()
+        })
+        .collect()
+}
+
+/// Il giallo delle cartelle.
+const FOLDER_COLOR: u32 = 0xd8b45a;
+
+fn open_folder(folder: &str, cx: &mut gpui::App) {
+    ProjectState::global(cx).update(cx, |state, cx| {
+        state.folder = folder.to_owned();
+        cx.notify();
+    });
+}
+
+/// Il lampeggio di un asset appena trovato con "Show in Content Browser".
+fn flash(serial: u64) -> AnyElement {
+    const BLINKS: f32 = 2.;
+    div()
+        .absolute()
+        .inset_0()
+        .rounded(px(4.))
+        .border_2()
+        .border_color(rgb(0xffffff))
+        .bg(ui::with_alpha(ui::ACCENT, 0.55))
+        .with_animation(("content-flash", serial as usize), Animation::new(std::time::Duration::from_millis(1500)), |this, delta| {
+            let blink = 0.5 - 0.5 * (delta * BLINKS * std::f32::consts::TAU).cos();
+            this.opacity(if delta >= 1. { 0. } else { blink })
+        })
+        .into_any_element()
+}
+
+struct FolderTile {
+    id: gpui::ElementId,
+    icon: &'static str,
+    label: SharedString,
+    folder: String,
+}
+
+impl ContentBrowserPanel {
+    /// Un click seleziona la cartella, due la aprono.
+    fn folder_tile(&self, tile: FolderTile, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let selected = self.selected_folder.as_deref() == Some(tile.folder.as_str()) && ProjectState::global(cx).read(cx).selected.is_none();
+        let folder = tile.folder;
+        div()
+            .id(tile.id)
+            .w(px(TILE))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_1()
+            .p_1()
+            .rounded(px(4.))
+            .cursor_pointer()
+            .when(selected, |tile| tile.bg(rgb(ui::SELECTED)))
+            .when(!selected, |tile| tile.hover(|tile| tile.bg(rgb(ui::ROW_HOVER))))
+            .child(div().size(px(THUMB)).flex().items_center().justify_center().child(crate::icons::icon(tile.icon, FOLDER_COLOR, 52.)))
+            .child(div().w_full().text_xs().text_center().overflow_hidden().text_ellipsis().whitespace_nowrap().child(tile.label))
+            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+                if event.click_count() >= 2 {
+                    open_folder(&folder, cx);
+                } else {
+                    this.selected_folder = Some(folder.clone());
+                    ProjectState::global(cx).update(cx, |state, cx| {
+                        state.selected = None;
+                        cx.notify();
+                    });
+                }
+            }))
+    }
 }
 
 /// Colore della striscia sotto la miniatura, come in Unreal.
@@ -710,20 +887,7 @@ impl BasePanel for ContentBrowserPanel {
 impl Render for ContentBrowserPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let search = self.ensure_search(window, cx);
-        let breadcrumb = {
-            let state = ProjectState::global(cx);
-            let s = state.read(cx);
-            let name = s.current.as_ref().map(|open| open.project.name().to_owned()).unwrap_or_default();
-            let mut crumb = format!("{name} › Content");
-            for part in s.folder.split('/').filter(|part| !part.is_empty()) {
-                crumb.push_str(" › ");
-                crumb.push_str(part);
-            }
-            if !s.search.trim().is_empty() {
-                crumb.push_str(&format!("   ({})", trf("search: \"{text}\"", &[("text", &s.search.trim())])));
-            }
-            crumb
-        };
+        let breadcrumb = breadcrumb(cx);
         div()
             .track_focus(&self.focus)
             .size_full()
@@ -762,13 +926,34 @@ impl Render for ContentBrowserPanel {
                                     .border_b_1()
                                     .border_color(rgb(ui::BORDER))
                                     .overflow_hidden()
-                                    .text_ellipsis()
                                     .whitespace_nowrap()
-                                    .child(breadcrumb),
+                                    .flex()
+                                    .items_center()
+                                    .children(breadcrumb),
                             )
                             .child(div().flex_1().min_h(px(0.)).child(self.grid(cx))),
                     ),
             )
             .children(self.menu.clone().map(|(position, asset)| self.render_menu(position, asset, cx)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closed_folders_hide_their_content() {
+        let folders: Vec<String> = ["", "a", "a-b", "a/x", "a/x/y", "b"].map(str::to_owned).to_vec();
+        let view = |expanded: &[&str]| -> Vec<(String, usize, bool)> {
+            let expanded = expanded.iter().map(|path| (*path).to_owned()).collect();
+            folder_rows(&folders, &expanded).into_iter().map(|row| (row.path, row.depth, row.open)).collect()
+        };
+        assert_eq!(view(&[]), [("".into(), 0, false)]);
+        // I figli stanno sotto il loro genitore, anche con nomi che comincia uguale.
+        assert_eq!(
+            view(&["", "a"]),
+            [("".into(), 0, true), ("a".into(), 1, true), ("a/x".into(), 2, false), ("a-b".into(), 1, false), ("b".into(), 1, false)]
+        );
     }
 }

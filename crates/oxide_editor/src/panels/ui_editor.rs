@@ -281,6 +281,16 @@ impl UiPreviewPanel {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
         let session = Session::global(cx);
         cx.observe(&session, |_, _, cx| cx.notify()).detach();
+        // Passando a un'altra scheda l'interfaccia non resta sopra il gioco.
+        // Al ritorno la rimette `render`.
+        if let Some(workspace) = Workspace::try_global(cx) {
+            cx.observe(&workspace, move |this, workspace, cx| {
+                if !workspace.read(cx).shows_asset(&path) {
+                    this.state.update(cx, |state, cx| state.set_previewing(false, cx));
+                }
+            })
+            .detach();
+        }
         Self { focus: cx.focus_handle(), state, active: true }
     }
 
@@ -524,6 +534,16 @@ enum Target {
     Document(&'static str),
 }
 
+/// I campi che indicano un asset.
+fn asset_kinds(target: &Target) -> Option<Vec<oxide_project::AssetKind>> {
+    use oxide_project::AssetKind;
+    match target {
+        Target::Document("theme") => Some(vec![AssetKind::UiTheme]),
+        Target::Widget(field) if field == "kind.image" => Some(vec![AssetKind::Texture, AssetKind::HdrTexture]),
+        _ => None,
+    }
+}
+
 pub struct UiWidgetPanel {
     focus: FocusHandle,
     state: Entity<UiEditorState>,
@@ -586,6 +606,10 @@ impl UiWidgetPanel {
                 return;
             }
         };
+        self.apply(target, value, cx);
+    }
+
+    fn apply(&mut self, target: Target, value: Value, cx: &mut Context<Self>) {
         let result = self.state.update(cx, |state, cx| {
             let selected = state.selected.clone();
             state.edit(
@@ -601,7 +625,18 @@ impl UiWidgetPanel {
     }
 
     fn row(&mut self, label: &str, key: &str, target: Target, field: Field, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let input = self.input(key, target, field, window, cx);
+        let editor = match asset_kinds(&target) {
+            Some(kinds) => {
+                let current = self.current(&target, cx).as_str().unwrap_or_default().to_owned();
+                let panel = cx.entity().downgrade();
+                let pick = move |path: String, _: &mut Window, cx: &mut App| {
+                    let value = if path.is_empty() && field == (Field::Text { optional: true }) { Value::Null } else { Value::String(path) };
+                    let _ = panel.update(cx, |this, cx| this.apply(target.clone(), value, cx));
+                };
+                crate::asset_picker::field(format!("{}|{key}", cx.entity_id()), &current, kinds, pick, cx)
+            }
+            None => Input::new(&self.input(key, target, field, window, cx)).xsmall().into_any_element(),
+        };
         div()
             .flex()
             .items_center()
@@ -609,7 +644,7 @@ impl UiWidgetPanel {
             .px_3()
             .py(px(2.))
             .child(div().w(px(110.)).flex_shrink_0().text_xs().text_color(rgb(ui::TEXT_DIM)).child(label.to_owned()))
-            .child(div().flex_1().min_w(px(0.)).child(Input::new(&input).xsmall()))
+            .child(div().flex_1().min_w(px(0.)).flex().child(editor))
             .into_any_element()
     }
 
