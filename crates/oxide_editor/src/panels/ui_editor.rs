@@ -68,7 +68,7 @@ pub fn fill_area(area: &Entity<DockArea>, path: &str, window: &mut Window, cx: &
         let widget = panel_handle(cx.new(|cx| UiWidgetPanel::new(path.to_owned(), cx)));
         let layout = DockLayout::h_split()
             .child(DockLayout::tabs().panel_view(hierarchy, cx), Some(px(280.)))
-            .child(DockLayout::tabs().panel_view(preview, cx), None)
+            .child(DockLayout::tabs().panel_view(preview, cx), Some(px(820.)))
             .child(DockLayout::tabs().panel_view(widget, cx), Some(px(400.)));
         area.update(cx, |area, cx| area.set_center(layout, window, cx));
     }
@@ -281,6 +281,16 @@ impl UiPreviewPanel {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
         let session = Session::global(cx);
         cx.observe(&session, |_, _, cx| cx.notify()).detach();
+        // Passando a un'altra scheda l'interfaccia non resta sopra il gioco.
+        // Al ritorno la rimette `render`.
+        if let Some(workspace) = Workspace::try_global(cx) {
+            cx.observe(&workspace, move |this, workspace, cx| {
+                if !workspace.read(cx).shows_asset(&path) {
+                    this.state.update(cx, |state, cx| state.set_previewing(false, cx));
+                }
+            })
+            .detach();
+        }
         Self { focus: cx.focus_handle(), state, active: true }
     }
 
@@ -297,8 +307,7 @@ impl UiPreviewPanel {
         let resolutions = Button::new("ui-resolution")
             .label(SharedString::from(format!("{} ▾", tr(resolution_label))))
             .xsmall()
-            .dropdown_menu(move |mut menu, window, cx| {
-                Workspace::note_popup_opened(window, cx);
+            .dropdown_menu(move |mut menu, _, _| {
                 for (value, label) in RESOLUTIONS {
                     let state = res_state.clone();
                     let value = *value;
@@ -373,14 +382,14 @@ impl Render for UiPreviewPanel {
         let session = Session::global(cx);
         let connected = session.read(cx).state.is_connected();
         let window_id = window.window_handle().window_id();
-        let blocked = Workspace::overlay_blocks_viewport(window_id, cx);
+        let blocked = Workspace::viewport_hidden(window_id, cx);
         // Il pannello si disegna: l'anteprima va mostrata.
         if self.active && connected && !self.state.read(cx).previewing {
             let state = self.state.clone();
             cx.defer(move |cx| state.update(cx, |state, cx| state.set_previewing(true, cx)));
         }
         let placeholder: SharedString = if !connected {
-            session.read(cx).state.label()
+            session.read(cx).status().0
         } else if blocked {
             tr("Preview paused while the editor shows something on top")
         } else {
@@ -412,14 +421,10 @@ impl Render for UiPreviewPanel {
                             move |bounds, window, cx| {
                                 let Some(hwnd) = win32::hwnd_of(window) else { return };
                                 let window_id = window.window_handle().window_id();
-                                let overlay = Workspace::viewport_overlay(window_id, cx);
-                                let visible = active && connected && !cx.has_active_drag() && overlay != crate::workspace::ViewportOverlay::Hide;
-                                let hole = match overlay {
-                                    crate::workspace::ViewportOverlay::Hole(rect) => Some(rect),
-                                    _ => None,
-                                };
+                                let visible = active && connected && !cx.has_active_drag() && !Workspace::viewport_hidden(window_id, cx);
+                                Workspace::track_viewport(bounds, window, cx);
                                 let clip = crate::workspace::OutputDrawer::cover_top(window, cx).filter(|top| *top < bounds.bottom());
-                                viewport.update(hwnd, bounds, window.scale_factor(), visible, clip, hole);
+                                viewport.update(hwnd, bounds, window.scale_factor(), visible, clip);
                             },
                             |_, _, _, _| {},
                         )
@@ -529,6 +534,16 @@ enum Target {
     Document(&'static str),
 }
 
+/// I campi che indicano un asset.
+fn asset_kinds(target: &Target) -> Option<Vec<oxide_project::AssetKind>> {
+    use oxide_project::AssetKind;
+    match target {
+        Target::Document("theme") => Some(vec![AssetKind::UiTheme]),
+        Target::Widget(field) if field == "kind.image" => Some(vec![AssetKind::Texture, AssetKind::HdrTexture]),
+        _ => None,
+    }
+}
+
 pub struct UiWidgetPanel {
     focus: FocusHandle,
     state: Entity<UiEditorState>,
@@ -591,6 +606,10 @@ impl UiWidgetPanel {
                 return;
             }
         };
+        self.apply(target, value, cx);
+    }
+
+    fn apply(&mut self, target: Target, value: Value, cx: &mut Context<Self>) {
         let result = self.state.update(cx, |state, cx| {
             let selected = state.selected.clone();
             state.edit(
@@ -606,7 +625,18 @@ impl UiWidgetPanel {
     }
 
     fn row(&mut self, label: &str, key: &str, target: Target, field: Field, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let input = self.input(key, target, field, window, cx);
+        let editor = match asset_kinds(&target) {
+            Some(kinds) => {
+                let current = self.current(&target, cx).as_str().unwrap_or_default().to_owned();
+                let panel = cx.entity().downgrade();
+                let pick = move |path: String, _: &mut Window, cx: &mut App| {
+                    let value = if path.is_empty() && field == (Field::Text { optional: true }) { Value::Null } else { Value::String(path) };
+                    let _ = panel.update(cx, |this, cx| this.apply(target.clone(), value, cx));
+                };
+                crate::asset_picker::field(format!("{}|{key}", cx.entity_id()), &current, kinds, pick, cx)
+            }
+            None => Input::new(&self.input(key, target, field, window, cx)).xsmall().into_any_element(),
+        };
         div()
             .flex()
             .items_center()
@@ -614,7 +644,7 @@ impl UiWidgetPanel {
             .px_3()
             .py(px(2.))
             .child(div().w(px(110.)).flex_shrink_0().text_xs().text_color(rgb(ui::TEXT_DIM)).child(label.to_owned()))
-            .child(div().flex_1().min_w(px(0.)).child(Input::new(&input).xsmall()))
+            .child(div().flex_1().min_w(px(0.)).flex().child(editor))
             .into_any_element()
     }
 

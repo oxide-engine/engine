@@ -14,6 +14,8 @@
 use super::document::Document;
 use super::fields::{self, FieldEdit, FieldHost, Fields};
 use super::layout::{self, Hit};
+use super::picker::{ColorPicker, PickerEvent};
+use crate::settings::Settings;
 use super::preview::{self, Preview, PreviewHost, PreviewSource};
 use crate::actions;
 use crate::i18n::{tr, tr_dyn, trf};
@@ -41,7 +43,7 @@ pub const SNAP: f32 = 10.;
 /// Pixel di movimento prima che un click destro diventi uno spostamento della vista.
 const PAN_THRESHOLD: f32 = 4.;
 /// Miniature di nodi al più (come il gioco).
-const MAX_THUMBNAILS: usize = 16;
+const MAX_THUMBNAILS: usize = 64;
 
 /// A che cosa scrive un campo dei pannelli laterali.
 #[derive(Clone, Debug, PartialEq)]
@@ -150,10 +152,16 @@ pub struct MaterialEditor {
     pub(super) canvas: Rc<Cell<Bounds<Pixels>>>,
     pub(super) drag: Option<Drag>,
     pub(super) menu: Option<NodeMenu>,
+    /// Il color picker aperto e dove sta nella finestra.
+    picker: Option<(Entity<ColorPicker>, Point<Pixels>, Subscription)>,
+    /// La versione del grafo che l'anteprima conosce.
+    previewed: u64,
+    /// Il campione premuto: se il nodo non si trascina, si apre il picker.
+    pressed_swatch: Option<NodeId>,
     fields: Fields<Target>,
     side_tab: SideTab,
     palette_query: String,
-    pub(super) preview: Preview,
+    pub(crate) preview: Preview,
     /// Le modifiche vanno subito alle mesh della scena che usano il materiale.
     live: bool,
     live_sent: Option<u64>,
@@ -194,6 +202,9 @@ impl MaterialEditor {
             canvas: Rc::new(Cell::new(Bounds::default())),
             drag: None,
             menu: None,
+            picker: None,
+            previewed: 0,
+            pressed_swatch: None,
             fields: Fields::default(),
             side_tab: SideTab::Parameters,
             palette_query: String::new(),
@@ -334,8 +345,7 @@ impl MaterialEditor {
         let request = protocol::SetLive { path: self.doc.path.clone(), graph: self.live.then(|| self.graph_ron()), instance: None };
         self.live_pending = true;
         cx.spawn(async move |this, cx| {
-            // Un piccolo ritardo raggruppa le modifiche di un trascinamento.
-            cx.background_executor().timer(Duration::from_millis(80)).await;
+            // Un invio alla volta: le modifiche arrivate intanto partono insieme dopo.
             let result = cx
                 .background_executor()
                 .spawn(async move { client.call(protocol::methods::SET_LIVE, Some(serde_json::to_value(&request)?)).map(|_| ()) })
@@ -423,30 +433,9 @@ impl MaterialEditor {
         cx.notify();
     }
 
-    fn toggle_preview_of_selection(&mut self, cx: &mut Context<Self>) {
-        let targets: Vec<NodeId> = self
-            .doc
-            .selection
-            .iter()
-            .copied()
-            .filter(|id| self.doc.graph.node(*id).is_some_and(|node| node.kind != nodes::MATERIAL_OUTPUT && !layout::is_reroute(node)))
-            .collect();
-        if targets.is_empty() {
-            return;
-        }
-        let turn_on = !targets.iter().all(|id| self.doc.graph.node(*id).is_some_and(|node| node.preview));
-        let shown = self.doc.graph.nodes.iter().filter(|node| node.preview).count();
-        if turn_on && shown + targets.len() > MAX_THUMBNAILS {
-            self.toast(trf("At most {count} node previews at a time", &[("count", &MAX_THUMBNAILS)]), true, cx);
-            return;
-        }
-        self.doc.edit("Toggle Node Preview", |graph| {
-            for id in &targets {
-                if let Some(node) = graph.node_mut(*id) {
-                    node.preview = turn_on;
-                }
-            }
-        });
+    /// Node Preview vale per tutti i nodi di tutti i grafi, e si ricorda.
+    fn toggle_node_previews(&mut self, cx: &mut Context<Self>) {
+        crate::settings::update(cx, |settings| settings.material_node_previews ^= true);
         cx.notify();
     }
 
@@ -625,7 +614,14 @@ impl MaterialEditor {
             return;
         }
         let additive = event.modifiers.control || event.modifiers.shift;
-        match layout::hit_test(&self.doc.graph, &self.doc.pins, p) {
+        self.pressed_swatch = None;
+        let hit = layout::hit_test(&self.doc.graph, &self.doc.pins, p);
+        if let Hit::Swatch(id) = hit
+            && !additive
+        {
+            self.pressed_swatch = Some(id);
+        }
+        match hit {
             Hit::Pin { node, pin, output } => {
                 if event.modifiers.alt {
                     self.doc.disconnect_pin(node, &pin, output);
@@ -638,7 +634,7 @@ impl MaterialEditor {
                     self.drag = Some(Drag::Wire { from: PinRef::new(node, &pin), output, mouse: p });
                 }
             }
-            Hit::Node(id) | Hit::CommentTitle(id) => {
+            Hit::Node(id) | Hit::Swatch(id) | Hit::CommentTitle(id) => {
                 if additive {
                     self.doc.toggle_selected(id);
                 } else if !self.doc.selection.contains(&id) {
@@ -690,6 +686,9 @@ impl MaterialEditor {
     }
 
     pub(super) fn drag_move(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if self.drag.is_none() {
+            return;
+        }
         let p = self.to_graph(event.position);
         self.cursor = p;
         let zoom = self.zoom;
@@ -755,6 +754,10 @@ impl MaterialEditor {
                     self.drag = Some(drag);
                     return;
                 }
+                let still = matches!(drag, Drag::Nodes { moved: false, .. });
+                if let Some(node) = self.pressed_swatch.take().filter(|_| still) {
+                    self.open_node_picker(node, event.position, window, cx);
+                }
                 self.doc.discard_checkpoint_if_unchanged();
                 // Solo ora pin e validazione (uno spostamento non li cambia, ma il salvataggio sì).
                 self.doc.edit_live(|_| {});
@@ -798,6 +801,81 @@ impl MaterialEditor {
         let origin = self.canvas.get().origin;
         self.pan = [f32::from(event.position.x - origin.x) - before[0] * self.zoom, f32::from(event.position.y - origin.y) - before[1] * self.zoom];
         cx.notify();
+    }
+
+    // ----- colori ----------------------------------------------------------
+
+    /// Apre il color picker sul valore di `target`, accanto a `at` (nella finestra).
+    pub fn open_picker(&mut self, target: Target, value: &Value, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(rgba) = fields::as_rgba(value) else { return };
+        let picker = cx.new(|cx| ColorPicker::new(rgba, !matches!(value, Value::Vec3(_)), cx));
+        picker.read(cx).focus_handle(cx).focus(window, cx);
+        let (like, written) = (value.clone(), target.clone());
+        let subscription = cx.subscribe_in(&picker, window, move |this, _, event: &PickerEvent, window, cx| {
+            match event {
+                // Un solo passo di annulla per tutto il trascinamento.
+                PickerEvent::Begin => this.doc.checkpoint("Edit Color"),
+                PickerEvent::Change(rgba) => {
+                    let value = fields::with_rgba(&like, *rgba);
+                    this.doc.edit_live(|graph| match &written {
+                        Target::Prop { node, name, .. } => graph.set_prop(*node, name, value),
+                        Target::Input { node, pin, .. } => graph.set_input(*node, pin, value),
+                        _ => {}
+                    });
+                }
+                PickerEvent::End => this.doc.discard_checkpoint_if_unchanged(),
+                PickerEvent::Close => {
+                    this.picker = None;
+                    this.focus.focus(window, cx);
+                }
+            }
+            cx.notify();
+        });
+        self.picker = Some((picker, at, subscription));
+        cx.notify();
+    }
+
+    /// Apre il picker del campione disegnato su un nodo.
+    fn open_node_picker(&mut self, node: NodeId, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(node) = self.doc.graph.node(node) else { return };
+        let Some(name) = layout::color_prop(&node.kind) else { return };
+        let Some(value) = node.props.get(name).cloned() else { return };
+        // Sotto il campione, così si vede cambiare.
+        let at = match layout::swatch_rect(node) {
+            Some((origin, size)) => {
+                let corner = self.to_screen([node.pos[0] + origin[0], node.pos[1] + origin[1] + size[1]]);
+                point(corner.x + self.canvas.get().origin.x - px(14.), corner.y + self.canvas.get().origin.y)
+            }
+            None => at,
+        };
+        self.open_picker(Target::Prop { node: node.id, name: name.to_owned(), index: 0 }, &value, at, window, cx);
+    }
+
+    /// Un colore scritto come 0–255 (255, 0, 0): una riga che lo porta nella
+    /// scala giusta con un click.
+    fn byte_color_hint(&self, node: NodeId, prop: &str, value: &Value, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let rgba = fields::as_rgba(value).and_then(fields::from_bytes)?;
+        let (prop, like) = (prop.to_owned(), value.clone());
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .mx_2()
+                .my_1()
+                .px_2()
+                .py_1()
+                .rounded(px(3.))
+                .bg(ui::with_alpha(ui::WARN, 0.12))
+                .text_xs()
+                .child(div().flex_1().min_w(px(0.)).child(tr("Colors go from 0 to 1. Were these 0–255 values?")))
+                .child(ui::tool_button("mat-bytes", tr("Convert"), false, cx.listener(move |this, _, _, cx| {
+                    let value = fields::with_rgba(&like, rgba);
+                    this.doc.edit("Edit Color", |graph| graph.set_prop(node, &prop, value));
+                    cx.notify();
+                })))
+                .into_any_element(),
+        )
     }
 
     // ----- pannelli --------------------------------------------------------
@@ -850,7 +928,10 @@ impl MaterialEditor {
                 this.frame(true);
                 cx.notify();
             }))
-            .child(button("mat-node-preview", tr("◉ Node Preview"), false, cx, |this, _, cx| this.toggle_preview_of_selection(cx)))
+            .child(
+                ui::icon_button("mat-node-preview", "visualize", Some(tr("Node Preview")), Settings::global(cx).material_node_previews, cx.listener(|this, _, _, cx| this.toggle_node_previews(cx)))
+                    .tooltip(ui::tooltip(tr("Show a preview inside every node"))),
+            )
             .child(div().w(px(1.)).h(px(16.)).mx_1().bg(rgb(0x444444)))
             .when(!self.is_function(), |bar| {
                 bar.child(button("mat-live", tr("Live"), self.live, cx, |this, _, cx| {
@@ -946,46 +1027,14 @@ impl MaterialEditor {
                 row.into_any_element()
             }
             (Value::Text(current) | Value::Texture(current), kind) => {
-                let placeholder = match kind {
-                    PropKind::Texture => "textures/name.png",
-                    PropKind::Function => "materials/functions/name.oxmatfn",
-                    _ => "",
-                };
-                let field = fields::text_field(self, key, current, placeholder, target(0), window, cx);
-                // Texture e funzioni si scelgono anche dall'elenco del progetto.
+                use oxide_project::AssetKind;
+                // Texture e funzioni sono asset: si scelgono dall'elenco.
                 let wanted = match (value, kind) {
-                    (Value::Texture(_), _) | (_, PropKind::Texture) => Some(oxide_project::AssetKind::Texture),
-                    (_, PropKind::Function) => Some(oxide_project::AssetKind::MaterialFunction),
-                    _ => None,
+                    (Value::Texture(_), _) | (_, PropKind::Texture) => vec![AssetKind::Texture, AssetKind::HdrTexture],
+                    (_, PropKind::Function) => vec![AssetKind::MaterialFunction],
+                    _ => return fields::text_field(self, key, current, "", target(0), window, cx),
                 };
-                let Some(wanted) = wanted else { return field };
-                let candidates: Vec<String> = {
-                    let state = ProjectState::global(cx).read(cx);
-                    state.current.as_ref().map_or_else(Vec::new, |open| {
-                        open.db.assets.values().filter(|record| record.kind == wanted && record.path != self.doc.path).map(|record| record.path.clone()).collect()
-                    })
-                };
-                let mut list = div().flex().flex_col().gap_px().mt(px(2.));
-                let needle = current.to_lowercase();
-                let shown = candidates.iter().filter(|path| *path != current && (needle.is_empty() || path.to_lowercase().contains(&needle))).take(if current.is_empty() { 6 } else { 4 });
-                for (index, path) in shown.enumerate() {
-                    let (target, path) = (target(0), path.clone());
-                    list = list.child(
-                        div()
-                            .id(SharedString::from(format!("matpick|{key}|{index}")))
-                            .px_1()
-                            .rounded(px(3.))
-                            .text_xs()
-                            .text_color(rgb(ui::TEXT_DIM))
-                            .cursor_pointer()
-                            .hover(|row| row.bg(rgb(ui::ROW_HOVER)).text_color(rgb(ui::TEXT)))
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .child(path.clone())
-                            .on_click(cx.listener(move |this, _, window, cx| this.apply_field(&target, FieldEdit::Text(path.clone()), false, window, cx))),
-                    );
-                }
-                div().flex_1().min_w(px(0.)).flex().flex_col().child(field).child(list).into_any_element()
+                fields::asset_field(key, current, wanted, target(0), cx)
             }
             _ => div().into_any_element(),
         }
@@ -1036,6 +1085,8 @@ impl MaterialEditor {
                 }
                 let (id, name) = (node.id, prop.name.to_owned());
                 let mut options = fields::NumberOptions::default();
+                let is_color = layout::color_prop(def.kind) == Some(prop.name);
+                options.color = is_color;
                 if prop.name == "default" && def.kind == "scalar_parameter" {
                     options.min = node.prop_f32("min").map(f64::from);
                     options.max = node.prop_f32("max").map(f64::from);
@@ -1051,6 +1102,9 @@ impl MaterialEditor {
                     cx,
                 );
                 body = body.child(Self::row(tr_dyn(prop.label), editor));
+                if is_color {
+                    body = body.children(self.byte_color_hint(node.id, prop.name, &value, cx));
+                }
             }
         }
         // Valori dei pin non collegati.
@@ -1146,7 +1200,7 @@ impl MaterialEditor {
             .child(Self::row(tr("Shading"), shading.into_any_element()))
             .child(Self::row(tr("Faces"), two_sided.into_any_element()));
         if settings.blend == BlendMode::Masked {
-            let options = fields::NumberOptions { min: Some(0.), max: Some(1.), step: Some(0.004) };
+            let options = fields::NumberOptions { min: Some(0.), max: Some(1.), step: Some(0.004), ..Default::default() };
             let threshold = fields::number_field(self, "mask-threshold", f64::from(settings.opacity_mask_threshold), None, options, Target::MaskThreshold, window, cx);
             rows = rows.child(Self::row(tr("Mask Threshold"), threshold));
         }
@@ -1156,23 +1210,8 @@ impl MaterialEditor {
     fn preview_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let side = 284.;
         let status = self.preview.status.clone();
-        let picture: AnyElement = match (&self.preview.image, self.preview.connected) {
-            (Some(image), _) => gpui::img(gpui::ImageSource::Render(image.clone())).size(px(side)).into_any_element(),
-            (None, false) => div().p_4().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("The preview is rendered by the game: start it to see the material.")).into_any_element(),
-            (None, true) => div().p_4().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("Rendering…")).into_any_element(),
-        };
-        let mut meshes = div().flex().gap_1();
-        for (key, label) in preview::MESHES {
-            meshes = meshes.child(ui::tool_button(
-                SharedString::from(format!("mat-mesh-{key}")),
-                tr_dyn(label),
-                self.preview.mesh == key,
-                cx.listener(move |this, _, _, cx| {
-                    this.preview.set_mesh(key);
-                    cx.notify();
-                }),
-            ));
-        }
+        let picture = preview::picture(&self.preview, side);
+        let controls = preview::controls(self, cx);
         let state_line: Option<(SharedString, u32)> = status.as_ref().and_then(|status| match status.state {
             protocol::MaterialState::Failed => Some((status.error.clone().unwrap_or_else(|| "failed".to_owned()).into(), ui::ERROR)),
             protocol::MaterialState::Pending => Some((tr("Compiling…"), ui::WARN)),
@@ -1211,7 +1250,7 @@ impl MaterialEditor {
                         cx.notify();
                     })),
             )
-            .child(div().px_2().py_1().child(meshes))
+            .child(div().px_2().py_1().child(controls))
             .children(state_line.map(|(text, color)| div().px_2().pb_1().text_xs().text_color(rgb(color)).child(text)))
             .into_any_element()
     }
@@ -1281,7 +1320,7 @@ impl MaterialEditor {
             body = body.child(Self::section(if group.is_empty() { tr("Parameters") } else { SharedString::from(group.clone()) }));
             for parameter in parameters.iter().filter(|p| p.group == group) {
                 let node = parameter.node;
-                let options = fields::NumberOptions { min: parameter.min.map(f64::from), max: parameter.max.map(f64::from), step: None };
+                let options = fields::NumberOptions { min: parameter.min.map(f64::from), max: parameter.max.map(f64::from), ..Default::default() };
                 let editor = self.value_editor(
                     &format!("param|{}", parameter.name),
                     &parameter.default,
@@ -1407,6 +1446,10 @@ impl FieldHost for MaterialEditor {
         self.doc.checkpoint("Edit Value");
     }
 
+    fn open_color(&mut self, target: &Target, value: &Value, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_picker(target.clone(), value, at, window, cx);
+    }
+
     fn apply_field(&mut self, target: &Target, edit: FieldEdit, live: bool, _: &mut Window, cx: &mut Context<Self>) {
         // Durante un trascinamento il checkpoint è già stato preso.
         let scrubbing = self.fields.scrubbing() || live;
@@ -1503,7 +1546,7 @@ impl PreviewHost for MaterialEditor {
             .graph
             .nodes
             .iter()
-            .filter(|node| node.preview)
+            .filter(|node| self.doc.pins.get(&node.id).is_some_and(|pins| layout::shows_thumbnail(node, pins)))
             .filter_map(|node| self.doc.pins.get(&node.id)?.outputs.first().map(|(pin, _, _)| (node.id, pin.clone())))
             .take(MAX_THUMBNAILS)
             .collect();
@@ -1525,9 +1568,6 @@ fn function_preview_graph(function: &MaterialGraph) -> String {
         .and_then(|output| graph.source_of(output.id, "value").cloned());
     graph.nodes.retain(|node| node.kind != nodes::FUNCTION_OUTPUT);
     graph.links.retain(|link| graph.nodes.iter().any(|node| node.id == link.to.node));
-    for node in &mut graph.nodes {
-        node.preview = false;
-    }
     let output = graph.add_node(nodes::MATERIAL_OUTPUT, [0., 0.]);
     graph.settings.shading = ShadingModel::Unlit;
     if let Some(source) = source {
@@ -1544,12 +1584,18 @@ impl Focusable for MaterialEditor {
 
 impl Render for MaterialEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.previewed != self.doc.revision {
+            self.previewed = self.doc.revision;
+            self.preview.touch();
+        }
+        layout::set_node_previews(Settings::global(cx).material_node_previews);
         // In un'altra finestra (documento staccato) le caselle di testo si rifanno.
         let window_id = window.window_handle().window_id();
         if self.window != Some(window_id) {
             self.window = Some(window_id);
             self.fields = Fields::default();
             self.menu = None;
+            self.picker = None;
         }
         if self.needs_frame {
             self.frame(false);
@@ -1569,8 +1615,6 @@ impl Render for MaterialEditor {
         let details = self.details(window, cx);
         let side = self.side_panel(window, cx);
         let graph_canvas = self.render_canvas(window, cx);
-        let dragging = self.drag.is_some();
-        let scrubbing = self.fields.scrubbing();
         let menu_open = self.menu.is_some();
 
         div()
@@ -1616,7 +1660,7 @@ impl Render for MaterialEditor {
                 this.doc.add_comment(at);
                 cx.notify();
             }))
-            .on_action(cx.listener(|this, _: &actions::GraphNodePreview, _, cx| this.toggle_preview_of_selection(cx)))
+            .on_action(cx.listener(|this, _: &actions::GraphNodePreview, _, cx| this.toggle_node_previews(cx)))
             .when(menu_open, |root| {
                 root.on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| match event.keystroke.key.as_str() {
                     "escape" => this.close_menu(window, cx),
@@ -1663,8 +1707,10 @@ impl Render for MaterialEditor {
                     )
                     .child(side),
             )
-            // Durante un trascinamento il mouse si segue in tutta la finestra.
-            .when(dragging, |root| {
+            .children(self.picker.as_ref().map(|(picker, at, _)| picker_overlay(picker.clone(), *at)))
+            // Durante un trascinamento il mouse si segue in tutta la finestra. Si
+            // ascolta sempre: in un click veloce il rilascio arriva prima di un disegno.
+            .map(|root| {
                 let editor = cx.entity().downgrade();
                 root.child(
                     canvas(
@@ -1688,8 +1734,13 @@ impl Render for MaterialEditor {
                     .size_0(),
                 )
             })
-            .when(scrubbing, |root| root.child(fields::scrub_listeners(cx)))
+            .child(fields::scrub_listeners(cx))
     }
+}
+
+/// Il picker sopra tutto il resto, dentro la finestra.
+pub fn picker_overlay(picker: Entity<ColorPicker>, at: Point<Pixels>) -> impl IntoElement {
+    gpui::deferred(gpui::anchored().position(point(at.x + px(14.), at.y + px(10.))).snap_to_window_with_margin(px(8.)).child(picker)).with_priority(2)
 }
 
 /// Il colore di un tipo di pin.

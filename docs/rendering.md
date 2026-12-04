@@ -87,6 +87,22 @@ Uno shader WESL o WGSL del Content che estende `StandardMaterial` (`crates/oxide
 
 Il template di `oxide new` ha l'esempio `Content/shaders/pulse.wesl` (strisce luminose che salgono), usato dal cubo in `src/main.rs`.
 
+## Come una camera mostra la scena (`ViewStyle`)
+
+`oxide_render::view_style::ViewStyle` è un componente della camera: `Lit`, `Unlit`, `Wireframe`. Vale solo per lei. I
+bottoni del viewport lo mettono sulla camera dell'editor; un'altra vista (per esempio l'anteprima dei materiali) ha il suo:
+
+```rust
+commands.entity(preview_camera).insert(ViewStyle::Unlit);
+```
+
+- Unlit mostra colore base più emissione, letti dal G-buffer: i materiali trasparenti restano illuminati.
+- Wireframe mostra i triangoli di tutto, Facet compreso.
+- I visualizer (`ActiveVisualization`) saltano le camere con `RenderInternal`, quindi le anteprime.
+
+`view_resolution::ViewResolution(0.5)` disegna la camera in meno pixel e ingrandisce l'immagine; picking e gizmo non cambiano.
+`settings::ViewAntiAliasing` le dà un antialiasing suo. Li usa il menu della qualità del viewport (`viewport.quality`).
+
 ## Nell'editor
 
 **Pannello Render Settings** (scheda accanto a Details):

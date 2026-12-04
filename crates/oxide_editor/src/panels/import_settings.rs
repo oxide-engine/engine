@@ -269,7 +269,7 @@ fn project_settings(open: &OpenProject) -> AnyElement {
     div()
         .flex()
         .flex_col()
-        .child(section(tr("Project Import Settings (oxide.toml)")))
+        .child(section(tr("Project Import Settings")))
         .child(row(tr("BCn quality"), qualities))
         .child(row(tr("Max texture size"), sizes))
         .child(row(tr("Point light budget"), budgets))
@@ -353,7 +353,7 @@ impl Render for ImportSettingsPanel {
                     })
                     .child(
                         div().flex().gap_2().px_3().pt_3().child(
-                            ui::tool_button("reimport", tr("⟳ Reimport"), false, move |_, _, cx| {
+                            ui::icon_button("reimport", "restart", Some(tr("Reimport")), false, move |_, _, cx| {
                                 let path = path.clone();
                                 ProjectState::global(cx).update(cx, |state, cx| state.reimport(vec![path], cx));
                             })

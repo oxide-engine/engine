@@ -7942,9 +7942,7 @@ dependencies = [
 name = "oxide_animation"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
  "bevy",
- "image",
  "oxide_physics",
  "oxide_protocol",
  "oxide_remote",
@@ -7974,6 +7972,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "object",
+ "oxide_devloop",
  "serde",
  "serde_json",
  "toml 0.9.12+spec-1.1.0",
@@ -8005,6 +8004,7 @@ dependencies = [
  "oxide_protocol",
  "serde",
  "serde_json",
+ "toml 0.9.12+spec-1.1.0",
  "ureq",
  "windows 0.61.3",
 ]
@@ -8014,7 +8014,6 @@ name = "oxide_editor"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "base64 0.22.1",
  "gpui-base",
  "gpui-component",
  "gpui-kit-assets",
@@ -8023,6 +8022,7 @@ dependencies = [
  "image",
  "kira",
  "notify",
+ "oxide_build",
  "oxide_devloop",
  "oxide_import",
  "oxide_project",
@@ -8101,6 +8101,7 @@ dependencies = [
  "ron",
  "serde",
  "serde_json",
+ "windows 0.61.3",
 ]
 
 [[package]]

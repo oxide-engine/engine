@@ -1,5 +1,6 @@
 //! Zip della cartella di distribuzione.
 
+use super::cancel::{Cancel, Stoppable};
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::Path;
@@ -10,14 +11,14 @@ use zip::write::{SimpleFileOptions, ZipWriter};
 
 /// Comprime `dir` in `zip_path`. Dentro lo zip i file stanno sotto una
 /// cartella con il nome di `dir`, così l'estrazione non sparpaglia file.
-pub fn zip_dir(dir: &Path, zip_path: &Path) -> anyhow::Result<u64> {
-    let root = dir.file_name().context("cartella senza nome")?.to_string_lossy().into_owned();
-    let file = File::create(zip_path).with_context(|| format!("creazione di {}", zip_path.display()))?;
+pub fn zip_dir(dir: &Path, zip_path: &Path, cancel: &Cancel) -> anyhow::Result<u64> {
+    let root = dir.file_name().context("folder without a name")?.to_string_lossy().into_owned();
+    let file = File::create(zip_path).with_context(|| format!("cannot create {}", zip_path.display()))?;
     let mut zip = ZipWriter::new(BufWriter::new(file));
     let options = SimpleFileOptions::default()
         .compression_method(CompressionMethod::Deflated)
         .compression_level(Some(9));
-    add(&mut zip, dir, &root, options)?;
+    add(&mut zip, dir, &root, options, cancel)?;
     let mut inner = zip.finish()?;
     inner.flush()?;
     drop(inner);
@@ -29,6 +30,7 @@ fn add<W: Write + std::io::Seek>(
     dir: &Path,
     prefix: &str,
     options: SimpleFileOptions,
+    cancel: &Cancel,
 ) -> anyhow::Result<()> {
     zip.add_directory(format!("{prefix}/"), options)?;
     let mut entries: Vec<_> = std::fs::read_dir(dir)?.collect::<Result<_, _>>()?;
@@ -36,13 +38,12 @@ fn add<W: Write + std::io::Seek>(
     for entry in entries {
         let name = format!("{prefix}/{}", entry.file_name().to_string_lossy());
         if entry.file_type()?.is_dir() {
-            add(zip, &entry.path(), &name, options)?;
+            add(zip, &entry.path(), &name, options, cancel)?;
         } else {
             // Zip64 solo per i file oltre i 4 GiB (asset impacchettati grandi).
             let large = entry.metadata()?.len() >= u32::MAX as u64;
             zip.start_file(name, options.large_file(large))?;
-            let mut src = File::open(entry.path())?;
-            std::io::copy(&mut src, zip)?;
+            std::io::copy(&mut Stoppable(File::open(entry.path())?, cancel), zip)?;
         }
     }
     Ok(())
@@ -61,7 +62,7 @@ mod tests {
         std::fs::write(dir.join("Gioco.exe"), vec![7u8; 10_000]).unwrap();
         std::fs::write(dir.join("assets/a.txt"), "ciao").unwrap();
         let zip_path = root.join("out.zip");
-        let size = zip_dir(&dir, &zip_path).unwrap();
+        let size = zip_dir(&dir, &zip_path, &Cancel::default()).unwrap();
         assert!(size > 0 && size < 10_000, "comprime: {size}");
 
         let mut archive = zip::ZipArchive::new(File::open(&zip_path).unwrap()).unwrap();

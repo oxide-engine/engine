@@ -3,6 +3,7 @@
 //! - [`facet`]: geometria virtualizzata (cluster, DAG di LOD, streaming).
 //! - [`patina`]: illuminazione globale dinamica e riflessioni.
 //! - [`material_graph`]: i materiali a grafo (`.oxmat`), dal modello al WESL.
+//! - [`view_style`]: come una camera mostra la scena (Lit, Unlit, Wireframe).
 //! - [`visualize`]: i visualizer del viewport (buffer intermedi), condivisi da
 //!   tutti i sottosistemi del renderer.
 //!
@@ -25,6 +26,10 @@ pub mod profiler;
 pub mod settings;
 #[cfg(feature = "bevy")]
 pub mod vfx;
+#[cfg(feature = "bevy")]
+pub mod view_resolution;
+#[cfg(feature = "bevy")]
+pub mod view_style;
 #[cfg(feature = "bevy")]
 pub mod visualize;
 
@@ -52,6 +57,7 @@ mod plugin {
         fn build(&self, app: &mut App) {
             app.add_plugins((
                 crate::visualize::VisualizePlugin,
+                (crate::view_style::ViewStylePlugin, crate::view_resolution::ViewResolutionPlugin),
                 crate::settings::RenderSettingsPlugin,
                 crate::decals::DecalPlugin,
                 crate::materials::CustomMaterialPlugin,

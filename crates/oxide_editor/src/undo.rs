@@ -133,12 +133,25 @@ pub struct UndoLog {
     /// sessione lo confronta con il valore al salvataggio per sapere se ci
     /// sono modifiche non salvate.
     changes: u64,
+    /// La storia del livello, messa da parte mentre si gioca: le modifiche
+    /// fatte giocando spariscono con lo Stop.
+    parked: Option<(Vec<Command>, Vec<Command>, u64)>,
 }
 
 /// Oltre questo numero di passi i più vecchi si dimenticano.
 const LIMIT: usize = 500;
 
 impl UndoLog {
+    /// Il gioco a cui si era chiesto un annulla non c'è più.
+    pub fn unlock(&mut self) {
+        self.busy = false;
+    }
+
+    /// La scena è cambiata senza un comando da annullare (recupero).
+    pub fn touch(&mut self) {
+        self.changes += 1;
+    }
+
     /// Registra un comando già eseguito. Cancella la storia da ripetere.
     pub fn record(&mut self, command: Command) {
         if command.is_noop() {
@@ -215,8 +228,23 @@ impl UndoLog {
         !self.undone.is_empty() && !self.busy
     }
 
-    /// Dopo il caricamento di una scena, il riavvio del gioco o il Play le
-    /// entità registrate non esistono più.
+    /// Comincia il Play (senza effetto se è già cominciato).
+    pub fn park(&mut self) {
+        if self.parked.is_none() {
+            self.parked = Some((std::mem::take(&mut self.done), std::mem::take(&mut self.undone), self.changes));
+            self.busy = false;
+        }
+    }
+
+    /// Finito il Play, la scena è com'era: anche la storia.
+    pub fn unpark(&mut self, map: &HashMap<u64, u64>) {
+        if let Some((done, undone, changes)) = self.parked.take() {
+            *self = Self { done, undone, changes, ..Self::default() };
+            self.remap(map);
+        }
+    }
+
+    /// Dopo il caricamento di una scena le entità registrate non esistono più.
     pub fn clear(&mut self) {
         self.done.clear();
         self.undone.clear();
@@ -268,6 +296,21 @@ mod tests {
         let mut log = UndoLog::default();
         log.record(edit(1, json!(1), json!(1)));
         log.record(Command::Reparent { label: "x".into(), entities: vec![], before: vec![], after: None });
+        assert!(!log.can_undo());
+    }
+
+    #[test]
+    fn the_history_of_the_level_survives_play() {
+        let mut log = UndoLog::default();
+        log.record(edit(1, json!(0), json!(1)));
+        let changes = log.changes();
+        log.park();
+        assert!(!log.can_undo());
+        log.record(edit(9, json!(0), json!(1)));
+        log.park();
+        log.unpark(&HashMap::from([(1, 10)]));
+        assert_eq!(log.changes(), changes);
+        assert_eq!(log.begin_undo().unwrap(), edit(10, json!(0), json!(1)));
         assert!(!log.can_undo());
     }
 

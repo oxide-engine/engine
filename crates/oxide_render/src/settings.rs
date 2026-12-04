@@ -30,12 +30,17 @@ use bevy::pbr::{AtmosphereSettings, DistanceFog, FogFalloff, ScreenSpaceAmbientO
 use bevy::post_process::auto_exposure::{AutoExposure, AutoExposurePlugin};
 use bevy::post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
 use bevy::prelude::*;
+use bevy::render::RenderApp;
+use bevy::render::extract_component::ExtractComponent;
 use bevy::render::view::{ColorGrading, Msaa};
 
 /// Le entità create dal renderer per conto della scena (pianeta
 /// dell'atmosfera): non sono del gioco, il runtime le nasconde all'editor e
-/// non le salva.
-#[derive(Component, Default)]
+/// non le salva. Sulle camere vale anche nel renderer: i visualizer del
+/// viewport le saltano.
+#[derive(Component, Clone, Default, ExtractComponent)]
+#[extract_component_filter(With<Camera>)]
+#[extract_app(RenderApp)]
 pub struct RenderInternal;
 
 #[derive(Component, Reflect, Clone, PartialEq, Debug)]
@@ -52,6 +57,11 @@ pub struct RenderSettings {
     pub volumetric_fog: VolumetricFogSettings,
     pub global_illumination: GlobalIlluminationSettings,
 }
+
+/// L'antialiasing di una camera al posto di quello delle [`RenderSettings`]:
+/// la vista dell'editor sceglie il suo senza toccare la scena.
+#[derive(Component, Clone, Copy, PartialEq, Debug)]
+pub struct ViewAntiAliasing(pub AntiAliasing);
 
 /// Chi decide se la camera usa Patina.
 #[derive(Reflect, Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -384,8 +394,10 @@ impl Default for VolumetricFogSettings {
 /// componenti non leggibili via BRP.
 #[derive(Resource, Default)]
 struct Managed {
-    /// Impostazioni già tradotte per camera, e se con l'atmosfera pronta.
+    /// Impostazioni già tradotte per camera, e se il cielo fisico (quando c'è) era pronto.
     applied: bevy::platform::collections::HashMap<Entity, (RenderSettings, bool)>,
+    /// Le camere che disegnano il cielo fisico.
+    sky_cameras: Vec<Entity>,
     /// La luce a cui si è dato il disco del sole.
     sun: Option<Entity>,
     /// La luce a cui si è data la `VolumetricLight`.
@@ -411,6 +423,7 @@ impl Plugin for RenderSettingsPlugin {
             .register_type::<GlobalIlluminationMode>()
             .init_resource::<Managed>()
             .add_systems(Startup, create_media)
+            .add_observer(forget_view_anti_aliasing)
             // Prima il pianeta, poi le camere: la sonda d'ambiente dell'atmosfera
             // senza l'atmosfera già estratta manda in panico Bevy.
             .add_systems(
@@ -429,17 +442,47 @@ fn default_anti_aliasing(
     mut commands: Commands,
     settings: Query<(), (With<RenderSettings>, Without<Camera>)>,
     cameras: Query<
-        (Entity, Option<&Msaa>, Has<Fxaa>, Has<Smaa>, Has<TemporalAntiAliasing>),
+        (Entity, Option<&Msaa>, Has<Fxaa>, Has<Smaa>, Has<TemporalAntiAliasing>, Option<Ref<ViewAntiAliasing>>),
         (With<Camera3d>, Without<RenderSettings>, Without<RenderInternal>, Without<crate::patina::surface_cache::PatinaInternal>),
     >,
 ) {
     if !settings.is_empty() {
         return;
     }
-    for (camera, msaa, fxaa, smaa, taa) in &cameras {
+    for (camera, msaa, fxaa, smaa, taa, own) in &cameras {
+        if let Some(own) = own {
+            if own.is_changed() {
+                set_anti_aliasing(&mut commands.entity(camera), own.0);
+            }
+            continue;
+        }
         let msaa_off = msaa.is_none_or(|msaa| *msaa == Msaa::Off);
         if msaa_off && !fxaa && !smaa && !taa {
             commands.entity(camera).insert(Smaa::default());
+        }
+    }
+}
+
+/// Tolta la scelta della vista, l'antialiasing torna quello della scena.
+fn forget_view_anti_aliasing(removed: On<Remove<ViewAntiAliasing>>, mut commands: Commands, mut managed: ResMut<Managed>) {
+    managed.applied.remove(&removed.entity);
+    if let Ok(mut camera) = commands.get_entity(removed.entity) {
+        camera.remove::<(Fxaa, Smaa, TemporalAntiAliasing)>();
+    }
+}
+
+fn set_anti_aliasing(camera: &mut EntityCommands, wanted: AntiAliasing) {
+    camera.remove::<(Fxaa, Smaa, TemporalAntiAliasing)>();
+    match wanted {
+        AntiAliasing::None => {}
+        AntiAliasing::Fxaa => {
+            camera.insert(Fxaa::default());
+        }
+        AntiAliasing::Smaa => {
+            camera.insert(Smaa::default());
+        }
+        AntiAliasing::Taa => {
+            camera.insert(TemporalAntiAliasing::default());
         }
     }
 }
@@ -458,7 +501,7 @@ fn global_settings<'a>(settings: &'a Query<(Entity, &RenderSettings), Without<Ca
 type CameraQuery<'w, 's> = Query<
     'w,
     's,
-    (Entity, Option<&'static RenderSettings>, Option<&'static Msaa>),
+    (Entity, Option<&'static RenderSettings>, Option<&'static Msaa>, &'static Camera, Option<&'static ViewAntiAliasing>),
     (With<Camera3d>, Without<RenderInternal>, Without<crate::patina::surface_cache::PatinaInternal>),
 >;
 
@@ -466,9 +509,17 @@ type CameraQuery<'w, 's> = Query<
 fn resolved<'a>(
     settings: &'a Query<(Entity, &RenderSettings), Without<Camera>>,
     cameras: &'a CameraQuery,
-) -> impl Iterator<Item = (Entity, Option<&'a RenderSettings>, Option<&'a Msaa>)> {
+) -> impl Iterator<Item = (Entity, Option<RenderSettings>, Option<&'a Msaa>, &'a Camera)> {
     let global = global_settings(settings);
-    cameras.iter().map(move |(camera, own, msaa)| (camera, own.or(global), msaa))
+    cameras.iter().map(move |(camera, own, msaa, view, anti_aliasing)| {
+        let settings = own.or(global).cloned().map(|mut settings| {
+            if let Some(view) = anti_aliasing {
+                settings.anti_aliasing = view.0;
+            }
+            settings
+        });
+        (camera, settings, msaa, view)
+    })
 }
 
 fn apply_to_cameras(
@@ -480,8 +531,14 @@ fn apply_to_cameras(
 ) {
     let planet_ready = !planets.is_empty();
     let mut seen = Vec::new();
-    for (camera, wanted, msaa) in resolved(&settings, &cameras) {
+    let mut sky_cameras = Vec::new();
+    for (camera, wanted, msaa, view) in resolved(&settings, &cameras) {
         seen.push(camera);
+        // L'atmosfera solo sulle camere accese. Bevy prende le tabelle del cielo
+        // per la luce ambientale dalla prima camera che ne ha: quelle di una
+        // camera spenta (quella del gioco, mentre si modifica) non si calcolano
+        // mai, e le ombre di tutte le altre restavano nere.
+        let sky_ready = planet_ready && view.is_active;
         match wanted {
             None => {
                 if managed.applied.remove(&camera).is_some() {
@@ -489,15 +546,38 @@ fn apply_to_cameras(
                 }
             }
             Some(wanted) => {
-                let state = (wanted.clone(), planet_ready);
+                // Accendere o spegnere una camera senza cielo fisico non la tocca.
+                let state = (wanted.clone(), sky_ready || wanted.sky.mode != SkyMode::Atmosphere);
                 if managed.applied.get(&camera) != Some(&state) {
-                    apply(&mut commands.entity(camera), wanted, msaa, planet_ready);
+                    apply(&mut commands.entity(camera), &wanted, msaa, sky_ready);
                     managed.applied.insert(camera, state);
+                }
+                if sky_ready && wanted.sky.mode == SkyMode::Atmosphere {
+                    sky_cameras.push(camera);
+                    // Se una camera ha smesso di disegnare il cielo, le altre
+                    // potrebbero usare ancora le sue tabelle, ormai ferme:
+                    // rimettere il componente le fa scegliere di nuovo.
+                    let lost = managed.sky_cameras.iter().any(|old| !is_sky_camera(*old, &settings, &cameras));
+                    if lost && wanted.sky.environment_lighting {
+                        commands.entity(camera).insert(environment_light(&wanted));
+                    }
                 }
             }
         }
     }
     managed.applied.retain(|camera, _| seen.contains(camera));
+    managed.sky_cameras = sky_cameras;
+}
+
+/// La camera è accesa e usa il cielo fisico.
+fn is_sky_camera(camera: Entity, settings: &Query<(Entity, &RenderSettings), Without<Camera>>, cameras: &CameraQuery) -> bool {
+    cameras.get(camera).is_ok_and(|(_, own, _, view, _)| {
+        view.is_active && own.or(global_settings(settings)).is_some_and(|s| s.sky.mode == SkyMode::Atmosphere)
+    })
+}
+
+fn environment_light(s: &RenderSettings) -> AtmosphereEnvironmentMapLight {
+    AtmosphereEnvironmentMapLight { intensity: s.sky.environment_intensity, ..default() }
 }
 
 /// Toglie tutto ciò che [`apply`] può aggiungere (Hdr, Msaa e i prepass restano).
@@ -507,7 +587,7 @@ fn clear(camera: &mut EntityCommands) {
     camera.insert((Tonemapping::default(), Exposure::default(), ColorGrading::default()));
 }
 
-fn apply(camera: &mut EntityCommands, s: &RenderSettings, msaa: Option<&Msaa>, planet_ready: bool) {
+fn apply(camera: &mut EntityCommands, s: &RenderSettings, msaa: Option<&Msaa>, sky_ready: bool) {
     clear(camera);
     let atmosphere = s.sky.mode == SkyMode::Atmosphere;
     let needs_hdr = s.bloom.enabled || s.exposure.mode == ExposureMode::Auto || atmosphere;
@@ -567,18 +647,7 @@ fn apply(camera: &mut EntityCommands, s: &RenderSettings, msaa: Option<&Msaa>, p
             constant_object_thickness: s.ambient_occlusion.thickness.max(1e-3),
         });
     }
-    match s.anti_aliasing {
-        AntiAliasing::None => {}
-        AntiAliasing::Fxaa => {
-            camera.insert(Fxaa::default());
-        }
-        AntiAliasing::Smaa => {
-            camera.insert(Smaa::default());
-        }
-        AntiAliasing::Taa => {
-            camera.insert(TemporalAntiAliasing::default());
-        }
-    }
+    set_anti_aliasing(camera, s.anti_aliasing);
     if s.fog.enabled {
         let f = &s.fog;
         camera.insert(DistanceFog {
@@ -602,10 +671,10 @@ fn apply(camera: &mut EntityCommands, s: &RenderSettings, msaa: Option<&Msaa>, p
             jitter: v.jitter,
         });
     }
-    if atmosphere && planet_ready {
+    if atmosphere && sky_ready {
         camera.insert(AtmosphereSettings::default());
         if s.sky.environment_lighting {
-            camera.insert(AtmosphereEnvironmentMapLight { intensity: s.sky.environment_intensity, ..default() });
+            camera.insert(environment_light(s));
         }
     }
 }
@@ -622,8 +691,8 @@ fn apply_to_scene(
     mut managed: ResMut<Managed>,
 ) {
     let Some(media) = media else { return };
-    let wanted: Vec<&RenderSettings> = resolved(&settings, &cameras).filter_map(|(_, s, _)| s).collect();
-    let sky = wanted.iter().find(|s| s.sky.mode == SkyMode::Atmosphere).copied();
+    let wanted: Vec<RenderSettings> = resolved(&settings, &cameras).filter_map(|(_, s, _, _)| s).collect();
+    let sky = wanted.iter().find(|s| s.sky.mode == SkyMode::Atmosphere);
     let volumetric = wanted.iter().any(|s| s.volumetric_fog.enabled);
 
     // Il pianeta.

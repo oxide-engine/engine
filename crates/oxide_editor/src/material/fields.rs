@@ -35,6 +35,9 @@ pub trait FieldHost: Sized + 'static {
     /// Applica una modifica. `live` durante un trascinamento.
     fn apply_field(&mut self, target: &Self::Target, edit: FieldEdit, live: bool, window: &mut Window, cx: &mut Context<Self>);
 
+    /// Un click sul campione di un colore: chi ospita apre il color picker.
+    fn open_color(&mut self, _target: &Self::Target, _value: &Value, _at: gpui::Point<Pixels>, _window: &mut Window, _cx: &mut Context<Self>) {}
+
     /// Un trascinamento comincia: è il momento di salvare lo stato per l'annulla.
     fn begin_scrub(&mut self, _target: &Self::Target, _cx: &mut Context<Self>) {}
 }
@@ -164,6 +167,15 @@ pub fn text_field<H: FieldHost>(host: &mut H, key: &str, text: &str, placeholder
     div().flex_1().min_w(px(40.)).child(Input::new(&input).xsmall()).into_any_element()
 }
 
+/// Un asset del progetto, da scegliere dall'elenco.
+pub fn asset_field<H: FieldHost>(key: &str, current: &str, kinds: Vec<oxide_project::AssetKind>, target: H::Target, cx: &mut Context<H>) -> AnyElement {
+    let host = cx.entity().downgrade();
+    let pick = move |path: String, window: &mut Window, cx: &mut gpui::App| {
+        let _ = host.update(cx, |host, cx| host.apply_field(&target, FieldEdit::Text(path), false, window, cx));
+    };
+    crate::asset_picker::field(format!("{}|{key}", cx.entity_id()), current, kinds, pick, cx)
+}
+
 /// Opzioni di un campo numerico.
 #[derive(Clone, Copy, Default)]
 pub struct NumberOptions {
@@ -171,6 +183,8 @@ pub struct NumberOptions {
     pub max: Option<f64>,
     /// Passo di trascinamento (per pixel); `None` = dal valore.
     pub step: Option<f64>,
+    /// Un vettore che è un colore: si mostra il campione.
+    pub color: bool,
 }
 
 /// Un campo numerico trascinabile, con una lettera colorata opzionale (X, Y, R…).
@@ -288,7 +302,8 @@ fn scrub_end<H: FieldHost>(host: &mut H, window: &mut Window, cx: &mut Context<H
 }
 
 /// Durante un trascinamento il mouse si segue in tutta la finestra: chi
-/// ospita i campi aggiunge questo elemento quando [`Fields::scrubbing`].
+/// ospita i campi aggiunge sempre questo elemento, perché in un click veloce
+/// il rilascio arriva prima del disegno che segue la pressione.
 pub fn scrub_listeners<H: FieldHost>(cx: &mut Context<H>) -> AnyElement {
     let host = cx.entity().downgrade();
     canvas(
@@ -354,6 +369,37 @@ pub fn swatch_color(rgba: [f32; 4]) -> Hsla {
     gpui::Rgba { r: linear_to_srgb(rgba[0]), g: linear_to_srgb(rgba[1]), b: linear_to_srgb(rgba[2]), a: 1. }.into()
 }
 
+/// Il valore come colore RGBA lineare, se ha almeno tre componenti.
+pub fn as_rgba(value: &Value) -> Option<[f32; 4]> {
+    match value {
+        Value::Vec3([r, g, b]) => Some([*r, *g, *b, 1.]),
+        Value::Vec4(v) | Value::Color(v) => Some(*v),
+        _ => None,
+    }
+}
+
+/// Un colore nel tipo del valore che sostituisce.
+pub fn with_rgba(value: &Value, rgba: [f32; 4]) -> Value {
+    match value {
+        Value::Vec3(_) => Value::Vec3([rgba[0], rgba[1], rgba[2]]),
+        Value::Vec4(_) => Value::Vec4(rgba),
+        _ => Value::Color(rgba),
+    }
+}
+
+/// Più luminoso del bianco: il campione da solo non lo può mostrare.
+pub fn is_bright(rgba: [f32; 4]) -> bool {
+    rgba[..3].iter().any(|x| *x > 1.0001)
+}
+
+/// Un colore scritto nella scala 0–255 invece che 0–1 (numeri interi, almeno
+/// uno ben oltre il bianco), riportato in quella giusta.
+pub fn from_bytes(rgba: [f32; 4]) -> Option<[f32; 4]> {
+    let bytes = rgba[..3].iter().all(|x| x.fract() == 0. && (0. ..=255.).contains(x)) && rgba[..3].iter().any(|x| *x >= 16.);
+    let linear = |x: f32| super::picker::srgb_to_linear(x / 255.);
+    bytes.then(|| [linear(rgba[0]), linear(rgba[1]), linear(rgba[2]), if rgba[3] > 1. { rgba[3] / 255. } else { rgba[3] }])
+}
+
 /// L'editor di un [`Value`] numerico: una casella per componente (più il
 /// campione per i colori). `target(i)` è il bersaglio della componente `i`.
 /// Per bool, testo e texture restituisce `None`: li disegna chi ospita.
@@ -370,16 +416,32 @@ pub fn value_numbers<H: FieldHost>(
         Value::Float(x) => (vec![*x], &[""]),
         Value::Int(i) => (vec![*i as f32], &[""]),
         Value::Vec2(v) => (v.to_vec(), &["X", "Y"]),
+        // I pin di colore del materiale sono vettori: si leggono come colori.
+        Value::Vec3(v) if key.ends_with("color") || key.ends_with("emissive") => (v.to_vec(), &["R", "G", "B"]),
         Value::Vec3(v) => (v.to_vec(), &["X", "Y", "Z"]),
         Value::Vec4(v) => (v.to_vec(), &["X", "Y", "Z", "W"]),
         Value::Color(v) => (v.to_vec(), &["R", "G", "B", "A"]),
         Value::Bool(_) | Value::Text(_) | Value::Texture(_) => return None,
     };
-    let is_color = matches!(value, Value::Color(_));
+    let is_color = matches!(value, Value::Color(_)) || options.color || (letters.len() == 3 && letters[0] == "R");
     let is_int = matches!(value, Value::Int(_));
     let mut row = div().flex().flex_1().min_w(px(0.)).gap_1().items_center();
-    if let Value::Color(rgba) = value {
-        row = row.child(div().w(px(18.)).h(px(18.)).flex_none().rounded(px(3.)).border_1().border_color(rgb(0x555555)).bg(swatch_color(*rgba)));
+    if is_color && let Some(rgba) = as_rgba(value) {
+        let (picked, target) = (value.clone(), target(0));
+        row = row.child(
+            div()
+                .id(SharedString::from(format!("matswatch|{key}")))
+                .w(px(26.))
+                .h(px(22.))
+                .flex_none()
+                .rounded(px(3.))
+                .border_1()
+                .border_color(rgb(0x555555))
+                .hover(|swatch| swatch.border_color(rgb(0xffffff)))
+                .cursor_pointer()
+                .bg(swatch_color(rgba))
+                .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| this.open_color(&target, &picked, event.position(), window, cx))),
+        );
     }
     for (index, component) in components.iter().enumerate() {
         let letter = letters[index];
@@ -418,6 +480,10 @@ mod tests {
         assert_eq!(with_component(&Value::Float(1.), 0, 0.25), Value::Float(0.25));
         assert_eq!(with_component(&Value::Int(1), 0, 3.6), Value::Int(4));
         assert_eq!(with_component(&Value::Bool(true), 0, 3.), Value::Bool(true));
+        assert_eq!(with_rgba(&Value::Vec3([0.; 3]), [1., 2., 3., 4.]), Value::Vec3([1., 2., 3.]));
+        assert_eq!(from_bytes([255., 0., 0., 1.]), Some([1., 0., 0., 1.]));
+        assert!(from_bytes([2., 1., 0., 1.]).is_none() && from_bytes([20.5, 0., 0., 1.]).is_none());
+        assert!(is_bright([1.5, 0., 0., 1.]) && !is_bright([1., 1., 1., 1.]));
     }
 
     #[test]

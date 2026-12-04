@@ -121,7 +121,7 @@ fn setup(mut commands: Commands, mut window: Single<&mut Window, With<PrimaryWin
     window.present_mode = PresentMode::AutoNoVsync;
 
     commands.spawn((
-        Name::new("Sole"),
+        Name::new("Sun"),
         DirectionalLight { illuminance: 40_000.0, shadow_maps_enabled: true, ..default() },
         Transform::from_xyz(2.0, 20.0, 4.0).looking_at(Vec3::new(-1.0, 0.0, -1.5), Vec3::Y),
         CascadeShadowConfigBuilder { maximum_distance: 60.0, ..default() }.build(),
@@ -142,7 +142,7 @@ fn setup(mut commands: Commands, mut window: Single<&mut Window, With<PrimaryWin
         commands.entity(camera).insert(oxide_runtime::renderer::patina::Patina::default());
     }
     commands.spawn((
-        Name::new("Indicatore"),
+        Name::new("HUD"),
         Hud,
         Text::new(""),
         TextFont { font_size: FontSize::Px(18.0), ..default() },
@@ -186,8 +186,15 @@ fn apply_variant(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     mut selection: ResMut<Selection>,
+    roots: Query<(Entity, &Name), Without<ChildOf>>,
 ) {
     let Some(variant) = selection.pending.take() else { return };
+    // L'editor può aver ricaricato la scena: le radici sono entità nuove, o
+    // non ci sono più.
+    selection.parts.retain_mut(|part| {
+        let root = roots.get(part.root).ok().or_else(|| roots.iter().find(|(_, name)| name.as_str() == part.path));
+        root.map(|(root, _)| part.root = root).is_some()
+    });
     selection.active = variant;
     selection.since = Instant::now();
     selection.load_time = None;
@@ -207,7 +214,7 @@ fn apply_variant(
         let visibility = if wanted.contains(&part.path) { Visibility::Inherited } else { Visibility::Hidden };
         commands.entity(part.root).insert(visibility);
     }
-    info!("variante {}: {}", variant + 1, VARIANTS[variant].name);
+    info!("variant {}: {}", variant + 1, VARIANTS[variant].name);
 }
 
 fn track_loading(asset_server: Res<AssetServer>, mut selection: ResMut<Selection>) {
@@ -223,7 +230,7 @@ fn track_loading(asset_server: Res<AssetServer>, mut selection: ResMut<Selection
     if ready {
         let seconds = selection.since.elapsed().as_secs_f32();
         selection.load_time = Some(seconds);
-        info!("variante {} pronta in {seconds:.2} s", selection.active + 1);
+        info!("variant {} ready in {seconds:.2} s", selection.active + 1);
     }
 }
 
@@ -280,6 +287,10 @@ fn fly_camera(
         if keys.pressed(key) {
             direction += dir;
         }
+    }
+    // Ferma, la camera non segna il Transform come cambiato.
+    if direction == Vec3::ZERO {
+        return;
     }
     let speed = if keys.pressed(KeyCode::ShiftLeft) { 8.0 } else { 2.5 };
     transform.translation += direction.normalize_or_zero() * speed * time.delta_secs();

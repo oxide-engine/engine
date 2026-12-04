@@ -51,7 +51,7 @@ pub fn pack_project(
     let roots = &project.config.package.roots;
     let closure = if roots.is_empty() {
         summary.warnings.push(
-            "[package] roots è vuoto: il pacchetto contiene tutti i processati".to_owned(),
+            "[package] roots is empty: the package contains every imported asset".to_owned(),
         );
         db.assets.keys().copied().collect()
     } else {
@@ -59,7 +59,7 @@ pub fn pack_project(
         for root in roots {
             match db.by_path(root) {
                 Some(record) => guids.push(record.guid),
-                None => bail!("radice del pacchetto non trovata in Content: {root}"),
+                None => bail!("package root not found in Content: {root}"),
             }
         }
         db.closure(guids)
@@ -95,18 +95,18 @@ pub struct OxpakPackager {
 
 impl AssetPackager for OxpakPackager {
     fn name(&self) -> String {
-        "archivio .oxpak dall'asset database".to_owned()
+        ".oxpak archive from the asset database".to_owned()
     }
 
     fn package(&self, ctx: &AssetContext<'_>) -> anyhow::Result<AssetReport> {
         let start = self.project.as_deref().unwrap_or(ctx.game_dir);
         let project = Project::discover(start)
-            .with_context(|| format!("progetto Oxide per il gioco in {}", ctx.game_dir.display()))?;
+            .with_context(|| format!("Oxide project for the game in {}", ctx.game_dir.display()))?;
         let out = ctx.dist_dir.join(pack_file_name(&ctx.product.executable));
         let summary = pack_project(&project, &out, &self.import)?;
         Ok(AssetReport {
             summary: format!(
-                "{} con {} voci ({:.1} MiB), {} asset nella chiusura delle radici, {} esclusi",
+                "{} with {} entries ({:.1} MiB), {} assets reachable from the roots, {} excluded",
                 out.file_name().unwrap().to_string_lossy(),
                 summary.stats.entries,
                 summary.stats.file_size as f64 / (1024.0 * 1024.0),

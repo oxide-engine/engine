@@ -12,7 +12,7 @@ use std::process::Command;
 
 fn main() {
     library_versions();
-    let icon = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets").join("brand").join("oxide.ico");
+    let icon = manifest_dir().join("assets").join("brand").join("oxide.ico");
     println!("cargo:rerun-if-changed={}", icon.display());
     println!("cargo:rerun-if-env-changed=OXIDE_RC");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows")
@@ -81,10 +81,16 @@ fn find_rc() -> Option<PathBuf> {
     best.map(|(_, path)| path)
 }
 
+/// La cartella di questo crate, letta quando lo script gira, non quando si compila: con una build-dir condivisa
+/// lo script può arrivare già compilato da un'altra copia dei sorgenti.
+fn manifest_dir() -> PathBuf {
+    PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("Cargo imposta CARGO_MANIFEST_DIR"))
+}
+
 /// Le versioni di Bevy e GPUI per la finestra About, lette dal `Cargo.lock`
 /// del workspace (l'editor non dipende da Bevy: è il gioco a usarlo).
 fn library_versions() {
-    let lock = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("Cargo.lock");
+    let lock = manifest_dir().join("..").join("..").join("Cargo.lock");
     println!("cargo:rerun-if-changed={}", lock.display());
     let text = std::fs::read_to_string(&lock).unwrap_or_default();
     let version_of = |name: &str| -> String {

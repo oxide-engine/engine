@@ -12,6 +12,7 @@ path = "src/bin/oxide-package.rs"
 
 # Niente Bevy qui: il packaging guida cargo come processo esterno.
 [dependencies]
+oxide_devloop.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true

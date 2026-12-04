@@ -197,13 +197,13 @@ pub struct FacetFile {
 
 #[derive(Debug, thiserror::Error)]
 pub enum FormatError {
-    #[error("non è un file Facet")]
+    #[error("not a Facet file")]
     BadMagic,
-    #[error("versione {0} del formato non supportata (attesa {VERSION})")]
+    #[error("format version {0} is not supported (expected {VERSION})")]
     Version(u32),
-    #[error("file troncato")]
+    #[error("truncated file")]
     Truncated,
-    #[error("dati non validi: {0}")]
+    #[error("invalid data: {0}")]
     Invalid(&'static str),
 }
 
@@ -272,7 +272,7 @@ impl<'a> Reader<'a> {
     }
     fn string(&mut self) -> Result<String, FormatError> {
         let n = self.u32()? as usize;
-        let s = String::from_utf8(self.take(n)?.to_vec()).map_err(|_| FormatError::Invalid("nome"))?;
+        let s = String::from_utf8(self.take(n)?.to_vec()).map_err(|_| FormatError::Invalid("name"))?;
         let pad = (4 - n % 4) % 4;
         self.take(pad)?;
         Ok(s)
@@ -362,7 +362,7 @@ impl FacetFile {
                 || mesh.fallback.uvs.len() != vertices
                 || mesh.fallback.indices.iter().any(|&i| i as usize >= vertices)
             {
-                return Err(FormatError::Invalid("mesh di ripiego"));
+                return Err(FormatError::Invalid("fallback mesh"));
             }
             validate_mesh(&mesh, streaming_bytes)?;
             meshes.push(mesh);
@@ -376,7 +376,7 @@ impl FacetFile {
 fn validate_mesh(mesh: &MeshData, streaming_bytes: u64) -> Result<(), FormatError> {
     let pages = mesh.pages.len() as u32;
     if mesh.root_node as usize >= mesh.nodes.len() {
-        return Err(FormatError::Invalid("radice della gerarchia"));
+        return Err(FormatError::Invalid("hierarchy root"));
     }
     for node in &mesh.nodes {
         for slot in node {
@@ -384,38 +384,38 @@ fn validate_mesh(mesh: &MeshData, streaming_bytes: u64) -> Result<(), FormatErro
                 continue;
             }
             if slot.is_leaf() {
-                let page = mesh.pages.get(slot.page() as usize).ok_or(FormatError::Invalid("pagina di uno slot"))?;
+                let page = mesh.pages.get(slot.page() as usize).ok_or(FormatError::Invalid("page of a slot"))?;
                 if slot.first_cluster() + slot.cluster_count() > page.clusters {
-                    return Err(FormatError::Invalid("cluster di uno slot"));
+                    return Err(FormatError::Invalid("cluster of a slot"));
                 }
             } else if slot.child as usize >= mesh.nodes.len() {
-                return Err(FormatError::Invalid("nodo figlio"));
+                return Err(FormatError::Invalid("child node"));
             }
         }
     }
     let roots = mesh.root_page_data.len();
     for (i, page) in mesh.pages.iter().enumerate() {
         if (i < roots) != (page.root == 1) {
-            return Err(FormatError::Invalid("le pagine radice vanno per prime"));
+            return Err(FormatError::Invalid("root pages must come first"));
         }
         if page.root == 0 && page.offset + page.bytes as u64 > streaming_bytes {
-            return Err(FormatError::Invalid("pagina oltre il file"));
+            return Err(FormatError::Invalid("page past the end of the file"));
         }
         if (page.dependencies_start + page.dependencies_count) as usize > mesh.page_dependencies.len() {
-            return Err(FormatError::Invalid("dipendenze"));
+            return Err(FormatError::Invalid("dependencies"));
         }
     }
     if mesh.page_dependencies.iter().chain(&mesh.group_pages).any(|&p| p >= pages) {
-        return Err(FormatError::Invalid("indice di pagina"));
+        return Err(FormatError::Invalid("page index"));
     }
     for &[start, count] in &mesh.group_page_ranges {
         if (start + count) as usize > mesh.group_pages.len() {
-            return Err(FormatError::Invalid("pagine di un gruppo"));
+            return Err(FormatError::Invalid("pages of a group"));
         }
     }
     for (data, entry) in mesh.root_page_data.iter().zip(&mesh.pages) {
         if data.len() * 4 != entry.bytes as usize {
-            return Err(FormatError::Invalid("dimensione di una pagina radice"));
+            return Err(FormatError::Invalid("size of a root page"));
         }
     }
     Ok(())
@@ -520,14 +520,14 @@ pub fn octahedral_decode(u: f32, v: f32) -> [f32; 3] {
 /// va fatto prima di caricarla in GPU.
 pub fn verify_page(page: &[u32], expected_clusters: u32) -> Result<(), FormatError> {
     if page.len() < PAGE_HEADER_WORDS || page[1] as usize != page.len() {
-        return Err(FormatError::Invalid("header di pagina"));
+        return Err(FormatError::Invalid("page header"));
     }
     let count = page_cluster_count(page);
     if count != expected_clusters || count as usize > MAX_PAGE_CLUSTERS {
-        return Err(FormatError::Invalid("numero di cluster della pagina"));
+        return Err(FormatError::Invalid("cluster count of the page"));
     }
     if PAGE_HEADER_WORDS + count as usize * CLUSTER_HEADER_WORDS > page.len() {
-        return Err(FormatError::Invalid("header dei cluster oltre la pagina"));
+        return Err(FormatError::Invalid("cluster headers past the page"));
     }
     for i in 0..count {
         let c = page_cluster(page, i);
@@ -544,11 +544,11 @@ pub fn verify_page(page: &[u32], expected_clusters: u32) -> Result<(), FormatErr
             || !fits(c.index_offset, triangles)
             || (c.color_offset != 0 && !fits(c.color_offset, vertices))
         {
-            return Err(FormatError::Invalid("dati del cluster oltre la pagina"));
+            return Err(FormatError::Invalid("cluster data past the page"));
         }
         for t in 0..triangles as u32 {
             if decode_triangle(page, &c, t).iter().any(|&v| v as usize >= vertices) {
-                return Err(FormatError::Invalid("indice di vertice"));
+                return Err(FormatError::Invalid("vertex index"));
             }
         }
     }

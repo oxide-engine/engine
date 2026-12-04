@@ -22,9 +22,11 @@
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
+use oxide_devloop::cargo::Meter;
 use serde::{Deserialize, Serialize};
 
 pub const TARGET: &str = "x86_64-pc-windows-msvc";
@@ -68,22 +70,24 @@ struct MetaTarget {
 impl GamePackage {
     /// `manifest` è il `Cargo.toml` del gioco.
     pub fn locate(manifest: &Path) -> anyhow::Result<Self> {
+        let manifest = &std::path::absolute(manifest)?;
         let output = Command::new(cargo())
+            .current_dir(manifest.parent().context("the manifest has no folder")?)
             .args(["metadata", "--format-version", "1", "--no-deps", "--manifest-path"])
             .arg(manifest)
             .stderr(Stdio::inherit())
             .output()
-            .context("avvio di cargo metadata")?;
+            .context("cannot start cargo metadata")?;
         if !output.status.success() {
-            bail!("cargo metadata è fallito per {}", manifest.display());
+            bail!("cargo metadata failed for {}", manifest.display());
         }
-        let meta: Metadata = serde_json::from_slice(&output.stdout).context("output di cargo metadata")?;
+        let meta: Metadata = serde_json::from_slice(&output.stdout).context("cannot read the output of cargo metadata")?;
         let manifest = std::fs::canonicalize(manifest)?;
         let package = meta
             .packages
             .into_iter()
             .find(|p| std::fs::canonicalize(&p.manifest_path).is_ok_and(|m| m == manifest))
-            .with_context(|| format!("{} non è un pacchetto del workspace", manifest.display()))?;
+            .with_context(|| format!("{} is not a package of the workspace", manifest.display()))?;
         let binaries = package
             .targets
             .iter()
@@ -106,33 +110,36 @@ impl GamePackage {
     pub fn pick_binary(&self, wanted: Option<&str>) -> anyhow::Result<String> {
         match wanted {
             Some(name) if self.binaries.iter().any(|b| b == name) => Ok(name.to_owned()),
-            Some(name) => bail!("il pacchetto {} non ha un binario {name}", self.name),
+            Some(name) => bail!("the package {} has no binary {name}", self.name),
             None => match self.binaries.as_slice() {
                 [only] => Ok(only.clone()),
-                [] => bail!("il pacchetto {} non ha binari", self.name),
-                many => bail!("il pacchetto {} ha più binari ({}): indicane uno", self.name, many.join(", ")),
+                [] => bail!("the package {} has no binaries", self.name),
+                many => bail!("the package {} has several binaries ({}): choose one", self.name, many.join(", ")),
             },
         }
     }
 
-    /// Il profilo `dist` deve stare nel `Cargo.toml` radice del workspace:
-    /// cargo ignora i profili dichiarati nei pacchetti membri.
-    pub fn check_dist_profile(&self) -> anyhow::Result<()> {
+    /// Il workspace del gioco dichiara il profilo `dist`? (Cargo ignora i
+    /// profili dei pacchetti membri, quindi conta solo il `Cargo.toml` radice.)
+    /// Se manca, [`build`] passa i valori di [`DIST_DEFAULTS`].
+    pub fn has_dist_profile(&self) -> anyhow::Result<bool> {
         let path = self.workspace_root.join("Cargo.toml");
         let text = std::fs::read_to_string(&path)?;
         let doc: toml::Table = toml::from_str(&text).with_context(|| format!("{} non valido", path.display()))?;
-        let has = doc.get("profile").and_then(|p| p.get(PROFILE)).is_some();
-        if !has {
-            bail!(
-                "manca [profile.{PROFILE}] in {}. Aggiungi per esempio:\n\n\
-                 [profile.{PROFILE}]\ninherits = \"release\"\nlto = \"thin\"\ncodegen-units = 1\npanic = \"abort\"\n",
-                path.display()
-            );
-        }
-        Ok(())
+        Ok(doc.get("profile").and_then(|p| p.get(PROFILE)).is_some())
     }
 }
 
+/// Il profilo `dist` dell'engine, per i giochi che non lo dichiarano (i progetti
+/// creati prima che il template lo avesse): stessi valori del `Cargo.toml` radice.
+const DIST_DEFAULTS: [&str; 6] = [
+    "profile.dist.inherits=\"release\"",
+    "profile.dist.lto=\"thin\"",
+    "profile.dist.codegen-units=1",
+    "profile.dist.panic=\"abort\"",
+    "profile.dist.debug=\"line-tables-only\"",
+    "profile.dist.strip=\"none\"",
+];
 /// Un messaggio del compilatore, già separato per livello e posizione.
 #[derive(Clone, Debug, Serialize)]
 pub struct Diagnostic {
@@ -155,24 +162,44 @@ pub struct BuildOutput {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+/// Che cosa dice cargo mentre compila.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CargoOutput {
+    /// Una riga (`Compiling ...`).
+    Line(String),
+    /// Quanto è fatto, da 0 a 100.
+    Percent(u8),
+}
+
 pub struct BuildRequest<'a> {
     pub package: &'a GamePackage,
     pub binary: &'a str,
     pub features: &'a [String],
+    pub profile: &'a str,
+    /// L'avanzamento di cargo; senza, va su stderr così com'è.
+    pub on_cargo: Option<&'a dyn Fn(CargoOutput)>,
+    /// Ferma la compilazione, con tutti i suoi processi.
+    pub cancel: &'a super::Cancel,
     /// Argomenti per il linker, solo per il binario finale.
     pub link_args: Vec<String>,
     /// Riceve il testo di errori e avvisi, come lo stamperebbe rustc.
     pub on_diagnostic: &'a dyn Fn(&str),
 }
 
-/// Esegue la build. L'avanzamento di cargo (`Compiling ...`) passa su stderr
-/// così com'è; i messaggi di rustc vengono raccolti e restituiti.
+/// Esegue la build. I messaggi di rustc vengono raccolti e restituiti.
 pub fn build(request: &BuildRequest<'_>) -> anyhow::Result<BuildOutput> {
     let mut cmd = Command::new(cargo());
+    // Il toolchain e `.cargo/config.toml` dipendono dalla cartella di lavoro.
+    cmd.current_dir(&request.package.dir);
     cmd.args(["rustc", "--manifest-path"])
         .arg(&request.package.manifest_path)
-        .args(["--bin", request.binary, "--profile", PROFILE, "--target", TARGET])
+        .args(["--bin", request.binary, "--profile", request.profile, "--target", TARGET])
         .args(["--message-format", "json-diagnostic-rendered-ansi"]);
+    if !request.package.has_dist_profile()? {
+        for value in DIST_DEFAULTS {
+            cmd.args(["--config", value]);
+        }
+    }
     if !request.features.is_empty() {
         cmd.args(["--features", &request.features.join(",")]);
     }
@@ -183,15 +210,75 @@ pub fn build(request: &BuildRequest<'_>) -> anyhow::Result<BuildOutput> {
     // Separatore di CARGO_ENCODED_RUSTFLAGS: 0x1f.
     cmd.env("CARGO_ENCODED_RUSTFLAGS", "-Ctarget-feature=+crt-static");
     cmd.env_remove("RUSTFLAGS");
-    cmd.stdout(Stdio::piped()).stderr(Stdio::inherit());
+    cmd.stdout(Stdio::piped());
+    if request.on_cargo.is_some() {
+        // La barra di cargo, anche senza un terminale: dice quanto manca.
+        cmd.env("CARGO_TERM_COLOR", "never").env("CARGO_TERM_PROGRESS_WHEN", "always").env("CARGO_TERM_PROGRESS_WIDTH", "80");
+        cmd.stderr(Stdio::piped());
+    } else {
+        cmd.stderr(Stdio::inherit());
+    }
 
     let start = Instant::now();
-    let mut child = cmd.spawn().context("avvio di cargo rustc")?;
+    let mut child = cmd.spawn().context("cannot start cargo rustc")?;
+    // Chiudendo l'editor la compilazione non resta accesa da sola.
+    let job = oxide_devloop::process::bind_to_us(&child);
     let stdout = child.stdout.take().unwrap();
+    // Le due uscite arrivano insieme: l'avanzamento non aspetta rustc.
+    let (sender, lines) = std::sync::mpsc::channel();
+    if let Some(stderr) = child.stderr.take() {
+        let sender = sender.clone();
+        std::thread::spawn(move || {
+            let mut meter = Meter::default();
+            // La barra si riscrive con `\r`, senza andare a capo.
+            for part in BufReader::new(stderr).split(b'\r').map_while(Result::ok) {
+                for output in String::from_utf8_lossy(&part).split('\n').filter_map(|line| parse_cargo(line, &mut meter)) {
+                    if sender.send(Output::Cargo(output)).is_err() {
+                        return;
+                    }
+                }
+            }
+        });
+    }
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if sender.send(Output::Rustc(line)).is_err() {
+                return;
+            }
+        }
+    });
     let mut diagnostics = Vec::new();
     let mut executable = None;
-    for line in BufReader::new(stdout).lines() {
-        let line = line?;
+    // Un errore di cargo e non del codice: un profilo che manca, una dipendenza.
+    let mut cargo_error = None;
+    loop {
+        if request.cancel.requested() {
+            // Chiudere il job ferma cargo e i compilatori che ha lanciato.
+            drop(job);
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(super::Canceled.into());
+        }
+        let line = match lines.recv_timeout(CANCEL_POLL) {
+            Ok(line) => line,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => break,
+        };
+        let line = match line {
+            Output::Rustc(line) => line,
+            Output::Cargo(output) => {
+                if let CargoOutput::Line(text) = &output
+                    && let Some(text) = text.trim().strip_prefix("error: ")
+                    && cargo_error.is_none()
+                {
+                    cargo_error = Some(text.to_owned());
+                }
+                if let Some(on_cargo) = request.on_cargo {
+                    on_cargo(output);
+                }
+                continue;
+            }
+        };
         let Ok(msg) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
         match msg["reason"].as_str() {
             Some("compiler-message") => {
@@ -213,14 +300,46 @@ pub fn build(request: &BuildRequest<'_>) -> anyhow::Result<BuildOutput> {
         }
     }
     let status = child.wait()?;
+    if let Some(job) = job {
+        job.release();
+    }
     let duration = start.elapsed();
     if !status.success() {
         let errors = diagnostics.iter().filter(|d| d.level == "error").count();
-        bail!("la build di distribuzione è fallita ({errors} errori)");
+        match cargo_error {
+            Some(error) if errors == 0 => bail!("{error}"),
+            _ => bail!("the build failed ({errors} errors)"),
+        }
     }
-    let executable = executable.context("cargo non ha riportato l'eseguibile prodotto")?;
+    let executable = executable.context("cargo did not report the executable")?;
     let pdb = executable.with_extension("pdb");
     Ok(BuildOutput { pdb: pdb.is_file().then_some(pdb), executable, duration, diagnostics })
+}
+
+/// Ogni quanto si guarda se la compilazione va fermata.
+const CANCEL_POLL: Duration = Duration::from_millis(200);
+
+enum Output {
+    Rustc(String),
+    Cargo(CargoOutput),
+}
+
+/// Una riga di cargo, senza i codici con cui la barra si cancella.
+fn parse_cargo(line: &str, meter: &mut Meter) -> Option<CargoOutput> {
+    let mut text = String::with_capacity(line.len());
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            chars.by_ref().find(|c| c.is_ascii_alphabetic());
+        } else {
+            text.push(c);
+        }
+    }
+    let text = text.trim_end();
+    if text.trim_start().starts_with("Building [") {
+        return meter.read(text).map(CargoOutput::Percent);
+    }
+    (!text.trim().is_empty()).then(|| CargoOutput::Line(text.to_owned()))
 }
 
 fn parse_diagnostic(msg: &serde_json::Value) -> Option<Diagnostic> {
@@ -252,6 +371,15 @@ fn cargo() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn avanzamento_di_cargo() {
+        let mut meter = Meter::default();
+        let mut parse_cargo = |line| super::parse_cargo(line, &mut meter);
+        assert_eq!(parse_cargo("\u{1b}[K   Compiling bevy_pbr v0.20.1"), Some(CargoOutput::Line("   Compiling bevy_pbr v0.20.1".into())));
+        assert_eq!(parse_cargo("    Building [=====>      ] 120/480: bevy_pbr"), Some(CargoOutput::Percent(0)));
+        assert_eq!(parse_cargo("  \u{1b}[K "), None);
+    }
 
     #[test]
     fn diagnostica_da_json() {

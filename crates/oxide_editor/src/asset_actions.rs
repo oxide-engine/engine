@@ -1,0 +1,506 @@
+//! Che cosa si fa con gli asset del Content Browser: crearli, duplicarli,
+//! rinominarli, mandarli nel Cestino. L'interfaccia sta in
+//! `panels/content_browser.rs` e in [`crate::create_asset`].
+
+use crate::i18n::{tr, trf};
+use crate::material;
+use crate::project::{OpenProject, ProjectState, file_name, parent_folder};
+use crate::session::Session;
+use crate::toasts::Toast;
+use crate::workspace::Workspace;
+use anyhow::{Context as _, Result, bail};
+use gpui::{App, PromptButton, PromptLevel, Window};
+use oxide_project::{AssetGuid, AssetKind, AssetMeta};
+use std::path::{Path, PathBuf};
+
+/// Gli asset che l'editor sa creare.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NewAsset {
+    Level,
+    Material,
+    MaterialInstance,
+    MaterialFunction,
+    Effect,
+    Animation,
+    Ui,
+    Theme,
+    Locale,
+}
+
+impl NewAsset {
+    pub const ALL: [Self; 9] = [
+        Self::Level,
+        Self::Material,
+        Self::MaterialInstance,
+        Self::MaterialFunction,
+        Self::Effect,
+        Self::Animation,
+        Self::Ui,
+        Self::Theme,
+        Self::Locale,
+    ];
+
+    pub fn kind(self) -> AssetKind {
+        match self {
+            Self::Level => AssetKind::Scene,
+            Self::Material => AssetKind::Material,
+            Self::MaterialInstance => AssetKind::MaterialInstance,
+            Self::MaterialFunction => AssetKind::MaterialFunction,
+            Self::Effect => AssetKind::Effect,
+            Self::Animation => AssetKind::AnimGraph,
+            Self::Ui => AssetKind::Ui,
+            Self::Theme => AssetKind::UiTheme,
+            Self::Locale => AssetKind::Locale,
+        }
+    }
+
+    /// Nome e una riga di spiegazione.
+    pub fn describe(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Level => ("Level", "A new place to build: it starts with a light and a camera."),
+            Self::Material => ("Material", "How a surface looks, built by connecting nodes."),
+            Self::MaterialInstance => ("Material Instance", "A variation of a material: same nodes, different colors and values."),
+            Self::MaterialFunction => ("Material Function", "A group of nodes to reuse in several materials."),
+            Self::Effect => ("Particle Effect", "Sparks, smoke, fire, rain."),
+            Self::Animation => ("Animation State Machine", "Which animation a character plays, and when it changes."),
+            Self::Ui => ("User Interface", "Menus, health bars and everything drawn on the screen."),
+            Self::Theme => ("UI Theme", "Colors, fonts and styles shared by the interfaces of the game."),
+            Self::Locale => ("Language", "The texts of the game in one language."),
+        }
+    }
+
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Level => "scn.ron",
+            Self::Material => "oxmat",
+            Self::MaterialInstance => "oxmatinst",
+            Self::MaterialFunction => "oxmatfn",
+            Self::Effect => "oxfx",
+            Self::Animation => "oxanim",
+            Self::Ui => "oxui",
+            Self::Theme => "oxtheme",
+            Self::Locale => "oxloc",
+        }
+    }
+
+    pub fn default_name(self) -> &'static str {
+        match self {
+            Self::Level => "NewLevel",
+            Self::Material => "NewMaterial",
+            Self::MaterialInstance => "NewMaterialInstance",
+            Self::MaterialFunction => "NewFunction",
+            Self::Effect => "NewEffect",
+            Self::Animation => "NewAnimation",
+            Self::Ui => "NewInterface",
+            Self::Theme => "NewTheme",
+            Self::Locale => "NewLanguage",
+        }
+    }
+
+    /// `clips`: le animazioni del personaggio scelto, per una macchina a stati.
+    fn text(self, parent: Option<&str>, clips: &[String]) -> Result<String> {
+        Ok(match self {
+            Self::Level => include_str!("../assets/new/level.scn.ron").to_owned(),
+            Self::Material => material::new_asset_text(material::NewAsset::Material, None).context("no material")?,
+            Self::MaterialFunction => material::new_asset_text(material::NewAsset::Function, None).context("no function")?,
+            Self::MaterialInstance => {
+                let parent = parent.context(tr("Choose the material this instance comes from"))?;
+                material::new_asset_text(material::NewAsset::Instance, Some(parent)).context("no instance")?
+            }
+            Self::Effect => include_str!("../assets/new/effect.oxfx").to_owned(),
+            Self::Animation => {
+                let character = parent.context(tr("Choose the character to animate"))?;
+                crate::panels::anim_edit::new_graph(character, clips)?
+            }
+            Self::Ui => crate::ui_editor::new_document().to_ron() + "\n",
+            Self::Theme => include_str!("../../oxide_ui/builtin/ui/theme.oxtheme").to_owned(),
+            Self::Locale => include_str!("../assets/new/language.oxloc").to_owned(),
+        })
+    }
+}
+
+/// `level.scn.ron` → (`level`, `scn.ron`).
+pub fn split_extension(name: &str) -> (&str, &str) {
+    if name.to_ascii_lowercase().ends_with(".scn.ron") {
+        return (&name[..name.len() - 8], &name[name.len() - 7..]);
+    }
+    name.rsplit_once('.').unwrap_or((name, ""))
+}
+
+fn join(folder: &str, name: &str) -> String {
+    if folder.is_empty() { name.to_owned() } else { format!("{folder}/{name}") }
+}
+
+fn open(cx: &App) -> Result<PathBuf> {
+    Ok(ProjectState::global(cx).read(cx).current.as_ref().context(tr("No project open"))?.content_dir())
+}
+
+/// Il nome scritto dall'utente va bene per un file?
+pub fn check_name(name: &str) -> Result<()> {
+    if name.is_empty() {
+        bail!("{}", tr("Type a name"));
+    }
+    if name.ends_with('.') || name.chars().any(|c| c.is_control() || r#"\/:*?"<>|#"#.contains(c)) {
+        bail!("{}", tr("The name has characters that cannot be used"));
+    }
+    Ok(())
+}
+
+/// Nome, cartella e tutto il resto vanno bene? Altrimenti, perché no.
+pub fn check_new(what: NewAsset, folder: &str, name: &str, parent: Option<&str>, cx: &App) -> Result<()> {
+    check_name(name)?;
+    match what {
+        NewAsset::MaterialInstance if parent.is_none() => bail!("{}", tr("Choose the material this instance comes from")),
+        NewAsset::Animation if parent.is_none() => bail!("{}", tr("Choose the character to animate")),
+        _ => {}
+    }
+    if open(cx)?.join(folder).join(format!("{name}.{}", what.extension())).exists() {
+        bail!("{}", tr("There is already an asset with this name"));
+    }
+    Ok(())
+}
+
+/// Crea l'asset e lo apre appena l'import l'ha visto.
+pub fn create(what: NewAsset, folder: &str, name: &str, parent: Option<&str>, cx: &mut App) -> Result<String> {
+    check_new(what, folder, name, parent, cx)?;
+    let path = join(folder, &format!("{name}.{}", what.extension()));
+    let (content, clips) = {
+        let project = ProjectState::global(cx).read(cx).current.as_ref().context(tr("No project open"))?;
+        let character = parent.and_then(|parent| project.record(parent));
+        (project.content_dir(), character.map(|record| record.animations.iter().map(|clip| clip.name.clone()).collect()).unwrap_or_default())
+    };
+    let clips: Vec<String> = clips;
+    let text = what.text(parent, &clips)?;
+    std::fs::create_dir_all(content.join(folder))?;
+    std::fs::write(content.join(&path), text)?;
+    ProjectState::global(cx).update(cx, |state, cx| {
+        state.folder = folder.to_owned();
+        state.clear_filters();
+        state.selected = Some(path.clone());
+        state.open_when_imported = Some(path.clone());
+        state.import_all(trf("New {path}", &[("path", &path)]), cx);
+    });
+    Ok(path)
+}
+
+/// Apre un asset nel suo editor; una scena nel livello.
+pub fn open_asset(path: &str, cx: &mut App) {
+    if AssetKind::from_path(path) == Some(AssetKind::Scene) {
+        crate::panels::asset_document::open_scene_in_level(path, cx);
+        return;
+    }
+    // Fuori dall'evento: il documento si crea nella finestra principale, che
+    // potrebbe essere quella in aggiornamento.
+    let (path, workspace) = (path.to_owned(), Workspace::global(cx));
+    cx.defer(move |cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.open_asset_document(path, cx);
+        })
+    });
+}
+
+/// Una copia accanto all'originale, con le stesse impostazioni d'import.
+pub fn duplicate(path: &str, cx: &mut App) -> Result<String> {
+    let source = open(cx)?.join(path);
+    let dir = source.parent().context("no folder")?.to_owned();
+    let (stem, extension) = split_extension(file_name(path));
+    let name = material::unique_name(&dir, stem, extension);
+    let copy = dir.join(&name);
+    std::fs::copy(&source, &copy)?;
+    // Un asset diverso, quindi un altro identificatore.
+    let sidecar = AssetMeta::sidecar_path(&source);
+    if sidecar.is_file() {
+        let mut meta = AssetMeta::read(&sidecar)?;
+        meta.guid = AssetGuid::new();
+        meta.write(&AssetMeta::sidecar_path(&copy))?;
+    }
+    let path = join(parent_folder(path).unwrap_or_default(), &name);
+    ProjectState::global(cx).update(cx, |state, cx| {
+        state.selected = Some(path.clone());
+        state.import_all(trf("New {path}", &[("path", &path)]), cx);
+    });
+    Ok(path)
+}
+
+/// Un'istanza accanto al suo materiale, con il nome del materiale.
+pub fn create_instance(parent: &str, cx: &mut App) -> Result<String> {
+    let folder = parent_folder(parent).unwrap_or_default().to_owned();
+    let stem = format!("{}_Inst", split_extension(file_name(parent)).0);
+    let what = NewAsset::MaterialInstance;
+    let file = material::unique_name(&open(cx)?.join(&folder), &stem, what.extension());
+    create(what, &folder, split_extension(&file).0, Some(parent), cx)
+}
+
+/// Chi nomina questo asset: altri asset e il codice del gioco.
+pub fn users(project: &OpenProject, path: &str) -> Vec<String> {
+    let mut users = project.record(path).map(|record| project.used_by(record)).unwrap_or_default();
+    let content = project.content_dir();
+    for record in project.db.assets.values().filter(|record| record.path != path && is_text(record.kind)) {
+        if std::fs::read_to_string(content.join(&record.path)).is_ok_and(|text| mentions(&text, path)) {
+            users.push(record.path.clone());
+        }
+    }
+    if let Ok(game) = &project.game_dir {
+        source_files(&game.join("src"), &mut |file, text| {
+            if mentions(text, path) {
+                users.push(file.strip_prefix(game).unwrap_or(file).to_string_lossy().replace('\\', "/"));
+            }
+        });
+    }
+    users.sort();
+    users.dedup();
+    users
+}
+
+/// Le scene e gli altri asset che nominano i percorsi nel loro testo. I glTF
+/// no: usano nomi relativi, e li conosce il database.
+fn is_text(kind: AssetKind) -> bool {
+    use AssetKind::*;
+    matches!(kind, Scene | Material | MaterialInstance | MaterialFunction | Effect | Ui | UiTheme | Locale | AnimGraph | AudioMixer)
+}
+
+/// `"percorso"` o `"percorso#parte"` fra virgolette.
+fn mentions(text: &str, path: &str) -> bool {
+    text.contains(&format!("\"{path}\"")) || text.contains(&format!("\"{path}#"))
+}
+
+fn source_files(dir: &Path, visit: &mut dyn FnMut(&Path, &str)) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            source_files(&path, visit);
+        } else if path.extension().is_some_and(|extension| extension == "rs")
+            && let Ok(text) = std::fs::read_to_string(&path)
+        {
+            visit(&path, &text);
+        }
+    }
+}
+
+/// Chiede conferma e manda l'asset nel Cestino.
+pub fn ask_delete(path: String, window: &mut Window, cx: &mut App) {
+    let Some(users) = ProjectState::global(cx).read(cx).current.as_ref().map(|project| users(project, &path)) else { return };
+    let detail = if users.is_empty() {
+        tr("Nothing in the project uses it. You can restore it from the Recycle Bin.").to_string()
+    } else {
+        const SHOWN: usize = 8;
+        let mut names = users.iter().take(SHOWN).map(|user| format!("• {user}")).collect::<Vec<_>>().join("\n");
+        if users.len() > SHOWN {
+            names.push_str(&trf("\n…and {count} more", &[("count", &(users.len() - SHOWN))]));
+        }
+        trf("It is used by:\n{names}\n\nThey will miss it. You can restore it from the Recycle Bin.", &[("names", &names)])
+    };
+    let answer = window.prompt(
+        PromptLevel::Warning,
+        &trf("Delete {name}?", &[("name", &file_name(&path))]),
+        Some(&detail),
+        &[PromptButton::ok(tr("Delete")), PromptButton::cancel(tr("Cancel"))],
+        cx,
+    );
+    cx.spawn(async move |cx| {
+        if let Ok(0) = answer.await {
+            cx.update(|cx| report(delete(&path, cx), tr("Cannot delete the asset"), cx));
+        }
+    })
+    .detach();
+}
+
+/// Manda l'asset e il suo file di accompagnamento nel Cestino di Windows. Un
+/// errore del Cestino arriva dopo, con un avviso.
+pub fn delete(path: &str, cx: &mut App) -> Result<()> {
+    let source = open(cx)?.join(path);
+    let sidecar = AssetMeta::sidecar_path(&source);
+    // Prima la scheda: il suo testo non deve poter riscrivere il file.
+    crate::panels::asset_document::discard_draft(path);
+    Workspace::global(cx).update(cx, |workspace, cx| workspace.close_asset_document(path, cx));
+    let files: Vec<PathBuf> = [source, sidecar].into_iter().filter(|file| file.exists()).collect();
+    let path = path.to_owned();
+    // Fuori dal thread dell'interfaccia: con un disco occupato il Cestino può
+    // metterci parecchio, e l'editor resterebbe fermo.
+    let recycled = cx.background_executor().spawn(async move { crate::win32::recycle(&files) });
+    cx.spawn(async move |cx| {
+        let recycled = recycled.await;
+        cx.update(|cx| {
+            if recycled.is_ok() {
+                ProjectState::global(cx).update(cx, |state, cx| {
+                    if state.selected.as_deref() == Some(&path) {
+                        state.selected = None;
+                    }
+                    state.import_all(trf("{path} deleted", &[("path", &path)]), cx);
+                });
+            }
+            report(recycled, tr("Cannot delete the asset"), cx);
+        });
+    })
+    .detach();
+    Ok(())
+}
+
+/// Cambia nome a un asset, e il nome in chi lo usa.
+pub fn rename(path: &str, name: &str, cx: &mut App) -> Result<String> {
+    let name = name.trim();
+    let (stem, extension) = split_extension(file_name(path));
+    if name == stem {
+        return Ok(path.to_owned());
+    }
+    check_name(name)?;
+    let content = open(cx)?;
+    let new_path = join(parent_folder(path).unwrap_or_default(), &format!("{name}.{extension}"));
+    let (from, to) = (content.join(path), content.join(&new_path));
+    if to.exists() && !new_path.eq_ignore_ascii_case(path) {
+        bail!("{}", tr("There is already an asset with this name"));
+    }
+    if crate::panels::asset_document::is_dirty(path) {
+        bail!("{}", tr("Save the asset first"));
+    }
+    let users = ProjectState::global(cx).read(cx).current.as_ref().map(|project| users(project, path)).unwrap_or_default();
+    let session = Session::global(cx);
+    let level = session.read(cx).scene_path.clone();
+    let in_level = level.as_ref().is_some_and(|level| users.iter().any(|user| content.join(user) == *level));
+    if in_level && session.read(cx).has_unsaved_changes() {
+        bail!("{}", tr("The open level uses this asset: save the level first"));
+    }
+    if let Some(open) = users.iter().find(|user| crate::panels::asset_document::is_dirty(user)) {
+        bail!("{}", trf("{name} uses this asset: save it first", &[("name", &file_name(open))]));
+    }
+    Workspace::global(cx).update(cx, |workspace, cx| workspace.close_asset_document(path, cx));
+    std::fs::rename(&from, &to)?;
+    let sidecar = AssetMeta::sidecar_path(&from);
+    if sidecar.is_file() {
+        std::fs::rename(&sidecar, AssetMeta::sidecar_path(&to))?;
+    }
+    // Il codice del gioco e i glTF restano com'erano: li cambia chi li ha scritti.
+    let mut left = Vec::new();
+    for user in &users {
+        let file = content.join(user);
+        match std::fs::read_to_string(&file) {
+            Ok(text) if AssetKind::from_path(user).is_some_and(is_text) && mentions(&text, path) => {
+                let text = text.replace(&format!("\"{path}\""), &format!("\"{new_path}\"")).replace(&format!("\"{path}#"), &format!("\"{new_path}#"));
+                std::fs::write(&file, text)?;
+            }
+            _ => left.push(format!("• {user}")),
+        }
+    }
+    if !left.is_empty() {
+        Toast::warning(tr("Some files still use the old name")).text(left.join("\n")).show(cx);
+    }
+    ProjectState::global(cx).update(cx, |state, cx| {
+        state.selected = Some(new_path.clone());
+        state.import_all(trf("{path} renamed", &[("path", &path)]), cx);
+    });
+    session.update(cx, |session, cx| {
+        if level.as_ref() == Some(&from) {
+            session.scene_is_file(to, cx);
+        } else if let Some(level) = level.filter(|_| in_level) {
+            session.load_scene(level, cx);
+        }
+    });
+    Ok(new_path)
+}
+
+/// Porta all'asset nel Content Browser: il pannello davanti, la sua cartella,
+/// l'asset selezionato e messo in evidenza.
+pub fn show_in_content_browser(path: &str, cx: &mut App) {
+    use crate::panels::PanelKind;
+    ProjectState::global(cx).update(cx, |state, cx| state.reveal(path, cx));
+    let workspace = Workspace::global(cx);
+    // A fine evento: il click può venire da una finestra che va aggiornata.
+    cx.defer(move |cx| {
+        workspace.update(cx, |workspace, cx| {
+            // Il documento aperto copre i pannelli della scena.
+            if workspace.active_document().is_some() && workspace.locate(PanelKind::ContentBrowser, cx).is_none_or(|entry| entry.main) {
+                workspace.focus_document(None, cx);
+            }
+            workspace.show_panel_now(PanelKind::ContentBrowser, cx);
+        });
+    });
+}
+
+/// L'asset del Content da cui viene un file caricato dal gioco (una texture
+/// importata ha un altro nome).
+pub fn source_of(path: &str, project: &OpenProject) -> Option<String> {
+    if project.record(path).is_some() {
+        return Some(path.to_owned());
+    }
+    let entry = project.manifest.entries.get(path)?;
+    project.db.get(entry.source).map(|record| record.path.clone())
+}
+
+/// Gli asset usati dall'entità selezionata: prima quelli indicati nei suoi
+/// componenti, poi quelli che il gioco ha caricato per lei.
+pub fn assets_of_selected(cx: &App) -> Vec<String> {
+    let session = Session::global(cx).read(cx);
+    let Some(details) = session.details.as_ref().filter(|details| Some(details.entity) == session.selected) else { return Vec::new() };
+    let Some(project) = &ProjectState::global(cx).read(cx).current else { return Vec::new() };
+    let mut found = Vec::new();
+    for (_, value) in &details.components.values {
+        strings(value, &mut |text| {
+            if project.record(text).is_some() && !found.iter().any(|path| path == text) {
+                found.push(text.to_owned());
+            }
+        });
+    }
+    for path in &details.components.assets {
+        if let Some(source) = source_of(path, project)
+            && !found.contains(&source)
+        {
+            found.push(source);
+        }
+    }
+    found
+}
+
+/// Tutti i testi dentro un valore JSON.
+pub fn strings(value: &serde_json::Value, visit: &mut dyn FnMut(&str)) {
+    match value {
+        serde_json::Value::String(text) => visit(text),
+        serde_json::Value::Array(items) => items.iter().for_each(|item| strings(item, visit)),
+        serde_json::Value::Object(fields) => fields.values().for_each(|item| strings(item, visit)),
+        _ => {}
+    }
+}
+
+/// Un'azione non riuscita si vede: non finisce solo nel log.
+pub fn report<T>(result: Result<T>, title: impl Into<gpui::SharedString>, cx: &mut App) {
+    if let Err(err) = result {
+        Toast::error(title).text(format!("{err:#}")).show(cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extensions() {
+        assert_eq!(split_extension("arena.scn.ron"), ("arena", "scn.ron"));
+        assert_eq!(split_extension("stone.oxmat"), ("stone", "oxmat"));
+        assert_eq!(split_extension("v1.2.png"), ("v1.2", "png"));
+    }
+
+    #[test]
+    fn names() {
+        assert!(check_name("Rock 2").is_ok());
+        assert!(check_name("").is_err());
+        assert!(check_name("a/b").is_err());
+        assert!(check_name("what?").is_err());
+    }
+
+    #[test]
+    fn only_whole_paths_are_mentions() {
+        assert!(mentions(r#"(mesh: "a/rock.glb#Mesh0")"#, "a/rock.glb"));
+        assert!(mentions(r#"(material: "a/rock.oxmat")"#, "a/rock.oxmat"));
+        assert!(!mentions(r#"(material: "a/rock.oxmatinst")"#, "a/rock.oxmat"));
+    }
+
+    #[test]
+    fn new_assets_are_valid() {
+        use oxide_protocol::animation::AnimGraphDef;
+        let def: AnimGraphDef = ron::from_str(&NewAsset::Animation.text(Some("hero.glb"), &["Idle".into(), "Run".into()]).unwrap()).unwrap();
+        assert_eq!(def.validate(), Vec::<String>::new());
+        for what in NewAsset::ALL {
+            assert_eq!(AssetKind::from_path(&format!("x.{}", what.extension())), Some(what.kind()));
+            assert!(!what.text(Some("a.oxmat"), &["Idle".into()]).unwrap().is_empty());
+        }
+    }
+}

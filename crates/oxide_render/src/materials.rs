@@ -262,7 +262,7 @@ fn build_materials(
     for (entity, source, facet) in &entities {
         seen.push(entity);
         if facet {
-            warn_once!("ShaderMaterial su una mesh di Facet: Facet usa solo StandardMaterial, resta il materiale di base");
+            warn_once!("ShaderMaterial on a Facet mesh: Facet only uses StandardMaterial, keeping the base material");
         }
         // Lo shader si carica una volta per percorso; pronto quando l'asset c'è.
         let path = source.shader.trim();

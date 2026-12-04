@@ -5,7 +5,7 @@
 
 import bevy_render::view::View;
 import package::patina::shaders::sdf_scene::{
-    trace_mesh_sdf, MeshSdfHit, trace_global_sdf, shade_global_hit, sample_surface_cache, global_voxel_size,
+    trace_mesh_sdf, MeshSdfHit, trace_global_sdf, shade_global_hit, shade_mesh_hit, global_voxel_size,
     cull_slice, cull_cell, cull_objects,
 };
 @if(HARDWARE_RT)
@@ -16,6 +16,7 @@ struct ReflectionParams {
     counts: vec4<u32>,
     // x: pre-esposizione; y: distanza delle mesh SDF; z: distanza massima; w: roughness massima.
     values: vec4<f32>,
+    // w: radianza massima di un raggio (non pre-esposta).
     sky: vec4<f32>,
 };
 
@@ -138,8 +139,7 @@ fn trace(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     if hardware {
     } else if best.hit {
-        let s = sample_surface_cache(best.object, origin + dir * best.t, best.normal, 0.2);
-        radiance = select(vec3(0.0), s.lighting, s.weight > 0.0);
+        radiance = shade_mesh_hit(best.object, origin + dir * best.t, best.normal).rgb;
         distance = best.t;
     } else {
         let global = trace_global_sdf(origin, dir, max(params.values.y - 0.1, 2.0 * global_voxel_size(0u)), params.values.z);
@@ -151,7 +151,7 @@ fn trace(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     // Limite d'intensità dei raggi (R08-15).
     let peak = max(max(radiance.r, radiance.g), radiance.b);
-    radiance *= min(1.0, 40.0 / max(peak, 1e-6));
+    radiance *= min(1.0, params.sky.w * params.values.x / max(peak, 1e-6));
     textureStore(rays_out, vec2<i32>(id.xy), vec4(radiance, distance));
 }
 

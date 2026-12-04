@@ -170,6 +170,7 @@ impl TabGroupRenderer for OxideTabs {
                     crate::panels::asset_document::DETAILS_NAME => "Details",
                     crate::panels::anim_document::PREVIEW_NAME => "Preview",
                     crate::panels::anim_document::CLIPS_NAME => "Clips",
+                    crate::panels::anim_document::SKELETON_NAME => "Skeleton",
                     crate::panels::anim_document::GRAPH_NAME => "State Machine",
                     crate::material::PANEL_NAME => "Graph",
                     crate::panels::ui_editor::HIERARCHY_NAME => "Hierarchy",
@@ -182,6 +183,7 @@ impl TabGroupRenderer for OxideTabs {
                 crate::panels::asset_document::PREVIEW_NAME => "visualize",
                 crate::panels::asset_document::DETAILS_NAME => "details",
                 crate::panels::anim_document::PREVIEW_NAME => "visualize",
+                crate::panels::anim_document::SKELETON_NAME => "skeleton",
                 crate::panels::anim_document::CLIPS_NAME | crate::panels::anim_document::GRAPH_NAME => "animation",
                 crate::material::PANEL_NAME => "material",
                 crate::panels::ui_editor::HIERARCHY_NAME => "outliner",
@@ -291,8 +293,7 @@ impl TabGroupRenderer for OxideTabs {
                 .label("▾")
                 .ghost()
                 .compact()
-                .dropdown_menu(move |mut menu, window, cx| {
-                    crate::workspace::Workspace::note_popup_opened(window, cx);
+                .dropdown_menu(move |mut menu, _, _| {
                     for (ix, (title, icon)) in titles.iter().enumerate() {
                         let group = group.clone();
                         menu = menu.item(

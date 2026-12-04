@@ -64,8 +64,9 @@ pub mod methods {
     /// Parametri: [`super::PreviewControl`]. Clip, tempo, play/pausa, loop,
     /// parametri, inquadratura.
     pub const PREVIEW_SET: &str = "oxide.animation.preview.set";
-    /// Nessun parametro. Risponde con [`super::PreviewFrame`]: l'ultima
-    /// immagine (JPEG in base64) e lo stato dell'anteprima.
+    /// Nessun parametro. Risponde con [`super::PreviewFrame`]: lo stato
+    /// dell'anteprima e dove leggere l'ultima immagine. Lo studio rende solo
+    /// finché qualcuno chiama questo metodo.
     pub const PREVIEW_FRAME: &str = "oxide.animation.preview.frame";
     /// Nessun parametro. Toglie lo studio dell'anteprima.
     pub const PREVIEW_CLOSE: &str = "oxide.animation.preview.close";
@@ -619,7 +620,7 @@ pub struct ClipInfo {
 pub struct PreviewOpen {
     pub graph: Option<String>,
     pub model: Option<String>,
-    /// Larghezza e altezza dell'immagine (default 640×400).
+    /// Larghezza e altezza dell'immagine in pixel (default 960×600).
     pub size: Option<[u32; 2]>,
 }
 
@@ -642,6 +643,28 @@ pub struct PreviewControl {
     pub in_place: Option<bool>,
     /// Ricomincia (macchina a stati dallo stato iniziale, clip da 0).
     pub restart: bool,
+    /// Nuova dimensione dell'immagine in pixel.
+    pub size: Option<[u32; 2]>,
+    pub show: Option<PreviewShow>,
+    /// L'osso da evidenziare. Stringa vuota: nessuno.
+    pub bone: Option<String>,
+}
+
+/// Che cosa si vede nell'anteprima (menu Show).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct PreviewShow {
+    pub mesh: bool,
+    pub skeleton: bool,
+    pub bone_names: bool,
+    /// Il percorso del root motion della clip.
+    pub root_motion: bool,
+}
+
+impl Default for PreviewShow {
+    fn default() -> Self {
+        Self { mesh: true, skeleton: false, bone_names: false, root_motion: false }
+    }
 }
 
 /// Risposta di [`methods::PREVIEW_FRAME`].
@@ -652,8 +675,11 @@ pub struct PreviewFrame {
     pub frame: u64,
     pub width: u32,
     pub height: u32,
-    /// JPEG in base64 (vuoto finché la prima immagine non è pronta).
-    pub jpeg: String,
+    /// Il blocco con l'immagine BGRA, da leggere con [`crate::shared_image::read`]
+    /// (vuoto finché la prima non è pronta).
+    pub shared: String,
+    pub show: PreviewShow,
+    pub bone: Option<String>,
     pub clip: Option<String>,
     pub playing: bool,
     pub looping: bool,

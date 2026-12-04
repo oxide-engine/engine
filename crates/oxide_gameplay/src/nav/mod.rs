@@ -428,7 +428,7 @@ fn finish_build(mut build: ResMut<NavBuild>, mut current: ResMut<CurrentNavMesh>
         build_ms: mesh.build_ms,
     };
     info!(
-        "nav: navmesh {} pronta in {:.1} ms ({} forme, {}×{} celle, {} superfici calpestabili, {} regioni)",
+        "nav: navmesh {} ready in {:.1} ms ({} shapes, {}×{} cells, {} walkable spans, {} regions)",
         status.generation, status.build_ms, status.shapes, width, depth, status.walkable, status.regions
     );
     current.0 = Arc::new(mesh);

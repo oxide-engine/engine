@@ -24,7 +24,7 @@ pub const BAND_VOXELS: f32 = 4.0;
 /// Indice di indirezione per un brick non salvato.
 pub const NO_BRICK: u32 = u32::MAX;
 /// Versione del formato: cambia la chiave della cache su disco.
-pub const FORMAT_VERSION: u32 = 1;
+pub const FORMAT_VERSION: u32 = 2;
 
 #[derive(Clone, Copy, Debug)]
 pub struct MeshSdfSettings {
@@ -140,7 +140,7 @@ impl MeshSdf {
 }
 
 /// Distanza con segno da un punto alla mesh, limitata a `limit`.
-fn signed_distance(bvh: &TriangleBvh, p: Vec3, limit: f32) -> f32 {
+fn signed_distance(bvh: &TriangleBvh, p: Vec3, limit: f32, voxel: f32) -> f32 {
     let Some(nearest) = bvh.nearest(p, limit) else {
         return limit;
     };
@@ -152,7 +152,45 @@ fn signed_distance(bvh: &TriangleBvh, p: Vec3, limit: f32) -> f32 {
     let normal = bvh.normal_sum_within(p, distance + tolerance);
     let side = dot(to_point, normal);
     let side = if side.abs() < 1e-12 { dot(to_point, bvh.face_normal(nearest.triangle)) } else { side };
-    if side < 0.0 { -distance } else { distance }
+    if side >= 0.0 {
+        return distance;
+    }
+    // Dietro la superficie. Dentro un solido la distanza è negativa; dietro un
+    // foglio aperto (Sponza: una primitiva per materiale, e le mesh divise in
+    // pezzi) non c'è niente. Con il segno della sola faccia più vicina, tutto
+    // lo spazio dietro il foglio diventava un guscio fantasma spesso la banda
+    // (4 voxel): i raggi lo colpivano dove non c'è geometria. Il foglio aperto
+    // diventa invece una lastra spessa un voxel, che i raggi vedono dai due lati.
+    if distance <= 0.5 * voxel || enclosed(bvh, p) {
+        -distance
+    } else {
+        distance - voxel
+    }
+}
+
+/// Il punto è dentro un solido: quasi tutti i raggi che partono da lì
+/// colpiscono per primo il retro di una faccia.
+fn enclosed(bvh: &TriangleBvh, p: Vec3) -> bool {
+    const RAYS: u32 = 12;
+    const ESCAPES: u32 = 3;
+    let mut escapes = 0;
+    for i in 0..RAYS {
+        // Spirale di Fibonacci: direzioni uniformi sulla sfera.
+        let z = 1.0 - (2 * i + 1) as f32 / RAYS as f32;
+        let r = (1.0 - z * z).sqrt();
+        let phi = i as f32 * 2.399_963_2;
+        let dir = [r * phi.cos(), r * phi.sin(), z];
+        let back = bvh
+            .ray_closest(p, dir, 0.0, f32::MAX, u32::MAX)
+            .is_some_and(|hit| dot(dir, bvh.face_normal(hit.triangle)) > 0.0);
+        if !back {
+            escapes += 1;
+            if escapes > ESCAPES {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 /// Calcola il distance field di una mesh indicizzata a triangoli.
@@ -199,7 +237,7 @@ pub fn bake(positions: &[Vec3], indices: &[u32], settings: &MeshSdfSettings) -> 
                 for y in 0..BRICK_SIZE {
                     for x in 0..BRICK_SIZE {
                         let p = add(origin, scale([x as f32, y as f32, z as f32], voxel));
-                        let d = signed_distance(&bvh, p, band * 1.01);
+                        let d = signed_distance(&bvh, p, band * 1.01, voxel);
                         let encoded = MeshSdf::encode(d, band);
                         any_in_band |= encoded < 255;
                         data[(z * 64 + y * 8 + x) as usize] = encoded;
@@ -361,6 +399,42 @@ mod tests {
         }
         // Lontano dalla superficie (dentro o fuori) si legge la banda: niente brick.
         assert!(sdf.brick_count() < sdf.indirection.len());
+    }
+
+    #[test]
+    fn open_sheets_have_no_phantom_shell_behind_them() {
+        // Un foglio orizzontale che guarda in su, come il pavimento di un pezzo.
+        let p = vec![[-2.0, 0.0, -2.0], [2.0, 0.0, -2.0], [2.0, 0.0, 2.0], [-2.0, 0.0, 2.0]];
+        let sdf = bake(&p, &[0, 2, 1, 0, 3, 2], &MeshSdfSettings::default()).unwrap();
+        let v = sdf.voxel_size;
+        // Davanti la distanza è quella vera.
+        assert!((sdf.sample([0.1, 2.0 * v, 0.1]) - 2.0 * v).abs() < 0.6 * v);
+        // Dietro, oltre la lastra di un voxel, si è fuori: niente guscio.
+        assert!(sdf.sample([0.1, -2.5 * v, 0.1]) > 0.9 * v, "{}", sdf.sample([0.1, -2.5 * v, 0.1]));
+        // Dentro la lastra la distanza sta sotto la soglia del trace (un quarto di
+        // voxel), comunque cada la griglia: un raggio la vede dai due lati.
+        for offset in 0..10 {
+            let lift = offset as f32 * 0.1 * v;
+            let shifted: Vec<Vec3> = p.iter().map(|q| [q[0], q[1] + lift, q[2]]).collect();
+            let sdf = bake(&shifted, &[0, 2, 1, 0, 3, 2], &MeshSdfSettings::default()).unwrap();
+            let lowest = (0..20).map(|k| sdf.sample([0.1, lift - 0.05 * k as f32 * v, 0.1])).fold(f32::MAX, f32::min);
+            assert!(lowest < 0.25 * v, "griglia spostata di {lift}: {lowest}");
+        }
+    }
+
+    #[test]
+    fn solids_open_at_the_cuts_stay_solid_inside() {
+        // Una colonna quadrata tagliata sopra e sotto (solo le facce laterali).
+        let (h, w) = (2.0, 0.4);
+        let p = vec![
+            [-w, -h, -w], [w, -h, -w], [w, h, -w], [-w, h, -w],
+            [-w, -h, w], [w, -h, w], [w, h, w], [-w, h, w],
+        ];
+        let i = vec![0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6, 5];
+        let sdf = bake(&p, &i, &MeshSdfSettings::default()).unwrap();
+        let v = sdf.voxel_size;
+        assert!(sdf.sample([w - 2.0 * v, 0.0, 0.0]) < -1.0 * v, "{}", sdf.sample([w - 2.0 * v, 0.0, 0.0]));
+        assert!(sdf.sample([w + 2.0 * v, 0.0, 0.0]) > 1.0 * v);
     }
 
     #[test]

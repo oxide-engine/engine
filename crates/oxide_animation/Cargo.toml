@@ -19,8 +19,4 @@ serde.workspace = true
 serde_json.workspace = true
 # Stessa versione del runtime (scene, mixer, effetti).
 ron = "0.12"
-# Anteprima dell'Asset Editor: JPEG dell'immagine resa dal gioco. Stessa
-# versione che Bevy usa per le immagini.
-image = { version = "0.25", default-features = false, features = ["jpeg"] }
-base64 = "0.22"
 smallvec = "1"

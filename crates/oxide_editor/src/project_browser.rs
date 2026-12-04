@@ -11,10 +11,11 @@ use crate::i18n::{tr, trf};
 use crate::settings::{self, RecentProject, Settings};
 use crate::ui;
 use crate::workspace::titlebar;
+use crate::workspace::unsaved::{Leaving, confirm_leaving};
 use anyhow::{Context as _, Result, bail};
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, Global, IntoElement, PathPromptOptions, Render,
-    SharedString, Subscription, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, div, prelude::*,
+    SharedString, Subscription, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions, div, prelude::*,
     px, rgb, size,
 };
 use gpui_component::Root;
@@ -28,6 +29,11 @@ impl Global for OpenBrowser {}
 
 /// Apre (o porta in primo piano) il Project Browser.
 pub fn open(cx: &mut App) {
+    open_with(None, cx);
+}
+
+/// Come [`open`], con l'errore del progetto che non si è aperto.
+pub fn open_with(error: Option<String>, cx: &mut App) {
     if let Some(handle) = cx.try_global::<OpenBrowser>().map(|open| open.0)
         && handle.update(cx, |_, window, _| window.activate_window()).is_ok()
     {
@@ -50,12 +56,12 @@ pub fn open(cx: &mut App) {
             }
             true
         });
-        let view = cx.new(|_| ProjectBrowser { name: None, location: None, error: None, busy: None });
+        let view = cx.new(|_| ProjectBrowser { name: None, location: None, error, busy: None });
         cx.new(|cx| Root::new(view, window, cx))
     });
     match opened {
         Ok(handle) => cx.set_global(OpenBrowser(handle)),
-        Err(err) => eprintln!("impossibile aprire il Project Browser: {err}"),
+        Err(err) => eprintln!("cannot open the Project Browser: {err}"),
     }
 }
 
@@ -105,6 +111,15 @@ pub fn create_project(location: &Path, name: &str) -> Result<PathBuf> {
     Ok(project.root)
 }
 
+fn enter(path: &Path, browser: &WeakEntity<ProjectBrowser>, cx: &mut App) {
+    if let Err(err) = crate::enter_project(path, None, cx) {
+        let _ = browser.update(cx, |this, cx| {
+            this.error = Some(format!("{err:#}"));
+            cx.notify();
+        });
+    }
+}
+
 struct ProjectBrowser {
     name: Option<(Entity<InputState>, Subscription)>,
     location: Option<(Entity<InputState>, Subscription)>,
@@ -150,6 +165,16 @@ impl ProjectBrowser {
         if self.busy.is_some() {
             return;
         }
+        // Prima si chiede delle modifiche del progetto aperto: con Cancel non
+        // resta un progetto nuovo a metà.
+        let this = cx.weak_entity();
+        let create = move |cx: &mut App| {
+            let _ = this.update(cx, |this, cx| this.create_now(cx));
+        };
+        confirm_leaving(Leaving::Project, create, cx);
+    }
+
+    fn create_now(&mut self, cx: &mut Context<Self>) {
         let (name, location) = self.values(cx);
         self.error = None;
         self.busy = Some(trf("Creating {name}…", &[("name", &name)]));
@@ -160,9 +185,8 @@ impl ProjectBrowser {
                 this.busy = None;
                 match created {
                     Ok(root) => {
-                        if let Err(err) = crate::enter_project(&root, None, cx) {
-                            this.error = Some(format!("{err:#}"));
-                        }
+                        let this = cx.weak_entity();
+                        cx.defer(move |cx| enter(&root, &this, cx));
                     }
                     Err(err) => this.error = Some(format!("{err:#}")),
                 }
@@ -170,6 +194,13 @@ impl ProjectBrowser {
             });
         })
         .detach();
+    }
+
+    /// Passa al progetto, chiedendo prima delle modifiche non salvate di
+    /// quello aperto.
+    fn enter(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        confirm_leaving(Leaving::Project, move |cx| enter(&path, &this, cx), cx);
     }
 
     fn open_from_disk(&mut self, cx: &mut Context<Self>) {
@@ -196,10 +227,8 @@ impl ProjectBrowser {
                     }
                     Err(_) => None,
                 };
-                if let Some(path) = path
-                    && let Err(err) = crate::enter_project(&path, None, cx)
-                {
-                    this.error = Some(format!("{err:#}"));
+                if let Some(path) = path {
+                    this.enter(path, cx);
                 }
                 cx.notify();
             });
@@ -211,7 +240,7 @@ impl ProjectBrowser {
         let mut list = div().id("recent-projects").flex_1().min_h(px(0.)).overflow_y_scroll().flex().flex_col().gap_1().p_2();
         if recent.is_empty() {
             list = list.child(
-                div().p_4().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("No recent projects. Create one or open an oxide.toml.")),
+                div().p_4().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("No recent projects. Create a new one, or open one from disk.")),
             );
         }
         for (index, project) in recent.iter().enumerate() {
@@ -255,22 +284,19 @@ impl ProjectBrowser {
                             .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(if exists {
                                 trf("Last opened {when}", &[("when", &ago(project.opened))])
                             } else {
-                                tr("Missing: oxide.toml not found").to_string()
+                                tr("Missing: the project folder was moved or deleted").to_string()
                             })),
                     )
-                    .when(!exists, |row| {
-                        row.child(ui::tool_button(("recent-forget", index), tr("Remove"), false, move |_, _, cx| {
-                            settings::forget_project(&forget, cx);
-                        }))
-                    })
+                    .child(ui::tool_button(("recent-forget", index), tr("Remove from list"), false, move |_, _, cx| {
+                        // Senza, il click aprirebbe anche il progetto della riga.
+                        cx.stop_propagation();
+                        settings::forget_project(&forget, cx);
+                    }))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if !exists {
                             return;
                         }
-                        if let Err(err) = crate::enter_project(&path, None, cx) {
-                            this.error = Some(format!("{err:#}"));
-                            cx.notify();
-                        }
+                        this.enter(path.clone(), cx);
                     })),
             );
         }
@@ -370,7 +396,7 @@ impl Render for ProjectBrowser {
                                     .px_3()
                                     .text_xs()
                                     .text_color(rgb(ui::TEXT_DIM))
-                                    .child(tr("A Rust game crate from the template, with oxide.toml and a Content folder.")),
+                                    .child(tr("A small level to start from, with a character, sounds and menus you can change.")),
                             )
                             .child(div().px_3().text_sm().child(tr("Name")))
                             .child(div().px_3().child(Input::new(&name_input).small()))

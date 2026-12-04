@@ -56,7 +56,7 @@ impl Thumbnails {
                 }
             });
             if let Err(err) = spawned {
-                eprintln!("impossibile avviare il thread delle miniature: {err}");
+                eprintln!("cannot start the thumbnail thread: {err}");
             }
         }
         Self {
@@ -118,7 +118,7 @@ impl Thumbnails {
                     self.generated += 1;
                 }
                 Err(err) => {
-                    eprintln!("miniatura non generata: {err}");
+                    eprintln!("thumbnail not generated: {err}");
                     self.failed.insert(key);
                 }
             }

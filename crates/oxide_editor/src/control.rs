@@ -196,6 +196,9 @@ fn run(method: &str, params: Value, jobs: &Sender<Job>) -> Result<Value> {
 fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
     // Stato, catture, uscita, progetti e Content Browser: anche senza le
     // finestre dell'editor (Project Browser aperto).
+    if let Some(result) = crate::toasts::control(method, &params, cx) {
+        return result.map(Step::Done);
+    }
     if let Some(step) = crate::control_assets::dispatch(method, &params, cx) {
         return step;
     }
@@ -424,7 +427,7 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
             done(json!({ "gizmo_mode": gizmo_name(mode) }))
         }
         methods::RESTART_GAME => {
-            session.update(cx, |session, cx| session.restart(cx));
+            session.update(cx, |session, cx| session.compile(cx));
             done(json!("restarting"))
         }
         methods::BRP => {
@@ -445,9 +448,10 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                 work: Box::new(move || Ok(serde_json::to_value(client.save_scene(&text)?)?)),
                 after: Some(Box::new(move |value: &Value, cx: &mut App| {
                     Session::global(cx).update(cx, |session, cx| {
-                        session.log.editor(Level::Info, format!("Scene saved to {} ({value})", path.display()));
-                        session.scene_path = Some(path);
+                        session.log.editor(Level::Info, format!("Scene saved to {} ({} entities)", path.display(), value["entities"]));
+                        session.scene_is_file(path, cx);
                         session.mark_saved();
+                        session.forget_saved_copy(cx);
                         cx.notify();
                     });
                 })),
@@ -461,10 +465,11 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                 work: Box::new(move || Ok(serde_json::to_value(client.load_scene(&text)?)?)),
                 after: Some(Box::new(move |value: &Value, cx: &mut App| {
                     Session::global(cx).update(cx, |session, cx| {
-                        session.log.editor(Level::Info, format!("Scene loaded from {} ({value})", path.display()));
-                        session.scene_path = Some(path);
+                        session.log.editor(Level::Info, format!("Scene loaded from {} ({} entities)", path.display(), value["entities"]));
+                        session.scene_is_file(path, cx);
                         session.undo.clear();
                         session.mark_saved();
+                        session.scene_touched();
                         session.selected = None;
                         session.details = None;
                         session.refresh_entities(cx);
@@ -481,10 +486,14 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                 Some(name) => parse_level(name)?,
                 None => Level::Trace,
             };
-            let s = session.read(cx);
-            let total = s.log.len();
+            let packaging = crate::packaging::Packaging::global(cx);
+            let log = match params.get("log").and_then(Value::as_str) {
+                Some("package") => &packaging.read(cx).log,
+                _ => &session.read(cx).log,
+            };
+            let total = log.len();
             let lines: Vec<Value> = (since.min(total)..total)
-                .filter_map(|index| s.log.get(index).map(|entry| (index, entry)))
+                .filter_map(|index| log.get(index).map(|entry| (index, entry)))
                 .filter(|(_, entry)| entry.level >= min_level)
                 .take(limit)
                 .map(|(index, entry)| log_json(index, entry))
@@ -502,6 +511,11 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
         methods::PLAY_STOP => {
             session.update(cx, |session, cx| session.stop(cx));
             done(json!("stopping"))
+        }
+        methods::PLAY_EJECT | methods::PLAY_POSSESS => {
+            let view = oxide_protocol::editing::PlayView { ejected: Some(method == methods::PLAY_EJECT), mouse_released: None };
+            let client = client(cx)?;
+            Ok(Step::Offload { work: Box::new(move || Ok(serde_json::to_value(client.play_view(view)?)?)), after: None })
         }
         methods::ENTITY_CREATE => {
             let kind = EntityKind::from_key(str_param(&params, "kind")?)
@@ -606,6 +620,65 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
             done(json!({ "mode": mode.name() }))
         }
         methods::VIEWPORT_VIEW_MODES => done(serde_json::to_value(&session.read(cx).view_modes)?),
+        methods::PROJECT_PACKAGE => {
+            use crate::packaging::{Configuration, Packaging, default_request};
+            let mut request = default_request(cx).context("no project is open")?;
+            if let Some(path) = params.get("path").and_then(Value::as_str) {
+                request.out_dir = path.into();
+            }
+            if let Some(name) = params.get("configuration").and_then(Value::as_str) {
+                request.configuration =
+                    Configuration::ALL.into_iter().find(|item| item.key() == name).context("`configuration`: shipping or development")?;
+            }
+            if let Some(zip) = params.get("zip") {
+                request.zip = zip.as_bool().context("`zip` must be true or false")?;
+            }
+            let packaging = Packaging::global(cx);
+            packaging.update(cx, |packaging, cx| packaging.start(request, cx))?;
+            done(packaging.read(cx).to_json())
+        }
+        methods::PROJECT_PACKAGE_CANCEL => {
+            let packaging = crate::packaging::Packaging::global(cx);
+            let canceled = packaging.update(cx, |packaging, cx| packaging.cancel(cx));
+            done(json!({ "canceled": canceled }))
+        }
+        methods::PROJECT_PACKAGE_STATUS => {
+            let packaging = crate::packaging::Packaging::global(cx);
+            done(packaging.read(cx).to_json())
+        }
+        methods::VIEWPORT_CAMERA_SPEED => {
+            if let Some(speed) = params.get("speed") {
+                let speed = speed.as_f64().context("`speed` must be a number (meters per second)")?;
+                session.update(cx, |session, cx| session.set_camera_speed(speed as f32, cx));
+            }
+            done(json!({ "speed": session.read(cx).camera_speed }))
+        }
+        methods::VIEWPORT_QUALITY => {
+            let mut quality = serde_json::to_value(crate::settings::Settings::global(cx).view_quality)?;
+            let fields = params.as_object().filter(|fields| !fields.is_empty());
+            if let (Some(fields), Some(current)) = (fields, quality.as_object_mut()) {
+                for (key, value) in fields {
+                    *current.get_mut(key).with_context(|| format!("unknown setting `{key}`"))? = value.clone();
+                }
+                let wanted: oxide_protocol::editing::ViewQuality = serde_json::from_value(quality.clone())?;
+                if wanted != wanted.sanitized() {
+                    bail!("`resolution`: 50, 75 or 100");
+                }
+                session.update(cx, |session, cx| session.set_view_quality(wanted, cx));
+            }
+            done(quality)
+        }
+        methods::VIEWPORT_SHOW => {
+            for item in crate::session::ShowItem::ALL {
+                if let Some(value) = params.get(item.key()) {
+                    let visible = value.as_bool().with_context(|| format!("`{}` must be true or false", item.key()))?;
+                    client(cx)?;
+                    session.update(cx, |session, cx| session.set_show(item, visible, cx));
+                }
+            }
+            let state = session.read(cx);
+            done(Value::Object(crate::session::ShowItem::ALL.into_iter().map(|item| (item.key().to_owned(), json!(state.shows(item)))).collect()))
+        }
         methods::VIEWPORT_STATS => {
             let client = client(cx)?;
             Ok(Step::Offload {
@@ -735,12 +808,7 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                         // Il gioco applica il comando al frame dopo.
                         std::thread::sleep(Duration::from_millis(80));
                     }
-                    let mut frame = client.call(animation::methods::PREVIEW_FRAME, None)?;
-                    if let Some(object) = frame.as_object_mut() {
-                        let bytes = object.remove("jpeg").and_then(|j| j.as_str().map(str::len)).unwrap_or(0);
-                        object.insert("jpeg_base64_bytes".into(), json!(bytes));
-                    }
-                    Ok(frame)
+                    client.call(animation::methods::PREVIEW_FRAME, None)
                 }),
                 after: None,
             })
@@ -772,7 +840,7 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                 if crate::settings::Settings::global(cx).game_build != config {
                     crate::settings::update(cx, |settings| settings.game_build = config);
                     if Session::wanted_build_config(cx).1 == "preferences" {
-                        Session::global(cx).update(cx, |session, cx| session.restart(cx));
+                        Session::global(cx).update(cx, |session, cx| session.compile(cx));
                     }
                 }
             }
@@ -918,6 +986,7 @@ pub(crate) fn short_status(cx: &App) -> Value {
         },
         "paused": s.paused,
         "playing": s.playing,
+        "ejected": s.ejected,
         "gizmo_mode": gizmo_name(s.gizmo_mode),
         "scene_path": s.scene_path,
         "selected": s.selected,
@@ -1189,7 +1258,7 @@ fn log_json(index: usize, entry: &LogEntry) -> Value {
     json!({
         "index": index,
         "level": format!("{:?}", entry.level).to_lowercase(),
-        "source": match entry.source { Source::Game => "game", Source::Editor => "editor" },
+        "source": match entry.source { Source::Game => "game", Source::Editor => "editor", Source::Divider => "divider" },
         "text": entry.text,
     })
 }

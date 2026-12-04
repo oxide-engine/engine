@@ -78,6 +78,7 @@ impl VisualizeDummies {
         Self { cull, texture, buffer: probes, volume }
     }
 }
+use crate::settings::RenderInternal;
 use crate::visualize::{ActiveVisualization, VisualizationRegistry};
 
 const GROUP_GBUFFER: &str = "Patina / G-Buffer";
@@ -327,7 +328,7 @@ fn prepare_pipelines(
     mut pipelines: ResMut<SpecializedRenderPipelines<VisualizePipeline>>,
     pipeline: Option<Res<VisualizePipeline>>,
     active: Res<ActiveVisualization>,
-    views: Query<(Entity, &ViewTarget, Has<Patina>), (With<DeferredPrepass>, Without<CardCaptureCamera>)>,
+    views: Query<(Entity, &ViewTarget, Has<Patina>), (With<DeferredPrepass>, Without<CardCaptureCamera>, Without<RenderInternal>)>,
 ) {
     let Some(pipeline) = pipeline else { return };
     for (entity, target, patina) in &views {

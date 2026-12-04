@@ -5,9 +5,10 @@
 //! ricompilano lo shader.
 
 use super::fields::{self, FieldEdit, FieldHost, Fields, NumberOptions};
+use super::picker::{ColorPicker, PickerEvent};
 use super::preview::{self, Preview, PreviewHost, PreviewSource};
 use crate::actions;
-use crate::i18n::{tr, tr_dyn, trf};
+use crate::i18n::{tr, trf};
 use crate::project::ProjectState;
 use crate::session::Session;
 use crate::ui;
@@ -72,8 +73,10 @@ pub struct InstanceEditor {
     undo: Vec<MaterialInstance>,
     redo: Vec<MaterialInstance>,
     fields: Fields<Target>,
-    preview: Preview,
+    pub(crate) preview: Preview,
     orbit: Option<gpui::Point<gpui::Pixels>>,
+    /// Il color picker aperto e dove sta nella finestra.
+    picker: Option<(gpui::Entity<ColorPicker>, gpui::Point<gpui::Pixels>, gpui::Subscription)>,
     live_sent: Option<MaterialInstance>,
     live_pending: bool,
     toast: Option<(SharedString, bool, Instant)>,
@@ -102,6 +105,7 @@ impl InstanceEditor {
             fields: Fields::default(),
             preview: Preview::default(),
             orbit: None,
+            picker: None,
             live_sent: None,
             live_pending: false,
             toast: None,
@@ -218,7 +222,6 @@ impl InstanceEditor {
         let request = protocol::SetLive { path: self.path.clone(), graph: None, instance: Some(wanted.to_ron()) };
         self.live_pending = true;
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(60)).await;
             let result = cx
                 .background_executor()
                 .spawn(async move { client.call(protocol::methods::SET_LIVE, Some(serde_json::to_value(&request)?)).map(|_| ()) })
@@ -273,6 +276,7 @@ impl InstanceEditor {
             }
         }
         groups.sort();
+        let mut has_static = false;
         let mut body = div().flex().flex_col();
         for group in groups {
             body = body.child(
@@ -310,7 +314,7 @@ impl InstanceEditor {
                 let editor: AnyElement = if !overridden {
                     div().flex_1().text_xs().text_color(rgb(0x6f6f6f)).child(super::editor::short_value(&value)).into_any_element()
                 } else {
-                    let options = NumberOptions { min: parameter.min.map(f64::from), max: parameter.max.map(f64::from), step: None };
+                    let options = NumberOptions { min: parameter.min.map(f64::from), max: parameter.max.map(f64::from), ..Default::default() };
                     let target_name = name.clone();
                     let key = format!("override|{name}");
                     match fields::value_numbers(self, &key, &value, options, move |index| Target::Override { name: target_name.clone(), index }, window, cx) {
@@ -327,12 +331,14 @@ impl InstanceEditor {
                                 .into_any_element()
                             }
                             Value::Texture(path) | Value::Text(path) => {
-                                fields::text_field(self, &key, path, "textures/name.png", Target::Override { name: name.clone(), index: 0 }, window, cx)
+                                let kinds = vec![oxide_project::AssetKind::Texture, oxide_project::AssetKind::HdrTexture];
+                                fields::asset_field(&key, path, kinds, Target::Override { name: name.clone(), index: 0 }, cx)
                             }
                             _ => div().into_any_element(),
                         },
                     }
                 };
+                has_static |= parameter.is_static;
                 let label = if parameter.is_static { format!("{name} ⚑") } else { name.clone() };
                 body = body.child(
                     div()
@@ -347,7 +353,11 @@ impl InstanceEditor {
                 );
             }
         }
-        body.child(div().p_3().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("Tick a parameter to override it. ⚑ static switch: changing it gives this instance its own shader.")))
+        body.child(div().p_3().text_xs().text_color(rgb(ui::TEXT_DIM)).child(if has_static {
+            tr("Tick a parameter to override it. Changing one marked ⚑ recompiles the material for this instance.")
+        } else {
+            tr("Tick a parameter to override it.")
+        }))
             .into_any_element()
     }
 }
@@ -361,6 +371,30 @@ impl FieldHost for InstanceEditor {
 
     fn begin_scrub(&mut self, _: &Target, _: &mut Context<Self>) {
         self.checkpoint();
+    }
+
+    fn open_color(&mut self, target: &Target, value: &Value, at: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(rgba), Target::Override { name, .. }) = (fields::as_rgba(value), target.clone()) else { return };
+        let picker = cx.new(|cx| ColorPicker::new(rgba, !matches!(value, Value::Vec3(_)), cx));
+        picker.read(cx).focus_handle(cx).focus(window, cx);
+        let like = value.clone();
+        let subscription = cx.subscribe(&picker, move |this, _, event: &PickerEvent, cx| {
+            match event {
+                PickerEvent::Begin => this.checkpoint(),
+                PickerEvent::Change(rgba) => {
+                    this.instance.overrides.insert(name.clone(), fields::with_rgba(&like, *rgba));
+                }
+                // Un trascinamento tornato al punto di partenza non lascia un passo di annulla.
+                PickerEvent::End if this.undo.last() == Some(&this.instance) => {
+                    this.undo.pop();
+                }
+                PickerEvent::End => {}
+                PickerEvent::Close => this.picker = None,
+            }
+            cx.notify();
+        });
+        self.picker = Some((picker, at, subscription));
+        cx.notify();
     }
 
     fn apply_field(&mut self, target: &Target, edit: FieldEdit, live: bool, _: &mut Window, cx: &mut Context<Self>) {
@@ -427,54 +461,15 @@ impl Render for InstanceEditor {
         let dirty = self.is_dirty();
         let toast = self.toast.as_ref().filter(|(_, _, at)| at.elapsed() < Duration::from_secs(5)).map(|(text, error, _)| (text.clone(), *error));
         let parent = self.instance.parent.clone();
-        let parent_field = fields::text_field(self, "parent", &parent, "materials/name.oxmat", Target::Parent, window, cx);
-        // I materiali del progetto, per scegliere il genitore con un click.
-        let candidates: Vec<String> = {
-            let state = ProjectState::global(cx).read(cx);
-            state.current.as_ref().map_or_else(Vec::new, |open| {
-                open.db
-                    .assets
-                    .values()
-                    .filter(|record| matches!(record.kind, oxide_project::AssetKind::Material | oxide_project::AssetKind::MaterialInstance))
-                    .filter(|record| record.path != self.path && record.path != parent)
-                    .map(|record| record.path.clone())
-                    .collect()
-            })
-        };
-        let mut parents = div().flex().flex_wrap().gap_1().px_3().pb_2();
-        for (index, path) in candidates.into_iter().take(12).enumerate() {
-            let label = crate::project::file_name(&path).to_owned();
-            parents = parents.child(ui::tool_button(
-                ("inst-parent", index),
-                label,
-                false,
-                cx.listener(move |this, _, window, cx| this.apply_field(&Target::Parent, FieldEdit::Text(path.clone()), false, window, cx)),
-            ));
-        }
+        let kinds = vec![oxide_project::AssetKind::Material, oxide_project::AssetKind::MaterialInstance];
+        let parent_field = fields::asset_field("parent", &parent, kinds, Target::Parent, cx);
         let rows = self.parameter_rows(window, cx);
         let side = 300.;
-        let picture: AnyElement = match (&self.preview.image, self.preview.connected) {
-            (Some(image), _) => gpui::img(gpui::ImageSource::Render(image.clone())).size(px(side)).into_any_element(),
-            (None, false) => div().p_4().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("The preview is rendered by the game: start it to see the material.")).into_any_element(),
-            (None, true) => div().p_4().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("Rendering…")).into_any_element(),
-        };
-        let mut meshes = div().flex().gap_1();
-        for (key, label) in preview::MESHES {
-            meshes = meshes.child(ui::tool_button(
-                SharedString::from(format!("inst-mesh-{key}")),
-                tr_dyn(label),
-                self.preview.mesh == key,
-                cx.listener(move |this, _, _, cx| {
-                    this.preview.set_mesh(key);
-                    cx.notify();
-                }),
-            ));
-        }
+        let picture = preview::picture(&self.preview, side);
+        let controls = preview::controls(self, cx);
         let game_error = self.preview.status.as_ref().filter(|status| status.state == protocol::MaterialState::Failed).and_then(|status| status.error.clone());
         let problem = self.inherited.error.clone().or(game_error);
         let chain = (self.inherited.chain.len() > 1).then(|| self.inherited.chain[1..].join("  →  "));
-        let orbiting = self.orbit.is_some();
-        let scrubbing = self.fields.scrubbing();
 
         let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
         div()
@@ -575,7 +570,7 @@ impl Render for InstanceEditor {
                                         cx.notify();
                                     })),
                             )
-                            .child(meshes),
+                            .child(controls),
                     )
                     .child(
                         div()
@@ -585,13 +580,13 @@ impl Render for InstanceEditor {
                             .overflow_y_scroll()
                             .child(div().px_3().py_1().bg(rgb(0x2a2a2a)).border_b_1().border_color(rgb(ui::BORDER)).text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("Parent")))
                             .child(Self::row(tr("Parent Material"), parent_field))
-                            .child(parents)
                             .children(chain.map(|chain| div().px_3().pb_2().text_xs().text_color(rgb(ui::TEXT_DIM)).child(trf("Inherits from: {chain}", &[("chain", &chain)]))))
                             .children(problem.map(|error| div().mx_3().mb_2().px_2().py_1().rounded(px(3.)).bg(ui::with_alpha(ui::ERROR, 0.15)).text_xs().text_color(rgb(ui::ERROR)).child(error)))
                             .child(rows),
                     ),
             )
-            .when(orbiting, |root| {
+            .children(self.picker.as_ref().map(|(picker, at, _)| super::editor::picker_overlay(picker.clone(), *at)))
+            .map(|root| {
                 let editor = cx.entity().downgrade();
                 root.child(
                     canvas(
@@ -601,7 +596,8 @@ impl Render for InstanceEditor {
                             window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
                                 if phase == gpui::DispatchPhase::Capture {
                                     let _ = moved.update(cx, |this, cx| {
-                                        if let Some(last) = this.orbit.replace(event.position) {
+                                        if let Some(last) = this.orbit {
+                                            this.orbit = Some(event.position);
                                             this.preview.orbit(f32::from(event.position.x - last.x), f32::from(event.position.y - last.y));
                                             cx.notify();
                                         }
@@ -612,8 +608,9 @@ impl Render for InstanceEditor {
                             window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
                                 if phase == gpui::DispatchPhase::Capture {
                                     let _ = released.update(cx, |this, cx| {
-                                        this.orbit = None;
-                                        cx.notify();
+                                        if this.orbit.take().is_some() {
+                                            cx.notify();
+                                        }
                                     });
                                 }
                             });
@@ -623,7 +620,7 @@ impl Render for InstanceEditor {
                     .size_0(),
                 )
             })
-            .when(scrubbing, |root| root.child(fields::scrub_listeners(cx)))
+            .child(fields::scrub_listeners(cx))
     }
 }
 

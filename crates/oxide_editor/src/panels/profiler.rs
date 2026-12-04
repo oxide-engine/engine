@@ -114,11 +114,11 @@ impl ProfilerPanel {
                         if this.snapshot.is_some() {
                             this.stale = true;
                         } else if message.contains("not found") || message.contains("Method") {
-                            this.error = Some(tr("This game was built without the profiler: rebuild it (Restart) to profile it").to_string());
+                            this.error = Some(tr("The project was compiled without the profiler: press Compile to use it").to_string());
                         } else if message.contains("profiler is off") {
-                            this.error = Some(tr("The profiler is off in this game").to_string());
+                            this.error = Some(tr("The profiler is off in this project").to_string());
                         } else {
-                            this.error = Some(tr("Waiting for the game… (retrying)").to_string());
+                            this.error = Some(tr("Loading…").to_string());
                         }
                     }
                 }
@@ -384,7 +384,7 @@ impl Render for ProfilerPanel {
 
         let mut body = div().id("profiler-body").flex().flex_col().flex_1().min_h(px(0.)).overflow_y_scroll().pb_3();
         if !connected {
-            body = body.child(div().p_3().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("The game is not connected.")));
+            body = body.child(div().p_3().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("Loading level…")));
         } else if let Some(error) = self.error.clone().filter(|_| snapshot.is_none()) {
             body = body.child(div().p_3().text_sm().text_color(rgb(ui::TEXT_DIM)).child(error));
         } else if let Some(s) = snapshot {

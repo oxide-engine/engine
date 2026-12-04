@@ -12,6 +12,7 @@ struct VolumeParams {
     values: vec4<f32>,
     // Distribuzione in Z: S, O, Z, 0.
     distribution: vec4<f32>,
+    // w: radianza massima di un raggio (non pre-esposta).
     sky: vec4<f32>,
 };
 

@@ -113,7 +113,7 @@ fn stomp_guards(
             }
         }
         player.invulnerable_secs = player.invulnerable_secs.max(0.6);
-        info!("guardia colpita: salute {}/{}", health.current, health.max);
+        info!("guard hit: health {}/{}", health.current, health.max);
     }
 }
 
