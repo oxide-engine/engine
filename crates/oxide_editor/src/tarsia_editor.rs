@@ -20,8 +20,9 @@ use gpui_component::input::{
 use gpui_component::scroll::ScrollableElement as _;
 use lsp_types::{
     CodeAction, CodeActionKind, CompletionContext, CompletionItem as LspCompletionItem,
-    CompletionItemKind, CompletionResponse, Documentation, Hover, HoverContents, LocationLink,
-    MarkupContent, MarkupKind, ShowDocumentParams, TextEdit as LspTextEdit, Uri, WorkspaceEdit,
+    CompletionItemKind, CompletionResponse, CompletionTextEdit, Documentation, Hover,
+    HoverContents, LocationLink, MarkupContent, MarkupKind, ShowDocumentParams,
+    TextEdit as LspTextEdit, Uri, WorkspaceEdit,
 };
 use oxide_tarsia::checker::ReferenceTarget;
 use oxide_tarsia::diagnostic::{Diagnostic as TarsiaDiagnostic, Severity};
@@ -240,9 +241,21 @@ impl CompletionProvider for TarsiaCompletionProvider {
         let src = text.to_string();
         let schema = build_world_schema(cx);
         let analysis = IdeAnalysis::analyze(FileId(0), &src, &schema);
-        let items = analysis
+        let clamped_off = offset.min(src.len());
+        let word_start = src[..clamped_off]
+            .rfind(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .map(|i| i + 1)
+            .unwrap_or(0);
+        let prefix = &src[word_start..clamped_off];
+        let replace_range = span_to_lsp_range(
+            &analysis.lines,
+            Span::new(FileId(0), word_start as u32, clamped_off as u32),
+        );
+
+        let mut items: Vec<LspCompletionItem> = analysis
             .completions_at(offset as u32)
             .into_iter()
+            .filter(|c| prefix.is_empty() || c.label.to_ascii_lowercase().contains(&prefix.to_ascii_lowercase()))
             .map(|c| {
                 let kind = match c.kind {
                     CompletionKind::Keyword => CompletionItemKind::KEYWORD,
@@ -256,20 +269,28 @@ impl CompletionProvider for TarsiaCompletionProvider {
                     CompletionKind::Attribute => CompletionItemKind::PROPERTY,
                 };
                 LspCompletionItem {
-                    label: c.label,
+                    label: c.label.clone(),
                     kind: Some(kind),
                     detail: Some(c.detail),
+                    filter_text: Some(c.label),
                     documentation: c.documentation.map(|d| {
                         Documentation::MarkupContent(MarkupContent {
                             kind: MarkupKind::Markdown,
                             value: d,
                         })
                     }),
-                    insert_text: Some(c.insert_text),
+                    text_edit: Some(CompletionTextEdit::Edit(LspTextEdit {
+                        range: replace_range,
+                        new_text: c.insert_text,
+                    })),
                     ..Default::default()
                 }
             })
             .collect();
+        if !prefix.is_empty() {
+            let p_low = prefix.to_ascii_lowercase();
+            items.sort_by_key(|it| !it.label.to_ascii_lowercase().starts_with(&p_low));
+        }
         Task::ready(Ok(CompletionResponse::Array(items)))
     }
 
@@ -902,9 +923,26 @@ impl Render for TarsiaEditorPanel {
             .flex()
             .flex_col()
             .bg(rgb(ui::PANEL_BG))
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            .on_action(cx.listener(|this, _: &crate::actions::SaveScene, _, cx| {
+                this.save(cx);
+            }))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.modifiers.control && event.keystroke.key == "s" {
                     this.save(cx);
+                    return;
+                }
+                if event.keystroke.key == "tab" && !event.keystroke.modifiers.shift {
+                    if let Some((ed, _)) = &this.editor {
+                        if ed.read(cx).completion_menu_state().open {
+                            window.dispatch_action(
+                                Box::new(gpui_component::input::Enter {
+                                    secondary: false,
+                                    shift: false,
+                                }),
+                                cx,
+                            );
+                        }
+                    }
                 }
             }))
             .child(toolbar)
