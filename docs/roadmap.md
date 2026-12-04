@@ -19,7 +19,6 @@ controlli. Da aggiungere:
 - Stima del tempo dai package precedenti dello stesso progetto, non solo da come
   sta andando quello in corso.
 - I livelli salvati nell'editor non entrano nel gioco distribuito.
-- Conferma quando si chiude l'editor durante un package.
 
 ## Rendering
 
@@ -35,4 +34,6 @@ controlli. Da aggiungere:
 ## Altro
 
 - Il codice Rust del gioco si ricompila e riparte, ma non si aggiorna a caldo.
-- `oxide --help` stampa un errore; i messaggi della riga di comando sono in italiano.
+- Chiudere l'editor mentre il gioco carica il livello può richiedere più di 10 s,
+  invece di 1. Causa non trovata: fermare il gioco prima di chiudere le finestre
+  non basta.

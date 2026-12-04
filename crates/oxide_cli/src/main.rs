@@ -29,7 +29,7 @@ mod material;
 
 fn main() {
     if let Err(error) = run() {
-        eprintln!("errore: {error:#}");
+        eprintln!("error: {error:#}");
         std::process::exit(1);
     }
 }
@@ -47,7 +47,7 @@ impl Args {
         while let Some(arg) = raw.next() {
             if let Some(name) = arg.strip_prefix("--") {
                 let value = match name {
-                    "force" | "json" | "no-zip" | "no-game" | "markdown" | "body" => None,
+                    "help" | "force" | "json" | "no-zip" | "no-game" | "markdown" | "body" => None,
                     _ => raw.next(),
                 };
                 flags.push((name.to_owned(), value));
@@ -74,24 +74,25 @@ impl Args {
 
 fn run() -> anyhow::Result<()> {
     let mut raw = std::env::args().skip(1);
-    let Some(command) = raw.next() else {
-        println!("{}", include_str!("usage.txt"));
-        return Ok(());
-    };
+    let command = raw.next().unwrap_or_else(|| "help".to_owned());
     // I parametri di `editor` sono JSON o chiave=valore: niente parsing dei flag.
     if command == "editor" {
         return editor::run(raw.collect());
     }
     let args = Args::parse(raw);
     match command.as_str() {
+        "help" | "--help" | "-h" | "/?" => println!("{}", include_str!("usage.txt")),
+        "version" | "--version" | "-V" => println!("oxide {}", env!("CARGO_PKG_VERSION")),
+        // `oxide package --help`: l'aiuto, invece di far partire il comando.
+        _ if args.flag("help") => println!("{}", include_str!("usage.txt")),
         "new" => {
-            let dir = args.positional.first().context("manca la cartella del progetto")?;
+            let dir = args.positional.first().context("missing project folder")?;
             let dir = PathBuf::from(dir);
             let name = match args.value("name") {
                 Some(name) => name.to_owned(),
                 None => dir
                     .file_name()
-                    .context("nome del progetto non ricavabile")?
+                    .context("cannot tell the project name: use --name")?
                     .to_string_lossy()
                     .into_owned(),
             };
@@ -100,7 +101,7 @@ fn run() -> anyhow::Result<()> {
             } else {
                 let engine_root = match args.value("engine") {
                     Some(root) => PathBuf::from(root),
-                    None => template::engine_root_from_build().context("radice dell'engine sconosciuta: usa --engine")?,
+                    None => template::engine_root_from_build().context("unknown engine folder: use --engine")?,
                 };
                 template::create_project(&template::NewGame {
                     dir: dir.clone(),
@@ -109,7 +110,7 @@ fn run() -> anyhow::Result<()> {
                     engine_root,
                 })?
             };
-            println!("progetto «{name}» creato in {}", project.root.display());
+            println!("project \"{name}\" created in {}", project.root.display());
         }
         "material" => material::run(material::MaterialArgs {
             positional: &args.positional,
@@ -135,16 +136,16 @@ fn run() -> anyhow::Result<()> {
             print_scan(&report, started.elapsed().as_secs_f64());
             let report = import(&project, &db, &import_options(&args, &project)?)?;
             for warning in &report.warnings {
-                println!("attenzione: {warning}");
+                println!("warning: {warning}");
             }
             for (path, merge) in &report.lights_merged {
                 println!(
-                    "luci: {path}: {} luci puntiformi accorpate in {} (celle da {} m)",
+                    "lights: {path}: {} point lights merged into {} ({} m cells)",
                     merge.before, merge.after, merge.cell
                 );
             }
             println!(
-                "import: {} texture processate, {} dalla cache, {} non referenziate saltate, {} glTF, {} luci spente rimosse",
+                "import: {} textures processed, {} from cache, {} unreferenced skipped, {} glTF, {} disabled lights removed",
                 report.textures_processed,
                 report.textures_cached,
                 report.textures_unreferenced,
@@ -152,7 +153,7 @@ fn run() -> anyhow::Result<()> {
                 report.lights_removed,
             );
             println!(
-                "        sorgenti lette {:.1} MiB, processati {:.1} MiB, texture {:.1} s, totale {:.1} s",
+                "        {:.1} MiB of sources read, {:.1} MiB written, textures {:.1} s, total {:.1} s",
                 mib(report.source_bytes),
                 mib(report.output_bytes),
                 report.texture_time.as_secs_f64(),
@@ -160,7 +161,7 @@ fn run() -> anyhow::Result<()> {
             );
             if report.facet_processed + report.facet_cached > 0 {
                 println!(
-                    "facet:  {} glTF convertiti ({:.1} M triangoli, {:.1} s), {} dalla cache",
+                    "facet:  {} glTF converted ({:.1} M triangles, {:.1} s), {} from cache",
                     report.facet_processed,
                     report.facet_triangles as f64 / 1e6,
                     report.facet_time.as_secs_f64(),
@@ -169,7 +170,7 @@ fn run() -> anyhow::Result<()> {
             }
         }
         "facet" => {
-            let path = args.positional.first().context("uso: oxide facet <glTF in Content> [--project <cartella>]")?;
+            let path = args.positional.first().context("usage: oxide facet <glTF in Content> [--project <folder>]")?;
             facet_info(&args.project()?, path)?;
         }
         "assets" => {
@@ -188,24 +189,24 @@ fn run() -> anyhow::Result<()> {
                     );
                 }
                 for (kind, (count, bytes)) in oxide_import::import::summarize(&db) {
-                    println!("{kind:?}: {count} file, {:.1} MiB", mib(bytes));
+                    println!("{kind:?}: {count} files, {:.1} MiB", mib(bytes));
                 }
             }
         }
         "deps" => {
             let project = args.project()?;
-            let path = args.positional.first().context("manca il percorso dell'asset")?;
+            let path = args.positional.first().context("missing asset path")?;
             let db = AssetDatabase::load(&project);
-            let record = db.by_path(path).context("asset non presente nel database")?;
+            let record = db.by_path(path).context("asset not found in the database: run `oxide scan` first")?;
             let closure = db.closure([record.guid]);
             let total: u64 = closure.iter().filter_map(|g| db.get(*g)).map(|r| r.size).sum();
             for guid in &closure {
                 let dep = db.get(*guid).unwrap();
                 println!("{}  {}", dep.guid, dep.path);
             }
-            println!("{} asset, {:.1} MiB di sorgenti", closure.len(), mib(total));
+            println!("{} assets, {:.1} MiB of sources", closure.len(), mib(total));
             for user in db.dependents(record.guid) {
-                println!("usato da: {}", db.get(user).unwrap().path);
+                println!("used by: {}", db.get(user).unwrap().path);
             }
         }
         "pack" => {
@@ -215,10 +216,10 @@ fn run() -> anyhow::Result<()> {
             });
             let summary = pack_project(&project, &out, &import_options(&args, &project)?)?;
             for warning in &summary.warnings {
-                println!("attenzione: {warning}");
+                println!("warning: {warning}");
             }
             println!(
-                "pack: {} voci, {:.1} MiB in {} ({} asset nella chiusura, {} esclusi), import {:.1} s, scrittura {:.1} s",
+                "pack: {} entries, {:.1} MiB in {} ({} assets included, {} left out), import {:.1} s, writing {:.1} s",
                 summary.stats.entries,
                 mib(summary.stats.file_size),
                 out.display(),
@@ -246,15 +247,15 @@ fn run() -> anyhow::Result<()> {
                 ..PackageOptions::new(manifest)
             })?;
             println!("{} {}", report.product.name, report.product.version);
-            println!("  cartella   {} ({:.1} MiB)", report.dist_dir.display(), mib(report.sizes.dist_dir));
-            println!("  eseguibile {} ({:.1} MiB)", report.executable.display(), mib(report.sizes.executable));
+            println!("  folder     {} ({:.1} MiB)", report.dist_dir.display(), mib(report.sizes.dist_dir));
+            println!("  executable {} ({:.1} MiB)", report.executable.display(), mib(report.sizes.executable));
             if let (Some(zip), Some(size)) = (&report.zip, report.sizes.zip) {
                 println!("  zip        {} ({:.1} MiB)", zip.display(), mib(size));
             }
-            println!("  asset      {}", report.assets.summary);
-            println!("  tempo      {:.0} s", report.timings.total_s);
+            println!("  assets     {}", report.assets.summary);
+            println!("  time       {:.0} s", report.timings.total_s);
         }
-        other => bail!("comando sconosciuto: {other}"),
+        other => bail!("unknown command: {other} (see `oxide --help`)"),
     }
     Ok(())
 }
@@ -275,7 +276,7 @@ fn find_game_manifest(project: &Project) -> anyhow::Result<PathBuf> {
 
 fn print_scan(report: &ScanReport, seconds: f64) {
     println!(
-        "scan: {} nuovi, {} modificati, {} spostati, {} rimossi, {} invariati ({:.1} MiB letti, {seconds:.2} s)",
+        "scan: {} new, {} changed, {} moved, {} removed, {} unchanged ({:.1} MiB read, {seconds:.2} s)",
         report.added.len(),
         report.changed.len(),
         report.moved.len(),
@@ -284,10 +285,10 @@ fn print_scan(report: &ScanReport, seconds: f64) {
         mib(report.hashed_bytes),
     );
     for (from, to) in &report.moved {
-        println!("  spostato: {from} -> {to}");
+        println!("  moved: {from} -> {to}");
     }
     for path in &report.regenerated_guid {
-        println!("  GUID duplicato rigenerato: {path}");
+        println!("  duplicate GUID regenerated: {path}");
     }
 }
 
@@ -309,13 +310,13 @@ fn facet_info(project: &Project, gltf: &str) -> anyhow::Result<()> {
         let logical = format!("{gltf}.{suffix}");
         let entry = manifest
             .get(&logical)
-            .with_context(|| format!("{logical} non è nel manifest: serve `[gltf] virtual_geometry = true` e `oxide import`"))?;
+            .with_context(|| format!("{logical} is not in the manifest: it needs `[gltf] virtual_geometry = true` and `oxide import`"))?;
         Ok(std::fs::read(imported.join(&entry.blob))?)
     };
     let meta = blob("facet")?;
     let streaming = blob("facet_pages")?;
     let (meshes, streaming_bytes) = FacetFile::read_meta(&meta)?;
-    anyhow::ensure!(streaming_bytes == streaming.len() as u64, "il .facet_pages non corrisponde al .facet");
+    anyhow::ensure!(streaming_bytes == streaming.len() as u64, "the .facet_pages file does not match the .facet one");
     let (mut triangles, mut pages) = (0u64, 0usize);
     for mesh in &meshes {
         for (p, entry) in mesh.pages.iter().enumerate() {
@@ -325,11 +326,11 @@ fn facet_info(project: &Project, gltf: &str) -> anyhow::Result<()> {
                 let range = entry.offset as usize..entry.offset as usize + entry.bytes as usize;
                 bytemuck_words(&streaming[range])
             };
-            verify_page(&words, entry.clusters).with_context(|| format!("{} pagina {p}", mesh.name))?;
+            verify_page(&words, entry.clusters).with_context(|| format!("{} page {p}", mesh.name))?;
         }
         let clusters: u32 = mesh.pages.iter().map(|p| p.clusters).sum();
         println!(
-            "{:<22} {:>10} triangoli  {:>7} cluster  {:>3} livelli  {:>5} pagine ({} radice)  {:>5} nodi  {:>6} gruppi  griglia 2^-{}  ripiego {} tri",
+            "{:<22} {:>10} triangles  {:>7} clusters  {:>3} levels  {:>5} pages ({} root)  {:>5} nodes  {:>6} groups  grid 2^-{}  fallback {} tris",
             mesh.name,
             mesh.source_triangles,
             clusters,
@@ -345,7 +346,7 @@ fn facet_info(project: &Project, gltf: &str) -> anyhow::Result<()> {
         pages += mesh.pages.len();
     }
     println!(
-        "{} primitive, {:.2} M triangoli, {} pagine verificate; .facet {:.1} MiB, .facet_pages {:.1} MiB",
+        "{} primitives, {:.2} M triangles, {} pages verified; .facet {:.1} MiB, .facet_pages {:.1} MiB",
         meshes.len(),
         triangles as f64 / 1e6,
         pages,
