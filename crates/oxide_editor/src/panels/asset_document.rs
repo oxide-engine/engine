@@ -7,7 +7,7 @@
 //! degli altri pannelli, che esistono una volta sola, questi si creano per
 //! ogni documento; il layout del dock si ricorda per tipo di asset.
 //!
-//! Shader, effetti di particelle e mixer audio si modificano nel Preview: le
+//! Shader e mixer audio si modificano nel Preview: le
 //! modifiche non salvate (le "bozze") stanno qui, per asset, e non nel
 //! pannello, così sopravvivono a uno stacco o riaggancio del documento; chiudere
 //! un documento con una bozza chiede se salvarla. Le impostazioni d'import si
@@ -102,6 +102,10 @@ pub fn register(cx: &mut App) {
         let path = BUILDING.with(|building| building.borrow().clone()).unwrap_or_default();
         panel_handle(cx.new(|cx| crate::material::MaterialPanel::new(path, cx)))
     });
+    register_panel(cx, crate::effect::PANEL_NAME, |_, _, cx| {
+        let path = BUILDING.with(|building| building.borrow().clone()).unwrap_or_default();
+        panel_handle(cx.new(|cx| crate::effect::EffectPanel::new(path, cx)))
+    });
     register_panel(cx, DETAILS_NAME, |_, _, cx| {
         let path = BUILDING.with(|building| building.borrow().clone()).unwrap_or_default();
         panel_handle(cx.new(|cx| AssetDetailsPanel::new(path, cx)))
@@ -120,6 +124,13 @@ pub fn fill_area(area: &Entity<DockArea>, path: &str, kind: AssetKind, window: &
     // I documenti della UI hanno il loro editor (Hierarchy, anteprima, proprietà).
     if kind == AssetKind::Ui {
         super::ui_editor::fill_area(area, path, window, cx);
+        return;
+    }
+    // Gli effetti di particelle: un solo pannello, l'editor con l'anteprima.
+    if kind == AssetKind::Effect {
+        let editor = panel_handle(cx.new(|cx| crate::effect::EffectPanel::new(path.to_owned(), cx)));
+        let layout = DockLayout::tabs().panel_view(editor, cx);
+        area.update(cx, |area, cx| area.set_center(layout, window, cx));
         return;
     }
     let saved = crate::settings::Settings::global(cx)
