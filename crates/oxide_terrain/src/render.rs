@@ -865,7 +865,7 @@ fn update_chunks(
                     let i = (chunk.y * grid.x + chunk.x) as usize;
                     let mut spawned = commands.spawn((
                         TerrainChunk { terrain: entity, coord: chunk },
-                        EditorOnly,
+                        (EditorOnly, oxide_remote::FramedWith(entity)),
                         Mesh3d(gpus.grids[lods[i] as usize].clone()),
                         MeshMaterial3d(gpu.material.clone()),
                         MeshTag::new(tag(chunk)),
