@@ -111,7 +111,7 @@ impl Render for ShortcutsView {
             .flex_col()
             .bg(rgb(ui::PANEL_BG))
             .text_color(rgb(ui::TEXT))
-            .font_family(crate::settings::UI_FONT)
+            .font_family(crate::settings::ui_font(cx))
             .child(header("keyboard", tr("Keyboard Shortcuts"), "shortcuts-drag", window))
             .child(
                 div()
@@ -242,7 +242,7 @@ impl Render for AboutView {
             .flex_col()
             .bg(rgb(0x121110))
             .text_color(rgb(ui::TEXT))
-            .font_family(crate::settings::UI_FONT)
+            .font_family(crate::settings::ui_font(cx))
             .child(header("info", tr("About OxideEngine"), "about-drag", window))
             .child(
                 div()

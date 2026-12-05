@@ -409,6 +409,10 @@ impl Default for ToolBrush {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct ToolState {
     pub brush: Option<ToolBrush>,
+    /// Il mouse è sui valori del pennello nel pannello Landscape: i cerchi si
+    /// vedono al centro del viewport, finché il cursore non ci torna sopra.
+    #[serde(default)]
+    pub preview_at_center: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

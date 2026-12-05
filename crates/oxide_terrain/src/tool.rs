@@ -22,6 +22,9 @@ const SEGMENTS: u32 = 64;
 pub struct TerrainTool {
     /// Lo strumento scelto nel pannello Landscape.
     pub brush: Option<ToolBrush>,
+    /// Si stanno regolando i valori del pennello: l'anteprima va al centro
+    /// del viewport quando il cursore è fuori.
+    pub preview_at_center: bool,
     active: Option<Active>,
 }
 
@@ -187,7 +190,31 @@ fn under_cursor(
     camera: &Query<(&Camera, &GlobalTransform), With<EditorCamera>>,
     window: &Query<&Window, With<PrimaryWindow>>,
 ) -> Option<(Entity, String, Vec3)> {
-    let cursor = window.single().ok()?.cursor_position()?;
+    under_point(terrains, scene, camera, window, false)
+}
+
+/// Come [`under_cursor`]; con `center`, senza cursore nel viewport si guarda
+/// il centro dello schermo, o il primo terreno sotto il centro se lì c'è il cielo.
+fn under_point(
+    terrains: &Terrains,
+    scene: &Scene,
+    camera: &Query<(&Camera, &GlobalTransform), With<EditorCamera>>,
+    window: &Query<&Window, With<PrimaryWindow>>,
+    center: bool,
+) -> Option<(Entity, String, Vec3)> {
+    let window = window.single().ok()?;
+    if let Some(cursor) = window.cursor_position() {
+        return hit_at(terrains, scene, camera, cursor);
+    }
+    if !center {
+        return None;
+    }
+    let size = window.size();
+    (0..=16).find_map(|step| hit_at(terrains, scene, camera, Vec2::new(size.x / 2.0, size.y * (0.5 + step as f32 * 0.025))))
+}
+
+/// Il terreno nel punto `cursor` del viewport.
+fn hit_at(terrains: &Terrains, scene: &Scene, camera: &Query<(&Camera, &GlobalTransform), With<EditorCamera>>, cursor: Vec2) -> Option<(Entity, String, Vec3)> {
     let (camera, camera_at) = camera.single().ok()?;
     let ray = camera.viewport_to_world(camera_at, cursor).ok()?;
     let hits = scene.iter().filter(|(_, _, _, visible)| visible.get()).filter_map(|(entity, terrain, at, _)| {
@@ -297,7 +324,7 @@ fn preview(
     mut gizmos: Gizmos<EditorGizmos>,
 ) {
     let Some(brush) = tool.brush.as_ref().filter(|_| editor.brush_active && !input.buttons.pressed(MouseButton::Right)) else { return };
-    let Some((entity, asset, point)) = under_cursor(&terrains, &scene, &camera, &window) else { return };
+    let Some((entity, asset, point)) = under_point(&terrains, &scene, &camera, &window, tool.preview_at_center) else { return };
     let (Some(state), Ok((_, _, at, _))) = (terrains.get(&asset), scene.get(entity)) else { return };
     let shift = input.keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     let color = match brush.tool {

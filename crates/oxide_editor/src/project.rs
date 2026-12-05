@@ -109,6 +109,11 @@ impl OpenProject {
     /// Gli asset nella cartella (o anche nelle sottocartelle con `recursive`),
     /// filtrati per testo e tipo, in ordine di nome.
     pub fn assets(&self, folder: &str, recursive: bool, text: &str, kind: Option<AssetKind>) -> Vec<&AssetRecord> {
+        self.assets_of(folder, recursive, text, kind.as_slice())
+    }
+
+    /// Come [`Self::assets`], con più tipi (nessuno: tutti).
+    pub fn assets_of(&self, folder: &str, recursive: bool, text: &str, kinds: &[AssetKind]) -> Vec<&AssetRecord> {
         let text = text.trim().to_lowercase();
         let mut out: Vec<&AssetRecord> = self
             .db
@@ -123,10 +128,11 @@ impl OpenProject {
                 };
                 in_folder
                     // Il filtro "Materials" mostra anche istanze e funzioni.
-                    && kind.is_none_or(|kind| {
-                        record.kind == kind
-                            || (kind == AssetKind::Material && matches!(record.kind, AssetKind::MaterialInstance | AssetKind::MaterialFunction))
-                    })
+                    && (kinds.is_empty()
+                        || kinds.iter().any(|&kind| {
+                            record.kind == kind
+                                || (kind == AssetKind::Material && matches!(record.kind, AssetKind::MaterialInstance | AssetKind::MaterialFunction))
+                        }))
                     && (text.is_empty() || record.path.to_lowercase().contains(&text))
             })
             .collect();
@@ -275,8 +281,9 @@ pub struct ProjectState {
     pub open_when_imported: Option<String>,
     /// L'ultimo asset cercato con "Show in Content Browser", numerato.
     pub revealed: Option<(String, u64)>,
-    /// Filtro per tipo del Content Browser.
-    pub kind_filter: Option<AssetKind>,
+    /// Filtri per tipo del Content Browser: nessuno è "All"; con Ctrl se ne
+    /// sceglie più di uno.
+    pub kind_filter: Vec<AssetKind>,
     /// Cresce a ogni progetto aperto: i risultati di uno precedente si scartano.
     generation: u64,
 }
@@ -313,7 +320,7 @@ impl ProjectState {
                 search: String::new(),
                 open_when_imported: None,
                 revealed: None,
-                kind_filter: None,
+                kind_filter: Vec::new(),
                 generation: 0,
             }
         });
@@ -373,7 +380,7 @@ impl ProjectState {
         self.selected = None;
         self.folder = String::new();
         self.search = String::new();
-        self.kind_filter = None;
+        self.kind_filter.clear();
         self.busy = None;
         self.queued = None;
         self.dirty = None;
@@ -610,12 +617,12 @@ impl ProjectState {
         let Some(open) = &self.current else { return Vec::new() };
         // Con una ricerca o un filtro per tipo si guarda in tutte le
         // sottocartelle: la vista diventa l'elenco piatto dei risultati.
-        open.assets(&self.folder, self.filtering(), &self.search, self.kind_filter).into_iter().cloned().collect()
+        open.assets_of(&self.folder, self.filtering(), &self.search, &self.kind_filter).into_iter().cloned().collect()
     }
 
     /// `true` con un testo di ricerca o un filtro per tipo attivo.
     pub fn filtering(&self) -> bool {
-        !self.search.trim().is_empty() || self.kind_filter.is_some()
+        !self.search.trim().is_empty() || !self.kind_filter.is_empty()
     }
 
     /// Porta il Content Browser alla cartella dell'asset e lo seleziona.
@@ -631,7 +638,7 @@ impl ProjectState {
     /// Toglie ricerca e filtro per tipo.
     pub fn clear_filters(&mut self) {
         self.search.clear();
-        self.kind_filter = None;
+        self.kind_filter.clear();
     }
 
     /// La miniatura di un asset, se pronta; altrimenti la chiede ai thread di lavoro.

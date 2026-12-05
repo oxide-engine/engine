@@ -310,7 +310,7 @@ impl Render for CreateView {
             .flex_col()
             .bg(rgb(ui::PANEL_BG))
             .text_color(rgb(ui::TEXT))
-            .font_family(crate::settings::UI_FONT)
+            .font_family(crate::settings::ui_font(cx))
             .on_key_down(|event, window, _| {
                 if event.keystroke.key == "escape" {
                     window.remove_window();

@@ -963,18 +963,11 @@ impl MaterialEditor {
     }
 
     fn section(title: SharedString) -> gpui::Div {
-        div().px_2().py_1().bg(rgb(0x2a2a2a)).border_b_1().border_color(rgb(ui::BORDER)).text_xs().text_color(rgb(ui::TEXT_DIM)).child(title)
+        ui::section_title(title)
     }
 
     fn row(label: impl Into<SharedString>, editor: AnyElement) -> gpui::Div {
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .px_2()
-            .py(px(2.))
-            .child(div().w(px(92.)).flex_none().text_xs().text_color(rgb(ui::TEXT_DIM)).overflow_hidden().whitespace_nowrap().child(label.into()))
-            .child(editor)
+        ui::property_row(ui::property_label(label.into(), 0), editor)
     }
 
     /// L'editor di un valore: numeri, bool, testo, scelta, texture, funzione.

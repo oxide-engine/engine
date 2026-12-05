@@ -172,11 +172,20 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
         })(),
         methods::CONTENT_BROWSE => (|| {
             let state = ProjectState::global(cx);
-            let kind = match params.get("kind") {
-                Some(Value::Null) => Some(None),
-                Some(_) => Some(kind_param(params)?),
+            // `kind`: un tipo o null (tutti); `kinds`: più tipi insieme.
+            let mut kinds: Option<Vec<AssetKind>> = match params.get("kind") {
+                Some(Value::Null) => Some(Vec::new()),
+                Some(_) => Some(kind_param(params)?.into_iter().collect()),
                 None => None,
             };
+            if let Some(list) = params.get("kinds").and_then(Value::as_array) {
+                let mut parsed = Vec::new();
+                for value in list {
+                    let one = json!({ "kind": value });
+                    parsed.extend(kind_param(&one)?);
+                }
+                kinds = Some(parsed);
+            }
             state.update(cx, |state, cx| {
                 if let Some(folder) = params.get("folder").and_then(Value::as_str) {
                     state.folder = folder.trim_matches('/').to_owned();
@@ -184,8 +193,8 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
                 if let Some(search) = params.get("search").and_then(Value::as_str) {
                     state.search = search.to_owned();
                 }
-                if let Some(kind) = kind {
-                    state.kind_filter = kind;
+                if let Some(kinds) = kinds {
+                    state.kind_filter = kinds;
                 }
                 match params.get("select") {
                     Some(Value::String(path)) => state.selected = Some(path.clone()),
@@ -198,7 +207,8 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
             Ok(Step::Done(json!({
                 "folder": s.folder,
                 "search": s.search,
-                "kind": s.kind_filter.map(project::kind_key),
+                "kind": s.kind_filter.first().copied().map(project::kind_key),
+                "kinds": s.kind_filter.iter().copied().map(project::kind_key).collect::<Vec<_>>(),
                 "selected": s.selected,
                 "visible": s.visible_assets().len(),
             })))

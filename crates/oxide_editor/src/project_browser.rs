@@ -346,7 +346,7 @@ impl Render for ProjectBrowser {
             .flex_col()
             .bg(rgb(ui::PANEL_BG))
             .text_color(rgb(ui::TEXT))
-            .font_family(settings::UI_FONT)
+            .font_family(settings::ui_font(cx))
             .child(
                 div()
                     .flex()
