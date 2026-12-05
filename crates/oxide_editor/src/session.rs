@@ -968,6 +968,15 @@ impl Session {
         self.saved_changes = self.undo.changes();
     }
 
+    /// Il file del livello aperto è stato cancellato: la scena resta aperta,
+    /// senza file e da salvare (titolo e barra di stato non lo nominano più).
+    pub fn scene_file_deleted(&mut self, cx: &mut Context<Self>) {
+        self.scene_is_new();
+        self.saved_changes = self.undo.changes().wrapping_add(1);
+        self.log.editor(Level::Warn, tr("The open level was deleted: save it again to keep it").to_string());
+        cx.notify();
+    }
+
     /// Ci sono modifiche alla scena non ancora salvate.
     pub fn has_unsaved_changes(&self) -> bool {
         self.undo.changes() != self.saved_changes

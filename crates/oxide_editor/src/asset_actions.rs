@@ -338,6 +338,7 @@ pub fn delete(path: &str, cx: &mut App) -> Result<()> {
     let data = oxide_project::companion(&source.to_string_lossy()).map(PathBuf::from);
     let files: Vec<PathBuf> = [source, sidecar].into_iter().chain(data).filter(|file| file.exists()).collect();
     let path = path.to_owned();
+    let level = Session::global(cx).read(cx).scene_path.clone().filter(|level| files.first() == Some(level));
     // Fuori dal thread dell'interfaccia: con un disco occupato il Cestino può
     // metterci parecchio, e l'editor resterebbe fermo.
     let recycled = cx.background_executor().spawn(async move { crate::win32::recycle(&files) });
@@ -352,6 +353,9 @@ pub fn delete(path: &str, cx: &mut App) -> Result<()> {
                     state.start_level_moved(&path, None, cx);
                     state.import_all(trf("{path} deleted", &[("path", &path)]), cx);
                 });
+                if level.is_some() {
+                    Session::global(cx).update(cx, |session, cx| session.scene_file_deleted(cx));
+                }
             }
             report(recycled, tr("Cannot delete the asset"), cx);
         });
