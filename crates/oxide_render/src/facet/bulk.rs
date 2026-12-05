@@ -153,7 +153,7 @@ impl BulkInstances {
             }
         }
         for &material in &self.materials {
-            materials.slot(Some(material));
+            materials.slot(super::material::InstanceMaterial::Standard(material));
         }
         let limit = (device.limits().max_storage_buffer_binding_size as u64 / size_of::<GpuInstance>() as u64) as u32;
         for id in changed {
@@ -181,7 +181,7 @@ impl BulkInstances {
                 }
                 range
             };
-            let material = materials.slot(Some(source.material.id()));
+            let material = materials.slot(super::material::InstanceMaterial::Standard(source.material.id()));
             let flags = ((source.wind.clamp(0.0, 60.0) * 1024.0) as u32).min(0xffff) | if source.cast_shadows { 0 } else { NO_SHADOW };
             let rows = &mut self.mirror[range.start as usize..range.end as usize];
             for (row, instance) in rows.iter_mut().zip(source.instances.iter()) {

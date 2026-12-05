@@ -16,10 +16,12 @@
 //! parametro riscrive solo l'uniform. Le istanze usano lo shader del genitore;
 //! con uno switch statico diverso hanno una variante loro.
 //!
-//! **Facet**: la passata dei materiali di Facet conosce solo `StandardMaterial`.
-//! Una primitiva con un `GraphMaterial` non entra in Facet (resta la mesh del
-//! glTF); se il materiale arriva dopo, la primitiva esce da Facet e si disegna
-//! con la sua mesh di ripiego. In tutti e due i casi il log lo dice.
+//! **Facet**: un grafo opaco senza World Position Offset ha anche uno shader
+//! per la passata dei materiali di Facet (`crate::facet::graph`), e le sue
+//! primitive restano in Facet. Gli altri (mascherati, trasparenti, con lo
+//! spostamento) Facet non li disegna: una primitiva glTF con uno di questi
+//! resta la mesh del glTF; se il materiale arriva dopo, la primitiva esce da
+//! Facet e si disegna con la sua mesh di ripiego. Il log lo dice.
 //!
 //! Finché i file non sono caricati la mesh tiene il materiale che aveva. Se
 //! il grafo ha errori, lo shader non compila o un file manca, la mesh prende
@@ -184,6 +186,10 @@ pub struct GraphShader {
     pub sampler_clamp: Option<Handle<Image>>,
     #[reflect(ignore)]
     pub shader: Option<Handle<Shader>>,
+    /// Lo shader della passata dei materiali di Facet, se Facet può disegnare
+    /// il grafo (opaco, senza World Position Offset).
+    #[reflect(ignore)]
+    pub facet_shader: Option<Handle<Shader>>,
     /// Il grafo usa World Position Offset: anche il vertex è quello generato.
     pub uses_wpo: bool,
 }
@@ -276,6 +282,8 @@ pub struct GraphMaterials {
     variants: HashMap<(String, Vec<(String, bool)>), Variant>,
     /// Shader per hash del WESL: lo stesso codice è la stessa pipeline.
     shaders: HashMap<u64, Handle<Shader>>,
+    /// Gli shader per Facet, per hash del WESL del grafo.
+    facet_shaders: HashMap<u64, Handle<Shader>>,
     /// Materiali di Bevy condivisi fra le entità con lo stesso risultato.
     /// La generazione è l'ultima in cui qualcuno lo ha usato.
     materials: HashMap<String, (Handle<GraphMaterialAsset>, u64)>,
@@ -462,20 +470,6 @@ fn build_graph_materials(
     let mut seen = Vec::new();
     for (entity, source, facet) in &entities {
         seen.push(entity);
-        if let Some(facet) = facet {
-            // Facet disegna solo `StandardMaterial` (vedi docs/material-graph.md):
-            // la primitiva torna una mesh normale. L'originale non c'è più
-            // (Facet l'ha tolta dalla memoria): si usa la mesh di ripiego,
-            // meno dettagliata, finché la scena non si ricarica.
-            let Some(asset) = facet_assets.get(&facet.asset) else { continue };
-            warn!(
-                "GraphMaterial '{}' on a Facet mesh: Facet draws StandardMaterial only, so this mesh is now drawn as a regular mesh \
-                 (the low-detail fallback until the scene is reloaded; see docs/material-graph.md)",
-                source.material
-            );
-            commands.entity(entity).remove::<crate::facet::FacetMesh3d>().insert(Mesh3d(meshes.add(asset.fallback_mesh(facet.mesh))));
-            continue;
-        }
         if built.get(&entity).is_some_and(|b| b.settled && b.generation == state.generation && &b.source == source) {
             continue;
         }
@@ -487,6 +481,26 @@ fn build_graph_materials(
                 built.insert(entity, Built { source: source.clone(), generation: state.generation, settled: false, textures, failed: was_failed });
             }
             Resolved::Ready(material) => {
+                // Un grafo che Facet non disegna (mascherato, trasparente, con
+                // World Position Offset): la primitiva torna una mesh normale.
+                // L'originale non c'è più (Facet l'ha tolta dalla memoria): si
+                // usa la mesh di ripiego, meno dettagliata, finché la scena non
+                // si ricarica.
+                if let Some(facet) = facet
+                    && !materials.get(&material).is_some_and(|m| m.extension.facet_shader.is_some())
+                    && let Some(asset) = facet_assets.get(&facet.asset)
+                {
+                    warn!(
+                        "GraphMaterial '{}' on a Facet mesh: Facet draws opaque graph materials without World Position Offset only, \
+                         so this mesh is now drawn as a regular mesh (the low-detail fallback until the scene is reloaded; \
+                         see docs/material-graph.md)",
+                        source.material
+                    );
+                    commands
+                        .entity(entity)
+                        .remove::<crate::facet::FacetMesh3d>()
+                        .insert(Mesh3d(meshes.add(asset.fallback_mesh(facet.mesh))));
+                }
                 commands.entity(entity).remove::<MeshMaterial3d<StandardMaterial>>().insert(MeshMaterial3d(material));
                 built.insert(entity, Built { source: source.clone(), generation: state.generation, settled: true, textures, failed: false });
             }
@@ -814,6 +828,19 @@ impl Resolver<'_> {
             None => {
                 let settings = &compiled.settings;
                 let (repeat, clamp) = self.state.samplers.clone().unzip();
+                let facet_shader = crate::facet::graph::compatible(&compiled).then(|| {
+                    let hash = compiled.hash;
+                    self.state
+                        .facet_shaders
+                        .entry(hash)
+                        .or_insert_with(|| {
+                            self.shaders.add(Shader::from_wesl(
+                                crate::facet::graph::module(&compiled),
+                                format!("oxide_material_graph/f{hash:016x}.wesl"),
+                            ))
+                        })
+                        .clone()
+                });
                 let [texture0, texture1, texture2, texture3, texture4, texture5, texture6, texture7] = textures;
                 let material = self.materials.add(ExtendedMaterial {
                     base: StandardMaterial {
@@ -842,6 +869,7 @@ impl Resolver<'_> {
                         sampler_repeat: repeat,
                         sampler_clamp: clamp,
                         shader: Some(shader),
+                        facet_shader,
                         uses_wpo: compiled.uses_wpo,
                     },
                 });

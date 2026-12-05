@@ -9,6 +9,7 @@ Codice in `crates/oxide_render/src/facet`:
 | Builder del DAG, gerarchia, formato a pagine, selezione e residenza di riferimento, controlli di conformità | `core/` | no |
 | Asset `.facet`, sostituzione delle primitive glTF | `asset.rs` | sì |
 | Render world: buffer, culling, raster, occlusione, materiali, ombre | `render.rs`, `material.rs` | sì |
+| Modulo WESL della passata dei materiali per un materiale a grafo | `graph.rs` | no |
 | Streaming delle pagine (thread di I/O, prefetch) | `streaming.rs`, `readback.rs` | sì |
 | Shader | `shaders/{cull,facet,hzb}.wesl` | |
 
@@ -29,7 +30,7 @@ Codice in `crates/oxide_render/src/facet`:
 
 2. `oxide import` produce accanto al glTF `<glTF>.facet` (gerarchia, tabelle, pagine radice) e `<glTF>.facet_pages` (pagine di streaming). La griglia delle posizioni si regola per progetto con `[import] facet_position_precision` (passo `2^-n` m, default 14).
 3. `oxide facet <glTF>` stampa i numeri di ogni primitiva e verifica tutte le pagine.
-4. Il gioco non cambia: le primitive del glTF che hanno Facet vengono disegnate da Facet al posto della mesh normale, con il loro `StandardMaterial`.
+4. Il gioco non cambia: le primitive del glTF che hanno Facet vengono disegnate da Facet al posto della mesh normale, con il loro `StandardMaterial` o con il materiale a grafo che hanno nella scena.
 
 **Scena di prova**: il progetto `N:\OxideProjects\FacetTest` ha `[game] dir` verso `games/facet_test`, quindi si apre dall'editor (`oxide editor launch --project N:\OxideProjects\FacetTest`) con i Megascans in sei file da sei copie. Lo stesso contenuto senza editor: `cargo run -p oxide_runtime --example facet_megascans --release -- --oxide-project N:/OxideProjects/FacetTest`.
 
@@ -39,6 +40,7 @@ Materiali:
 - opachi e `MASK` (alpha mask, anche nelle ombre) sono di Facet;
 - `BLEND` resta una mesh normale, e l'import lo segnala, a meno di `alpha_blend_as_mask = true`: allora la primitiva entra in Facet e si disegna come alpha mask a 0,5. Facet non disegna trasparenze;
 - i colori per vertice (`COLOR_0`) moltiplicano il colore base, come in Bevy; se sono tutti bianchi non si salvano; `ignore_vertex_colors = true` li scarta (vale per le primitive di Facet, non per le mesh normali con `--facet-off`);
+- i materiali a grafo opachi senza World Position Offset sono di Facet; Masked, trasparenti e con World Position Offset restano mesh normali (dettagli in `docs/material-graph.md`, «Facet»);
 - senza `NORMAL` l'import calcola normali lisce pesate per area. Bevy le farebbe piatte duplicando i vertici, ma per Facet ogni lato diventerebbe una cucitura e la semplificazione si bloccherebbe.
 
 ## Come funziona
@@ -69,7 +71,7 @@ Materiali:
 3. Piramide dalla profondità attuale (Bevy + passata 1), poi passata 2 sui rimandati.
 4. Viste deferred:
    - profondità e indice del materiale per pixel;
-   - una passata per materiale ricostruisce gli attributi e scrive il G-buffer di Bevy;
+   - una passata per materiale ricostruisce gli attributi e scrive il G-buffer di Bevy; un materiale a grafo ha la sua pipeline, e ogni quad 2×2 valuta il grafo una volta per triangolo perché le derivate a schermo restino giuste;
    - se la vista ha `NormalPrepass` e `MotionVectorPrepass`, la stessa passata scrive normale e motion vector (convenzioni di Bevy: clip senza jitter, vista e trasformazioni del frame precedente), per TAA, SSAO e gli altri effetti che li leggono;
    - luci e ombre le fa Bevy.
 
@@ -146,11 +148,11 @@ Streaming:
 
 ## Stato
 
-Fatto: core della spec (§3–9), materiali nel G-buffer deferred, ombre, mesh di ripiego, motion vector e normal prepass, alpha mask, colori per vertice, streaming asincrono con prefetch, viste di debug nel framework dei visualizer.
+Fatto: core della spec (§3–9), materiali nel G-buffer deferred (anche quelli a grafo opachi), ombre, mesh di ripiego, motion vector e normal prepass, alpha mask, colori per vertice, streaming asincrono con prefetch, viste di debug nel framework dei visualizer.
 
 ## Limiti e prossimi passi
 
-- Materiali: niente trasparenze (`BLEND` resta una mesh normale o diventa alpha mask). Il `COLOR_0` del fogliame Fab sono dati dello shader di Unreal (vento, maschere; media ≈ 0,3, alpha fino a 0), non una tinta: senza `ignore_vertex_colors` Facet lo moltiplica come Bevy e le foglie escono scure e bucate. Al più 256 texture con alpha mask distinte per frame; le altre usano solo l'alpha del colore base.
+- Materiali: niente trasparenze (`BLEND` resta una mesh normale o diventa alpha mask). Dei materiali a grafo solo gli opachi senza World Position Offset. Il `COLOR_0` del fogliame Fab sono dati dello shader di Unreal (vento, maschere; media ≈ 0,3, alpha fino a 0), non una tinta: senza `ignore_vertex_colors` Facet lo moltiplica come Bevy e le foglie escono scure e bucate. Al più 256 texture con alpha mask distinte per frame; le altre usano solo l'alpha del colore base.
 - Motion vector e normal prepass solo nel percorso deferred: nel forward provvisorio Facet non scrive il prepass. Con TAA il culling usa la vista senza jitter e il raster quella con jitter: una differenza di frazioni di pixel, che con la piramide di profondità potrebbe dare rari errori di occlusione sui bordi (non visti nelle prove, non misurati).
 - Il modo di confronto `--facet-raster sw` scarta i triangoli più larghi di 128 px (un piano piatto semplificato ne ha): in automatico quei cluster vanno all'hardware.
 - Streaming: le pagine si leggono a intervalli da disco o `.oxpak` (lettore del runtime, `FacetPageSource`) su thread di I/O; le scritture nel pool (`write_buffer`) restano nel thread del render, al più 128 per frame. Le mesh originali delle primitive sostituite vengono liberate: su Sponza con le candele Facet usa 1,6 GB di working set contro 2,0 delle mesh normali.

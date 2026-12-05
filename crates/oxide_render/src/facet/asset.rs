@@ -178,12 +178,34 @@ pub(crate) struct PendingReplacements {
     waiting: Vec<(Entity, Handle<FacetAsset>, String, AssetId<Mesh>)>,
 }
 
+/// Se una primitiva con un materiale a grafo può entrare in Facet.
+enum GraphCheck {
+    /// Nessun grafo, o uno che Facet disegna.
+    Facet,
+    /// Il grafo si sta ancora compilando.
+    Wait,
+    /// Un grafo che Facet non disegna (mascherato, trasparente, con World
+    /// Position Offset): resta una mesh normale.
+    Regular,
+}
+
 /// Quando una primitiva glTF ha la sua versione Facet, sostituisce `Mesh3d`
-/// con [`FacetMesh3d`]. Il materiale resta.
+/// con [`FacetMesh3d`]. Il materiale resta. Con un materiale a grafo si
+/// aspetta che il grafo sia compilato: entra in Facet se è opaco e senza
+/// World Position Offset (con un errore prende il materiale d'errore, che
+/// Facet disegna).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn replace_gltf_meshes(
     mut commands: Commands,
     sources: Option<Res<FacetSources>>,
-    added: Query<(Entity, &Mesh3d, Has<crate::material_graph::GraphMaterial>), Added<Mesh3d>>,
+    added: Query<(Entity, &Mesh3d), Added<Mesh3d>>,
+    graph_materials: Query<(
+        &crate::material_graph::GraphMaterial,
+        Option<&MeshMaterial3d<crate::material_graph::GraphMaterialAsset>>,
+    )>,
+    graph_assets: Option<Res<Assets<crate::material_graph::GraphMaterialAsset>>>,
+    graph_state: Option<Res<crate::material_graph::GraphMaterials>>,
+    users: Query<&Mesh3d>,
     asset_server: Res<AssetServer>,
     assets: Res<Assets<FacetAsset>>,
     mut pending: ResMut<PendingReplacements>,
@@ -192,15 +214,23 @@ pub(crate) fn replace_gltf_meshes(
     // `--facet-off`: mesh normali anche dove c'è Facet, per confrontare.
     let off = std::env::args().any(|a| a == "--facet-off");
     let fallback = std::env::args().any(|a| a == "--facet-fallback");
+    let check = |entity: Entity| -> GraphCheck {
+        let Ok((source, material)) = graph_materials.get(entity) else { return GraphCheck::Facet };
+        if let Some(material) = material {
+            return match graph_assets.as_ref().and_then(|a| a.get(material.id())) {
+                Some(asset) if asset.extension.facet_shader.is_some() => GraphCheck::Facet,
+                Some(_) => GraphCheck::Regular,
+                None => GraphCheck::Wait,
+            };
+        }
+        match graph_state.as_ref().and_then(|s| s.status(&source.material)) {
+            Some(status) if status.state == crate::material_graph::MaterialState::Failed => GraphCheck::Facet,
+            _ => GraphCheck::Wait,
+        }
+    };
     if let Some(sources) = sources.filter(|s| !s.0.is_empty() && !off) {
-        for (entity, mesh, graph_material) in &added {
+        for (entity, mesh) in &added {
             let Some(path) = mesh.0.path() else { continue };
-            // Facet disegna solo `StandardMaterial`: una primitiva con un
-            // materiale a grafo resta una mesh normale.
-            if graph_material {
-                warn!("Facet: {path} has a graph material (GraphMaterial), which Facet cannot draw: it stays a regular mesh");
-                continue;
-            }
             let Some(label) = path.label() else { continue };
             let source = path.path().to_string_lossy().replace('\\', "/");
             if !sources.0.contains(&source) {
@@ -215,9 +245,24 @@ pub(crate) fn replace_gltf_meshes(
         }
     }
     let mut still_waiting = Vec::new();
-    for (entity, handle, label, original) in pending.waiting.drain(..) {
+    // Quante entità usano ancora ogni mesh: l'originale si toglie dalla
+    // memoria solo quando l'ultima è passata a Facet (una con un grafo che
+    // Facet non disegna la tiene).
+    let mut remaining: Option<HashMap<AssetId<Mesh>, usize>> = None;
+    for (entity, handle, label, original) in std::mem::take(&mut pending.waiting) {
         match assets.get(&handle) {
             Some(asset) => {
+                match check(entity) {
+                    GraphCheck::Facet => {}
+                    GraphCheck::Wait => {
+                        still_waiting.push((entity, handle, label, original));
+                        continue;
+                    }
+                    GraphCheck::Regular => {
+                        info!("Facet: {label} has a graph material that Facet cannot draw (masked, translucent or with World Position Offset): it stays a regular mesh");
+                        continue;
+                    }
+                }
                 if let Some(mesh) = asset.mesh_index(&label)
                     && let Ok(mut e) = commands.get_entity(entity)
                 {
@@ -230,7 +275,18 @@ pub(crate) fn replace_gltf_meshes(
                         // La mesh originale non serve più: niente copia in RAM né in GPU.
                         // Le altre entità con la stessa primitiva vengono sostituite allo
                         // stesso modo (la ricerca usa il percorso, non i dati).
-                        meshes.remove(original);
+                        let counts = remaining.get_or_insert_with(|| {
+                            let mut counts = HashMap::new();
+                            for mesh in &users {
+                                *counts.entry(mesh.id()).or_insert(0usize) += 1;
+                            }
+                            counts
+                        });
+                        let count = counts.entry(original).or_insert(1);
+                        *count = count.saturating_sub(1);
+                        if *count == 0 {
+                            meshes.remove(original);
+                        }
                     }
                 }
             }

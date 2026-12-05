@@ -142,6 +142,8 @@ pub(crate) struct FacetPipelines {
     hzb_first: CachedComputePipelineId,
     hzb_next: CachedComputePipelineId,
     material_layout: BindGroupLayoutDescriptor,
+    /// Gruppo 1 della passata di un materiale a grafo.
+    graph_layout: BindGroupLayoutDescriptor,
     /// Gruppo 1 del raster: alpha mask (una binding array non può stare nel
     /// gruppo 0, che ha l'uniform della vista a offset dinamico).
     alpha_layout: BindGroupLayoutDescriptor,
@@ -328,29 +330,15 @@ pub(crate) fn init_pipelines(
         }),
         ..default()
     });
-    let target = |format| Some(ColorTargetState { format, blend: None, write_mask: ColorWrites::ALL });
     let material = [0usize, 1, 2, 3].map(|variant| {
-        pipeline_cache.queue_render_pipeline(RenderPipelineDescriptor {
-            label: Some("facet_material".into()),
-            layout: vec![resolve_layout.clone(), material_layout.clone()],
-            immediate_size: 8,
-            vertex: VertexState { shader: shader.clone(), entry_point: Some("material_vertex".into()), ..default() },
-            depth_stencil: depth_state(MATERIAL_DEPTH_FORMAT, CompareFunction::Equal, false),
-            fragment: Some(FragmentState {
-                shader: shader.clone(),
-                entry_point: Some("material_fragment".into()),
-                // Come il prepass di Bevy: G-buffer, id della passata di luce,
-                // normale e motion vector se la vista li chiede.
-                targets: vec![
-                    target(DEFERRED_PREPASS_FORMAT),
-                    target(DEFERRED_LIGHTING_PASS_ID_FORMAT),
-                    if variant & 1 != 0 { target(NORMAL_PREPASS_FORMAT) } else { None },
-                    if variant & 2 != 0 { target(MOTION_VECTOR_PREPASS_FORMAT) } else { None },
-                ],
-                ..default()
-            }),
-            ..default()
-        })
+        pipeline_cache.queue_render_pipeline(material_pipeline(
+            &resolve_layout,
+            &material_layout,
+            &shader,
+            &shader,
+            "material_fragment",
+            variant,
+        ))
     });
     let raster = pipeline_cache.queue_render_pipeline(RenderPipelineDescriptor {
         label: Some("facet_raster_hardware".into()),
@@ -416,6 +404,7 @@ pub(crate) fn init_pipelines(
         resolve_material,
         material,
         material_layout,
+        graph_layout: super::material::graph_layout(),
         alpha_layout,
         deferred_layout,
         raster,
@@ -570,6 +559,7 @@ pub(crate) fn extract_instances(
             &GlobalTransform,
             &InheritedVisibility,
             Option<&bevy::pbr::MeshMaterial3d<bevy::pbr::StandardMaterial>>,
+            Option<&bevy::pbr::MeshMaterial3d<crate::material_graph::GraphMaterialAsset>>,
             Option<&RenderLayers>,
         )>,
     >,
@@ -580,7 +570,7 @@ pub(crate) fn extract_instances(
 ) {
     instances.0.clear();
     let mut current = HashMap::with_capacity(previous.len());
-    for (entity, mesh, transform, visibility, material, layers) in &query {
+    for (entity, mesh, transform, visibility, material, graph_material, layers) in &query {
         let world_from_local = transform.affine();
         current.insert(entity, world_from_local);
         if visibility.get() {
@@ -589,7 +579,7 @@ pub(crate) fn extract_instances(
                 mesh: mesh.mesh,
                 world_from_local,
                 previous_world_from_local: previous.get(&entity).copied().unwrap_or(world_from_local),
-                material: super::material::instance_material(material),
+                material: super::material::instance_material(material, graph_material),
                 layers: layers.cloned().unwrap_or_default(),
             });
         }
@@ -1477,7 +1467,20 @@ pub(crate) fn main_pass<const DEFERRED: bool>(
     match gbuffer {
         None => resolve_color(&mut ctx, &p, camera, target, depth, groups, offset, debug.mode()),
         Some((deferred, lighting_pass_id, prepass)) => {
-            resolve_gbuffer(&mut ctx, &p, camera, depth, res, groups, offset, &materials, deferred, lighting_pass_id, prepass);
+            resolve_gbuffer(
+                &mut ctx,
+                &p,
+                &pipeline_cache,
+                camera,
+                depth,
+                res,
+                groups,
+                offset,
+                &materials,
+                deferred,
+                lighting_pass_id,
+                prepass,
+            );
             // Bevy copia la depth della vista in quella del prepass dopo il suo
             // prepass deferred: la luce deferred legge quella, quindi la
             // ricopiamo con dentro Facet.
@@ -1756,9 +1759,70 @@ pub(crate) fn read_counters(
     }
 }
 
+/// La passata di un materiale nel G-buffer: triangolo a schermo intero alla
+/// profondità del materiale (`material_vertex`), test Equal, il fragment
+/// `entry` di `fragment_shader`. `variant`: bit 0 normal prepass, bit 1
+/// motion vector.
+fn material_pipeline(
+    resolve_layout: &BindGroupLayoutDescriptor,
+    material_layout: &BindGroupLayoutDescriptor,
+    vertex_shader: &Handle<Shader>,
+    fragment_shader: &Handle<Shader>,
+    entry: &'static str,
+    variant: usize,
+) -> RenderPipelineDescriptor {
+    let target = |format| Some(ColorTargetState { format, blend: None, write_mask: ColorWrites::ALL });
+    RenderPipelineDescriptor {
+        label: Some("facet_material".into()),
+        layout: vec![resolve_layout.clone(), material_layout.clone()],
+        immediate_size: 8,
+        vertex: VertexState { shader: vertex_shader.clone(), entry_point: Some("material_vertex".into()), ..default() },
+        depth_stencil: Some(DepthStencilState {
+            format: MATERIAL_DEPTH_FORMAT,
+            depth_write_enabled: Some(false),
+            depth_compare: Some(CompareFunction::Equal),
+            stencil: StencilState::default(),
+            bias: DepthBiasState::default(),
+        }),
+        fragment: Some(FragmentState {
+            shader: fragment_shader.clone(),
+            entry_point: Some(entry.into()),
+            // Come il prepass di Bevy: G-buffer, id della passata di luce,
+            // normale e motion vector se la vista li chiede.
+            targets: vec![
+                target(DEFERRED_PREPASS_FORMAT),
+                target(DEFERRED_LIGHTING_PASS_ID_FORMAT),
+                if variant & 1 != 0 { target(NORMAL_PREPASS_FORMAT) } else { None },
+                if variant & 2 != 0 { target(MOTION_VECTOR_PREPASS_FORMAT) } else { None },
+            ],
+            ..default()
+        }),
+        ..default()
+    }
+}
+
 impl FacetPipelines {
     pub(crate) fn material_layout(&self) -> &BindGroupLayoutDescriptor {
         &self.material_layout
+    }
+
+    pub(crate) fn graph_layout(&self) -> &BindGroupLayoutDescriptor {
+        &self.graph_layout
+    }
+
+    /// Le pipeline della passata dei materiali per lo shader di un grafo
+    /// (`facet/graph.rs`), una per variante del G-buffer.
+    pub(crate) fn queue_graph(&self, cache: &PipelineCache, graph_shader: Handle<Shader>) -> [CachedRenderPipelineId; 4] {
+        [0usize, 1, 2, 3].map(|variant| {
+            cache.queue_render_pipeline(material_pipeline(
+                &self.resolve_layout,
+                &self.graph_layout,
+                &self.shader,
+                &graph_shader,
+                "graph_fragment",
+                variant,
+            ))
+        })
     }
 
     pub(crate) fn alpha_layout(&self) -> &BindGroupLayoutDescriptor {
@@ -1802,6 +1866,7 @@ fn resolve_color(
 fn resolve_gbuffer(
     ctx: &mut RenderContext,
     p: &Pipelines,
+    cache: &PipelineCache,
     camera: &ExtractedCamera,
     depth: &ViewDepthStencilTexture,
     res: &FacetViewResources,
@@ -1869,11 +1934,22 @@ fn resolve_gbuffer(
     if let Some(viewport) = viewport {
         pass.set_camera_viewport(viewport);
     }
-    pass.set_render_pipeline(p.material[variant]);
     pass.set_bind_group(0, &groups.resolve, &[view_offset]);
-    for (index, bind_group) in materials.bind_groups.iter().enumerate() {
-        pass.set_immediates(0, bytemuck::bytes_of(&[index as u32, 0u32]));
-        pass.set_bind_group(1, bind_group, &[]);
+    for (index, draw) in materials.draws.iter().enumerate() {
+        // Un grafo con la sua pipeline; finché non è pronta, il materiale di ripiego.
+        let graph = draw.graph.as_ref().and_then(|g| Some((cache.get_render_pipeline(g.pipelines[variant])?, g)));
+        match graph {
+            Some((pipeline, g)) => {
+                pass.set_render_pipeline(pipeline);
+                pass.set_immediates(0, bytemuck::bytes_of(&[index as u32, g.flags]));
+                pass.set_bind_group(1, &g.bind_group, &[]);
+            }
+            None => {
+                pass.set_render_pipeline(p.material[variant]);
+                pass.set_immediates(0, bytemuck::bytes_of(&[index as u32, 0u32]));
+                pass.set_bind_group(1, &draw.bind_group, &[]);
+            }
+        }
         pass.draw(0..3, 0..1);
     }
 }

@@ -8,8 +8,14 @@
 //! Alpha mask: il raster (che non ha i bind group dei materiali) scarta i
 //! pixel sotto soglia leggendo [`GpuAlphaMaterial`] per slot e la texture del
 //! colore da una binding array di [`MAX_ALPHA_TEXTURES`] elementi.
+//!
+//! Materiali a grafo (opachi, senza World Position Offset): lo slot ha anche
+//! la pipeline del suo shader (`facet/graph.rs`) e un bind group con i
+//! parametri, le otto texture e i due sampler del grafo. Finché la pipeline
+//! non è pronta, o se non compila, lo slot si disegna con il materiale di
+//! ripiego.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use bevy::asset::AssetId;
 use bevy::image::Image;
@@ -23,6 +29,9 @@ use bevy::render::render_resource::binding_types::{
 use bevy::render::render_resource::*;
 use bevy::render::renderer::RenderDevice;
 use bevy::render::texture::{FallbackImage, GpuImage};
+
+use crate::material_graph::GraphMaterialAsset;
+use crate::material_graph::core::codegen::{MAX_PARAMS, MAX_TEXTURES};
 
 const BASE_TEXTURE: u32 = 1;
 const METALLIC_ROUGHNESS_TEXTURE: u32 = 2;
@@ -131,28 +140,111 @@ impl ExtractedMaterial {
     }
 }
 
-/// Materiale di ogni istanza Facet nel main world (`None` = di ripiego).
-pub(crate) type InstanceMaterial = Option<AssetId<StandardMaterial>>;
+/// Materiale di ogni istanza Facet nel main world.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum InstanceMaterial {
+    /// Nessun materiale: quello di ripiego (`StandardMaterial::default()`).
+    Fallback,
+    Standard(AssetId<StandardMaterial>),
+    Graph(AssetId<GraphMaterialAsset>),
+}
+
+/// Bit di `immediates.b` nella passata di un grafo (`OXMAT_FACET_*` in `graph.rs`).
+const GRAPH_UNLIT: u32 = 1;
+const GRAPH_FOG: u32 = 2;
+
+/// Ciò che serve di un materiale a grafo che Facet può disegnare.
+#[derive(Clone, Debug)]
+pub(crate) struct ExtractedGraphMaterial {
+    /// Lo shader della passata dei materiali di Facet (`graph::module`).
+    shader: Handle<Shader>,
+    params: [Vec4; MAX_PARAMS],
+    textures: [Option<AssetId<Image>>; MAX_TEXTURES],
+    flags: u32,
+}
+
+impl ExtractedGraphMaterial {
+    /// `None` per i grafi che Facet non disegna (mascherati, trasparenti, con
+    /// World Position Offset): l'istanza usa il materiale di ripiego finché la
+    /// primitiva non torna una mesh normale.
+    fn new(m: &GraphMaterialAsset) -> Option<Self> {
+        let g = &m.extension;
+        let mut flags = 0;
+        if m.base.unlit {
+            flags |= GRAPH_UNLIT;
+        }
+        if m.base.fog_enabled {
+            flags |= GRAPH_FOG;
+        }
+        Some(Self {
+            shader: g.facet_shader.clone()?,
+            params: g.params.v,
+            textures: [&g.texture0, &g.texture1, &g.texture2, &g.texture3, &g.texture4, &g.texture5, &g.texture6, &g.texture7]
+                .map(|t| t.as_ref().map(|h| h.id())),
+            flags,
+        })
+    }
+}
 
 #[derive(Resource, Default)]
-pub(crate) struct ExtractedMaterials(HashMap<AssetId<StandardMaterial>, ExtractedMaterial>);
+pub(crate) struct ExtractedMaterials {
+    standard: HashMap<AssetId<StandardMaterial>, ExtractedMaterial>,
+    graph: HashMap<AssetId<GraphMaterialAsset>, ExtractedGraphMaterial>,
+}
 
 pub(crate) fn extract_materials(
     instances: Extract<Query<&MeshMaterial3d<StandardMaterial>, With<super::FacetMesh3d>>>,
+    graph_instances: Extract<Query<&MeshMaterial3d<GraphMaterialAsset>, With<super::FacetMesh3d>>>,
     bulk: Extract<Query<&super::FacetInstances>>,
     assets: Extract<Res<Assets<StandardMaterial>>>,
+    graph_assets: Extract<Option<Res<Assets<GraphMaterialAsset>>>>,
     mut materials: ResMut<ExtractedMaterials>,
 ) {
-    materials.0.clear();
+    materials.standard.clear();
+    materials.graph.clear();
     for id in instances.iter().map(|h| h.id()).chain(bulk.iter().map(|b| b.material.id())) {
         if let Some(material) = assets.get(id) {
-            materials.0.entry(id).or_insert_with(|| ExtractedMaterial::new(material));
+            materials.standard.entry(id).or_insert_with(|| ExtractedMaterial::new(material));
+        }
+    }
+    if let Some(graph_assets) = graph_assets.as_deref() {
+        for id in graph_instances.iter().map(|h| h.id()) {
+            if !materials.graph.contains_key(&id)
+                && let Some(material) = graph_assets.get(id).and_then(ExtractedGraphMaterial::new)
+            {
+                materials.graph.insert(id, material);
+            }
         }
     }
 }
 
-pub(crate) fn instance_material(entity_material: Option<&MeshMaterial3d<StandardMaterial>>) -> InstanceMaterial {
-    entity_material.map(|m| m.id())
+/// Il materiale di un'istanza: quello a grafo se c'è (lo mette chi risolve il
+/// `GraphMaterial` al posto di quello standard).
+pub(crate) fn instance_material(
+    standard: Option<&MeshMaterial3d<StandardMaterial>>,
+    graph: Option<&MeshMaterial3d<GraphMaterialAsset>>,
+) -> InstanceMaterial {
+    match (graph, standard) {
+        (Some(graph), _) => InstanceMaterial::Graph(graph.id()),
+        (None, Some(standard)) => InstanceMaterial::Standard(standard.id()),
+        (None, None) => InstanceMaterial::Fallback,
+    }
+}
+
+/// La passata di uno slot nel G-buffer.
+pub(crate) struct MaterialDraw {
+    /// Il materiale standard, o quello di ripiego per i grafi.
+    pub(crate) bind_group: BindGroup,
+    pub(crate) graph: Option<GraphDraw>,
+}
+
+/// Uno slot con un materiale a grafo.
+pub(crate) struct GraphDraw {
+    /// Una per variante del G-buffer, come `FacetPipelines::material`.
+    pub(crate) pipelines: [CachedRenderPipelineId; 4],
+    pub(crate) bind_group: BindGroup,
+    /// `immediates.b`: senza luce, nebbia.
+    pub(crate) flags: u32,
 }
 
 /// Materiali in uso in questo frame, nell'ordine degli indici che gli shader
@@ -161,8 +253,14 @@ pub(crate) fn instance_material(entity_material: Option<&MeshMaterial3d<Standard
 pub(crate) struct FacetMaterials {
     slots: Vec<InstanceMaterial>,
     index: HashMap<InstanceMaterial, u32>,
-    pub(crate) bind_groups: Vec<BindGroup>,
+    pub(crate) draws: Vec<MaterialDraw>,
     sampler: Option<Sampler>,
+    /// I due sampler dei grafi: ripetuto e bloccato al bordo.
+    graph_samplers: Option<(Sampler, Sampler)>,
+    /// Le pipeline per shader di grafo, create alla prima istanza che lo usa.
+    graph_pipelines: HashMap<AssetId<Shader>, [CachedRenderPipelineId; 4]>,
+    /// Shader di grafo che non compilano in Facet (già nel log).
+    graph_failures: HashSet<AssetId<Shader>>,
     /// Gruppo 1 del raster: test alpha per slot e texture del colore (sempre
     /// [`MAX_ALPHA_TEXTURES`], le libere con quella di ripiego).
     pub(crate) alpha: Option<BindGroup>,
@@ -197,6 +295,32 @@ pub(crate) fn material_layout() -> BindGroupLayoutDescriptor {
                 texture(),
                 texture(),
                 sampler(SamplerBindingType::Filtering),
+            ),
+        ),
+    )
+}
+
+/// Gruppo 1 della passata di un materiale a grafo: i binding che `codegen`
+/// dichiara (uniform dei parametri, otto texture, due sampler).
+pub(crate) fn graph_layout() -> BindGroupLayoutDescriptor {
+    let texture = || texture_2d(TextureSampleType::Float { filterable: true });
+    let params = std::num::NonZero::new((MAX_PARAMS * size_of::<Vec4>()) as u64).unwrap();
+    BindGroupLayoutDescriptor::new(
+        "facet_graph_layout",
+        &BindGroupLayoutEntries::with_indices(
+            ShaderStages::FRAGMENT,
+            (
+                (110, uniform_buffer_sized(false, Some(params))),
+                (111, texture()),
+                (112, texture()),
+                (113, texture()),
+                (114, texture()),
+                (115, texture()),
+                (116, texture()),
+                (117, texture()),
+                (118, texture()),
+                (120, sampler(SamplerBindingType::Filtering)),
+                (122, sampler(SamplerBindingType::Filtering)),
             ),
         ),
     )
@@ -249,6 +373,28 @@ pub(crate) fn prepare_material_bind_groups(
         })
         .clone();
     let layout = pipeline_cache.get_bind_group_layout(pipelines.material_layout());
+    let graph_samplers = materials
+        .graph_samplers
+        .get_or_insert_with(|| {
+            let graph_sampler = |label, address_mode| {
+                device.create_sampler(&SamplerDescriptor {
+                    label: Some(label),
+                    address_mode_u: address_mode,
+                    address_mode_v: address_mode,
+                    address_mode_w: address_mode,
+                    mag_filter: FilterMode::Linear,
+                    min_filter: FilterMode::Linear,
+                    mipmap_filter: MipmapFilterMode::Linear,
+                    anisotropy_clamp: 8,
+                    ..default()
+                })
+            };
+            (
+                graph_sampler("facet_graph_sampler_repeat", AddressMode::Repeat),
+                graph_sampler("facet_graph_sampler_clamp", AddressMode::ClampToEdge),
+            )
+        })
+        .clone();
 
     // Test alpha del raster: un elemento per slot (almeno uno), texture distinte.
     let mut alpha_views: Vec<TextureView> = Vec::new();
@@ -258,7 +404,10 @@ pub(crate) fn prepare_material_bind_groups(
         .slots
         .iter()
         .map(|slot| {
-            let material = slot.and_then(|id| extracted.0.get(&id));
+            let material = match slot {
+                InstanceMaterial::Standard(id) => extracted.standard.get(id),
+                InstanceMaterial::Fallback | InstanceMaterial::Graph(_) => None,
+            };
             let opaque = GpuAlphaMaterial {
                 uv_x: [1.0, 0.0],
                 uv_y: [0.0, 1.0],
@@ -318,13 +467,76 @@ pub(crate) fn prepare_material_bind_groups(
         )),
     ));
 
-    materials.bind_groups = materials
+    // I grafi nuovi: le loro pipeline (una per variante del G-buffer).
+    for slot in &materials.slots {
+        let InstanceMaterial::Graph(id) = slot else { continue };
+        let Some(graph) = extracted.graph.get(id) else { continue };
+        materials
+            .graph_pipelines
+            .entry(graph.shader.id())
+            .or_insert_with(|| pipelines.queue_graph(&pipeline_cache, graph.shader.clone()));
+    }
+    let graph_layout = pipeline_cache.get_bind_group_layout(pipelines.graph_layout());
+    let graph_draw = |id: &AssetId<GraphMaterialAsset>, failures: &mut HashSet<AssetId<Shader>>| -> Option<GraphDraw> {
+        let graph = extracted.graph.get(id)?;
+        let shader = graph.shader.id();
+        let ids = *materials.graph_pipelines.get(&shader)?;
+        if let Some(CachedPipelineState::Err(error)) = ids.iter().map(|&id| pipeline_cache.get_render_pipeline_state(id)).find(|s| matches!(s, CachedPipelineState::Err(_))) {
+            if failures.insert(shader) {
+                error!("Facet: a graph material does not compile in Facet's material pass, drawing it with the default material:\n{error}");
+            }
+            return None;
+        }
+        let views: Vec<&TextureView> = graph
+            .textures
+            .iter()
+            .map(|texture| texture.and_then(|id| images.get(id)).map_or(&fallback.d2.texture_view, |image| &image.texture_view))
+            .collect();
+        let uniform = device.create_buffer_with_data(&BufferInitDescriptor {
+            label: Some("facet_graph_params"),
+            contents: bytemuck::cast_slice(&graph.params),
+            usage: BufferUsages::UNIFORM,
+        });
+        let bind_group = device.create_bind_group(
+            "facet_graph_material",
+            &graph_layout,
+            &BindGroupEntries::with_indices((
+                (110, uniform.as_entire_binding()),
+                (111, views[0]),
+                (112, views[1]),
+                (113, views[2]),
+                (114, views[3]),
+                (115, views[4]),
+                (116, views[5]),
+                (117, views[6]),
+                (118, views[7]),
+                (120, &graph_samplers.0),
+                (122, &graph_samplers.1),
+            )),
+        );
+        Some(GraphDraw { pipelines: ids, bind_group, flags: graph.flags })
+    };
+    let mut failures = std::mem::take(&mut materials.graph_failures);
+    let graphs: Vec<Option<GraphDraw>> = materials
         .slots
         .iter()
-        .map(|slot| {
-            let mut material = slot
-                .and_then(|id| extracted.0.get(&id).cloned())
-                .unwrap_or_else(ExtractedMaterial::fallback);
+        .map(|slot| match slot {
+            InstanceMaterial::Graph(id) => graph_draw(id, &mut failures),
+            _ => None,
+        })
+        .collect();
+    materials.graph_failures = failures;
+
+    materials.draws = materials
+        .slots
+        .iter()
+        .zip(graphs)
+        .map(|(slot, graph)| {
+            let mut material = match slot {
+                InstanceMaterial::Standard(id) => extracted.standard.get(id).cloned(),
+                InstanceMaterial::Fallback | InstanceMaterial::Graph(_) => None,
+            }
+            .unwrap_or_else(ExtractedMaterial::fallback);
             let bits = [BASE_TEXTURE, METALLIC_ROUGHNESS_TEXTURE, NORMAL_TEXTURE, EMISSIVE_TEXTURE, OCCLUSION_TEXTURE];
             let views: Vec<&TextureView> = material
                 .textures
@@ -351,7 +563,7 @@ pub(crate) fn prepare_material_bind_groups(
                 contents: bytemuck::bytes_of(&material.params),
                 usage: BufferUsages::UNIFORM,
             });
-            device.create_bind_group(
+            let bind_group = device.create_bind_group(
                 "facet_material",
                 &layout,
                 &BindGroupEntries::sequential((
@@ -363,7 +575,8 @@ pub(crate) fn prepare_material_bind_groups(
                     views[4],
                     &sampler,
                 )),
-            )
+            );
+            MaterialDraw { bind_group, graph }
         })
         .collect();
 }
