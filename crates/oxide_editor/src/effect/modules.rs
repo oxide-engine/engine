@@ -3,7 +3,7 @@
 
 use oxide_render::effect_model::{EffectModel, Shape};
 
-/// Uno slider: oltre `max` si va scrivendo il numero.
+/// Uno slider (la barra del campo): oltre `max` si va scrivendo il numero.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Scale {
     pub min: f32,
@@ -14,24 +14,6 @@ pub struct Scale {
 
 pub const fn scale(min: f32, max: f32, power: f32) -> Scale {
     Scale { min, max, power }
-}
-
-impl Scale {
-    /// Il valore nella posizione `t` (0..1), senza code di cifre.
-    pub fn value(self, t: f32) -> f32 {
-        let value = self.min + (self.max - self.min) * t.clamp(0., 1.).powf(self.power);
-        let digits = match value.abs() {
-            x if x < 1. => 1000.,
-            x if x < 10. => 100.,
-            x if x < 100. => 10.,
-            _ => 1.,
-        };
-        (value * digits).round() / digits
-    }
-
-    pub fn position(self, value: f32) -> f32 {
-        ((value - self.min) / (self.max - self.min)).clamp(0., 1.).powf(1. / self.power)
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -229,15 +211,5 @@ mod tests {
         for name in FIELDS {
             assert!(listed.contains(name), "{name}");
         }
-    }
-
-    #[test]
-    fn sliders_go_both_ways() {
-        let wide = scale(0., 1000., 3.);
-        assert_eq!((wide.value(0.), wide.value(1.), wide.value(0.5)), (0., 1000., 125.));
-        for t in [0.1, 0.4, 0.9] {
-            assert!((wide.position(wide.value(t)) - t).abs() < 0.01);
-        }
-        assert_eq!(wide.position(5000.), 1.);
     }
 }

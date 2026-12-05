@@ -46,6 +46,7 @@ mod splash;
 mod strings;
 mod thumbnails;
 mod toasts;
+mod number_box;
 mod ui;
 mod ui_editor;
 mod undo;
