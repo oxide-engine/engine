@@ -149,7 +149,8 @@ impl Workspace {
 
     /// Apre (o porta davanti) il documento di un asset del Content.
     pub fn open_asset_document(&mut self, path: String, cx: &mut Context<Self>) -> Option<DocumentId> {
-        if let Some(doc) = self.documents.iter().find(|doc| matches!(&doc.kind, DocumentKind::Asset(open, _) if *open == path)) {
+        // Le lingue di una cartella sono un documento solo.
+        if let Some(doc) = self.documents.iter().find(|doc| matches!(&doc.kind, DocumentKind::Asset(open, _) if *open == path || crate::strings::same_document(open, &path))) {
             let id = doc.id;
             self.focus_document(Some(id), cx);
             return Some(id);
@@ -382,6 +383,7 @@ impl Workspace {
                 // L'editor di un materiale a grafo si butta, e il gioco torna al file.
                 crate::material::closed(path, cx);
                 crate::effect::closed(path);
+                crate::strings::closed(path);
                 asset_document::remember_layout(&doc.area, *kind, cx);
                 if *kind == oxide_project::AssetKind::Ui {
                     crate::ui_editor::UiEditorState::close(path, cx);

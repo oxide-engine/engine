@@ -98,6 +98,8 @@ const ICONS: &[(&str, &[u8])] = &[
     ("language", include_bytes!("../assets/icons/language.svg")),
     ("keyboard", include_bytes!("../assets/icons/keyboard.svg")),
     ("info", include_bytes!("../assets/icons/info.svg")),
+    ("export", include_bytes!("../assets/icons/export.svg")),
+    ("import", include_bytes!("../assets/icons/import.svg")),
     // Editor degli effetti di particelle (scritte a mano, non da icons-ui.ps1).
     ("loop", include_bytes!("../assets/icons/loop.svg")),
     ("fx-emission", include_bytes!("../assets/icons/fx-emission.svg")),

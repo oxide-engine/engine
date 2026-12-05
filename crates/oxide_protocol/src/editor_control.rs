@@ -64,7 +64,8 @@ use std::path::PathBuf;
 /// - 20: editor degli effetti di particelle (`effect.*`).
 /// - 21: terreno e vegetazione: `terrain.*`, `foliage.*`, pannello
 ///   `landscape`; `entity.create` accetta `terrain`; tipo `terrain` nel Content.
-pub const CONTROL_VERSION: u32 = 21;
+/// - 22: editor delle string table (`strings.*`).
+pub const CONTROL_VERSION: u32 = 22;
 
 /// Variabile d'ambiente con cui si fissa la porta del server di controllo.
 /// Senza, l'editor sceglie una porta libera.
@@ -361,6 +362,35 @@ pub mod methods {
     /// `{ "path" }`: salva (gli effetti della scena si aggiornano) / torna al file.
     pub const EFFECT_SAVE: &str = "effect.save";
     pub const EFFECT_REVERT: &str = "effect.revert";
+    /// Nessun parametro: le string table aperte (`[{ folder, dirty }]`).
+    pub const STRINGS_LIST: &str = "strings.list";
+    /// `{ "path": <.oxloc> }`: apre la tabella (tutte le lingue della cartella)
+    /// e ne riporta lingue, righe visibili, conteggi e modifiche non salvate
+    /// (lo riportano anche gli altri `strings.*`).
+    pub const STRINGS_STATE: &str = "strings.state";
+    /// `{ "path", "filter"?: "all" | "missing" | "unused", "search"?, "select"?: key | null }`.
+    pub const STRINGS_VIEW: &str = "strings.view";
+    /// `{ "path", "key", "language", "text": string | null }`: `null` toglie il testo.
+    pub const STRINGS_SET: &str = "strings.set";
+    /// `{ "path", "key", "text"? }`: una chiave nuova, il testo nella prima lingua.
+    pub const STRINGS_ADD_KEY: &str = "strings.add_key";
+    /// `{ "path", "key", "to" }`: al salvataggio cambia anche chi la usa.
+    pub const STRINGS_RENAME: &str = "strings.rename";
+    /// `{ "path", "keys": [..] }` o `{ "path", "unused": true }`.
+    pub const STRINGS_REMOVE: &str = "strings.remove";
+    /// `{ "path", "code", "name"? }`: una lingua nuova, un file nella cartella.
+    pub const STRINGS_ADD_LANGUAGE: &str = "strings.add_language";
+    /// `{ "path", "key" }`: dove si usa la chiave (Content e codice del gioco).
+    pub const STRINGS_REFERENCES: &str = "strings.references";
+    /// `{ "path", "file": <percorso .csv> }`: il foglio dei traduttori.
+    pub const STRINGS_EXPORT: &str = "strings.export";
+    /// `{ "path", "file": <percorso .csv> }`: legge le traduzioni (da salvare).
+    pub const STRINGS_IMPORT: &str = "strings.import";
+    /// `{ "path" }`.
+    pub const STRINGS_UNDO: &str = "strings.undo";
+    pub const STRINGS_REDO: &str = "strings.redo";
+    pub const STRINGS_SAVE: &str = "strings.save";
+    pub const STRINGS_REVERT: &str = "strings.revert";
     /// Nessun parametro: gli editor di materiali aperti (`[{ path, dirty }]`).
     pub const MATERIAL_LIST: &str = "material.list";
     /// Nessun parametro: la libreria dei nodi (kind, pin, proprietà).
@@ -626,6 +656,21 @@ pub mod methods {
         (EFFECT_REDO, r#"{ "path" }"#),
         (EFFECT_SAVE, r#"{ "path" }"#),
         (EFFECT_REVERT, r#"{ "path" }"#),
+        (STRINGS_LIST, "{}"),
+        (STRINGS_STATE, r#"{ "path": <.oxloc> }"#),
+        (STRINGS_VIEW, r#"{ "path", "filter"?: "all" | "missing" | "unused", "search"?: string, "select"?: key | null }"#),
+        (STRINGS_SET, r#"{ "path", "key", "language", "text": string | null }"#),
+        (STRINGS_ADD_KEY, r#"{ "path", "key", "text"?: string }"#),
+        (STRINGS_RENAME, r#"{ "path", "key", "to" }"#),
+        (STRINGS_REMOVE, r#"{ "path", "keys": [key] } | { "path", "unused": true }"#),
+        (STRINGS_ADD_LANGUAGE, r#"{ "path", "code", "name"? }"#),
+        (STRINGS_REFERENCES, r#"{ "path", "key" }"#),
+        (STRINGS_EXPORT, r#"{ "path", "file": <.csv path> }"#),
+        (STRINGS_IMPORT, r#"{ "path", "file": <.csv path> }"#),
+        (STRINGS_UNDO, r#"{ "path" }"#),
+        (STRINGS_REDO, r#"{ "path" }"#),
+        (STRINGS_SAVE, r#"{ "path" }"#),
+        (STRINGS_REVERT, r#"{ "path" }"#),
         (MATERIAL_LIST, "{}"),
         (MATERIAL_NODE_TYPES, "{}"),
         (MATERIAL_NEW, r#"{ "kind"?: "material" | "function" | "instance", "folder"?: string, "parent"?: <content path> }"#),

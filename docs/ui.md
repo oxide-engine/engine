@@ -208,7 +208,21 @@ commands.entity(enemy).with_child((UiRoot::new("ui/health_bar.oxui").with_layer(
 - Una tabella per lingua: `ui/locale/en.oxloc`, `ui/locale/it.oxloc` (`language`, `name`, `strings`). Si caricano tutte quelle nella cartella (`UiConfig::locale_dir`).
 - La lingua è `GameSettings.language`; cambiarla aggiorna subito tutti i testi.
 - Una chiave assente si cerca in inglese, poi si mostra la sua ultima parte leggibile (`action.quick_save` → `Quick save`).
-- Le tabelle del gioco sostituiscono quelle incorporate: conviene copiare quelle standard e aggiungere le proprie chiavi.
+- Le tabelle del gioco hanno la precedenza su quelle incorporate, chiave per chiave: basta scrivere le proprie chiavi e quelle standard che si vogliono cambiare.
+
+### Editor delle string table
+
+Aprire un `.oxloc` apre la tabella di tutta la cartella: una riga per chiave, una colonna per lingua (la lingua di riserva, `en`, per prima). Aprire un'altra lingua della stessa cartella porta allo stesso documento.
+
+- **Celle**: un click per scrivere, Invio o click fuori per confermare, Esc per annullare, Tab e Maiusc+Tab per passare alla cella accanto. Il testo standard di Oxide (menu, impostazioni) si vede in grigio-azzurro finché non lo si cambia; la freccia che compare sulla cella toglie la traduzione del progetto. Matita e cestino sulla chiave la rinominano o la tolgono da tutte le lingue.
+- **Mancanti**: le chiavi usate ma non scritte e i testi non tradotti, con quello che il gioco mostrerebbe al loro posto (la lingua di riserva o la chiave).
+- **Inutilizzate**: le chiavi del progetto che nessuno usa; "Remove Unused" le toglie tutte insieme. Le chiavi standard di Oxide non contano.
+- **Riferimenti**: il pannello a destra elenca dove si usa la chiave selezionata: documenti UI, livelli, script Tarsia, animazioni, effetti, e il codice Rust del gioco (`src`). Un click apre l'asset, o il file del codice in VS Code alla riga giusta. Una chiave costruita dal codice (`format!("@action.{name}")`) rende usate tutte quelle che cominciano così.
+- **Rinomina**: al salvataggio cambiano anche i file che la usano; quelli aperti con modifiche non salvate si saltano, con un avviso.
+- **Traduttori**: "Export…" scrive un CSV in UTF-8 (`key,en (English),it (Italiano)`) che Excel apre con gli accenti giusti; "Import…" lo rilegge, anche salvato da Excel con il punto e virgola. Le traduzioni importate restano da salvare.
+- Annulla, ripeti, salva e torna al file come negli altri documenti; il salvataggio scrive solo le lingue cambiate e tiene i commenti in cima ai file.
+
+Control API (`strings.*`): `state` e `view` (filtro, ricerca, selezione), `set`, `add_key`, `rename`, `remove` (anche `unused: true`), `add_language`, `references`, `export`, `import`, `undo`, `redo`, `save`, `revert`; `strings.list` le tabelle aperte. Il percorso è quello di un qualsiasi `.oxloc` della cartella.
 
 ## Impostazioni del giocatore
 
