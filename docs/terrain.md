@@ -8,18 +8,75 @@ dal gioco si raggiunge come `oxide_runtime::terrain`.
 commands.spawn(Terrain::new("terrains/valley.oxterrain"));
 ```
 
-L'esempio è `games/terrain_demo`.
+L'esempio è `games/terrain_demo`: una valle di 512 m con prato, sentiero,
+rocce, erba e pini, da percorrere a piedi. La crea `tools/valley.py` attraverso
+l'editor aperto sulla demo, con le stesse chiamate che farebbe un utente
+(heightmap importata, layer dipinti per pendenza e quota con `terrain.scatter` e
+`terrain.stroke`, piante che crescono sul prato).
 
-> **Stato (4 dicembre 2026).** Provati dal vivo: creare un terreno, Raise e la
-> pittura dei layer col mouse, annulla, erba che cresce da sola, salvare e
-> riaprire, collisioni e navmesh. Da fare: gli altri pennelli, la vegetazione
-> dipinta col mouse, l'importazione di una heightmap, i materiali a grafo sui
-> layer, la luce indiretta, le misure di velocità e i test di tutto il workspace.
-> All'esempio manca `Content/terrains/valley.oxterrain`.
->
-> Difetti noti: parte dei fili d'erba è nera; Frame Selected non inquadra il
-> terreno; nel pannello Landscape la barra di scorrimento copre il bordo destro;
-> la navmesh finisce con un bordo dritto, da capire.
+![La valle nell'editor](terrain/valle_editor.jpg)
+
+## Stato (5 dicembre 2026)
+
+Provato dal vivo, nell'editor con il gioco in profilo `dev`:
+
+- creare un terreno dal pannello, da `terrain.create` e da **Add › Terrain**
+  (comando `add.terrain`) in un livello nuovo; importare una heightmap R16
+  (`terrain.create` con `heightmap`, la valle);
+- Raise e Paint col mouse (4 dicembre); Lower, Smooth, Flatten, Noise e Ramp con
+  `terrain.stroke`, che usa lo stesso codice del pennello; annulla e ripeti su
+  tutti e sette;
+- layer con un materiale a grafo (`stone.oxmat`) e con un'istanza
+  (`stone_mossy.oxmatinst`), e layer con texture proprie (la valle);
+- salvare il livello, chiudere l'editor e riaprire: terreno, layer e piante tornano;
+- vegetazione: 217 000 piante nel progetto di prova, viste anche a camera bassa
+  con l'orizzonte; `foliage.paint` dall'API;
+- Play: un cubo cade e si ferma sul terreno alla quota giusta (21,81 m su terreno
+  a 21,30); il giocatore della demo atterra sul fondovalle; la navmesh si genera
+  sul terreno e lascia fuori i pendii ripidi;
+- Frame Selected (F) inquadra tutto il terreno; luce indiretta di Patina sulla
+  valle (il terreno entra nel global SDF).
+
+Misure in Development, valle della demo, 1600×900, RTX 4080, `terrain_demo --bench`
+(giro dall'alto, circa 61 000 piante visibili):
+
+| | frame medio | p99 |
+|---|---|---|
+| senza Patina (`--no-patina`) | 6,94 ms (limite dei 144 Hz: il vsync non si è spento) | 8,37 ms |
+| con Patina | 8,87 ms | 12,91 ms |
+
+GPU delle passate con timer, con Patina: Facet 0,43 ms, ombre di Facet 0,27 ms,
+Patina 0,68 ms in tutto (final gather 0,32, radiance cache 0,18, luce della
+surface cache 0,09). Patina aggiunge al frame al più 1,9 ms: dentro i 4 ms
+dell'obiettivo. Le passate di Patina senza timer non sono nella somma.
+
+Immagini in [`terrain/`](terrain/): [il prato della valle](terrain/valle_prato.jpg),
+[con e senza Patina](terrain/valle_con_e_senza_patina.jpg) (sopra con),
+[vegetazione a camera bassa](terrain/vegetazione_camera_bassa.jpg),
+[pennelli](terrain/pennelli.jpg), [layer con un materiale a grafo](terrain/layer_materiale_a_grafo.jpg).
+
+**Non provato:**
+- gli altri pennelli e la vegetazione **col mouse**: il PC era sulla schermata
+  di blocco e l'input non arrivava alle finestre;
+- il pulsante "Import Heightmap…" del pannello (apre un dialogo di file); il
+  menu Add cliccato col mouse (provato il comando che il menu esegue);
+- il gioco pacchettizzato con un terreno.
+
+**Difetti e limiti noti:**
+- nell'editor, con la luce di default del sandbox e 217 000 piante, le ombre di
+  Facet costano 8–20 ms di GPU, e 3,3 ms anche senza nessuna pianta che fa ombra
+  (4 cascate, una traversata completa per cascata); nella demo, con le cascate
+  fino a 200 m, 0,27 ms;
+- l'annulla di una modifica al terreno non sopravvive al riavvio dell'editor o
+  del gioco; riordinare i layer non sposta i pesi già dipinti;
+- Patina non libera i dati delle mesh sostituite: una lunga sessione di
+  scultura con la luce indiretta accesa usa sempre più memoria;
+- Patina legge con `mesh.attribute()` ogni `Mesh3d` e va in panic su una mesh
+  che esiste solo nel render world: il terreno lo evita, il difetto resta in
+  `patina/sdf.rs`, `hardware_rt.rs`, `reference.rs`;
+- il vento è fermo mentre si modifica; il terreno non si modifica durante il Play;
+- cambiare Height Range stira le colline (come la scala Z di Unreal): lo dice
+  il tooltip.
 
 ## Nell'editor
 
@@ -76,7 +133,12 @@ griglia del terreno.
   istanze in blocco (`facet/bulk.rs`): nessuna entità per pianta.
 - **Luce indiretta** (`gi.rs`): Patina ricava la scena da mesh normali, quindi
   ogni blocco di 4 × 4 chunk ha una mesh rada con lo stesso materiale, su un layer
-  che le camere non disegnano. Si rifà 3 secondi dopo l'ultima modifica.
+  che le camere non disegnano. Si rifà 3 secondi dopo l'ultima modifica. La mesh è
+  in unità da 32 m (l'entità ha scala 32): Patina decide voxel e card nelle unità
+  della mesh, e in metri un blocco riempirebbe l'atlas dei distance field e
+  chiederebbe migliaia di card.
+- **Navmesh nel viewport**: i quadrilateri disegnati restano entro 15 cm dalle
+  superfici; la navmesh vera è per celle, non per quadrilateri.
 
 ## Interrogare il terreno
 
