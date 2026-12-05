@@ -138,11 +138,16 @@ impl Session {
                 .map(PathBuf::from)
                 .filter(|executable| executable.is_file() && self.game_override.is_none()),
             last_build_file: last,
+            // L'ultimo livello aperto, o quello con cui parte il gioco.
             reopen: state
                 .root()
                 .and_then(|root| std::fs::read_to_string(last_scene_file(root)).ok())
                 .map(PathBuf::from)
-                .filter(|scene| scene.is_file()),
+                .filter(|scene| scene.is_file())
+                .or_else(|| {
+                    let open = state.current.as_ref()?;
+                    Some(open.content_dir().join(state.start_level()?)).filter(|scene| scene.is_file())
+                }),
             ..Default::default()
         };
         self.scene_path = None;

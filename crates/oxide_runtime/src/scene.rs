@@ -273,6 +273,39 @@ pub fn load(world: &mut World, path: &Path) -> Result<SceneLoaded, String> {
     Ok(SceneLoaded { entities })
 }
 
+/// Il livello iniziale del progetto (`[game] start_level`), caricato quando il
+/// gioco gira da solo: distribuito, o lanciato fuori dall'editor. Dentro
+/// l'editor i livelli li apre l'editor. Prende il posto di ciò che il codice
+/// del gioco ha creato in `Startup`, come succede aprendo il livello
+/// nell'editor; lo stato dell'hot-restart, se c'è, viene dopo.
+pub struct StartLevelPlugin {
+    pub hosted: bool,
+}
+
+impl Plugin for StartLevelPlugin {
+    fn build(&self, app: &mut App) {
+        if !self.hosted {
+            app.add_systems(PostStartup, load_start_level.before(crate::hot_restart::restore_at_startup));
+        }
+    }
+}
+
+fn load_start_level(world: &mut World) {
+    let Some(assets) = world.get_resource::<crate::assets::ProjectAssets>().cloned() else { return };
+    let Some(level) = assets.start_level().map(str::to_owned) else { return };
+    let text = match assets.read(&level).and_then(|bytes| Ok(String::from_utf8(bytes)?)) {
+        Ok(text) => text,
+        Err(error) => {
+            error!("cannot read the start level {level}: {error:#}");
+            return;
+        }
+    };
+    match replace_scene(world, &text) {
+        Ok(count) => info!("start level {level} ({count} entities)"),
+        Err(error) => error!("cannot load the start level {level}: {error}"),
+    }
+}
+
 /// Sostituisce la scena corrente con quella descritta da `text`. Restituisce
 /// il numero di entità create.
 pub fn replace_scene(world: &mut World, text: &str) -> Result<usize, String> {

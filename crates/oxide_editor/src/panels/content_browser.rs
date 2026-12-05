@@ -10,6 +10,7 @@
 use super::outliner::{INDENT, tree_guides};
 use super::{PanelKind, bounds_tracker, panel_presentation};
 use crate::i18n::{tr, trf};
+use crate::toasts::Toast;
 use crate::project::{self, ProjectState};
 use crate::session::Session;
 use crate::thumbnails::Thumbnails;
@@ -234,6 +235,15 @@ impl ContentBrowserPanel {
         const PLACE: (&str, &str, MenuAction) = ("create", "Add to Level", |_, path, _, cx| {
             Session::global(cx).update(cx, |session, cx| session.spawn_asset(path, Some([0.5, 0.5]), None, cx))
         });
+        const START: (&str, &str, MenuAction) = ("startup", "Set as Start Level", |_, path, _, cx| {
+            let set = ProjectState::global(cx).update(cx, |state, cx| state.set_start_level(Some(path.clone()), cx));
+            match set {
+                Ok(()) => Toast::success(tr("Start level set"))
+                    .text(trf("The game opens with {name} when it runs on its own and when it is packaged.", &[("name", &project::file_name(&path))]))
+                    .show(cx),
+                Err(error) => Toast::error(tr("Cannot set the start level")).text(format!("{error:#}")).show(cx),
+            };
+        });
         const RENAME: (&str, &str, MenuAction) = ("rename", "Rename", |this, path, window, cx| this.start_rename(path, window, cx));
         const DUPLICATE: (&str, &str, MenuAction) = ("duplicate", "Duplicate", |_, path, _, cx| {
             cx.defer(move |cx| {
@@ -261,6 +271,7 @@ impl ContentBrowserPanel {
                 match kind {
                     Some(AssetKind::Material | AssetKind::MaterialInstance) => first.push(INSTANCE),
                     Some(AssetKind::Gltf | AssetKind::Audio | AssetKind::Ui | AssetKind::Effect) => first.push(PLACE),
+                    Some(AssetKind::Scene) if ProjectState::global(cx).read(cx).start_level() != asset.as_deref() => first.push(START),
                     _ => {}
                 }
                 let mut tools = vec![EXPLORER];
@@ -505,6 +516,9 @@ impl ContentBrowserPanel {
             state.update(cx, |state, _| records.iter().map(|record| state.thumbnail(&record.path)).collect());
 
         let renaming = self.renaming.as_ref().map(|(path, input, _)| (path.clone(), input.clone()));
+        let start_level = state.read(cx).start_level().map(str::to_owned);
+        // Con il menu aperto il tooltip di un riquadro lo coprirebbe.
+        let menu_open = self.menu.is_some();
 
         // Tutti i riquadri, in ordine: si può scorrere fino a uno di loro.
         let mut tiles: Vec<AnyElement> = Vec::new();
@@ -569,6 +583,22 @@ impl ContentBrowserPanel {
                     })
             });
             let flash = reveal.as_ref().filter(|(revealed, _)| *revealed == path).map(|(_, serial)| flash(*serial));
+            // Il livello con cui parte il gioco.
+            let start_badge = (start_level.as_deref() == Some(path.as_str())).then(|| {
+                div()
+                    .id(("content-start-level", index))
+                    .absolute()
+                    .top(px(4.))
+                    .left(px(4.))
+                    .size(px(20.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .bg(rgb(ui::ACCENT))
+                    .child(crate::icons::icon("startup", 0xffffff, 12.))
+                    .tooltip(ui::tooltip(tr("Start level: the game opens here when it runs on its own or packaged")))
+            });
             tiles.push(
                 div()
                     .id(("content-asset", index))
@@ -595,7 +625,8 @@ impl ContentBrowserPanel {
                             .border_b_2()
                             .border_color(rgb(kind_color(kind)))
                             .child(picture)
-                            .children(preview_button),
+                            .children(preview_button)
+                            .children(start_badge),
                     )
                     .child(match renaming.as_ref().filter(|(renamed, _)| *renamed == path) {
                         Some((_, input)) => div().w_full().id("content-rename").on_click(|_, _, cx| cx.stop_propagation()).child(Input::new(input).xsmall()).into_any_element(),
@@ -642,7 +673,7 @@ impl ContentBrowserPanel {
                         ASSET_DRAG.store(true, std::sync::atomic::Ordering::Relaxed);
                         cx.new(|_| DragPreview { label: drag.label.clone(), thumbnail })
                     })
-                    .tooltip(crate::asset_picker::tooltip(record.path.clone()))
+                    .when(!menu_open, |tile| tile.tooltip(crate::asset_picker::tooltip(record.path.clone())))
                     .children(flash)
                     .into_any_element(),
             );

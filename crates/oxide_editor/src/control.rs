@@ -460,6 +460,7 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                 after: Some(Box::new(move |value: &Value, cx: &mut App| {
                     Session::global(cx).update(cx, |session, cx| {
                         session.log.editor(Level::Info, format!("Scene saved to {} ({} entities)", path.display(), value["entities"]));
+                        session.first_level_starts_the_game(&path, cx);
                         session.scene_is_file(path, cx);
                         session.mark_saved();
                         session.forget_saved_copy(cx);

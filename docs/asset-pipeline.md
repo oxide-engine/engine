@@ -29,6 +29,9 @@ max_texture_size = 2048       # le sorgenti restano a piena risoluzione
 [package]
 roots = ["main_sponza/NewSponza_Main_glTF_003.gltf"]
 output = "Build"
+
+[game]
+start_level = "levels/main.scn.ron"   # il livello con cui parte il gioco fuori dall'editor
 ```
 
 TOML perché è quello di Cargo: chi scrive il gameplay in Rust lo conosce già. `oxide new` crea anche il `.gitignore` per `.oxide/` e `Build/`.
@@ -96,7 +99,7 @@ Se un passo di import richiede Bevy, lo esegue un processo worker che linka il r
 
 ## 6. Grafo delle dipendenze
 
-Nel database ogni record ha `dependencies: [GUID]`, risolte alla scansione (per i glTF: buffer e immagini esterni). Da qui:
+Nel database ogni record ha `dependencies: [GUID]`, risolte alla scansione: per i glTF buffer e immagini esterni; per le macchine a stati i glTF che nominano; per livelli, terreni, materiali, effetti e documenti della UI gli asset che nominano fra virgolette. Da qui:
 - **Packaging**: `closure(roots)` = radici in `[package] roots` più tutto ciò da cui dipendono. In Sponza il glTF principale porta con sé 73 asset; le 67 texture inutilizzate restano fuori.
 - **Hot reload**: `dependents(guid)` dice quali processati rifare quando cambia una sorgente (cambia un PNG → si rifà solo il suo KTX2; cambia il ruolo nel glTF → si rifanno le texture coinvolte). Il manifest nuovo elenca i percorsi logici cambiati e il gioco chiama `AssetServer::reload` su quelli.
 - Riferimenti mancanti: restano nel record (`missing`) e l'import li segnala.
@@ -121,8 +124,9 @@ TOC      manifest: percorso logico → (offset, dimensione, compressione, hash)
 - Divisione dei crate: `oxide_import` produce processati e manifest; `oxide_build` (Fase 4) compila il gioco e chiede gli asset al trait `AssetPackager`. Lo implementa `oxide_import::OxpakPackager`, così `oxide_build` non conosce il database:
   1. trova il progetto risalendo dalla cartella del gioco (`Source/<gioco>/`) fino a `oxide.toml`;
   2. fa scan e import, così il manifest è aggiornato;
-  3. prende `AssetDatabase::closure` delle radici di `[package] roots` e tiene le voci del manifest la cui `source` sta nella chiusura;
-  4. scrive `<eseguibile>.oxpak` nella cartella di distribuzione.
+  3. prende `AssetDatabase::closure` delle radici di `[package] roots`, più il livello iniziale, e tiene le voci del manifest la cui `source` sta nella chiusura;
+  4. scrive `<eseguibile>.oxpak` nella cartella di distribuzione, con il livello iniziale nel TOC.
+- **Livello iniziale** (`[game] start_level`): il gioco che gira da solo (distribuito, o lanciato fuori dall'editor) lo carica in `PostStartup` al posto di ciò che il suo codice ha creato in `Startup`, come succede aprendolo nell'editor. Dentro l'editor i livelli li apre l'editor. Il primo livello salvato nel Content diventa quello iniziale; si cambia dal Content Browser (click destro su un livello, **Set as Start Level**) o con `project.start_level`. Il riquadro del livello iniziale ha il segno di avvio; rinominarlo o eliminarlo aggiorna `oxide.toml`. Senza livello iniziale il packaging lo segnala. All'apertura del progetto, senza un livello recente, l'editor apre quello iniziale.
 - Runtime: `ProjectAssetsPlugin::from_env` usa, nell'ordine, `--oxide-pack <file>`, `--oxide-project`, `OXIDE_PROJECT`, poi `<eseguibile>.oxpak` accanto all'exe. Il gioco distribuito quindi non ha bisogno di argomenti.
 - CLI: `oxide pack` scrive solo l'archivio in `Build/`; `oxide package` fa il packaging completo della Fase 4 con questo packager.
 

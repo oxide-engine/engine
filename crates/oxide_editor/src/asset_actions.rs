@@ -349,6 +349,7 @@ pub fn delete(path: &str, cx: &mut App) -> Result<()> {
                     if state.selected.as_deref() == Some(&path) {
                         state.selected = None;
                     }
+                    state.start_level_moved(&path, None, cx);
                     state.import_all(trf("{path} deleted", &[("path", &path)]), cx);
                 });
             }
@@ -412,6 +413,7 @@ pub fn rename(path: &str, name: &str, cx: &mut App) -> Result<String> {
     }
     ProjectState::global(cx).update(cx, |state, cx| {
         state.selected = Some(new_path.clone());
+        state.start_level_moved(path, Some(new_path.clone()), cx);
         state.import_all(trf("{path} renamed", &[("path", &path)]), cx);
     });
     session.update(cx, |session, cx| {

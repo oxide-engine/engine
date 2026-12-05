@@ -6,7 +6,6 @@ Cose decise o segnalate, non ancora cominciate.
 
 - Stima del tempo dai package precedenti dello stesso progetto, non solo da come
   sta andando quello in corso.
-- I livelli salvati nell'editor non entrano nel gioco distribuito.
 
 ## Rendering
 

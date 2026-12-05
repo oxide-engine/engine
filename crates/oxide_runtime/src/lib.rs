@@ -118,6 +118,7 @@ impl PluginGroup for OxidePlugins {
             .add(OxideCorePlugin)
             .add(diagnostics::DebugPanicPlugin)
             .add(HotRestartPlugin)
+            .add(scene::StartLevelPlugin { hosted })
             .add(profiler::ProfilerPlugin { hosted });
         #[cfg(feature = "physics")]
         let plugins = plugins

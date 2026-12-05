@@ -49,6 +49,17 @@ pub fn pack_project(
     let manifest = Manifest::read(&imported.join(MANIFEST_FILE))?;
 
     let roots = &project.config.package.roots;
+    // Il livello iniziale: deve esserci, ed entra sempre nel pacchetto.
+    let start_level = project.config.game.start_level.clone();
+    if let Some(level) = &start_level {
+        if db.by_path(level).is_none() {
+            bail!("the start level is not in Content: {level} (choose another one in the Content Browser)");
+        }
+    } else if db.assets.values().any(|record| record.kind == oxide_project::AssetKind::Scene) {
+        summary.warnings.push(
+            "the project has no start level: the game opens with what its code creates (Content Browser, right click on a level, Set as Start Level)".to_owned(),
+        );
+    }
     let closure = if roots.is_empty() {
         summary.warnings.push(
             "[package] roots is empty: the package contains every imported asset".to_owned(),
@@ -56,7 +67,7 @@ pub fn pack_project(
         db.assets.keys().copied().collect()
     } else {
         let mut guids = Vec::new();
-        for root in roots {
+        for root in roots.iter().chain(start_level.as_ref()) {
             match db.by_path(root) {
                 Some(record) => guids.push(record.guid),
                 None => bail!("package root not found in Content: {root}"),
@@ -80,6 +91,7 @@ pub fn pack_project(
     summary.stats = write_pack(
         out,
         files.iter().map(|(path, file, source)| PackInput { path, source: *source, file }),
+        start_level.as_deref(),
     )?;
     summary.write_time = started.elapsed();
     Ok(summary)

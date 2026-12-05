@@ -381,7 +381,7 @@ fn restore_report_method(In(_): In<Option<Value>>, report: Option<Res<LastRestor
     serde_json::to_value(report.map(|r| r.0.clone())).map_err(internal)
 }
 
-fn restore_at_startup(world: &mut World) {
+pub(crate) fn restore_at_startup(world: &mut World) {
     let Some(PendingRestore(path)) = world.remove_resource::<PendingRestore>() else {
         return;
     };
