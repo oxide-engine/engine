@@ -30,6 +30,11 @@ const LAYER: usize = 23;
 /// Secondi senza modifiche prima di rifare i blocchi: ogni mesh nuova costa a
 /// Patina un distance field.
 const QUIET: f32 = 3.0;
+/// Metri per unità della controfigura. Patina decide voxel e card nelle unità
+/// della mesh: in metri il distance field di un blocco da 256 m chiederebbe
+/// 600 000 brick, più dell'atlas intero (131 072). In unità da 8 m ne bastano
+/// circa 64 volte meno; per la luce indiretta del terreno è abbastanza fine.
+const UNIT: f32 = 32.0;
 
 struct Proxies {
     path: String,
@@ -65,7 +70,7 @@ fn block_mesh(data: &TerrainData, scale: &Scale, block: UVec2) -> Mesh {
                 (height(b.x, cell.y) - height(a.x, cell.y)) / ((b.x - a.x) as f32 * scale.spacing),
                 (height(cell.x, b.y) - height(cell.x, a.y)) / ((b.y - a.y) as f32 * scale.spacing),
             );
-            positions.push([plane.x, height(cell.x, cell.y), plane.y]);
+            positions.push((Vec3::new(plane.x, height(cell.x, cell.y), plane.y) / UNIT).to_array());
             normals.push(Vec3::new(-slope.x, 1.0, -slope.y).normalize().to_array());
             uvs.push(((cell.as_vec2() + 0.5) / size).to_array());
         }
@@ -125,7 +130,12 @@ pub(crate) fn update_proxies(
             edited: now - QUIET,
             task: None,
         });
-        let place = (transform.compute_transform(), *transform, if visible.get() { Visibility::Visible } else { Visibility::Hidden });
+        let local = transform.compute_transform();
+        let place = (
+            local.with_scale(local.scale * UNIT),
+            transform.mul_transform(Transform::from_scale(Vec3::splat(UNIT))),
+            if visible.get() { Visibility::Visible } else { Visibility::Hidden },
+        );
         if transform.is_changed() || visible.is_changed() {
             for &block in own.blocks.iter().flatten() {
                 commands.entity(block).try_insert(place);
