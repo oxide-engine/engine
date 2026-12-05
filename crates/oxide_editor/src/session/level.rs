@@ -204,7 +204,9 @@ impl Session {
         if self.game.is_some() || !(late || matches!(self.level.code, Code::Failed(_))) {
             return None;
         }
-        self.level.previous.take()
+        // La copia può essere sparita intanto: la compilazione appena finita
+        // toglie quelle vecchie quando prepara la sua.
+        self.level.previous.take().filter(|executable| executable.is_file())
     }
 
     /// Passa a un altro eseguibile tenendo la scena.
