@@ -353,19 +353,36 @@ Le scorciatoie proprie del grafo (Tab, F, C, P) sono comandi della categoria *Ma
 
 ## Facet
 
-La passata dei materiali di Facet scrive il G-buffer con uno shader suo, che conosce solo i parametri e le cinque texture di `StandardMaterial`. Oggi quindi **Facet non disegna i materiali a grafo**:
+I materiali **opachi senza World Position Offset** si disegnano in Facet: la primitiva resta geometria virtualizzata e prende il materiale a grafo, come un `StandardMaterial`.
 
-- una primitiva glTF con un `GraphMaterial` non entra in Facet: resta la mesh del glTF, con il materiale a grafo, e il log lo dice;
-- se il materiale viene assegnato a una primitiva già in Facet (dall'editor), la primitiva esce da Facet e si disegna con la sua **mesh di ripiego**, meno dettagliata, perché Facet toglie la mesh originale dalla memoria; ricaricando la scena torna la mesh del glTF. Il log avvisa.
+- **Shader**: ogni grafo compatibile ha un secondo modulo, per la passata dei materiali di Facet (`crates/oxide_render/src/facet/graph.rs`, anche lui in cache per hash). È `facet.wesl` più le funzioni del grafo e un fragment, `graph_fragment`, che riempie `OxIn` dagli attributi ricostruiti dal visibility buffer e scrive il G-buffer come fa la passata standard. Una pipeline per shader (con le quattro varianti di normale e motion vector); uniform dei parametri, texture e sampler sono un bind group per materiale nel gruppo 1, agli stessi binding (110–122). Cambiare un valore riscrive l'uniform e basta.
+- **Derivate**: i nodi che campionano texture (mip) e quelli con `dpdx`/`dpdy` (Normal From Height, Parallax, la base tangente) usano le derivate del quad di 2×2 pixel. Nel visibility buffer i quattro pixel possono essere di triangoli diversi, o di nessuno: il quad valuta il grafo una volta per triangolo di quel materiale che contiene. Tutti e quattro ricostruiscono quel triangolo nel proprio punto (fuori dal triangolo, sul suo piano) e ognuno tiene il risultato del suo. È ciò che fa il raster con i pixel di aiuto, con lo stesso costo: un quad toccato da tre triangoli si ombreggia tre volte.
+- **Che cosa vede il grafo**:
+  - UV 0, anche come UV 1 (Facet salva un solo set);
+  - colore per vertice;
+  - tangente del triangolo, calcolata dalle UV (Facet non ha tangenti per vertice);
+  - Time (lo stesso tempo di Bevy);
+  - Scene Depth, che vale la profondità del pixel stesso come nel G-buffer deferred.
 
-Il supporto vero è stato rimandato perché tocca il cuore di Facet. Il piano:
+  Lit o Unlit e la nebbia vengono dal materiale.
+- **Mentre compila**: per i pochi frame in cui la pipeline compila, lo slot si disegna con il materiale di default. Se lo shader non compila in Facet, resta così e il log lo dice.
 
-1. **Una pipeline per shader** nella passata dei materiali. Oggi c'è una pipeline sola con un uniform per materiale; servirebbe una pipeline per ogni WESL generato, con la funzione `oxmat_surface` chiamata al posto della lettura delle cinque texture. Il modulo generato ha già `OxIn` separato dagli entry point: basta un secondo "wrapper" (`wesl.rs`) che riempia `OxIn` dagli attributi ricostruiti dal visibility buffer.
-2. **Derivate analitiche**. Nel visibility buffer non ci sono derivate a schermo affidabili fra triangoli diversi: i nodi che campionano texture dovrebbero usare `textureSampleGrad` con i gradienti delle UV che Facet già calcola, e i nodi con `dpdx`/`dpdy` (base tangente senza tangenti, Normal From Height, Parallax) una versione con i gradienti di posizione passati in `OxIn`.
-3. **Masked**: il raster di Facet scarta i pixel leggendo soglia e texture del colore per slot; con un grafo la maschera è codice. Servirebbe valutare `oxmat_opacity` nel raster hardware (una pipeline per shader anche lì) ed escludere i materiali Masked a grafo dal raster software.
-4. **World Position Offset** non è compatibile con i cluster di Facet (i bound per il culling e l'errore del LOD sono statici): resterebbe fuori, con le mesh che lo usano come mesh normali.
+Una primitiva glTF con un materiale a grafo aspetta che il grafo sia compilato prima di entrare in Facet. Un grafo con errori prende il materiale d'errore, che Facet disegna. `material.assign` (control API) vale anche per le primitive di Facet.
 
-I punti 1 e 2 coprono gli opachi e sono il primo passo sensato; 3 è il più costoso.
+![Roccia triplanare sulle scogliere e lava sugli aloe, tutti in Facet (FacetTest)](material-graph/facet-roccia-lava.png)
+
+Restano fuori da Facet:
+
+- **Masked**: il raster di Facet scarta i pixel leggendo soglia e texture del colore per slot, ma con un grafo la maschera è codice. Servirebbe valutare `oxmat_opacity` nel raster hardware, con una pipeline per shader anche lì, ed escludere i Masked a grafo dal raster software.
+- **Translucent e Additive**: Facet non disegna trasparenze.
+- **World Position Offset**: i bound dei cluster per il culling e l'errore del LOD sono statici.
+
+Per questi tre casi:
+
+- una primitiva glTF resta la mesh del glTF;
+- se il materiale viene assegnato a una primitiva già in Facet, per esempio dall'editor, la primitiva esce da Facet e si disegna con la sua **mesh di ripiego**, meno dettagliata, perché Facet ha tolto la mesh originale dalla memoria. Ricaricando la scena torna la mesh del glTF.
+
+In tutti e due i casi il log lo dice.
 
 ## Control API e CLI
 
@@ -441,7 +458,7 @@ Altre catture: `material-graph/editor-lava.png` (grafo grande inquadrato), `mate
 
 ## Limiti
 
-- Facet non disegna i materiali a grafo (vedi sopra).
+- Facet non disegna i materiali a grafo Masked, trasparenti o con World Position Offset (vedi sopra).
 - Due soli sampler (ripetuto e bloccato al bordo): il filtro è sempre lineare con mip.
 - Otto texture e 64 parametri per materiale.
 - I motion vector non seguono l'animazione di World Position Offset.
@@ -465,5 +482,9 @@ Editor sulla porta 17841, gioco `sandbox` (debug), progetto di prova creato con 
 | `material.new`, `add_node`, `connect`, `set`, `remove`, `undo`, `redo`, `save` | il documento si apre a import finito; i collegamenti sbagliati sono rifiutati con il motivo (tipo, ciclo, pin inesistente) |
 | `material.instance_set` su un'istanza nuova della lava | override salvato, anteprima aggiornata, file scritto |
 | Un'anteprima smontata nello stesso frame in cui Bevy accodava componenti sulla sua camera | panic del gioco (`PbrDeferredLightingDepthId` su entità sparita): corretto rimandando la despawn al frame dopo |
+| Facet: roccia (texture triplanari) sulle sei scogliere e lava (rumore animato, Normal From Height) sugli aloe di una copia di FacetTest, con `material.assign` | le primitive restano in Facet (nessuna `Mesh3d`), nessun avviso; texture e normali senza puntini sui bordi dei triangoli da vicino (`facet-roccia-lava.png`) |
+| Facet: il fogliame (Masked con World Position Offset) su una scogliera | la primitiva esce da Facet con la mesh di ripiego e l'avviso nel log |
+| Facet: parametri della lava cambiati nel documento | l'aloe in Facet e il terreno (mesh normale) cambiano insieme, senza ricompilare |
+| `material.assign` su una primitiva di Facet | prima rifiutato ("the entity has no mesh"): corretto |
 
-Non provato dal vivo: interazione con il mouse sul canvas (trascinamenti, menu contestuale, rettangolo di selezione: coperti dai test di `layout` e `document`, non da un utente), copia/incolla fra due documenti, trascinamento di un materiale dal Content Browser sul viewport e sul Details (il codice c'è, ma il trascinamento non si pilota dalla control API), un materiale a grafo su una primitiva di Facet, Patina con questi materiali oltre al percorso deferred di base, la conferma alla chiusura di un documento modificato (i pulsanti del dialogo nativo non si premono dalla control API).
+Non provato dal vivo: interazione con il mouse sul canvas (trascinamenti, menu contestuale, rettangolo di selezione: coperti dai test di `layout` e `document`, non da un utente), copia/incolla fra due documenti, trascinamento di un materiale dal Content Browser sul viewport e sul Details (il codice c'è, ma il trascinamento non si pilota dalla control API), una primitiva glTF che nasce già con un `GraphMaterial` (l'editor non salva i materiali assegnati ai pezzi di un glTF, quindi la si ottiene solo dal codice del gioco: l'attesa del grafo prima di entrare in Facet è provata solo dal codice), Patina con questi materiali oltre al percorso deferred di base, la conferma alla chiusura di un documento modificato (i pulsanti del dialogo nativo non si premono dalla control API).

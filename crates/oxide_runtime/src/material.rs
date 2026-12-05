@@ -200,11 +200,17 @@ fn preview_method(
     serde_json::to_value(reply).map_err(BrpError::internal)
 }
 
-/// `oxide.material.assign`: il materiale a grafo di un'entità con una mesh.
-fn assign_method(In(params): In<Option<Value>>, mut commands: Commands, entities: Query<(Has<Mesh3d>, Option<&GraphMaterial>)>) -> BrpResult {
+/// `oxide.material.assign`: il materiale a grafo di un'entità con una mesh,
+/// normale o di Facet.
+fn assign_method(
+    In(params): In<Option<Value>>,
+    mut commands: Commands,
+    entities: Query<(Has<Mesh3d>, Has<oxide_render::facet::FacetMesh3d>, Option<&GraphMaterial>)>,
+) -> BrpResult {
     let request: protocol::Assign = parse_params(params)?;
     let entity = Entity::try_from_bits(request.entity).ok_or_else(|| invalid_params("invalid entity"))?;
-    let (has_mesh, current) = entities.get(entity).map_err(|_| invalid_params("the entity does not exist"))?;
+    let (mesh, facet, current) = entities.get(entity).map_err(|_| invalid_params("the entity does not exist"))?;
+    let has_mesh = mesh || facet;
     let material = request.material.trim().replace('\\', "/");
     if material.is_empty() {
         commands.entity(entity).remove::<GraphMaterial>();

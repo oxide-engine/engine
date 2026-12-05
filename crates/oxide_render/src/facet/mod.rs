@@ -6,9 +6,12 @@
 //! circa un pixel di errore.
 //!
 //! - [`core`]: builder offline, formato, riferimenti CPU. Niente Bevy.
+//! - [`graph`]: il modulo WESL della passata dei materiali per un materiale a
+//!   grafo. Niente Bevy.
 //! - [`FacetPlugin`]: rendering (feature `bevy`).
 
 pub mod core;
+pub mod graph;
 
 #[cfg(feature = "bevy")]
 mod readback;
