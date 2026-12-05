@@ -6,6 +6,7 @@ use bevy::light::CascadeShadowConfigBuilder;
 use bevy::prelude::*;
 use bevy::window::PresentMode;
 use oxide_runtime::OxidePlugins;
+use oxide_runtime::renderer::patina::Patina;
 use oxide_runtime::physics::{CharacterController, CharacterInput, CharacterState, Collider};
 use oxide_runtime::terrain::Terrain;
 
@@ -28,7 +29,9 @@ struct Player;
 
 fn setup(mut commands: Commands, mut window: Single<&mut Window>, bench: Res<Bench>) {
     if bench.enabled {
+        // Le misure si confrontano a 1600×900, senza vsync.
         window.present_mode = PresentMode::AutoNoVsync;
+        window.resolution.set(1600.0, 900.0);
     }
     commands.spawn((Name::new("Valley"), Terrain::new("terrains/valley.oxterrain")));
     commands.spawn((
@@ -44,7 +47,11 @@ fn setup(mut commands: Commands, mut window: Single<&mut Window>, bench: Res<Ben
         Collider::Capsule { radius: 0.4, height: 1.8 },
         Transform::from_xyz(0.0, 30.0, 0.0),
     ));
-    commands.spawn((Name::new("Camera"), Camera3d::default(), bevy::camera::Hdr, Msaa::Off, Transform::from_xyz(0.0, 30.0, 0.0)));
+    let camera = commands.spawn((Name::new("Camera"), Camera3d::default(), bevy::camera::Hdr, Msaa::Off, Transform::from_xyz(0.0, 30.0, 0.0))).id();
+    // Luce indiretta di Patina; `--no-patina` per confrontare.
+    if !std::env::args().any(|a| a == "--no-patina") {
+        commands.entity(camera).insert(Patina::default());
+    }
 }
 
 fn walk(
