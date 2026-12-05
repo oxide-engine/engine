@@ -29,6 +29,9 @@ const HEADER_SIZE: u64 = 32;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct PackIndex {
     pub entries: BTreeMap<ContentPath, PackEntry>,
+    /// Il livello con cui parte il gioco (`[game] start_level`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_level: Option<ContentPath>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -58,12 +61,13 @@ pub struct PackStats {
 pub fn write_pack<'a>(
     out: &Path,
     inputs: impl IntoIterator<Item = PackInput<'a>>,
+    start_level: Option<&str>,
 ) -> anyhow::Result<PackStats> {
     let tmp = out.with_extension("oxpak.tmp");
     let mut writer = BufWriter::with_capacity(1 << 20, File::create(&tmp)?);
     writer.write_all(&[0; HEADER_SIZE as usize])?;
     let mut position = HEADER_SIZE;
-    let mut index = PackIndex::default();
+    let mut index = PackIndex { start_level: start_level.map(str::to_owned), ..Default::default() };
     let mut stats = PackStats::default();
 
     for input in inputs {
@@ -186,6 +190,7 @@ mod tests {
                 PackInput { path: "x/a.gltf", source: ga, file: &a },
                 PackInput { path: "x/b.ktx2", source: gb, file: &b },
             ],
+            Some("x/a.gltf"),
         )
         .unwrap();
         assert_eq!(stats.entries, 2);
@@ -193,6 +198,7 @@ mod tests {
         assert_eq!(std::fs::metadata(&out).unwrap().len(), stats.file_size);
 
         let pack = PackReader::open(&out).unwrap();
+        assert_eq!(pack.index().start_level.as_deref(), Some("x/a.gltf"));
         let ea = pack.get("x/a.gltf").unwrap();
         let eb = pack.get("x/b.ktx2").unwrap();
         assert_eq!(ea.offset % PACK_ALIGN, 0);

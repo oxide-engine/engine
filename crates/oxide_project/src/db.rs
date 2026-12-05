@@ -287,12 +287,26 @@ impl AssetDatabase {
             record.animations = gltf::animations(&doc);
             record.joints = gltf::joint_count(&doc);
         }
-        // Le macchine a stati dipendono dai glTF che nominano (modello e clip),
-        // i terreni da texture, materiali e piante: il pacchetto li porta con sé.
+        // Le macchine a stati dipendono dai glTF che nominano (modello e clip);
+        // terreni, livelli, materiali, effetti e documenti della UI dagli asset
+        // che nominano: il pacchetto li porta con sé.
         let graphs: Vec<_> = self
             .assets
             .values()
-            .filter(|record| matches!(record.kind, AssetKind::AnimGraph | AssetKind::Terrain))
+            .filter(|record| {
+                matches!(
+                    record.kind,
+                    AssetKind::AnimGraph
+                        | AssetKind::Terrain
+                        | AssetKind::Scene
+                        | AssetKind::Material
+                        | AssetKind::MaterialInstance
+                        | AssetKind::MaterialFunction
+                        | AssetKind::Effect
+                        | AssetKind::Ui
+                        | AssetKind::UiTheme
+                )
+            })
             .map(|record| (record.guid, record.path.clone(), record.kind))
             .collect();
         for (guid, path, kind) in graphs {
@@ -300,14 +314,17 @@ impl AssetDatabase {
             let mut dependencies = Vec::new();
             let mut missing = Vec::new();
             let targets = match kind {
-                AssetKind::Terrain => terrain_dependencies(&text),
-                _ => anim_graph_dependencies(&text),
+                AssetKind::AnimGraph => anim_graph_dependencies(&text),
+                _ => named_assets(&text),
             };
             for target in targets {
                 match self.by_path.get(&target) {
-                    Some(dep) if !dependencies.contains(dep) => dependencies.push(*dep),
+                    Some(dep) if *dep != guid && !dependencies.contains(dep) => dependencies.push(*dep),
                     Some(_) => {}
-                    None => missing.push(target),
+                    // Un testo che sembra un file ma non lo è (un nome, una
+                    // chiave): solo i formati con riferimenti certi lo segnalano.
+                    None if matches!(kind, AssetKind::Terrain | AssetKind::Scene) => missing.push(target),
+                    None => {}
                 }
             }
             let record = self.assets.get_mut(&guid).unwrap();
@@ -336,8 +353,9 @@ pub fn anim_graph_dependencies(text: &str) -> Vec<String> {
     out
 }
 
-/// Gli asset nominati da un `.oxterrain`.
-pub fn terrain_dependencies(text: &str) -> Vec<String> {
+/// Gli asset nominati in un testo (terreni, livelli, materiali, UI): le
+/// stringhe tra virgolette con l'estensione di un asset (prima di un `#`).
+pub fn named_assets(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for part in text.split('"').skip(1).step_by(2) {
         let file = part.split('#').next().unwrap_or(part);
@@ -427,6 +445,26 @@ mod tests {
         assert_eq!(report.unchanged, 3);
         assert_eq!(report.hashed_bytes, 0);
         assert_eq!(again.by_path("tex/colore.png").unwrap().guid, colore);
+    }
+
+    #[test]
+    fn un_livello_porta_con_se_cio_che_usa() {
+        let project = temp_project("level");
+        populate(&project);
+        let content = project.content_dir();
+        std::fs::create_dir_all(content.join("levels")).unwrap();
+        std::fs::write(
+            content.join("levels/main.scn.ron"),
+            r#"(entities: { 1: (components: { "Name": "scena.gltf vista", "AssetInstance": (path: "scena.gltf"), "Sound": "tex/sparito.wav" }) })"#,
+        )
+        .unwrap();
+        let (db, _) = AssetDatabase::scan(&project).unwrap();
+        let level = db.by_path("levels/main.scn.ron").unwrap();
+        let scena = db.by_path("scena.gltf").unwrap().guid;
+        assert_eq!(level.dependencies, vec![scena]);
+        assert_eq!(level.missing, vec!["tex/sparito.wav".to_string()]);
+        // Il pacchetto con il solo livello come radice ha anche glTF, buffer e texture.
+        assert_eq!(db.closure([level.guid]).len(), 4);
     }
 
     #[test]

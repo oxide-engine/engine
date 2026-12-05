@@ -935,6 +935,7 @@ impl Session {
                         trf("Components that cannot be serialized were not saved: {names}", &[("names", &saved.skipped_components.join(", "))]),
                     );
                 }
+                this.first_level_starts_the_game(&path, cx);
                 this.scene_is_file(path, cx);
                 this.saved_changes = this.undo.changes();
                 this.forget_saved_copy(cx);
@@ -942,6 +943,24 @@ impl Session {
                 cx.defer(then);
             },
         );
+    }
+
+    /// Il primo livello salvato nel Content diventa quello con cui parte il
+    /// gioco fuori dall'editor: senza, il gioco distribuito non ne apre nessuno.
+    pub(crate) fn first_level_starts_the_game(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
+        let project = ProjectState::global(cx);
+        let state = project.read(cx);
+        if state.start_level().is_some() {
+            return;
+        }
+        let Some(logical) = state.current.as_ref().and_then(|open| path.strip_prefix(open.content_dir()).ok()).map(|path| path.to_string_lossy().replace('\\', "/")) else {
+            return;
+        };
+        if project.update(cx, |state, cx| state.set_start_level(Some(logical.clone()), cx)).is_ok() {
+            crate::toasts::Toast::info(tr("Start level set"))
+                .text(trf("The game opens with {name} when it runs on its own and when it is packaged. Change it from the Content Browser (right click on a level).", &[("name", &crate::project::file_name(&logical))]))
+                .show(cx);
+        }
     }
 
     /// La scena corrente è quella su disco (dopo un salvataggio o un caricamento).

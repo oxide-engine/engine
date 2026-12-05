@@ -382,6 +382,35 @@ impl ProjectState {
         Ok(())
     }
 
+    /// Il livello con cui parte il gioco fuori dall'editor (`[game] start_level`).
+    pub fn start_level(&self) -> Option<&str> {
+        self.current.as_ref().and_then(|open| open.project.config.game.start_level.as_deref())
+    }
+
+    /// Cambia il livello iniziale e lo scrive in `oxide.toml`.
+    pub fn set_start_level(&mut self, level: Option<String>, cx: &mut Context<Self>) -> Result<()> {
+        let open = self.current.as_mut().context("no project is open")?;
+        if open.project.config.game.start_level == level {
+            return Ok(());
+        }
+        let before = std::mem::replace(&mut open.project.config.game.start_level, level);
+        if let Err(error) = open.project.save() {
+            open.project.config.game.start_level = before;
+            return Err(error);
+        }
+        cx.notify();
+        Ok(())
+    }
+
+    /// Il livello iniziale è stato rinominato (`Some`) o eliminato (`None`).
+    pub fn start_level_moved(&mut self, from: &str, to: Option<String>, cx: &mut Context<Self>) {
+        if self.start_level() == Some(from)
+            && let Err(error) = self.set_start_level(to, cx)
+        {
+            eprintln!("cannot update the start level: {error:#}");
+        }
+    }
+
     /// Fa usare al progetto la copia dell'engine in `engine`.
     pub fn update_engine(&mut self, engine: &Path, cx: &mut Context<Self>) -> Result<()> {
         let open = self.current.as_mut().context("no project is open")?;

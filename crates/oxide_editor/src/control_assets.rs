@@ -15,7 +15,7 @@ use anyhow::{Context as _, Result, bail};
 use gpui::App;
 use oxide_protocol::editing::{SerializedEntities, SpawnAsset};
 use oxide_protocol::editor_control::{CONTROL_VERSION, methods};
-use oxide_project::{AssetRecord, GltfSettings, TextureRole, TextureSettings};
+use oxide_project::{AssetKind, AssetRecord, GltfSettings, TextureRole, TextureSettings};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -69,6 +69,23 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
             check_unsaved(params, cx)?;
             crate::enter_project(&path, game, cx)?;
             Ok(Step::Done(project_status(cx)))
+        })(),
+        methods::PROJECT_START_LEVEL => (|| {
+            if let Some(path) = params.get("path") {
+                let level = match path {
+                    Value::Null => None,
+                    Value::String(path) => {
+                        let path = path.replace('\\', "/");
+                        anyhow::ensure!(AssetKind::from_path(&path) == Some(AssetKind::Scene), "{path} is not a level (.scn.ron)");
+                        let exists = ProjectState::global(cx).read(cx).current.as_ref().is_some_and(|open| open.content_dir().join(&path).is_file());
+                        anyhow::ensure!(exists, "{path} is not in the Content folder");
+                        Some(path)
+                    }
+                    other => anyhow::bail!("path must be a string or null, not {other}"),
+                };
+                ProjectState::global(cx).update(cx, |state, cx| state.set_start_level(level, cx))?;
+            }
+            Ok(Step::Done(json!({ "start_level": ProjectState::global(cx).read(cx).start_level() })))
         })(),
         methods::PROJECT_UPDATE => crate::session::Session::global(cx)
             .update(cx, |session, cx| session.update_project(cx))
@@ -319,6 +336,7 @@ pub fn project_status(cx: &App) -> Value {
         "game_dir": match &open.game_dir { Ok(dir) => json!(dir), Err(_) => Value::Null },
         "game_dir_error": open.game_dir.as_ref().err(),
         "assets": open.db.assets.len(),
+        "start_level": open.project.config.game.start_level,
         "imported": open.imported,
         "busy": s.busy.as_ref().map(|(reason, started)| json!({ "reason": reason, "seconds": started.elapsed().as_secs_f64() })),
         "last_import": last,

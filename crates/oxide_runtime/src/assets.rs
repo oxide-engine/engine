@@ -43,6 +43,8 @@ pub const PACK_ARG: &str = "--oxide-pack";
 pub struct ProjectAssetsPlugin {
     content: Option<PathBuf>,
     backend: Backend,
+    /// `[game] start_level` del progetto, o quello scritto nell'archivio.
+    start_level: Option<String>,
 }
 
 /// Da dove arrivano i byte. L'interfaccia verso Bevy è la stessa.
@@ -62,6 +64,7 @@ impl ProjectAssetsPlugin {
         let imported = project.imported_dir();
         let manifest = Manifest::read(&imported.join(MANIFEST_FILE))?;
         Ok(Self {
+            start_level: project.config.game.start_level.clone(),
             content: Some(project.content_dir()),
             backend: Backend::Loose { imported, manifest: Arc::new(RwLock::new(manifest)) },
         })
@@ -69,7 +72,8 @@ impl ProjectAssetsPlugin {
 
     /// Apre un archivio scritto da `oxide pack` o `oxide package`.
     pub fn open_pack(path: &Path) -> anyhow::Result<Self> {
-        Ok(Self { content: None, backend: Backend::Pack(Arc::new(PackReader::open(path)?)) })
+        let pack = PackReader::open(path)?;
+        Ok(Self { content: None, start_level: pack.index().start_level.clone(), backend: Backend::Pack(Arc::new(pack)) })
     }
 
     /// In ordine: `--oxide-pack <file>`, `--oxide-project <cartella>`,
@@ -141,6 +145,7 @@ impl Plugin for ProjectAssetsPlugin {
             backend: self.backend.clone(),
             versions: Default::default(),
             content: self.content.clone(),
+            start_level: self.start_level.clone(),
         });
         #[cfg(feature = "render")]
         app.insert_resource(facet_sources(&self.backend)).insert_resource(oxide_render::facet::FacetPageSource(
@@ -226,6 +231,7 @@ pub struct ProjectAssets {
     /// Cartella del Content del progetto (solo in sviluppo): ci scrivono i
     /// bake (cubemap delle probe).
     content: Option<PathBuf>,
+    start_level: Option<String>,
 }
 
 /// `@3/props/sedia.gltf` → `props/sedia.gltf`.
@@ -277,6 +283,16 @@ impl ProjectAssets {
             }
             Backend::Pack(pack) => pack.index().entries.keys().filter(|p| p.starts_with(prefix)).cloned().collect(),
         }
+    }
+
+    /// Il livello con cui parte il gioco fuori dall'editor (`[game] start_level`).
+    pub fn start_level(&self) -> Option<&str> {
+        self.start_level.as_deref()
+    }
+
+    /// I byte processati di un asset, subito (senza l'`AssetServer`).
+    pub fn read(&self, logical: &str) -> anyhow::Result<Vec<u8>> {
+        ManifestReader { backend: self.backend.clone() }.bytes(Path::new(logical)).map_err(|error| anyhow::anyhow!("{logical}: {error}"))
     }
 
     /// `true` se il percorso logico è fra gli asset del progetto.

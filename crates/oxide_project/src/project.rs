@@ -33,11 +33,16 @@ pub struct GameSection {
     /// `development`, `release`); senza, quella delle preferenze dell'editor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<BuildConfiguration>,
+    /// Il livello (`.scn.ron` nel Content) con cui parte il gioco quando gira
+    /// da solo, distribuito o lanciato fuori dall'editor. Entra sempre nel
+    /// pacchetto, con ciò che usa.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_level: Option<String>,
 }
 
 impl GameSection {
     fn is_empty(&self) -> bool {
-        self.dir.is_none() && self.profile.is_none()
+        self.dir.is_none() && self.profile.is_none() && self.start_level.is_none()
     }
 }
 

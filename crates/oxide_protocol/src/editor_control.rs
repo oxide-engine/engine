@@ -64,7 +64,8 @@ use std::path::PathBuf;
 /// - 20: editor degli effetti di particelle (`effect.*`).
 /// - 21: terreno e vegetazione: `terrain.*`, `foliage.*`, pannello
 ///   `landscape`; `entity.create` accetta `terrain`; tipo `terrain` nel Content.
-/// - 22: editor delle string table (`strings.*`).
+/// - 22: editor delle string table (`strings.*`); livello iniziale del gioco
+///   (`project.start_level`, `start_level` in `project.status`).
 pub const CONTROL_VERSION: u32 = 22;
 
 /// Variabile d'ambiente con cui si fissa la porta del server di controllo.
@@ -457,6 +458,9 @@ pub mod methods {
     /// Passa il progetto aperto all'engine di questo editor (se ne usava
     /// un'altra versione) e lo ricompila.
     pub const PROJECT_UPDATE: &str = "project.update";
+    /// `{ "path"?: <.scn.ron nel Content> | null }`: il livello con cui parte
+    /// il gioco fuori dall'editor (`[game] start_level`); senza `path` lo legge.
+    pub const PROJECT_START_LEVEL: &str = "project.start_level";
     /// `{ "name", "location"? }`: crea un progetto dal template (come
     /// `oxide new`) in `location/name` e lo apre.
     pub const PROJECT_NEW: &str = "project.new";
@@ -713,6 +717,7 @@ pub mod methods {
         (PROJECT_RECENT, "{}"),
         (PROJECT_OPEN, r#"{ "path": <folder or oxide.toml>, "game"?: <exe>, "force"?: bool }"#),
         (PROJECT_UPDATE, "{}"),
+        (PROJECT_START_LEVEL, r#"{ "path"?: <.scn.ron content path> | null }"#),
         (PROJECT_NEW, r#"{ "name": string, "location"?: <folder>, "force"?: bool }"#),
         (PROJECT_BROWSER, "{}"),
         (CONTENT_LIST, r#"{ "folder"?: string, "recursive"?: bool, "kind"?: "gltf" | "texture" | "hdr" | "buffer" | "shader" | "effect" | "audio" | "audio_mixer" | "material" | "material_instance" | "material_function" }"#),
