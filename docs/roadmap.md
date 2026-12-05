@@ -2,11 +2,6 @@
 
 Cose decise o segnalate, non ancora cominciate.
 
-## Packaging
-
-- Stima del tempo dai package precedenti dello stesso progetto, non solo da come
-  sta andando quello in corso.
-
 ## Rendering
 
 - Facet non disegna i materiali a grafo.

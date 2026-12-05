@@ -82,11 +82,13 @@ struct Progress {
     since: Instant,
     /// Quando è cambiata `fraction`, e quanto mancava allora.
     estimate: Option<(Instant, Duration)>,
+    /// Quanto è durato l'ultimo pacchetto dello stesso progetto e configurazione.
+    previous: Option<Duration>,
 }
 
 impl Progress {
-    fn new() -> Self {
-        Self { step: tr("Starting…"), fraction: 0., since: Instant::now(), estimate: None }
+    fn new(previous: Option<Duration>) -> Self {
+        Self { step: tr("Starting…"), fraction: 0., since: Instant::now(), estimate: None, previous }
     }
 
     fn advance(&mut self, done: f32) {
@@ -98,14 +100,57 @@ impl Progress {
 
     /// "about 4 min left", quando c'è di che stimarlo.
     fn left(&self) -> Option<String> {
-        let (at, left) = self.estimate?;
-        Some(match left.saturating_sub(at.elapsed()).as_secs() {
+        let from_progress = self.estimate.map(|(at, left)| left.saturating_sub(at.elapsed()));
+        let left = blend(from_progress, self.previous, self.since.elapsed(), self.fraction)?;
+        Some(match left.as_secs() {
             0 if self.fraction > 0.9 => tr("almost done").to_string(),
             // Ci vuole più di quanto si pensava: meglio non dire niente.
             0 => return None,
             1..=60 => tr("less than a minute left").to_string(),
             seconds => trf("about {minutes} min left", &[("minutes", &seconds.div_ceil(60))]),
         })
+    }
+}
+
+/// Quanto manca, mettendo insieme l'ultimo pacchetto (che vale di più
+/// all'inizio, quando l'avanzamento dice poco) e come sta andando questo (che
+/// vale di più man mano che si va avanti).
+fn blend(from_progress: Option<Duration>, previous: Option<Duration>, elapsed: Duration, done: f32) -> Option<Duration> {
+    // Dell'ultimo conta la parte che resta: con la compilazione già fatta (la
+    // cache di cargo) si arriva subito in fondo. Quando questo dura più
+    // dell'altro, l'altro non dice più niente.
+    let from_history = previous
+        .map(|total| total.saturating_sub(elapsed).min(total.mul_f32((1. - done).clamp(0., 1.))))
+        .filter(|left| !left.is_zero());
+    match (from_progress, from_history) {
+        (Some(progress), Some(history)) => {
+            let weight = done.clamp(0., 1.);
+            Some(history.mul_f32(1. - weight) + progress.mul_f32(weight))
+        }
+        (progress, history) => progress.or(history),
+    }
+}
+
+/// Le durate dei pacchetti di un progetto, per configurazione, in
+/// `.oxide/package-times.json`: servono a stimare il prossimo.
+fn times_file(root: &std::path::Path) -> PathBuf {
+    root.join(".oxide").join("package-times.json")
+}
+
+fn previous_time(root: &std::path::Path, configuration: Configuration) -> Option<Duration> {
+    let text = std::fs::read_to_string(times_file(root)).ok()?;
+    let times: serde_json::Map<String, Value> = serde_json::from_str(&text).ok()?;
+    times.get(configuration.key())?.as_f64().filter(|seconds| *seconds > 0.).map(Duration::from_secs_f64)
+}
+
+fn remember_time(root: &std::path::Path, configuration: Configuration, took: Duration) {
+    let file = times_file(root);
+    let mut times: serde_json::Map<String, Value> =
+        std::fs::read_to_string(&file).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+    times.insert(configuration.key().to_owned(), json!(took.as_secs_f64().round()));
+    let written = std::fs::create_dir_all(root.join(".oxide")).and_then(|()| std::fs::write(&file, Value::Object(times).to_string()));
+    if let Err(error) = written {
+        eprintln!("cannot write {}: {error}", file.display());
     }
 }
 
@@ -131,6 +176,8 @@ pub struct Packaging {
     toast: ToastId,
     /// Ferma quello in corso.
     cancel: Cancel,
+    /// Progetto e configurazione di quello in corso, per ricordarne la durata.
+    timing: Option<(PathBuf, Configuration)>,
 }
 
 /// Quanta parte del lavoro è la compilazione.
@@ -161,7 +208,7 @@ impl Packaging {
         if let Some(packaging) = cx.try_global::<GlobalPackaging>() {
             return packaging.0.clone();
         }
-        let packaging = cx.new(|_| Packaging { status: Status::Idle, log: LogBuffer::default(), name: String::new(), toast: 0, cancel: Cancel::default() });
+        let packaging = cx.new(|_| Packaging { status: Status::Idle, log: LogBuffer::default(), name: String::new(), toast: 0, cancel: Cancel::default(), timing: None });
         cx.set_global(GlobalPackaging(packaging.clone()));
         packaging
     }
@@ -211,7 +258,8 @@ impl Packaging {
         log(Level::Info, trf("Packaging {name}: the details are in the Package log", &[("name", &self.name)]).to_string(), cx);
         self.cancel = Cancel::default();
         let cancel = self.cancel.clone();
-        self.status = Status::Running(Progress::new());
+        self.status = Status::Running(Progress::new(previous_time(&project.root, request.configuration)));
+        self.timing = Some((project.root.clone(), request.configuration));
         self.toast = self.progress_toast().show(cx);
         std::thread::Builder::new()
             .name("packaging".into())
@@ -283,6 +331,9 @@ impl Packaging {
                 }
             }
             Message::Done(Ok((dist_dir, summary))) => {
+                if let (Status::Running(progress), Some((root, configuration))) = (&self.status, self.timing.take()) {
+                    remember_time(&root, configuration, progress.since.elapsed());
+                }
                 let title = trf("{name} is ready", &[("name", &self.name)]);
                 self.log.editor(Level::Info, summary.clone());
                 self.log.divider(Level::Info, title.clone());
@@ -561,8 +612,22 @@ impl Render for PackagingView {
 
 #[cfg(test)]
 mod tests {
-    use super::remaining;
+    use super::{blend, remaining};
     use std::time::Duration;
+
+    #[test]
+    fn the_last_package_counts_most_at_the_start() {
+        let seconds = Duration::from_secs;
+        // Solo l'ultimo pacchetto: 10 minuti, ne è passato uno.
+        assert_eq!(blend(None, Some(seconds(600)), seconds(60), 0.), Some(seconds(540)));
+        // A metà valgono uguale.
+        assert_eq!(blend(Some(seconds(100)), Some(seconds(600)), seconds(300), 0.5), Some(seconds(200)));
+        // Questo dura già più dell'ultimo: conta solo l'avanzamento.
+        assert_eq!(blend(Some(seconds(30)), Some(seconds(600)), seconds(700), 0.2), Some(seconds(30)));
+        assert_eq!(blend(None, None, seconds(5), 0.), None);
+        // Compilazione già in cache: al 90% dopo pochi secondi resta un decimo dell'ultimo.
+        assert_eq!(blend(None, Some(seconds(460)), seconds(4), 0.9).map(|left| left.as_secs()), Some(46));
+    }
 
     #[test]
     fn the_time_left_follows_what_is_done() {
