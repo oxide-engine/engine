@@ -768,7 +768,7 @@ impl LandscapePanel {
             .child(title(tr("Terrain")))
             .child(row("t-size", "Size", "Width and depth, in meters", pair(x, z)))
             .child(row("t-detail", "Point Distance", "Meters between two points of the ground: more makes the whole terrain wider and less detailed", detail))
-            .child(row("t-heights", "Height Range", "Lowest and highest point the ground can reach, in meters", pair(low, high)))
+            .child(row("t-heights", "Height Range", "Lowest and highest point the ground can reach, in meters: changing them stretches the hills", pair(low, high)))
             .child(div().flex().p_2().child(heightmap_button("t-import", tr("Import Heightmap…"), cx)))
             .into_any_element()
     }
@@ -812,8 +812,10 @@ impl LandscapePanel {
                     .flex_col()
                     .items_center()
                     .gap_1()
-                    .w(px(58.))
+                    .w(px(62.))
+                    .px_0()
                     .py_1()
+                    .text_xs()
                     .child(crate::icons::icon(tool_icon(tool), if active { 0xffffff } else { 0xc8c8c8 }, 22.))
                     .child(tr(tool.label()))
                     .tooltip(ui::tooltip(tr(tool_tip(tool)))),
@@ -1056,7 +1058,7 @@ impl Render for LandscapePanel {
             .child(bounds_tracker(PanelKind::Landscape))
             .child(fields::scrub_listeners(cx))
             .when(self.stale, |this| this.child(super::stale_badge()))
-            .child(ui::scroll_column("landscape", &scroll, |this| this.child(body)))
+            .child(ui::scroll_column("landscape", &scroll, |this| this.pr_3().child(body)))
             .children(self.picker.as_ref().map(|(picker, at, _)| crate::material::editor::picker_overlay(picker.clone(), *at)))
     }
 }
