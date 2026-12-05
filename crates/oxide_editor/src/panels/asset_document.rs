@@ -36,7 +36,7 @@ thread_local! {
 
 /// `true` se l'asset ha modifiche non salvate.
 pub fn is_dirty(path: &str) -> bool {
-    DRAFTS.with(|drafts| drafts.borrow().contains_key(path)) || crate::material::is_dirty(path)
+    DRAFTS.with(|drafts| drafts.borrow().contains_key(path)) || crate::material::is_dirty(path) || crate::strings::is_dirty(path)
 }
 
 /// Scrive la bozza nel file dell'asset (il Content la reimporta e il gioco
@@ -45,6 +45,9 @@ pub fn save_draft(path: &str, cx: &mut App) -> anyhow::Result<()> {
     // I materiali a grafo hanno il loro editor, con il suo salvataggio.
     if crate::material::editor_for(path).is_some() {
         return crate::material::save(path, cx);
+    }
+    if crate::strings::editor_for(path).is_some() {
+        return crate::strings::save(path, cx);
     }
     let Some(text) = DRAFTS.with(|drafts| drafts.borrow().get(path).cloned()) else { return Ok(()) };
     let file = ProjectState::global(cx)
@@ -114,6 +117,10 @@ pub fn register(cx: &mut App) {
         let path = BUILDING.with(|building| building.borrow().clone()).unwrap_or_default();
         panel_handle(cx.new(|cx| crate::effect::EffectPanel::new(path, cx)))
     });
+    register_panel(cx, crate::strings::PANEL_NAME, |_, _, cx| {
+        let path = BUILDING.with(|building| building.borrow().clone()).unwrap_or_default();
+        panel_handle(cx.new(|cx| crate::strings::StringsPanel::new(path, cx)))
+    });
     register_panel(cx, crate::tarsia_editor::PANEL_NAME, |_, _, cx| {
         let path = BUILDING.with(|building| building.borrow().clone()).unwrap_or_default();
         panel_handle(cx.new(|cx| crate::tarsia_editor::TarsiaEditorPanel::new(path, cx)))
@@ -141,6 +148,13 @@ pub fn fill_area(area: &Entity<DockArea>, path: &str, kind: AssetKind, window: &
     // Gli effetti di particelle: un solo pannello, l'editor con l'anteprima.
     if kind == AssetKind::Effect {
         let editor = panel_handle(cx.new(|cx| crate::effect::EffectPanel::new(path.to_owned(), cx)));
+        let layout = DockLayout::tabs().panel_view(editor, cx);
+        area.update(cx, |area, cx| area.set_center(layout, window, cx));
+        return;
+    }
+    // Le string table: la tabella con tutte le lingue della cartella.
+    if kind == AssetKind::Locale {
+        let editor = panel_handle(cx.new(|cx| crate::strings::StringsPanel::new(path.to_owned(), cx)));
         let layout = DockLayout::tabs().panel_view(editor, cx);
         area.update(cx, |area, cx| area.set_center(layout, window, cx));
         return;

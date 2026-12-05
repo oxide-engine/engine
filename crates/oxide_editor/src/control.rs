@@ -206,6 +206,10 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
     if let Some(result) = crate::control_effect::dispatch(method, &params, cx) {
         return result.map(Step::Done);
     }
+    // Le string table: i testi di una cartella di `.oxloc`.
+    if let Some(result) = crate::control_strings::dispatch(method, &params, cx) {
+        return result.map(Step::Done);
+    }
     // I materiali a grafo: il grafo aperto si legge e si modifica da qui.
     if let Some(result) = crate::control_material::dispatch(method, &params, cx) {
         return result.map(Step::Done);
