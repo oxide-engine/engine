@@ -382,6 +382,20 @@ pub fn with_component(value: &Value, index: usize, number: f64) -> Value {
     }
 }
 
+/// Il campione di un colore accanto ai suoi canali: un quadrato alto due righe.
+pub fn color_swatch(id: SharedString, color: impl Into<gpui::Fill>) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .size(px(FIELD_HEIGHT * 2. + 3.))
+        .flex_none()
+        .rounded(px(FIELD_RADIUS))
+        .border_1()
+        .border_color(rgb(0x555555))
+        .hover(|swatch| swatch.border_color(rgb(0xffffff)))
+        .cursor_pointer()
+        .bg(color)
+}
+
 /// Lineare → sRGB, per mostrare a schermo un colore del grafo.
 pub fn linear_to_srgb(x: f32) -> f32 {
     let x = x.clamp(0., 1.);
@@ -448,24 +462,17 @@ pub fn value_numbers<H: FieldHost>(
     };
     let is_color = matches!(value, Value::Color(_)) || options.color || (letters.len() == 3 && letters[0] == "R");
     let is_int = matches!(value, Value::Int(_));
-    // Se lo spazio non basta per leggere tutti i numeri, vanno a capo.
+    // Se lo spazio non basta per leggere tutti i numeri, vanno a capo. I
+    // colori: il campione grande a sinistra e un canale per riga.
     let mut row = div().flex().flex_wrap().flex_1().min_w(px(0.)).gap_1().items_center();
+    let mut swatch = None;
     if is_color && let Some(rgba) = as_rgba(value) {
         let (picked, target) = (value.clone(), target(0));
-        row = row.child(
-            div()
-                .id(SharedString::from(format!("matswatch|{key}")))
-                .w(px(26.))
-                .h(px(FIELD_HEIGHT))
-                .flex_none()
-                .rounded(px(FIELD_RADIUS))
-                .border_1()
-                .border_color(rgb(0x555555))
-                .hover(|swatch| swatch.border_color(rgb(0xffffff)))
-                .cursor_pointer()
-                .bg(swatch_color(rgba))
+        swatch = Some(
+            color_swatch(SharedString::from(format!("matswatch|{key}")), swatch_color(rgba))
                 .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| this.open_color(&target, &picked, event.position(), window, cx))),
         );
+        row = div().flex().flex_col().flex_1().min_w(px(0.)).gap(px(3.));
     }
     for (index, component) in components.iter().enumerate() {
         let letter = letters[index];
@@ -482,9 +489,12 @@ pub fn value_numbers<H: FieldHost>(
             options.integer = true;
         }
         let field = number_field(host, &format!("{key}|{index}"), f64::from(*component), axis, options, target(index), window, cx);
-        row = row.child(field);
+        row = row.child(if swatch.is_some() { div().flex().child(field).into_any_element() } else { field });
     }
-    Some(row.into_any_element())
+    match swatch {
+        Some(swatch) => Some(div().flex().flex_1().min_w(px(0.)).gap(px(6.)).child(swatch).child(row).into_any_element()),
+        None => Some(row.into_any_element()),
+    }
 }
 
 #[cfg(test)]

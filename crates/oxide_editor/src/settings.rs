@@ -13,13 +13,39 @@ pub const MIN_FONT_SIZE: f32 = 11.;
 pub const MAX_FONT_SIZE: f32 = 18.;
 pub const DEFAULT_FONT_SIZE: f32 = 14.;
 
-/// Il font dell'interfaccia, incorporato nell'eseguibile.
-pub const UI_FONT: &str = "Roboto";
+/// Il font dell'interfaccia quando non si è ancora letta la preferenza.
+pub const UI_FONT: &str = "Lato";
 /// Il font dei log.
 pub const MONO_FONT: &str = "Consolas";
 /// Il font del marchio (la scritta "OxideEngine"), incorporato: la splash lo
 /// usa per versione e stato.
 pub const BRAND_FONT: &str = "Lato";
+
+/// Il font dell'interfaccia, fra quelli incorporati.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum UiFont {
+    /// Il font del marchio: più morbido, titoli in semigrassetto.
+    #[default]
+    Lato,
+    /// Quello di Unreal.
+    Roboto,
+}
+
+impl UiFont {
+    pub const ALL: [UiFont; 2] = [Self::Lato, Self::Roboto];
+
+    pub fn family(self) -> &'static str {
+        match self {
+            Self::Lato => "Lato",
+            Self::Roboto => "Roboto",
+        }
+    }
+}
+
+/// Il font dell'interfaccia scelto nelle Preferenze.
+pub fn ui_font(cx: &App) -> &'static str {
+    Settings::global(cx).ui_font.family()
+}
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub enum TextAntialiasing {
@@ -57,6 +83,7 @@ impl TextAntialiasing {
 pub struct Settings {
     /// Dimensione del testo normale, in pixel logici.
     pub font_size: f32,
+    pub ui_font: UiFont,
     pub language: String,
     pub text_antialiasing: TextAntialiasing,
     /// Altezza del cassetto dell'Output Log, come frazione della finestra.
@@ -94,6 +121,9 @@ pub struct Settings {
     pub game_tracy: bool,
     /// Velocità della camera del viewport, in metri al secondo.
     pub camera_speed: f32,
+    /// La larghezza della colonna dei nomi nelle proprietà (Details,
+    /// materiali, effetti…), in pixel: si trascina dal divisorio.
+    pub property_label_width: f32,
     /// Come si disegna il viewport: antialiasing, qualità e risoluzione.
     pub view_quality: ViewQuality,
 }
@@ -116,6 +146,7 @@ impl Settings {
     pub fn reset_preferences(&mut self) {
         let default = Settings::default();
         self.font_size = default.font_size;
+        self.ui_font = default.ui_font;
         self.language = default.language;
         self.text_antialiasing = default.text_antialiasing;
         self.keybindings = default.keybindings;
@@ -129,6 +160,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             font_size: DEFAULT_FONT_SIZE,
+            ui_font: UiFont::default(),
             language: i18n::DEFAULT_LANGUAGE.to_owned(),
             text_antialiasing: TextAntialiasing::default(),
             output_drawer_height: crate::workspace::drawer::DEFAULT_FRACTION,
@@ -145,6 +177,7 @@ impl Default for Settings {
             material_node_previews: false,
             game_tracy: false,
             camera_speed: CameraSpeed::DEFAULT,
+            property_label_width: crate::ui::DEFAULT_LABEL_WIDTH,
             view_quality: ViewQuality::default(),
         }
     }
@@ -163,6 +196,7 @@ impl Settings {
         // I limiti in pixel li applica il cassetto, che conosce la finestra.
         self.output_drawer_height = self.output_drawer_height.clamp(0.05, crate::workspace::drawer::MAX_FRACTION);
         self.camera_speed = CameraSpeed::clamp(self.camera_speed);
+        self.property_label_width = crate::ui::clamp_label_width(self.property_label_width);
         self.view_quality = self.view_quality.sanitized();
         self
     }
@@ -228,6 +262,8 @@ pub fn init(cx: &mut App) {
         include_bytes!("../assets/fonts/Roboto-Medium.ttf").as_slice().into(),
         include_bytes!("../assets/fonts/Roboto-Bold.ttf").as_slice().into(),
         include_bytes!("../assets/fonts/Lato-Regular.ttf").as_slice().into(),
+        include_bytes!("../assets/fonts/Lato-Semibold.ttf").as_slice().into(),
+        include_bytes!("../assets/fonts/Lato-Bold.ttf").as_slice().into(),
     ];
     if let Err(err) = cx.text_system().add_fonts(fonts) {
         eprintln!("cannot load the embedded fonts: {err}");
@@ -238,10 +274,11 @@ pub fn init(cx: &mut App) {
 }
 
 fn apply(settings: &Settings, cx: &mut App) {
+    crate::ui::set_label_width(settings.property_label_width);
     i18n::set_language(&settings.language);
     cx.set_text_rendering_mode(settings.text_antialiasing.mode());
     let theme = Theme::global_mut(cx);
-    theme.font_family = UI_FONT.into();
+    theme.font_family = settings.ui_font.family().into();
     theme.mono_font_family = MONO_FONT.into();
     theme.font_size = px(settings.font_size);
 }

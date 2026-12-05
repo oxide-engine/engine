@@ -1,7 +1,11 @@
 //! Colori e piccoli elementi condivisi dai pannelli. La tavolozza imita
 //! quella scura di Unreal Engine.
 
-use gpui::{App, ClickEvent, Div, ElementId, Hsla, Rgba, ScrollHandle, SharedString, Stateful, Window, div, prelude::*, px, rgb};
+use gpui::{
+    App, ClickEvent, CursorStyle, DispatchPhase, Div, ElementId, FontWeight, Hsla, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Rgba, ScrollHandle,
+    SharedString, Stateful, Window, canvas, div, prelude::*, px, relative, rgb,
+};
+use std::cell::Cell;
 use gpui_component::scroll::ScrollableElement as _;
 
 pub const PANEL_BG: u32 = 0x242424;
@@ -81,6 +85,146 @@ pub fn scroll_column(id: impl Into<ElementId>, scroll: &ScrollHandle, content: i
         .min_h(px(0.))
         .child(content(div().id(id).size_full().overflow_y_scroll().track_scroll(scroll)))
         .vertical_scrollbar(scroll)
+}
+
+/// Altezza minima di una riga di proprietà.
+pub const ROW_HEIGHT: f32 = 28.;
+/// Le linee della tabella delle proprietà: fra le righe e fra nome e valore.
+pub const ROW_LINE: u32 = 0x1b1b1b;
+/// Lo sfondo dei titoli di sezione.
+pub const SECTION_BG: u32 = 0x2d2d2d;
+
+/// La colonna dei nomi: larga uguale in ogni riga di ogni tabella di
+/// proprietà, si allarga o si stringe trascinando il divisorio (come lo
+/// splitter dei Details di Unreal) e si ricorda nelle preferenze.
+pub const DEFAULT_LABEL_WIDTH: f32 = 144.;
+const MIN_LABEL_WIDTH: f32 = 80.;
+const MAX_LABEL_WIDTH: f32 = 420.;
+
+thread_local! {
+    static LABEL_WIDTH: Cell<f32> = const { Cell::new(DEFAULT_LABEL_WIDTH) };
+    /// Il divisorio trascinato: x del mouse e larghezza alla pressione.
+    static LABEL_DRAG: Cell<Option<(Pixels, f32)>> = const { Cell::new(None) };
+}
+
+pub fn clamp_label_width(width: f32) -> f32 {
+    if width.is_finite() { width.clamp(MIN_LABEL_WIDTH, MAX_LABEL_WIDTH) } else { DEFAULT_LABEL_WIDTH }
+}
+
+pub fn set_label_width(width: f32) {
+    LABEL_WIDTH.with(|cell| cell.set(clamp_label_width(width)));
+}
+
+fn label_width() -> f32 {
+    LABEL_WIDTH.with(Cell::get)
+}
+
+/// Il divisorio fra nome e valore: si trascina. Durante il trascinamento
+/// il mouse si segue in tutta la finestra; al rilascio la larghezza va nelle
+/// preferenze.
+fn label_splitter() -> impl IntoElement {
+    div()
+        .id("property-splitter")
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .right(px(-3.))
+        .w(px(6.))
+        .cursor(CursorStyle::ResizeLeftRight)
+        .hover(|this| this.bg(with_alpha(ACCENT, 0.5)))
+        .on_mouse_down(MouseButton::Left, |event, _, cx| {
+            cx.stop_propagation();
+            LABEL_DRAG.with(|drag| drag.set(Some((event.position.x, label_width()))));
+            // Il disegno che segue mette in ascolto il mouse di tutta la finestra.
+            cx.refresh_windows();
+        })
+        .child(
+            canvas(
+                |_, _, _| {},
+                |_, _, window, _| {
+                    if LABEL_DRAG.with(Cell::get).is_none() {
+                        return;
+                    }
+                    window.on_mouse_event(|event: &MouseMoveEvent, phase, _, cx| {
+                        if phase != DispatchPhase::Capture {
+                            return;
+                        }
+                        if let Some((start, width)) = LABEL_DRAG.with(Cell::get) {
+                            let wanted = clamp_label_width(width + f32::from(event.position.x - start));
+                            if wanted != label_width() {
+                                set_label_width(wanted);
+                                cx.refresh_windows();
+                            }
+                        }
+                    });
+                    window.on_mouse_event(|event: &MouseUpEvent, phase, _, cx| {
+                        if phase == DispatchPhase::Capture && event.button == MouseButton::Left && LABEL_DRAG.with(|drag| drag.take()).is_some() {
+                            let width = label_width();
+                            crate::settings::update(cx, |settings| settings.property_label_width = width);
+                        }
+                    });
+                },
+            )
+            .size_0(),
+        )
+}
+
+/// La cella del nome di una riga di proprietà, come la colonna dei nomi di
+/// Unreal: la stessa larghezza in tutte le righe (al più 60% della riga),
+/// rientrata di `depth` livelli, il testo lungo finisce con "…".
+pub fn property_label(label: impl IntoElement, depth: usize) -> Div {
+    div()
+        .relative()
+        .w(px(label_width()))
+        .max_w(relative(0.6))
+        .flex_shrink_0()
+        .pl(px(12. + depth as f32 * 12.))
+        .pr(px(6.))
+        .py(px(3.))
+        .border_r_1()
+        .border_color(rgb(ROW_LINE))
+        .child(label_splitter())
+        .child(
+            div()
+                .h(px(crate::number_box::FIELD_HEIGHT))
+                .line_height(px(crate::number_box::FIELD_HEIGHT))
+                .text_xs()
+                .text_color(rgb(LABEL))
+                .overflow_hidden()
+                .text_ellipsis()
+                .whitespace_nowrap()
+                .child(label),
+        )
+}
+
+/// Una riga di proprietà: la cella del nome ([`property_label`]) e il
+/// valore, con le linee della tabella. Le righe alte (i colori) tengono il
+/// nome in cima.
+pub fn property_row(label: impl IntoElement, editor: impl IntoElement) -> Div {
+    div()
+        .flex()
+        .min_h(px(ROW_HEIGHT))
+        .border_b_1()
+        .border_color(rgb(ROW_LINE))
+        .child(label)
+        .child(div().flex().flex_1().min_w(px(0.)).items_center().gap_1().pl(px(8.)).pr(px(8.)).py(px(3.)).child(editor))
+}
+
+/// Il titolo di una sezione di proprietà, in grassetto su una fascia.
+pub fn section_title(title: impl Into<SharedString>) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .px_2()
+        .h(px(28.))
+        .bg(rgb(SECTION_BG))
+        .border_b_1()
+        .border_color(rgb(ROW_LINE))
+        .text_sm()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(rgb(0xe8e8e8))
+        .child(title.into())
 }
 
 /// Una casella sì/no, come quelle di Unreal: scura, azzurra con la spunta quando è accesa.

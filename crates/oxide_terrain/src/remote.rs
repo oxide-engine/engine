@@ -75,7 +75,7 @@ fn state(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
         })
         .collect();
     list.sort_by_key(|info| info.entity);
-    reply(TerrainList { terrains: list, tool: ToolState { brush: world.resource::<TerrainTool>().brush.clone() } })
+    reply(TerrainList { terrains: list, tool: ToolState { brush: world.resource::<TerrainTool>().brush.clone(), preview_at_center: false } })
 }
 
 fn create_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
@@ -193,7 +193,9 @@ fn seek(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 
 fn set_tool(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let request: ToolState = parse_params(params)?;
-    world.resource_mut::<TerrainTool>().brush = request.brush;
+    let mut tool = world.resource_mut::<TerrainTool>();
+    tool.brush = request.brush;
+    tool.preview_at_center = request.preview_at_center;
     Ok(Value::Null)
 }
 

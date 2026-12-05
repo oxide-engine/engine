@@ -24,7 +24,6 @@ use std::cell::Cell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-const LABEL_WIDTH: f32 = 112.;
 const SIDE: std::ops::RangeInclusive<f32> = 330. ..=760.;
 /// Pixel di movimento prima che un click su un colore diventi un trascinamento.
 const CLICK_SLOP: f32 = 3.;
@@ -698,26 +697,18 @@ impl EffectEditor {
         let value = self.doc.model().get(name)?;
         let control = self.control(field, &value, window, cx)?;
         let original = saved.get(name).filter(|original| *original != value);
+        let label = ui::property_label(tr(field.label), 0).id(SharedString::from(format!("fx-label-{name}"))).tooltip(ui::tooltip(tr(field.tip)));
         Some(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .px_3()
-                .py(px(3.))
-                .child(
-                    div()
-                        .id(SharedString::from(format!("fx-label-{name}")))
-                        .w(px(LABEL_WIDTH))
-                        .flex_none()
-                        .text_xs()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .child(tr(field.label))
-                        .tooltip(ui::tooltip(tr(field.tip))),
-                )
-                .child(control)
-                .child(div().w(px(26.)).flex_none().text_size(px(10.)).text_color(rgb(ui::TEXT_DIM)).whitespace_nowrap().child(field.unit))
+            ui::property_row(
+                label,
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .items_center()
+                    .gap_2()
+                    .child(control)
+                    .child(div().w(px(26.)).flex_none().text_size(px(10.)).text_color(rgb(ui::TEXT_DIM)).whitespace_nowrap().child(field.unit))
                 .child(div().id(SharedString::from(format!("fx-reset-{name}"))).w(px(14.)).flex_none().when_some(original, |reset, original| {
                     reset
                         .cursor_pointer()
@@ -729,8 +720,9 @@ impl EffectEditor {
                             this.doc.set(name, &original);
                             cx.notify();
                         }))
-                }))
-                .into_any_element(),
+                })),
+            )
+            .into_any_element(),
         )
     }
 
@@ -799,7 +791,7 @@ impl EffectEditor {
                     .cursor_pointer()
                     .child(div().w(px(10.)).text_size(px(9.)).text_color(rgb(ui::TEXT_DIM)).child(if open { "▼" } else { "▶" }))
                     .child(icons::icon(module.icon, if active { 0xe0a03f } else { 0x7a7a7a }, 14.))
-                    .child(div().flex_1().text_sm().text_color(rgb(if active { ui::TEXT } else { ui::TEXT_DIM })).child(tr(module.title)))
+                    .child(div().flex_1().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(if active { 0xe8e8e8 } else { ui::TEXT_DIM })).child(tr(module.title)))
                     .children(toggle)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if active && !this.collapsed.remove(key) {

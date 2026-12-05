@@ -5,7 +5,7 @@
 
 use crate::actions;
 use crate::i18n::{self, tr, trf};
-use crate::settings::{self, MAX_FONT_SIZE, MIN_FONT_SIZE, Settings, TextAntialiasing};
+use crate::settings::{self, MAX_FONT_SIZE, MIN_FONT_SIZE, Settings, TextAntialiasing, UiFont};
 use crate::ui;
 use crate::workspace::titlebar;
 use gpui::{
@@ -139,6 +139,19 @@ impl Render for PreferencesView {
             ));
         }
 
+        let mut fonts = div().flex().gap_1();
+        for font in UiFont::ALL {
+            fonts = fonts.child(
+                ui::tool_button(
+                    SharedString::from(format!("font-{}", font.family())),
+                    font.family(),
+                    current.ui_font == font,
+                    move |_, _, cx| settings::update(cx, |settings| settings.ui_font = font),
+                )
+                .font_family(font.family()),
+            );
+        }
+
         let mut splash = div().flex().gap_1();
         for (label, value) in [("On", true), ("Off", false)] {
             splash = splash.child(ui::tool_button(
@@ -176,7 +189,7 @@ impl Render for PreferencesView {
             .flex_col()
             .bg(rgb(ui::PANEL_BG))
             .text_color(rgb(ui::TEXT))
-            .font_family(settings::UI_FONT)
+            .font_family(settings::ui_font(cx))
             .child(
                 div()
                     .flex()
@@ -199,6 +212,8 @@ impl Render for PreferencesView {
                         Some(trf("Interface text, from {min} to {max} px", &[("min", &MIN_FONT_SIZE), ("max", &MAX_FONT_SIZE)])),
                         font_control,
                     ))
+                    .child(div().h_1())
+                    .child(row(tr("Font"), Some(tr("Lato is the font of the brand, Roboto the one of Unreal").to_string()), fonts.into_any_element()))
                     .child(div().h_1())
                     .child(row(
                         tr("Text antialiasing"),

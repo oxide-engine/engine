@@ -20,7 +20,7 @@ use crate::ui;
 use crate::undo::Edit;
 use gpui::{
     AnyElement, Context, DispatchPhase, Entity, FocusHandle, Focusable as _, Hsla, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, ScrollHandle,
-    SharedString, Subscription, Window, WindowId, canvas, div, prelude::*, px, relative, rgb, rgba,
+    SharedString, Subscription, Window, WindowId, canvas, div, prelude::*, px, rgb, rgba,
 };
 use gpui_component::Sizable as _;
 use gpui_component::dock::BasePanel;
@@ -82,6 +82,8 @@ pub struct DetailsPanel {
     scroll: ScrollHandle,
     /// Il grafo di animazione dell'`Animator` mostrato.
     anim_graph: Option<animator::LoadedGraph>,
+    /// La ricerca rapida: filtra componenti e righe per nome.
+    search: Option<(Entity<InputState>, Subscription)>,
 }
 
 /// Un campo numerico trascinato a destra o a sinistra, come in Unreal: il
@@ -130,6 +132,7 @@ impl DetailsPanel {
             scrub: None,
             scroll: ScrollHandle::new(),
             anim_graph: None,
+            search: None,
         }
     }
 
@@ -463,7 +466,8 @@ impl DetailsPanel {
             }
             FieldKind::Color { variant, channels } => {
                 let preview = reflect::color_preview(variant, channels);
-                let mut row = div().flex().flex_wrap().gap_1().flex_1().items_center();
+                // Il campione grande a sinistra, i canali uno per riga.
+                let mut column = div().flex().flex_col().gap(px(3.)).flex_1().min_w(px(0.));
                 let swatch = match preview {
                     Some([r, g, b, a]) => rgba(
                         ((r.clamp(0.0, 1.0) * 255.0) as u32) << 24
@@ -473,16 +477,7 @@ impl DetailsPanel {
                     ),
                     None => rgba(0x00000000),
                 };
-                row = row.child(
-                    div()
-                        .w(px(26.))
-                        .h(px(number_box::FIELD_HEIGHT))
-                        .flex_none()
-                        .rounded(px(number_box::FIELD_RADIUS))
-                        .border_1()
-                        .border_color(rgb(0x555555))
-                        .bg(swatch),
-                );
+
                 for (name, value) in channels {
                     let input = self.input(
                         &key(name),
@@ -498,9 +493,16 @@ impl DetailsPanel {
                         _ => ui::TEXT_DIM,
                     };
                     let field = self.number_field(key(name), &input, Some((letter, rgb(color).into())), cx);
-                    row = row.child(field);
+                    column = column.child(div().flex().child(field));
                 }
-                row.into_any_element()
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .gap(px(6.))
+                    .child(crate::material::fields::color_swatch(SharedString::from(key("swatch")), swatch).cursor_default())
+                    .child(column)
+                    .into_any_element()
             }
             FieldKind::Choice { selected, options } => {
                 let mut row = div().flex().gap_1().flex_wrap();
@@ -537,26 +539,9 @@ impl DetailsPanel {
             }
         };
 
-        property_row(row_label(if label.is_empty() { &value_label } else { &label }, depth), editor)
+        ui::property_row(row_label(if label.is_empty() { &value_label } else { &label }, depth), editor).into_any_element()
     }
 }
-
-/// Una riga dell'inspector: l'etichetta e il valore, con l'aria di Unreal.
-fn property_row(label: impl IntoElement, editor: impl IntoElement) -> AnyElement {
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .min_h(px(ROW_HEIGHT))
-        .py(px(1.))
-        .pr(px(8.))
-        .child(label)
-        .child(div().flex().flex_1().min_w(px(0.)).items_center().child(editor))
-        .into_any_element()
-}
-
-/// Altezza minima di una riga di proprietà.
-const ROW_HEIGHT: f32 = 26.;
 
 /// Gli elementi di una lista mostrati: oltre, si legge solo quanti sono.
 const LIST_SHOWN: usize = 64;
@@ -578,7 +563,7 @@ impl DetailsPanel {
             row_button(id("add"), "create", tr("Add Element")).on_click(writes(entity, component, field, json!(after), cx))
         });
         let value_label = tr("value");
-        let mut column = div().flex().flex_col().child(property_row(
+        let mut column = div().flex().flex_col().child(ui::property_row(
             row_label(if field.label.is_empty() { &value_label } else { &field.label }, depth),
             div().flex().flex_1().items_center().child(div().flex_1().text_xs().text_color(rgb(ui::TEXT_DIM)).child(count)).children(add),
         ));
@@ -591,7 +576,7 @@ impl DetailsPanel {
                     .flex()
                     .pr_2()
                     .child(div().flex_1().min_w(px(0.)).child(self.render_field(entity, component, item, depth + 1, window, cx)))
-                    .child(div().h(px(ROW_HEIGHT)).flex().items_center().child(remove)),
+                    .child(div().h(px(ui::ROW_HEIGHT)).pr_1().flex().items_center().border_b_1().border_color(rgb(ui::ROW_LINE)).child(remove)),
             );
         }
         if items.len() > LIST_SHOWN {
@@ -742,20 +727,7 @@ fn format_angle(degrees: f64) -> String {
 }
 
 fn row_label(label: &str, depth: usize) -> impl IntoElement {
-    let label = ui::pretty_name(label);
-    // La colonna dei nomi prende un terzo della riga, entro due limiti.
-    div()
-        .w(relative(0.34))
-        .min_w(px(110.))
-        .max_w(px(220.))
-        .flex_shrink_0()
-        .pl(px(12. + depth as f32 * 12.))
-        .text_xs()
-        .text_color(rgb(ui::LABEL))
-        .overflow_hidden()
-        .text_ellipsis()
-        .whitespace_nowrap()
-        .child(label)
+    ui::property_label(ui::pretty_name(label), depth)
 }
 
 /// Il campo numerico aperto alla scrittura.
@@ -780,8 +752,11 @@ impl Render for DetailsPanel {
         let window_id = window.window_handle().window_id();
         if self.inputs_window != Some(window_id) {
             self.inputs.clear();
+            self.search = None;
             self.inputs_window = Some(window_id);
         }
+        let search = self.search_input(window, cx);
+        let query = search.read(cx).value().trim().to_lowercase();
         let session = Session::global(cx);
         self.refresh_pinned(cx);
         let (selected, details, schema, name, selection_count) = {
@@ -837,21 +812,28 @@ impl Render for DetailsPanel {
                 };
                 values.sort_by(|a, b| rank(&a.0).cmp(&rank(&b.0)).then_with(|| short(&a.0).cmp(short(&b.0))));
                 // Le mesh hanno la riga del materiale a grafo (assegnazione per trascinamento).
-                if !pinned && has_mesh(&values, &components.unreadable) {
+                if !pinned && has_mesh(&values, &components.unreadable) && matches_query(&tr("Material"), &query) {
                     let current = values
                         .iter()
                         .find(|(name, _)| name == oxide_protocol::material::GRAPH_MATERIAL)
                         .and_then(|(_, value)| value.get("material").and_then(Value::as_str).map(str::to_owned));
                     body = body.child(material_row(entity, current, cx));
                 }
-                if !pinned {
+                if !pinned && query.is_empty() {
                     body = body.children(used_assets(entity, &values, &components.assets, cx));
                 }
                 // Ciò che calcola il motore sta in fondo, chiuso, come le
                 // proprietà avanzate di Unreal.
                 let (derived, values): (Vec<_>, Vec<_>) = values.into_iter().partition(|(name, _)| DERIVED.contains(&name.as_str()));
+                let mut shown = 0;
                 for (component, value) in values {
-                    body = body.child(self.render_component(entity, &component, &value, &schema, window, cx));
+                    if let Some(section) = self.render_component(entity, &component, &value, &schema, &query, window, cx) {
+                        body = body.child(section);
+                        shown += 1;
+                    }
+                }
+                if shown == 0 && !query.is_empty() {
+                    body = body.child(empty_message(trf("No properties match \"{query}\".", &[("query", &query)]).into()));
                 }
                 let open = self.collapsed.contains(ADVANCED);
                 body = body.child(
@@ -878,7 +860,7 @@ impl Render for DetailsPanel {
                 );
                 if open {
                     for (component, value) in derived {
-                        body = body.child(self.render_component(entity, &component, &value, &schema, window, cx));
+                        body = body.children(self.render_component(entity, &component, &value, &schema, &query, window, cx));
                     }
                     if !components.unreadable.is_empty() {
                         let names: Vec<&str> = components.unreadable.iter().map(|(name, _)| short(name)).collect();
@@ -932,6 +914,15 @@ impl Render for DetailsPanel {
                         }))
                     }),
             ))
+            .when(selected.is_some(), |this| {
+                this.child(
+                    div().px_2().py(px(5.)).bg(rgb(ui::PANEL_BG)).border_b_1().border_color(rgb(ui::BORDER)).child(
+                        crate::material::fields::text_box(&search)
+                            .prefix(gpui_component::Icon::new(gpui_component::IconName::Search).text_color(rgb(ui::TEXT_DIM)))
+                            .cleanable(true),
+                    ),
+                )
+            })
             .children(match (self.add_popup.as_ref(), selected) {
                 (Some((input, _)), Some(entity)) => {
                     let input = input.clone();
@@ -975,19 +966,27 @@ impl Render for DetailsPanel {
 }
 
 impl DetailsPanel {
+    /// Un componente: la testata e i campi. Con una ricerca, solo se il nome
+    /// del componente o di qualche campo la contiene (aperto, con quei campi).
+    #[allow(clippy::too_many_arguments)]
     fn render_component(
         &mut self,
         entity: u64,
         component: &str,
         value: &Value,
         schema: &Schema,
+        query: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> Option<AnyElement> {
         let derived = DERIVED.contains(&component);
-        // `collapsed` contiene le sezioni il cui stato è stato invertito a mano.
-        let collapsed = derived != self.collapsed.contains(component);
         let title = ui::pretty_name(short(component));
+        let mut field = reflect::build_field(schema, Some(component), "", "", value);
+        if !query.is_empty() && !matches_query(&title, query) {
+            field = filter_field(field, query)?;
+        }
+        // `collapsed` contiene le sezioni il cui stato è stato invertito a mano.
+        let collapsed = query.is_empty() && derived != self.collapsed.contains(component);
         let toggle_key = component.to_owned();
         // Name e Transform restano: senza, l'entità sparirebbe dall'Outliner.
         let removable = !derived && component != brp::NAME && component != brp::TRANSFORM;
@@ -999,13 +998,13 @@ impl DetailsPanel {
             .gap_1()
             .px_2()
             .h(px(24.))
-            .bg(rgb(0x2b2b2b))
+            .bg(rgb(ui::SECTION_BG))
             .border_t_1()
             .border_color(rgb(ui::BORDER))
             .cursor_pointer()
             .text_sm()
             .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(if collapsed { "▶" } else { "▼" }))
-            .child(div().flex_1().child(title))
+            .child(div().flex_1().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(0xe8e8e8)).child(title))
             .when(removable, |this| {
                 this.child(
                     div()
@@ -1033,13 +1032,51 @@ impl DetailsPanel {
 
         let mut section = div().flex().flex_col().child(header);
         if !collapsed {
-            let mut field = reflect::build_field(schema, Some(component), "", "", value);
             if derived {
                 field = read_only(field);
             }
-            section = section.child(div().py_1().child(self.render_field(entity, component, &field, 0, window, cx)));
+            section = section.child(self.render_field(entity, component, &field, 0, window, cx));
         }
-        section
+        Some(section.into_any_element())
+    }
+
+    fn search_input(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
+        if let Some((input, _)) = &self.search {
+            return input.clone();
+        }
+        let input = cx.new(|cx| {
+            let mut input = InputState::new(window, cx);
+            input.set_placeholder(tr("Search properties"), window, cx);
+            input
+        });
+        let subscription = cx.subscribe(&input, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        });
+        self.search = Some((input.clone(), subscription));
+        input
+    }
+}
+
+/// `true` se il nome contiene la ricerca (già in minuscolo), scritto come lo
+/// mostra l'inspector o come sta nel codice.
+fn matches_query(name: &str, query: &str) -> bool {
+    query.is_empty() || name.to_lowercase().contains(query) || ui::pretty_name(name).to_lowercase().contains(query)
+}
+
+/// Il campo con le sole righe che corrispondono alla ricerca: un gruppo o una
+/// lista il cui nome corrisponde restano interi.
+fn filter_field(field: Field, query: &str) -> Option<Field> {
+    if !field.label.is_empty() && matches_query(&field.label, query) {
+        return Some(field);
+    }
+    match field.kind {
+        FieldKind::Group(children) => {
+            let children: Vec<Field> = children.into_iter().filter_map(|child| filter_field(child, query)).collect();
+            (!children.is_empty()).then(|| Field { kind: FieldKind::Group(children), ..field })
+        }
+        _ => None,
     }
 }
 
@@ -1163,14 +1200,7 @@ fn material_row(entity: u64, current: Option<String>, cx: &mut Context<DetailsPa
 }
 
 fn asset_row(label: SharedString, field: AnyElement) -> AnyElement {
-    div()
-        .flex()
-        .items_center()
-        .min_h(px(30.))
-        .pr_2()
-        .child(row_label(&label, 0))
-        .child(div().flex().flex_1().min_w(px(0.)).child(field))
-        .into_any_element()
+    ui::property_row(ui::property_label(label, 0), field).into_any_element()
 }
 
 /// Quanti asset si elencano al massimo.
@@ -1227,6 +1257,22 @@ mod tests {
         assert!(has_mesh(&shape, &[]));
         assert!(has_mesh(&[], &[("bevy_mesh::components::Mesh3d".to_owned(), "no serialize".to_owned())]));
         assert!(!has_mesh(&[("bevy_light::point_light::PointLight".to_owned(), json!({}))], &[]));
+    }
+
+    #[test]
+    fn the_search_keeps_matching_rows() {
+        let leaf = |label: &str| Field { label: label.into(), path: format!(".{label}"), kind: FieldKind::Float(1.), raw: json!(1.) };
+        let group = Field {
+            label: String::new(),
+            path: String::new(),
+            kind: FieldKind::Group(vec![leaf("shadow_depth_bias"), leaf("intensity"), leaf("range")]),
+            raw: json!({}),
+        };
+        let found = filter_field(group.clone(), "depth bias").expect("a match");
+        let FieldKind::Group(children) = found.kind else { panic!() };
+        assert_eq!(children.len(), 1);
+        assert_eq!(children[0].label, "shadow_depth_bias");
+        assert!(filter_field(group, "nothing").is_none());
     }
 
     #[test]

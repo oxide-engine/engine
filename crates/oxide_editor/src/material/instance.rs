@@ -254,14 +254,7 @@ impl InstanceEditor {
     }
 
     fn row(label: impl Into<SharedString>, editor: AnyElement) -> gpui::Div {
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .px_3()
-            .py(px(3.))
-            .child(div().w(px(150.)).flex_none().text_xs().overflow_hidden().whitespace_nowrap().child(label.into()))
-            .child(editor)
+        ui::property_row(ui::property_label(label.into(), 0), editor)
     }
 
     fn parameter_rows(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -340,17 +333,14 @@ impl InstanceEditor {
                 };
                 has_static |= parameter.is_static;
                 let label = if parameter.is_static { format!("{name} ⚑") } else { name.clone() };
-                body = body.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .px_3()
-                        .py(px(3.))
-                        .child(check)
-                        .child(div().w(px(150.)).flex_none().text_xs().overflow_hidden().whitespace_nowrap().text_color(rgb(if overridden { ui::TEXT } else { ui::TEXT_DIM })).child(label))
-                        .child(editor),
-                );
+                // La casella dell'override sta nella cella del nome, come in Unreal.
+                let name_cell = div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(check)
+                    .child(div().min_w(px(0.)).overflow_hidden().text_ellipsis().text_color(rgb(if overridden { ui::TEXT } else { ui::TEXT_DIM })).child(label));
+                body = body.child(ui::property_row(ui::property_label(name_cell, 0), editor));
             }
         }
         body.child(div().p_3().text_xs().text_color(rgb(ui::TEXT_DIM)).child(if has_static {

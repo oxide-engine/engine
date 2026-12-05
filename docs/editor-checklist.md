@@ -72,6 +72,13 @@ Esito: ✅ funziona, 🔧 era rotto ed è corretto, ⚠️ funziona con un limit
 | Details: prima le cose da modificare, i dati calcolati in "Advanced" | 🔧 | screenshot |
 | Campi numerici come Unreal (`number_box.rs`), in Details, materiali, effetti, terreno: barra bianca con min e max, che parte dallo zero se l'intervallo va sotto e sopra; quadrante per gli angoli; larghi quanto il numero, i vettori vanno a capo se non c'è spazio; nomi leggibili ("Overlap Proportion") | ✅ nuovo (5 dicembre) | screenshot e test |
 | Campi numerici: trascinare lungo la barra (la segue il mouse), clic per scrivere | ⚠️ conti coperti dai test, non trascinati a mano | test |
+| Colori: campione grande a sinistra, canali R, G, B, A uno per riga | ✅ nuovo | screenshot |
+| Proprietà a tabella (colonna dei nomi, linee fra le righe) in Details, materiali, istanze, effetti, terreno, Import Settings; titoli di sezione in grassetto | ✅ nuovo | screenshot |
+| Font dell'interfaccia: Lato (predefinito) o Roboto, in Editor Preferences | ✅ nuovo | screenshot |
+| Details (anche Lights e Render Settings): ricerca rapida su componenti e righe | ⚠️ filtro coperto dai test, casella vista; non scritto a mano | test e screenshot |
+| Content Browser: più filtri per tipo insieme (Ctrl+clic) | ⚠️ filtri multipli provati via API, il Ctrl+clic non premuto a mano | API e screenshot |
+| Landscape: con il mouse sui valori del pennello il cerchio si vede al centro del viewport (o sul primo terreno sotto il centro) | ⚠️ anteprima del gioco vista; il passaggio del mouse sul pannello non provato a mano | screenshot |
+| Colonna dei nomi uguale in tutte le righe, trascinabile dal divisorio, ricordata nelle preferenze | ⚠️ allineamento visto; trascinamento non provato a mano | screenshot |
 
 ## Asset
 

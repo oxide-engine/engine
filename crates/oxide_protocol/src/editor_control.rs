@@ -66,7 +66,9 @@ use std::path::PathBuf;
 ///   `landscape`; `entity.create` accetta `terrain`; tipo `terrain` nel Content.
 /// - 22: editor delle string table (`strings.*`); livello iniziale del gioco
 ///   (`project.start_level`, `start_level` in `project.status`).
-pub const CONTROL_VERSION: u32 = 22;
+/// - 23: `content.browse` accetta `kinds` (più tipi insieme, come Ctrl+clic
+///   sui filtri del Content Browser) e lo restituisce.
+pub const CONTROL_VERSION: u32 = 23;
 
 /// Variabile d'ambiente con cui si fissa la porta del server di controllo.
 /// Senza, l'editor sceglie una porta libera.
@@ -474,7 +476,7 @@ pub mod methods {
     pub const CONTENT_SEARCH: &str = "content.search";
     /// `{ "path" }`: un asset con impostazioni, processati, dipendenze.
     pub const CONTENT_INFO: &str = "content.info";
-    /// `{ "folder"?, "search"?, "kind"?: tipo | null, "select"?: path | null }`:
+    /// `{ "folder"?, "search"?, "kind"?: tipo | null, "kinds"?: [tipo], "select"?: path | null }`:
     /// cambia quello che mostra il Content Browser (e Import Settings).
     pub const CONTENT_BROWSE: &str = "content.browse";
     /// Parametri: `path`. Come "Show in Content Browser": apre il pannello
@@ -723,7 +725,7 @@ pub mod methods {
         (CONTENT_LIST, r#"{ "folder"?: string, "recursive"?: bool, "kind"?: "gltf" | "texture" | "hdr" | "buffer" | "shader" | "effect" | "audio" | "audio_mixer" | "material" | "material_instance" | "material_function" }"#),
         (CONTENT_SEARCH, r#"{ "text": string, "kind"?: <kind> }"#),
         (CONTENT_INFO, r#"{ "path": <content path> }"#),
-        (CONTENT_BROWSE, r#"{ "folder"?: string, "search"?: string, "kind"?: <kind> | null, "select"?: <content path> | null }"#),
+        (CONTENT_BROWSE, r#"{ "folder"?: string, "search"?: string, "kind"?: <kind> | null, "kinds"?: [<kind>], "select"?: <content path> | null }"#),
         (CONTENT_REVEAL, r#"{ "path": <content path> }"#),
         (CONTENT_CREATE, r#"{ "kind": "scene" | "material" | "material_instance" | "material_function" | "effect" | "animation" | "ui" | "ui_theme" | "locale", "name": string, "folder"?: string, "parent"?: <content path> }"#),
         (CONTENT_DUPLICATE, r#"{ "path": <content path> }"#),

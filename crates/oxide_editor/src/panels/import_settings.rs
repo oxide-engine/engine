@@ -38,25 +38,11 @@ impl ImportSettingsPanel {
 }
 
 pub(crate) fn section(title: SharedString) -> impl IntoElement {
-    div()
-        .px_3()
-        .pt_3()
-        .pb_1()
-        .text_xs()
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .text_color(rgb(ui::TEXT_DIM))
-        .child(title.to_uppercase())
+    ui::section_title(title).mt_2()
 }
 
 pub(crate) fn row(label: SharedString, control: impl IntoElement) -> impl IntoElement {
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .px_3()
-        .py(px(3.))
-        .child(div().w(px(130.)).flex_shrink_0().text_sm().text_color(rgb(ui::TEXT_DIM)).child(label))
-        .child(div().flex().flex_wrap().gap_1().flex_1().min_w(px(0.)).child(control))
+    ui::property_row(ui::property_label(label, 0), div().flex().flex_wrap().gap_1().flex_1().min_w(px(0.)).child(control))
 }
 
 /// Una riga di sola lettura. Un valore lungo (GUID, percorsi) finisce con

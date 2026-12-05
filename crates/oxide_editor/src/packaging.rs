@@ -534,7 +534,7 @@ impl Render for PackagingView {
             .flex_col()
             .bg(rgb(ui::PANEL_BG))
             .text_color(rgb(ui::TEXT))
-            .font_family(crate::settings::UI_FONT)
+            .font_family(crate::settings::ui_font(cx))
             .child(
                 div()
                     .flex()

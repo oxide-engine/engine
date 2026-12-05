@@ -334,17 +334,25 @@ impl ContentBrowserPanel {
         let (busy, kind_filter, count, pending, has_project) = {
             let s = state.read(cx);
             let count = s.current.as_ref().map_or(0, |open| open.db.assets.len());
-            (s.busy.clone(), s.kind_filter, count, s.thumbnails.pending(), s.current.is_some())
+            (s.busy.clone(), s.kind_filter.clone(), count, s.thumbnails.pending(), s.current.is_some())
         };
+        // Un clic sceglie un tipo; Ctrl+clic ne aggiunge o ne toglie uno, come in Unreal.
         let filter_button = |id: &'static str, label: &'static str, kind: Option<AssetKind>| {
             let state = state.clone();
             let icon = kind.map_or("content-browser", kind_icon_name);
-            ui::icon_button(id, icon, Some(tr(label)), kind_filter == kind, move |_, _, cx| {
+            let active = match kind {
+                Some(kind) => kind_filter.contains(&kind),
+                None => kind_filter.is_empty(),
+            };
+            let hint = if kind.is_some() { tr("Ctrl+click to show more than one type") } else { tr("Show every type") };
+            ui::icon_button(id, icon, Some(tr(label)), active, move |event, _, cx| {
+                let add = event.modifiers().control;
                 state.update(cx, |state, cx| {
-                    state.kind_filter = kind;
+                    toggle_kind(&mut state.kind_filter, kind, add);
                     cx.notify();
                 })
             })
+            .tooltip(ui::tooltip(hint))
         };
         let status: String = match (&busy, pending) {
             (Some((reason, _)), _) => trf("Importing… ({reason})", &[("reason", reason)]),
@@ -700,17 +708,36 @@ impl ContentBrowserPanel {
     }
 }
 
+/// Il filtro dopo un clic su un tipo (`None`: All). Senza Ctrl resta solo
+/// quel tipo; con Ctrl si aggiunge o si toglie.
+fn toggle_kind(kinds: &mut Vec<AssetKind>, kind: Option<AssetKind>, add: bool) {
+    match kind {
+        None => kinds.clear(),
+        Some(kind) if add => {
+            if let Some(at) = kinds.iter().position(|k| *k == kind) {
+                kinds.remove(at);
+            } else {
+                kinds.push(kind);
+            }
+        }
+        Some(kind) => {
+            kinds.clear();
+            kinds.push(kind);
+        }
+    }
+}
+
 /// La barra che dice che la vista è filtrata ("Filtering: Audio · 3 of 154 ·
 /// Clear"), come i chip dei filtri di Unreal.
 fn filter_bar(shown: usize, cx: &mut Context<ContentBrowserPanel>) -> impl IntoElement {
     let state = ProjectState::global(cx);
     let (kind, search, total) = {
         let s = state.read(cx);
-        (s.kind_filter, s.search.trim().to_owned(), s.current.as_ref().map_or(0, |open| open.db.assets.len()))
+        (s.kind_filter.clone(), s.search.trim().to_owned(), s.current.as_ref().map_or(0, |open| open.db.assets.len()))
     };
     let mut parts: Vec<String> = Vec::new();
-    if let Some(kind) = kind {
-        parts.push(tr(project::kind_label(kind)).to_string());
+    if !kind.is_empty() {
+        parts.push(kind.iter().map(|kind| tr(project::kind_label(*kind)).to_string()).collect::<Vec<_>>().join(", "));
     }
     if !search.is_empty() {
         parts.push(format!("\"{search}\""));

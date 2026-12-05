@@ -155,6 +155,10 @@ pub struct LandscapePanel {
     active: bool,
     /// Lo strumento è cambiato qui e il gioco non lo sa ancora.
     tool_changed: bool,
+    /// Il mouse è sui valori del pennello: il gioco ne mostra l'anteprima al
+    /// centro del viewport. `preview_sent` è quello che sa il gioco.
+    brush_hovered: bool,
+    preview_sent: bool,
     tool_sending: bool,
     /// Una lettura partita prima di una modifica non la cancella.
     revision: u64,
@@ -189,6 +193,8 @@ impl LandscapePanel {
             brush: ToolBrush::default(),
             active: false,
             tool_changed: false,
+            brush_hovered: false,
+            preview_sent: false,
             tool_sending: false,
             revision: 0,
             asset: None,
@@ -300,7 +306,7 @@ impl LandscapePanel {
         let Some(client) = self.client.clone().filter(|_| self.tool_changed && !self.tool_sending) else { return };
         self.tool_changed = false;
         self.tool_sending = true;
-        let state = ToolState { brush: self.active.then(|| self.brush.clone()) };
+        let state = ToolState { brush: self.active.then(|| self.brush.clone()), preview_at_center: self.preview_sent };
         let asked = Some(client.clone());
         cx.spawn(async move |this, cx| {
             let _ = cx.background_executor().spawn(async move { client.call(methods::TOOL, Some(serde_json::to_value(state)?)) }).await;
@@ -449,7 +455,23 @@ impl LandscapePanel {
 
     fn brush_section(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let tool = self.brush.tool;
-        let mut out = div().flex().flex_col().child(title(tr("Brush")));
+        // Mentre il mouse è qui (o trascina un valore) il pennello si vede al
+        // centro del viewport: si regola guardandolo.
+        let previewing = self.active && (self.brush_hovered || self.fields.scrubbing());
+        if previewing != self.preview_sent {
+            self.preview_sent = previewing;
+            self.tool_changed = true;
+            self.push_tool(cx);
+        }
+        let mut out = div()
+            .id("landscape-brush")
+            .flex()
+            .flex_col()
+            .child(title(tr("Brush")))
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                this.brush_hovered = *hovered;
+                cx.notify();
+            }));
         let dials: [(&'static Dial, bool); 4] = [(&SIZE, true), (&STRENGTH, tool != Tool::Ramp), (&FALLOFF, true), (&BUMPS, tool == Tool::Noise)];
         for (dial, _) in dials.into_iter().filter(|(_, shown)| *shown) {
             out = out.child(self.dial(dial, window, cx));
@@ -859,28 +881,12 @@ fn heightmap_button(id: &'static str, label: SharedString, cx: &mut Context<Land
 }
 
 fn title(text: SharedString) -> gpui::Div {
-    div().flex().items_center().gap_2().px_2().py_1().mt_1().bg(rgb(0x2a2a2a)).text_xs().text_color(rgb(ui::TEXT)).child(text)
+    ui::section_title(text).gap_2().mt_1()
 }
 
 fn row(id: &'static str, label: &'static str, tip: &'static str, field: AnyElement) -> AnyElement {
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .px_2()
-        .py(px(2.))
-        .child(
-            div()
-                .id(SharedString::from(format!("label|{id}")))
-                .w(px(96.))
-                .flex_none()
-                .text_xs()
-                .text_color(rgb(ui::TEXT_DIM))
-                .child(tr(label))
-                .when(!tip.is_empty(), |this| this.tooltip(ui::tooltip(tr(tip)))),
-        )
-        .child(field)
-        .into_any_element()
+    let label = ui::property_label(tr(label), 0).id(SharedString::from(format!("label|{id}"))).when(!tip.is_empty(), |this| this.tooltip(ui::tooltip(tr(tip))));
+    ui::property_row(label, field).into_any_element()
 }
 
 fn pair(a: AnyElement, b: AnyElement) -> AnyElement {
