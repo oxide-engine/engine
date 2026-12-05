@@ -9,7 +9,8 @@ Codice in `crates/oxide_render/src/facet`:
 | Builder del DAG, gerarchia, formato a pagine, selezione e residenza di riferimento, controlli di conformità | `core/` | no |
 | Asset `.facet`, sostituzione delle primitive glTF | `asset.rs` | sì |
 | Render world: buffer, culling, raster, occlusione, materiali, ombre | `render.rs`, `material.rs` | sì |
-| Modulo WESL della passata dei materiali per un materiale a grafo | `graph.rs` | no |
+| Modulo WESL della passata dei materiali e del raster per un materiale a grafo | `graph.rs` | no |
+| Gruppi del raster dei materiali Masked a grafo | `shaders/bins.wesl` | sì |
 | Streaming delle pagine (thread di I/O, prefetch) | `streaming.rs`, `readback.rs` | sì |
 | Shader | `shaders/{cull,facet,hzb}.wesl` | |
 
@@ -40,7 +41,7 @@ Materiali:
 - opachi e `MASK` (alpha mask, anche nelle ombre) sono di Facet;
 - `BLEND` resta una mesh normale, e l'import lo segnala, a meno di `alpha_blend_as_mask = true`: allora la primitiva entra in Facet e si disegna come alpha mask a 0,5. Facet non disegna trasparenze;
 - i colori per vertice (`COLOR_0`) moltiplicano il colore base, come in Bevy; se sono tutti bianchi non si salvano; `ignore_vertex_colors = true` li scarta (vale per le primitive di Facet, non per le mesh normali con `--facet-off`);
-- i materiali a grafo opachi senza World Position Offset sono di Facet; Masked, trasparenti e con World Position Offset restano mesh normali (dettagli in `docs/material-graph.md`, «Facet»);
+- i materiali a grafo opachi e Masked senza World Position Offset sono di Facet; trasparenti e con World Position Offset restano mesh normali (dettagli in `docs/material-graph.md`, «Facet»);
 - senza `NORMAL` l'import calcola normali lisce pesate per area. Bevy le farebbe piatte duplicando i vertici, ma per Facet ogni lato diventerebbe una cucitura e la semplificazione si bloccherebbe.
 
 ## Come funziona
@@ -67,7 +68,7 @@ Materiali:
 
 **Frame** (`render.rs`)
 1. Culling, passata 1: istanze, gerarchia livello per livello, cluster. Si testano frustum, LOD e occlusione contro la piramide di profondità del frame precedente; i nascosti vanno in liste da ritestare.
-2. Raster: software (compute, virgola fissa, regola top-left) per i cluster piccoli, hardware per gli altri, in un visibility buffer `R64Uint` con `atomicMax`. Con l'alpha mask il raster scarta i pixel sotto soglia: legge per slot di materiale soglia, alpha e trasformazione delle UV, e la texture del colore da una binding array di 256 texture (gruppo 1 del raster: nel gruppo 0 c'è l'uniform della vista a offset dinamico, che con una binding array non può stare).
+2. Raster: software (compute, virgola fissa, regola top-left) per i cluster piccoli, hardware per gli altri, in un visibility buffer `R64Uint` con `atomicMax`. Con l'alpha mask il raster scarta i pixel sotto soglia: legge per slot di materiale soglia, alpha e trasformazione delle UV, e la texture del colore da una binding array di 256 texture (gruppo 1 del raster: nel gruppo 0 c'è l'uniform della vista a offset dinamico, che con una binding array non può stare). I cluster dei materiali Masked a grafo li salta: dopo il culling `bins.wesl` li raggruppa per materiale e ogni gruppo passa dal raster hardware con la pipeline del suo grafo, che valuta la maschera (`docs/material-graph.md`, «Facet»).
 3. Piramide dalla profondità attuale (Bevy + passata 1), poi passata 2 sui rimandati.
 4. Viste deferred:
    - profondità e indice del materiale per pixel;
@@ -78,7 +79,7 @@ Materiali:
    Viste forward: ombreggiatura provvisoria.
 5. Piramide per il frame dopo. Lettura dei contatori e delle richieste di streaming, senza bloccare.
 
-Ombre: per ogni vista luce, culling con il frustum della luce e il LOD della camera, poi raster di sola profondità nella shadow map (con il test dell'alpha mask).
+Ombre: per ogni vista luce, culling con il frustum della luce e il LOD della camera, poi raster di sola profondità nella shadow map (con il test dell'alpha mask e i gruppi dei materiali Masked a grafo).
 
 Streaming:
 - Pool di slot da 128 KiB.
@@ -148,11 +149,11 @@ Streaming:
 
 ## Stato
 
-Fatto: core della spec (§3–9), materiali nel G-buffer deferred (anche quelli a grafo opachi), ombre, mesh di ripiego, motion vector e normal prepass, alpha mask, colori per vertice, streaming asincrono con prefetch, viste di debug nel framework dei visualizer.
+Fatto: core della spec (§3–9), materiali nel G-buffer deferred (anche quelli a grafo opachi e Masked), ombre, mesh di ripiego, motion vector e normal prepass, alpha mask, colori per vertice, streaming asincrono con prefetch, viste di debug nel framework dei visualizer.
 
 ## Limiti e prossimi passi
 
-- Materiali: niente trasparenze (`BLEND` resta una mesh normale o diventa alpha mask). Dei materiali a grafo solo gli opachi senza World Position Offset. Il `COLOR_0` del fogliame Fab sono dati dello shader di Unreal (vento, maschere; media ≈ 0,3, alpha fino a 0), non una tinta: senza `ignore_vertex_colors` Facet lo moltiplica come Bevy e le foglie escono scure e bucate. Al più 256 texture con alpha mask distinte per frame; le altre usano solo l'alpha del colore base.
+- Materiali: niente trasparenze (`BLEND` resta una mesh normale o diventa alpha mask). Dei materiali a grafo gli opachi e i Masked senza World Position Offset; i Masked vanno sempre al raster hardware. Il `COLOR_0` del fogliame Fab sono dati dello shader di Unreal (vento, maschere; media ≈ 0,3, alpha fino a 0), non una tinta: senza `ignore_vertex_colors` Facet lo moltiplica come Bevy e le foglie escono scure e bucate. Al più 256 texture con alpha mask distinte per frame; le altre usano solo l'alpha del colore base.
 - Motion vector e normal prepass solo nel percorso deferred: nel forward provvisorio Facet non scrive il prepass. Con TAA il culling usa la vista senza jitter e il raster quella con jitter: una differenza di frazioni di pixel, che con la piramide di profondità potrebbe dare rari errori di occlusione sui bordi (non visti nelle prove, non misurati).
 - Il modo di confronto `--facet-raster sw` scarta i triangoli più larghi di 128 px (un piano piatto semplificato ne ha): in automatico quei cluster vanno all'hardware.
 - Streaming: le pagine si leggono a intervalli da disco o `.oxpak` (lettore del runtime, `FacetPageSource`) su thread di I/O; le scritture nel pool (`write_buffer`) restano nel thread del render, al più 128 per frame. Le mesh originali delle primitive sostituite vengono liberate: su Sponza con le candele Facet usa 1,6 GB di working set contro 2,0 delle mesh normali.

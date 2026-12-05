@@ -73,7 +73,9 @@ struct AlphaMaterial {
     cutoff: f32,
     base_alpha: f32,
     texture: u32,
-    _pad0: u32,
+    /// Gruppo del raster dei materiali Masked a grafo (`bins.wesl`), 0 = nessuno:
+    /// i cluster del gruppo li disegna la pipeline del loro grafo.
+    raster_bin: u32,
     _pad1: u32,
     _pad2: u32,
 }
@@ -84,6 +86,18 @@ const NO_TEXTURE: u32 = 0xffffffffu;
 /// Texture del colore dei materiali con alpha mask (`MAX_ALPHA_TEXTURES`).
 @group(1) @binding(31) var alpha_textures: binding_array<texture_2d<f32>, 256>;
 @group(1) @binding(32) var alpha_sampler: sampler;
+
+/// Raster dei materiali Masked a grafo (vedi `bins.wesl`): per gruppo gli
+/// argomenti del draw, poi dove comincia il gruppo in `binned`, che ha gli
+/// indici dei cluster nella lista dei visibili.
+@group(0) @binding(33) var<storage, read> bins: array<u32>;
+@group(0) @binding(34) var<storage, read> binned: array<u32>;
+const BIN_OFFSETS: u32 = 256u;
+
+/// Il cluster `item` si disegna con la pipeline del suo grafo, non qui.
+fn in_raster_bin(item: vec4<u32>) -> bool {
+    return alpha_materials[instances[item.x]._pad0].raster_bin != 0u;
+}
 
 const PAGE_HEADER_WORDS: u32 = 4u;
 const CLUSTER_HEADER_WORDS: u32 = 32u;
@@ -229,7 +243,7 @@ fn raster_vertex(@builtin(instance_index) instance_index: u32, @builtin(vertex_i
     let page = item.y;
     let c = cluster_base(page, item.z);
     let triangle = vertex / 3u;
-    if triangle >= ((pages[c] >> 8u) & 255u) {
+    if triangle >= ((pages[c] >> 8u) & 255u) || in_raster_bin(item) {
         let nan = bitcast<f32>(0x7fc00000u);
         return RasterOutput(vec4(nan), 0u, 0u, vec2(0.0), 1.0);
     }
@@ -310,6 +324,10 @@ fn raster_software(
     }
     let slot = first_args[ARGS_SOFTWARE + 3u] + local_slot;
     let item = visible[slot];
+    // Uniforme nel workgroup (un cluster): l'uscita precede la barriera.
+    if in_raster_bin(item) {
+        return;
+    }
     let page = item.y;
     let c = cluster_base(page, item.z);
     let instance = instances[item.x];
