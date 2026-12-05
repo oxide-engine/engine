@@ -30,10 +30,12 @@ const LAYER: usize = 23;
 /// Secondi senza modifiche prima di rifare i blocchi: ogni mesh nuova costa a
 /// Patina un distance field.
 const QUIET: f32 = 3.0;
-/// Metri per unità della controfigura. Patina decide voxel e card nelle unità
-/// della mesh: in metri il distance field di un blocco da 256 m chiederebbe
-/// 600 000 brick, più dell'atlas intero (131 072). In unità da 8 m ne bastano
-/// circa 64 volte meno; per la luce indiretta del terreno è abbastanza fine.
+/// Metri per unità della controfigura. Patina decide voxel, pezzi e card nelle
+/// unità della mesh: in metri un blocco da 256 m chiederebbe 600 000 brick (più
+/// dell'atlas intero, 131 072) e migliaia di pezzi con le loro card, ognuna una
+/// vista da catturare. Con unità da 32 m un blocco sono 4 pezzi e voxel di
+/// circa 3 m: per la luce diffusa di colline e valli basta. Nella valle della
+/// demo il frame passa da 22,9 ms (unità da 8 m) a 8,9 ms.
 const UNIT: f32 = 32.0;
 
 struct Proxies {
