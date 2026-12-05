@@ -9,11 +9,16 @@
 //! pixel sotto soglia leggendo [`GpuAlphaMaterial`] per slot e la texture del
 //! colore da una binding array di [`MAX_ALPHA_TEXTURES`] elementi.
 //!
-//! Materiali a grafo (opachi, senza World Position Offset): lo slot ha anche
-//! la pipeline del suo shader (`facet/graph.rs`) e un bind group con i
-//! parametri, le otto texture e i due sampler del grafo. Finché la pipeline
+//! Materiali a grafo (opachi o Masked, senza World Position Offset): lo slot
+//! ha anche la pipeline del suo shader (`facet/graph.rs`) e un bind group con
+//! i parametri, le otto texture e i due sampler del grafo. Finché la pipeline
 //! non è pronta, o se non compila, lo slot si disegna con il materiale di
 //! ripiego.
+//!
+//! I grafi Masked hanno anche le pipeline del raster (vista e ombre): quando
+//! sono pronte lo slot prende un gruppo del raster ([`RasterBin`],
+//! `raster_bin` in [`GpuAlphaMaterial`]) e il raster comune lascia i suoi
+//! cluster a quelle. Finché non lo sono lo slot si disegna senza maschera.
 
 use std::collections::{HashMap, HashSet};
 
@@ -78,8 +83,14 @@ pub(crate) struct GpuAlphaMaterial {
     base_alpha: f32,
     /// Indice nella binding array, o [`NO_TEXTURE`].
     texture: u32,
-    _pad: [u32; 3],
+    /// Gruppo del raster dei grafi Masked (1 + indice in
+    /// [`FacetMaterials::bins`]), 0 = raster comune.
+    raster_bin: u32,
+    _pad: [u32; 2],
 }
+
+/// Gruppi del raster per frame (`MAX_BINS` in `bins.wesl`), il primo non si usa.
+pub(crate) const MAX_RASTER_BINS: usize = 64;
 
 /// Ciò che serve di un `StandardMaterial`, estratto nel render world.
 #[derive(Clone, Debug)]
@@ -161,11 +172,13 @@ pub(crate) struct ExtractedGraphMaterial {
     params: [Vec4; MAX_PARAMS],
     textures: [Option<AssetId<Image>>; MAX_TEXTURES],
     flags: u32,
+    /// Masked: la maschera si valuta nel raster.
+    masked: bool,
 }
 
 impl ExtractedGraphMaterial {
-    /// `None` per i grafi che Facet non disegna (mascherati, trasparenti, con
-    /// World Position Offset): l'istanza usa il materiale di ripiego finché la
+    /// `None` per i grafi che Facet non disegna (trasparenti, con World
+    /// Position Offset): l'istanza usa il materiale di ripiego finché la
     /// primitiva non torna una mesh normale.
     fn new(m: &GraphMaterialAsset) -> Option<Self> {
         let g = &m.extension;
@@ -182,6 +195,7 @@ impl ExtractedGraphMaterial {
             textures: [&g.texture0, &g.texture1, &g.texture2, &g.texture3, &g.texture4, &g.texture5, &g.texture6, &g.texture7]
                 .map(|t| t.as_ref().map(|h| h.id())),
             flags,
+            masked: matches!(m.base.alpha_mode, AlphaMode::Mask(_)),
         })
     }
 }
@@ -245,6 +259,23 @@ pub(crate) struct GraphDraw {
     pub(crate) bind_group: BindGroup,
     /// `immediates.b`: senza luce, nebbia.
     pub(crate) flags: u32,
+    /// Masked: raster della vista e delle ombre (prospettiche, ortografiche).
+    raster: Option<[CachedRenderPipelineId; 3]>,
+}
+
+/// Le pipeline di uno shader di grafo.
+#[derive(Clone, Copy)]
+struct GraphPipelines {
+    material: [CachedRenderPipelineId; 4],
+    raster: Option<[CachedRenderPipelineId; 3]>,
+}
+
+/// Un gruppo del raster: gli slot di un grafo Masked, disegnati dalle sue
+/// pipeline con il bind group dello slot (`draws[slot].graph`).
+pub(crate) struct RasterBin {
+    pub(crate) slot: usize,
+    /// Vista, ombre prospettiche, ombre ortografiche.
+    pub(crate) pipelines: [CachedRenderPipelineId; 3],
 }
 
 /// Materiali in uso in questo frame, nell'ordine degli indici che gli shader
@@ -258,12 +289,14 @@ pub(crate) struct FacetMaterials {
     /// I due sampler dei grafi: ripetuto e bloccato al bordo.
     graph_samplers: Option<(Sampler, Sampler)>,
     /// Le pipeline per shader di grafo, create alla prima istanza che lo usa.
-    graph_pipelines: HashMap<AssetId<Shader>, [CachedRenderPipelineId; 4]>,
+    graph_pipelines: HashMap<AssetId<Shader>, GraphPipelines>,
     /// Shader di grafo che non compilano in Facet (già nel log).
     graph_failures: HashSet<AssetId<Shader>>,
     /// Gruppo 1 del raster: test alpha per slot e texture del colore (sempre
     /// [`MAX_ALPHA_TEXTURES`], le libere con quella di ripiego).
     pub(crate) alpha: Option<BindGroup>,
+    /// I gruppi del raster di questo frame: il gruppo `i + 1` è `bins[i]`.
+    pub(crate) bins: Vec<RasterBin>,
 }
 
 impl FacetMaterials {
@@ -396,77 +429,6 @@ pub(crate) fn prepare_material_bind_groups(
         })
         .clone();
 
-    // Test alpha del raster: un elemento per slot (almeno uno), texture distinte.
-    let mut alpha_views: Vec<TextureView> = Vec::new();
-    let mut alpha_index: HashMap<AssetId<Image>, u32> = HashMap::new();
-    let mut overflow = false;
-    let mut alpha: Vec<GpuAlphaMaterial> = materials
-        .slots
-        .iter()
-        .map(|slot| {
-            let material = match slot {
-                InstanceMaterial::Standard(id) => extracted.standard.get(id),
-                InstanceMaterial::Fallback | InstanceMaterial::Graph(_) => None,
-            };
-            let opaque = GpuAlphaMaterial {
-                uv_x: [1.0, 0.0],
-                uv_y: [0.0, 1.0],
-                uv_offset: [0.0; 2],
-                cutoff: -1.0,
-                base_alpha: 1.0,
-                texture: NO_TEXTURE,
-                _pad: [0; 3],
-            };
-            let Some((m, cutoff)) = material.and_then(|m| Some((m, m.alpha_cutoff?))) else { return opaque };
-            let texture = match m.textures[0].and_then(|id| Some((id, images.get(id)?))) {
-                Some((id, image)) => match alpha_index.get(&id) {
-                    Some(&i) => i,
-                    None if (alpha_views.len() as u32) < MAX_ALPHA_TEXTURES => {
-                        alpha_views.push(image.texture_view.clone());
-                        alpha_index.insert(id, alpha_views.len() as u32 - 1);
-                        alpha_views.len() as u32 - 1
-                    }
-                    None => {
-                        overflow = true;
-                        NO_TEXTURE
-                    }
-                },
-                None => NO_TEXTURE,
-            };
-            GpuAlphaMaterial {
-                uv_x: m.params.uv_x,
-                uv_y: m.params.uv_y,
-                uv_offset: m.params.uv_offset,
-                cutoff,
-                base_alpha: m.params.base_color[3],
-                texture,
-                _pad: [0; 3],
-            }
-        })
-        .collect();
-    if overflow {
-        warn_once!("Facet: more than {MAX_ALPHA_TEXTURES} alpha-masked textures in a frame, the others only use the base color");
-    }
-    if alpha.is_empty() {
-        alpha.push(bytemuck::Zeroable::zeroed());
-    }
-    alpha_views.resize(MAX_ALPHA_TEXTURES as usize, fallback.d2.texture_view.clone());
-    let alpha_buffer = device.create_buffer_with_data(&BufferInitDescriptor {
-        label: Some("facet_alpha_materials"),
-        contents: bytemuck::cast_slice(&alpha),
-        usage: BufferUsages::STORAGE,
-    });
-    let alpha_views: Vec<&WgpuTextureView> = alpha_views.iter().map(|v| &**v).collect();
-    materials.alpha = Some(device.create_bind_group(
-        "facet_alpha",
-        &pipeline_cache.get_bind_group_layout(pipelines.alpha_layout()),
-        &BindGroupEntries::with_indices((
-            (30, alpha_buffer.as_entire_binding()),
-            (31, &alpha_views[..]),
-            (32, &sampler),
-        )),
-    ));
-
     // I grafi nuovi: le loro pipeline (una per variante del G-buffer).
     for slot in &materials.slots {
         let InstanceMaterial::Graph(id) = slot else { continue };
@@ -474,16 +436,25 @@ pub(crate) fn prepare_material_bind_groups(
         materials
             .graph_pipelines
             .entry(graph.shader.id())
-            .or_insert_with(|| pipelines.queue_graph(&pipeline_cache, graph.shader.clone()));
+            .or_insert_with(|| GraphPipelines {
+                material: pipelines.queue_graph(&pipeline_cache, graph.shader.clone()),
+                raster: graph.masked.then(|| pipelines.queue_graph_raster(&pipeline_cache, graph.shader.clone())),
+            });
     }
     let graph_layout = pipeline_cache.get_bind_group_layout(pipelines.graph_layout());
     let graph_draw = |id: &AssetId<GraphMaterialAsset>, failures: &mut HashSet<AssetId<Shader>>| -> Option<GraphDraw> {
         let graph = extracted.graph.get(id)?;
         let shader = graph.shader.id();
         let ids = *materials.graph_pipelines.get(&shader)?;
-        if let Some(CachedPipelineState::Err(error)) = ids.iter().map(|&id| pipeline_cache.get_render_pipeline_state(id)).find(|s| matches!(s, CachedPipelineState::Err(_))) {
+        if let Some(CachedPipelineState::Err(error)) = ids
+            .material
+            .iter()
+            .chain(ids.raster.iter().flatten())
+            .map(|&id| pipeline_cache.get_render_pipeline_state(id))
+            .find(|s| matches!(s, CachedPipelineState::Err(_)))
+        {
             if failures.insert(shader) {
-                error!("Facet: a graph material does not compile in Facet's material pass, drawing it with the default material:\n{error}");
+                error!("Facet: a graph material does not compile in Facet, drawing it with the default material:\n{error}");
             }
             return None;
         }
@@ -514,7 +485,7 @@ pub(crate) fn prepare_material_bind_groups(
                 (122, &graph_samplers.1),
             )),
         );
-        Some(GraphDraw { pipelines: ids, bind_group, flags: graph.flags })
+        Some(GraphDraw { pipelines: ids.material, bind_group, flags: graph.flags, raster: ids.raster })
     };
     let mut failures = std::mem::take(&mut materials.graph_failures);
     let graphs: Vec<Option<GraphDraw>> = materials
@@ -526,6 +497,97 @@ pub(crate) fn prepare_material_bind_groups(
         })
         .collect();
     materials.graph_failures = failures;
+
+    // I grafi Masked con le pipeline del raster pronte: un gruppo per slot.
+    materials.bins.clear();
+    let mut raster_bins = vec![0u32; materials.slots.len()];
+    for (slot, graph) in graphs.iter().enumerate() {
+        let Some(pipelines) = graph.as_ref().and_then(|g| g.raster) else { continue };
+        if !pipelines.iter().all(|&id| pipeline_cache.get_render_pipeline(id).is_some()) {
+            continue;
+        }
+        if materials.bins.len() + 1 >= MAX_RASTER_BINS {
+            warn_once!("Facet: more than {} masked graph materials in a frame, the others are drawn without their mask", MAX_RASTER_BINS - 1);
+            break;
+        }
+        materials.bins.push(RasterBin { slot, pipelines });
+        raster_bins[slot] = materials.bins.len() as u32;
+    }
+
+    // Test alpha del raster: un elemento per slot (almeno uno), texture distinte.
+    let mut alpha_views: Vec<TextureView> = Vec::new();
+    let mut alpha_index: HashMap<AssetId<Image>, u32> = HashMap::new();
+    let mut overflow = false;
+    let mut alpha: Vec<GpuAlphaMaterial> = materials
+        .slots
+        .iter()
+        .zip(&raster_bins)
+        .map(|(slot, &raster_bin)| {
+            let material = match slot {
+                InstanceMaterial::Standard(id) => extracted.standard.get(id),
+                InstanceMaterial::Fallback | InstanceMaterial::Graph(_) => None,
+            };
+            let opaque = GpuAlphaMaterial {
+                uv_x: [1.0, 0.0],
+                uv_y: [0.0, 1.0],
+                uv_offset: [0.0; 2],
+                cutoff: -1.0,
+                base_alpha: 1.0,
+                texture: NO_TEXTURE,
+                raster_bin,
+                _pad: [0; 2],
+            };
+            let Some((m, cutoff)) = material.and_then(|m| Some((m, m.alpha_cutoff?))) else { return opaque };
+            let texture = match m.textures[0].and_then(|id| Some((id, images.get(id)?))) {
+                Some((id, image)) => match alpha_index.get(&id) {
+                    Some(&i) => i,
+                    None if (alpha_views.len() as u32) < MAX_ALPHA_TEXTURES => {
+                        alpha_views.push(image.texture_view.clone());
+                        alpha_index.insert(id, alpha_views.len() as u32 - 1);
+                        alpha_views.len() as u32 - 1
+                    }
+                    None => {
+                        overflow = true;
+                        NO_TEXTURE
+                    }
+                },
+                None => NO_TEXTURE,
+            };
+            GpuAlphaMaterial {
+                uv_x: m.params.uv_x,
+                uv_y: m.params.uv_y,
+                uv_offset: m.params.uv_offset,
+                cutoff,
+                base_alpha: m.params.base_color[3],
+                texture,
+                raster_bin,
+                _pad: [0; 2],
+            }
+        })
+        .collect();
+    if overflow {
+        warn_once!("Facet: more than {MAX_ALPHA_TEXTURES} alpha-masked textures in a frame, the others only use the base color");
+    }
+    if alpha.is_empty() {
+        alpha.push(bytemuck::Zeroable::zeroed());
+    }
+    alpha_views.resize(MAX_ALPHA_TEXTURES as usize, fallback.d2.texture_view.clone());
+    let alpha_buffer = device.create_buffer_with_data(&BufferInitDescriptor {
+        label: Some("facet_alpha_materials"),
+        contents: bytemuck::cast_slice(&alpha),
+        usage: BufferUsages::STORAGE,
+    });
+    let alpha_views: Vec<&WgpuTextureView> = alpha_views.iter().map(|v| &**v).collect();
+    materials.alpha = Some(device.create_bind_group(
+        "facet_alpha",
+        &pipeline_cache.get_bind_group_layout(pipelines.alpha_layout()),
+        &BindGroupEntries::with_indices((
+            (30, alpha_buffer.as_entire_binding()),
+            (31, &alpha_views[..]),
+            (32, &sampler),
+        )),
+    ));
+
 
     materials.draws = materials
         .slots
