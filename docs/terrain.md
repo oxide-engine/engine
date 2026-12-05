@@ -89,6 +89,9 @@ Immagini in [`terrain/`](terrain/): [il prato della valle](terrain/valle_prato.j
    sinistro sul terreno; il cerchio mostra raggio e sfumatura. Mentre il mouse
    è sui valori del pennello (Size, Strength…) il cerchio si vede al centro del
    viewport, così si regola guardandolo (`preview_at_center` di `oxide.terrain.tool`).
+   Dentro il cerchio un riempimento dice la forza: quasi trasparente con forza 0,
+   più coprente con forza 1 (mai pieno, per leggere le linee), e nella sfumatura
+   cala verso il bordo.
 3. **Paint**: i layer di materiale, fino a 8. Ogni layer ha un materiale scelto
    col selettore degli asset (anche a grafo, `.oxmat` e `.oxmatinst`) oppure
    texture proprie.
