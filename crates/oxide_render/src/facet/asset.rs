@@ -259,7 +259,7 @@ pub(crate) fn replace_gltf_meshes(
                         continue;
                     }
                     GraphCheck::Regular => {
-                        info!("Facet: {label} has a graph material that Facet cannot draw (masked, translucent or with World Position Offset): it stays a regular mesh");
+                        info!("Facet: {label} has a graph material that Facet cannot draw (translucent or with World Position Offset): it stays a regular mesh");
                         continue;
                     }
                 }

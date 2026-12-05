@@ -72,12 +72,23 @@ const ARGS_POST_SLOTS: u32 = 148;
 const ARGS_POST_CLUSTERS: u32 = 152;
 const ARGS_WORDS: usize = 156;
 
+// Raster dei materiali Masked a grafo: devono coincidere con `bins.wesl`.
+/// Parole del buffer dei gruppi: argomenti dei draw, inizi, cursori, sfioramenti.
+const BINS_WORDS: u64 = 388;
+/// Byte degli argomenti dei draw (4 parole per gruppo).
+const BIN_DRAW_BYTES: u64 = super::material::MAX_RASTER_BINS as u64 * 16;
+/// Cluster dei materiali Masked per passata.
+const BINNED_CAPACITY: u64 = 1 << 20;
+/// Workgroup di `bin_count` e `bin_scatter`.
+const BIN_WORKGROUPS: u32 = 256;
+
 /// Indice del materiale per pixel, come profondità (spec: bin di shading).
 const MATERIAL_DEPTH_FORMAT: TextureFormat = TextureFormat::Depth16Unorm;
 
 pub(crate) fn register_shaders(app: &mut App) {
     embedded_asset!(app, "shaders/facet.wesl");
     embedded_asset!(app, "shaders/cull.wesl");
+    embedded_asset!(app, "shaders/bins.wesl");
     embedded_asset!(app, "shaders/hzb.wesl");
 }
 
@@ -126,6 +137,11 @@ pub(crate) struct FacetPipelines {
     cull_layout: BindGroupLayoutDescriptor,
     hzb_first_layout: BindGroupLayoutDescriptor,
     hzb_next_layout: BindGroupLayoutDescriptor,
+    /// Gruppi del raster dei grafi Masked (`bins.wesl`).
+    bins_layout: BindGroupLayoutDescriptor,
+    bin_count: CachedComputePipelineId,
+    bin_offsets: CachedComputePipelineId,
+    bin_scatter: CachedComputePipelineId,
     clear: CachedComputePipelineId,
     raster: CachedRenderPipelineId,
     raster_software: CachedComputePipelineId,
@@ -172,6 +188,7 @@ pub(crate) fn init_pipelines(
     let shader = load_embedded_asset!(asset_server.as_ref(), "shaders/facet.wesl");
     let cull_shader = load_embedded_asset!(asset_server.as_ref(), "shaders/cull.wesl");
     let hzb_shader = load_embedded_asset!(asset_server.as_ref(), "shaders/hzb.wesl");
+    let bins_shader = load_embedded_asset!(asset_server.as_ref(), "shaders/bins.wesl");
     let read = || storage_buffer_read_only_sized(false, None);
     let write = || storage_buffer_sized(false, None);
     let unfilterable = || texture_2d(TextureSampleType::Float { filterable: false });
@@ -189,7 +206,16 @@ pub(crate) fn init_pipelines(
                 (16, read()),
                 (17, texture_storage_2d(TextureFormat::R32Uint, StorageTextureAccess::Atomic)),
                 (20, read()),
+                (33, read()),
+                (34, read()),
             ),
+        ),
+    );
+    let bins_layout = BindGroupLayoutDescriptor::new(
+        "facet_bins_layout",
+        &BindGroupLayoutEntries::with_indices(
+            ShaderStages::COMPUTE,
+            ((1, read()), (2, read()), (16, read()), (20, read()), (33, write()), (34, write())),
         ),
     );
     let resolve_layout = BindGroupLayoutDescriptor::new(
@@ -299,6 +325,15 @@ pub(crate) fn init_pipelines(
     let material_layout = super::material::material_layout();
     let alpha_layout = super::material::alpha_layout();
     let raster_layouts = vec![raster_layout.clone(), alpha_layout.clone()];
+    let bin = |label: &'static str, entry: &'static str| {
+        pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
+            label: Some(label.into()),
+            layout: vec![bins_layout.clone(), alpha_layout.clone()],
+            shader: bins_shader.clone(),
+            entry_point: Some(entry.into()),
+            ..default()
+        })
+    };
     let depth_state = |format, compare, write| {
         Some(DepthStencilState {
             format,
@@ -374,13 +409,7 @@ pub(crate) fn init_pipelines(
                 immediate_size: 8,
                 vertex: VertexState { shader: shader.clone(), entry_point: Some("raster_vertex".into()), ..default() },
                 primitive: PrimitiveState { unclipped_depth: unclipped, ..default() },
-                depth_stencil: Some(DepthStencilState {
-                    format: bevy::pbr::CORE_3D_SHADOW_MAP_FORMAT,
-                    depth_write_enabled: Some(true),
-                    depth_compare: Some(CompareFunction::GreaterEqual),
-                    stencil: StencilState::default(),
-                    bias: DepthBiasState::default(),
-                }),
+                depth_stencil: Some(shadow_depth_state()),
                 // Solo il test alpha: la profondità la scrive la pipeline.
                 fragment: Some(FragmentState {
                     shader: shader.clone(),
@@ -400,6 +429,10 @@ pub(crate) fn init_pipelines(
         cull_finish: cull("facet_cull_finish", "finish"),
         hzb_first: compute("facet_hzb_first", &hzb_first_layout, &hzb_shader, "first_level", 16),
         hzb_next: compute("facet_hzb_next", &hzb_next_layout, &hzb_shader, "next_level", 16),
+        bin_count: bin("facet_bin_count", "bin_count"),
+        bin_offsets: bin("facet_bin_offsets", "bin_offsets"),
+        bin_scatter: bin("facet_bin_scatter", "bin_scatter"),
+        bins_layout,
         resolve_depth,
         resolve_material,
         material,
@@ -418,6 +451,17 @@ pub(crate) fn init_pipelines(
         shader,
         fullscreen: fullscreen.to_vertex_state(),
     });
+}
+
+/// Profondità delle shadow map, come le cascate di Bevy.
+fn shadow_depth_state() -> DepthStencilState {
+    DepthStencilState {
+        format: bevy::pbr::CORE_3D_SHADOW_MAP_FORMAT,
+        depth_write_enabled: Some(true),
+        depth_compare: Some(CompareFunction::GreaterEqual),
+        stencil: StencilState::default(),
+        bias: DepthBiasState::default(),
+    }
 }
 
 impl FacetPipelines {
@@ -836,6 +880,11 @@ struct ViewBuffers {
     post_instances: Buffer,
     post_slots: Buffer,
     post_clusters: Buffer,
+    /// Gruppi del raster dei grafi Masked (`bins.wesl`), con la copia degli
+    /// argomenti dei draw e gli indici dei cluster per gruppo.
+    bins: Buffer,
+    bin_indirect: Buffer,
+    binned: Buffer,
     hzb: Option<Hzb>,
     /// Frame contati per questa vista: la parità sceglie la texture della piramide.
     frame: u64,
@@ -877,6 +926,9 @@ impl ViewBuffers {
             post_instances: buffer("facet_post_instances", POST_CAPACITY * 4, BufferUsages::empty()),
             post_slots: buffer("facet_post_slots", POST_CAPACITY * 8, BufferUsages::empty()),
             post_clusters: buffer("facet_post_clusters", POST_CAPACITY * 16, BufferUsages::empty()),
+            bins: buffer("facet_bins", BINS_WORDS * 4, BufferUsages::COPY_SRC),
+            bin_indirect: buffer("facet_bin_indirect", BIN_DRAW_BYTES, BufferUsages::INDIRECT),
+            binned: buffer("facet_binned", BINNED_CAPACITY * 4, BufferUsages::empty()),
             hzb: None,
             frame: 0,
             previous_clip_from_world: None,
@@ -906,6 +958,8 @@ pub(crate) struct FacetViewResources {
     cpu_cut: bool,
     args: [Buffer; 2],
     indirect: [Buffer; 2],
+    bins: Buffer,
+    bin_indirect: Buffer,
     /// Texture della piramide: quella del frame precedente e quella di questo.
     hzb_previous: usize,
     hzb_levels: Vec<UVec2>,
@@ -920,6 +974,8 @@ impl FacetViewResources {
 #[derive(Component)]
 pub(crate) struct FacetViewBindGroups {
     raster: [BindGroup; 2],
+    /// I gruppi del raster dei grafi Masked, per passata.
+    bins: [BindGroup; 2],
     resolve: BindGroup,
     clear: BindGroup,
     cull: [BindGroup; 2],
@@ -1138,6 +1194,8 @@ pub(crate) fn prepare_views(
             cpu_cut: cpu_cut.0,
             args: buffers.args.clone(),
             indirect: buffers.indirect.clone(),
+            bins: buffers.bins.clone(),
+            bin_indirect: buffers.bin_indirect.clone(),
             hzb_previous,
             hzb_levels,
         });
@@ -1183,6 +1241,22 @@ pub(crate) fn prepare_bind_groups(
                     (16, buffers.args[pass].as_entire_binding()),
                     (17, &resources.overdraw.default_view),
                     (20, first_args[pass].as_entire_binding()),
+                    (33, buffers.bins.as_entire_binding()),
+                    (34, buffers.binned.as_entire_binding()),
+                )),
+            )
+        });
+        let bins = [0, 1].map(|pass| {
+            device.create_bind_group(
+                "facet_bins",
+                &layout(&pipelines.bins_layout),
+                &BindGroupEntries::with_indices((
+                    (1, buffers.visible.as_entire_binding()),
+                    (2, resources.instances.as_entire_binding()),
+                    (16, buffers.args[pass].as_entire_binding()),
+                    (20, first_args[pass].as_entire_binding()),
+                    (33, buffers.bins.as_entire_binding()),
+                    (34, buffers.binned.as_entire_binding()),
                 )),
             )
         });
@@ -1275,7 +1349,7 @@ pub(crate) fn prepare_bind_groups(
             .collect();
         commands
             .entity(entity)
-            .insert(FacetViewBindGroups { raster, resolve, clear, cull, hzb_first, hzb_next, deferred });
+            .insert(FacetViewBindGroups { raster, bins, resolve, clear, cull, hzb_first, hzb_next, deferred });
     }
 }
 
@@ -1299,6 +1373,9 @@ struct Pipelines<'a> {
     resolve_depth: &'a RenderPipeline,
     resolve_material: &'a RenderPipeline,
     material: [&'a RenderPipeline; 4],
+    bin_count: &'a ComputePipeline,
+    bin_offsets: &'a ComputePipeline,
+    bin_scatter: &'a ComputePipeline,
 }
 
 impl<'a> Pipelines<'a> {
@@ -1326,6 +1403,9 @@ impl<'a> Pipelines<'a> {
                 cache.get_render_pipeline(pipelines.material[2])?,
                 cache.get_render_pipeline(pipelines.material[3])?,
             ],
+            bin_count: compute(pipelines.bin_count)?,
+            bin_offsets: compute(pipelines.bin_offsets)?,
+            bin_scatter: compute(pipelines.bin_scatter)?,
         })
     }
 }
@@ -1396,6 +1476,7 @@ pub(crate) fn main_pass<const DEFERRED: bool>(
         return;
     }
     let overdraw = (*debug == FacetDebugView::Overdraw) as u32;
+    let bins = bin_draws(&materials, &pipeline_cache);
     let levels = gpu.depth.min(MAX_LEVELS);
     let sync = |ctx: &mut RenderContext, pass: usize| {
         ctx.command_encoder().copy_buffer_to_buffer(&res.args[pass], 0, &res.indirect[pass], 0, None);
@@ -1434,7 +1515,7 @@ pub(crate) fn main_pass<const DEFERRED: bool>(
         pass.set_bind_group(0, &groups.clear, &[]);
         pass.dispatch_workgroups(res.size.x.div_ceil(16), res.size.y.div_ceil(16), 1);
     }
-    raster(&mut ctx, &p, res, &groups.raster[0], alpha, offset, overdraw, 0);
+    raster(&mut ctx, &p, res, groups, alpha, &bins, offset, overdraw, 0);
 
     // Passata 2: piramide della profondità attuale (Bevy + passata 1), poi si
     // ritesta ciò che la passata 1 ha rimandato.
@@ -1461,7 +1542,7 @@ pub(crate) fn main_pass<const DEFERRED: bool>(
             pass.dispatch_workgroups(1, 1, 1);
         });
         sync(&mut ctx, 1);
-        raster(&mut ctx, &p, res, &groups.raster[1], alpha, offset, overdraw, 1);
+        raster(&mut ctx, &p, res, groups, alpha, &bins, offset, overdraw, 1);
     }
 
     match gbuffer {
@@ -1545,17 +1626,63 @@ pub(crate) fn wireframe_pass(
     }
 }
 
-/// Raster software e hardware dei cluster della passata `pass`.
+/// Un gruppo del raster dei grafi Masked pronto da disegnare.
+struct BinDraw<'a> {
+    /// Il gruppo, come `raster_bin` nei materiali.
+    bin: u32,
+    /// Vista, ombre prospettiche, ombre ortografiche.
+    pipelines: [&'a RenderPipeline; 3],
+    /// Il gruppo 1 del grafo.
+    bind_group: &'a BindGroup,
+}
+
+fn bin_draws<'a>(materials: &'a super::material::FacetMaterials, cache: &'a PipelineCache) -> Vec<BinDraw<'a>> {
+    materials
+        .bins
+        .iter()
+        .enumerate()
+        .filter_map(|(i, bin)| {
+            let bind_group = &materials.draws.get(bin.slot)?.graph.as_ref()?.bind_group;
+            let [view, perspective, orthographic] = bin.pipelines.map(|id| cache.get_render_pipeline(id));
+            Some(BinDraw { bin: i as u32 + 1, pipelines: [view?, perspective?, orthographic?], bind_group })
+        })
+        .collect()
+}
+
+/// Raggruppa i cluster dei grafi Masked appena scelti dal culling
+/// (`bins.wesl`) e copia gli argomenti dei loro draw.
+fn bin_clusters(ctx: &mut RenderContext, p: &Pipelines, bins: &Buffer, bin_indirect: &Buffer, group: &BindGroup, alpha: &BindGroup) {
+    let encoder = ctx.command_encoder();
+    encoder.clear_buffer(bins, 0, None);
+    {
+        let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor { label: Some("facet_bins"), timestamp_writes: None });
+        pass.set_bind_group(0, group, &[]);
+        pass.set_bind_group(1, alpha, &[]);
+        pass.set_pipeline(p.bin_count);
+        pass.dispatch_workgroups(BIN_WORKGROUPS, 1, 1);
+        pass.set_pipeline(p.bin_offsets);
+        pass.dispatch_workgroups(1, 1, 1);
+        pass.set_pipeline(p.bin_scatter);
+        pass.dispatch_workgroups(BIN_WORKGROUPS, 1, 1);
+    }
+    encoder.copy_buffer_to_buffer(bins, 0, bin_indirect, 0, Some(BIN_DRAW_BYTES));
+}
+
+/// Raster software e hardware dei cluster della passata `pass`, poi i gruppi
+/// dei grafi Masked con le loro pipeline.
+#[allow(clippy::too_many_arguments)]
 fn raster(
     ctx: &mut RenderContext,
     p: &Pipelines,
     res: &FacetViewResources,
-    bind_group: &BindGroup,
+    groups: &FacetViewBindGroups,
     alpha: &BindGroup,
+    bins: &[BinDraw],
     view_offset: u32,
     overdraw: u32,
     pass_index: usize,
 ) {
+    let bind_group = &groups.raster[pass_index];
     {
         let mut pass = ctx
             .command_encoder()
@@ -1565,6 +1692,9 @@ fn raster(
         pass.set_bind_group(0, bind_group, &[view_offset]);
         pass.set_bind_group(1, alpha, &[]);
         pass.dispatch_workgroups_indirect(&res.indirect[pass_index], ARGS_SOFTWARE as u64 * 4);
+    }
+    if !bins.is_empty() {
+        bin_clusters(ctx, p, &res.bins, &res.bin_indirect, &groups.bins[pass_index], alpha);
     }
     let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
         label: Some("facet_raster_hardware"),
@@ -1584,6 +1714,12 @@ fn raster(
     pass.set_bind_group(0, bind_group, &[view_offset]);
     pass.set_bind_group(1, alpha, &[]);
     pass.draw_indirect(&res.indirect[pass_index], ARGS_DRAW as u64 * 4);
+    for draw in bins {
+        pass.set_render_pipeline(draw.pipelines[0]);
+        pass.set_immediates(0, bytemuck::bytes_of(&[draw.bin, overdraw]));
+        pass.set_bind_group(1, draw.bind_group, &[]);
+        pass.draw_indirect(&res.bin_indirect, draw.bin as u64 * 16);
+    }
 }
 
 /// Piramide di questo frame dalla profondità della vista (e, a metà frame,
@@ -1825,6 +1961,50 @@ impl FacetPipelines {
         })
     }
 
+    /// Le pipeline del raster per lo shader di un grafo Masked: vista, ombre
+    /// prospettiche e ortografiche (come [`Self::raster`] e [`Self::shadow`],
+    /// con il gruppo 1 del grafo al posto di quello dell'alpha mask).
+    pub(crate) fn queue_graph_raster(&self, cache: &PipelineCache, graph_shader: Handle<Shader>) -> [CachedRenderPipelineId; 3] {
+        let layout = vec![self.raster_layout.clone(), self.graph_layout.clone()];
+        let vertex =
+            VertexState { shader: graph_shader.clone(), entry_point: Some("graph_raster_vertex".into()), ..default() };
+        let raster = cache.queue_render_pipeline(RenderPipelineDescriptor {
+            label: Some("facet_graph_raster".into()),
+            layout: layout.clone(),
+            immediate_size: 8,
+            vertex: vertex.clone(),
+            fragment: Some(FragmentState {
+                shader: graph_shader.clone(),
+                entry_point: Some("graph_raster_fragment".into()),
+                targets: vec![Some(ColorTargetState {
+                    format: TextureFormat::R8Uint,
+                    blend: None,
+                    write_mask: ColorWrites::empty(),
+                })],
+                ..default()
+            }),
+            ..default()
+        });
+        let [perspective, orthographic] = [false, true].map(|unclipped| {
+            cache.queue_render_pipeline(RenderPipelineDescriptor {
+                label: Some("facet_graph_shadow".into()),
+                layout: layout.clone(),
+                immediate_size: 8,
+                vertex: vertex.clone(),
+                primitive: PrimitiveState { unclipped_depth: unclipped, ..default() },
+                depth_stencil: Some(shadow_depth_state()),
+                fragment: Some(FragmentState {
+                    shader: graph_shader.clone(),
+                    entry_point: Some("graph_shadow_fragment".into()),
+                    targets: vec![],
+                    ..default()
+                }),
+                ..default()
+            })
+        });
+        [raster, perspective, orthographic]
+    }
+
     pub(crate) fn alpha_layout(&self) -> &BindGroupLayoutDescriptor {
         &self.alpha_layout
     }
@@ -2017,6 +2197,7 @@ impl FacetShadowBuffers {
 pub(crate) struct FacetShadowBindGroups {
     cull: BindGroup,
     raster: BindGroup,
+    bins: BindGroup,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2100,9 +2281,23 @@ pub(crate) fn prepare_shadow_bind_groups(
                 (16, b.args[0].as_entire_binding()),
                 (17, &res.overdraw.default_view),
                 (20, mesh.zero_args.as_entire_binding()),
+                (33, b.bins.as_entire_binding()),
+                (34, b.binned.as_entire_binding()),
             )),
         );
-        commands.entity(entity).insert(FacetShadowBindGroups { cull, raster });
+        let bins = device.create_bind_group(
+            "facet_shadow_bins",
+            &pipeline_cache.get_bind_group_layout(&pipelines.bins_layout),
+            &BindGroupEntries::with_indices((
+                (1, b.visible.as_entire_binding()),
+                (2, res.instances.as_entire_binding()),
+                (16, b.args[0].as_entire_binding()),
+                (20, mesh.zero_args.as_entire_binding()),
+                (33, b.bins.as_entire_binding()),
+                (34, b.binned.as_entire_binding()),
+            )),
+        );
+        commands.entity(entity).insert(FacetShadowBindGroups { cull, raster, bins });
     }
 }
 
@@ -2128,6 +2323,7 @@ pub(crate) fn shadow_pass(
         return;
     };
     let b = &shadow.buffers;
+    let bins = bin_draws(&materials, &pipeline_cache);
     let levels = gpu.depth.min(MAX_LEVELS);
     let args_bytes = ARGS_WORDS as u64 * 4;
     let sync = |ctx: &mut RenderContext| {
@@ -2157,6 +2353,9 @@ pub(crate) fn shadow_pass(
             pass.dispatch_workgroups(1, 1, 1);
         });
         sync(&mut ctx);
+        if !bins.is_empty() {
+            bin_clusters(&mut ctx, &p, &b.bins, &b.bin_indirect, &groups.bins, alpha);
+        }
         let orthographic_view = light_view.clip_from_view.w_axis.w == 1.0;
         let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
             label: Some("facet_shadow"),
@@ -2171,6 +2370,12 @@ pub(crate) fn shadow_pass(
         pass.set_bind_group(0, &groups.raster, &[offset]);
         pass.set_bind_group(1, alpha, &[]);
         pass.draw_indirect(&b.indirect[0], ARGS_DRAW as u64 * 4);
+        for draw in &bins {
+            pass.set_render_pipeline(draw.pipelines[if orthographic_view { 2 } else { 1 }]);
+            pass.set_immediates(0, bytemuck::bytes_of(&[draw.bin, 0u32]));
+            pass.set_bind_group(1, draw.bind_group, &[]);
+            pass.draw_indirect(&b.bin_indirect, draw.bin as u64 * 16);
+        }
     }
     span.end(ctx.command_encoder());
     ctx.command_encoder().pop_debug_group();
