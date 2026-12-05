@@ -8,15 +8,25 @@ use crate::core::brush::{Brush, Dab, Stroke};
 use crate::core::foliage::PlantStroke;
 use crate::core::journal::Edit;
 use crate::store::{Terrain, TerrainState, Terrains, normalize};
+use bevy::asset::RenderAssetUsages;
+use bevy::camera::visibility::{NoFrustumCulling, RenderLayers};
+use bevy::light::{NotShadowCaster, NotShadowReceiver};
+use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use oxide_protocol::terrain::{FoliageType, TerrainEdit, Tool, ToolBrush};
-use oxide_remote::editor::{EditorCamera, EditorInput, EditorState, EditorGizmos, SurfaceRaycasts};
+use oxide_remote::EditorOnly;
+use oxide_remote::editor::{EDITOR_RENDER_LAYER, EditorCamera, EditorInput, EditorState, EditorGizmos, SurfaceRaycasts};
 
 /// Quanto lontano arriva il cursore.
 const REACH: f32 = 20_000.0;
 /// Segmenti dei cerchi dell'anteprima.
 const SEGMENTS: u32 = 64;
+/// Anelli del riempimento: abbastanza da seguire il terreno.
+const FILL_RINGS: u32 = 10;
+/// Opacità del riempimento con forza 0 e 1: mai vuoto né pieno, così le linee
+/// del raggio e della sfumatura restano leggibili.
+const FILL_ALPHA: (f32, f32) = (0.06, 0.4);
 
 #[derive(Resource, Default)]
 pub struct TerrainTool {
@@ -312,7 +322,42 @@ fn paint(
     }
 }
 
-/// I cerchi del pennello, stesi sul terreno.
+/// Il riempimento del cerchio: un disco steso sul terreno, visto solo dalla
+/// camera dell'editor.
+struct Fill {
+    entity: Entity,
+    mesh: Handle<Mesh>,
+}
+
+/// I vertici del disco: il centro e poi gli anelli, dal più interno.
+fn fill_mesh() -> Mesh {
+    let count = (1 + FILL_RINGS * SEGMENTS) as usize;
+    let ring = |r: u32, s: u32| 1 + (r - 1) * SEGMENTS + s % SEGMENTS;
+    let mut indices = Vec::new();
+    for s in 0..SEGMENTS {
+        indices.extend([0, ring(1, s + 1), ring(1, s)]);
+        for r in 1..FILL_RINGS {
+            let (a, b, c, d) = (ring(r, s), ring(r, s + 1), ring(r + 1, s), ring(r + 1, s + 1));
+            indices.extend([a, b, c, b, d, c]);
+        }
+    }
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0f32; 3]; count])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0f32, 1.0, 0.0]; count])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1.0f32; 4]; count])
+        .with_inserted_indices(Indices::U32(indices))
+}
+
+/// L'opacità del riempimento a `t` del raggio (0 al centro, 1 al bordo): dice
+/// la forza, e nella sfumatura cala verso il bordo.
+fn fill_alpha(strength: f32, falloff: f32, t: f32) -> f32 {
+    let base = FILL_ALPHA.0 + (FILL_ALPHA.1 - FILL_ALPHA.0) * strength.clamp(0.0, 1.0);
+    let inner = 1.0 - falloff.clamp(0.0, 1.0);
+    if t <= inner || inner >= 1.0 { base } else { base * (1.0 - 0.75 * (t - inner) / (1.0 - inner)) }
+}
+
+/// I cerchi del pennello, stesi sul terreno, e il riempimento della forza.
+#[allow(clippy::too_many_arguments)]
 fn preview(
     tool: Res<TerrainTool>,
     terrains: Res<Terrains>,
@@ -322,10 +367,26 @@ fn preview(
     camera: Query<(&Camera, &GlobalTransform), With<EditorCamera>>,
     window: Query<&Window, With<PrimaryWindow>>,
     mut gizmos: Gizmos<EditorGizmos>,
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut fill: Local<Option<Fill>>,
+    mut visibility: Query<&mut Visibility>,
 ) {
-    let Some(brush) = tool.brush.as_ref().filter(|_| editor.brush_active && !input.buttons.pressed(MouseButton::Right)) else { return };
-    let Some((entity, asset, point)) = under_point(&terrains, &scene, &camera, &window, tool.preview_at_center) else { return };
-    let (Some(state), Ok((_, _, at, _))) = (terrains.get(&asset), scene.get(entity)) else { return };
+    let shown = tool
+        .brush
+        .as_ref()
+        .filter(|_| editor.brush_active && !input.buttons.pressed(MouseButton::Right))
+        .and_then(|brush| Some((brush, under_point(&terrains, &scene, &camera, &window, tool.preview_at_center)?)))
+        .and_then(|(brush, (entity, asset, point))| Some((brush, terrains.get(&asset)?, scene.get(entity).ok()?.2, point)));
+    let Some((brush, state, at, point)) = shown else {
+        if let Some(fill) = fill.as_ref()
+            && let Ok(mut visible) = visibility.get_mut(fill.entity)
+        {
+            visible.set_if_neq(Visibility::Hidden);
+        }
+        return;
+    };
     let shift = input.keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     let color = match brush.tool {
         Tool::Paint | Tool::Foliage if brush.erase != shift => Color::srgb(1.0, 0.45, 0.35),
@@ -351,6 +412,60 @@ fn preview(
     if brush.falloff > 0.02 && brush.falloff < 0.98 {
         circle(brush.radius * (1.0 - brush.falloff), color.with_alpha(0.45));
     }
+
+    // Il riempimento: più è opaco, più il pennello è forte.
+    let fill = fill.get_or_insert_with(|| {
+        let mesh = meshes.add(fill_mesh());
+        let material = materials.add(StandardMaterial {
+            base_color: Color::WHITE,
+            unlit: true,
+            alpha_mode: AlphaMode::Blend,
+            cull_mode: None,
+            double_sided: true,
+            ..default()
+        });
+        let entity = commands
+            .spawn((
+                Name::new("Brush Fill"),
+                Mesh3d(mesh.clone()),
+                MeshMaterial3d(material),
+                Transform::IDENTITY,
+                Visibility::Hidden,
+                RenderLayers::layer(EDITOR_RENDER_LAYER),
+                EditorOnly,
+                NotShadowCaster,
+                NotShadowReceiver,
+                NoFrustumCulling,
+            ))
+            .id();
+        Fill { entity, mesh }
+    });
+    if let Ok(mut visible) = visibility.get_mut(fill.entity) {
+        visible.set_if_neq(Visibility::Visible);
+    }
+    if let Some(mut mesh) = meshes.get_mut(&fill.mesh) {
+        let rgb = color.to_linear();
+        let mut positions = Vec::with_capacity((1 + FILL_RINGS * SEGMENTS) as usize);
+        let mut colors = Vec::with_capacity(positions.capacity());
+        let mut vertex = |local: Vec2, t: f32| {
+            // Fuori dal terreno il disco non si vede.
+            let (height, alpha) = match state.height_at(local) {
+                Some(height) => (height, fill_alpha(brush.strength, brush.falloff, t)),
+                None => (point.y, 0.0),
+            };
+            positions.push(at.transform_point(Vec3::new(local.x, height + 0.04, local.y)).to_array());
+            colors.push([rgb.red, rgb.green, rgb.blue, alpha]);
+        };
+        vertex(point.xz(), 0.0);
+        for r in 1..=FILL_RINGS {
+            let t = r as f32 / FILL_RINGS as f32;
+            for s in 0..SEGMENTS {
+                vertex(point.xz() + Vec2::from_angle(s as f32 / SEGMENTS as f32 * std::f32::consts::TAU) * brush.radius * t, t);
+            }
+        }
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+    }
     // La rampa: da dove parte a dove arriva, larga come il pennello.
     if let Some(active) = tool.active.as_ref().filter(|_| brush.tool == Tool::Ramp) {
         let side = (point.xz() - active.start.xz()).normalize_or_zero().perp() * brush.radius;
@@ -358,5 +473,20 @@ fn preview(
             let end = |p: Vec3| at.transform_point(Vec3::new(p.x + offset.x, p.y + 0.1, p.z + offset.y));
             gizmos.line(end(active.start), end(point), color);
         }
+    }
+}
+
+#[cfg(test)]
+mod fill_tests {
+    use super::*;
+
+    #[test]
+    fn the_fill_says_the_strength_without_hiding_the_lines() {
+        assert!((fill_alpha(0.0, 0.5, 0.0) - FILL_ALPHA.0).abs() < 1e-6);
+        assert!((fill_alpha(1.0, 0.5, 0.0) - FILL_ALPHA.1).abs() < 1e-6);
+        // Nella sfumatura cala verso il bordo, senza sparire.
+        assert!(fill_alpha(1.0, 0.5, 1.0) < fill_alpha(1.0, 0.5, 0.5));
+        assert!(fill_alpha(1.0, 0.5, 1.0) > 0.0);
+        assert_eq!(fill_alpha(0.7, 0.0, 1.0), fill_alpha(0.7, 0.0, 0.0));
     }
 }
