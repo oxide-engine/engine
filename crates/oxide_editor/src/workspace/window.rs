@@ -344,9 +344,11 @@ impl EditorWindow {
             .and_then(|path| path.file_name())
             .map(|name| name.to_string_lossy().trim_end_matches(".scn.ron").to_owned())
             .unwrap_or_else(|| tr("Untitled").to_string());
-        // Il progetto davanti alla scena, come "Progetto - Livello" in Unreal.
-        let scene = match crate::project::ProjectState::global(cx).read(cx).current.as_ref() {
-            Some(open) => format!("{} — {scene}", open.project.name()),
+        // Il progetto davanti alla scena, come "Progetto - Livello" in Unreal;
+        // il nome si legge anche in alto a destra.
+        let project = crate::project::ProjectState::global(cx).read(cx).current.as_ref().map(|open| (open.project.name().to_owned(), open.project.root.clone()));
+        let scene = match &project {
+            Some((name, _)) => format!("{name} — {scene}"),
             None => scene,
         };
         div()
@@ -369,6 +371,7 @@ impl EditorWindow {
                             .h(px(titlebar::ROW_HEIGHT))
                             .child(self.render_menu_bar(cx))
                             .child(titlebar::drag_area("header-drag-top"))
+                            .children(project.as_ref().map(|(name, root)| titlebar::project_tab(name, root)))
                             .child(titlebar::window_controls(window)),
                     )
                     .child(
