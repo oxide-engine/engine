@@ -22,7 +22,7 @@ mod host_window;
 mod keyboard;
 mod mutate;
 
-pub use editor::{AssetPart, EditorOnly};
+pub use editor::{AssetPart, EditorOnly, FramedWith};
 
 type MethodRegistration = Box<dyn FnOnce(RemotePlugin) -> RemotePlugin + Send + Sync>;
 
