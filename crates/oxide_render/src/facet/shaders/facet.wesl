@@ -796,6 +796,11 @@ fn material_fragment(in: MaterialVertexOutput) -> GBuffer {
     if dot(cross(p1 - p0, p2 - p0), view.world_position - world) < 0.0 {
         n = -n;
     }
+    // Le foglie al vento prendono luce dall'alto da tutte e due le facce: con la
+    // normale girata in giù metà dei fili d'erba sarebbe nera.
+    if (instance.flags & 0xffffu) != 0u {
+        n.y = abs(n.y);
+    }
     if (material.flags & MATERIAL_NORMAL_TEXTURE) != 0u {
         let e1 = p1 - p0;
         let e2 = p2 - p0;

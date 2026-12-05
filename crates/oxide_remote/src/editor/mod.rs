@@ -52,6 +52,11 @@ pub struct AssetPart {
     pub instance: Entity,
 }
 
+/// Un pezzo di un'entità che non è fra i suoi figli (i chunk di un terreno):
+/// Frame Selected inquadra anche questo.
+#[derive(Component, Clone, Copy)]
+pub struct FramedWith(pub Entity);
+
 /// Stato dell'editor lato runtime.
 #[derive(Resource, Default)]
 pub struct EditorState {

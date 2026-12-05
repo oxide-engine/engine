@@ -6,6 +6,7 @@ use bevy::light::CascadeShadowConfigBuilder;
 use bevy::prelude::*;
 use bevy::window::PresentMode;
 use oxide_runtime::OxidePlugins;
+use oxide_runtime::renderer::patina::Patina;
 use oxide_runtime::physics::{CharacterController, CharacterInput, CharacterState, Collider};
 use oxide_runtime::terrain::Terrain;
 
@@ -26,9 +27,15 @@ fn main() -> AppExit {
 #[derive(Component)]
 struct Player;
 
+/// La camera della demo (Patina ne aggiunge altre, per le sue catture).
+#[derive(Component)]
+struct Eyes;
+
 fn setup(mut commands: Commands, mut window: Single<&mut Window>, bench: Res<Bench>) {
     if bench.enabled {
+        // Le misure si confrontano a 1600×900, senza vsync.
         window.present_mode = PresentMode::AutoNoVsync;
+        window.resolution.set(1600.0, 900.0);
     }
     commands.spawn((Name::new("Valley"), Terrain::new("terrains/valley.oxterrain")));
     commands.spawn((
@@ -44,12 +51,16 @@ fn setup(mut commands: Commands, mut window: Single<&mut Window>, bench: Res<Ben
         Collider::Capsule { radius: 0.4, height: 1.8 },
         Transform::from_xyz(0.0, 30.0, 0.0),
     ));
-    commands.spawn((Name::new("Camera"), Camera3d::default(), bevy::camera::Hdr, Msaa::Off, Transform::from_xyz(0.0, 30.0, 0.0)));
+    let camera = commands.spawn((Name::new("Camera"), Eyes, Camera3d::default(), bevy::camera::Hdr, Msaa::Off, Transform::from_xyz(0.0, 30.0, 0.0))).id();
+    // Luce indiretta di Patina; `--no-patina` per confrontare.
+    if !std::env::args().any(|a| a == "--no-patina") {
+        commands.entity(camera).insert(Patina::default());
+    }
 }
 
 fn walk(
     keys: Res<ButtonInput<KeyCode>>,
-    camera: Single<&Transform, (With<Camera3d>, Without<Player>)>,
+    camera: Single<&Transform, (With<Eyes>, Without<Player>)>,
     mut player: Single<(&mut CharacterInput, &CharacterState), With<Player>>,
 ) {
     let axis = |plus, minus| keys.pressed(plus) as i32 as f32 - keys.pressed(minus) as i32 as f32;
@@ -67,7 +78,7 @@ fn follow(
     motion: Res<AccumulatedMouseMotion>,
     buttons: Res<ButtonInput<MouseButton>>,
     player: Single<&Transform, With<Player>>,
-    mut camera: Single<&mut Transform, (With<Camera3d>, Without<Player>)>,
+    mut camera: Single<&mut Transform, (With<Eyes>, Without<Player>)>,
     bench: Res<Bench>,
 ) {
     if bench.enabled {
@@ -92,7 +103,7 @@ struct Bench {
 fn run_bench(
     time: Res<Time<Real>>,
     mut bench: ResMut<Bench>,
-    mut camera: Single<&mut Transform, With<Camera3d>>,
+    mut camera: Single<&mut Transform, With<Eyes>>,
     mut exit: MessageWriter<AppExit>,
 ) {
     const WARMUP: f32 = 15.0;

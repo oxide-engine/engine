@@ -674,6 +674,10 @@ fn regions(mesh: &NavMesh) -> Vec<u32> {
 
 /// Quadrilateri per il debug draw: strisce lungo x di nodi collegati, poi
 /// fuse lungo z quando coprono le stesse colonne alla stessa altezza.
+/// Quanto un quadrilatero del debug draw può staccarsi dalle superfici che
+/// copre, in metri.
+const POLYGON_TOLERANCE: f32 = 0.15;
+
 fn polygons(mesh: &NavMesh) -> Vec<NavPolygon> {
     let Some(grid) = mesh.grid else { return Vec::new() };
     // (x0, x1, h0, h1) per riga.
@@ -684,46 +688,72 @@ fn polygons(mesh: &NavMesh) -> Vec<NavPolygon> {
                 if mesh.is_removed(node) {
                     continue;
                 }
-                // Inizio di una striscia: nessun vicino a -x collegato.
+                // Inizio di una fila: nessun vicino a -x collegato.
                 if mesh.links[node as usize][2] != NO_LINK {
                     continue;
                 }
-                let mut end = node;
-                let mut x1 = x;
-                while mesh.links[end as usize][0] != NO_LINK {
-                    end = mesh.links[end as usize][0];
+                // La fila si spezza in strisce quasi diritte: una sola striscia
+                // fra i due capi taglierebbe colline e valli (e il disegno
+                // mostrerebbe bordi dritti che la navmesh non ha).
+                let (mut start, mut x0) = (node, x);
+                let (mut end, mut x1) = (node, x);
+                let (mut low, mut high) = (f32::MIN, f32::MAX);
+                loop {
+                    let next = mesh.links[end as usize][0];
+                    if next == NO_LINK {
+                        break;
+                    }
+                    let run = (x1 + 1 - x0) as f32;
+                    let rise = mesh.heights[next as usize] - mesh.heights[start as usize];
+                    let (lo, hi) = (low.max((rise - POLYGON_TOLERANCE) / run), high.min((rise + POLYGON_TOLERANCE) / run));
+                    if lo > hi {
+                        strips[z].push((x0, x1, start, end));
+                        (start, x0, low, high) = (next, x1 + 1, f32::MIN, f32::MAX);
+                    } else {
+                        (low, high) = (lo, hi);
+                    }
+                    end = next;
                     x1 += 1;
                 }
-                strips[z].push((x, x1, node, end));
+                strips[z].push((x0, x1, start, end));
             }
         }
     }
+    let height = |node: u32| mesh.heights[node as usize];
     let mut out = Vec::new();
-    let mut open: Vec<(usize, usize, u32, u32, usize, f32, f32)> = Vec::new(); // x0, x1, start nodes, z0, h0, h1
+    let mut open: Vec<Open> = Vec::new();
     for z in 0..=grid.depth {
         let row = strips.get(z).cloned().unwrap_or_default();
         let mut still_open = Vec::new();
         let mut used = vec![false; row.len()];
-        for item in open.drain(..) {
-            let (x0, x1, a, b, z0, _, _) = item;
-            let continues = row.iter().enumerate().find(|(i, (rx0, rx1, ra, rb))| {
-                !used[*i]
-                    && *rx0 == x0
-                    && *rx1 == x1
-                    && (mesh.heights[*ra as usize] - mesh.heights[a as usize]).abs() < 1e-3
-                    && (mesh.heights[*rb as usize] - mesh.heights[b as usize]).abs() < 1e-3
+        for mut item in open.drain(..) {
+            // La striscia sotto continua il quadrilatero se ha gli stessi capi
+            // e le loro quote restano vicine alla retta che parte dalla prima.
+            let run = (z - item.z0) as f32;
+            let corridor = |side: &[f32; 2], from: u32, to: u32| {
+                let rise = height(to) - height(from);
+                [side[0].max((rise - POLYGON_TOLERANCE) / run), side[1].min((rise + POLYGON_TOLERANCE) / run)]
+            };
+            let continues = row.iter().enumerate().find_map(|(i, &(rx0, rx1, ra, rb))| {
+                if used[i] || rx0 != item.x0 || rx1 != item.x1 {
+                    return None;
+                }
+                let (left, right) = (corridor(&item.left, item.a, ra), corridor(&item.right, item.b, rb));
+                (left[0] <= left[1] && right[0] <= right[1]).then_some((i, ra, rb, left, right))
             });
             match continues {
-                Some((i, _)) => {
+                Some((i, ra, rb, left, right)) => {
                     used[i] = true;
+                    (item.last_a, item.last_b, item.left, item.right) = (ra, rb, left, right);
                     still_open.push(item);
                 }
-                None => out.push(quad(mesh, &grid, x0, x1, z0, z - 1, a, b)),
+                None => out.push(quad(&grid, &item, z - 1, [height(item.a), height(item.b), height(item.last_b), height(item.last_a)])),
             }
         }
         for (i, (x0, x1, a, b)) in row.into_iter().enumerate() {
             if !used[i] {
-                still_open.push((x0, x1, a, b, z, 0.0, 0.0));
+                let any = [f32::MIN, f32::MAX];
+                still_open.push(Open { x0, x1, z0: z, a, b, last_a: a, last_b: b, left: any, right: any });
             }
         }
         open = still_open;
@@ -731,17 +761,31 @@ fn polygons(mesh: &NavMesh) -> Vec<NavPolygon> {
     out
 }
 
-#[allow(clippy::too_many_arguments)]
-fn quad(mesh: &NavMesh, grid: &Grid, x0: usize, x1: usize, z0: usize, z1: usize, a: u32, b: u32) -> NavPolygon {
-    let (ha, hb) = (mesh.heights[a as usize], mesh.heights[b as usize]);
-    let lo = grid.origin + Vec2::new(x0 as f32, z0 as f32) * grid.cell;
-    let hi = grid.origin + Vec2::new(x1 as f32 + 1.0, z1 as f32 + 1.0) * grid.cell;
+/// Un quadrilatero del debug draw che cresce lungo z.
+struct Open {
+    x0: usize,
+    x1: usize,
+    z0: usize,
+    /// Nodi ai capi della prima striscia e dell'ultima.
+    a: u32,
+    b: u32,
+    last_a: u32,
+    last_b: u32,
+    /// Pendenze lungo z ancora possibili per i due capi.
+    left: [f32; 2],
+    right: [f32; 2],
+}
+
+/// Angoli in ordine: (x0, z0), (x1, z0), (x1, z1), (x0, z1).
+fn quad(grid: &Grid, open: &Open, z1: usize, heights: [f32; 4]) -> NavPolygon {
+    let lo = grid.origin + Vec2::new(open.x0 as f32, open.z0 as f32) * grid.cell;
+    let hi = grid.origin + Vec2::new(open.x1 as f32 + 1.0, z1 as f32 + 1.0) * grid.cell;
     NavPolygon {
         corners: [
-            Vec3::new(lo.x, ha, lo.y),
-            Vec3::new(hi.x, hb, lo.y),
-            Vec3::new(hi.x, hb, hi.y),
-            Vec3::new(lo.x, ha, hi.y),
+            Vec3::new(lo.x, heights[0], lo.y),
+            Vec3::new(hi.x, heights[1], lo.y),
+            Vec3::new(hi.x, heights[2], hi.y),
+            Vec3::new(lo.x, heights[3], hi.y),
         ],
     }
 }
@@ -773,5 +817,28 @@ mod tests {
         assert!(cache.recomputed < total / 2, "{} di {total}", cache.recomputed);
         let scratch = build(&second, &settings);
         assert_eq!((updated.heights, updated.columns, updated.links), (scratch.heights, scratch.columns, scratch.links));
+    }
+    #[test]
+    fn polygons_follow_the_hills() {
+        ComputeTaskPool::get_or_init(Default::default);
+        // Onde lungo x e lungo z: una striscia diritta per riga le taglierebbe.
+        let n = 65;
+        let heights = (0..n * n).map(|i| ((i % n) as f32 * 0.15).sin() * 1.5 + ((i / n) as f32 * 0.1).cos()).collect();
+        let field = Arc::new(Heightfield { samples: UVec2::splat(n as u32), heights, extent: Vec2::splat(64.0) });
+        let geometry = NavGeometry { shapes: vec![NavShape::heightfield(field.clone(), Affine3A::IDENTITY).unwrap()] };
+        let mesh = build(&geometry, &NavMeshSettings::default());
+        assert!(!mesh.polygons.is_empty());
+        let mut worst = 0.0f32;
+        for polygon in &mesh.polygons {
+            let [a, b, c, d] = polygon.corners;
+            // I punti a metà dei lati: il debug draw disegna solo i bordi.
+            for p in [(a + b) / 2.0, (b + c) / 2.0, (c + d) / 2.0, (d + a) / 2.0] {
+                let Some((ground, _)) = field.sample(p.xz()) else { continue };
+                worst = worst.max((p.y - ground).abs());
+            }
+        }
+        // Tolleranza più mezza cella di pendenza: i capi stanno al centro delle celle.
+        assert!(worst < 0.4, "il disegno si stacca dal terreno di {worst} m");
+        assert!(mesh.polygons.len() < mesh.walkable_nodes() / 4, "{} poligoni", mesh.polygons.len());
     }
 }

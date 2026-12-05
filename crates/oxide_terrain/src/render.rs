@@ -304,9 +304,11 @@ fn create_grids(mut gpus: ResMut<TerrainGpus>, mut meshes: ResMut<Assets<Mesh>>,
         .map(|lod| {
             let (uvs, indices) = lod::grid(lod);
             // Solo le UV: senza posizioni, picking, SDF e AABB automatici
-            // ignorano queste mesh, che da sole non vogliono dire niente.
+            // ignorano queste mesh, che da sole non vogliono dire niente. Restano
+            // anche nel main world: chi legge gli attributi di una mesh solo del
+            // render world (le SDF di Patina) andrebbe in panic.
             meshes.add(
-                Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
+                Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
                     .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
                     .with_inserted_indices(Indices::U16(indices)),
             )
@@ -865,7 +867,7 @@ fn update_chunks(
                     let i = (chunk.y * grid.x + chunk.x) as usize;
                     let mut spawned = commands.spawn((
                         TerrainChunk { terrain: entity, coord: chunk },
-                        EditorOnly,
+                        (EditorOnly, oxide_remote::FramedWith(entity)),
                         Mesh3d(gpus.grids[lods[i] as usize].clone()),
                         MeshMaterial3d(gpu.material.clone()),
                         MeshTag::new(tag(chunk)),

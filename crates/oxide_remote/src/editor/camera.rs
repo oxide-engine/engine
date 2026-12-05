@@ -63,6 +63,7 @@ pub(super) fn frame(
     state: Res<super::EditorState>,
     places: Query<(&GlobalTransform, Option<&bevy::camera::primitives::Aabb>)>,
     children: Query<&Children>,
+    parts: Query<(Entity, &super::FramedWith)>,
     mut camera: Query<(&mut Transform, &mut EditorCamera, &Projection)>,
 ) -> bevy::remote::BrpResult {
     let (mut transform, mut camera, projection) = camera.single_mut().map_err(|_| crate::internal_error("editor tools are not active"))?;
@@ -75,7 +76,8 @@ pub(super) fn frame(
     };
     for &root in &state.selection {
         let mut volume = false;
-        for entity in std::iter::once(root).chain(children.iter_descendants(root)) {
+        let parts = parts.iter().filter(|(_, part)| part.0 == root).map(|(entity, _)| entity);
+        for entity in std::iter::once(root).chain(children.iter_descendants(root)).chain(parts) {
             let Ok((place, Some(aabb))) = places.get(entity) else { continue };
             volume = true;
             for corner in 0..8 {
