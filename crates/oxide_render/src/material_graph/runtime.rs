@@ -16,10 +16,10 @@
 //! parametro riscrive solo l'uniform. Le istanze usano lo shader del genitore;
 //! con uno switch statico diverso hanno una variante loro.
 //!
-//! **Facet**: un grafo opaco senza World Position Offset ha anche uno shader
-//! per la passata dei materiali di Facet (`crate::facet::graph`), e le sue
-//! primitive restano in Facet. Gli altri (mascherati, trasparenti, con lo
-//! spostamento) Facet non li disegna: una primitiva glTF con uno di questi
+//! **Facet**: un grafo opaco o Masked senza World Position Offset ha anche uno
+//! shader per Facet (`crate::facet::graph`: raster della maschera e passata
+//! dei materiali), e le sue primitive restano in Facet. Gli altri
+//! (trasparenti, con lo spostamento) Facet non li disegna: una primitiva glTF con uno di questi
 //! resta la mesh del glTF; se il materiale arriva dopo, la primitiva esce da
 //! Facet e si disegna con la sua mesh di ripiego. Il log lo dice.
 //!
@@ -187,7 +187,7 @@ pub struct GraphShader {
     #[reflect(ignore)]
     pub shader: Option<Handle<Shader>>,
     /// Lo shader della passata dei materiali di Facet, se Facet può disegnare
-    /// il grafo (opaco, senza World Position Offset).
+    /// il grafo (opaco o Masked, senza World Position Offset).
     #[reflect(ignore)]
     pub facet_shader: Option<Handle<Shader>>,
     /// Il grafo usa World Position Offset: anche il vertex è quello generato.
@@ -283,7 +283,7 @@ pub struct GraphMaterials {
     /// Shader per hash del WESL: lo stesso codice è la stessa pipeline.
     shaders: HashMap<u64, Handle<Shader>>,
     /// Gli shader per Facet, per hash del WESL del grafo.
-    facet_shaders: HashMap<u64, Handle<Shader>>,
+    facet_shaders: HashMap<(u64, u32), Handle<Shader>>,
     /// Materiali di Bevy condivisi fra le entità con lo stesso risultato.
     /// La generazione è l'ultima in cui qualcuno lo ha usato.
     materials: HashMap<String, (Handle<GraphMaterialAsset>, u64)>,
@@ -481,8 +481,8 @@ fn build_graph_materials(
                 built.insert(entity, Built { source: source.clone(), generation: state.generation, settled: false, textures, failed: was_failed });
             }
             Resolved::Ready(material) => {
-                // Un grafo che Facet non disegna (mascherato, trasparente, con
-                // World Position Offset): la primitiva torna una mesh normale.
+                // Un grafo che Facet non disegna (trasparente o con World
+                // Position Offset): la primitiva torna una mesh normale.
                 // L'originale non c'è più (Facet l'ha tolta dalla memoria): si
                 // usa la mesh di ripiego, meno dettagliata, finché la scena non
                 // si ricarica.
@@ -491,7 +491,7 @@ fn build_graph_materials(
                     && let Some(asset) = facet_assets.get(&facet.asset)
                 {
                     warn!(
-                        "GraphMaterial '{}' on a Facet mesh: Facet draws opaque graph materials without World Position Offset only, \
+                        "GraphMaterial '{}' on a Facet mesh: Facet draws opaque and masked graph materials without World Position Offset only, \
                          so this mesh is now drawn as a regular mesh (the low-detail fallback until the scene is reloaded; \
                          see docs/material-graph.md)",
                         source.material
@@ -830,13 +830,14 @@ impl Resolver<'_> {
                 let (repeat, clamp) = self.state.samplers.clone().unzip();
                 let facet_shader = crate::facet::graph::compatible(&compiled).then(|| {
                     let hash = compiled.hash;
+                    let cutoff = crate::facet::graph::cutoff(&compiled).to_bits();
                     self.state
                         .facet_shaders
-                        .entry(hash)
+                        .entry((hash, cutoff))
                         .or_insert_with(|| {
                             self.shaders.add(Shader::from_wesl(
                                 crate::facet::graph::module(&compiled),
-                                format!("oxide_material_graph/f{hash:016x}.wesl"),
+                                format!("oxide_material_graph/f{hash:016x}_{cutoff:08x}.wesl"),
                             ))
                         })
                         .clone()

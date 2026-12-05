@@ -19,9 +19,18 @@
 //! (tutti leggono gli stessi quattro pixel), quindi le derivate dentro restano
 //! definite.
 //!
-//! In Facet entrano i materiali opachi senza World Position Offset
-//! ([`compatible`]): la maschera andrebbe valutata nel raster e lo spostamento
-//! non rispetta i limiti dei cluster usati dal culling.
+//! **Masked.** La maschera decide quali pixel entrano nel visibility buffer,
+//! quindi si valuta nel raster: i cluster dei grafi Masked non passano dal
+//! raster comune ma da quello del loro grafo (`graph_raster_vertex`,
+//! `graph_raster_fragment`, `graph_shadow_fragment`), sempre hardware e con le
+//! derivate vere del raster, raggruppati per materiale da `shaders/bins.wesl`.
+//! Il fragment chiama `oxmat_opacity` (solo i nodi che portano a Opacity
+//! Mask) e scarta sotto la soglia del grafo. La passata dei materiali è poi
+//! quella degli opachi.
+//!
+//! In Facet entrano i materiali opachi e Masked senza World Position Offset
+//! ([`compatible`]): lo spostamento non rispetta i limiti dei cluster usati
+//! dal culling e i trasparenti non hanno un pixel solo.
 
 use crate::material_graph::core::codegen::Compiled;
 use crate::material_graph::core::graph::BlendMode;
@@ -163,6 +172,112 @@ fn oxmat_facet_shade(packed: u32, position: vec4<f32>) -> GBuffer {
     return GBuffer(deferred, 1u, vec4(normal * 0.5 + 0.5, 1.0), motion_vector);
 }
 
+// ---------------------------------------------------------------------------
+// Raster dei materiali Masked: un'istanza per cluster del gruppo `immediates.a`
+// (vedi `bins.wesl`), il grafo sceglie i pixel che scrivono.
+
+struct OxFacetRaster {
+    @builtin(position) position: vec4<f32>,
+    @location(0) @interpolate(flat) packed_ids: u32,
+    @location(1) @interpolate(flat) instance: u32,
+    @location(2) world: vec3<f32>,
+    @location(3) local: vec3<f32>,
+    @location(4) normal: vec3<f32>,
+    @location(5) uv: vec2<f32>,
+    @location(6) color: vec4<f32>,
+}
+
+@vertex
+fn graph_raster_vertex(@builtin(instance_index) instance_index: u32, @builtin(vertex_index) vertex: u32) -> OxFacetRaster {
+    var out: OxFacetRaster;
+    let index = binned[bins[BIN_OFFSETS + immediates.a] + instance_index];
+    let item = visible[index];
+    let page = item.y;
+    let c = cluster_base(page, item.z);
+    let triangle = vertex / 3u;
+    if triangle >= ((pages[c] >> 8u) & 255u) {
+        out.position = vec4(bitcast<f32>(0x7fc00000u));
+        return out;
+    }
+    let corner = triangle_indices(page, c, triangle)[vertex % 3u];
+    let instance = instances[item.x];
+    let local = decode_position(page, c, corner, meshes[instance.mesh].grid);
+    let world = place(instance, local, wind_time());
+    out.position = view.clip_from_world * vec4(world, 1.0);
+    out.packed_ids = (index << 7u) | triangle;
+    out.instance = item.x;
+    out.world = world;
+    out.local = local;
+    out.normal = (instance.world_from_local * vec4(decode_normal(page, c, corner), 0.0)).xyz;
+    out.uv = decode_uv(page, c, corner);
+    out.color = decode_color(page, c, corner);
+    return out;
+}
+
+/// `OxIn` nel raster, dagli attributi interpolati; la tangente dalle derivate
+/// a schermo di posizione e UV.
+fn oxmat_facet_raster_inputs(in: OxFacetRaster, front: bool) -> OxIn {
+    let dp1 = dpdx(in.world);
+    let dp2 = dpdy(in.world);
+    let duv1 = dpdx(in.uv);
+    let duv2 = dpdy(in.uv);
+    let instance = instances[in.instance];
+    let m = instance.world_from_local;
+    var n = normalize(in.normal);
+    if !front {
+        n = -n;
+    }
+    if (instance.flags & 0xffffu) != 0u {
+        n.y = abs(n.y);
+    }
+    var tangent = vec4(0.0);
+    let t = cross(n, dp1) * duv2.x + cross(dp2, n) * duv1.x;
+    let bt = cross(n, dp1) * duv2.y + cross(dp2, n) * duv1.y;
+    let ortho = t - n * dot(n, t);
+    if dot(ortho, ortho) > 1e-20 {
+        tangent = vec4(normalize(ortho), select(-1.0, 1.0, dot(cross(n, ortho), bt) >= 0.0));
+    }
+    var o: OxIn;
+    o.world_position = in.world;
+    o.world_normal = n;
+    o.world_tangent = tangent;
+    o.uv0 = in.uv;
+    o.uv1 = in.uv;
+    o.vertex_color = in.color;
+    o.frag_coord = in.position;
+    o.screen_uv = (in.position.xy - view.viewport.xy) / view.viewport.zw;
+    o.camera_position = view.world_position;
+    if view.clip_from_view[3].w == 1.0 {
+        o.view_dir = normalize(view.world_from_view[2].xyz);
+    } else {
+        o.view_dir = normalize(view.world_position - in.world);
+    }
+    o.view_from_world = view.view_from_world;
+    o.pixel_depth = -(view.view_from_world * vec4(in.world, 1.0)).z;
+    o.scene_depth = o.pixel_depth;
+    o.world_from_local = m;
+    o.object_position = m[3].xyz;
+    o.local_position = in.local;
+    o.time = wind_time();
+    return o;
+}
+
+@fragment
+fn graph_raster_fragment(in: OxFacetRaster, @builtin(front_facing) front: bool) {
+    if oxmat_opacity(oxmat_facet_raster_inputs(in, front)) < OXMAT_FACET_CUTOFF {
+        discard;
+    }
+    write_pixel(vec2<u32>(in.position.xy), in.position.z, in.packed_ids);
+}
+
+/// Ombre: solo la maschera, la profondità la scrive la pipeline.
+@fragment
+fn graph_shadow_fragment(in: OxFacetRaster, @builtin(front_facing) front: bool) {
+    if oxmat_opacity(oxmat_facet_raster_inputs(in, front)) < OXMAT_FACET_CUTOFF {
+        discard;
+    }
+}
+
 /// La passata di un materiale a grafo: un triangolo a schermo intero alla
 /// profondità del materiale, come `material_fragment`, ma il quad valuta il
 /// grafo una volta per triangolo (vedi `facet/graph.rs`).
@@ -190,18 +305,31 @@ fn graph_fragment(in: MaterialVertexOutput) -> GBuffer {
 }
 "#;
 
-/// Il grafo può disegnarsi in Facet: opaco e senza World Position Offset.
+/// Il grafo può disegnarsi in Facet: opaco o Masked, senza World Position Offset.
 pub fn compatible(compiled: &Compiled) -> bool {
-    compiled.settings.blend == BlendMode::Opaque && !compiled.uses_wpo
+    matches!(compiled.settings.blend, BlendMode::Opaque | BlendMode::Masked) && !compiled.uses_wpo
 }
 
-/// Il modulo WESL della passata dei materiali di Facet per il grafo.
+/// Il grafo ha bisogno del suo raster (la maschera).
+pub fn masked(compiled: &Compiled) -> bool {
+    compiled.settings.blend == BlendMode::Masked
+}
+
+/// La soglia di Opacity Mask che finisce nel modulo (0 per gli opachi: nessun
+/// pixel scartato). Il WESL del grafo non la contiene, quindi distingue i
+/// moduli con lo stesso grafo.
+pub fn cutoff(compiled: &Compiled) -> f32 {
+    if masked(compiled) { compiled.settings.opacity_mask_threshold } else { 0.0 }
+}
+
+/// Il modulo WESL di Facet per il grafo: passata dei materiali e raster.
 pub fn module(compiled: &Compiled) -> String {
     let body = compiled.body.replace("@group(OXMAT_GROUP)", GROUP);
-    let mut out = String::with_capacity(FACET.len() + body.len() + FRAGMENT.len() + 64);
+    let mut out = String::with_capacity(FACET.len() + body.len() + FRAGMENT.len() + 128);
     out.push_str(FACET);
     out.push('\n');
     out.push_str(&body);
+    out.push_str(&format!("\n/// Soglia di Opacity Mask del grafo.\nconst OXMAT_FACET_CUTOFF: f32 = {:?};\n", cutoff(compiled)));
     out.push_str(FRAGMENT);
     out
 }
@@ -226,10 +354,23 @@ mod tests {
         // Il grafo sta nel gruppo 1, accanto ai binding del materiale standard
         // (0–6) e del test alpha (30–32) senza sovrapporsi.
         assert!(module.contains("@group(1) @binding(110) var<uniform> oxmat"));
+        assert!(module.contains("const OXMAT_FACET_CUTOFF: f32 = 0.0;"));
     }
 
     #[test]
-    fn fuori_da_facet_maschere_trasparenze_e_spostamento() {
+    fn maschera_nel_raster() {
+        let mut compiled = compile(examples::foliage());
+        compiled.uses_wpo = false;
+        assert!(super::compatible(&compiled) && super::masked(&compiled));
+        let module = super::module(&compiled);
+        assert!(module.contains("const OXMAT_FACET_CUTOFF: f32 = 0.4;"));
+        for entry in ["fn graph_raster_vertex", "fn graph_raster_fragment", "fn graph_shadow_fragment", "fn oxmat_opacity"] {
+            assert!(module.contains(entry), "{entry}");
+        }
+    }
+
+    #[test]
+    fn fuori_da_facet_trasparenze_e_spostamento() {
         for graph in [examples::water(), examples::foliage()] {
             let compiled = compile(graph);
             assert!(!super::compatible(&compiled), "{:?} wpo={}", compiled.settings.blend, compiled.uses_wpo);
