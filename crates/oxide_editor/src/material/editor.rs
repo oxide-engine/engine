@@ -1122,12 +1122,14 @@ impl MaterialEditor {
             let Some(value) = node.inputs.get(&pin.name).cloned().or(default) else { continue };
             any_input = true;
             let (id, pin_name) = (node.id, pin.name.clone());
+            // Le quantità da 0 a 1 (metallico, ruvidità, opacità…) hanno la barra.
+            let options = if unit_pin(&pin.name) { fields::NumberOptions::default().slider(0., 1., 1.) } else { fields::NumberOptions::default() };
             let editor = self.value_editor(
                 &format!("input|{}|{}", node.id, pin.name),
                 &value,
                 PropKind::Value,
                 &[],
-                fields::NumberOptions::default(),
+                options,
                 move |index| Target::Input { node: id, pin: pin_name.clone(), index },
                 window,
                 cx,
@@ -1756,6 +1758,11 @@ pub fn type_color(ty: Option<PinType>) -> u32 {
         Some(PinType::Sampler) => 0x90a4ae,
         None => 0xc8c8c8,
     }
+}
+
+/// I pin che di solito vanno da 0 a 1: il campo mostra la barra (oltre si scrive).
+fn unit_pin(name: &str) -> bool {
+    matches!(name, "metallic" | "roughness" | "specular" | "opacity" | "opacity_mask" | "ambient_occlusion" | "occlusion" | "alpha")
 }
 
 /// Una riga di testo per il valore di un pin non collegato ("0.5", "(1, 0, 0)").

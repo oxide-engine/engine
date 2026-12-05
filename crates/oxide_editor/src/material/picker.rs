@@ -338,7 +338,7 @@ impl Render for ColorPicker {
             self.bar(Part::Alpha, vec![fade], self.picked.alpha, cx)
         });
 
-        let byte = NumberOptions { min: Some(0.), max: Some(255.), step: Some(0.5), color: false };
+        let byte = NumberOptions { min: Some(0.), max: Some(255.), step: Some(0.5), integer: true, ..Default::default() };
         let mut channels = div().flex().gap_1();
         for (index, (field, letter, color)) in
             [(Field::Red, "R", ui::AXIS_X), (Field::Green, "G", ui::AXIS_Y), (Field::Blue, "B", ui::AXIS_Z)].into_iter().enumerate()
@@ -348,10 +348,10 @@ impl Render for ColorPicker {
         }
         let hex = self.picked.hex();
         let hex = fields::text_field(self, "hex", &hex, "#RRGGBB", Field::Hex, window, cx);
-        let intensity = NumberOptions { min: Some(0.), max: None, step: Some(0.02), color: false };
+        let intensity = NumberOptions { min: Some(0.), max: None, step: Some(0.02), color: false, ..Default::default() };
         let intensity = fields::number_field(self, "intensity", f64::from(self.picked.intensity), None, intensity, Field::Intensity, window, cx);
         let alpha = self.with_alpha.then(|| {
-            let options = NumberOptions { min: Some(0.), max: Some(1.), step: Some(0.005), color: false };
+            let options = NumberOptions { min: Some(0.), max: Some(1.), step: Some(0.005), color: false, ..Default::default() };
             fields::number_field(self, "alpha", f64::from(self.picked.alpha), None, options, Field::Alpha, window, cx)
         });
         let label = |text: &'static str| div().w(px(58.)).flex_none().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr(text));

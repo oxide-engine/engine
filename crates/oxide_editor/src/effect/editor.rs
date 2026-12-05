@@ -1,7 +1,7 @@
 //! L'editor di un effetto: anteprima a sinistra, moduli (o testo) a destra.
 
 use super::document::Document;
-use super::modules::{self, Field, MODULES, Module, Scale, Widget};
+use super::modules::{self, Field, MODULES, Module, Widget};
 use super::preview::{self, Preview, SPEEDS};
 use super::widgets;
 use crate::i18n::{tr, trf};
@@ -42,7 +42,6 @@ enum Drag {
     Pan(Point<Pixels>),
     /// Il bordo fra anteprima e moduli.
     Side { start: Pixels, width: f32 },
-    Slider { field: &'static str, bounds: Bounds<Pixels>, scale: Scale },
     /// Il colore di mezzo: trascinato cambia posizione, cliccato si modifica.
     Middle { bounds: Bounds<Pixels>, start: Point<Pixels>, moved: bool },
     Size { field: &'static str, bounds: Bounds<Pixels>, top: f32 },
@@ -218,10 +217,6 @@ impl EffectEditor {
                 self.preview.pan(f32::from(delta.x), f32::from(delta.y));
             }
             Drag::Side { start, width } => self.side = (*width - f32::from(at.x - *start)).clamp(*SIDE.start(), *SIDE.end()),
-            Drag::Slider { field, bounds, scale } => {
-                let value = scale.value(share(bounds));
-                self.doc.set_live(field, &Value::Float(value));
-            }
             Drag::Middle { bounds, start, moved } => {
                 if !*moved && f32::from(at.x - start.x).abs() < CLICK_SLOP {
                     return;
@@ -245,7 +240,7 @@ impl EffectEditor {
         match self.drag.take() {
             None => return,
             Some(Drag::Middle { moved: false, start, .. }) => self.pick_color("color_mid", start, window, cx),
-            Some(Drag::Slider { .. } | Drag::Size { .. } | Drag::Middle { .. }) => self.doc.settle(),
+            Some(Drag::Size { .. } | Drag::Middle { .. }) => self.doc.settle(),
             Some(_) => {}
         }
         cx.notify();
@@ -472,44 +467,6 @@ impl EffectEditor {
     // ----- i campi
 
     /// Una barra con la parte piena: il click e il trascinamento cambiano il valore.
-    fn slider(&mut self, field: &'static str, value: f32, scale: Scale, cx: &mut Context<Self>) -> AnyElement {
-        let measured: Measured = Default::default();
-        let measure = measured.clone();
-        let filled = relative(scale.position(value));
-        let dragging = matches!(&self.drag, Some(Drag::Slider { field: dragged, .. }) if *dragged == field);
-        div()
-            .id(SharedString::from(format!("fx-slider-{field}")))
-            .flex_1()
-            .min_w(px(50.))
-            .h(px(20.))
-            .flex()
-            .items_center()
-            .relative()
-            .cursor_pointer()
-            .child(canvas(move |bounds, _, _| measure.set(bounds), |_, _, _, _| {}).absolute().size_full())
-            .child(
-                div()
-                    .relative()
-                    .w_full()
-                    .h(px(4.))
-                    .rounded_full()
-                    .bg(rgb(ui::INPUT_BG))
-                    .child(div().absolute().left_0().top_0().h_full().w(filled).rounded_full().bg(rgb(ui::ACCENT)))
-                    .child(div().absolute().top(px(-4.)).left(filled).ml(px(-6.)).size(px(12.)).rounded_full().bg(rgb(if dragging { 0xffffff } else { 0xc8c8c8 }))),
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    this.focus.focus(window, cx);
-                    this.doc.checkpoint();
-                    this.drag = Some(Drag::Slider { field, bounds: measured.get(), scale });
-                    this.drag_to(event.position, cx);
-                }),
-            )
-            .into_any_element()
-    }
-
     fn swatch(id: String, color: [f32; 4]) -> gpui::Stateful<gpui::Div> {
         div()
             .id(SharedString::from(id))
@@ -674,10 +631,20 @@ impl EffectEditor {
         let row = || div().flex().flex_1().min_w(px(0.)).items_center().gap_1();
         Some(match (field.widget, value) {
             (Widget::Slider(scale), _) => {
-                let current = number_of(value);
-                let slider = self.slider(name, current, scale, cx);
-                let number = self.number(name, 0, current, None, modules::limits(name).0, window, cx);
-                row().gap_3().child(slider).child(div().w(px(62.)).flex_none().flex().child(number)).into_any_element()
+                // Un solo campo, come Unreal: la barra va da `scale.min` a
+                // `scale.max`, oltre si scrive il numero (fino ai limiti).
+                let (min, max) = modules::limits(name);
+                let options = NumberOptions {
+                    min: min.map(f64::from),
+                    max: max.map(f64::from),
+                    slider: Some((scale.min.into(), scale.max.into())),
+                    power: scale.power.into(),
+                    integer: matches!(value, Value::Int(_)),
+                    angle: field.unit == "°",
+                    ..Default::default()
+                };
+                let number = fields::number_field(self, &format!("{name}|0"), number_of(value).into(), None, options, Target { field: name, index: 0 }, window, cx);
+                row().child(number).into_any_element()
             }
             (Widget::Range { min }, Value::Vec2(range)) => {
                 let low = self.number(name, 0, range[0], Some(("Min", ui::TEXT_DIM)), min, window, cx);

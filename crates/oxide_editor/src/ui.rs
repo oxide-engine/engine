@@ -12,6 +12,8 @@ pub const SELECTED: u32 = 0x0d5ea6;
 pub const BORDER: u32 = 0x0e0e0e;
 pub const TEXT: u32 = 0xd0d0d0;
 pub const TEXT_DIM: u32 = 0x8c8c8c;
+/// Le etichette delle proprietà: più chiare del testo secondario, meno del valore.
+pub const LABEL: u32 = 0xb4b4b4;
 pub const ACCENT: u32 = 0x2f8ae5;
 pub const WARN: u32 = 0xe0b84a;
 pub const ERROR: u32 = 0xe05a4a;
@@ -81,6 +83,62 @@ pub fn scroll_column(id: impl Into<ElementId>, scroll: &ScrollHandle, content: i
         .vertical_scrollbar(scroll)
 }
 
+/// Una casella sì/no, come quelle di Unreal: scura, azzurra con la spunta quando è accesa.
+pub fn checkbox(id: impl Into<ElementId>, checked: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .size(px(16.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(3.))
+        .border_1()
+        .border_color(rgb(if checked { ACCENT } else { 0x4a4a4a }))
+        .bg(rgb(if checked { ACCENT } else { INPUT_BG }))
+        .hover(|this| this.border_color(rgb(if checked { 0x6aaef0 } else { 0x6a6a6a })))
+        .cursor_pointer()
+        .when(checked, |this| this.child(gpui_component::Sizable::with_size(gpui_component::Icon::new(gpui_component::IconName::Check), px(12.)).text_color(rgb(0xffffff))))
+}
+
+/// Il nome di un campo o di un tipo come lo scrive Unreal: `overlap_proportion`
+/// → "Overlap Proportion", `CascadeShadowConfig` → "Cascade Shadow Config".
+/// Le sigle restano intere (`FXAA`, `Ssao`), i parametri generici pure.
+pub fn pretty_name(name: &str) -> String {
+    let (base, generic) = match name.find('<') {
+        Some(at) => name.split_at(at),
+        None => (name, ""),
+    };
+    let chars: Vec<char> = base.chars().collect();
+    let mut out = String::with_capacity(base.len() + 4);
+    let mut start_word = true;
+    for (i, &c) in chars.iter().enumerate() {
+        if c == '_' || c == ' ' {
+            if !out.ends_with(' ') && !out.is_empty() {
+                out.push(' ');
+            }
+            start_word = true;
+            continue;
+        }
+        let previous = i.checked_sub(1).map(|j| chars[j]);
+        let next = chars.get(i + 1).copied();
+        // Una maiuscola apre una parola dopo una minuscola, o alla fine di una sigla ("HDRSettings").
+        let boundary = c.is_uppercase()
+            && previous.is_some_and(|p| p.is_lowercase() || p.is_ascii_digit() || (p.is_uppercase() && next.is_some_and(char::is_lowercase)));
+        if boundary && !out.ends_with(' ') {
+            out.push(' ');
+        }
+        if start_word {
+            out.extend(c.to_uppercase());
+        } else {
+            out.push(c);
+        }
+        start_word = false;
+    }
+    out.push_str(generic);
+    out
+}
+
 /// Un tooltip con un testo, per `.tooltip(...)`.
 pub fn tooltip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
     let text = text.into();
@@ -91,4 +149,19 @@ pub fn with_alpha(color: u32, alpha: f32) -> Hsla {
     let mut color: Hsla = rgb(color).into();
     color.a = alpha;
     color
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pretty_name;
+
+    #[test]
+    fn names_read_like_unreal() {
+        assert_eq!(pretty_name("overlap_proportion"), "Overlap Proportion");
+        assert_eq!(pretty_name("CascadeShadowConfig"), "Cascade Shadow Config");
+        assert_eq!(pretty_name("HDRSettings"), "HDR Settings");
+        assert_eq!(pretty_name("translation"), "Translation");
+        assert_eq!(pretty_name("0"), "0");
+        assert_eq!(pretty_name("MeshMaterial3d<bevy_pbr::StandardMaterial>"), "Mesh Material3d<bevy_pbr::StandardMaterial>");
+    }
 }

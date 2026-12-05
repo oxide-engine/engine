@@ -70,6 +70,8 @@ Esito: ✅ funziona, 🔧 era rotto ed è corretto, ⚠️ funziona con un limit
 | Avviso di compilazione fallita | ✅ nuovo | gioco con un errore, API |
 | Avvisi di salvataggio e di import falliti | ➖ scritti, guasto non provocato | |
 | Details: prima le cose da modificare, i dati calcolati in "Advanced" | 🔧 | screenshot |
+| Campi numerici come Unreal (`number_box.rs`), in Details, materiali, effetti, terreno: barra bianca con min e max, che parte dallo zero se l'intervallo va sotto e sopra; quadrante per gli angoli; larghi quanto il numero, i vettori vanno a capo se non c'è spazio; nomi leggibili ("Overlap Proportion") | ✅ nuovo (5 dicembre) | screenshot e test |
+| Campi numerici: trascinare lungo la barra (la segue il mouse), clic per scrivere | ⚠️ conti coperti dai test, non trascinati a mano | test |
 
 ## Asset
 

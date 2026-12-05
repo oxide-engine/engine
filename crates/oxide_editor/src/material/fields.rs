@@ -7,18 +7,16 @@
 //! aveva indicato disegnando il campo: durante un trascinamento con
 //! `live = true`, alla fine con `live = false` (un solo passo di annulla).
 
+use crate::number_box::{self, DragSpec, FIELD_HEIGHT, FIELD_RADIUS, Gauge, NumberLook, SCRUB_THRESHOLD};
 use crate::ui;
 use gpui::{
-    AnyElement, Context, CursorStyle, DispatchPhase, Entity, Focusable as _, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    SharedString, Subscription, Window, canvas, div, prelude::*, px, rgb,
+    AnyElement, Context, DispatchPhase, Entity, Focusable as _, Hsla, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, SharedString, Subscription,
+    Window, canvas, div, prelude::*, px, rgb,
 };
 use gpui_component::Sizable as _;
 use gpui_component::input::{Input, InputEvent, InputState};
 use oxide_render::material_graph::core::Value;
 use std::collections::HashMap;
-
-/// Pixel di movimento prima che un click diventi un trascinamento.
-const SCRUB_THRESHOLD: f32 = 3.;
 
 /// Che cosa l'utente ha scritto o trascinato.
 #[derive(Clone, Debug, PartialEq)]
@@ -45,21 +43,17 @@ pub trait FieldHost: Sized + 'static {
 struct Binding<T> {
     target: T,
     text: String,
+    value: f64,
     numeric: bool,
-    step: f64,
-    min: Option<f64>,
-    max: Option<f64>,
+    options: NumberOptions,
 }
 
 struct Scrub<T> {
     key: String,
     target: T,
     start_x: Pixels,
-    start: f64,
+    spec: DragSpec,
     current: f64,
-    step: f64,
-    min: Option<f64>,
-    max: Option<f64>,
     moved: bool,
 }
 
@@ -89,6 +83,8 @@ impl<T> Fields<T> {
     }
 }
 
+/// Il numero più corto (per le etichette dei nodi e i messaggi); i campi
+/// usano [`number_box::format`].
 pub fn format_number(value: f64) -> String {
     let text = format!("{value:.4}");
     let text = text.trim_end_matches('0').trim_end_matches('.');
@@ -105,6 +101,11 @@ fn scrub_step(start: f64) -> f64 {
     } else {
         (magnitude / 200.).max(0.1)
     }
+}
+
+/// La casella di testo con l'altezza e gli angoli dei campi numerici.
+pub fn text_box(input: &Entity<InputState>) -> Input {
+    Input::new(input).xsmall().h(px(FIELD_HEIGHT)).rounded(px(FIELD_RADIUS)).bg(rgb(ui::INPUT_BG)).border_color(rgb(number_box::BORDER))
 }
 
 /// La casella di testo per `key`, creata se manca; segue `text` finché non ha il fuoco.
@@ -131,7 +132,7 @@ fn input_for<H: FieldHost>(host: &mut H, key: &str, text: &str, placeholder: &st
         }
         let text = input.read(cx).value().trim().to_owned();
         let Some(binding) = this.fields().bindings.get(&commit_key) else { return };
-        let (target, numeric, previous, min, max) = (binding.target.clone(), binding.numeric, binding.text.clone(), binding.min, binding.max);
+        let (target, numeric, previous, options) = (binding.target.clone(), binding.numeric, binding.text.clone(), binding.options);
         if this.fields().editing.as_deref() == Some(commit_key.as_str()) {
             this.fields().editing = None;
             cx.notify();
@@ -141,11 +142,14 @@ fn input_for<H: FieldHost>(host: &mut H, key: &str, text: &str, placeholder: &st
         }
         if numeric {
             // Testo non valido: resta il valore di prima.
-            if let Ok(mut value) = text.replace(',', ".").parse::<f64>() {
-                if let Some(min) = min {
+            if let Some(mut value) = number_box::parse(&text) {
+                if options.integer {
+                    value = value.round();
+                }
+                if let Some(min) = options.min {
                     value = value.max(min);
                 }
-                if let Some(max) = max {
+                if let Some(max) = options.max {
                     value = value.min(max);
                 }
                 this.apply_field(&target, FieldEdit::Number(value), false, window, cx);
@@ -162,9 +166,9 @@ fn input_for<H: FieldHost>(host: &mut H, key: &str, text: &str, placeholder: &st
 
 /// Una casella di testo.
 pub fn text_field<H: FieldHost>(host: &mut H, key: &str, text: &str, placeholder: &str, target: H::Target, window: &mut Window, cx: &mut Context<H>) -> AnyElement {
-    host.fields().bindings.insert(key.to_owned(), Binding { target, text: text.to_owned(), numeric: false, step: 0., min: None, max: None });
+    host.fields().bindings.insert(key.to_owned(), Binding { target, text: text.to_owned(), value: 0., numeric: false, options: NumberOptions::default() });
     let input = input_for(host, key, text, placeholder, window, cx);
-    div().flex_1().min_w(px(40.)).child(Input::new(&input).xsmall()).into_any_element()
+    div().flex_1().min_w(px(40.)).child(text_box(&input)).into_any_element()
 }
 
 /// Un asset del progetto, da scegliere dall'elenco.
@@ -179,15 +183,56 @@ pub fn asset_field<H: FieldHost>(key: &str, current: &str, kinds: Vec<oxide_proj
 /// Opzioni di un campo numerico.
 #[derive(Clone, Copy, Default)]
 pub struct NumberOptions {
+    /// Limiti che il valore non passa, né scritto né trascinato.
     pub min: Option<f64>,
     pub max: Option<f64>,
-    /// Passo di trascinamento (per pixel); `None` = dal valore.
+    /// Passo di trascinamento (per pixel) senza barra; `None` = dal valore.
     pub step: Option<f64>,
     /// Un vettore che è un colore: si mostra il campione.
     pub color: bool,
+    /// L'intervallo della barra, quando non è `min..max` (come i limiti
+    /// dello slider di Unreal: oltre si va scrivendo il numero).
+    pub slider: Option<(f64, f64)>,
+    /// Oltre 1: la barra dà più spazio ai valori piccoli.
+    pub power: f64,
+    /// Il valore va a multipli di `snap`.
+    pub snap: Option<f64>,
+    pub integer: bool,
+    /// Gradi: il campo mostra il quadrante.
+    pub angle: bool,
+    /// L'unità, dopo il numero.
+    pub unit: Option<&'static str>,
+    /// Niente barra anche con `min` e `max` (una misura, non una quantità
+    /// da dosare: la larghezza del terreno).
+    pub no_bar: bool,
 }
 
-/// Un campo numerico trascinabile, con una lettera colorata opzionale (X, Y, R…).
+impl NumberOptions {
+    /// Fra `min` e `max`, con la barra.
+    pub fn range(min: f64, max: f64) -> Self {
+        Self { min: Some(min), max: Some(max), ..Default::default() }
+    }
+
+    /// La barra va da `min` a `max`, ma scrivendo si va fino ai limiti.
+    pub fn slider(self, min: f64, max: f64, power: f64) -> Self {
+        Self { slider: Some((min, max)), power, ..self }
+    }
+
+    pub fn gauge(&self) -> Gauge {
+        if self.angle {
+            return Gauge::Angle;
+        }
+        if self.no_bar {
+            return Gauge::None;
+        }
+        let (min, max) = self.slider.map_or((self.min, self.max), |(min, max)| (Some(min), Some(max)));
+        Gauge::bar(min, max, self.power)
+    }
+}
+
+/// Un campo numerico trascinabile, con una lettera colorata opzionale (X, Y, R…),
+/// la barra se ha un intervallo e il quadrante se è un angolo.
+#[allow(clippy::too_many_arguments)]
 pub fn number_field<H: FieldHost>(
     host: &mut H,
     key: &str,
@@ -198,57 +243,47 @@ pub fn number_field<H: FieldHost>(
     window: &mut Window,
     cx: &mut Context<H>,
 ) -> AnyElement {
-    let text = format_number(value);
-    let step = options.step.unwrap_or_else(|| scrub_step(value));
-    host.fields().bindings.insert(key.to_owned(), Binding { target, text: text.clone(), numeric: true, step, min: options.min, max: options.max });
+    let text = number_box::format(value, options.integer);
+    host.fields().bindings.insert(key.to_owned(), Binding { target, text: text.clone(), value, numeric: true, options });
     let input = input_for(host, key, &text, "", window, cx);
-    let axis_element = |axis: Option<(&'static str, Hsla)>| axis.map(|(letter, color)| div().text_xs().text_color(color).child(letter));
     if host.fields().editing.as_deref() == Some(key) {
-        return div().flex_1().min_w(px(40.)).flex().items_center().gap_1().children(axis_element(axis)).child(Input::new(&input).xsmall()).into_any_element();
+        let mut field = text_box(&input);
+        if let Some((letter, color)) = axis {
+            field = field.prefix(div().text_xs().text_color(color).child(letter));
+        }
+        return div().flex_1().min_w(px(60.)).child(field).into_any_element();
     }
     let scrubbing = host.fields().scrub.as_ref().filter(|scrub| scrub.key == key && scrub.moved).map(|scrub| scrub.current);
-    let shown = scrubbing.map(format_number).unwrap_or(text);
-    let press_key = key.to_owned();
-    div()
-        .id(SharedString::from(format!("matfield|{key}")))
-        .flex_1()
-        .min_w(px(36.))
-        .h(px(22.))
-        .flex()
-        .items_center()
-        .gap_1()
-        .px(px(6.))
-        .rounded(px(4.))
-        .bg(rgb(ui::INPUT_BG))
-        .border_1()
-        .border_color(rgb(if scrubbing.is_some() { ui::ACCENT } else { 0x3a3a3a }))
-        .hover(|this| this.border_color(rgb(0x5a5a5a)))
-        .cursor(CursorStyle::ResizeLeftRight)
-        .text_xs()
-        .children(axis_element(axis))
-        .child(div().flex_1().overflow_hidden().whitespace_nowrap().child(shown))
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                cx.stop_propagation();
-                let Some(binding) = this.fields().bindings.get(&press_key) else { return };
-                let start = binding.text.parse::<f64>().unwrap_or(0.);
-                let scrub = Scrub {
-                    key: press_key.clone(),
-                    target: binding.target.clone(),
-                    start_x: event.position.x,
-                    start,
-                    current: start,
-                    step: binding.step,
-                    min: binding.min,
-                    max: binding.max,
-                    moved: false,
-                };
-                this.fields().scrub = Some(scrub);
-                cx.notify();
-            }),
-        )
-        .into_any_element()
+    let look = NumberLook {
+        text: scrubbing.map(|value| number_box::format(value, options.integer)).unwrap_or(text).into(),
+        value: scrubbing.unwrap_or(value),
+        axis: axis.map(|(letter, color)| (SharedString::from(letter), color)),
+        gauge: options.gauge(),
+        unit: options.unit.map(SharedString::from),
+        active: scrubbing.is_some(),
+    };
+    let (host_entity, press_key) = (cx.entity().downgrade(), key.to_owned());
+    number_box::number_box(SharedString::from(format!("matfield|{key}")), look, move |event, width, _, cx| {
+        let _ = host_entity.update(cx, |this, cx| {
+            let Some(binding) = this.fields().bindings.get(&press_key) else { return };
+            let options = binding.options;
+            let start = binding.value;
+            let spec = DragSpec {
+                start,
+                width,
+                gauge: options.gauge(),
+                step: options.step.unwrap_or_else(|| if options.angle { 0.5 } else { scrub_step(start) }),
+                min: options.min,
+                max: options.max,
+                snap: options.snap,
+                integer: options.integer,
+            };
+            let scrub = Scrub { key: press_key.clone(), target: binding.target.clone(), start_x: event.position.x, spec, current: start, moved: false };
+            this.fields().scrub = Some(scrub);
+            cx.notify();
+        });
+    })
+    .into_any_element()
 }
 
 fn scrub_move<H: FieldHost>(host: &mut H, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<H>) {
@@ -259,22 +294,7 @@ fn scrub_move<H: FieldHost>(host: &mut H, event: &MouseMoveEvent, window: &mut W
     }
     let first = !scrub.moved;
     scrub.moved = true;
-    let multiplier = if event.modifiers.shift {
-        0.1
-    } else if event.modifiers.control {
-        10.
-    } else {
-        1.
-    };
-    let mut value = scrub.start + f64::from(dx) * scrub.step * multiplier;
-    if let Some(min) = scrub.min {
-        value = value.max(min);
-    }
-    if let Some(max) = scrub.max {
-        value = value.min(max);
-    }
-    // Quattro decimali: niente code di cifre nei file.
-    value = (value * 10_000.).round() / 10_000.;
+    let value = number_box::dragged(&scrub.spec, dx, &event.modifiers);
     let target = scrub.target.clone();
     let changed = value != scrub.current;
     scrub.current = value;
@@ -428,16 +448,17 @@ pub fn value_numbers<H: FieldHost>(
     };
     let is_color = matches!(value, Value::Color(_)) || options.color || (letters.len() == 3 && letters[0] == "R");
     let is_int = matches!(value, Value::Int(_));
-    let mut row = div().flex().flex_1().min_w(px(0.)).gap_1().items_center();
+    // Se lo spazio non basta per leggere tutti i numeri, vanno a capo.
+    let mut row = div().flex().flex_wrap().flex_1().min_w(px(0.)).gap_1().items_center();
     if is_color && let Some(rgba) = as_rgba(value) {
         let (picked, target) = (value.clone(), target(0));
         row = row.child(
             div()
                 .id(SharedString::from(format!("matswatch|{key}")))
                 .w(px(26.))
-                .h(px(22.))
+                .h(px(FIELD_HEIGHT))
                 .flex_none()
-                .rounded(px(3.))
+                .rounded(px(FIELD_RADIUS))
                 .border_1()
                 .border_color(rgb(0x555555))
                 .hover(|swatch| swatch.border_color(rgb(0xffffff)))
@@ -448,15 +469,17 @@ pub fn value_numbers<H: FieldHost>(
     }
     for (index, component) in components.iter().enumerate() {
         let letter = letters[index];
-        let axis = (!letter.is_empty()).then(|| (letter, if is_color { [ui::AXIS_X, ui::AXIS_Y, ui::AXIS_Z, ui::TEXT_DIM][index] } else { [ui::AXIS_X, ui::AXIS_Y, ui::AXIS_Z, ui::TEXT_DIM][index] }))
-            .map(|(letter, color)| (letter, Hsla::from(rgb(color))));
+        let axis = (!letter.is_empty()).then(|| (letter, Hsla::from(rgb([ui::AXIS_X, ui::AXIS_Y, ui::AXIS_Z, ui::TEXT_DIM][index]))));
         let mut options = options;
         if is_color {
+            // I canali: la barra va da 0 a 1, oltre (HDR) si scrive.
             options.min = Some(0.);
             options.step = Some(0.004);
+            options.slider = Some((0., 1.));
         }
         if is_int {
             options.step = Some(0.05);
+            options.integer = true;
         }
         let field = number_field(host, &format!("{key}|{index}"), f64::from(*component), axis, options, target(index), window, cx);
         row = row.child(field);

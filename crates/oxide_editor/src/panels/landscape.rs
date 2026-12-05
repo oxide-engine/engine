@@ -17,14 +17,12 @@ use gpui::{
     px, rgb,
 };
 use gpui_component::dock::BasePanel;
-use gpui_component::slider::{Slider, SliderEvent, SliderState};
 use oxide_project::{AssetKind, TextureRole, TextureSettings};
 use oxide_protocol::terrain::{
     CHUNK_QUADS, CreateTerrain, FoliageType, ImportHeightmap, MAX_CHUNKS, MAX_LAYERS, SetTerrain, TerrainDef, TerrainEdit, TerrainInfo, TerrainLayer, TerrainList, Tool, ToolBrush,
     ToolState, methods,
 };
 use oxide_render::material_graph::core::Value;
-use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -172,7 +170,6 @@ pub struct LandscapePanel {
 
     plant: usize,
     fields: Fields<Target>,
-    sliders: HashMap<&'static str, (Entity<SliderState>, Subscription)>,
     picker: Option<(Entity<ColorPicker>, Point<Pixels>, Subscription)>,
 }
 
@@ -202,7 +199,6 @@ impl LandscapePanel {
             dragging: false,
             plant: 0,
             fields: Fields::default(),
-            sliders: HashMap::new(),
             picker: None,
         }
     }
@@ -420,37 +416,13 @@ impl LandscapePanel {
 
     // ---- Disegno ------------------------------------------------------------
 
-    /// Un valore del pennello: il cursore si trascina, il numero si scrive.
+    /// Un valore del pennello: il campo con la barra, come gli slider di Unreal.
     fn dial(&mut self, dial: &'static Dial, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let value = (dial.get)(&self.brush);
-        let to = |v: f32| if dial.log { v.max(0.001).log2() } else { v };
-        if !self.sliders.contains_key(dial.key) {
-            let state = cx.new(|_| SliderState::new().min(to(dial.range[0])).max(to(dial.range[1])).step(0.01).default_value(to(value)));
-            let subscription = cx.subscribe(&state, move |this, _, event: &SliderEvent, cx| {
-                let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
-                let value = if dial.log { value.start().exp2() } else { value.start() };
-                let value = (value * 100.).round() / 100.;
-                if ((dial.get)(&this.brush) - value).abs() > 1e-4 {
-                    this.change_tool(this.active, |brush| (dial.set)(brush, value), cx);
-                }
-            });
-            self.sliders.insert(dial.key, (state, subscription));
-        }
-        let state = self.sliders[dial.key].0.clone();
-        if (state.read(cx).value().start() - to(value)).abs() > 0.011 {
-            state.update(cx, |state, cx| state.set_value(to(value), window, cx));
-        }
-        let options = NumberOptions { min: Some(dial.range[0].into()), max: Some(dial.range[1].into()), ..Default::default() };
+        // I valori su scala larga hanno più spazio per quelli piccoli.
+        let options = NumberOptions::range(dial.range[0].into(), dial.range[1].into()).slider(dial.range[0].into(), dial.range[1].into(), if dial.log { 3. } else { 1. });
         let number = fields::number_field(self, dial.key, value.into(), None, options, Target::Brush(dial.set), window, cx);
-        let field = div()
-            .flex()
-            .flex_1()
-            .min_w(px(0.))
-            .items_center()
-            .gap_2()
-            .child(div().flex_1().min_w(px(40.)).child(Slider::new(&state)))
-            .child(div().w(px(56.)).flex().child(number));
-        row(dial.key, dial.label, dial.tip, field.into_any_element())
+        row(dial.key, dial.label, dial.tip, number)
     }
 
     fn number(
@@ -590,7 +562,7 @@ impl LandscapePanel {
                 .child(row("l-metallic-row", "Metallic", "", metallic))
                 .child(row("l-strength-row", "Bump Strength", "How deep the normal map looks", normal));
         }
-        let options = NumberOptions { min: Some(0.1), max: Some(1000.), ..Default::default() };
+        let options = NumberOptions::range(0.1, 1000.).slider(0.1, 50., 2.);
         let tiling = self.number("l-tiling", layer.tiling, options, move |def, v| def.layers[i].tiling = v, window, cx);
         let triplanar = self.toggle("l-triplanar", layer.triplanar, move |def, on| def.layers[i].triplanar = on, cx);
         out.child(row("l-tiling-row", "Tile Size", "Meters covered by one repetition of the textures", tiling))
@@ -698,16 +670,17 @@ impl LandscapePanel {
         let mesh = fields::asset_field(&format!("plant{i}|mesh"), &kind.mesh, vec![AssetKind::Gltf], mesh, cx);
         let range = |max: f64| NumberOptions { min: Some(0.), max: Some(max), ..Default::default() };
         let free = NumberOptions::default();
-        let density = self.number("p-density", kind.density, range(10_000.), move |def, v| def.foliage[i].density = v, window, cx);
-        let low = self.number("p-scale-low", kind.scale[0], range(100.), move |def, v| def.foliage[i].scale[0] = v, window, cx);
-        let high = self.number("p-scale-high", kind.scale[1], range(100.), move |def, v| def.foliage[i].scale[1] = v, window, cx);
-        let gentle = self.number("p-slope-low", kind.slope[0], range(90.), move |def, v| def.foliage[i].slope[0] = v, window, cx);
-        let steep = self.number("p-slope-high", kind.slope[1], range(90.), move |def, v| def.foliage[i].slope[1] = v, window, cx);
+        let degrees = NumberOptions { angle: true, unit: Some("°"), ..range(90.) };
+        let density = self.number("p-density", kind.density, range(10_000.).slider(0., 500., 2.), move |def, v| def.foliage[i].density = v, window, cx);
+        let low = self.number("p-scale-low", kind.scale[0], range(100.).slider(0., 4., 1.), move |def, v| def.foliage[i].scale[0] = v, window, cx);
+        let high = self.number("p-scale-high", kind.scale[1], range(100.).slider(0., 4., 1.), move |def, v| def.foliage[i].scale[1] = v, window, cx);
+        let gentle = self.number("p-slope-low", kind.slope[0], degrees, move |def, v| def.foliage[i].slope[0] = v, window, cx);
+        let steep = self.number("p-slope-high", kind.slope[1], degrees, move |def, v| def.foliage[i].slope[1] = v, window, cx);
         let bottom = self.number("p-altitude-low", kind.altitude[0], free, move |def, v| def.foliage[i].altitude[0] = v, window, cx);
         let top = self.number("p-altitude-high", kind.altitude[1], free, move |def, v| def.foliage[i].altitude[1] = v, window, cx);
         let align = self.number("p-align", kind.align, range(1.), move |def, v| def.foliage[i].align = v, window, cx);
         let offset = self.number("p-offset", kind.offset, free, move |def, v| def.foliage[i].offset = v, window, cx);
-        let distance = self.number("p-distance", kind.draw_distance, range(10_000.), move |def, v| def.foliage[i].draw_distance = v, window, cx);
+        let distance = self.number("p-distance", kind.draw_distance, range(10_000.).slider(0., 2000., 2.), move |def, v| def.foliage[i].draw_distance = v, window, cx);
         let wind = self.number("p-wind", kind.wind, range(2.), move |def, v| def.foliage[i].wind = v, window, cx);
         let yaw = self.toggle("p-yaw", kind.random_yaw, move |def, on| def.foliage[i].random_yaw = on, cx);
         let shadows = self.toggle("p-shadows", kind.cast_shadows, move |def, on| def.foliage[i].cast_shadows = on, cx);
@@ -754,11 +727,12 @@ impl LandscapePanel {
             min: Some(chunk.into()),
             max: Some((MAX_CHUNKS as f32 * chunk).into()),
             step: Some((chunk / 8.).into()),
+            no_bar: true,
             ..Default::default()
         };
         let x = self.number("t-width", width, options, move |def, v| def.chunks[0] = count(v), window, cx);
         let z = self.number("t-depth", depth, options, move |def, v| def.chunks[1] = count(v), window, cx);
-        let options = NumberOptions { min: Some(0.1), max: Some(20.), ..Default::default() };
+        let options = NumberOptions::range(0.1, 20.).slider(0.1, 20., 2.);
         let detail = self.number("t-spacing", spacing, options, |def, v| def.spacing = v, window, cx);
         let low = self.number("t-low", def.min_height, NumberOptions::default(), |def, v| def.min_height = v, window, cx);
         let high = self.number("t-high", def.max_height, NumberOptions::default(), |def, v| def.max_height = v, window, cx);

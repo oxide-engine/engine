@@ -13,13 +13,14 @@
 use crate::i18n::{tr, trf};
 use super::{PanelKind, bounds_tracker, panel_presentation};
 use crate::brp;
+use crate::number_box::{self, DragSpec, Gauge, NumberLook, SCRUB_THRESHOLD};
 use crate::reflect::{self, Field, FieldKind, Schema};
 use crate::session::Session;
 use crate::ui;
 use crate::undo::Edit;
 use gpui::{
-    AnyElement, Context, CursorStyle, DispatchPhase, Entity, FocusHandle, Focusable as _, Hsla, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, ScrollHandle, SharedString, Subscription, Window, WindowId, canvas, div, prelude::*, px, rgb, rgba,
+    AnyElement, Context, DispatchPhase, Entity, FocusHandle, Focusable as _, Hsla, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, ScrollHandle,
+    SharedString, Subscription, Window, WindowId, canvas, div, prelude::*, px, relative, rgb, rgba,
 };
 use gpui_component::Sizable as _;
 use gpui_component::dock::BasePanel;
@@ -32,7 +33,10 @@ mod animator;
 /// Cosa rappresenta una casella di testo dell'inspector.
 #[derive(Clone)]
 enum Slot {
-    Float,
+    /// Un numero, con l'intervallo della barra se lo si conosce.
+    Float(Option<(f64, f64)>),
+    /// Un angolo in radianti, mostrato e scritto in gradi.
+    Radians(Option<(f64, f64)>),
     Int,
     Text,
     /// Il nome dell'entità (componente `Name`, sostituito per intero).
@@ -86,15 +90,11 @@ struct Scrub {
     key: String,
     binding: Binding,
     start_x: Pixels,
-    start: f64,
+    spec: DragSpec,
     current: f64,
-    step: f64,
     moved: bool,
     last_sent: Option<std::time::Instant>,
 }
-
-/// Pixel prima che un click diventi un trascinamento.
-const SCRUB_THRESHOLD: f32 = 3.;
 /// Ogni quanto, al massimo, il valore trascinato si manda al gioco.
 const SCRUB_SEND_INTERVAL: std::time::Duration = std::time::Duration::from_millis(30);
 
@@ -241,7 +241,7 @@ impl DetailsPanel {
         }
         let after = match &binding.slot {
             Slot::Text | Slot::Name => Some(json!(text)),
-            _ => text.replace(',', ".").parse::<f64>().ok().and_then(|v| number_value(&binding, v)),
+            _ => number_box::parse(&text).and_then(|v| number_value(&binding, v)),
         };
         let Some(after) = after else {
             // Testo non valido: si torna al valore del gioco.
@@ -264,56 +264,48 @@ impl DetailsPanel {
     /// un click senza trascinare, o un doppio click, apre la modifica testuale.
     fn number_field(&mut self, key: String, input: &Entity<InputState>, axis: Option<(String, Hsla)>, cx: &mut Context<Self>) -> AnyElement {
         if self.editing.as_deref() == Some(key.as_str()) {
-            return number_box(input, axis).into_any_element();
+            return editing_box(input, axis).into_any_element();
         }
         let Some(binding) = self.bindings.get(&key).cloned() else {
-            return number_box(input, axis).into_any_element();
+            return editing_box(input, axis).into_any_element();
         };
         let scrubbing = self.scrub.as_ref().filter(|scrub| scrub.key == key && scrub.moved).map(|scrub| scrub.current);
-        let text = match scrubbing {
-            Some(value) => format_float(value),
-            None => binding.text.clone(),
+        let integer = matches!(binding.slot, Slot::Int);
+        let value = scrubbing.unwrap_or_else(|| number_box::parse(&binding.text).unwrap_or(0.));
+        let look = NumberLook {
+            text: match scrubbing {
+                Some(value) if matches!(binding.slot, Slot::Euler(..) | Slot::Radians(_)) => format_angle(value),
+                Some(value) => number_box::format_with(value, if integer { 0 } else { 3 }),
+                None => binding.text.clone(),
+            }
+            .into(),
+            value,
+            axis: axis.map(|(letter, color)| (SharedString::from(letter), color)),
+            gauge: gauge(&binding.slot),
+            unit: matches!(binding.slot, Slot::Euler(..) | Slot::Radians(_)).then(|| SharedString::from("°")),
+            active: scrubbing.is_some(),
         };
-        let press_key = key.clone();
-        div()
-            .id(SharedString::from(format!("scrub|{key}")))
-            .flex_1()
-            .min_w(px(40.))
-            .h(px(22.))
-            .flex()
-            .items_center()
-            .gap_1()
-            .px(px(6.))
-            .rounded(px(4.))
-            .bg(rgb(ui::INPUT_BG))
-            .border_1()
-            .border_color(rgb(if scrubbing.is_some() { ui::ACCENT } else { 0x3a3a3a }))
-            .hover(|this| this.border_color(rgb(0x5a5a5a)))
-            .cursor(CursorStyle::ResizeLeftRight)
-            .text_xs()
-            .children(axis.map(|(letter, color)| div().text_color(color).child(letter)))
-            .child(div().flex_1().overflow_hidden().whitespace_nowrap().child(text))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                    cx.stop_propagation();
-                    let Some(binding) = this.bindings.get(&press_key).cloned() else { return };
-                    let start = binding.text.replace(',', ".").parse::<f64>().unwrap_or(0.0);
-                    let step = scrub_step(&binding.slot, start);
-                    this.scrub = Some(Scrub {
-                        key: press_key.clone(),
-                        binding,
-                        start_x: event.position.x,
-                        start,
-                        current: start,
-                        step,
-                        moved: false,
-                        last_sent: None,
-                    });
-                    cx.notify();
-                }),
-            )
-            .into_any_element()
+        let (panel, press_key) = (cx.entity().downgrade(), key.clone());
+        number_box::number_box(SharedString::from(format!("scrub|{key}")), look, move |event, width, _, cx| {
+            let _ = panel.update(cx, |this, cx| {
+                let Some(binding) = this.bindings.get(&press_key).cloned() else { return };
+                let start = number_box::parse(&binding.text).unwrap_or(0.);
+                let (min, max) = limits(&binding.slot);
+                let spec = DragSpec {
+                    start,
+                    width,
+                    gauge: gauge(&binding.slot),
+                    step: scrub_step(&binding.slot, start),
+                    min,
+                    max,
+                    snap: None,
+                    integer: matches!(binding.slot, Slot::Int),
+                };
+                this.scrub = Some(Scrub { key: press_key.clone(), binding, start_x: event.position.x, spec, current: start, moved: false, last_sent: None });
+                cx.notify();
+            });
+        })
+        .into_any_element()
     }
 
     fn scrub_move(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
@@ -323,17 +315,7 @@ impl DetailsPanel {
             return;
         }
         scrub.moved = true;
-        let multiplier = if event.modifiers.shift {
-            0.1
-        } else if event.modifiers.control {
-            10.0
-        } else {
-            1.0
-        };
-        let mut value = scrub.start + dx as f64 * scrub.step * multiplier;
-        if matches!(scrub.binding.slot, Slot::Int) {
-            value = value.round();
-        }
+        let value = number_box::dragged(&scrub.spec, dx, &event.modifiers);
         if value == scrub.current {
             return;
         }
@@ -352,7 +334,7 @@ impl DetailsPanel {
         let Some(scrub) = self.scrub.take() else { return };
         if scrub.moved {
             // Una sola voce di annulla per tutto il trascinamento.
-            if scrub.current != scrub.start
+            if scrub.current != scrub.spec.start
                 && let Some(after) = number_value(&scrub.binding, scrub.current)
             {
                 let edit = Edit {
@@ -416,7 +398,12 @@ impl DetailsPanel {
 
         let editor: AnyElement = match &field.kind {
             FieldKind::Float(value) => {
-                let input = self.input(&key(""), binding(Slot::Float, format_float(*value)), window, cx);
+                let (slot, text) = match hint(&field.path) {
+                    Hint::Radians(range) => (Slot::Radians(range), format_angle(value.to_degrees())),
+                    Hint::Range(range) => (Slot::Float(Some(range)), format_float(*value)),
+                    Hint::None => (Slot::Float(None), format_float(*value)),
+                };
+                let input = self.input(&key(""), binding(slot, text), window, cx);
                 self.number_field(key(""), &input, None, cx)
             }
             FieldKind::Int(value) => {
@@ -433,30 +420,19 @@ impl DetailsPanel {
             FieldKind::Text(text) => {
                 let slot = if component == brp::NAME && field.path.is_empty() { Slot::Name } else { Slot::Text };
                 let input = self.input(&key(""), binding(slot, text.clone()), window, cx);
-                Input::new(&input).xsmall().into_any_element()
+                crate::material::fields::text_box(&input).into_any_element()
             }
             FieldKind::Bool(value) => {
                 let value = *value;
                 let field = field.clone();
                 let component = component.to_owned();
-                div()
-                    .id(SharedString::from(key("bool")))
-                    .size(px(16.))
-                    .rounded(px(3.))
-                    .border_1()
-                    .border_color(rgb(0x4a4a4a))
-                    .bg(rgb(if value { ui::ACCENT } else { ui::INPUT_BG }))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_xs()
-                    .cursor_pointer()
-                    .when(value, |this| this.child("✓"))
+                ui::checkbox(SharedString::from(key("bool")), value)
                     .on_click(cx.listener(move |this, _, _, cx| this.write(entity, &component, &field, json!(!value), cx)))
                     .into_any_element()
             }
             FieldKind::Vector { values, labels } => {
-                let mut row = div().flex().gap_1().flex_1();
+                // Se lo spazio non basta per leggere tutti i numeri, vanno a capo.
+                let mut row = div().flex().flex_wrap().gap_1().flex_1();
                 for (axis, value) in values.iter().enumerate() {
                     let input = self.input(
                         &key(&axis.to_string()),
@@ -471,11 +447,11 @@ impl DetailsPanel {
             }
             FieldKind::Rotation(quat) => {
                 let euler = reflect::quat_to_euler_deg(*quat);
-                let mut row = div().flex().gap_1().flex_1();
+                let mut row = div().flex().flex_wrap().gap_1().flex_1();
                 for (axis, value) in euler.iter().enumerate() {
                     let input = self.input(
                         &key(&format!("e{axis}")),
-                        binding(Slot::Euler(axis, euler), format_float(*value)),
+                        binding(Slot::Euler(axis, euler), format_angle(*value)),
                         window,
                         cx,
                     );
@@ -483,11 +459,11 @@ impl DetailsPanel {
                     let field = self.number_field(key(&format!("e{axis}")), &input, Some((letter, ui::axis_color(axis).into())), cx);
                     row = row.child(field);
                 }
-                row.child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child("°")).into_any_element()
+                row.into_any_element()
             }
             FieldKind::Color { variant, channels } => {
                 let preview = reflect::color_preview(variant, channels);
-                let mut row = div().flex().gap_1().flex_1().items_center();
+                let mut row = div().flex().flex_wrap().gap_1().flex_1().items_center();
                 let swatch = match preview {
                     Some([r, g, b, a]) => rgba(
                         ((r.clamp(0.0, 1.0) * 255.0) as u32) << 24
@@ -497,7 +473,16 @@ impl DetailsPanel {
                     ),
                     None => rgba(0x00000000),
                 };
-                row = row.child(div().size(px(18.)).rounded(px(3.)).border_1().border_color(rgb(0x4a4a4a)).bg(swatch));
+                row = row.child(
+                    div()
+                        .w(px(26.))
+                        .h(px(number_box::FIELD_HEIGHT))
+                        .flex_none()
+                        .rounded(px(number_box::FIELD_RADIUS))
+                        .border_1()
+                        .border_color(rgb(0x555555))
+                        .bg(swatch),
+                );
                 for (name, value) in channels {
                     let input = self.input(
                         &key(name),
@@ -506,7 +491,13 @@ impl DetailsPanel {
                         cx,
                     );
                     let letter = name.chars().next().unwrap_or('?').to_uppercase().to_string();
-                    let field = self.number_field(key(name), &input, Some((letter, rgb(ui::TEXT_DIM).into())), cx);
+                    let color = match name.as_str() {
+                        "red" => ui::AXIS_X,
+                        "green" => ui::AXIS_Y,
+                        "blue" => ui::AXIS_Z,
+                        _ => ui::TEXT_DIM,
+                    };
+                    let field = self.number_field(key(name), &input, Some((letter, rgb(color).into())), cx);
                     row = row.child(field);
                 }
                 row.into_any_element()
@@ -527,13 +518,7 @@ impl DetailsPanel {
                 row.into_any_element()
             }
             FieldKind::List { items, new } => return self.render_list(entity, component, field, items, new.as_ref(), depth, window, cx),
-            FieldKind::ReadOnly(text) => div()
-                .text_xs()
-                .text_color(rgb(ui::TEXT_DIM))
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .child(text.clone())
-                .into_any_element(),
+            FieldKind::ReadOnly(text) => number_box::read_only(text.clone()),
             FieldKind::Group(children) => {
                 let mut column = div().flex().flex_col();
                 if !label.is_empty() {
@@ -552,16 +537,26 @@ impl DetailsPanel {
             }
         };
 
-        div()
-            .flex()
-            .items_center()
-            .min_h(px(24.))
-            .pr_2()
-            .child(row_label(if label.is_empty() { &value_label } else { &label }, depth))
-            .child(div().flex().flex_1().min_w(px(0.)).child(editor))
-            .into_any_element()
+        property_row(row_label(if label.is_empty() { &value_label } else { &label }, depth), editor)
     }
 }
+
+/// Una riga dell'inspector: l'etichetta e il valore, con l'aria di Unreal.
+fn property_row(label: impl IntoElement, editor: impl IntoElement) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .min_h(px(ROW_HEIGHT))
+        .py(px(1.))
+        .pr(px(8.))
+        .child(label)
+        .child(div().flex().flex_1().min_w(px(0.)).items_center().child(editor))
+        .into_any_element()
+}
+
+/// Altezza minima di una riga di proprietà.
+const ROW_HEIGHT: f32 = 26.;
 
 /// Gli elementi di una lista mostrati: oltre, si legge solo quanti sono.
 const LIST_SHOWN: usize = 64;
@@ -583,16 +578,10 @@ impl DetailsPanel {
             row_button(id("add"), "create", tr("Add Element")).on_click(writes(entity, component, field, json!(after), cx))
         });
         let value_label = tr("value");
-        let mut column = div().flex().flex_col().child(
-            div()
-                .flex()
-                .items_center()
-                .min_h(px(24.))
-                .pr_2()
-                .child(row_label(if field.label.is_empty() { &value_label } else { &field.label }, depth))
-                .child(div().flex_1().text_xs().text_color(rgb(ui::TEXT_DIM)).child(count))
-                .children(add),
-        );
+        let mut column = div().flex().flex_col().child(property_row(
+            row_label(if field.label.is_empty() { &value_label } else { &field.label }, depth),
+            div().flex().flex_1().items_center().child(div().flex_1().text_xs().text_color(rgb(ui::TEXT_DIM)).child(count)).children(add),
+        ));
         for (index, item) in items.iter().take(LIST_SHOWN).enumerate() {
             let mut after = list.clone();
             after.remove(index);
@@ -602,7 +591,7 @@ impl DetailsPanel {
                     .flex()
                     .pr_2()
                     .child(div().flex_1().min_w(px(0.)).child(self.render_field(entity, component, item, depth + 1, window, cx)))
-                    .child(div().h(px(24.)).flex().items_center().child(remove)),
+                    .child(div().h(px(ROW_HEIGHT)).flex().items_center().child(remove)),
             );
         }
         if items.len() > LIST_SHOWN {
@@ -669,7 +658,8 @@ fn short(type_path: &str) -> &str {
 /// Il valore da scrivere nel gioco per un numero digitato o trascinato.
 fn number_value(binding: &Binding, v: f64) -> Option<Value> {
     match &binding.slot {
-        Slot::Float => Some(json!(v)),
+        Slot::Float(_) => Some(json!(v)),
+        Slot::Radians(_) => Some(json!(v.to_radians())),
         Slot::Int => Some(json!(v.round() as i64)),
         Slot::Text | Slot::Name => None,
         Slot::VectorAxis(axis, values) => {
@@ -692,38 +682,89 @@ fn number_value(binding: &Binding, v: f64) -> Option<Value> {
 /// (0.01 attorno a 1, 0.1 attorno a 10, 1 attorno a 100).
 fn scrub_step(slot: &Slot, start: f64) -> f64 {
     match slot {
-        Slot::Euler(..) => 0.5,
+        Slot::Euler(..) | Slot::Radians(_) => 0.5,
         Slot::ColorChannel(_) => 0.005,
         Slot::Int => 0.25,
-        _ => 10f64.powf(start.abs().max(1.0).log10().floor() - 2.0),
+        _ => number_box::free_step(start),
     }
 }
 
+/// La barra o il quadrante del campo.
+fn gauge(slot: &Slot) -> Gauge {
+    match slot {
+        Slot::Euler(..) | Slot::Radians(_) => Gauge::Angle,
+        Slot::Float(Some((min, max))) => Gauge::bar(Some(*min), Some(*max), 1.),
+        // I canali di colore: la barra va da 0 a 1 (oltre, HDR, si scrive);
+        // la tinta degli spazi HSL/HSV in gradi.
+        Slot::ColorChannel(channel) if channel == "hue" => Gauge::bar(Some(0.), Some(360.), 1.),
+        Slot::ColorChannel(_) => Gauge::bar(Some(0.), Some(1.), 1.),
+        _ => Gauge::None,
+    }
+}
+
+/// I limiti che il trascinamento non passa.
+fn limits(slot: &Slot) -> (Option<f64>, Option<f64>) {
+    match slot {
+        Slot::Radians(Some((min, max))) => (Some(*min), Some(*max)),
+        Slot::ColorChannel(_) => (Some(0.), None),
+        _ => (None, None),
+    }
+}
+
+/// Quello che si sa di un campo dal suo nome, oltre al tipo.
+enum Hint {
+    None,
+    /// I valori sensati stanno nell'intervallo: la barra.
+    Range((f64, f64)),
+    /// Un angolo in radianti (Bevy li scrive così): si mostra in gradi.
+    Radians(Option<(f64, f64)>),
+}
+
+fn hint(path: &str) -> Hint {
+    let name = path.rsplit('.').next().unwrap_or(path);
+    match name {
+        // Coni delle luci spot e campo visivo delle camere.
+        "inner_angle" | "outer_angle" => Hint::Radians(Some((0., 90.))),
+        "fov" => Hint::Radians(Some((1., 179.))),
+        "metallic" | "perceptual_roughness" | "roughness" | "reflectance" | "opacity" | "alpha" | "specular_transmission" | "diffuse_transmission" | "clearcoat"
+        | "clearcoat_perceptual_roughness" | "anisotropy_strength" => Hint::Range((0., 1.)),
+        _ => Hint::None,
+    }
+}
+
+/// Tre decimali bastano nell'inspector; gli angoli ne hanno due.
 fn format_float(value: f64) -> String {
-    let text = format!("{value:.3}");
-    let text = text.trim_end_matches('0').trim_end_matches('.');
-    if text == "-0" { "0".to_owned() } else { text.to_owned() }
+    number_box::format_with(value, 3)
+}
+
+fn format_angle(degrees: f64) -> String {
+    number_box::format_with(degrees, 2)
 }
 
 fn row_label(label: &str, depth: usize) -> impl IntoElement {
+    let label = ui::pretty_name(label);
+    // La colonna dei nomi prende un terzo della riga, entro due limiti.
     div()
-        .w(px(130.))
+        .w(relative(0.34))
+        .min_w(px(110.))
+        .max_w(px(220.))
         .flex_shrink_0()
-        .pl(px(10. + depth as f32 * 12.))
+        .pl(px(12. + depth as f32 * 12.))
         .text_xs()
-        .text_color(rgb(ui::TEXT_DIM))
+        .text_color(rgb(ui::LABEL))
         .overflow_hidden()
         .text_ellipsis()
         .whitespace_nowrap()
-        .child(label.to_owned())
+        .child(label)
 }
 
-fn number_box(input: &Entity<InputState>, axis: Option<(String, Hsla)>) -> impl IntoElement {
-    let mut field = Input::new(input).xsmall();
+/// Il campo numerico aperto alla scrittura.
+fn editing_box(input: &Entity<InputState>, axis: Option<(String, Hsla)>) -> impl IntoElement {
+    let mut field = crate::material::fields::text_box(input);
     if let Some((letter, color)) = axis {
         field = field.prefix(div().text_xs().text_color(color).child(letter));
     }
-    div().flex_1().min_w(px(40.)).child(field)
+    div().flex_1().min_w(px(60.)).child(field)
 }
 
 panel_presentation!(DetailsPanel, PanelKind::Details);
@@ -946,7 +987,7 @@ impl DetailsPanel {
         let derived = DERIVED.contains(&component);
         // `collapsed` contiene le sezioni il cui stato è stato invertito a mano.
         let collapsed = derived != self.collapsed.contains(component);
-        let title = short(component).to_owned();
+        let title = ui::pretty_name(short(component));
         let toggle_key = component.to_owned();
         // Name e Transform restano: senza, l'entità sparirebbe dall'Outliner.
         let removable = !derived && component != brp::NAME && component != brp::TRANSFORM;
@@ -1199,16 +1240,28 @@ mod tests {
 
     #[test]
     fn scrub_step_follows_magnitude() {
-        assert!((scrub_step(&Slot::Float, 0.3) - 0.01).abs() < 1e-9);
-        assert!((scrub_step(&Slot::Float, 42.0) - 0.1).abs() < 1e-9);
-        assert!((scrub_step(&Slot::Float, -250.0) - 1.0).abs() < 1e-9);
+        assert!((scrub_step(&Slot::Float(None), 0.3) - 0.01).abs() < 1e-9);
+        assert!((scrub_step(&Slot::Float(None), 42.0) - 0.1).abs() < 1e-9);
+        assert!((scrub_step(&Slot::Float(None), -250.0) - 1.0).abs() < 1e-9);
         assert_eq!(scrub_step(&Slot::Euler(0, [0.0; 3]), 90.0), 0.5);
     }
 
     #[test]
-    fn floats_are_compact() {
-        assert_eq!(format_float(1.0), "1");
+    fn floats_read_like_unreal() {
+        assert_eq!(format_float(1.0), "1.0");
         assert_eq!(format_float(0.12345), "0.123");
-        assert_eq!(format_float(-0.0001), "0");
+        assert_eq!(format_angle(-63.434_948), "-63.43");
+        assert_eq!(format_float(-0.00001), "0.0");
+    }
+
+    #[test]
+    fn angles_and_ranges_come_from_the_name() {
+        assert!(matches!(hint(".outer_angle"), Hint::Radians(Some(_))));
+        assert!(matches!(hint(".Perspective.fov"), Hint::Radians(_)));
+        assert!(matches!(hint(".perceptual_roughness"), Hint::Range((0., 1.))));
+        assert!(matches!(hint(".intensity"), Hint::None));
+        assert_eq!(gauge(&Slot::Euler(0, [0.; 3])), Gauge::Angle);
+        let radians = Binding { entity: 0, component: String::new(), path: String::new(), label: String::new(), raw: json!(0), slot: Slot::Radians(None), text: String::new() };
+        assert_eq!(number_value(&radians, 180.), Some(json!(std::f64::consts::PI)));
     }
 }
