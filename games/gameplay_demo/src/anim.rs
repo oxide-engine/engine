@@ -8,6 +8,7 @@
 //!   stacco chiesto al controller;
 //! - colpo subito (layer additivo), morte e rinascita, saluto quando vince;
 //! - testa e collo che seguono la minaccia più vicina (look-at);
+//! - piedi appoggiati su rampa e gradino (`FootIk`, ossa del manichino);
 //! - i passi (eventi delle clip) li suona `sounds.rs`.
 
 use bevy::prelude::*;
@@ -32,7 +33,7 @@ pub fn plugin(app: &mut App) {
     app.add_systems(Update, (drive_animation, look_at_threats).in_set(GameSet::Present));
 }
 
-/// Componenti del giocatore animato: macchina a stati e look-at.
+/// Componenti del giocatore animato: macchina a stati, look-at e piedi sul suolo.
 pub fn player_animation() -> impl Bundle {
     (
         Animator::new(GRAPH),
@@ -43,6 +44,9 @@ pub fn player_animation() -> impl Bundle {
             max_angle: 75.0,
             ..default()
         },
+        // Le ossa di default sono quelle del manichino; le misure sono in
+        // metri del mondo (il modello è in scala 0,6).
+        FootIk { max_pelvis_drop: 0.3, ..default() },
     )
 }
 

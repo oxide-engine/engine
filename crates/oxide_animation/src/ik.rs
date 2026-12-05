@@ -133,7 +133,7 @@ pub fn solve_two_bone(a: Vec3, b: Vec3, c: Vec3, target: Vec3, pole: Vec3) -> (Q
 }
 
 /// Trasformazione globale di un'entità ricostruita dai `Transform` locali.
-fn global_of(entity: Entity, transforms: &Query<&mut Transform>, parents: &Query<&ChildOf>, globals: &Query<&GlobalTransform>, stop: Entity) -> Option<Transform> {
+pub(crate) fn global_of(entity: Entity, transforms: &Query<&mut Transform>, parents: &Query<&ChildOf>, globals: &Query<&GlobalTransform>, stop: Entity) -> Option<Transform> {
     let mut chain = Vec::new();
     let mut cursor = entity;
     loop {
