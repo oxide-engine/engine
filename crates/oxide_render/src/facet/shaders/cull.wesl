@@ -140,6 +140,12 @@ const NODE_CAPACITY: u32 = 1048576u;
 const LEAF_CAPACITY: u32 = 1048576u;
 const VISIBLE_CAPACITY: u32 = 2097152u;
 const POST_CAPACITY: u32 = 1048576u;
+/// Workgroup al massimo per dimensione di una dispatch. Le code dei nodi e
+/// delle foglie possono chiederne di più (32 thread per foglia: oltre 131 070
+/// foglie): la dispatch resta a questo limite e ogni thread prende più
+/// elementi, a passo [`DISPATCH_STRIDE`].
+const MAX_GROUPS: u32 = 65535u;
+const DISPATCH_STRIDE: u32 = 4194240u;
 const REQUEST_CAPACITY: u32 = 16384u;
 /// La lista dei visibili ha due metà: raster software dal fondo verso l'alto,
 /// hardware dalla cima verso il basso.
@@ -254,7 +260,7 @@ fn push_node(level: u32, item: vec2<u32>) {
     } else {
         queue_b[index] = item;
     }
-    atomicMax(&args[level * 4u], (index * 4u) / 64u + 1u);
+    atomicMax(&args[level * 4u], min((index * 4u) / 64u + 1u, MAX_GROUPS));
 }
 
 /// Accoda un elemento a una lista post; restituisce l'indice o NONE.
@@ -401,24 +407,27 @@ fn visit_slot(tagged_instance: u32, global_slot: u32, level: u32, test_lod_and_f
         return;
     }
     leaves[index] = vec4(instance_index, page, slot.clusters, 0u);
-    atomicMax(&args[ARGS_LEAVES], (index * 32u) / 64u + 1u);
+    atomicMax(&args[ARGS_LEAVES], min((index * 32u) / 64u + 1u, MAX_GROUPS));
 }
 
 @compute @workgroup_size(64, 1, 1)
 fn cull_nodes(@builtin(global_invocation_id) id: vec3<u32>) {
-    let level = immediates.level;
-    let item_index = id.x / 4u;
-    let count = min(atomicLoad(&args[level * 4u + 3u]), NODE_CAPACITY);
-    if item_index >= count {
-        return;
+    let threads = min(atomicLoad(&args[immediates.level * 4u + 3u]), NODE_CAPACITY) * 4u;
+    for (var thread = id.x; thread < threads; thread += DISPATCH_STRIDE) {
+        cull_node(thread);
     }
+}
+
+fn cull_node(thread: u32) {
+    let level = immediates.level;
+    let item_index = thread / 4u;
     var item: vec2<u32>;
     if (level & 1u) == 0u {
         item = queue_a[item_index];
     } else {
         item = queue_b[item_index];
     }
-    visit_slot(item.x, item.y * 4u + (id.x & 3u), level, true);
+    visit_slot(item.x, item.y * 4u + (thread & 3u), level, true);
 }
 
 /// Passata 2: gli slot nascosti nella passata 1. I loro figli entrano nella
@@ -493,13 +502,15 @@ fn cluster_aabb(c: u32) -> array<vec3<f32>, 2> {
 
 @compute @workgroup_size(64, 1, 1)
 fn cull_clusters(@builtin(global_invocation_id) id: vec3<u32>) {
-    let leaf_index = id.x / 32u;
-    let count = min(atomicLoad(&args[ARGS_LEAVES + 3u]), LEAF_CAPACITY);
-    if leaf_index >= count {
-        return;
+    let threads = min(atomicLoad(&args[ARGS_LEAVES + 3u]), LEAF_CAPACITY) * 32u;
+    for (var thread = id.x; thread < threads; thread += DISPATCH_STRIDE) {
+        cull_cluster(thread);
     }
-    let leaf = leaves[leaf_index];
-    let k = id.x & 31u;
+}
+
+fn cull_cluster(thread: u32) {
+    let leaf = leaves[thread / 32u];
+    let k = thread & 31u;
     if k >= (leaf.z >> 16u) {
         return;
     }
