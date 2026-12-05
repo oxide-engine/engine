@@ -36,6 +36,9 @@ Provato dal vivo, nell'editor con il gioco in profilo `dev`:
   sul terreno e lascia fuori i pendii ripidi;
 - Frame Selected (F) inquadra tutto il terreno; luce indiretta di Patina sulla
   valle (il terreno entra nel global SDF).
+- avvio normale (splash, Project Browser, apertura di Terrain Demo): l'editor
+  compila il gioco in Development e mostra la valle;
+- `cargo test --workspace`: 450 test, tutti verdi.
 
 Misure in Development, valle della demo, 1600×900, RTX 4080, `terrain_demo --bench`
 (giro dall'alto, circa 61 000 piante visibili):
