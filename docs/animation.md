@@ -233,6 +233,9 @@ animator.trigger("jump");
   o un punto, con polo (verso del gomito o del ginocchio) e peso; soluzione
   analitica (teorema del coseno), lunghezze conservate, bersagli fuori
   portata raggiunti in linea retta.
+- **Piedi sul suolo** (`FootIk`): i piedi si appoggiano su pendii e gradini
+  con i raycast della fisica, il bacino scende per il piede più basso. Vedi
+  sotto.
 - **Retarget** (`retarget: true` sulla clip): ossa riconosciute dal nome
   (Unreal, Mixamo, Rigify, Unity), catene di lunghezza diversa accoppiate in
   proporzione, assi del corpo allineati, direzioni di riposo degli arti
@@ -244,9 +247,41 @@ animator.trigger("jump");
   lo rilegge, ricompila e ricollega le entità ripartendo dagli stati con lo
   stesso nome; i parametri restano. Anche un glTF reimportato ricompila i
   grafi che lo usano.
-- **Scene e hot-restart.** `Animator`, `LookAt` e `TwoBoneIk` sono
+- **Scene e hot-restart.** `Animator`, `LookAt`, `TwoBoneIk` e `FootIk` sono
   `Reflect`: stanno nelle scene, nell'inspector e negli snapshot
   dell'hot-restart. Lo stato interno (`AnimatorRuntime`) si ricostruisce.
+
+### Piedi sul suolo
+
+Le clip sono fatte su un pavimento piano: il piano dell'origine del modello
+(il genitore dell'osso radice). `FootIk` misura, sotto ogni piede animato,
+quanto il suolo vero sta sopra o sotto quel piano, con un raggio verticale
+della fisica che parte `ray_above` sopra il piede e scende fino a
+`ray_below` sotto il piano. Poi:
+
+- il piede si sposta di quel dislivello e tiene la sua altezza dal suolo:
+  un piede alzato nel passo resta alzato, quindi non serve sapere quando un
+  piede è in appoggio, e su un piano non cambia niente;
+- il bacino scende del dislivello del piede più basso, fino a
+  `max_pelvis_drop`, e non sale mai (sui gradini in salita lo alza già il
+  character controller); un piede non sale più di `max_foot_raise`;
+- coscia e ginocchio si risolvono con l'IK a due ossa, con il ginocchio dalla
+  parte dove la posa lo piega già (o verso `forward` a gamba tesa);
+- il piede si gira verso la normale del suolo, entro `max_foot_angle`;
+- dislivelli, normali e peso si smorzano in `smoothing` secondi; in aria
+  (il primo `CharacterState` dall'entità in su non è `grounded`) il peso va
+  a zero.
+
+I raggi ignorano l'entità animata, i suoi antenati (la capsula) e i sensori;
+`ground_layers` limita il suolo a certi layer. Le ossa di default sono quelle
+del manichino (`pelvis`, `thigh_l`/`calf_l`/`foot_l`, `_r`); `FootIk::mixamo()`
+ha quelle di Mixamo. Il sistema gira dopo il root motion e prima di
+`TwoBoneIk`, così le mani partono dalla posa con i piedi già appoggiati. È
+nel crate solo con la feature `physics` (attiva di default).
+
+```rust
+commands.spawn((Animator::new("characters/mannequin/player.oxanim"), FootIk { max_pelvis_drop: 0.3, ..default() }, /* capsula, controller */));
+```
 
 ### Ordine nel frame e thread
 
@@ -260,6 +295,7 @@ In `PostUpdate`:
 | `AnimationSystems` di Bevy | campionamento e miscela | parallelo per osso |
 | `AnimationControlSystems::Post` (prima della propagazione) | root motion tolto dalle ossa | `par_iter_mut` |
 | | root motion applicato | principale (scrive controller e transform) |
+| | piedi sul suolo (raycast compresi) | `par_iter_mut` |
 | | IK e look-at | `par_iter_mut` (ogni scheletro è di una sola entità) |
 | | eventi | principale |
 
@@ -379,6 +415,9 @@ Dal vivo nell'editor (porta di controllo propria):
 | Gameplay Demo in Play con `oxide.input.inject` | il manichino corre: `speed` 6, `rate` 1,21, clip sprint, eventi `footstep` che fanno suonare i passi (`docs/animation/demo-giocatore-corsa.png`) |
 | Pannello Animation con il giocatore selezionato | grafo, stato, parametri modificabili, layer con lo stato corrente evidenziato e le clip con peso e tempo (`docs/animation/editor-pannello-animation.png`) |
 | Editor delle animazioni su `player.oxanim` | anteprima resa dal gioco (allora 640×400 in JPEG), clip, parametri dal vivo (speed 3 → blend walk/jog), layer, stati e transizioni (`docs/animation/editor-state-machine.png`) |
+| Gameplay Demo in Play, giocatore fermo sulla rampa da 15° (`FootIk` spento e acceso con `world.mutate_components`) | spento il piede a monte entra nella rampa; acceso tutti e due i piedi appoggiati, ginocchio a monte piegato, bacino più basso (`docs/animation/piedi-rampa.png`) |
+| Stesso, sul bordo del gradino da 25 cm con un piede fuori | spento il piede fuori resta sospeso; acceso arriva al pavimento, il bacino scende e il ginocchio sul gradino si piega (`docs/animation/piedi-gradino.png`) |
+| Corsa su per la rampa con `oxide.input.inject` | piedi che seguono il pendio, niente tremolii né gambe girate |
 
 Trovato e corretto dal vivo: la texture dell'anteprima non aveva
 `COPY_SRC`, e la validazione di wgpu chiudeva il gioco alla prima immagine.
@@ -392,8 +431,6 @@ Machine" su un glTF.
 
 - Sincronizzazione fra layer e gruppi di sincronia espliciti (oggi la fase è
   condivisa solo dentro un blend space).
-- IK dei piedi sul terreno con i raycast della fisica (il solver c'è; manca
-  il sistema che sceglie i bersagli).
 - Curve di animazione (valori float sulle clip) e morph target.
 - Compressione delle clip: oggi le curve sono quelle del glTF (o ricampionate
   a 30 Hz per retarget e additive).

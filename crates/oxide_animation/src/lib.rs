@@ -12,7 +12,7 @@
 //! - root motion (dall'osso radice al character controller di
 //!   `oxide_physics`, o al `Transform`);
 //! - eventi sulle clip (passi, colpi) come messaggi e observer, con suono;
-//! - IK a due ossa e look-at;
+//! - IK a due ossa, look-at e piedi sul suolo della fisica;
 //! - retarget fra scheletri umanoidi;
 //! - anteprima dell'Asset Editor e metodi BRP `oxide.animation.*`.
 //!
@@ -26,6 +26,8 @@ pub mod bone_view;
 pub mod brp;
 pub mod compile;
 pub mod curves;
+#[cfg(feature = "physics")]
+pub mod foot_ik;
 pub mod ik;
 pub mod library;
 pub mod machine;
@@ -43,17 +45,21 @@ pub use animator::{AnimNotify, AnimParam, AnimValue, Animator, AnimatorRuntime, 
 pub use asset::{AnimGraphAsset, AnimGraphLoader};
 pub use brp::register_methods;
 pub use ik::{IkChain, LookAt, TwoBoneIk};
+#[cfg(feature = "physics")]
+pub use foot_ik::{FootIk, FootIkLeg};
 pub use library::AnimGraphLibrary;
 pub use oxide_protocol::animation::{AnimGraphDef, ParamValue};
 pub use preview::{AnimPreview, AnimPreviewCamera, PREVIEW_LAYER};
 
 pub mod prelude {
     pub use crate::{AnimNotify, Animator, IkChain, LookAt, RootMotionMode, TwoBoneIk};
+    #[cfg(feature = "physics")]
+    pub use crate::{FootIk, FootIkLeg};
 }
 
 /// Tipi da conservare negli hot-restart (oltre a quelli delle scene).
 pub fn persistent_type_paths() -> Vec<&'static str> {
-    vec![oxide_protocol::animation::ANIMATOR, "oxide_animation::ik::LookAt", "oxide_animation::ik::TwoBoneIk"]
+    vec![oxide_protocol::animation::ANIMATOR, "oxide_animation::ik::LookAt", "oxide_animation::ik::TwoBoneIk", "oxide_animation::foot_ik::FootIk"]
 }
 
 /// I sistemi dell'animazione, in `PostUpdate`.
@@ -113,6 +119,11 @@ impl Plugin for OxideAnimationPlugin {
                         .in_set(AnimationControlSystems::Post),
                 ),
             );
+        #[cfg(feature = "physics")]
+        app.register_type::<foot_ik::FootIk>().register_type::<foot_ik::FootIkLeg>().add_systems(
+            PostUpdate,
+            foot_ik::solve_foot_ik.after(animator::apply_root_motion).before(ik::solve_ik).in_set(AnimationControlSystems::Post),
+        );
         if app.is_plugin_added::<bevy::render::RenderPlugin>() {
             preview::plugin(app);
             bone_view::plugin(app);
