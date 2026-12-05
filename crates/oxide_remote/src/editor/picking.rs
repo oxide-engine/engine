@@ -10,7 +10,6 @@ use bevy::window::PrimaryWindow;
 pub struct Picker<'w, 's> {
     ray_cast: MeshRayCast<'w, 's>,
     camera: Query<'w, 's, (&'static Camera, &'static GlobalTransform), With<EditorCamera>>,
-    window: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
     editor_only: Query<'w, 's, (), With<EditorOnly>>,
     parents: Query<'w, 's, &'static ChildOf>,
     parts: Query<'w, 's, &'static AssetPart>,
