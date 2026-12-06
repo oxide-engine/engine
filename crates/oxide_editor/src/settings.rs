@@ -96,6 +96,9 @@ pub struct Settings {
     pub camera_speed: f32,
     /// Come si disegna il viewport: antialiasing, qualità e risoluzione.
     pub view_quality: ViewQuality,
+    /// Le schede di un riquadro vanno a capo su più righe invece di
+    /// restringersi sulla stessa riga.
+    pub wrap_tabs: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -122,6 +125,7 @@ impl Settings {
         self.show_splash = default.show_splash;
         self.game_build = default.game_build;
         self.game_tracy = default.game_tracy;
+        self.wrap_tabs = default.wrap_tabs;
     }
 }
 
@@ -146,6 +150,7 @@ impl Default for Settings {
             game_tracy: false,
             camera_speed: CameraSpeed::DEFAULT,
             view_quality: ViewQuality::default(),
+            wrap_tabs: false,
         }
     }
 }
