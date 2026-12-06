@@ -35,6 +35,10 @@ pub struct EditorWindow {
     area: Entity<DockArea>,
     main: bool,
     open_menu: Option<usize>,
+    /// Lo scorrimento della barra dei documenti e il documento che ha portato
+    /// in vista l'ultima volta (`None` = la scena).
+    document_scroll: gpui::ScrollHandle,
+    document_shown: std::cell::Cell<Option<Option<DocumentId>>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -107,6 +111,8 @@ impl EditorWindow {
             area,
             main,
             open_menu: None,
+            document_scroll: gpui::ScrollHandle::new(),
+            document_shown: std::cell::Cell::new(None),
             _subscriptions: subscriptions,
         }
     }
@@ -379,8 +385,9 @@ impl EditorWindow {
                             .flex()
                             .items_end()
                             .h(px(titlebar::ROW_HEIGHT))
-                            .child(self.render_document_bar(scene, cx))
-                            .child(titlebar::drag_area("header-drag-bottom")),
+                            .child(self.render_document_bar(scene, f32::from(window.viewport_size().width), cx))
+                            // Resta sempre un tratto da cui trascinare la finestra.
+                            .child(titlebar::drag_area("header-drag-bottom").min_w(px(DOCUMENT_BAR_DRAG))),
                     ),
             )
     }
@@ -419,8 +426,10 @@ impl EditorWindow {
 
     /// La barra dei documenti, come in Unreal: la scena e gli editor aperti.
     /// Le schede si riordinano trascinandole; una scheda del dock rilasciata
-    /// qui diventa un documento.
-    fn render_document_bar(&self, scene: String, cx: &mut Context<Self>) -> impl IntoElement {
+    /// qui diventa un documento. Con molti documenti le schede si restringono
+    /// (titolo con "…", intero nel tooltip); se non basta la barra scorre con
+    /// la rotellina.
+    fn render_document_bar(&self, scene: String, window_width: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let workspace = Workspace::global(cx);
         let active = workspace.read(cx).active_document();
         let docs: Vec<(DocumentId, SharedString, DocumentIcon)> = workspace
@@ -433,12 +442,29 @@ impl EditorWindow {
                 (doc.id, title, document_icon(&doc.kind))
             })
             .collect();
+        // Tutte le schede larghe uguali, quanto basta perché stiano nella
+        // finestra, fra un minimo (icona, un filo di titolo, X) e un massimo.
+        let count = docs.len() + 1;
+        let available = window_width - titlebar::LOGO_WIDTH - DOCUMENT_BAR_DRAG - count as f32;
+        let tab_width = ((available - DOCUMENT_TAB_ACTIVE_EXTRA) / count as f32).clamp(DOCUMENT_TAB_MIN, DOCUMENT_TAB_MAX);
+        let width_of = |is_active: bool| if is_active { (tab_width + DOCUMENT_TAB_ACTIVE_EXTRA).min(DOCUMENT_TAB_MAX) } else { tab_width };
+        // Se anche così non stanno, la barra scorre: la scheda attiva si porta
+        // in vista quando cambia.
+        let active_index = active.and_then(|active| docs.iter().position(|(id, _, _)| *id == active)).map_or(0, |i| i + 1);
+        if self.document_shown.get() != Some(active) {
+            self.document_shown.set(Some(active));
+            self.document_scroll.scroll_to_item(active_index);
+        }
         let mut bar = div()
             .id("document-bar")
+            .track_scroll(&self.document_scroll)
             .flex()
             .items_end()
             .gap_px()
             .h_full()
+            .flex_shrink(1.)
+            .min_w(px(0.))
+            .overflow_x_scroll()
             .drag_over::<DragPanel>(|style, _, _, _| style.bg(ui::with_alpha(ui::ACCENT, 0.25)))
             .on_drop::<DragPanel>(|drag, _, cx| {
                 // Una scheda del dock (Output Log, Content Browser…) diventa un documento.
@@ -458,6 +484,7 @@ impl EditorWindow {
                 scene.into(),
                 active.is_none(),
                 crate::icons::SCENE_COLOR,
+                width_of(active.is_none()),
             )
             .on_click(|_, _, cx| Workspace::global(cx).update(cx, |this, cx| this.focus_document(None, cx)))
             .on_drop::<DocumentDrag>(|drag, _, cx| {
@@ -469,6 +496,7 @@ impl EditorWindow {
         for (id, title, icon) in docs {
             let close = div()
                 .id(("document-close", id as usize))
+                .flex_none()
                 .px_1()
                 .rounded(px(3.))
                 .text_xs()
@@ -482,6 +510,7 @@ impl EditorWindow {
                 });
             let detach = div()
                 .id(("document-detach", id as usize))
+                .flex_none()
                 .px_1()
                 .rounded(px(3.))
                 .text_xs()
@@ -495,9 +524,12 @@ impl EditorWindow {
                     cx.defer(move |cx| Workspace::detach_document(&workspace, id, None, cx));
                 });
             let preview_title = title.clone();
+            let is_active = active == Some(id);
             bar = bar.child(
-                document_tab(("document-tab", id as usize), icon.0, title, active == Some(id), icon.1)
-                    .child(detach)
+                document_tab(("document-tab", id as usize), icon.0, title, is_active, icon.1, width_of(is_active))
+                    // Staccare in una finestra solo dalla scheda attiva: sulle
+                    // altre lo spazio resta al titolo.
+                    .when(is_active, |tab| tab.child(detach))
                     .child(close)
                     .on_click(move |_, _, cx| Workspace::global(cx).update(cx, |this, cx| this.focus_document(Some(id), cx)))
                     .on_drag(DocumentDrag { id, title: preview_title }, |drag, _, _, cx| cx.new(|_| drag.clone()))
@@ -848,18 +880,36 @@ fn document_icon(kind: &DocumentKind) -> DocumentIcon {
     }
 }
 
+/// Lo spazio a destra delle schede dei documenti da cui si trascina la finestra.
+const DOCUMENT_BAR_DRAG: f32 = 40.;
+/// La scheda di un documento più stretta: icona, un filo di titolo e la X.
+const DOCUMENT_TAB_MIN: f32 = 96.;
+/// In più per la scheda attiva: il pulsante per staccarla e un po' di titolo.
+const DOCUMENT_TAB_ACTIVE_EXTRA: f32 = 56.;
+const DOCUMENT_TAB_MAX: f32 = 260.;
+
 /// Una scheda della barra dei documenti; quella attiva ha il bordo in alto
-/// del colore del documento.
-fn document_tab(id: impl Into<gpui::ElementId>, icon: AnyElement, title: SharedString, active: bool, color: u32) -> gpui::Stateful<gpui::Div> {
+/// del colore del documento. È larga `width`: il titolo si accorcia con "…" e
+/// intero sta nel tooltip.
+fn document_tab(
+    id: impl Into<gpui::ElementId>,
+    icon: AnyElement,
+    title: SharedString,
+    active: bool,
+    color: u32,
+    width: f32,
+) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
         .flex()
+        .flex_none()
+        .w(px(width))
         .items_center()
         .gap_2()
         .h(px(titlebar::ROW_HEIGHT - 2.))
         .mt(px(2.))
         .px_3()
-        .min_w(px(120.))
+        .tooltip(ui::tooltip(title.clone()))
         .rounded_t(px(4.))
         .cursor_pointer()
         .bg(rgb(if active { ui::PANEL_BG } else { 0x1c1c1c }))
@@ -868,8 +918,8 @@ fn document_tab(id: impl Into<gpui::ElementId>, icon: AnyElement, title: SharedS
         .text_sm()
         .text_color(rgb(if active { ui::TEXT } else { ui::TEXT_DIM }))
         .hover(|this| this.text_color(rgb(ui::TEXT)))
-        .child(icon)
-        .child(title)
+        .child(div().flex_none().child(icon))
+        .child(div().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(title))
 }
 
 /// `ctrl-shift-d` → `Ctrl+Shift+D`, come si scrive nei menu di Windows.

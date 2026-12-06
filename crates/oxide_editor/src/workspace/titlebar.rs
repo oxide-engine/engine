@@ -11,6 +11,8 @@ use gpui::{Div, Stateful, Window, WindowControlArea, div, prelude::*, px, rgb};
 
 /// Altezza di una riga della testata.
 pub const ROW_HEIGHT: f32 = 30.;
+/// La larghezza del logo a sinistra delle due righe della testata.
+pub const LOGO_WIDTH: f32 = 56.;
 const BUTTON_WIDTH: f32 = 46.;
 /// I glifi di Windows 11 per i pulsanti della finestra.
 const ICON_FONT: &str = "Segoe Fluent Icons";
@@ -106,7 +108,7 @@ pub fn logo() -> impl IntoElement {
         })
         .clone();
     div()
-        .w(px(56.))
+        .w(px(LOGO_WIDTH))
         .h(px(ROW_HEIGHT * 2.))
         .flex_shrink_0()
         .flex()
