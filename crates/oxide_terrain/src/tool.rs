@@ -480,6 +480,13 @@ fn preview(
 mod fill_tests {
     use super::*;
 
+    /// Il sistema dell'anteprima non chiede due volte la stessa risorsa (B0002 all'avvio).
+    #[test]
+    fn the_preview_system_has_no_access_conflicts() {
+        let mut system = IntoSystem::into_system(preview);
+        system.initialize(&mut World::new());
+    }
+
     #[test]
     fn the_fill_says_the_strength_without_hiding_the_lines() {
         assert!((fill_alpha(0.0, 0.5, 0.0) - FILL_ALPHA.0).abs() < 1e-6);
