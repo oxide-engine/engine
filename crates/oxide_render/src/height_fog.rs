@@ -114,7 +114,7 @@ fn extract_height_fog(
 }
 
 #[derive(Resource)]
-struct HeightFogShader {
+pub(crate) struct HeightFogShader {
     mesh_view_layouts: MeshPipelineViewLayouts,
     /// Il gruppo 1, senza e con MSAA.
     layouts: [BindGroupLayoutDescriptor; 2],
@@ -123,7 +123,7 @@ struct HeightFogShader {
 }
 
 #[derive(Resource, Default)]
-struct HeightFogPipelines(HashMap<(MeshPipelineViewLayoutKey, TextureFormat), CachedRenderPipelineId>);
+pub(crate) struct HeightFogPipelines(HashMap<(MeshPipelineViewLayoutKey, TextureFormat), CachedRenderPipelineId>);
 
 fn init_height_fog(
     mut commands: Commands,
@@ -152,7 +152,7 @@ fn init_height_fog(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn height_fog(
+pub(crate) fn height_fog(
     view: ViewQuery<(&ViewTarget, &ViewDepthStencilTexture, &ExtractedView, &MeshViewBindGroup, &Msaa, &ViewHeightFog)>,
     shader: Option<Res<HeightFogShader>>,
     mut pipelines: ResMut<HeightFogPipelines>,
