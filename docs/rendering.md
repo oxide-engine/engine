@@ -132,7 +132,7 @@ commands.entity(preview_camera).insert(ViewStyle::Unlit);
 **Pannello Render Settings** (scheda accanto a Details):
 - in alto si sceglie dove: *Scene* (l'entità "Render Settings" senza camera, per tutte le camere) o una camera del gioco (● = ha impostazioni sue);
 - *+ Create Scene Settings* / *+ Override on This Camera* creano il componente;
-- il corpo è l'inspector del componente `RenderSettings`: stesso editor di campi del Details, con annulla, salvato con la scena;
+- il corpo è l'inspector del componente `RenderSettings`: stesso editor di campi del Details, con annulla, salvato con la scena. I gruppi (Bloom, Height Fog, Depth Of Field…) sono categorie che si aprono e chiudono come in Unreal: nei componenti con almeno sei gruppi partono chiuse, e un punto blu accanto al nome dice che il gruppo è acceso (`enabled`). Con una ricerca le categorie si aprono da sole (`docs/rendering/editor-categorie.png`);
 - in fondo: *+ Fog Volume*, *+ Reflection Probe*, *+ Decal*, e l'elenco delle probe con *Bake*.
 
 **Pannello Lights**: tutte le luci (tipo, intensità in lux o lumen, colore, ombre, quale fa da sole del cielo); cliccando una luce la si seleziona e se ne modificano qui sotto `DirectionalLight`/`PointLight`/`SpotLight` e le cascate. *+ Directional*, *+ Point*, *+ Spot* le aggiungono.

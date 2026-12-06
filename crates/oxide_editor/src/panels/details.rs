@@ -84,7 +84,14 @@ pub struct DetailsPanel {
     anim_graph: Option<animator::LoadedGraph>,
     /// La ricerca rapida: filtra componenti e righe per nome.
     search: Option<(Entity<InputState>, Subscription)>,
+    /// C'è una ricerca: i gruppi chiusi si aprono per mostrare le righe trovate.
+    searching: bool,
+    /// Il componente disegnato ha tanti gruppi (Render Settings): partono chiusi.
+    fold_top_groups: bool,
 }
+
+/// Da quanti gruppi in su un componente li mostra chiusi, come le categorie di Unreal.
+const FOLD_GROUPS_FROM: usize = 6;
 
 /// Un campo numerico trascinato a destra o a sinistra, come in Unreal: il
 /// valore cambia dal vivo e al rilascio diventa una sola voce di annulla.
@@ -133,6 +140,8 @@ impl DetailsPanel {
             scroll: ScrollHandle::new(),
             anim_graph: None,
             search: None,
+            searching: false,
+            fold_top_groups: false,
         }
     }
 
@@ -524,7 +533,22 @@ impl DetailsPanel {
             FieldKind::Group(children) => {
                 let mut column = div().flex().flex_col();
                 if !label.is_empty() {
-                    column = column.child(row_label(&label, depth));
+                    // Ogni gruppo con un nome si chiude e si apre; `collapsed`
+                    // contiene quelli invertiti a mano rispetto al default.
+                    let fold_key = format!("{component}{}", field.path);
+                    let default_folded = depth == 0 && self.fold_top_groups;
+                    let folded = !self.searching && default_folded != self.collapsed.contains(&fold_key);
+                    let enabled = children.iter().any(|c| c.label == "enabled" && c.kind == FieldKind::Bool(true));
+                    let toggle = cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                        if !this.collapsed.remove(&fold_key) {
+                            this.collapsed.insert(fold_key.clone());
+                        }
+                        cx.notify();
+                    });
+                    column = column.child(group_header(SharedString::from(key("fold")), &label, depth, folded, enabled, toggle));
+                    if folded {
+                        return column.into_any_element();
+                    }
                 }
                 // Un gruppo senza etichetta (newtype) non aggiunge un livello.
                 let child_depth = if label.is_empty() { depth } else { depth + 1 };
@@ -726,6 +750,43 @@ fn format_angle(degrees: f64) -> String {
     number_box::format_with(degrees, 2)
 }
 
+/// L'intestazione di un gruppo: triangolo, nome e, se il gruppo ha un
+/// `enabled` acceso, un punto colorato (si vede anche da chiuso).
+fn group_header(
+    id: SharedString,
+    label: &str,
+    depth: usize,
+    folded: bool,
+    enabled: bool,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> impl IntoElement {
+    let name = div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .child(div().flex_shrink_0().text_size(px(9.)).text_color(rgb(ui::TEXT_DIM)).child(if folded { "▶" } else { "▼" }))
+        .child(ui::pretty_name(label))
+        .when(enabled, |this| {
+            this.child(
+                div()
+                    .id(SharedString::from(format!("{id}-on")))
+                    .size(px(6.))
+                    .rounded_full()
+                    .bg(rgb(ui::ACCENT))
+                    .flex_shrink_0()
+                    .tooltip(ui::tooltip(tr("Enabled"))),
+            )
+        });
+    div()
+        .id(id)
+        .flex()
+        .w_full()
+        .cursor_pointer()
+        .hover(|this| this.bg(rgb(ui::ROW_HOVER)))
+        .child(ui::property_label(name, depth))
+        .on_click(on_click)
+}
+
 fn row_label(label: &str, depth: usize) -> impl IntoElement {
     ui::property_label(ui::pretty_name(label), depth)
 }
@@ -757,6 +818,7 @@ impl Render for DetailsPanel {
         }
         let search = self.search_input(window, cx);
         let query = search.read(cx).value().trim().to_lowercase();
+        self.searching = !query.is_empty();
         let session = Session::global(cx);
         self.refresh_pinned(cx);
         let (selected, details, schema, name, selection_count) = {
@@ -1035,6 +1097,12 @@ impl DetailsPanel {
             if derived {
                 field = read_only(field);
             }
+            self.fold_top_groups = match &field.kind {
+                FieldKind::Group(children) => {
+                    children.iter().filter(|c| !c.label.is_empty() && matches!(c.kind, FieldKind::Group(_))).count() >= FOLD_GROUPS_FROM
+                }
+                _ => false,
+            };
             section = section.child(self.render_field(entity, component, &field, 0, window, cx));
         }
         Some(section.into_any_element())
