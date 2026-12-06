@@ -1,20 +1,36 @@
-//! Miniature del Content Browser.
+//! Miniature del Content Browser (e di picker e tooltip).
 //!
 //! Le texture (PNG, JPEG, HDR) diventano PNG da 128 px in
 //! `.oxide/thumbnails/<hash>.png`, generate da un piccolo pool di thread di
 //! lavoro. Il nome è l'hash del contenuto della sorgente: una sorgente
 //! modificata ha una miniatura nuova, e quella vecchia non viene mai letta
-//! per sbaglio dalla cache delle immagini di GPUI. Gli altri tipi (glTF,
-//! buffer) hanno un'icona per tipo disegnata dal pannello: niente da generare.
+//! per sbaglio dalla cache delle immagini di GPUI.
+//!
+//! Materiali, istanze, effetti e glTF li disegna il gioco
+//! (`oxide.thumbnail.render`): si accodano qui e una richiesta a intervalli
+//! (vedi `ProjectState`) li manda al gioco e raccoglie quelli finiti. Il loro
+//! nome è l'hash dell'asset, delle sue impostazioni d'import e di tutto ciò
+//! da cui dipende (texture, funzioni, il materiale padre): cambia uno di
+//! questi e la miniatura si rifà. Gli effetti hanno anche i fotogrammi di
+//! un'animazione di due secondi (vedi [`Thumbnails::frames`]). Gli altri tipi
+//! hanno un'icona per tipo disegnata dal pannello: niente da generare.
 
-use oxide_project::{AssetKind, AssetRecord};
-use std::collections::{HashMap, HashSet};
+use oxide_project::{AssetDatabase, AssetKind, AssetRecord};
+use oxide_protocol::thumbnail::{ThumbnailDone, ThumbnailJob, ThumbnailKind, frame_file, frames_dir};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
 /// Lato massimo delle miniature, in pixel.
 pub const SIZE: u32 = 128;
+/// Fotogrammi dell'animazione degli effetti, e a che velocità girano.
+pub const EFFECT_FRAMES: u32 = 24;
+pub const EFFECT_FPS: f32 = 12.0;
+/// Cambia quando lo studio del gioco cambia aspetto: le miniature si rifanno.
+const STUDIO_VERSION: u32 = 1;
+/// Lavori mandati al gioco insieme, al massimo.
+const IN_FLIGHT: usize = 8;
 
 struct Job {
     key: String,
@@ -29,6 +45,11 @@ pub struct Thumbnails {
     failed: HashSet<String>,
     jobs: Sender<Job>,
     done: Receiver<(String, Result<PathBuf, String>)>,
+    /// Lavori per il gioco: in coda e già mandati.
+    remote_queue: VecDeque<ThumbnailJob>,
+    remote_sent: Vec<ThumbnailJob>,
+    /// Fotogrammi degli effetti, per chiave.
+    frames: HashMap<String, Vec<PathBuf>>,
     /// Miniature generate in questa sessione (le altre erano in cache).
     pub generated: usize,
 }
@@ -66,6 +87,9 @@ impl Thumbnails {
             failed: HashSet::new(),
             jobs,
             done,
+            remote_queue: VecDeque::new(),
+            remote_sent: Vec::new(),
+            frames: HashMap::new(),
             generated: 0,
         }
     }
@@ -76,19 +100,22 @@ impl Thumbnails {
         self.ready.clear();
         self.pending.clear();
         self.failed.clear();
+        self.remote_queue.clear();
+        self.remote_sent.clear();
+        self.frames.clear();
     }
 
     /// `true` se il tipo ha una miniatura vera (non un'icona).
     pub fn supports(kind: AssetKind) -> bool {
-        matches!(kind, AssetKind::Texture | AssetKind::HdrTexture)
+        matches!(kind, AssetKind::Texture | AssetKind::HdrTexture) || rendered(kind).is_some()
     }
 
     /// La miniatura se è pronta; altrimenti la mette in coda e restituisce `None`.
-    pub fn request(&mut self, record: &AssetRecord, content: &Path) -> Option<PathBuf> {
+    pub fn request(&mut self, record: &AssetRecord, content: &Path, db: &AssetDatabase) -> Option<PathBuf> {
         if !Self::supports(record.kind) {
             return None;
         }
-        let key = record.hash.get(..32).unwrap_or(&record.hash).to_owned();
+        let key = key(record, db);
         if let Some(path) = self.ready.get(&key) {
             return Some(path.clone());
         }
@@ -103,8 +130,69 @@ impl Thumbnails {
             return None;
         }
         self.pending.insert(key.clone());
-        let _ = self.jobs.send(Job { key, source: content.join(&record.path), out });
+        match rendered(record.kind) {
+            Some(kind) => self.remote_queue.push_back(ThumbnailJob {
+                key,
+                kind,
+                path: record.path.clone(),
+                out: out.to_string_lossy().into_owned(),
+                size: SIZE,
+                frames: if kind == ThumbnailKind::Effect { EFFECT_FRAMES } else { 0 },
+            }),
+            None => {
+                let _ = self.jobs.send(Job { key, source: content.join(&record.path), out });
+            }
+        }
         None
+    }
+
+    /// I fotogrammi dell'animazione di una miniatura pronta (gli effetti).
+    pub fn frames(&mut self, thumbnail: &Path) -> Option<Vec<PathBuf>> {
+        let key = thumbnail.file_stem()?.to_string_lossy().into_owned();
+        if let Some(frames) = self.frames.get(&key) {
+            return (!frames.is_empty()).then(|| frames.clone());
+        }
+        let dir = frames_dir(thumbnail);
+        let frames: Vec<PathBuf> = (0..EFFECT_FRAMES).map(|index| frame_file(&dir, index)).take_while(|file| file.is_file()).collect();
+        self.frames.insert(key, frames.clone());
+        (!frames.is_empty()).then_some(frames)
+    }
+
+    /// I lavori da mandare al gioco: quelli già mandati (il gioco ignora
+    /// quelli che conosce, e un gioco riavviato li riprende) più i nuovi.
+    pub fn remote_jobs(&mut self) -> Vec<ThumbnailJob> {
+        while self.remote_sent.len() < IN_FLIGHT {
+            let Some(job) = self.remote_queue.pop_front() else { break };
+            self.remote_sent.push(job);
+        }
+        self.remote_sent.clone()
+    }
+
+    pub fn has_remote_work(&self) -> bool {
+        !self.remote_queue.is_empty() || !self.remote_sent.is_empty()
+    }
+
+    /// I lavori finiti dal gioco; `true` se ce n'è almeno uno.
+    pub fn remote_done(&mut self, finished: Vec<ThumbnailDone>) -> bool {
+        let mut any = false;
+        for done in finished {
+            let Some(at) = self.remote_sent.iter().position(|job| job.key == done.key) else { continue };
+            let job = self.remote_sent.remove(at);
+            self.pending.remove(&job.key);
+            let out = PathBuf::from(&job.out);
+            match done.error {
+                None if out.is_file() => {
+                    self.ready.insert(job.key, out);
+                    self.generated += 1;
+                }
+                error => {
+                    eprintln!("thumbnail of {} not made: {}", job.path, error.unwrap_or_else(|| "no file".into()));
+                    self.failed.insert(job.key);
+                }
+            }
+            any = true;
+        }
+        any
     }
 
     /// Raccoglie le miniature finite; `true` se ce n'è almeno una nuova.
@@ -132,6 +220,60 @@ impl Thumbnails {
     }
 }
 
+/// Lo studio del gioco che disegna la miniatura di un tipo.
+fn rendered(kind: AssetKind) -> Option<ThumbnailKind> {
+    match kind {
+        AssetKind::Material | AssetKind::MaterialInstance => Some(ThumbnailKind::Material),
+        AssetKind::Effect => Some(ThumbnailKind::Effect),
+        AssetKind::Gltf => Some(ThumbnailKind::Model),
+        _ => None,
+    }
+}
+
+/// Il nome della miniatura. Le texture: l'hash della sorgente. Le altre:
+/// l'hash dell'asset, delle sue impostazioni e di tutto ciò che usa.
+fn key(record: &AssetRecord, db: &AssetDatabase) -> String {
+    let Some(kind) = rendered(record.kind) else {
+        return record.hash.get(..32).unwrap_or(&record.hash).to_owned();
+    };
+    let mut hash = Fnv::default();
+    hash.write(&STUDIO_VERSION.to_le_bytes());
+    hash.write(format!("{kind:?}|{}|{:?}|{:?}", record.hash, record.gltf, record.texture).as_bytes());
+    for guid in db.closure([record.guid]) {
+        if guid == record.guid {
+            continue;
+        }
+        if let Some(dependency) = db.get(guid) {
+            hash.write(format!("|{}|{:?}", dependency.hash, dependency.texture).as_bytes());
+        }
+    }
+    let prefix = match kind {
+        ThumbnailKind::Material => "mat",
+        ThumbnailKind::Effect => "fx",
+        ThumbnailKind::Model => "mdl",
+    };
+    format!("{prefix}-{:016x}", hash.0)
+}
+
+/// FNV-1a a 64 bit: stabile fra le versioni del compilatore (la miniatura in
+/// cache resta valida).
+struct Fnv(u64);
+
+impl Default for Fnv {
+    fn default() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+}
+
+impl Fnv {
+    fn write(&mut self, bytes: &[u8]) {
+        for byte in bytes {
+            self.0 ^= u64::from(*byte);
+            self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+}
+
 /// Decodifica, riduce e scrive la miniatura (prima su un file temporaneo).
 fn make(source: &Path, out: &Path) -> anyhow::Result<()> {
     if out.is_file() {
@@ -151,6 +293,65 @@ fn make(source: &Path, out: &Path) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oxide_project::AssetGuid;
+
+    fn record(path: &str, kind: AssetKind, hash: &str, dependencies: Vec<AssetGuid>) -> AssetRecord {
+        AssetRecord {
+            guid: AssetGuid::new(),
+            path: path.into(),
+            kind,
+            size: 1,
+            modified: 0,
+            hash: hash.into(),
+            dependencies,
+            missing: Vec::new(),
+            texture: None,
+            gltf: None,
+            animations: Vec::new(),
+            joints: 0,
+        }
+    }
+
+    #[test]
+    fn a_changed_texture_remakes_the_material_thumbnail() {
+        let mut db = AssetDatabase::empty();
+        let texture = record("t.png", AssetKind::Texture, "aaaa", Vec::new());
+        let material = record("m.oxmat", AssetKind::Material, "bbbb", vec![texture.guid]);
+        let instance = record("i.oxmatinst", AssetKind::MaterialInstance, "cccc", vec![material.guid]);
+        for record in [&texture, &material, &instance] {
+            db.assets.insert(record.guid, record.clone());
+        }
+        let (before, before_instance) = (key(&material, &db), key(&instance, &db));
+        assert!(before.starts_with("mat-") && before != before_instance);
+        db.assets.get_mut(&texture.guid).unwrap().hash = "dddd".into();
+        // Anche l'istanza, che usa la texture attraverso il padre.
+        assert_ne!(key(&material, &db), before);
+        assert_ne!(key(&instance, &db), before_instance);
+        // Le texture restano col nome di prima: l'hash della sorgente.
+        assert_eq!(key(&texture, &db), "aaaa");
+    }
+
+    #[test]
+    fn rendered_kinds_go_to_the_game() {
+        let dir = std::env::temp_dir().join(format!("oxide-thumbnails-remote-{}", std::process::id()));
+        let mut thumbnails = Thumbnails::new();
+        thumbnails.set_dir(dir.clone());
+        let mut db = AssetDatabase::empty();
+        let effect = record("fx/fire.oxfx", AssetKind::Effect, "eeee", Vec::new());
+        db.assets.insert(effect.guid, effect.clone());
+        assert_eq!(thumbnails.request(&effect, &dir, &db), None);
+        let jobs = thumbnails.remote_jobs();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!((jobs[0].kind, jobs[0].frames), (ThumbnailKind::Effect, EFFECT_FRAMES));
+        // Chiesta di nuovo, non si accoda due volte; rimandata finché non finisce.
+        thumbnails.request(&effect, &dir, &db);
+        assert_eq!(thumbnails.remote_jobs().len(), 1);
+        // Il gioco dice "fatto" ma il file non c'è: fallita, non si richiede.
+        assert!(thumbnails.remote_done(vec![ThumbnailDone { key: jobs[0].key.clone(), error: None }]));
+        assert!(!thumbnails.has_remote_work());
+        assert_eq!(thumbnails.request(&effect, &dir, &db), None);
+        assert!(!thumbnails.has_remote_work());
+    }
 
     #[test]
     fn makes_a_small_png() {

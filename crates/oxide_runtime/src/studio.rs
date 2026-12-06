@@ -1,0 +1,238 @@
+//! Pezzi comuni degli studi fuori scena (miniature e visualizzatore dei
+//! modelli): un glTF su un render layer suo, il suo ingombro, le luci.
+//!
+//! Gli studi stanno lontano dalla scena (sotto il livello) e su render layer
+//! che vedono solo le loro camere: luci, ombre e GI del livello non li
+//! toccano, e loro non toccano il livello.
+
+use bevy::camera::primitives::Aabb;
+use bevy::camera::visibility::RenderLayers;
+use bevy::ecs::system::SystemParam;
+use bevy::gltf::GltfAssetLabel;
+use bevy::prelude::*;
+use bevy::world_serialization::{WorldAsset, WorldAssetRoot, WorldInstanceReady};
+use oxide_remote::EditorOnly;
+use oxide_render::facet::{FacetAsset, FacetMesh3d};
+use oxide_render::settings::RenderInternal;
+
+/// La radice di un glTF in uno studio: i suoi nodi vanno sul layer dato.
+#[derive(Component)]
+pub struct StudioModel {
+    pub layer: usize,
+}
+
+/// La scena del glTF è comparsa.
+#[derive(Component)]
+pub struct StudioModelReady;
+
+pub(crate) fn plugin(app: &mut App) {
+    app.add_observer(mark_model_parts);
+}
+
+/// Il glTF `path` (percorso nel Content) come figlio di `parent`.
+pub fn spawn_model(commands: &mut Commands, server: &AssetServer, assets: Option<&crate::assets::ProjectAssets>, parent: Entity, path: &str, layer: usize) -> (Entity, Handle<WorldAsset>) {
+    let logical = assets.map_or_else(|| path.to_owned(), |assets| assets.versioned(path));
+    let scene = server.load(GltfAssetLabel::Scene(0).from_asset(logical));
+    let entity = commands
+        .spawn((
+            Name::new("Studio Model"),
+            Transform::default(),
+            Visibility::default(),
+            WorldAssetRoot(scene.clone()),
+            StudioModel { layer },
+            RenderLayers::layer(layer),
+            RenderInternal,
+            EditorOnly,
+            ChildOf(parent),
+        ))
+        .id();
+    (entity, scene)
+}
+
+/// I nodi della scena vanno sul layer dello studio e restano fuori da
+/// Outliner, scene salvate e GI.
+fn mark_model_parts(ready: On<WorldInstanceReady>, models: Query<&StudioModel>, children: Query<&Children>, mut commands: Commands) {
+    let model = ready.entity;
+    let Ok(studio) = models.get(model) else { return };
+    for part in children.iter_descendants(model) {
+        commands.entity(part).insert((RenderLayers::layer(studio.layer), RenderInternal, EditorOnly));
+    }
+    commands.entity(model).insert(StudioModelReady);
+}
+
+/// Che cosa c'è in un modello e quanto è grande.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ModelInfo {
+    pub min: Vec3,
+    pub max: Vec3,
+    pub meshes: u32,
+    pub triangles: u64,
+    pub materials: u32,
+}
+
+impl ModelInfo {
+    pub fn center(&self) -> Vec3 {
+        (self.min + self.max) * 0.5
+    }
+
+    /// Raggio della sfera che contiene la scatola (mai zero).
+    pub fn radius(&self) -> f32 {
+        ((self.max - self.min).length() * 0.5).max(0.01)
+    }
+}
+
+/// Le parti di un modello: mesh normali (con la loro scatola) o di Facet.
+#[derive(SystemParam)]
+pub struct ModelParts<'w, 's> {
+    children: Query<'w, 's, &'static Children>,
+    parts: Query<
+        'w,
+        's,
+        (
+            &'static GlobalTransform,
+            Option<&'static Aabb>,
+            Option<&'static Mesh3d>,
+            Option<&'static FacetMesh3d>,
+            Option<&'static MeshMaterial3d<StandardMaterial>>,
+            Option<&'static oxide_render::material_graph::GraphMaterial>,
+        ),
+    >,
+    meshes: Res<'w, Assets<Mesh>>,
+    facets: Res<'w, Assets<FacetAsset>>,
+}
+
+impl ModelParts<'_, '_> {
+    /// L'ingombro in coordinate del mondo. `None` se non c'è ancora nessuna
+    /// parte con una scatola.
+    pub fn info(&self, model: Entity) -> Option<ModelInfo> {
+        let mut info = ModelInfo { min: Vec3::INFINITY, max: Vec3::NEG_INFINITY, ..default() };
+        let mut materials: Vec<String> = Vec::new();
+        for part in self.children.iter_descendants(model) {
+            let Ok((transform, aabb, mesh, facet, standard, graph)) = self.parts.get(part) else { continue };
+            let local = match (aabb, facet) {
+                (Some(aabb), _) => Some((Vec3::from(aabb.center - aabb.half_extents), Vec3::from(aabb.center + aabb.half_extents))),
+                (None, Some(facet)) => self
+                    .facets
+                    .get(&facet.asset)
+                    .and_then(|asset| asset.meshes.get(facet.mesh as usize))
+                    .map(|data| (Vec3::from_array(data.aabb_min), Vec3::from_array(data.aabb_max))),
+                (None, None) => None,
+            };
+            if mesh.is_none() && facet.is_none() {
+                continue;
+            }
+            info.meshes += 1;
+            info.triangles += match (mesh, facet) {
+                (Some(mesh), _) => self.meshes.get(&mesh.0).map_or(0, |mesh| {
+                    mesh.indices().map_or(mesh.count_vertices(), |indices| indices.len()) as u64 / 3
+                }),
+                (None, Some(facet)) => self
+                    .facets
+                    .get(&facet.asset)
+                    .and_then(|asset| asset.meshes.get(facet.mesh as usize))
+                    .map_or(0, |data| data.source_triangles),
+                _ => 0,
+            };
+            let material = match (graph, standard) {
+                (Some(graph), _) => Some(graph.material.clone()),
+                (None, Some(standard)) => Some(format!("{:?}", standard.0.id())),
+                _ => None,
+            };
+            if let Some(material) = material
+                && !materials.contains(&material)
+            {
+                materials.push(material);
+            }
+            let Some((low, high)) = local else { continue };
+            for corner in 0..8 {
+                let point = Vec3::new(
+                    if corner & 1 == 0 { low.x } else { high.x },
+                    if corner & 2 == 0 { low.y } else { high.y },
+                    if corner & 4 == 0 { low.z } else { high.z },
+                );
+                let world = transform.transform_point(point);
+                info.min = info.min.min(world);
+                info.max = info.max.max(world);
+            }
+        }
+        info.materials = materials.len() as u32;
+        info.min.is_finite().then_some(info)
+    }
+}
+
+/// La luce delle immagini degli studi: una principale e una di riempimento.
+pub fn spawn_lights(commands: &mut Commands, parent: Entity, layer: usize, shadows: bool) {
+    for (name, illuminance, direction, shadows) in [
+        ("Key", 6000.0, Vec3::new(-0.6, -0.8, -0.5), shadows),
+        ("Fill", 1500.0, Vec3::new(0.8, -0.2, 0.3), false),
+    ] {
+        commands.spawn((
+            Name::new(format!("Studio {name} Light")),
+            DirectionalLight { illuminance, shadow_maps_enabled: shadows, ..default() },
+            Transform::default().looking_to(direction, Vec3::Y),
+            RenderLayers::layer(layer),
+            RenderInternal,
+            EditorOnly,
+            ChildOf(parent),
+        ));
+    }
+}
+
+/// La posizione di una camera che guarda `target` da `distance`, girata di
+/// `yaw` gradi intorno all'asse verticale e alzata di `pitch` gradi.
+pub fn orbit(target: Vec3, yaw: f32, pitch: f32, distance: f32) -> Transform {
+    let rotation = Quat::from_euler(EulerRot::YXZ, yaw.to_radians(), -pitch.clamp(-89.0, 89.0).to_radians(), 0.0);
+    Transform::from_translation(target + rotation * Vec3::Z * distance).looking_at(target, Vec3::Y)
+}
+
+/// La distanza a cui una sfera di raggio `radius` riempie (quasi) un campo
+/// visivo verticale di `fov` radianti.
+pub fn fit_distance(radius: f32, fov: f32) -> f32 {
+    radius / (fov * 0.5).sin() * 1.04
+}
+
+/// Righe senza il padding della lettura dalla GPU (multipli di 256 byte).
+pub fn unpad(data: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
+    let row = width as usize * 4;
+    let padded = row.next_multiple_of(256);
+    let height = height as usize;
+    if height == 0 || data.len() < padded * (height - 1) + row {
+        return None;
+    }
+    let mut out = Vec::with_capacity(row * height);
+    for y in 0..height {
+        out.extend_from_slice(&data[y * padded..y * padded + row]);
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sphere_fills_the_view() {
+        let distance = fit_distance(1.0, 30f32.to_radians());
+        // Il bordo della sfera sta appena dentro il mezzo campo visivo.
+        let half = (1.0 / distance).asin();
+        assert!(half < 15f32.to_radians() && half > 14f32.to_radians(), "{}", half.to_degrees());
+    }
+
+    #[test]
+    fn the_orbit_looks_at_the_target() {
+        let eye = orbit(Vec3::new(1.0, 2.0, 3.0), 35.0, 20.0, 5.0);
+        assert!((eye.translation.distance(Vec3::new(1.0, 2.0, 3.0)) - 5.0).abs() < 1e-4);
+        assert!(eye.translation.y > 2.0);
+        let forward = eye.forward();
+        assert!((forward.dot((Vec3::new(1.0, 2.0, 3.0) - eye.translation).normalize()) - 1.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn padding_goes_away() {
+        let mut data = vec![0u8; 256 + 8];
+        data[0] = 7;
+        data[256] = 9;
+        assert_eq!(unpad(&data, 2, 2), Some(vec![7, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0]));
+        assert_eq!(unpad(&data[..100], 2, 2), None);
+    }
+}

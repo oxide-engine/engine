@@ -435,8 +435,8 @@ impl AssetPicker {
 
         let rows = {
             let (found, current) = (found.clone(), current.clone());
-            uniform_list("asset-picker-list", count, move |range, _, cx| {
-                range.map(|index| row(index, &found[index], index == highlighted, found[index].path == current, cx)).collect::<Vec<_>>()
+            uniform_list("asset-picker-list", count, move |range, window, cx| {
+                range.map(|index| row(index, &found[index], index == highlighted, found[index].path == current, window, cx)).collect::<Vec<_>>()
             })
             .size_full()
             .track_scroll(&scroll)
@@ -524,8 +524,24 @@ impl AssetPicker {
     }
 }
 
-fn row(index: usize, record: &AssetRecord, highlighted: bool, current: bool, cx: &mut App) -> AnyElement {
+fn row(index: usize, record: &AssetRecord, highlighted: bool, current: bool, window: &mut Window, cx: &mut App) -> AnyElement {
     let path = record.path.clone();
+    let hover_path = record.path.clone();
+    let effect = record.kind == AssetKind::Effect;
+    // Gli effetti sotto il mouse fanno girare la loro animazione.
+    let animated = if effect { crate::thumbnail_view::frame(&record.path, window, cx) } else { None };
+    let picture = match animated {
+        Some(frame) => div()
+            .size(px(32.))
+            .flex_none()
+            .rounded(px(3.))
+            .overflow_hidden()
+            .border_b_2()
+            .border_color(rgb(kind_color(record.kind)))
+            .child(img(frame).size_full().object_fit(ObjectFit::Cover))
+            .into_any_element(),
+        None => picture(&record.path, record.kind, 32., cx),
+    };
     let folder = parent_folder(&record.path).filter(|folder| !folder.is_empty()).unwrap_or("Content").to_owned();
     div()
         .id(("asset-picker-row", index))
@@ -539,7 +555,8 @@ fn row(index: usize, record: &AssetRecord, highlighted: bool, current: bool, cx:
         .cursor_pointer()
         .when(highlighted, |this| this.bg(rgb(ui::SELECTED)))
         .when(!highlighted, |this| this.hover(|this| this.bg(rgb(ui::ROW_HOVER))))
-        .child(picture(&record.path, record.kind, 32., cx))
+        .when(effect, |this| this.on_hover(move |hovered, window, _| crate::thumbnail_view::set_hovered(&hover_path, *hovered, window)))
+        .child(picture)
         .child(
             div()
                 .flex_1()
