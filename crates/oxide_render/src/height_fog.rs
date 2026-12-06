@@ -10,10 +10,12 @@
 //! - in ogni tratto il sole entra con la sua ombra (le cascate della shadow
 //!   map), la fase di Henyey-Greenstein e l'attenuazione della nebbia fra il
 //!   punto e il sole, anche questa analitica;
+//! - le luci puntiformi e spot del cluster del punto, con le loro ombre
+//!   (`local_lights_intensity`, 0 le spegne);
 //! - la luce ambiente è uniforme (un cielo di illuminamento `ambient_intensity`).
 //!
-//! I tratti si infittiscono vicino alla camera; il punto di partenza ha un
-//! rumore per pixel che cambia a ogni frame, che il TAA (o SMAA) leviga. I
+//! Tre quarti dei tratti stanno nei primi 64 m, più fitti vicino alla camera; il punto di partenza ha un
+//! rumore per pixel che cambia a ogni frame, che il TAA leviga (con SMAA resta una grana fine). I
 //! raggi di luce fra i tronchi escono dalle ombre del sole.
 //!
 //! Le impostazioni stanno in `RenderSettings::height_fog`: l'estrazione le
@@ -71,6 +73,8 @@ pub(crate) struct GpuHeightFog {
     shape: [f32; 4],
     /// anisotropia, intensità del sole, tratti, crescita massima sotto la base.
     lighting: [f32; 4],
+    /// Intensità delle luci puntiformi e spot, il resto libero.
+    local: [f32; 4],
 }
 
 impl GpuHeightFog {
@@ -83,6 +87,7 @@ impl GpuHeightFog {
             ambient: [ambient.red * lux, ambient.green * lux, ambient.blue * lux, 0.0],
             shape: [s.density.max(0.0), s.base_height, s.falloff.max(1e-4), s.distance.max(1.0)],
             lighting: [s.anisotropy.clamp(-0.95, 0.95), s.sun_intensity.max(0.0), s.steps.clamp(4, 128) as f32, MAX_GROWTH],
+            local: [s.local_lights_intensity.max(0.0), 0.0, 0.0, 0.0],
         }
     }
 }
@@ -236,7 +241,7 @@ mod tests {
         assert_eq!(gpu.lighting[2], 128.0);
         assert!(gpu.lighting[0] < 1.0);
         assert!(gpu.shape[3] >= 1.0);
-        assert_eq!(std::mem::size_of::<GpuHeightFog>(), 64);
+        assert_eq!(std::mem::size_of::<GpuHeightFog>(), 80);
     }
 
     #[test]
