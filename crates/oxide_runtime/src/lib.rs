@@ -132,6 +132,18 @@ impl PluginGroup for OxidePlugins {
             .add(oxide_physics::OxidePhysicsPlugin);
         #[cfg(feature = "render")]
         let plugins = plugins.add(render::RenderGluePlugin);
+        // `OXIDE_DISABLE_RAY_QUERY=1`: il device nasce senza ray query, come su
+        // una GPU senza ray tracing (per provare Patina con le sole distance field).
+        #[cfg(feature = "render")]
+        let plugins = if std::env::var_os("OXIDE_DISABLE_RAY_QUERY").is_some_and(|v| v != "0") {
+            use bevy::render::settings::{WgpuFeatures, WgpuSettings};
+            plugins.set(bevy::render::RenderPlugin {
+                render_creation: WgpuSettings { disabled_features: Some(WgpuFeatures::EXPERIMENTAL_RAY_QUERY), ..default() }.into(),
+                ..default()
+            })
+        } else {
+            plugins
+        };
         #[cfg(feature = "gameplay")]
         let plugins = plugins.add(oxide_gameplay::OxideGameplayPlugin).add(GameplayPathsPlugin { title });
         // L'audio di Oxide prende il posto di quello di Bevy: due uscite sulla

@@ -47,7 +47,7 @@ Flag per le prove, validi per ogni gioco con Patina:
   - riflessioni che leggono la radiance cache e denoiser completo (F6);
   - probe adattivi e supersampling della cache (F5);
   - rilocazione e test di occlusione dei probe dell'irradiance field (F8).
-- Mai provato su una GPU senza ray query.
+- Provato senza ray query (simulato sulla RTX 4080, vedi F7).
 
 ### Ombre quasi nere su Sponza (corretto)
 
@@ -661,9 +661,16 @@ Differenze e limiti:
   una sola.
 - Le copie RT duplicano i vertici in memoria GPU (48 byte per vertice, con
   normali, UV e tangenti di riempimento); non misurato.
-- Non provato su una GPU senza ray query: in quel caso il plugin di Solari non
-  si carica, le varianti `HARDWARE_RT` non si creano e `rt_compare` lo scrive
-  nell'etichetta.
+- **Senza ray query** il plugin di Solari non si carica (avviso nel log), le
+  varianti `HARDWARE_RT` non si creano e Patina resta sulle distance field,
+  anche con `hardware_ray_tracing` acceso o in Epic; `rt_compare` scrive
+  "hardware RT not supported by this GPU" nell'etichetta. Per provarlo su una
+  GPU che le ha: `OXIDE_DISABLE_RAY_QUERY=1` nell'ambiente del gioco (o
+  dell'editor, che lo passa al gioco) crea il device senza la feature.
+  Provato su PatinaTest (RTX 4080 senza ray query, gioco Development): Cornell
+  box con i rimbalzi colorati, riflessi sulla sfera e sulla lastra, 137 FPS
+  nel viewport; in Epic con `hardware_ray_tracing` acceso nessun errore
+  (`docs/patina/senza_ray_query.jpg`).
 
 ## F8 — Rifiniture (fatta, semplificata)
 
