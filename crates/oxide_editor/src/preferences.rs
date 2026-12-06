@@ -149,6 +149,16 @@ impl Render for PreferencesView {
             ));
         }
 
+        let mut wrap_tabs = div().flex().gap_1();
+        for (label, value) in [("On", true), ("Off", false)] {
+            wrap_tabs = wrap_tabs.child(ui::tool_button(
+                SharedString::from(format!("wrap-tabs-{label}")),
+                tr(label),
+                current.wrap_tabs == value,
+                move |_, _, cx| settings::update(cx, |settings| settings.wrap_tabs = value),
+            ));
+        }
+
         let mut tracy = div().flex().gap_1();
         for (label, value) in [("On", true), ("Off", false)] {
             tracy = tracy.child(ui::tool_button(
@@ -204,6 +214,12 @@ impl Render for PreferencesView {
                         tr("Text antialiasing"),
                         Some(tr("Grayscale is the smoothest").to_string()),
                         antialiasing.into_any_element(),
+                    ))
+                    .child(div().h_1())
+                    .child(row(
+                        tr("Tabs on multiple rows"),
+                        Some(tr("When a panel has many tabs, they wrap onto new rows instead of getting narrower").to_string()),
+                        wrap_tabs.into_any_element(),
                     ))
                     .child(section("play", tr("Build")))
                     .child(row(
