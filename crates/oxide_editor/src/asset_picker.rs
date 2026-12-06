@@ -100,10 +100,7 @@ fn picture(path: &str, kind: AssetKind, size: f32, cx: &mut App) -> AnyElement {
 /// Il riquadro con i particolari di un asset, per `.tooltip(...)`.
 pub fn tooltip(path: impl Into<String>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     let path = path.into();
-    move |window, cx| {
-        let path = path.clone();
-        gpui_component::tooltip::Tooltip::element(move |_, cx| details(&path, cx)).build(window, cx)
-    }
+    ui::tooltip_element(move |_, cx| details(&path, cx))
 }
 
 fn details(path: &str, cx: &mut App) -> AnyElement {

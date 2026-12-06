@@ -527,7 +527,7 @@ impl Render for OutlinerPanel {
                             .flex()
                             .items_center()
                             .child(kind.element(14.))
-                            .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+                            .tooltip(ui::tooltip(tip.clone()))
                     })
                     .child(label)
                     // Badge degli altri tipi dell'entità (un cubo con un suono).

@@ -93,13 +93,12 @@ impl ViewportPanel {
         let speed = session.read(cx).camera_speed;
         let slider = self.speed_slider.clone();
         let panel = cx.weak_entity();
-        Popover::new("view-speed")
+        let popover = Popover::new("view-speed")
             .trigger(
                 Button::new("view-speed-button")
                     .icon(crate::icons::component("camera-speed"))
                     .when(density < Density::Overflow, |this| this.label(speed_text(speed)))
-                    .xsmall()
-                    .tooltip(tr("Camera speed (right mouse button + wheel)")),
+                    .xsmall(),
             )
             .open(self.speed_open)
             .on_open_change(move |open, _, cx| {
@@ -121,7 +120,8 @@ impl ViewportPanel {
                     .text_sm()
                     .child(div().flex().justify_between().child(tr("Camera Speed")).child(format!("{} m/s", speed_text(speed))))
                     .child(Slider::new(&slider))
-            })
+            });
+        ui::with_tooltip("view-speed-tip", popover, tr("Camera speed (right mouse button + wheel)"))
     }
 
     fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -601,11 +601,10 @@ fn show_menu(session: gpui::Entity<Session>, density: Density) -> impl IntoEleme
     use gpui_component::button::Button;
     use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 
-    Button::new("view-show")
+    let button = Button::new("view-show")
         .icon(crate::icons::component("show"))
         .label(menu_label("Show ▾", density))
         .xsmall()
-        .tooltip(tr("Show or hide colliders, navmesh, grid and gizmo"))
         .dropdown_menu(move |mut menu, _, cx| {
             for item in ShowItem::ALL {
                 let shown = session.read(cx).shows(item);
@@ -617,7 +616,8 @@ fn show_menu(session: gpui::Entity<Session>, density: Density) -> impl IntoEleme
                 );
             }
             menu
-        })
+        });
+    ui::with_tooltip("view-show-tip", button, tr("Show or hide colliders, navmesh, grid and gizmo"))
 }
 
 fn speed_text(speed: f32) -> String {
@@ -662,7 +662,7 @@ fn quality_menu(session: Entity<Session>, cx: &gpui::App) -> impl IntoElement {
     if reduced {
         icon = icon.text_color(rgb(REDUCED_COLOR));
     }
-    Button::new("view-quality")
+    let button = Button::new("view-quality")
         .icon(icon)
         .when(reduced, |this| {
             this.label(format!("{resolution}%"))
@@ -671,7 +671,6 @@ fn quality_menu(session: Entity<Session>, cx: &gpui::App) -> impl IntoElement {
                 .border_color(rgb(REDUCED_COLOR))
         })
         .xsmall()
-        .tooltip(tr("Viewport rendering: anti-aliasing, quality and resolution"))
         .dropdown_menu(move |mut menu, window, cx| {
             let current = crate::settings::Settings::global(cx).view_quality;
             {
@@ -699,7 +698,8 @@ fn quality_menu(session: Entity<Session>, cx: &gpui::App) -> impl IntoElement {
                 menu = choice(menu, format!("{percent}%").into(), &session, current, ViewQuality { resolution: percent, ..current });
             }
             menu
-        })
+        });
+    ui::with_tooltip("view-quality-tip", button, tr("Viewport rendering: anti-aliasing, quality and resolution"))
 }
 
 /// Il menu "⋯" di un viewport molto stretto: quello che non sta nella barra.
@@ -714,7 +714,7 @@ fn overflow_menu(session: gpui::Entity<Session>) -> impl IntoElement {
         ("Angle snap (rotate)", 15.0, |snap| &mut snap.rotate),
         ("Scale snap", 0.25, |snap| &mut snap.scale),
     ];
-    Button::new("view-more").label("⋯").xsmall().tooltip(tr("More")).dropdown_menu(move |mut menu, _, cx| {
+    let button = Button::new("view-more").label("⋯").xsmall().dropdown_menu(move |mut menu, _, cx| {
         for (label, step, field) in SNAPS {
             let mut snap = session.read(cx).snap;
             let on = field(&mut snap).is_some();
@@ -730,7 +730,8 @@ fn overflow_menu(session: gpui::Entity<Session>) -> impl IntoElement {
         let session = session.clone();
         menu.separator()
             .item(PopupMenuItem::new(tr("Compile")).on_click(move |_, _, cx| session.update(cx, |session, cx| session.compile(cx))))
-    })
+    });
+    ui::with_tooltip("view-more-tip", button, tr("More"))
 }
 
 /// Il menu "Stats": l'overlay delle statistiche nel viewport, come
@@ -741,11 +742,10 @@ fn stats_menu(session: gpui::Entity<Session>, density: Density) -> impl IntoElem
     use gpui_component::Sizable;
     use oxide_protocol::profiler::OverlayMode;
 
-    Button::new("view-stats")
+    let button = Button::new("view-stats")
         .icon(crate::icons::component("profiler"))
         .label(menu_label("Stats ▾", density))
         .xsmall()
-        .tooltip(tr("Statistics overlay in the viewport"))
         .dropdown_menu(move |mut menu, _, cx| {
             let current = session.read(cx).stats_overlay;
             for (label, mode) in [("Off", OverlayMode::Off), ("Unit (frame, game, render, GPU)", OverlayMode::Unit), ("GPU passes", OverlayMode::Gpu)] {
@@ -760,7 +760,8 @@ fn stats_menu(session: gpui::Entity<Session>, density: Density) -> impl IntoElem
                 let workspace = Workspace::global(cx);
                 cx.defer(move |cx| workspace.update(cx, |workspace, cx| workspace.show_panel_now(crate::panels::PanelKind::Profiler, cx)));
             }))
-        })
+        });
+    ui::with_tooltip("view-stats-tip", button, tr("Statistics overlay in the viewport"))
 }
 
 /// Il menu "Visualize": prima Lit/Unlit/Wireframe, poi un sottomenu per
