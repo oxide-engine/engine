@@ -118,6 +118,8 @@ const ICONS: &[(&str, &[u8])] = &[
     ("terrain-ramp", include_bytes!("../assets/icons/terrain-ramp.svg")),
     ("terrain-paint", include_bytes!("../assets/icons/terrain-paint.svg")),
     ("foliage", include_bytes!("../assets/icons/foliage.svg")),
+    // Barra delle schede del dock: schede su più righe (scritta a mano).
+    ("tabs-wrap", include_bytes!("../assets/icons/tabs-wrap.svg")),
 ];
 
 const PREFIX: &str = "icons/oxide/";
