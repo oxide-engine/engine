@@ -41,7 +41,7 @@ Materiali:
 - opachi e `MASK` (alpha mask, anche nelle ombre) sono di Facet;
 - `BLEND` resta una mesh normale, e l'import lo segnala, a meno di `alpha_blend_as_mask = true`: allora la primitiva entra in Facet e si disegna come alpha mask a 0,5. Facet non disegna trasparenze;
 - i colori per vertice (`COLOR_0`) moltiplicano il colore base, come in Bevy; se sono tutti bianchi non si salvano; `ignore_vertex_colors = true` li scarta (vale per le primitive di Facet, non per le mesh normali con `--facet-off`);
-- i materiali a grafo opachi e Masked senza World Position Offset sono di Facet; trasparenti e con World Position Offset restano mesh normali (dettagli in `docs/material-graph.md`, «Facet»);
+- i materiali a grafo opachi e Masked, anche con World Position Offset, sono di Facet; i trasparenti restano mesh normali (dettagli in `docs/material-graph.md`, «Facet»);
 - senza `NORMAL` l'import calcola normali lisce pesate per area. Bevy le farebbe piatte duplicando i vertici, ma per Facet ogni lato diventerebbe una cucitura e la semplificazione si bloccherebbe.
 
 ## Come funziona
@@ -153,7 +153,7 @@ Fatto: core della spec (§3–9), materiali nel G-buffer deferred (anche quelli 
 
 ## Limiti e prossimi passi
 
-- Materiali: niente trasparenze (`BLEND` resta una mesh normale o diventa alpha mask). Dei materiali a grafo gli opachi e i Masked senza World Position Offset; i Masked vanno sempre al raster hardware. Il `COLOR_0` del fogliame Fab sono dati dello shader di Unreal (vento, maschere; media ≈ 0,3, alpha fino a 0), non una tinta: senza `ignore_vertex_colors` Facet lo moltiplica come Bevy e le foglie escono scure e bucate. Al più 256 texture con alpha mask distinte per frame; le altre usano solo l'alpha del colore base.
+- Materiali: niente trasparenze (`BLEND` resta una mesh normale o diventa alpha mask). Dei materiali a grafo gli opachi e i Masked, anche con World Position Offset; Masked e World Position Offset vanno sempre al raster hardware, e il culling allarga i cluster spostati di Max WPO Displacement. Il `COLOR_0` del fogliame Fab sono dati dello shader di Unreal (vento, maschere; media ≈ 0,3, alpha fino a 0), non una tinta: senza `ignore_vertex_colors` Facet lo moltiplica come Bevy e le foglie escono scure e bucate. Al più 256 texture con alpha mask distinte per frame; le altre usano solo l'alpha del colore base.
 - Motion vector e normal prepass solo nel percorso deferred: nel forward provvisorio Facet non scrive il prepass. Con TAA il culling usa la vista senza jitter e il raster quella con jitter: una differenza di frazioni di pixel, che con la piramide di profondità potrebbe dare rari errori di occlusione sui bordi (non visti nelle prove, non misurati).
 - Il modo di confronto `--facet-raster sw` scarta i triangoli più larghi di 128 px (un piano piatto semplificato ne ha): in automatico quei cluster vanno all'hardware.
 - Streaming: le pagine si leggono a intervalli da disco o `.oxpak` (lettore del runtime, `FacetPageSource`) su thread di I/O; le scritture nel pool (`write_buffer`) restano nel thread del render, al più 128 per frame. Le mesh originali delle primitive sostituite vengono liberate: su Sponza con le candele Facet usa 1,6 GB di working set contro 2,0 delle mesh normali.

@@ -29,7 +29,8 @@ struct Instance {
     _pad0: u32,
     /// Distanza dalla camera oltre la quale non si disegna (0 = sempre).
     draw_distance: f32,
-    /// Vento nei 16 bit bassi, bit 31: non proietta ombre.
+    /// Vento nei 16 bit bassi, nei bit 16–30 il margine del World Position
+    /// Offset in centimetri, bit 31: non proietta ombre.
     flags: u32,
 }
 
@@ -187,6 +188,34 @@ fn in_frustum(aabb_min: vec3<f32>, aabb_max: vec3<f32>, world_from_local: mat4x4
     return true;
 }
 
+/// Di quanto il World Position Offset del materiale può spostare i vertici
+/// dell'istanza, per asse locale: i bit 16–30 di `flags` sono il margine in
+/// centimetri nel mondo, diviso per la scala di ciascun asse.
+fn wpo_growth(instance: Instance) -> vec3<f32> {
+    let margin = f32((instance.flags >> 16u) & 0x7fffu) * 0.01;
+    if margin <= 0.0 {
+        return vec3(0.0);
+    }
+    let scale = vec3(
+        length(instance.world_from_local[0].xyz),
+        length(instance.world_from_local[1].xyz),
+        length(instance.world_from_local[2].xyz),
+    );
+    return margin / max(scale, vec3(1e-6));
+}
+
+/// [`in_frustum`] col box allargato dal World Position Offset.
+fn instance_in_frustum(aabb_min: vec3<f32>, aabb_max: vec3<f32>, instance: Instance) -> bool {
+    let grow = wpo_growth(instance);
+    return in_frustum(aabb_min - grow, aabb_max + grow, instance.world_from_local);
+}
+
+/// [`occluded`] col box allargato dal World Position Offset.
+fn instance_occluded(aabb_min: vec3<f32>, aabb_max: vec3<f32>, instance: Instance) -> bool {
+    let grow = wpo_growth(instance);
+    return occluded(aabb_min - grow, aabb_max + grow, instance.world_from_local);
+}
+
 /// Il box è sicuramente nascosto secondo la piramide di questa passata?
 /// Un box che attraversa il piano vicino non è mai nascosto (spec §6).
 fn occluded(aabb_min: vec3<f32>, aabb_max: vec3<f32>, world_from_local: mat4x4<f32>) -> bool {
@@ -299,10 +328,10 @@ fn cull_instances(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let mesh = meshes[instance.mesh];
-    if !in_frustum(mesh.aabb_min, mesh.aabb_max, instance.world_from_local) {
+    if !instance_in_frustum(mesh.aabb_min, mesh.aabb_max, instance) {
         return;
     }
-    if occluded(mesh.aabb_min, mesh.aabb_max, instance.world_from_local) {
+    if instance_occluded(mesh.aabb_min, mesh.aabb_max, instance) {
         let index = push_post(ARGS_POST_INSTANCES);
         if index != NONE {
             post_instances[index] = i;
@@ -320,7 +349,7 @@ fn cull_post_instances(@builtin(global_invocation_id) id: vec3<u32>) {
     let i = post_instances[id.x];
     let instance = instances[i];
     let mesh = meshes[instance.mesh];
-    if occluded(mesh.aabb_min, mesh.aabb_max, instance.world_from_local) {
+    if instance_occluded(mesh.aabb_min, mesh.aabb_max, instance) {
         return;
     }
     push_node(0u, vec2(i, mesh.node_offset + mesh.root_node));
@@ -351,15 +380,15 @@ fn visit_slot(tagged_instance: u32, global_slot: u32, level: u32, test_lod_and_f
             }
             prefetch = true;
         }
-        if !in_frustum(slot.aabb_min, slot.aabb_max, instance.world_from_local) {
+        if !instance_in_frustum(slot.aabb_min, slot.aabb_max, instance) {
             return;
         }
         if prefetch {
             // Il prefetch non entra nelle liste della passata 2.
-            if occluded(slot.aabb_min, slot.aabb_max, instance.world_from_local) {
+            if instance_occluded(slot.aabb_min, slot.aabb_max, instance) {
                 return;
             }
-        } else if occlusion.pass_index == 1u && occluded(slot.aabb_min, slot.aabb_max, instance.world_from_local) {
+        } else if occlusion.pass_index == 1u && instance_occluded(slot.aabb_min, slot.aabb_max, instance) {
             let index = push_post(ARGS_POST_SLOTS);
             if index != NONE {
                 post_slots[index] = vec2(instance_index, global_slot);
@@ -367,7 +396,7 @@ fn visit_slot(tagged_instance: u32, global_slot: u32, level: u32, test_lod_and_f
             return;
         }
     }
-    if occlusion.pass_index == 2u && occluded(slot.aabb_min, slot.aabb_max, instance.world_from_local) {
+    if occlusion.pass_index == 2u && instance_occluded(slot.aabb_min, slot.aabb_max, instance) {
         return;
     }
     if (slot.child & LEAF_BIT) == 0u {
@@ -537,11 +566,11 @@ fn cull_cluster(thread: u32) {
         return;
     }
     let aabb = cluster_aabb(c);
-    if !in_frustum(aabb[0], aabb[1], instance.world_from_local) {
+    if !instance_in_frustum(aabb[0], aabb[1], instance) {
         return;
     }
     let item = vec4(leaf.x, page, cluster, 0u);
-    if occluded(aabb[0], aabb[1], instance.world_from_local) {
+    if instance_occluded(aabb[0], aabb[1], instance) {
         if occlusion.pass_index == 1u {
             let index = push_post(ARGS_POST_CLUSTERS);
             if index != NONE {
@@ -563,7 +592,7 @@ fn cull_post_clusters(@builtin(global_invocation_id) id: vec3<u32>) {
     let c = item.y + PAGE_HEADER_WORDS + item.z * CLUSTER_HEADER_WORDS;
     let instance = instances[item.x];
     let aabb = cluster_aabb(c);
-    if occluded(aabb[0], aabb[1], instance.world_from_local) {
+    if instance_occluded(aabb[0], aabb[1], instance) {
         return;
     }
     emit_visible(item, aabb[0], aabb[1], instance);

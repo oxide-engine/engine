@@ -23,7 +23,8 @@ struct Instance {
     _pad0: u32,
     /// Distanza dalla camera oltre la quale non si disegna (0 = sempre).
     draw_distance: f32,
-    /// Vento nei 16 bit bassi, bit 31: non proietta ombre.
+    /// Vento nei 16 bit bassi, nei bit 16–30 il margine del World Position
+    /// Offset in centimetri, bit 31: non proietta ombre.
     flags: u32,
 }
 

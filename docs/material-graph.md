@@ -54,7 +54,7 @@ fn glow(mut materials: Query<&mut GraphMaterial>) {
 (
     version: 1,
     kind: Material,
-    settings: (blend: Opaque, shading: Lit, two_sided: false, opacity_mask_threshold: 0.333),
+    settings: (blend: Opaque, shading: Lit, two_sided: false, opacity_mask_threshold: 0.333, max_wpo_displacement: 0.5),
     nodes: [
         (id: 1, kind: "material_output", pos: (0.0, 0.0), inputs: {"roughness": Float(0.8)}),
         (id: 2, kind: "color_parameter", pos: (-300.0, 20.0), props: {"name": Text("Tint"), "default": Color((0.2, 0.4, 0.6, 1.0))}),
@@ -319,7 +319,9 @@ Un'istanza usa lo shader del genitore e cambia solo uniform e texture. Il genito
 | Opacity Mask | Float | 1 | Masked: sotto la soglia il pixel si scarta |
 | World Position Offset | Vector 3 | 0 | nel vertex shader, in metri |
 
-Impostazioni (nel pannello Details con nessun nodo selezionato, o su Material Output): Blend Mode, Shading (Lit / Unlit), Two Sided, Mask Threshold. Con Unlit si vede Emissive (più Base Color, se collegato).
+Impostazioni (nel pannello Details con nessun nodo selezionato, o su Material Output): Blend Mode, Shading (Lit / Unlit), Two Sided, Mask Threshold, e Max WPO Displacement quando World Position Offset è collegato. Con Unlit si vede Emissive (più Base Color, se collegato).
+
+**Max WPO Displacement** (`max_wpo_displacement`, metri, 0,5 di default) è di quanto lo spostamento può allontanare un vertice dalla sua posizione. Facet allarga di tanto i limiti dei cluster nel culling: con un valore troppo basso le parti spostate fuori dai limiti spariscono ai bordi dello schermo o dietro un occluder, con uno troppo alto si disegnano cluster che non servono.
 
 ## L'editor
 
@@ -353,7 +355,7 @@ Le scorciatoie proprie del grafo (Tab, F, C, P) sono comandi della categoria *Ma
 
 ## Facet
 
-I materiali **opachi e Masked senza World Position Offset** si disegnano in Facet: la primitiva resta geometria virtualizzata e prende il materiale a grafo, come un `StandardMaterial`.
+I materiali **opachi e Masked, anche con World Position Offset,** si disegnano in Facet: la primitiva resta geometria virtualizzata e prende il materiale a grafo, come un `StandardMaterial`.
 
 - **Shader**: ogni grafo compatibile ha un secondo modulo, per la passata dei materiali di Facet (`crates/oxide_render/src/facet/graph.rs`, anche lui in cache per hash). È `facet.wesl` più le funzioni del grafo e un fragment, `graph_fragment`, che riempie `OxIn` dagli attributi ricostruiti dal visibility buffer e scrive il G-buffer come fa la passata standard. Una pipeline per shader (con le quattro varianti di normale e motion vector); uniform dei parametri, texture e sampler sono un bind group per materiale nel gruppo 1, agli stessi binding (110–122). Cambiare un valore riscrive l'uniform e basta.
 - **Derivate**: i nodi che campionano texture (mip) e quelli con `dpdx`/`dpdy` (Normal From Height, Parallax, la base tangente) usano le derivate del quad di 2×2 pixel. Nel visibility buffer i quattro pixel possono essere di triangoli diversi, o di nessuno: il quad valuta il grafo una volta per triangolo di quel materiale che contiene. Tutti e quattro ricostruiscono quel triangolo nel proprio punto (fuori dal triangolo, sul suo piano) e ognuno tiene il risultato del suo. È ciò che fa il raster con i pixel di aiuto, con lo stesso costo: un quad toccato da tre triangoli si ombreggia tre volte.
@@ -366,6 +368,7 @@ I materiali **opachi e Masked senza World Position Offset** si disegnano in Face
 
   Lit o Unlit e la nebbia vengono dal materiale.
 - **Masked**: la maschera decide quali pixel entrano nel visibility buffer, quindi si valuta nel raster, come il programmable raster di Nanite. Il raster comune salta i cluster dei grafi Masked; dopo il culling di ogni passata un piccolo compute (`facet/shaders/bins.wesl`) li raggruppa per materiale e ogni gruppo si disegna con la pipeline del suo grafo: `graph_raster_vertex` ricostruisce i vertici, `graph_raster_fragment` riempie `OxIn` dagli attributi interpolati e scarta sotto la soglia (`oxmat_opacity`, cioè solo i nodi che portano a Opacity Mask). Le shadow map fanno lo stesso con `graph_shadow_fragment`. Poi la passata dei materiali è quella degli opachi. Questi cluster vanno sempre al raster hardware, anche quando sono piccoli: le derivate sono quelle vere del raster, ma il fogliame fitto costa di più che con il raster software. La soglia sta nel modulo (ogni soglia è un modulo suo). Al più 63 materiali Masked a grafo per frame; gli altri si disegnano senza maschera (avviso nel log).
+- **World Position Offset**: anche lo spostamento si valuta nel raster, con gli stessi gruppi per grafo dei Masked (un grafo con World Position Offset va sempre nel suo gruppo, Masked o no). `graph_raster_vertex` sposta ogni vertice con `oxmat_wpo` (normale, UV, colore e Time come nel vertex di Bevy) e le ombre lo seguono. La passata dei materiali ricostruisce i triangoli con i vertici spostati, quindi posizione, normale geometrica e derivate sono quelle della superficie spostata. Il culling allarga i limiti dei cluster di **Max WPO Displacement** (nei bit 16–30 dei `flags` dell'istanza, in centimetri, diviso per la scala di ciascun asse). L'errore del LOD resta quello della mesh ferma. Un grafo con lo spostamento ma senza il suo gruppo (pipeline non pronte, oltre 63 gruppi) si disegna con il materiale di default e senza spostamento, perché la passata dei materiali non combacerebbe con il raster comune.
 - **Mentre compila**: per i pochi frame in cui la pipeline compila, lo slot si disegna con il materiale di default, e un Masked senza maschera finché non sono pronte anche le pipeline del raster. Se lo shader non compila in Facet, resta così e il log lo dice.
 
 Una primitiva glTF con un materiale a grafo aspetta che il grafo sia compilato prima di entrare in Facet. Un grafo con errori prende il materiale d'errore, che Facet disegna. `material.assign` (control API) vale anche per le primitive di Facet.
@@ -374,12 +377,13 @@ Una primitiva glTF con un materiale a grafo aspetta che il grafo sia compilato p
 
 ![Le scogliere di FacetTest in Facet con un fogliame Masked (maschera procedurale, soglia 0,4): fori e ombre dal grafo](material-graph/facet-maschera.png)
 
+![Lo stesso fogliame con il vento (World Position Offset) in Facet: fori, bordi e ombre si muovono](material-graph/facet-wpo.png)
+
 Restano fuori da Facet:
 
 - **Translucent e Additive**: Facet non disegna trasparenze.
-- **World Position Offset**: i bound dei cluster per il culling e l'errore del LOD sono statici.
 
-Per questi due casi:
+In questo caso:
 
 - una primitiva glTF resta la mesh del glTF;
 - se il materiale viene assegnato a una primitiva già in Facet, per esempio dall'editor, la primitiva esce da Facet e si disegna con la sua **mesh di ripiego**, meno dettagliata, perché Facet ha tolto la mesh originale dalla memoria. Ricaricando la scena torna la mesh del glTF.
@@ -420,7 +424,7 @@ oxide material check Content/materials/metal.oxmat --json
 | `material.disconnect` | `path`, `node`, `pin`, `output`? | |
 | `material.set` | `path`, `node`, `prop` \| `input` \| `pos`, `value` | |
 | `material.preview` | `path`, `mesh`?, `unlit`?, `yaw`?, `pitch`?, `distance`?, `reset`?, `node_previews`? | la vista dell'anteprima; riporta anche `latency_ms`, quanto ci ha messo l'immagine a seguire l'ultimo gesto |
-| `material.settings` | `path`, `blend`?, `shading`?, `two_sided`?, `mask_threshold`? | |
+| `material.settings` | `path`, `blend`?, `shading`?, `two_sided`?, `mask_threshold`?, `max_wpo_displacement`? | |
 | `material.undo`, `material.redo`, `material.save`, `material.revert` | `path` | |
 | `material.instance_state`, `material.instance_set` | `path`, `parent`?, `name`?, `value`? | `value: null` toglie l'override |
 | `material.assign` | `entity`, `material` | sulla mesh, con annulla; vuoto lo toglie |
@@ -460,7 +464,7 @@ Altre catture: `material-graph/editor-lava.png` (grafo grande inquadrato), `mate
 
 ## Limiti
 
-- Facet non disegna i materiali a grafo trasparenti o con World Position Offset (vedi sopra); i Masked passano tutti dal raster hardware.
+- Facet non disegna i materiali a grafo trasparenti (vedi sopra); i Masked e quelli con World Position Offset passano tutti dal raster hardware, e per il LOD conta la mesh ferma.
 - Due soli sampler (ripetuto e bloccato al bordo): il filtro è sempre lineare con mip.
 - Otto texture e 64 parametri per materiale.
 - I motion vector non seguono l'animazione di World Position Offset.
@@ -485,7 +489,7 @@ Editor sulla porta 17841, gioco `sandbox` (debug), progetto di prova creato con 
 | `material.instance_set` su un'istanza nuova della lava | override salvato, anteprima aggiornata, file scritto |
 | Un'anteprima smontata nello stesso frame in cui Bevy accodava componenti sulla sua camera | panic del gioco (`PbrDeferredLightingDepthId` su entità sparita): corretto rimandando la despawn al frame dopo |
 | Facet: roccia (texture triplanari) sulle sei scogliere e lava (rumore animato, Normal From Height) sugli aloe di una copia di FacetTest, con `material.assign` | le primitive restano in Facet (nessuna `Mesh3d`), nessun avviso; texture e normali senza puntini sui bordi dei triangoli da vicino (`facet-roccia-lava.png`) |
-| Facet: il fogliame (Masked con World Position Offset) su una scogliera | la primitiva esce da Facet con la mesh di ripiego e l'avviso nel log |
+| Facet: il fogliame (Masked con World Position Offset) sulle sei scogliere di una copia di FacetTest, `material.assign` dall'editor con la simulazione in corso | le primitive restano in Facet; fori, ombre e bordi si muovono col vento (due screenshot a 0,4 s: 11 000 pixel diversi sulle scogliere, nessuno fuori), la passata dei materiali combacia col raster spostato (`facet-wpo.png`). Prima della correzione il bind group del grafo era solo del fragment e la pipeline delle ombre falliva la validazione |
 | Facet: il fogliame senza World Position Offset (Masked, maschera procedurale) sulle sei scogliere di una copia di FacetTest | le primitive restano in Facet, nessun avviso; le scogliere sono ritagliate dalla maschera e le ombre hanno gli stessi fori, anche sulle scogliere lontane (`facet-maschera.png`) |
 | Facet: Mask Threshold da 0,4 a 0,8 dal documento | modulo nuovo, fori più grandi nella vista e nelle ombre |
 | Facet: parametri della lava cambiati nel documento | l'aloe in Facet e il terreno (mesh normale) cambiano insieme, senza ricompilare |

@@ -87,11 +87,20 @@ pub struct MaterialSettings {
     pub two_sided: bool,
     /// Soglia di Opacity Mask (solo `Masked`).
     pub opacity_mask_threshold: f32,
+    /// Di quanto, in metri, il World Position Offset può spostare i vertici:
+    /// la virtual geometry allarga di tanto i limiti dei cluster nel culling.
+    pub max_wpo_displacement: f32,
 }
 
 impl Default for MaterialSettings {
     fn default() -> Self {
-        Self { blend: BlendMode::Opaque, shading: ShadingModel::Lit, two_sided: false, opacity_mask_threshold: 0.333 }
+        Self {
+            blend: BlendMode::Opaque,
+            shading: ShadingModel::Lit,
+            two_sided: false,
+            opacity_mask_threshold: 0.333,
+            max_wpo_displacement: 0.5,
+        }
     }
 }
 

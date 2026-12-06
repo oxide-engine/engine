@@ -6,6 +6,7 @@
         shading: Lit,
         two_sided: true,
         opacity_mask_threshold: 0.4,
+        max_wpo_displacement: 0.5,
     ),
     nodes: [(
         id: 1,

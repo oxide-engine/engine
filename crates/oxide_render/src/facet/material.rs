@@ -9,16 +9,19 @@
 //! pixel sotto soglia leggendo [`GpuAlphaMaterial`] per slot e la texture del
 //! colore da una binding array di [`MAX_ALPHA_TEXTURES`] elementi.
 //!
-//! Materiali a grafo (opachi o Masked, senza World Position Offset): lo slot
+//! Materiali a grafo (opachi o Masked, anche con World Position Offset): lo slot
 //! ha anche la pipeline del suo shader (`facet/graph.rs`) e un bind group con
 //! i parametri, le otto texture e i due sampler del grafo. Finché la pipeline
 //! non è pronta, o se non compila, lo slot si disegna con il materiale di
 //! ripiego.
 //!
-//! I grafi Masked hanno anche le pipeline del raster (vista e ombre): quando
-//! sono pronte lo slot prende un gruppo del raster ([`RasterBin`],
-//! `raster_bin` in [`GpuAlphaMaterial`]) e il raster comune lascia i suoi
-//! cluster a quelle. Finché non lo sono lo slot si disegna senza maschera.
+//! I grafi Masked o con World Position Offset hanno anche le pipeline del
+//! raster (vista e ombre): quando sono pronte lo slot prende un gruppo del
+//! raster ([`RasterBin`], `raster_bin` in [`GpuAlphaMaterial`]) e il raster
+//! comune lascia i suoi cluster a quelle. Finché non lo sono un grafo Masked
+//! si disegna senza maschera; uno con lo spostamento con il materiale di
+//! ripiego e senza spostamento, perché la passata dei materiali del grafo
+//! ricostruisce i triangoli spostati e non combacerebbe col raster comune.
 
 use std::collections::{HashMap, HashSet};
 
@@ -172,14 +175,18 @@ pub(crate) struct ExtractedGraphMaterial {
     params: [Vec4; MAX_PARAMS],
     textures: [Option<AssetId<Image>>; MAX_TEXTURES],
     flags: u32,
-    /// Masked: la maschera si valuta nel raster.
-    masked: bool,
+    /// Masked o con World Position Offset: maschera e spostamento si
+    /// valutano nel raster del grafo.
+    own_raster: bool,
+    /// World Position Offset: senza il raster del grafo non si disegna.
+    displaced: bool,
+    /// Di quanto il culling allarga i limiti dei cluster, in metri.
+    margin: f32,
 }
 
 impl ExtractedGraphMaterial {
-    /// `None` per i grafi che Facet non disegna (trasparenti, con World
-    /// Position Offset): l'istanza usa il materiale di ripiego finché la
-    /// primitiva non torna una mesh normale.
+    /// `None` per i grafi che Facet non disegna (trasparenti): l'istanza usa
+    /// il materiale di ripiego finché la primitiva non torna una mesh normale.
     fn new(m: &GraphMaterialAsset) -> Option<Self> {
         let g = &m.extension;
         let mut flags = 0;
@@ -195,7 +202,9 @@ impl ExtractedGraphMaterial {
             textures: [&g.texture0, &g.texture1, &g.texture2, &g.texture3, &g.texture4, &g.texture5, &g.texture6, &g.texture7]
                 .map(|t| t.as_ref().map(|h| h.id())),
             flags,
-            masked: matches!(m.base.alpha_mode, AlphaMode::Mask(_)),
+            own_raster: matches!(m.base.alpha_mode, AlphaMode::Mask(_)) || g.uses_wpo,
+            displaced: g.uses_wpo,
+            margin: if g.uses_wpo { g.facet_wpo_margin } else { 0.0 },
         })
     }
 }
@@ -204,6 +213,17 @@ impl ExtractedGraphMaterial {
 pub(crate) struct ExtractedMaterials {
     standard: HashMap<AssetId<StandardMaterial>, ExtractedMaterial>,
     graph: HashMap<AssetId<GraphMaterialAsset>, ExtractedGraphMaterial>,
+}
+
+impl ExtractedMaterials {
+    /// I bit 16–30 dei `flags` di un'istanza col materiale `material`: di
+    /// quanto il culling allarga i suoi cluster (World Position Offset), in
+    /// centimetri (al più 327 m).
+    pub(crate) fn margin_flags(&self, material: &InstanceMaterial) -> u32 {
+        let InstanceMaterial::Graph(id) = material else { return 0 };
+        let margin = self.graph.get(id).map_or(0.0, |graph| graph.margin);
+        ((margin * 100.0).ceil().clamp(0.0, 32767.0) as u32) << 16
+    }
 }
 
 pub(crate) fn extract_materials(
@@ -259,8 +279,11 @@ pub(crate) struct GraphDraw {
     pub(crate) bind_group: BindGroup,
     /// `immediates.b`: senza luce, nebbia.
     pub(crate) flags: u32,
-    /// Masked: raster della vista e delle ombre (prospettiche, ortografiche).
+    /// Masked o con spostamento: raster della vista e delle ombre
+    /// (prospettiche, ortografiche).
     raster: Option<[CachedRenderPipelineId; 3]>,
+    /// World Position Offset: senza un gruppo del raster si torna al ripiego.
+    displaced: bool,
 }
 
 /// Le pipeline di uno shader di grafo.
@@ -270,7 +293,7 @@ struct GraphPipelines {
     raster: Option<[CachedRenderPipelineId; 3]>,
 }
 
-/// Un gruppo del raster: gli slot di un grafo Masked, disegnati dalle sue
+/// Un gruppo del raster: gli slot di un grafo Masked o con spostamento, disegnati dalle sue
 /// pipeline con il bind group dello slot (`draws[slot].graph`).
 pub(crate) struct RasterBin {
     pub(crate) slot: usize,
@@ -334,14 +357,15 @@ pub(crate) fn material_layout() -> BindGroupLayoutDescriptor {
 }
 
 /// Gruppo 1 della passata di un materiale a grafo: i binding che `codegen`
-/// dichiara (uniform dei parametri, otto texture, due sampler).
+/// dichiara (uniform dei parametri, otto texture, due sampler). Anche il
+/// vertex li vede: nel raster del grafo il World Position Offset li legge.
 pub(crate) fn graph_layout() -> BindGroupLayoutDescriptor {
     let texture = || texture_2d(TextureSampleType::Float { filterable: true });
     let params = std::num::NonZero::new((MAX_PARAMS * size_of::<Vec4>()) as u64).unwrap();
     BindGroupLayoutDescriptor::new(
         "facet_graph_layout",
         &BindGroupLayoutEntries::with_indices(
-            ShaderStages::FRAGMENT,
+            ShaderStages::VERTEX_FRAGMENT,
             (
                 (110, uniform_buffer_sized(false, Some(params))),
                 (111, texture()),
@@ -438,7 +462,7 @@ pub(crate) fn prepare_material_bind_groups(
             .entry(graph.shader.id())
             .or_insert_with(|| GraphPipelines {
                 material: pipelines.queue_graph(&pipeline_cache, graph.shader.clone()),
-                raster: graph.masked.then(|| pipelines.queue_graph_raster(&pipeline_cache, graph.shader.clone())),
+                raster: graph.own_raster.then(|| pipelines.queue_graph_raster(&pipeline_cache, graph.shader.clone())),
             });
     }
     let graph_layout = pipeline_cache.get_bind_group_layout(pipelines.graph_layout());
@@ -485,10 +509,10 @@ pub(crate) fn prepare_material_bind_groups(
                 (122, &graph_samplers.1),
             )),
         );
-        Some(GraphDraw { pipelines: ids.material, bind_group, flags: graph.flags, raster: ids.raster })
+        Some(GraphDraw { pipelines: ids.material, bind_group, flags: graph.flags, raster: ids.raster, displaced: graph.displaced })
     };
     let mut failures = std::mem::take(&mut materials.graph_failures);
-    let graphs: Vec<Option<GraphDraw>> = materials
+    let mut graphs: Vec<Option<GraphDraw>> = materials
         .slots
         .iter()
         .map(|slot| match slot {
@@ -498,7 +522,7 @@ pub(crate) fn prepare_material_bind_groups(
         .collect();
     materials.graph_failures = failures;
 
-    // I grafi Masked con le pipeline del raster pronte: un gruppo per slot.
+    // I grafi Masked o con spostamento con le pipeline del raster pronte: un gruppo per slot.
     materials.bins.clear();
     let mut raster_bins = vec![0u32; materials.slots.len()];
     for (slot, graph) in graphs.iter().enumerate() {
@@ -507,11 +531,20 @@ pub(crate) fn prepare_material_bind_groups(
             continue;
         }
         if materials.bins.len() + 1 >= MAX_RASTER_BINS {
-            warn_once!("Facet: more than {} masked graph materials in a frame, the others are drawn without their mask", MAX_RASTER_BINS - 1);
+            warn_once!(
+                "Facet: more than {} masked or World Position Offset graph materials in a frame, the others are drawn without their mask or offset",
+                MAX_RASTER_BINS - 1
+            );
             break;
         }
         materials.bins.push(RasterBin { slot, pipelines });
         raster_bins[slot] = materials.bins.len() as u32;
+    }
+    // Lo spostamento senza il suo raster non combacia: materiale di ripiego.
+    for (slot, graph) in graphs.iter_mut().enumerate() {
+        if graph.as_ref().is_some_and(|graph| graph.displaced) && raster_bins[slot] == 0 {
+            *graph = None;
+        }
     }
 
     // Test alpha del raster: un elemento per slot (almeno uno), texture distinte.
