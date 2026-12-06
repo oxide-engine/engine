@@ -23,6 +23,12 @@ pub mod material;
 pub mod render;
 #[cfg(feature = "render")]
 mod editor_quality;
+#[cfg(feature = "render")]
+pub mod model_preview;
+#[cfg(feature = "render")]
+pub mod studio;
+#[cfg(feature = "render")]
+pub mod thumbnails;
 pub mod scene;
 #[cfg(feature = "tarsia")]
 pub mod tarsia;

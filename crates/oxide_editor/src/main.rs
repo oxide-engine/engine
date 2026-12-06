@@ -44,6 +44,8 @@ mod session;
 mod settings;
 mod splash;
 mod strings;
+mod model_viewer;
+mod thumbnail_view;
 mod thumbnails;
 mod toasts;
 mod ui;

@@ -146,10 +146,18 @@ L'editor linka `oxide_project` e `oxide_import` (nessuno dei due dipende da Bevy
   - albero delle cartelle di `Content` e griglia degli asset;
   - ricerca che, con un testo, guarda anche nelle sottocartelle;
   - filtro per tipo (glTF, texture, HDR, buffer).
-- **Miniature**:
-  - per le texture le generano da 2 a 4 thread di lavoro: PNG da 128 px in `.oxide/thumbnails/<hash>.png`;
-  - per i glTF e i buffer c'è un'icona per tipo;
-  - il nome della miniatura è l'hash del contenuto, così una sorgente modificata ne ha una nuova e la cache di GPUI non mostra mai la vecchia.
+- **Miniature** (Content Browser, picker degli asset e tooltip), PNG da 128 px in `.oxide/thumbnails/`, generate senza fermare l'interfaccia e tenute fra una sessione e l'altra:
+  - per le texture le generano da 2 a 4 thread di lavoro dell'editor; il nome è l'hash della sorgente, così una sorgente modificata ne ha una nuova e la cache di GPUI non mostra mai la vecchia;
+  - materiali, istanze, effetti e glTF li disegna il gioco (`oxide.thumbnail.render`, vedi sotto); il nome è l'hash dell'asset, delle sue impostazioni d'import e di tutto ciò che usa (texture, funzioni, il materiale padre), così cambiare una texture rifà le miniature dei materiali che la usano;
+  - gli effetti hanno anche un'animazione di due secondi (24 fotogrammi in `<miniatura>.png.frames/`): parte quando il mouse è sul riquadro, nel Content Browser e nel picker, e si ferma quando esce;
+  - funzioni di materiale, buffer, suoni e documenti hanno un'icona per tipo;
+  - senza gioco collegato le miniature disegnate dal gioco aspettano, e arrivano appena il gioco è pronto.
+- **Studio delle miniature** (`oxide_runtime::thumbnails`): l'editor manda una coda di lavori (chiave, tipo, asset, file da scrivere) e la ripete a intervalli finché non sono finiti; il gioco ne fa due alla volta, ognuno in uno studio suo (render layer proprio, lontano dalla scena, smontato a lavoro finito), e scrive i PNG su un thread a parte, solo nella cartella `thumbnails`:
+  - **materiale**: una sfera con il materiale, la luce e la mappa d'ambiente dell'anteprima del Material Editor; un materiale con errori mostra il materiale d'errore;
+  - **glTF**: la prima scena, inquadrata per intero di tre quarti (anche le parti in Facet);
+  - **effetto**: un orologio suo fermo finché texture e shader sono pronti, poi l'effetto a regime (un effetto continuo parte già pieno, una raffica dall'inizio), poi 24 fotogrammi a 1/12 di secondo; la miniatura ferma è il fotogramma più pieno;
+  - si rende al doppio della risoluzione e si riduce (bordi morbidi senza MSAA); un'immagine si prende quando c'è qualcosa oltre lo sfondo ed è uguale alla precedente (shader, texture e geometria arrivati), o dopo otto tentativi; un lavoro che non finisce in 40 secondi fallisce e non si richiede fino al prossimo cambiamento dell'asset.
+- **Visualizzatore dei glTF**: il documento di un glTF senza animazioni (doppio click nel Content Browser) mostra il modello da solo, reso dal gioco in uno studio suo (`oxide.model.preview`, immagine in memoria condivisa come l'anteprima degli effetti). Trascinare col sinistro gira intorno al modello, col destro, col centrale o con Shift lo sposta, la rotella avvicina, un doppio click o **Reset View** torna alla vista intera; **Floor** mostra il pavimento sotto il modello, con le ombre. In basso: dimensioni in metri, mesh, triangoli e materiali. Dopo un reimport il modello si ricarica. I glTF con animazioni si aprono nell'editor delle animazioni, che ha la sua anteprima.
 - **Import Settings** (pannello agganciabile, accanto a Details) mostra le impostazioni dell'asset selezionato:
   - per una texture: ruolo (Auto, cioè quello dedotto dai materiali, poi Color/BC7 sRGB, Color+Alpha, Normal/BC5, Linear/BC7) e lato massimo;
   - per un glTF: accorpamento delle luci puntiformi (sì/no) e il loro budget, con il risultato dell'ultimo import;
