@@ -102,6 +102,7 @@ pub fn adjust(settings: &mut RenderSettings, quality: &ViewQuality, mode: ViewMo
         settings.height_fog.steps = settings.height_fog.steps.min(if quality.effects == QualityLevel::Low { 12 } else { 24 });
         settings.screen_space_reflections.steps = settings.screen_space_reflections.steps.min(8);
         settings.motion_blur.samples = settings.motion_blur.samples.min(1);
+        settings.clouds.steps = settings.clouds.steps.min(if quality.effects == QualityLevel::Low { 24 } else { 48 });
         if quality.effects == QualityLevel::Low {
             settings.ambient_occlusion.enabled = false;
             settings.volumetric_fog.enabled = false;
@@ -117,6 +118,7 @@ pub fn adjust(settings: &mut RenderSettings, quality: &ViewQuality, mode: ViewMo
         settings.fog.enabled = false;
         settings.volumetric_fog.enabled = false;
         settings.height_fog.enabled = false;
+        settings.clouds.enabled = false;
         settings.depth_of_field.enabled = false;
         settings.motion_blur.enabled = false;
         settings.chromatic_aberration.enabled = false;

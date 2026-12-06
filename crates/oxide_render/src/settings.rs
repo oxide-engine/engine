@@ -65,6 +65,9 @@ pub struct RenderSettings {
     /// Le scene salvate prima della nebbia d'altezza non la hanno.
     #[reflect(default)]
     pub height_fog: HeightFogSettings,
+    /// Le scene salvate prima delle nuvole non le hanno.
+    #[reflect(default)]
+    pub clouds: CloudsSettings,
     pub global_illumination: GlobalIlluminationSettings,
     // Effetti di lente e di schermo (`post`): le scene salvate prima non li hanno.
     #[reflect(default)]
@@ -124,6 +127,7 @@ impl Default for RenderSettings {
             fog: FogSettings::default(),
             volumetric_fog: VolumetricFogSettings::default(),
             height_fog: HeightFogSettings::default(),
+            clouds: CloudsSettings::default(),
             global_illumination: GlobalIlluminationSettings::default(),
             depth_of_field: DepthOfFieldSettings::default(),
             motion_blur: MotionBlurSettings::default(),
@@ -476,6 +480,64 @@ impl Default for HeightFogSettings {
     }
 }
 
+/// Nuvole volumetriche, come le Volumetric Clouds di Unreal: uno strato fra
+/// due quote che segue la curvatura della Terra, illuminato dal sole e dal
+/// cielo, mosso dal vento (pass di Oxide, `clouds.rs`).
+#[derive(Reflect, Clone, PartialEq, Debug)]
+#[reflect(Default, Clone, PartialEq)]
+pub struct CloudsSettings {
+    pub enabled: bool,
+    /// Quanto cielo coprono (0 sereno, 1 coperto).
+    pub coverage: f32,
+    /// Quanto sono dense: quanta luce si perde per metro dentro una nuvola.
+    pub density: f32,
+    /// Quota della base delle nuvole, in metri.
+    pub bottom_altitude: f32,
+    /// Spessore dello strato, in metri.
+    pub thickness: f32,
+    /// Colore delle nuvole (quanto diffondono la luce).
+    pub color: Color,
+    /// Moltiplica la luce del sole nelle nuvole.
+    pub sun_intensity: f32,
+    /// Luce del cielo sulle nuvole, in frazione di quella del sole.
+    pub ambient_intensity: f32,
+    /// Direzione del vento sul piano (X, Z) e velocità in m/s.
+    pub wind_direction: Vec2,
+    pub wind_speed: f32,
+    /// Grandezza delle forme grandi, in metri (quanto è largo un motivo del rumore).
+    pub shape_size: f32,
+    /// Grandezza dei dettagli sui bordi, in metri.
+    pub detail_size: f32,
+    /// Quanto i dettagli erodono i bordi (0..1).
+    pub detail_strength: f32,
+    /// Fin dove si vedono, in metri dalla camera.
+    pub distance: f32,
+    /// Campioni lungo ogni raggio: più sono, meno rumore e più costo.
+    pub steps: u32,
+}
+
+impl Default for CloudsSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            coverage: 0.45,
+            density: 0.03,
+            bottom_altitude: 1500.0,
+            thickness: 2000.0,
+            color: Color::WHITE,
+            sun_intensity: 1.0,
+            ambient_intensity: 0.15,
+            wind_direction: Vec2::new(1.0, 0.0),
+            wind_speed: 10.0,
+            shape_size: 8000.0,
+            detail_size: 600.0,
+            detail_strength: 0.35,
+            distance: 40_000.0,
+            steps: 64,
+        }
+    }
+}
+
 fn one() -> f32 {
     1.0
 }
@@ -756,10 +818,10 @@ fn apply(camera: &mut EntityCommands, s: &RenderSettings, msaa: Option<&Msaa>, s
             },
         });
     }
-    // La nebbia d'altezza vuole la profondità leggibile, che Bevy dà alle
+    // Nebbia d'altezza e nuvole vogliono la profondità leggibile, che Bevy dà alle
     // camere con `VolumetricFog`; le scatole di nebbia restano spente se la
     // nebbia volumetrica non è accesa (senza `FogVolume` Bevy non disegna).
-    if s.volumetric_fog.enabled || s.height_fog.enabled {
+    if s.volumetric_fog.enabled || s.height_fog.enabled || s.clouds.enabled {
         let v = &s.volumetric_fog;
         camera.insert(VolumetricFog {
             ambient_color: v.ambient_color,

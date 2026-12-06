@@ -22,6 +22,7 @@ La camera dell'editor segue le impostazioni della camera del gioco (o le globali
 | `sky` | `mode` `None`/`Atmosphere`, colore del suolo, disco del sole, luce ambiente dal cielo | `Atmosphere`, `AtmosphereSettings`, `AtmosphereEnvironmentMapLight`, `SunDisk` |
 | `fog` | `enabled`, colore, colore verso il sole, `falloff` `Linear`/`Exponential`/`ExponentialSquared`/`Atmospheric`, `start`, `end`, `density`, `visibility` | `DistanceFog` |
 | `volumetric_fog` | `enabled`, luce ambiente, passi, jitter | `VolumetricFog` sulla camera, `VolumetricLight` sul sole |
+| `clouds` | `enabled`, `coverage`, `density`, `bottom_altitude`, `thickness`, colore, `sun_intensity`, `ambient_intensity`, vento, `shape_size`, `detail_size`, `detail_strength`, `distance`, `steps` | pass di Oxide (`clouds.rs`); `VolumetricFog` sulla camera per la profondità |
 | `height_fog` | `enabled`, `density`, `base_height`, `falloff`, colore, luce del cielo (colore e lux), `sun_intensity`, `local_lights_intensity`, `anisotropy`, `distance`, `steps` | pass di Oxide (`height_fog.rs`); `VolumetricFog` sulla camera per la profondità |
 | `depth_of_field` | `enabled`, `style` `Gaussian`/`Bokeh`, `focal_distance` (m), `aperture_f_stops`, `sensor_height_mm`, `max_blur` (px), `max_depth` (m) | `DepthOfField` |
 | `motion_blur` | `enabled`, `shutter_angle` (0,5 = 180°), `samples` per lato | `MotionBlur` (aggiunge il prepass dei motion vector) |
@@ -65,6 +66,14 @@ La nebbia volumetrica sta dentro le entità con `FogVolume` (componente di Bevy,
 - **Altro**: pensata per il percorso deferred, Facet e Patina, con o senza MSAA (provata dal vivo con Facet, il deferred e Patina su FacetTest e PatinaTest; con MSAA non ancora). La camera prende la `VolumetricFog` di Bevy, che rende leggibile la profondità; le scatole di `FogVolume` si vedono solo con `volumetric_fog.enabled`. Le impostazioni si risolvono per camera (proprie o globali) nell'estrazione: nessun componente in più sulle camere del gioco.
 - **Costo**: circa 0,3 ms con 32 tratti in un viewport di 1330×610 (RTX 4080, FacetTest: 147 → 142 FPS).
 - **Limiti**: solo il primo sole; la luce delle luci puntiformi e spot non si attenua nella nebbia fra la luce e il punto (va bene finché la nebbia è leggera attorno alla luce); la luce del cielo non tiene conto dell'occlusione.
+
+### Nuvole volumetriche
+
+`clouds` sono le Volumetric Clouds di Unreal (`crates/oxide_render/src/clouds.rs`, `clouds.wesl`, rumore in `clouds_noise.rs`): uno strato fra `bottom_altitude` e `bottom_altitude + thickness`, sulle sfere concentriche alla Terra dell'atmosfera, quindi all'orizzonte scende come il cielo vero.
+- **Forma**: una texture 3D 128³ di rumore Perlin-Worley e Worley che si ripete, generata sulla CPU in un thread la prima volta che una scena accende le nuvole (meno di un secondo); finché non c'è non si disegnano. `coverage`, `shape_size`, `detail_size`, `detail_strength`; il vento (`wind_direction`, `wind_speed`) le sposta.
+- **Luce**: il primo sole con l'ombra delle nuvole stesse (sei campioni verso il sole), fase a due lobi e diffusione multipla; il cielo è una frazione del sole (`ambient_intensity`). Lontano (`distance`) sfumano nel cielo.
+- **Come si disegna**: pass a schermo intero dopo la luce e prima della nebbia d'altezza, sopra il cielo e la geometria più lontana delle nuvole, con `steps` campioni e rumore per pixel che il TAA leviga.
+- **Stato**: provate una volta su FacetTest con il cielo fisico (`docs/rendering/nuvole-prima-taratura.jpg`): lo strato si vede e segue la curvatura, ma con `coverage` 0,45 il cielo è quasi coperto e le forme sono piatte. La taratura della copertura è da fare (vedi la roadmap). Non misurate; niente ombre delle nuvole a terra; le camere interne (probe, card di Patina) non le vedono.
 
 ## Decal (`Decal`)
 
