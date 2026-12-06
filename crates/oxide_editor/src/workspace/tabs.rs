@@ -2,8 +2,10 @@
 //!
 //! Tutto il resto del dock (cornici, split, indicatori di drop, pannelli)
 //! resta quello di `gpui-component` (`DockSkin`); qui cambia solo la barra:
-//! schede a forma di "card" (angolo in alto a sinistra arrotondato, piede
-//! svasato in basso a destra) e una X su ogni scheda.
+//! schede a forma di "card" (angoli in alto arrotondati, piede svasato in
+//! basso a destra) e una X su ogni scheda. Con molte schede si restringono
+//! (titolo con "…", intero nel tooltip) o, se l'utente lo sceglie, vanno a
+//! capo su più righe (`Settings::wrap_tabs`).
 //!
 //! Il dock di `gpui-base` non lascia chiudere né trascinare l'ultima scheda di
 //! un'area. In una finestra flottante la sua X chiude la finestra; nella
@@ -34,6 +36,17 @@ const TAB_HEIGHT: f32 = 28.;
 const CORNER: f32 = 9.;
 /// Larghezza del piede svasato in basso a destra.
 const FOOT: f32 = 10.;
+/// Spazio fra le righe di schede quando vanno a capo.
+const ROW_GAP: f32 = 3.;
+const TAB_PAD_LEFT: f32 = 12.;
+const TAB_PAD_RIGHT: f32 = FOOT + 4.;
+const ICON_SIZE: f32 = 13.;
+const ICON_GAP: f32 = 6.;
+const CLOSE_SIZE: f32 = 16.;
+const CLOSE_GAP: f32 = 8.;
+/// La scheda più stretta: icona e X restano sempre in vista, più un filo di
+/// titolo per i puntini.
+const TAB_MIN_WIDTH: f32 = TAB_PAD_LEFT + ICON_SIZE + ICON_GAP + 14. + CLOSE_GAP + CLOSE_SIZE + TAB_PAD_RIGHT;
 
 const BAR_BG: u32 = 0x151515;
 // Stesso colore della barra in cima a ogni pannello: la scheda attiva ci si raccorda.
@@ -131,9 +144,11 @@ impl TabGroupRenderer for OxideTabs {
         let floating = Workspace::global(cx).read(cx).entry(window_id).is_some_and(|entry| !entry.main);
         let droppable = group.is_droppable();
         let node = group.node();
+        let wrap = crate::settings::Settings::global(cx).wrap_tabs;
 
-        // Le schede scorrono in orizzontale (rotellina) quando non ci stanno; la
-        // scheda attiva viene portata in vista quando cambia.
+        // Su una riga le schede si restringono fino a icona e X; se non bastano
+        // ancora scorrono in orizzontale (rotellina), e la scheda attiva viene
+        // portata in vista quando cambia. Su più righe vanno a capo.
         let scroll = {
             let mut handles = self.scroll.borrow_mut();
             let (handle, shown) = handles.entry(node.as_u64()).or_default();
@@ -143,22 +158,18 @@ impl TabGroupRenderer for OxideTabs {
             let clipped = handle
                 .bounds_for_item(active)
                 .is_some_and(|item| item.left() < view.left() || item.right() > view.right());
-            if *shown != Some(active) || clipped {
+            if !wrap && (*shown != Some(active) || clipped) {
                 *shown = Some(active);
                 handle.scroll_to_item(active);
             }
             handle.clone()
         };
-        let mut bar = div()
-            .id(("tab-bar", node.as_u64()))
-            .flex()
-            .items_end()
-            .flex_1()
-            .min_w(px(0.))
-            .h_full()
-            .pl_1()
-            .overflow_x_scroll()
-            .track_scroll(&scroll);
+        let mut bar = div().id(("tab-bar", node.as_u64())).flex().items_end().flex_1().min_w(px(0.)).pl_1();
+        bar = if wrap {
+            bar.flex_wrap().gap_y(px(ROW_GAP))
+        } else {
+            bar.h_full().overflow_x_scroll().track_scroll(&scroll)
+        };
         let mut titles: Vec<(SharedString, &'static str)> = Vec::new();
 
         for (ix, panel) in group.panels().iter().enumerate() {
@@ -204,8 +215,9 @@ impl TabGroupRenderer for OxideTabs {
 
             let close = div()
                 .id(("tab-close", ix))
-                .size(px(16.))
-                .ml_2()
+                .flex_none()
+                .size(px(CLOSE_SIZE))
+                .ml(px(CLOSE_GAP))
                 .rounded(px(3.))
                 .flex()
                 .items_center()
@@ -229,27 +241,42 @@ impl TabGroupRenderer for OxideTabs {
                 })
                 .child("\u{E8BB}");
 
+            // La scheda si restringe (con le altre, in proporzione) fino a
+            // lasciare solo icona e X; il titolo si accorcia con "…" e intero
+            // si legge nel tooltip.
             let mut tab = div()
                 .id(("tab", ix))
                 .group("tab")
                 .relative()
-                .flex_shrink_0()
+                .flex_shrink()
+                .min_w(px(TAB_MIN_WIDTH))
                 .flex()
                 .items_center()
                 .h(px(TAB_HEIGHT))
-                .pl_3()
-                .pr(px(FOOT + 4.))
+                .pl(px(TAB_PAD_LEFT))
+                .pr(px(TAB_PAD_RIGHT))
                 .text_sm()
                 .text_color(rgb(if selected { 0xffffff } else { 0x9a9a9a }))
+                .tooltip(ui::tooltip(title.clone()))
                 .child(tab_shape(selected))
                 .child(
                     div()
                         .relative()
                         .flex()
+                        .flex_shrink()
+                        .min_w(px(0.))
                         .items_center()
-                        .gap(px(6.))
-                        .child(crate::icons::icon(icon_name, if selected { 0xe8e8e8 } else { 0x8a8a8a }, 13.))
-                        .child(title.clone()),
+                        .gap(px(ICON_GAP))
+                        .child(crate::icons::icon(icon_name, if selected { 0xe8e8e8 } else { 0x8a8a8a }, ICON_SIZE))
+                        .child(
+                            div()
+                                .flex_shrink()
+                                .min_w(px(0.))
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .child(title.clone()),
+                        ),
                 )
                 .child(close)
                 .on_click({
@@ -277,7 +304,7 @@ impl TabGroupRenderer for OxideTabs {
         }
 
         // Spazio vuoto dopo le schede: ci si lascia cadere una scheda in fondo.
-        let mut rest = div().id("tab-bar-rest").flex_1().min_w(px(24.)).h_full();
+        let mut rest = div().id("tab-bar-rest").flex_1().min_w(px(24.)).when(wrap, |this| this.h(px(TAB_HEIGHT))).when(!wrap, |this| this.h_full());
         if droppable {
             rest = rest
                 .drag_over::<DragPanel>(|this, _, _, _| this.bg(ui::with_alpha(ui::ACCENT, 0.2)))
@@ -307,19 +334,56 @@ impl TabGroupRenderer for OxideTabs {
                                 .on_click(move |_, window, cx| group.select_tab(ix, window, cx)),
                         );
                     }
-                    menu
+                    menu.separator().item(
+                        gpui_component::menu::PopupMenuItem::new(crate::i18n::tr("Tabs on Multiple Rows"))
+                            .checked(wrap)
+                            .on_click(move |_, _, cx| toggle_wrap(cx)),
+                    )
                 })
         };
+        // Accanto a "▾": l'interruttore fra schede strette su una riga e
+        // schede intere su più righe (vale per tutti i riquadri).
+        let wrap_toggle = div()
+            .id(("tab-wrap", node.as_u64()))
+            .flex_none()
+            .size(px(20.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(3.))
+            .cursor_pointer()
+            .when(wrap, |this| this.bg(rgb(0x1d3d5e)))
+            .hover(|this| this.bg(rgb(0x3a3a3a)))
+            .tooltip(ui::tooltip(crate::i18n::tr(if wrap { "Fit Tabs on One Row" } else { "Show Tabs on Multiple Rows" })))
+            .child(crate::icons::icon("tabs-wrap", if wrap { 0xffffff } else { 0x8a8a8a }, 13.))
+            .on_click(|_, _, cx| {
+                cx.stop_propagation();
+                toggle_wrap(cx);
+            });
+        let controls = div()
+            .flex_none()
+            .h(px(TAB_HEIGHT + 4.))
+            .flex()
+            .items_center()
+            .gap_px()
+            .px_1()
+            .child(wrap_toggle)
+            .child(list);
         div()
             .flex()
-            .items_end()
             .flex_shrink_0()
-            .h(px(TAB_HEIGHT + 4.))
             .bg(rgb(BAR_BG))
+            .when(wrap, |this| this.items_start().pt(px(4.)))
+            .when(!wrap, |this| this.items_end().h(px(TAB_HEIGHT + 4.)))
             .child(bar)
-            .when(count > 1, |this| this.child(div().flex_shrink_0().h_full().flex().items_center().px_1().child(list)))
+            .when(count > 1, |this| this.child(controls.when(wrap, |this| this.mt(px(-4.)))))
             .into_any_element()
     }
+}
+
+/// Schede su più righe o strette su una riga: una preferenza dell'editor.
+fn toggle_wrap(cx: &mut App) {
+    crate::settings::update(cx, |settings| settings.wrap_tabs ^= true);
 }
 
 /// Lo sfondo della scheda: angolo in alto a sinistra arrotondato, angolo in
@@ -367,18 +431,23 @@ fn card_path(bounds: Bounds<Pixels>) -> Option<gpui::Path> {
     let w = bounds.size.width;
     let h = bounds.size.height;
     let body = w - px(FOOT);
-    let r = px(CORNER);
-    let small = px(2.);
+    // Lo stesso raggio sui due angoli in alto, ma mai più di quanto ci sta:
+    // metà della larghezza del corpo e l'altezza sopra il piede.
+    let r = px(corner_radius(f32::from(body), f32::from(h)));
     let mut builder = PathBuilder::fill();
     builder.move_to(point(x, y + h));
     builder.line_to(point(x, y + r));
     builder.curve_to(point(x + r, y), point(x, y));
-    builder.line_to(point(x + body - small, y));
-    builder.curve_to(point(x + body, y + small), point(x + body, y));
+    builder.line_to(point(x + body - r, y));
+    builder.curve_to(point(x + body, y + r), point(x + body, y));
     builder.line_to(point(x + body, y + h - px(FOOT)));
     builder.curve_to(point(x + w, y + h), point(x + body, y + h));
     builder.close();
     builder.build().ok()
+}
+
+fn corner_radius(body: f32, height: f32) -> f32 {
+    CORNER.min(body / 2.).min(height - FOOT).max(0.)
 }
 
 /// Quello che segue il cursore mentre si trascina una scheda.
@@ -412,5 +481,21 @@ mod tests {
     fn card_path_builds() {
         let bounds = Bounds::new(point(px(0.), px(0.)), size(px(120.), px(TAB_HEIGHT)));
         assert!(card_path(bounds).is_some());
+    }
+
+    #[test]
+    fn top_corners_are_rounded_even_when_narrow() {
+        // Una scheda di misura normale: tutti e due gli angoli col raggio pieno.
+        assert_eq!(corner_radius(120., TAB_HEIGHT), CORNER);
+        // Una scheda strettissima: il raggio si riduce ma non diventa negativo.
+        assert_eq!(corner_radius(10., TAB_HEIGHT), 5.);
+        assert_eq!(corner_radius(-4., TAB_HEIGHT), 0.);
+        let narrow = Bounds::new(point(px(0.), px(0.)), size(px(TAB_MIN_WIDTH), px(TAB_HEIGHT)));
+        assert!(card_path(narrow).is_some());
+    }
+
+    #[test]
+    fn narrowest_tab_keeps_icon_and_close() {
+        assert!(TAB_MIN_WIDTH >= TAB_PAD_LEFT + ICON_SIZE + CLOSE_GAP + CLOSE_SIZE + TAB_PAD_RIGHT);
     }
 }
