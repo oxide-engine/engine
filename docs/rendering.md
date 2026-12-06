@@ -1,4 +1,4 @@
-# Rendering: impostazioni, cielo, nebbia, decal, probe, materiali
+# Rendering: impostazioni, effetti, cielo, nebbia, decal, probe, materiali
 
 Il resto del renderer di Oxide oltre a Facet (geometria) e Patina (illuminazione globale): post-processing, cielo, nebbia. Tutto passa da componenti di dati salvati nella scena e modificabili dall'editor; il codice è in `crates/oxide_render/src/settings.rs`.
 
@@ -23,12 +23,22 @@ La camera dell'editor segue le impostazioni della camera del gioco (o le globali
 | `fog` | `enabled`, colore, colore verso il sole, `falloff` `Linear`/`Exponential`/`ExponentialSquared`/`Atmospheric`, `start`, `end`, `density`, `visibility` | `DistanceFog` |
 | `volumetric_fog` | `enabled`, luce ambiente, passi, jitter | `VolumetricFog` sulla camera, `VolumetricLight` sul sole |
 | `height_fog` | `enabled`, `density`, `base_height`, `falloff`, colore, luce del cielo (colore e lux), `sun_intensity`, `anisotropy`, `distance`, `steps` | pass di Oxide (`height_fog.rs`); `VolumetricFog` sulla camera per la profondità |
+| `depth_of_field` | `enabled`, `style` `Gaussian`/`Bokeh`, `focal_distance` (m), `aperture_f_stops`, `sensor_height_mm`, `max_blur` (px), `max_depth` (m) | `DepthOfField` |
+| `motion_blur` | `enabled`, `shutter_angle` (0,5 = 180°), `samples` per lato | `MotionBlur` (aggiunge il prepass dei motion vector) |
+| `chromatic_aberration` | `enabled`, `intensity` (frazione dello schermo), `max_samples` | `ChromaticAberration` |
+| `vignette` | `enabled`, `intensity`, `radius`, `smoothness`, `roundness`, `center`, `edge_compensation`, `color` | `Vignette` |
+| `lens_distortion` | `enabled`, `intensity` (+ barile, − cuscinetto), `scale`, `multiplier`, `center`, `edge_curvature` | `LensDistortion` |
+| `film_grain` | `enabled`, `intensity`, `size` (px), `highlights` (quanta grana resta nelle luci) | pass di Oxide (`film_grain.rs`), dopo tonemapping e antialiasing |
+| `screen_space_reflections` | `enabled`, `thickness`, `steps`, `refine_steps`, `max_roughness` (riflesso pieno sotto), `fade_roughness` (niente oltre) | `ScreenSpaceReflections`, solo sulle camere deferred |
+| `contact_shadows` | `enabled`, `length`, `thickness`, `steps` | `ContactShadows`, per le luci con `contact_shadows_enabled` |
 
 Note:
 - Bloom, esposizione automatica e cielo fisico accendono l'HDR della camera; SSAO e TAA spengono l'MSAA (le camere deferred lo sono già).
 - TAA usa i motion vector, anche quelli scritti da Facet.
 - `ColorGrading` di Bevy non si può salvare (contiene un `Range`): `color_grading` ne è una copia con gli stessi campi. La temperatura è molto sensibile: ±0,1 è già un viraggio evidente.
 - Tutto funziona con il percorso deferred, Facet e Patina.
+- Gli effetti di lente e di schermo (`settings/post.rs`) sono spenti di default e le scene salvate prima li caricano spenti. I riflessi in screen space vogliono il G-buffer: sulle camere forward non si accendono (aggiungerli farebbe passare la camera al prepass deferred). Le contact shadows valgono solo per le luci che le chiedono (`contact_shadows_enabled`, nel pannello Lights).
+- La vista dell'editor in Unlit e Wireframe spegne nebbie ed effetti di lente; con qualità degli effetti più bassa riduce i passi di height fog, SSR e motion blur, e in Low spegne SSR e contact shadows.
 
 ### Cielo fisico
 
@@ -153,6 +163,11 @@ Nell'editor (porta 17821, control API: `component.add`, `entity.set_field`, `edi
 | Sandbox, bloom + SSAO + TAA, color grading, nebbia esponenziale, esposizione automatica | ognuno cambia l'immagine come atteso |
 | Sandbox, `FogVolume` 12×4×12 m + nebbia volumetrica | nebbia nella scatola, sole con `VolumetricLight` (`docs/rendering/sandbox-nebbia-volumetrica.png`) |
 | FacetTest (Facet, deferred), `height_fog` accesa dall'editor (`entity.set_field`), sole basso davanti alla camera | la nebbia cala con la quota; controluce le ombre di scogliere e piante tagliano la nebbia in raggi (`docs/rendering/nebbia-altezza.png`); spenta e riaccesa senza errori |
+| FacetTest (Facet, deferred): profondità di campo (f/1.4 a 6 m), aberrazione cromatica, vignettatura, grana della pellicola | la scogliera vicina e le piante lontane sfocate, frange colorate sui bordi, grana più forte nel cielo scuro (`docs/rendering/effetti-lente.png`) |
+| FacetTest: lastra metallica (roughness 0,05) con un cubo sopra, `screen_space_reflections` | il cubo si specchia netto nella lastra (`docs/rendering/riflessi-ssr.png`); le foglie sottili del cespuglio solo a punti, come capita agli SSR |
+| FacetTest: `contact_shadows` con il sole che le chiede | ombre fini nelle fessure della scogliera di Facet |
+| FacetTest: distorsione 0,4 con scala 1; 0,2 con scala 1,1 | a barile; con scala 1 i bordi si stirano, con 1,1 no (da qui il default) |
+| FacetTest: motion blur, camera dell'editor spostata a ogni frame | le piante si allungano in orizzontale; spento, tornano nette |
 | Scena salvata e ricaricata | impostazioni e scatola di nebbia tornano; il pianeta interno non si salva |
 | Sponza (Facet + Patina, gioco in release), impostazioni globali | post-processing, nebbia e cielo senza errori (`docs/rendering/sponza-impostazioni.png`) |
 | Sandbox: forward decal di solo colore; probe con bake | il decal sul pavimento; dopo il bake la luce ambiente del cubo cambia (`docs/rendering/sandbox-decal-probe.png`) |
