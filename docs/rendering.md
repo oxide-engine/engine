@@ -22,6 +22,7 @@ La camera dell'editor segue le impostazioni della camera del gioco (o le globali
 | `sky` | `mode` `None`/`Atmosphere`, colore del suolo, disco del sole, luce ambiente dal cielo | `Atmosphere`, `AtmosphereSettings`, `AtmosphereEnvironmentMapLight`, `SunDisk` |
 | `fog` | `enabled`, colore, colore verso il sole, `falloff` `Linear`/`Exponential`/`ExponentialSquared`/`Atmospheric`, `start`, `end`, `density`, `visibility` | `DistanceFog` |
 | `volumetric_fog` | `enabled`, luce ambiente, passi, jitter | `VolumetricFog` sulla camera, `VolumetricLight` sul sole |
+| `height_fog` | `enabled`, `density`, `base_height`, `falloff`, colore, luce del cielo (colore e lux), `sun_intensity`, `anisotropy`, `distance`, `steps` | pass di Oxide (`height_fog.rs`); `VolumetricFog` sulla camera per la profondità |
 
 Note:
 - Bloom, esposizione automatica e cielo fisico accendono l'HDR della camera; SSAO e TAA spengono l'MSAA (le camere deferred lo sono già).
@@ -41,6 +42,19 @@ Il cielo è fisico: con il sole in lux realistici (100 000 lux) serve un'esposiz
 ### Nebbia volumetrica
 
 La nebbia volumetrica sta dentro le entità con `FogVolume` (componente di Bevy, salvato nella scena): la scatola è il `Transform` dell'entità (scala = dimensioni). `volumetric_fog.enabled` la accende sulla camera e dà la `VolumetricLight` al sole; una `VolumetricLight` messa dal gioco resta sua.
+
+### Nebbia d'altezza
+
+![Nebbia d'altezza controluce su FacetTest: le ombre del fogliame sulle scogliere e delle piante diventano raggi](rendering/nebbia-altezza.png)
+
+`height_fog` è l'Exponential Height Fog di Unreal con la Volumetric Fog accesa: una nebbia ovunque, densa in basso e sempre più rada salendo, illuminata dal sole con le sue ombre. Fra alberi o colonne il sole disegna i raggi di luce. Non servono scatole.
+
+- **Forma**: la densità a quota y è `density · exp(−falloff · (y − base_height))`. Sotto `base_height` cresce, al più di 8 volte. Con `falloff` 0,2 la densità si dimezza ogni 3,5 m; con 0,02 ogni 35 m.
+- **Luce**: il sole (la prima `DirectionalLight`) con le cascate delle sue ombre, la fase di Henyey-Greenstein (`anisotropy`: 0 uniforme, verso 1 un alone attorno al sole) e l'attenuazione della nebbia fra il punto e il sole. Il cielo è una luce uniforme di `ambient_intensity` lux, del colore `ambient_color`. `color` è quanto la nebbia diffonde.
+- **Come si disegna**: un pass a schermo intero dopo la luce e prima del post-processing (`crates/oxide_render/src/height_fog.rs`). Ogni pixel segue il suo raggio fino alla superficie, o fino a `distance` sul cielo, in `steps` tratti più fitti vicino alla camera. Lo spessore ottico di ogni tratto è l'integrale esatto della densità, quindi anche i tratti lunghi sono giusti. Il punto di partenza ha un rumore per pixel che cambia a ogni frame: con TAA sparisce, con SMAA resta una grana fine.
+- **Altro**: pensata per il percorso deferred, Facet e Patina, con o senza MSAA (provata dal vivo con Facet e il deferred; MSAA e Patina non ancora). La camera prende la `VolumetricFog` di Bevy, che rende leggibile la profondità; le scatole di `FogVolume` si vedono solo con `volumetric_fog.enabled`. Le impostazioni si risolvono per camera (proprie o globali) nell'estrazione: nessun componente in più sulle camere del gioco.
+- **Costo**: circa 0,3 ms con 32 tratti in un viewport di 1330×610 (RTX 4080, FacetTest: 147 → 142 FPS).
+- **Limiti**: solo il primo sole; le luci puntiformi e spot non entrano nella nebbia d'altezza; la luce del cielo non tiene conto dell'occlusione.
 
 ## Decal (`Decal`)
 
@@ -138,6 +152,7 @@ Nell'editor (porta 17821, control API: `component.add`, `entity.set_field`, `edi
 | Sandbox, cielo fisico | cielo e foschia all'orizzonte (`docs/rendering/sandbox-cielo.png`) |
 | Sandbox, bloom + SSAO + TAA, color grading, nebbia esponenziale, esposizione automatica | ognuno cambia l'immagine come atteso |
 | Sandbox, `FogVolume` 12×4×12 m + nebbia volumetrica | nebbia nella scatola, sole con `VolumetricLight` (`docs/rendering/sandbox-nebbia-volumetrica.png`) |
+| FacetTest (Facet, deferred), `height_fog` accesa dall'editor (`entity.set_field`), sole basso davanti alla camera | la nebbia cala con la quota; controluce le ombre di scogliere e piante tagliano la nebbia in raggi (`docs/rendering/nebbia-altezza.png`); spenta e riaccesa senza errori |
 | Scena salvata e ricaricata | impostazioni e scatola di nebbia tornano; il pianeta interno non si salva |
 | Sponza (Facet + Patina, gioco in release), impostazioni globali | post-processing, nebbia e cielo senza errori (`docs/rendering/sponza-impostazioni.png`) |
 | Sandbox: forward decal di solo colore; probe con bake | il decal sul pavimento; dopo il bake la luce ambiente del cubo cambia (`docs/rendering/sandbox-decal-probe.png`) |

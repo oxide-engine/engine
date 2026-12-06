@@ -19,6 +19,8 @@ pub mod patina;
 #[cfg(feature = "bevy")]
 pub mod decals;
 #[cfg(feature = "bevy")]
+pub mod height_fog;
+#[cfg(feature = "bevy")]
 pub mod materials;
 #[cfg(feature = "bevy")]
 pub mod probes;
@@ -60,7 +62,7 @@ mod plugin {
             app.add_plugins((
                 crate::visualize::VisualizePlugin,
                 (crate::view_style::ViewStylePlugin, crate::view_resolution::ViewResolutionPlugin),
-                crate::settings::RenderSettingsPlugin,
+                (crate::settings::RenderSettingsPlugin, crate::height_fog::HeightFogPlugin),
                 crate::decals::DecalPlugin,
                 crate::materials::CustomMaterialPlugin,
                 crate::material_graph::MaterialGraphPlugin,

@@ -17,7 +17,8 @@
 //! creata qui, e come sole la `DirectionalLight` più intensa della scena, a cui
 //! si aggiungono il disco (`SunDisk`) e, con la nebbia volumetrica, la
 //! `VolumetricLight`. Le scatole di nebbia volumetrica sono entità con
-//! `FogVolume`, salvate nella scena.
+//! `FogVolume`, salvate nella scena. La nebbia d'altezza volumetrica
+//! ([`HeightFogSettings`]) è un pass di Oxide: [`crate::height_fog`].
 
 use bevy::anti_alias::fxaa::Fxaa;
 use bevy::anti_alias::smaa::Smaa;
@@ -55,6 +56,9 @@ pub struct RenderSettings {
     pub sky: SkySettings,
     pub fog: FogSettings,
     pub volumetric_fog: VolumetricFogSettings,
+    /// Le scene salvate prima della nebbia d'altezza non la hanno.
+    #[reflect(default)]
+    pub height_fog: HeightFogSettings,
     pub global_illumination: GlobalIlluminationSettings,
 }
 
@@ -96,6 +100,7 @@ impl Default for RenderSettings {
             sky: SkySettings::default(),
             fog: FogSettings::default(),
             volumetric_fog: VolumetricFogSettings::default(),
+            height_fog: HeightFogSettings::default(),
             global_illumination: GlobalIlluminationSettings::default(),
         }
     }
@@ -389,6 +394,53 @@ impl Default for VolumetricFogSettings {
     }
 }
 
+/// Nebbia d'altezza volumetrica, come l'Exponential Height Fog di Unreal:
+/// densa in basso, sempre più rada salendo, illuminata dal sole con le sue
+/// ombre (i raggi di luce fra gli alberi) e dal cielo.
+#[derive(Reflect, Clone, PartialEq, Debug)]
+#[reflect(Default, Clone, PartialEq)]
+pub struct HeightFogSettings {
+    pub enabled: bool,
+    /// Densità alla quota di base: quanta luce si perde per metro.
+    pub density: f32,
+    /// Quota a cui la densità vale `density`, in metri.
+    pub base_height: f32,
+    /// Quanto in fretta la nebbia si dirada salendo (1/m): con 0,2 la densità
+    /// si dimezza ogni 3,5 m.
+    pub falloff: f32,
+    /// Colore della nebbia (quanto diffonde la luce che riceve).
+    pub color: Color,
+    /// Luce del cielo sulla nebbia: colore e illuminamento in lux.
+    pub ambient_color: Color,
+    pub ambient_intensity: f32,
+    /// Moltiplica la luce del sole nella nebbia.
+    pub sun_intensity: f32,
+    /// Quanto la luce prosegue in avanti (0 uniforme, verso 1 alone attorno al sole).
+    pub anisotropy: f32,
+    /// Fin dove arriva la nebbia, in metri dalla camera.
+    pub distance: f32,
+    /// Campioni lungo ogni raggio: più sono, meno rumore e più costo.
+    pub steps: u32,
+}
+
+impl Default for HeightFogSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            density: 0.02,
+            base_height: 0.0,
+            falloff: 0.2,
+            color: Color::srgb(0.85, 0.88, 0.92),
+            ambient_color: Color::srgb(0.55, 0.65, 0.8),
+            ambient_intensity: 4000.0,
+            sun_intensity: 1.0,
+            anisotropy: 0.2,
+            distance: 800.0,
+            steps: 32,
+        }
+    }
+}
+
 /// Le impostazioni già tradotte su una camera (per non rifarlo a ogni frame).
 /// Stato interno, in una risorsa e non in componenti: l'editor mostrerebbe
 /// componenti non leggibili via BRP.
@@ -662,7 +714,10 @@ fn apply(camera: &mut EntityCommands, s: &RenderSettings, msaa: Option<&Msaa>, s
             },
         });
     }
-    if s.volumetric_fog.enabled {
+    // La nebbia d'altezza vuole la profondità leggibile, che Bevy dà alle
+    // camere con `VolumetricFog`; le scatole di nebbia restano spente se la
+    // nebbia volumetrica non è accesa (senza `FogVolume` Bevy non disegna).
+    if s.volumetric_fog.enabled || s.height_fog.enabled {
         let v = &s.volumetric_fog;
         camera.insert(VolumetricFog {
             ambient_color: v.ambient_color,

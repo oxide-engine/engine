@@ -1,0 +1,249 @@
+//! Nebbia d'altezza volumetrica, come l'Exponential Height Fog di Unreal con
+//! la Volumetric Fog accesa.
+//!
+//! La densità cala con la quota: `density * exp(-falloff * (y - base_height))`
+//! (sotto la base cresce, fino a [`MAX_GROWTH`] volte). Un pass a schermo
+//! intero, dopo la luce e prima del post-processing, segue il raggio di ogni
+//! pixel fino alla superficie (o fino a `distance` sul cielo):
+//! - lo spessore ottico di ogni tratto è l'integrale esatto della densità
+//!   esponenziale, quindi anche i tratti lunghi lontano dalla camera sono giusti;
+//! - in ogni tratto il sole entra con la sua ombra (le cascate della shadow
+//!   map), la fase di Henyey-Greenstein e l'attenuazione della nebbia fra il
+//!   punto e il sole, anche questa analitica;
+//! - la luce ambiente è uniforme (un cielo di illuminamento `ambient_intensity`).
+//!
+//! I tratti si infittiscono vicino alla camera; il punto di partenza ha un
+//! rumore per pixel che cambia a ogni frame, che il TAA (o SMAA) leviga. I
+//! raggi di luce fra i tronchi escono dalle ombre del sole.
+//!
+//! Le impostazioni stanno in `RenderSettings::height_fog`: l'estrazione le
+//! risolve per camera (proprie o globali) senza componenti nel mondo del gioco.
+//! La camera prende la `VolumetricFog` di Bevy (vedi `settings`), che rende
+//! leggibile la profondità.
+
+use bevy::asset::{embedded_asset, load_embedded_asset};
+use bevy::core_pipeline::FullscreenShader;
+use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
+use bevy::pbr::{MeshPipelineSystems, MeshPipelineViewLayoutKey, MeshPipelineViewLayouts, MeshViewBindGroup, ViewKeyCache};
+use bevy::platform::collections::HashMap;
+use bevy::prelude::*;
+use bevy::render::render_resource::binding_types::{texture_depth_2d, texture_depth_2d_multisampled, uniform_buffer_sized};
+use bevy::render::render_resource::*;
+use bevy::render::renderer::{RenderContext, ViewQuery};
+use bevy::render::sync_world::RenderEntity;
+use bevy::render::view::{ExtractedView, Msaa, ViewDepthStencilTexture, ViewTarget};
+use bevy::render::{Extract, ExtractSchedule, RenderApp, RenderStartup};
+use bevy::shader::ShaderDefVal;
+use bytemuck::{Pod, Zeroable};
+
+use crate::settings::{HeightFogSettings, RenderInternal, RenderSettings};
+
+/// Sotto la quota di base la densità cresce al più di tanto.
+pub const MAX_GROWTH: f32 = 8.0;
+
+pub struct HeightFogPlugin;
+
+impl Plugin for HeightFogPlugin {
+    fn build(&self, app: &mut App) {
+        embedded_asset!(app, "height_fog.wesl");
+        let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
+        render_app
+            .init_resource::<HeightFogPipelines>()
+            .add_systems(RenderStartup, init_height_fog.after(MeshPipelineSystems))
+            .add_systems(ExtractSchedule, extract_height_fog)
+            .add_systems(Core3d, height_fog.after(Core3dSystems::MainPass).before(Core3dSystems::EarlyPostProcess));
+    }
+}
+
+/// La nebbia d'altezza di una vista, già nei valori dello shader.
+#[derive(Component, Clone, Copy)]
+pub(crate) struct ViewHeightFog(GpuHeightFog);
+
+/// `HeightFog` in `height_fog.wesl`.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, PartialEq, Debug)]
+pub(crate) struct GpuHeightFog {
+    /// Colore della diffusione (albedo), w libero.
+    color: [f32; 4],
+    /// Luce ambiente: colore per illuminamento in lux, w libero.
+    ambient: [f32; 4],
+    /// density, base_height, falloff, distance.
+    shape: [f32; 4],
+    /// anisotropia, intensità del sole, tratti, crescita massima sotto la base.
+    lighting: [f32; 4],
+}
+
+impl GpuHeightFog {
+    pub(crate) fn from_settings(s: &HeightFogSettings) -> Self {
+        let color = s.color.to_linear();
+        let ambient = s.ambient_color.to_linear();
+        let lux = s.ambient_intensity.max(0.0);
+        Self {
+            color: [color.red, color.green, color.blue, 0.0],
+            ambient: [ambient.red * lux, ambient.green * lux, ambient.blue * lux, 0.0],
+            shape: [s.density.max(0.0), s.base_height, s.falloff.max(1e-4), s.distance.max(1.0)],
+            lighting: [s.anisotropy.clamp(-0.95, 0.95), s.sun_intensity.max(0.0), s.steps.clamp(4, 128) as f32, MAX_GROWTH],
+        }
+    }
+}
+
+/// Le camere 3D del gioco con la nebbia d'altezza accesa, nelle impostazioni
+/// proprie o in quelle globali (come `settings::resolved`).
+fn extract_height_fog(
+    mut commands: Commands,
+    cameras: Extract<Query<(RenderEntity, &Camera, Option<&RenderSettings>), (With<Camera3d>, Without<RenderInternal>)>>,
+    globals: Extract<Query<(Entity, &RenderSettings), Without<Camera>>>,
+) {
+    let global = globals.iter().min_by_key(|(entity, _)| *entity).map(|(_, s)| s);
+    for (render_entity, camera, own) in &cameras {
+        let Ok(mut entity) = commands.get_entity(render_entity) else { continue };
+        match own.or(global).filter(|s| camera.is_active && s.height_fog.enabled && s.height_fog.density > 0.0) {
+            Some(settings) => {
+                entity.insert(ViewHeightFog(GpuHeightFog::from_settings(&settings.height_fog)));
+            }
+            None => {
+                entity.remove::<ViewHeightFog>();
+            }
+        }
+    }
+}
+
+#[derive(Resource)]
+struct HeightFogShader {
+    mesh_view_layouts: MeshPipelineViewLayouts,
+    /// Il gruppo 1, senza e con MSAA.
+    layouts: [BindGroupLayoutDescriptor; 2],
+    shader: Handle<Shader>,
+    fullscreen: FullscreenShader,
+}
+
+#[derive(Resource, Default)]
+struct HeightFogPipelines(HashMap<(MeshPipelineViewLayoutKey, TextureFormat), CachedRenderPipelineId>);
+
+fn init_height_fog(
+    mut commands: Commands,
+    mesh_view_layouts: Res<MeshPipelineViewLayouts>,
+    fullscreen: Res<FullscreenShader>,
+    asset_server: Res<AssetServer>,
+) {
+    let layout = |label: &'static str, multisampled: bool| {
+        BindGroupLayoutDescriptor::new(
+            label,
+            &BindGroupLayoutEntries::sequential(
+                ShaderStages::FRAGMENT,
+                (
+                    uniform_buffer_sized(false, None),
+                    if multisampled { texture_depth_2d_multisampled() } else { texture_depth_2d() },
+                ),
+            ),
+        )
+    };
+    commands.insert_resource(HeightFogShader {
+        mesh_view_layouts: mesh_view_layouts.clone(),
+        layouts: [layout("height_fog", false), layout("height_fog_msaa", true)],
+        shader: load_embedded_asset!(asset_server.as_ref(), "height_fog.wesl"),
+        fullscreen: fullscreen.clone(),
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn height_fog(
+    view: ViewQuery<(&ViewTarget, &ViewDepthStencilTexture, &ExtractedView, &MeshViewBindGroup, &Msaa, &ViewHeightFog)>,
+    shader: Option<Res<HeightFogShader>>,
+    mut pipelines: ResMut<HeightFogPipelines>,
+    pipeline_cache: Res<PipelineCache>,
+    view_keys: Res<ViewKeyCache>,
+    mut ctx: RenderContext,
+) {
+    let (target, depth, extracted, view_bind_group, msaa, fog) = view.into_inner();
+    let Some(shader) = shader else { return };
+    let Some(mesh_key) = view_keys.get(&extracted.retained_view_entity) else { return };
+    let view_key = MeshPipelineViewLayoutKey::from(*mesh_key);
+    let multisampled = *msaa != Msaa::Off;
+    let format = target.main_texture_format();
+    let id = *pipelines.0.entry((view_key, format)).or_insert_with(|| {
+        let mut defs: Vec<ShaderDefVal> = vec!["SHADOW_FILTER_METHOD_HARDWARE_2X2".into()];
+        if multisampled {
+            defs.push("MULTISAMPLED".into());
+        }
+        let view_layout = shader.mesh_view_layouts.get_view_layout(view_key);
+        pipeline_cache.queue_render_pipeline(RenderPipelineDescriptor {
+            label: Some("height_fog".into()),
+            layout: vec![view_layout.main_layout.clone(), shader.layouts[usize::from(multisampled)].clone()],
+            vertex: shader.fullscreen.to_vertex_state(),
+            fragment: Some(FragmentState {
+                shader: shader.shader.clone(),
+                shader_defs: defs,
+                targets: vec![Some(ColorTargetState {
+                    format,
+                    // Sopra la scena: colore premoltiplicato, alpha = quanto la nebbia copre.
+                    blend: Some(BlendState {
+                        color: BlendComponent {
+                            src_factor: BlendFactor::One,
+                            dst_factor: BlendFactor::OneMinusSrcAlpha,
+                            operation: BlendOperation::Add,
+                        },
+                        alpha: BlendComponent { src_factor: BlendFactor::Zero, dst_factor: BlendFactor::One, operation: BlendOperation::Add },
+                    }),
+                    write_mask: ColorWrites::ALL,
+                })],
+                ..default()
+            }),
+            ..default()
+        })
+    });
+    let Some(pipeline) = pipeline_cache.get_render_pipeline(id) else { return };
+    let Some(depth_view) = depth.attachment.depth_stencil_views().depth_only_view() else { return };
+    let device = ctx.render_device().clone();
+    let params = device.create_buffer_with_data(&BufferInitDescriptor {
+        label: Some("height_fog_params"),
+        contents: bytemuck::bytes_of(&fog.0),
+        usage: BufferUsages::UNIFORM,
+    });
+    let bind_group = device.create_bind_group(
+        "height_fog",
+        &pipeline_cache.get_bind_group_layout(&shader.layouts[usize::from(multisampled)]),
+        &BindGroupEntries::sequential((params.as_entire_binding(), depth_view)),
+    );
+    let mut pass = ctx.command_encoder().begin_render_pass(&RenderPassDescriptor {
+        label: Some("height_fog"),
+        color_attachments: &[Some(RenderPassColorAttachment {
+            view: target.main_texture_view(),
+            depth_slice: None,
+            resolve_target: None,
+            ops: Operations { load: LoadOp::Load, store: StoreOp::Store },
+        })],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    });
+    pass.set_pipeline(pipeline);
+    pass.set_bind_group(0, &view_bind_group.main, &view_bind_group.main_offsets);
+    pass.set_bind_group(1, &bind_group, &[]);
+    pass.draw(0..3, 0..1);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn i_valori_dello_shader_restano_nei_limiti() {
+        let settings = HeightFogSettings { falloff: 0.0, steps: 1000, anisotropy: 2.0, distance: 0.0, ..default() };
+        let gpu = GpuHeightFog::from_settings(&settings);
+        assert!(gpu.shape[2] > 0.0, "il falloff non può essere zero: lo shader divide");
+        assert_eq!(gpu.lighting[2], 128.0);
+        assert!(gpu.lighting[0] < 1.0);
+        assert!(gpu.shape[3] >= 1.0);
+        assert_eq!(std::mem::size_of::<GpuHeightFog>(), 64);
+    }
+
+    #[test]
+    fn l_estrazione_ha_accessi_compatibili() {
+        let mut world = World::new();
+        world.insert_resource(bevy::render::MainWorld::default());
+        let mut system = IntoSystem::into_system(extract_height_fog);
+        system.initialize(&mut world);
+    }
+}
