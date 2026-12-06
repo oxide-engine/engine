@@ -1,0 +1,4 @@
+[submodule "web-docs"]
+	path = web-docs
+	url = ../oxideengine-docs.git
+	update = none
