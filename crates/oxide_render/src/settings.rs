@@ -19,11 +19,14 @@
 //! `VolumetricLight`. Le scatole di nebbia volumetrica sono entità con
 //! `FogVolume`, salvate nella scena. La nebbia d'altezza volumetrica
 //! ([`HeightFogSettings`]) è un pass di Oxide: [`crate::height_fog`].
+//! Profondità di campo, motion blur, effetti di lente, riflessi in screen
+//! space e contact shadows stanno in [`post`].
 
 use bevy::anti_alias::fxaa::Fxaa;
 use bevy::anti_alias::smaa::Smaa;
 use bevy::anti_alias::taa::TemporalAntiAliasing;
 use bevy::camera::{Exposure, Hdr};
+use bevy::core_pipeline::prepass::DeferredPrepass;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::light::atmosphere::ScatteringMedium;
 use bevy::light::{Atmosphere, AtmosphereEnvironmentMapLight, SunDisk, VolumetricFog, VolumetricLight};
@@ -34,6 +37,9 @@ use bevy::prelude::*;
 use bevy::render::RenderApp;
 use bevy::render::extract_component::ExtractComponent;
 use bevy::render::view::{ColorGrading, Msaa};
+
+mod post;
+pub use post::*;
 
 /// Le entità create dal renderer per conto della scena (pianeta
 /// dell'atmosfera): non sono del gioco, il runtime le nasconde all'editor e
@@ -60,6 +66,23 @@ pub struct RenderSettings {
     #[reflect(default)]
     pub height_fog: HeightFogSettings,
     pub global_illumination: GlobalIlluminationSettings,
+    // Effetti di lente e di schermo (`post`): le scene salvate prima non li hanno.
+    #[reflect(default)]
+    pub depth_of_field: DepthOfFieldSettings,
+    #[reflect(default)]
+    pub motion_blur: MotionBlurSettings,
+    #[reflect(default)]
+    pub chromatic_aberration: ChromaticAberrationSettings,
+    #[reflect(default)]
+    pub vignette: VignetteSettings,
+    #[reflect(default)]
+    pub lens_distortion: LensDistortionSettings,
+    #[reflect(default)]
+    pub film_grain: FilmGrainSettings,
+    #[reflect(default)]
+    pub screen_space_reflections: ScreenSpaceReflectionsSettings,
+    #[reflect(default)]
+    pub contact_shadows: ContactShadowsSettings,
 }
 
 /// L'antialiasing di una camera al posto di quello delle [`RenderSettings`]:
@@ -102,6 +125,14 @@ impl Default for RenderSettings {
             volumetric_fog: VolumetricFogSettings::default(),
             height_fog: HeightFogSettings::default(),
             global_illumination: GlobalIlluminationSettings::default(),
+            depth_of_field: DepthOfFieldSettings::default(),
+            motion_blur: MotionBlurSettings::default(),
+            chromatic_aberration: ChromaticAberrationSettings::default(),
+            vignette: VignetteSettings::default(),
+            lens_distortion: LensDistortionSettings::default(),
+            film_grain: FilmGrainSettings::default(),
+            screen_space_reflections: ScreenSpaceReflectionsSettings::default(),
+            contact_shadows: ContactShadowsSettings::default(),
         }
     }
 }
@@ -579,6 +610,7 @@ fn apply_to_cameras(
     settings: Query<(Entity, &RenderSettings), Without<Camera>>,
     cameras: CameraQuery,
     planets: Query<(), (With<Atmosphere>, With<RenderInternal>)>,
+    deferred: Query<(), With<DeferredPrepass>>,
     mut managed: ResMut<Managed>,
 ) {
     let planet_ready = !planets.is_empty();
@@ -601,7 +633,7 @@ fn apply_to_cameras(
                 // Accendere o spegnere una camera senza cielo fisico non la tocca.
                 let state = (wanted.clone(), sky_ready || wanted.sky.mode != SkyMode::Atmosphere);
                 if managed.applied.get(&camera) != Some(&state) {
-                    apply(&mut commands.entity(camera), &wanted, msaa, sky_ready);
+                    apply(&mut commands.entity(camera), &wanted, msaa, sky_ready, deferred.contains(camera));
                     managed.applied.insert(camera, state);
                 }
                 if sky_ready && wanted.sky.mode == SkyMode::Atmosphere {
@@ -637,10 +669,12 @@ fn clear(camera: &mut EntityCommands) {
     camera.remove::<(Bloom, AutoExposure, ScreenSpaceAmbientOcclusion, Fxaa, Smaa, TemporalAntiAliasing)>();
     camera.remove::<(DistanceFog, VolumetricFog, AtmosphereSettings, AtmosphereEnvironmentMapLight)>();
     camera.insert((Tonemapping::default(), Exposure::default(), ColorGrading::default()));
+    post::clear(camera);
 }
 
-fn apply(camera: &mut EntityCommands, s: &RenderSettings, msaa: Option<&Msaa>, sky_ready: bool) {
+fn apply(camera: &mut EntityCommands, s: &RenderSettings, msaa: Option<&Msaa>, sky_ready: bool, deferred: bool) {
     clear(camera);
+    post::apply(camera, s, deferred);
     let atmosphere = s.sky.mode == SkyMode::Atmosphere;
     let needs_hdr = s.bloom.enabled || s.exposure.mode == ExposureMode::Auto || atmosphere;
     if needs_hdr {
