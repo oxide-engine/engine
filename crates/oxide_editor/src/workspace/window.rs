@@ -517,7 +517,7 @@ impl EditorWindow {
                 .text_color(rgb(ui::TEXT_DIM))
                 .hover(|this| this.bg(rgb(0x444444)).text_color(rgb(0xffffff)))
                 .child("⧉")
-                .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new(tr("Open in its own window")).build(window, cx))
+                .tooltip(ui::tooltip(tr("Open in its own window")))
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     let workspace = Workspace::global(cx);
@@ -785,10 +785,7 @@ fn output_log_button(cx: &App) -> impl IntoElement {
                 .justify_center()
                 .child(if count > 99 { "99+".to_owned() } else { count.to_string() })
         }))
-        .tooltip(|window, cx| {
-            gpui_component::tooltip::Tooltip::new(tr("Click: open or close the Output Log drawer. Double-click: open it in its own window."))
-                .build(window, cx)
-        })
+        .tooltip(ui::tooltip(tr("Click: open or close the Output Log drawer. Double-click: open it in its own window.")))
         .on_click(|event, _, cx| OutputDrawer::on_button_click(event.click_count(), cx))
 }
 

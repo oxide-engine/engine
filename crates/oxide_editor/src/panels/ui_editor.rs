@@ -340,14 +340,15 @@ impl UiPreviewPanel {
             }))
             .child(div().w(px(8.)))
             .child(resolutions)
-            .child(
+            .child(crate::ui::with_tooltip(
+                "ui-pick-tip",
                 Button::new("ui-pick")
                     .label(tr("Pick"))
                     .xsmall()
                     .selected(select_mode)
-                    .on_click(move |_, _, cx| pick_state.update(cx, |state, cx| state.set_select_mode(!select_mode, cx)))
-                    .tooltip(tr("Click a widget in the game to select it")),
-            )
+                    .on_click(move |_, _, cx| pick_state.update(cx, |state, cx| state.set_select_mode(!select_mode, cx))),
+                tr("Click a widget in the game to select it"),
+            ))
     }
 }
 

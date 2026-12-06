@@ -286,7 +286,58 @@ pub fn pretty_name(name: &str) -> String {
 /// Un tooltip con un testo, per `.tooltip(...)`.
 pub fn tooltip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
     let text = text.into();
-    move |window, cx| gpui_component::tooltip::Tooltip::new(text.clone()).build(window, cx)
+    tooltip_element(move |_, _| div().child(text.clone()).into_any_element())
+}
+
+/// Un elemento (di solito un pulsante di gpui-component, che ha il suo
+/// tooltip interno) con il tooltip dell'editor, che resta sopra il viewport.
+pub fn with_tooltip(id: &'static str, element: impl IntoElement, text: impl Into<SharedString>) -> Stateful<Div> {
+    div().id(id).child(element).tooltip(tooltip(text))
+}
+
+/// Un tooltip con un contenuto qualunque, per `.tooltip(...)`.
+pub fn tooltip_element(
+    content: impl Fn(&mut Window, &mut App) -> gpui::AnyElement + 'static,
+) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
+    let content = std::rc::Rc::new(content);
+    move |_, cx| {
+        let content = content.clone();
+        cx.new(|_| EditorTooltip { content: Box::new(move |window, cx| content(window, cx)) }).into()
+    }
+}
+
+/// Il riquadro di un tooltip, come quello di gpui-component ma che *copre*
+/// (`occlude`): sopra il viewport l'editor ritaglia la finestra del gioco
+/// dove qualcosa copre (`workspace/overlays.rs`), altrimenti il tooltip
+/// finirebbe sotto. Copre solo il riquadro, non il margine attorno.
+struct EditorTooltip {
+    content: Box<dyn Fn(&mut Window, &mut App) -> gpui::AnyElement>,
+}
+
+impl Render for EditorTooltip {
+    fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        use gpui_component::ActiveTheme as _;
+        let theme = cx.theme();
+        let (font, background, foreground, border, radius) =
+            (theme.font_family.clone(), theme.tokens.popover, theme.popover_foreground, theme.border, theme.radius);
+        div().child(
+            div()
+                .id("editor-tooltip")
+                .occlude()
+                .m_3()
+                .font_family(font)
+                .bg(background)
+                .text_color(foreground)
+                .border_1()
+                .border_color(border)
+                .shadow_md()
+                .rounded(radius)
+                .py_0p5()
+                .px_2()
+                .text_sm()
+                .child((self.content)(window, cx)),
+        )
+    }
 }
 
 pub fn with_alpha(color: u32, alpha: f32) -> Hsla {
