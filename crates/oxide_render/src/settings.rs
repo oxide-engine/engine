@@ -446,6 +446,9 @@ pub struct HeightFogSettings {
     pub ambient_intensity: f32,
     /// Moltiplica la luce del sole nella nebbia.
     pub sun_intensity: f32,
+    /// Moltiplica la luce delle luci puntiformi e spot nella nebbia (0 = spente).
+    #[reflect(default = "one")]
+    pub local_lights_intensity: f32,
     /// Quanto la luce prosegue in avanti (0 uniforme, verso 1 alone attorno al sole).
     pub anisotropy: f32,
     /// Fin dove arriva la nebbia, in metri dalla camera.
@@ -465,11 +468,16 @@ impl Default for HeightFogSettings {
             ambient_color: Color::srgb(0.55, 0.65, 0.8),
             ambient_intensity: 4000.0,
             sun_intensity: 1.0,
+            local_lights_intensity: 1.0,
             anisotropy: 0.2,
             distance: 800.0,
             steps: 32,
         }
     }
+}
+
+fn one() -> f32 {
+    1.0
 }
 
 /// Le impostazioni già tradotte su una camera (per non rifarlo a ogni frame).
