@@ -493,7 +493,7 @@ impl ContentBrowserPanel {
         cx.notify();
     }
 
-    fn grid(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn grid(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let state = ProjectState::global(cx);
         let now_playing = crate::audio_preview::now_playing().map(|now| now.path);
         if now_playing.is_some() {
@@ -556,10 +556,14 @@ impl ContentBrowserPanel {
             let drag = DraggedAsset { path: path.clone(), kind, label: name.clone() };
             let preview_thumb = thumbnail.clone();
             let state = state.clone();
-            let picture: AnyElement = match thumbnail {
-                Some(file) => img(file).size(px(THUMB)).object_fit(ObjectFit::Contain).into_any_element(),
-                None => kind_icon(kind, Thumbnails::supports(kind)).into_any_element(),
+            // Gli effetti sotto il mouse fanno girare la loro animazione.
+            let animated = if kind == AssetKind::Effect { crate::thumbnail_view::frame(&record.path, window, cx) } else { None };
+            let picture: AnyElement = match (animated, thumbnail) {
+                (Some(frame), _) => img(frame).size(px(THUMB)).object_fit(ObjectFit::Contain).into_any_element(),
+                (None, Some(file)) => img(file).size(px(THUMB)).object_fit(ObjectFit::Contain).into_any_element(),
+                (None, None) => kind_icon(kind, Thumbnails::supports(kind)).into_any_element(),
             };
+            let hover_path = path.clone();
             // I suoni si ascoltano dal riquadro, senza un gioco collegato.
             let source = content_dir.as_ref().map(|dir| dir.join(&record.path));
             let previewing = now_playing.as_deref() == Some(record.path.as_str());
@@ -621,6 +625,9 @@ impl ContentBrowserPanel {
                     .cursor_pointer()
                     .when(is_selected, |tile| tile.bg(rgb(ui::SELECTED)))
                     .when(!is_selected, |tile| tile.hover(|tile| tile.bg(rgb(ui::ROW_HOVER))))
+                    .when(kind == AssetKind::Effect, |tile| {
+                        tile.on_hover(move |hovered, window, _| crate::thumbnail_view::set_hovered(&hover_path, *hovered, window))
+                    })
                     .child(
                         div()
                             .relative()
@@ -993,7 +1000,7 @@ impl Render for ContentBrowserPanel {
                                     .items_center()
                                     .children(breadcrumb),
                             )
-                            .child(div().flex_1().min_h(px(0.)).child(self.grid(cx))),
+                            .child(div().flex_1().min_h(px(0.)).child(self.grid(window, cx))),
                     ),
             )
             .children(self.menu.clone().map(|(position, asset)| self.render_menu(position, asset, cx)))

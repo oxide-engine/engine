@@ -325,7 +325,7 @@ fn share(preview: &mut Preview, blocks: &mut u32) {
 }
 
 /// Quanto dura un effetto che finisce da solo: una raffica sola.
-fn one_shot_length(def: &EffectDef) -> Option<f32> {
+pub fn one_shot_length(def: &EffectDef) -> Option<f32> {
     (def.spawn_rate <= 0.0 && (def.burst_interval <= 0.0 || def.burst_count == 0)).then(|| def.lifetime.max_element().max(0.0))
 }
 

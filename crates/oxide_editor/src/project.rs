@@ -286,6 +286,8 @@ pub struct ProjectState {
     pub kind_filter: Vec<AssetKind>,
     /// Cresce a ogni progetto aperto: i risultati di uno precedente si scartano.
     generation: u64,
+    /// Le miniature che disegna il gioco si stanno chiedendo.
+    asking_thumbnails: bool,
 }
 
 struct GlobalProject(Entity<ProjectState>);
@@ -295,6 +297,9 @@ impl Global for GlobalProject {}
 /// Quanto devono restare fermi i file prima del reimport automatico.
 const QUIET: Duration = Duration::from_millis(400);
 const TICK: Duration = Duration::from_millis(150);
+/// Fra due richieste di miniature al gioco, e senza gioco.
+const THUMBNAIL_POLL: Duration = Duration::from_millis(200);
+const THUMBNAIL_RETRY: Duration = Duration::from_millis(1000);
 
 impl ProjectState {
     pub fn init(cx: &mut App) -> Entity<ProjectState> {
@@ -322,6 +327,7 @@ impl ProjectState {
                 revealed: None,
                 kind_filter: Vec::new(),
                 generation: 0,
+                asking_thumbnails: false,
             }
         });
         cx.set_global(GlobalProject(state.clone()));
@@ -569,6 +575,7 @@ impl ProjectState {
 
     fn tick(&mut self, cx: &mut Context<Self>) {
         let mut changed = self.thumbnails.drain();
+        self.ask_thumbnails(cx);
         if let Some((_, events)) = &self.watcher {
             let content = self.current.as_ref().map(|open| open.content_dir());
             let mut fresh = Vec::new();
@@ -641,11 +648,71 @@ impl ProjectState {
         self.kind_filter.clear();
     }
 
-    /// La miniatura di un asset, se pronta; altrimenti la chiede ai thread di lavoro.
+    /// La miniatura di un asset, se pronta; altrimenti la chiede ai thread di
+    /// lavoro o al gioco.
     pub fn thumbnail(&mut self, path: &str) -> Option<PathBuf> {
         let open = self.current.as_ref()?;
         let record = open.db.by_path(path)?;
-        self.thumbnails.request(record, &open.content_dir())
+        self.thumbnails.request(record, &open.content_dir(), &open.db)
+    }
+
+    /// I fotogrammi dell'animazione della miniatura (gli effetti), se pronti.
+    pub fn thumbnail_frames(&mut self, path: &str) -> Option<Vec<PathBuf>> {
+        let thumbnail = self.thumbnail(path)?;
+        self.thumbnails.frames(&thumbnail)
+    }
+
+    /// Manda al gioco le miniature che disegna lui e raccoglie quelle finite,
+    /// a intervalli finché ce ne sono. Senza gioco si aspetta.
+    fn ask_thumbnails(&mut self, cx: &mut Context<Self>) {
+        if self.asking_thumbnails || !self.thumbnails.has_remote_work() {
+            return;
+        }
+        self.asking_thumbnails = true;
+        cx.spawn(async move |this, cx| {
+            loop {
+                let Ok(ask) = this.update(cx, |state: &mut ProjectState, cx| {
+                    if !state.thumbnails.has_remote_work() {
+                        state.asking_thumbnails = false;
+                        return None;
+                    }
+                    let client = Session::global(cx).read(cx).client();
+                    Some((client, state.thumbnails.remote_jobs(), state.generation))
+                }) else {
+                    return;
+                };
+                let Some((client, jobs, generation)) = ask else { return };
+                let wait = match client {
+                    Some(client) => {
+                        let params = oxide_protocol::thumbnail::RenderParams { jobs };
+                        let reply = cx
+                            .background_executor()
+                            .spawn(async move {
+                                let value = client.call(oxide_protocol::thumbnail::methods::RENDER, Some(serde_json::to_value(&params)?))?;
+                                Ok::<_, anyhow::Error>(serde_json::from_value::<oxide_protocol::thumbnail::RenderReply>(value)?)
+                            })
+                            .await;
+                        // Un gioco che non risponde (o che non sa farle) si richiama più di rado.
+                        let wait = if reply.is_ok() { THUMBNAIL_POLL } else { THUMBNAIL_RETRY };
+                        let Ok(()) = this.update(cx, |state: &mut ProjectState, cx| {
+                            // Le risposte di un progetto chiuso nel frattempo non contano.
+                            if let Ok(reply) = reply
+                                && state.generation == generation
+                                && state.thumbnails.remote_done(reply.finished)
+                            {
+                                cx.notify();
+                            }
+                        }) else {
+                            return;
+                        };
+                        wait
+                    }
+                    None => THUMBNAIL_RETRY,
+                };
+                cx.background_executor().timer(wait).await;
+            }
+        })
+        .detach();
     }
 }
 
