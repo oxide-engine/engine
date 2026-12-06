@@ -202,6 +202,7 @@ fn graph_json(editor: &MaterialEditor) -> Value {
             "shading": settings.shading.label(),
             "two_sided": settings.two_sided,
             "mask_threshold": settings.opacity_mask_threshold,
+            "max_wpo_displacement": settings.max_wpo_displacement,
         },
         "nodes": nodes,
         "links": doc.graph.links.iter().map(|link| json!({ "from": [link.from.node.0, link.from.pin], "to": [link.to.node.0, link.to.pin] })).collect::<Vec<_>>(),
@@ -418,6 +419,7 @@ fn run(method: &str, params: &Value, cx: &mut App) -> Result<Value> {
             };
             let two_sided = params.get("two_sided").and_then(Value::as_bool);
             let threshold = params.get("mask_threshold").and_then(Value::as_f64);
+            let max_wpo = params.get("max_wpo_displacement").and_then(Value::as_f64);
             editor.update(cx, |editor, cx| {
                 editor.doc.edit("Material Settings", |graph| {
                     if let Some(blend) = blend {
@@ -431,6 +433,9 @@ fn run(method: &str, params: &Value, cx: &mut App) -> Result<Value> {
                     }
                     if let Some(threshold) = threshold {
                         graph.settings.opacity_mask_threshold = (threshold as f32).clamp(0., 1.);
+                    }
+                    if let Some(max_wpo) = max_wpo {
+                        graph.settings.max_wpo_displacement = (max_wpo as f32).clamp(0., 100.);
                     }
                 });
                 cx.notify();

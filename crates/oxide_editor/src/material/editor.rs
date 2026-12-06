@@ -55,6 +55,7 @@ pub enum Target {
     Note(NodeId),
     CommentTitle(NodeId),
     MaskThreshold,
+    MaxWpoDisplacement,
     Description,
     PaletteSearch,
 }
@@ -1199,6 +1200,21 @@ impl MaterialEditor {
             let threshold = fields::number_field(self, "mask-threshold", f64::from(settings.opacity_mask_threshold), None, options, Target::MaskThreshold, window, cx);
             rows = rows.child(Self::row(tr("Mask Threshold"), threshold));
         }
+        let graph = &self.doc.graph;
+        if graph.output_node().is_some_and(|output| graph.source_of(output.id, "world_position_offset").is_some()) {
+            let options = fields::NumberOptions { min: Some(0.), max: Some(100.), step: Some(0.01), ..Default::default() };
+            let distance = fields::number_field(
+                self,
+                "max-wpo-displacement",
+                f64::from(settings.max_wpo_displacement),
+                None,
+                options,
+                Target::MaxWpoDisplacement,
+                window,
+                cx,
+            );
+            rows = rows.child(Self::row(tr("Max WPO Displacement"), distance));
+        }
         rows.into_any_element()
     }
 
@@ -1513,6 +1529,11 @@ impl FieldHost for MaterialEditor {
             Target::MaskThreshold => {
                 if let FieldEdit::Number(x) = edit {
                     change(&mut self.doc, "Mask Threshold", &|graph| graph.settings.opacity_mask_threshold = (x as f32).clamp(0., 1.));
+                }
+            }
+            Target::MaxWpoDisplacement => {
+                if let FieldEdit::Number(x) = edit {
+                    change(&mut self.doc, "Max WPO Displacement", &|graph| graph.settings.max_wpo_displacement = (x as f32).clamp(0., 100.));
                 }
             }
             Target::Description => {

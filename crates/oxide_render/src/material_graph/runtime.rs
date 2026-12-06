@@ -187,11 +187,14 @@ pub struct GraphShader {
     #[reflect(ignore)]
     pub shader: Option<Handle<Shader>>,
     /// Lo shader della passata dei materiali di Facet, se Facet può disegnare
-    /// il grafo (opaco o Masked, senza World Position Offset).
+    /// il grafo (opaco o Masked, anche con World Position Offset).
     #[reflect(ignore)]
     pub facet_shader: Option<Handle<Shader>>,
     /// Il grafo usa World Position Offset: anche il vertex è quello generato.
     pub uses_wpo: bool,
+    /// Di quanto Facet allarga i limiti dei cluster per lo spostamento (Max
+    /// WPO Displacement), in metri; 0 senza World Position Offset.
+    pub facet_wpo_margin: f32,
 }
 
 /// La chiave della pipeline: lo shader (indice nel registro di
@@ -872,6 +875,7 @@ impl Resolver<'_> {
                         shader: Some(shader),
                         facet_shader,
                         uses_wpo: compiled.uses_wpo,
+                        facet_wpo_margin: crate::facet::graph::wpo_margin(&compiled),
                     },
                 });
                 self.state.materials.insert(material_key, (material.clone(), generation));

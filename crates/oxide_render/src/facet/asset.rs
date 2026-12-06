@@ -184,16 +184,15 @@ enum GraphCheck {
     Facet,
     /// Il grafo si sta ancora compilando.
     Wait,
-    /// Un grafo che Facet non disegna (mascherato, trasparente, con World
-    /// Position Offset): resta una mesh normale.
+    /// Un grafo che Facet non disegna (trasparente): resta una mesh normale.
     Regular,
 }
 
 /// Quando una primitiva glTF ha la sua versione Facet, sostituisce `Mesh3d`
 /// con [`FacetMesh3d`]. Il materiale resta. Con un materiale a grafo si
-/// aspetta che il grafo sia compilato: entra in Facet se è opaco e senza
-/// World Position Offset (con un errore prende il materiale d'errore, che
-/// Facet disegna).
+/// aspetta che il grafo sia compilato: entra in Facet se è opaco o Masked,
+/// anche con World Position Offset (con un errore prende il materiale
+/// d'errore, che Facet disegna).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn replace_gltf_meshes(
     mut commands: Commands,
@@ -259,7 +258,7 @@ pub(crate) fn replace_gltf_meshes(
                         continue;
                     }
                     GraphCheck::Regular => {
-                        info!("Facet: {label} has a graph material that Facet cannot draw (translucent or with World Position Offset): it stays a regular mesh");
+                        info!("Facet: {label} has a graph material that Facet cannot draw (translucent): it stays a regular mesh");
                         continue;
                     }
                 }

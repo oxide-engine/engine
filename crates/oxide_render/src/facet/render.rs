@@ -1020,6 +1020,7 @@ pub(crate) fn prepare_views(
     prefetch: Res<Prefetch>,
     mut stats: ResMut<FacetStats>,
     mut materials: ResMut<super::material::FacetMaterials>,
+    extracted_materials: Res<super::material::ExtractedMaterials>,
     mut bulk: ResMut<super::bulk::BulkInstances>,
     time: Option<Res<Time>>,
 ) {
@@ -1044,8 +1045,9 @@ pub(crate) fn prepare_views(
             world_from_local: Mat4::from(instance.world_from_local).to_cols_array_2d(),
             local_from_world: Mat4::from(instance.world_from_local.inverse()).to_cols_array_2d(),
             mesh,
-            // Il primo riempitivo porta l'indice del materiale (`_pad0` negli shader).
-            _pad: [materials.slot(instance.material), 0, 0],
+            // Il primo riempitivo porta l'indice del materiale (`_pad0` negli
+            // shader), l'ultimo (`flags`) il margine del World Position Offset.
+            _pad: [materials.slot(instance.material), 0, extracted_materials.margin_flags(&instance.material)],
         });
     }
     let mut seen = Vec::new();
