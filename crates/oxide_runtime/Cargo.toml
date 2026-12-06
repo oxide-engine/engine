@@ -50,6 +50,8 @@ serde.workspace = true
 serde_json.workspace = true
 # Stessa versione usata da bevy_world_serialization per le scene.
 ron = "0.12"
+# PNG delle miniature degli asset (stessa versione di Bevy).
+png = "0.18"
 oxide_project.workspace = true
 oxide_physics = { workspace = true, optional = true }
 oxide_gameplay = { workspace = true, optional = true }

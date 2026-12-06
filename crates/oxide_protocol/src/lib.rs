@@ -16,6 +16,7 @@ pub mod shared_image;
 pub mod material;
 pub mod render;
 pub mod terrain;
+pub mod thumbnail;
 pub mod ui;
 pub mod vfx;
 pub mod visualization;

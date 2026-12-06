@@ -1,0 +1,725 @@
+//! Le miniature degli asset per il Content Browser (`oxide.thumbnail.render`).
+//!
+//! L'editor manda una coda di lavori; il gioco li fa due alla volta, ognuno in
+//! uno studio suo (render layer proprio, lontano dalla scena) che si smonta a
+//! lavoro finito:
+//!
+//! - **materiale**: una sfera con il materiale, luce e mappa d'ambiente come
+//!   nell'anteprima del Material Editor;
+//! - **modello**: la prima scena del glTF, inquadrata per intero;
+//! - **effetto**: l'effetto lasciato andare a regime con un orologio suo, poi
+//!   24 fotogrammi a 1/12 di secondo l'uno dall'altro (un'animazione di due
+//!   secondi che l'editor fa girare sotto il mouse); la miniatura ferma è il
+//!   fotogramma più pieno.
+//!
+//! Si rende al doppio della risoluzione e si riduce: bordi morbidi senza MSAA.
+//! Un'immagine è buona quando c'è qualcosa (non solo lo sfondo) ed è uguale
+//! alla precedente, cioè shader, texture e geometria sono arrivati; dopo
+//! qualche tentativo si prende quella che c'è. I PNG si scrivono su un thread
+//! a parte, nella cartella che l'editor indica (solo `thumbnails`).
+
+use crate::studio::{self, ModelParts, StudioModelReady};
+use bevy::camera::visibility::RenderLayers;
+use bevy::camera::{Hdr, RenderTarget};
+use bevy::core_pipeline::prepass::DepthPrepass;
+use bevy::core_pipeline::tonemapping::Tonemapping;
+use bevy::light::{GeneratedEnvironmentMapLight, NotShadowCaster};
+use bevy::platform::collections::{HashMap, HashSet};
+use bevy::prelude::*;
+use bevy::remote::{BrpError, BrpResult};
+use bevy::render::gpu_readback::{Readback, ReadbackComplete};
+use bevy::render::render_resource::{TextureFormat, TextureUsages};
+use bevy::render::view::Msaa;
+use bevy::world_serialization::WorldAsset;
+use oxide_protocol::thumbnail::{RenderParams, RenderReply, ThumbnailDone, ThumbnailJob, ThumbnailKind, frame_file, frames_dir};
+use oxide_remote::{EditorOnly, parse_params};
+use oxide_render::effect_model::EffectModel;
+use oxide_render::material_graph::preview::{PreviewCamera, environment_cubemap};
+use oxide_render::material_graph::{GraphMaterial, GraphMaterials, MaterialState};
+use oxide_render::settings::RenderInternal;
+use oxide_render::vfx::{EffectClock, EffectSources, ParticleEffect};
+use serde_json::Value;
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::{Duration, Instant};
+
+/// Studi aperti insieme.
+const SLOTS: usize = 2;
+/// Il layer del primo studio; gli altri lo seguono.
+const FIRST_LAYER: usize = 52;
+/// Lontano dalla scena (e dagli altri studi).
+const ORIGIN: Vec3 = Vec3::new(0.0, -7000.0, 0.0);
+/// Si rende a questa scala e si riduce.
+const SUPERSAMPLE: u32 = 2;
+const BACKGROUND: Color = Color::srgb(0.085, 0.088, 0.098);
+/// Un lavoro che non finisce entro questo tempo fallisce.
+const TIMEOUT: Duration = Duration::from_secs(40);
+/// Frame con la camera accesa prima della prima lettura.
+const WARM_FRAMES: u32 = 4;
+/// Dopo tante letture diverse fra loro si prende l'ultima.
+const MAX_CAPTURES: u32 = 8;
+/// Fotogrammi al secondo dell'animazione degli effetti (l'editor la mostra così).
+pub const EFFECT_FPS: f32 = 12.0;
+/// Frame a orologio fermo prima di far partire un effetto: texture e shader.
+const EFFECT_PREPARE: u32 = 30;
+/// Passi a regime: un effetto continuo parte già pieno.
+const EFFECT_WARM_STEP: f32 = 1.0 / 30.0;
+/// Lavori finiti ricordati (l'editor li chiede di nuovo finché non li vede).
+const REMEMBER: usize = 1024;
+/// Gradi della vista di tre quarti.
+const YAW: f32 = 35.0;
+const PITCH: f32 = 20.0;
+const FOV_DEGREES: f32 = 30.0;
+
+#[derive(Component)]
+struct ThumbnailCamera;
+
+enum Stage {
+    /// File, shader e scena si stanno caricando.
+    Loading { since: u32 },
+    /// La camera è accesa da qualche frame prima di leggere.
+    Warming(u32),
+    /// Si leggono immagini finché non sono stabili.
+    Capturing,
+    /// Effetto: orologio fermo, poi a regime, poi i fotogrammi.
+    Effect(EffectStage),
+    /// Il PNG si sta scrivendo.
+    Writing,
+}
+
+#[derive(Clone, Copy)]
+enum EffectStage {
+    Prepare(u32),
+    Warm(u32),
+    /// Il fotogramma che si sta leggendo; il passo dell'orologio è già dato.
+    Frame,
+}
+
+struct Slot {
+    job: ThumbnailJob,
+    root: Entity,
+    camera: Entity,
+    subject: Entity,
+    scene: Option<Handle<WorldAsset>>,
+    image: Handle<Image>,
+    /// Lato dell'immagine resa (prima della riduzione).
+    side: u32,
+    started: Instant,
+    stage: Stage,
+    /// La lettura in corso e se va tolta in questo frame.
+    reader: Option<Entity>,
+    read_now: bool,
+    captures: u32,
+    last: Option<Vec<u8>>,
+    frames: Vec<Vec<u8>>,
+    /// Un passo dell'orologio dell'effetto da dare in questo frame.
+    step: f32,
+    /// Dov'è la radice dello studio: la camera è sua figlia.
+    origin: Vec3,
+    /// L'immagine letta è buona: si scrive.
+    stable: bool,
+}
+
+#[derive(Resource)]
+pub struct ThumbnailStudio {
+    queue: VecDeque<ThumbnailJob>,
+    slots: Vec<Option<Slot>>,
+    /// Lavori finiti: chiave → errore.
+    finished: HashMap<String, Option<String>>,
+    finished_order: VecDeque<String>,
+    /// PNG in scrittura.
+    writing: HashSet<String>,
+    written: (Sender<(String, Option<String>)>, Mutex<Receiver<(String, Option<String>)>>),
+    graveyard: Vec<Entity>,
+    environment: Option<Handle<Image>>,
+    sphere: Option<Handle<Mesh>>,
+}
+
+impl Default for ThumbnailStudio {
+    fn default() -> Self {
+        let (sender, receiver) = channel();
+        Self {
+            queue: VecDeque::new(),
+            slots: (0..SLOTS).map(|_| None).collect(),
+            finished: HashMap::default(),
+            finished_order: VecDeque::new(),
+            writing: HashSet::default(),
+            written: (sender, Mutex::new(receiver)),
+            graveyard: Vec::new(),
+            environment: None,
+            sphere: None,
+        }
+    }
+}
+
+impl ThumbnailStudio {
+    fn busy(&self, key: &str) -> bool {
+        self.writing.contains(key) || self.queue.iter().any(|job| job.key == key) || self.slots.iter().flatten().any(|slot| slot.job.key == key)
+    }
+
+    fn working(&self) -> usize {
+        self.queue.len() + self.slots.iter().flatten().count()
+    }
+
+    fn finish(&mut self, key: String, error: Option<String>) {
+        if let Some(error) = &error {
+            warn!("thumbnail of {key} not made: {error}");
+        }
+        if self.finished.insert(key.clone(), error).is_none() {
+            self.finished_order.push_back(key);
+        }
+        while self.finished_order.len() > REMEMBER {
+            if let Some(old) = self.finished_order.pop_front() {
+                self.finished.remove(&old);
+            }
+        }
+    }
+}
+
+pub(crate) fn plugin(app: &mut App) {
+    app.init_resource::<ThumbnailStudio>().add_observer(receive).add_systems(First, bury).add_systems(Update, (prepare, drive).chain());
+}
+
+/// `oxide.thumbnail.render`: accoda i lavori nuovi e dice quali sono finiti.
+pub fn render_method(In(params): In<Option<Value>>, mut studio: ResMut<ThumbnailStudio>) -> BrpResult {
+    let request: RenderParams = parse_params(params)?;
+    let mut finished = Vec::new();
+    for job in request.jobs {
+        if let Some(error) = studio.finished.get(&job.key) {
+            finished.push(ThumbnailDone { key: job.key, error: error.clone() });
+            continue;
+        }
+        if studio.busy(&job.key) {
+            continue;
+        }
+        if let Err(error) = check_job(&job) {
+            studio.finish(job.key.clone(), Some(error.clone()));
+            finished.push(ThumbnailDone { key: job.key, error: Some(error) });
+            continue;
+        }
+        studio.queue.push_back(job);
+    }
+    let reply = RenderReply { finished, working: studio.working() };
+    serde_json::to_value(reply).map_err(BrpError::internal)
+}
+
+/// Si scrive solo un PNG nella cartella delle miniature.
+fn check_job(job: &ThumbnailJob) -> Result<(), String> {
+    let out = Path::new(&job.out);
+    let png = out.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("png"));
+    let folder = out.parent().and_then(Path::file_name).is_some_and(|name| name == "thumbnails");
+    if !out.is_absolute() || !png || !folder {
+        return Err(format!("{} is not a thumbnail file", job.out));
+    }
+    if job.path.trim().is_empty() {
+        return Err("no asset".into());
+    }
+    Ok(())
+}
+
+fn bury(mut commands: Commands, mut studio: ResMut<ThumbnailStudio>) {
+    for entity in std::mem::take(&mut studio.graveyard) {
+        if let Ok(mut entity) = commands.get_entity(entity) {
+            entity.try_despawn();
+        }
+    }
+}
+
+fn target_image(side: u32) -> Image {
+    let mut image = Image::new_target_texture(side, side, TextureFormat::Rgba8UnormSrgb, None);
+    image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
+    image
+}
+
+/// La sfera dei materiali e la mappa d'ambiente, al primo lavoro. Un sistema
+/// a parte: `drive` legge le mesh (l'ingombro dei modelli).
+fn prepare(mut studio: ResMut<ThumbnailStudio>, mut images: ResMut<Assets<Image>>, mut meshes: ResMut<Assets<Mesh>>) {
+    if studio.queue.is_empty() || studio.sphere.is_some() {
+        return;
+    }
+    studio.environment = Some(images.add(environment_cubemap()));
+    let mesh = Sphere::new(0.5).mesh().uv(64, 32);
+    studio.sphere = Some(meshes.add(mesh.clone().with_generated_tangents().unwrap_or(mesh)));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn drive(
+    mut commands: Commands,
+    mut studio: ResMut<ThumbnailStudio>,
+    mut images: ResMut<Assets<Image>>,
+    server: Res<AssetServer>,
+    assets: Option<Res<crate::assets::ProjectAssets>>,
+    graph: Option<Res<GraphMaterials>>,
+    sources: Res<EffectSources>,
+    effects: Query<&ParticleEffect>,
+    mut clocks: Query<&mut EffectClock>,
+    mut cameras: Query<(&mut Camera, &mut Transform), With<ThumbnailCamera>>,
+    ready: Query<(), With<StudioModelReady>>,
+    parts: ModelParts,
+) {
+    let studio = studio.as_mut();
+    // PNG scritti.
+    let written: Vec<_> = studio.written.1.lock().map(|receiver| receiver.try_iter().collect()).unwrap_or_default();
+    for (key, error) in written {
+        studio.writing.remove(&key);
+        studio.finish(key, error);
+    }
+    if studio.queue.is_empty() && studio.slots.iter().all(Option::is_none) {
+        return;
+    }
+    let (Some(environment), Some(sphere)) = (studio.environment.clone(), studio.sphere.clone()) else { return };
+
+    for index in 0..SLOTS {
+        // ----- un lavoro nuovo nello studio libero
+        if studio.slots[index].is_none()
+            && let Some(job) = studio.queue.pop_front()
+        {
+            if job.kind == ThumbnailKind::Model && assets.as_ref().is_some_and(|assets| !assets.contains(&job.path)) {
+                studio.finish(job.key, Some(format!("{} is not imported yet", job.path)));
+                continue;
+            }
+            let slot = open(&mut commands, &mut images, &server, assets.as_deref(), job, index, environment.clone(), sphere.clone());
+            studio.slots[index] = Some(slot);
+            continue;
+        }
+        let Some(slot) = studio.slots[index].as_mut() else { continue };
+
+        // La lettura del frame scorso è partita: via il componente.
+        if slot.read_now {
+            slot.read_now = false;
+            if let Some(reader) = slot.reader {
+                commands.entity(reader).remove::<Readback>();
+            }
+        }
+        if slot.started.elapsed() > TIMEOUT {
+            let key = slot.job.key.clone();
+            let root = slot.root;
+            studio.graveyard.push(root);
+            studio.slots[index] = None;
+            studio.finish(key, Some("timed out".into()));
+            continue;
+        }
+        let Some(slot) = studio.slots[index].as_mut() else { continue };
+        let mut active = true;
+        let mut failed = None;
+        match &mut slot.stage {
+            Stage::Loading { since } => {
+                *since += 1;
+                active = false;
+                match slot.job.kind {
+                    ThumbnailKind::Material => {
+                        match graph.as_ref().and_then(|graph| graph.status(&slot.job.path)).map(|status| &status.state) {
+                            // Anche con un errore: la miniatura mostra il materiale d'errore.
+                            Some(MaterialState::Ready | MaterialState::Failed) => slot.stage = Stage::Warming(WARM_FRAMES),
+                            _ => {}
+                        }
+                    }
+                    ThumbnailKind::Model => {
+                        let scene = slot.scene.clone().expect("un modello ha la sua scena");
+                        if server.load_state(&scene).is_failed() {
+                            failed = Some("the glTF cannot be loaded".to_owned());
+                        } else if ready.contains(slot.subject) && server.is_loaded_with_dependencies(&scene) {
+                            // Le scatole si calcolano a fine frame: si aspetta un poco.
+                            active = true;
+                            if *since > 3 {
+                                match parts.info(slot.subject) {
+                                    Some(info) => {
+                                        frame_model(&mut cameras, slot.camera, slot.origin, info);
+                                        slot.stage = Stage::Warming(WARM_FRAMES);
+                                    }
+                                    None if *since > 120 => failed = Some("the glTF has no meshes".to_owned()),
+                                    None => {}
+                                }
+                            }
+                        } else {
+                            *since = 0;
+                        }
+                    }
+                    ThumbnailKind::Effect => {
+                        let loaded = sources.0.get(&slot.subject).and_then(|source| {
+                            if server.load_state(&source.handle).is_failed() {
+                                return Some(Err(()));
+                            }
+                            source.from_file.as_ref().map(Ok)
+                        });
+                        match loaded {
+                            Some(Err(())) => failed = Some("the effect cannot be loaded".to_owned()),
+                            Some(Ok(definition)) => {
+                                // Inquadratura come nell'Effect Editor, un po' più stretta.
+                                let (center, radius) = EffectModel::from_ron(&definition.to_ron()).map(|model| model.bounds()).unwrap_or(([0.0; 3], 1.0));
+                                let distance = (radius * 2.5).clamp(0.5, 120.0);
+                                if let Ok((_, mut transform)) = cameras.get_mut(slot.camera) {
+                                    *transform = studio::orbit(Vec3::from_array(center), 30.0, 14.0, distance);
+                                }
+                                slot.stage = Stage::Effect(EffectStage::Prepare(EFFECT_PREPARE));
+                            }
+                            None => {}
+                        }
+                    }
+                }
+            }
+            Stage::Warming(frames) => {
+                *frames = frames.saturating_sub(1);
+                if *frames == 0 {
+                    slot.stage = Stage::Capturing;
+                }
+            }
+            Stage::Capturing => {
+                if slot.reader.is_none() {
+                    read(&mut commands, slot);
+                }
+            }
+            Stage::Effect(stage) => {
+                slot.step = 0.0;
+                match *stage {
+                    EffectStage::Prepare(frames) => {
+                        *stage = if frames > 1 {
+                            EffectStage::Prepare(frames - 1)
+                        } else {
+                            let definition = effects.get(slot.subject).map(|effect| effect.definition.clone()).unwrap_or_default();
+                            // Un effetto continuo parte già pieno; una raffica dall'inizio.
+                            let warm = match oxide_render::vfx::preview::one_shot_length(&definition) {
+                                Some(_) => 0,
+                                None => (definition.lifetime.max_element().clamp(0.0, 3.0) / EFFECT_WARM_STEP) as u32,
+                            };
+                            EffectStage::Warm(warm)
+                        };
+                    }
+                    EffectStage::Warm(0) => {
+                        *stage = EffectStage::Frame;
+                        slot.step = 1.0 / EFFECT_FPS;
+                        read(&mut commands, slot);
+                    }
+                    EffectStage::Warm(steps) => {
+                        *stage = EffectStage::Warm(steps - 1);
+                        slot.step = EFFECT_WARM_STEP;
+                    }
+                    EffectStage::Frame => {
+                        // Arrivato il fotogramma (vedi `receive`): il prossimo.
+                        if slot.reader.is_none() {
+                            if slot.frames.len() as u32 >= slot.job.frames.max(1) {
+                                active = false;
+                                slot.stage = Stage::Writing;
+                                write(&mut studio.writing, &studio.written.0, slot);
+                            } else {
+                                slot.step = 1.0 / EFFECT_FPS;
+                                read(&mut commands, slot);
+                            }
+                        }
+                    }
+                }
+            }
+            Stage::Writing => active = false,
+        }
+        let Some(slot) = studio.slots[index].as_mut() else { continue };
+        if let Ok(mut clock) = clocks.get_mut(slot.subject) {
+            *clock = EffectClock { dt: slot.step, elapsed: clock.elapsed + slot.step };
+        }
+        if let Ok((mut camera, _)) = cameras.get_mut(slot.camera)
+            && camera.is_active != active
+        {
+            camera.is_active = active;
+        }
+        // Un'immagine stabile (vedi `receive`): si scrive.
+        if matches!(slot.stage, Stage::Capturing) && slot.stable {
+            slot.stage = Stage::Writing;
+            write(&mut studio.writing, &studio.written.0, slot);
+        }
+        if let Some(error) = failed {
+            let key = slot.job.key.clone();
+            studio.graveyard.push(slot.root);
+            studio.slots[index] = None;
+            studio.finish(key, Some(error));
+            continue;
+        }
+        // Lo studio di un PNG in scrittura non serve più.
+        if matches!(slot.stage, Stage::Writing) {
+            studio.graveyard.push(slot.root);
+            studio.slots[index] = None;
+        }
+    }
+}
+
+/// Monta lo studio di un lavoro.
+#[allow(clippy::too_many_arguments)]
+fn open(
+    commands: &mut Commands,
+    images: &mut Assets<Image>,
+    server: &AssetServer,
+    assets: Option<&crate::assets::ProjectAssets>,
+    job: ThumbnailJob,
+    index: usize,
+    environment: Handle<Image>,
+    sphere: Handle<Mesh>,
+) -> Slot {
+    let layer = FIRST_LAYER + index;
+    let side = job.size.clamp(16, 512) * SUPERSAMPLE;
+    let image = images.add(target_image(side));
+    let origin = ORIGIN + Vec3::X * 1000.0 * index as f32;
+    let root = commands.spawn((Name::new("Thumbnail Studio"), Transform::from_translation(origin), Visibility::default(), RenderInternal, EditorOnly)).id();
+    let render_layers = RenderLayers::layer(layer);
+    let mut scene = None;
+    let subject = match job.kind {
+        ThumbnailKind::Material => commands
+            .spawn((
+                Name::new("Thumbnail Material"),
+                Mesh3d(sphere),
+                GraphMaterial::new(job.path.clone()),
+                Transform::default(),
+                NotShadowCaster,
+                render_layers.clone(),
+                RenderInternal,
+                EditorOnly,
+                ChildOf(root),
+            ))
+            .id(),
+        ThumbnailKind::Effect => commands
+            .spawn((
+                Name::new("Thumbnail Effect"),
+                ParticleEffect { effect: job.path.clone(), ..default() },
+                EffectClock::default(),
+                Transform::default(),
+                render_layers.clone(),
+                RenderInternal,
+                EditorOnly,
+                ChildOf(root),
+            ))
+            .id(),
+        ThumbnailKind::Model => {
+            let (entity, handle) = studio::spawn_model(commands, server, assets, root, &job.path, layer);
+            scene = Some(handle);
+            entity
+        }
+    };
+    if job.kind != ThumbnailKind::Effect {
+        studio::spawn_lights(commands, root, layer, false);
+    }
+    let fov = FOV_DEGREES.to_radians();
+    let eye = match job.kind {
+        // La sfera (raggio 0.5) riempie l'immagine.
+        ThumbnailKind::Material => studio::orbit(Vec3::ZERO, YAW, PITCH, studio::fit_distance(0.5, fov) * 0.97),
+        _ => studio::orbit(Vec3::ZERO, YAW, PITCH, 4.0),
+    };
+    let mut camera = commands.spawn((
+        (Name::new("Thumbnail Camera"), ThumbnailCamera, PreviewCamera, RenderInternal, EditorOnly, Camera3d::default()),
+        Camera { order: -95, clear_color: ClearColorConfig::Custom(BACKGROUND), is_active: false, ..default() },
+        RenderTarget::Image(image.clone().into()),
+        Msaa::Off,
+        Tonemapping::TonyMcMapface,
+        Projection::Perspective(PerspectiveProjection { fov, aspect_ratio: 1.0, near: 0.02, ..default() }),
+        eye,
+        render_layers,
+        ChildOf(root),
+    ));
+    match job.kind {
+        // Le soft particles leggono la profondità.
+        ThumbnailKind::Effect => {
+            camera.insert((Hdr, DepthPrepass));
+        }
+        _ => {
+            camera.insert(GeneratedEnvironmentMapLight { environment_map: environment, intensity: 600.0, ..default() });
+        }
+    }
+    let camera = camera.id();
+    let stage = Stage::Loading { since: 0 };
+    Slot {
+        job,
+        root,
+        camera,
+        subject,
+        scene,
+        image,
+        side,
+        started: Instant::now(),
+        stage,
+        reader: None,
+        read_now: false,
+        captures: 0,
+        last: None,
+        frames: Vec::new(),
+        step: 0.0,
+        origin,
+        stable: false,
+    }
+}
+
+/// Inquadra il modello intero, di tre quarti. L'ingombro è nel mondo, la
+/// camera è figlia della radice dello studio (in `origin`).
+fn frame_model(cameras: &mut Query<(&mut Camera, &mut Transform), With<ThumbnailCamera>>, camera: Entity, origin: Vec3, info: studio::ModelInfo) {
+    let Ok((_, mut transform)) = cameras.get_mut(camera) else { return };
+    let distance = studio::fit_distance(info.radius(), FOV_DEGREES.to_radians());
+    *transform = studio::orbit(info.center() - origin, YAW, PITCH, distance);
+}
+
+/// Legge l'immagine di questo frame.
+fn read(commands: &mut Commands, slot: &mut Slot) {
+    let reader = commands.spawn((Name::new("Thumbnail Readback"), Readback::texture(slot.image.clone()), RenderInternal, EditorOnly, ChildOf(slot.root))).id();
+    slot.reader = Some(reader);
+    slot.read_now = true;
+}
+
+fn receive(event: On<ReadbackComplete>, mut studio: ResMut<ThumbnailStudio>) {
+    let studio = studio.as_mut();
+    let Some(slot) = studio.slots.iter_mut().flatten().find(|slot| slot.reader == Some(event.entity)) else { return };
+    studio.graveyard.push(event.entity);
+    slot.reader = None;
+    let Some(pixels) = studio::unpad(&event.data, slot.side, slot.side) else { return };
+    let small = downsample(&pixels, slot.side, SUPERSAMPLE);
+    match slot.stage {
+        Stage::Effect(EffectStage::Frame) => slot.frames.push(small),
+        Stage::Capturing => {
+            if is_uniform(&small) {
+                // Solo lo sfondo: il soggetto non è ancora disegnato.
+                return;
+            }
+            slot.captures += 1;
+            let stable = slot.last.as_ref() == Some(&small);
+            slot.last = Some(small);
+            slot.stable = stable || slot.captures >= MAX_CAPTURES;
+        }
+        _ => {}
+    }
+}
+
+/// Scrive i PNG su un thread a parte.
+fn write(writing: &mut HashSet<String>, done: &Sender<(String, Option<String>)>, slot: &mut Slot) {
+    let job = slot.job.clone();
+    let size = slot.side / SUPERSAMPLE;
+    let frames = std::mem::take(&mut slot.frames);
+    let still = slot.last.take();
+    writing.insert(job.key.clone());
+    let done = done.clone();
+    std::thread::spawn(move || {
+        let result = write_files(&job, size, still, frames).err().map(|error| format!("{error:#}"));
+        let _ = done.send((job.key, result));
+    });
+}
+
+fn write_files(job: &ThumbnailJob, size: u32, still: Option<Vec<u8>>, frames: Vec<Vec<u8>>) -> std::io::Result<()> {
+    let out = PathBuf::from(&job.out);
+    if let Some(dir) = out.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let poster = if frames.is_empty() {
+        still.ok_or_else(|| std::io::Error::other("no image"))?
+    } else {
+        let dir = frames_dir(&out);
+        std::fs::create_dir_all(&dir)?;
+        for (index, frame) in frames.iter().enumerate() {
+            write_png(&frame_file(&dir, index as u32), size, frame)?;
+        }
+        frames.iter().max_by_key(|frame| coverage(frame)).cloned().unwrap_or_default()
+    };
+    // Il file della miniatura per ultimo: quando c'è, c'è tutto.
+    write_png(&out, size, &poster)
+}
+
+fn write_png(file: &Path, size: u32, rgba: &[u8]) -> std::io::Result<()> {
+    let tmp = file.with_extension("tmp");
+    {
+        let writer = std::io::BufWriter::new(std::fs::File::create(&tmp)?);
+        let mut encoder = png::Encoder::new(writer, size, size);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().map_err(std::io::Error::other)?;
+        writer.write_image_data(rgba).map_err(std::io::Error::other)?;
+    }
+    std::fs::rename(&tmp, file)
+}
+
+/// Media di blocchi `factor`×`factor` (RGBA8).
+fn downsample(pixels: &[u8], side: u32, factor: u32) -> Vec<u8> {
+    let (side, factor) = (side as usize, factor.max(1) as usize);
+    let small = side / factor;
+    let mut out = Vec::with_capacity(small * small * 4);
+    for y in 0..small {
+        for x in 0..small {
+            let mut sum = [0u32; 4];
+            for dy in 0..factor {
+                for dx in 0..factor {
+                    let at = ((y * factor + dy) * side + x * factor + dx) * 4;
+                    for (channel, total) in sum.iter_mut().enumerate() {
+                        *total += u32::from(pixels[at + channel]);
+                    }
+                }
+            }
+            let count = (factor * factor) as u32;
+            out.extend(sum.iter().map(|total| ((total + count / 2) / count) as u8));
+        }
+    }
+    out
+}
+
+/// Tutti i pixel uguali: c'è solo lo sfondo.
+fn is_uniform(rgba: &[u8]) -> bool {
+    let Some(first) = rgba.first_chunk::<4>() else { return true };
+    rgba.chunks_exact(4).all(|pixel| pixel == first)
+}
+
+/// Quanti pixel non sono lo sfondo (quello dell'angolo in alto a sinistra).
+fn coverage(rgba: &[u8]) -> usize {
+    let Some(first) = rgba.first_chunk::<4>() else { return 0 };
+    rgba.chunks_exact(4).filter(|pixel| pixel.iter().zip(first).any(|(a, b)| a.abs_diff(*b) > 6)).count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// I parametri dei sistemi non si pestano (in un gioco sarebbe un panic all'avvio).
+    #[test]
+    fn systems_have_disjoint_access() {
+        let mut world = World::new();
+        let mut prepare = IntoSystem::into_system(prepare);
+        prepare.initialize(&mut world);
+        let mut drive = IntoSystem::into_system(drive);
+        drive.initialize(&mut world);
+    }
+
+    fn job(out: &str) -> ThumbnailJob {
+        ThumbnailJob { key: "k".into(), kind: ThumbnailKind::Material, path: "m.oxmat".into(), out: out.into(), size: 128, frames: 0 }
+    }
+
+    #[test]
+    fn only_png_files_in_the_thumbnail_folder() {
+        assert!(check_job(&job("C:/p/.oxide/thumbnails/k.png")).is_ok());
+        assert!(check_job(&job("C:/p/.oxide/thumbnails/k.exe")).is_err());
+        assert!(check_job(&job("C:/Windows/k.png")).is_err());
+        assert!(check_job(&job("thumbnails/k.png")).is_err());
+    }
+
+    #[test]
+    fn downsampling_averages_blocks() {
+        let mut pixels = vec![0u8; 4 * 4 * 4];
+        for pixel in pixels.chunks_exact_mut(4).take(2) {
+            pixel.copy_from_slice(&[200, 100, 0, 255]);
+        }
+        let small = downsample(&pixels, 4, 2);
+        assert_eq!(small.len(), 2 * 2 * 4);
+        assert_eq!(&small[..4], &[100, 50, 0, 128]);
+    }
+
+    #[test]
+    fn the_fullest_frame_is_the_poster() {
+        let empty = [10u8, 10, 12, 255].repeat(4);
+        let mut full = empty.clone();
+        full[4..8].copy_from_slice(&[250, 120, 30, 255]);
+        full[8..12].copy_from_slice(&[250, 120, 30, 255]);
+        assert!(is_uniform(&empty) && !is_uniform(&full));
+        assert_eq!((coverage(&empty), coverage(&full)), (0, 2));
+    }
+
+    #[test]
+    fn writes_the_frames_then_the_poster() {
+        let dir = std::env::temp_dir().join(format!("oxide-thumbnails-{}", std::process::id())).join("thumbnails");
+        let out = dir.join("fx.png");
+        let mut job = job(out.to_str().unwrap());
+        job.frames = 2;
+        let frame = [40u8, 40, 40, 255].repeat(4);
+        write_files(&job, 2, None, vec![frame.clone(), frame]).unwrap();
+        assert!(out.is_file() && frame_file(&frames_dir(&out), 1).is_file());
+        std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+    }
+}

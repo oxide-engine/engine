@@ -555,7 +555,7 @@ fn collect_frame(
 
 /// Una mappa d'ambiente a gradiente (cielo chiaro, orizzonte, suolo scuro):
 /// dà riflessi e luce diffusa all'anteprima senza un file.
-fn environment_cubemap() -> Image {
+pub fn environment_cubemap() -> Image {
     const SIZE: usize = 32;
     let mut data = Vec::with_capacity(SIZE * SIZE * 6 * 8);
     for face in 0..6 {

@@ -270,13 +270,22 @@ pub struct AssetPreviewPanel {
     editor: Option<(Entity<gpui_component::input::EditorState>, Subscription)>,
     /// Il testo del file all'apertura o all'ultimo salvataggio.
     saved: String,
+    /// Il modello, per i glTF (creato al primo disegno), e la versione
+    /// dell'asset che mostra: dopo un reimport si ricarica.
+    viewer: Option<(crate::model_viewer::ModelViewer, String)>,
+}
+
+impl crate::model_viewer::ModelViewerHost for AssetPreviewPanel {
+    fn viewer(&mut self) -> &mut crate::model_viewer::ModelViewer {
+        &mut self.viewer.get_or_insert_with(|| (crate::model_viewer::ModelViewer::new(self.path.clone()), String::new())).0
+    }
 }
 
 impl AssetPreviewPanel {
     fn new(path: String, cx: &mut Context<Self>) -> Self {
         let state = ProjectState::global(cx);
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
-        Self { focus: cx.focus_handle(), path, editor: None, saved: String::new() }
+        Self { focus: cx.focus_handle(), path, editor: None, saved: String::new(), viewer: None }
     }
 
     fn ensure_editor(&mut self, source: &std::path::Path, window: &mut Window, cx: &mut Context<Self>) -> Entity<gpui_component::input::EditorState> {
@@ -399,6 +408,18 @@ impl Render for AssetPreviewPanel {
                 .child(div().flex_1().min_h(px(0.)).child(gpui_component::input::Editor::new(&editor).h_full()))
                 .into_any_element();
         }
+        // I glTF: il modello, che si gira col mouse.
+        if let Some((record, _)) = source_of(&self.path, cx)
+            && record.kind == AssetKind::Gltf
+        {
+            let version = format!("{}|{:?}", record.hash, record.gltf);
+            let (viewer, shown) = self.viewer.get_or_insert_with(|| (crate::model_viewer::ModelViewer::new(self.path.clone()), version.clone()));
+            if *shown != version {
+                *shown = version;
+                viewer.reload();
+            }
+            return div().track_focus(&self.focus).size_full().child(crate::model_viewer::view(self, window, cx)).into_any_element();
+        }
         let content = preview(&self.path, cx);
         div()
             .track_focus(&self.focus)
@@ -449,7 +470,7 @@ fn preview<T: 'static>(path: &str, cx: &mut Context<T>) -> AnyElement {
             .p_3()
             .child(img(source).size_full().object_fit(ObjectFit::Contain))
             .into_any_element(),
-        AssetKind::HdrTexture | AssetKind::Gltf => match thumbnail {
+        AssetKind::HdrTexture | AssetKind::Gltf | AssetKind::Material | AssetKind::MaterialInstance => match thumbnail {
             Some(file) => div()
                 .size_full()
                 .flex()
@@ -471,7 +492,7 @@ fn preview<T: 'static>(path: &str, cx: &mut Context<T>) -> AnyElement {
         | AssetKind::AnimGraph
         | AssetKind::Script => source_view(&source),
         AssetKind::Font => message(tr("Font used by the game UI: themes and styles refer to it by path.")),
-        AssetKind::Material | AssetKind::MaterialFunction | AssetKind::MaterialInstance => source_view(&source),
+        AssetKind::MaterialFunction => source_view(&source),
         AssetKind::Audio => {
             let playing = crate::audio_preview::now_playing().is_some_and(|now| now.path == record.path);
             if playing {
