@@ -1,6 +1,6 @@
 # Console variables: piano
 
-Stato: fasi 1, 2, 3 e 4 fatte (2026-12-07); uso e API in
+Stato: fasi 1–5 fatte (2026-12-07); uso e API in
 [console-variables.md](console-variables.md).
 
 ## Cosa sono e cosa non sono
@@ -138,10 +138,14 @@ test di `initialize`.
    generata da `cvar.list`.
 4. **Console nell'editor**: riga nell'Output Log e pannello Console Variables.
    Prova con splash e Project Browser.
-5. **Scalabilità**: i livelli di `ViewQuality` (texture, ombre, effetti,
-   risoluzione) diventano gruppi `sg.*` che impostano preset di cvar con
-   priorità "scalabilità". Il gioco pacchettizzato ottiene così la stessa
-   scelta di qualità del viewport, salvata nelle impostazioni utente.
+5. **Scalabilità**: gruppi `sg.shadows`, `sg.effects`, `sg.volumetrics`,
+   `sg.gi` e `sg.overall` con livelli Low/Medium/High/Epic che impostano le
+   `r.*` con priorità "scalabilità"; Epic sono i default. Fuori da `sg.gi`:
+   `r.patina.radiance_cache`, `lighting_data_format`,
+   `cached_lighting_pre_exposure_ev`, `hardware_ray_tracing` (non sono livelli
+   di qualità). Nel pannello, gruppo Scalability in cima.
+6. **Comandi** (`stat fps`, `screenshot`, `recompile_shaders`): stessa
+   console, registro separato.
 
 ## Nomi
 
@@ -173,9 +177,9 @@ componenti con le console variables come override globale. Proposta: console
 variables per qualità e scalabilità (passi, risoluzioni, debug), `RenderSettings`
 per l'aspetto della scena.
 
-## Domande aperte
+## Decisioni (prima domande aperte)
 
-- **Variabili `DEV` nel gioco pacchettizzato**: rifiutate sempre, o permesse
-  con un'opzione di avvio esplicita?
-- **Comandi** (`stat fps`, `recompile_shaders`, `screenshot`): sono azioni,
-  non valori. Proposta: stessa console, registro separato, dopo la fase 4.
+- **Variabili `DEV` nel gioco pacchettizzato**: rifiutate nelle build
+  Shipping, permesse nelle Development. Nessuna opzione di avvio.
+- **Comandi** (`stat fps`, `recompile_shaders`, `screenshot`): stessa console,
+  registro separato; è la fase 6.

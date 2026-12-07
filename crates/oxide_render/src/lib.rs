@@ -33,6 +33,9 @@ pub mod probes;
 pub mod profiler;
 #[cfg(feature = "bevy")]
 pub mod scalability;
+/// Gruppi di scalabilità `sg.*`.
+#[cfg(feature = "bevy")]
+pub mod scalability_groups;
 #[cfg(feature = "bevy")]
 pub mod settings;
 #[cfg(feature = "bevy")]

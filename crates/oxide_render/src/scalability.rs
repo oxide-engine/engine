@@ -8,11 +8,12 @@
 //!
 //! - nuvole e nebbia d'altezza: nell'estrazione ([`RenderScalability::clouds`],
 //!   [`RenderScalability::height_fog`]);
-//! - SSR, contact shadows, motion blur, SSAO: sulle camere, prima di mettere i
+//! - SSR, contact shadows, motion blur, SSAO, qualità di Patina: sulle camere, prima di mettere i
 //!   componenti di Bevy ([`RenderScalability::limit_camera`]);
 //! - shadow map: le risorse `DirectionalLightShadowMap` e
 //!   `PointLightShadowMap` ([`apply_shadow_maps`]).
 
+use crate::patina::PatinaQuality;
 use crate::settings::{AmbientOcclusionQuality, CloudsSettings, HeightFogSettings, RenderSettings};
 use bevy::light::{DirectionalLightShadowMap, PointLightShadowMap};
 use bevy::prelude::*;
@@ -29,6 +30,7 @@ pub struct RenderScalability {
     pub motion_blur: MotionBlurScalability,
     pub shadows: ShadowsScalability,
     pub ssao: AmbientOcclusionScalability,
+    pub patina: PatinaScalability,
 }
 
 #[derive(Reflect, Clone, Debug, PartialEq)]
@@ -139,10 +141,24 @@ impl Default for AmbientOcclusionScalability {
     }
 }
 
+#[derive(Reflect, Clone, Debug, PartialEq)]
+#[reflect(Default, Clone)]
+pub struct PatinaScalability {
+    #[reflect(@CvarHelp("Highest global illumination quality: Low, Medium, High or Epic."))]
+    pub max_quality: PatinaQuality,
+}
+
+impl Default for PatinaScalability {
+    fn default() -> Self {
+        Self { max_quality: PatinaQuality::Epic }
+    }
+}
+
 impl RenderScalability {
     /// Le impostazioni di una camera dentro i limiti (SSR, contact shadows,
-    /// motion blur, SSAO). Le nuvole e la nebbia si limitano in estrazione.
+    /// motion blur, SSAO, Patina). Le nuvole e la nebbia si limitano in estrazione.
     pub fn limit_camera(&self, s: &mut RenderSettings) {
+        s.global_illumination.quality = s.global_illumination.quality.min(self.patina.max_quality);
         s.screen_space_reflections.enabled &= self.ssr.enabled;
         s.contact_shadows.enabled &= self.contact_shadows.enabled;
         s.motion_blur.samples = s.motion_blur.samples.min(self.motion_blur.max_samples);
@@ -197,6 +213,7 @@ pub(crate) fn build(app: &mut App) {
     app.register_type::<RenderScalability>()
         .register_cvars::<RenderScalability>("r")
         .add_systems(PostUpdate, apply_shadow_maps.in_set(ScalabilitySystems));
+    crate::scalability_groups::build(app);
 }
 
 /// Le shadow map prendono le dimensioni di `r.shadows.*` quando cambiano
@@ -255,6 +272,7 @@ mod tests {
         scalability.contact_shadows.enabled = false;
         scalability.motion_blur.max_samples = 1;
         scalability.ssao.max_quality = AmbientOcclusionQuality::Medium;
+        scalability.patina.max_quality = PatinaQuality::Low;
 
         let mut settings = RenderSettings::default();
         settings.screen_space_reflections.enabled = true;
@@ -266,6 +284,7 @@ mod tests {
         assert!(!settings.contact_shadows.enabled);
         assert_eq!(settings.motion_blur.samples, 1);
         assert_eq!(settings.ambient_occlusion.quality, AmbientOcclusionQuality::Medium);
+        assert_eq!(settings.global_illumination.quality, PatinaQuality::Low);
 
         // Una qualità già più bassa resta.
         settings.ambient_occlusion.quality = AmbientOcclusionQuality::Low;
@@ -307,6 +326,7 @@ mod tests {
             "r.shadows.directional_map_size",
             "r.shadows.point_map_size",
             "r.ssao.max_quality",
+            "r.patina.max_quality",
         ] {
             assert!(names.contains(name), "{name} manca in {names}");
         }
