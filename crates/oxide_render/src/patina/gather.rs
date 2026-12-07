@@ -100,7 +100,7 @@ impl GatherTextures {
 }
 
 #[derive(Resource)]
-pub(super) struct GatherPipelines {
+pub(crate) struct GatherPipelines {
     layout: BindGroupLayoutDescriptor,
     place: CachedComputePipelineId,
     trace: CachedComputePipelineId,
@@ -119,7 +119,7 @@ pub(super) struct GatherPipelines {
 }
 
 #[derive(Resource, Default)]
-struct CompositePipelines(bevy::platform::collections::HashMap<TextureFormat, CachedRenderPipelineId>);
+pub(crate) struct CompositePipelines(bevy::platform::collections::HashMap<TextureFormat, CachedRenderPipelineId>);
 
 pub(super) fn build(app: &mut App) {
     embedded_asset!(app, "shaders/gather.wesl");
@@ -577,7 +577,7 @@ pub(super) fn patina_gather(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn patina_composite(
+pub(crate) fn patina_composite(
     view: ViewQuery<(&ViewTarget, &ViewPrepassTextures, &ViewUniformOffset, &GatherTextures, &Patina)>,
     pipelines: Option<Res<GatherPipelines>>,
     mut composite_pipelines: ResMut<CompositePipelines>,

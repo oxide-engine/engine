@@ -34,6 +34,8 @@ struct Clouds {
     lighting: vec4<f32>,
     // colore del cielo per la sua intensità (in frazione del sole)
     ambient: vec4<f32>,
+    // lato della mappa d'ombra (m), forza delle ombre a terra
+    shadow: vec4<f32>,
 }
 
 @group(1) @binding(0) var<uniform> clouds: Clouds;
@@ -51,6 +53,9 @@ const EARTH_RADIUS: f32 = 6360000.0;
 const FRAC_1_4_PI: f32 = 0.07957747154594767;
 const FRAC_1_PI: f32 = 0.3183098861837907;
 const LIGHT_STEPS: u32 = 6u;
+/// Lato in texel della mappa d'ombra (`SHADOW_MAP_SIZE` in `clouds.rs`).
+const SHADOW_MAP_SIZE: f32 = 512.0;
+const SHADOW_STEPS: u32 = 24u;
 
 fn remap(v: f32, lo: f32, hi: f32, new_lo: f32, new_hi: f32) -> f32 {
     return new_lo + (v - lo) / max(hi - lo, 1e-5) * (new_hi - new_lo);
@@ -152,6 +157,42 @@ fn henyey_greenstein(cos_theta: f32, g: f32) -> f32 {
 /// Due lobi: molto in avanti (l'alone attorno al sole) e un po' indietro.
 fn phase(cos_theta: f32, scale: f32) -> f32 {
     return mix(henyey_greenstein(cos_theta, 0.8 * scale), henyey_greenstein(cos_theta, -0.3 * scale), 0.3);
+}
+
+/// Il centro (x, z) della mappa d'ombra: la camera, a passi di un texel
+/// perché l'ombra non tremi quando la camera si muove.
+fn shadow_map_center() -> vec2<f32> {
+    let texel = clouds.shadow.x / SHADOW_MAP_SIZE;
+    return floor(view.world_position.xz / texel) * texel;
+}
+
+/// La mappa d'ombra delle nuvole: un quadrato attorno alla camera sul piano
+/// y = 0; ogni texel dice quanta luce del sole attraversa lo strato lungo il
+/// raggio che parte da lì verso il sole. Si legge proiettando un punto lungo
+/// il sole sullo stesso piano (`cloud_shadows.wesl`).
+@fragment
+fn shadow_map(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+    if lights.n_directional_lights == 0u {
+        return vec4(1.0);
+    }
+    let l = lights.directional_lights[0].direction_to_light.xyz;
+    if l.y <= 0.01 {
+        return vec4(1.0);
+    }
+    let q = shadow_map_center() + (in.uv - 0.5) * clouds.shadow.x;
+    let o = vec3(q.x, 0.0, q.y);
+    let t0 = max(ray_shell(o, l, clouds.layer.x).y, 0.0);
+    let t1 = ray_shell(o, l, clouds.layer.x + clouds.layer.y).y;
+    if t1 <= t0 {
+        return vec4(1.0);
+    }
+    let dt = (t1 - t0) / f32(SHADOW_STEPS);
+    var tau = 0.0;
+    for (var i = 0u; i < SHADOW_STEPS; i += 1u) {
+        let p = o + l * (t0 + (f32(i) + 0.5) * dt);
+        tau += density(p, relative_height(p), 0.0) * dt;
+    }
+    return vec4(exp(-tau * clouds.color.w));
 }
 
 @fragment

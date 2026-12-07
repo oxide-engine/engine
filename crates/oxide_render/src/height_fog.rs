@@ -38,7 +38,7 @@ use bevy::render::{Extract, ExtractSchedule, RenderApp, RenderStartup};
 use bevy::shader::ShaderDefVal;
 use bytemuck::{Pod, Zeroable};
 
-use crate::settings::{HeightFogSettings, RenderInternal, RenderSettings};
+use crate::settings::{HeightFogSettings, RenderInternal, RenderSettings, SceneCapture};
 
 /// Sotto la quota di base la densità cresce al più di tanto.
 pub const MAX_GROWTH: f32 = 8.0;
@@ -96,7 +96,7 @@ impl GpuHeightFog {
 /// proprie o in quelle globali (come `settings::resolved`).
 fn extract_height_fog(
     mut commands: Commands,
-    cameras: Extract<Query<(RenderEntity, &Camera, Option<&RenderSettings>), (With<Camera3d>, Without<RenderInternal>)>>,
+    cameras: Extract<Query<(RenderEntity, &Camera, Option<&RenderSettings>), (With<Camera3d>, Or<(Without<RenderInternal>, With<SceneCapture>)>)>>,
     globals: Extract<Query<(Entity, &RenderSettings), Without<Camera>>>,
 ) {
     let global = globals.iter().min_by_key(|(entity, _)| *entity).map(|(_, s)| s);

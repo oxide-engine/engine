@@ -6,7 +6,7 @@ Cose decise o segnalate, non ancora cominciate.
 
 - Facet non disegna i materiali a grafo trasparenti: restano mesh normali. I Masked e quelli con World Position Offset passano sempre dal raster hardware (manca un raster software per grafo); per il LOD dei cluster spostati conta la mesh ferma.
 
-- Nuvole volumetriche: mancano le ombre delle nuvole a terra (Ultra Dynamic Sky le fa con una light function sul sole) e la luce delle nuvole nelle camere interne (probe, card di Patina). Con SMAA i bordi hanno una grana fine che solo il TAA leviga. Le texture di Ultra Dynamic Sky (il volume delle formazioni, il profilo per quota) sono compresse con Oodle nei `.uasset`: per usarle vanno esportate da Unreal aprendo SurviveCanarias.
+- Nuvole volumetriche: le ombre a terra valgono solo sulle camere deferred (le mesh forward e il bake delle probe non le prendono) e non oscurano la nebbia d'altezza; nel GI di Patina sono una media, non una mappa. Le texture di Ultra Dynamic Sky (il volume delle formazioni, il profilo per quota) sono compresse con Oodle nei `.uasset`: per usarle vanno esportate da Unreal aprendo SurviveCanarias.
 - Tooltip sopra il viewport: ora coprono il gioco (`ui::tooltip` con `occlude`, e i pulsanti di gpui-component della barra del viewport hanno il tooltip su un contenitore), ma non è provato col mouse. I tooltip interni di altri componenti di gpui-component (fuori da quella barra) restano sotto.
 
 ## Altro
