@@ -210,6 +210,9 @@ pub fn build(request: &BuildRequest<'_>) -> anyhow::Result<BuildOutput> {
     // Separatore di CARGO_ENCODED_RUSTFLAGS: 0x1f.
     cmd.env("CARGO_ENCODED_RUSTFLAGS", "-Ctarget-feature=+crt-static");
     cmd.env_remove("RUSTFLAGS");
+    // Il gioco legge il profilo con `option_env!`: in Shipping (`dist`) le
+    // console variables DEV sono rifiutate.
+    cmd.env("OXIDE_PROFILE", request.profile);
     cmd.stdout(Stdio::piped());
     if request.on_cargo.is_some() {
         // La barra di cargo, anche senza un terminale: dice quanto manca.

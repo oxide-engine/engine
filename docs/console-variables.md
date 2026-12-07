@@ -6,10 +6,11 @@ comando, console e control API. I dati della scena (`RenderSettings`, i
 `system` di Tarsia) non sono console variables. Il piano e le fasi sono in
 [console-variables-plan.md](console-variables-plan.md).
 
-Stato: **fase 4**. Il gioco ha il registro, legge file e riga di comando, e
+Stato: **fase 5**. Il gioco ha il registro, legge file e riga di comando, e
 risponde via BRP e control API. Registra la scalabilità del rendering (`r.*`),
 la GI di Patina (`r.patina.*`) e Tarsia (`tarsia.*`). Nell'editor ci sono la
-riga di console in fondo all'Output Log e il pannello Console Variables.
+riga di console in fondo all'Output Log e il pannello Console Variables; i
+livelli di qualità `sg.*` impostano insieme le `r.*`.
 
 ## Elenco
 
@@ -29,6 +30,7 @@ qualità della vista dell'editor vale sempre il più basso.
 | `r.ssao.max_quality` | `Ultra` | qualità più alta dell'SSAO (`Low`, `Medium`, `High`, `Ultra`) |
 | `r.shadows.directional_map_size` | 2048 | lato della shadow map delle luci direzionali, arrotondato a una potenza di due |
 | `r.shadows.point_map_size` | 1024 | lato della shadow map di luci puntiformi e spot, potenza di due |
+| `r.patina.max_quality` | `Epic` | qualità più alta della GI di Patina (`Low`, `Medium`, `High`, `Epic`) |
 
 Le dimensioni delle shadow map si danno con queste variabili, non inserendo
 `DirectionalLightShadowMap` o `PointLightShadowMap` nel gioco: il sistema
@@ -42,6 +44,64 @@ Tarsia: `tarsia.instruction_budget`, `tarsia.time_travel`,
 `tarsia.time_travel_ticks` (vedi [tarsia.md](tarsia.md)).
 
 L'elenco completo e aggiornato del gioco che gira: `oxide editor cvar.list`.
+
+## Livelli di qualità (`sg.*`)
+
+Gruppi di scalabilità come in Unreal (`oxide_render::scalability_groups`).
+Ogni gruppo ha un livello `Low`, `Medium`, `High`, `Epic` (anche `0`–`3`) e
+scrive le sue `r.*` con sorgente "scalabilità" (nel pannello: Quality).
+
+| Gruppo | Variabili |
+|---|---|
+| `sg.overall` | imposta tutti i gruppi qui sotto |
+| `sg.shadows` | `r.shadows.*`, `r.contact_shadows.enabled` |
+| `sg.effects` | `r.ssr.enabled`, `r.motion_blur.max_samples`, `r.ssao.max_quality` |
+| `sg.volumetrics` | `r.clouds.*`, `r.height_fog.max_steps` |
+| `sg.gi` | `r.patina.max_quality`, `r.patina.trace_distance_scale` |
+
+I valori di ogni livello (tabella `TABLE` nel codice). Low e Medium vengono
+dalla qualità della vista dell'editor; Epic sono i default, quindi a Epic non
+cambia niente (lo verifica un test, variabile per variabile).
+
+| Variabile | Low | Medium | High | Epic |
+|---|---|---|---|---|
+| `r.shadows.directional_map_size` | 512 | 1024 | 2048 | 2048 |
+| `r.shadows.point_map_size` | 256 | 512 | 512 | 1024 |
+| `r.contact_shadows.enabled` | 0 | 1 | 1 | 1 |
+| `r.ssr.enabled` | 0 | 1 | 1 | 1 |
+| `r.motion_blur.max_samples` | 1 | 1 | 16 | 32 |
+| `r.ssao.max_quality` | Low | Low | High | Ultra |
+| `r.clouds.max_steps` | 24 | 48 | 128 | 256 |
+| `r.clouds.shadows` | 0 | 1 | 1 | 1 |
+| `r.height_fog.max_steps` | 12 | 24 | 64 | 128 |
+| `r.patina.max_quality` | Low | Medium | High | Epic |
+| `r.patina.trace_distance_scale` | 0.5 | 0.75 | 1 | 1 |
+
+Come si combinano:
+
+- a Epic un gruppo non scrive i suoi valori ma li toglie: valgono di nuovo il
+  default o il valore del progetto;
+- sotto Epic il gruppo vince su `[cvars]` del progetto, ma una `r.*` impostata
+  in `Saved/cvars.toml`, con `--set` o in sessione vince sul gruppo;
+- `sg.overall` imposta i gruppi con la stessa sorgente: un gruppo impostato a
+  mano (per esempio `sg.shadows High` mentre `sg.overall` è `Low`) resta.
+
+Per esempio, nel progetto: `"sg.overall" = "Medium"` in `[cvars]`; per un
+giocatore: `--set sg.volumetrics=Low`.
+
+Le altre variabili di Patina non sono livelli di qualità e restano fuori dai
+gruppi: `r.patina.radiance_cache` (spenta costa di più),
+`r.patina.lighting_data_format` (il default è già il formato più leggero),
+`r.patina.cached_lighting_pre_exposure_ev` (esposizione, non qualità),
+`r.patina.hardware_ray_tracing` (scelta della GPU; a qualità Epic Patina usa
+già il ray tracing hardware se c'è).
+
+## Variabili DEV
+
+Le variabili con il flag `DEV` sono rifiutate nelle build Shipping (profilo
+`dist`, che il packaging passa al gioco come `OXIDE_PROFILE`) e permesse in
+tutte le altre, comprese le Development. Non c'è un'opzione di avvio per
+riaccenderle.
 
 ## Usarle
 
@@ -61,8 +121,8 @@ L'elenco completo e aggiornato del gioco che gira: `oxide editor cvar.list`.
 
 ![Pannello Console Variables](console-variables/panel.png)
 
-- una riga per variabile, raggruppate per prefisso (Rendering, Patina,
-  Tarsia...), con ricerca per nome o descrizione;
+- una riga per variabile, raggruppate per prefisso, con ricerca per nome o
+  descrizione; in cima il gruppo Scalability con i livelli `sg.*`;
 - il valore si cambia nella riga: casella per i sì/no, pulsanti per le
   scelte, campo per numeri e testo (Invio o clic fuori conferma, Esc annulla);
 - la colonna "Set by" dice chi ha deciso il valore: Default, Project, Quality,
@@ -187,7 +247,7 @@ alta che ne ha uno.
 |---|---|
 | `Default` | il valore della risorsa alla registrazione |
 | `Project` | sezione `[cvars]` di `oxide.toml` |
-| `Scalability` | preset dei gruppi di qualità |
+| `Scalability` | gruppi di qualità `sg.*` |
 | `User` | `Saved/cvars.toml` (locale, escluso da git) |
 | `CommandLine` | `--set nome=valore` |
 | `Runtime` | console, control API, BRP |
