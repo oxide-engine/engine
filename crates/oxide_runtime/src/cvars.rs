@@ -35,7 +35,10 @@ pub(crate) struct CvarGluePlugin;
 
 impl Plugin for CvarGluePlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(CvarPlugin);
+        // Anche Tarsia lo aggiunge se manca: chi arriva prima lo crea.
+        if !app.is_plugin_added::<CvarPlugin>() {
+            app.add_plugins(CvarPlugin);
+        }
         let args: Vec<String> = std::env::args().skip(1).collect();
         let project = project_root(&args).and_then(|root| match Project::open(&root) {
             Ok(project) => Some(project),
