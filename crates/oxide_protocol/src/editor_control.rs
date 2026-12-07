@@ -68,7 +68,9 @@ use std::path::PathBuf;
 ///   (`project.start_level`, `start_level` in `project.status`).
 /// - 23: `content.browse` accetta `kinds` (più tipi insieme, come Ctrl+clic
 ///   sui filtri del Content Browser) e lo restituisce.
-pub const CONTROL_VERSION: u32 = 23;
+/// - 24: console variables del gioco (`cvar.list`, `cvar.get`, `cvar.set`,
+///   `cvar.reset`).
+pub const CONTROL_VERSION: u32 = 24;
 
 /// Variabile d'ambiente con cui si fissa la porta del server di controllo.
 /// Senza, l'editor sceglie una porta libera.
@@ -239,6 +241,18 @@ pub mod methods {
     pub const RENDER_BAKE_PROBE: &str = "render.bake_probe";
     /// Nessun parametro: le luci della scena (tipo, intensità, colore, ombre, sole).
     pub const LIGHTS_LIST: &str = "lights.list";
+    /// `{ "prefix"?: string }`: le console variables del gioco, con un elenco
+    /// leggibile in `text` (nome, valore, sorgente, aiuto).
+    pub const CVAR_LIST: &str = "cvar.list";
+    /// `{ "name" }`: una console variable (valore, default, sorgente, tipo, flag).
+    pub const CVAR_GET: &str = "cvar.get";
+    /// `{ "name", "value", "save"?: bool }`: imposta una console variable. Senza
+    /// `save` vale finché l'editor resta aperto, anche dopo `game.restart`; con
+    /// `save` va in `Saved/cvars.toml` del progetto.
+    pub const CVAR_SET: &str = "cvar.set";
+    /// `{ "name", "save"?: bool }`: toglie i valori impostati in questa sessione
+    /// (e con `save` quello di `Saved/cvars.toml`).
+    pub const CVAR_RESET: &str = "cvar.reset";
     /// Nessun parametro: lo stato dell'audio del gioco (`oxide_protocol::audio::AudioState`):
     /// backend, listener, bus con VU (picco e RMS in dBFS), emitter, voci.
     pub const AUDIO_STATE: &str = "audio.state";
@@ -635,6 +649,10 @@ pub mod methods {
         (RENDER_ENSURE_SETTINGS, r#"{ "camera"?: <id> }"#),
         (RENDER_BAKE_PROBE, r#"{ "entity": <id> }"#),
         (LIGHTS_LIST, "{}"),
+        (CVAR_LIST, r#"{ "prefix"?: string }"#),
+        (CVAR_GET, r#"{ "name": string }"#),
+        (CVAR_SET, r#"{ "name": string, "value": string | number | bool, "save"?: bool }"#),
+        (CVAR_RESET, r#"{ "name": string, "save"?: bool }"#),
         (AUDIO_STATE, "{}"),
         (AUDIO_SET_BUS, r#"{ "bus", "volume_db"?: dB, "muted"?: bool, "solo"?: bool, "pause_with_game"?: bool, "parent"?: <bus> }"#),
         (AUDIO_ADD_BUS, r#"{ "name", "parent"?: <bus> }"#),

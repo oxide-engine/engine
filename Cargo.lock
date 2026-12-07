@@ -8153,6 +8153,7 @@ dependencies = [
  "bevy",
  "oxide_animation",
  "oxide_audio",
+ "oxide_cvar",
  "oxide_gameplay",
  "oxide_physics",
  "oxide_project",
@@ -8166,6 +8167,7 @@ dependencies = [
  "ron",
  "serde",
  "serde_json",
+ "toml 0.9.12+spec-1.1.0",
  "windows 0.61.3",
 ]
 

@@ -53,6 +53,7 @@ ron = "0.12"
 # PNG delle miniature degli asset (stessa versione di Bevy).
 png = "0.18"
 oxide_project.workspace = true
+oxide_cvar.workspace = true
 oxide_physics = { workspace = true, optional = true }
 oxide_gameplay = { workspace = true, optional = true }
 oxide_audio = { workspace = true, optional = true }
@@ -62,3 +63,7 @@ oxide_tarsia = { workspace = true, optional = true, features = ["bevy"] }
 oxide_terrain = { workspace = true, optional = true }
 anyhow.workspace = true
 windows = { workspace = true, features = ["Win32_Foundation", "Win32_System_Diagnostics_Debug", "Win32_System_LibraryLoader", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_UI_WindowsAndMessaging"] }
+
+[dev-dependencies]
+# Per scrivere [cvars] nei test delle console variables.
+toml = "0.9"
