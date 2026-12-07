@@ -7990,6 +7990,7 @@ dependencies = [
  "oxide_project",
  "oxide_protocol",
  "oxide_render",
+ "oxide_tarsia",
  "serde_json",
  "ureq",
 ]
@@ -8175,6 +8176,7 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 

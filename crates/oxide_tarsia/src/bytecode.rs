@@ -161,6 +161,26 @@ impl BytecodeModule {
             units,
         }
     }
+
+    pub fn to_oxbc_bytes(&self) -> Result<Vec<u8>, String> {
+        let json = serde_json::to_vec(self).map_err(|e| e.to_string())?;
+        let mut out = Vec::with_capacity(8 + json.len());
+        out.extend_from_slice(OXBC_MAGIC);
+        out.extend_from_slice(&OXBC_VERSION.to_le_bytes());
+        out.extend_from_slice(&json);
+        Ok(out)
+    }
+
+    pub fn from_oxbc_bytes(bytes: &[u8]) -> Result<Self, String> {
+        if bytes.len() < 8 || &bytes[0..4] != OXBC_MAGIC {
+            return Err("Intestazione OXBC non valida".to_string());
+        }
+        let ver = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
+        if ver != OXBC_VERSION {
+            return Err(format!("Versione OXBC non supportata: {ver} (attesa {OXBC_VERSION})"));
+        }
+        serde_json::from_slice(&bytes[8..]).map_err(|e| e.to_string())
+    }
 }
 
 fn compile_unit(
@@ -1094,17 +1114,31 @@ impl UnitCompiler {
                     }
                 }
                 if let Expr::Field { base: entity_expr, field: comp_id, .. } = base.as_ref() {
-                    let ereg = self.compile_expr(entity_expr);
-                    let dst = self.alloc_reg();
-                    let comp_idx = self.intern_str(&comp_id.name);
-                    let field_idx = self.intern_str(&field.name);
-                    self.emit(Op::GetField {
-                        dst,
-                        base: ereg,
-                        comp_idx,
-                        field_idx,
-                    });
-                    return dst;
+                    let base_is_builtin_comp = matches!(
+                        entity_expr.as_ref(),
+                        Expr::Ident(id)
+                            if self.requires.contains(&id.name)
+                                || id.name == "Transform"
+                                || id.name == "NavAgent"
+                    );
+                    let comp_looks_like_component = comp_id
+                        .name
+                        .chars()
+                        .next()
+                        .is_some_and(|c| c.is_ascii_uppercase());
+                    if !base_is_builtin_comp && comp_looks_like_component {
+                        let ereg = self.compile_expr(entity_expr);
+                        let dst = self.alloc_reg();
+                        let comp_idx = self.intern_str(&comp_id.name);
+                        let field_idx = self.intern_str(&field.name);
+                        self.emit(Op::GetField {
+                            dst,
+                            base: ereg,
+                            comp_idx,
+                            field_idx,
+                        });
+                        return dst;
+                    }
                 }
                 let breg = self.compile_expr(base);
                 let dst = self.alloc_reg();
