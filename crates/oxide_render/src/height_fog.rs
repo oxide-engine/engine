@@ -96,14 +96,16 @@ impl GpuHeightFog {
 /// proprie o in quelle globali (come `settings::resolved`).
 fn extract_height_fog(
     mut commands: Commands,
-    cameras: Extract<Query<(RenderEntity, &Camera, Option<&RenderSettings>), (With<Camera3d>, Or<(Without<RenderInternal>, With<SceneCapture>)>)>>,
+    cameras: Extract<Query<(RenderEntity, &Camera, Option<&RenderSettings>, Option<&crate::view_style::ViewStyle>), (With<Camera3d>, Or<(Without<RenderInternal>, With<SceneCapture>)>)>>,
     globals: Extract<Query<(Entity, &RenderSettings), Without<Camera>>>,
     scalability: Extract<Option<Res<crate::scalability::RenderScalability>>>,
+    layer: Extract<Option<Res<crate::sky::SkyLayer>>>,
 ) {
     let global = globals.iter().min_by_key(|(entity, _)| *entity).map(|(_, s)| s);
-    for (render_entity, camera, own) in &cameras {
+    let layer = layer.as_deref().cloned().unwrap_or_default();
+    for (render_entity, camera, own, style) in &cameras {
         let Ok(mut entity) = commands.get_entity(render_entity) else { continue };
-        match own.or(global).filter(|s| camera.is_active && s.height_fog.enabled && s.height_fog.density > 0.0) {
+        match crate::sky::layered(own.or(global), crate::sky::layer_for(&layer, style)).filter(|s| camera.is_active && s.height_fog.enabled && s.height_fog.density > 0.0) {
             Some(settings) => {
                 // `r.height_fog.max_steps`.
                 let fog = match scalability.as_deref() {

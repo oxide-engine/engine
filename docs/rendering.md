@@ -1,4 +1,4 @@
-# Rendering: impostazioni, effetti, cielo, nebbia, decal, probe, materiali
+# Rendering: impostazioni, effetti, cielo, ora del giorno, nebbia, decal, probe, materiali
 
 Il resto del renderer di Oxide oltre a Facet (geometria) e Patina (illuminazione globale): post-processing, cielo, nebbia. Tutto passa da componenti di dati salvati nella scena e modificabili dall'editor; il codice è in `crates/oxide_render/src/settings.rs`.
 
@@ -91,6 +91,15 @@ La nebbia volumetrica sta dentro le entità con `FogVolume` (componente di Bevy,
 
 ![Nuvole di giorno e al tramonto verso il sole](rendering/nuvole-giorno-tramonto.jpg)
 
+## Cielo del livello (`Sky`)
+
+L'entità **Sky** (menu *Add → Sky*, `entity.create kind=sky`) è l'attore di Ultra Dynamic Sky: ora del giorno e meteo in un posto solo (`crates/oxide_render/src/sky.rs`). Uno per livello; se ce ne sono di più vale il primo. Se la scena non ha una `DirectionalLight`, *Add → Sky* crea anche il "Sun".
+
+- **Sole**: dall'ora (`time_of_day`, 0–24), dal giorno dell'anno (`day_of_year`) e dalla latitudine (`latitude`, le Canarie di default) si calcola dove sta il sole, con declinazione e angolo orario. La `DirectionalLight` più intensa si gira lì: `sun_illuminance` lux di giorno, sfuma a zero sotto l'orizzonte. `north` ruota il percorso del sole attorno al livello (0 = il nord verso −Z, il sole sorge a +X).
+- **Tempo che scorre**: con `day_length_minutes` > 0 l'ora avanza col tempo del gioco (un giorno intero in quei minuti reali). Fuori da Play il gioco è in pausa e l'ora resta ferma.
+- **Meteo**: `weather` sceglie un preset (Clear, Partly Cloudy, Cloudy, Overcast, Foggy) che decide la copertura delle nuvole e la nebbia d'altezza in più. Cambiando preset si passa dall'uno all'altro in `weather_transition` secondi (subito se il gioco è in pausa).
+- **Strato sopra le Render Settings**: il cielo non scrive nelle `RenderSettings` della scena. Ne calcola uno strato (`SkyLayer`) che si applica alle impostazioni risolte di ogni camera, delle probe e di Patina: cielo fisico acceso, nuvole accese con la copertura del meteo, densità della nebbia d'altezza aumentata. Forma e colori delle nuvole, esposizione e post-processing restano quelli delle Render Settings. Togliere la Sky riporta la scena com'era.
+
 ## Decal (`Decal`)
 
 Componente su un'entità dedicata (`crates/oxide_render/src/decals.rs`):
@@ -164,7 +173,7 @@ commands.entity(preview_camera).insert(ViewStyle::Unlit);
 
 Entrambi leggono `oxide.render.state` a intervalli. L'inspector "fissato" è il `DetailsPanel` in modalità `pinned`: un'entità e un filtro di componenti, letti da sé via BRP.
 
-Menu **Add** e `entity.create`: anche `render_settings`, `fog_volume`, `reflection_probe`, `decal`.
+Menu **Add** e `entity.create`: anche `sky`, `render_settings`, `fog_volume`, `reflection_probe`, `decal`.
 
 **Control API** (versione 5):
 

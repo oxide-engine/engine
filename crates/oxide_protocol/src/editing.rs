@@ -225,10 +225,12 @@ pub enum EntityKind {
     UiRoot,
     /// Terreno da modellare (`Terrain`), con il suo `.oxterrain`.
     Terrain,
+    /// Il cielo del livello (`Sky`): ora del giorno, sole e meteo.
+    Sky,
 }
 
 impl EntityKind {
-    pub const ALL: [EntityKind; 18] = [
+    pub const ALL: [EntityKind; 19] = [
         Self::Empty,
         Self::Cube,
         Self::Sphere,
@@ -247,6 +249,7 @@ impl EntityKind {
         Self::ParticleEffect,
         Self::UiRoot,
         Self::Terrain,
+        Self::Sky,
     ];
 
     /// Il nome inglese, usato anche come nome della nuova entità.
@@ -270,6 +273,7 @@ impl EntityKind {
             Self::ParticleEffect => "Particle Effect",
             Self::UiRoot => "UI Root",
             Self::Terrain => "Terrain",
+            Self::Sky => "Sky",
         }
     }
 
@@ -294,6 +298,7 @@ impl EntityKind {
             Self::ParticleEffect => "particle_effect",
             Self::UiRoot => "ui_root",
             Self::Terrain => "terrain",
+            Self::Sky => "sky",
         }
     }
 

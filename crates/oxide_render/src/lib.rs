@@ -38,6 +38,9 @@ pub mod scalability;
 pub mod scalability_groups;
 #[cfg(feature = "bevy")]
 pub mod settings;
+/// Il cielo del livello: ora del giorno, sole e meteo.
+#[cfg(feature = "bevy")]
+pub mod sky;
 #[cfg(feature = "bevy")]
 pub mod vfx;
 #[cfg(feature = "bevy")]
@@ -73,6 +76,7 @@ mod plugin {
                 crate::visualize::VisualizePlugin,
                 (crate::view_style::ViewStylePlugin, crate::view_resolution::ViewResolutionPlugin),
                 (crate::settings::RenderSettingsPlugin, crate::height_fog::HeightFogPlugin, crate::film_grain::FilmGrainPlugin, crate::clouds::CloudsPlugin),
+                crate::sky::SkyPlugin,
                 crate::decals::DecalPlugin,
                 crate::materials::CustomMaterialPlugin,
                 crate::material_graph::MaterialGraphPlugin,

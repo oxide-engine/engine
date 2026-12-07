@@ -33,6 +33,7 @@ const ICONS: &[(&str, &[u8])] = &[
     ("probe", include_bytes!("../assets/icons/probe.svg")),
     ("fog", include_bytes!("../assets/icons/fog.svg")),
     ("render-settings", include_bytes!("../assets/icons/render-settings.svg")),
+    ("sky", include_bytes!("../assets/icons/sky.svg")),
     ("profiler", include_bytes!("../assets/icons/profiler.svg")),
     ("material", include_bytes!("../assets/icons/material.svg")),
     ("material-instance", include_bytes!("../assets/icons/material-instance.svg")),
@@ -182,6 +183,7 @@ pub enum EntityIcon {
     PointLight,
     SpotLight,
     RenderSettings,
+    Sky,
     FogVolume,
     ReflectionProbe,
     Decal,
@@ -206,12 +208,13 @@ impl EntityIcon {
     /// "principali" (camera, luci, volumi, decal, mesh), poi quelli che di
     /// solito si aggiungono a un oggetto (suono, particelle): un cubo con un
     /// Audio Emitter resta un cubo, con il suono come badge accanto al nome.
-    pub const DETECTED: [EntityIcon; 15] = [
+    pub const DETECTED: [EntityIcon; 16] = [
         Self::Camera,
         Self::DirectionalLight,
         Self::PointLight,
         Self::SpotLight,
         Self::RenderSettings,
+        Self::Sky,
         Self::FogVolume,
         Self::ReflectionProbe,
         Self::Decal,
@@ -234,6 +237,7 @@ impl EntityIcon {
             Self::PointLight => &["PointLight"],
             Self::SpotLight => &["SpotLight"],
             Self::RenderSettings => &["RenderSettings"],
+            Self::Sky => &["Sky"],
             Self::FogVolume => &["FogVolume"],
             Self::ReflectionProbe => &["ReflectionProbe"],
             Self::Decal => &["Decal", "ForwardDecal", "ClusteredDecal"],
@@ -256,6 +260,7 @@ impl EntityIcon {
             Self::PointLight => "light-point",
             Self::SpotLight => "light-spot",
             Self::RenderSettings => "render-settings",
+            Self::Sky => "sky",
             Self::FogVolume => "fog",
             Self::ReflectionProbe => "probe",
             Self::Decal => "decal",
@@ -278,6 +283,7 @@ impl EntityIcon {
             Self::Camera => 0x9fb4c8,
             Self::DirectionalLight | Self::PointLight | Self::SpotLight => 0xf0c95a,
             Self::RenderSettings => 0xb0a0d8,
+            Self::Sky => 0x7fb8e8,
             Self::FogVolume => 0xa8b8c0,
             Self::ReflectionProbe => 0x7fd0d0,
             Self::Decal => 0xd89a6a,
@@ -300,6 +306,7 @@ impl EntityIcon {
             Self::PointLight => "Point Light",
             Self::SpotLight => "Spot Light",
             Self::RenderSettings => "Render Settings",
+            Self::Sky => "Sky",
             Self::FogVolume => "Fog Volume",
             Self::ReflectionProbe => "Reflection Probe",
             Self::Decal => "Decal",

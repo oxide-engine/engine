@@ -113,6 +113,20 @@ pub fn create(world: &mut World, kind: EntityKind, parent: Option<Entity>) -> En
             #[cfg(feature = "render")]
             entity.insert(oxide_render::settings::RenderSettings::default());
         }
+        // Nell'origine, come il terreno. Se la scena non ha ancora un sole se ne
+        // crea uno: il cielo lo gira secondo l'ora.
+        EntityKind::Sky => {
+            #[cfg(feature = "render")]
+            {
+                entity.insert((oxide_render::sky::Sky::default(), Transform::default()));
+                let has_sun = entity.world_scope(|world| world.query::<&DirectionalLight>().iter(world).next().is_some());
+                if !has_sun {
+                    entity.world_scope(|world| {
+                        world.spawn((Name::new("Sun"), DirectionalLight { shadow_maps_enabled: true, ..default() }, Transform::default()));
+                    });
+                }
+            }
+        }
         EntityKind::FogVolume => {
             entity.insert((bevy::light::FogVolume::default(), transform.with_scale(Vec3::new(20.0, 6.0, 20.0))));
         }

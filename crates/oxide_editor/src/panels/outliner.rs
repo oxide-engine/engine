@@ -402,6 +402,7 @@ fn add_id(kind: EntityKind) -> &'static str {
         EntityKind::AudioEmitter => "add.audio_emitter",
         EntityKind::ParticleEffect => "add.particle_effect",
         EntityKind::Terrain => "add.terrain",
+        EntityKind::Sky => "add.sky",
         EntityKind::UiRoot => "add.ui_root",
     }
 }
