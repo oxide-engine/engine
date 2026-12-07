@@ -47,6 +47,7 @@ impl Plugin for CvarGluePlugin {
                 None
             }
         });
+        app.world_mut().get_resource_or_init::<oxide_cvar::CvarRegistry>().allow_dev = dev_allowed(option_env!("OXIDE_PROFILE"));
         load_startup_values(app.world_mut(), project.as_ref(), args);
     }
 
@@ -61,6 +62,12 @@ impl Plugin for CvarGluePlugin {
         #[cfg(not(feature = "render"))]
         let _ = app;
     }
+}
+
+/// Le variabili DEV valgono ovunque tranne che nelle build Shipping (profilo
+/// `dist`, che `oxide_build` passa come `OXIDE_PROFILE`).
+fn dev_allowed(profile: Option<&str>) -> bool {
+    profile != Some("dist")
 }
 
 /// Valori di avvio: `[cvars]` del progetto, `Saved/cvars.toml`, `--set`.
@@ -192,6 +199,14 @@ mod tests {
     use super::*;
     use bevy::ecs::system::RunSystemOnce;
     use oxide_cvar::{CvarAppExt, CvarHelp};
+
+    #[test]
+    fn dev_variables_are_refused_only_in_shipping() {
+        assert!(dev_allowed(None));
+        assert!(dev_allowed(Some("development")));
+        assert!(dev_allowed(Some("dev")));
+        assert!(!dev_allowed(Some("dist")));
+    }
 
     #[derive(Resource, Reflect, Clone, Debug, PartialEq)]
     #[reflect(Resource)]
