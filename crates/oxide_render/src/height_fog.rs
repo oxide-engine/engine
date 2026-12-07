@@ -98,13 +98,19 @@ fn extract_height_fog(
     mut commands: Commands,
     cameras: Extract<Query<(RenderEntity, &Camera, Option<&RenderSettings>), (With<Camera3d>, Or<(Without<RenderInternal>, With<SceneCapture>)>)>>,
     globals: Extract<Query<(Entity, &RenderSettings), Without<Camera>>>,
+    scalability: Extract<Option<Res<crate::scalability::RenderScalability>>>,
 ) {
     let global = globals.iter().min_by_key(|(entity, _)| *entity).map(|(_, s)| s);
     for (render_entity, camera, own) in &cameras {
         let Ok(mut entity) = commands.get_entity(render_entity) else { continue };
         match own.or(global).filter(|s| camera.is_active && s.height_fog.enabled && s.height_fog.density > 0.0) {
             Some(settings) => {
-                entity.insert(ViewHeightFog(GpuHeightFog::from_settings(&settings.height_fog)));
+                // `r.height_fog.max_steps`.
+                let fog = match scalability.as_deref() {
+                    Some(scalability) => scalability.height_fog(&settings.height_fog),
+                    None => settings.height_fog.clone(),
+                };
+                entity.insert(ViewHeightFog(GpuHeightFog::from_settings(&fog)));
             }
             None => {
                 entity.remove::<ViewHeightFog>();

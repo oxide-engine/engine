@@ -32,6 +32,8 @@ pub mod probes;
 #[cfg(feature = "bevy")]
 pub mod profiler;
 #[cfg(feature = "bevy")]
+pub mod scalability;
+#[cfg(feature = "bevy")]
 pub mod settings;
 #[cfg(feature = "bevy")]
 pub mod vfx;

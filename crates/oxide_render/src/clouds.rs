@@ -203,6 +203,7 @@ fn extract_clouds(
     mut commands: Commands,
     cameras: Extract<Query<(RenderEntity, &Camera, Option<&RenderSettings>), (With<Camera3d>, Or<(Without<RenderInternal>, With<SceneCapture>)>)>>,
     globals: Extract<Query<(Entity, &RenderSettings), Without<Camera>>>,
+    scalability: Extract<Option<Res<crate::scalability::RenderScalability>>>,
 ) {
     let global = globals.iter().min_by_key(|(entity, _)| *entity).map(|(_, s)| s);
     for (render_entity, camera, own) in &cameras {
@@ -212,7 +213,12 @@ fn extract_clouds(
         });
         match wanted {
             Some(settings) => {
-                entity.insert(ViewClouds(GpuClouds::from_settings(&settings.clouds)));
+                // `r.clouds.*`: passi al massimo e ombre a terra.
+                let clouds = match scalability.as_deref() {
+                    Some(scalability) => scalability.clouds(&settings.clouds),
+                    None => settings.clouds.clone(),
+                };
+                entity.insert(ViewClouds(GpuClouds::from_settings(&clouds)));
             }
             None => {
                 entity.remove::<ViewClouds>();
