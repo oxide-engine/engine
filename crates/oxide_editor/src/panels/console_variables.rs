@@ -303,6 +303,11 @@ impl Render for ConsoleVariablesPanel {
             let prefix = entry.name.split('.').next().unwrap_or_default().to_owned();
             groups.entry(prefix).or_default().push(entry);
         }
+        // La qualità in cima, con `sg.overall` per primo.
+        if let Some(scalability) = groups.get_mut("sg") {
+            scalability.sort_by_key(|entry| (entry.name != "sg.overall", entry.name.clone()));
+        }
+        let ordered = groups.iter().filter(|(prefix, _)| *prefix == "sg").chain(groups.iter().filter(|(prefix, _)| *prefix != "sg"));
         let session_values: Vec<(String, String)> = entries
             .iter()
             .filter(|entry| entry.source == CvarSourceName::Runtime)
@@ -348,7 +353,7 @@ impl Render for ConsoleVariablesPanel {
             .child(div().w(px(SOURCE_WIDTH)).flex_none().child(tr("Set by")));
 
         let mut list = div().id("cvar-list").flex_1().min_h(px(0.)).overflow_y_scroll().flex().flex_col();
-        for (prefix, members) in &groups {
+        for (prefix, members) in ordered {
             // Con una ricerca i gruppi stanno aperti.
             let folded = query.is_empty() && self.collapsed.contains(prefix);
             let fold = prefix.clone();

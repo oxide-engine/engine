@@ -110,6 +110,11 @@ fn values_convert_from_text() {
     assert_eq!(current.label, "nuovo");
     assert_eq!(current.quality.probes, 32);
     assert_eq!(current.scale, 4.0);
+
+    // Le varianti si scelgono anche per posizione.
+    set_cvar(app.world_mut(), "t.format", "0", CvarSource::Runtime).unwrap();
+    assert_eq!(settings(&app).format, Format::Small);
+    assert!(set_cvar(app.world_mut(), "t.format", "2", CvarSource::Runtime).is_err());
 }
 
 #[test]

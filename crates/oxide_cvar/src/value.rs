@@ -140,9 +140,11 @@ impl CvarKind {
                 }
                 Ok(CvarValue::Float(value))
             }
+            // Il nome della variante o la sua posizione (`sg.shadows 0` = Low).
             Self::Enum { variants } => variants
                 .iter()
                 .find(|name| name.eq_ignore_ascii_case(trimmed))
+                .or_else(|| trimmed.parse::<usize>().ok().and_then(|index| variants.get(index)))
                 .map(|name| CvarValue::Enum(name))
                 .ok_or_else(|| format!("'{trimmed}' is not a valid value (allowed: {})", variants.join(", "))),
             Self::String => Ok(CvarValue::String(text.to_owned())),
