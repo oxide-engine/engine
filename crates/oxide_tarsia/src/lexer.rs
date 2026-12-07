@@ -60,6 +60,9 @@ pub enum Keyword {
     And,
     Or,
     Not,
+    Patch,
+    Signal,
+    Bind,
 }
 
 impl Keyword {
@@ -120,6 +123,9 @@ impl Keyword {
             "and" => Some(Self::And),
             "or" => Some(Self::Or),
             "not" => Some(Self::Not),
+            "patch" => Some(Self::Patch),
+            "signal" => Some(Self::Signal),
+            "bind" => Some(Self::Bind),
             _ => None,
         }
     }
@@ -145,6 +151,9 @@ impl Keyword {
                 | Self::Ask
                 | Self::Spawn
                 | Self::Despawn
+                | Self::Patch
+                | Self::Signal
+                | Self::Bind
         )
     }
 }
@@ -175,6 +184,7 @@ pub enum TokenKind {
     DotDot,     // ..
     DotDotEq,   // ..=
     Arrow,      // ->
+    LeftArrow,  // <-
     FatArrow,   // =>
     Question,   // ?
     QuestionQuestion, // ??
@@ -565,6 +575,7 @@ impl<'a> Lexer<'a> {
             (b'.', Some(b'.'), Some(b'=')) => (TokenKind::DotDotEq, 3),
             (b'.', Some(b'.'), _) => (TokenKind::DotDot, 2),
             (b'-', Some(b'>'), _) => (TokenKind::Arrow, 2),
+            (b'<', Some(b'-'), _) => (TokenKind::LeftArrow, 2),
             (b'=', Some(b'>'), _) => (TokenKind::FatArrow, 2),
             (b'?', Some(b'?'), _) => (TokenKind::QuestionQuestion, 2),
             (b'+', Some(b'='), _) => (TokenKind::PlusEq, 2),

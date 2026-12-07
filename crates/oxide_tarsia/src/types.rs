@@ -154,6 +154,7 @@ pub struct WorldSchema {
     pub components: HashMap<String, ComponentSchema>,
     pub functions: HashMap<String, FnSchema>,
     pub namespaces: HashMap<String, Vec<FnSchema>>,
+    pub constants: HashMap<String, Type>,
     pub prefabs: HashMap<String, PrefabSchema>,
     /// Nomi di entità presenti nella scena attiva (per completamento/Ctrl+Click).
     pub scene_entities: Vec<String>,
@@ -311,6 +312,53 @@ impl WorldSchema {
 
         for f in [
             FnSchema {
+                name: "lfo".into(),
+                params: vec![
+                    FnParamSchema { name: "shape".into(), ty: Type::Unknown },
+                    FnParamSchema { name: "period".into(), ty: Type::Duration },
+                ],
+                ret: Type::Float,
+                is_task: false,
+                doc: Some("Oscillatore periodico (`sine`, `triangle`, `saw`, `square`, `random`).".into()),
+                rust_source: None,
+            },
+            FnSchema {
+                name: "mix".into(),
+                params: vec![
+                    FnParamSchema { name: "a".into(), ty: Type::Float },
+                    FnParamSchema { name: "b".into(), ty: Type::Float },
+                    FnParamSchema { name: "t".into(), ty: Type::Float },
+                ],
+                ret: Type::Float,
+                is_task: false,
+                doc: Some("Miscela lineare tra `a` e `b` con fattore `t`.".into()),
+                rust_source: None,
+            },
+            FnSchema {
+                name: "Light".into(),
+                params: vec![FnParamSchema { name: "name".into(), ty: Type::String }],
+                ret: Type::Entity(vec!["PointLight".into()]),
+                is_task: false,
+                doc: Some("Seleziona una luce della scena per nome (Live patch).".into()),
+                rust_source: None,
+            },
+            FnSchema {
+                name: "ParticleEffect".into(),
+                params: vec![FnParamSchema { name: "name".into(), ty: Type::String }],
+                ret: Type::Entity(vec!["ParticleEffect".into()]),
+                is_task: false,
+                doc: Some("Seleziona un emettitore di particelle della scena per nome.".into()),
+                rust_source: None,
+            },
+            FnSchema {
+                name: "Material".into(),
+                params: vec![FnParamSchema { name: "name".into(), ty: Type::String }],
+                ret: Type::Named("MaterialHandle".into()),
+                is_task: false,
+                doc: Some("Seleziona un materiale della scena per nome.".into()),
+                rust_source: None,
+            },
+            FnSchema {
                 name: "vec3".into(),
                 params: vec![
                     FnParamSchema { name: "x".into(), ty: Type::Float },
@@ -405,6 +453,139 @@ impl WorldSchema {
             s.functions.insert(f.name.clone(), f);
         }
 
+        // Namespace Live (docs/live.md) e cvar
+        s.namespaces.insert(
+            "audio".into(),
+            vec![FnSchema {
+                name: "bus".into(),
+                params: vec![FnParamSchema { name: "name".into(), ty: Type::String }],
+                ret: Type::Float,
+                is_task: false,
+                doc: Some("Legge l'analizzatore audio di un bus del mixer.".into()),
+                rust_source: None,
+            }],
+        );
+        s.namespaces.insert(
+            "clock".into(),
+            vec![
+                FnSchema {
+                    name: "beats".into(),
+                    params: vec![],
+                    ret: Type::Float,
+                    is_task: false,
+                    doc: Some("Posizione corrente del transport musicale in battiti.".into()),
+                    rust_source: None,
+                },
+                FnSchema {
+                    name: "bar".into(),
+                    params: vec![],
+                    ret: Type::Int,
+                    is_task: false,
+                    doc: Some("Numero della battuta corrente.".into()),
+                    rust_source: None,
+                },
+            ],
+        );
+        s.namespaces.insert(
+            "midi".into(),
+            vec![FnSchema {
+                name: "cc".into(),
+                params: vec![
+                    FnParamSchema { name: "channel".into(), ty: Type::Int },
+                    FnParamSchema { name: "number".into(), ty: Type::Int },
+                ],
+                ret: Type::Float,
+                is_task: false,
+                doc: Some("Legge un Control Change MIDI normalizzato 0..1.".into()),
+                rust_source: None,
+            }],
+        );
+        s.namespaces.insert(
+            "osc".into(),
+            vec![FnSchema {
+                name: "get".into(),
+                params: vec![FnParamSchema { name: "address".into(), ty: Type::String }],
+                ret: Type::Float,
+                is_task: false,
+                doc: Some("Legge un valore scalare ricevuto via OSC.".into()),
+                rust_source: None,
+            }],
+        );
+        s.namespaces.insert(
+            "cvar".into(),
+            vec![
+                FnSchema {
+                    name: "get".into(),
+                    params: vec![FnParamSchema { name: "name".into(), ty: Type::String }],
+                    ret: Type::Float,
+                    is_task: false,
+                    doc: Some("Legge il valore numerico di una console variable (`oxide_cvar`).".into()),
+                    rust_source: None,
+                },
+                FnSchema {
+                    name: "get_float".into(),
+                    params: vec![FnParamSchema { name: "name".into(), ty: Type::String }],
+                    ret: Type::Float,
+                    is_task: false,
+                    doc: Some("Legge il valore `float` di una console variable (`oxide_cvar`).".into()),
+                    rust_source: None,
+                },
+                FnSchema {
+                    name: "get_int".into(),
+                    params: vec![FnParamSchema { name: "name".into(), ty: Type::String }],
+                    ret: Type::Int,
+                    is_task: false,
+                    doc: Some("Legge il valore `int` di una console variable (`oxide_cvar`).".into()),
+                    rust_source: None,
+                },
+                FnSchema {
+                    name: "get_bool".into(),
+                    params: vec![FnParamSchema { name: "name".into(), ty: Type::String }],
+                    ret: Type::Bool,
+                    is_task: false,
+                    doc: Some("Legge il valore `bool` di una console variable (`oxide_cvar`).".into()),
+                    rust_source: None,
+                },
+                FnSchema {
+                    name: "get_string".into(),
+                    params: vec![FnParamSchema { name: "name".into(), ty: Type::String }],
+                    ret: Type::String,
+                    is_task: false,
+                    doc: Some("Legge il valore testuale di una console variable (`oxide_cvar`).".into()),
+                    rust_source: None,
+                },
+                FnSchema {
+                    name: "set".into(),
+                    params: vec![
+                        FnParamSchema { name: "name".into(), ty: Type::String },
+                        FnParamSchema { name: "value".into(), ty: Type::Unknown },
+                    ],
+                    ret: Type::Void,
+                    is_task: false,
+                    doc: Some("Imposta una console variable (soggetto alle capability della VM).".into()),
+                    rust_source: None,
+                },
+            ],
+        );
+        s.namespaces.insert(
+            "RenderSettings".into(),
+            vec![],
+        );
+        for (k, t) in [
+            ("sine", Type::Named("LfoShape".into())),
+            ("triangle", Type::Named("LfoShape".into())),
+            ("saw", Type::Named("LfoShape".into())),
+            ("square", Type::Named("LfoShape".into())),
+            ("random", Type::Named("LfoShape".into())),
+            ("Low", Type::Named("AudioBand".into())),
+            ("Mid", Type::Named("AudioBand".into())),
+            ("High", Type::Named("AudioBand".into())),
+            ("cubic_in_out", Type::Named("Ease".into())),
+            ("linear", Type::Named("Ease".into())),
+        ] {
+            s.constants.insert(k.to_string(), t);
+        }
+
         s
     }
 
@@ -414,6 +595,18 @@ impl WorldSchema {
 
     pub fn register_function(&mut self, func: FnSchema) {
         self.functions.insert(func.name.clone(), func);
+    }
+
+    pub fn register_tarsia_fn(&mut self, binding: crate::vm::TarsiaFnBinding) {
+        let mut schema = (binding.schema)();
+        if let Some((ns, fn_name)) = binding.name.split_once('.') {
+            schema.name = fn_name.to_string();
+            let list = self.namespaces.entry(ns.to_string()).or_default();
+            list.retain(|f| f.name != fn_name);
+            list.push(schema);
+        } else {
+            self.functions.insert(schema.name.clone(), schema);
+        }
     }
 
     pub fn register_prefab(&mut self, prefab: PrefabSchema) {

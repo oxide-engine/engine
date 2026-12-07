@@ -145,6 +145,7 @@ impl<'a> Parser<'a> {
                 TokenKind::Keyword(
                     Keyword::Component
                         | Keyword::System
+                        | Keyword::Patch
                         | Keyword::Interface
                         | Keyword::Struct
                         | Keyword::Enum
@@ -263,6 +264,8 @@ impl<'a> Parser<'a> {
             Item::Component(self.parse_component(is_pub, doc, start_span))
         } else if self.at_kw(Keyword::System) {
             Item::System(self.parse_system(is_pub, doc, start_span))
+        } else if self.at_kw(Keyword::Patch) {
+            Item::Patch(self.parse_patch(is_pub, doc, start_span))
         } else if self.at_kw(Keyword::Interface) {
             Item::Interface(self.parse_interface(is_pub, doc, start_span))
         } else if self.at_kw(Keyword::Struct) {
@@ -331,6 +334,20 @@ impl<'a> Parser<'a> {
         let members = self.parse_member_block();
         let end = self.tokens[self.pos.saturating_sub(1)].span;
         SystemDecl {
+            is_pub,
+            doc,
+            name,
+            members,
+            span: start.merge(end),
+        }
+    }
+
+    fn parse_patch(&mut self, is_pub: bool, doc: Option<String>, start: Span) -> PatchDecl {
+        self.advance(); // patch
+        let name = self.expect_ident("nome della patch");
+        let members = self.parse_member_block();
+        let end = self.tokens[self.pos.saturating_sub(1)].span;
+        PatchDecl {
             is_pub,
             doc,
             name,
@@ -522,6 +539,13 @@ impl<'a> Parser<'a> {
         let doc = self.doc_before(start.start);
         let attrs = self.parse_attributes();
 
+        if self.at_kw(Keyword::Signal) {
+            return Member::Signal(self.parse_signal(doc, attrs, start));
+        }
+        if self.at_kw(Keyword::Bind) {
+            return Member::Bind(self.parse_bind(doc, attrs, start));
+        }
+
         if attrs.is_empty() {
             if self.at_kw(Keyword::Initial) || self.at_kw(Keyword::State) {
                 return Member::State(self.parse_state(doc, start));
@@ -584,6 +608,42 @@ impl<'a> Parser<'a> {
             name,
             ty,
             default,
+            span: start.merge(end),
+        }
+    }
+
+    fn parse_signal(&mut self, doc: Option<String>, attrs: Vec<Attribute>, start: Span) -> SignalDecl {
+        self.advance(); // signal
+        let name = self.expect_ident("nome del segnale");
+        let ty = if self.eat(&TokenKind::Colon) {
+            Some(self.parse_type())
+        } else {
+            None
+        };
+        self.expect(&TokenKind::Eq, "Atteso `=` nella dichiarazione `signal`");
+        let expr = self.parse_expr();
+        let end = expr.span();
+        SignalDecl {
+            doc,
+            attrs,
+            name,
+            ty,
+            expr,
+            span: start.merge(end),
+        }
+    }
+
+    fn parse_bind(&mut self, doc: Option<String>, attrs: Vec<Attribute>, start: Span) -> BindDecl {
+        self.advance(); // bind
+        let target = self.parse_expr();
+        self.expect(&TokenKind::LeftArrow, "Atteso `<-` dopo la destinazione di `bind`");
+        let expr = self.parse_expr();
+        let end = expr.span();
+        BindDecl {
+            doc,
+            attrs,
+            target,
+            expr,
             span: start.merge(end),
         }
     }

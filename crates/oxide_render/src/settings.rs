@@ -50,6 +50,12 @@ pub use post::*;
 #[extract_app(RenderApp)]
 pub struct RenderInternal;
 
+/// Una camera interna che riprende la scena (bake delle probe): vede il
+/// cielo fisico, la nebbia d'altezza e le nuvole delle impostazioni globali,
+/// ma niente post-processing. Va insieme a [`RenderInternal`].
+#[derive(Component, Clone, Default)]
+pub struct SceneCapture;
+
 #[derive(Component, Reflect, Clone, PartialEq, Debug)]
 #[reflect(Component, Default, Clone, PartialEq)]
 pub struct RenderSettings {
@@ -499,7 +505,17 @@ pub struct CloudsSettings {
     pub color: Color,
     /// Moltiplica la luce del sole nelle nuvole.
     pub sun_intensity: f32,
-    /// Luce del cielo sulle nuvole, in frazione di quella del sole.
+    /// Quanta luce del sole rimbalza dentro le nuvole: le schiarisce di lato e
+    /// sotto (0 = solo diffusione singola, scure).
+    #[reflect(default = "multiple_scattering")]
+    pub multiple_scattering: f32,
+    /// Quanto le nuvole oscurano il sole a terra (0 = niente ombre). Solo
+    /// sulle camere deferred.
+    #[reflect(default = "one")]
+    pub shadow_strength: f32,
+    /// Luce del cielo sulle nuvole: colore e intensità in frazione del sole.
+    #[reflect(default = "sky_blue")]
+    pub ambient_color: Color,
     pub ambient_intensity: f32,
     /// Direzione del vento sul piano (X, Z) e velocità in m/s.
     pub wind_direction: Vec2,
@@ -516,17 +532,34 @@ pub struct CloudsSettings {
     pub steps: u32,
 }
 
+impl CloudsSettings {
+    /// La frazione media della luce del sole che passa le nuvole, per chi non
+    /// legge la mappa d'ombra (il GI di Patina): il cielo coperto per
+    /// `coverage`, con nuvole tanto più opache quanto più dense e spesse.
+    pub fn average_sun_transmittance(&self) -> f32 {
+        if !self.enabled {
+            return 1.0;
+        }
+        // Un raggio attraversa in media un terzo dello spessore a densità piena.
+        let opacity = 1.0 - (-self.density.max(0.0) * self.thickness.max(0.0) / 3.0).exp();
+        1.0 - self.coverage.clamp(0.0, 1.0) * opacity * self.shadow_strength.clamp(0.0, 1.0)
+    }
+}
+
 impl Default for CloudsSettings {
     fn default() -> Self {
         Self {
             enabled: false,
-            coverage: 0.45,
+            coverage: 0.35,
             density: 0.03,
             bottom_altitude: 1500.0,
             thickness: 2000.0,
             color: Color::WHITE,
             sun_intensity: 1.0,
-            ambient_intensity: 0.15,
+            multiple_scattering: 0.6,
+            shadow_strength: 1.0,
+            ambient_color: sky_blue(),
+            ambient_intensity: 0.12,
             wind_direction: Vec2::new(1.0, 0.0),
             wind_speed: 10.0,
             shape_size: 8000.0,
@@ -536,6 +569,14 @@ impl Default for CloudsSettings {
             steps: 64,
         }
     }
+}
+
+fn multiple_scattering() -> f32 {
+    0.6
+}
+
+fn sky_blue() -> Color {
+    Color::srgb(0.62, 0.74, 0.95)
 }
 
 fn one() -> f32 {
@@ -581,8 +622,36 @@ impl Plugin for RenderSettingsPlugin {
             // senza l'atmosfera già estratta manda in panico Bevy.
             .add_systems(
                 PostUpdate,
-                (apply_to_scene, apply_to_cameras, default_anti_aliasing).chain().before(TransformSystems::Propagate),
+                (apply_to_scene, apply_to_cameras, apply_to_captures, default_anti_aliasing)
+                    .chain()
+                    .before(TransformSystems::Propagate),
             );
+    }
+}
+
+/// Le camere [`SceneCapture`] appena create prendono cielo e profondità
+/// leggibile (per nebbia d'altezza e nuvole) dalle impostazioni globali.
+fn apply_to_captures(
+    mut commands: Commands,
+    settings: Query<(Entity, &RenderSettings), Without<Camera>>,
+    planets: Query<(), (With<Atmosphere>, With<RenderInternal>)>,
+    captures: Query<Entity, Added<SceneCapture>>,
+) {
+    let Some(s) = global_settings(&settings) else { return };
+    for camera in &captures {
+        let mut camera = commands.entity(camera);
+        if s.height_fog.enabled || s.clouds.enabled {
+            let v = &s.volumetric_fog;
+            camera.insert(VolumetricFog {
+                ambient_color: v.ambient_color,
+                ambient_intensity: v.ambient_intensity,
+                step_count: v.step_count.max(1),
+                jitter: v.jitter,
+            });
+        }
+        if s.sky.mode == SkyMode::Atmosphere && !planets.is_empty() {
+            camera.insert(AtmosphereSettings::default());
+        }
     }
 }
 
@@ -929,5 +998,24 @@ mod tests {
         assert_eq!(a, b);
         b.bloom.enabled = true;
         assert_ne!(a, b);
+    }
+
+    #[test]
+    fn la_cattura_della_scena_ha_accessi_compatibili() {
+        let mut world = World::new();
+        let mut system = IntoSystem::into_system(apply_to_captures);
+        system.initialize(&mut world);
+    }
+
+    #[test]
+    fn le_nuvole_tolgono_al_sole_la_parte_coperta() {
+        let mut clouds = CloudsSettings::default();
+        assert_eq!(clouds.average_sun_transmittance(), 1.0, "spente non tolgono niente");
+        clouds.enabled = true;
+        // Cumuli densi e spessi: il sole cala circa della copertura.
+        let t = clouds.average_sun_transmittance();
+        assert!((t - (1.0 - clouds.coverage)).abs() < 0.02, "{t}");
+        clouds.shadow_strength = 0.0;
+        assert_eq!(clouds.average_sun_transmittance(), 1.0);
     }
 }
