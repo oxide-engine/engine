@@ -401,3 +401,46 @@ patch Club {
     let decoded = BytecodeModule::from_oxbc_bytes(&oxbc_bytes).expect("decode oxbc");
     assert_eq!(decoded.units.len(), build.bytecode.units.len());
 }
+
+#[oxide_tarsia::tarsia_fn(capability = "mod_safe")]
+/// Somma pesata esposta a Tarsia tramite #[tarsia_fn].
+pub fn weighted_sum(a: f32, b: f32, factor: i32) -> f32 {
+    (a + b) * (factor as f32)
+}
+
+#[test]
+fn tarsia_fn_macro_generates_schema_and_executes_in_vm() {
+    let mut schema = WorldSchema::with_oxide_builtins();
+    schema.register_tarsia_fn(WEIGHTED_SUM_TARSIA);
+
+    let fn_schema = schema.functions.get("weighted_sum").expect("schema registrato");
+    assert_eq!(fn_schema.params.len(), 3);
+    assert!(fn_schema
+        .rust_source
+        .as_ref()
+        .is_some_and(|loc| loc.file.contains("tarsia_core.rs")));
+
+    let src = r#"
+component MacroTester {
+    out: float = 0.0
+
+    initial state Run {
+        out = weighted_sum(2.5, 1.5, 3)
+        wait forever
+    }
+}
+"#;
+    let file = FileId(0);
+    let pr = parse(file, &lex(file, src));
+    let chk = oxide_tarsia::checker::check_module(&pr.module, &schema);
+    assert!(chk.diagnostics.iter().all(|d| d.severity != Severity::Error));
+
+    let bc = BytecodeModule::compile(&pr.module);
+    let unit = &bc.units[0];
+    let mut inst = TaskInstance::from_unit(unit);
+    let mut vm = Vm::default();
+    vm.custom_fns.register(WEIGHTED_SUM_TARSIA);
+    let mut host = NullHost::default();
+    vm.step_tick(unit, &mut inst, 0.016, &mut host).unwrap();
+    assert_eq!(inst.fields["out"], Value::Float(12.0));
+}

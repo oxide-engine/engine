@@ -8175,10 +8175,16 @@ name = "oxide_tarsia"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "oxide_cvar",
+ "oxide_tarsia_macros",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
 ]
+
+[[package]]
+name = "oxide_tarsia_macros"
+version = "0.1.0"
 
 [[package]]
 name = "oxide_terrain"

@@ -184,12 +184,77 @@ impl TaskInstance {
     }
 }
 
+/// Livello di capability associato a una funzione esposta con `#[tarsia_fn]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TarsiaCapability {
+    ModSafe,
+    #[default]
+    Gameplay,
+    Dev,
+}
+
+/// Descrittore statico generato da `#[tarsia_fn]`.
+#[derive(Clone, Copy)]
+pub struct TarsiaFnBinding {
+    pub name: &'static str,
+    pub capability: TarsiaCapability,
+    pub schema: fn() -> crate::types::FnSchema,
+    pub call: fn(&[Value]) -> Value,
+}
+
+#[derive(Default, Clone)]
+pub struct TarsiaNativeRegistry {
+    bindings: HashMap<String, TarsiaFnBinding>,
+    pub allow_mod_only: bool,
+    pub allow_dev: bool,
+}
+
+impl TarsiaNativeRegistry {
+    pub fn register(&mut self, binding: TarsiaFnBinding) {
+        self.bindings.insert(binding.name.to_string(), binding);
+    }
+
+    pub fn get(&self, name: &str) -> Option<&TarsiaFnBinding> {
+        self.bindings.get(name)
+    }
+
+    pub fn call(&self, name: &str, args: &[Value]) -> Option<Value> {
+        let binding = self.bindings.get(name)?;
+        if binding.capability == TarsiaCapability::Dev && !self.allow_dev {
+            return Some(Value::None);
+        }
+        if self.allow_mod_only && binding.capability != TarsiaCapability::ModSafe {
+            return Some(Value::None);
+        }
+        Some((binding.call)(args))
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &TarsiaFnBinding> {
+        self.bindings.values()
+    }
+}
+
 /// Ponte verso il mondo esterno (ECS Bevy o mock nei test) con modello a capability.
 pub trait HostBridge {
     fn self_entity(&self) -> u64 {
         0
     }
     fn call_native(&mut self, name: &str, args: &[Value]) -> Value;
+    fn read_cvar(&mut self, name: &str) -> Value {
+        let _ = name;
+        Value::None
+    }
+    fn physics_raycast_any(&mut self, from: [f32; 3], to: [f32; 3], ignore: &[u64]) -> bool {
+        let _ = (from, to, ignore);
+        false
+    }
+    fn nav_move_to(&mut self, entity: u64, point: [f32; 3], speed: f32) -> bool {
+        let _ = (entity, point, speed);
+        true
+    }
+    fn nav_follow(&mut self, entity: u64, target: u64, speed: f32) {
+        let _ = (entity, target, speed);
+    }
     fn get_component_field(&mut self, entity: u64, component: &str, field: &str) -> Value {
         let _ = (entity, component, field);
         Value::None
@@ -269,12 +334,14 @@ impl HostBridge for NullHost {
 
 pub struct Vm {
     pub instruction_budget: u32,
+    pub custom_fns: TarsiaNativeRegistry,
 }
 
 impl Default for Vm {
     fn default() -> Self {
         Self {
             instruction_budget: 10_000,
+            custom_fns: TarsiaNativeRegistry::default(),
         }
     }
 }
@@ -867,7 +934,98 @@ impl Vm {
                     let start = *args_start as usize;
                     let end = start + *arg_count as usize;
                     let slice = &frame.registers[start..end];
-                    frame.registers[*dst as usize] = host.call_native(name, slice);
+                    match name.as_str() {
+                        "NavAgent.move_to" => {
+                            let point = match slice.first() {
+                                Some(Value::Vec3(p)) => *p,
+                                _ => [0.0; 3],
+                            };
+                            let speed = slice.get(1).map(|v| v.as_f32()).unwrap_or(3.0);
+                            if !host.nav_move_to(host.self_entity(), point, speed) {
+                                frame.pc -= 1;
+                                return Ok(RunSignal::WaitTick);
+                            }
+                            frame.registers[*dst as usize] = Value::Bool(true);
+                        }
+                        "NavAgent.follow" => {
+                            let target = match slice.first() {
+                                Some(Value::Entity(e)) => *e,
+                                _ => 0,
+                            };
+                            let speed = slice.get(1).map(|v| v.as_f32()).unwrap_or(3.0);
+                            host.nav_follow(host.self_entity(), target, speed);
+                            frame.registers[*dst as usize] = Value::Void;
+                        }
+                        "Physics.raycast_any" => {
+                            let from = match slice.first() {
+                                Some(Value::Vec3(p)) => *p,
+                                _ => [0.0; 3],
+                            };
+                            let to = match slice.get(1) {
+                                Some(Value::Vec3(p)) => *p,
+                                _ => from,
+                            };
+                            let ignore: Vec<u64> = match slice.get(2) {
+                                Some(Value::List(items)) => items
+                                    .iter()
+                                    .filter_map(|v| match v {
+                                        Value::Entity(e) => Some(*e),
+                                        _ => None,
+                                    })
+                                    .collect(),
+                                _ => Vec::new(),
+                            };
+                            let hit = host.physics_raycast_any(from, to, &ignore);
+                            frame.registers[*dst as usize] = Value::Bool(hit);
+                        }
+                        "cvar.get" | "cvar.get_float" => {
+                            let cname = match slice.first() {
+                                Some(Value::String(s)) => s.as_str(),
+                                _ => "",
+                            };
+                            let v = host.read_cvar(cname);
+                            frame.registers[*dst as usize] = Value::Float(v.as_f32());
+                        }
+                        "cvar.get_int" => {
+                            let cname = match slice.first() {
+                                Some(Value::String(s)) => s.as_str(),
+                                _ => "",
+                            };
+                            let v = host.read_cvar(cname);
+                            frame.registers[*dst as usize] = Value::Int(v.as_i64());
+                        }
+                        "cvar.get_bool" => {
+                            let cname = match slice.first() {
+                                Some(Value::String(s)) => s.as_str(),
+                                _ => "",
+                            };
+                            let v = host.read_cvar(cname);
+                            frame.registers[*dst as usize] = Value::Bool(v.as_bool());
+                        }
+                        "cvar.get_string" => {
+                            let cname = match slice.first() {
+                                Some(Value::String(s)) => s.as_str(),
+                                _ => "",
+                            };
+                            let v = host.read_cvar(cname);
+                            let s = match v {
+                                Value::String(s) => s,
+                                Value::Bool(b) => b.to_string(),
+                                Value::Int(i) => i.to_string(),
+                                Value::Float(f) => f.to_string(),
+                                _ => String::new(),
+                            };
+                            frame.registers[*dst as usize] = Value::String(s);
+                        }
+                        _ => {
+                            let out = if let Some(val) = self.custom_fns.call(name, slice) {
+                                val
+                            } else {
+                                host.call_native(name, slice)
+                            };
+                            frame.registers[*dst as usize] = out;
+                        }
+                    }
                 }
                 Op::CallFn { dst, fn_idx, args_start, arg_count } => {
                     let fdef = &unit.functions[*fn_idx as usize];
