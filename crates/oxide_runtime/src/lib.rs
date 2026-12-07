@@ -12,6 +12,7 @@ pub mod console_commands;
 pub mod cvars;
 pub mod diagnostics;
 pub mod editing;
+pub mod folders;
 pub mod hot_restart;
 pub mod instances;
 pub mod used_assets;
@@ -281,7 +282,7 @@ pub struct OxideCorePlugin;
 
 impl Plugin for OxideCorePlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((primitives::plugin, instances::plugin));
+        app.add_plugins((primitives::plugin, instances::plugin, folders::plugin));
     }
 }
 

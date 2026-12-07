@@ -347,9 +347,45 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
             done(Value::Array(
                 s.entities
                     .iter()
-                    .map(|row| json!({ "id": row.id, "name": row.name, "parent": row.parent }))
+                    .map(|row| json!({ "id": row.id, "name": row.name, "parent": row.parent, "folder": row.folder }))
                     .collect(),
             ))
+        }
+        methods::FOLDER_LIST => {
+            let s = session.read(cx);
+            let entities: Vec<Value> = s.entities.iter().filter(|row| row.folder.is_some()).map(|row| json!({ "id": row.id, "folder": row.folder })).collect();
+            done(json!({ "folders": s.all_folders(), "entities": entities }))
+        }
+        methods::FOLDER_CREATE => {
+            let parent = params.get("parent").and_then(Value::as_str).map(str::to_owned);
+            let entities = ids_param(&params, "entities");
+            let path = session.update(cx, |session, cx| session.new_folder(parent, entities, cx));
+            done(json!({ "path": path }))
+        }
+        methods::FOLDER_MOVE_ENTITIES => {
+            let entities = ids_param(&params, "entities");
+            if entities.is_empty() {
+                bail!("`entities` must list at least one entity id");
+            }
+            let folder = params.get("folder").and_then(Value::as_str).map(str::to_owned);
+            session.update(cx, |session, cx| session.move_to_folder(entities, folder, cx));
+            done(json!("queued"))
+        }
+        methods::FOLDER_RENAME => {
+            let (path, name) = (str_param(&params, "path")?.to_owned(), str_param(&params, "name")?.to_owned());
+            let to = session.update(cx, |session, cx| session.rename_folder(&path, &name, cx))?;
+            done(json!({ "path": to }))
+        }
+        methods::FOLDER_REPARENT => {
+            let path = str_param(&params, "path")?.to_owned();
+            let into = params.get("into").and_then(Value::as_str).map(str::to_owned);
+            let to = session.update(cx, |session, cx| session.reparent_folder(&path, into.as_deref(), cx))?;
+            done(json!({ "path": to }))
+        }
+        methods::FOLDER_DELETE => {
+            let path = str_param(&params, "path")?.to_owned();
+            session.update(cx, |session, cx| session.delete_folder(&path, cx))?;
+            done(json!("deleted"))
         }
         methods::SELECT => {
             let entity = match (params.get("entity"), params.get("name").and_then(Value::as_str)) {
@@ -1262,6 +1298,11 @@ fn open_asset_or_scene(path: &str, params: &Value, cx: &mut App) -> Result<()> {
 
 fn panel_param(params: &Value, key: &str) -> Result<PanelKind> {
     parse_panel(str_param(params, key)?)
+}
+
+/// Una lista di id (`[1, 2]`); vuota se manca.
+fn ids_param(params: &Value, key: &str) -> Vec<u64> {
+    params.get(key).and_then(Value::as_array).map(|ids| ids.iter().filter_map(Value::as_u64).collect()).unwrap_or_default()
 }
 
 fn str_param<'a>(params: &'a Value, key: &str) -> Result<&'a str> {

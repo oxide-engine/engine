@@ -18,6 +18,8 @@ pub const TRANSFORM: &str = "bevy_transform::components::transform::Transform";
 pub const NAME: &str = "bevy_ecs::name::Name";
 pub const CHILD_OF: &str = "bevy_ecs::hierarchy::ChildOf";
 pub const EDITOR_ONLY: &str = "oxide_remote::editor::EditorOnly";
+/// La cartella dell'Outliner di un'entità (`oxide_runtime::folders`).
+pub const EDITOR_FOLDER: &str = "oxide_runtime::folders::EditorFolder";
 /// I pezzi di un'istanza di asset (i nodi di un glTF): l'Outliner mostra l'istanza.
 pub const ASSET_PART: &str = "oxide_remote::editor::AssetPart";
 
@@ -44,6 +46,8 @@ pub struct EntityRow {
     pub kinds: Vec<crate::icons::EntityIcon>,
     /// Lo script Tarsia dell'entità (`TarsiaScript.script`), se ne ha uno.
     pub script: Option<String>,
+    /// La cartella dell'Outliner (`EditorFolder`), per le radici.
+    pub folder: Option<String>,
 }
 
 /// I componenti di un'entità, come li serve il BRP.
@@ -156,11 +160,16 @@ impl BrpClient {
     /// Le entità della scena (con un `Transform`, escluse quelle dell'editor).
     /// Le entità della scena. `detect` sono i componenti (con il percorso
     /// completo dallo schema) che danno l'icona dell'Outliner.
-    pub fn list_entities(&self, detect: &[(crate::icons::EntityIcon, String)]) -> Result<Vec<EntityRow>> {
+    /// `folders`: il gioco conosce `EditorFolder` (uno compilato con un engine
+    /// più vecchio no, e la query fallirebbe).
+    pub fn list_entities(&self, detect: &[(crate::icons::EntityIcon, String)], folders: bool) -> Result<Vec<EntityRow>> {
         let has: Vec<&str> = detect.iter().map(|(_, path)| path.as_str()).collect();
         // Lo script si legge (non basta sapere che c'è): l'Outliner ne mostra il nome.
         let script = detect.iter().find(|(kind, _)| *kind == crate::icons::EntityIcon::Script).map(|(_, path)| path.clone());
         let mut option = vec![NAME.to_owned(), CHILD_OF.to_owned()];
+        if folders {
+            option.push(EDITOR_FOLDER.to_owned());
+        }
         option.extend(script.clone());
         let result = self.call(
             "world.query",
@@ -261,7 +270,13 @@ fn parse_row(row: &Value) -> Option<EntityRow> {
         _ => None,
     };
     let parent = components.get(CHILD_OF).and_then(Value::as_u64);
-    Some(EntityRow { id, name, parent, kinds: Vec::new(), script: None })
+    let folder = components
+        .get(EDITOR_FOLDER)
+        .and_then(|folder| folder.get("path"))
+        .and_then(Value::as_str)
+        .map(crate::folders::normalize)
+        .filter(|path| !path.is_empty());
+    Some(EntityRow { id, name, parent, kinds: Vec::new(), script: None, folder })
 }
 
 /// Etichetta di un'entità senza nome, nel formato di Bevy (`indice v generazione`).
@@ -292,11 +307,11 @@ mod tests {
         });
         assert_eq!(
             parse_row(&named),
-            Some(EntityRow { id: 7, name: Some("Cube".into()), parent: Some(3), kinds: Vec::new(), script: None })
+            Some(EntityRow { id: 7, name: Some("Cube".into()), parent: Some(3), kinds: Vec::new(), script: None, folder: None })
         );
 
         let unnamed = json!({ "entity": 9, "components": {} });
-        assert_eq!(parse_row(&unnamed), Some(EntityRow { id: 9, name: None, parent: None, kinds: Vec::new(), script: None }));
+        assert_eq!(parse_row(&unnamed), Some(EntityRow { id: 9, name: None, parent: None, kinds: Vec::new(), script: None, folder: None }));
     }
 
     #[test]

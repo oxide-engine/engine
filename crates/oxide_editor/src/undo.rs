@@ -53,6 +53,9 @@ pub enum Command {
         before: Vec<Option<u64>>,
         after: Option<u64>,
     },
+    /// Entità spostate fra le cartelle dell'Outliner, con le cartelle vuote
+    /// della sessione prima e dopo (vivono solo nell'editor).
+    Folder { label: String, moves: Vec<FolderMove>, empty: Box<[std::collections::BTreeSet<String>; 2]> },
     AddComponent { entity: u64, component: String, value: Value },
     RemoveComponent { entity: u64, component: String, value: Value },
     /// Una pennellata o un'impostazione del terreno: la storia la tiene il
@@ -68,9 +71,19 @@ impl Command {
             Self::Batch { label, .. }
             | Self::Spawned { label, .. }
             | Self::Despawned { label, .. }
-            | Self::Reparent { label, .. } => label.clone(),
+            | Self::Reparent { label, .. }
+            | Self::Folder { label, .. } => label.clone(),
             Self::AddComponent { component, .. } => format!("Add {}", short(component)),
             Self::RemoveComponent { component, .. } => format!("Remove {}", short(component)),
+        }
+    }
+
+    /// Le cartelle vuote da rimettere dopo un annulla (o un ripeti).
+    pub fn empty_folders(&self, undo: bool) -> Option<&std::collections::BTreeSet<String>> {
+        match self {
+            Self::Folder { empty, .. } => Some(&empty[usize::from(!undo)]),
+            Self::Batch { commands, .. } => commands.iter().find_map(|command| command.empty_folders(undo)),
+            _ => None,
         }
     }
 
@@ -80,6 +93,7 @@ impl Command {
             Self::Write(edit) => edit.before == edit.after,
             Self::Batch { commands, .. } => commands.iter().all(Command::is_noop),
             Self::Reparent { entities, .. } => entities.is_empty(),
+            Self::Folder { moves, .. } => moves.iter().all(|step| step.before == step.after),
             _ => false,
         }
     }
@@ -118,9 +132,18 @@ impl Command {
                     id(after);
                 }
             }
+            Self::Folder { moves, .. } => moves.iter_mut().for_each(|step| id(&mut step.entity)),
             Self::AddComponent { entity, .. } | Self::RemoveComponent { entity, .. } => id(entity),
         }
     }
+}
+
+/// Un'entità che cambia cartella (`None` = fuori dalle cartelle).
+#[derive(Clone, Debug, PartialEq)]
+pub struct FolderMove {
+    pub entity: u64,
+    pub before: Option<String>,
+    pub after: Option<String>,
 }
 
 fn short(type_path: &str) -> &str {

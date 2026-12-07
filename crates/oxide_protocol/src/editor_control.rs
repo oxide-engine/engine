@@ -71,7 +71,8 @@ use std::path::PathBuf;
 /// - 24: console variables del gioco (`cvar.list`, `cvar.get`, `cvar.set`,
 ///   `cvar.reset`).
 /// - 26: Reference Viewer (`references.show`, `references.state`).
-pub const CONTROL_VERSION: u32 = 26;
+/// - 27: cartelle dell'Outliner (`folder.*`), `folder` in `entity.list`.
+pub const CONTROL_VERSION: u32 = 27;
 
 /// Variabile d'ambiente con cui si fissa la porta del server di controllo.
 /// Senza, l'editor sceglie una porta libera.
@@ -194,6 +195,21 @@ pub mod methods {
     pub const ENTITY_RENAME: &str = "entity.rename";
     /// `{ "entities": [id], "parent": id | null }`.
     pub const ENTITY_REPARENT: &str = "entity.reparent";
+    /// `{}`: le cartelle dell'Outliner (anche quelle vuote) e la cartella di
+    /// ogni entità radice che ne ha una.
+    pub const FOLDER_LIST: &str = "folder.list";
+    /// `{ "parent"?: <folder>, "entities"?: [<id>] }`: una cartella nuova
+    /// ("New Folder", "New Folder 2"…), con dentro le entità date.
+    pub const FOLDER_CREATE: &str = "folder.create";
+    /// `{ "entities": [<id>], "folder": <folder> | null }`: porta le entità
+    /// in una cartella (i figli diventano radici), `null` le toglie.
+    pub const FOLDER_MOVE_ENTITIES: &str = "folder.move_entities";
+    /// `{ "path", "name" }`: rinomina una cartella.
+    pub const FOLDER_RENAME: &str = "folder.rename";
+    /// `{ "path", "into": <folder> | null }`: sposta una cartella dentro un'altra.
+    pub const FOLDER_REPARENT: &str = "folder.reparent";
+    /// `{ "path" }`: elimina una cartella; il contenuto sale di un livello.
+    pub const FOLDER_DELETE: &str = "folder.delete";
     /// `{ "entities": [id] }`: selezione multipla (l'ultima è la principale).
     pub const SELECT_MANY: &str = "entity.select_many";
     /// `{ "entity"?: id, "component": type path }` → valore di default inserito.
@@ -643,6 +659,12 @@ pub mod methods {
         (ENTITY_PASTE, "{}"),
         (ENTITY_RENAME, r#"{ "entity": <id>, "name": string }"#),
         (ENTITY_REPARENT, r#"{ "entities": [<id>], "parent": <id> | null }"#),
+        (FOLDER_LIST, "{}"),
+        (FOLDER_CREATE, r#"{ "parent"?: "A/B", "entities"?: [<id>] }"#),
+        (FOLDER_MOVE_ENTITIES, r#"{ "entities": [<id>], "folder": "A/B" | null }"#),
+        (FOLDER_RENAME, r#"{ "path": "A/B", "name": string }"#),
+        (FOLDER_REPARENT, r#"{ "path": "A/B", "into": "C" | null }"#),
+        (FOLDER_DELETE, r#"{ "path": "A/B" }"#),
         (SELECT_MANY, r#"{ "entities": [<id>] }"#),
         (COMPONENT_ADD, r#"{ "entity"?: <id>, "component": <type path> }"#),
         (COMPONENT_REMOVE, r#"{ "entity"?: <id>, "component": <type path> }"#),

@@ -30,6 +30,7 @@ mod create_asset;
 mod cvars;
 mod game_process;
 mod file_association;
+mod folders;
 mod help;
 mod i18n;
 mod icons;
