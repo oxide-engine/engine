@@ -26,6 +26,7 @@ mod control_material;
 mod control_terrain;
 mod control_ui;
 mod create_asset;
+mod cvars;
 mod game_process;
 mod help;
 mod i18n;

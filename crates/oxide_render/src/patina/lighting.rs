@@ -103,6 +103,7 @@ fn linear(color: Color) -> Vec3 {
     Vec3::new(c.red, c.green, c.blue)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn gather_lights(
     mut out: ResMut<PatinaLights>,
     ambient: Res<GlobalAmbientLight>,
@@ -111,6 +112,7 @@ fn gather_lights(
     directional: Query<(&DirectionalLight, &GlobalTransform, &InheritedVisibility, Option<&RenderLayers>)>,
     point: Query<(&PointLight, &GlobalTransform, &InheritedVisibility, Option<&RenderLayers>)>,
     spot: Query<(&SpotLight, &GlobalTransform, &InheritedVisibility, Option<&RenderLayers>)>,
+    scalability: Option<Res<crate::scalability::RenderScalability>>,
 ) {
     if cameras.is_empty() {
         return;
@@ -118,11 +120,8 @@ fn gather_lights(
     // Le luci delle anteprime degli asset stanno su layer loro: non sono scena.
     let outside = |layers: Option<&RenderLayers>| layers.is_some_and(|layers| !layers.intersects(&RenderLayers::default()));
     let mut lights = Vec::new();
-    // Le nuvole non hanno ombra nel GI: il sole cala della parte media che fermano.
-    let clouds = settings
-        .iter()
-        .min_by_key(|(entity, _)| *entity)
-        .map_or(1.0, |(_, s)| s.clouds.average_sun_transmittance());
+    let global = settings.iter().min_by_key(|(entity, _)| *entity).map(|(_, s)| s);
+    let clouds = sun_cloud_factor(global, scalability.as_deref());
     for (light, transform, visible, layers) in &directional {
         if !visible.get() || outside(layers) {
             continue;
@@ -385,6 +384,42 @@ fn light_surface_cache(
     }
     span.end(&mut encoder);
     queue.submit([encoder.finish()]);
+}
+
+/// Le nuvole non hanno ombra nel GI: il sole cala della parte media che
+/// fermano. Con le ombre delle nuvole spente (`r.clouds.shadows` = 0) non cala.
+fn sun_cloud_factor(settings: Option<&crate::settings::RenderSettings>, scalability: Option<&crate::scalability::RenderScalability>) -> f32 {
+    if scalability.is_some_and(|scalability| !scalability.clouds.shadows) {
+        return 1.0;
+    }
+    settings.map_or(1.0, |s| s.clouds.average_sun_transmittance())
+}
+
+#[cfg(test)]
+mod sun_cloud_tests {
+    use super::*;
+    use crate::scalability::RenderScalability;
+    use crate::settings::RenderSettings;
+
+    #[test]
+    fn cloud_shadows_off_keep_the_whole_sun() {
+        let mut settings = RenderSettings::default();
+        settings.clouds.enabled = true;
+        settings.clouds.coverage = 0.6;
+        let covered = sun_cloud_factor(Some(&settings), Some(&RenderScalability::default()));
+        assert!(covered < 1.0, "{covered}");
+        assert_eq!(sun_cloud_factor(Some(&settings), None), covered);
+        let mut off = RenderScalability::default();
+        off.clouds.shadows = false;
+        assert_eq!(sun_cloud_factor(Some(&settings), Some(&off)), 1.0);
+        assert_eq!(sun_cloud_factor(None, None), 1.0);
+    }
+
+    #[test]
+    fn gather_lights_initializes_without_conflicts() {
+        let mut world = World::new();
+        IntoSystem::into_system(gather_lights).initialize(&mut world);
+    }
 }
 
 #[cfg(test)]
