@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>script</title>
+  <path fill="#ffffff" fill-rule="evenodd" d="M14 4 L40 4 L52 16 L52 56 C52 58.2 50.2 60 48 60 L16 60 C13.8 60 12 58.2 12 56 L12 6 C12 4.9 12.9 4 14 4 Z M38 8 L38 18 L48 18 Z M26.5 30 L18 38.5 L26.5 47 L29.5 44 L24 38.5 L29.5 33 Z M37.5 30 L34.5 33 L40 38.5 L34.5 44 L37.5 47 L46 38.5 Z"/>
+</svg>

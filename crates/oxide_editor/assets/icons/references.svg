@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>references</title>
+  <g fill="#ffffff">
+    <rect x="4" y="24" width="16" height="16" rx="3"/>
+    <rect x="44" y="6" width="16" height="16" rx="3"/>
+    <rect x="44" y="42" width="16" height="16" rx="3"/>
+    <path d="M20 30.5 L30 30.5 C32 30.5 33.5 29 33.5 27 L33.5 18 C33.5 15.8 35.3 14 37.5 14 L38 14 L38 9.5 L46 14 L38 18.5 L38 17.5 L37.5 17.5 C37.2 17.5 37 17.7 37 18 L37 27 C37 30.9 33.9 34 30 34 L20 34 Z"/>
+    <path d="M20 30 L30 30 C33.9 30 37 33.1 37 37 L37 46 C37 46.3 37.2 46.5 37.5 46.5 L38 46.5 L38 45.5 L46 50 L38 54.5 L38 50 L37.5 50 C35.3 50 33.5 48.2 33.5 46 L33.5 37 C33.5 35 32 33.5 30 33.5 L20 33.5 Z"/>
+  </g>
+</svg>

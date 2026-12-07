@@ -45,6 +45,9 @@ pub mod methods {
     pub const ENTITY_REPARENT: &str = "oxide.entity.reparent";
     /// Parametri: [`super::EntityId`]. Risponde con [`super::EntityAssets`].
     pub const ENTITY_ASSETS: &str = "oxide.entity.assets";
+    /// Nessun parametro. Risponde con [`super::LevelAssets`]: per ogni entità
+    /// del livello gli asset che usa (per il Reference Viewer).
+    pub const LEVEL_ASSETS: &str = "oxide.level.assets";
     /// Parametri: [`super::ComponentRef`]. Inserisce il componente con il suo
     /// valore di default e risponde con il valore inserito (JSON).
     pub const COMPONENT_ADD_DEFAULT: &str = "oxide.component.add_default";
@@ -323,6 +326,21 @@ pub struct EntityId {
 /// Gli asset del Content che un'entità usa (modello, materiali, texture).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct EntityAssets {
+    pub assets: Vec<String>,
+}
+
+/// Gli asset usati dalle entità del livello. Oltre agli handle ci sono i
+/// testi dei componenti che hanno la forma di un percorso (`ai/hunter.ox`):
+/// l'editor tiene solo quelli che sono davvero asset del progetto.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct LevelAssets {
+    pub entities: Vec<LevelEntityAssets>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct LevelEntityAssets {
+    pub entity: u64,
+    pub name: String,
     pub assets: Vec<String>,
 }
 

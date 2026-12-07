@@ -261,6 +261,9 @@ impl ContentBrowserPanel {
         });
         const DELETE: (&str, &str, MenuAction) = ("trash", "Delete", |_, path, window, cx| crate::asset_actions::ask_delete(path, window, cx));
         const CREATE: (&str, &str, MenuAction) = ("create", "Create…", |_, _, _, cx| crate::create_asset::open(None, cx));
+        const REFERENCES: (&str, &str, MenuAction) = ("references", "Show References", |_, path, _, cx| {
+            super::reference_viewer::show_references(crate::references::RefNode::asset(path), cx)
+        });
         const IMPORT: (&str, &str, MenuAction) = ("restart", "Import", |_, _, _, cx| {
             ProjectState::global(cx).update(cx, |state, cx| state.import_all(tr("Import button").to_string(), cx))
         });
@@ -278,7 +281,7 @@ impl ContentBrowserPanel {
                 if matches!(kind, Some(AssetKind::Gltf | AssetKind::Texture | AssetKind::HdrTexture | AssetKind::Audio)) {
                     tools.insert(0, REIMPORT);
                 }
-                vec![first, vec![RENAME, DUPLICATE], tools, vec![DELETE]]
+                vec![first, vec![REFERENCES], vec![RENAME, DUPLICATE], tools, vec![DELETE]]
             }
         };
         let path = asset.unwrap_or_else(|| ProjectState::global(cx).read(cx).folder.clone());
@@ -920,7 +923,7 @@ pub fn kind_icon_name(kind: AssetKind) -> &'static str {
         AssetKind::UiTheme => "appearance",
         AssetKind::Locale => "language",
         AssetKind::Font => "font",
-        AssetKind::Script => "shader",
+        AssetKind::Script => "script",
     }
 }
 

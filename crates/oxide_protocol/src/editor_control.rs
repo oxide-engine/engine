@@ -70,7 +70,8 @@ use std::path::PathBuf;
 ///   sui filtri del Content Browser) e lo restituisce.
 /// - 24: console variables del gioco (`cvar.list`, `cvar.get`, `cvar.set`,
 ///   `cvar.reset`).
-pub const CONTROL_VERSION: u32 = 25;
+/// - 26: Reference Viewer (`references.show`, `references.state`).
+pub const CONTROL_VERSION: u32 = 26;
 
 /// Variabile d'ambiente con cui si fissa la porta del server di controllo.
 /// Senza, l'editor sceglie una porta libera.
@@ -258,6 +259,13 @@ pub mod methods {
     /// restituisce `{ "text" }`. Non è `command.run`, che esegue i comandi
     /// dell'editor.
     pub const CONSOLE_RUN: &str = "console.run";
+    /// `{ "path" } | { "entity" }` più `referencers`, `dependencies` (passi),
+    /// `level`, `code` (bool): apre il Reference Viewer su un asset o su
+    /// un'entità del livello e ricalcola i riferimenti.
+    pub const REFERENCES_SHOW: &str = "references.show";
+    /// `{}`: il grafo del Reference Viewer (nodi con colonna e riga, frecce
+    /// da chi usa a chi è usato) e se sta ancora cercando.
+    pub const REFERENCES_STATE: &str = "references.state";
     /// Nessun parametro: lo stato dell'audio del gioco (`oxide_protocol::audio::AudioState`):
     /// backend, listener, bus con VU (picco e RMS in dBFS), emitter, voci.
     pub const AUDIO_STATE: &str = "audio.state";
@@ -597,7 +605,7 @@ pub mod methods {
         (WINDOWS, "{}"),
         (SCREENSHOT, r#"{ "path"?: string, "window"?: "main" | <id> | <panel> }"#),
         (QUIT, "{}"),
-        (PANEL_SHOW, r#"{ "panel": "viewport" | "outliner" | "details" | "output_log" | "content_browser" | "import_settings" | "render_settings" | "lights" | "audio_mixer" | "particles" | "profiler" | "animation" | "landscape" }"#),
+        (PANEL_SHOW, r#"{ "panel": "viewport" | "outliner" | "details" | "output_log" | "content_browser" | "import_settings" | "render_settings" | "lights" | "audio_mixer" | "particles" | "profiler" | "animation" | "landscape" | "console_variables" | "reference_viewer" }"#),
         (PANEL_FLOAT, r#"{ "panel", "x"?: px, "y"?: px }"#),
         (PANEL_DOCK, r#"{ "panel", "window"?: "main" | <id>, "next_to"?: <panel>, "zone"?: "center" | "left" | "right" | "top" | "bottom" }"#),
         (PANEL_CLOSE, r#"{ "panel": <panel> }"#),
@@ -659,6 +667,8 @@ pub mod methods {
         (CVAR_SET, r#"{ "name": string, "value": string | number | bool, "save"?: bool }"#),
         (CVAR_RESET, r#"{ "name": string, "save"?: bool }"#),
         (CONSOLE_RUN, r#"{ "line": string }"#),
+        (REFERENCES_SHOW, r#"{ "path": <content path> } | { "entity": <id> }, "referencers"?: 1..6, "dependencies"?: 1..6, "level"?: bool, "code"?: bool"#),
+        (REFERENCES_STATE, "{}"),
         (AUDIO_STATE, "{}"),
         (AUDIO_SET_BUS, r#"{ "bus", "volume_db"?: dB, "muted"?: bool, "solo"?: bool, "pause_with_game"?: bool, "parent"?: <bus> }"#),
         (AUDIO_ADD_BUS, r#"{ "name", "parent"?: <bus> }"#),
