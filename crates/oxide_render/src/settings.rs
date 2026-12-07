@@ -499,7 +499,13 @@ pub struct CloudsSettings {
     pub color: Color,
     /// Moltiplica la luce del sole nelle nuvole.
     pub sun_intensity: f32,
-    /// Luce del cielo sulle nuvole, in frazione di quella del sole.
+    /// Quanta luce del sole rimbalza dentro le nuvole: le schiarisce di lato e
+    /// sotto (0 = solo diffusione singola, scure).
+    #[reflect(default = "multiple_scattering")]
+    pub multiple_scattering: f32,
+    /// Luce del cielo sulle nuvole: colore e intensità in frazione del sole.
+    #[reflect(default = "sky_blue")]
+    pub ambient_color: Color,
     pub ambient_intensity: f32,
     /// Direzione del vento sul piano (X, Z) e velocità in m/s.
     pub wind_direction: Vec2,
@@ -520,13 +526,15 @@ impl Default for CloudsSettings {
     fn default() -> Self {
         Self {
             enabled: false,
-            coverage: 0.45,
+            coverage: 0.35,
             density: 0.03,
             bottom_altitude: 1500.0,
             thickness: 2000.0,
             color: Color::WHITE,
             sun_intensity: 1.0,
-            ambient_intensity: 0.15,
+            multiple_scattering: 0.6,
+            ambient_color: sky_blue(),
+            ambient_intensity: 0.12,
             wind_direction: Vec2::new(1.0, 0.0),
             wind_speed: 10.0,
             shape_size: 8000.0,
@@ -536,6 +544,14 @@ impl Default for CloudsSettings {
             steps: 64,
         }
     }
+}
+
+fn multiple_scattering() -> f32 {
+    0.6
+}
+
+fn sky_blue() -> Color {
+    Color::srgb(0.62, 0.74, 0.95)
 }
 
 fn one() -> f32 {
