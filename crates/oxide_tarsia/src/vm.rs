@@ -1,4 +1,5 @@
-//! Virtual Machine a registri capability-based con budget d'istruzioni e stato piatto serializzabile.
+//! Virtual Machine a registri capability-based con budget d'istruzioni,
+//! `when`/`sustained`/`race`/`sync`/`defer`, chiamate `fn`/`task`, `ask` e snapshot piatti.
 
 use std::collections::HashMap;
 
@@ -17,14 +18,32 @@ pub enum Value {
     Duration(f32),
     Angle(f32),
     String(String),
+    Vec2([f32; 2]),
     Vec3([f32; 3]),
+    Quat([f32; 4]),
+    Color([f32; 4]),
     Entity(u64),
     List(Vec<Value>),
+    Range { start: i64, end: i64, inclusive: bool },
+    Map(Vec<(String, Value)>),
 }
 
 impl Value {
     pub fn as_bool(&self) -> bool {
         matches!(self, Self::Bool(true))
+    }
+
+    pub fn is_some(&self) -> bool {
+        !matches!(self, Self::None | Self::Void)
+    }
+
+    pub fn as_i64(&self) -> i64 {
+        match self {
+            Self::Int(i) => *i,
+            Self::Float(f) => *f as i64,
+            Self::Bool(b) => i64::from(*b),
+            _ => 0,
+        }
     }
 
     pub fn as_f32(&self) -> f32 {
@@ -44,12 +63,70 @@ pub enum VmError {
     InvalidPc(u32),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum StepOutcome {
     YieldedTick,
     WaitingDuration,
+    WaitingAsk(u64),
     WaitingForever,
-    Returned(usize),
+    Returned(Value),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CallFrame {
+    pub pc: u32,
+    pub ret_reg: Option<u16>,
+    pub registers: Vec<Value>,
+    pub defers: Vec<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WatchGuard {
+    pub kind: WatchKind,
+    pub cond_pc: u32,
+    pub body_pc: u32,
+    pub after_pc: u32,
+    pub active: bool,
+    pub saved_frame_depth: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WatchKind {
+    When,
+    Sustained,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Fiber {
+    pub frames: Vec<CallFrame>,
+    pub wait_remaining: f32,
+    pub waiting_forever: bool,
+    pub waiting_ask_id: Option<u64>,
+    pub finished: bool,
+}
+
+impl Fiber {
+    fn new(pc: u32, reg_count: u16) -> Self {
+        Self {
+            frames: vec![CallFrame {
+                pc,
+                ret_reg: None,
+                registers: vec![Value::None; reg_count as usize],
+                defers: Vec::new(),
+            }],
+            wait_remaining: 0.0,
+            waiting_forever: false,
+            waiting_ask_id: None,
+            finished: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ParallelGroup {
+    pub is_race: bool,
+    pub fibers: Vec<Fiber>,
+    pub resume_pc: u32,
 }
 
 /// Stato piatto di un'istanza di componente/sistema `.ox` (pronto per snapshot e Time-Travel).
@@ -59,8 +136,13 @@ pub struct TaskInstance {
     pub pc: u32,
     pub wait_remaining: f32,
     pub waiting_forever: bool,
+    pub waiting_ask_id: Option<u64>,
     pub registers: Vec<Value>,
+    pub frames: Vec<CallFrame>,
+    pub watches: Vec<WatchGuard>,
+    pub parallel: Option<ParallelGroup>,
     pub fields: HashMap<String, Value>,
+    pub ask_responses: HashMap<u64, Value>,
 }
 
 impl TaskInstance {
@@ -75,31 +157,114 @@ impl TaskInstance {
         for f in &unit.fields {
             fields.insert(f.name.clone(), f.default.clone());
         }
+        let regs = vec![Value::None; unit.reg_count as usize];
+        let frames = if unit.states.is_empty() {
+            Vec::new()
+        } else {
+            vec![CallFrame {
+                pc,
+                ret_reg: None,
+                registers: regs.clone(),
+                defers: Vec::new(),
+            }]
+        };
         Self {
             state_id,
             pc,
             wait_remaining: 0.0,
             waiting_forever: unit.states.is_empty(),
-            registers: vec![Value::None; unit.reg_count as usize],
+            waiting_ask_id: None,
+            registers: regs,
+            frames,
+            watches: Vec::new(),
+            parallel: None,
             fields,
+            ask_responses: HashMap::new(),
         }
     }
 }
 
 /// Ponte verso il mondo esterno (ECS Bevy o mock nei test) con modello a capability.
 pub trait HostBridge {
+    fn self_entity(&self) -> u64 {
+        0
+    }
     fn call_native(&mut self, name: &str, args: &[Value]) -> Value;
-    fn emit_send(&mut self, event_name: &str, target: Option<u64>);
+    fn get_component_field(&mut self, entity: u64, component: &str, field: &str) -> Value {
+        let _ = (entity, component, field);
+        Value::None
+    }
+    fn set_component_field(&mut self, entity: u64, component: &str, field: &str, value: Value) {
+        let _ = (entity, component, field, value);
+    }
+    fn query_entities(&mut self, with: &[String], without: &[String], within: Option<(f32, [f32; 3])>) -> Vec<u64> {
+        let _ = (with, without, within);
+        Vec::new()
+    }
+    fn emit_send(&mut self, event_name: &str, args: Vec<Value>, target: Option<u64>);
+    fn emit_ask(&mut self, request_name: &str, args: Vec<Value>, target: u64) -> u64 {
+        let _ = (request_name, args, target);
+        0
+    }
+    fn emit_spawn(&mut self, prefab: Option<&str>, fields: Vec<(String, Value)>) -> u64 {
+        let _ = (prefab, fields);
+        0
+    }
+    fn emit_despawn(&mut self, entity: u64) {
+        let _ = entity;
+    }
 }
 
 #[derive(Default)]
-pub struct NullHost;
+pub struct NullHost {
+    pub sent: Vec<(String, Vec<Value>, Option<u64>)>,
+    next_ask: u64,
+}
 
 impl HostBridge for NullHost {
-    fn call_native(&mut self, _name: &str, _args: &[Value]) -> Value {
-        Value::None
+    fn call_native(&mut self, name: &str, args: &[Value]) -> Value {
+        match name {
+            "vec3" => Value::Vec3([
+                args.first().map(|v| v.as_f32()).unwrap_or(0.0),
+                args.get(1).map(|v| v.as_f32()).unwrap_or(0.0),
+                args.get(2).map(|v| v.as_f32()).unwrap_or(0.0),
+            ]),
+            "vec2" => Value::Vec2([
+                args.first().map(|v| v.as_f32()).unwrap_or(0.0),
+                args.get(1).map(|v| v.as_f32()).unwrap_or(0.0),
+            ]),
+            "clamp" => {
+                let x = args.first().map(|v| v.as_f32()).unwrap_or(0.0);
+                let mn = args.get(1).map(|v| v.as_f32()).unwrap_or(0.0);
+                let mx = args.get(2).map(|v| v.as_f32()).unwrap_or(1.0);
+                Value::Float(x.clamp(mn, mx))
+            }
+            "lerp" => {
+                let a = args.first().map(|v| v.as_f32()).unwrap_or(0.0);
+                let b = args.get(1).map(|v| v.as_f32()).unwrap_or(0.0);
+                let t = args.get(2).map(|v| v.as_f32()).unwrap_or(0.0);
+                Value::Float(a + (b - a) * t)
+            }
+            "distance" => {
+                if let (Some(Value::Vec3(a)), Some(Value::Vec3(b))) = (args.first(), args.get(1)) {
+                    let dx = a[0] - b[0];
+                    let dy = a[1] - b[1];
+                    let dz = a[2] - b[2];
+                    Value::Float((dx * dx + dy * dy + dz * dz).sqrt())
+                } else {
+                    Value::Float(0.0)
+                }
+            }
+            _ => Value::None,
+        }
     }
-    fn emit_send(&mut self, _event_name: &str, _target: Option<u64>) {}
+    fn emit_send(&mut self, event_name: &str, args: Vec<Value>, target: Option<u64>) {
+        self.sent.push((event_name.to_string(), args, target));
+    }
+    fn emit_ask(&mut self, _request_name: &str, _args: Vec<Value>, _target: u64) -> u64 {
+        self.next_ask += 1;
+        self.next_ask
+    }
 }
 
 pub struct Vm {
@@ -115,6 +280,50 @@ impl Default for Vm {
 }
 
 impl Vm {
+    /// Esegue in modo sincrono un handler (`on Evento` o `on Request -> R`).
+    pub fn invoke_handler(
+        &self,
+        unit: &CompiledUnit,
+        inst: &mut TaskInstance,
+        entry_pc: u32,
+        args: &[Value],
+        host: &mut dyn HostBridge,
+    ) -> Result<Value, VmError> {
+        let mut frame = CallFrame {
+            pc: entry_pc,
+            ret_reg: None,
+            registers: vec![Value::None; unit.reg_count as usize],
+            defers: Vec::new(),
+        };
+        for (i, v) in args.iter().enumerate() {
+            if i < frame.registers.len() {
+                frame.registers[i] = v.clone();
+            }
+        }
+        let mut frames = vec![frame];
+        let mut watches = Vec::new();
+        let mut budget = self.instruction_budget;
+        let outcome = self.run_frames(
+            unit,
+            &mut frames,
+            &mut inst.fields,
+            &mut watches,
+            &mut inst.ask_responses,
+            None,
+            0.0,
+            &mut budget,
+            host,
+        )?;
+        match outcome {
+            RunSignal::Returned(v) => Ok(v),
+            RunSignal::BecomeState(sid, bargs) => {
+                self.switch_state(unit, inst, sid, &bargs, host)?;
+                Ok(Value::Void)
+            }
+            _ => Ok(Value::Void),
+        }
+    }
+
     pub fn step_tick(
         &self,
         unit: &CompiledUnit,
@@ -122,9 +331,112 @@ impl Vm {
         dt_secs: f32,
         host: &mut dyn HostBridge,
     ) -> Result<StepOutcome, VmError> {
-        if inst.waiting_forever {
+        if inst.waiting_forever && inst.watches.is_empty() {
             return Ok(StepOutcome::WaitingForever);
         }
+
+        let mut budget = self.instruction_budget;
+
+        // 1. Rivaluta `when` e `sustained` attivi prima di avanzare
+        if let Some(outcome) = self.evaluate_watches(unit, inst, &mut budget, host)? {
+            return Ok(outcome);
+        }
+
+        // 2. Se c'è un gruppo parallelo (`race` / `sync` / `sync for` / `race for`), avanza i suoi rami
+        if let Some(mut group) = inst.parallel.take() {
+            let mut any_finished = false;
+            let mut all_finished = true;
+            for fiber in &mut group.fibers {
+                if fiber.finished {
+                    any_finished = true;
+                    continue;
+                }
+                if let Some(aid) = fiber.waiting_ask_id {
+                    if let Some(ans) = inst.ask_responses.remove(&aid) {
+                        fiber.waiting_ask_id = None;
+                        if let Some(top) = fiber.frames.last_mut() {
+                            if let Some(rr) = top.ret_reg {
+                                top.registers[rr as usize] = ans;
+                            }
+                        }
+                    } else {
+                        all_finished = false;
+                        continue;
+                    }
+                }
+                if fiber.wait_remaining > 0.0 {
+                    fiber.wait_remaining = (fiber.wait_remaining - dt_secs).max(0.0);
+                    if fiber.wait_remaining > 0.0 {
+                        all_finished = false;
+                        continue;
+                    }
+                }
+                let sig = self.run_frames(
+                    unit,
+                    &mut fiber.frames,
+                    &mut inst.fields,
+                    &mut inst.watches,
+                    &mut inst.ask_responses,
+                    None,
+                    dt_secs,
+                    &mut budget,
+                    host,
+                )?;
+                match sig {
+                    RunSignal::Returned(_) | RunSignal::WaitForever => {
+                        fiber.finished = true;
+                        any_finished = true;
+                    }
+                    RunSignal::BecomeState(sid, bargs) => {
+                        self.switch_state(unit, inst, sid, &bargs, host)?;
+                        return self.step_tick(unit, inst, 0.0, host);
+                    }
+                    RunSignal::WaitTick => {
+                        all_finished = false;
+                    }
+                    RunSignal::WaitDuration(s) => {
+                        fiber.wait_remaining = s;
+                        all_finished = false;
+                    }
+                    RunSignal::WaitAsk(id) => {
+                        fiber.waiting_ask_id = Some(id);
+                        all_finished = false;
+                    }
+                    RunSignal::SpawnParallel(_) => {
+                        all_finished = false;
+                    }
+                }
+            }
+
+            let done = if group.is_race { any_finished } else { all_finished };
+            if done {
+                // Esegue eventuali `defer` dei rami interrotti
+                for fiber in &mut group.fibers {
+                    self.run_defers(unit, &mut fiber.frames, &mut inst.fields, &mut budget, host)?;
+                }
+                if let Some(top) = inst.frames.last_mut() {
+                    top.pc = group.resume_pc;
+                }
+            } else {
+                inst.parallel = Some(group);
+                return Ok(StepOutcome::YieldedTick);
+            }
+        }
+
+        // 3. Controlla attesa su `ask` o `wait duration` del flusso principale
+        if let Some(aid) = inst.waiting_ask_id {
+            if let Some(ans) = inst.ask_responses.remove(&aid) {
+                inst.waiting_ask_id = None;
+                if let Some(top) = inst.frames.last_mut() {
+                    if let Some(rr) = top.ret_reg {
+                        top.registers[rr as usize] = ans;
+                    }
+                }
+            } else {
+                return Ok(StepOutcome::WaitingAsk(aid));
+            }
+        }
+
         if inst.wait_remaining > 0.0 {
             inst.wait_remaining = (inst.wait_remaining - dt_secs).max(0.0);
             if inst.wait_remaining > 0.0 {
@@ -132,132 +444,595 @@ impl Vm {
             }
         }
 
-        let mut executed = 0u32;
+        if inst.waiting_forever {
+            return Ok(StepOutcome::WaitingForever);
+        }
+
+        if inst.frames.is_empty() {
+            inst.frames.push(CallFrame {
+                pc: inst.pc,
+                ret_reg: None,
+                registers: inst.registers.clone(),
+                defers: Vec::new(),
+            });
+        }
+
+        let sig = self.run_frames(
+            unit,
+            &mut inst.frames,
+            &mut inst.fields,
+            &mut inst.watches,
+            &mut inst.ask_responses,
+            None,
+            dt_secs,
+            &mut budget,
+            host,
+        )?;
+
+        // Sincronizza `pc` / `registers` sul top-level per compatibilità con snapshot semplici
+        if let Some(top) = inst.frames.first() {
+            inst.pc = top.pc;
+            inst.registers = top.registers.clone();
+        }
+
+        match sig {
+            RunSignal::WaitTick => Ok(StepOutcome::YieldedTick),
+            RunSignal::WaitDuration(secs) => {
+                inst.wait_remaining = secs;
+                Ok(StepOutcome::WaitingDuration)
+            }
+            RunSignal::WaitAsk(id) => {
+                inst.waiting_ask_id = Some(id);
+                Ok(StepOutcome::WaitingAsk(id))
+            }
+            RunSignal::WaitForever => {
+                inst.waiting_forever = true;
+                Ok(StepOutcome::WaitingForever)
+            }
+            RunSignal::Returned(v) => Ok(StepOutcome::Returned(v)),
+            RunSignal::BecomeState(sid, bargs) => {
+                self.switch_state(unit, inst, sid, &bargs, host)?;
+                self.step_tick(unit, inst, 0.0, host)
+            }
+            RunSignal::SpawnParallel(group) => {
+                inst.parallel = Some(group);
+                self.step_tick(unit, inst, 0.0, host)
+            }
+        }
+    }
+
+    fn evaluate_watches(
+        &self,
+        unit: &CompiledUnit,
+        inst: &mut TaskInstance,
+        budget: &mut u32,
+        host: &mut dyn HostBridge,
+    ) -> Result<Option<StepOutcome>, VmError> {
+        let mut idx = 0;
+        while idx < inst.watches.len() {
+            let w = inst.watches[idx].clone();
+            let cond_val = self.eval_subprogram(unit, w.cond_pc, &mut inst.fields, budget, host)?;
+            match w.kind {
+                WatchKind::When => {
+                    let triggered = match &cond_val {
+                        Value::Bool(b) => *b,
+                        Value::None | Value::Void => false,
+                        _ => true,
+                    };
+                    if triggered {
+                        // Inietta eventuale binding (`when let player = ...`) nel primo registro del body
+                        let mut body_frames = vec![CallFrame {
+                            pc: w.body_pc,
+                            ret_reg: None,
+                            registers: {
+                                let mut r = vec![Value::None; unit.reg_count as usize];
+                                if !r.is_empty() {
+                                    r[0] = cond_val;
+                                }
+                                r
+                            },
+                            defers: Vec::new(),
+                        }];
+                        let sig = self.run_frames(
+                            unit,
+                            &mut body_frames,
+                            &mut inst.fields,
+                            &mut inst.watches,
+                            &mut inst.ask_responses,
+                            None,
+                            0.0,
+                            budget,
+                            host,
+                        )?;
+                        if let RunSignal::BecomeState(sid, bargs) = sig {
+                            self.switch_state(unit, inst, sid, &bargs, host)?;
+                            return Ok(Some(self.step_tick(unit, inst, 0.0, host)?));
+                        }
+                    }
+                }
+                WatchKind::Sustained => {
+                    if w.active && !cond_val.as_bool() {
+                        // La condizione continua è caduta: annulla il corpo, esegue i defer e salta dopo il blocco
+                        inst.watches.remove(idx);
+                        inst.parallel = None;
+                        while inst.frames.len() > w.saved_frame_depth {
+                            let mut f = inst.frames.pop().unwrap();
+                            self.run_frame_defers(unit, &mut f, &mut inst.fields, budget, host)?;
+                        }
+                        if let Some(top) = inst.frames.last_mut() {
+                            self.run_frame_defers(unit, top, &mut inst.fields, budget, host)?;
+                            top.pc = w.after_pc;
+                        }
+                        inst.wait_remaining = 0.0;
+                        inst.waiting_forever = false;
+                        continue;
+                    }
+                }
+            }
+            idx += 1;
+        }
+        Ok(None)
+    }
+
+    fn eval_subprogram(
+        &self,
+        unit: &CompiledUnit,
+        entry_pc: u32,
+        fields: &mut HashMap<String, Value>,
+        budget: &mut u32,
+        host: &mut dyn HostBridge,
+    ) -> Result<Value, VmError> {
+        let mut frames = vec![CallFrame {
+            pc: entry_pc,
+            ret_reg: None,
+            registers: vec![Value::None; unit.reg_count as usize],
+            defers: Vec::new(),
+        }];
+        let mut watches = Vec::new();
+        let mut asks = HashMap::new();
+        match self.run_frames(
+            unit,
+            &mut frames,
+            fields,
+            &mut watches,
+            &mut asks,
+            None,
+            0.0,
+            budget,
+            host,
+        )? {
+            RunSignal::Returned(v) => Ok(v),
+            _ => Ok(Value::None),
+        }
+    }
+
+    fn switch_state(
+        &self,
+        unit: &CompiledUnit,
+        inst: &mut TaskInstance,
+        state_id: u16,
+        args: &[Value],
+        host: &mut dyn HostBridge,
+    ) -> Result<(), VmError> {
+        let mut budget = self.instruction_budget;
+        self.run_defers(unit, &mut inst.frames, &mut inst.fields, &mut budget, host)?;
+        inst.watches.clear();
+        inst.parallel = None;
+        inst.wait_remaining = 0.0;
+        inst.waiting_forever = false;
+        inst.waiting_ask_id = None;
+
+        if let Some(st) = unit.states.iter().find(|s| s.id == state_id) {
+            inst.state_id = st.id;
+            inst.pc = st.entry_pc;
+            let mut regs = vec![Value::None; unit.reg_count as usize];
+            for (i, v) in args.iter().enumerate() {
+                if i < regs.len() {
+                    regs[i] = v.clone();
+                }
+            }
+            inst.registers = regs.clone();
+            inst.frames = vec![CallFrame {
+                pc: st.entry_pc,
+                ret_reg: None,
+                registers: regs,
+                defers: Vec::new(),
+            }];
+        }
+        Ok(())
+    }
+
+    fn run_defers(
+        &self,
+        unit: &CompiledUnit,
+        frames: &mut Vec<CallFrame>,
+        fields: &mut HashMap<String, Value>,
+        budget: &mut u32,
+        host: &mut dyn HostBridge,
+    ) -> Result<(), VmError> {
+        while let Some(mut f) = frames.pop() {
+            self.run_frame_defers(unit, &mut f, fields, budget, host)?;
+        }
+        Ok(())
+    }
+
+    fn run_frame_defers(
+        &self,
+        unit: &CompiledUnit,
+        frame: &mut CallFrame,
+        fields: &mut HashMap<String, Value>,
+        budget: &mut u32,
+        host: &mut dyn HostBridge,
+    ) -> Result<(), VmError> {
+        while let Some(defer_pc) = frame.defers.pop() {
+            let _ = self.eval_subprogram(unit, defer_pc, fields, budget, host)?;
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_frames(
+        &self,
+        unit: &CompiledUnit,
+        frames: &mut Vec<CallFrame>,
+        fields: &mut HashMap<String, Value>,
+        watches: &mut Vec<WatchGuard>,
+        _ask_responses: &mut HashMap<u64, Value>,
+        _pending_ret: Option<Value>,
+        _dt_secs: f32,
+        budget: &mut u32,
+        host: &mut dyn HostBridge,
+    ) -> Result<RunSignal, VmError> {
         loop {
-            if executed >= self.instruction_budget {
+            if *budget == 0 {
                 return Err(VmError::InstructionBudgetExceeded(self.instruction_budget));
             }
-            executed += 1;
+            *budget -= 1;
 
+            let Some(frame) = frames.last_mut() else {
+                return Ok(RunSignal::Returned(Value::Void));
+            };
             let op = unit
                 .code
-                .get(inst.pc as usize)
-                .ok_or(VmError::InvalidPc(inst.pc))?;
-            inst.pc += 1;
+                .get(frame.pc as usize)
+                .ok_or(VmError::InvalidPc(frame.pc))?;
+            frame.pc += 1;
 
             match op {
                 Op::LoadConst { dst, idx } => {
-                    inst.registers[*dst as usize] = unit.constants[*idx as usize].clone();
+                    frame.registers[*dst as usize] = unit.constants[*idx as usize].clone();
                 }
                 Op::Move { dst, src } => {
-                    inst.registers[*dst as usize] = inst.registers[*src as usize].clone();
+                    frame.registers[*dst as usize] = frame.registers[*src as usize].clone();
                 }
                 Op::Neg { dst, src } => {
-                    inst.registers[*dst as usize] = match &inst.registers[*src as usize] {
+                    frame.registers[*dst as usize] = match &frame.registers[*src as usize] {
                         Value::Int(i) => Value::Int(-i),
                         Value::Float(f) => Value::Float(-f),
+                        Value::Duration(d) => Value::Duration(-d),
+                        Value::Angle(a) => Value::Angle(-a),
                         v => v.clone(),
                     };
                 }
                 Op::Not { dst, src } => {
-                    inst.registers[*dst as usize] = Value::Bool(!inst.registers[*src as usize].as_bool());
+                    frame.registers[*dst as usize] = Value::Bool(!frame.registers[*src as usize].as_bool());
+                }
+                Op::IsSome { dst, src } => {
+                    frame.registers[*dst as usize] = Value::Bool(frame.registers[*src as usize].is_some());
                 }
                 Op::Add { dst, a, b } => {
-                    inst.registers[*dst as usize] = bin_num(&inst.registers[*a as usize], &inst.registers[*b as usize], |x, y| x + y, |x, y| x + y);
+                    frame.registers[*dst as usize] = add_val(&frame.registers[*a as usize], &frame.registers[*b as usize]);
                 }
                 Op::Sub { dst, a, b } => {
-                    inst.registers[*dst as usize] = bin_num(&inst.registers[*a as usize], &inst.registers[*b as usize], |x, y| x - y, |x, y| x - y);
+                    frame.registers[*dst as usize] = sub_val(&frame.registers[*a as usize], &frame.registers[*b as usize]);
                 }
                 Op::Mul { dst, a, b } => {
-                    inst.registers[*dst as usize] = bin_num(&inst.registers[*a as usize], &inst.registers[*b as usize], |x, y| x * y, |x, y| x * y);
+                    frame.registers[*dst as usize] = mul_val(&frame.registers[*a as usize], &frame.registers[*b as usize]);
                 }
                 Op::Div { dst, a, b } => {
-                    inst.registers[*dst as usize] = bin_num(&inst.registers[*a as usize], &inst.registers[*b as usize], |x, y| if y != 0 { x / y } else { 0 }, |x, y| if y != 0.0 { x / y } else { 0.0 });
+                    frame.registers[*dst as usize] = bin_num(&frame.registers[*a as usize], &frame.registers[*b as usize], |x, y| if y != 0 { x / y } else { 0 }, |x, y| if y != 0.0 { x / y } else { 0.0 });
                 }
                 Op::Rem { dst, a, b } => {
-                    inst.registers[*dst as usize] = bin_num(&inst.registers[*a as usize], &inst.registers[*b as usize], |x, y| if y != 0 { x % y } else { 0 }, |x, y| x % y);
+                    frame.registers[*dst as usize] = bin_num(&frame.registers[*a as usize], &frame.registers[*b as usize], |x, y| if y != 0 { x % y } else { 0 }, |x, y| x % y);
                 }
                 Op::Eq { dst, a, b } => {
-                    inst.registers[*dst as usize] = Value::Bool(inst.registers[*a as usize] == inst.registers[*b as usize]);
+                    frame.registers[*dst as usize] = Value::Bool(frame.registers[*a as usize] == frame.registers[*b as usize]);
                 }
                 Op::Ne { dst, a, b } => {
-                    inst.registers[*dst as usize] = Value::Bool(inst.registers[*a as usize] != inst.registers[*b as usize]);
+                    frame.registers[*dst as usize] = Value::Bool(frame.registers[*a as usize] != frame.registers[*b as usize]);
                 }
                 Op::Lt { dst, a, b } => {
-                    inst.registers[*dst as usize] = Value::Bool(inst.registers[*a as usize].as_f32() < inst.registers[*b as usize].as_f32());
+                    frame.registers[*dst as usize] = Value::Bool(frame.registers[*a as usize].as_f32() < frame.registers[*b as usize].as_f32());
                 }
                 Op::Le { dst, a, b } => {
-                    inst.registers[*dst as usize] = Value::Bool(inst.registers[*a as usize].as_f32() <= inst.registers[*b as usize].as_f32());
+                    frame.registers[*dst as usize] = Value::Bool(frame.registers[*a as usize].as_f32() <= frame.registers[*b as usize].as_f32());
                 }
                 Op::Gt { dst, a, b } => {
-                    inst.registers[*dst as usize] = Value::Bool(inst.registers[*a as usize].as_f32() > inst.registers[*b as usize].as_f32());
+                    frame.registers[*dst as usize] = Value::Bool(frame.registers[*a as usize].as_f32() > frame.registers[*b as usize].as_f32());
                 }
                 Op::Ge { dst, a, b } => {
-                    inst.registers[*dst as usize] = Value::Bool(inst.registers[*a as usize].as_f32() >= inst.registers[*b as usize].as_f32());
+                    frame.registers[*dst as usize] = Value::Bool(frame.registers[*a as usize].as_f32() >= frame.registers[*b as usize].as_f32());
                 }
                 Op::Jump { target } => {
-                    inst.pc = *target;
+                    frame.pc = *target;
                 }
                 Op::JumpIfFalse { cond, target } => {
-                    if !inst.registers[*cond as usize].as_bool() {
-                        inst.pc = *target;
+                    if !frame.registers[*cond as usize].as_bool() {
+                        frame.pc = *target;
+                    }
+                }
+                Op::JumpIfNone { val, target } => {
+                    if !frame.registers[*val as usize].is_some() {
+                        frame.pc = *target;
                     }
                 }
                 Op::GetSelfField { dst, name_idx } => {
                     let name = &unit.strings[*name_idx as usize];
-                    inst.registers[*dst as usize] = inst.fields.get(name).cloned().unwrap_or(Value::None);
+                    frame.registers[*dst as usize] = fields.get(name).cloned().unwrap_or(Value::None);
                 }
                 Op::SetSelfField { name_idx, src } => {
                     let name = unit.strings[*name_idx as usize].clone();
-                    inst.fields.insert(name, inst.registers[*src as usize].clone());
+                    fields.insert(name, frame.registers[*src as usize].clone());
                 }
-                Op::CallNative {
-                    dst,
-                    name_idx,
-                    args_start,
-                    arg_count,
-                } => {
+                Op::GetSelfEntity { dst } => {
+                    frame.registers[*dst as usize] = Value::Entity(host.self_entity());
+                }
+                Op::MakeList { dst, start, count } => {
+                    let s = *start as usize;
+                    let items = frame.registers[s..s + *count as usize].to_vec();
+                    frame.registers[*dst as usize] = Value::List(items);
+                }
+                Op::MakeRange { dst, start, end, inclusive } => {
+                    let a = frame.registers[*start as usize].as_i64();
+                    let b = frame.registers[*end as usize].as_i64();
+                    frame.registers[*dst as usize] = Value::Range {
+                        start: a,
+                        end: b,
+                        inclusive: *inclusive,
+                    };
+                }
+                Op::ListLen { dst, list } => {
+                    let n = match &frame.registers[*list as usize] {
+                        Value::List(v) => v.len() as i64,
+                        Value::Range { start, end, inclusive } => {
+                            let d = end - start + i64::from(*inclusive);
+                            d.max(0)
+                        }
+                        _ => 0,
+                    };
+                    frame.registers[*dst as usize] = Value::Int(n);
+                }
+                Op::ListGet { dst, list, idx } => {
+                    let i = frame.registers[*idx as usize].as_i64();
+                    let val = match &frame.registers[*list as usize] {
+                        Value::List(v) if i >= 0 && (i as usize) < v.len() => v[i as usize].clone(),
+                        Value::Range { start, end, inclusive } => {
+                            let val = start + i;
+                            let ok = if *inclusive { val <= *end } else { val < *end };
+                            if i >= 0 && ok { Value::Int(val) } else { Value::None }
+                        }
+                        _ => Value::None,
+                    };
+                    frame.registers[*dst as usize] = val;
+                }
+                Op::GetField { dst, base, comp_idx, field_idx } => {
+                    let comp = &unit.strings[*comp_idx as usize];
+                    let field = &unit.strings[*field_idx as usize];
+                    let out = match &frame.registers[*base as usize] {
+                        Value::Entity(eid) => host.get_component_field(*eid, comp, field),
+                        Value::Vec3(v) => match field.as_str() {
+                            "x" => Value::Float(v[0]),
+                            "y" => Value::Float(v[1]),
+                            "z" => Value::Float(v[2]),
+                            _ => Value::None,
+                        },
+                        Value::Vec2(v) => match field.as_str() {
+                            "x" => Value::Float(v[0]),
+                            "y" => Value::Float(v[1]),
+                            _ => Value::None,
+                        },
+                        Value::Duration(s) if field == "seconds" => Value::Float(*s),
+                        Value::List(l) => match field.as_str() {
+                            "is_empty" => Value::Bool(l.is_empty()),
+                            "len" => Value::Int(l.len() as i64),
+                            _ => Value::None,
+                        },
+                        _ => Value::None,
+                    };
+                    frame.registers[*dst as usize] = out;
+                }
+                Op::SetField { base, comp_idx, field_idx, src } => {
+                    let comp = &unit.strings[*comp_idx as usize];
+                    let field = &unit.strings[*field_idx as usize];
+                    let val = frame.registers[*src as usize].clone();
+                    if let Value::Entity(eid) = frame.registers[*base as usize] {
+                        host.set_component_field(eid, comp, field, val);
+                    }
+                }
+                Op::QueryEntities { dst, with_start, with_count, without_start, without_count, radius_reg, origin_reg } => {
+                    let with: Vec<String> = unit.strings[*with_start as usize..*with_start as usize + *with_count as usize].to_vec();
+                    let without: Vec<String> = unit.strings[*without_start as usize..*without_start as usize + *without_count as usize].to_vec();
+                    let within = radius_reg.zip(*origin_reg).and_then(|(rr, or)| {
+                        let rad = frame.registers[rr as usize].as_f32();
+                        match frame.registers[or as usize] {
+                            Value::Vec3(pos) => Some((rad, pos)),
+                            _ => None,
+                        }
+                    });
+                    let ids = host.query_entities(&with, &without, within);
+                    frame.registers[*dst as usize] = Value::List(ids.into_iter().map(Value::Entity).collect());
+                }
+                Op::CallNative { dst, name_idx, args_start, arg_count } => {
                     let name = &unit.strings[*name_idx as usize];
                     let start = *args_start as usize;
                     let end = start + *arg_count as usize;
-                    let slice = &inst.registers[start..end];
-                    inst.registers[*dst as usize] = host.call_native(name, slice);
+                    let slice = &frame.registers[start..end];
+                    frame.registers[*dst as usize] = host.call_native(name, slice);
+                }
+                Op::CallFn { dst, fn_idx, args_start, arg_count } => {
+                    let fdef = &unit.functions[*fn_idx as usize];
+                    let mut child_regs = vec![Value::None; fdef.reg_count.max(unit.reg_count) as usize];
+                    let s = *args_start as usize;
+                    for i in 0..*arg_count as usize {
+                        child_regs[i] = frame.registers[s + i].clone();
+                    }
+                    frames.push(CallFrame {
+                        pc: fdef.entry_pc,
+                        ret_reg: Some(*dst),
+                        registers: child_regs,
+                        defers: Vec::new(),
+                    });
+                }
+                Op::RegisterWatch { kind, cond_pc, body_pc, after_pc } => {
+                    let depth = frames.len();
+                    watches.push(WatchGuard {
+                        kind: *kind,
+                        cond_pc: *cond_pc,
+                        body_pc: *body_pc,
+                        after_pc: *after_pc,
+                        active: true,
+                        saved_frame_depth: depth,
+                    });
+                }
+                Op::UnregisterWatch => {
+                    if let Some(pos) = watches.iter().rposition(|w| w.kind == WatchKind::Sustained) {
+                        watches.remove(pos);
+                    }
+                }
+                Op::PushDefer { defer_pc } => {
+                    frame.defers.push(*defer_pc);
+                }
+                Op::PopAndRunDefer => {
+                    if let Some(dpc) = frame.defers.pop() {
+                        let _ = self.eval_subprogram(unit, dpc, fields, budget, host)?;
+                    }
+                }
+                Op::SpawnParallel { is_race, branches_start, branch_count, resume_pc } => {
+                    let mut fibers = Vec::with_capacity(*branch_count as usize);
+                    for i in 0..*branch_count as usize {
+                        let bpc = unit.branch_pcs[*branches_start as usize + i];
+                        let mut f = Fiber::new(bpc, unit.reg_count);
+                        // Copia i registri locali correnti così le closure vedono le variabili
+                        f.frames[0].registers = frame.registers.clone();
+                        fibers.push(f);
+                    }
+                    return Ok(RunSignal::SpawnParallel(ParallelGroup {
+                        is_race: *is_race,
+                        fibers,
+                        resume_pc: *resume_pc,
+                    }));
                 }
                 Op::WaitTick => {
-                    return Ok(StepOutcome::YieldedTick);
+                    return Ok(RunSignal::WaitTick);
                 }
                 Op::WaitDuration { secs_reg } => {
-                    let secs = inst.registers[*secs_reg as usize].as_f32();
+                    let secs = frame.registers[*secs_reg as usize].as_f32();
                     if secs > 0.0 {
-                        inst.wait_remaining = secs;
-                        return Ok(StepOutcome::WaitingDuration);
+                        return Ok(RunSignal::WaitDuration(secs));
                     }
                 }
                 Op::WaitForever => {
-                    inst.waiting_forever = true;
-                    return Ok(StepOutcome::WaitingForever);
+                    return Ok(RunSignal::WaitForever);
                 }
-                Op::BecomeState { state_id } => {
-                    if let Some(st) = unit.states.iter().find(|s| s.id == *state_id) {
-                        inst.state_id = st.id;
-                        inst.pc = st.entry_pc;
-                        inst.wait_remaining = 0.0;
-                        inst.waiting_forever = false;
-                    }
+                Op::BecomeState { state_id, args_start, arg_count } => {
+                    let s = *args_start as usize;
+                    let args = frame.registers[s..s + *arg_count as usize].to_vec();
+                    return Ok(RunSignal::BecomeState(*state_id, args));
                 }
-                Op::EmitSend { event_idx, target_reg } => {
+                Op::EmitSend { event_idx, args_start, arg_count, target_reg } => {
                     let ev = &unit.strings[*event_idx as usize];
-                    let target = target_reg.and_then(|r| match inst.registers[r as usize] {
+                    let s = *args_start as usize;
+                    let args = frame.registers[s..s + *arg_count as usize].to_vec();
+                    let target = target_reg.and_then(|r| match frame.registers[r as usize] {
                         Value::Entity(id) => Some(id),
                         _ => None,
                     });
-                    host.emit_send(ev, target);
+                    host.emit_send(ev, args, target);
                 }
-                Op::Return { .. } => {
-                    return Ok(StepOutcome::Returned(0));
+                Op::EmitAsk { dst, req_idx, args_start, arg_count, target_reg } => {
+                    let req = &unit.strings[*req_idx as usize];
+                    let s = *args_start as usize;
+                    let args = frame.registers[s..s + *arg_count as usize].to_vec();
+                    let target = match frame.registers[*target_reg as usize] {
+                        Value::Entity(id) => id,
+                        _ => 0,
+                    };
+                    frame.ret_reg = Some(*dst);
+                    let ask_id = host.emit_ask(req, args, target);
+                    return Ok(RunSignal::WaitAsk(ask_id));
+                }
+                Op::EmitSpawn { dst, prefab_idx, fields_start, field_count } => {
+                    let prefab = prefab_idx.map(|i| unit.strings[i as usize].as_str());
+                    let mut pairs = Vec::with_capacity(*field_count as usize);
+                    for i in 0..*field_count as usize {
+                        let (k_idx, v_reg) = unit.spawn_fields[*fields_start as usize + i];
+                        pairs.push((unit.strings[k_idx as usize].clone(), frame.registers[v_reg as usize].clone()));
+                    }
+                    let eid = host.emit_spawn(prefab, pairs);
+                    frame.registers[*dst as usize] = Value::Entity(eid);
+                }
+                Op::EmitDespawn { target_reg } => {
+                    if let Value::Entity(eid) = frame.registers[*target_reg as usize] {
+                        host.emit_despawn(eid);
+                    }
+                }
+                Op::Return { src } => {
+                    let val = src
+                        .map(|r| frame.registers[r as usize].clone())
+                        .unwrap_or(Value::Void);
+                    let mut popped = frames.pop().unwrap();
+                    self.run_frame_defers(unit, &mut popped, fields, budget, host)?;
+                    if let Some(caller) = frames.last_mut() {
+                        if let Some(rr) = popped.ret_reg {
+                            caller.registers[rr as usize] = val;
+                        }
+                    } else {
+                        return Ok(RunSignal::Returned(val));
+                    }
                 }
             }
         }
+    }
+}
+
+enum RunSignal {
+    WaitTick,
+    WaitDuration(f32),
+    WaitAsk(u64),
+    WaitForever,
+    Returned(Value),
+    BecomeState(u16, Vec<Value>),
+    SpawnParallel(ParallelGroup),
+}
+
+fn add_val(a: &Value, b: &Value) -> Value {
+    match (a, b) {
+        (Value::Vec3(x), Value::Vec3(y)) => Value::Vec3([x[0] + y[0], x[1] + y[1], x[2] + y[2]]),
+        (Value::Vec2(x), Value::Vec2(y)) => Value::Vec2([x[0] + y[0], x[1] + y[1]]),
+        (Value::String(x), Value::String(y)) => Value::String(format!("{x}{y}")),
+        _ => bin_num(a, b, |x, y| x + y, |x, y| x + y),
+    }
+}
+
+fn sub_val(a: &Value, b: &Value) -> Value {
+    match (a, b) {
+        (Value::Vec3(x), Value::Vec3(y)) => Value::Vec3([x[0] - y[0], x[1] - y[1], x[2] - y[2]]),
+        (Value::Vec2(x), Value::Vec2(y)) => Value::Vec2([x[0] - y[0], x[1] - y[1]]),
+        _ => bin_num(a, b, |x, y| x - y, |x, y| x - y),
+    }
+}
+
+fn mul_val(a: &Value, b: &Value) -> Value {
+    match (a, b) {
+        (Value::Vec3(x), s) => {
+            let k = s.as_f32();
+            Value::Vec3([x[0] * k, x[1] * k, x[2] * k])
+        }
+        (s, Value::Vec3(x)) => {
+            let k = s.as_f32();
+            Value::Vec3([x[0] * k, x[1] * k, x[2] * k])
+        }
+        _ => bin_num(a, b, |x, y| x * y, |x, y| x * y),
     }
 }
 
