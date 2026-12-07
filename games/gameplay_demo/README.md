@@ -68,7 +68,7 @@ Salvataggi e binding stanno in `%LOCALAPPDATA%\Gameplay Demo\` (`saves\`,
 
 ## Packaging
 
-La cartella è anche un progetto Oxide (`oxide.toml`, asset in `Content/`, per ora
+La cartella è anche un progetto Oxide (`Gameplay Demo.oxideprj`, asset in `Content/`, per ora
 vuota); i metadati dell'eseguibile stanno in `oxide-package.toml`.
 
 ```powershell

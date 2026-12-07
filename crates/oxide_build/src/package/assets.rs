@@ -13,7 +13,7 @@
 //! implementerà questo trait così:
 //!
 //! 1. `Project::discover(ctx.game_dir)`: il crate del gioco sta in `Source/`
-//!    dentro il progetto, quindi si risale fino a `oxide.toml`;
+//!    dentro il progetto, quindi si risale fino al file `.oxideprj`;
 //! 2. radici da `[package].roots`, chiusura con `AssetDatabase::closure`;
 //! 3. scan e import aggiornati, così il manifest copre tutta la chiusura;
 //! 4. scrive in `ctx.dist_dir` l'archivio unico `<gioco>.oxpak` (header

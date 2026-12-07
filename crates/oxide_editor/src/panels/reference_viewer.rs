@@ -736,7 +736,7 @@ fn subtitle(node: &RefNode, index: Option<&ReferenceIndex>) -> SharedString {
         }
         RefNode::Code { path } => trf("Game code · {path}", &[("path", path)]).into(),
         RefNode::Entity { .. } => tr("Entity in the level"),
-        RefNode::Project => tr("Start level (oxide.toml)"),
+        RefNode::Project => tr("Start level (project settings)"),
     }
 }
 

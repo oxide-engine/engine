@@ -4,7 +4,7 @@
 //! - Texture: ruolo (che decide BC7 sRGB, BC7 con alpha, BC5 per le normal,
 //!   BC7 lineare) e lato massimo.
 //! - glTF: accorpamento delle luci puntiformi e il loro budget.
-//! - Progetto (`oxide.toml`): qualità della compressione, lato massimo delle
+//! - Progetto (file `.oxideprj`): qualità della compressione, lato massimo delle
 //!   texture, budget delle luci.
 //!
 //! Le impostazioni dell'asset vanno nel suo `.oxmeta`; ogni modifica fa

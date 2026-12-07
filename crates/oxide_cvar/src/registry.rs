@@ -19,7 +19,7 @@ use std::fmt;
 pub enum CvarSource {
     /// Il `Default` della risorsa.
     Default,
-    /// Sezione `[cvars]` di `oxide.toml`.
+    /// Sezione `[cvars]` del file di progetto (`.oxideprj`).
     Project,
     /// Preset dei gruppi di qualità.
     Scalability,

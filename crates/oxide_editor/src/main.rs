@@ -29,6 +29,7 @@ mod control_ui;
 mod create_asset;
 mod cvars;
 mod game_process;
+mod file_association;
 mod help;
 mod i18n;
 mod icons;
@@ -96,6 +97,8 @@ fn main() {
         // Controllo esterno per CLI e agenti AI (`oxide editor …`): attivo
         // anche mentre si sceglie il progetto.
         control::start(cx);
+        // Doppio clic sui `.oxideprj`: l'editor si registra se serve.
+        std::thread::spawn(file_association::register_at_startup);
 
         session.update(cx, |session, _| session.game_override = args.game.clone());
         // Un gioco senza progetto può comunque indicarne uno con OXIDE_PROJECT

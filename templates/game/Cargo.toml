@@ -32,7 +32,7 @@ opt-level = 3
 # il gioco. Ottimizzata (il gioco gira a velocità vera nel viewport) ma ancora
 # veloce da ricompilare: build incrementale, solo le tabelle delle righe come
 # informazioni di debug, niente debug-assertions. Debug resta `dev`, Release
-# `release`; si sceglie in Editor Preferences o con `[game] profile` in oxide.toml.
+# `release`; si sceglie in Editor Preferences o con `[game] profile` nel file .oxideprj del progetto.
 [profile.development]
 inherits = "dev"
 opt-level = 2

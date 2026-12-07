@@ -51,6 +51,10 @@ impl Args {
                 },
                 // Un'opzione sconosciuta non deve diventare il percorso del gioco.
                 Some(flag) if flag.starts_with("--") => eprintln!("unknown option ignored: {flag}"),
+                // Un file di progetto da solo (trascinato sull'eseguibile).
+                _ if parsed.project.is_none() && oxide_project::project::is_project_file(std::path::Path::new(&arg)) => {
+                    parsed.project = Some(PathBuf::from(arg))
+                }
                 _ if parsed.game.is_none() => parsed.game = Some(PathBuf::from(arg)),
                 _ => eprintln!("extra argument ignored: {}", arg.to_string_lossy()),
             }
@@ -102,6 +106,13 @@ mod tests {
     #[test]
     fn unknown_flags_are_not_the_game() {
         assert_eq!(parse(&["--verbose"]), Args::default());
+    }
+
+    #[test]
+    fn a_project_file_alone_opens_the_project() {
+        let args = parse(&[r"C:\P\Demo.oxideprj"]);
+        assert_eq!(args.project, Some(PathBuf::from(r"C:\P\Demo.oxideprj")));
+        assert_eq!(args.game, None);
     }
 
     #[test]

@@ -59,7 +59,7 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
                     "name": recent.name,
                     "path": recent.path,
                     "opened": recent.opened,
-                    "exists": recent.path.join(oxide_project::project::PROJECT_FILE).is_file(),
+                    "exists": oxide_project::project::project_file_in(&recent.path).is_some(),
                 }))
                 .collect::<Vec<_>>()
         ))),

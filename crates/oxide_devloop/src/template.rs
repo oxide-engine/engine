@@ -105,7 +105,7 @@ pub fn instantiate(new: &NewGame) -> Result<String> {
     Ok(name)
 }
 
-/// Un progetto Oxide completo: il gioco dal template più `oxide.toml` e
+/// Un progetto Oxide completo: il gioco dal template più `<nome>.oxideprj` e
 /// `Content/` nella stessa cartella. È quello che fanno `oxide new` e il
 /// pulsante New del Project Browser dell'editor.
 pub fn create_project(new: &NewGame) -> Result<oxide_project::Project> {

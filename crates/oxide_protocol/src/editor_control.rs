@@ -480,7 +480,7 @@ pub mod methods {
     pub const PROJECT_STATUS: &str = "project.status";
     /// I progetti recenti del Project Browser.
     pub const PROJECT_RECENT: &str = "project.recent";
-    /// `{ "path": cartella o oxide.toml, "game"?: exe, "force"? }`: apre il progetto
+    /// `{ "path": cartella o file .oxideprj, "game"?: exe, "force"? }`: apre il progetto
     /// (chiude il Project Browser, compila e lancia il gioco). Con modifiche non
     /// salvate serve `force`.
     pub const PROJECT_OPEN: &str = "project.open";
@@ -528,7 +528,7 @@ pub mod methods {
     /// (nel suo `.oxmeta`), poi reimport.
     pub const CONTENT_SETTINGS: &str = "content.settings";
     /// `{ "quality"?: "ultrafast"…"veryslow", "max_texture_size"?: n | null,
-    ///   "max_point_lights"?: n | null }`: `[import]` di `oxide.toml`.
+    ///   "max_point_lights"?: n | null }`: `[import]` del file di progetto.
     pub const CONTENT_PROJECT_SETTINGS: &str = "content.project_settings";
     /// `{ "path" }`: la miniatura (PNG) se è pronta.
     pub const CONTENT_THUMBNAIL: &str = "content.thumbnail";
@@ -751,7 +751,7 @@ pub mod methods {
         (KEYBINDING_SET, r#"{ "command": <id>, "keystroke": "ctrl-shift-d" | "" | null }"#),
         (PROJECT_STATUS, "{}"),
         (PROJECT_RECENT, "{}"),
-        (PROJECT_OPEN, r#"{ "path": <folder or oxide.toml>, "game"?: <exe>, "force"?: bool }"#),
+        (PROJECT_OPEN, r#"{ "path": <folder or .oxideprj file>, "game"?: <exe>, "force"?: bool }"#),
         (PROJECT_UPDATE, "{}"),
         (PROJECT_START_LEVEL, r#"{ "path"?: <.scn.ron content path> | null }"#),
         (PROJECT_NEW, r#"{ "name": string, "location"?: <folder>, "force"?: bool }"#),

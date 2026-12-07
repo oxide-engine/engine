@@ -170,7 +170,7 @@ ripetuto) passa il valore al gioco a ogni suo avvio.
 
 Il gioco da solo: `mio_gioco.exe --set r.patina.radiance_cache=0`.
 
-Nel progetto, `oxide.toml`:
+Nel progetto, il file `.oxideprj`:
 
 ```toml
 [cvars]
@@ -253,7 +253,7 @@ alta che ne ha uno.
 | `CvarSource` | Da dove |
 |---|---|
 | `Default` | il valore della risorsa alla registrazione |
-| `Project` | sezione `[cvars]` di `oxide.toml` |
+| `Project` | sezione `[cvars]` del file di progetto |
 | `Scalability` | gruppi di qualità `sg.*` |
 | `User` | `Saved/cvars.toml` (locale, escluso da git) |
 | `CommandLine` | `--set nome=valore` |
