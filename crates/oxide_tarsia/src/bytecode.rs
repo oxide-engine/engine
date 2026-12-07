@@ -82,6 +82,14 @@ pub struct CompiledField {
     pub name: String,
     pub default: Value,
     pub is_private: bool,
+    #[serde(default)]
+    pub doc: Option<String>,
+    #[serde(default)]
+    pub unit: Option<String>,
+    #[serde(default)]
+    pub range: Option<(f32, f32)>,
+    #[serde(default)]
+    pub cvar: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -214,12 +222,26 @@ fn compile_unit(
 
     for m in members {
         if let Member::Field(f) = m {
-            let def = f.default.as_ref().map(eval_const).unwrap_or(Value::None);
+            let mut def = f.default.as_ref().map(eval_const).unwrap_or(Value::None);
+            if let Value::Float(v) = def {
+                if let TypeExpr::Named { name, .. } = &f.ty {
+                    if name.name == "duration" {
+                        def = Value::Duration(v);
+                    } else if name.name == "angle" {
+                        def = Value::Angle(v);
+                    }
+                }
+            }
+            let (unit, range, cvar) = crate::ast::extract_field_attrs(&f.attrs);
             compiler.self_fields.insert(f.name.name.clone());
             fields.push(CompiledField {
                 name: f.name.name.clone(),
                 default: def,
                 is_private: f.is_private,
+                doc: f.doc.clone(),
+                unit,
+                range,
+                cvar,
             });
         }
     }
@@ -1314,6 +1336,13 @@ fn eval_const(expr: &Expr) -> Value {
         Expr::String(s, _) => Value::String(s.clone()),
         Expr::Bool(b, _) => Value::Bool(*b),
         Expr::None(_) => Value::None,
+        Expr::Unary { op: UnaryOp::Neg, expr, .. } => match eval_const(expr) {
+            Value::Int(i) => Value::Int(-i),
+            Value::Float(f) => Value::Float(-f),
+            Value::Duration(d) => Value::Duration(-d),
+            Value::Angle(a) => Value::Angle(-a),
+            v => v,
+        },
         Expr::List(items, _) => Value::List(items.iter().map(eval_const).collect()),
         _ => Value::None,
     }

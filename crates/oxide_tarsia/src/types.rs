@@ -109,6 +109,8 @@ pub struct FieldSchema {
     pub doc: Option<String>,
     pub unit: Option<String>,
     pub range: Option<(f32, f32)>,
+    #[serde(default)]
+    pub cvar: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -175,6 +177,7 @@ impl WorldSchema {
                     doc: Some("Posizione nello spazio mondo (metri).".into()),
                     unit: Some("m".into()),
                     range: None,
+                    cvar: None,
                 },
                 FieldSchema {
                     name: "rotation".into(),
@@ -182,6 +185,7 @@ impl WorldSchema {
                     doc: Some("Orientamento come quaternione.".into()),
                     unit: None,
                     range: None,
+                    cvar: None,
                 },
                 FieldSchema {
                     name: "scale".into(),
@@ -189,6 +193,7 @@ impl WorldSchema {
                     doc: Some("Scala locale sui tre assi.".into()),
                     unit: None,
                     range: None,
+                    cvar: None,
                 },
             ],
             methods: vec![FnSchema {
@@ -215,6 +220,7 @@ impl WorldSchema {
                     doc: Some("Velocità desiderata in m/s.".into()),
                     unit: Some("m/s".into()),
                     range: Some((0.0, 50.0)),
+                    cvar: None,
                 },
                 FieldSchema {
                     name: "destination".into(),
@@ -222,6 +228,7 @@ impl WorldSchema {
                     doc: Some("Destinazione corrente sulla navmesh.".into()),
                     unit: None,
                     range: None,
+                    cvar: None,
                 },
             ],
             methods: vec![
@@ -272,6 +279,7 @@ impl WorldSchema {
                 doc: Some("Tempo rimanente prima del despawn.".into()),
                 unit: Some("s".into()),
                 range: None,
+                cvar: None,
             }],
             methods: vec![],
             rust_source: None,

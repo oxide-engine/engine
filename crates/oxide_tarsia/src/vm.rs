@@ -576,9 +576,21 @@ impl Vm {
         host: &mut dyn HostBridge,
     ) -> Result<Option<StepOutcome>, VmError> {
         let mut idx = 0;
+        let parent_regs: Vec<Value> = inst
+            .frames
+            .first()
+            .map(|f| f.registers.clone())
+            .unwrap_or_else(|| inst.registers.clone());
         while idx < inst.watches.len() {
             let w = inst.watches[idx].clone();
-            let cond_val = self.eval_subprogram(unit, w.cond_pc, &mut inst.fields, budget, host)?;
+            let cond_val = self.eval_subprogram_with_regs(
+                unit,
+                w.cond_pc,
+                &parent_regs,
+                &mut inst.fields,
+                budget,
+                host,
+            )?;
             match w.kind {
                 WatchKind::When => {
                     let triggered = match &cond_val {
@@ -649,10 +661,28 @@ impl Vm {
         budget: &mut u32,
         host: &mut dyn HostBridge,
     ) -> Result<Value, VmError> {
+        self.eval_subprogram_with_regs(unit, entry_pc, &[], fields, budget, host)
+    }
+
+    fn eval_subprogram_with_regs(
+        &self,
+        unit: &CompiledUnit,
+        entry_pc: u32,
+        seed_regs: &[Value],
+        fields: &mut HashMap<String, Value>,
+        budget: &mut u32,
+        host: &mut dyn HostBridge,
+    ) -> Result<Value, VmError> {
+        let mut registers = vec![Value::None; unit.reg_count as usize];
+        for (i, v) in seed_regs.iter().enumerate() {
+            if i < registers.len() {
+                registers[i] = v.clone();
+            }
+        }
         let mut frames = vec![CallFrame {
             pc: entry_pc,
             ret_reg: None,
-            registers: vec![Value::None; unit.reg_count as usize],
+            registers,
             defers: Vec::new(),
         }];
         let mut watches = Vec::new();

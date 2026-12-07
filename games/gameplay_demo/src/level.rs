@@ -192,7 +192,7 @@ fn spawn_level(mut commands: Commands) {
         commands.spawn((
             Name::new(format!("Enemy {}", index + 1)),
             Enemy { home, patrol_axis: axis, patrol_extent: 3.0, ..default() },
-            StateMachine::new("guard"),
+            crate::game::guard_script(),
             Shape::Sphere { radius: 0.55 },
             BaseColor(Color::srgb(0.9, 0.2, 0.25)),
             Transform::from_translation(home),

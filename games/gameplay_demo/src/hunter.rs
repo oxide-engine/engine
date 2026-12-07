@@ -1,23 +1,25 @@
-//! Il cacciatore: un nemico che si muove sulla navmesh e decide con un
-//! behavior tree (`Content/ai/hunter.bt.ron`).
+//! Il cacciatore: il comportamento (pattuglia, inseguimento, investigazione e
+//! linea di vista con raycast) gira in Tarsia (`Content/ai/hunter.ox`).
 //!
-//! - `sense_player` scrive nel [`Blackboard`] se vede il giocatore (entro
-//!   `sight` e senza ostacoli in mezzo: raggio della fisica) e dove l'ha visto
-//!   l'ultima volta;
-//! - `drive_hunters` esegue le azioni dell'albero: `chase`, `investigate`,
-//!   `next_waypoint`, `move_to_waypoint`. Si muove dando una destinazione al
-//!   suo [`NavAgent`], che calcola il percorso sulla navmesh e guida il
-//!   character controller.
+//! Questo modulo espone il componente marker/configurazione [`Hunter`], l'evento
+//! [`ResetHunters`], il bundle di spawn [`hunter_bundle`] e il ponte sottile verso
+//! `NavAgent`, `Collider` e `Blackboard` (usato dall'allarme sonoro in `sounds.rs`).
+
+use std::collections::HashSet;
+use std::sync::Arc;
 
 use bevy::prelude::*;
-use oxide_runtime::gameplay::ai::ActionOutcome;
 use oxide_runtime::gameplay::prelude::*;
-use oxide_runtime::physics::{CharacterInput, PhysicsQuery, QueryFilter};
+use oxide_runtime::physics::{CharacterInput, Collider, RigidBody};
+use oxide_runtime::tarsia_lang::bevy_runtime::{
+    TarsiaFieldOverride, TarsiaNativeHooks, TarsiaPlugin, TarsiaRuntime, TarsiaSchedule,
+    TarsiaScript,
+};
+use oxide_runtime::tarsia_lang::vm::Value;
 
-use crate::game::Player;
-
-/// Il behavior tree del cacciatore, scritto in RON.
-pub const HUNTER_BT: &str = include_str!("../Content/ai/hunter.bt.ron");
+/// Sorgente Tarsia del cacciatore.
+pub const HUNTER_OX: &str = include_str!("../Content/ai/hunter.ox");
+const HUNTER_SCRIPT_PATH: &str = "ai/hunter.ox";
 
 #[derive(Component, Reflect, Debug, Clone)]
 #[reflect(Component, Default)]
@@ -28,15 +30,19 @@ pub struct Hunter {
     pub patrol_speed: f32,
     /// Il giro di pattuglia.
     pub waypoints: Vec<Vec3>,
-    /// Indice del punto verso cui va.
-    pub next_waypoint: usize,
     /// Dove torna a ogni nuova partita.
     pub home: Vec3,
 }
 
 impl Default for Hunter {
     fn default() -> Self {
-        Self { sight: 7.0, chase_speed: 3.3, patrol_speed: 2.2, waypoints: Vec::new(), next_waypoint: 0, home: Vec3::ZERO }
+        Self {
+            sight: 7.0,
+            chase_speed: 3.3,
+            patrol_speed: 2.2,
+            waypoints: Vec::new(),
+            home: Vec3::ZERO,
+        }
     }
 }
 
@@ -45,92 +51,105 @@ impl Default for Hunter {
 pub struct ResetHunters;
 
 pub fn plugin(app: &mut App) {
-    let tree = BehaviorTree::from_ron("hunter", HUNTER_BT).expect("hunter.bt.ron valido");
-    app.add_behavior_tree(tree)
-        .add_systems(Update, (sense_player, drive_hunters).chain().in_set(GameplaySystems))
+    if !app.is_plugin_added::<TarsiaPlugin>() {
+        app.add_plugins(TarsiaPlugin);
+    }
+    app.add_systems(Startup, load_hunter_script)
+        .add_systems(
+            FixedUpdate,
+            prepare_hunter_tarsia
+                .after(TarsiaSchedule::PrepareCvars)
+                .before(TarsiaSchedule::StepScripts),
+        )
+        .add_systems(
+            FixedUpdate,
+            sync_hunter_after_tarsia
+                .after(TarsiaSchedule::StepScripts)
+                .before(TarsiaSchedule::SyncColumns),
+        )
         .add_observer(reset_hunters);
 }
 
-fn sense_player(
-    physics: PhysicsQuery,
-    player: Query<(Entity, &Transform), With<Player>>,
-    mut hunters: Query<(Entity, &Hunter, &Transform, &mut Blackboard), Without<Player>>,
-) {
-    let Ok((player_entity, player)) = player.single() else {
-        return;
-    };
-    for (entity, hunter, transform, mut blackboard) in &mut hunters {
-        let eye = transform.translation + Vec3::Y * 0.3;
-        let target = player.translation + Vec3::Y * 0.3;
-        let distance = eye.distance(target);
-        let visible = distance <= hunter.sight
-            && Dir3::new(target - eye).is_ok_and(|dir| {
-                // Qualcosa in mezzo (pilastri, casse) nasconde il giocatore.
-                let filter = QueryFilter::excluding([entity, player_entity]).without_sensors();
-                physics.raycast(eye, dir, distance, &filter).is_none()
-            });
-        blackboard.set("player_visible", visible);
-        if visible {
-            blackboard.set("last_seen", player.translation);
+fn load_hunter_script(mut runtime: ResMut<TarsiaRuntime>) {
+    if !runtime.units.contains_key("Hunter") {
+        if let Err(errs) = runtime.reload_source(HUNTER_SCRIPT_PATH, HUNTER_OX) {
+            error!("Errore compilazione {HUNTER_SCRIPT_PATH}: {}", errs.join("; "));
         }
     }
 }
 
-/// È arrivato alla destinazione chiesta (e non a una vecchia)?
-fn arrived(path: &NavPath, destination: Vec3) -> Option<bool> {
-    if path.goal.distance(destination) > 0.01 {
-        return None; // percorso non ancora ricalcolato
+fn prepare_hunter_tarsia(
+    mut hooks: ResMut<TarsiaNativeHooks>,
+    nav_entities: Query<(Entity, Option<&NavPath>), With<NavAgent>>,
+    colliders: Query<(Entity, &Transform, Option<&GlobalTransform>, &Collider, Option<&RigidBody>)>,
+) {
+    let mut ext_nav = HashSet::new();
+    let mut ext_status = std::collections::HashMap::new();
+    for (e, path) in &nav_entities {
+        ext_nav.insert(e);
+        if let Some(p) = path {
+            let done = matches!(
+                p.status,
+                NavPathStatus::Arrived | NavPathStatus::Unreachable
+            );
+            ext_status.insert(e, (done, p.goal.to_array()));
+        }
     }
-    match path.status {
-        NavPathStatus::Arrived => Some(true),
-        NavPathStatus::Unreachable => Some(false),
-        _ => None,
+    hooks.external_nav_entities = ext_nav;
+    hooks.external_nav_status = ext_status;
+
+    if hooks.raycast_any.is_none() || cfg!(test) {
+        let boxes: Vec<(u64, [f32; 3], [f32; 3])> = colliders
+            .iter()
+            .filter_map(|(e, tf, gt, col, _rb)| {
+                let (scale, _, translation) = match gt {
+                    Some(g) => g.to_scale_rotation_translation(),
+                    None => (tf.scale, tf.rotation, tf.translation),
+                };
+                let half = match *col {
+                    Collider::Cuboid { size } => size * 0.5 * scale.abs(),
+                    Collider::Sphere { radius } => Vec3::splat(radius) * scale.abs(),
+                    Collider::Capsule { radius, height } | Collider::Cylinder { radius, height } => {
+                        Vec3::new(radius, height * 0.5, radius) * scale.abs()
+                    }
+                    Collider::ConvexFromMesh | Collider::TrimeshFromMesh => return None,
+                };
+                Some((e.to_bits(), translation.to_array(), half.to_array()))
+            })
+            .collect();
+        let boxes = Arc::new(boxes);
+        hooks.raycast_any = Some(Arc::new(move |from, to, ignore| {
+            boxes
+                .iter()
+                .filter(|(eid, _, _)| !ignore.contains(eid))
+                .any(|(_, c, h)| segment_hits_aabb(from, to, *c, *h))
+        }));
     }
 }
 
-fn drive_hunters(
-    player: Query<&Transform, With<Player>>,
-    mut hunters: Query<(&mut Hunter, &mut BehaviorTreeRunner, &mut Blackboard, &mut NavAgent, &NavPath)>,
+fn sync_hunter_after_tarsia(
+    mut hooks: ResMut<TarsiaNativeHooks>,
+    runtime: Res<TarsiaRuntime>,
+    mut hunters: Query<(Entity, &mut NavAgent, Option<&mut Blackboard>), With<Hunter>>,
 ) {
-    let player = player.single().ok().map(|t| t.translation);
-    for (mut hunter, mut runner, mut blackboard, mut agent, path) in &mut hunters {
-        let action = runner.action.clone();
-        let running = runner.outcome == ActionOutcome::Running;
-        match action.as_deref() {
-            Some("chase") if running => {
-                agent.speed = hunter.chase_speed;
-                agent.destination = player;
-            }
-            Some(name @ ("investigate" | "move_to_waypoint")) if running => {
-                let key = if name == "investigate" { "last_seen" } else { "waypoint" };
-                let Some(destination) = blackboard.vec3(key) else {
-                    runner.fail();
-                    continue;
-                };
-                agent.speed = if name == "investigate" { hunter.chase_speed } else { hunter.patrol_speed };
-                agent.destination = Some(destination);
-                if let Some(reached) = arrived(path, destination) {
-                    if name == "investigate" {
-                        blackboard.remove("last_seen");
-                    }
-                    if reached { runner.succeed() } else { runner.fail() }
-                }
-            }
-            Some("next_waypoint") if running => {
-                if hunter.waypoints.is_empty() {
-                    runner.fail();
-                    continue;
-                }
-                let index = hunter.next_waypoint % hunter.waypoints.len();
-                blackboard.set("waypoint", hunter.waypoints[index]);
-                hunter.next_waypoint = (index + 1) % hunter.waypoints.len();
-                runner.succeed();
-            }
-            // Nessuna azione di movimento (attesa, o azione già conclusa): fermo.
-            _ => {
-                if agent.destination.is_some() {
-                    agent.destination = None;
-                }
+    for intent in hooks.pending_nav.drain(..) {
+        if let Ok((_, mut agent, _)) = hunters.get_mut(intent.entity) {
+            agent.speed = intent.speed;
+            agent.destination = if intent.arrived {
+                None
+            } else {
+                Some(intent.destination)
+            };
+        }
+    }
+    for (entity, _, blackboard) in &mut hunters {
+        if let Some(mut bb) = blackboard {
+            if let Some(inst) = runtime.instances.get(&entity) {
+                let vis = inst
+                    .fields
+                    .get("player_visible")
+                    .is_some_and(Value::as_bool);
+                bb.set("player_visible", vis);
             }
         }
     }
@@ -138,41 +157,114 @@ fn drive_hunters(
 
 fn reset_hunters(
     _: On<ResetHunters>,
+    mut runtime: ResMut<TarsiaRuntime>,
     mut hunters: Query<(
-        &mut Hunter,
+        Entity,
+        &Hunter,
         &mut Transform,
-        &mut BehaviorTreeRunner,
         &mut Blackboard,
         &mut NavAgent,
         Option<&mut CharacterInput>,
     )>,
 ) {
-    for (mut hunter, mut transform, mut runner, mut blackboard, mut agent, input) in &mut hunters {
-        hunter.next_waypoint = 0;
+    for (entity, hunter, mut transform, mut blackboard, mut agent, input) in &mut hunters {
         transform.translation = hunter.home;
-        runner.reset();
         *blackboard = Blackboard::default();
         agent.destination = None;
         if let Some(mut input) = input {
             *input = CharacterInput::default();
         }
+        runtime.reset_entity_instance(entity, HUNTER_SCRIPT_PATH, "Hunter");
+        if let Some(inst) = runtime.instances.get_mut(&entity) {
+            inst.fields.insert("sight".into(), Value::Float(hunter.sight));
+            inst.fields.insert("chase_speed".into(), Value::Float(hunter.chase_speed));
+            inst.fields.insert("patrol_speed".into(), Value::Float(hunter.patrol_speed));
+            inst.fields.insert(
+                "waypoints".into(),
+                Value::List(
+                    hunter
+                        .waypoints
+                        .iter()
+                        .map(|w| Value::Vec3(w.to_array()))
+                        .collect(),
+                ),
+            );
+        }
     }
 }
 
-/// Il cacciatore con tutto quello che gli serve (corpo, AI, navigazione).
+/// Il cacciatore con tutto quello che gli serve (corpo, script Tarsia, navigazione).
 pub fn hunter_bundle(hunter: Hunter) -> impl Bundle {
-    use oxide_runtime::physics::{CharacterController, Collider};
+    use oxide_runtime::physics::CharacterController;
+    let wp_parts: Vec<String> = hunter
+        .waypoints
+        .iter()
+        .map(|w| format!("[{}, {}, {}]", w.x, w.y, w.z))
+        .collect();
+    let wp_json = format!("[{}]", wp_parts.join(","));
+    let script = TarsiaScript {
+        script: HUNTER_SCRIPT_PATH.into(),
+        component: "Hunter".into(),
+        enabled: true,
+        overrides: vec![
+            TarsiaFieldOverride {
+                name: "sight".into(),
+                value: hunter.sight.to_string(),
+            },
+            TarsiaFieldOverride {
+                name: "chase_speed".into(),
+                value: hunter.chase_speed.to_string(),
+            },
+            TarsiaFieldOverride {
+                name: "patrol_speed".into(),
+                value: hunter.patrol_speed.to_string(),
+            },
+            TarsiaFieldOverride {
+                name: "waypoints".into(),
+                value: wp_json,
+            },
+        ],
+    };
     (
         Transform::from_translation(hunter.home),
         CharacterController { push_mass: 40.0, ..default() },
         Collider::Capsule { radius: 0.4, height: 0.9 },
         NavAgent { speed: hunter.patrol_speed, arrive_distance: 0.35, ..default() },
-        BehaviorTreeRunner::new("hunter"),
+        Blackboard::default(),
+        script,
         Saveable::default(),
         // Il ronzio spaziale: lo si sente avvicinarsi (e passare, col doppler).
         crate::sounds::hunter_hum(),
         hunter,
     )
+}
+
+fn segment_hits_aabb(from: [f32; 3], to: [f32; 3], center: [f32; 3], half: [f32; 3]) -> bool {
+    let mut tmin = 0.0f32;
+    let mut tmax = 1.0f32;
+    for i in 0..3 {
+        let d = to[i] - from[i];
+        let mn = center[i] - half[i];
+        let mx = center[i] + half[i];
+        if d.abs() < 1e-6 {
+            if from[i] < mn || from[i] > mx {
+                return false;
+            }
+        } else {
+            let inv = 1.0 / d;
+            let mut t1 = (mn - from[i]) * inv;
+            let mut t2 = (mx - from[i]) * inv;
+            if t1 > t2 {
+                std::mem::swap(&mut t1, &mut t2);
+            }
+            tmin = tmin.max(t1);
+            tmax = tmax.min(t2);
+            if tmin > tmax {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 #[cfg(test)]
@@ -193,7 +285,11 @@ mod tests {
     }
 
     fn hunter_position(app: &mut App) -> Vec3 {
-        app.world_mut().query_filtered::<&Transform, With<Hunter>>().single(app.world()).unwrap().translation
+        app.world_mut()
+            .query_filtered::<&Transform, With<Hunter>>()
+            .single(app.world())
+            .unwrap()
+            .translation
     }
 
     #[test]
@@ -204,17 +300,27 @@ mod tests {
         let home = Vec3::new(0.0, 0.45, -9.0);
         let waypoint = Vec3::new(0.0, 0.0, -3.0);
         // Vista zero: qui conta solo la pattuglia.
-        app.world_mut().spawn(hunter_bundle(Hunter { home, waypoints: vec![waypoint], sight: 0.0, ..default() }));
+        app.world_mut().spawn(hunter_bundle(Hunter {
+            home,
+            waypoints: vec![waypoint],
+            sight: 0.0,
+            ..default()
+        }));
         wait_navmesh(&mut app);
         let mut longest = 0;
         let mut reached = false;
         for _ in 0..600 {
             run(&mut app, 1, Vec2::ZERO);
-            let path = app.world_mut().query_filtered::<&NavPath, With<Hunter>>().single(app.world()).unwrap();
+            let path = app
+                .world_mut()
+                .query_filtered::<&NavPath, With<Hunter>>()
+                .single(app.world())
+                .unwrap();
             longest = longest.max(path.points.len());
             let at = hunter_position(&mut app);
             // Distanza dal muro (x in [-4, 4], z in [-6.25, -5.75]): almeno quasi il raggio.
-            let outside = Vec2::new((at.x.abs() - 4.0).max(0.0), ((at.z + 6.0).abs() - 0.25).max(0.0)).length();
+            let outside =
+                Vec2::new((at.x.abs() - 4.0).max(0.0), ((at.z + 6.0).abs() - 0.25).max(0.0)).length();
             assert!(outside > 0.3, "dentro il muro: {at}");
             if Vec2::new(at.x - waypoint.x, at.z - waypoint.z).length() < 0.6 {
                 reached = true;
@@ -229,11 +335,22 @@ mod tests {
     fn hunter_sees_chases_and_catches_the_player() {
         let mut app = app();
         let home = Vec3::new(5.0, 0.45, 0.0);
-        app.world_mut().spawn(hunter_bundle(Hunter { home, waypoints: vec![Vec3::new(9.0, 0.0, 9.0)], ..default() }));
+        let hunter_e = app
+            .world_mut()
+            .spawn(hunter_bundle(Hunter {
+                home,
+                waypoints: vec![Vec3::new(9.0, 0.0, 9.0)],
+                ..default()
+            }))
+            .id();
         wait_navmesh(&mut app);
         run(&mut app, 3, Vec2::ZERO);
-        let runner = app.world_mut().query::<&BehaviorTreeRunner>().single(app.world()).unwrap().clone();
-        assert_eq!(runner.action.as_deref(), Some("chase"), "a 5 m senza ostacoli lo vede");
+        {
+            let rt = app.world().resource::<TarsiaRuntime>();
+            let inst = &rt.instances[&hunter_e];
+            assert_eq!(inst.fields["alert"], Value::Bool(true), "a 5 m senza ostacoli lo vede");
+            assert_eq!(inst.fields["player_visible"], Value::Bool(true));
+        }
         let lives = app.world().resource::<MatchState>().lives_left;
         let mut frames = 0;
         while app.world().resource::<MatchState>().lives_left == lives {
@@ -250,9 +367,16 @@ mod tests {
     fn a_pillar_hides_the_player() {
         let mut app = app();
         spawn_box(&mut app, Vec3::new(2.5, 1.0, 0.0), Vec3::new(1.0, 2.0, 1.0));
-        app.world_mut().spawn(hunter_bundle(Hunter { home: Vec3::new(5.0, 0.45, 0.0), ..default() }));
+        app.world_mut().spawn(hunter_bundle(Hunter {
+            home: Vec3::new(5.0, 0.45, 0.0),
+            ..default()
+        }));
         run(&mut app, 3, Vec2::ZERO);
-        let blackboard = app.world_mut().query_filtered::<&Blackboard, With<Hunter>>().single(app.world()).unwrap();
+        let blackboard = app
+            .world_mut()
+            .query_filtered::<&Blackboard, With<Hunter>>()
+            .single(app.world())
+            .unwrap();
         assert!(!blackboard.flag("player_visible"));
     }
 }

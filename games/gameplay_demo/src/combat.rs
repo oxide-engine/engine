@@ -219,7 +219,7 @@ mod tests {
         let home = Vec3::new(4.0, 0.55, 0.0);
         let guard = app
             .world_mut()
-            .spawn((Enemy { home, patrol_speed: 0.0, sight: 0.0, ..default() }, StateMachine::new("guard"), Transform::from_translation(home)))
+            .spawn((Enemy { home, patrol_speed: 0.0, sight: 0.0, ..default() }, crate::game::guard_script(), Transform::from_translation(home)))
             .id();
         app.update();
         assert_eq!(guard_health(&mut app, guard), (3.0, 0.0), "le guardie nascono con la salute piena");

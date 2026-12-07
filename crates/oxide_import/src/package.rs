@@ -81,7 +81,10 @@ pub fn pack_project(
     let files: Vec<(String, PathBuf, _)> = manifest
         .entries
         .iter()
-        .filter(|(_, entry)| closure.contains(&entry.source))
+        .filter(|(path, entry)| {
+            (closure.contains(&entry.source) || path.as_str() == crate::import::TARSIA_BYTECODE_ASSET)
+                && !path.ends_with(".ox")
+        })
         .map(|(path, entry)| (path.clone(), imported.join(&entry.blob), entry.source))
         .collect();
     if let Some(parent) = out.parent() {
@@ -100,7 +103,7 @@ pub fn pack_project(
 /// Il packager della Fase 2 per `oxide_build::package::package`.
 #[derive(Clone, Debug, Default)]
 pub struct OxpakPackager {
-    /// Cartella del progetto. Se manca si risale da quella del gioco fino a `oxide.toml`.
+    /// Cartella del progetto. Se manca si risale da quella del gioco fino al file `.oxideprj`.
     pub project: Option<PathBuf>,
     pub import: ImportOptions,
 }
@@ -203,5 +206,49 @@ mod tests {
     fn nome_archivio() {
         assert_eq!(pack_file_name("Sponza.exe"), "Sponza.oxpak");
         assert_eq!(pack_file_name("gioco"), "gioco.oxpak");
+    }
+
+    #[test]
+    fn packager_compila_ox_in_oxbc_senza_sorgenti() {
+        let root = std::env::temp_dir().join(format!("oxide_oxpak_tarsia_{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let project = Project::create(&root, "ProvaTarsia").unwrap();
+        let content = project.content_dir();
+        std::fs::create_dir_all(content.join("ai")).unwrap();
+        std::fs::write(
+            content.join("ai/guard.ox"),
+            r#"
+component Guard {
+    speed: float = 4.0
+
+    initial state Patrol {
+        wait forever
+    }
+}
+"#,
+        )
+        .unwrap();
+
+        let game = root.join("Source/gioco");
+        std::fs::create_dir_all(&game).unwrap();
+        let dist = root.join("dist");
+        std::fs::create_dir_all(&dist).unwrap();
+        let product = ProductInfo::resolve(&Default::default(), &game, "gioco", "0.1.0");
+        let ctx = AssetContext { game_dir: &game, dist_dir: &dist, product: &product };
+        let packager = OxpakPackager {
+            import: ImportOptions { quality: crate::import::Quality::UltraFast, force: false },
+            ..Default::default()
+        };
+        packager.package(&ctx).unwrap();
+
+        let pack_path = dist.join(pack_file_name(&product.executable));
+        let pack = PackReader::open(&pack_path).unwrap();
+        let paths: Vec<_> = pack.index().entries.keys().cloned().collect();
+        assert!(!paths.iter().any(|p| p.ends_with(".ox")), "sorgenti .ox non devono finire in dist: {paths:?}");
+        let oxbc = pack.read(pack.get("tarsia.oxbc").expect("tarsia.oxbc presente in oxpak")).unwrap();
+        let module = oxide_tarsia::bytecode::BytecodeModule::from_oxbc_bytes(&oxbc).unwrap();
+        assert_eq!(module.units.len(), 1);
+        assert_eq!(module.units[0].name, "Guard");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

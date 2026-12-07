@@ -63,6 +63,13 @@ pub struct LocalSymbol {
     pub used: bool,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct FieldMeta {
+    pub unit: Option<String>,
+    pub range: Option<(f32, f32)>,
+    pub cvar: Option<String>,
+}
+
 #[derive(Debug, Clone)]
 pub struct ComponentInfo {
     pub name: String,
@@ -70,6 +77,7 @@ pub struct ComponentInfo {
     pub doc: Option<String>,
     pub requires: Vec<String>,
     pub fields: HashMap<String, (Type, Span, Option<String>, bool)>,
+    pub field_meta: HashMap<String, FieldMeta>,
     pub states: HashMap<String, (Vec<(String, Type)>, Span, Option<String>, bool)>,
     pub methods: HashMap<String, FnSchema>,
 }
@@ -395,6 +403,7 @@ impl<'a> Checker<'a> {
         members: &[Member],
     ) -> ComponentInfo {
         let mut fields = HashMap::new();
+        let mut field_meta = HashMap::new();
         let mut states = HashMap::new();
         let mut methods = HashMap::new();
 
@@ -402,6 +411,8 @@ impl<'a> Checker<'a> {
             match m {
                 Member::Field(f) => {
                     let ty = self.resolve_type_expr(&f.ty);
+                    let meta = self.extract_field_meta(f, &ty);
+                    field_meta.insert(f.name.name.clone(), meta);
                     fields.insert(f.name.name.clone(), (ty, f.name.span, f.doc.clone(), f.is_private));
                 }
                 Member::State(st) => {
@@ -431,9 +442,36 @@ impl<'a> Checker<'a> {
             doc,
             requires: requires.iter().map(|r| r.name.clone()).collect(),
             fields,
+            field_meta,
             states,
             methods,
         }
+    }
+
+    fn extract_field_meta(&mut self, f: &FieldDecl, ty: &Type) -> FieldMeta {
+        let (unit, range, cvar) = crate::ast::extract_field_attrs(&f.attrs);
+        for attr in &f.attrs {
+            if attr.name.name == "cvar" {
+                let valid_name = matches!(attr.args.first(), Some(Expr::String(s, _)) if !s.trim().is_empty());
+                if !valid_name {
+                    self.diagnostics.push(Diagnostic::error(
+                        "T0270",
+                        "`@cvar(\"nome.variabile\")` richiede una stringa non vuota come nome console variable",
+                        attr.span,
+                    ));
+                } else if !matches!(
+                    ty,
+                    Type::Bool | Type::Int | Type::Float | Type::Duration | Type::Angle | Type::String
+                ) {
+                    self.diagnostics.push(Diagnostic::error(
+                        "T0271",
+                        format!("`@cvar` supporta solo campi scalari o stringhe (`bool`, `int`, `float`, `duration`, `angle`, `string`), trovato `{ty}`"),
+                        attr.span,
+                    ));
+                }
+            }
+        }
+        FieldMeta { unit, range, cvar }
     }
 
     fn check_items(&mut self, module: &Module) {

@@ -565,3 +565,44 @@ impl Expr {
         }
     }
 }
+
+pub fn eval_const_f32(expr: &Expr) -> Option<f32> {
+    match expr {
+        Expr::Float(v, _) | Expr::Duration(v, _) | Expr::Angle(v, _) => Some(*v),
+        Expr::Int(v, _) => Some(*v as f32),
+        Expr::Unary { op: UnaryOp::Neg, expr, .. } => eval_const_f32(expr).map(|v| -v),
+        _ => None,
+    }
+}
+
+pub fn extract_field_attrs(attrs: &[Attribute]) -> (Option<String>, Option<(f32, f32)>, Option<String>) {
+    let mut unit = None;
+    let mut range = None;
+    let mut cvar = None;
+    for attr in attrs {
+        match attr.name.name.as_str() {
+            "unit" => {
+                if let Some(Expr::String(u, _)) = attr.args.first() {
+                    unit = Some(u.clone());
+                }
+            }
+            "range" => {
+                if let Some(Expr::Range { start, end, .. }) = attr.args.first() {
+                    if let (Some(a), Some(b)) = (eval_const_f32(start), eval_const_f32(end)) {
+                        range = Some((a, b));
+                    }
+                }
+            }
+            "cvar" => {
+                if let Some(Expr::String(name, _)) = attr.args.first() {
+                    let norm = name.trim().to_ascii_lowercase();
+                    if !norm.is_empty() {
+                        cvar = Some(norm);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    (unit, range, cvar)
+}
