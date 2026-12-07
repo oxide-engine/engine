@@ -895,6 +895,8 @@ impl Session {
     /// la registra per l'annulla.
     pub fn edit_field(&mut self, edit: Edit, cx: &mut Context<Self>) {
         let (entity, component, path, value) = (edit.entity, edit.component.clone(), edit.path.clone(), edit.after.clone());
+        // L'Outliner mostra lo script Tarsia accanto al nome: si rilegge.
+        let script = component.ends_with("::TarsiaScript");
         self.run_brp(
             "Edit",
             cx,
@@ -902,6 +904,9 @@ impl Session {
             move |this, (), cx| {
                 this.undo.record(Command::Write(edit));
                 this.refresh_details(cx);
+                if script {
+                    this.refresh_entities(cx);
+                }
                 cx.notify();
             },
         );

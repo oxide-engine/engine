@@ -13,6 +13,8 @@ use std::borrow::Cow;
 /// Colore semantico delle scene (Outliner, Content Browser, schede): un
 /// giallino sbiadito.
 pub const SCENE_COLOR: u32 = 0xd9cc8a;
+/// Il colore degli script Tarsia (Content Browser, Outliner, Reference Viewer).
+pub const SCRIPT_COLOR: u32 = 0x56d4dd;
 
 /// Gli SVG incorporati, per nome.
 const ICONS: &[(&str, &[u8])] = &[
@@ -34,6 +36,11 @@ const ICONS: &[(&str, &[u8])] = &[
     ("fog", include_bytes!("../assets/icons/fog.svg")),
     ("render-settings", include_bytes!("../assets/icons/render-settings.svg")),
     ("sky", include_bytes!("../assets/icons/sky.svg")),
+    ("references", include_bytes!("../assets/icons/references.svg")),
+    ("script", include_bytes!("../assets/icons/script.svg")),
+    ("code", include_bytes!("../assets/icons/code.svg")),
+    ("arrow-left", include_bytes!("../assets/icons/arrow-left.svg")),
+    ("arrow-right", include_bytes!("../assets/icons/arrow-right.svg")),
     ("profiler", include_bytes!("../assets/icons/profiler.svg")),
     ("material", include_bytes!("../assets/icons/material.svg")),
     ("material-instance", include_bytes!("../assets/icons/material-instance.svg")),
@@ -188,6 +195,8 @@ pub enum EntityIcon {
     ReflectionProbe,
     Decal,
     AudioEmitter,
+    /// Entità con uno script Tarsia (`TarsiaScript`).
+    Script,
     Particles,
     /// Entità con un `Animator` (personaggio animato).
     Animated,
@@ -208,7 +217,7 @@ impl EntityIcon {
     /// "principali" (camera, luci, volumi, decal, mesh), poi quelli che di
     /// solito si aggiungono a un oggetto (suono, particelle): un cubo con un
     /// Audio Emitter resta un cubo, con il suono come badge accanto al nome.
-    pub const DETECTED: [EntityIcon; 16] = [
+    pub const DETECTED: [EntityIcon; 17] = [
         Self::Camera,
         Self::DirectionalLight,
         Self::PointLight,
@@ -224,6 +233,7 @@ impl EntityIcon {
         Self::Mesh,
         Self::Particles,
         Self::AudioEmitter,
+        Self::Script,
         Self::Scene,
     ];
 
@@ -242,6 +252,7 @@ impl EntityIcon {
             Self::ReflectionProbe => &["ReflectionProbe"],
             Self::Decal => &["Decal", "ForwardDecal", "ClusteredDecal"],
             Self::AudioEmitter => &["AudioEmitter"],
+            Self::Script => &["TarsiaScript"],
             Self::Particles => &["ParticleEffect"],
             Self::Animated => &["Animator"],
             // In Bevy 0.20 la radice di un glTF istanziato è `WorldAssetRoot`.
@@ -265,6 +276,7 @@ impl EntityIcon {
             Self::ReflectionProbe => "probe",
             Self::Decal => "decal",
             Self::AudioEmitter => "audio",
+            Self::Script => "script",
             Self::Particles => "particles",
             Self::Animated => "animation",
             Self::Terrain => "terrain",
@@ -288,6 +300,7 @@ impl EntityIcon {
             Self::ReflectionProbe => 0x7fd0d0,
             Self::Decal => 0xd89a6a,
             Self::AudioEmitter => 0x9b6fd8,
+            Self::Script => SCRIPT_COLOR,
             Self::Particles => 0xe0a03f,
             Self::Animated => 0x4fc3a1,
             Self::Terrain => 0x8fb86a,
@@ -312,6 +325,7 @@ impl EntityIcon {
             Self::Decal => "Decal",
             Self::AudioEmitter => "Audio Emitter",
             Self::Particles => "Particle Effect",
+            Self::Script => "Tarsia Script",
             Self::Animated => "Animated Character",
             Self::Terrain => "Terrain",
             Self::UiRoot => "UI Root",

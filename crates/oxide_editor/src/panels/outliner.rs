@@ -20,7 +20,6 @@ use gpui::{
 use gpui_component::Sizable as _;
 use gpui_component::dock::BasePanel;
 use gpui_component::input::{Input, InputEvent, InputState};
-use oxide_protocol::editing::EntityKind;
 use std::collections::{HashMap, HashSet};
 
 /// Righe trascinate nell'Outliner.
@@ -80,6 +79,8 @@ pub struct TreeRow {
     pub icon: crate::icons::EntityIcon,
     /// Gli altri tipi dell'entità (suono, particelle…), come badge.
     pub extras: Vec<crate::icons::EntityIcon>,
+    /// Lo script Tarsia che l'entità esegue, accanto al nome.
+    pub script: Option<String>,
 }
 
 /// Appiattisce la gerarchia in righe, saltando i figli dei nodi chiusi.
@@ -141,7 +142,12 @@ pub fn flatten(entities: &[EntityRow], collapsed: &HashSet<u64>, filter: &str) -
             is_last,
             guides: guides.clone(),
             icon: crate::icons::classify(&row.kinds, has_children),
-            extras: crate::icons::extras(&row.kinds, crate::icons::classify(&row.kinds, has_children)),
+            // Lo script ha la sua etichetta accanto al nome, non un badge.
+            extras: crate::icons::extras(&row.kinds, crate::icons::classify(&row.kinds, has_children))
+                .into_iter()
+                .filter(|kind| *kind != crate::icons::EntityIcon::Script || row.script.is_none())
+                .collect(),
+            script: row.script.clone(),
         });
         if visible.is_some() || !collapsed.contains(&row.id) {
             let kids = shown(kids, &visible);
@@ -305,11 +311,9 @@ impl OutlinerPanel {
 
     fn render_menu(&mut self, position: Point<Pixels>, row: Option<u64>, cx: &mut Context<Self>) -> AnyElement {
         let has_selection = row.is_some() || !Session::global(cx).read(cx).selection.is_empty();
+        // Le entità si aggiungono dal menu Add: qui solo ciò che riguarda
+        // l'entità cliccata (riferimenti, asset) e le modifiche.
         let mut entries: Vec<(SharedString, Option<&'static str>, bool)> = Vec::new();
-        for kind in EntityKind::ALL {
-            entries.push((trf("Add {kind}", &[("kind", &tr(kind.label()))]).into(), Some(add_id(kind)), true));
-        }
-        entries.push(("".into(), None, false));
         entries.push((tr("Rename"), Some("edit.rename"), row.is_some()));
         entries.push((tr("Duplicate"), Some("edit.duplicate"), has_selection));
         entries.push((tr("Copy"), Some("edit.copy"), has_selection));
@@ -329,6 +333,33 @@ impl OutlinerPanel {
             .shadow_lg()
             .text_sm()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_menu(cx)));
+        if let Some(entity) = row {
+            let name = Session::global(cx)
+                .read(cx)
+                .entities
+                .iter()
+                .find(|other| other.id == entity)
+                .and_then(|other| other.name.clone())
+                .unwrap_or_else(|| entity_label(entity));
+            list = list.child(
+                div()
+                    .id("outliner-menu-references")
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .py(px(4.))
+                    .cursor_pointer()
+                    .hover(|this| this.bg(rgb(ui::SELECTED)))
+                    .child(crate::icons::icon("references", 0xb8b8b8, 14.))
+                    .child(tr("Show References"))
+                    .tooltip(ui::tooltip(tr("See which assets this entity uses, and who else uses them.")))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.close_menu(cx);
+                        super::reference_viewer::show_entity_references(entity, name.clone(), cx);
+                    })),
+            );
+        }
         for (index, path) in (if row.is_some() { crate::asset_actions::assets_of_selected(cx) } else { Vec::new() }).into_iter().take(MENU_ASSETS).enumerate() {
             let name = crate::asset_picker::display_name(&path);
             list = list.child(
@@ -351,7 +382,7 @@ impl OutlinerPanel {
             );
             separator = true;
         }
-        if separator {
+        if separator || row.is_some() {
             list = list.child(div().my_1().h(px(1.)).bg(rgb(0x3a3a3a)));
         }
         for (index, (label, id, enabled)) in entries.into_iter().enumerate() {
@@ -382,30 +413,6 @@ impl OutlinerPanel {
 
 /// Quanti asset dell'entità elenca il menu.
 const MENU_ASSETS: usize = 5;
-
-fn add_id(kind: EntityKind) -> &'static str {
-    match kind {
-        EntityKind::Empty => "add.empty",
-        EntityKind::Cube => "add.cube",
-        EntityKind::Sphere => "add.sphere",
-        EntityKind::Plane => "add.plane",
-        EntityKind::Cylinder => "add.cylinder",
-        EntityKind::Capsule => "add.capsule",
-        EntityKind::DirectionalLight => "add.directional_light",
-        EntityKind::PointLight => "add.point_light",
-        EntityKind::SpotLight => "add.spot_light",
-        EntityKind::Camera => "add.camera",
-        EntityKind::RenderSettings => "add.render_settings",
-        EntityKind::FogVolume => "add.fog_volume",
-        EntityKind::ReflectionProbe => "add.reflection_probe",
-        EntityKind::Decal => "add.decal",
-        EntityKind::AudioEmitter => "add.audio_emitter",
-        EntityKind::ParticleEffect => "add.particle_effect",
-        EntityKind::Terrain => "add.terrain",
-        EntityKind::Sky => "add.sky",
-        EntityKind::UiRoot => "add.ui_root",
-    }
-}
 
 panel_presentation!(OutlinerPanel, PanelKind::Outliner);
 
@@ -476,10 +483,30 @@ impl Render for OutlinerPanel {
                     _ => div()
                         .flex_1()
                         .min_w(px(0.))
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .whitespace_nowrap()
-                        .child(row.label.clone())
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(div().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(row.label.clone()))
+                        // Lo script Tarsia, in vista: chi lo esegue si riconosce subito.
+                        .when_some(row.script.clone(), |this, script| {
+                            let name = script.rsplit('/').next().unwrap_or(&script).trim_end_matches(".ox").to_owned();
+                            this.child(
+                                div()
+                                    .id(("outliner-script", id))
+                                    .flex_none()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .px_1()
+                                    .rounded(px(3.))
+                                    .bg(ui::with_alpha(crate::icons::SCRIPT_COLOR, 0.14))
+                                    .text_xs()
+                                    .text_color(rgb(crate::icons::SCRIPT_COLOR))
+                                    .child(crate::icons::icon("script", crate::icons::SCRIPT_COLOR, 11.))
+                                    .child(name)
+                                    .tooltip(ui::tooltip(trf("Runs the Tarsia script {script}", &[("script", &script)]))),
+                            )
+                        })
                         .into_any_element(),
                 };
                 let guides = tree_guides(row.depth, row.has_children, row.is_last, &row.guides);
@@ -638,6 +665,7 @@ mod tests {
             name: Some(name.into()),
             parent,
             kinds: Vec::new(),
+            script: None,
         }
     }
 

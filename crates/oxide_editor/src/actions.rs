@@ -46,6 +46,8 @@ actions!(
         CommandPalette,
         ShowLandscape,
         ShowConsoleVariables,
+        ShowReferenceViewer,
+        ShowReferences,
         ToggleOutputLog,
         AddEmpty,
         AddCube,
@@ -121,6 +123,7 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("edit.delete", "Delete", "Edit", Some("delete"), Delete),
     command!("edit.rename", "Rename", "Edit", Some("f2"), Rename),
     command!("edit.browse", "Show in Content Browser", "Edit", Some("ctrl-b"), BrowseToAsset),
+    command!("edit.references", "Show References", "Edit", Some("alt-shift-r"), ShowReferences),
     command!("edit.select_all", "Select All", "Edit", Some("ctrl-a"), SelectAll),
     command!("edit.select_none", "Select None", "Edit", None, SelectNone),
     command!("edit.preferences", "Editor Preferences…", "Edit", None, OpenPreferences),
@@ -161,6 +164,7 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("window.command_palette", "Command Palette", "Window", Some("ctrl-p"), CommandPalette),
     command!("window.landscape", "Landscape", "Window", Some("shift-2"), ShowLandscape),
     command!("window.console_variables", "Console Variables", "Window", None, ShowConsoleVariables),
+    command!("window.reference_viewer", "Reference Viewer", "Window", None, ShowReferenceViewer),
     command!("window.output_log", "Output Log", "Window", Some("ctrl-space"), ToggleOutputLog),
     command!("window.reset_layout", "Reset Layout", "Window", None, ResetLayout),
     // Editor dei materiali a grafo: valgono con il grafo a fuoco. Lì Undo,
@@ -307,6 +311,22 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &ShowLandscape, cx| Workspace::global(cx).update(cx, |this, cx| this.show_panel(crate::panels::PanelKind::Landscape, cx)));
     cx.on_action(|_: &ShowConsoleVariables, cx| {
         Workspace::global(cx).update(cx, |this, cx| this.show_panel(crate::panels::PanelKind::ConsoleVariables, cx))
+    });
+    cx.on_action(|_: &ShowReferenceViewer, cx| {
+        Workspace::global(cx).update(cx, |this, cx| this.show_panel(crate::panels::PanelKind::ReferenceViewer, cx))
+    });
+    // L'asset scelto nel Content Browser, altrimenti l'entità selezionata.
+    cx.on_action(|_: &ShowReferences, cx| {
+        if let Some(path) = crate::project::ProjectState::global(cx).read(cx).selected.clone() {
+            crate::panels::reference_viewer::show_references(crate::references::RefNode::asset(path), cx);
+            return;
+        }
+        let session = Session::global(cx).read(cx);
+        let entity = session.selected.and_then(|id| session.entities.iter().find(|row| row.id == id)).map(|row| (row.id, row.name.clone().unwrap_or_else(|| crate::brp::entity_label(row.id))));
+        match entity {
+            Some((id, name)) => crate::panels::reference_viewer::show_entity_references(id, name, cx),
+            None => Workspace::global(cx).update(cx, |this, cx| this.show_panel(crate::panels::PanelKind::ReferenceViewer, cx)),
+        }
     });
     cx.on_action(|_: &ResetLayout, cx| Workspace::global(cx).update(cx, |this, cx| this.reset_layout(cx)));
     cx.on_action(|_: &Quit, cx| Workspace::global(cx).update(cx, |this, cx| this.request_quit(cx)));

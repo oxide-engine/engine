@@ -104,6 +104,19 @@ Nel database ogni record ha `dependencies: [GUID]`, risolte alla scansione: per 
 - **Hot reload**: `dependents(guid)` dice quali processati rifare quando cambia una sorgente (cambia un PNG → si rifà solo il suo KTX2; cambia il ruolo nel glTF → si rifanno le texture coinvolte). Il manifest nuovo elenca i percorsi logici cambiati e il gioco chiama `AssetServer::reload` su quelli.
 - Riferimenti mancanti: restano nel record (`missing`) e l'import li segnala.
 
+### Reference Viewer
+
+Il grafo si vede nell'editor, come il Reference Viewer di Unreal (`crates/oxide_editor/src/references.rs` per l'indice, `panels/reference_viewer.rs` per il pannello):
+
+![Reference Viewer su un materiale: a sinistra chi lo usa, a destra le texture che usa](asset-pipeline/reference-viewer.png)
+
+- **Si apre** dal Content Browser (destro su un asset, *Show References*), dall'Outliner (destro su un'entità, *Show References*: i suoi asset), da *Edit → Show References* (Alt+Shift+R: l'asset scelto nel Content Browser, altrimenti l'entità selezionata) e da *Window → Reference Viewer*.
+- **Direzione**: il nodo scelto sta al centro; a sinistra chi lo usa, a destra quello che usa. Le frecce vanno sempre da chi usa a chi è usato. *Referencers* e *Dependencies* dicono quanti passi mostrare per lato; oltre 40 nodi per colonna gli altri si contano ("+N more").
+- **Nodi**: oltre agli asset ci sono le entità del livello aperto (chieste al gioco con `oxide.level.assets`: modelli, materiali, effetti e lo script di un `TarsiaScript`), il codice del gioco (i `.rs` che nominano l'asset fra virgolette, anche in `include_str!("../Content/…")`) e le impostazioni del progetto (il livello di partenza). *Level* e *Code* li nascondono. Fra gli asset contano anche i `use` degli script Tarsia.
+- **Mouse**: clic seleziona e illumina le frecce del nodo; doppio clic lo porta al centro (Indietro e Avanti nella barra); destro: *Show References*, *Open*, *Show in Content Browser*, *Select in Outliner*. Trascinare sposta la vista, la rotella la ingrandisce.
+- L'indice si calcola in background all'apertura, quando cambia il database e con il pulsante di aggiornamento.
+- **Control API** (versione 26): `references.show { path | entity, referencers?, dependencies?, level?, code? }` e `references.state` (nodi con colonna e riga, frecce, se sta ancora cercando).
+
 ## 7. Pacchetto del gioco distribuito (Fase 4)
 
 **Un archivio unico `<gioco>.oxpak` accanto all'eseguibile.** Archivi aggiuntivi solo per patch e DLC, montati in ordine: l'ultimo vince.

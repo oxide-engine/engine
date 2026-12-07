@@ -25,6 +25,7 @@ pub mod outliner;
 pub mod output_log;
 pub mod particles;
 pub mod profiler;
+pub mod reference_viewer;
 pub mod render_settings;
 pub mod viewport;
 
@@ -38,6 +39,7 @@ pub use landscape::LandscapePanel;
 pub use lights::LightsPanel;
 pub use particles::ParticlesPanel;
 pub use profiler::ProfilerPanel;
+pub use reference_viewer::ReferenceViewerPanel;
 pub use render_settings::RenderSettingsPanel;
 pub use outliner::OutlinerPanel;
 pub use output_log::{LogView, OutputLogPanel};
@@ -59,10 +61,11 @@ pub enum PanelKind {
     Animation,
     Landscape,
     ConsoleVariables,
+    ReferenceViewer,
 }
 
 impl PanelKind {
-    pub const ALL: [PanelKind; 14] = [
+    pub const ALL: [PanelKind; 15] = [
         Self::Viewport,
         Self::Outliner,
         Self::Details,
@@ -77,6 +80,7 @@ impl PanelKind {
         Self::Animation,
         Self::Landscape,
         Self::ConsoleVariables,
+        Self::ReferenceViewer,
     ];
 
     /// Nome nel layout salvato. Una volta scelto non si cambia.
@@ -96,6 +100,7 @@ impl PanelKind {
             Self::Animation => "oxide.animation",
             Self::Landscape => "oxide.landscape",
             Self::ConsoleVariables => "oxide.console_variables",
+            Self::ReferenceViewer => "oxide.reference_viewer",
         }
     }
 
@@ -115,6 +120,7 @@ impl PanelKind {
             Self::Animation => "Animation",
             Self::Landscape => "Landscape",
             Self::ConsoleVariables => "Console Variables",
+            Self::ReferenceViewer => "Reference Viewer",
         }
     }
 
@@ -135,6 +141,7 @@ impl PanelKind {
             Self::Animation => "animation",
             Self::Landscape => "terrain",
             Self::ConsoleVariables => "console-variables",
+            Self::ReferenceViewer => "references",
         }
     }
 
@@ -159,6 +166,7 @@ pub struct Panels {
     pub animation: Entity<AnimationPanel>,
     pub landscape: Entity<LandscapePanel>,
     pub console_variables: Entity<ConsoleVariablesPanel>,
+    pub reference_viewer: Entity<ReferenceViewerPanel>,
 }
 
 impl Global for Panels {}
@@ -180,6 +188,7 @@ impl Panels {
             animation: cx.new(AnimationPanel::new),
             landscape: cx.new(LandscapePanel::new),
             console_variables: cx.new(ConsoleVariablesPanel::new),
+            reference_viewer: cx.new(ReferenceViewerPanel::new),
         };
         cx.set_global(panels);
         cx.set_global(PanelBounds::default());
@@ -209,6 +218,7 @@ impl Panels {
             PanelKind::Animation => panel_handle(panels.animation.clone()),
             PanelKind::Landscape => panel_handle(panels.landscape.clone()),
             PanelKind::ConsoleVariables => panel_handle(panels.console_variables.clone()),
+            PanelKind::ReferenceViewer => panel_handle(panels.reference_viewer.clone()),
         }
     }
 
@@ -229,6 +239,7 @@ impl Panels {
             PanelKind::Animation => panels.animation.entity_id(),
             PanelKind::Landscape => panels.landscape.entity_id(),
             PanelKind::ConsoleVariables => panels.console_variables.entity_id(),
+            PanelKind::ReferenceViewer => panels.reference_viewer.entity_id(),
         };
         PanelId::from(entity_id)
     }
@@ -295,6 +306,10 @@ impl Panels {
             }
             PanelKind::ConsoleVariables => {
                 let panel = panels.console_variables.clone();
+                area.remove_panel(panel, window, cx)
+            }
+            PanelKind::ReferenceViewer => {
+                let panel = panels.reference_viewer.clone();
                 area.remove_panel(panel, window, cx)
             }
         }

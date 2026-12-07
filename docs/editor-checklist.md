@@ -91,6 +91,9 @@ Esito: ✅ funziona, 🔧 era rotto ed è corretto, ⚠️ funziona con un limit
 | Destro su un asset: Rename aggiorna chi lo usa (il codice del gioco no: lo dice un avviso) | ✅ nuovo | clic |
 | Destro su un asset: Duplicate; Delete con l'elenco di chi lo usa, nel Cestino con il file di accompagnamento | ✅ nuovo | clic |
 | Destro su un asset: Open, Show in Explorer, Create Material Instance | ➖ voci viste, non premute | screenshot |
+| Reference Viewer: asset, entità del livello, codice; colonne con la direzione, frecce, profondità, Level/Code (7 dicembre) | ✅ nuovo | API e screenshot |
+| Reference Viewer col mouse: destro su asset ed entità, doppio clic, trascinamento, rotella, Indietro/Avanti | ⚠️ scritto, non provato a mano | |
+| Outliner: lo script Tarsia di un'entità accanto al nome; il menu col destro senza le voci Add, con Show References | ✅ nuovo | API e screenshot |
 | Istanza di un materiale | 🔧 senza un materiale selezionato il pulsante sembrava non fare nulla | clic |
 | Anteprima di un'istanza riaperta | 🔧 mostrava l'asset di prima | screenshot |
 | Particelle del livello nelle anteprime degli asset | 🔧 non compaiono più | screenshot |
