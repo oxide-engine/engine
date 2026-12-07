@@ -14,6 +14,11 @@ pub mod methods {
     /// `{ "name", "save"?: bool }` → `CvarInfo`. Toglie i valori di runtime e
     /// della riga di comando; con `save` anche quello di `Saved/cvars.toml`.
     pub const RESET: &str = "oxide.cvar.reset";
+    /// `{}` → `{ "commands": [CommandInfo] }`: i comandi della console.
+    pub const COMMANDS: &str = "oxide.command.list";
+    /// `{ "line": string }` → `{ "text": string }`: esegue una riga della
+    /// console (un comando o una variabile). Un errore torna come errore BRP.
+    pub const RUN: &str = "oxide.command.run";
 }
 
 /// Argomento con cui si imposta una console variable all'avvio del gioco:
@@ -85,6 +90,23 @@ pub struct CvarList {
     pub cvars: Vec<CvarEntry>,
     #[serde(default)]
     pub text: String,
+}
+
+/// Un comando della console, come lo descrive `oxide.command.list`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommandInfo {
+    pub name: String,
+    /// Gli argomenti, per l'aiuto (`[file]`).
+    #[serde(default)]
+    pub usage: String,
+    #[serde(default)]
+    pub help: String,
+}
+
+/// La risposta di `oxide.command.list`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct CommandList {
+    pub commands: Vec<CommandInfo>,
 }
 
 #[cfg(test)]

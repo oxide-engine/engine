@@ -388,12 +388,17 @@ fn capture_result_method(In(_): In<Option<Value>>, profiler: Option<ResMut<Profi
 /// `oxide.profiler.overlay`.
 fn overlay_method(In(params): In<Option<Value>>, overlay: Option<ResMut<Overlay>>, profiler: Option<Res<Profiler>>) -> BrpResult {
     let request: SetOverlay = parse_params(params)?;
-    if request.mode != OverlayMode::Off && !profiler.is_some_and(|p| p.enabled) {
+    if needs_profiler(request.mode) && !profiler.is_some_and(|p| p.enabled) {
         return Err(internal_error("the profiler is off: start the game with --oxide-profiler"));
     }
     let mut overlay = overlay.ok_or_else(|| internal_error("the profiler is not available in this game"))?;
     overlay.mode = request.mode;
     Ok(Value::Null)
+}
+
+/// Le modalità che leggono i tempi del profiler (`Fps` basta il tempo del frame).
+pub fn needs_profiler(mode: OverlayMode) -> bool {
+    matches!(mode, OverlayMode::Unit | OverlayMode::Gpu)
 }
 
 /// L'overlay delle statistiche nel viewport.
@@ -402,12 +407,19 @@ pub struct Overlay {
     pub mode: OverlayMode,
     node: Option<Entity>,
     last_update: Option<Instant>,
+    /// Durata media del frame in secondi, per `stat fps`.
+    frame_secs: f32,
 }
 
 #[derive(Component)]
 struct OverlayText;
 
 fn update_overlay(world: &mut World) {
+    let delta = world.get_resource::<Time<Real>>().map_or(0.0, |time| time.delta_secs());
+    if delta > 0.0 {
+        let mut overlay = world.resource_mut::<Overlay>();
+        overlay.frame_secs = if overlay.frame_secs > 0.0 { overlay.frame_secs * 0.9 + delta * 0.1 } else { delta };
+    }
     let mode = world.resource::<Overlay>().mode;
     let node = world.resource::<Overlay>().node;
     // Una entità tolta da fuori (cambio di scena) si ricrea.
@@ -457,6 +469,11 @@ fn update_overlay(world: &mut World) {
 }
 
 fn overlay_text(world: &World, mode: OverlayMode) -> String {
+    if mode == OverlayMode::Fps {
+        let secs = world.resource::<Overlay>().frame_secs;
+        let fps = if secs > 0.0 { 1.0 / secs } else { 0.0 };
+        return format!("{fps:.0} FPS  {:.2} ms", secs * 1000.0);
+    }
     let Some(profiler) = world.get_resource::<Profiler>() else { return String::new() };
     let (main, render) = profiler.timings();
     let frame_ms = profiler.average_frame_ms().unwrap_or(0.0);
@@ -467,7 +484,7 @@ fn overlay_text(world: &World, mode: OverlayMode) -> String {
     let gpu = world.get_resource::<oxide_render::profiler::GpuTimings>().cloned().unwrap_or_default();
     let mut out = String::new();
     match mode {
-        OverlayMode::Off => {}
+        OverlayMode::Off | OverlayMode::Fps => {}
         OverlayMode::Unit => {
             out.push_str(&format!("Frame  {frame_ms:6.2} ms  ({fps:.0} FPS)\n"));
             out.push_str(&format!("Game   {game:6.2} ms\n"));

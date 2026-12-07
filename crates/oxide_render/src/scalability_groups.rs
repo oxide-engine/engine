@@ -95,6 +95,7 @@ pub const TABLE: &[(Group, &str, [&str; 4])] = &[
     (Group::Effects, "r.ssao.max_quality", ["Low", "Low", "High", "Ultra"]),
     (Group::Volumetrics, "r.clouds.max_steps", ["24", "48", "128", "256"]),
     (Group::Volumetrics, "r.clouds.shadows", ["0", "1", "1", "1"]),
+    (Group::Volumetrics, "r.clouds.max_distance", ["15000", "25000", "0", "0"]),
     (Group::Volumetrics, "r.height_fog.max_steps", ["12", "24", "64", "128"]),
     (Group::Gi, "r.patina.max_quality", ["Low", "Medium", "High", "Epic"]),
     (Group::Gi, "r.patina.trace_distance_scale", ["0.5", "0.75", "1", "1"]),

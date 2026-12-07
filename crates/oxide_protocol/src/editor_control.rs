@@ -70,7 +70,7 @@ use std::path::PathBuf;
 ///   sui filtri del Content Browser) e lo restituisce.
 /// - 24: console variables del gioco (`cvar.list`, `cvar.get`, `cvar.set`,
 ///   `cvar.reset`).
-pub const CONTROL_VERSION: u32 = 24;
+pub const CONTROL_VERSION: u32 = 25;
 
 /// Variabile d'ambiente con cui si fissa la porta del server di controllo.
 /// Senza, l'editor sceglie una porta libera.
@@ -253,6 +253,11 @@ pub mod methods {
     /// `{ "name", "save"?: bool }`: toglie i valori impostati in questa sessione
     /// (e con `save` quello di `Saved/cvars.toml`).
     pub const CVAR_RESET: &str = "cvar.reset";
+    /// `{ "line": string }`: esegue una riga della console del gioco (un
+    /// comando come `stat fps`, `screenshot`, `help`, o una variabile) e
+    /// restituisce `{ "text" }`. Non è `command.run`, che esegue i comandi
+    /// dell'editor.
+    pub const CONSOLE_RUN: &str = "console.run";
     /// Nessun parametro: lo stato dell'audio del gioco (`oxide_protocol::audio::AudioState`):
     /// backend, listener, bus con VU (picco e RMS in dBFS), emitter, voci.
     pub const AUDIO_STATE: &str = "audio.state";
@@ -329,7 +334,7 @@ pub mod methods {
     /// CSV (senza `path`, in `Saved/Profiling` del progetto). Risponde con il
     /// percorso, i frame e le medie.
     pub const PROFILER_CAPTURE: &str = "profiler.capture";
-    /// `{ "mode": "off" | "unit" | "gpu" }`: l'overlay delle statistiche nel
+    /// `{ "mode": "off" | "fps" | "unit" | "gpu" }`: l'overlay delle statistiche nel
     /// viewport (come `stat unit` / `stat gpu`).
     pub const PROFILER_OVERLAY: &str = "profiler.overlay";
     /// `{ "path": <content path> }` apre l'editor di un asset (una scena va nel
@@ -653,6 +658,7 @@ pub mod methods {
         (CVAR_GET, r#"{ "name": string }"#),
         (CVAR_SET, r#"{ "name": string, "value": string | number | bool, "save"?: bool }"#),
         (CVAR_RESET, r#"{ "name": string, "save"?: bool }"#),
+        (CONSOLE_RUN, r#"{ "line": string }"#),
         (AUDIO_STATE, "{}"),
         (AUDIO_SET_BUS, r#"{ "bus", "volume_db"?: dB, "muted"?: bool, "solo"?: bool, "pause_with_game"?: bool, "parent"?: <bus> }"#),
         (AUDIO_ADD_BUS, r#"{ "name", "parent"?: <bus> }"#),
@@ -719,7 +725,7 @@ pub mod methods {
         (PROFILER_SNAPSHOT, "{}"),
         (PROFILER_HISTORY, r#"{ "since"?: <frame> }"#),
         (PROFILER_CAPTURE, r#"{ "frames": N, "path"?: <file .csv> }"#),
-        (PROFILER_OVERLAY, r#"{ "mode": "off" | "unit" | "gpu" }"#),
+        (PROFILER_OVERLAY, r#"{ "mode": "off" | "fps" | "unit" | "gpu" }"#),
         (DOCUMENT_OPEN, r#"{ "path": <content path>, "force"?: bool } | { "panel": <panel name> }"#),
         (DOCUMENT_CLOSE, r#"{ "id": <document id> } | { "path": <content path> } | { "panel": <panel name> }, "save"?: bool, "discard"?: bool"#),
         (DOCUMENT_FOCUS, r#"{ "id": <document id, 0 = scene> } | { "path" } | { "panel" }"#),
