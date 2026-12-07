@@ -58,6 +58,7 @@ actions!(
         AddSpotLight,
         AddCamera,
         AddRenderSettings,
+        AddSky,
         AddFogVolume,
         AddReflectionProbe,
         AddDecal,
@@ -136,6 +137,7 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("add.spot_light", "Add Spot Light", "Add", None, AddSpotLight),
     command!("add.camera", "Add Camera", "Add", None, AddCamera),
     command!("add.render_settings", "Add Render Settings", "Add", None, AddRenderSettings),
+    command!("add.sky", "Add Sky", "Add", None, AddSky),
     command!("add.fog_volume", "Add Fog Volume", "Add", None, AddFogVolume),
     command!("add.reflection_probe", "Add Reflection Probe", "Add", None, AddReflectionProbe),
     command!("add.decal", "Add Decal", "Add", None, AddDecal),
@@ -406,6 +408,7 @@ fn register_add(kind: EntityKind, cx: &mut App) {
         EntityKind::AudioEmitter => cx.on_action(move |_: &AddAudioEmitter, cx| create(cx)),
         EntityKind::ParticleEffect => cx.on_action(move |_: &AddParticleEffect, cx| create(cx)),
         EntityKind::Terrain => cx.on_action(move |_: &AddTerrain, cx| create(cx)),
+        EntityKind::Sky => cx.on_action(move |_: &AddSky, cx| create(cx)),
         EntityKind::UiRoot => cx.on_action(move |_: &AddUiRoot, cx| create(cx)),
     };
 }

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>sky</title>
+  <g fill="#ffffff">
+    <circle cx="24" cy="22" r="9"/>
+    <rect x="22.5" y="4" width="3" height="7" rx="1.5"/>
+    <rect x="4" y="20.5" width="7" height="3" rx="1.5"/>
+    <rect x="9.5" y="6.5" width="3" height="7" rx="1.5" transform="rotate(-45 11 10)"/>
+    <rect x="35.5" y="6.5" width="3" height="7" rx="1.5" transform="rotate(45 37 10)"/>
+    <rect x="9.5" y="30.5" width="3" height="7" rx="1.5" transform="rotate(45 11 34)"/>
+    <path d="M22 54 C15.4 54 12 49.8 12 45 C12 40.4 15.5 36.8 20 36.5 C21.6 30.8 26.8 27 33 27 C39.6 27 45 31.6 46.2 37.8 C47 37.6 47.7 37.5 48.5 37.5 C53.7 37.5 58 41.3 58 45.8 C58 50.4 53.9 54 48.8 54 Z"/>
+  </g>
+</svg>

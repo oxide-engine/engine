@@ -737,6 +737,11 @@ fn hint(path: &str) -> Hint {
         "fov" => Hint::Radians(Some((1., 179.))),
         "metallic" | "perceptual_roughness" | "roughness" | "reflectance" | "opacity" | "alpha" | "specular_transmission" | "diffuse_transmission" | "clearcoat"
         | "clearcoat_perceptual_roughness" | "anisotropy_strength" => Hint::Range((0., 1.)),
+        // Il cielo del livello (Sky).
+        "time_of_day" => Hint::Range((0., 24.)),
+        "latitude" => Hint::Range((-90., 90.)),
+        "day_of_year" => Hint::Range((1., 365.)),
+        "north" => Hint::Range((0., 360.)),
         _ => Hint::None,
     }
 }
