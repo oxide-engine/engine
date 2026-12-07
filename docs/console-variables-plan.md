@@ -1,6 +1,6 @@
 # Console variables: piano
 
-Stato: fasi 1–5 fatte (2026-12-07); uso e API in
+Stato: piano concluso, fasi 1–6 fatte (2026-12-07); uso e API in
 [console-variables.md](console-variables.md).
 
 ## Cosa sono e cosa non sono
@@ -144,8 +144,11 @@ test di `initialize`.
    `r.patina.radiance_cache`, `lighting_data_format`,
    `cached_lighting_pre_exposure_ev`, `hardware_ray_tracing` (non sono livelli
    di qualità). Nel pannello, gruppo Scalability in cima.
-6. **Comandi** (`stat fps`, `screenshot`, `recompile_shaders`): stessa
-   console, registro separato.
+6. **Comandi**: registro separato in `oxide_cvar` (`add_console_command`,
+   `register_command`, `run_console_line`), stessa riga di console con
+   completamento misto e `help`; nel gioco `stat fps|unit|gpu|none`,
+   `screenshot`, `cvars`, `quit`; BRP `oxide.command.run`/`list`, control API
+   `console.run`. `recompile_shaders` resta da fare quando servirà.
 
 ## Nomi
 
@@ -182,4 +185,4 @@ per l'aspetto della scena.
 - **Variabili `DEV` nel gioco pacchettizzato**: rifiutate nelle build
   Shipping, permesse nelle Development. Nessuna opzione di avvio.
 - **Comandi** (`stat fps`, `recompile_shaders`, `screenshot`): stessa console,
-  registro separato; è la fase 6.
+  registro separato; fatto nella fase 6.

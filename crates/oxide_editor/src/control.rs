@@ -714,6 +714,19 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
             let brp = if method == methods::CVAR_LIST { oxide_protocol::cvar::methods::LIST } else { oxide_protocol::cvar::methods::GET };
             Ok(Step::Offload { work: Box::new(move || client.call(brp, Some(params))), after: None })
         }
+        methods::CONSOLE_RUN => {
+            let client = client(cx)?;
+            if params.get("line").and_then(Value::as_str).is_none_or(|line| line.trim().is_empty()) {
+                anyhow::bail!("`line`: the console line to run, for example \"stat fps\"");
+            }
+            Ok(Step::Offload {
+                work: Box::new(move || client.call(oxide_protocol::cvar::methods::RUN, Some(params))),
+                // Un comando può aver cambiato delle variabili.
+                after: Some(Box::new(|_: &Value, cx: &mut App| {
+                    crate::cvars::CvarState::global(cx).update(cx, |state, cx| state.refresh(true, cx));
+                })),
+            })
+        }
         methods::CVAR_SET | methods::CVAR_RESET => {
             let client = client(cx)?;
             let setting = method == methods::CVAR_SET;

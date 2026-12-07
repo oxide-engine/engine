@@ -32,8 +32,8 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
             forward(profiler_protocol::methods::HISTORY, Some(json!({ "since": since })), cx)
         }
         methods::PROFILER_OVERLAY => (|| {
-            let key = params.get("mode").and_then(Value::as_str).context("`mode`: off, unit or gpu")?;
-            let mode = OverlayMode::parse(key).with_context(|| format!("unknown mode {key:?}: off, unit or gpu"))?;
+            let key = params.get("mode").and_then(Value::as_str).context("`mode`: off, fps, unit or gpu")?;
+            let mode = OverlayMode::parse(key).with_context(|| format!("unknown mode {key:?}: off, fps, unit or gpu"))?;
             let client = client(cx)?;
             Ok(Step::Offload {
                 work: Box::new(move || {

@@ -8,6 +8,7 @@
 //! ```
 
 pub mod assets;
+pub mod console_commands;
 pub mod cvars;
 pub mod diagnostics;
 pub mod editing;
@@ -87,6 +88,7 @@ impl PluginGroup for OxidePlugins {
         let remote = used_assets::register(recover::register(play::register(instances::register(editing::register(scene::register(OxideRemotePlugin::new(launch)))))));
         let remote = profiler::register(remote);
         let remote = cvars::register(remote);
+        let remote = console_commands::register(remote);
         #[cfg(feature = "physics")]
         let remote = oxide_physics::register_methods(remote);
         #[cfg(feature = "gameplay")]
@@ -128,7 +130,8 @@ impl PluginGroup for OxidePlugins {
             .add(diagnostics::DebugPanicPlugin)
             .add(HotRestartPlugin)
             .add(scene::StartLevelPlugin { hosted })
-            .add(profiler::ProfilerPlugin { hosted });
+            .add(profiler::ProfilerPlugin { hosted })
+            .add(console_commands::ConsoleCommandsPlugin { hosted });
         #[cfg(feature = "physics")]
         let plugins = plugins
             .set(bevy::app::TaskPoolPlugin { task_pool_options: oxide_physics::task_pool_options() })

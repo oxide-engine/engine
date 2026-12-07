@@ -252,3 +252,39 @@ fn systems_initialize_without_conflicts() {
     IntoSystem::into_system(registry::finish_startup).initialize(&mut world);
     IntoSystem::into_system(registry::apply_gameplay_cvars).initialize(&mut world);
 }
+
+#[test]
+fn commands_run_with_their_arguments() {
+    let mut app = app();
+    app.add_console_command("echo", "<text>", "Repeats the text.", |_, args| Ok(args.join(" ")))
+        .add_console_command("fail", "", "Always fails.", |_, _| Err("it failed".into()));
+    let world = app.world_mut();
+    assert_eq!(run_console_line(world, "ECHO a  \"b c\"").unwrap(), "a b c");
+    assert_eq!(run_console_line(world, "fail"), Err(CommandError::Failed("it failed".into())));
+    assert!(list_commands(world).iter().any(|info| info.name == "echo"));
+    let help = run_console_line(world, "help").unwrap();
+    assert!(help.contains("echo <text>") && help.contains("Repeats the text."), "{help}");
+    assert_eq!(run_console_line(world, "help echo").unwrap(), "echo <text>: Repeats the text.");
+}
+
+#[test]
+fn the_console_line_also_reads_and_sets_variables() {
+    let mut app = app();
+    let world = app.world_mut();
+    assert_eq!(run_console_line(world, "t.enabled 0").unwrap(), "t.enabled = 0");
+    assert_eq!(run_console_line(world, "t.enabled").unwrap(), "t.enabled = 0 (runtime)");
+    assert!(run_console_line(world, "t.scale ?").unwrap().starts_with("t.scale: Scales every distance."));
+    assert!(run_console_line(world, "help t.scale").unwrap().contains("Default: 1"));
+    let err = run_console_line(world, "nonesiste 1").unwrap_err();
+    assert_eq!(err.to_string(), "Unknown command or variable: nonesiste");
+    let err = run_console_line(world, "scale").unwrap_err();
+    assert!(err.to_string().contains("t.scale"), "{err}");
+    assert_eq!(run_console_line(world, "   "), Err(CommandError::Empty));
+}
+
+#[test]
+fn lines_split_on_spaces_outside_quotes() {
+    assert_eq!(split_line(r#"screenshot "my shot.png"  now"#), vec!["screenshot", "my shot.png", "now"]);
+    assert_eq!(split_line(r#"a """#), vec!["a", ""]);
+    assert!(split_line("   ").is_empty());
+}

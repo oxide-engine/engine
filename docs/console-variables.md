@@ -6,11 +6,12 @@ comando, console e control API. I dati della scena (`RenderSettings`, i
 `system` di Tarsia) non sono console variables. Il piano e le fasi sono in
 [console-variables-plan.md](console-variables-plan.md).
 
-Stato: **fase 5**. Il gioco ha il registro, legge file e riga di comando, e
+Stato: **fase 6, piano concluso**. Il gioco ha il registro, legge file e riga di comando, e
 risponde via BRP e control API. Registra la scalabilità del rendering (`r.*`),
 la GI di Patina (`r.patina.*`) e Tarsia (`tarsia.*`). Nell'editor ci sono la
 riga di console in fondo all'Output Log e il pannello Console Variables; i
-livelli di qualità `sg.*` impostano insieme le `r.*`.
+livelli di qualità `sg.*` impostano insieme le `r.*`; la stessa console esegue
+i comandi (`stat fps`, `screenshot`, `help`).
 
 ## Elenco
 
@@ -23,6 +24,7 @@ qualità della vista dell'editor vale sempre il più basso.
 |---|---|---|
 | `r.clouds.max_steps` | 256 | passi delle nuvole volumetriche (8–256) |
 | `r.clouds.shadows` | 1 | ombre delle nuvole a terra; 0 non fa girare il pass |
+| `r.clouds.max_distance` | 0 | distanza massima delle nuvole in metri, 0 senza limite (con pochi passi evita le bande all'orizzonte) |
 | `r.height_fog.max_steps` | 128 | passi della nebbia d'altezza (4–128) |
 | `r.ssr.enabled` | 1 | 0 spegne i riflessi in screen space su tutte le camere |
 | `r.contact_shadows.enabled` | 1 | 0 spegne le contact shadows |
@@ -73,6 +75,7 @@ cambia niente (lo verifica un test, variabile per variabile).
 | `r.ssao.max_quality` | Low | Low | High | Ultra |
 | `r.clouds.max_steps` | 24 | 48 | 128 | 256 |
 | `r.clouds.shadows` | 0 | 1 | 1 | 1 |
+| `r.clouds.max_distance` | 15000 | 25000 | 0 | 0 |
 | `r.height_fog.max_steps` | 12 | 24 | 64 | 128 |
 | `r.patina.max_quality` | Low | Medium | High | Epic |
 | `r.patina.trace_distance_scale` | 0.5 | 0.75 | 1 | 1 |
@@ -112,10 +115,14 @@ riaccenderle.
 - `r.clouds.max_steps` stampa valore e da dove viene;
 - `r.clouds.max_steps 32` lo imposta per la sessione;
 - `r.clouds.max_steps ?` stampa l'aiuto (tipo, limiti, valore di default);
-- mentre si scrive, un menu propone i nomi con valore e aiuto breve: frecce
+- un comando (`stat fps`, `screenshot`, `help`) lo esegue il gioco: vedi
+  [Comandi](#comandi);
+- mentre si scrive, un menu propone comandi e variabili insieme, segnati
+  Command o Variable, con il valore (o gli argomenti) e l'aiuto breve: frecce
   su e giù per scegliere, Tab per completare, Esc per chiuderlo;
 - senza menu aperto, le frecce scorrono la cronologia dei comandi;
-- gli errori sono in rosso e scritti come frasi (`Unknown variable: r.foo`).
+- gli errori sono in rosso e scritti come frasi
+  (`Unknown command or variable: r.foo`).
 
 **Pannello Console Variables** (Window > Console Variables):
 
@@ -292,3 +299,63 @@ Il registro non sa dove sta il valore: ogni variabile ha un `CvarAccess`
 loro implementazione; un altro registro (per esempio quello di Tarsia, i cui
 tipi non hanno `TypeId`) può registrare le sue variabili con
 `register_cvar(world, CvarDesc { name, help, kind, flags, range }, Box::new(access))`.
+
+## Comandi
+
+I comandi sono azioni, non valori: stanno in un registro a parte
+(`CommandRegistry` in `oxide_cvar`) ma si scrivono nella stessa riga di
+console. Il gioco esegue la riga intera con `run_console_line`: un comando,
+`help`, oppure una variabile (`nome`, `nome valore`, `nome ?`).
+
+| Comando | Cosa fa |
+|---|---|
+| `help` | elenca i comandi |
+| `help <nome>` | l'aiuto di un comando o di una variabile |
+| `stat fps` | FPS e tempo del frame in alto a destra nel gioco |
+| `stat unit` | frame, CPU del gioco, CPU del render e GPU (se la GPU ha le timestamp query) |
+| `stat gpu` | le passate GPU più costose |
+| `stat none` | toglie le statistiche |
+| `screenshot [file]` | salva un'immagine del gioco in `Saved/Screenshots` del progetto (senza nome: `screenshot-AAAA-MM-GG-hhmmss.png`, ora UTC) |
+| `cvars [prefisso]` | elenco testuale delle variabili |
+| `quit` | chiude il gioco avviato da solo; nell'editor risponde che serve fermare Play o chiudere l'editor |
+
+`stat unit` e `stat gpu` leggono il profiler: nell'editor è sempre acceso, un
+gioco avviato da solo lo accende con `--oxide-profiler`. `stat fps` non ne ha
+bisogno. Un gioco pacchettizzato salva gli screenshot nella sua cartella dei
+dati utente (`%LOCALAPPDATA%\<titolo>\Saved\Screenshots`).
+
+Dall'editor la riga arriva al gioco con il metodo BRP `oxide.command.run`
+(`{ "line" }` → `{ "text" }`); `oxide.command.list` dà i comandi per il
+completamento. Dalla control API, e quindi dalla CLI:
+
+```powershell
+oxide editor console.run "line=stat fps"
+oxide editor console.run "line=screenshot prova"
+oxide editor console.run line=help
+```
+
+È `console.run` e non `command.run`: quello esegue i comandi dell'editor (la
+command palette).
+
+### Registrare un comando
+
+```rust
+use oxide_cvar::CommandAppExt;
+
+app.add_console_command("spawn_wave", "<count>", "Spawns a wave of enemies.", |world, args| {
+    let count: u32 = args.first().and_then(|a| a.parse().ok()).ok_or("Give the number of enemies")?;
+    // ... usa il World ...
+    Ok(format!("Spawned {count} enemies"))
+});
+```
+
+- il nome è minuscolo, senza spazi; gli argomenti arrivano già divisi (le
+  virgolette tengono insieme gli spazi: `screenshot "la mia foto"`);
+- `usage` descrive gli argomenti per `help`, `help` è una frase in inglese;
+- il testo restituito va nell'Output Log, un `Err` diventa una riga rossa;
+- lo stesso nome registrato due volte: vince l'ultimo, con un avviso.
+
+Senza `App` (per esempio dal registro di Tarsia, che Antigravity potrà
+collegare): `oxide_cvar::register_command(world, name, usage, help, |world,
+args| ...)`. `list_commands(world)` e `run_console_line(world, line)`
+completano l'API.

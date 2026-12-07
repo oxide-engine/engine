@@ -96,7 +96,7 @@ pub(crate) fn load_startup_values(world: &mut World, project: Option<&Project>, 
 /// La radice del progetto: `--oxide-project`, `OXIDE_PROJECT` (l'editor lo
 /// imposta) o la cartella corrente. Il gioco distribuito (archivio `.oxpak`)
 /// non ha un progetto.
-fn project_root(args: &[String]) -> Option<PathBuf> {
+pub(crate) fn project_root(args: &[String]) -> Option<PathBuf> {
     let arg = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).map(PathBuf::from);
     if arg(PACK_ARG).is_some() {
         return None;
