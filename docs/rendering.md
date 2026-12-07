@@ -40,6 +40,15 @@ Note:
 - Tutto funziona con il percorso deferred, Facet e Patina.
 - Gli effetti di lente e di schermo (`settings/post.rs`) sono spenti di default e le scene salvate prima li caricano spenti. I riflessi in screen space vogliono il G-buffer: sulle camere forward non si accendono (aggiungerli farebbe passare la camera al prepass deferred). Le contact shadows valgono solo per le luci che le chiedono (`contact_shadows_enabled`, nel pannello Lights).
 - La vista dell'editor in Unlit e Wireframe spegne nebbie ed effetti di lente; con qualità degli effetti più bassa riduce i passi di height fog, SSR e motion blur, e in Low spegne SSR e contact shadows.
+- **Scalabilità del gioco** (console variables `r.*`, `crates/oxide_render/src/scalability.rs`): limiti che valgono per tutte le camere e non cambiano mai l'aspetto scelto nella scena, solo il tetto del costo. A default non tolgono niente. Con i limiti della vista dell'editor vale sempre il più basso. Elenco e uso in [console-variables.md](console-variables.md).
+  - Nuvole: `r.clouds.max_steps` (passi), `r.clouds.shadows` (0 = niente ombre a terra, il pass non gira).
+  - Nebbia d'altezza: `r.height_fog.max_steps`.
+  - Riflessi in screen space: `r.ssr.enabled`.
+  - Contact shadows: `r.contact_shadows.enabled`.
+  - Motion blur: `r.motion_blur.max_samples` (0 lo spegne).
+  - SSAO: `r.ssao.max_quality` (`Low`, `Medium`, `High`, `Ultra`).
+  - Ombre: `r.shadows.directional_map_size`, `r.shadows.point_map_size` (potenze di due; fanno da base anche ai livelli Medium e Low della vista dell'editor).
+  - GI: `r.patina.*`.
 
 ### Cielo fisico
 

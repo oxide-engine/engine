@@ -8139,6 +8139,7 @@ dependencies = [
  "ktx2",
  "meshopt",
  "naga",
+ "oxide_cvar",
  "oxide_protocol",
  "rayon",
  "ron",
