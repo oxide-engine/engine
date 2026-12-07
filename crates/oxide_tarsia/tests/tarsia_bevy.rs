@@ -5,7 +5,8 @@ use std::time::Duration;
 use bevy::prelude::*;
 use oxide_cvar::{CvarAppExt, CvarFlags, CvarHelp, CvarSource, cvar_info, set_cvar};
 use oxide_tarsia::bevy_runtime::{
-    TarsiaCollider, TarsiaFieldOverride, TarsiaPlugin, TarsiaRuntime, TarsiaScript,
+    TarsiaCollider, TarsiaFieldOverride, TarsiaPlugin, TarsiaRegistry, TarsiaRuntime, TarsiaScript,
+    register_tarsia_cvars,
 };
 use oxide_tarsia::vm::Value;
 
@@ -439,5 +440,146 @@ component Walker requires NavAgent {
             .any(|(k, v)| k == "move_speed" && *v == Value::Float(4.0)));
     }
 }
+
+#[test]
+fn bevy_at_cvar_registers_reads_writes_system_fields() {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, TarsiaPlugin));
+    app.insert_resource(Time::<Fixed>::from_duration(Duration::from_secs_f32(0.1)));
+
+    let src = r#"
+system WaveDirector {
+    /// Tempo di attesa tra le ondate.
+    @cvar("game.waves.rest_time") @unit("s") @range(1.0..60.0)
+    rest_time: float = 8.0
+
+    @cvar("game.waves.active")
+    active: bool = true
+
+    initial state Wait {
+        wait forever
+    }
+}
+"#;
+    app.world_mut()
+        .resource_mut::<TarsiaRuntime>()
+        .reload_source("scripts/director.ox", src)
+        .unwrap();
+    register_tarsia_cvars(app.world_mut());
+
+    // Metadati `@cvar`, `@unit` e `@range` popolati in TarsiaRegistry
+    {
+        let rt = app.world().resource::<TarsiaRuntime>();
+        let sys_schema = rt.registry.systems.get("WaveDirector").unwrap();
+        let rest_field = sys_schema.fields.iter().find(|f| f.name == "rest_time").unwrap();
+        assert_eq!(rest_field.unit.as_deref(), Some("s"));
+        assert_eq!(rest_field.range, Some((1.0, 60.0)));
+        assert_eq!(rest_field.cvar.as_deref(), Some("game.waves.rest_time"));
+    }
+
+    assert_eq!(
+        cvar_info(app.world(), "game.waves.rest_time")
+            .unwrap()
+            .value
+            .as_deref(),
+        Some("8")
+    );
+    assert_eq!(
+        cvar_info(app.world(), "game.waves.active")
+            .unwrap()
+            .value
+            .as_deref(),
+        Some("1")
+    );
+
+    // Modifica tramite `oxide_cvar` -> applicata sul `FixedFirst` / tick fisso su `system_instances`
+    set_cvar(
+        app.world_mut(),
+        "game.waves.rest_time",
+        "12.5",
+        CvarSource::Runtime,
+    )
+    .unwrap();
+    app.world_mut().run_schedule(FixedFirst);
+    app.world_mut().run_schedule(FixedUpdate);
+
+    let rt = app.world().resource::<TarsiaRuntime>();
+    assert_eq!(
+        rt.system_instances["WaveDirector"].fields["rest_time"],
+        Value::Float(12.5)
+    );
+    assert_eq!(
+        cvar_info(app.world(), "game.waves.rest_time")
+            .unwrap()
+            .value
+            .as_deref(),
+        Some("12.5")
+    );
+}
+
+#[test]
+fn bevy_system_director_runs_states_tick_spawns_and_rewinds() {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, TarsiaPlugin));
+    app.insert_resource(Time::<Fixed>::from_duration(Duration::from_secs_f32(0.25)));
+
+    let src = r#"
+component Marker {
+    score: int = 0
+}
+
+system Director {
+    ticks: int = 0
+    spawned: int = 0
+
+    initial state Intro {
+        spawn Marker { Transform.position: vec3(3.0, 0.0, 0.0), score: 7 }
+        spawned += 1
+        wait tick
+        become Active
+    }
+
+    state Active {
+        wait forever
+    }
+
+    on tick(dt) {
+        ticks += 1
+    }
+}
+"#;
+    app.world_mut()
+        .resource_mut::<TarsiaRuntime>()
+        .reload_source("scripts/director.ox", src)
+        .unwrap();
+
+    // Tick 1: Intro -> spawna Marker a x=3.0 + handler tick porta ticks=1
+    app.world_mut().run_schedule(FixedUpdate);
+    // Tick 2: transition Active + ticks=2; Marker esiste con override `score=7`
+    app.world_mut().run_schedule(FixedUpdate);
+    // Tick 3: ticks=3
+    app.world_mut().run_schedule(FixedUpdate);
+
+    {
+        let rt = app.world().resource::<TarsiaRuntime>();
+        let sys = &rt.system_instances["Director"];
+        assert_eq!(sys.fields["spawned"], Value::Int(1));
+        assert_eq!(sys.fields["ticks"], Value::Int(3));
+        assert_eq!(rt.instances.len(), 1);
+        let (_, marker_inst) = rt.instances.iter().next().unwrap();
+        assert_eq!(marker_inst.fields["score"], Value::Int(7));
+    }
+
+    // Check TarsiaRegistry sync
+    assert!(app.world().resource::<TarsiaRegistry>().systems.contains_key("Director"));
+
+    // Time-travel indietro di 2 tick -> `ticks` del system torna a 1
+    {
+        let mut rt = app.world_mut().resource_mut::<TarsiaRuntime>();
+        assert!(rt.rewind(2));
+        assert_eq!(rt.system_instances["Director"].fields["ticks"], Value::Int(1));
+    }
+}
+
 
 

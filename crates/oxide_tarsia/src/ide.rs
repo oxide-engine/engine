@@ -200,6 +200,13 @@ impl<'a> IdeAnalysis<'a> {
                 documentation: Some("Mostra l'unità di misura accanto al campo nell'Inspector.".into()),
                 insert_text: "unit(\"m\")".into(),
             });
+            out.push(CompletionItem {
+                label: "cvar".into(),
+                kind: CompletionKind::Attribute,
+                detail: "@cvar(\"game.key\")".into(),
+                documentation: Some("Espone il campo come console variable in `oxide_cvar` (console, CLI `--set`, `[cvars]`).".into()),
+                insert_text: "cvar(\"game.\")".into(),
+            });
             return out;
         }
 

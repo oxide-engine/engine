@@ -46,7 +46,7 @@ impl Default for ImportOptions {
 }
 
 impl ImportOptions {
-    /// Le opzioni scritte in `oxide.toml` (`[import] quality`).
+    /// Le opzioni scritte nel file di progetto (`[import] quality`).
     pub fn for_project(project: &Project) -> anyhow::Result<Self> {
         let quality = match project.config.import.quality.as_deref() {
             Some(name) => parse_quality(name)?,
@@ -305,7 +305,6 @@ pub fn import(
                 | AssetKind::Locale
                 | AssetKind::Font
                 | AssetKind::AnimGraph
-                | AssetKind::Script
                 | AssetKind::Terrain
         )
     }) {
@@ -322,6 +321,9 @@ pub fn import(
             manifest.entries.insert(path, ManifestEntry { source: record.guid, blob, size: bytes.len() as u64 });
         }
     }
+
+    // 5. Script Tarsia (`.ox`) -> bytecode `.oxbc` senza includere sorgenti nel pacchetto.
+    compile_tarsia_scripts(&content, &imported, db, options.force, &mut manifest)?;
 
     report.output_bytes = manifest.entries.values().map(|e| e.size).sum();
     manifest.write(&imported.join(MANIFEST_FILE))?;
@@ -631,6 +633,72 @@ pub fn summarize(db: &AssetDatabase) -> BTreeMap<AssetKind, (usize, u64)> {
         entry.1 += record.size;
     }
     out
+}
+
+pub const TARSIA_BYTECODE_ASSET: &str = "tarsia.oxbc";
+
+fn compile_tarsia_scripts(
+    content: &Path,
+    imported: &Path,
+    db: &AssetDatabase,
+    force: bool,
+    manifest: &mut Manifest,
+) -> anyhow::Result<()> {
+    let mut scripts: Vec<&AssetRecord> = db
+        .assets
+        .values()
+        .filter(|r| r.kind == AssetKind::Script)
+        .collect();
+    if scripts.is_empty() {
+        return Ok(());
+    }
+    scripts.sort_by(|a, b| a.path.cmp(&b.path));
+
+    let mut proj = oxide_tarsia::project::TarsiaProject::new();
+    let mut hasher = blake3::Hasher::new();
+    for record in &scripts {
+        let abs = content.join(&record.path);
+        let src = std::fs::read_to_string(&abs)
+            .with_context(|| format!("reading Tarsia script {}", abs.display()))?;
+        hasher.update(record.path.as_bytes());
+        hasher.update(src.as_bytes());
+        proj.add_or_update(&record.path, src);
+    }
+
+    let hash = hasher.finalize().to_hex()[..32].to_string();
+    let blob = format!("{hash}.oxbc");
+    let out = imported.join(&blob);
+    let size = if force || !out.is_file() {
+        let schema = oxide_tarsia::types::WorldSchema::with_oxide_builtins();
+        let build = proj.check_and_compile(&schema);
+        let errors: Vec<String> = build
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == oxide_tarsia::diagnostic::Severity::Error)
+            .map(|d| format!("[{}] {}", d.code, d.message))
+            .collect();
+        if !errors.is_empty() {
+            bail!("Tarsia script compilation failed:\n  {}", errors.join("\n  "));
+        }
+        let bytes = build
+            .bytecode
+            .to_oxbc_bytes()
+            .map_err(|e| anyhow::anyhow!("Tarsia bytecode encoding failed: {e}"))?;
+        write_atomic(&out, &bytes)?;
+        bytes.len() as u64
+    } else {
+        std::fs::metadata(&out)?.len()
+    };
+
+    manifest.entries.insert(
+        TARSIA_BYTECODE_ASSET.to_string(),
+        ManifestEntry {
+            source: scripts[0].guid,
+            blob,
+            size,
+        },
+    );
+    Ok(())
 }
 
 #[cfg(test)]

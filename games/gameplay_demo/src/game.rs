@@ -10,9 +10,9 @@
 //! - raccogliere tutte le monete fa vincere ([`GameFlow::End`]);
 //! - farsi prendere costa una vita ([`GameFlow::PlayerDied`]); dopo un attimo
 //!   si rinasce sul [`PlayerStart`], invulnerabili per qualche secondo;
-//! - le guardie rosse sono guidate dalla macchina a stati `guard`
-//!   (`Content/ai/guard.fsm.ron`) e si muovono con regole semplici; il
-//!   cacciatore viola usa navmesh e behavior tree (`hunter.rs`).
+//! - le guardie rosse sono guidate dallo script Tarsia `Content/ai/guard.ox`
+//!   e si muovono con regole semplici; il cacciatore viola usa navmesh e
+//!   Tarsia (`Content/ai/hunter.ox`).
 //!
 //! Tutto lo stato sta in componenti e risorse `Reflect`: compare
 //! nell'inspector, finisce nei salvataggi e sopravvive all'hot-restart.
@@ -21,12 +21,24 @@
 use bevy::prelude::*;
 use oxide_runtime::gameplay::prelude::*;
 use oxide_runtime::physics::{CharacterController, CharacterInput, CharacterState, Collider, Velocity};
+use oxide_runtime::tarsia_lang::bevy_runtime::{TarsiaPlugin, TarsiaRuntime, TarsiaScript};
+use oxide_runtime::tarsia_lang::vm::Value;
 
 /// Metà del lato dell'arena quadrata, in metri.
 pub const ARENA_HALF: f32 = 10.0;
 
-/// La macchina a stati delle guardie, scritta in RON.
-pub const GUARD_FSM: &str = include_str!("../Content/ai/guard.fsm.ron");
+/// Sorgente Tarsia della macchina a stati delle guardie.
+pub const GUARD_OX: &str = include_str!("../Content/ai/guard.ox");
+pub const GUARD_SCRIPT_PATH: &str = "ai/guard.ox";
+
+/// Componente `TarsiaScript` configurato per la guardia.
+pub fn guard_script() -> TarsiaScript {
+    TarsiaScript {
+        script: GUARD_SCRIPT_PATH.into(),
+        component: "Guard".into(),
+        ..default()
+    }
+}
 
 /// Il personaggio controllato dal giocatore.
 #[derive(Component, Reflect, Debug, Clone)]
@@ -156,6 +168,7 @@ pub struct PlayerIntent {
 pub fn player_bundle(player: Player) -> impl Bundle {
     let radius = player.radius - 0.1;
     (
+        Name::new("Player"),
         Transform::from_translation(PLAYER_SPAWN),
         CharacterController::default(),
         Collider::Capsule { radius, height: 1.0 },
@@ -181,7 +194,9 @@ pub struct GameRulesPlugin;
 
 impl Plugin for GameRulesPlugin {
     fn build(&self, app: &mut App) {
-        let guard = StateMachineDef::from_ron(GUARD_FSM).expect("guard.fsm.ron valido");
+        if !app.is_plugin_added::<TarsiaPlugin>() {
+            app.add_plugins(TarsiaPlugin);
+        }
         app.init_resource::<Score>()
             .init_resource::<PlayerIntent>()
             .insert_resource(GameMode {
@@ -193,7 +208,7 @@ impl Plugin for GameRulesPlugin {
                 respawn_delay_secs: 1.0,
                 start_in_menu: true,
             })
-            .add_state_machine(guard)
+            .add_systems(Startup, load_guard_script)
             .configure_sets(Update, (GameSet::Input, GameSet::Simulate, GameSet::Present).chain())
             .configure_sets(Update, GameplaySystems.in_set(GameSet::Simulate))
             .add_systems(
@@ -206,6 +221,14 @@ impl Plugin for GameRulesPlugin {
             .add_systems(Update, (count_coins, spin).in_set(GameSet::Present))
             .add_observer(reset_level)
             .add_plugins(crate::combat::plugin);
+    }
+}
+
+fn load_guard_script(mut runtime: ResMut<TarsiaRuntime>) {
+    if !runtime.units.contains_key("Guard") {
+        if let Err(errs) = runtime.reload_source(GUARD_SCRIPT_PATH, GUARD_OX) {
+            error!("Errore compilazione {GUARD_SCRIPT_PATH}: {}", errs.join("; "));
+        }
     }
 }
 
@@ -234,34 +257,50 @@ fn move_player(
     }
 }
 
-/// Scrive nel blackboard delle guardie i fatti che la macchina a stati legge.
+/// Aggiorna i campi di percezione delle guardie dentro `TarsiaRuntime`.
 fn sense_for_guards(
+    mut runtime: ResMut<TarsiaRuntime>,
     player: Query<&Transform, (With<Player>, Without<Enemy>)>,
-    mut guards: Query<(&Enemy, &Transform, &mut Blackboard)>,
+    guards: Query<(Entity, &Enemy, &Transform)>,
 ) {
     let player = player.single().ok().map(|t| planar(t.translation));
-    for (enemy, transform, mut blackboard) in &mut guards {
+    for (entity, enemy, transform) in &guards {
         let here = planar(transform.translation);
-        blackboard.set("sees_player", player.is_some_and(|p| p.distance(here) <= enemy.sight));
-        // Abbastanza vicino al suo punto di pattuglia da riprendere il giro.
-        blackboard.set("on_patrol", here.distance(patrol_point(enemy)) < 0.3);
+        let sees = player.is_some_and(|p| p.distance(here) <= enemy.sight);
+        let on_patrol = here.distance(patrol_point(enemy)) < 0.3;
+        if let Some(inst) = runtime.instances.get_mut(&entity) {
+            inst.fields.insert("sees_player".into(), Value::Bool(sees));
+            inst.fields.insert("on_patrol".into(), Value::Bool(on_patrol));
+        }
     }
+}
+
+fn guard_state_of(runtime: &TarsiaRuntime, entity: Entity) -> &str {
+    runtime
+        .instances
+        .get(&entity)
+        .and_then(|inst| match inst.fields.get("current_state") {
+            Some(Value::String(s)) => Some(s.as_str()),
+            _ => None,
+        })
+        .unwrap_or("Patrol")
 }
 
 fn move_enemies(
     time: Res<Time>,
+    runtime: Res<TarsiaRuntime>,
     player: Query<&Transform, (With<Player>, Without<Enemy>)>,
-    mut enemies: Query<(&mut Enemy, &StateMachine, &mut Transform, Option<&crate::combat::Stunned>), Without<Player>>,
+    mut enemies: Query<(Entity, &mut Enemy, &mut Transform, Option<&crate::combat::Stunned>), Without<Player>>,
     obstacles: Query<(&Obstacle, &Transform), (Without<Player>, Without<Enemy>)>,
 ) {
     let dt = time.delta_secs();
     let player = player.single().ok().map(|t| planar(t.translation));
-    for (mut enemy, machine, mut transform, stunned) in &mut enemies {
+    for (entity, mut enemy, mut transform, stunned) in &mut enemies {
         if crate::combat::is_stunned(stunned) {
             continue;
         }
         let here = planar(transform.translation);
-        let next = match (machine.current.as_str(), player) {
+        let next = match (guard_state_of(&runtime, entity), player) {
             ("Chase", Some(target)) => here + (target - here).clamp_length_max(enemy.chase_speed * dt),
             ("Return", _) => here + (patrol_point(&enemy) - here).clamp_length_max(enemy.patrol_speed * dt),
             _ => {
@@ -370,8 +409,9 @@ pub(crate) fn check_defeat(
 #[allow(clippy::type_complexity)]
 fn reset_level(
     started: On<MatchStarted>,
+    mut runtime: ResMut<TarsiaRuntime>,
     mut players: Query<(&mut Player, &mut CharacterState, &mut CharacterInput)>,
-    mut enemies: Query<(&mut Enemy, &mut Transform, &mut StateMachine, &mut Blackboard), (Without<Player>, Without<Pushable>)>,
+    mut enemies: Query<(Entity, &mut Enemy, &mut Transform), (Without<Player>, Without<Pushable>)>,
     mut coins: Query<(&mut Coin, &mut Visibility)>,
     mut pushables: Query<(&Pushable, &mut Transform, Option<&mut Velocity>), (Without<Player>, Without<Enemy>)>,
     mut commands: Commands,
@@ -387,11 +427,10 @@ fn reset_level(
             *velocity = Velocity::default();
         }
     }
-    for (mut enemy, mut transform, mut machine, mut blackboard) in &mut enemies {
+    for (entity, mut enemy, mut transform) in &mut enemies {
         enemy.patrol_time = 0.0;
         transform.translation = enemy.home;
-        *machine = StateMachine::new(machine.machine.clone());
-        *blackboard = Blackboard::default();
+        runtime.reset_entity_instance(entity, GUARD_SCRIPT_PATH, "Guard");
     }
     for (mut coin, mut visibility) in &mut coins {
         coin.collected = false;
@@ -539,7 +578,7 @@ pub(crate) mod tests {
 
     fn spawn_guard(app: &mut App, home: Vec3) -> Entity {
         app.world_mut()
-            .spawn((Enemy { home, ..default() }, StateMachine::new("guard"), Transform::from_translation(home)))
+            .spawn((Enemy { home, ..default() }, guard_script(), Transform::from_translation(home)))
             .id()
     }
 
@@ -613,7 +652,11 @@ pub(crate) mod tests {
         let home = Vec3::new(3.0, 0.5, 0.0);
         let guard = spawn_guard(&mut app, home);
         run(&mut app, 3, Vec2::ZERO);
-        assert_eq!(app.world().get::<StateMachine>(guard).unwrap().current, "Chase", "a 3 m lo vede");
+        assert_eq!(
+            guard_state_of(app.world().resource::<TarsiaRuntime>(), guard),
+            "Chase",
+            "a 3 m lo vede"
+        );
         run(&mut app, 100, Vec2::ZERO);
         assert_eq!(app.world().resource::<MatchState>().lives_left, 2, "una vita persa");
         assert_eq!(state(&app), GameState::Playing);
@@ -643,13 +686,13 @@ pub(crate) mod tests {
         let mut app = app();
         let guard = spawn_guard(&mut app, Vec3::new(3.0, 0.5, 0.0));
         run(&mut app, 3, Vec2::ZERO);
-        assert_eq!(app.world().get::<StateMachine>(guard).unwrap().current, "Chase");
+        assert_eq!(guard_state_of(app.world().resource::<TarsiaRuntime>(), guard), "Chase");
         // Il giocatore scappa lontano: dopo 1 s la guardia torna alla pattuglia.
         run(&mut app, 60, Vec2::new(-1.0, 0.0));
-        let machine = app.world().get::<StateMachine>(guard).unwrap();
-        assert!(matches!(machine.current.as_str(), "Return" | "Patrol"), "{}", machine.current);
+        let cur = guard_state_of(app.world().resource::<TarsiaRuntime>(), guard);
+        assert!(matches!(cur, "Return" | "Patrol"), "{cur}");
         run(&mut app, 200, Vec2::ZERO);
-        assert_eq!(app.world().get::<StateMachine>(guard).unwrap().current, "Patrol");
+        assert_eq!(guard_state_of(app.world().resource::<TarsiaRuntime>(), guard), "Patrol");
     }
 
     #[test]

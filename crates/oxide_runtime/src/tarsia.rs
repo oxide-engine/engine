@@ -47,15 +47,25 @@ impl Plugin for TarsiaGluePlugin {
 
 fn prepare_runtime_hooks(
     mut hooks: ResMut<TarsiaNativeHooks>,
-    #[cfg(feature = "gameplay")] nav_entities: Query<Entity, With<oxide_gameplay::nav::NavAgent>>,
+    #[cfg(feature = "gameplay")] nav_entities: Query<(Entity, Option<&oxide_gameplay::nav::NavPath>), With<oxide_gameplay::nav::NavAgent>>,
     #[cfg(feature = "physics")] colliders: Query<(Entity, &GlobalTransform, &oxide_physics::components::Collider)>,
 ) {
     let mut ext_nav = HashSet::new();
+    let mut ext_status = std::collections::HashMap::new();
     #[cfg(feature = "gameplay")]
-    for e in &nav_entities {
+    for (e, path) in &nav_entities {
         ext_nav.insert(e);
+        if let Some(p) = path {
+            let done = matches!(
+                p.status,
+                oxide_gameplay::nav::NavPathStatus::Arrived
+                    | oxide_gameplay::nav::NavPathStatus::Unreachable
+            );
+            ext_status.insert(e, (done, p.goal.to_array()));
+        }
     }
     hooks.external_nav_entities = ext_nav;
+    hooks.external_nav_status = ext_status;
 
     #[cfg(feature = "physics")]
     {
@@ -139,11 +149,21 @@ fn autoload_scripts(
     mut runtime: ResMut<TarsiaRuntime>,
 ) {
     let Some(assets) = assets else { return };
-    let Some(content_dir) = assets.content_dir() else { return };
-    match runtime.load_content_dir(content_dir) {
-        Ok(n) if n > 0 => info!("Tarsia: caricati {n} componenti/sistemi da {}", content_dir.display()),
-        Ok(_) => {}
-        Err(errs) => warn!("Tarsia: errori caricamento iniziale: {}", errs.join("; ")),
+    if let Some(content_dir) = assets.content_dir() {
+        match runtime.load_content_dir(content_dir) {
+            Ok(n) if n > 0 => info!("Tarsia: caricati {n} componenti/sistemi da {}", content_dir.display()),
+            Ok(_) => {}
+            Err(errs) => warn!("Tarsia: errori caricamento iniziale: {}", errs.join("; ")),
+        }
+    } else if assets.contains("tarsia.oxbc") {
+        match assets.read("tarsia.oxbc") {
+            Ok(bytes) => match runtime.load_oxbc_bytes(&bytes) {
+                Ok(n) if n > 0 => info!("Tarsia: caricati {n} componenti/sistemi da tarsia.oxbc"),
+                Ok(_) => {}
+                Err(err) => warn!("Tarsia: errore caricamento tarsia.oxbc: {err}"),
+            },
+            Err(err) => warn!("Tarsia: lettura tarsia.oxbc fallita: {err}"),
+        }
     }
 }
 

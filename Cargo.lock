@@ -8075,6 +8075,7 @@ dependencies = [
  "oxide_project",
  "oxide_protocol",
  "oxide_render",
+ "oxide_tarsia",
  "rayon",
  "serde",
  "serde_json",
