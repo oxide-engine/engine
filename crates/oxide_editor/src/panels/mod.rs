@@ -14,6 +14,7 @@ pub mod animation;
 pub mod asset_document;
 pub mod ui_editor;
 pub mod audio_mixer;
+pub mod console_variables;
 pub mod content_browser;
 pub mod details;
 pub mod import_settings;
@@ -29,6 +30,7 @@ pub mod viewport;
 
 pub use animation::AnimationPanel;
 pub use audio_mixer::AudioMixerPanel;
+pub use console_variables::ConsoleVariablesPanel;
 pub use content_browser::ContentBrowserPanel;
 pub use details::DetailsPanel;
 pub use import_settings::ImportSettingsPanel;
@@ -56,10 +58,11 @@ pub enum PanelKind {
     Profiler,
     Animation,
     Landscape,
+    ConsoleVariables,
 }
 
 impl PanelKind {
-    pub const ALL: [PanelKind; 13] = [
+    pub const ALL: [PanelKind; 14] = [
         Self::Viewport,
         Self::Outliner,
         Self::Details,
@@ -73,6 +76,7 @@ impl PanelKind {
         Self::Profiler,
         Self::Animation,
         Self::Landscape,
+        Self::ConsoleVariables,
     ];
 
     /// Nome nel layout salvato. Una volta scelto non si cambia.
@@ -91,6 +95,7 @@ impl PanelKind {
             Self::Profiler => "oxide.profiler",
             Self::Animation => "oxide.animation",
             Self::Landscape => "oxide.landscape",
+            Self::ConsoleVariables => "oxide.console_variables",
         }
     }
 
@@ -109,6 +114,7 @@ impl PanelKind {
             Self::Profiler => "Profiler",
             Self::Animation => "Animation",
             Self::Landscape => "Landscape",
+            Self::ConsoleVariables => "Console Variables",
         }
     }
 
@@ -128,6 +134,7 @@ impl PanelKind {
             Self::Profiler => "profiler",
             Self::Animation => "animation",
             Self::Landscape => "terrain",
+            Self::ConsoleVariables => "console-variables",
         }
     }
 
@@ -151,6 +158,7 @@ pub struct Panels {
     pub profiler: Entity<ProfilerPanel>,
     pub animation: Entity<AnimationPanel>,
     pub landscape: Entity<LandscapePanel>,
+    pub console_variables: Entity<ConsoleVariablesPanel>,
 }
 
 impl Global for Panels {}
@@ -171,6 +179,7 @@ impl Panels {
             profiler: cx.new(ProfilerPanel::new),
             animation: cx.new(AnimationPanel::new),
             landscape: cx.new(LandscapePanel::new),
+            console_variables: cx.new(ConsoleVariablesPanel::new),
         };
         cx.set_global(panels);
         cx.set_global(PanelBounds::default());
@@ -199,6 +208,7 @@ impl Panels {
             PanelKind::Profiler => panel_handle(panels.profiler.clone()),
             PanelKind::Animation => panel_handle(panels.animation.clone()),
             PanelKind::Landscape => panel_handle(panels.landscape.clone()),
+            PanelKind::ConsoleVariables => panel_handle(panels.console_variables.clone()),
         }
     }
 
@@ -218,6 +228,7 @@ impl Panels {
             PanelKind::Profiler => panels.profiler.entity_id(),
             PanelKind::Animation => panels.animation.entity_id(),
             PanelKind::Landscape => panels.landscape.entity_id(),
+            PanelKind::ConsoleVariables => panels.console_variables.entity_id(),
         };
         PanelId::from(entity_id)
     }
@@ -280,6 +291,10 @@ impl Panels {
             }
             PanelKind::Landscape => {
                 let panel = panels.landscape.clone();
+                area.remove_panel(panel, window, cx)
+            }
+            PanelKind::ConsoleVariables => {
+                let panel = panels.console_variables.clone();
                 area.remove_panel(panel, window, cx)
             }
         }

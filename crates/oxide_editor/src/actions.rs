@@ -45,6 +45,7 @@ actions!(
         BrowseToAsset,
         CommandPalette,
         ShowLandscape,
+        ShowConsoleVariables,
         ToggleOutputLog,
         AddEmpty,
         AddCube,
@@ -157,6 +158,7 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("viewport.wireframe", "View Mode: Wireframe", "Viewport", Some("alt-2"), ViewWireframe),
     command!("window.command_palette", "Command Palette", "Window", Some("ctrl-p"), CommandPalette),
     command!("window.landscape", "Landscape", "Window", Some("shift-2"), ShowLandscape),
+    command!("window.console_variables", "Console Variables", "Window", None, ShowConsoleVariables),
     command!("window.output_log", "Output Log", "Window", Some("ctrl-space"), ToggleOutputLog),
     command!("window.reset_layout", "Reset Layout", "Window", None, ResetLayout),
     // Editor dei materiali a grafo: valgono con il grafo a fuoco. Lì Undo,
@@ -301,6 +303,9 @@ pub fn init(cx: &mut App) {
     cx.on_action(move |_: &ToggleEject, cx| session(cx).update(cx, |session, cx| session.toggle_eject(cx)));
     cx.on_action(move |_: &ReleaseMouse, cx| session(cx).update(cx, |session, cx| session.release_mouse(cx)));
     cx.on_action(|_: &ShowLandscape, cx| Workspace::global(cx).update(cx, |this, cx| this.show_panel(crate::panels::PanelKind::Landscape, cx)));
+    cx.on_action(|_: &ShowConsoleVariables, cx| {
+        Workspace::global(cx).update(cx, |this, cx| this.show_panel(crate::panels::PanelKind::ConsoleVariables, cx))
+    });
     cx.on_action(|_: &ResetLayout, cx| Workspace::global(cx).update(cx, |this, cx| this.reset_layout(cx)));
     cx.on_action(|_: &Quit, cx| Workspace::global(cx).update(cx, |this, cx| this.request_quit(cx)));
     cx.on_action(|_: &NewScene, cx| {

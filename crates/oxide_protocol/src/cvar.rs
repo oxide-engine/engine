@@ -19,3 +19,96 @@ pub mod methods {
 /// Argomento con cui si imposta una console variable all'avvio del gioco:
 /// `--set nome=valore`, anche ripetuto.
 pub const ARG_SET: &str = "--set";
+
+use serde::{Deserialize, Serialize};
+
+/// Una console variable come la descrive il gioco (`CvarInfo` di
+/// `oxide_cvar`), per chi non linka Bevy (editor, CLI).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CvarEntry {
+    pub name: String,
+    /// Valore attuale come testo; `None` se il gioco non riesce a leggerlo.
+    pub value: Option<String>,
+    pub default: String,
+    pub source: CvarSourceName,
+    #[serde(default)]
+    pub help: String,
+    pub kind: CvarKindInfo,
+    #[serde(default)]
+    pub flags: Vec<String>,
+    #[serde(default)]
+    pub range: Option<CvarRangeInfo>,
+    #[serde(default)]
+    pub pending_restart: bool,
+}
+
+/// Da dove viene il valore che vale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CvarSourceName {
+    Default,
+    Project,
+    Scalability,
+    User,
+    CommandLine,
+    Runtime,
+}
+
+/// Il tipo di una console variable.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum CvarKindInfo {
+    Bool,
+    Int {
+        #[serde(default)]
+        primitive: Option<String>,
+    },
+    Float {
+        #[serde(default)]
+        double: bool,
+    },
+    Enum {
+        variants: Vec<String>,
+    },
+    String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct CvarRangeInfo {
+    pub min: f64,
+    pub max: f64,
+}
+
+/// Risposta di [`methods::LIST`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CvarList {
+    pub cvars: Vec<CvarEntry>,
+    #[serde(default)]
+    pub text: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn entries_read_the_game_format() {
+        let json = serde_json::json!({
+            "cvars": [
+                { "name": "r.ssao.max_quality", "value": "Ultra", "default": "Ultra", "source": "default", "help": "Highest SSAO quality.",
+                  "kind": { "type": "enum", "variants": ["Low", "Medium", "High", "Ultra"] }, "flags": [], "range": null, "pending_restart": false },
+                { "name": "r.clouds.max_steps", "value": "8", "default": "256", "source": "runtime", "help": "",
+                  "kind": { "type": "int", "primitive": "u32" }, "flags": ["dev"], "range": { "min": 8.0, "max": 256.0 }, "pending_restart": false },
+                { "name": "r.patina.trace_distance_scale", "value": "1", "default": "1", "source": "command_line",
+                  "kind": { "type": "float", "double": false } }
+            ],
+            "text": "…"
+        });
+        let list: CvarList = serde_json::from_value(json).unwrap();
+        assert_eq!(list.cvars.len(), 3);
+        assert!(matches!(&list.cvars[0].kind, CvarKindInfo::Enum { variants } if variants.len() == 4));
+        assert_eq!(list.cvars[1].source, CvarSourceName::Runtime);
+        assert_eq!(list.cvars[1].range, Some(CvarRangeInfo { min: 8.0, max: 256.0 }));
+        assert_eq!(list.cvars[2].source, CvarSourceName::CommandLine);
+    }
+}

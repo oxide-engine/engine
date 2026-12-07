@@ -724,16 +724,12 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                 // Il valore di runtime riparte con il gioco come `--set`; uno
                 // salvato sta già in `Saved/cvars.toml`, un reset lo toglie.
                 after: Some(Box::new(move |value: &Value, cx: &mut App| {
-                    let Some(name) = value.get("name").and_then(Value::as_str).map(str::to_owned) else { return };
-                    let stored = value.get("value").and_then(Value::as_str).map(str::to_owned);
-                    Session::global(cx).update(cx, |session, _| match stored {
-                        Some(stored) if setting && !save => {
-                            session.cvar_overrides.insert(name, stored);
-                        }
-                        _ => {
-                            session.cvar_overrides.remove(&name);
-                        }
-                    });
+                    let Some(name) = value.get("name").and_then(Value::as_str) else { return };
+                    let stored = value.get("value").and_then(Value::as_str).map(str::to_owned).filter(|_| setting && !save);
+                    crate::cvars::remember(name, stored, cx);
+                    // Il pannello Console Variables si rilegge subito.
+                    let state = crate::cvars::CvarState::global(cx);
+                    state.update(cx, |state, cx| state.refresh(true, cx));
                 })),
             })
         }

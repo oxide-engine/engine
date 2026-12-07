@@ -1,4 +1,4 @@
-# Icone dell'interfaccia (pannelli, tipi di asset, toolbar del viewport, menu):
+﻿# Icone dell'interfaccia (pannelli, tipi di asset, toolbar del viewport, menu):
 # incluse da build.ps1. Stesse regole: tela 64x64, forme piene e arrotondate.
 # Move/Rotate/Scale sono a colori (gli assi rossi, verdi, blu come i gizmo):
 # l'editor le mostra come immagini, non come maschere.
@@ -37,6 +37,12 @@ function Icon-content-browser {
 function Icon-output-log {
     $f = Frame 4 8 56 48 7 5
     $c = Shapes @((Strip 15 24 25 32 5), (Strip 25 32 15 40 5), (Box 30 38 18 5 2.5))
+    Unite (@($f) + $c) | Out-Null
+}
+# Console variables: la console (cornice e prompt) con due cursori.
+function Icon-console-variables {
+    $f = Frame 4 8 56 48 7 5
+    $c = Shapes @((Strip 14 20 22 27 5), (Strip 22 27 14 34 5), (Box 28 22 22 5 2.5), (Circ 44 24.5 5.5), (Box 14 41 36 5 2.5), (Circ 24 43.5 5.5))
     Unite (@($f) + $c) | Out-Null
 }
 function Icon-import-settings {
@@ -216,7 +222,7 @@ function Icon-info {
     Minus (@($c[0]) + $i) | Out-Null
 }
 
-$script:UiIcons = 'viewport', 'outliner', 'details', 'content-browser', 'output-log', 'import-settings', 'audio-mixer', 'document',
+$script:UiIcons = 'viewport', 'outliner', 'details', 'content-browser', 'output-log', 'console-variables', 'import-settings', 'audio-mixer', 'document',
 'project-browser', 'folder', 'texture', 'hdr', 'shader', 'buffer', 'play', 'pause', 'stop', 'restart', 'move', 'rotate', 'scale',
 'snap-grid', 'snap-angle', 'snap-scale', 'lit', 'unlit', 'wireframe', 'visualize', 'camera-speed', 'view-quality', 'facet', 'patina', 'appearance', 'startup',
 'language', 'keyboard', 'info'
