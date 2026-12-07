@@ -11,7 +11,7 @@ use crate::i18n::{tr, trf};
 use crate::log::Level;
 use crate::session::Session;
 use gpui::{App, AppContext as _, Context, Entity, Global, SharedString};
-use oxide_protocol::cvar::{CvarEntry, CvarKindInfo, CvarList, CvarSourceName, methods};
+use oxide_protocol::cvar::{CommandInfo, CommandList, CvarEntry, CvarKindInfo, CvarList, CvarSourceName, methods};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
@@ -20,6 +20,8 @@ const REFRESH: Duration = Duration::from_millis(1000);
 
 pub struct CvarState {
     pub entries: Vec<CvarEntry>,
+    /// I comandi della console del gioco (`stat`, `screenshot`…).
+    pub commands: Vec<CommandInfo>,
     in_flight: bool,
     last: Option<Instant>,
     /// L'ultima lettura non è arrivata: si mostra l'ultimo elenco valido.
@@ -36,7 +38,7 @@ impl CvarState {
         if let Some(state) = cx.try_global::<GlobalCvars>() {
             return state.0.clone();
         }
-        let state = cx.new(|_| CvarState { entries: Vec::new(), in_flight: false, last: None, stale: false, game: None });
+        let state = cx.new(|_| CvarState { entries: Vec::new(), commands: Vec::new(), in_flight: false, last: None, stale: false, game: None });
         cx.set_global(GlobalCvars(state.clone()));
         state
     }
@@ -77,16 +79,28 @@ impl CvarState {
                 .background_executor()
                 .spawn(async move {
                     let value = client.call(methods::LIST, Some(json!({})))?;
-                    Ok::<CvarList, anyhow::Error>(serde_json::from_value(value)?)
+                    let list: CvarList = serde_json::from_value(value)?;
+                    // Un gioco compilato prima dei comandi non li ha: elenco vuoto.
+                    let commands = client
+                        .call(methods::COMMANDS, Some(json!({})))
+                        .ok()
+                        .and_then(|value| serde_json::from_value::<CommandList>(value).ok())
+                        .map(|list| list.commands)
+                        .unwrap_or_default();
+                    Ok::<(CvarList, Vec<CommandInfo>), anyhow::Error>((list, commands))
                 })
                 .await;
             this.update(cx, |this, cx| {
                 this.in_flight = false;
                 match result {
-                    Ok(mut list) => {
+                    Ok((mut list, commands)) => {
                         mark_session_values(&mut list.cvars, &Session::global(cx).read(cx).cvar_overrides, &crate::cli::get().cvars);
                         if this.entries != list.cvars {
                             this.entries = list.cvars;
+                            cx.notify();
+                        }
+                        if this.commands != commands {
+                            this.commands = commands;
                             cx.notify();
                         }
                         if this.stale {
@@ -190,7 +204,7 @@ pub fn remember(name: &str, session_value: Option<String>, cx: &mut App) {
 
 /// Gli errori del gioco senza la catena tecnica (`oxide.cvar.set: …`).
 fn friendly_error(text: &str) -> String {
-    let message = match text.find("oxide.cvar.") {
+    let message = match text.find("oxide.cvar.").or_else(|| text.find("oxide.command.")) {
         Some(at) => text[at..].split_once(": ").map_or(text, |(_, rest)| rest),
         None => text,
     };
@@ -281,17 +295,38 @@ pub fn parse_command(line: &str) -> Option<Command> {
     })
 }
 
-/// I nomi da proporre mentre si scrive il primo pezzo della riga: prima
-/// quelli che cominciano col testo, poi quelli che lo contengono.
-pub fn completions<'a>(entries: &'a [CvarEntry], typed: &str, limit: usize) -> Vec<&'a CvarEntry> {
+/// Una proposta della riga di console: una variabile o un comando.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Suggestion {
+    pub name: String,
+    /// Il valore attuale di una variabile, gli argomenti di un comando.
+    pub detail: String,
+    pub help: String,
+    pub command: bool,
+}
+
+impl Suggestion {
+    fn variable(entry: &CvarEntry) -> Self {
+        Self { name: entry.name.clone(), detail: entry.value.clone().unwrap_or_default(), help: entry.help.clone(), command: false }
+    }
+
+    fn command(info: &CommandInfo) -> Self {
+        Self { name: info.name.clone(), detail: info.usage.clone(), help: info.help.clone(), command: true }
+    }
+}
+
+/// I nomi da proporre mentre si scrive il primo pezzo della riga, comandi e
+/// variabili insieme: prima quelli che cominciano col testo, poi quelli che
+/// lo contengono.
+pub fn completions(entries: &[CvarEntry], commands: &[CommandInfo], typed: &str, limit: usize) -> Vec<Suggestion> {
     let typed = typed.trim_start();
     if typed.is_empty() || typed.contains(char::is_whitespace) {
         return Vec::new();
     }
     let needle = typed.to_ascii_lowercase();
-    let mut starts: Vec<&CvarEntry> = entries.iter().filter(|entry| entry.name.starts_with(&needle)).collect();
-    let mut contains: Vec<&CvarEntry> =
-        entries.iter().filter(|entry| !entry.name.starts_with(&needle) && entry.name.contains(&needle)).collect();
+    let all: Vec<Suggestion> = commands.iter().map(Suggestion::command).chain(entries.iter().map(Suggestion::variable)).collect();
+    let mut starts: Vec<Suggestion> = all.iter().filter(|s| s.name.starts_with(&needle)).cloned().collect();
+    let mut contains: Vec<Suggestion> = all.iter().filter(|s| !s.name.starts_with(&needle) && s.name.contains(&needle)).cloned().collect();
     starts.sort_by(|a, b| a.name.cmp(&b.name));
     contains.sort_by(|a, b| a.name.cmp(&b.name));
     starts.append(&mut contains);
@@ -317,16 +352,8 @@ pub fn run(line: &str, cx: &mut App) {
     };
     let entry = state.read(cx).find(&name).cloned();
     let Some(entry) = entry else {
-        let connected = session.read(cx).client().is_some();
-        let text = if connected {
-            trf("Unknown variable: {name}", &[("name", &name)])
-        } else {
-            tr("The game is not running: console variables live in the game.").to_string()
-        };
-        session.update(cx, |session, cx| {
-            session.log.editor(Level::Error, text);
-            cx.notify();
-        });
+        // Non è una variabile: un comando (o `help`), lo esegue il gioco.
+        run_in_game(line.trim().to_owned(), cx);
         return;
     };
     match command {
@@ -357,6 +384,38 @@ pub fn run(line: &str, cx: &mut App) {
         }
         Command::Set(_, value) => CvarState::set(entry.name.clone(), value, false, cx),
     }
+}
+
+/// Manda la riga al gioco (`oxide.command.run`) e scrive la risposta.
+fn run_in_game(line: String, cx: &mut App) {
+    let session = Session::global(cx);
+    let Some(client) = session.read(cx).client() else {
+        session.update(cx, |session, cx| {
+            session.log.editor(Level::Error, tr("The game is not running: commands and variables live in the game."));
+            cx.notify();
+        });
+        return;
+    };
+    cx.spawn(async move |cx| {
+        let result = cx.background_executor().spawn(async move { client.call(methods::RUN, Some(json!({ "line": line }))) }).await;
+        cx.update(|cx| {
+            Session::global(cx).update(cx, |session, cx| {
+                match result {
+                    Ok(value) => {
+                        let text = value.get("text").and_then(Value::as_str).unwrap_or_default();
+                        for line in text.lines() {
+                            session.log.editor(Level::Info, line.to_owned());
+                        }
+                    }
+                    Err(err) => session.log.editor(Level::Error, friendly_error(&format!("{err:#}"))),
+                }
+                cx.notify();
+            });
+            // Un comando può aver cambiato delle variabili.
+            CvarState::global(cx).update(cx, |state, cx| state.refresh(true, cx));
+        });
+    })
+    .detach();
 }
 
 #[cfg(test)]
@@ -405,14 +464,29 @@ mod tests {
     #[test]
     fn completions_prefer_prefixes() {
         let entries = vec![entry("r.ssr.enabled"), entry("r.clouds.shadows"), entry("r.shadows.point_map_size"), entry("tarsia.time_travel")];
-        let names = |typed: &str| completions(&entries, typed, 8).into_iter().map(|e| e.name.as_str()).collect::<Vec<_>>();
+        let names = |typed: &str| completions(&entries, &[], typed, 8).into_iter().map(|e| e.name).collect::<Vec<_>>();
         assert_eq!(names("r.sh"), ["r.shadows.point_map_size"]);
         assert_eq!(names("shadows"), ["r.clouds.shadows", "r.shadows.point_map_size"]);
         assert_eq!(names("R.SSR"), ["r.ssr.enabled"]);
         assert!(names("").is_empty());
         assert!(names("r.ssr.enabled 0").is_empty());
         assert!(names("r.ssr.enabled").is_empty());
-        assert_eq!(completions(&entries, "r.", 2).len(), 2);
+        assert_eq!(completions(&entries, &[], "r.", 2).len(), 2);
+    }
+
+    #[test]
+    fn completions_mix_commands_and_variables() {
+        let entries = vec![entry("r.ssr.enabled"), entry("sg.shadows")];
+        let commands = vec![
+            CommandInfo { name: "stat".into(), usage: "fps | unit | gpu | none".into(), help: "Shows frame statistics.".into() },
+            CommandInfo { name: "screenshot".into(), usage: "[file]".into(), help: "Saves a screenshot.".into() },
+        ];
+        let found = completions(&entries, &commands, "s", 8);
+        let names: Vec<(&str, bool)> = found.iter().map(|s| (s.name.as_str(), s.command)).collect();
+        assert_eq!(names, [("screenshot", true), ("sg.shadows", false), ("stat", true), ("r.ssr.enabled", false)]);
+        assert_eq!(found[0].detail, "[file]");
+        assert!(completions(&entries, &commands, "stat", 8).is_empty());
+        assert!(completions(&entries, &commands, "stat fps", 8).is_empty());
     }
 
     #[test]
@@ -423,6 +497,7 @@ mod tests {
             friendly_error("cvar.set: oxide.cvar.set: invalid value for 'r.y': 'a' is not a number"),
             "Invalid value for 'r.y': 'a' is not a number"
         );
+        assert_eq!(friendly_error("oxide.command.run: Unknown command or variable: banana"), "Unknown command or variable: banana");
     }
 
     #[test]

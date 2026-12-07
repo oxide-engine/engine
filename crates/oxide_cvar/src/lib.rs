@@ -13,7 +13,12 @@
 //!   [`preset_cvar`] operano sul `World`.
 //!
 //! Ogni valore ricorda la sua [`CvarSource`]; vince la sorgente più alta.
+//!
+//! I comandi (`stat fps`, `screenshot`) sono azioni, non valori: stanno in un
+//! registro a parte ([`CommandRegistry`], [`CommandAppExt::add_console_command`])
+//! e [`run_console_line`] esegue una riga della console, comando o variabile.
 
+mod commands;
 mod reflected;
 mod registry;
 mod value;
@@ -21,6 +26,9 @@ mod value;
 #[cfg(test)]
 mod tests;
 
+pub use commands::{
+    CommandAppExt, CommandError, CommandFn, CommandInfo, CommandRegistry, list_commands, register_command, run_console_line, split_line,
+};
 pub use reflected::{CvarAppExt, register_resource_cvars};
 pub use registry::{
     CvarAccess, CvarApplied, CvarChanged, CvarDesc, CvarError, CvarFlags, CvarHelp, CvarInfo, CvarRegistry, CvarSetReport, CvarSkip,
@@ -40,6 +48,7 @@ pub struct CvarPlugin;
 impl Plugin for CvarPlugin {
     fn build(&self, app: &mut App) {
         app.world_mut().get_resource_or_init::<CvarRegistry>();
+        app.world_mut().get_resource_or_init::<CommandRegistry>();
         app.add_message::<CvarChanged>()
             .add_systems(PostStartup, registry::finish_startup)
             .add_systems(FixedFirst, registry::apply_gameplay_cvars);

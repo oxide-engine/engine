@@ -115,7 +115,7 @@ impl OutputLogPanel {
         }
         let input = cx.new(|cx| {
             let mut input = InputState::new(window, cx);
-            input.set_placeholder(tr("Console: type a variable name, then a value to set it or ? for help"), window, cx);
+            input.set_placeholder(tr("Console: type a command or a variable name (help lists the commands)"), window, cx);
             input
         });
         let typed = cx.subscribe_in(&input, window, |this, input, event: &InputEvent, window, cx| match event {
@@ -159,14 +159,15 @@ impl OutputLogPanel {
     }
 
     /// Le proposte per la riga com'è adesso.
-    fn suggestions(&self, cx: &App) -> Vec<oxide_protocol::cvar::CvarEntry> {
+    fn suggestions(&self, cx: &App) -> Vec<crate::cvars::Suggestion> {
         if self.console.dismissed {
             return Vec::new();
         }
         let Some(state) = crate::cvars::CvarState::try_global(cx) else {
             return Vec::new();
         };
-        crate::cvars::completions(&state.read(cx).entries, &self.console.text, SUGGESTIONS).into_iter().cloned().collect()
+        let state = state.read(cx);
+        crate::cvars::completions(&state.entries, &state.commands, &self.console.text, SUGGESTIONS)
     }
 
     fn set_console_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -252,7 +253,7 @@ impl OutputLogPanel {
             .absolute()
             .bottom(px(30.))
             .left(px(22.))
-            .w(px(760.))
+            .w(px(900.))
             .flex()
             .flex_col()
             .py_1()
@@ -263,7 +264,9 @@ impl OutputLogPanel {
             .shadow_lg();
         for (index, entry) in suggestions.iter().enumerate() {
             let name = entry.name.clone();
-            let value = entry.value.clone().unwrap_or_default();
+            let value = entry.detail.clone();
+            let kind = if entry.command { tr("Command") } else { tr("Variable") };
+            let kind_color = if entry.command { ui::ACCENT } else { ui::TEXT_DIM };
             popup = popup.child(
                 div()
                     .id(("console-suggestion", index))
@@ -275,8 +278,9 @@ impl OutputLogPanel {
                     .cursor_pointer()
                     .when(index == highlight, |this| this.bg(rgb(ui::SELECTED)))
                     .hover(|this| this.bg(rgb(ui::ROW_HOVER)))
+                    .child(div().w(px(58.)).flex_none().text_xs().text_color(rgb(kind_color)).child(kind))
                     .child(div().w(px(260.)).flex_none().text_xs().font_family(crate::settings::MONO_FONT).child(name.clone()))
-                    .child(div().w(px(90.)).flex_none().text_xs().text_color(rgb(ui::LABEL)).overflow_hidden().whitespace_nowrap().child(value))
+                    .child(div().w(px(150.)).flex_none().text_xs().text_color(rgb(ui::LABEL)).overflow_hidden().whitespace_nowrap().child(value))
                     .child(div().flex_1().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().text_xs().text_color(rgb(ui::TEXT_DIM)).child(entry.help.clone()))
                     .on_click(cx.listener(move |this, _, window, cx| this.complete(&name, window, cx))),
             );
