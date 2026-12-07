@@ -157,7 +157,8 @@ impl HostBridge for BevyHostBridge {
         }
     }
 
-    fn emit_send(&mut self, event_name: &str, target: Option<u64>) {
+    fn emit_send(&mut self, event_name: &str, args: Vec<Value>, target: Option<u64>) {
+        let _ = args;
         self.pending_sends.push((event_name.to_string(), target));
     }
 }

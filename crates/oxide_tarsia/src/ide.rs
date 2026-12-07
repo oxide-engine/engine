@@ -2,7 +2,9 @@
 //! `Ctrl+Click` (go-to-definition), hover/tooltip, diagnostica/insight e grafo stati.
 
 use crate::ast::*;
-use crate::checker::{check_module, CheckResult, ReferenceTarget, SymbolKind};
+use crate::checker::{
+    check_module_with_imports, CheckResult, ImportedSymbols, ReferenceTarget, SymbolKind,
+};
 use crate::diagnostic::Diagnostic;
 use crate::lexer::{lex, LexResult, TokenKind};
 use crate::parser::parse;
@@ -105,10 +107,19 @@ pub struct IdeAnalysis<'a> {
 
 impl<'a> IdeAnalysis<'a> {
     pub fn analyze(file: FileId, source: &'a str, schema: &'a WorldSchema) -> Self {
+        Self::analyze_with_imports(file, source, schema, &ImportedSymbols::default())
+    }
+
+    pub fn analyze_with_imports(
+        file: FileId,
+        source: &'a str,
+        schema: &'a WorldSchema,
+        imports: &ImportedSymbols,
+    ) -> Self {
         let lines = LineIndex::new(source);
         let lex_res = lex(file, source);
         let parse_res = parse(file, &lex_res);
-        let check_res = check_module(&parse_res.module, schema);
+        let check_res = check_module_with_imports(&parse_res.module, schema, imports);
 
         let mut diagnostics = parse_res.diagnostics;
         diagnostics.extend(check_res.diagnostics.iter().cloned());
@@ -341,9 +352,9 @@ impl<'a> IdeAnalysis<'a> {
             });
         }
         for kw in [
-            "component", "system", "interface", "initial state", "state", "become",
-            "when", "sustained", "wait", "race", "sync", "defer", "send", "ask",
-            "spawn", "despawn", "for", "over", "loop", "if", "let", "fn", "task",
+            "component", "system", "patch", "signal", "bind", "interface", "initial state",
+            "state", "become", "when", "sustained", "wait", "race", "sync", "defer",
+            "send", "ask", "spawn", "despawn", "for", "over", "loop", "if", "let", "fn", "task",
         ] {
             out.push(CompletionItem {
                 label: kw.into(),

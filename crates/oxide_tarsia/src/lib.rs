@@ -8,6 +8,7 @@ pub mod diagnostic;
 pub mod ide;
 pub mod lexer;
 pub mod parser;
+pub mod project;
 pub mod span;
 pub mod types;
 pub mod vm;

@@ -86,16 +86,35 @@ pub struct CheckResult {
     pub accesses: HashMap<String, AccessSummary>,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct ImportedSymbols {
+    pub functions: HashMap<String, (FnSchema, Span)>,
+    pub components: HashMap<String, ComponentInfo>,
+    pub events: HashMap<String, (Vec<(String, Type)>, Span)>,
+    pub requests: HashMap<String, (Vec<(String, Type)>, Type, Span)>,
+    pub prefabs: HashSet<String>,
+}
+
 pub fn check_module(module: &Module, schema: &WorldSchema) -> CheckResult {
+    check_module_with_imports(module, schema, &ImportedSymbols::default())
+}
+
+pub fn check_module_with_imports(
+    module: &Module,
+    schema: &WorldSchema,
+    imports: &ImportedSymbols,
+) -> CheckResult {
     let mut checker = Checker {
         file: module.file,
         schema,
+        imports,
         diagnostics: Vec::new(),
         references: Vec::new(),
         expr_types: Vec::new(),
         components: HashMap::new(),
         systems: HashMap::new(),
         functions: HashMap::new(),
+        fn_spans: HashMap::new(),
         events: HashMap::new(),
         requests: HashMap::new(),
         accesses: HashMap::new(),
@@ -123,12 +142,14 @@ pub fn check_module(module: &Module, schema: &WorldSchema) -> CheckResult {
 struct Checker<'a> {
     file: FileId,
     schema: &'a WorldSchema,
+    imports: &'a ImportedSymbols,
     diagnostics: Vec<Diagnostic>,
     references: Vec<ResolvedReference>,
     expr_types: Vec<(Span, Type)>,
     components: HashMap<String, ComponentInfo>,
     systems: HashMap<String, ComponentInfo>,
     functions: HashMap<String, FnSchema>,
+    fn_spans: HashMap<String, Span>,
     events: HashMap<String, Vec<(String, Type)>>,
     requests: HashMap<String, (Vec<(String, Type)>, Type)>,
     accesses: HashMap<String, AccessSummary>,
@@ -279,10 +300,12 @@ impl<'a> Checker<'a> {
                 Item::Fn(f) => {
                     let schema = self.fn_to_schema(f);
                     self.functions.insert(f.name.name.clone(), schema);
+                    self.fn_spans.insert(f.name.name.clone(), f.name.span);
                 }
                 Item::Task(t) => {
                     let schema = self.task_to_schema(t);
                     self.functions.insert(t.name.name.clone(), schema);
+                    self.fn_spans.insert(t.name.name.clone(), t.name.span);
                 }
                 Item::Component(c) => {
                     let info = self.collect_component_info(
@@ -303,6 +326,16 @@ impl<'a> Checker<'a> {
                         &s.members,
                     );
                     self.systems.insert(s.name.name.clone(), info);
+                }
+                Item::Patch(p) => {
+                    let info = self.collect_component_info(
+                        &p.name.name,
+                        p.span,
+                        p.doc.clone(),
+                        &[],
+                        &p.members,
+                    );
+                    self.systems.insert(p.name.name.clone(), info);
                 }
                 Item::Struct(_) | Item::Enum(_) | Item::Error(_) => {}
             }
@@ -388,7 +421,7 @@ impl<'a> Checker<'a> {
                 Member::Task(t) => {
                     methods.insert(t.name.name.clone(), self.task_to_schema(t));
                 }
-                Member::Handler(_) | Member::Error(_) => {}
+                Member::Handler(_) | Member::Signal(_) | Member::Bind(_) | Member::Error(_) => {}
             }
         }
 
@@ -429,6 +462,32 @@ impl<'a> Checker<'a> {
                     let info = self.systems.get(&s.name.name).cloned();
                     if let Some(info) = info {
                         self.check_members(&s.name.name, true, &info, &s.members);
+                    }
+                }
+                Item::Patch(p) => {
+                    let info = self.systems.get(&p.name.name).cloned();
+                    if let Some(mut info) = info {
+                        let mut summary = AccessSummary::default();
+                        for m in &p.members {
+                            if let Member::Signal(sig) = m {
+                                let mut ctx = self.new_ctx(&p.name.name, true, false, &info);
+                                let actual = self.check_expr(&mut ctx, &sig.expr);
+                                let bound = sig
+                                    .ty
+                                    .as_ref()
+                                    .map(|te| self.resolve_type_expr(te))
+                                    .unwrap_or(actual);
+                                info.fields.insert(
+                                    sig.name.name.clone(),
+                                    (bound, sig.name.span, sig.doc.clone(), false),
+                                );
+                                summary.reads.extend(ctx.reads);
+                            }
+                        }
+                        self.check_members(&p.name.name, true, &info, &p.members);
+                        if let Some(existing) = self.accesses.get_mut(&p.name.name) {
+                            existing.reads.extend(summary.reads);
+                        }
                     }
                 }
                 Item::Fn(f) => {
@@ -607,6 +666,14 @@ impl<'a> Checker<'a> {
                     summary.suspension_points += ctx.suspension_points;
                     self.task_calls
                         .insert(format!("{owner}::{}", t.name.name), ctx.called_tasks);
+                }
+                Member::Signal(_) => {}
+                Member::Bind(b) => {
+                    let mut ctx = self.new_ctx(owner, is_system, false, info);
+                    let _ = self.check_expr(&mut ctx, &b.target);
+                    let _ = self.check_expr(&mut ctx, &b.expr);
+                    summary.reads.extend(ctx.reads);
+                    summary.writes.extend(ctx.writes);
                 }
                 Member::Error(_) => {}
             }
@@ -1270,15 +1337,43 @@ impl<'a> Checker<'a> {
             return Type::Named(id.name.clone());
         }
 
+        if let Some(comp) = self.imports.components.get(&id.name) {
+            self.references.push(ResolvedReference {
+                span: id.span,
+                ty: Type::Named(id.name.clone()),
+                kind: SymbolKind::Component,
+                title: format!("component {}", id.name),
+                doc: comp.doc.clone(),
+                target: Some(ReferenceTarget::ScriptFile {
+                    file: comp.span.file,
+                    span: comp.span,
+                }),
+            });
+            return Type::Named(id.name.clone());
+        }
+
         if self.schema.namespaces.contains_key(&id.name) {
             return Type::Named(id.name.clone());
         }
 
-        if let Some(fn_s) = self.functions.get(&id.name).or_else(|| self.schema.functions.get(&id.name)) {
+        if let Some(ct) = self.schema.constants.get(&id.name) {
+            return ct.clone();
+        }
+
+        if let Some(fn_s) = self
+            .functions
+            .get(&id.name)
+            .or_else(|| self.schema.functions.get(&id.name))
+            .or_else(|| self.imports.functions.get(&id.name).map(|(f, _)| f))
+        {
             return fn_s.ret.clone();
         }
 
-        if self.events.contains_key(&id.name) || self.requests.contains_key(&id.name) {
+        if self.events.contains_key(&id.name)
+            || self.requests.contains_key(&id.name)
+            || self.imports.events.contains_key(&id.name)
+            || self.imports.requests.contains_key(&id.name)
+        {
             return Type::Named(id.name.clone());
         }
 
@@ -1378,9 +1473,16 @@ impl<'a> Checker<'a> {
                 "seconds" => Type::Float,
                 _ => Type::Unknown,
             },
-            Type::List(_) => match field.name.as_str() {
+            Type::Float => match field.name.as_str() {
+                "range" | "smooth" | "follow" | "onset" | "pulse" | "fract" | "band"
+                | "remap" | "quantize" | "clamp" | "invert" => Type::Float,
+                _ => Type::Unknown,
+            },
+            Type::List(inner) => match field.name.as_str() {
                 "is_empty" => Type::Bool,
                 "len" => Type::Int,
+                "shuffled" | "cycled" | "take" => Type::List(inner.clone()),
+                "get" => Type::Optional(inner.clone()),
                 _ => Type::Unknown,
             },
             _ => Type::Unknown,
@@ -1402,13 +1504,23 @@ impl<'a> Checker<'a> {
                     return ret.clone();
                 }
 
-                // Funzione/task locale al componente o globale o builtin
+                // Funzione/task locale al componente o globale o importata o builtin
+                let mut target = self.fn_spans.get(&id.name).copied().map(ReferenceTarget::SameFile);
                 let found = self
                     .components
                     .get(&ctx.owner_name)
                     .and_then(|c| c.methods.get(&id.name))
                     .cloned()
                     .or_else(|| self.functions.get(&id.name).cloned())
+                    .or_else(|| {
+                        self.imports.functions.get(&id.name).map(|(f, sp)| {
+                            target = Some(ReferenceTarget::ScriptFile {
+                                file: sp.file,
+                                span: *sp,
+                            });
+                            f.clone()
+                        })
+                    })
                     .or_else(|| self.schema.functions.get(&id.name).cloned());
 
                 if let Some(fn_s) = found {
@@ -1430,7 +1542,7 @@ impl<'a> Checker<'a> {
                         kind: if fn_s.is_task { SymbolKind::Task } else { SymbolKind::Fn },
                         title: format!("{} {}", if fn_s.is_task { "task" } else { "fn" }, id.name),
                         doc: fn_s.doc.clone(),
-                        target: None,
+                        target,
                     });
                     return fn_s.ret;
                 }
