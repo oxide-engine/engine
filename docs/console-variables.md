@@ -6,10 +6,10 @@ comando, console e control API. I dati della scena (`RenderSettings`, i
 `system` di Tarsia) non sono console variables. Il piano e le fasi sono in
 [console-variables-plan.md](console-variables-plan.md).
 
-Stato: **fase 3**. Il gioco ha il registro, legge file e riga di comando, e
+Stato: **fase 4**. Il gioco ha il registro, legge file e riga di comando, e
 risponde via BRP e control API. Registra la scalabilità del rendering (`r.*`),
-la GI di Patina (`r.patina.*`) e Tarsia (`tarsia.*`). La console nell'editor
-arriva con la fase 4.
+la GI di Patina (`r.patina.*`) e Tarsia (`tarsia.*`). Nell'editor ci sono la
+riga di console in fondo all'Output Log e il pannello Console Variables.
 
 ## Elenco
 
@@ -44,6 +44,40 @@ Tarsia: `tarsia.instruction_budget`, `tarsia.time_travel`,
 L'elenco completo e aggiornato del gioco che gira: `oxide editor cvar.list`.
 
 ## Usarle
+
+### Nell'editor
+
+**Riga di console** in fondo all'Output Log (vista Editor):
+
+- `r.clouds.max_steps` stampa valore e da dove viene;
+- `r.clouds.max_steps 32` lo imposta per la sessione;
+- `r.clouds.max_steps ?` stampa l'aiuto (tipo, limiti, valore di default);
+- mentre si scrive, un menu propone i nomi con valore e aiuto breve: frecce
+  su e giù per scegliere, Tab per completare, Esc per chiuderlo;
+- senza menu aperto, le frecce scorrono la cronologia dei comandi;
+- gli errori sono in rosso e scritti come frasi (`Unknown variable: r.foo`).
+
+**Pannello Console Variables** (Window > Console Variables):
+
+![Pannello Console Variables](console-variables/panel.png)
+
+- una riga per variabile, raggruppate per prefisso (Rendering, Patina,
+  Tarsia...), con ricerca per nome o descrizione;
+- il valore si cambia nella riga: casella per i sì/no, pulsanti per le
+  scelte, campo per numeri e testo (Invio o clic fuori conferma, Esc annulla);
+- la colonna "Set by" dice chi ha deciso il valore: Default, Project, Quality,
+  User, Command line, Session; l'aiuto è nel tooltip del nome;
+- "Save to Project" scrive un valore di sessione in `Saved/cvars.toml`,
+  Reset lo toglie (con il file, se era salvato); "Save Session Values to
+  Project" li salva tutti;
+- "Restart needed" segna i valori che valgono dal prossimo avvio del gioco;
+- il pannello si aggiorna da solo quando i valori cambiano altrove (console,
+  control API, CLI).
+
+I valori di sessione restano dopo `game.restart`: l'editor li ripassa al gioco
+come `--set` a ogni avvio.
+
+### Control API e CLI
 
 Dall'editor (control API, quindi anche dalla CLI):
 

@@ -13,6 +13,9 @@ use gpui::{
     uniform_list,
 };
 use gpui_component::dock::BasePanel;
+use gpui::Focusable as _;
+use gpui_component::Sizable as _;
+use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::scroll::{ScrollableElement as _, ScrollbarHandle};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -40,7 +43,32 @@ pub struct OutputLogPanel {
     map_bounds: Rc<Cell<Bounds<Pixels>>>,
     /// Trascinamento della barra: a che altezza è stata presa la parte in vista.
     map_drag: Option<f32>,
+    /// La riga di console in fondo (console variables).
+    console: Console,
 }
+
+/// La riga di console: comandi `nome`, `nome valore`, `nome ?` sulle
+/// console variables (vedi `crate::cvars`).
+#[derive(Default)]
+struct Console {
+    input: Option<(Entity<InputState>, Vec<gpui::Subscription>)>,
+    /// La finestra in cui è stata creata la casella.
+    window: Option<gpui::WindowId>,
+    text: String,
+    history: Vec<String>,
+    /// La riga della cronologia mostrata (`None`: quella che si sta scrivendo).
+    history_at: Option<usize>,
+    /// La proposta evidenziata nella tendina.
+    highlight: usize,
+    /// Esc chiude la tendina finché non si scrive di nuovo.
+    dismissed: bool,
+    /// Il testo messo da qui (cronologia, completamento): il suo `Change`
+    /// non conta come scrittura.
+    programmatic: Option<String>,
+}
+
+/// Quante proposte mostra la tendina.
+const SUGGESTIONS: usize = 8;
 
 /// Con il ritorno a capo le righe hanno altezze diverse e non si usa la
 /// lista uniforme: si mostrano solo le ultime righe.
@@ -72,7 +100,201 @@ impl OutputLogPanel {
             wrap_scroll: ScrollHandle::new(),
             map_bounds: Rc::default(),
             map_drag: None,
+            console: Console::default(),
         }
+    }
+
+    fn ensure_console(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
+        let window_id = window.window_handle().window_id();
+        if self.console.window != Some(window_id) {
+            self.console.window = Some(window_id);
+            self.console.input = None;
+        }
+        if let Some((input, _)) = &self.console.input {
+            return input.clone();
+        }
+        let input = cx.new(|cx| {
+            let mut input = InputState::new(window, cx);
+            input.set_placeholder(tr("Console: type a variable name, then a value to set it or ? for help"), window, cx);
+            input
+        });
+        let typed = cx.subscribe_in(&input, window, |this, input, event: &InputEvent, window, cx| match event {
+            InputEvent::Change => {
+                let text = input.read(cx).value().to_string();
+                if this.console.programmatic.take().as_deref() != Some(text.as_str()) {
+                    this.console.history_at = None;
+                    this.console.highlight = 0;
+                    this.console.dismissed = false;
+                    crate::cvars::CvarState::global(cx).update(cx, |state, cx| state.refresh(false, cx));
+                }
+                this.console.text = text;
+                cx.notify();
+            }
+            InputEvent::PressEnter { .. } => this.console_enter(window, cx),
+            _ => {}
+        });
+        // Frecce, Tab ed Esc prima della casella, che le userebbe per sé.
+        let panel = cx.entity().downgrade();
+        let watched = input.downgrade();
+        let keys = cx.intercept_keystrokes(move |event, window, cx| {
+            let Some(input) = watched.upgrade() else { return };
+            if !input.focus_handle(cx).is_focused(window) {
+                return;
+            }
+            let modifiers = event.keystroke.modifiers;
+            if modifiers.control || modifiers.alt || modifiers.platform {
+                return;
+            }
+            let key = event.keystroke.key.clone();
+            if !matches!(key.as_str(), "up" | "down" | "tab" | "escape") {
+                return;
+            }
+            let handled = panel.update(cx, |this, cx| this.console_key(&key, window, cx)).unwrap_or(false);
+            if handled {
+                cx.stop_propagation();
+            }
+        });
+        self.console.input = Some((input.clone(), vec![typed, keys]));
+        input
+    }
+
+    /// Le proposte per la riga com'è adesso.
+    fn suggestions(&self, cx: &App) -> Vec<oxide_protocol::cvar::CvarEntry> {
+        if self.console.dismissed {
+            return Vec::new();
+        }
+        let Some(state) = crate::cvars::CvarState::try_global(cx) else {
+            return Vec::new();
+        };
+        crate::cvars::completions(&state.read(cx).entries, &self.console.text, SUGGESTIONS).into_iter().cloned().collect()
+    }
+
+    fn set_console_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((input, _)) = &self.console.input else { return };
+        self.console.programmatic = Some(text.clone());
+        self.console.text = text.clone();
+        input.update(cx, |input, cx| input.set_value(text, window, cx));
+        cx.notify();
+    }
+
+    fn complete(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.console.dismissed = false;
+        self.console.highlight = 0;
+        self.set_console_text(format!("{name} "), window, cx);
+    }
+
+    /// Frecce, Tab, Esc nella riga di console. `true` se il tasto è suo.
+    fn console_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let suggestions = self.suggestions(cx);
+        if !suggestions.is_empty() {
+            let count = suggestions.len();
+            match key {
+                "tab" => {
+                    let name = suggestions[self.console.highlight.min(count - 1)].name.clone();
+                    self.complete(&name, window, cx);
+                }
+                "down" => self.console.highlight = (self.console.highlight + 1) % count,
+                "up" => self.console.highlight = (self.console.highlight + count - 1) % count,
+                "escape" => self.console.dismissed = true,
+                _ => return false,
+            }
+            cx.notify();
+            return true;
+        }
+        let history = &self.console.history;
+        match key {
+            "up" if !history.is_empty() => {
+                let at = self.console.history_at.map_or(history.len() - 1, |at| at.saturating_sub(1));
+                self.console.history_at = Some(at);
+                let text = history[at].clone();
+                self.set_console_text(text, window, cx);
+                true
+            }
+            "down" if self.console.history_at.is_some() => {
+                let next = self.console.history_at.map(|at| at + 1).filter(|at| *at < history.len());
+                self.console.history_at = next;
+                let text = next.map(|at| history[at].clone()).unwrap_or_default();
+                self.set_console_text(text, window, cx);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Invio: completa il nome se la tendina è aperta, altrimenti esegue.
+    fn console_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let suggestions = self.suggestions(cx);
+        if let Some(entry) = suggestions.get(self.console.highlight.min(suggestions.len().saturating_sub(1))) {
+            let name = entry.name.clone();
+            self.complete(&name, window, cx);
+            return;
+        }
+        let line = self.console.text.trim().to_owned();
+        if line.is_empty() {
+            return;
+        }
+        if self.console.history.last() != Some(&line) {
+            self.console.history.push(line.clone());
+        }
+        self.console.history_at = None;
+        self.follow = true;
+        self.set_console_text(String::new(), window, cx);
+        cx.defer(move |cx| crate::cvars::run(&line, cx));
+    }
+
+    /// La riga di console con la tendina delle proposte sopra.
+    fn console_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let input = self.ensure_console(window, cx);
+        let focused = input.focus_handle(cx).is_focused(window);
+        let suggestions = if focused { self.suggestions(cx) } else { Vec::new() };
+        let highlight = self.console.highlight.min(suggestions.len().saturating_sub(1));
+        let mut popup = div()
+            .absolute()
+            .bottom(px(30.))
+            .left(px(22.))
+            .w(px(760.))
+            .flex()
+            .flex_col()
+            .py_1()
+            .bg(rgb(ui::PANEL_BG))
+            .border_1()
+            .border_color(rgb(0x3c3c3c))
+            .rounded(px(4.))
+            .shadow_lg();
+        for (index, entry) in suggestions.iter().enumerate() {
+            let name = entry.name.clone();
+            let value = entry.value.clone().unwrap_or_default();
+            popup = popup.child(
+                div()
+                    .id(("console-suggestion", index))
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .px_2()
+                    .h(px(22.))
+                    .cursor_pointer()
+                    .when(index == highlight, |this| this.bg(rgb(ui::SELECTED)))
+                    .hover(|this| this.bg(rgb(ui::ROW_HOVER)))
+                    .child(div().w(px(260.)).flex_none().text_xs().font_family(crate::settings::MONO_FONT).child(name.clone()))
+                    .child(div().w(px(90.)).flex_none().text_xs().text_color(rgb(ui::LABEL)).overflow_hidden().whitespace_nowrap().child(value))
+                    .child(div().flex_1().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().text_xs().text_color(rgb(ui::TEXT_DIM)).child(entry.help.clone()))
+                    .on_click(cx.listener(move |this, _, window, cx| this.complete(&name, window, cx))),
+            );
+        }
+        div()
+            .relative()
+            .flex()
+            .items_center()
+            .gap_1()
+            .px_2()
+            .py_1()
+            .bg(rgb(ui::HEADER_BG))
+            .border_t_1()
+            .border_color(rgb(ui::BORDER))
+            .child(div().text_xs().font_family(crate::settings::MONO_FONT).text_color(rgb(ui::ACCENT)).child(">"))
+            .child(div().flex_1().child(Input::new(&input).xsmall()))
+            .when(!suggestions.is_empty(), |this| this.child(popup))
+            .into_any_element()
     }
 
     /// Mostra l'Output Log, dov'è, sul log chiesto.
@@ -299,7 +521,8 @@ impl BasePanel for OutputLogPanel {
 }
 
 impl Render for OutputLogPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let console = (self.view == LogView::Editor).then(|| self.console_bar(window, cx));
         let rows = self.visible_rows(cx);
         let count = rows.len();
         if self.follow && count > 0 {
@@ -422,5 +645,6 @@ impl Render for OutputLogPanel {
                     )
                     .child(map),
             )
+            .children(console)
     }
 }
