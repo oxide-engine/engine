@@ -45,7 +45,14 @@ impl GameProcess {
     /// su `output`, da due thread dedicati.
     /// `project` è la cartella del progetto Oxide, passata al gioco come
     /// `OXIDE_PROJECT`: il runtime ci trova gli asset processati.
-    pub fn spawn(executable: &Path, project: Option<&Path>, parent_hwnd: isize, output: Sender<OutputLine>) -> Result<Self> {
+    /// `cvars` diventano `--set nome=valore` (console variables).
+    pub fn spawn(
+        executable: &Path,
+        project: Option<&Path>,
+        cvars: &[(String, String)],
+        parent_hwnd: isize,
+        output: Sender<OutputLine>,
+    ) -> Result<Self> {
         let job = KillOnCloseJob::new().context("cannot create the job object")?;
         let brp_port = free_local_port()?;
         let launch = LaunchArgs {
@@ -58,6 +65,7 @@ impl GameProcess {
         }
         let mut child = command
             .args(launch.to_args())
+            .args(cvars.iter().flat_map(|(name, value)| [oxide_protocol::cvar::ARG_SET.to_owned(), format!("{name}={value}")]))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

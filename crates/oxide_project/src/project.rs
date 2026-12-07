@@ -22,6 +22,11 @@ pub struct ProjectConfig {
     pub package: PackageSection,
     #[serde(default, skip_serializing_if = "GameSection::is_empty")]
     pub game: GameSection,
+    /// Console variables del progetto (`[cvars]`), vedi
+    /// `docs/console-variables.md`. Chiavi con i punti fra virgolette
+    /// (`"r.patina.radiance_cache" = false`) o tabelle annidate (`[cvars.r.patina]`).
+    #[serde(default, skip_serializing_if = "toml::Table::is_empty")]
+    pub cvars: toml::Table,
 }
 
 /// Dove sta il crate del gioco. Senza `dir` si cerca un `Cargo.toml` nella
@@ -179,6 +184,7 @@ impl Project {
             import: ImportSection::default(),
             package: PackageSection::default(),
             game: GameSection::default(),
+            cvars: toml::Table::new(),
         };
         let project = Self { root: root.to_owned(), config };
         project.save()?;

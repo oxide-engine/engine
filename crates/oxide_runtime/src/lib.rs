@@ -8,6 +8,7 @@
 //! ```
 
 pub mod assets;
+pub mod cvars;
 pub mod diagnostics;
 pub mod editing;
 pub mod hot_restart;
@@ -85,6 +86,7 @@ impl PluginGroup for OxidePlugins {
         diagnostics::init(&self.title, hosted);
         let remote = used_assets::register(recover::register(play::register(instances::register(editing::register(scene::register(OxideRemotePlugin::new(launch)))))));
         let remote = profiler::register(remote);
+        let remote = cvars::register(remote);
         #[cfg(feature = "physics")]
         let remote = oxide_physics::register_methods(remote);
         #[cfg(feature = "gameplay")]
@@ -122,6 +124,7 @@ impl PluginGroup for OxidePlugins {
             })
             .add(remote)
             .add(OxideCorePlugin)
+            .add(cvars::CvarGluePlugin)
             .add(diagnostics::DebugPanicPlugin)
             .add(HotRestartPlugin)
             .add(scene::StartLevelPlugin { hosted })
