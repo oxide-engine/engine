@@ -11,6 +11,7 @@ use bevy::prelude::*;
 use bevy::render::extract_component::ExtractComponent;
 use bevy::render::extract_resource::ExtractResource;
 use bevy::render::RenderApp;
+use oxide_cvar::{CvarHelp, CvarRange};
 
 use super::core::units;
 
@@ -81,18 +82,23 @@ pub enum LightingDataFormat {
 #[extract_app(RenderApp)]
 pub struct PatinaSettings {
     /// `gi.LightingDataFormat`.
+    #[reflect(@CvarHelp("Precision of the cached lighting (Float11_11_10 is the lightest)."))]
     pub lighting_data_format: LightingDataFormat,
     /// `r.EyeAdaptation.CachedLightingPreExposure`: EV della pre-esposizione fissa
     /// con cui si salva tutta la luce in cache (R01-08). Limitato a [-16, 16].
+    #[reflect(@CvarRange::new(-16.0, 16.0), @CvarHelp("Fixed exposure, in EV, used to store cached lighting."))]
     pub cached_lighting_pre_exposure_ev: f32,
     /// `gi.TraceDistanceScale`: scala tutte le distanze dei raggi (scalabilità).
+    #[reflect(@CvarHelp("Scales how far global illumination rays travel (lower is faster)."))]
     pub trace_distance_scale: f32,
     /// `gi.ScreenProbeGather.RadianceCache`: il final gather traccia solo fino a
     /// due celle e prende il resto dalla radiance cache.
+    #[reflect(@CvarHelp("Reuse distant lighting from the radiance cache (0 traces every ray in full)."))]
     pub radiance_cache: bool,
     /// `gi.HardwareRayTracing`: i raggi attraversano la TLAS con le ray query
     /// invece delle distance field, se la GPU lo permette (R01-04). Spento di
     /// default: richiede una copia RT di ogni mesh.
+    #[reflect(@CvarHelp("Trace global illumination with hardware ray tracing when the GPU supports it."))]
     pub hardware_ray_tracing: bool,
 }
 

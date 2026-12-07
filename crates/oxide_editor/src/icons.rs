@@ -43,6 +43,7 @@ const ICONS: &[(&str, &[u8])] = &[
     ("details", include_bytes!("../assets/icons/details.svg")),
     ("content-browser", include_bytes!("../assets/icons/content-browser.svg")),
     ("output-log", include_bytes!("../assets/icons/output-log.svg")),
+    ("console-variables", include_bytes!("../assets/icons/console-variables.svg")),
     ("import-settings", include_bytes!("../assets/icons/import-settings.svg")),
     ("audio-mixer", include_bytes!("../assets/icons/audio-mixer.svg")),
     ("document", include_bytes!("../assets/icons/document.svg")),

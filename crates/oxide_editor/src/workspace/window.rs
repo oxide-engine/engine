@@ -839,6 +839,7 @@ fn command_icon(id: &str) -> Option<&'static str> {
         "add.particle_effect" => "particles",
         "add.terrain" => "terrain",
         "window.landscape" => "terrain",
+        "window.console_variables" => "console-variables",
         "add.ui_root" => "ui",
         "window.command_palette" => "keyboard",
         "play.toggle" => "play",
