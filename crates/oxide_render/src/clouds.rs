@@ -10,9 +10,10 @@
 //!   mappa della copertura; la forma si arrotonda in basso e si assottiglia in
 //!   alto; i dettagli erodono i bordi.
 //! - **Luce**: il primo sole, con l'ombra delle nuvole stesse (sei campioni
-//!   verso il sole), la fase a due lobi e un'approssimazione della diffusione
-//!   multipla; il cielo come luce uniforme in frazione del sole. Niente sole,
-//!   nuvole scure.
+//!   verso il sole) e la fase a due lobi; la diffusione multipla come luce
+//!   quasi uniforme che penetra di più (`multiple_scattering`); il cielo come
+//!   luce uniforme del suo colore, in frazione del sole. Niente sole, nuvole
+//!   scure.
 //! - **Come si disegna**: un pass a schermo intero dopo la luce e prima della
 //!   nebbia d'altezza (che le copre se è più vicina), sopra il cielo e sopra la
 //!   geometria più lontana delle nuvole. Il punto di partenza ha un rumore per
@@ -143,14 +144,18 @@ struct GpuClouds {
     layer: [f32; 4],
     /// 1 / grandezza delle forme, 1 / grandezza dei dettagli, forza dei dettagli, campioni.
     shape: [f32; 4],
-    /// Vento in m/s (x, z), intensità del sole, luce del cielo in frazione del sole.
+    /// Vento in m/s (x, z), intensità del sole, forza della diffusione multipla.
     lighting: [f32; 4],
+    /// Colore del cielo per la sua intensità (in frazione del sole), w libero.
+    ambient: [f32; 4],
 }
 
 impl GpuClouds {
     fn from_settings(s: &CloudsSettings) -> Self {
         let color = s.color.to_linear();
         let wind = s.wind_direction.normalize_or_zero() * s.wind_speed;
+        let sky = s.ambient_color.to_linear();
+        let ambient = s.ambient_intensity.max(0.0);
         Self {
             color: [color.red, color.green, color.blue, s.density.max(0.0)],
             layer: [s.bottom_altitude, s.thickness.max(10.0), s.coverage.clamp(0.0, 1.0), s.distance.max(100.0)],
@@ -160,7 +165,8 @@ impl GpuClouds {
                 s.detail_strength.clamp(0.0, 1.0),
                 s.steps.clamp(8, 256) as f32,
             ],
-            lighting: [wind.x, wind.y, s.sun_intensity.max(0.0), s.ambient_intensity.max(0.0)],
+            lighting: [wind.x, wind.y, s.sun_intensity.max(0.0), s.multiple_scattering.max(0.0)],
+            ambient: [sky.red * ambient, sky.green * ambient, sky.blue * ambient, 0.0],
         }
     }
 }
@@ -250,6 +256,10 @@ fn clouds(
         if multisampled {
             defs.push("MULTISAMPLED".into());
         }
+        // Con l'atmosfera di Bevy il sole sulle nuvole ne attraversa la trasmittanza.
+        if view_key.contains(MeshPipelineViewLayoutKey::ATMOSPHERE) {
+            defs.push("ATMOSPHERE".into());
+        }
         let view_layout = shader.mesh_view_layouts.get_view_layout(view_key);
         pipeline_cache.queue_render_pipeline(RenderPipelineDescriptor {
             label: Some("clouds".into()),
@@ -328,7 +338,7 @@ mod tests {
         assert!(gpu.shape[0].is_finite());
         assert_eq!(gpu.shape[3], 256.0);
         assert_eq!(gpu.lighting[0], 0.0);
-        assert_eq!(std::mem::size_of::<GpuClouds>(), 64);
+        assert_eq!(std::mem::size_of::<GpuClouds>(), 80);
     }
 
     #[test]
