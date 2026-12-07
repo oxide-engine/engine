@@ -7995,6 +7995,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxide_cvar"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "serde",
+]
+
+[[package]]
 name = "oxide_devloop"
 version = "0.1.0"
 dependencies = [
