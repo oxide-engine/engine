@@ -1,0 +1,249 @@
+use super::*;
+use bevy::ecs::system::IntoSystem;
+
+#[derive(Reflect, Clone, Copy, Debug, Default, PartialEq)]
+enum Format {
+    #[default]
+    Small,
+    Large,
+}
+
+#[derive(Reflect, Clone, Debug, PartialEq)]
+struct Quality {
+    probes: u32,
+    #[reflect(@CvarFlags::DEV)]
+    debug: bool,
+}
+
+#[derive(Resource, Reflect, Clone, Debug, PartialEq)]
+#[reflect(Resource)]
+struct TestSettings {
+    #[reflect(@CvarRange::new(0.0, 4.0), @CvarHelp("Scales every distance."))]
+    scale: f32,
+    enabled: bool,
+    format: Format,
+    label: String,
+    #[reflect(@CvarFlags::RESTART)]
+    pool_mb: u16,
+    #[reflect(@CvarFlags::GAMEPLAY)]
+    gravity: f64,
+    #[reflect(@CvarFlags::READ_ONLY)]
+    gpu_memory: u64,
+    #[reflect(@CvarSkip)]
+    hidden: i32,
+    /// Non supportato: niente variabile.
+    offsets: Vec<f32>,
+    quality: Quality,
+}
+
+impl Default for TestSettings {
+    fn default() -> Self {
+        Self {
+            scale: 1.0,
+            enabled: true,
+            format: Format::Small,
+            label: "base".into(),
+            pool_mb: 64,
+            gravity: 9.81,
+            gpu_memory: 8192,
+            hidden: 3,
+            offsets: Vec::new(),
+            quality: Quality { probes: 16, debug: false },
+        }
+    }
+}
+
+fn app() -> App {
+    let mut app = App::new();
+    app.add_plugins(CvarPlugin).register_cvars::<TestSettings>("t");
+    app
+}
+
+fn settings(app: &App) -> &TestSettings {
+    app.world().resource::<TestSettings>()
+}
+
+#[test]
+fn fields_become_named_variables() {
+    let app = app();
+    let registry = app.world().resource::<CvarRegistry>();
+    assert_eq!(
+        registry.names(),
+        [
+            "t.enabled",
+            "t.format",
+            "t.gpu_memory",
+            "t.gravity",
+            "t.label",
+            "t.pool_mb",
+            "t.quality.debug",
+            "t.quality.probes",
+            "t.scale",
+        ]
+    );
+    let info = cvar_info(app.world(), "T.Scale").unwrap();
+    assert_eq!(info.value.as_deref(), Some("1"));
+    assert_eq!(info.default, "1");
+    assert_eq!(info.source, CvarSource::Default);
+    assert_eq!(info.help, "Scales every distance.");
+    assert_eq!(info.range, Some(CvarRange::new(0.0, 4.0)));
+    assert_eq!(cvar_info(app.world(), "t.quality.debug").unwrap().flags, ["dev"]);
+    assert_eq!(list_cvars(app.world(), "t.quality").len(), 2);
+}
+
+#[test]
+fn values_convert_from_text() {
+    let mut app = app();
+    let world = app.world_mut();
+    set_cvar(world, "t.enabled", "off", CvarSource::Runtime).unwrap();
+    set_cvar(world, "t.format", "LARGE", CvarSource::Runtime).unwrap();
+    set_cvar(world, "t.label", "nuovo", CvarSource::Runtime).unwrap();
+    set_cvar(world, "t.quality.probes", " 32 ", CvarSource::Runtime).unwrap();
+    let report = set_cvar(world, "t.scale", "9", CvarSource::Runtime).unwrap();
+    assert!(report.clamped);
+    assert_eq!(report.value, "4");
+    assert_eq!(report.applied, CvarApplied::Now);
+
+    let current = settings(&app);
+    assert!(!current.enabled);
+    assert_eq!(current.format, Format::Large);
+    assert_eq!(current.label, "nuovo");
+    assert_eq!(current.quality.probes, 32);
+    assert_eq!(current.scale, 4.0);
+}
+
+#[test]
+fn invalid_values_change_nothing() {
+    let mut app = app();
+    let world = app.world_mut();
+    for (name, value) in [("t.enabled", "forse"), ("t.format", "Medium"), ("t.quality.probes", "-1"), ("t.scale", "abc")] {
+        let err = set_cvar(world, name, value, CvarSource::Runtime).unwrap_err();
+        assert!(matches!(err, CvarError::Invalid { .. }), "{name}={value}: {err}");
+    }
+    assert_eq!(*settings(&app), TestSettings::default());
+    assert_eq!(cvar_info(app.world(), "t.enabled").unwrap().source, CvarSource::Default);
+}
+
+#[test]
+fn unknown_names_suggest_similar_ones() {
+    let mut app = app();
+    let err = set_cvar(app.world_mut(), "x.probes", "1", CvarSource::Runtime).unwrap_err();
+    assert_eq!(err, CvarError::Unknown { name: "x.probes".into(), suggestions: vec!["t.quality.probes".into()] });
+}
+
+#[test]
+fn higher_sources_win_and_reset_falls_back() {
+    let mut app = app();
+    let world = app.world_mut();
+    set_cvar(world, "t.scale", "2", CvarSource::CommandLine).unwrap();
+    let report = set_cvar(world, "t.scale", "3", CvarSource::Project).unwrap();
+    assert_eq!(report.applied, CvarApplied::Overridden(CvarSource::CommandLine));
+    assert_eq!(world.resource::<TestSettings>().scale, 2.0);
+
+    set_cvar(world, "t.scale", "0.5", CvarSource::Runtime).unwrap();
+    assert_eq!(world.resource::<TestSettings>().scale, 0.5);
+
+    reset_cvar(world, "t.scale", CvarSource::Runtime).unwrap();
+    assert_eq!(world.resource::<TestSettings>().scale, 2.0);
+    reset_cvar(world, "t.scale", CvarSource::CommandLine).unwrap();
+    assert_eq!(world.resource::<TestSettings>().scale, 3.0);
+    assert_eq!(cvar_info(world, "t.scale").unwrap().source, CvarSource::Project);
+    reset_cvar(world, "t.scale", CvarSource::Project).unwrap();
+    assert_eq!(world.resource::<TestSettings>().scale, 1.0);
+
+    assert_eq!(set_cvar(world, "t.scale", "1", CvarSource::Default).unwrap_err(), CvarError::DefaultSource);
+}
+
+#[test]
+fn read_only_and_dev_are_enforced() {
+    let mut app = app();
+    let world = app.world_mut();
+    assert!(matches!(set_cvar(world, "t.gpu_memory", "1", CvarSource::Runtime), Err(CvarError::ReadOnly(_))));
+    set_cvar(world, "t.quality.debug", "1", CvarSource::Runtime).unwrap();
+    world.resource_mut::<CvarRegistry>().allow_dev = false;
+    assert!(matches!(set_cvar(world, "t.quality.debug", "0", CvarSource::Runtime), Err(CvarError::DevOnly(_))));
+}
+
+#[test]
+fn restart_and_gameplay_wait_after_startup() {
+    let mut app = app();
+    // Prima dell'avvio valgono subito.
+    set_cvar(app.world_mut(), "t.pool_mb", "128", CvarSource::CommandLine).unwrap();
+    assert_eq!(settings(&app).pool_mb, 128);
+    app.update();
+    assert!(app.world().resource::<CvarRegistry>().is_started());
+
+    let world = app.world_mut();
+    let report = set_cvar(world, "t.pool_mb", "256", CvarSource::Runtime).unwrap();
+    assert_eq!(report.applied, CvarApplied::NextRestart);
+    assert_eq!(world.resource::<TestSettings>().pool_mb, 128);
+    assert!(cvar_info(world, "t.pool_mb").unwrap().pending_restart);
+    // Tornare al valore attuale toglie l'attesa.
+    reset_cvar(world, "t.pool_mb", CvarSource::Runtime).unwrap();
+    assert!(!cvar_info(world, "t.pool_mb").unwrap().pending_restart);
+
+    let report = set_cvar(world, "t.gravity", "1.62", CvarSource::Runtime).unwrap();
+    assert_eq!(report.applied, CvarApplied::NextFixedTick);
+    assert_eq!(world.resource::<TestSettings>().gravity, 9.81);
+    world.run_schedule(FixedFirst);
+    assert_eq!(app.world().resource::<TestSettings>().gravity, 1.62);
+}
+
+#[test]
+fn presets_wait_for_registration() {
+    let mut app = App::new();
+    app.add_plugins(CvarPlugin);
+    let world = app.world_mut();
+    preset_cvar(world, "t.scale", "2.5", CvarSource::CommandLine).unwrap();
+    preset_cvar(world, "t.nope", "1", CvarSource::CommandLine).unwrap();
+    app.register_cvars::<TestSettings>("t");
+    assert_eq!(settings(&app).scale, 2.5);
+    assert_eq!(cvar_info(app.world(), "t.scale").unwrap().source, CvarSource::CommandLine);
+    // Alla fine dell'avvio il nome sconosciuto va nel log e la coda si svuota.
+    app.update();
+    assert!(app.world().resource::<CvarRegistry>().is_started());
+}
+
+#[test]
+fn unchanged_values_do_not_trigger_change_detection() {
+    let mut app = app();
+    app.update();
+    let tick = app.world().resource_ref::<TestSettings>().last_changed();
+    app.update();
+    set_cvar(app.world_mut(), "t.enabled", "1", CvarSource::Runtime).unwrap();
+    assert_eq!(app.world().resource_ref::<TestSettings>().last_changed(), tick);
+    set_cvar(app.world_mut(), "t.enabled", "0", CvarSource::Runtime).unwrap();
+    assert_ne!(app.world().resource_ref::<TestSettings>().last_changed(), tick);
+}
+
+#[test]
+fn changes_are_announced() {
+    let mut app = app();
+    app.update();
+    set_cvar(app.world_mut(), "t.label", "base", CvarSource::Runtime).unwrap();
+    set_cvar(app.world_mut(), "t.label", "x", CvarSource::Runtime).unwrap();
+    let messages = app.world().resource::<Messages<CvarChanged>>();
+    let sent: Vec<_> = messages.iter_current_update_messages().cloned().collect();
+    assert_eq!(sent, [CvarChanged { name: "t.label".into(), value: "x".into(), source: CvarSource::Runtime }]);
+}
+
+#[test]
+fn list_is_readable() {
+    let mut app = app();
+    set_cvar(app.world_mut(), "t.scale", "2", CvarSource::CommandLine).unwrap();
+    let text = format_cvar_list(&list_cvars(app.world(), "t.s"));
+    assert_eq!(text, "t.scale  2  command_line  Scales every distance.\n");
+}
+
+#[test]
+fn set_args_are_parsed() {
+    let args = ["--set", "r.a=1", "--fullscreen", "--set=r.b= x ", "--set", "senza_uguale"].map(String::from);
+    assert_eq!(parse_set_args(args), [("r.a".into(), "1".into()), ("r.b".into(), " x ".into())]);
+}
+
+#[test]
+fn systems_initialize_without_conflicts() {
+    let mut world = World::new();
+    IntoSystem::into_system(registry::finish_startup).initialize(&mut world);
+    IntoSystem::into_system(registry::apply_gameplay_cvars).initialize(&mut world);
+}

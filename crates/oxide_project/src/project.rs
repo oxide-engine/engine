@@ -6,6 +6,8 @@ use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
 
 pub const PROJECT_FILE: &str = "oxide.toml";
+/// Console variables della macchina, relative alla radice del progetto.
+pub const USER_CVARS_FILE: &str = "Saved/cvars.toml";
 /// Cartella della cache locale. Si rigenera da `Content`, quindi va ignorata da git.
 pub const CACHE_DIR: &str = ".oxide";
 
@@ -184,7 +186,7 @@ impl Project {
         // In coda a un `.gitignore` già presente (per esempio quello del template).
         let ignore = root.join(".gitignore");
         let mut text = std::fs::read_to_string(&ignore).unwrap_or_default();
-        for line in [format!("/{CACHE_DIR}/"), "/Build/".to_owned()] {
+        for line in [format!("/{CACHE_DIR}/"), "/Build/".to_owned(), format!("/{USER_CVARS_FILE}")] {
             if !text.lines().any(|existing| existing.trim() == line) {
                 if !text.is_empty() && !text.ends_with('\n') {
                     text.push('\n');
@@ -246,6 +248,12 @@ impl Project {
     /// Le catture del profiler (`Saved/Profiling`, come in Unreal).
     pub fn profiling_dir(&self) -> PathBuf {
         self.root.join("Saved").join("Profiling")
+    }
+
+    /// Le console variables di questa macchina (`Saved/cvars.toml`): non si
+    /// versionano, il `.gitignore` del progetto le esclude.
+    pub fn user_cvars_file(&self) -> PathBuf {
+        self.root.join(USER_CVARS_FILE)
     }
 
     /// Cartella delle miniature dell'editor (cache).
@@ -318,7 +326,7 @@ name = \"X\"
         std::fs::write(root.join(".gitignore"), "/target\n").unwrap();
         let mut project = Project::create(&root, "Prova").unwrap();
         let ignore = std::fs::read_to_string(root.join(".gitignore")).unwrap();
-        assert_eq!(ignore, "/target\n/.oxide/\n/Build/\n");
+        assert_eq!(ignore, "/target\n/.oxide/\n/Build/\n/Saved/cvars.toml\n");
         assert!(project.game_dir().is_err());
         std::fs::write(root.join("Cargo.toml"), "[package]").unwrap();
         assert_eq!(project.game_dir().unwrap(), root);
