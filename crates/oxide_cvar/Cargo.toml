@@ -1,0 +1,12 @@
+[package]
+name = "oxide_cvar"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Console variables di OxideEngine: valori del motore con un nome, da file, riga di comando, console e control API"
+
+[dependencies]
+# Solo ECS, app e reflection: niente rendering né finestre.
+bevy = { workspace = true, default-features = false, features = ["bevy_log"] }
+serde.workspace = true
