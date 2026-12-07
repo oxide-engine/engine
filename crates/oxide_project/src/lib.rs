@@ -16,6 +16,7 @@
 //!   Build/              output del packaging
 //! ```
 
+pub mod cvars;
 pub mod db;
 pub mod gltf;
 pub mod guid;

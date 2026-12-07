@@ -709,6 +709,34 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                 after: None,
             })
         }
+        methods::CVAR_LIST | methods::CVAR_GET => {
+            let client = client(cx)?;
+            let brp = if method == methods::CVAR_LIST { oxide_protocol::cvar::methods::LIST } else { oxide_protocol::cvar::methods::GET };
+            Ok(Step::Offload { work: Box::new(move || client.call(brp, Some(params))), after: None })
+        }
+        methods::CVAR_SET | methods::CVAR_RESET => {
+            let client = client(cx)?;
+            let setting = method == methods::CVAR_SET;
+            let save = params.get("save").and_then(Value::as_bool).unwrap_or(false);
+            let brp = if setting { oxide_protocol::cvar::methods::SET } else { oxide_protocol::cvar::methods::RESET };
+            Ok(Step::Offload {
+                work: Box::new(move || client.call(brp, Some(params))),
+                // Il valore di runtime riparte con il gioco come `--set`; uno
+                // salvato sta già in `Saved/cvars.toml`, un reset lo toglie.
+                after: Some(Box::new(move |value: &Value, cx: &mut App| {
+                    let Some(name) = value.get("name").and_then(Value::as_str).map(str::to_owned) else { return };
+                    let stored = value.get("value").and_then(Value::as_str).map(str::to_owned);
+                    Session::global(cx).update(cx, |session, _| match stored {
+                        Some(stored) if setting && !save => {
+                            session.cvar_overrides.insert(name, stored);
+                        }
+                        _ => {
+                            session.cvar_overrides.remove(&name);
+                        }
+                    });
+                })),
+            })
+        }
         methods::RENDER_ENSURE_SETTINGS => {
             let client = client(cx)?;
             let camera = params.get("camera").and_then(Value::as_u64);

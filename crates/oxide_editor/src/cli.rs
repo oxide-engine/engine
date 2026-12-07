@@ -1,8 +1,11 @@
 //! Argomenti della riga di comando dell'editor.
 //!
 //! ```text
-//! oxide_editor.exe [--nosplash] [--project <cartella>] [<gioco.exe> | --game <gioco.exe>]
+//! oxide_editor.exe [--nosplash] [--project <cartella>] [--set <nome>=<valore>]… [<gioco.exe> | --game <gioco.exe>]
 //! ```
+//!
+//! `--set` (anche ripetuto) imposta una console variable del gioco a ogni suo
+//! avvio (vedi `docs/console-variables.md`).
 //!
 //! `--nosplash` (anche `--no-splash`) salta la splash di avvio solo per questo
 //! avvio, senza toccare le preferenze. Il gioco da avviare è `--game` oppure il
@@ -19,6 +22,8 @@ pub struct Args {
     pub project: Option<PathBuf>,
     pub game: Option<PathBuf>,
     pub no_splash: bool,
+    /// Console variables da passare al gioco: `--set nome=valore`.
+    pub cvars: Vec<(String, String)>,
 }
 
 impl Args {
@@ -31,6 +36,14 @@ impl Args {
                 Some("--project") => match args.next() {
                     Some(path) => parsed.project = Some(PathBuf::from(path)),
                     None => eprintln!("--project needs the project folder"),
+                },
+                Some("--set") => match args.next().as_ref().and_then(|pair| pair.to_str()).and_then(|pair| pair.split_once('=')) {
+                    Some((name, value)) => parsed.cvars.push((name.trim().to_owned(), value.to_owned())),
+                    None => eprintln!("--set needs <name>=<value>"),
+                },
+                Some(flag) if flag.starts_with("--set=") => match flag["--set=".len()..].split_once('=') {
+                    Some((name, value)) => parsed.cvars.push((name.trim().to_owned(), value.to_owned())),
+                    None => eprintln!("--set needs <name>=<value>"),
                 },
                 Some("--game") => match args.next() {
                     Some(path) => parsed.game = Some(PathBuf::from(path)),
@@ -62,15 +75,28 @@ mod tests {
 
     #[test]
     fn game_path_and_flag_in_any_order() {
-        let expected = Args { game: Some(PathBuf::from("game.exe")), no_splash: true, project: None };
+        let expected = Args { game: Some(PathBuf::from("game.exe")), no_splash: true, ..Args::default() };
         assert_eq!(parse(&["--nosplash", "game.exe"]), expected);
         assert_eq!(parse(&["game.exe", "--no-splash"]), expected);
     }
 
     #[test]
     fn game_flag_takes_its_value() {
-        let expected = Args { game: Some(PathBuf::from("game.exe")), no_splash: true, project: None };
+        let expected = Args { game: Some(PathBuf::from("game.exe")), no_splash: true, ..Args::default() };
         assert_eq!(parse(&["--game", "game.exe", "--nosplash"]), expected);
+    }
+
+    #[test]
+    fn set_collects_console_variables() {
+        let parsed = parse(&["--set", "r.patina.radiance_cache=0", "--set=r.patina.trace_distance_scale=0.5", "--set", "rotto"]);
+        assert_eq!(
+            parsed.cvars,
+            [
+                ("r.patina.radiance_cache".to_owned(), "0".to_owned()),
+                ("r.patina.trace_distance_scale".to_owned(), "0.5".to_owned()),
+            ]
+        );
+        assert_eq!(parsed.game, None);
     }
 
     #[test]

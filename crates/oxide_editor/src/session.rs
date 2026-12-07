@@ -187,6 +187,10 @@ pub struct Session {
     pub stats_overlay: oxide_protocol::profiler::OverlayMode,
     /// Gli elementi del menu Show accesi: restano tali quando il gioco riparte.
     show: Vec<ShowItem>,
+    /// Console variables da passare al gioco a ogni avvio (`--set`): quelle
+    /// della riga di comando dell'editor più quelle impostate dalla control
+    /// API senza salvarle. Così restano dopo `game.restart`.
+    pub cvar_overrides: std::collections::BTreeMap<String, String>,
     /// `undo.changes()` all'ultimo salvataggio o caricamento della scena.
     saved_changes: u64,
     /// Revisioni lette dall'ultimo poll del runtime.
@@ -270,6 +274,7 @@ impl Session {
         let session = cx.new(|cx| {
             let mut session = Self {
                 game_override: None,
+                cvar_overrides: crate::cli::get().cvars.iter().cloned().collect(),
                 build: None,
                 level: Default::default(),
                 pending_launch: None,
@@ -480,7 +485,8 @@ impl Session {
         let project = ProjectState::global(cx).read(cx).root().map(PathBuf::from);
         self.loading = Loading::Game;
         let (sender, receiver) = mpsc::channel();
-        match GameProcess::spawn(&executable, project.as_deref(), self.main_hwnd, sender) {
+        let cvars: Vec<(String, String)> = self.cvar_overrides.iter().map(|(name, value)| (name.clone(), value.clone())).collect();
+        match GameProcess::spawn(&executable, project.as_deref(), &cvars, self.main_hwnd, sender) {
             Ok(game) => {
                 self.log.editor(Level::Info, trf("Starting {path} (BRP port {port})", &[("path", &executable.display()), ("port", &game.brp_port)]));
                 let client = Arc::new(BrpClient::new(game.brp_port));

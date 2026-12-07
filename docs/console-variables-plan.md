@@ -1,6 +1,6 @@
 # Console variables: piano
 
-Stato: fase 1 fatta (crate `oxide_cvar`, 2026-12-07); API in
+Stato: fasi 1 e 2 fatte (2026-12-07); uso e API in
 [console-variables.md](console-variables.md).
 
 ## Cosa sono e cosa non sono
