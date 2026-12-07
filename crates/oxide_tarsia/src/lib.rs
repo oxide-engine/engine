@@ -15,3 +15,5 @@ pub mod vm;
 
 #[cfg(feature = "bevy")]
 pub mod bevy_runtime;
+
+pub use oxide_tarsia_macros::tarsia_fn;

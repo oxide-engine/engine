@@ -3,7 +3,10 @@
 use std::time::Duration;
 
 use bevy::prelude::*;
-use oxide_tarsia::bevy_runtime::{TarsiaPlugin, TarsiaRuntime, TarsiaScript};
+use oxide_cvar::{CvarAppExt, CvarFlags, CvarHelp, CvarSource, cvar_info, set_cvar};
+use oxide_tarsia::bevy_runtime::{
+    TarsiaCollider, TarsiaFieldOverride, TarsiaPlugin, TarsiaRuntime, TarsiaScript,
+};
 use oxide_tarsia::vm::Value;
 
 #[test]
@@ -35,7 +38,7 @@ component Ticker {
         .spawn(TarsiaScript {
             script: "scripts/ticker.ox".into(),
             component: "Ticker".into(),
-            enabled: true,
+            ..default()
         })
         .id();
 
@@ -128,7 +131,7 @@ component Hero {
             TarsiaScript {
                 script: "scripts/coin.ox".into(),
                 component: "Coin".into(),
-                enabled: true,
+                ..default()
             },
         ))
         .id();
@@ -140,7 +143,7 @@ component Hero {
             TarsiaScript {
                 script: "scripts/hero.ox".into(),
                 component: "Hero".into(),
-                enabled: true,
+                ..default()
             },
         ))
         .id();
@@ -239,7 +242,7 @@ component Scout {
             TarsiaScript {
                 script: "scripts/beacon.ox".into(),
                 component: "AlarmBeacon".into(),
-                enabled: true,
+                ..default()
             },
         ))
         .id();
@@ -251,7 +254,7 @@ component Scout {
             TarsiaScript {
                 script: "scripts/scout.ox".into(),
                 component: "Scout".into(),
-                enabled: true,
+                ..default()
             },
         ))
         .id();
@@ -279,4 +282,162 @@ component Scout {
         Value::Float(1.0)
     );
 }
+
+#[derive(Resource, Reflect, Clone)]
+#[reflect(Resource)]
+struct DemoCvars {
+    #[reflect(@CvarFlags::GAMEPLAY, @CvarHelp("Enemy speed scale."))]
+    speed_scale: f32,
+    #[reflect(@CvarFlags::DEV, @CvarHelp("Secret debug flag."))]
+    god_mode: bool,
+}
+
+impl Default for DemoCvars {
+    fn default() -> Self {
+        Self {
+            speed_scale: 1.5,
+            god_mode: true,
+        }
+    }
+}
+
+#[test]
+fn bevy_cvar_integration_respects_budget_time_travel_and_excludes_dev() {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, TarsiaPlugin));
+    app.register_cvars::<DemoCvars>("game");
+    app.insert_resource(Time::<Fixed>::from_duration(Duration::from_secs_f32(0.25)));
+
+    let info = cvar_info(app.world(), "tarsia.instruction_budget").expect("tarsia.instruction_budget");
+    assert_eq!(info.value.as_deref(), Some("10000"));
+
+    set_cvar(app.world_mut(), "game.speed_scale", "2.5", CvarSource::Runtime).unwrap();
+    set_cvar(app.world_mut(), "tarsia.time_travel_ticks", "2", CvarSource::Runtime).unwrap();
+
+    let src = r#"
+component CvarReader {
+    scale: float = 0.0
+    dev_flag: bool = true
+
+    initial state Run {
+        loop {
+            scale = cvar.get("game.speed_scale")
+            dev_flag = cvar.get_bool("game.god_mode")
+            wait tick
+        }
+    }
+}
+"#;
+    app.world_mut()
+        .resource_mut::<TarsiaRuntime>()
+        .reload_source("scripts/cvar_reader.ox", src)
+        .unwrap();
+
+    let e = app
+        .world_mut()
+        .spawn(TarsiaScript {
+            script: "scripts/cvar_reader.ox".into(),
+            component: "CvarReader".into(),
+            ..default()
+        })
+        .id();
+
+    for _ in 0..4 {
+        app.world_mut().run_schedule(FixedUpdate);
+    }
+
+    let rt = app.world().resource::<TarsiaRuntime>();
+    assert_eq!(rt.instances[&e].fields["scale"], Value::Float(2.5));
+    // `DEV` cvar escluso dagli script: `god_mode = true` non trapela!
+    assert_eq!(rt.instances[&e].fields["dev_flag"], Value::Bool(false));
+    // Time-travel cappato da `tarsia.time_travel_ticks = 2`
+    assert_eq!(rt.history.len(), 2);
+}
+
+#[test]
+fn bevy_nav_agent_move_to_physics_raycast_and_dynamic_ecs_columns() {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, TarsiaPlugin));
+    app.insert_resource(Time::<Fixed>::from_duration(Duration::from_secs_f32(0.25)));
+
+    let src = r#"
+component Walker requires NavAgent {
+    move_speed: float = 1.0
+    arrived: bool = false
+    blocked_path: bool = false
+    clear_path: bool = true
+
+    initial state Go {
+        blocked_path = Physics.raycast_any(vec3(0.0, 0.0, 0.0), vec3(4.0, 0.0, 0.0), ignore: [self])
+        clear_path = Physics.raycast_any(vec3(0.0, 5.0, 0.0), vec3(4.0, 5.0, 0.0), ignore: [self])
+        NavAgent.move_to(vec3(2.0, 0.0, 0.0), speed: move_speed)
+        arrived = true
+        wait forever
+    }
+}
+"#;
+    app.world_mut()
+        .resource_mut::<TarsiaRuntime>()
+        .reload_source("scripts/walker.ox", src)
+        .unwrap();
+
+    // Muro fisico su x=2.0
+    app.world_mut().spawn((
+        Transform::from_xyz(2.0, 0.0, 0.0),
+        TarsiaCollider {
+            half_extents: Vec3::splat(0.5),
+        },
+    ));
+
+    // Walker con override per-istanza `move_speed = 4.0` (1.0 m/tick a 0.25s -> 2 tick per x=2.0)
+    let walker = app
+        .world_mut()
+        .spawn((
+            Transform::from_xyz(0.0, 0.0, 0.0),
+            TarsiaScript {
+                script: "scripts/walker.ox".into(),
+                component: "Walker".into(),
+                overrides: vec![TarsiaFieldOverride {
+                    name: "move_speed".into(),
+                    value: "4.0".into(),
+                }],
+                ..default()
+            },
+        ))
+        .id();
+
+    // Tick 1: raycast verifica muro, NavAgent.move_to sposta a x=1.0 e sospende (`arrived` ancora false)
+    app.world_mut().run_schedule(FixedUpdate);
+    {
+        let rt = app.world().resource::<TarsiaRuntime>();
+        assert_eq!(rt.instances[&walker].fields["blocked_path"], Value::Bool(true));
+        assert_eq!(rt.instances[&walker].fields["clear_path"], Value::Bool(false));
+        assert_eq!(rt.instances[&walker].fields["arrived"], Value::Bool(false));
+        assert_eq!(
+            app.world().entity(walker).get::<Transform>().unwrap().translation,
+            Vec3::new(1.0, 0.0, 0.0)
+        );
+    }
+
+    // Tick 2: NavAgent.move_to raggiunge x=2.0, riprende e imposta `arrived = true`
+    app.world_mut().run_schedule(FixedUpdate);
+    {
+        let rt = app.world().resource::<TarsiaRuntime>();
+        assert_eq!(rt.instances[&walker].fields["arrived"], Value::Bool(true));
+        // Colonna ECS dinamica registrata con `ComponentDescriptor::new_with_layout` e popolata!
+        let dyn_col = rt
+            .read_dynamic_component(app.world(), walker, "Walker")
+            .expect("dynamic ECS column Walker presente");
+        assert_eq!(dyn_col.component, "Walker");
+        assert!(dyn_col
+            .fields
+            .iter()
+            .any(|(k, v)| k == "arrived" && *v == Value::Bool(true)));
+        assert!(dyn_col
+            .fields
+            .iter()
+            .any(|(k, v)| k == "move_speed" && *v == Value::Float(4.0)));
+    }
+}
+
 

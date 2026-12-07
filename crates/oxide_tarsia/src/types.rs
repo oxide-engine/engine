@@ -519,7 +519,39 @@ impl WorldSchema {
                     params: vec![FnParamSchema { name: "name".into(), ty: Type::String }],
                     ret: Type::Float,
                     is_task: false,
-                    doc: Some("Legge il valore corrente di una console variable (`oxide_cvar`).".into()),
+                    doc: Some("Legge il valore numerico di una console variable (`oxide_cvar`).".into()),
+                    rust_source: None,
+                },
+                FnSchema {
+                    name: "get_float".into(),
+                    params: vec![FnParamSchema { name: "name".into(), ty: Type::String }],
+                    ret: Type::Float,
+                    is_task: false,
+                    doc: Some("Legge il valore `float` di una console variable (`oxide_cvar`).".into()),
+                    rust_source: None,
+                },
+                FnSchema {
+                    name: "get_int".into(),
+                    params: vec![FnParamSchema { name: "name".into(), ty: Type::String }],
+                    ret: Type::Int,
+                    is_task: false,
+                    doc: Some("Legge il valore `int` di una console variable (`oxide_cvar`).".into()),
+                    rust_source: None,
+                },
+                FnSchema {
+                    name: "get_bool".into(),
+                    params: vec![FnParamSchema { name: "name".into(), ty: Type::String }],
+                    ret: Type::Bool,
+                    is_task: false,
+                    doc: Some("Legge il valore `bool` di una console variable (`oxide_cvar`).".into()),
+                    rust_source: None,
+                },
+                FnSchema {
+                    name: "get_string".into(),
+                    params: vec![FnParamSchema { name: "name".into(), ty: Type::String }],
+                    ret: Type::String,
+                    is_task: false,
+                    doc: Some("Legge il valore testuale di una console variable (`oxide_cvar`).".into()),
                     rust_source: None,
                 },
                 FnSchema {
@@ -563,6 +595,18 @@ impl WorldSchema {
 
     pub fn register_function(&mut self, func: FnSchema) {
         self.functions.insert(func.name.clone(), func);
+    }
+
+    pub fn register_tarsia_fn(&mut self, binding: crate::vm::TarsiaFnBinding) {
+        let mut schema = (binding.schema)();
+        if let Some((ns, fn_name)) = binding.name.split_once('.') {
+            schema.name = fn_name.to_string();
+            let list = self.namespaces.entry(ns.to_string()).or_default();
+            list.retain(|f| f.name != fn_name);
+            list.push(schema);
+        } else {
+            self.functions.insert(schema.name.clone(), schema);
+        }
     }
 
     pub fn register_prefab(&mut self, prefab: PrefabSchema) {

@@ -4,19 +4,31 @@
 //! - isolamento di fase su `FixedUpdate`: lettura su snapshot, consegna deterministica `send`/`ask`/`spawn`/`despawn`
 //! - ring-buffer di 600 tick per Time-Travel (`rewind`)
 
+use std::alloc::Layout;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
+use std::sync::Arc;
 
+use bevy::ecs::component::{ComponentCloneBehavior, ComponentDescriptor, ComponentId, StorageType};
 use bevy::prelude::*;
+use bevy::ptr::OwningPtr;
+use oxide_cvar::{CvarAppExt, CvarHelp, CvarKind, CvarRange, list_cvars};
 use serde::{Deserialize, Serialize};
 
 use crate::bytecode::{BytecodeModule, CompiledUnit};
 use crate::diagnostic::Severity;
 use crate::project::TarsiaProject;
 use crate::types::{ComponentSchema, FieldSchema, WorldSchema};
-use crate::vm::{HostBridge, TaskInstance, Value, Vm};
+use crate::vm::{HostBridge, TarsiaFnBinding, TaskInstance, Value, Vm};
 
 const MAX_HISTORY_TICKS: usize = 600;
+
+/// Valore di override serializzabile (RON/JSON/Details) per un campo di uno script `.ox`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Reflect)]
+pub struct TarsiaFieldOverride {
+    pub name: String,
+    pub value: String,
+}
 
 /// Componente Bevy che collega un'entità a uno script `.ox` di Tarsia.
 #[derive(Component, Reflect, Clone, Debug)]
@@ -27,6 +39,8 @@ pub struct TarsiaScript {
     /// Nome del `component` definito nello script (se vuoto usa il primo).
     pub component: String,
     pub enabled: bool,
+    /// Override per-istanza modificabili da Details e salvati nelle scene `.scn.ron`.
+    pub overrides: Vec<TarsiaFieldOverride>,
 }
 
 impl Default for TarsiaScript {
@@ -35,7 +49,84 @@ impl Default for TarsiaScript {
             script: String::new(),
             component: String::new(),
             enabled: true,
+            overrides: Vec::new(),
         }
+    }
+}
+
+/// Parametri runtime di Tarsia esposti tramite `oxide_cvar` (`tarsia.*`).
+#[derive(Resource, Reflect, Clone, Debug)]
+#[reflect(Resource)]
+pub struct TarsiaCvarSettings {
+    #[reflect(@CvarRange::new(100.0, 1_000_000.0), @CvarHelp("Maximum Tarsia VM instructions per entity per fixed tick."))]
+    pub instruction_budget: u32,
+    #[reflect(@CvarHelp("Record Tarsia VM snapshots for Time-Travel rewind."))]
+    pub time_travel: bool,
+    #[reflect(@CvarRange::new(0.0, 3600.0), @CvarHelp("Number of fixed ticks kept in the Tarsia Time-Travel ring buffer."))]
+    pub time_travel_ticks: u32,
+}
+
+impl Default for TarsiaCvarSettings {
+    fn default() -> Self {
+        Self {
+            instruction_budget: 10_000,
+            time_travel: true,
+            time_travel_ticks: MAX_HISTORY_TICKS as u32,
+        }
+    }
+}
+
+/// Snapshot di inizio tick delle console variables non-`DEV` accessibili dagli script `.ox`.
+#[derive(Resource, Default, Clone)]
+pub struct TarsiaCvarSnapshot {
+    pub values: HashMap<String, Value>,
+}
+
+/// Collider AABB leggero usato dal fallback di `Physics.raycast_any` quando non è attivo un hook fisico esterno.
+#[derive(Component, Reflect, Clone, Copy, Debug)]
+#[reflect(Component, Default)]
+pub struct TarsiaCollider {
+    pub half_extents: Vec3,
+}
+
+impl Default for TarsiaCollider {
+    fn default() -> Self {
+        Self {
+            half_extents: Vec3::splat(0.5),
+        }
+    }
+}
+
+/// Comando di navigazione emesso da `NavAgent.move_to` / `NavAgent.follow`.
+#[derive(Clone, Copy, Debug)]
+pub struct TarsiaNavIntent {
+    pub entity: Entity,
+    pub destination: Vec3,
+    pub speed: f32,
+    pub arrived: bool,
+}
+
+/// Hook estendibili dall'host (es. `oxide_runtime` con `PhysicsQuery`/collider e `NavAgent`).
+#[derive(Resource, Default, Clone)]
+pub struct TarsiaNativeHooks {
+    pub raycast_any: Option<Arc<dyn Fn([f32; 3], [f32; 3], &[u64]) -> bool + Send + Sync>>,
+    /// Entità dotate di `NavAgent` esterno (`oxide_gameplay`): i comandi di navigazione
+    /// emettono `pending_nav` senza muovere direttamente `Transform` nel fallback cinematico.
+    pub external_nav_entities: HashSet<Entity>,
+    pub pending_nav: Vec<TarsiaNavIntent>,
+}
+
+/// Dati memorizzati nelle colonne ECS dinamiche (`ComponentDescriptor::new_with_layout`).
+#[derive(Clone, Debug)]
+pub struct DynamicTarsiaData {
+    pub component: String,
+    pub fields: Vec<(String, Value)>,
+}
+
+unsafe fn drop_dynamic_tarsia_data(ptr: OwningPtr<'_>) {
+    // Safety: registrato con `Layout::new::<DynamicTarsiaData>()` e allocato tramite `OwningPtr::make`.
+    unsafe {
+        ptr.drop_as::<DynamicTarsiaData>();
     }
 }
 
@@ -107,11 +198,15 @@ impl TarsiaRegistry {
 #[derive(Resource)]
 pub struct TarsiaRuntime {
     pub project: TarsiaProject,
+    pub schema: WorldSchema,
     pub units: HashMap<String, CompiledUnit>,
     pub registry: TarsiaRegistry,
+    pub dynamic_components: HashMap<String, ComponentId>,
     pub instances: HashMap<Entity, TaskInstance>,
     pub history: VecDeque<HashMap<Entity, TaskInstance>>,
     pub vm: Vm,
+    pub time_travel_enabled: bool,
+    pub max_history_ticks: usize,
     pub last_errors: Vec<(Entity, String)>,
     pub next_ask_id: u64,
 }
@@ -120,11 +215,15 @@ impl Default for TarsiaRuntime {
     fn default() -> Self {
         Self {
             project: TarsiaProject::new(),
+            schema: WorldSchema::with_oxide_builtins(),
             units: HashMap::new(),
             registry: TarsiaRegistry::default(),
+            dynamic_components: HashMap::new(),
             instances: HashMap::new(),
             history: VecDeque::with_capacity(MAX_HISTORY_TICKS),
             vm: Vm::default(),
+            time_travel_enabled: true,
+            max_history_ticks: MAX_HISTORY_TICKS,
             last_errors: Vec::new(),
             next_ask_id: 1,
         }
@@ -132,6 +231,51 @@ impl Default for TarsiaRuntime {
 }
 
 impl TarsiaRuntime {
+    /// Registra una funzione Rust annotata con `#[tarsia_fn]` nello schema e nella VM.
+    pub fn register_tarsia_fn(&mut self, binding: TarsiaFnBinding) {
+        self.schema.register_tarsia_fn(binding);
+        self.vm.custom_fns.register(binding);
+    }
+
+    /// Registra o restituisce l'ID della colonna ECS dinamica associata a un componente `.ox`.
+    pub fn ensure_dynamic_component_id(
+        &mut self,
+        world: &mut World,
+        component_name: &str,
+    ) -> ComponentId {
+        if let Some(&id) = self.dynamic_components.get(component_name) {
+            return id;
+        }
+        let desc = unsafe {
+            ComponentDescriptor::new_with_layout(
+                format!("tarsia::{component_name}"),
+                StorageType::Table,
+                Layout::new::<DynamicTarsiaData>(),
+                Some(drop_dynamic_tarsia_data),
+                true,
+                false,
+                ComponentCloneBehavior::Ignore,
+                None,
+            )
+        };
+        let id = world.register_component_with_descriptor(desc);
+        self.dynamic_components.insert(component_name.to_string(), id);
+        id
+    }
+
+    /// Legge i dati della colonna ECS dinamica per un componente `.ox` su una data entità.
+    pub fn read_dynamic_component<'w>(
+        &self,
+        world: &'w World,
+        entity: Entity,
+        component_name: &str,
+    ) -> Option<&'w DynamicTarsiaData> {
+        let &comp_id = self.dynamic_components.get(component_name)?;
+        let ptr = world.get_entity(entity).ok()?.get_by_id(comp_id).ok()?;
+        // Safety: `comp_id` è stato registrato esattamente con `Layout::new::<DynamicTarsiaData>()`.
+        Some(unsafe { ptr.deref::<DynamicTarsiaData>() })
+    }
+
     /// Scansiona una cartella `Content/` e compila tutti gli script `.ox`.
     pub fn load_content_dir(&mut self, content_dir: &Path) -> Result<usize, Vec<String>> {
         if let Err(e) = self.project.load_dir(content_dir) {
@@ -147,8 +291,7 @@ impl TarsiaRuntime {
     }
 
     fn rebuild_project(&mut self) -> Result<usize, Vec<String>> {
-        let schema = WorldSchema::with_oxide_builtins();
-        let build = self.project.check_and_compile(&schema);
+        let build = self.project.check_and_compile(&self.schema);
         let errors: Vec<String> = build
             .diagnostics
             .iter()
@@ -165,7 +308,7 @@ impl TarsiaRuntime {
         for unit in units {
             self.units.insert(unit.name.clone(), unit);
         }
-        self.registry.update_from_project(&self.project, &schema);
+        self.registry.update_from_project(&self.project, &self.schema);
 
         // Migrazione a caldo dei campi sulle istanze già attive
         let units_ref = &self.units;
@@ -211,12 +354,111 @@ impl TarsiaRuntime {
 
 pub struct TarsiaPlugin;
 
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub enum TarsiaSchedule {
+    PrepareCvars,
+    StepScripts,
+    SyncColumns,
+}
+
 impl Plugin for TarsiaPlugin {
     fn build(&self, app: &mut App) {
+        if !app.is_plugin_added::<oxide_cvar::CvarPlugin>() {
+            app.add_plugins(oxide_cvar::CvarPlugin);
+        }
         app.register_type::<TarsiaScript>()
+            .register_type::<TarsiaFieldOverride>()
+            .register_type::<TarsiaCollider>()
+            .register_cvars::<TarsiaCvarSettings>("tarsia")
             .init_resource::<TarsiaRuntime>()
             .init_resource::<TarsiaRegistry>()
-            .add_systems(FixedUpdate, step_tarsia_scripts);
+            .init_resource::<TarsiaCvarSnapshot>()
+            .init_resource::<TarsiaNativeHooks>()
+            .configure_sets(
+                FixedUpdate,
+                (
+                    TarsiaSchedule::PrepareCvars,
+                    TarsiaSchedule::StepScripts,
+                    TarsiaSchedule::SyncColumns,
+                )
+                    .chain(),
+            )
+            .add_systems(FixedUpdate, sync_tarsia_cvars.in_set(TarsiaSchedule::PrepareCvars))
+            .add_systems(FixedUpdate, step_tarsia_scripts.in_set(TarsiaSchedule::StepScripts))
+            .add_systems(FixedUpdate, sync_dynamic_ecs_columns.in_set(TarsiaSchedule::SyncColumns));
+    }
+}
+
+/// Sincronizza `TarsiaCvarSettings` ed esporta le console variables non-`DEV` nello snapshot del tick.
+fn sync_tarsia_cvars(world: &mut World) {
+    let settings = world.resource::<TarsiaCvarSettings>().clone();
+    {
+        let mut rt = world.resource_mut::<TarsiaRuntime>();
+        rt.vm.instruction_budget = settings.instruction_budget.max(100);
+        rt.time_travel_enabled = settings.time_travel;
+        rt.max_history_ticks = settings.time_travel_ticks as usize;
+        while rt.history.len() > rt.max_history_ticks {
+            rt.history.pop_front();
+        }
+    }
+
+    let infos = list_cvars(world, "");
+    let mut snap = HashMap::with_capacity(infos.len());
+    for info in infos {
+        if info.flags.contains(&"dev") {
+            continue;
+        }
+        let Some(raw) = info.value else { continue };
+        let val = match info.kind {
+            CvarKind::Bool => Value::Bool(matches!(
+                raw.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "on" | "yes"
+            )),
+            CvarKind::Int { .. } => raw.trim().parse::<i64>().map(Value::Int).unwrap_or(Value::Int(0)),
+            CvarKind::Float { .. } => raw.trim().parse::<f32>().map(Value::Float).unwrap_or(Value::Float(0.0)),
+            CvarKind::Enum { .. } | CvarKind::String => Value::String(raw),
+        };
+        snap.insert(info.name, val);
+    }
+    world.resource_mut::<TarsiaCvarSnapshot>().values = snap;
+}
+
+/// Aggiorna le colonne ECS dinamiche (`ComponentDescriptor::new_with_layout`) per tutte le entità scripted.
+fn sync_dynamic_ecs_columns(world: &mut World) {
+    let mut entries: Vec<(Entity, String, Vec<(String, Value)>)> = Vec::new();
+    {
+        let mut q = world.query::<(Entity, &TarsiaScript)>();
+        let rt = world.resource::<TarsiaRuntime>();
+        for (entity, sc) in q.iter(world) {
+            if !sc.enabled {
+                continue;
+            }
+            let Some(unit) = rt.resolve_unit(&sc.script, &sc.component) else {
+                continue;
+            };
+            let Some(inst) = rt.instances.get(&entity) else {
+                continue;
+            };
+            let mut fields: Vec<(String, Value)> =
+                inst.fields.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+            fields.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+            entries.push((entity, unit.name.clone(), fields));
+        }
+    }
+
+    for (entity, comp_name, fields) in entries {
+        let comp_id = world.resource_scope(|world, mut rt: Mut<TarsiaRuntime>| {
+            rt.ensure_dynamic_component_id(world, &comp_name)
+        });
+        let data = DynamicTarsiaData {
+            component: comp_name,
+            fields,
+        };
+        OwningPtr::make(data, |ptr| unsafe {
+            if let Ok(mut ent) = world.get_entity_mut(entity) {
+                ent.insert_by_id(comp_id, ptr);
+            }
+        });
     }
 }
 
@@ -256,6 +498,11 @@ struct BevyHostBridge<'a> {
     entity: Entity,
     dt: f32,
     snapshot: &'a HashMap<u64, EntitySnapshot>,
+    cvar_snapshot: &'a HashMap<String, Value>,
+    colliders: &'a [(u64, [f32; 3], [f32; 3])],
+    raycast_hook: Option<&'a (dyn Fn([f32; 3], [f32; 3], &[u64]) -> bool + Send + Sync)>,
+    use_external_nav: bool,
+    nav_intent: Option<TarsiaNavIntent>,
     self_pos: [f32; 3],
     self_rot: [f32; 4],
     self_scale: [f32; 3],
@@ -279,6 +526,71 @@ impl<'a> BevyHostBridge<'a> {
 impl<'a> HostBridge for BevyHostBridge<'a> {
     fn self_entity(&self) -> u64 {
         self.entity.to_bits()
+    }
+
+    fn read_cvar(&mut self, name: &str) -> Value {
+        self.cvar_snapshot
+            .get(&name.to_ascii_lowercase())
+            .cloned()
+            .unwrap_or(Value::None)
+    }
+
+    fn physics_raycast_any(&mut self, from: [f32; 3], to: [f32; 3], ignore: &[u64]) -> bool {
+        if let Some(hook) = self.raycast_hook {
+            return hook(from, to, ignore);
+        }
+        self.colliders
+            .iter()
+            .filter(|(eid, _, _)| !ignore.contains(eid))
+            .any(|(_, center, half)| segment_hits_aabb(from, to, *center, *half))
+    }
+
+    fn nav_move_to(&mut self, _entity: u64, point: [f32; 3], speed: f32) -> bool {
+        let dx = point[0] - self.self_pos[0];
+        let dy = point[1] - self.self_pos[1];
+        let dz = point[2] - self.self_pos[2];
+        let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+        const ARRIVE_EPS: f32 = 0.15;
+        if dist <= ARRIVE_EPS {
+            self.nav_intent = Some(TarsiaNavIntent {
+                entity: self.entity,
+                destination: Vec3::from_array(point),
+                speed,
+                arrived: true,
+            });
+            return true;
+        }
+        if !self.use_external_nav && self.dt > 0.0 && speed > 0.0 {
+            let step = (speed * self.dt).min(dist);
+            let inv = step / dist;
+            self.self_pos[0] += dx * inv;
+            self.self_pos[1] += dy * inv;
+            self.self_pos[2] += dz * inv;
+            self.self_dirty_transform = true;
+            let rem = dist - step;
+            let arrived = rem <= ARRIVE_EPS;
+            self.nav_intent = Some(TarsiaNavIntent {
+                entity: self.entity,
+                destination: Vec3::from_array(point),
+                speed,
+                arrived,
+            });
+            return arrived;
+        }
+        self.nav_intent = Some(TarsiaNavIntent {
+            entity: self.entity,
+            destination: Vec3::from_array(point),
+            speed,
+            arrived: false,
+        });
+        false
+    }
+
+    fn nav_follow(&mut self, _entity: u64, target: u64, speed: f32) {
+        let Some(goal) = self.snapshot.get(&target).map(|s| s.pos) else {
+            return;
+        };
+        let _ = self.nav_move_to(self.entity.to_bits(), goal, speed);
     }
 
     fn call_native(&mut self, name: &str, args: &[Value]) -> Value {
@@ -485,23 +797,40 @@ impl<'a> HostBridge for BevyHostBridge<'a> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn step_tarsia_scripts(
     mut commands: Commands,
     time: Res<Time<Fixed>>,
     mut runtime: ResMut<TarsiaRuntime>,
     mut registry: ResMut<TarsiaRegistry>,
-    mut all_entities: Query<(Entity, Option<&mut Transform>, Option<&Name>, Option<&TarsiaScript>)>,
+    cvar_snapshot: Res<TarsiaCvarSnapshot>,
+    mut hooks: ResMut<TarsiaNativeHooks>,
+    mut all_entities: Query<(
+        Entity,
+        Option<&mut Transform>,
+        Option<&Name>,
+        Option<&TarsiaScript>,
+        Option<&TarsiaCollider>,
+    )>,
 ) {
-    let dt = time.delta_secs();
+    let dt = if time.delta_secs() > 0.0 {
+        time.delta_secs()
+    } else {
+        time.timestep().as_secs_f32()
+    };
     runtime.last_errors.clear();
     *registry = runtime.registry.clone();
+    hooks.pending_nav.clear();
+    let raycast_hook = hooks.raycast_any.clone();
+    let external_nav = hooks.external_nav_entities.clone();
 
     // Fase 0: costruisce lo snapshot coerente di inizio tick
     let mut snapshot: HashMap<u64, EntitySnapshot> = HashMap::new();
-    let mut script_entities: Vec<(Entity, String, String)> = Vec::new();
+    let mut colliders: Vec<(u64, [f32; 3], [f32; 3])> = Vec::new();
+    let mut script_entities: Vec<(Entity, String, String, Vec<TarsiaFieldOverride>)> = Vec::new();
     let mut alive_set = HashSet::new();
 
-    for (entity, tf, name, script) in &all_entities {
+    for (entity, tf, name, script, collider) in &all_entities {
         alive_set.insert(entity);
         let (pos, rot, scale) = tf
             .as_ref()
@@ -521,13 +850,21 @@ fn step_tarsia_scripts(
                 script_component: comp_name,
             },
         );
+        if let Some(col) = collider {
+            colliders.push((entity.to_bits(), pos, col.half_extents.to_array()));
+        }
         if let Some(sc) = script.filter(|s| s.enabled) {
-            script_entities.push((entity, sc.script.clone(), sc.component.clone()));
+            script_entities.push((
+                entity,
+                sc.script.clone(),
+                sc.component.clone(),
+                sc.overrides.clone(),
+            ));
         }
     }
 
     // Ordine deterministico per ID entità
-    script_entities.sort_by_key(|(e, _, _)| e.to_bits());
+    script_entities.sort_by_key(|(e, _, _, _)| e.to_bits());
 
     runtime.instances.retain(|e, _| alive_set.contains(e));
 
@@ -538,12 +875,20 @@ fn step_tarsia_scripts(
     let mut all_despawns: Vec<u64> = Vec::new();
     let mut tf_patches: HashMap<Entity, ([f32; 3], [f32; 4], [f32; 3])> = HashMap::new();
 
-    for (entity, script_path, comp_name) in &script_entities {
+    for (entity, script_path, comp_name, overrides) in &script_entities {
         let Some(unit) = runtime.resolve_unit(script_path, comp_name).cloned() else {
             continue;
         };
         if !runtime.instances.contains_key(entity) {
-            runtime.instances.insert(*entity, TaskInstance::from_unit(&unit));
+            let mut inst = TaskInstance::from_unit(&unit);
+            for ov in overrides {
+                if let Some(cur) = inst.fields.get_mut(&ov.name) {
+                    if let Some(parsed) = parse_override_value(&ov.value, cur) {
+                        *cur = parsed;
+                    }
+                }
+            }
+            runtime.instances.insert(*entity, inst);
         }
 
         let snap = snapshot.get(&entity.to_bits()).cloned().unwrap_or(EntitySnapshot {
@@ -556,11 +901,16 @@ fn step_tarsia_scripts(
         });
 
         let mut next_ask = runtime.next_ask_id;
-        let (step_res, dirty_tf, new_tf, sends, asks, spawns, despawns) = {
+        let (step_res, dirty_tf, new_tf, sends, asks, spawns, despawns, nav_intent) = {
             let mut host = BevyHostBridge {
                 entity: *entity,
                 dt,
                 snapshot: &snapshot,
+                cvar_snapshot: &cvar_snapshot.values,
+                colliders: &colliders,
+                raycast_hook: raycast_hook.as_deref(),
+                use_external_nav: external_nav.contains(entity),
+                nav_intent: None,
                 self_pos: snap.pos,
                 self_rot: snap.rot,
                 self_scale: snap.scale,
@@ -584,10 +934,14 @@ fn step_tarsia_scripts(
                 host.asks,
                 host.spawns,
                 host.despawns,
+                host.nav_intent,
             )
         };
         runtime.next_ask_id = next_ask;
 
+        if let Some(intent) = nav_intent {
+            hooks.pending_nav.push(intent);
+        }
         if let Err(err) = step_res {
             warn!(entity = ?entity, script = %script_path, "Errore VM Tarsia: {err}");
             runtime.last_errors.push((*entity, err.to_string()));
@@ -605,7 +959,7 @@ fn step_tarsia_scripts(
     }
 
     for (entity, (pos, rot, scale)) in tf_patches {
-        if let Ok((_, Some(mut tf), _, _)) = all_entities.get_mut(entity) {
+        if let Ok((_, Some(mut tf), _, _, _)) = all_entities.get_mut(entity) {
             tf.translation = Vec3::from_array(pos);
             tf.rotation = Quat::from_xyzw(rot[0], rot[1], rot[2], rot[3]);
             tf.scale = Vec3::from_array(scale);
@@ -626,11 +980,14 @@ fn step_tarsia_scripts(
                 &script_entities,
                 &mut runtime,
                 &snapshot,
+                &cvar_snapshot.values,
+                &colliders,
+                raycast_hook.as_deref(),
                 &mut all_spawns,
                 &mut all_despawns,
             );
         } else {
-            for (e, _, _) in &script_entities {
+            for (e, _, _, _) in &script_entities {
                 deliver_event_to(
                     *e,
                     &send.event,
@@ -638,6 +995,9 @@ fn step_tarsia_scripts(
                     &script_entities,
                     &mut runtime,
                     &snapshot,
+                    &cvar_snapshot.values,
+                    &colliders,
+                    raycast_hook.as_deref(),
                     &mut all_spawns,
                     &mut all_despawns,
                 );
@@ -654,6 +1014,9 @@ fn step_tarsia_scripts(
             &script_entities,
             &mut runtime,
             &snapshot,
+            &cvar_snapshot.values,
+            &colliders,
+            raycast_hook.as_deref(),
             &mut all_spawns,
             &mut all_despawns,
         )
@@ -684,12 +1047,14 @@ fn step_tarsia_scripts(
         commands.entity(e).despawn();
     }
 
-    // Snapshot per Time-Travel
-    if runtime.history.len() >= MAX_HISTORY_TICKS {
-        runtime.history.pop_front();
+    // Snapshot per Time-Travel (controllato da `tarsia.time_travel` e `tarsia.time_travel_ticks`)
+    if runtime.time_travel_enabled && runtime.max_history_ticks > 0 {
+        while runtime.history.len() >= runtime.max_history_ticks {
+            runtime.history.pop_front();
+        }
+        let snap = runtime.instances.clone();
+        runtime.history.push_back(snap);
     }
-    let snap = runtime.instances.clone();
-    runtime.history.push_back(snap);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -697,13 +1062,16 @@ fn deliver_event_to(
     target: Entity,
     event_name: &str,
     args: &[Value],
-    script_entities: &[(Entity, String, String)],
+    script_entities: &[(Entity, String, String, Vec<TarsiaFieldOverride>)],
     runtime: &mut TarsiaRuntime,
     snapshot: &HashMap<u64, EntitySnapshot>,
+    cvar_snapshot: &HashMap<String, Value>,
+    colliders: &[(u64, [f32; 3], [f32; 3])],
+    raycast_hook: Option<&(dyn Fn([f32; 3], [f32; 3], &[u64]) -> bool + Send + Sync)>,
     all_spawns: &mut Vec<PendingSpawn>,
     all_despawns: &mut Vec<u64>,
 ) -> Option<Value> {
-    let (_, script_path, comp_name) = script_entities.iter().find(|(e, _, _)| *e == target)?;
+    let (_, script_path, comp_name, _) = script_entities.iter().find(|(e, _, _, _)| *e == target)?;
     let unit = runtime.resolve_unit(script_path, comp_name)?.clone();
     let &entry_pc = unit.handlers.get(event_name)?;
     let inst = runtime.instances.get_mut(&target)?;
@@ -712,6 +1080,11 @@ fn deliver_event_to(
         entity: target,
         dt: 0.0,
         snapshot,
+        cvar_snapshot,
+        colliders,
+        raycast_hook,
+        use_external_nav: false,
+        nav_intent: None,
         self_pos: [0.0; 3],
         self_rot: [0.0, 0.0, 0.0, 1.0],
         self_scale: [1.0; 3],
@@ -731,4 +1104,86 @@ fn deliver_event_to(
     all_despawns.extend(host.despawns);
     runtime.next_ask_id = next_ask;
     res
+}
+
+fn segment_hits_aabb(from: [f32; 3], to: [f32; 3], center: [f32; 3], half: [f32; 3]) -> bool {
+    let mut tmin = 0.0f32;
+    let mut tmax = 1.0f32;
+    for i in 0..3 {
+        let d = to[i] - from[i];
+        let mn = center[i] - half[i];
+        let mx = center[i] + half[i];
+        if d.abs() < 1e-6 {
+            if from[i] < mn || from[i] > mx {
+                return false;
+            }
+        } else {
+            let inv = 1.0 / d;
+            let mut t1 = (mn - from[i]) * inv;
+            let mut t2 = (mx - from[i]) * inv;
+            if t1 > t2 {
+                std::mem::swap(&mut t1, &mut t2);
+            }
+            tmin = tmin.max(t1);
+            tmax = tmax.min(t2);
+            if tmin > tmax {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+pub fn parse_override_value(text: &str, template: &Value) -> Option<Value> {
+    let s = text.trim();
+    match template {
+        Value::Bool(_) => match s.to_ascii_lowercase().as_str() {
+            "true" | "1" | "on" | "yes" => Some(Value::Bool(true)),
+            "false" | "0" | "off" | "no" => Some(Value::Bool(false)),
+            _ => None,
+        },
+        Value::Int(_) => s.parse::<i64>().ok().map(Value::Int),
+        Value::Float(_) => s.parse::<f32>().ok().map(Value::Float),
+        Value::Duration(_) => s.trim_end_matches('s').parse::<f32>().ok().map(Value::Duration),
+        Value::Angle(_) => s.trim_end_matches("deg").parse::<f32>().ok().map(Value::Angle),
+        Value::String(_) => {
+            let unquoted = s.strip_prefix('"').and_then(|x| x.strip_suffix('"')).unwrap_or(s);
+            Some(Value::String(unquoted.to_string()))
+        }
+        Value::Vec3(_) => {
+            let inner = s
+                .trim_start_matches("vec3(")
+                .trim_start_matches('(')
+                .trim_start_matches('[')
+                .trim_end_matches(')')
+                .trim_end_matches(']');
+            let nums: Vec<f32> = inner
+                .split(',')
+                .filter_map(|p| p.trim().parse::<f32>().ok())
+                .collect();
+            if nums.len() == 3 {
+                Some(Value::Vec3([nums[0], nums[1], nums[2]]))
+            } else {
+                None
+            }
+        }
+        Value::Vec2(_) => {
+            let inner = s
+                .trim_start_matches("vec2(")
+                .trim_start_matches('(')
+                .trim_start_matches('[')
+                .trim_end_matches(')')
+                .trim_end_matches(']');
+            let nums: Vec<f32> = inner
+                .split(',')
+                .filter_map(|p| p.trim().parse::<f32>().ok())
+                .collect();
+            if nums.len() == 2 {
+                Some(Value::Vec2([nums[0], nums[1]]))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
 }
