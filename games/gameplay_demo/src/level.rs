@@ -164,8 +164,10 @@ fn spawn_level(mut commands: Commands) {
     let spawn = PLAYER_SPAWN;
     let player = Player::default();
     // Il manichino animato (vedi `anim.rs`) dentro la capsula del controller.
+    // Il nome "Player" lo dà già `player_bundle`: due `Name` nello stesso
+    // bundle fanno andare Bevy in panic.
     commands
-        .spawn((Name::new("Player"), Visibility::default(), player_bundle(player), crate::anim::player_animation()))
+        .spawn((Visibility::default(), player_bundle(player), crate::anim::player_animation()))
         .with_children(|player| {
             player.spawn(crate::anim::player_model());
         });
