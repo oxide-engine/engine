@@ -6,7 +6,7 @@ Stato: decisioni della Fase 2. Il prototipo implementa i punti 1–6 e l'archivi
 
 ```text
 MioGioco/
-  oxide.toml        configurazione, in git
+  <Nome>.oxideprj   configurazione (TOML), in git; doppio clic lo apre nell'editor
   Content/          sorgenti + sidecar .oxmeta, in git
   Source/           crate Rust del gioco (Fase 3)
   .oxide/           cache locale, mai in git
@@ -18,7 +18,7 @@ MioGioco/
 ```toml
 [project]
 name = "Sponza"
-format = 1                    # versione del formato di oxide.toml
+format = 1                    # versione del formato del file di progetto
 
 [content]
 dir = "Content"
@@ -34,7 +34,7 @@ output = "Build"
 start_level = "levels/main.scn.ron"   # il livello con cui parte il gioco fuori dall'editor
 ```
 
-TOML perché è quello di Cargo: chi scrive il gameplay in Rust lo conosce già. `oxide new` crea anche il `.gitignore` per `.oxide/` e `Build/`.
+TOML perché è quello di Cargo: chi scrive il gameplay in Rust lo conosce già. Il file ha il nome del progetto e l'estensione `.oxideprj`, come il `.uproject` di Unreal: con un doppio clic Windows lo apre nell'editor (`oxide_editor.exe --project "<file>"`) e lo mostra con l'icona dei progetti (`docs/brand/gen_project_icon.py`). L'editor si registra per l'utente (`HKCU\Software\Classes`) al primo avvio, se nessun altro editor è registrato; Editor Preferences → Startup → *Project files* dice quale editor li apre e può prenderne il posto (`crates/oxide_editor/src/file_association.rs`). I progetti con il vecchio `oxide.toml` si aprono ancora e l'editor lo rinomina in `<Nome>.oxideprj`. `oxide new` crea anche il `.gitignore` per `.oxide/` e `Build/`.
 
 ## 2. Identità degli asset
 
@@ -135,11 +135,11 @@ TOC      manifest: percorso logico → (offset, dimensione, compressione, hash)
 **Implementato.**
 - Formato: `oxide_project::pack` (`write_pack`, `PackReader`), usato sia da chi scrive sia dal runtime. Il TOC è JSON; le voci sono salvate senza compressione aggiuntiva (i KTX2 sono già zstd; i frame zstd per glTF e `.bin` arrivano con lo streaming).
 - Divisione dei crate: `oxide_import` produce processati e manifest; `oxide_build` (Fase 4) compila il gioco e chiede gli asset al trait `AssetPackager`. Lo implementa `oxide_import::OxpakPackager`, così `oxide_build` non conosce il database:
-  1. trova il progetto risalendo dalla cartella del gioco (`Source/<gioco>/`) fino a `oxide.toml`;
+  1. trova il progetto risalendo dalla cartella del gioco (`Source/<gioco>/`) fino al file `.oxideprj`;
   2. fa scan e import, così il manifest è aggiornato;
   3. prende `AssetDatabase::closure` delle radici di `[package] roots`, più il livello iniziale, e tiene le voci del manifest la cui `source` sta nella chiusura;
   4. scrive `<eseguibile>.oxpak` nella cartella di distribuzione, con il livello iniziale nel TOC.
-- **Livello iniziale** (`[game] start_level`): il gioco che gira da solo (distribuito, o lanciato fuori dall'editor) lo carica in `PostStartup` al posto di ciò che il suo codice ha creato in `Startup`, come succede aprendolo nell'editor. Dentro l'editor i livelli li apre l'editor. Il primo livello salvato nel Content diventa quello iniziale; si cambia dal Content Browser (click destro su un livello, **Set as Start Level**) o con `project.start_level`. Il riquadro del livello iniziale ha il segno di avvio; rinominarlo o eliminarlo aggiorna `oxide.toml`. Senza livello iniziale il packaging lo segnala. All'apertura del progetto, senza un livello recente, l'editor apre quello iniziale.
+- **Livello iniziale** (`[game] start_level`): il gioco che gira da solo (distribuito, o lanciato fuori dall'editor) lo carica in `PostStartup` al posto di ciò che il suo codice ha creato in `Startup`, come succede aprendolo nell'editor. Dentro l'editor i livelli li apre l'editor. Il primo livello salvato nel Content diventa quello iniziale; si cambia dal Content Browser (click destro su un livello, **Set as Start Level**) o con `project.start_level`. Il riquadro del livello iniziale ha il segno di avvio; rinominarlo o eliminarlo aggiorna il file di progetto. Senza livello iniziale il packaging lo segnala. All'apertura del progetto, senza un livello recente, l'editor apre quello iniziale.
 - Runtime: `ProjectAssetsPlugin::from_env` usa, nell'ordine, `--oxide-pack <file>`, `--oxide-project`, `OXIDE_PROJECT`, poi `<eseguibile>.oxpak` accanto all'exe. Il gioco distribuito quindi non ha bisogno di argomenti.
 - CLI: `oxide pack` scrive solo l'archivio in `Build/`; `oxide package` fa il packaging completo della Fase 4 con questo packager.
 - Editor: **File › Package Project…** mostra il passo e il tempo che manca. La stima parte dalla durata dell'ultimo pacchetto dello stesso progetto e configurazione (`.oxide/package-times.json`), ridotta alla parte che resta, e passa man mano a come sta andando quello in corso: con la compilazione già in cache si accorcia appena si arriva in fondo.
@@ -148,7 +148,7 @@ Sponza con le sole radici sala principale e tende: 84 voci, 549 MiB, scritto in 
 
 ## 8. L'editor e il database
 
-L'editor è basato sul progetto, come Unreal. All'avvio mostra il **Project Browser**: progetti recenti (salvati nelle preferenze), **Open Project…** (si sceglie un `oxide.toml` o la sua cartella) e **New Project** (stessa logica di `oxide new`: il template del gioco più `oxide.toml` e `Content/`). Con `--project <cartella>` la finestra si salta; la CLI e gli agenti usano `oxide editor launch --project <cartella>` o i metodi `project.open` e `project.new`.
+L'editor è basato sul progetto, come Unreal. All'avvio mostra il **Project Browser**: progetti recenti (salvati nelle preferenze), **Open Project…** (si sceglie un `.oxideprj` o la sua cartella) e **New Project** (stessa logica di `oxide new`: il template del gioco più `<Nome>.oxideprj` e `Content/`). Con `--project <cartella>` la finestra si salta; la CLI e gli agenti usano `oxide editor launch --project <cartella>` o i metodi `project.open` e `project.new`.
 
 Aperto un progetto, l'editor compila il crate del gioco con `oxide_devloop` (cargo con diagnostica nell'Output Log) e lo lancia con `OXIDE_PROJECT=<cartella>`. Il crate è quello indicato in `[game] dir`, oppure la radice del progetto se ha un `Cargo.toml`, oppure l'unico crate in `Source/`. `OxidePlugins` vede `OXIDE_PROJECT` (o `--oxide-project`, `--oxide-pack`, l'archivio accanto all'eseguibile) e aggiunge da solo `ProjectAssetsPlugin`. Un gioco che carica da `assets/` e non riceve un progetto resta com'era. **Build › Compile** ricompila: il livello aperto resta utilizzabile e passa al codice nuovo solo se la compilazione riesce, con la scena com'era. **Build › Reload Level** riparte senza ricompilare.
 
@@ -175,7 +175,7 @@ L'editor linka `oxide_project` e `oxide_import` (nessuno dei due dipende da Bevy
 - **Import Settings** (pannello agganciabile, accanto a Details) mostra le impostazioni dell'asset selezionato:
   - per una texture: ruolo (Auto, cioè quello dedotto dai materiali, poi Color/BC7 sRGB, Color+Alpha, Normal/BC5, Linear/BC7) e lato massimo;
   - per un glTF: accorpamento delle luci puntiformi (sì/no) e il loro budget, con il risultato dell'ultimo import;
-  - per il progetto (`[import]` di `oxide.toml`): qualità BCn, lato massimo, budget delle luci.
+  - per il progetto (`[import]` del file di progetto): qualità BCn, lato massimo, budget delle luci.
 
   Le impostazioni dell'asset vanno nel suo `.oxmeta` (`[texture]`, `[gltf]`). Ogni modifica reimporta, e **Reimport** rifà i processati di quell'asset anche se la cache è valida (cancella i suoi blob prima dell'import).
 - **Hot reload**: dopo ogni import l'editor confronta il manifest con quello di prima (`oxide_import::import::changed_paths`). Se un processato è cambiato manda al gioco `oxide.asset.reload` con i percorsi logici. Il gioco rilegge `manifest.json`, chiama `AssetServer::reload` per quelli che aveva caricato, e Bevy rigenera le istanze delle scene modificate. L'Output Log segna il file cambiato su disco, l'import e gli asset ricaricati.

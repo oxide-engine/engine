@@ -75,7 +75,7 @@ Una sorgente non può scavalcare una di priorità più alta.
 | Priorità | Sorgente | Dove |
 |---|---|---|
 | 1 (bassa) | default | `Default` della risorsa |
-| 2 | progetto | sezione `[cvars]` di `oxide.toml` |
+| 2 | progetto | sezione `[cvars]` del file di progetto (`.oxideprj`) |
 | 3 | scalabilità | preset dei gruppi di qualità (fase 5) |
 | 4 | utente | `Saved/cvars.toml`, locale alla macchina, escluso da git (`.gitignore` di `oxide new`) |
 | 5 | riga di comando | `--set r.patina.radiance_cache=0` (anche ripetuto) |
@@ -131,7 +131,7 @@ test di `initialize`.
    conversione dei valori, sorgenti e priorità. Test unitari su nomi,
    conversioni, clamp, priorità, reset.
 2. **Interfacce**: metodi BRP, metodi della control API, `--set` in
-   `LaunchArgs`, `[cvars]` in `oxide.toml`, `Saved/cvars.toml`. Prova dal vivo
+   `LaunchArgs`, `[cvars]` nel file di progetto, `Saved/cvars.toml`. Prova dal vivo
    con la CLI su un editor con porta propria.
 3. **Migrazione**: Patina, Facet, audio, risoluzione interna, variabili
    d'ambiente. Documentazione in `docs/console-variables.md` con la lista

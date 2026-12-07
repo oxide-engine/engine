@@ -37,7 +37,7 @@ pub fn open(cx: &mut App) {
         ..Default::default()
     };
     let opened = cx.open_window(options, |window, cx| {
-        let view = cx.new(|_| PreferencesView { shortcuts: HashMap::new() });
+        let view = cx.new(|_| PreferencesView { shortcuts: HashMap::new(), project_files: crate::file_association::registered_editor() });
         cx.new(|cx| Root::new(view, window, cx))
     });
     match opened {
@@ -49,6 +49,46 @@ pub fn open(cx: &mut App) {
 struct PreferencesView {
     /// Una casella per comando, creata al primo disegno.
     shortcuts: HashMap<&'static str, (Entity<InputState>, Subscription)>,
+    /// L'editor che apre i file `.oxideprj` (letto all'apertura).
+    project_files: Option<std::path::PathBuf>,
+}
+
+impl PreferencesView {
+    /// Chi apre i file di progetto con un doppio clic, e il pulsante per
+    /// prenderne il posto.
+    fn project_files(&self, cx: &mut Context<Self>) -> (String, AnyElement) {
+        let me = std::env::current_exe().ok();
+        let is_me = match (&self.project_files, &me) {
+            (Some(registered), Some(me)) => registered.to_string_lossy().eq_ignore_ascii_case(&me.to_string_lossy()),
+            _ => false,
+        };
+        let hint = match &self.project_files {
+            _ if is_me => tr("Double-clicking a .oxideprj file opens it in this editor.").to_string(),
+            Some(other) => trf("Double-clicking a .oxideprj file opens it with {path}", &[("path", &other.display())]),
+            None => tr("Double-clicking a .oxideprj file does not open the editor yet.").to_string(),
+        };
+        let view = cx.entity().downgrade();
+        let control = if is_me {
+            div().text_sm().text_color(rgb(ui::OK)).child(tr("This editor")).into_any_element()
+        } else {
+            ui::tool_button("project-files-use", tr("Use This Editor"), false, move |_, _, cx| {
+                let Some(exe) = std::env::current_exe().ok() else { return };
+                match crate::file_association::register(&exe) {
+                    Ok(()) => {
+                        let _ = view.update(cx, |view, cx| {
+                            view.project_files = Some(exe);
+                            cx.notify();
+                        });
+                    }
+                    Err(err) => {
+                        crate::toasts::Toast::error(tr("Cannot associate project files")).text(format!("{err:#}")).show(cx);
+                    }
+                }
+            })
+            .into_any_element()
+        };
+        (hint, control)
+    }
 }
 
 fn section(icon: &'static str, title: SharedString) -> impl IntoElement {
@@ -254,6 +294,11 @@ impl Render for PreferencesView {
                         None,
                         splash.into_any_element(),
                     ))
+                    .child(div().h_1())
+                    .child({
+                        let (hint, control) = self.project_files(cx);
+                        row(tr("Project files"), Some(hint), control)
+                    })
                     .child(section("language", tr("Region & Language")))
                     .child(row(tr("Editor language"), None, languages.into_any_element()))
                     .child(section("keyboard", tr("Keyboard Shortcuts")))

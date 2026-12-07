@@ -1,5 +1,5 @@
 //! Il Project Browser, la prima finestra dell'editor come in Unreal:
-//! progetti recenti, Apri (un `oxide.toml`) e Nuovo (dal template del gioco).
+//! progetti recenti, Apri (un `.oxideprj`) e Nuovo (dal template del gioco).
 //!
 //! Scelto un progetto la finestra si chiude e si apre l'editor vero e
 //! proprio, che compila e lancia il gioco del progetto. Con
@@ -91,7 +91,7 @@ pub fn default_location() -> PathBuf {
 }
 
 /// Crea un progetto dal template (`oxide new`): il crate del gioco più
-/// `oxide.toml` e `Content/` nella cartella `location/name`.
+/// `<nome>.oxideprj` e `Content/` nella cartella `location/name`.
 pub fn create_project(location: &Path, name: &str) -> Result<PathBuf> {
     let name = name.trim();
     if name.is_empty() {
@@ -205,7 +205,7 @@ impl ProjectBrowser {
 
     fn open_from_disk(&mut self, cx: &mut Context<Self>) {
         // Un selettore di file, come per il .uproject di Unreal: si sceglie
-        // l'`oxide.toml` del progetto. Su Windows lo stesso dialogo non può
+        // il `.oxideprj` del progetto. Su Windows lo stesso dialogo non può
         // scegliere sia file sia cartelle (con le cartelle diventa un
         // selettore di sole cartelle).
         let receiver = cx.prompt_for_paths(PathPromptOptions {
@@ -244,7 +244,7 @@ impl ProjectBrowser {
             );
         }
         for (index, project) in recent.iter().enumerate() {
-            let exists = project.path.join(oxide_project::project::PROJECT_FILE).is_file();
+            let exists = oxide_project::project::project_file_in(&project.path).is_some();
             let path = project.path.clone();
             let forget = project.path.clone();
             let initial: String = project.name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();

@@ -1,6 +1,6 @@
 //! Console variables nel gioco: registro, valori di avvio e metodi BRP.
 //!
-//! All'avvio entrano, dalla priorità più bassa: `[cvars]` di `oxide.toml`,
+//! All'avvio entrano, dalla priorità più bassa: `[cvars]` del file di progetto,
 //! `Saved/cvars.toml` del progetto, `--set nome=valore` dalla riga di
 //! comando. Un file rotto, un nome sconosciuto o un valore sbagliato finiscono
 //! nel log: il gioco parte comunque. Vedi `docs/console-variables.md`.

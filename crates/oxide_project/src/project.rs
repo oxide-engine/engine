@@ -1,11 +1,48 @@
-//! `oxide.toml` e i percorsi standard di un progetto.
+//! Il file di progetto (`<Nome>.oxideprj`) e i percorsi standard di un
+//! progetto.
+//!
+//! Il file di progetto è TOML, come il vecchio `oxide.toml`, ma ha la sua
+//! estensione come il `.uproject` di Unreal: Windows lo apre con l'editor e
+//! gli dà la sua icona. I progetti con ancora `oxide.toml` si aprono lo
+//! stesso; [`Project::migrate`] lo rinomina.
 
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
 
-pub const PROJECT_FILE: &str = "oxide.toml";
+/// L'estensione del file di progetto, senza punto.
+pub const PROJECT_EXTENSION: &str = "oxideprj";
+/// Il file di progetto di prima di `.oxideprj`: si legge ancora.
+pub const LEGACY_PROJECT_FILE: &str = "oxide.toml";
+
+/// Il file di progetto di una cartella: il primo `*.oxideprj` (in ordine di
+/// nome), altrimenti un `oxide.toml`.
+pub fn project_file_in(dir: &Path) -> Option<PathBuf> {
+    let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_file() && path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case(PROJECT_EXTENSION)))
+        .collect();
+    found.sort();
+    found.into_iter().next().or_else(|| Some(dir.join(LEGACY_PROJECT_FILE)).filter(|file| file.is_file()))
+}
+
+/// `path` è un file di progetto (`.oxideprj` o il vecchio `oxide.toml`).
+pub fn is_project_file(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case(PROJECT_EXTENSION))
+        || path.file_name().is_some_and(|name| name == LEGACY_PROJECT_FILE)
+}
+
+/// Il nome del file di progetto per un progetto chiamato `name`: il nome
+/// senza i caratteri che Windows non accetta (`Gameplay Demo.oxideprj`).
+pub fn project_file_name(name: &str) -> String {
+    let clean: String = name.chars().filter(|c| !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') && !c.is_control()).collect();
+    let clean = clean.trim().trim_end_matches('.').trim();
+    format!("{}.{PROJECT_EXTENSION}", if clean.is_empty() { "Project" } else { clean })
+}
 /// Console variables della macchina, relative alla radice del progetto.
 pub const USER_CVARS_FILE: &str = "Saved/cvars.toml";
 /// Cartella della cache locale. Si rigenera da `Content`, quindi va ignorata da git.
@@ -166,17 +203,20 @@ impl Default for PackageSection {
 #[derive(Clone, Debug)]
 pub struct Project {
     pub root: PathBuf,
+    /// Il file di progetto letto (e riscritto da [`Project::save`]).
+    pub file: PathBuf,
     pub config: ProjectConfig,
 }
 
 impl Project {
     /// Crea un progetto nuovo in `root`. La cartella può già esistere (per
-    /// esempio con dei contenuti dentro), ma non deve avere un `oxide.toml`.
+    /// esempio con dei contenuti dentro), ma non deve avere già un file di
+    /// progetto.
     pub fn create(root: &Path, name: &str) -> anyhow::Result<Self> {
-        let file = root.join(PROJECT_FILE);
-        if file.exists() {
+        if project_file_in(root).is_some() {
             bail!("a project already exists in {}", root.display());
         }
+        let file = root.join(project_file_name(name));
         std::fs::create_dir_all(root)?;
         let config = ProjectConfig {
             project: ProjectSection { name: name.to_owned(), format: default_format() },
@@ -186,7 +226,7 @@ impl Project {
             game: GameSection::default(),
             cvars: toml::Table::new(),
         };
-        let project = Self { root: root.to_owned(), config };
+        let project = Self { root: root.to_owned(), file, config };
         project.save()?;
         std::fs::create_dir_all(project.content_dir())?;
         // In coda a un `.gitignore` già presente (per esempio quello del template).
@@ -205,29 +245,53 @@ impl Project {
         Ok(project)
     }
 
-    /// Apre il progetto che contiene `path`, risalendo le cartelle come fa cargo.
+    /// Apre il progetto che contiene `path`, risalendo le cartelle come fa
+    /// cargo. `path` può essere anche il file di progetto stesso.
     pub fn discover(path: &Path) -> anyhow::Result<Self> {
         let start = std::path::absolute(path)?;
+        if start.is_file() && is_project_file(&start) {
+            return Self::open_file(&start);
+        }
         for dir in start.ancestors() {
-            if dir.join(PROJECT_FILE).is_file() {
-                return Self::open(dir);
+            if let Some(file) = project_file_in(dir) {
+                return Self::open_file(&file);
             }
         }
-        bail!("{} is not an Oxide project (there is no {PROJECT_FILE} in it or in the folders above)", start.display())
+        bail!("{} is not an Oxide project (there is no .{PROJECT_EXTENSION} file in it or in the folders above)", start.display())
     }
 
+    /// Apre il progetto della cartella `root`.
     pub fn open(root: &Path) -> anyhow::Result<Self> {
-        let file = root.join(PROJECT_FILE);
-        let text =
-            std::fs::read_to_string(&file).with_context(|| format!("reading {}", file.display()))?;
-        let config: ProjectConfig =
-            toml::from_str(&text).with_context(|| format!("invalid {}", file.display()))?;
-        Ok(Self { root: root.to_owned(), config })
+        let file = project_file_in(root).with_context(|| format!("{} has no .{PROJECT_EXTENSION} file", root.display()))?;
+        Self::open_file(&file)
+    }
+
+    /// Apre il progetto dal suo file (`.oxideprj` o `oxide.toml`).
+    pub fn open_file(file: &Path) -> anyhow::Result<Self> {
+        let text = std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
+        let config: ProjectConfig = toml::from_str(&text).with_context(|| format!("invalid {}", file.display()))?;
+        let root = file.parent().context("the project file has no folder")?.to_owned();
+        Ok(Self { root, file: file.to_owned(), config })
     }
 
     pub fn save(&self) -> anyhow::Result<()> {
-        std::fs::write(self.root.join(PROJECT_FILE), toml::to_string_pretty(&self.config)?)?;
+        std::fs::write(&self.file, toml::to_string_pretty(&self.config)?)?;
         Ok(())
+    }
+
+    /// Un progetto con il vecchio `oxide.toml` passa a `<Nome>.oxideprj`
+    /// (stesso contenuto). Restituisce il file nuovo se l'ha rinominato.
+    pub fn migrate(&mut self) -> anyhow::Result<Option<PathBuf>> {
+        if self.file.file_name().is_none_or(|name| name != LEGACY_PROJECT_FILE) {
+            return Ok(None);
+        }
+        let target = self.root.join(project_file_name(self.name()));
+        if target.exists() {
+            return Ok(None);
+        }
+        std::fs::rename(&self.file, &target).with_context(|| format!("renaming {} to {}", self.file.display(), target.display()))?;
+        self.file = target.clone();
+        Ok(Some(target))
     }
 
     pub fn content_dir(&self) -> PathBuf {
@@ -267,7 +331,7 @@ impl Project {
         self.cache_dir().join("thumbnails")
     }
 
-    /// Il nome mostrato: quello di `oxide.toml`.
+    /// Il nome mostrato: quello del file di progetto.
     pub fn name(&self) -> &str {
         &self.config.project.name
     }
@@ -296,10 +360,10 @@ impl Project {
         match found.len() {
             1 => Ok(found.pop().unwrap()),
             0 => bail!(
-                "no game crate for {}: it needs a Cargo.toml in the project folder, in Source/<game>, or [game] dir in {PROJECT_FILE}",
+                "no game crate for {}: it needs a Cargo.toml in the project folder, in Source/<game>, or [game] dir in the project file",
                 self.root.display()
             ),
-            _ => bail!("several crates in {}: choose one with [game] dir in {PROJECT_FILE}", source.display()),
+            _ => bail!("several crates in {}: choose one with [game] dir in the project file", source.display()),
         }
     }
 }
@@ -322,6 +386,31 @@ name = \"X\"
         assert_eq!(config.game.profile, None);
         assert_eq!(BuildConfiguration::parse("Development"), Some(BuildConfiguration::Development));
         assert_eq!(BuildConfiguration::Development.cargo_profile(), "development");
+    }
+
+    #[test]
+    fn project_files_are_named_after_the_project_and_old_ones_migrate() {
+        assert_eq!(project_file_name("Gameplay Demo"), "Gameplay Demo.oxideprj");
+        assert_eq!(project_file_name("A/B: c?"), "AB c.oxideprj");
+        assert_eq!(project_file_name("  "), "Project.oxideprj");
+        let root = std::env::temp_dir().join(format!("oxide_project_file_{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let created = Project::create(&root, "Demo").unwrap();
+        assert_eq!(created.file, root.join("Demo.oxideprj"));
+        assert!(Project::create(&root, "Altro").is_err(), "un progetto per cartella");
+        // Si apre dalla cartella, da una sottocartella e dal file.
+        std::fs::create_dir_all(root.join("Content/sub")).unwrap();
+        assert_eq!(Project::discover(&root.join("Content/sub")).unwrap().name(), "Demo");
+        assert_eq!(Project::discover(&root.join("Demo.oxideprj")).unwrap().root, root);
+        // Un progetto vecchio si apre e si rinomina.
+        std::fs::remove_file(root.join("Demo.oxideprj")).unwrap();
+        std::fs::write(root.join("oxide.toml"), "[project]\nname = \"Vecchio\"\n").unwrap();
+        let mut old = Project::open(&root).unwrap();
+        assert_eq!(old.name(), "Vecchio");
+        assert_eq!(old.migrate().unwrap(), Some(root.join("Vecchio.oxideprj")));
+        assert!(!root.join("oxide.toml").exists());
+        assert_eq!(Project::open(&root).unwrap().file, root.join("Vecchio.oxideprj"));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
