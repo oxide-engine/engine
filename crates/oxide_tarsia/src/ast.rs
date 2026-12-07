@@ -75,6 +75,7 @@ pub struct Param {
 pub enum Item {
     Component(ComponentDecl),
     System(SystemDecl),
+    Patch(PatchDecl),
     Interface(InterfaceDecl),
     Struct(StructDecl),
     Enum(EnumDecl),
@@ -98,6 +99,15 @@ pub struct ComponentDecl {
 
 #[derive(Debug, Clone)]
 pub struct SystemDecl {
+    pub is_pub: bool,
+    pub doc: Option<String>,
+    pub name: Ident,
+    pub members: Vec<Member>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct PatchDecl {
     pub is_pub: bool,
     pub doc: Option<String>,
     pub name: Ident,
@@ -167,11 +177,32 @@ pub struct RequestDecl {
 #[derive(Debug, Clone)]
 pub enum Member {
     Field(FieldDecl),
+    Signal(SignalDecl),
+    Bind(BindDecl),
     State(StateDecl),
     Handler(HandlerDecl),
     Fn(FnDecl),
     Task(TaskDecl),
     Error(Span),
+}
+
+#[derive(Debug, Clone)]
+pub struct SignalDecl {
+    pub doc: Option<String>,
+    pub attrs: Vec<Attribute>,
+    pub name: Ident,
+    pub ty: Option<TypeExpr>,
+    pub expr: Expr,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct BindDecl {
+    pub doc: Option<String>,
+    pub attrs: Vec<Attribute>,
+    pub target: Expr,
+    pub expr: Expr,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone)]

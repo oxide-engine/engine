@@ -8,9 +8,12 @@ pub mod diagnostic;
 pub mod ide;
 pub mod lexer;
 pub mod parser;
+pub mod project;
 pub mod span;
 pub mod types;
 pub mod vm;
 
 #[cfg(feature = "bevy")]
 pub mod bevy_runtime;
+
+pub use oxide_tarsia_macros::tarsia_fn;
