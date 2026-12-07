@@ -20,14 +20,28 @@ use gpui::{
 use gpui_component::Sizable as _;
 use gpui_component::dock::BasePanel;
 use gpui_component::input::{Input, InputEvent, InputState};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
 
 /// Righe trascinate nell'Outliner.
 #[derive(Clone)]
 pub struct OutlinerDrag {
     entities: Vec<u64>,
+    /// Cartelle trascinate (percorsi).
+    folders: Vec<String>,
     label: SharedString,
 }
+
+/// Su che cosa si è aperto il menu contestuale.
+#[derive(Clone, Debug, PartialEq)]
+enum MenuTarget {
+    Empty,
+    Entity(u64),
+    Folder(String),
+}
+
+/// Il colore delle cartelle, come in Unreal.
+const FOLDER_COLOR: u32 = 0xc9a45c;
 
 struct DragPreview(SharedString);
 
@@ -60,7 +74,11 @@ pub struct OutlinerPanel {
     /// Punto di partenza di Shift+click.
     anchor: Option<u64>,
     /// Menu contestuale aperto: posizione e riga su cui si è cliccato.
-    menu: Option<(Point<Pixels>, Option<u64>)>,
+    menu: Option<(Point<Pixels>, MenuTarget)>,
+    /// La cartella scelta (le cartelle non sono entità: si selezionano qui).
+    selected_folder: Option<String>,
+    /// Rinomina di una cartella chiesta ma non ancora iniziata.
+    folder_rename_request: Option<String>,
     scroll: ScrollHandle,
 }
 
@@ -81,85 +99,138 @@ pub struct TreeRow {
     pub extras: Vec<crate::icons::EntityIcon>,
     /// Lo script Tarsia che l'entità esegue, accanto al nome.
     pub script: Option<String>,
+    /// Una cartella dell'Outliner (il suo percorso) invece di un'entità.
+    pub folder: Option<String>,
+}
+
+/// Il genitore di una riga dell'albero.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Parent {
+    Root,
+    Entity(u64),
+    Folder(String),
+}
+
+/// Un nodo dell'albero: una cartella o un'entità.
+#[derive(Clone, Copy)]
+enum Node<'a> {
+    Folder(&'a str),
+    Entity(&'a EntityRow),
 }
 
 /// Appiattisce la gerarchia in righe, saltando i figli dei nodi chiusi.
-/// I fratelli sono in ordine di nome; un genitore che non è nella lista
-/// (per esempio un'entità dell'editor) rende il figlio una radice. Con un
-/// filtro restano le entità il cui nome lo contiene e i loro antenati, tutti
-/// aperti.
-pub fn flatten(entities: &[EntityRow], collapsed: &HashSet<u64>, filter: &str) -> Vec<TreeRow> {
+/// In cima e dentro ogni cartella prima le cartelle, poi le entità, in ordine
+/// di nome; un genitore che non è nella lista (per esempio un'entità
+/// dell'editor) rende il figlio una radice. Le radici stanno nella loro
+/// cartella (`folders` sono tutte le cartelle, comprese quelle vuote). Con un
+/// filtro restano le entità il cui nome lo contiene, con i loro antenati e le
+/// cartelle che le contengono, tutto aperto.
+pub fn flatten(entities: &[EntityRow], folders: &BTreeSet<String>, collapsed: &HashSet<u64>, filter: &str) -> Vec<TreeRow> {
     let ids: HashSet<u64> = entities.iter().map(|row| row.id).collect();
-    let mut children: HashMap<Option<u64>, Vec<&EntityRow>> = HashMap::new();
-    for row in entities {
-        let parent = row.parent.filter(|parent| ids.contains(parent));
-        children.entry(parent).or_default().push(row);
-    }
     let label = |row: &EntityRow| row.name.clone().unwrap_or_else(|| entity_label(row.id));
+    let parent_of = |row: &EntityRow| match row.parent.filter(|parent| ids.contains(parent)) {
+        Some(parent) => Parent::Entity(parent),
+        None => row.folder.clone().map_or(Parent::Root, Parent::Folder),
+    };
+    let mut children: HashMap<Parent, Vec<Node>> = HashMap::new();
+    for folder in folders {
+        let parent = crate::folders::parent(folder).map_or(Parent::Root, |parent| Parent::Folder(parent.to_owned()));
+        children.entry(parent).or_default().push(Node::Folder(folder));
+    }
+    for row in entities {
+        children.entry(parent_of(row)).or_default().push(Node::Entity(row));
+    }
     for siblings in children.values_mut() {
-        siblings.sort_by(|a, b| label(a).to_lowercase().cmp(&label(b).to_lowercase()).then(a.id.cmp(&b.id)));
+        siblings.sort_by(|a, b| match (a, b) {
+            (Node::Folder(a), Node::Folder(b)) => a.to_lowercase().cmp(&b.to_lowercase()),
+            (Node::Folder(_), Node::Entity(_)) => std::cmp::Ordering::Less,
+            (Node::Entity(_), Node::Folder(_)) => std::cmp::Ordering::Greater,
+            (Node::Entity(a), Node::Entity(b)) => label(a).to_lowercase().cmp(&label(b).to_lowercase()).then(a.id.cmp(&b.id)),
+        });
     }
 
+    // Con un filtro: le entità trovate, i loro antenati e le loro cartelle.
     let filter = filter.trim().to_lowercase();
-    let visible: Option<HashSet<u64>> = (!filter.is_empty()).then(|| {
-        let parents: HashMap<u64, Option<u64>> = entities.iter().map(|row| (row.id, row.parent)).collect();
-        let mut visible = HashSet::new();
+    let visible: Option<(HashSet<u64>, HashSet<String>)> = (!filter.is_empty()).then(|| {
+        let rows: HashMap<u64, &EntityRow> = entities.iter().map(|row| (row.id, row)).collect();
+        let mut shown = HashSet::new();
+        let mut shown_folders = HashSet::new();
         for row in entities.iter().filter(|row| label(row).to_lowercase().contains(&filter)) {
-            let mut current = Some(row.id);
-            while let Some(id) = current {
-                if !visible.insert(id) {
+            let mut current = Some(row);
+            while let Some(row) = current {
+                if !shown.insert(row.id) {
                     break;
                 }
-                current = parents.get(&id).copied().flatten().filter(|parent| ids.contains(parent));
+                match parent_of(row) {
+                    Parent::Entity(parent) => current = rows.get(&parent).copied(),
+                    Parent::Folder(folder) => {
+                        shown_folders.extend(crate::folders::with_ancestors(&folder).map(str::to_owned));
+                        current = None;
+                    }
+                    Parent::Root => current = None,
+                }
             }
         }
-        visible
+        (shown, shown_folders)
     });
+    let is_shown = |node: &Node| match (&visible, node) {
+        (None, _) => true,
+        (Some((shown, _)), Node::Entity(row)) => shown.contains(&row.id),
+        (Some((_, folders)), Node::Folder(path)) => folders.contains(*path),
+    };
+    let kids_of = |key: &Parent| -> Vec<Node> { children.get(key).map(|kids| kids.iter().copied().filter(|node| is_shown(node)).collect()).unwrap_or_default() };
 
-    fn shown<'a>(rows: Option<&Vec<&'a EntityRow>>, visible: &Option<HashSet<u64>>) -> Vec<&'a EntityRow> {
-        rows.map(|rows| {
-            rows.iter()
-                .copied()
-                .filter(|row| visible.as_ref().is_none_or(|visible| visible.contains(&row.id)))
-                .collect()
-        })
-        .unwrap_or_default()
-    }
-    // (riga, profondità, ultima fra i fratelli, linee guida)
+    // (nodo, profondità, ultimo fra i fratelli, linee guida)
     let mut out = Vec::new();
-    let roots = shown(children.get(&None), &visible);
+    let roots = kids_of(&Parent::Root);
     let count = roots.len();
-    let mut stack: Vec<(&EntityRow, usize, bool, Vec<bool>)> =
-        roots.into_iter().enumerate().rev().map(|(index, row)| (row, 0, index + 1 == count, Vec::new())).collect();
-    while let Some((row, depth, is_last, guides)) = stack.pop() {
-        let kids = children.get(&Some(row.id));
-        let has_children = kids.is_some_and(|kids| !kids.is_empty());
-        out.push(TreeRow {
-            id: row.id,
-            label: label(row),
-            depth,
-            has_children,
-            is_last,
-            guides: guides.clone(),
-            icon: crate::icons::classify(&row.kinds, has_children),
-            // Lo script ha la sua etichetta accanto al nome, non un badge.
-            extras: crate::icons::extras(&row.kinds, crate::icons::classify(&row.kinds, has_children))
-                .into_iter()
-                .filter(|kind| *kind != crate::icons::EntityIcon::Script || row.script.is_none())
-                .collect(),
-            script: row.script.clone(),
+    let mut stack: Vec<(Node, usize, bool, Vec<bool>)> =
+        roots.into_iter().enumerate().rev().map(|(index, node)| (node, 0, index + 1 == count, Vec::new())).collect();
+    while let Some((node, depth, is_last, guides)) = stack.pop() {
+        let (key, id) = match node {
+            Node::Folder(path) => (Parent::Folder(path.to_owned()), crate::folders::row_id(path)),
+            Node::Entity(row) => (Parent::Entity(row.id), row.id),
+        };
+        let kids = kids_of(&key);
+        let has_children = !kids.is_empty();
+        out.push(match node {
+            Node::Folder(path) => TreeRow {
+                id,
+                label: crate::folders::leaf(path).to_owned(),
+                depth,
+                has_children,
+                is_last,
+                guides: guides.clone(),
+                icon: crate::icons::EntityIcon::Group,
+                extras: Vec::new(),
+                script: None,
+                folder: Some(path.to_owned()),
+            },
+            Node::Entity(row) => TreeRow {
+                id,
+                label: label(row),
+                depth,
+                has_children,
+                is_last,
+                guides: guides.clone(),
+                icon: crate::icons::classify(&row.kinds, has_children),
+                // Lo script ha la sua etichetta accanto al nome, non un badge.
+                extras: crate::icons::extras(&row.kinds, crate::icons::classify(&row.kinds, has_children))
+                    .into_iter()
+                    .filter(|kind| *kind != crate::icons::EntityIcon::Script || row.script.is_none())
+                    .collect(),
+                script: row.script.clone(),
+                folder: None,
+            },
         });
-        if visible.is_some() || !collapsed.contains(&row.id) {
-            let kids = shown(kids, &visible);
+        if visible.is_some() || !collapsed.contains(&id) {
             let count = kids.len();
             // Sotto la radice non ci sono linee verticali da continuare.
             let mut kid_guides = guides;
             if depth >= 1 {
                 kid_guides.push(!is_last);
             }
-            stack.extend(
-                kids.into_iter().enumerate().rev().map(|(index, kid)| (kid, depth + 1, index + 1 == count, kid_guides.clone())),
-            );
+            stack.extend(kids.into_iter().enumerate().rev().map(|(index, kid)| (kid, depth + 1, index + 1 == count, kid_guides.clone())));
         }
     }
     out
@@ -243,14 +314,25 @@ impl OutlinerPanel {
             rename_request: None,
             anchor: None,
             menu: None,
+            selected_folder: None,
+            folder_rename_request: None,
             scroll: ScrollHandle::new(),
         }
     }
 
-    /// F2: rinomina l'entità principale della selezione.
+    /// F2: rinomina l'entità principale della selezione, o la cartella scelta.
     pub fn start_rename_selected(cx: &mut App) {
-        let Some(selected) = Session::global(cx).read(cx).selected else { return };
         let outliner = cx.global::<Panels>().outliner.clone();
+        let folder = outliner.read(cx).selected_folder.clone();
+        let Some(selected) = Session::global(cx).read(cx).selected else {
+            if folder.is_some() {
+                outliner.update(cx, |outliner, cx| {
+                    outliner.folder_rename_request = folder;
+                    cx.notify();
+                });
+            }
+            return;
+        };
         outliner.update(cx, |outliner, cx| {
             outliner.rename_request = Some(selected);
             cx.notify();
@@ -272,7 +354,51 @@ impl OutlinerPanel {
         cx.refresh_windows();
     }
 
+    /// Rinomina una cartella nella sua riga.
+    fn begin_folder_rename(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
+        let input = cx.new(|cx| {
+            let mut input = InputState::new(window, cx);
+            input.set_value(crate::folders::leaf(&path).to_owned(), window, cx);
+            input
+        });
+        let from = path.clone();
+        let subscription = cx.subscribe_in(&input, window, move |this, input, event: &InputEvent, _, cx| {
+            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                let name = input.read(cx).value().trim().to_owned();
+                this.renaming = None;
+                let renamed = Session::global(cx).update(cx, |session, cx| session.rename_folder(&from, &name, cx));
+                match renamed {
+                    Ok(to) => {
+                        if this.selected_folder.as_deref() == Some(from.as_str()) {
+                            this.selected_folder = Some(to);
+                        }
+                    }
+                    Err(err) => {
+                        crate::toasts::Toast::error(tr("Cannot rename the folder")).text(format!("{err:#}")).show(cx);
+                    }
+                }
+                cx.notify();
+            }
+        });
+        input.update(cx, |input, cx| {
+            input.focus(window, cx);
+            input.select_all(window, cx);
+        });
+        self.renaming = Some((crate::folders::row_id(&path), input, subscription));
+        cx.notify();
+    }
+
+    /// Sceglie una cartella: le entità selezionate si deselezionano.
+    fn select_folder(&mut self, path: Option<String>, cx: &mut Context<Self>) {
+        self.selected_folder = path;
+        Session::global(cx).update(cx, |session, cx| session.set_selection(Vec::new(), cx));
+        cx.notify();
+    }
+
     fn begin_rename(&mut self, entity: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::folders::is_folder_row(entity) {
+            return;
+        }
         let current = Session::global(cx).read(cx).display_name(entity);
         let input = cx.new(|cx| {
             let mut input = InputState::new(window, cx);
@@ -292,14 +418,19 @@ impl OutlinerPanel {
         cx.notify();
     }
 
-    fn open_menu(&mut self, position: Point<Pixels>, row: Option<u64>, cx: &mut Context<Self>) {
-        if let Some(row) = row {
-            let session = Session::global(cx);
-            if !session.read(cx).selection.contains(&row) {
-                session.update(cx, |session, cx| session.select(Some(row), cx));
+    fn open_menu(&mut self, position: Point<Pixels>, target: MenuTarget, cx: &mut Context<Self>) {
+        match &target {
+            MenuTarget::Entity(row) => {
+                self.selected_folder = None;
+                let session = Session::global(cx);
+                if !session.read(cx).selection.contains(row) {
+                    session.update(cx, |session, cx| session.select(Some(*row), cx));
+                }
             }
+            MenuTarget::Folder(path) => self.select_folder(Some(path.clone()), cx),
+            MenuTarget::Empty => {}
         }
-        self.menu = Some((position, row));
+        self.menu = Some((position, target));
         cx.notify();
     }
 
@@ -309,18 +440,128 @@ impl OutlinerPanel {
         }
     }
 
-    fn render_menu(&mut self, position: Point<Pixels>, row: Option<u64>, cx: &mut Context<Self>) -> AnyElement {
-        let has_selection = row.is_some() || !Session::global(cx).read(cx).selection.is_empty();
-        // Le entità si aggiungono dal menu Add: qui solo ciò che riguarda
-        // l'entità cliccata (riferimenti, asset) e le modifiche.
-        let mut entries: Vec<(SharedString, Option<&'static str>, bool)> = Vec::new();
-        entries.push((tr("Rename"), Some("edit.rename"), row.is_some()));
-        entries.push((tr("Duplicate"), Some("edit.duplicate"), has_selection));
-        entries.push((tr("Copy"), Some("edit.copy"), has_selection));
-        entries.push((tr("Paste"), Some("edit.paste"), Session::global(cx).read(cx).clipboard.is_some()));
-        entries.push((tr("Delete"), Some("edit.delete"), has_selection));
+    fn render_menu(&mut self, position: Point<Pixels>, target: MenuTarget, cx: &mut Context<Self>) -> AnyElement {
+        type Run = Rc<dyn Fn(&mut OutlinerPanel, &mut Window, &mut Context<OutlinerPanel>)>;
+        // (icona, voce, attiva, azione, suggerimento); `None` è un separatore.
+        let mut items: Vec<Option<(&'static str, SharedString, bool, Run, Option<SharedString>)>> = Vec::new();
+        let command = |id: &'static str| -> Run {
+            Rc::new(move |_, _, cx| {
+                actions::run(id, cx);
+            })
+        };
+        let session = Session::global(cx).read(cx);
+        let has_selection = !session.selection.is_empty();
+        let can_paste = session.clipboard.is_some();
+        match &target {
+            MenuTarget::Entity(entity) => {
+                let entity = *entity;
+                let name = session.entities.iter().find(|other| other.id == entity).and_then(|other| other.name.clone()).unwrap_or_else(|| entity_label(entity));
+                let in_folder = session.entities.iter().any(|row| session.selection.contains(&row.id) && row.folder.is_some());
+                items.push(Some((
+                    "references",
+                    tr("Show References"),
+                    true,
+                    Rc::new(move |_, _, cx| super::reference_viewer::show_entity_references(entity, name.clone(), cx)),
+                    Some(tr("See which assets this entity uses, and who else uses them.")),
+                )));
+                for path in crate::asset_actions::assets_of_selected(cx).into_iter().take(MENU_ASSETS) {
+                    let name = crate::asset_picker::display_name(&path);
+                    items.push(Some((
+                        "browse",
+                        trf("Show {name} in Content Browser", &[("name", &name)]).into(),
+                        true,
+                        Rc::new(move |_, _, cx| crate::asset_actions::show_in_content_browser(&path, cx)),
+                        None,
+                    )));
+                }
+                items.push(None);
+                items.push(Some((
+                    "folder",
+                    tr("Move to New Folder"),
+                    true,
+                    Rc::new(|this, _, cx| {
+                        let selection = Session::global(cx).read(cx).selection.clone();
+                        let path = Session::global(cx).update(cx, |session, cx| session.new_folder(None, selection, cx));
+                        this.selected_folder = None;
+                        this.folder_rename_request = Some(path);
+                    }),
+                    Some(tr("Folders only keep the level tidy: they do not change the game.")),
+                )));
+                if in_folder {
+                    items.push(Some((
+                        "folder-up",
+                        tr("Remove from Folder"),
+                        true,
+                        Rc::new(|_, _, cx| {
+                            let selection = Session::global(cx).read(cx).selection.clone();
+                            Session::global(cx).update(cx, |session, cx| session.move_to_folder(selection, None, cx));
+                        }),
+                        None,
+                    )));
+                }
+                items.push(None);
+                items.push(Some(("rename", tr("Rename"), true, command("edit.rename"), None)));
+                items.push(Some(("duplicate", tr("Duplicate"), has_selection, command("edit.duplicate"), None)));
+                items.push(Some(("document", tr("Copy"), has_selection, command("edit.copy"), None)));
+                items.push(Some(("open", tr("Paste"), can_paste, command("edit.paste"), None)));
+                items.push(Some(("trash", tr("Delete"), has_selection, command("edit.delete"), None)));
+            }
+            MenuTarget::Folder(path) => {
+                let contents = session.entities_in_folder(path);
+                let (sub, select, rename, delete) = (path.clone(), path.clone(), path.clone(), path.clone());
+                items.push(Some((
+                    "folder",
+                    tr("New Subfolder"),
+                    true,
+                    Rc::new(move |this, _, cx| {
+                        let path = Session::global(cx).update(cx, |session, cx| session.new_folder(Some(sub.clone()), Vec::new(), cx));
+                        this.collapsed.remove(&crate::folders::row_id(&sub));
+                        this.folder_rename_request = Some(path);
+                    }),
+                    None,
+                )));
+                items.push(Some((
+                    "outliner",
+                    tr("Select Contents"),
+                    !contents.is_empty(),
+                    Rc::new(move |this, _, cx| {
+                        let contents = Session::global(cx).read(cx).entities_in_folder(&select);
+                        this.selected_folder = None;
+                        Session::global(cx).update(cx, |session, cx| session.set_selection(contents, cx));
+                    }),
+                    Some(tr("Selects the entities in this folder and in its subfolders.")),
+                )));
+                items.push(None);
+                items.push(Some(("rename", tr("Rename"), true, Rc::new(move |this, _, _| this.folder_rename_request = Some(rename.clone())), None)));
+                items.push(Some((
+                    "trash",
+                    tr("Delete Folder"),
+                    true,
+                    Rc::new(move |this, _, cx| {
+                        let deleted = Session::global(cx).update(cx, |session, cx| session.delete_folder(&delete, cx));
+                        this.selected_folder = None;
+                        if let Err(err) = deleted {
+                            crate::toasts::Toast::error(tr("Cannot delete the folder")).text(format!("{err:#}")).show(cx);
+                        }
+                    }),
+                    Some(tr("The folder goes away; what was inside moves up one level. No entity is deleted.")),
+                )));
+            }
+            MenuTarget::Empty => {
+                items.push(Some((
+                    "folder",
+                    tr("New Folder"),
+                    true,
+                    Rc::new(|this, _, cx| {
+                        let path = Session::global(cx).update(cx, |session, cx| session.new_folder(None, Vec::new(), cx));
+                        this.folder_rename_request = Some(path);
+                    }),
+                    None,
+                )));
+                items.push(Some(("open", tr("Paste"), can_paste, command("edit.paste"), None)));
+            }
+        }
 
-        let mut separator = false;
         let mut list = div()
             .id("outliner-menu")
             .occlude()
@@ -333,81 +574,39 @@ impl OutlinerPanel {
             .shadow_lg()
             .text_sm()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_menu(cx)));
-        if let Some(entity) = row {
-            let name = Session::global(cx)
-                .read(cx)
-                .entities
-                .iter()
-                .find(|other| other.id == entity)
-                .and_then(|other| other.name.clone())
-                .unwrap_or_else(|| entity_label(entity));
-            list = list.child(
-                div()
-                    .id("outliner-menu-references")
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_3()
-                    .py(px(4.))
-                    .cursor_pointer()
-                    .hover(|this| this.bg(rgb(ui::SELECTED)))
-                    .child(crate::icons::icon("references", 0xb8b8b8, 14.))
-                    .child(tr("Show References"))
-                    .tooltip(ui::tooltip(tr("See which assets this entity uses, and who else uses them.")))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.close_menu(cx);
-                        super::reference_viewer::show_entity_references(entity, name.clone(), cx);
-                    })),
-            );
-        }
-        for (index, path) in (if row.is_some() { crate::asset_actions::assets_of_selected(cx) } else { Vec::new() }).into_iter().take(MENU_ASSETS).enumerate() {
-            let name = crate::asset_picker::display_name(&path);
-            list = list.child(
-                div()
-                    .id(("outliner-menu-asset", index))
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_3()
-                    .py(px(4.))
-                    .cursor_pointer()
-                    .hover(|this| this.bg(rgb(ui::SELECTED)))
-                    .child(crate::icons::icon("browse", 0xb8b8b8, 14.))
-                    .child(trf("Show {name} in Content Browser", &[("name", &name)]))
-                    .tooltip(crate::asset_picker::tooltip(path.clone()))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.close_menu(cx);
-                        crate::asset_actions::show_in_content_browser(&path, cx);
-                    })),
-            );
-            separator = true;
-        }
-        if separator || row.is_some() {
-            list = list.child(div().my_1().h(px(1.)).bg(rgb(0x3a3a3a)));
-        }
-        for (index, (label, id, enabled)) in entries.into_iter().enumerate() {
-            let Some(id) = id else {
+        for (index, item) in items.into_iter().enumerate() {
+            let Some((icon, label, enabled, run, tip)) = item else {
                 list = list.child(div().my_1().h(px(1.)).bg(rgb(0x3a3a3a)));
                 continue;
             };
+            let danger = icon == "trash";
+            let color = if !enabled { 0x666666 } else if danger { ui::ERROR } else { ui::TEXT };
             list = list.child(
                 div()
                     .id(("outliner-menu-item", index))
+                    .flex()
+                    .items_center()
+                    .gap_2()
                     .px_3()
                     .py(px(4.))
-                    .when(enabled, |this| this.cursor_pointer().hover(|this| this.bg(rgb(ui::SELECTED))))
-                    .when(!enabled, |this| this.text_color(rgb(0x666666)))
+                    .text_color(rgb(color))
+                    .when(enabled, |this| {
+                        this.cursor_pointer().hover(|this| this.bg(rgb(if danger { 0x5a2626 } else { ui::SELECTED })).text_color(rgb(0xffffff)))
+                    })
+                    .child(crate::icons::icon(icon, color, 13.))
                     .child(label)
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .when_some(tip, |this, tip| this.tooltip(ui::tooltip(tip)))
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         if !enabled {
                             return;
                         }
                         this.close_menu(cx);
-                        actions::run(id, cx);
+                        run(this, window, cx);
+                        cx.notify();
                     })),
             );
         }
-        deferred(anchored().position(position).child(list)).into_any_element()
+        deferred(anchored().position(position).snap_to_window_with_margin(px(6.)).child(list)).into_any_element()
     }
 }
 
@@ -452,25 +651,43 @@ impl Render for OutlinerPanel {
         if let Some(entity) = self.rename_request.take() {
             self.begin_rename(entity, window, cx);
         }
+        if let Some(path) = self.folder_rename_request.take() {
+            self.begin_folder_rename(path, window, cx);
+        }
 
         let session = Session::global(cx);
         let filter = self.filter(cx);
         let (rows, selection, count) = {
             let state = session.read(cx);
-            (flatten(&state.entities, &self.collapsed, &filter), state.selection.clone(), state.entities.len())
+            (flatten(&state.entities, &state.all_folders(), &self.collapsed, &filter), state.selection.clone(), state.entities.len())
         };
-        let order: Vec<u64> = rows.iter().map(|row| row.id).collect();
+        // Una cartella scelta che non c'è più (rinominata da fuori, annulla).
+        if self.selected_folder.as_ref().is_some_and(|path| !rows.iter().any(|row| row.folder.as_ref() == Some(path))) {
+            self.selected_folder = None;
+        }
+        // Le entità selezionate tolgono la scelta della cartella.
+        if !selection.is_empty() {
+            self.selected_folder = None;
+        }
+        let order: Vec<u64> = rows.iter().filter(|row| row.folder.is_none()).map(|row| row.id).collect();
         let renaming = self.renaming.as_ref().map(|(id, input, _)| (*id, input.clone()));
 
         let items: Vec<AnyElement> = rows
             .into_iter()
             .map(|row| {
                 let id = row.id;
-                let is_selected = selection.contains(&id);
-                let is_primary = selection.last() == Some(&id);
+                let folder = row.folder.clone();
+                let is_selected = match &folder {
+                    Some(path) => self.selected_folder.as_ref() == Some(path),
+                    None => selection.contains(&id),
+                };
+                let is_primary = folder.is_some() || selection.last() == Some(&id);
                 let collapsed = self.collapsed.contains(&id);
                 let order = order.clone();
-                let drag_entities = if is_selected { selection.clone() } else { vec![id] };
+                let (drag_entities, drag_folders) = match &folder {
+                    Some(path) => (Vec::new(), vec![path.clone()]),
+                    None => (if is_selected { selection.clone() } else { vec![id] }, Vec::new()),
+                };
                 let drag_label: SharedString = if drag_entities.len() > 1 {
                     trf("{count} entities", &[("count", &drag_entities.len())]).into()
                 } else {
@@ -544,7 +761,18 @@ impl Render for OutlinerPanel {
                                 ))
                             }),
                     )
-                    .child({
+                    .when_some(folder.clone(), |this, _| {
+                        this.child(
+                            div()
+                                .id(("outliner-folder-icon", id))
+                                .mr(px(6.))
+                                .flex()
+                                .items_center()
+                                .child(crate::icons::icon(if collapsed || !row.has_children { "folder" } else { "folder-open" }, FOLDER_COLOR, 14.))
+                                .tooltip(ui::tooltip(tr("Folder: only for keeping the level tidy, it does not change the game"))),
+                        )
+                    })
+                    .when(folder.is_none(), |this| this.child({
                         let kind = row.icon;
                         let tip: Vec<String> =
                             std::iter::once(kind).chain(row.extras.iter().copied()).map(|k| tr(k.label()).to_string()).collect();
@@ -556,14 +784,25 @@ impl Render for OutlinerPanel {
                             .items_center()
                             .child(kind.element(14.))
                             .tooltip(ui::tooltip(tip.clone()))
-                    })
+                    }))
                     .child(label)
                     // Badge degli altri tipi dell'entità (un cubo con un suono).
                     .children(row.extras.iter().map(|extra| {
                         div().ml_1().flex().items_center().opacity(0.8).child(crate::icons::icon(extra.svg_name(), extra.color(), 11.))
                     }))
-                    .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    .on_click(cx.listener({
+                        let folder = folder.clone();
+                        move |this, event: &gpui::ClickEvent, window, cx| {
                         window.focus(&this.focus, cx);
+                        if let Some(path) = &folder {
+                            if event.click_count() >= 2 {
+                                this.begin_folder_rename(path.clone(), window, cx);
+                            } else {
+                                this.select_folder(Some(path.clone()), cx);
+                            }
+                            return;
+                        }
+                        this.selected_folder = None;
                         if event.click_count() >= 2 {
                             this.begin_rename(id, window, cx);
                             return;
@@ -576,32 +815,38 @@ impl Render for OutlinerPanel {
                             this.anchor = Some(id);
                         }
                         session.update(cx, |session, cx| session.set_selection(selection, cx));
-                    }))
+                    }}))
                     .on_mouse_down(
                         MouseButton::Right,
-                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                            cx.stop_propagation();
-                            this.open_menu(event.position, Some(id), cx);
+                        cx.listener({
+                            let target = match &folder {
+                                Some(path) => MenuTarget::Folder(path.clone()),
+                                None => MenuTarget::Entity(id),
+                            };
+                            move |this, event: &MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                this.open_menu(event.position, target.clone(), cx);
+                            }
                         }),
                     )
                     .on_drag(
                         OutlinerDrag {
                             entities: drag_entities,
+                            folders: drag_folders,
                             label: drag_label,
                         },
                         |drag: &OutlinerDrag, _, _, cx| cx.new(|_| DragPreview(drag.label.clone())),
                     )
                     .drag_over::<OutlinerDrag>(|style, _, _, _| style.bg(rgb(0x2f5f3f)))
-                    .on_drop(cx.listener(move |_, drag: &OutlinerDrag, _, cx| {
-                        let entities: Vec<u64> = drag.entities.iter().copied().filter(|entity| *entity != id).collect();
-                        Session::global(cx).update(cx, |session, cx| session.reparent(entities, Some(id), cx));
+                    .on_drop(cx.listener(move |this, drag: &OutlinerDrag, _, cx| {
+                        drop_on(this, drag, folder.clone(), Some(id), cx);
                     }))
                     .into_any_element()
             })
             .collect();
 
         let search = self.search.as_ref().map(|(input, _)| input.clone()).expect("creata sopra");
-        let menu = self.menu.map(|(position, row)| self.render_menu(position, row, cx));
+        let menu = self.menu.clone().map(|(position, target)| self.render_menu(position, target, cx));
 
         div()
             .track_focus(&self.focus)
@@ -636,22 +881,55 @@ impl Render for OutlinerPanel {
                         div()
                             .id("outliner-empty")
                             .min_h(px(60.))
-                            .on_click({
-                                let session = session.clone();
-                                move |_, _, cx| session.update(cx, |session, cx| session.set_selection(Vec::new(), cx))
-                            })
+                            .on_click(cx.listener(|this, _, _, cx| this.select_folder(None, cx)))
                             .drag_over::<OutlinerDrag>(|style, _, _, _| style.bg(rgb(0x2f5f3f)))
-                            .on_drop(|drag: &OutlinerDrag, _, cx| {
-                                let entities = drag.entities.clone();
-                                Session::global(cx).update(cx, |session, cx| session.reparent(entities, None, cx));
-                            }),
+                            .on_drop(cx.listener(|this, drag: &OutlinerDrag, _, cx| drop_on(this, drag, None, None, cx))),
                     )
                     .on_mouse_down(
                         MouseButton::Right,
-                        cx.listener(|this, event: &MouseDownEvent, _, cx| this.open_menu(event.position, None, cx)),
+                        cx.listener(|this, event: &MouseDownEvent, _, cx| this.open_menu(event.position, MenuTarget::Empty, cx)),
                     )),
             )
             .children(menu)
+    }
+}
+
+/// Rilascio di righe trascinate: su una cartella le entità ci entrano e le
+/// cartelle ci finiscono dentro; su un'entità le entità diventano sue figlie;
+/// nel vuoto tutto torna in cima.
+fn drop_on(this: &mut OutlinerPanel, drag: &OutlinerDrag, folder: Option<String>, row: Option<u64>, cx: &mut Context<OutlinerPanel>) {
+    let session = Session::global(cx);
+    let target_folder = folder.clone();
+    let mut failed = None;
+    for path in &drag.folders {
+        if Some(path) == target_folder.as_ref() {
+            continue;
+        }
+        if folder.is_none() && row.is_some() {
+            // Una cartella non va dentro un'entità.
+            continue;
+        }
+        let moved = session.update(cx, |session, cx| session.reparent_folder(path, target_folder.as_deref(), cx));
+        match moved {
+            Ok(to) if this.selected_folder.as_ref() == Some(path) => this.selected_folder = Some(to),
+            Ok(_) => {}
+            Err(err) => failed = Some(err),
+        }
+    }
+    if let Some(err) = failed {
+        crate::toasts::Toast::error(tr("Cannot move the folder")).text(format!("{err:#}")).show(cx);
+    }
+    if drag.entities.is_empty() {
+        return;
+    }
+    let entities = drag.entities.clone();
+    match (folder, row) {
+        (Some(path), _) => session.update(cx, |session, cx| session.move_to_folder(entities, Some(path), cx)),
+        (None, Some(parent)) => {
+            let entities: Vec<u64> = entities.into_iter().filter(|entity| *entity != parent).collect();
+            session.update(cx, |session, cx| session.reparent(entities, Some(parent), cx))
+        }
+        (None, None) => session.update(cx, |session, cx| session.move_to_folder(entities, None, cx)),
     }
 }
 
@@ -666,13 +944,48 @@ mod tests {
             parent,
             kinds: Vec::new(),
             script: None,
+            folder: None,
         }
+    }
+
+    fn in_folder(id: u64, name: &str, folder: &str) -> EntityRow {
+        EntityRow { folder: Some(folder.into()), ..row(id, name, None) }
+    }
+
+    #[test]
+    fn folders_come_first_and_hold_roots() {
+        let entities = vec![
+            row(1, "Cube", None),
+            in_folder(2, "Guard", "Enemies/Guards"),
+            in_folder(3, "Hunter", "Enemies"),
+            row(4, "Arm", Some(2)),
+        ];
+        let folders: BTreeSet<String> = ["Enemies", "Enemies/Guards", "Empty"].map(String::from).into();
+        let rows = flatten(&entities, &folders, &HashSet::new(), "");
+        let view: Vec<_> = rows.iter().map(|r| (r.label.as_str(), r.depth, r.folder.is_some())).collect();
+        assert_eq!(
+            view,
+            [
+                ("Empty", 0, true),
+                ("Enemies", 0, true),
+                ("Guards", 1, true),
+                ("Guard", 2, false),
+                ("Arm", 3, false),
+                ("Hunter", 1, false),
+                ("Cube", 0, false),
+            ]
+        );
+        // Una cartella chiusa nasconde il contenuto; il filtro apre e tiene le cartelle che servono.
+        let closed = flatten(&entities, &folders, &HashSet::from([crate::folders::row_id("Enemies")]), "");
+        assert_eq!(closed.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(), ["Empty", "Enemies", "Cube"]);
+        let found = flatten(&entities, &folders, &HashSet::from([crate::folders::row_id("Enemies")]), "arm");
+        assert_eq!(found.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(), ["Enemies", "Guards", "Guard", "Arm"]);
     }
 
     #[test]
     fn builds_a_sorted_tree() {
         let entities = vec![row(1, "Cube", None), row(2, "Antenna", Some(1)), row(3, "Ground", None), row(4, "Arm", Some(1))];
-        let rows = flatten(&entities, &HashSet::new(), "");
+        let rows = flatten(&entities, &BTreeSet::new(), &HashSet::new(), "");
         let view: Vec<_> = rows.iter().map(|r| (r.label.as_str(), r.depth)).collect();
         assert_eq!(view, [("Cube", 0), ("Antenna", 1), ("Arm", 1), ("Ground", 0)]);
         assert!(rows[0].has_children);
@@ -681,7 +994,7 @@ mod tests {
     #[test]
     fn collapsed_nodes_hide_children_and_orphans_become_roots() {
         let entities = vec![row(1, "Cube", None), row(2, "Antenna", Some(1)), row(5, "Orfano", Some(99))];
-        let rows = flatten(&entities, &HashSet::from([1]), "");
+        let rows = flatten(&entities, &BTreeSet::new(), &HashSet::from([1]), "");
         let view: Vec<_> = rows.iter().map(|r| (r.label.as_str(), r.depth)).collect();
         assert_eq!(view, [("Cube", 0), ("Orfano", 0)]);
     }
@@ -690,7 +1003,7 @@ mod tests {
     fn filter_keeps_matches_and_their_ancestors() {
         let entities = vec![row(1, "Cube", None), row(2, "Antenna", Some(1)), row(3, "Ground", None)];
         // Anche se il cubo è chiuso, il figlio trovato si vede.
-        let rows = flatten(&entities, &HashSet::from([1]), "ANT");
+        let rows = flatten(&entities, &BTreeSet::new(), &HashSet::from([1]), "ANT");
         let view: Vec<_> = rows.iter().map(|r| r.label.as_str()).collect();
         assert_eq!(view, ["Cube", "Antenna"]);
     }

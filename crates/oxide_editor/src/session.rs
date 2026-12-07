@@ -27,6 +27,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
+mod folders;
 pub mod level;
 pub use level::Code;
 
@@ -149,6 +150,9 @@ pub struct Session {
     output: Option<Receiver<OutputLine>>,
     pub log: LogBuffer,
     pub entities: Vec<EntityRow>,
+    /// Le cartelle dell'Outliner create o lasciate vuote in questa sessione
+    /// (quelle con entità vengono dal gioco): vedi `crate::folders`.
+    pub empty_folders: std::collections::BTreeSet<String>,
     /// L'entità principale della selezione (gizmo, Details).
     pub selected: Option<u64>,
     /// Tutta la selezione, principale compresa (ultima).
@@ -287,6 +291,7 @@ impl Session {
                 output: None,
                 log: LogBuffer::default(),
                 entities: Vec::new(),
+                empty_folders: Default::default(),
                 selected: None,
                 selection: Vec::new(),
                 playing: false,
@@ -354,6 +359,7 @@ impl Session {
     pub fn open_level(&mut self, cx: &mut Context<Self>) {
         self.drop_process();
         self.entities.clear();
+        self.empty_folders.clear();
         self.selected = None;
         self.selection.clear();
         self.undo.clear();
@@ -785,8 +791,9 @@ impl Session {
         let Some(client) = self.client.clone() else { return };
         let generation = self.generation;
         let detect = crate::icons::detection_types(self.schema.component_paths());
+        let folders = self.schema.component_paths().any(|path| path == crate::brp::EDITOR_FOLDER);
         cx.spawn(async move |this, cx| {
-            let result = cx.background_executor().spawn(async move { client.list_entities(&detect) }).await;
+            let result = cx.background_executor().spawn(async move { client.list_entities(&detect, folders) }).await;
             this.update(cx, |this, cx| {
                 if this.generation != generation {
                     return;
@@ -1002,6 +1009,7 @@ impl Session {
             move |this, loaded, cx| {
                 this.log.editor(Level::Info, trf("Scene loaded from {path} ({count} entities)", &[("path", &path.display()), ("count", &loaded.entities)]));
                 this.scene_is_file(path, cx);
+                this.empty_folders.clear();
                 this.saved_changes = this.undo.changes();
                 this.scene_touched();
                 // Le entità di prima non esistono più.
@@ -1016,6 +1024,7 @@ impl Session {
         self.run_brp("New Scene", cx, |client| client.new_scene(), |this, _, cx| {
             this.log.editor(Level::Info, tr("New scene").to_string());
             this.scene_is_new();
+            this.empty_folders.clear();
             this.saved_changes = this.undo.changes();
             this.scene_touched();
             this.set_selection(Vec::new(), cx);
@@ -1807,6 +1816,9 @@ impl Session {
                 let (command, remap, outcome) = result;
                 match outcome {
                     Ok(()) => {
+                        if let Some(folders) = command.empty_folders(undo) {
+                            this.empty_folders = folders.clone();
+                        }
                         if undo {
                             this.undo.finish_undo(command);
                         } else {
@@ -1894,6 +1906,12 @@ fn execute(client: &BrpClient, command: &mut Command, undo: bool, remap: &mut Ha
                 }
             } else {
                 client.reparent(entities, *after)?;
+            }
+            Ok(())
+        }
+        Command::Folder { moves, .. } => {
+            for step in moves.iter() {
+                folders::set_folder(client, step.entity, if undo { step.before.as_deref() } else { step.after.as_deref() })?;
             }
             Ok(())
         }
