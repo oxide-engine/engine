@@ -28,6 +28,8 @@ pub mod methods {
 pub enum OverlayMode {
     #[default]
     Off,
+    /// Solo FPS e tempo del frame: come `stat fps`. Non serve il profiler.
+    Fps,
     /// Frame, CPU del gioco, CPU del render, GPU: come `stat unit`.
     Unit,
     /// Le passate GPU più costose: come `stat gpu`.
@@ -35,11 +37,12 @@ pub enum OverlayMode {
 }
 
 impl OverlayMode {
-    pub const ALL: [OverlayMode; 3] = [Self::Off, Self::Unit, Self::Gpu];
+    pub const ALL: [OverlayMode; 4] = [Self::Off, Self::Fps, Self::Unit, Self::Gpu];
 
     pub fn key(self) -> &'static str {
         match self {
             Self::Off => "off",
+            Self::Fps => "fps",
             Self::Unit => "unit",
             Self::Gpu => "gpu",
         }

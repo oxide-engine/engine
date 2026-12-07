@@ -40,12 +40,16 @@ pub struct CloudsScalability {
     pub max_steps: u32,
     #[reflect(@CvarHelp("Cloud shadows on the ground (0 skips the shadow pass)."))]
     pub shadows: bool,
+    /// Con meno passi il raggio va accorciato: 24 passi su 40 km sono passi di
+    /// 1,6 km, più grandi delle nuvole, e all'orizzonte si vedono bande.
+    #[reflect(@CvarRange::new(0.0, 1000000.0), @CvarHelp("Farthest cloud distance in meters (0 means no limit)."))]
+    pub max_distance: f32,
 }
 
 impl Default for CloudsScalability {
     fn default() -> Self {
         // Il massimo che le nuvole usano comunque (`GpuClouds`).
-        Self { max_steps: 256, shadows: true }
+        Self { max_steps: 256, shadows: true, max_distance: 0.0 }
     }
 }
 
@@ -171,6 +175,9 @@ impl RenderScalability {
     pub fn clouds(&self, clouds: &CloudsSettings) -> CloudsSettings {
         let mut clouds = clouds.clone();
         clouds.steps = clouds.steps.min(self.clouds.max_steps);
+        if self.clouds.max_distance > 0.0 {
+            clouds.distance = clouds.distance.min(self.clouds.max_distance);
+        }
         if !self.clouds.shadows {
             clouds.shadow_strength = 0.0;
         }
@@ -293,6 +300,11 @@ mod tests {
 
         let clouds = scalability.clouds(&CloudsSettings { steps: 64, ..default() });
         assert_eq!(clouds.steps, 8);
+        assert_eq!(clouds.distance, CloudsSettings::default().distance, "0 non limita");
+        scalability.clouds.max_distance = 15000.0;
+        let clouds = scalability.clouds(&CloudsSettings { distance: 40000.0, ..default() });
+        assert_eq!(clouds.distance, 15000.0);
+        assert_eq!(scalability.clouds(&CloudsSettings { distance: 9000.0, ..default() }).distance, 9000.0);
         assert_eq!(clouds.shadow_strength, 0.0);
         assert_eq!(scalability.height_fog(&HeightFogSettings { steps: 12, ..default() }).steps, 12);
         assert_eq!(scalability.height_fog(&HeightFogSettings { steps: 64, ..default() }).steps, 16);
@@ -319,6 +331,7 @@ mod tests {
         for name in [
             "r.clouds.max_steps",
             "r.clouds.shadows",
+            "r.clouds.max_distance",
             "r.height_fog.max_steps",
             "r.ssr.enabled",
             "r.contact_shadows.enabled",
