@@ -19,6 +19,11 @@ Materials
   oxide material nodes [--json|--markdown]
   oxide material examples <Content folder> [--force]
 
+Tarsia Scripts
+  oxide tarsia check [<file.ox>] [--project <folder>] [--json]
+  oxide tarsia graph <file.ox> [--json]
+  oxide tarsia pack  <out.oxbc> [--project <folder>]
+
 Editor
   oxide editor launch [--project <folder> | --game <exe>] [--port <n>] [--nosplash]
   oxide editor wait [--timeout <seconds>]

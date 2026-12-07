@@ -610,7 +610,13 @@ impl<'a> Checker<'a> {
                 Member::Handler(h) => {
                     let is_async = false;
                     let mut ctx = self.new_ctx(owner, is_system, is_async, info);
-                    let event_params = self.events.get(&h.event.name).cloned();
+                    let event_params = self
+                        .events
+                        .get(&h.event.name)
+                        .cloned()
+                        .or_else(|| self.imports.events.get(&h.event.name).map(|(p, _)| p.clone()))
+                        .or_else(|| self.requests.get(&h.event.name).map(|(p, _)| p.clone()))
+                        .or_else(|| self.imports.requests.get(&h.event.name).map(|(p, _, _)| p.clone()));
                     for (idx, p) in h.params.iter().enumerate() {
                         let ty = if h.event.name == "tick" && idx == 0 {
                             Type::Duration
@@ -1497,10 +1503,13 @@ impl<'a> Checker<'a> {
         match callee {
             Expr::Ident(id) => {
                 // Evento o request
-                if self.events.contains_key(&id.name) {
+                if self.events.contains_key(&id.name) || self.imports.events.contains_key(&id.name) {
                     return Type::Named(id.name.clone());
                 }
                 if let Some((_, ret)) = self.requests.get(&id.name) {
+                    return ret.clone();
+                }
+                if let Some((_, ret, _)) = self.imports.requests.get(&id.name) {
                     return ret.clone();
                 }
 

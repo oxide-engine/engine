@@ -26,6 +26,7 @@ use oxide_project::{AssetDatabase, Project, ScanReport};
 
 mod editor;
 mod material;
+mod tarsia;
 
 fn main() {
     if let Err(error) = run() {
@@ -120,6 +121,11 @@ fn run() -> anyhow::Result<()> {
             markdown: args.flag("markdown"),
             body: args.flag("body"),
             force: args.flag("force"),
+        })?,
+        "tarsia" => tarsia::run(tarsia::TarsiaArgs {
+            positional: &args.positional,
+            project: args.value("project"),
+            json: args.flag("json"),
         })?,
         "scan" => {
             let project = args.project()?;

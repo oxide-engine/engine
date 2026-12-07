@@ -24,9 +24,10 @@ use lsp_types::{
     HoverContents, LocationLink, MarkupContent, MarkupKind, ShowDocumentParams,
     TextEdit as LspTextEdit, Uri, WorkspaceEdit,
 };
-use oxide_tarsia::checker::ReferenceTarget;
+use oxide_tarsia::checker::{ImportedSymbols, ReferenceTarget};
 use oxide_tarsia::diagnostic::{Diagnostic as TarsiaDiagnostic, Severity};
 use oxide_tarsia::ide::{CompletionKind, IdeAnalysis, SemanticKind, SemanticToken, StateGraph};
+use oxide_tarsia::project::TarsiaProject;
 use oxide_tarsia::span::{FileId, LineIndex, Span};
 use oxide_tarsia::types::{ComponentSchema, PrefabSchema, WorldSchema};
 use ropey::Rope;
@@ -81,6 +82,33 @@ fn build_world_schema(cx: &App) -> WorldSchema {
         });
     }
     schema
+}
+
+struct ProjectContext {
+    project: TarsiaProject,
+    file_id: FileId,
+    imports: ImportedSymbols,
+    use_diags: Vec<TarsiaDiagnostic>,
+    schema: WorldSchema,
+}
+
+fn build_project_context(path: &str, src: &str, cx: &App) -> ProjectContext {
+    let schema = build_world_schema(cx);
+    let mut project = TarsiaProject::new();
+    if let Some(open) = ProjectState::global(cx).read(cx).current.as_ref() {
+        let _ = project.load_dir(&open.content_dir());
+    }
+    let file_id = project.add_or_update(path, src);
+    let lx = oxide_tarsia::lexer::lex(file_id, src);
+    let pr = oxide_tarsia::parser::parse(file_id, &lx);
+    let (imports, use_diags) = project.resolve_imports_for(file_id, &pr.module.uses, &schema);
+    ProjectContext {
+        project,
+        file_id,
+        imports,
+        use_diags,
+        schema,
+    }
 }
 
 fn span_to_lsp_range(lines: &LineIndex, span: Span) -> lsp_types::Range {
@@ -227,7 +255,9 @@ impl InputHighlighter for TarsiaHighlighter {
     }
 }
 
-struct TarsiaCompletionProvider;
+struct TarsiaCompletionProvider {
+    path: String,
+}
 
 impl CompletionProvider for TarsiaCompletionProvider {
     fn completions(
@@ -239,8 +269,8 @@ impl CompletionProvider for TarsiaCompletionProvider {
         cx: &mut App,
     ) -> Task<anyhow::Result<CompletionResponse>> {
         let src = text.to_string();
-        let schema = build_world_schema(cx);
-        let analysis = IdeAnalysis::analyze(FileId(0), &src, &schema);
+        let ctx = build_project_context(&self.path, &src, cx);
+        let analysis = IdeAnalysis::analyze_with_imports(ctx.file_id, &src, &ctx.schema, &ctx.imports);
         let clamped_off = offset.min(src.len());
         let word_start = src[..clamped_off]
             .rfind(|c: char| !c.is_ascii_alphanumeric() && c != '_')
@@ -249,7 +279,7 @@ impl CompletionProvider for TarsiaCompletionProvider {
         let prefix = &src[word_start..clamped_off];
         let replace_range = span_to_lsp_range(
             &analysis.lines,
-            Span::new(FileId(0), word_start as u32, clamped_off as u32),
+            Span::new(ctx.file_id, word_start as u32, clamped_off as u32),
         );
 
         let mut items: Vec<LspCompletionItem> = analysis
@@ -302,7 +332,9 @@ impl CompletionProvider for TarsiaCompletionProvider {
     }
 }
 
-struct TarsiaHoverProvider;
+struct TarsiaHoverProvider {
+    path: String,
+}
 
 impl HoverProvider for TarsiaHoverProvider {
     fn hover(
@@ -313,8 +345,8 @@ impl HoverProvider for TarsiaHoverProvider {
         cx: &mut App,
     ) -> Task<anyhow::Result<Option<Hover>>> {
         let src = text.to_string();
-        let schema = build_world_schema(cx);
-        let analysis = IdeAnalysis::analyze(FileId(0), &src, &schema);
+        let ctx = build_project_context(&self.path, &src, cx);
+        let analysis = IdeAnalysis::analyze_with_imports(ctx.file_id, &src, &ctx.schema, &ctx.imports);
         let Some(info) = analysis.hover_at(offset as u32) else {
             return Task::ready(Ok(None));
         };
@@ -337,7 +369,9 @@ impl HoverProvider for TarsiaHoverProvider {
     }
 }
 
-struct TarsiaDefinitionProvider;
+struct TarsiaDefinitionProvider {
+    path: String,
+}
 
 impl DefinitionProvider for TarsiaDefinitionProvider {
     fn definitions(
@@ -348,8 +382,8 @@ impl DefinitionProvider for TarsiaDefinitionProvider {
         cx: &mut App,
     ) -> Task<anyhow::Result<Vec<LocationLink>>> {
         let src = text.to_string();
-        let schema = build_world_schema(cx);
-        let analysis = IdeAnalysis::analyze(FileId(0), &src, &schema);
+        let ctx = build_project_context(&self.path, &src, cx);
+        let analysis = IdeAnalysis::analyze_with_imports(ctx.file_id, &src, &ctx.schema, &ctx.imports);
 
         let Some(target) = analysis.goto_definition(offset as u32) else {
             return Task::ready(Ok(Vec::new()));
@@ -366,6 +400,18 @@ impl DefinitionProvider for TarsiaDefinitionProvider {
         let (target_uri, target_range) = match target {
             ReferenceTarget::SameFile(span) => {
                 (current_doc_uri(), span_to_lsp_range(&analysis.lines, span))
+            }
+            ReferenceTarget::ScriptFile { file, span } => {
+                if let Some(target_file) = ctx.project.file(file) {
+                    let encoded = target_file.path.replace(' ', "%20");
+                    let lc = LineIndex::new(&target_file.source).line_col(span.start);
+                    let uri = Uri::from_str(&format!("tarsia://asset/{encoded}"))
+                        .unwrap_or_else(|_| current_doc_uri());
+                    let pos = lsp_types::Position::new(lc.line, lc.col);
+                    (uri, lsp_types::Range::new(pos, pos))
+                } else {
+                    (current_doc_uri(), lsp_types::Range::default())
+                }
             }
             ReferenceTarget::Prefab { asset_path, .. } => {
                 let encoded = asset_path.replace(' ', "%20");
@@ -384,7 +430,6 @@ impl DefinitionProvider for TarsiaDefinitionProvider {
                     .unwrap_or_else(|_| current_doc_uri());
                 (uri, lsp_types::Range::default())
             }
-            ReferenceTarget::ScriptFile { .. } => (current_doc_uri(), lsp_types::Range::default()),
         };
 
         Task::ready(Ok(vec![LocationLink {
@@ -542,9 +587,15 @@ impl TarsiaEditorPanel {
                 cx,
             );
             let lsp = state.lsp_mut();
-            lsp.completion_provider = Some(Rc::new(TarsiaCompletionProvider));
-            lsp.hover_provider = Some(Rc::new(TarsiaHoverProvider));
-            lsp.definition_provider = Some(Rc::new(TarsiaDefinitionProvider));
+            lsp.completion_provider = Some(Rc::new(TarsiaCompletionProvider {
+                path: self.path.clone(),
+            }));
+            lsp.hover_provider = Some(Rc::new(TarsiaHoverProvider {
+                path: self.path.clone(),
+            }));
+            lsp.definition_provider = Some(Rc::new(TarsiaDefinitionProvider {
+                path: self.path.clone(),
+            }));
             lsp.code_action_providers.push(Rc::new(TarsiaCodeActionProvider));
             lsp.show_document = Some(Rc::new(|params: &ShowDocumentParams, _window, cx| {
                 let uri = params.uri.as_str();
@@ -593,11 +644,13 @@ impl TarsiaEditorPanel {
     }
 
     fn refresh_analysis(&mut self, editor: &Entity<EditorState>, text: &str, cx: &mut Context<Self>) {
-        let schema = build_world_schema(cx);
-        let analysis = IdeAnalysis::analyze(FileId(0), text, &schema);
+        let ctx = build_project_context(&self.path, text, cx);
+        let analysis = IdeAnalysis::analyze_with_imports(ctx.file_id, text, &ctx.schema, &ctx.imports);
         self.state_graphs = analysis.state_graphs();
         self.lines = analysis.lines;
-        self.diagnostics = analysis.diagnostics;
+        let mut all_diags = ctx.use_diags;
+        all_diags.extend(analysis.diagnostics);
+        self.diagnostics = all_diags;
 
         let diags: Vec<EditorDiagnostic> = self
             .diagnostics
@@ -690,6 +743,26 @@ impl TarsiaEditorPanel {
         cx.notify();
     }
 
+    fn rewind_1s(&mut self, cx: &mut Context<Self>) {
+        Session::global(cx).update(cx, |session, cx| {
+            if session.state.is_connected() {
+                session.run_brp(
+                    "Time-Travel Tarsia",
+                    cx,
+                    move |client| {
+                        client.call("oxide.tarsia.rewind", Some(serde_json::json!({ "ticks": 60 })))
+                    },
+                    |this, _, cx| {
+                        this.log.editor(crate::log::Level::Info, "Tarsia: rewind di 60 tick eseguito");
+                        cx.notify();
+                    },
+                );
+            } else {
+                Toast::info("Avvia il gioco per usare Time-Travel Rewind").show(cx);
+            }
+        });
+    }
+
     fn revert(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         discard_draft(&self.path);
         let saved = self.saved.clone();
@@ -763,6 +836,12 @@ impl Render for TarsiaEditorPanel {
                         tr("Revert"),
                         dirty,
                         cx.listener(|this, _, window, cx| this.revert(window, cx)),
+                    ))
+                    .child(ui::tool_button(
+                        "tarsia-rewind",
+                        "Rewind -1s",
+                        Session::global(cx).read(cx).state.is_connected(),
+                        cx.listener(|this, _, _, cx| this.rewind_1s(cx)),
                     ))
                     .child(
                         div()

@@ -394,4 +394,10 @@ patch Club {
     let mut host = NullHost::default();
     let _ = vm.step_tick(unit, &mut inst, 0.016, &mut host).unwrap();
     assert_eq!(inst.fields["hp"], Value::Int(15));
+
+    // Verifica serializzazione e rilettura binaria `.oxbc`
+    let oxbc_bytes = build.bytecode.to_oxbc_bytes().expect("encode oxbc");
+    assert_eq!(&oxbc_bytes[0..4], b"OXBC");
+    let decoded = BytecodeModule::from_oxbc_bytes(&oxbc_bytes).expect("decode oxbc");
+    assert_eq!(decoded.units.len(), build.bytecode.units.len());
 }

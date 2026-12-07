@@ -159,3 +159,124 @@ component Hero {
     let rt = app.world().resource::<TarsiaRuntime>();
     assert_eq!(rt.instances[&hero_entity].fields["score"], Value::Int(5));
 }
+
+#[test]
+fn bevy_multifile_patrol_chase_defer_and_registry() {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, TarsiaPlugin));
+    app.insert_resource(Time::<Fixed>::from_duration(Duration::from_secs_f32(0.5)));
+
+    let signals_src = r#"
+pub event Alert(pos: vec3)
+
+pub fn approach(cur: float, goal: float, step: float) -> float {
+    if cur + step >= goal {
+        return goal
+    }
+    cur + step
+}
+"#;
+
+    let beacon_src = r#"
+use signals.Alert
+
+component AlarmBeacon {
+    triggered: int = 0
+    last_x: float = 0.0
+
+    on Alert(pos) {
+        triggered += 1
+        last_x = pos.x
+    }
+}
+"#;
+
+    let scout_src = r#"
+use signals.{Alert, approach}
+
+component Scout {
+    speed: float = 2.0
+    goal_x: float = 3.0
+    alert_sent: bool = false
+    cleaned_up: bool = false
+
+    initial state Patrol {
+        when Transform.position.x >= 1.0 {
+            become Alerted
+        }
+        defer { cleaned_up = true }
+
+        loop {
+            let next_x = approach(Transform.position.x, goal_x, speed * 0.5)
+            Transform.position = vec3(next_x, 0.0, 0.0)
+            wait tick
+        }
+    }
+
+    state Alerted {
+        for b in entities with AlarmBeacon within 10.0 of Transform.position {
+            send Alert(Transform.position) to b
+        }
+        alert_sent = true
+        wait forever
+    }
+}
+"#;
+
+    {
+        let mut rt = app.world_mut().resource_mut::<TarsiaRuntime>();
+        rt.reload_source("scripts/signals.ox", signals_src).unwrap();
+        rt.reload_source("scripts/beacon.ox", beacon_src).unwrap();
+        rt.reload_source("scripts/scout.ox", scout_src).unwrap();
+        assert!(rt.registry.components.contains_key("Scout"));
+        assert!(rt.registry.components.contains_key("AlarmBeacon"));
+    }
+
+    let beacon_entity = app
+        .world_mut()
+        .spawn((
+            Transform::from_xyz(4.0, 0.0, 0.0),
+            TarsiaScript {
+                script: "scripts/beacon.ox".into(),
+                component: "AlarmBeacon".into(),
+                enabled: true,
+            },
+        ))
+        .id();
+
+    let scout_entity = app
+        .world_mut()
+        .spawn((
+            Transform::from_xyz(0.0, 0.0, 0.0),
+            TarsiaScript {
+                script: "scripts/scout.ox".into(),
+                component: "Scout".into(),
+                enabled: true,
+            },
+        ))
+        .id();
+
+    // Tick 1: Patrol sposta Scout da x=0.0 a x=1.0; `when Transform.position.x >= 1.0` scatta -> defer + become Alerted -> send Alert
+    app.world_mut().run_schedule(FixedUpdate);
+    // Tick 2: assicura il completamento di eventuali transizioni in sospeso
+    app.world_mut().run_schedule(FixedUpdate);
+
+    let rt = app.world().resource::<TarsiaRuntime>();
+    assert_eq!(
+        rt.instances[&scout_entity].fields["cleaned_up"],
+        Value::Bool(true)
+    );
+    assert_eq!(
+        rt.instances[&scout_entity].fields["alert_sent"],
+        Value::Bool(true)
+    );
+    assert_eq!(
+        rt.instances[&beacon_entity].fields["triggered"],
+        Value::Int(1)
+    );
+    assert_eq!(
+        rt.instances[&beacon_entity].fields["last_x"],
+        Value::Float(1.0)
+    );
+}
+
