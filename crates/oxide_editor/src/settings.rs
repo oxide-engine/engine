@@ -112,7 +112,7 @@ pub struct Settings {
     /// `gltf`…), come lo salva `gpui-component`.
     pub document_layouts: std::collections::BTreeMap<String, serde_json::Value>,
     /// Come compilare il gioco (Debug / Development / Release); un progetto
-    /// può fissarla con `[game] profile` in oxide.toml.
+    /// può fissarla con `[game] profile` nel file di progetto.
     pub game_build: oxide_project::BuildConfiguration,
     /// Nei materiali ogni nodo mostra la sua anteprima (Node Preview).
     pub material_node_previews: bool,
@@ -133,7 +133,7 @@ pub struct Settings {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct RecentProject {
-    /// La cartella che contiene `oxide.toml`.
+    /// La cartella che contiene il file `.oxideprj`.
     pub path: PathBuf,
     pub name: String,
     /// Secondi dall'epoca Unix.

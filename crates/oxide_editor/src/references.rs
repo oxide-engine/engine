@@ -10,7 +10,7 @@
 //! - **Entità → asset**: quello che ogni entità del livello usa, chiesto al
 //!   gioco (`oxide.level.assets`): modelli, materiali, lo script di un
 //!   `TarsiaScript`.
-//! - **Progetto → livello**: il livello di partenza di `oxide.toml`.
+//! - **Progetto → livello**: il livello di partenza del file di progetto.
 //!
 //! Le frecce vanno sempre da chi usa a chi è usato: nel grafo chi usa sta a
 //! sinistra, chi è usato a destra. Niente GPUI qui: il pannello sta in
@@ -30,7 +30,7 @@ pub enum RefNode {
     Code { path: String },
     /// Un'entità del livello aperto.
     Entity { id: u64, name: String },
-    /// Le impostazioni del progetto (`oxide.toml`).
+    /// Le impostazioni del progetto (il file `.oxideprj`).
     Project,
 }
 

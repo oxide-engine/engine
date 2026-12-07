@@ -1,6 +1,6 @@
 //! Configurazione del packaging: `oxide-package.toml` nella cartella del gioco.
 //!
-//! È provvisoria: quando la Fase 2 fissa `oxide.toml`, questi campi passano
+//! È provvisoria: quando la Fase 2 fissa il file di progetto (`.oxideprj`), questi campi passano
 //! nella sua sezione `[package]` e questo file sparisce. Per questo la
 //! struttura Rust è il vero contratto; il TOML è solo un modo di riempirla.
 //!

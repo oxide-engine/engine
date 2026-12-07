@@ -1,6 +1,8 @@
 //! Incorpora l'icona di OxideEngine (`assets/brand/oxide.ico`) nell'eseguibile
 //! dell'editor come risorsa 1: la usano Esplora risorse, la barra delle
-//! applicazioni e GPUI, che la carica per le sue finestre.
+//! applicazioni e GPUI, che la carica per le sue finestre. La risorsa 2 è
+//! l'icona dei file di progetto (`assets/brand/oxideprj.ico`): l'associazione
+//! di `.oxideprj` la indica come `oxide_editor.exe,-2`.
 //!
 //! Il `.rc` si compila con `rc.exe` del Windows SDK, cercato come fa il
 //! packaging (`oxide_build::package::resources::find_rc`): `OXIDE_RC`, il PATH,
@@ -14,24 +16,26 @@ fn main() {
     library_versions();
     let icon = manifest_dir().join("assets").join("brand").join("oxide.ico");
     println!("cargo:rerun-if-changed={}", icon.display());
+    let project_icon = manifest_dir().join("assets").join("brand").join("oxideprj.ico");
+    println!("cargo:rerun-if-changed={}", project_icon.display());
     println!("cargo:rerun-if-env-changed=OXIDE_RC");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows")
         || std::env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc")
     {
         return;
     }
-    if let Err(err) = embed_icon(&icon) {
+    if let Err(err) = embed_icon(&icon, &project_icon) {
         println!("cargo:warning=icona dell'editor non incorporata: {err}");
     }
 }
 
-fn embed_icon(icon: &Path) -> Result<(), String> {
+fn embed_icon(icon: &Path, project_icon: &Path) -> Result<(), String> {
     let rc = find_rc().ok_or("rc.exe non trovato (installa il Windows SDK o imposta OXIDE_RC)")?;
     let out = PathBuf::from(std::env::var("OUT_DIR").map_err(|err| err.to_string())?);
     let script = out.join("editor.rc");
     let res = out.join("editor.res");
-    let path = icon.display().to_string().replace('\\', "\\\\");
-    std::fs::write(&script, format!("1 ICON \"{path}\"\n")).map_err(|err| err.to_string())?;
+    let path = |icon: &Path| icon.display().to_string().replace('\\', "\\\\");
+    std::fs::write(&script, format!("1 ICON \"{}\"\n2 ICON \"{}\"\n", path(icon), path(project_icon))).map_err(|err| err.to_string())?;
     let output = Command::new(&rc)
         .arg("/nologo")
         .arg("/fo")

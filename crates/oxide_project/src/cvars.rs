@@ -1,4 +1,4 @@
-//! File delle console variables: la sezione `[cvars]` di `oxide.toml` e
+//! File delle console variables: la sezione `[cvars]` del file di progetto (`.oxideprj`) e
 //! `Saved/cvars.toml`, locale alla macchina. Qui solo il formato: chi applica
 //! i valori è `oxide_cvar`, nel gioco. Vedi `docs/console-variables.md`.
 //!

@@ -10,7 +10,7 @@ Come in Unreal, l'editor compila il gioco in una di tre configurazioni:
 
 Si sceglie in **Editor Preferences › Game › Game build configuration** o dalla CLI
 (`oxide editor game.build_config config=development`); cambiarla ricompila e
-riavvia il gioco. Un progetto può fissarla in `oxide.toml`:
+riavvia il gioco. Un progetto può fissarla nel suo file `.oxideprj`:
 
 ```toml
 [game]

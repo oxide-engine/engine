@@ -41,7 +41,7 @@ Produce in `target\package\` la cartella di distribuzione (eseguibile senza cons
 | `oxide_physics` | Fisica (Rapier sotto, nascosto): `RigidBody`, `Collider`, materiali, sensori, layer, `PhysicsQuery` per raycast/shape cast/overlap, `CharacterController` cinematico, debug draw (`oxide.physics.debug_draw`). Vedi [docs/physics.md](docs/physics.md). |
 | `oxide_remote` | Lato Bevy del collegamento: Bevy Remote Protocol, metodi `oxide.*`, aggancio della finestra al viewport, strumenti dell'editor nel mondo di gioco (camera, picking, gizmo). |
 | `oxide_editor` | L'editor GPUI, con il dock di `gpui-component`. |
-| `oxide_project` | Formato del progetto (`oxide.toml`), database degli asset con GUID e dipendenze, manifest dei processati. Né Bevy né GPUI. |
+| `oxide_project` | Formato del progetto (`<Nome>.oxideprj`, TOML), database degli asset con GUID e dipendenze, manifest dei processati. Né Bevy né GPUI. |
 | `oxide_import` | Import degli asset (texture in KTX2 BCn con `ctt`, glTF riscritti verso i KTX2). Niente Bevy. Il packaging sta in `oxide_build` (Fase 4). |
 | `oxide_cli` | Il comando `oxide`: `new`, `scan`, `import`, `assets`, `deps`, `pack`, `package`. |
 | `oxide_build` | Packaging Windows (`package`) e binario `oxide-package`. Non dipende da Bevy. |
@@ -119,7 +119,7 @@ Il design è in [docs/asset-pipeline.md](docs/asset-pipeline.md). In breve:
 cargo run --release -p oxide_cli -- new N:\OxideProjects\Prova
 ```
 
-`oxide new` crea il crate del gioco dal template più `oxide.toml` e `Content/` (con `--no-game` solo il progetto degli asset).
+`oxide new` crea il crate del gioco dal template più `<Nome>.oxideprj` e `Content/` (con `--no-game` solo il progetto degli asset).
 
 ```powershell
 cargo run --release -p oxide_cli -- import --project N:\OxideProjects\Prova

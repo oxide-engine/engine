@@ -1,7 +1,7 @@
 //! Il progetto aperto nell'editor.
 //!
 //! L'editor è basato sul progetto, come Unreal: si apre una cartella con
-//! `oxide.toml`, il suo database degli asset alimenta il Content Browser e il
+//! file `.oxideprj`, il suo database degli asset alimenta il Content Browser e il
 //! suo crate di gioco è quello che il viewport compila e lancia.
 //!
 //! Tutto il lavoro pesante (scansione, import, miniature) gira in thread di
@@ -342,14 +342,12 @@ impl ProjectState {
         self.current.as_ref().map(|open| open.project.root.as_path())
     }
 
-    /// Apre il progetto che contiene `path` (la cartella o il suo `oxide.toml`).
+    /// Apre il progetto che contiene `path` (la cartella o il suo file
+    /// `.oxideprj`). Un progetto con il vecchio `oxide.toml` passa a
+    /// `<Nome>.oxideprj`.
     pub fn open(&mut self, path: &Path, cx: &mut Context<Self>) -> Result<()> {
-        let start = if path.file_name().is_some_and(|name| name == oxide_project::project::PROJECT_FILE) {
-            path.parent().unwrap_or(path)
-        } else {
-            path
-        };
-        let project = Project::discover(start)?;
+        let mut project = Project::discover(path)?;
+        let migrated = project.migrate();
         self.generation += 1;
         // Da qui il log parla di questo progetto.
         let name = project.config.project.name.clone();
@@ -372,6 +370,15 @@ impl ProjectState {
         );
         if let Err(err) = &game_dir {
             log(Level::Warn, err.clone(), cx);
+        }
+        match migrated {
+            Ok(Some(file)) => log(
+                Level::Info,
+                trf("The project file is now {file} (it was oxide.toml)", &[("file", &file.file_name().unwrap_or_default().to_string_lossy())]),
+                cx,
+            ),
+            Ok(None) => {}
+            Err(err) => log(Level::Warn, trf("Cannot rename oxide.toml: {error}", &[("error", &format!("{err:#}"))]), cx),
         }
         crate::settings::remember_project(&project.root, project.name(), cx);
         self.current = Some(OpenProject {
@@ -400,7 +407,7 @@ impl ProjectState {
         self.current.as_ref().and_then(|open| open.project.config.game.start_level.as_deref())
     }
 
-    /// Cambia il livello iniziale e lo scrive in `oxide.toml`.
+    /// Cambia il livello iniziale e lo scrive nel file di progetto.
     pub fn set_start_level(&mut self, level: Option<String>, cx: &mut Context<Self>) -> Result<()> {
         let open = self.current.as_mut().context("no project is open")?;
         if open.project.config.game.start_level == level {
@@ -453,7 +460,7 @@ impl ProjectState {
         Ok(())
     }
 
-    /// Cambia `[import]` in `oxide.toml` e reimporta.
+    /// Cambia `[import]` nel file di progetto e reimporta.
     pub fn update_project_import(&mut self, change: impl FnOnce(&mut oxide_project::project::ImportSection), cx: &mut Context<Self>) -> Result<()> {
         let open = self.current.as_mut().context("no project is open")?;
         change(&mut open.project.config.import);
