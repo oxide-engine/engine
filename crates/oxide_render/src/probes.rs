@@ -25,7 +25,7 @@ use bevy::render::render_resource::{
 };
 use bevy::render::view::Msaa;
 
-use crate::settings::RenderInternal;
+use crate::settings::{RenderInternal, SceneCapture};
 
 #[derive(Component, Reflect, Clone, PartialEq, Debug)]
 #[reflect(Component, Default, Clone, PartialEq)]
@@ -135,6 +135,7 @@ fn start_bakes(
                 .spawn((
                     Name::new("Probe Bake Camera"),
                     RenderInternal,
+                    SceneCapture,
                     Camera3d::default(),
                     Camera { order: -100, clear_color: ClearColorConfig::Default, ..default() },
                     RenderTarget::Image(ImageRenderTarget::from(handle.clone())),

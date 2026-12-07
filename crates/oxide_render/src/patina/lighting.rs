@@ -107,6 +107,7 @@ fn gather_lights(
     mut out: ResMut<PatinaLights>,
     ambient: Res<GlobalAmbientLight>,
     cameras: Query<Option<&Exposure>, With<Patina>>,
+    settings: Query<(Entity, &crate::settings::RenderSettings), Without<Camera>>,
     directional: Query<(&DirectionalLight, &GlobalTransform, &InheritedVisibility, Option<&RenderLayers>)>,
     point: Query<(&PointLight, &GlobalTransform, &InheritedVisibility, Option<&RenderLayers>)>,
     spot: Query<(&SpotLight, &GlobalTransform, &InheritedVisibility, Option<&RenderLayers>)>,
@@ -117,13 +118,18 @@ fn gather_lights(
     // Le luci delle anteprime degli asset stanno su layer loro: non sono scena.
     let outside = |layers: Option<&RenderLayers>| layers.is_some_and(|layers| !layers.intersects(&RenderLayers::default()));
     let mut lights = Vec::new();
+    // Le nuvole non hanno ombra nel GI: il sole cala della parte media che fermano.
+    let clouds = settings
+        .iter()
+        .min_by_key(|(entity, _)| *entity)
+        .map_or(1.0, |(_, s)| s.clouds.average_sun_transmittance());
     for (light, transform, visible, layers) in &directional {
         if !visible.get() || outside(layers) {
             continue;
         }
         // Verso la luce: opposto alla direzione in cui la luce guarda.
         let to_light = -transform.forward().as_vec3();
-        let color = linear(light.color) * light.illuminance;
+        let color = linear(light.color) * light.illuminance * clouds;
         lights.push(GpuLight {
             position: [to_light.x, to_light.y, to_light.z, 0.0],
             direction: [0.0; 4],
