@@ -6,10 +6,42 @@ comando, console e control API. I dati della scena (`RenderSettings`, i
 `system` di Tarsia) non sono console variables. Il piano e le fasi sono in
 [console-variables-plan.md](console-variables-plan.md).
 
-Stato: **fase 2**. Il gioco ha il registro, legge file e riga di comando, e
-risponde via BRP e control API. Per ora registra solo `r.patina.*`
-(`PatinaSettings`). Le variabili di scalabilità del rendering arrivano con la
-fase 3, la console nell'editor con la fase 4.
+Stato: **fase 3**. Il gioco ha il registro, legge file e riga di comando, e
+risponde via BRP e control API. Registra la scalabilità del rendering (`r.*`),
+la GI di Patina (`r.patina.*`) e Tarsia (`tarsia.*`). La console nell'editor
+arriva con la fase 4.
+
+## Elenco
+
+Scalabilità del rendering (`RenderScalability`, `oxide_render::scalability`).
+Sono tetti: abbassano il costo, non cambiano l'aspetto scelto nelle
+`RenderSettings` della scena, e a default non tolgono niente. Con i limiti di
+qualità della vista dell'editor vale sempre il più basso.
+
+| Nome | Default | Cosa limita |
+|---|---|---|
+| `r.clouds.max_steps` | 256 | passi delle nuvole volumetriche (8–256) |
+| `r.clouds.shadows` | 1 | ombre delle nuvole a terra; 0 non fa girare il pass |
+| `r.height_fog.max_steps` | 128 | passi della nebbia d'altezza (4–128) |
+| `r.ssr.enabled` | 1 | 0 spegne i riflessi in screen space su tutte le camere |
+| `r.contact_shadows.enabled` | 1 | 0 spegne le contact shadows |
+| `r.motion_blur.max_samples` | 32 | campioni per lato del motion blur; 0 lo spegne |
+| `r.ssao.max_quality` | `Ultra` | qualità più alta dell'SSAO (`Low`, `Medium`, `High`, `Ultra`) |
+| `r.shadows.directional_map_size` | 2048 | lato della shadow map delle luci direzionali, arrotondato a una potenza di due |
+| `r.shadows.point_map_size` | 1024 | lato della shadow map di luci puntiformi e spot, potenza di due |
+
+Le dimensioni delle shadow map si danno con queste variabili, non inserendo
+`DirectionalLightShadowMap` o `PointLightShadowMap` nel gioco: il sistema
+delle variabili le riscrive quando cambiano.
+
+GI di Patina (`PatinaSettings`): `r.patina.cached_lighting_pre_exposure_ev`,
+`r.patina.hardware_ray_tracing`, `r.patina.lighting_data_format`,
+`r.patina.radiance_cache`, `r.patina.trace_distance_scale`.
+
+Tarsia: `tarsia.instruction_budget`, `tarsia.time_travel`,
+`tarsia.time_travel_ticks` (vedi [tarsia.md](tarsia.md)).
+
+L'elenco completo e aggiornato del gioco che gira: `oxide editor cvar.list`.
 
 ## Usarle
 

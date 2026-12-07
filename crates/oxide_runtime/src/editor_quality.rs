@@ -10,11 +10,12 @@ use bevy::render::camera::MipBias;
 use oxide_protocol::editing::{QualityLevel, ViewAntiAliasing as Wanted, ViewMode, ViewQuality};
 use oxide_remote::editor::{EditorCamera, EditorState};
 use oxide_render::patina::PatinaQuality;
+use oxide_render::scalability::{RenderScalability, ScalabilitySystems};
 use oxide_render::settings::{AmbientOcclusionQuality, AntiAliasing, ExposureMode, RenderSettings, ViewAntiAliasing};
 use oxide_render::view_resolution::ViewResolution;
 
 pub fn plugin(app: &mut App) {
-    app.add_systems(PostUpdate, (apply_to_camera, apply_to_shadows));
+    app.add_systems(PostUpdate, (apply_to_camera, apply_to_shadows.after(ScalabilitySystems)));
 }
 
 fn apply_to_camera(
@@ -64,28 +65,26 @@ fn apply_to_camera(
 }
 
 /// Le ombre sono di tutta la scena: si rimpiccioliscono solo mentre si guarda
-/// dalla camera dell'editor, e tornano quelle del gioco a Play.
+/// dalla camera dell'editor, e tornano quelle del gioco a Play. Il punto di
+/// partenza sono le dimensioni del gioco, `r.shadows.*`.
 fn apply_to_shadows(
     state: Option<Res<EditorState>>,
+    scalability: Option<Res<RenderScalability>>,
     directional: Option<ResMut<DirectionalLightShadowMap>>,
     point: Option<ResMut<PointLightShadowMap>>,
-    mut scene: Local<Option<(usize, usize)>>,
 ) {
-    let (Some(state), Some(mut directional), Some(mut point)) = (state, directional, point) else { return };
+    let (Some(state), Some(scalability), Some(mut directional), Some(mut point)) = (state, scalability, directional, point) else {
+        return;
+    };
     let level = if state.viewing_game() { QualityLevel::High } else { state.quality.shadows };
     let divisor = match level {
-        QualityLevel::High => {
-            if let Some((sun, lamps)) = scene.take() {
-                directional.size = sun;
-                point.size = lamps;
-            }
-            return;
-        }
+        QualityLevel::High => 1,
         QualityLevel::Medium => 2,
         QualityLevel::Low => 4,
     };
-    let (sun, lamps) = *scene.get_or_insert((directional.size, point.size));
-    let wanted = ((sun / divisor).max(256), (lamps / divisor).max(128));
+    let (sun, lamps) = scalability.shadows.sizes();
+    // Il minimo della vista dell'editor non alza mai le ombre del gioco.
+    let wanted = ((sun / divisor).max(256.min(sun)), (lamps / divisor).max(128.min(lamps)));
     if (directional.size, point.size) != wanted {
         directional.size = wanted.0;
         point.size = wanted.1;

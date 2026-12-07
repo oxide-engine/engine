@@ -612,6 +612,7 @@ impl Plugin for RenderSettingsPlugin {
         if !app.is_plugin_added::<AutoExposurePlugin>() {
             app.add_plugins(AutoExposurePlugin);
         }
+        crate::scalability::build(app);
         app.register_type::<RenderSettings>()
             .register_type::<GlobalIlluminationSettings>()
             .register_type::<GlobalIlluminationMode>()
@@ -750,13 +751,19 @@ fn apply_to_cameras(
     cameras: CameraQuery,
     planets: Query<(), (With<Atmosphere>, With<RenderInternal>)>,
     deferred: Query<(), With<DeferredPrepass>>,
+    scalability: Option<Res<crate::scalability::RenderScalability>>,
     mut managed: ResMut<Managed>,
 ) {
     let planet_ready = !planets.is_empty();
     let mut seen = Vec::new();
     let mut sky_cameras = Vec::new();
-    for (camera, wanted, msaa, view) in resolved(&settings, &cameras) {
+    for (camera, mut wanted, msaa, view) in resolved(&settings, &cameras) {
         seen.push(camera);
+        // I limiti di `r.*` entrano nello stato confrontato: cambiarli
+        // fa riapplicare.
+        if let (Some(wanted), Some(scalability)) = (wanted.as_mut(), scalability.as_deref()) {
+            scalability.limit_camera(wanted);
+        }
         // L'atmosfera solo sulle camere accese. Bevy prende le tabelle del cielo
         // per la luce ambientale dalla prima camera che ne ha: quelle di una
         // camera spenta (quella del gioco, mentre si modifica) non si calcolano

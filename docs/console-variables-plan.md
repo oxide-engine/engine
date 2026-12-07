@@ -1,6 +1,6 @@
 # Console variables: piano
 
-Stato: fasi 1 e 2 fatte (2026-12-07); uso e API in
+Stato: fasi 1, 2 e 3 fatte (2026-12-07); uso e API in
 [console-variables.md](console-variables.md).
 
 ## Cosa sono e cosa non sono
