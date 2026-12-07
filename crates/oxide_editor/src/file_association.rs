@@ -9,6 +9,11 @@
 //! Preferences. Gli editor di prova (con `OXIDE_EDITOR_CONFIG_DIR`) non
 //! toccano niente. Quando ci sarà l'installer, sarà lui a registrare e a
 //! togliere l'associazione.
+//!
+//! Windows 11 non lascia a un programma la scelta definitiva per un tipo di
+//! file: la prima volta che si apre un `.oxideprj` chiede quale app usare, e
+//! "Sempre" su "OxideEngine Editor" la fissa (il nome e l'icona vengono da
+//! `Applications\oxide_editor.exe`).
 
 use anyhow::{Context as _, Result, bail};
 use std::path::{Path, PathBuf};
@@ -82,7 +87,10 @@ pub fn register_at_startup() {
     let Ok(exe) = std::env::current_exe() else { return };
     let up_to_date = query_default(&format!(r"{CLASSES}\.{}", oxide_project::project::PROJECT_EXTENSION)).as_deref() == Some(PROG_ID)
         && query_default(&format!(r"{CLASSES}\{PROG_ID}\DefaultIcon")).as_deref() == Some(icon_value(&exe).as_str())
-        && query_default(&format!(r"{CLASSES}\{PROG_ID}\shell\open\command")).as_deref() == Some(open_command(&exe).as_str());
+        && query_default(&format!(r"{CLASSES}\{PROG_ID}\shell\open\command")).as_deref() == Some(open_command(&exe).as_str())
+        && exe.file_name().and_then(|name| name.to_str()).is_some_and(|name| {
+            query_value(&format!(r"{CLASSES}\Applications\{name}"), "FriendlyAppName").as_deref() == Some("OxideEngine Editor")
+        });
     let registered = registered_editor();
     if startup_action(&exe, registered.as_deref(), up_to_date) == StartupAction::Register
         && let Err(err) = register(&exe)
@@ -100,6 +108,14 @@ pub fn register(exe: &Path) -> Result<()> {
     set_default(&format!(r"{CLASSES}\{PROG_ID}\DefaultIcon"), &icon_value(exe))?;
     set_default(&format!(r"{CLASSES}\{PROG_ID}\shell\open"), "Open with OxideEngine")?;
     set_default(&format!(r"{CLASSES}\{PROG_ID}\shell\open\command"), &open_command(exe))?;
+    // Il nome e l'icona con cui l'editor compare in "Apri con" e nella scelta
+    // dell'app che Windows 11 mostra la prima volta per un tipo di file nuovo
+    // (senza, sarebbe "oxide_editor.exe" in fondo alla lista).
+    let application = format!(r"{CLASSES}\Applications\{}", exe.file_name().and_then(|name| name.to_str()).unwrap_or("oxide_editor.exe"));
+    set_value(&application, "FriendlyAppName", "OxideEngine Editor")?;
+    set_default(&format!(r"{application}\DefaultIcon"), &format!("{},0", exe.display()))?;
+    set_value(&format!(r"{application}\SupportedTypes"), &format!(".{}", oxide_project::project::PROJECT_EXTENSION), "")?;
+    set_default(&format!(r"{application}\shell\open\command"), &open_command(exe))?;
     // Esplora risorse rilegge icone e programmi associati.
     unsafe {
         windows::Win32::UI::Shell::SHChangeNotify(
@@ -134,6 +150,15 @@ fn run(command: &mut Command) -> Result<()> {
         bail!("reg.exe: {}", String::from_utf8_lossy(&output.stderr).trim());
     }
     Ok(())
+}
+
+/// Un valore con nome di una chiave, se c'è.
+fn query_value(key: &str, name: &str) -> Option<String> {
+    let output = reg().args(["query", key, "/v", name]).output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    parse_query(&String::from_utf8_lossy(&output.stdout))
 }
 
 /// Il valore predefinito di una chiave, se c'è.
