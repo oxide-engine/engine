@@ -6,9 +6,54 @@ comando, console e control API. I dati della scena (`RenderSettings`, i
 `system` di Tarsia) non sono console variables. Il piano e le fasi sono in
 [console-variables-plan.md](console-variables-plan.md).
 
-Stato: **fase 1**. Il crate `crates/oxide_cvar` c'è, con i test, ma nessun
-sistema del motore registra ancora variabili. Riga di comando, file, control
-API e console arrivano con le fasi successive.
+Stato: **fase 2**. Il gioco ha il registro, legge file e riga di comando, e
+risponde via BRP e control API. Per ora registra solo `r.patina.*`
+(`PatinaSettings`). Le variabili di scalabilità del rendering arrivano con la
+fase 3, la console nell'editor con la fase 4.
+
+## Usarle
+
+Dall'editor (control API, quindi anche dalla CLI):
+
+```powershell
+oxide editor cvar.list prefix=r.patina
+oxide editor cvar.get name=r.patina.radiance_cache
+oxide editor cvar.set name=r.patina.radiance_cache value=0
+oxide editor cvar.set name=r.patina.trace_distance_scale value=0.5 save=true
+oxide editor cvar.reset name=r.patina.trace_distance_scale save=true
+```
+
+- `cvar.list` restituisce `cvars` (una `CvarInfo` per variabile) e `text`,
+  l'elenco leggibile.
+- `cvar.set` senza `save` vale per la sessione dell'editor: l'editor la
+  ripassa al gioco come `--set` a ogni avvio, quindi resta dopo
+  `game.restart`. Con `save` va in `Saved/cvars.toml` e resta per sempre su
+  questa macchina.
+- `cvar.reset` toglie i valori della sessione (runtime e riga di comando);
+  con `save` anche quello di `Saved/cvars.toml`.
+
+All'avvio dell'editor: `oxide_editor --set r.patina.radiance_cache=0` (anche
+ripetuto) passa il valore al gioco a ogni suo avvio.
+
+Il gioco da solo: `mio_gioco.exe --set r.patina.radiance_cache=0`.
+
+Nel progetto, `oxide.toml`:
+
+```toml
+[cvars]
+"r.patina.trace_distance_scale" = 0.75
+
+[cvars.r.patina]
+radiance_cache = true
+```
+
+`Saved/cvars.toml` ha lo stesso formato senza la sezione `[cvars]`; il
+`.gitignore` dei progetti nuovi lo esclude. Un file rotto, un nome sconosciuto
+o un valore sbagliato finiscono nel log del gioco: l'avvio non si ferma mai.
+
+BRP del gioco (`oxide_protocol::cvar::methods`): `oxide.cvar.list`,
+`oxide.cvar.get`, `oxide.cvar.set`, `oxide.cvar.reset`, con gli stessi
+parametri della control API.
 
 ## Nomi
 

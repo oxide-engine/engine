@@ -48,6 +48,7 @@ oxide_ui = { path = "crates/oxide_ui" }
 oxide_animation = { path = "crates/oxide_animation" }
 oxide_tarsia = { path = "crates/oxide_tarsia", default-features = false }
 oxide_terrain = { path = "crates/oxide_terrain" }
+oxide_cvar = { path = "crates/oxide_cvar" }
 
 # Il nostro codice resta veloce da ricompilare, le dipendenze girano ottimizzate.
 [profile.dev]

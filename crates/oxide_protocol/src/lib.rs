@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod animation;
 pub mod audio;
+pub mod cvar;
 pub mod devloop;
 pub mod editing;
 pub mod editor_control;
