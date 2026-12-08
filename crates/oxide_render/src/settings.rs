@@ -88,6 +88,9 @@ pub struct RenderSettings {
     pub lens_distortion: LensDistortionSettings,
     #[reflect(default)]
     pub film_grain: FilmGrainSettings,
+    /// Scenes saved before lens flares do not have it.
+    #[reflect(default)]
+    pub lens_flare: LensFlareSettings,
     #[reflect(default)]
     pub screen_space_reflections: ScreenSpaceReflectionsSettings,
     #[reflect(default)]
@@ -141,6 +144,7 @@ impl Default for RenderSettings {
             vignette: VignetteSettings::default(),
             lens_distortion: LensDistortionSettings::default(),
             film_grain: FilmGrainSettings::default(),
+            lens_flare: LensFlareSettings::default(),
             screen_space_reflections: ScreenSpaceReflectionsSettings::default(),
             contact_shadows: ContactShadowsSettings::default(),
         }

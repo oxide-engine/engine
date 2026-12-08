@@ -155,12 +155,12 @@ fn noise_image(data: Vec<u8>) -> Image {
 
 /// Le nuvole di una vista, nei valori dello shader.
 #[derive(Component, Clone, Copy)]
-struct ViewClouds(GpuClouds);
+pub(crate) struct ViewClouds(pub(crate) GpuClouds);
 
 /// `Clouds` in `clouds.wesl`.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, PartialEq, Debug)]
-struct GpuClouds {
+pub(crate) struct GpuClouds {
     /// Colore (albedo), w = densità (estinzione per metro).
     color: [f32; 4],
     /// Quota della base, spessore, copertura, distanza massima.
@@ -172,7 +172,7 @@ struct GpuClouds {
     /// Colore del cielo per la sua intensità (in frazione del sole), w libero.
     ambient: [f32; 4],
     /// Lato della mappa d'ombra in metri, forza delle ombre a terra, zw liberi.
-    shadow: [f32; 4],
+    pub(crate) shadow: [f32; 4],
 }
 
 /// Lato in texel della mappa d'ombra delle nuvole (`SHADOW_MAP_SIZE` negli shader).
@@ -555,7 +555,7 @@ fn clouds(
 /// La mappa d'ombra delle nuvole di una vista deferred (R16F, quanta luce del
 /// sole passa), rigenerata a ogni frame.
 #[derive(Component)]
-struct ViewCloudShadowMap(CachedTexture);
+pub(crate) struct ViewCloudShadowMap(pub(crate) CachedTexture);
 
 /// Le pipeline della mappa e della sottrazione, per vista e formato della scena.
 #[derive(Resource, Default)]

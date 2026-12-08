@@ -310,3 +310,43 @@ mod tests {
         assert!(!s.contact_shadows.enabled);
     }
 }
+
+/// Lens flare and sun glare (pass of Oxide, `lens_flare.rs`), as the Lens
+/// Flares of Unreal: a starburst glare around the sun, a soft halo and ghosts
+/// along the line through the screen centre. Everything follows how bright
+/// the scene is where the sun is, so a sun hidden by a wall or by clouds
+/// gives no flare.
+#[derive(Reflect, Clone, PartialEq, Debug)]
+#[reflect(Default, Clone, PartialEq)]
+pub struct LensFlareSettings {
+    pub enabled: bool,
+    /// Overall strength (0 none).
+    pub intensity: f32,
+    /// Strength of the starburst glare around the sun.
+    pub glare: f32,
+    /// Size of the glare, as a fraction of the screen height.
+    pub glare_size: f32,
+    /// Strength of the ghosts (the reflections of the lens elements).
+    pub ghosts: f32,
+    /// How many ghosts, up to 8.
+    pub ghost_count: u32,
+    /// Strength of the halo ring.
+    pub halo: f32,
+    /// Tint of the ghosts and the halo.
+    pub tint: Color,
+}
+
+impl Default for LensFlareSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            intensity: 1.0,
+            glare: 1.0,
+            glare_size: 0.35,
+            ghosts: 0.6,
+            ghost_count: 6,
+            halo: 0.3,
+            tint: Color::srgb(1.0, 0.85, 0.7),
+        }
+    }
+}

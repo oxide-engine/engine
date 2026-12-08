@@ -24,6 +24,8 @@ pub mod height_fog;
 pub mod film_grain;
 #[cfg(feature = "bevy")]
 pub mod clouds;
+#[cfg(feature = "bevy")]
+pub mod lens_flare;
 pub mod clouds_noise;
 #[cfg(feature = "bevy")]
 pub mod materials;
@@ -76,7 +78,7 @@ mod plugin {
                 crate::visualize::VisualizePlugin,
                 (crate::view_style::ViewStylePlugin, crate::view_resolution::ViewResolutionPlugin),
                 (crate::settings::RenderSettingsPlugin, crate::height_fog::HeightFogPlugin, crate::film_grain::FilmGrainPlugin, crate::clouds::CloudsPlugin),
-                crate::sky::SkyPlugin,
+                (crate::sky::SkyPlugin, crate::lens_flare::LensFlarePlugin),
                 crate::decals::DecalPlugin,
                 crate::materials::CustomMaterialPlugin,
                 crate::material_graph::MaterialGraphPlugin,
