@@ -66,3 +66,44 @@ oxide editor live.clock.tap
 oxide editor music.queue path=audio/live_demo_track.wav at=next_bar bpm=120
 oxide editor live.patch.set patch=Club enabled=false
 ```
+
+## The stage
+
+`Content/levels/stage.scn.ron` is a virtual stage (`docs/live.md`, "Phase 3
+decisions"): two moving spots, a wash and an LED bar on a truss, a video
+projector throwing the test card on the back wall, an LED wall showing what
+the audience camera sees, and a laser above the stage with a forbidden zone
+over the audience. `Content/live/stage.ox` moves it with the music: the spots
+sweep and change colour, the wash breathes with the mids, the projector and
+the wall flash on the kicks, the laser changes shape every four bars.
+
+Open it from the Content Browser (or `oxide editor level.open
+path=levels/stage.scn.ron`) and press Play. The laser draws only once armed:
+Live panel › Arm Lasers, or
+
+```powershell
+oxide editor live.laser.arm armed=true
+```
+
+F12 (or the red button in the Live panel, or `oxide editor live.laser.stop`)
+blanks every laser at once. `Content/live/lasers/cube.ild` is an ILDA file
+(a turning cube, 36 frames) to try the ILDA source of a laser.
+
+DMX: the fixtures listen for Art-Net on port 6454 and sACN on 5568 on this
+computer, all on universe 1: Spot L at channel 1, Spot R at 12 (Moving
+Spot, 11 channels each), Front Wash at 23 (Moving Wash, 11 channels), LED
+Bar at 34 (LED Bar 8, 26 channels). A console such as QLC+ drives them as
+soon as it sends; the patch still wins on the attributes it binds. The patch
+leaves the wash's pan and tilt free, so without a console try
+
+```powershell
+oxide editor live.dmx.inject universe=1 start=23 values=[40,0,190,0]
+oxide editor live.dmx universe=1
+oxide editor live.dmx.config output=art_net
+```
+
+The first line turns the wash to the left and down, the second reads the
+universe back, the third sends what the fixtures show as Art-Net (to
+127.0.0.1 unless `output_address` says otherwise).
+
+The Live panel shows the DMX ports and a monitor of every universe.

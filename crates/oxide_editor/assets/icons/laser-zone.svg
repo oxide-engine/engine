@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>laser-zone</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M6 16 C6 12.686 8.686 10 12 10 L52 10 C55.314 10 58 12.686 58 16 L58 48 C58 51.314 55.314 54 52 54 L12 54 C8.686 54 6 51.314 6 48 Z M14 16 C12.895 16 12 16.895 12 18 L12 45.964 L45.293 16 Z M52 18.036 L18.707 48 L50 48 C51.105 48 52 47.105 52 46 Z" fill="#ffffff"/>
+  </g>
+</svg>

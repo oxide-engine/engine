@@ -184,6 +184,8 @@ $icons = 'camera', 'light-point', 'light-directional', 'light-spot', 'mesh', 'sc
 $icons += $UiIcons
 . "$here\icons-terrain.ps1"
 $icons += $TerrainIcons
+. "$here\icons-stage.ps1"
+$icons += $StageIcons
 # Con -Only si rigenerano solo le icone indicate.
 if ($Only) { $icons = $icons | Where-Object { $Only -contains $_ } }
 foreach ($name in $icons) {
