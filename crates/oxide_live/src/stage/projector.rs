@@ -14,22 +14,20 @@
 //! - A [`Screen`] is a flat surface that glows with the texture: an LED wall
 //!   or a monitor.
 
-use std::collections::HashMap;
-
 use bevy::asset::RenderAssetUsages;
-use bevy::camera::RenderTarget;
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::mesh::{Indices, MeshVertexBufferLayoutRef, PrimitiveTopology};
 use bevy::pbr::{MaterialPipeline, MaterialPipelineKey};
+use bevy::diagnostic::FrameCount;
 use bevy::prelude::*;
 use bevy::render::render_resource::{
-    AsBindGroup, CompareFunction, Extent3d, Face, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError, TextureDimension, TextureFormat, TextureUsages,
+    AsBindGroup, CompareFunction, Extent3d, Face, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError, TextureDimension, TextureFormat,
 };
 use bevy::shader::ShaderRef;
 use bevy::transform::helper::TransformHelper;
-use oxide_remote::EditorOnly;
 
 use super::fixture::StageMeshes;
+use crate::capture::{CameraCaptures, LevelCameras, find_camera};
 use super::{StageOverrides, StageRoot, part, spawn_root};
 
 pub const SHADER_PATH: &str = "embedded://oxide_live/stage/projector.wesl";
@@ -131,24 +129,11 @@ pub struct SourceLive {
     pub error: Option<String>,
 }
 
-/// The internal camera that renders a camera of the level into a texture.
-#[derive(Component)]
-pub struct CaptureCamera {
-    pub of: String,
-}
-
-struct Capture {
-    image: Handle<Image>,
-    camera: Entity,
-    size: UVec2,
-    used: bool,
-}
-
-/// Textures shared by the projectors and screens.
+/// Textures shared by the projectors and screens (cameras are in
+/// [`crate::capture::CameraCaptures`]).
 #[derive(Resource, Default)]
 pub struct Sources {
     pattern: Option<Handle<Image>>,
-    captures: HashMap<String, Capture>,
     shader: Option<Handle<Shader>>,
 }
 
@@ -274,22 +259,20 @@ struct SourceRequest<'a> {
     resolution: UVec2,
 }
 
-/// `Update`: the texture of every projector and screen; internal cameras
-/// follow the cameras they render and go away when nobody uses them.
-#[allow(clippy::type_complexity)]
+/// `Update`: the texture of every projector and screen (a camera is
+/// rendered by [`crate::capture::CameraCaptures`]).
+#[allow(clippy::too_many_arguments)]
 pub fn update_sources(
     mut commands: Commands,
     server: Res<AssetServer>,
+    frame: Res<FrameCount>,
     mut images: ResMut<Assets<Image>>,
     mut sources: ResMut<Sources>,
+    mut captures: ResMut<CameraCaptures>,
     mut projectors: Query<(&Projector, &mut SourceLive), Without<Screen>>,
     mut screens: Query<(&Screen, &mut SourceLive), Without<Projector>>,
-    cameras: Query<(&Name, &GlobalTransform, &Projection), (With<Camera3d>, Without<EditorOnly>)>,
-    mut captures: Query<(&mut Transform, &mut Projection), (With<CaptureCamera>, With<EditorOnly>)>,
+    cameras: LevelCameras,
 ) {
-    for capture in sources.captures.values_mut() {
-        capture.used = false;
-    }
     let mut resolve = |request: SourceRequest, sources: &mut Sources, images: &mut Assets<Image>, commands: &mut Commands| -> Result<Handle<Image>, String> {
         match request.source {
             StageSource::TestPattern => Ok(sources.pattern.get_or_insert_with(|| images.add(test_pattern(640, 360))).clone()),
@@ -308,48 +291,11 @@ pub fn update_sources(
                 if name.is_empty() {
                     return Err("choose a camera".into());
                 }
-                let Some((_, global, projection)) = cameras.iter().find(|(n, ..)| n.as_str() == name) else {
+                let Some(camera) = find_camera(&cameras, name) else {
                     return Err(format!("no camera {name:?} in this level"));
                 };
-                let size = request.resolution.clamp(UVec2::splat(16), UVec2::splat(4096));
-                let stale = sources.captures.get(name).is_some_and(|c| c.size != size);
-                if stale && let Some(old) = sources.captures.remove(name) {
-                    commands.entity(old.camera).try_despawn();
-                }
-                let capture = sources.captures.entry(name.to_owned()).or_insert_with(|| {
-                    let image = images.add(Image::new_target_texture(size.x, size.y, TextureFormat::Rgba8UnormSrgb, None));
-                    let camera = commands
-                        .spawn((
-                            Name::new(format!("Capture of {name}")),
-                            // Rendered in the frame it is spawned: the passes that
-                            // sample the depth (height fog, Facet) need it bindable
-                            // now, and single-sampled like the game's cameras.
-                            Camera3d {
-                                depth_texture_usages: (TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING).into(),
-                                ..default()
-                            },
-                            Msaa::Off,
-                            Camera { order: -20, ..default() },
-                            RenderTarget::Image(image.clone().into()),
-                            global.compute_transform(),
-                            projection.clone(),
-                            CaptureCamera { of: name.to_owned() },
-                            EditorOnly,
-                        ))
-                        .id();
-                    Capture { image, camera, size, used: true }
-                });
-                capture.used = true;
-                if let Ok((mut transform, mut own)) = captures.get_mut(capture.camera) {
-                    *transform = global.compute_transform();
-                    // Keep the field of view; the aspect follows the texture.
-                    if let (Projection::Perspective(theirs), Projection::Perspective(mine)) = (projection, own.as_mut())
-                        && mine.fov != theirs.fov
-                    {
-                        mine.fov = theirs.fov;
-                    }
-                }
-                Ok(capture.image.clone())
+                let Ok((_, _, _, projection)) = cameras.get(camera) else { return Err(format!("no camera {name:?} in this level")) };
+                Ok(captures.request(commands, images, &frame, camera, projection, name, request.resolution.clamp(UVec2::splat(16), UVec2::splat(4096))))
             }
         }
     };
@@ -363,12 +309,6 @@ pub fn update_sources(
         let result = resolve(request, &mut sources, &mut images, &mut commands);
         set_live(&mut live, result);
     }
-    sources.captures.retain(|_, capture| {
-        if !capture.used {
-            commands.entity(capture.camera).try_despawn();
-        }
-        capture.used
-    });
 }
 
 fn set_live(live: &mut SourceLive, result: Result<Handle<Image>, String>) {
