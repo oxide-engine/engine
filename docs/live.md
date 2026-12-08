@@ -1,10 +1,10 @@
 # Live: visual, musica e palco
 
-Stato: **design** (2026-12-06, rivisto il 2026-12-08). Del modulo esiste solo
-la sintassi delle patch in Tarsia (`patch`/`signal`/`bind`/`@node`: parser e
-controllo dei tipi, niente esecuzione); il resto non è cominciato. Priorità
-bassa: per ora conta che i lavori già in coda preparino il terreno (vedi
-[Cosa chiedere ai lavori in coda](#cosa-chiedere-ai-lavori-in-coda)).
+Stato: **fase 1 fatta** (2026-12-08, vedi
+[Decisioni della fase 1](#decisioni-della-fase-1)): analisi audio, clock,
+musica del gioco, `level.open`, MIDI/OSC con MIDI learn, patch Tarsia
+eseguite, pannello Live e valori dal vivo nei Details; demo in
+`games/live_demo`. Il resto (grafo, palco virtuale, uscite) è design.
 
 ## Che cos'è
 
@@ -137,10 +137,10 @@ Regole:
 |---|---|
 | `patch`, `signal` (con tipo facoltativo), `bind destinazione <- espressione`, attributo `@node(x, y)` | parser e AST fatti |
 | Tipi: un `signal` diventa un campo della patch, leggibile dai `bind` | fatto |
-| `audio`, `midi`, `osc`, `clock`, `lfo`, `Light("...")`, `Material("...")` | **mancano nello schema**: oggi il checker non li riconosce e non dà errori (tipo sconosciuto), quindi non aiuta neanche con completamento e controlli |
-| Purezza di `signal` e `bind` (niente `wait`, `send`, `spawn`, chiamate a task) | **non controllata**: va aggiunta come errore del checker |
+| `audio`, `midi`, `osc`, `clock`, `music`, `level`, `lfo`, `Light("...")`, `Entity("...")`, `Material("...")`, `Cvar("...")` | nello schema (fase 1) |
+| Purezza di `signal` e `bind` (niente `wait`, `send`, `spawn`, chiamate a task) | controllata (fase 1): errori T0280–T0282 |
 | Cosa può stare in una patch | oggi qualsiasi membro (anche stati e task): la logica dentro una patch è ammessa, ma il grafo la mostra come blocco chiuso |
-| Compilazione in bytecode ed esecuzione | **mancano**: è il "runtime dei grafi Live" nei prossimi passi di Tarsia |
+| Compilazione ed esecuzione | fatte (fase 1): segnali e bind a ogni frame (`oxide_tarsia::live`, `oxide_live`), stati e handler al tick fisso |
 
 Libreria minima di partenza:
 
@@ -374,6 +374,196 @@ Prese con l'utente il 2026-12-08.
   Transizioni elaborate e streaming dei livelli dopo.
 - **Ableton Link rimandato** finché non c'è la licenza dell'engine: subito
   clock interno e MIDI clock.
+
+## Decisioni della fase 1
+
+Phase 1 was implemented on 2026-12-08 (branch `live-engine`). These are the
+detailed decisions taken while building it; they can be revisited.
+
+### Where things live
+
+- **`oxide_audio`** (always there, games use it too): the audio analysis
+  (`AudioAnalysis`), the musical clock (`MusicClock`) and the music
+  player (`MusicPlayer`). BRP: `oxide.audio.analysis`, `oxide.audio.clock`,
+  `oxide.audio.clock.tap`, `oxide.audio.music`, `oxide.audio.music.play`,
+  `oxide.audio.music.stop`.
+- **`oxide_runtime`** (always there): `level.open` (`level` module,
+  `LevelRequests`, `oxide.level.open`, `oxide.level.current`) and the Tarsia
+  natives of `audio`, `clock`, `music` and `level` for states and handlers.
+- **`oxide_live`** (new crate, Bevy yes, GPUI no), behind the **`live`
+  feature of `oxide_runtime`** (off by default, on in `games/live_demo`):
+  MIDI and OSC input, MIDI learn, the runtime of the patches, the
+  destinations, `oxide.live.*`.
+- **`oxide_tarsia`**: `@persistent` on `patch`, the schema of the
+  namespaces, the purity check and the compiler of signals and binds
+  (`oxide_tarsia::live`, pure Rust, also used by the editor's checker).
+- **`oxide_protocol::live`**: all the message types.
+- `oxide_remote::CurrentLevel`: path and generation of the open level, the
+  one thing every crate needs to know about levels.
+
+### Audio analysis
+
+- A kira effect on every bus, **before the fader** (visuals keep reacting
+  when a bus is muted), copies the mono mix into a lock-free ring of 4096
+  samples. The audio thread does no maths.
+- Once a frame (`PreUpdate`, set `AudioAnalysisSystems`) the game takes the
+  last 1024 samples of each bus (~21 ms at 48 kHz) and runs a Hann-windowed
+  radix-2 FFT (our own, ~60 lines: no new dependency).
+- Values per bus: RMS and peak; low 20–250 Hz, mid 250 Hz–4 kHz, high
+  4–16 kHz; 16 logarithmic bands 30 Hz–16 kHz; onsets overall and per band.
+  Everything is **normalised to 0..1 from decibels, −54..−6 dBFS**, so a
+  patch never needs to know the mix level.
+- Onsets: spectral flux on log magnitudes, adaptive threshold (mean × 1.3 +
+  1.2 σ over ~1 s of frames), rising edge, at least 90 ms apart. Frame
+  resolution (≈16 ms at 60 FPS) is enough for visuals.
+- Tempo: histogram of the intervals between low-band onsets (up to 4
+  neighbours, last 12 s), folded into **80–160 BPM**, 0.5 BPM bins, weighted
+  mean around the peak; a confidence 0..1. It listens to the Music bus while
+  it has signal, else to Master.
+- Line-in (cpal) stays in phase 5, as planned.
+
+### Clock
+
+- One resource for the game, 120 BPM 4/4, **running from the start** (so
+  `clock.*` and beat-synced LFOs work without setup).
+- Sources: internal (hand, code, **tap tempo**: mean of up to 8 taps, a pause
+  of 2 s starts again, the beat snaps to the tap), the **music player** (a
+  track with a `bpm` drives the position from its playback position, read
+  from kira, through loops: this is what keeps visuals on the beat), the
+  **analysis** (`follow_analysis` or `source: analysis`: the tempo slides
+  towards the estimate when the confidence is ≥ 0.35, and each kick pulls
+  the nearest beat a quarter of the way), **MIDI clock** (24 PPQN; Start
+  switches the source to MIDI clock, Stop stops the clock).
+- Quantised starts compute the time to the beat on the clock and hand it to
+  kira with `StartTime::Delayed`, so a "next bar" start is sub-frame accurate.
+
+### Music player
+
+- A resource on the **Music** bus: `play`, `crossfade` (= play with a fade),
+  `queue` (`at: next_beat | next_bar | end`), `stop(fade)`. Looping by
+  default. A new track replaces the queued one.
+- Tracks are `AudioClip`s of the Content (streaming above 1 MiB, as before).
+- In the editor, music started during Play stops at Stop (like emitters);
+  music started from the control API while editing keeps playing.
+
+### Patches
+
+- **Scope**: `@persistent patch` = game scope (starts at load, survives
+  `level.open`, filter state kept). A plain `patch` = level scope: in phase
+  1 it runs in every level and **restarts** (filters and Tarsia state) at
+  every level change. Choosing which level patches run in which level
+  (World Settings) is phase 2.
+- **Two compilations of the same `patch`**: states, handlers and `when`
+  become a Tarsia `system` (`CompiledUnit::is_patch`) that runs at the fixed
+  tick and sees the signals as fields; signals and binds become a
+  `PatchProgram` (a small dataflow graph, serialisable, also stored in
+  `.oxbc` for packaged games) evaluated **every frame in `Update`**.
+- **Filter state** lives in `oxide_live` (`PatchState`), outside
+  Time-Travel. On hot reload it is kept when the graph has the same shape,
+  otherwise signals keep their last value by name.
+- **Purity** (checker errors): `T0280` for anything with effects in a
+  `signal`/`bind` (`music.*`, `level.*`, `cvar.set`, `log`, `spawn`, `ask`,
+  statements, blocks with statements), `T0281` for what a signal cannot
+  compute (Tarsia `fn`s, entity queries, texts, lists), `T0282` for an
+  invalid bind destination, `T0283` (warning) for unknown patch attributes.
+  Calling Tarsia `fn`s from signals is left for later.
+- **Values**: a signal is a number, a `vec3` or a colour (4 components,
+  **linear RGBA**). Numbers broadcast over vectors and colours; colours keep
+  their alpha when multiplied by a number. Comparisons and logic give 0/1.
+- **Library** (as in the table above, with these choices): `lfo(shape,
+  period, phase)` takes the period **in beats of the clock when it is a
+  number, in seconds when it is a duration** (`2s`) — `4 beats` is not
+  lexed, `period: 4.0` means four beats. Outputs 0..1. `noise(speed, seed)`
+  is smooth value noise; `ramp(period)` a saw. Mappings: `range`, `remap`,
+  `clamp`, `quantize`, `invert`, `gate`, `pow`, `abs`, `fract`, `floor`,
+  `sqrt`, `smoothstep`, `step`. Filters: `smooth(time)`, `follow(attack,
+  release)`, `slew(rate)`, `hold(time)`, `sample_and_hold(trigger)`.
+  Events: `onset(threshold)`, `pulse(length)` (1 falling to 0),
+  `toggle()`, `counter()`, `on_beat(division)` / `clock.on_beat`.
+  Combinations: `mix`/`lerp`, `max`, `min`, `select`. Colours: `rgb`, `hsv`,
+  `color`. `curve(asset)` is not there yet.
+- **Inputs**: `audio.bus("Music")` (RMS) `.band(Low)`, `.level()`,
+  `.peak()`, `.spectrum(i)`, `.onset(band?)`, `.kick()`; also the flat
+  forms `audio.band("Music", Low)`, `audio.spectrum("Music", i)`,
+  `audio.bpm()`. `clock.beats/bar/beat/bpm/phase(division)/on_beat(division)`.
+  `midi.cc(channel, number)`, `midi.note(channel, note)`, `midi.bend(channel)`,
+  `midi.control(name)`; `osc.get(address, index)`; `cvar.get(name)`;
+  `time()`. Patch fields (`gain: float = 1.0`) are readable by signals and
+  writable by states.
+- Natives for states and handlers take **positional** arguments (the VM
+  drops names): `music.play(path, fade, bpm)`, `music.crossfade(path,
+  seconds, bpm)`, `music.queue(path, at, bpm)`, `music.stop(fade)`,
+  `level.open(path, at)`, `audio.band(bus, band)`, `midi.cc(channel,
+  number)`, … `Low`, `next_bar` and the other symbols reach them as text.
+
+### Destinations
+
+- Written by name, **resolved again every frame**: a patch follows the level
+  that is open, a missing destination stays still and is shown as "not in
+  this level".
+- Forms: `Entity("name").Component.field.path`, `Light("name").intensity`
+  (point, spot, directional — `intensity` is `illuminance` on directional
+  lights), `ParticleEffect("name").field` (= `definition.field`, except
+  `playing`), `Material("name").param("p")` (every entity whose graph
+  material file or entity name is `name`; a per-entity parameter is added
+  and removed again), `Entity("name").material.field` (the standard
+  material of the mesh), `Entity("name").<TarsiaComponent>.field`,
+  `Component.field` alone (the single entity with that component, e.g.
+  `RenderSettings.height_fog.density`, the one without a camera first),
+  `Cvar("name")`. Shortcuts on `Entity`: `scale`, `position`, `rotation`;
+  `Transform.position` is accepted for `translation`. A `vec3` written to a
+  rotation is Euler angles (Y, X, Z) in radians.
+- **GUID behind the name**: when a name resolves outside Play in the editor,
+  the entity gets a `LiveGuid` component (saved with the level) and the pair
+  goes into `Content/live/destinations.ron`; a renamed entity is still found.
+  Material GUIDs and audio buses as destinations are left for phase 2.
+- **Writes are not edits**: they bypass undo and the dirty flag, and happen
+  only while the game plays (in the editor: **during Play**; while editing
+  the patches are still evaluated, so the values show in the Live panel and
+  in Details). The first write remembers the original value; when a bind
+  stops writing (patch off, Stop, destination gone) the value goes back,
+  standard material assets included. Cvars are written on the `runtime`
+  layer and reset when the bind stops.
+
+### Controllers
+
+- `midir` 0.11 (MIT; 0.10 clashed with the `alsa-sys` of cpal) and `rosc`
+  0.11 (MIT/Apache).
+- MIDI ports are **not opened automatically** (`live.midi_autoconnect`,
+  default false): on Windows an input belongs to one program at a time.
+  "Connect MIDI" in the Live panel or `live.midi.connect all=true`.
+- OSC listens on **UDP 9000 on 127.0.0.1** (`live.osc_port`; 0 = off;
+  `live.osc_lan` listens on every interface, for phones and other machines,
+  and may trigger the Windows firewall prompt).
+- Values: CC and note velocity 0..1, pitch bend −1..1, OSC float/int/bool
+  arguments as numbers. A note-off is 0.
+- **MIDI learn**: `live.learn name=X`, the next CC, note-on, bend or OSC
+  message becomes control `X` (`midi.control("X")`). Mappings are saved in
+  `Content/live/controls.ron`. Editing by hand: `live.mapping`.
+
+### Editor
+
+- Control API 29: `live.*`, `music.*`, `level.open`, `level.current` (see
+  `oxide editor help`). `level.open` during Play goes to the game; while
+  editing it opens the level in the editor.
+- **Live panel** (Window › Live, Shift+5, icon `live`): clock with beat
+  dots, tap, start/stop, follow the music, ±1 BPM; level, bands and hit of
+  every bus, spectrum of the Music bus, estimated tempo; music; patches with
+  every signal and bind (value, swatch for colours, destination state,
+  on/off); controllers, named controls, MIDI learn, last messages. Polls
+  `oxide.live.state` at ~15 Hz while visible; without the `live` feature it
+  shows analysis, clock and music only.
+- **Details**: a "Live Bindings" box on an entity driven by a patch, with
+  the field, the value of this frame and the patch (green dot = writing).
+
+### Level change
+
+- `level.open(path, at)` replaces the entities of the level between two
+  frames (`Last`), like opening it in the editor; with `at: next_beat |
+  next_bar` it waits for the clock. Resources (clock, music, analysis) and
+  `@persistent` patches go on; level patches restart. In the editor, Stop
+  brings back the level that was open at Play. Fades of the outputs and
+  streaming are later.
 
 ## Da decidere
 
