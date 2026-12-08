@@ -21,7 +21,14 @@ Materials
 
 Tarsia Scripts
   oxide tarsia check [<file.ox>] [--project <folder>] [--json]
-  oxide tarsia graph <file.ox> [--json]
+  oxide tarsia graph <file.ox> [--patch <name>] [--json]
+  oxide tarsia nodes [--json]
+  oxide tarsia edit  <file.ox> <json | key=value ...> [--patch <name>] [--dry-run]
+      edits the graph of a patch, rewriting only what changes, e.g.
+      edit=move node=s:kick x=200 y=0 · edit=set_value node=s:kick/value pin=release value=200ms
+      edit=connect from=s:swell to=b:0/value pin=b · edit=disconnect node=b:0/value pin=b
+      edit=add op=lfo x=0 y=400 · edit=add op=.smooth into=s:knob,value · edit=remove node=b:2
+      edit=rename node=s:kick name=bass
   oxide tarsia pack  <out.oxbc> [--project <folder>]
 
 Editor
