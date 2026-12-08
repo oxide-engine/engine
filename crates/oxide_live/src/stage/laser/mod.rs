@@ -557,7 +557,9 @@ pub fn draw_lasers(
         let Ok(global) = helper.compute_global_transform(entity) else { continue };
         let local_from_world = global.affine().inverse();
         let eye = eye.unwrap_or(runtime.origin + Vec3::Y * 2.0);
-        let strength = laser.beam.max(0.0) * haze * 30.0;
+        // Unlit and additive, outside the camera's exposure: 1 is display
+        // white, so a beam at 3 blooms without washing the frame out.
+        let strength = laser.beam.max(0.0) * haze * 3.0;
         let mesh = beam_geometry(runtime.origin, &runtime.beams, eye, strength, |p| local_from_world.transform_point3(p));
         if let Some(mut slot) = meshes.get_mut(&rig.mesh) {
             *slot = mesh;
@@ -605,7 +607,9 @@ pub fn beam_geometry(origin: Vec3, beams: &[Beam], eye: Vec3, strength: f32, to_
         if beam.joined
             && let Some(previous) = i.checked_sub(1).map(|j| beams[j])
         {
-            let sheet = |c: [f32; 3]| scale(c, strength * 0.025);
+            // The scan spreads the same light over the whole figure: the
+            // more beams, the fainter each sheet.
+            let sheet = |c: [f32; 3]| scale(c, strength * 1.5 / (beams.len().max(8) as f32));
             let a = sheet(beam.color);
             let b = sheet(previous.color);
             quad([origin, origin, previous.end, beam.end], [a, b, scale(b, 0.3), scale(a, 0.3)]);
