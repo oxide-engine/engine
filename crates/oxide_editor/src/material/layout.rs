@@ -85,7 +85,9 @@ pub fn pin_position(node: &Node, pins: &NodePins, pin: &str, output: bool) -> Op
     Some([node.pos[0] + x, node.pos[1] + HEADER + index as f32 * ROW + ROW / 2.])
 }
 
-pub use crate::node_canvas::{inside, link_curve};
+pub use crate::node_canvas::inside;
+#[cfg(test)]
+use crate::node_canvas::link_curve;
 
 /// Che cosa c'è in un punto del grafo.
 #[derive(Clone, Debug, PartialEq)]
