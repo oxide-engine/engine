@@ -120,6 +120,10 @@ pub struct Controllers {
     /// Where the mappings are saved (the project's Content), if anywhere.
     pub content_dir: Option<PathBuf>,
     mappings_dirty: bool,
+    /// Laser frames from the network (`/laser/<name> x y r g b …`), with the
+    /// time they arrived. They are not controls: no MIDI learn, not in the
+    /// recent messages.
+    pub laser_frames: HashMap<String, (Vec<f32>, f64)>,
 }
 
 impl Controllers {
@@ -246,6 +250,11 @@ impl Controllers {
                 if value != 0.0 || matches!(source, Some(Source::Cc { .. })) {
                     learned = source;
                 }
+            }
+            RawMessage::Osc { address, args } if address.starts_with("/laser/") => {
+                let name = address.trim_start_matches("/laser/").to_owned();
+                self.laser_frames.insert(name, (args.clone(), now));
+                return;
             }
             RawMessage::Osc { address, args } => {
                 self.osc.insert(address.clone(), args.clone());
