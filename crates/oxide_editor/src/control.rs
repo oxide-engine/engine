@@ -223,6 +223,10 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
     if let Some(step) = crate::control_profiler::dispatch(method, &params, cx) {
         return step;
     }
+    // Live module: analysis, clock, controllers, patches, music.
+    if let Some(step) = crate::control_live::dispatch(method, &params, cx) {
+        return step;
+    }
     if let Some(result) = crate::control_references::dispatch(method, &params, cx) {
         return result.map(Step::Done);
     }
@@ -503,6 +507,36 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                         session.scene_is_file(path, cx);
                         session.mark_saved();
                         session.forget_saved_copy(cx);
+                        cx.notify();
+                    });
+                })),
+            })
+        }
+        methods::LEVEL_OPEN => {
+            let level = str_param(&params, "path")?.replace('\\', "/");
+            anyhow::ensure!(level.ends_with(".scn.ron"), "`path`: a level of the Content (`.scn.ron`)");
+            let client = client(cx)?;
+            if session.read(cx).playing {
+                // The game changes level by itself; the editor's level comes back at Stop.
+                let request = json!({ "path": level, "at": params.get("at").cloned().unwrap_or(json!("now")) });
+                return Ok(Step::Offload { work: Box::new(move || client.call(oxide_protocol::live::methods::LEVEL_OPEN, Some(request))), after: None });
+            }
+            let content = crate::project::ProjectState::global(cx).read(cx).current.as_ref().map(|open| open.content_dir()).context("no project is open")?;
+            let path = content.join(&level);
+            anyhow::ensure!(path.is_file(), "no level {level} in the project");
+            let text = path.to_string_lossy().into_owned();
+            Ok(Step::Offload {
+                work: Box::new(move || Ok(serde_json::to_value(client.load_scene(&text)?)?)),
+                after: Some(Box::new(move |value: &Value, cx: &mut App| {
+                    Session::global(cx).update(cx, |session, cx| {
+                        session.log.editor(Level::Info, format!("Level {level} opened ({} entities)", value["entities"]));
+                        session.scene_is_file(path, cx);
+                        session.undo.clear();
+                        session.mark_saved();
+                        session.scene_touched();
+                        session.selected = None;
+                        session.details = None;
+                        session.refresh_entities(cx);
                         cx.notify();
                     });
                 })),
@@ -1217,7 +1251,7 @@ fn parse_panel(name: &str) -> Result<PanelKind> {
         .into_iter()
         .find(|kind| kind.name() == normalized || kind.name().trim_start_matches("oxide.") == normalized)
         .with_context(|| {
-            format!("unknown panel {name:?}: viewport, outliner, details, output_log, content_browser, import_settings, render_settings, lights, audio_mixer, particles, profiler, animation, landscape, console_variables, reference_viewer")
+            format!("unknown panel {name:?}: viewport, outliner, details, output_log, content_browser, import_settings, render_settings, lights, audio_mixer, particles, profiler, animation, landscape, console_variables, reference_viewer, live")
         })
 }
 

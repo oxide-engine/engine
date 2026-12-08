@@ -8,18 +8,27 @@
 //! - [`AudioMixer`]: bus Master/Music/SFX/UI/Voice più quelli del progetto,
 //!   con volume, mute, solo ed effetti (passa-basso, passa-alto, riverbero),
 //!   salvati in un file `.oxmixer` del Content;
-//! - metodi BRP `oxide.audio.*` per l'editor.
+//! - metodi BRP `oxide.audio.*` per l'editor;
+//! - [`AudioAnalysis`]: levels, bands, spectrum, onsets and tempo of every
+//!   bus, once a frame (Live module, `docs/live.md`);
+//! - [`MusicClock`]: the musical clock of the game (tempo, beats, bars, tap
+//!   tempo, MIDI clock);
+//! - [`MusicPlayer`]: game-level music on the Music bus (play, crossfade,
+//!   queue on the next beat or bar).
 //!
 //! Il missaggio, gli effetti e la spazializzazione girano nel thread audio di
 //! kira; la decodifica nei thread degli asset (clip brevi) o nel thread di
 //! streaming di kira (musica); dal frame del gioco partono solo comandi, con
 //! gli aggiornamenti degli emitter in parallelo.
 
+pub mod analysis;
 pub mod brp;
 pub mod clip;
+pub mod clock;
 pub mod emitter;
 pub mod engine;
 pub mod mixer;
+pub mod music;
 #[cfg(test)]
 mod tests;
 
@@ -30,7 +39,10 @@ use kira::Tween;
 use oxide_remote::EditorOnly;
 use oxide_remote::editor::EditorState;
 
+pub use analysis::{AudioAnalysis, Band};
 pub use brp::register_methods;
+pub use clock::MusicClock;
+pub use music::MusicPlayer;
 pub use clip::{AudioClip, AudioClipLoader};
 pub use emitter::{AudioEmitter, AudioEmitterCommand, AudioListener, EmitterPlayback, Falloff, PlaySound};
 pub use mixer::{AudioContent, AudioMixer, MixerAsset};
@@ -41,13 +53,21 @@ use engine::Manager;
 use mixer::MixerTracks;
 
 pub mod prelude {
-    pub use crate::{AudioClip, AudioEmitter, AudioEmitterCommand, AudioListener, AudioMixer, EmitterPlayback, Falloff, PlaySound};
+    pub use crate::{
+        AudioAnalysis, AudioClip, AudioEmitter, AudioEmitterCommand, AudioListener, AudioMixer, Band, EmitterPlayback, Falloff, MusicClock,
+        MusicPlayer, PlaySound,
+    };
 }
 
 /// Tipi da conservare negli hot-restart (oltre a quelli delle scene).
 pub fn persistent_type_paths() -> Vec<&'static str> {
     vec![oxide_protocol::audio::AUDIO_EMITTER, oxide_protocol::audio::AUDIO_LISTENER]
 }
+
+/// Analysis and clock, in `PreUpdate`: everything in `Update` reads this
+/// frame's values.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct AudioAnalysisSystems;
 
 /// I sistemi dell'audio, in `PostUpdate` dopo la propagazione dei transform.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
@@ -74,11 +94,15 @@ impl Plugin for OxideAudioPlugin {
             .register_type::<Falloff>()
             .init_resource::<AudioMixer>()
             .init_resource::<ListenerState>()
+            .init_resource::<AudioAnalysis>()
+            .init_resource::<MusicClock>()
+            .init_resource::<MusicPlayer>()
             .add_message::<AudioEmitterCommand>()
             .add_message::<PlaySound>()
             .insert_resource(AudioEngine::new(if self.silent { Manager::silent() } else { Manager::new() }))
             .configure_sets(PostUpdate, AudioSystems.after(TransformSystems::Propagate))
             .add_systems(Startup, mixer::load_mixer_file)
+            .add_systems(PreUpdate, (analysis::update_analysis, clock::advance_clock).chain().in_set(AudioAnalysisSystems))
             .add_systems(
                 PostUpdate,
                 (
@@ -88,6 +112,7 @@ impl Plugin for OxideAudioPlugin {
                     drive_emitters,
                     update_emitters,
                     play_sounds,
+                    music::drive_music,
                 )
                     .chain()
                     .in_set(AudioSystems),

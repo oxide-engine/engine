@@ -12,7 +12,8 @@ use serde_json::{Value, json};
 
 use crate::emitter::{AudioEmitter, EmitterPlayback, PlaySound};
 use crate::mixer::{AudioContent, AudioMixer, save_mixer};
-use crate::{AudioClip, AudioEngine, ListenerState};
+use crate::{AudioAnalysis, AudioClip, AudioEngine, ListenerState, MusicClock, MusicPlayer};
+use oxide_protocol::live;
 
 pub fn register_methods(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
     plugin
@@ -25,6 +26,62 @@ pub fn register_methods(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
         .with_method(methods::EMITTER, emitter)
         .with_method(methods::PLAY, play)
         .with_method(methods::STOP_PREVIEWS, stop_previews)
+        .with_method(live::methods::ANALYSIS, analysis_method)
+        .with_method(live::methods::CLOCK, clock_method)
+        .with_method(live::methods::CLOCK_TAP, clock_tap_method)
+        .with_method(live::methods::MUSIC, music_method)
+        .with_method(live::methods::MUSIC_PLAY, music_play_method)
+        .with_method(live::methods::MUSIC_STOP, music_stop_method)
+}
+
+/// Params that may be missing or `null`, or an object to parse.
+fn optional_params<T: serde::de::DeserializeOwned + Default>(params: Option<Value>) -> Result<T, bevy::remote::BrpError> {
+    match params {
+        None | Some(Value::Null) => Ok(T::default()),
+        Some(Value::Object(map)) if map.is_empty() => Ok(T::default()),
+        params => parse_params(params),
+    }
+}
+
+fn analysis_method(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let analysis = world.get_resource::<AudioAnalysis>().ok_or_else(no_audio)?;
+    to_json(analysis.state())
+}
+
+fn clock_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let set: live::ClockSet = optional_params(params)?;
+    let mut clock = world.get_resource_mut::<MusicClock>().ok_or_else(no_audio)?;
+    clock.apply(&set);
+    to_json(clock.state())
+}
+
+fn clock_tap_method(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let now = world.resource::<Time<Real>>().elapsed_secs_f64();
+    let mut clock = world.get_resource_mut::<MusicClock>().ok_or_else(no_audio)?;
+    clock.tap(now);
+    to_json(clock.state())
+}
+
+fn music_method(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let player = world.get_resource::<MusicPlayer>().ok_or_else(no_audio)?;
+    to_json(player.state())
+}
+
+fn music_play_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let request: live::MusicPlay = parse_params(params)?;
+    if request.path.trim().is_empty() {
+        return Err(invalid_params("`path`: the Content path of the track"));
+    }
+    let mut player = world.get_resource_mut::<MusicPlayer>().ok_or_else(no_audio)?;
+    player.play(request);
+    to_json(player.state())
+}
+
+fn music_stop_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let request: live::MusicStop = optional_params(params)?;
+    let mut player = world.get_resource_mut::<MusicPlayer>().ok_or_else(no_audio)?;
+    player.stop(request.fade.max(0.0));
+    to_json(player.state())
 }
 
 fn to_json<T: serde::Serialize>(value: T) -> BrpResult {

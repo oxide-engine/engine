@@ -20,6 +20,7 @@ mod audio_preview;
 mod cli;
 mod control;
 mod control_assets;
+mod control_live;
 mod control_profiler;
 mod control_references;
 mod control_strings;
