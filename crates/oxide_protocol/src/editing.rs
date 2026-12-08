@@ -238,10 +238,20 @@ pub enum EntityKind {
     Terrain,
     /// Il cielo del livello (`Sky`): ora del giorno, sole e meteo.
     Sky,
+    /// Live stage: a DMX light (`Fixture`) with its channel profile.
+    Fixture,
+    /// Live stage: a video projector that projects a texture on the stage.
+    Projector,
+    /// Live stage: a surface that shows a texture (LED wall, monitor).
+    Screen,
+    /// Live stage: a simulated laser projector (`LaserProjector`).
+    Laser,
+    /// Live stage: a zone where laser beams are cut or limited (`LaserZone`).
+    LaserZone,
 }
 
 impl EntityKind {
-    pub const ALL: [EntityKind; 19] = [
+    pub const ALL: [EntityKind; 24] = [
         Self::Empty,
         Self::Cube,
         Self::Sphere,
@@ -261,6 +271,11 @@ impl EntityKind {
         Self::UiRoot,
         Self::Terrain,
         Self::Sky,
+        Self::Fixture,
+        Self::Projector,
+        Self::Screen,
+        Self::Laser,
+        Self::LaserZone,
     ];
 
     /// Il nome inglese, usato anche come nome della nuova entità.
@@ -285,6 +300,11 @@ impl EntityKind {
             Self::UiRoot => "UI Root",
             Self::Terrain => "Terrain",
             Self::Sky => "Sky",
+            Self::Fixture => "Fixture",
+            Self::Projector => "Projector",
+            Self::Screen => "Screen",
+            Self::Laser => "Laser",
+            Self::LaserZone => "Laser Zone",
         }
     }
 
@@ -310,6 +330,11 @@ impl EntityKind {
             Self::UiRoot => "ui_root",
             Self::Terrain => "terrain",
             Self::Sky => "sky",
+            Self::Fixture => "fixture",
+            Self::Projector => "projector",
+            Self::Screen => "screen",
+            Self::Laser => "laser",
+            Self::LaserZone => "laser_zone",
         }
     }
 
