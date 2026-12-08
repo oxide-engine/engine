@@ -637,7 +637,7 @@ patch Mix {
         let guid = "0b5e1f8a-3c2d-4e6f-9a1b-7c8d9e0f1a2b";
         let content = std::env::temp_dir().join(format!("oxide_live_guid_{}", std::process::id()));
         std::fs::create_dir_all(content.join("materials")).unwrap();
-        std::fs::write(content.join("materials/screen.oxmat.oxmeta"), format!("guid = \"{guid}\"
+        std::fs::write(content.join(".oxassets"), format!("{{\"path\":\"materials/screen.oxmat\",\"guid\":\"{guid}\"}}
 ")).unwrap();
         let mut app = app_with_patch(&format!(
             "patch Screen {{
@@ -656,8 +656,8 @@ patch Mix {
         assert_eq!(parameters(&app), vec![("hue".to_owned(), 0.5), ("gain".to_owned(), 2.0)]);
         let key = format!("{:?}", oxide_tarsia::live::Selector::Material("screen".into()));
         assert_eq!(app.world().resource::<DestinationTable>().guids.get(&key), Some(&format!("asset:{guid}")));
-        // The file is renamed (its sidecar goes with it): still found through the GUID.
-        std::fs::rename(content.join("materials/screen.oxmat.oxmeta"), content.join("materials/club_screen.oxmat.oxmeta")).unwrap();
+        // The file is renamed (the registry follows): still found through the GUID.
+        oxide_project::AssetRegistry::rename(&content, "materials/screen.oxmat", "materials/club_screen.oxmat").unwrap();
         app.world_mut().get_mut::<GraphMaterial>(screen).unwrap().material = "materials/club_screen.oxmat".into();
         app.world_mut().get_mut::<GraphMaterial>(screen).unwrap().parameters.clear();
         app.update();

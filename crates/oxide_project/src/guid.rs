@@ -4,8 +4,8 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-/// Identità stabile di un asset. Nasce alla prima scansione, vive nel sidecar
-/// `.oxmeta` e non cambia con rinomina o spostamento.
+/// Stable identity of an asset. Born at the first scan, kept in the asset
+/// registry (`Content/.oxassets`), unchanged by renames and moves.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct AssetGuid(pub Uuid);

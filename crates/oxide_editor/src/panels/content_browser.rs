@@ -401,6 +401,10 @@ impl ContentBrowserPanel {
                 .when(!has_project || busy.is_some(), |this| this.opacity(0.5))
             })
             .child(div().w(px(220.)).child(Input::new(search).xsmall()))
+            .child(
+                ui::icon_button("content-find-in-project", "find-in-project", None, false, |_, _, cx| crate::panels::find_in_project::show(None, cx))
+                    .tooltip(ui::tooltip(tr("Find in Project: search names, folders and content (Ctrl+Shift+F)"))),
+            )
             .child(filter_button("filter-all", "All", None))
             .child(filter_button("filter-scene", "Scenes", Some(AssetKind::Scene)))
             .child(filter_button("filter-gltf", "glTF", Some(AssetKind::Gltf)))
