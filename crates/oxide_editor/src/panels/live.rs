@@ -2,15 +2,18 @@
 //!
 //! - Clock: tempo, bar and beat, phase, tap tempo, start/stop, follow the
 //!   tempo found in the music.
+//! - Line In: the microphone or line input (on/off, device, gain, monitor,
+//!   input peak, tempo from the line-in); its levels are the "Line In" row of
+//!   the audio list. Settings are saved on this machine (`a.line_in.*`).
 //! - Audio: level and bands of every bus, a hit marker, the spectrum of the
 //!   Music bus and the estimated tempo.
 //! - Music: the track playing and the one waiting for its beat.
 //! - Patches: every signal with its value and every bind with its
 //!   destination; a patch can be switched off, and the open level chooses
 //!   which level patches run in it (saved with the level, with undo).
-//! - Controllers: MIDI ports, OSC port, the last messages, the named
-//!   controls (renamed or removed here) and MIDI learn with a name typed
-//!   before learning.
+//! - Controllers: MIDI ports, OSC port, MIDI clock in and out, the last
+//!   messages, the named controls (renamed or removed here) and MIDI learn
+//!   with a name typed before learning.
 //! - Stage: laser safety (arm, emergency stop), lasers with their warnings,
 //!   fixtures, projectors and screens, the DMX ports and a DMX monitor.
 //!
@@ -27,7 +30,7 @@ use gpui::{Context, Entity, FocusHandle, Render, SharedString, Subscription, Win
 use gpui_component::Sizable as _;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::dock::BasePanel;
-use oxide_protocol::live::{self as protocol, AnalysisState, ClockSource, ClockState, LiveState, MusicState};
+use oxide_protocol::live::{self as protocol, AnalysisState, ClockSource, ClockState, LineInState, LineInStatus, LiveState, MusicState};
 use oxide_protocol::stage::{self as stage, DmxMonitor, DmxOutput, StageState};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
@@ -251,6 +254,41 @@ impl LivePanel {
         .detach();
     }
 
+    /// Changes the line-in settings (saved on this machine) and reads the
+    /// state again.
+    fn set_line_in(&mut self, params: Value, cx: &mut Context<Self>) {
+        let Some(client) = Session::global(cx).read(cx).client() else { return };
+        let changes = match crate::control_live::line_in_changes(&params) {
+            Ok(changes) => changes,
+            Err(err) => {
+                Session::global(cx).update(cx, |session, _| session.log_editor(crate::log::Level::Warn, format!("{err:#}")));
+                return;
+            }
+        };
+        let remembered = changes.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_executor().spawn(async move { crate::control_live::line_in_apply(&client, &changes, true) }).await;
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(_) => crate::control_live::line_in_remember(&remembered, true, cx),
+                    Err(err) => Session::global(cx).update(cx, |session, _| session.log_editor(crate::log::Level::Warn, format!("{err:#}"))),
+                }
+                this.last = None;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The MIDI output that receives the engine clock ("" = off), saved on
+    /// this machine.
+    fn set_clock_out(&mut self, port: String, cx: &mut Context<Self>) {
+        crate::cvars::CvarState::set("live.midi_clock_out".into(), port, true, cx);
+        self.last = None;
+        cx.notify();
+    }
+
     fn flashing(&self, bus: &str) -> bool {
         self.flashes.iter().any(|(name, at)| name == bus && at.elapsed() < FLASH)
     }
@@ -442,13 +480,20 @@ impl LivePanel {
             body = self.render_stage(body, stage);
         }
 
+        if !self.without_live {
+            body = self.render_line_in(body, &state.line_in, &state.analysis, cx);
+        }
+
         // Audio analysis.
         let analysis = &state.analysis;
         body = body.child(section(tr("Audio")));
         let tempo = if analysis.bpm > 0.0 {
-            trf("Tempo in the music: {bpm} BPM ({confidence}% sure)", &[("bpm", &format!("{:.1}", analysis.bpm)), ("confidence", &((analysis.bpm_confidence * 100.0).round()))])
+            trf(
+                "Tempo in {bus}: {bpm} BPM ({confidence}% sure)",
+                &[("bus", &analysis.bpm_bus), ("bpm", &format!("{:.1}", analysis.bpm)), ("confidence", &((analysis.bpm_confidence * 100.0).round()))],
+            )
         } else {
-            tr("Tempo in the music: not found yet").to_string()
+            trf("Tempo in {bus}: not found yet", &[("bus", &analysis.bpm_bus)])
         };
         body = body.child(div().px_2().pt_1().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tempo));
         let header = div()
@@ -643,6 +688,41 @@ impl LivePanel {
             None => tr("OSC: off").to_string(),
         };
         body = body.child(div().flex().gap_4().px_2().pt_1().text_xs().child(midi).child(osc));
+        // MIDI clock: what arrives, and where the engine clock goes.
+        let clock_in = if controllers.clock_in_pulses > 0 {
+            trf("MIDI clock in: {rate} BPM", &[("rate", &format!("{:.0}", f64::from(controllers.clock_in_pulses) * 60.0 / 24.0))])
+        } else {
+            tr("MIDI clock in: none").to_string()
+        };
+        let mut clock_row = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_1()
+            .px_2()
+            .pt_1()
+            .text_xs()
+            .child(crate::icons::icon("midi-clock", if controllers.clock_out.is_some() { ui::OK } else { ui::TEXT_DIM }, 14.))
+            .child(div().id("live-clock-in").child(clock_in).tooltip(ui::tooltip(tr("Start on a MIDI input makes the clock follow it; Stop, Continue and Song Position move it"))))
+            .child(div().w(px(8.)))
+            .child(div().text_color(rgb(ui::TEXT_DIM)).child(tr("Clock out")));
+        let sending = controllers.clock_out.clone();
+        clock_row = clock_row.child(
+            ui::tool_button("live-clock-out-off", tr("Off"), sending.is_none() && controllers.clock_out_error.is_none(), cx.listener(|this, _, _, cx| this.set_clock_out(String::new(), cx)))
+                .tooltip(ui::tooltip(tr("Send no MIDI clock"))),
+        );
+        for (index, port) in controllers.midi_outputs.iter().enumerate() {
+            let on = sending.as_deref() == Some(port.as_str());
+            let chosen = port.clone();
+            clock_row = clock_row.child(
+                ui::tool_button(SharedString::from(format!("live-clock-out-{index}")), port.clone(), on, cx.listener(move |this, _, _, cx| this.set_clock_out(chosen.clone(), cx)))
+                    .tooltip(ui::tooltip(tr("Send the engine clock to this MIDI output: other gear follows tempo, Start, Stop and position"))),
+            );
+        }
+        body = body.child(clock_row);
+        if let Some(error) = &controllers.clock_out_error {
+            body = body.child(div().px_2().text_xs().text_color(rgb(ui::WARN)).child(error.clone()));
+        }
         if let Some(error) = &controllers.error {
             body = body.child(div().px_2().text_xs().text_color(rgb(ui::WARN)).child(error.clone()));
         }
@@ -724,6 +804,108 @@ impl LivePanel {
             body = self.render_dmx(body, &stage, cx);
         }
         body
+    }
+}
+
+impl LivePanel {
+    fn render_line_in(&self, mut body: gpui::Stateful<gpui::Div>, line_in: &LineInState, analysis: &AnalysisState, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        body = body.child(section(tr("Line In")));
+        let enabled = line_in.enabled;
+        let (status, color) = match line_in.status {
+            LineInStatus::Off => (tr("Off: turn it on to make patches react to a microphone or a line input.").to_string(), ui::TEXT_DIM),
+            LineInStatus::Opening => (tr("Opening the device…").to_string(), ui::TEXT_DIM),
+            LineInStatus::Running => (
+                trf(
+                    "{device} · {rate} Hz · {channels} ch",
+                    &[("device", &line_in.active_device.clone().unwrap_or_default()), ("rate", &line_in.sample_rate), ("channels", &line_in.channels)],
+                ),
+                ui::OK,
+            ),
+            LineInStatus::NoDevice | LineInStatus::Error => {
+                (line_in.message.clone().unwrap_or_else(|| tr("The input device is not available.").to_string()), ui::WARN)
+            }
+        };
+        body = body.child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_2()
+                .pt_1()
+                .text_xs()
+                .child(crate::icons::icon("line-in", if line_in.status == LineInStatus::Running { ui::OK } else { ui::TEXT_DIM }, 14.))
+                .child(ui::checkbox("live-line-in-on", enabled).on_click(cx.listener(move |this, _, _, cx| this.set_line_in(json!({ "enabled": !enabled }), cx))))
+                .child(div().id("live-line-in-label").child(tr("Input")).tooltip(ui::tooltip(tr("Analyse a microphone or line input like a bus: audio.bus(\"Line In\") in a patch"))))
+                .child(div().text_color(rgb(color)).child(status)),
+        );
+        if !enabled {
+            return body;
+        }
+        // Input peak before the gain, with the clip light.
+        let peak = ((line_in.input_peak_db + 60.0) / 60.0).clamp(0.0, 1.0);
+        let gain = line_in.gain_db;
+        let monitor = line_in.monitor;
+        let loopback = line_in.device.starts_with("Loopback: ");
+        let tempo_here = analysis.tempo_bus.eq_ignore_ascii_case(protocol::LINE_IN_BUS);
+        body = body.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .px_2()
+                .pt_1()
+                .text_xs()
+                .child(div().text_color(rgb(ui::TEXT_DIM)).child(tr("Peak")))
+                .child(meter(peak, if line_in.clipping { ui::ERROR } else { ui::OK }, 90.))
+                .child(div().w(px(56.)).child(format!("{:.1} dB", line_in.input_peak_db)))
+                .child(div().w(px(30.)).text_color(rgb(if line_in.clipping { ui::ERROR } else { 0x333333 })).child(tr("CLIP")))
+                .child(div().text_color(rgb(ui::TEXT_DIM)).child(tr("Gain")))
+                .child(ui::tool_button("live-line-in-gain-down", "−", false, cx.listener(move |this, _, _, cx| this.set_line_in(json!({ "gain_db": (gain - 3.0).max(-20.0) }), cx))).tooltip(ui::tooltip(tr("3 dB less"))))
+                .child(div().w(px(48.)).text_center().child(format!("{gain:+.0} dB")))
+                .child(ui::tool_button("live-line-in-gain-up", "+", false, cx.listener(move |this, _, _, cx| this.set_line_in(json!({ "gain_db": (gain + 3.0).min(40.0) }), cx))).tooltip(ui::tooltip(tr("3 dB more"))))
+                .child(div().w(px(8.)))
+                .child(ui::checkbox("live-line-in-monitor", monitor).on_click(cx.listener(move |this, _, _, cx| {
+                    if !loopback {
+                        this.set_line_in(json!({ "monitor": !monitor }), cx);
+                    }
+                })))
+                .child(div().id("live-line-in-monitor-label").child(tr("Monitor")).tooltip(ui::tooltip(if loopback {
+                    tr("A loopback input cannot be monitored: it would play the output into itself")
+                } else {
+                    tr("Hear the input through the speakers. With a microphone near the speakers it howls: use headphones")
+                })))
+                .child(div().w(px(8.)))
+                .child(ui::checkbox("live-line-in-tempo", tempo_here).on_click(cx.listener(move |this, _, _, cx| {
+                    let bus = if tempo_here { "" } else { protocol::LINE_IN_BUS };
+                    this.send(protocol::methods::CLOCK, json!({ "tempo_bus": bus }), cx);
+                })))
+                .child(div().id("live-line-in-tempo-label").child(tr("Tempo from the line-in")).tooltip(ui::tooltip(tr("The estimated tempo listens to the line-in even while music plays (otherwise: the music first, then the line-in)")))),
+        );
+        // The devices: the system default, the inputs, then the outputs as loopback.
+        let mut devices = div().flex().flex_wrap().items_center().gap_1().px_2().pt_1().child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("Device")));
+        let chosen = line_in.device.clone();
+        let default_label = match &line_in.default_device {
+            Some(name) => trf("Default ({name})", &[("name", name)]),
+            None => tr("Default").to_string(),
+        };
+        devices = devices.child(
+            ui::tool_button("live-line-in-default", default_label, chosen.is_empty(), cx.listener(|this, _, _, cx| this.set_line_in(json!({ "device": "" }), cx)))
+                .tooltip(ui::tooltip(tr("The input chosen in the Windows sound settings"))),
+        );
+        for (index, name) in line_in.devices.iter().enumerate() {
+            // A name typed in part (CLI, project) lights the device it picked.
+            let on = !chosen.is_empty() && (chosen.eq_ignore_ascii_case(name) || line_in.active_device.as_deref() == Some(name.as_str()));
+            let pick = name.clone();
+            let tip = if name.starts_with("Loopback: ") { tr("Capture what this output plays (music from another program, for example)") } else { tr("Use this input") };
+            devices = devices.child(
+                ui::tool_button(SharedString::from(format!("live-line-in-device-{index}")), name.clone(), on, cx.listener(move |this, _, _, cx| {
+                    this.set_line_in(json!({ "device": pick.clone() }), cx)
+                }))
+                .tooltip(ui::tooltip(tip)),
+            );
+        }
+        body.child(devices)
     }
 }
 
