@@ -1613,6 +1613,38 @@ impl Session {
         );
     }
 
+    // ---- Live -------------------------------------------------------------
+
+    /// The level patches that run in the open level (saved with it), with undo.
+    pub fn set_level_patches(&mut self, patches: Vec<String>, cx: &mut Context<Self>) {
+        self.run_brp(
+            "Level Patches",
+            cx,
+            move |client| level_patches_call(&client, patches),
+            |this, (result, group), cx| {
+                this.record_level_patches(result, group, cx);
+            },
+        );
+    }
+
+    /// The undo step of a change of the level's patches made in the game.
+    pub fn record_level_patches(&mut self, result: oxide_protocol::live::LevelPatchesResult, group: Option<oxide_protocol::editing::SerializedEntities>, cx: &mut Context<Self>) {
+        let label = tr("Level Patches").to_string();
+        match group.filter(|_| result.created) {
+            Some(group) => self.undo.record(Command::Spawned { label, group: Group { data: group.data, roots: group.roots }, created: vec![result.entity] }),
+            None => self.undo.record(Command::Write(Edit {
+                label,
+                entity: result.entity,
+                component: oxide_protocol::live::LEVEL_PATCHES_COMPONENT.to_owned(),
+                path: String::new(),
+                before: serde_json::json!({ "patches": result.before }),
+                after: serde_json::json!({ "patches": result.patches }),
+            })),
+        }
+        self.refresh_entities(cx);
+        cx.notify();
+    }
+
     // ---- Componenti ---------------------------------------------------------
 
     pub fn add_component(&mut self, entity: u64, component: String, cx: &mut Context<Self>) {
@@ -2031,4 +2063,16 @@ impl Session {
             },
         );
     }
+}
+
+/// `oxide.live.level_patches`, and the new "Live Settings" entity for undo
+/// when it was made now.
+pub fn level_patches_call(
+    client: &BrpClient,
+    patches: Vec<String>,
+) -> Result<(oxide_protocol::live::LevelPatchesResult, Option<oxide_protocol::editing::SerializedEntities>)> {
+    let value = client.call(oxide_protocol::live::methods::LEVEL_PATCHES, Some(serde_json::json!({ "patches": patches })))?;
+    let result: oxide_protocol::live::LevelPatchesResult = serde_json::from_value(value)?;
+    let group = if result.created { Some(client.serialize_entities(&[result.entity])?) } else { None };
+    Ok((result, group))
 }

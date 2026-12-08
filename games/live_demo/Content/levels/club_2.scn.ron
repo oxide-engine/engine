@@ -1,7 +1,22 @@
 (
   resources: {},
   entities: {
-    4294966432: (
+    4294966271: (
+      components: {
+        "bevy_ecs::name::Name": "Live Settings",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_live::patches::LevelPatches": (
+          patches: [
+            "Spectrum",
+          ],
+        ),
+      },
+    ),
+    4294966354: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Sparks",
@@ -77,7 +92,7 @@
         ),
       },
     ),
-    4294966433: (
+    4294966355: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Wash",
@@ -108,7 +123,7 @@
         "oxide_live::destinations::LiveGuid": ("000766880000000318ef47670abc0be0"),
       },
     ),
-    4294966434: (
+    4294966356: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Kick Light",
@@ -137,7 +152,7 @@
         "oxide_live::destinations::LiveGuid": ("000766880000000218ef47670abb7fa4"),
       },
     ),
-    4294966435: (
+    4294966357: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Band 15",
@@ -158,7 +173,7 @@
         ),
       },
     ),
-    4294966436: (
+    4294966358: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Band 14",
@@ -179,7 +194,7 @@
         ),
       },
     ),
-    4294966437: (
+    4294966359: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Band 13",
@@ -200,7 +215,7 @@
         ),
       },
     ),
-    4294966438: (
+    4294966360: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Band 12",
@@ -221,7 +236,7 @@
         ),
       },
     ),
-    4294966439: (
+    4294966361: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Band 11",
@@ -242,7 +257,7 @@
         ),
       },
     ),
-    4294966440: (
+    4294966362: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Band 10",
@@ -263,49 +278,7 @@
         ),
       },
     ),
-    4294966441: (
-      components: {
-        "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::name::Name": "Band 9",
-        "bevy_transform::components::transform::Transform": (
-          translation: (1.125, 0.5, -6.0),
-          rotation: (0.0, 0.0, 0.0, 1.0),
-          scale: (1.0, 1.0, 1.0),
-        ),
-        "oxide_live::destinations::LiveGuid": ("000766880000000f18ef47670ac043f4"),
-        "oxide_runtime::primitives::BaseColor": (Hsla((
-          hue: 278.75,
-          saturation: 0.8,
-          lightness: 0.5,
-          alpha: 1.0,
-        ))),
-        "oxide_runtime::primitives::Shape": Cuboid(
-          size: (0.5, 1.0, 0.5),
-        ),
-      },
-    ),
-    4294966442: (
-      components: {
-        "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::name::Name": "Band 8",
-        "bevy_transform::components::transform::Transform": (
-          translation: (0.375, 0.5, -6.0),
-          rotation: (0.0, 0.0, 0.0, 1.0),
-          scale: (1.0, 1.0, 1.0),
-        ),
-        "oxide_live::destinations::LiveGuid": ("000766880000000e18ef47670ac03db4"),
-        "oxide_runtime::primitives::BaseColor": (Hsla((
-          hue: 270.0,
-          saturation: 0.8,
-          lightness: 0.5,
-          alpha: 1.0,
-        ))),
-        "oxide_runtime::primitives::Shape": Cuboid(
-          size: (0.5, 1.0, 0.5),
-        ),
-      },
-    ),
-    4294966443: (
+    8589933729: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Band 7",
@@ -326,7 +299,7 @@
         ),
       },
     ),
-    4294966444: (
+    8589933730: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Band 6",
@@ -347,7 +320,7 @@
         ),
       },
     ),
-    4294966445: (
+    8589933731: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Band 5",
@@ -368,7 +341,7 @@
         ),
       },
     ),
-    4294966446: (
+    8589933732: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Band 4",
@@ -389,7 +362,7 @@
         ),
       },
     ),
-    4294966447: (
+    8589933733: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Band 3",
@@ -410,7 +383,7 @@
         ),
       },
     ),
-    4294966448: (
+    8589933734: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Band 2",
@@ -431,7 +404,7 @@
         ),
       },
     ),
-    4294966449: (
+    8589933735: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Band 1",
@@ -452,7 +425,7 @@
         ),
       },
     ),
-    4294966450: (
+    8589933736: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Band 0",
@@ -473,7 +446,7 @@
         ),
       },
     ),
-    4294966460: (
+    8589933737: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Core",
@@ -494,7 +467,7 @@
         ),
       },
     ),
-    4294966461: (
+    8589933738: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Floor",
@@ -514,7 +487,7 @@
         ),
       },
     ),
-    4294966462: (
+    8589933739: (
       components: {
         "bevy_camera::components::Camera3d": (
           depth_load_op: Clear(0.0),
@@ -537,7 +510,7 @@
         ),
       },
     ),
-    4294966463: (
+    8589933740: (
       components: {
         "bevy_ecs::name::Name": "Render Settings",
         "bevy_transform::components::transform::Transform": (
@@ -779,6 +752,48 @@
             thickness: 0.1,
             steps: 16,
           ),
+        ),
+      },
+    ),
+    8589933755: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Band 8",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.375, 0.5, -6.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_live::destinations::LiveGuid": ("000766880000000e18ef47670ac03db4"),
+        "oxide_runtime::primitives::BaseColor": (Hsla((
+          hue: 270.0,
+          saturation: 0.8,
+          lightness: 0.5,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (0.5, 1.0, 0.5),
+        ),
+      },
+    ),
+    8589933756: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Band 9",
+        "bevy_transform::components::transform::Transform": (
+          translation: (1.125, 0.5, -6.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_live::destinations::LiveGuid": ("000766880000000f18ef47670ac043f4"),
+        "oxide_runtime::primitives::BaseColor": (Hsla((
+          hue: 278.75,
+          saturation: 0.8,
+          lightness: 0.5,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (0.5, 1.0, 0.5),
         ),
       },
     ),

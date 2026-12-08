@@ -37,7 +37,7 @@ use oxide_tarsia::vm::Value;
 pub use brp::{live_state, register_methods};
 pub use controllers::{Controllers, Inbox, InputPorts, RawMessage, Source};
 pub use destinations::{DestinationTable, LiveGuid};
-pub use patches::LivePatches;
+pub use patches::{LevelPatches, LivePatches};
 
 /// Settings of the Live inputs, as console variables (`live.*`).
 #[derive(Resource, Reflect, Clone, Debug)]
@@ -63,6 +63,7 @@ pub struct OxideLivePlugin;
 impl Plugin for OxideLivePlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<LiveGuid>()
+            .register_type::<LevelPatches>()
             .register_cvars::<LiveSettings>("live")
             .init_resource::<Inbox>()
             .init_resource::<Controllers>()

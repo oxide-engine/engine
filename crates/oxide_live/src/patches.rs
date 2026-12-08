@@ -15,6 +15,11 @@
 //!    the game is playing (in the editor: during Play), remembering the
 //!    values they replace;
 //! 4. puts back the values of the destinations nobody writes any more.
+//!
+//! A level can choose its patches ([`LevelPatches`], on the "Live Settings"
+//! entity saved with the level): the level patches not in its list do not
+//! run there. An empty list (or none) runs them all; `@persistent` patches
+//! always run.
 
 use std::collections::{HashMap, HashSet};
 
@@ -29,6 +34,32 @@ use oxide_tarsia::vm::Value;
 
 use crate::controllers::Controllers;
 use crate::destinations::{self, DestinationTable, NameIndex, Original, Target};
+
+/// The level patches (not `@persistent`) that run in this level, saved with
+/// the level on its "Live Settings" entity. Empty: all of them.
+#[derive(Component, Reflect, Clone, Debug, Default, PartialEq)]
+#[reflect(Component, Default)]
+pub struct LevelPatches {
+    pub patches: Vec<String>,
+}
+
+impl LevelPatches {
+    pub const TYPE_PATH: &'static str = oxide_protocol::live::LEVEL_PATCHES_COMPONENT;
+    pub const ENTITY_NAME: &'static str = "Live Settings";
+
+    /// Whether a level patch runs with this choice.
+    pub fn includes(&self, name: &str) -> bool {
+        self.patches.is_empty() || self.patches.iter().any(|p| p == name)
+    }
+}
+
+/// The entity with the level's choice and the choice, if the level has one.
+pub fn level_scope(world: &mut World) -> Option<(Entity, LevelPatches)> {
+    let mut query = world.query::<(Entity, &LevelPatches)>();
+    let mut found: Vec<(Entity, LevelPatches)> = query.iter(world).map(|(e, p)| (e, p.clone())).collect();
+    found.sort_by_key(|(e, _)| *e);
+    found.into_iter().next()
+}
 
 /// A bind this frame.
 #[derive(Clone, Debug, Default)]
@@ -54,6 +85,8 @@ pub struct LivePatches {
     pub applying: bool,
     tarsia_generation: Option<u64>,
     level_generation: Option<u64>,
+    /// The level's choice of patches, as last seen.
+    pub scope: Option<LevelPatches>,
     originals: HashMap<String, Original>,
     save_timer: f32,
 }
@@ -61,6 +94,17 @@ pub struct LivePatches {
 impl LivePatches {
     pub fn is_enabled(&self, name: &str) -> bool {
         !self.disabled.contains(name)
+    }
+
+    /// Whether the patch belongs to this level (persistent ones always do).
+    pub fn in_level(&self, name: &str) -> bool {
+        let persistent = self.running.get(name).is_some_and(|p| p.program.persistent);
+        persistent || self.scope.as_ref().is_none_or(|scope| scope.includes(name))
+    }
+
+    /// Enabled and in this level: it runs.
+    pub fn runs(&self, name: &str) -> bool {
+        self.is_enabled(name) && self.in_level(name)
     }
 
     pub fn rows(&self) -> Vec<PatchRow> {
@@ -72,6 +116,7 @@ impl LivePatches {
                 script: patch.program.script.clone(),
                 persistent: patch.program.persistent,
                 enabled: self.is_enabled(&patch.program.name),
+                in_level: self.in_level(&patch.program.name),
                 signals: patch
                     .program
                     .signals
@@ -256,11 +301,29 @@ pub fn run_patches(world: &mut World) {
         }
         patches.level_generation = Some(level);
 
-        // Disabled patches: their states do not run either.
+        // The level's choice: a patch that comes into the level starts over.
+        let scope = level_scope(world).map(|(_, scope)| scope);
+        if scope != patches.scope {
+            let before: Vec<String> = patches.running.keys().filter(|n| patches.in_level(n)).cloned().collect();
+            patches.scope = scope;
+            let entering: Vec<String> = patches.running.keys().filter(|n| patches.in_level(n) && !before.contains(n)).cloned().collect();
+            for name in &entering {
+                if let Some(patch) = patches.running.get_mut(name) {
+                    patch.state = patch.program.new_state();
+                }
+            }
+            if let Some(mut runtime) = world.get_resource_mut::<TarsiaRuntime>() {
+                for name in &entering {
+                    runtime.system_instances.remove(name);
+                }
+            }
+        }
+
+        // Disabled patches (and those of other levels): their states do not run either.
         if let Some(mut runtime) = world.get_resource_mut::<TarsiaRuntime>() {
             let names: Vec<String> = patches.running.keys().cloned().collect();
             for name in names {
-                if patches.is_enabled(&name) {
+                if patches.runs(&name) {
                     runtime.disabled_systems.remove(&name);
                 } else {
                     runtime.disabled_systems.insert(name);
@@ -275,7 +338,7 @@ pub fn run_patches(world: &mut World) {
             let clock = world_ref.get_resource::<MusicClock>();
             let controllers = world_ref.get_resource::<Controllers>();
             let tarsia = world_ref.get_resource::<TarsiaRuntime>();
-            let enabled: Vec<String> = patches.running.keys().filter(|n| patches.is_enabled(n)).cloned().collect();
+            let enabled: Vec<String> = patches.running.keys().filter(|n| patches.runs(n)).cloned().collect();
             for name in enabled {
                 let patch = patches.running.get_mut(&name).expect("listed above");
                 let mut host = Host { world: world_ref, patch: &name, analysis, clock, controllers, tarsia, time };
@@ -307,7 +370,7 @@ pub fn run_patches(world: &mut World) {
         let mut names: Vec<String> = patches.running.keys().cloned().collect();
         names.sort();
         for name in names {
-            let enabled = patches.is_enabled(&name);
+            let enabled = patches.runs(&name);
             let patch = patches.running.get_mut(&name).expect("listed above");
             patch.binds.resize(patch.program.binds.len(), BindStatus::default());
             for (i, def) in patch.program.binds.iter().enumerate() {
@@ -379,6 +442,7 @@ mod tests {
             .init_resource::<AudioAnalysis>()
             .init_resource::<MusicClock>()
             .register_type::<LiveGuid>()
+            .register_type::<LevelPatches>()
             .register_type::<PointLight>()
             .register_type::<Transform>()
             .add_systems(Update, run_patches);
@@ -463,5 +527,110 @@ patch Level { signal n = const(10.0).slew(1.0) }
         app.update();
         assert!(value(&app, "Level") <= 0.15, "level patch restarted: {}", value(&app, "Level"));
         assert!(value(&app, "Game") > 0.4, "persistent patch goes on");
+    }
+
+    #[test]
+    fn levels_choose_their_patches() {
+        let mut app = app_with_patch(
+            r#"
+patch A { bind Light("Wash").intensity <- 10.0 }
+patch B { bind Light("Wash").range <- 3.0 }
+@persistent patch Always { signal n = 1.0 }
+"#,
+        );
+        let light = app.world_mut().spawn((Name::new("Wash"), PointLight { intensity: 1.0, range: 1.0, ..default() })).id();
+        app.update();
+        let get = |app: &App| *app.world().get::<PointLight>(light).unwrap();
+        assert_eq!((get(&app).intensity, get(&app).range), (10.0, 3.0), "no choice: every patch runs");
+        let settings = app.world_mut().spawn((Name::new(LevelPatches::ENTITY_NAME), LevelPatches { patches: vec!["A".into()] })).id();
+        app.update();
+        assert_eq!((get(&app).intensity, get(&app).range), (10.0, 1.0), "B is not in this level: its value goes back");
+        assert_eq!(<LevelPatches as bevy::reflect::TypePath>::type_path(), LevelPatches::TYPE_PATH);
+        let rows = app.world().resource::<LivePatches>().rows();
+        let row = |name: &str| rows.iter().find(|r| r.name == name).unwrap().clone();
+        assert!(row("A").in_level && !row("B").in_level && row("Always").in_level);
+        assert!(app.world().resource::<TarsiaRuntime>().disabled_systems.contains("B"));
+        app.world_mut().entity_mut(settings).insert(LevelPatches::default());
+        app.update();
+        assert_eq!(get(&app).range, 3.0, "an empty list runs them all again");
+    }
+
+    #[test]
+    fn buses_are_destinations() {
+        let mut app = app_with_patch(
+            r#"
+patch Mix {
+    bind Bus("music").volume_db <- -12.0
+    bind Bus("Music").reverb.mix <- 0.25
+    bind Bus("Music").low_pass.cutoff_hz <- 500.0
+}
+"#,
+        );
+        let mut mixer = oxide_audio::AudioMixer::default();
+        let reverb = oxide_audio::BusEffect::default_of("reverb").unwrap();
+        mixer.config.bus_mut("Music").unwrap().effects.push(reverb);
+        app.insert_resource(mixer);
+        app.update();
+        let mixer = app.world().resource::<oxide_audio::AudioMixer>();
+        let music = mixer.config.bus("Music").unwrap();
+        assert_eq!(music.volume_db, -12.0);
+        assert_eq!(destinations::bus_get(music, "reverb.mix"), Some(0.25));
+        assert!(!mixer.dirty, "a bind is not an edit of the mixer");
+        let rows = app.world().resource::<LivePatches>().rows();
+        assert!(rows[0].binds[0].active && rows[0].binds[1].active, "{rows:?}");
+        assert!(rows[0].binds[2].error.as_deref().is_some_and(|e| e.contains("low_pass")), "{rows:?}");
+        app.world_mut().resource_mut::<LivePatches>().disabled.insert("Mix".into());
+        app.update();
+        let music = app.world().resource::<oxide_audio::AudioMixer>().config.bus("Music").unwrap().clone();
+        assert_eq!(music.volume_db, 0.0, "the volume goes back");
+        assert_ne!(destinations::bus_get(&music, "reverb.mix"), Some(0.25));
+    }
+
+    /// Stands in for `oxide_render`'s graph material (found by its short name).
+    #[derive(Component, Reflect, Default)]
+    #[reflect(Component, Default)]
+    struct GraphMaterial {
+        material: String,
+        parameters: Vec<TestParameter>,
+    }
+
+    #[derive(Reflect, Default, Clone)]
+    #[reflect(Default)]
+    struct TestParameter {
+        name: String,
+        value: Vec4,
+    }
+
+    #[test]
+    fn materials_are_found_by_asset_guid() {
+        let guid = "0b5e1f8a-3c2d-4e6f-9a1b-7c8d9e0f1a2b";
+        let content = std::env::temp_dir().join(format!("oxide_live_guid_{}", std::process::id()));
+        std::fs::create_dir_all(content.join("materials")).unwrap();
+        std::fs::write(content.join("materials/screen.oxmat.oxmeta"), format!("guid = \"{guid}\"
+")).unwrap();
+        let mut app = app_with_patch(&format!(
+            "patch Screen {{
+    bind Material(\"screen\").param(\"hue\") <- 0.5
+    bind Material(\"{guid}\").param(\"gain\") <- 2.0
+}}
+"
+        ));
+        app.register_type::<GraphMaterial>().register_type::<TestParameter>();
+        let mut table = DestinationTable::default();
+        table.content_dir = Some(content.clone());
+        app.insert_resource(table);
+        let screen = app.world_mut().spawn(GraphMaterial { material: "materials/screen.oxmat".into(), parameters: vec![] }).id();
+        app.update();
+        let parameters = |app: &App| app.world().get::<GraphMaterial>(screen).unwrap().parameters.iter().map(|p| (p.name.clone(), p.value.x)).collect::<Vec<_>>();
+        assert_eq!(parameters(&app), vec![("hue".to_owned(), 0.5), ("gain".to_owned(), 2.0)]);
+        let key = format!("{:?}", oxide_tarsia::live::Selector::Material("screen".into()));
+        assert_eq!(app.world().resource::<DestinationTable>().guids.get(&key), Some(&format!("asset:{guid}")));
+        // The file is renamed (its sidecar goes with it): still found through the GUID.
+        std::fs::rename(content.join("materials/screen.oxmat.oxmeta"), content.join("materials/club_screen.oxmat.oxmeta")).unwrap();
+        app.world_mut().get_mut::<GraphMaterial>(screen).unwrap().material = "materials/club_screen.oxmat".into();
+        app.world_mut().get_mut::<GraphMaterial>(screen).unwrap().parameters.clear();
+        app.update();
+        assert_eq!(parameters(&app).len(), 2, "{:?}", parameters(&app));
+        let _ = std::fs::remove_dir_all(&content);
     }
 }
