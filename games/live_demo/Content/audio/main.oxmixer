@@ -1,0 +1,17 @@
+MixerConfig(
+    buses: [
+        BusConfig(name: "Master", parent: None, volume_db: 0.0, muted: false, solo: false, pause_with_game: false, effects: []),
+        BusConfig(
+            name: "Music",
+            parent: Some("Master"),
+            volume_db: 0.0,
+            muted: false,
+            solo: false,
+            pause_with_game: false,
+            effects: [{"type": "low_pass", "cutoff_hz": 20000.0, "resonance": 0.0, "mix": 1.0}],
+        ),
+        BusConfig(name: "SFX", parent: Some("Master"), volume_db: 0.0, muted: false, solo: false, pause_with_game: true, effects: []),
+        BusConfig(name: "UI", parent: Some("Master"), volume_db: 0.0, muted: false, solo: false, pause_with_game: false, effects: []),
+        BusConfig(name: "Voice", parent: Some("Master"), volume_db: 0.0, muted: false, solo: false, pause_with_game: true, effects: []),
+    ],
+)

@@ -8,9 +8,16 @@ OxideEngine (`docs/live.md`).
 - `src/main.rs` builds the stage as plain data (spheres, a spectrum of
   bars, a point light and a spot light, sparks, height fog) and starts the
   music on the game's music player.
-- `Content/live/club.ox` is the Tarsia patch that moves it: bands and hits
-  of the music, the musical clock and a learnt knob are bound to scale,
-  emissive colour, light intensity and colour, particles and fog density.
+- `Content/live/club.ox` holds the Tarsia patches that move it: `Club`
+  (`@persistent`) binds bands and hits of the music, the musical clock and
+  a learnt knob to scale, emissive colour, light intensity and colour,
+  particles and fog density; `Spectrum` drives the 32 bars; `Filter` closes
+  the low-pass of the Music bus with a learnt knob named "Filter"
+  (`Bus("Music").low_pass.cutoff_hz`). Double-click it in the Content
+  Browser to open it as a graph (Ctrl+Shift+G for the text): during Play the
+  nodes show their values and the wires a small oscilloscope.
+- `Content/audio/main.oxmixer` is the mixer, with a low-pass on Music for
+  the `Filter` patch.
 - `Content/audio/live_demo_track.wav` is a synthesised test track (120 BPM,
   eight bars that loop), free to redistribute. Regenerate it with
   `cargo run -p oxide_audio --example gen_live_track`.
@@ -20,7 +27,11 @@ The stage is saved as the start level `Content/levels/club.scn.ron` (what
 trying a runtime level change: during Play,
 `oxide editor level.open path=levels/club_2.scn.ron at=next_bar` swaps the
 level on the next bar while the music, the clock and the `@persistent`
-patch go on (the binds to the missing `Orbit` stay still).
+patch go on (the binds to the missing `Orbit` stay still). Each level can
+choose its level patches in the Live panel (the level icon next to each
+patch, saved with the level), or with
+`oxide editor live.level_patches patches='["Filter"]'`; with none chosen all
+of them run.
 
 ## Run it
 
