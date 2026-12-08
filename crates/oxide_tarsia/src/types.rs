@@ -323,11 +323,11 @@ impl WorldSchema {
                 name: "lfo".into(),
                 params: vec![
                     FnParamSchema { name: "shape".into(), ty: Type::Unknown },
-                    FnParamSchema { name: "period".into(), ty: Type::Duration },
+                    FnParamSchema { name: "period".into(), ty: Type::Unknown },
                 ],
                 ret: Type::Float,
                 is_task: false,
-                doc: Some("Oscillatore periodico (`sine`, `triangle`, `saw`, `square`, `random`).".into()),
+                doc: Some("Periodic oscillator 0..1 (`sine`, `triangle`, `saw`, `square`, `random`); `period` in beats of the clock, or a duration (`2s`).".into()),
                 rust_source: None,
             },
             FnSchema {
@@ -461,64 +461,86 @@ impl WorldSchema {
             s.functions.insert(f.name.clone(), f);
         }
 
-        // Namespace Live (docs/live.md) e cvar
+        // Live namespaces (docs/live.md): inputs for signals and states,
+        // music and level change (not allowed in signals: side effects).
+        let live = |name: &str, params: &[(&str, Type)], ret: Type, doc: &str| FnSchema {
+            name: name.into(),
+            params: params.iter().map(|(n, t)| FnParamSchema { name: (*n).into(), ty: t.clone() }).collect(),
+            ret,
+            is_task: false,
+            doc: Some(doc.into()),
+            rust_source: None,
+        };
+        let band = Type::Named("AudioBand".into());
+        let quantize = Type::Named("Quantize".into());
         s.namespaces.insert(
             "audio".into(),
-            vec![FnSchema {
-                name: "bus".into(),
-                params: vec![FnParamSchema { name: "name".into(), ty: Type::String }],
-                ret: Type::Float,
-                is_task: false,
-                doc: Some("Legge l'analizzatore audio di un bus del mixer.".into()),
-                rust_source: None,
-            }],
+            vec![
+                live("bus", &[("name", Type::String)], Type::Float, "A mixer bus for the analysis: `audio.bus(\"Music\").band(Low)`; alone it is the RMS level 0..1."),
+                live("level", &[("bus", Type::String)], Type::Float, "RMS level of a bus, 0..1."),
+                live("peak", &[("bus", Type::String)], Type::Float, "Peak level of a bus, 0..1."),
+                live("band", &[("bus", Type::String), ("band", band.clone())], Type::Float, "Level of a band (Low 20-250 Hz, Mid 250 Hz-4 kHz, High 4-16 kHz), 0..1."),
+                live("spectrum", &[("bus", Type::String), ("index", Type::Int)], Type::Float, "One of the 16 logarithmic bands (30 Hz-16 kHz), 0..1."),
+                live("onset", &[("bus", Type::String), ("band", band.clone())], Type::Float, "1 on the frame of a hit (onset) of the bus or of a band."),
+                live("kick", &[("bus", Type::String)], Type::Float, "1 on the frame of a low-band hit."),
+                live("bpm", &[], Type::Float, "Tempo estimated from the hits (0 if unknown)."),
+            ],
         );
         s.namespaces.insert(
             "clock".into(),
             vec![
-                FnSchema {
-                    name: "beats".into(),
-                    params: vec![],
-                    ret: Type::Float,
-                    is_task: false,
-                    doc: Some("Posizione corrente del transport musicale in battiti.".into()),
-                    rust_source: None,
-                },
-                FnSchema {
-                    name: "bar".into(),
-                    params: vec![],
-                    ret: Type::Int,
-                    is_task: false,
-                    doc: Some("Numero della battuta corrente.".into()),
-                    rust_source: None,
-                },
+                live("beats", &[], Type::Float, "Position of the musical clock in beats."),
+                live("bar", &[], Type::Float, "Current bar, from 0."),
+                live("beat", &[], Type::Float, "Beat inside the bar, from 0."),
+                live("bpm", &[], Type::Float, "Tempo of the clock."),
+                live("phase", &[("division", Type::Float)], Type::Float, "0..1 inside a span of `division` beats (1 = a beat, 4 = a bar in 4/4)."),
+                live("on_beat", &[("division", Type::Float)], Type::Float, "1 on the frame a multiple of `division` beats is crossed."),
             ],
         );
         s.namespaces.insert(
             "midi".into(),
-            vec![FnSchema {
-                name: "cc".into(),
-                params: vec![
-                    FnParamSchema { name: "channel".into(), ty: Type::Int },
-                    FnParamSchema { name: "number".into(), ty: Type::Int },
-                ],
-                ret: Type::Float,
-                is_task: false,
-                doc: Some("Legge un Control Change MIDI normalizzato 0..1.".into()),
-                rust_source: None,
-            }],
+            vec![
+                live("cc", &[("channel", Type::Int), ("number", Type::Int)], Type::Float, "MIDI Control Change, 0..1 (channels from 1)."),
+                live("note", &[("channel", Type::Int), ("note", Type::Int)], Type::Float, "Velocity 0..1 while the note is held."),
+                live("bend", &[("channel", Type::Int)], Type::Float, "Pitch bend, -1..1."),
+                live("control", &[("name", Type::String)], Type::Float, "A control named with MIDI learn (`oxide editor live.learn name=...`)."),
+            ],
         );
         s.namespaces.insert(
             "osc".into(),
-            vec![FnSchema {
-                name: "get".into(),
-                params: vec![FnParamSchema { name: "address".into(), ty: Type::String }],
-                ret: Type::Float,
-                is_task: false,
-                doc: Some("Legge un valore scalare ricevuto via OSC.".into()),
-                rust_source: None,
-            }],
+            vec![
+                live("get", &[("address", Type::String), ("index", Type::Int)], Type::Float, "Argument `index` (0 by default) of the last OSC message at `address`."),
+                live("control", &[("name", Type::String)], Type::Float, "A control named with MIDI learn (MIDI or OSC)."),
+            ],
         );
+        s.namespaces.insert(
+            "music".into(),
+            vec![
+                live("play", &[("path", Type::String), ("fade", Type::Float), ("bpm", Type::Float)], Type::Void, "Plays a track of the Content on the Music bus (fade in seconds; with a tempo the clock follows it)."),
+                live("crossfade", &[("path", Type::String), ("seconds", Type::Float), ("bpm", Type::Float)], Type::Void, "Crossfades to a track."),
+                live("queue", &[("path", Type::String), ("at", quantize.clone()), ("bpm", Type::Float)], Type::Void, "Plays a track at `next_beat`, `next_bar` or the `end` of the current one."),
+                live("stop", &[("fade", Type::Float)], Type::Void, "Stops the music."),
+            ],
+        );
+        s.namespaces.insert(
+            "level".into(),
+            vec![live("open", &[("path", Type::String), ("at", quantize.clone())], Type::Void, "Opens a level (`.scn.ron`); `@persistent` patches, clock and music go on.")],
+        );
+        for f in [
+            live("noise", &[("speed", Type::Float), ("seed", Type::Float)], Type::Float, "Smooth random value 0..1, `speed` changes per second."),
+            live("ramp", &[("period", Type::Float)], Type::Float, "0..1 ramp over `period` beats (or a duration)."),
+            live("time", &[], Type::Float, "Seconds since the game started."),
+            live("on_beat", &[("division", Type::Float)], Type::Float, "1 on the frame a multiple of `division` beats is crossed."),
+            live("select", &[("index", Type::Float)], Type::Float, "The value at `index` among the following ones."),
+            live("rgb", &[("r", Type::Float), ("g", Type::Float), ("b", Type::Float)], Type::Color, "A linear RGB colour."),
+            live("hsv", &[("h", Type::Float), ("s", Type::Float), ("v", Type::Float)], Type::Color, "A colour from hue (0..1), saturation and value."),
+            live("max", &[("a", Type::Float), ("b", Type::Float)], Type::Float, "The largest value."),
+            live("min", &[("a", Type::Float), ("b", Type::Float)], Type::Float, "The smallest value."),
+            live("Entity", &[("name", Type::String)], Type::Entity(vec![]), "An entity of the level by name (Live destination)."),
+            live("Cvar", &[("name", Type::String)], Type::Named("CvarHandle".into()), "A console variable (Live destination)."),
+        ] {
+            s.functions.insert(f.name.clone(), f);
+        }
         s.namespaces.insert(
             "cvar".into(),
             vec![
@@ -588,6 +610,10 @@ impl WorldSchema {
             ("Low", Type::Named("AudioBand".into())),
             ("Mid", Type::Named("AudioBand".into())),
             ("High", Type::Named("AudioBand".into())),
+            ("now", Type::Named("Quantize".into())),
+            ("next_beat", Type::Named("Quantize".into())),
+            ("next_bar", Type::Named("Quantize".into())),
+            ("end", Type::Named("Quantize".into())),
             ("cubic_in_out", Type::Named("Ease".into())),
             ("linear", Type::Named("Ease".into())),
         ] {
