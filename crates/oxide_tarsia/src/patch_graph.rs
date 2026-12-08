@@ -1406,10 +1406,59 @@ pub fn apply(source: &str, patch: Option<&str>, edit: &GraphEdit) -> Result<Edit
         return Err(format!("the edit would break the code: {message}"));
     }
     let name = decl.name.name.clone();
-    if find_patch(&reparsed.module, Some(&name)).is_none() {
+    let Some(edited) = find_patch(&reparsed.module, Some(&name)) else {
         return Err("the edit would break the patch".into());
-    }
+    };
+    let text = order_signals(&text, edited)?;
     Ok(EditOutcome { text, node })
+}
+
+/// A signal reads only the signals declared before it (the checker and the
+/// evaluation go in order). After an edit that makes a signal read a later
+/// one (a new signal is written at the end of the patch), the signals are
+/// put back in an order that works: each one moves only if it has to, into
+/// the place of another signal, so the rest of the patch stays as it is.
+fn order_signals(source: &str, patch: &PatchDecl) -> Result<String, String> {
+    let graph = PatchGraph::build(source, patch);
+    let signals: Vec<&GraphNode> = graph.nodes.iter().filter(|node| node.kind == NodeKind::Signal).collect();
+    let index_of = |id: &str| signals.iter().position(|signal| signal.id == id);
+    // The signals each signal reads (by index).
+    let mut reads: Vec<Vec<usize>> = vec![Vec::new(); signals.len()];
+    for link in &graph.links {
+        let (Some(from), Some(reader)) = (index_of(&link.from), graph.node(&link.to)) else { continue };
+        if let Some(to) = index_of(&reader.owner)
+            && from != to
+            && !reads[to].contains(&from)
+        {
+            reads[to].push(from);
+        }
+    }
+    if reads.iter().enumerate().all(|(to, from)| from.iter().all(|&from| from < to)) {
+        return Ok(source.to_owned());
+    }
+    // Stable topological order: the first signal in the file whose reads are all placed.
+    let mut order = Vec::with_capacity(signals.len());
+    let mut placed = vec![false; signals.len()];
+    while order.len() < signals.len() {
+        let Some(next) = (0..signals.len()).find(|&i| !placed[i] && reads[i].iter().all(|&from| placed[from])) else {
+            let names: Vec<&str> = (0..signals.len()).filter(|&i| !placed[i]).map(|i| signals[i].title.as_str()).collect();
+            return Err(format!("signals {} read each other", names.join(", ")));
+        };
+        placed[next] = true;
+        order.push(next);
+    }
+    let doc = Doc { source, patch, graph: graph.clone() };
+    let ranges: Vec<TextEdit> = signals.iter().map(|signal| doc.member_range(signal)).collect();
+    let edits: Vec<TextEdit> = order
+        .iter()
+        .enumerate()
+        .filter(|(slot, signal)| slot != *signal)
+        .map(|(slot, &signal)| {
+            let text = slice(source, Span::new(FileId(0), ranges[signal].start, ranges[signal].end)).to_owned();
+            TextEdit { start: ranges[slot].start, end: ranges[slot].end, text }
+        })
+        .collect();
+    Ok(apply_text_edits(source, &edits))
 }
 
 #[cfg(test)]
@@ -1532,6 +1581,13 @@ patch Club {
         // A signal into a pin: its name.
         let changed = edit(CLUB, GraphEdit::Connect { from: "s:swell".into(), to: "s:kick/value".into(), pin: "release".into() });
         assert!(changed.contains("release: swell)"));
+        // A signal reads only earlier signals: `swell` moves before `kick`.
+        assert!(changed.find("signal swell").unwrap() < changed.find("signal kick").unwrap(), "{changed}");
+        let module = parse(FileId(0), &lex(FileId(0), &changed)).module;
+        let checked = crate::checker::check_module(&module, &Default::default());
+        assert!(checked.diagnostics.iter().all(|d| !(d.code == "T0222" && d.message.contains("swell"))), "{:?}", checked.diagnostics);
+        // Signals that would read each other are refused.
+        assert!(apply(&changed, None, &GraphEdit::Connect { from: "s:kick".into(), to: "s:swell/value".into(), pin: "min".into() }).is_err());
         // Into an operand: parentheses when needed.
         let changed = edit(CLUB, GraphEdit::Connect { from: "s:knob".into(), to: "b:1/value".into(), pin: "b".into() });
         assert!(changed.contains("<- swell * knob * knob"), "{changed}");
