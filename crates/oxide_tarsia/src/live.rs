@@ -371,6 +371,8 @@ struct Compiler<'a> {
     signals: &'a HashMap<String, u32>,
     fields: &'a HashMap<String, u8>,
     dedup: HashMap<String, NodeId>,
+    /// The node each compiled expression became (for the graph's live values).
+    spans: Vec<(Span, NodeId)>,
 }
 
 /// Name of an argument (`attack:`) or its position.
@@ -460,6 +462,12 @@ impl Compiler<'_> {
     }
 
     fn expr(&mut self, expr: &Expr) -> Compiled<NodeId> {
+        let id = self.expr_inner(expr)?;
+        self.spans.push((expr.span(), id));
+        Ok(id)
+    }
+
+    fn expr_inner(&mut self, expr: &Expr) -> Compiled<NodeId> {
         match expr {
             Expr::Int(v, _) => Ok(self.constant(*v as f32)),
             Expr::Float(v, _) | Expr::Duration(v, _) | Expr::Angle(v, _) => Ok(self.constant(*v)),
@@ -892,6 +900,13 @@ fn width_of_type(ty: &crate::ast::TypeExpr) -> u8 {
 /// diagnostics (the checker reports them); a patch with problems still
 /// yields a program without the parts that failed.
 pub fn compile_patch(patch: &PatchDecl) -> (PatchProgram, Vec<Diagnostic>) {
+    let (program, diagnostics, _) = compile_patch_with_spans(patch);
+    (program, diagnostics)
+}
+
+/// [`compile_patch`], plus the program node of every compiled expression
+/// (by its span): the patch graph uses it to show live values on its nodes.
+pub fn compile_patch_with_spans(patch: &PatchDecl) -> (PatchProgram, Vec<Diagnostic>, Vec<(Span, NodeId)>) {
     let mut signals = HashMap::new();
     let mut fields = HashMap::new();
     for member in &patch.members {
@@ -906,7 +921,7 @@ pub fn compile_patch(patch: &PatchDecl) -> (PatchProgram, Vec<Diagnostic>) {
             _ => {}
         }
     }
-    let mut compiler = Compiler { nodes: Vec::new(), widths: Vec::new(), signals: &signals, fields: &fields, dedup: HashMap::new() };
+    let mut compiler = Compiler { nodes: Vec::new(), widths: Vec::new(), signals: &signals, fields: &fields, dedup: HashMap::new(), spans: Vec::new() };
     let mut program = PatchProgram {
         name: patch.name.name.clone(),
         persistent: patch.is_persistent(),
@@ -959,7 +974,7 @@ pub fn compile_patch(patch: &PatchDecl) -> (PatchProgram, Vec<Diagnostic>) {
         }
     }
     program.nodes = compiler.nodes;
-    (program, diagnostics)
+    (program, diagnostics, compiler.spans)
 }
 
 // ---- Evaluation ----------------------------------------------------------------
@@ -1024,6 +1039,13 @@ fn time_constant(dt: f32, time: f32) -> f32 {
 }
 
 impl PatchProgram {
+    /// A hash of the graph: two programs with the same shape have the same
+    /// nodes in the same order (the editor checks it before showing the
+    /// game's values on its own compilation).
+    pub fn shape(&self) -> u64 {
+        shape_of(self)
+    }
+
     pub fn new_state(&self) -> PatchState {
         PatchState {
             values: vec![Sig::default(); self.nodes.len()],
