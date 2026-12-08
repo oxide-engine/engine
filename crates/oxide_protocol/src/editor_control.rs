@@ -12,80 +12,9 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-/// Va incrementato a ogni modifica incompatibile dei metodi di controllo.
-///
-/// - 2: Play-In-Editor, Add, duplica/elimina/copia/incolla, selezione
-///   multipla, rinomina, cambio di genitore, componenti, filtro
-///   dell'Outliner, snap, modi di vista, statistiche, comandi e scorciatoie.
-/// - 3: editor basato sul progetto: Project Browser (`project.*`), Content
-///   Browser, impostazioni d'import, reimport e asset nella scena
-///   (`content.*`); `editor.status` riporta il progetto; nuovi pannelli
-///   `content_browser` e `import_settings`.
-/// - 4: visualizer del renderer: `viewport.view_mode` accetta anche gli id
-///   `patina.*`/`facet.*`; `viewport.view_modes` li elenca.
-/// - 5: rendering della scena: `render.state`, `render.ensure_settings`,
-///   `render.bake_probe`, `lights.list`; pannelli `render_settings` e
-///   `lights`; `entity.create` accetta `render_settings`, `fog_volume`,
-///   `reflection_probe`, `decal`.
-/// - 6: effetti di particelle: `vfx.list`, `vfx.restart`, `vfx.save`;
-///   pannello `particles`; `entity.create` accetta `particle_effect`;
-///   `content.list` accetta `kind: "shader" | "effect"`.
-/// - 7: audio: `audio.*` (stato, bus, effetti, salvataggio del mixer,
-///   emitter, clip suonate dal gioco, anteprima dell'editor); pannello
-///   `audio_mixer`; `entity.create` accetta `audio_emitter`; `content.spawn`
-///   accetta anche i suoni (diventano Audio Emitter); tipi `audio` e
-///   `audio_mixer` nel Content.
-/// - 10: UI di gioco: UI Editor dei documenti `.oxui` (`ui.*`: apertura,
-///   albero, selezione, aggiunta, rimozione, spostamento, campi, annulla,
-///   anteprima con lingua e risoluzione simulate, bozza con `ui.save` e
-///   `ui.revert`); `entity.create` accetta
-///   `ui_root`; `content.spawn` accetta i `.oxui` (diventano radici UI);
-///   tipi `ui`, `ui_theme`, `locale`, `font` nel Content.
-/// - 11: configurazione di build del gioco (`game.build_config`: Debug,
-///   Development, Release).
-/// - 12: animazione: `animation.*` (entità animate, ispezione, parametri,
-///   definizioni `.oxanim`, salvataggio, anteprima dell'editor delle
-///   animazioni); pannello `animation`; tipo `animation` nel Content.
-/// - 13: materiali a grafo: `material.*` (stato del grafo aperto, nodi,
-///   collegamenti, proprietà, impostazioni, annulla, salvataggio, istanze,
-///   creazione e assegnazione); tipi `material`, `material_instance` e
-///   `material_function` nel Content.
-/// - 14: profiler (`profiler.snapshot`, `profiler.history`,
-///   `profiler.capture` con CSV, `profiler.overlay`), Tracy (`game.tracy`),
-///   pannello `profiler`.
-/// - 15: `viewport.show` (collider, navmesh, griglia, gizmo); packaging del
-///   progetto (`project.package`, `project.package_status`).
-/// - 16: avvisi (`toast.list`, `toast.show`, `toast.dismiss`, `toast.action`);
-///   `log.read` con `log: "package"`; `content.create`, `content.duplicate`,
-///   `content.rename` e `content.delete`.
-/// - 17: `viewport.camera_speed`, `viewport.quality`.
-/// - 18: `project.update`.
-/// - 19: `project.package_cancel`, `content.reveal`.
-/// - 20: editor degli effetti di particelle (`effect.*`).
-/// - 21: terreno e vegetazione: `terrain.*`, `foliage.*`, pannello
-///   `landscape`; `entity.create` accetta `terrain`; tipo `terrain` nel Content.
-/// - 22: editor delle string table (`strings.*`); livello iniziale del gioco
-///   (`project.start_level`, `start_level` in `project.status`).
-/// - 23: `content.browse` accetta `kinds` (più tipi insieme, come Ctrl+clic
-///   sui filtri del Content Browser) e lo restituisce.
-/// - 24: console variables del gioco (`cvar.list`, `cvar.get`, `cvar.set`,
-///   `cvar.reset`).
-/// - 26: Reference Viewer (`references.show`, `references.state`).
-/// - 27: cartelle dell'Outliner (`folder.*`), `folder` in `entity.list`.
-/// - 28: `details.search`.
-/// - 29: Live module: `live.*` (state, analysis, clock and tap tempo, MIDI
-///   and OSC ports, MIDI learn and named controls, patches with their
-///   signals, bindings of an entity), `music.*` (state, play, crossfade,
-///   queue, stop), `level.open` and `level.current`; panel `live`.
-/// - 30: Live phase 2: the patch graph of a `.ox` file (`live.graph.*`: read,
-///   add, connect, disconnect, set a value, move, remove, rename, undo, redo,
-///   view), the level's choice of patches (`live.level_patches`), the live
-///   values of a patch (`live.patch.values`).
-/// - 31: Live virtual stage: `live.stage`, `live.dmx`, `live.dmx.config`,
-///   `live.dmx.inject`, `live.profiles`, `live.laser.arm`, `live.laser.stop`,
-///   `live.laser.frame`; `entity.create` accepts `fixture`, `projector`,
-///   `screen`, `laser`, `laser_zone`.
-pub const CONTROL_VERSION: u32 = 31;
+/// The control API version, checked by the CLI against the editor: the same
+/// source fingerprint as [`crate::PROTOCOL_VERSION`]. Never bumped by hand.
+pub const CONTROL_VERSION: u32 = crate::PROTOCOL_VERSION;
 
 /// Variabile d'ambiente con cui si fissa la porta del server di controllo.
 /// Senza, l'editor sceglie una porta libera.
