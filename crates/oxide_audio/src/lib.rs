@@ -14,7 +14,9 @@
 //! - [`MusicClock`]: the musical clock of the game (tempo, beats, bars, tap
 //!   tempo, MIDI clock);
 //! - [`MusicPlayer`]: game-level music on the Music bus (play, crossfade,
-//!   queue on the next beat or bar).
+//!   queue on the next beat or bar);
+//! - [`LineIn`]: the line-in or microphone (cpal) on the "Line In" bus, with
+//!   the same analysis as the other buses (settings `a.line_in.*`).
 //!
 //! Il missaggio, gli effetti e la spazializzazione girano nel thread audio di
 //! kira; la decodifica nei thread degli asset (clip brevi) o nel thread di
@@ -27,6 +29,7 @@ pub mod clip;
 pub mod clock;
 pub mod emitter;
 pub mod engine;
+pub mod line_in;
 pub mod mixer;
 pub mod music;
 #[cfg(test)]
@@ -36,12 +39,14 @@ use bevy::platform::cell::SyncCell;
 use bevy::prelude::*;
 use kira::listener::ListenerHandle;
 use kira::Tween;
+use oxide_cvar::CvarAppExt;
 use oxide_remote::EditorOnly;
 use oxide_remote::editor::EditorState;
 
 pub use analysis::{AudioAnalysis, Band};
 pub use brp::register_methods;
 pub use clock::MusicClock;
+pub use line_in::{LINE_IN_BUS, LineIn, LineInSettings};
 pub use music::MusicPlayer;
 pub use clip::{AudioClip, AudioClipLoader};
 pub use emitter::{AudioEmitter, AudioEmitterCommand, AudioListener, EmitterPlayback, Falloff, PlaySound};
@@ -97,6 +102,8 @@ impl Plugin for OxideAudioPlugin {
             .init_resource::<AudioAnalysis>()
             .init_resource::<MusicClock>()
             .init_resource::<MusicPlayer>()
+            .init_resource::<LineIn>()
+            .register_cvars::<LineInSettings>("a.line_in")
             .add_message::<AudioEmitterCommand>()
             .add_message::<PlaySound>()
             .insert_resource(AudioEngine::new(if self.silent { Manager::silent() } else { Manager::new() }))
@@ -107,6 +114,7 @@ impl Plugin for OxideAudioPlugin {
                 PostUpdate,
                 (
                     mixer::apply_mixer_file,
+                    line_in::apply_line_in,
                     sync_mixer,
                     update_listener,
                     drive_emitters,
@@ -193,6 +201,8 @@ fn sync_mixer(
     time: Res<Time<Real>>,
     virtual_time: Res<Time<Virtual>>,
     editor: Option<Res<EditorState>>,
+    line_in: Res<LineIn>,
+    line_in_settings: Res<LineInSettings>,
 ) {
     let inner = engine.inner.get();
     inner.manager.advance(time.delta_secs());
@@ -202,6 +212,8 @@ fn sync_mixer(
         // Le voci dei colpi singoli erano sulle tracce vecchie.
         inner.oneshots.clear();
     }
+    let shared = line_in.existing().filter(|_| line_in_settings.enabled);
+    inner.tracks.sync_line_in(&mut inner.manager, shared, line_in_settings.monitoring());
 }
 
 fn update_listener(

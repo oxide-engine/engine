@@ -46,13 +46,27 @@ pub struct MusicClock {
     taps: VecDeque<f64>,
     midi: MidiSync,
     last_kick: Option<f64>,
+    /// Grows at every jump of the position (stop, a new position, MIDI
+    /// Start or Song Position): who follows the clock (MIDI clock out) knows
+    /// the position did not move by itself.
+    pub jumps: u64,
 }
 
+/// MIDI clock as a receiver follows it (MIDI 1.0: Start, Continue and Stop,
+/// Song Position Pointer, 24 pulses per quarter note).
 #[derive(Debug, Clone, Default)]
 struct MidiSync {
-    pulses: u64,
+    /// Song position in pulses.
+    position: u64,
+    /// After Start or Continue, until Stop.
+    running: bool,
+    /// Start or Continue arrived: playback begins at the next pulse, which
+    /// is the current position (it does not advance it).
+    armed: bool,
     last_pulse: Option<f64>,
     intervals: VecDeque<f64>,
+    /// Pulse times of the last second.
+    recent: VecDeque<f64>,
 }
 
 impl Default for MusicClock {
@@ -69,6 +83,7 @@ impl Default for MusicClock {
             taps: VecDeque::new(),
             midi: MidiSync::default(),
             last_kick: None,
+            jumps: 0,
         }
     }
 }
@@ -143,6 +158,7 @@ impl MusicClock {
     pub fn set_beats(&mut self, beats: f64) {
         self.beats = beats.max(0.0);
         self.previous = self.beats;
+        self.jumps = self.jumps.wrapping_add(1);
     }
 
     pub fn start(&mut self) {
@@ -179,8 +195,9 @@ impl MusicClock {
             self.source = ClockSource::Internal;
             self.follow_analysis = false;
             self.playing = true;
-            let snapped = self.beats.round();
-            self.set_beats(snapped);
+            // A small correction of the phase, not a jump of the position.
+            self.beats = self.beats.round().max(0.0);
+            self.previous = self.beats;
         }
     }
 
@@ -188,41 +205,85 @@ impl MusicClock {
         self.taps.len()
     }
 
-    /// A MIDI clock pulse (24 per beat) received at `now`.
+    /// A MIDI clock pulse (24 per beat) received at `now`. Senders keep
+    /// pulsing while stopped (so the tempo is known before Start): the
+    /// tempo follows every pulse, the position only while running.
     pub fn midi_pulse(&mut self, now: f64) {
-        if let Some(last) = self.midi.last_pulse {
+        let midi = &mut self.midi;
+        if let Some(last) = midi.last_pulse {
             let interval = now - last;
             if interval > 0.0 && interval < 0.25 {
-                self.midi.intervals.push_back(interval);
-                while self.midi.intervals.len() > 48 {
-                    self.midi.intervals.pop_front();
+                midi.intervals.push_back(interval);
+                while midi.intervals.len() > 48 {
+                    midi.intervals.pop_front();
                 }
+            } else if interval >= 0.25 {
+                // A pause: the old tempo says nothing about the new one.
+                midi.intervals.clear();
             }
         }
-        self.midi.last_pulse = Some(now);
-        self.midi.pulses += 1;
-        if self.source == ClockSource::MidiClock && !self.midi.intervals.is_empty() {
+        midi.last_pulse = Some(now);
+        midi.recent.push_back(now);
+        while midi.recent.front().is_some_and(|first| now - first > 1.0) {
+            midi.recent.pop_front();
+        }
+        if midi.running {
+            if midi.armed {
+                midi.armed = false;
+            } else {
+                midi.position += 1;
+            }
+        }
+        if self.source == ClockSource::MidiClock && self.midi.intervals.len() >= 2 {
             let mean = self.midi.intervals.iter().sum::<f64>() / self.midi.intervals.len() as f64;
             self.set_bpm(60.0 / (mean * MIDI_PPQN));
         }
     }
 
-    /// MIDI Start: back to the first beat, following the MIDI clock.
+    /// MIDI Start: from the first beat, following the MIDI clock.
     pub fn midi_start(&mut self) {
-        self.midi.pulses = 0;
-        self.midi.last_pulse = None;
+        self.midi.position = 0;
+        self.midi.running = true;
+        self.midi.armed = true;
         self.source = ClockSource::MidiClock;
         self.playing = true;
         self.set_beats(0.0);
     }
 
+    /// MIDI Continue: from the current song position.
     pub fn midi_continue(&mut self) {
+        self.midi.running = true;
+        self.midi.armed = true;
         self.source = ClockSource::MidiClock;
         self.playing = true;
+        self.set_beats(self.midi.position as f64 / MIDI_PPQN);
     }
 
+    /// MIDI Stop: the position stays where it is (Continue goes on from it).
     pub fn midi_stop(&mut self) {
-        self.playing = false;
+        self.midi.running = false;
+        self.midi.armed = false;
+        if self.source == ClockSource::MidiClock {
+            self.playing = false;
+        }
+    }
+
+    /// Song Position Pointer, in sixteenth notes (6 pulses each).
+    pub fn midi_song_position(&mut self, sixteenths: u16) {
+        self.midi.position = u64::from(sixteenths) * 6;
+        if self.source == ClockSource::MidiClock {
+            self.set_beats(self.midi.position as f64 / MIDI_PPQN);
+        }
+    }
+
+    /// MIDI clock pulses received in the last second before `now`.
+    pub fn midi_pulse_rate(&self, now: f64) -> u32 {
+        self.midi.recent.iter().filter(|time| now - **time <= 1.0).count() as u32
+    }
+
+    /// The MIDI transport runs (Start or Continue without Stop).
+    pub fn midi_running(&self) -> bool {
+        self.midi.running
     }
 
     /// Advances by `dt` seconds of real time at time `now`. `music` is the
@@ -244,11 +305,14 @@ impl MusicClock {
         match self.source {
             ClockSource::MidiClock => {
                 self.effective = ClockSource::MidiClock;
-                let base = self.midi.pulses as f64 / MIDI_PPQN;
-                // Between pulses the position moves at the tempo, never past the next pulse.
+                let base = self.midi.position as f64 / MIDI_PPQN;
+                // Between pulses the position moves at the tempo, never past
+                // the next pulse; before the first pulse after Start it waits.
+                let moving = self.midi.running && !self.midi.armed;
                 let between = self
                     .midi
                     .last_pulse
+                    .filter(|_| moving)
                     .map_or(0.0, |last| ((now - last) / self.seconds_per_beat()).clamp(0.0, 1.0 / MIDI_PPQN));
                 self.beats = (base + between).max(self.beats);
             }
@@ -392,21 +456,57 @@ mod tests {
         assert!((clock.beats() - 13.0).abs() < 1e-9);
     }
 
+    fn pulses(clock: &mut MusicClock, count: usize, bpm: f64, now: &mut f64) {
+        let interval = 60.0 / (bpm * MIDI_PPQN);
+        for _ in 0..count {
+            *now += interval;
+            clock.midi_pulse(*now);
+        }
+    }
+
     #[test]
     fn midi_clock_drives_position() {
         let mut clock = MusicClock::default();
-        clock.midi_start();
-        let interval = 60.0 / (90.0 * MIDI_PPQN);
         let mut now = 0.0;
-        for _ in 0..48 {
-            now += interval;
-            clock.midi_pulse(now);
-        }
-        clock.advance(0.016, now, None, None);
+        clock.midi_start();
+        // The first pulse after Start is the first beat; 48 more are two beats.
+        pulses(&mut clock, 49, 90.0, &mut now);
+        clock.advance(0.0, now, None, None);
         assert!((clock.bpm - 90.0).abs() < 0.1, "{}", clock.bpm);
         assert!((clock.beats() - 2.0).abs() < 1e-6, "{}", clock.beats());
         clock.midi_stop();
         assert!(!clock.playing);
+    }
+
+    #[test]
+    fn midi_stop_continue_and_song_position() {
+        let mut clock = MusicClock::default();
+        let mut now = 0.0;
+        // Pulses before Start give the tempo, not a position.
+        pulses(&mut clock, 24, 120.0, &mut now);
+        clock.midi_start();
+        assert_eq!(clock.beats(), 0.0);
+        pulses(&mut clock, 25, 120.0, &mut now);
+        clock.advance(0.0, now, None, None);
+        assert!((clock.beats() - 1.0).abs() < 1e-6, "{}", clock.beats());
+        assert!((clock.bpm - 120.0).abs() < 0.1);
+        // Stop: pulses go on, the position does not.
+        clock.midi_stop();
+        pulses(&mut clock, 48, 120.0, &mut now);
+        clock.advance(0.1, now, None, None);
+        assert!((clock.beats() - 1.0).abs() < 1e-6, "stopped at {}", clock.beats());
+        // Song position: bar 3 (32 sixteenths = 8 beats), then Continue.
+        clock.midi_song_position(32);
+        assert!((clock.beats() - 8.0).abs() < 1e-9);
+        clock.midi_continue();
+        assert!(clock.playing);
+        pulses(&mut clock, 13, 120.0, &mut now);
+        clock.advance(0.0, now, None, None);
+        assert!((clock.beats() - 8.5).abs() < 1e-6, "{}", clock.beats());
+        assert!((47..=49).contains(&clock.midi_pulse_rate(now)), "{}", clock.midi_pulse_rate(now));
+        // Between pulses the position moves at the tempo, at most one pulse.
+        clock.advance(0.5, now + 0.5, None, None);
+        assert!((clock.beats() - (8.5 + 1.0 / MIDI_PPQN)).abs() < 1e-6, "{}", clock.beats());
     }
 
     #[test]
