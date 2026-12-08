@@ -142,10 +142,10 @@ pub fn flatten(entities: &[EntityRow], folders: &BTreeSet<String>, collapsed: &H
     }
     for siblings in children.values_mut() {
         siblings.sort_by(|a, b| match (a, b) {
-            (Node::Folder(a), Node::Folder(b)) => a.to_lowercase().cmp(&b.to_lowercase()),
+            (Node::Folder(a), Node::Folder(b)) => crate::folders::natural_cmp(a, b),
             (Node::Folder(_), Node::Entity(_)) => std::cmp::Ordering::Less,
             (Node::Entity(_), Node::Folder(_)) => std::cmp::Ordering::Greater,
-            (Node::Entity(a), Node::Entity(b)) => label(a).to_lowercase().cmp(&label(b).to_lowercase()).then(a.id.cmp(&b.id)),
+            (Node::Entity(a), Node::Entity(b)) => crate::folders::natural_cmp(&label(a), &label(b)).then(a.id.cmp(&b.id)),
         });
     }
 

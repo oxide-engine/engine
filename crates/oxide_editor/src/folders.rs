@@ -78,6 +78,42 @@ pub fn is_folder_row(id: u64) -> bool {
     id & (1 << 63) != 0
 }
 
+/// Orders names as Unreal's Outliner does: case-insensitive, with runs of
+/// digits compared as numbers, so "Band 2" comes before "Band 10".
+pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let (mut a, mut b) = (a.chars().peekable(), b.chars().peekable());
+    loop {
+        match (a.peek().copied(), b.peek().copied()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(x), Some(y)) if x.is_ascii_digit() && y.is_ascii_digit() => {
+                let number = |chars: &mut std::iter::Peekable<std::str::Chars>| {
+                    let mut digits = String::new();
+                    while let Some(c) = chars.next_if(char::is_ascii_digit) {
+                        digits.push(c);
+                    }
+                    digits.trim_start_matches('0').to_owned()
+                };
+                let (x, y) = (number(&mut a), number(&mut b));
+                let order = x.len().cmp(&y.len()).then_with(|| x.cmp(&y));
+                if order != Ordering::Equal {
+                    return order;
+                }
+            }
+            (Some(x), Some(y)) => {
+                let order = x.to_lowercase().cmp(y.to_lowercase());
+                if order != Ordering::Equal {
+                    return order;
+                }
+                a.next();
+                b.next();
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -110,5 +146,12 @@ mod tests {
         assert_eq!(unique_child(&existing, Some("Props"), NEW_FOLDER), "Props/New Folder 2");
         assert_eq!(unique_child(&existing, Some("Lights"), NEW_FOLDER), "Lights/New Folder");
         assert!(is_folder_row(row_id("A")) && !is_folder_row(4294966238));
+    }
+
+    #[test]
+    fn names_sort_with_numbers_as_numbers() {
+        let mut names = vec!["Band 10", "band 2", "Band 1", "Band 02a", "Light", "Band"];
+        names.sort_by(|a, b| natural_cmp(a, b));
+        assert_eq!(names, ["Band", "Band 1", "band 2", "Band 02a", "Band 10", "Light"]);
     }
 }
