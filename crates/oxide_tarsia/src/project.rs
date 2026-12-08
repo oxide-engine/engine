@@ -170,6 +170,7 @@ impl TarsiaProject {
     pub fn check_and_compile(&self, schema: &WorldSchema) -> ProjectBuild {
         let mut all_diagnostics = Vec::new();
         let mut units = Vec::new();
+        let mut patches = Vec::new();
         let mut modules = Vec::new();
 
         for f in &self.files {
@@ -187,6 +188,7 @@ impl TarsiaProject {
         if !has_errors {
             let bc = BytecodeModule::compile_project(&modules);
             units = bc.units;
+            patches = bc.patches;
         }
 
         ProjectBuild {
@@ -194,6 +196,7 @@ impl TarsiaProject {
             bytecode: BytecodeModule {
                 version: crate::bytecode::OXBC_VERSION,
                 units,
+                patches,
             },
         }
     }
