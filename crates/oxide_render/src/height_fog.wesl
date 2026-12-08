@@ -43,6 +43,33 @@ struct HeightFog {
 @group(1) @binding(1) var depth_texture: texture_depth_multisampled_2d;
 @else
 @group(1) @binding(1) var depth_texture: texture_depth_2d;
+// The cloud shadow map (how much sun the clouds let through, see
+// `clouds.wesl::shadow_map`) or a white texture without clouds.
+@group(1) @binding(2) var cloud_shadow: texture_2d<f32>;
+@group(1) @binding(3) var cloud_sampler: sampler;
+
+/// As in `clouds.wesl`.
+const CLOUD_SHADOW_MAP_SIZE: f32 = 512.0;
+
+/// The sun the clouds let through at `p`: the point is carried along the sun
+/// onto the y = 0 plane of the map, as for the ground shadows.
+fn cloud_transmittance(p: vec3<f32>, l: vec3<f32>) -> f32 {
+    let strength = fog.local.y;
+    let extent = fog.local.z;
+    if strength <= 0.0 || l.y <= 0.01 {
+        return 1.0;
+    }
+    let texel = extent / CLOUD_SHADOW_MAP_SIZE;
+    let center = floor(view.world_position.xz / texel) * texel;
+    let q = p.xz - l.xz * (p.y / l.y);
+    let uv = (q - center) / extent + 0.5;
+    let edge = min(min(uv.x, uv.y), min(1.0 - uv.x, 1.0 - uv.y));
+    if edge <= 0.0 {
+        return 1.0;
+    }
+    let transmittance = textureSampleLevel(cloud_shadow, cloud_sampler, uv, 0.0).r;
+    return mix(1.0, mix(1.0, transmittance, strength), smoothstep(0.0, 0.1, edge));
+}
 
 const FRAC_1_4_PI: f32 = 0.07957747154594767;
 const FRAC_1_PI: f32 = 0.3183098861837907;
@@ -232,7 +259,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
             incoming += local_lights(mid, view_z, frag.xy, direction);
         }
         if has_sun {
-            let sun = sun_visibility(mid, view_z) * exp(-sun_optical_depth(mid.y, sun_direction.y));
+            let sun = sun_visibility(mid, view_z) * exp(-sun_optical_depth(mid.y, sun_direction.y)) * cloud_transmittance(mid, sun_direction);
             incoming += sun_color * phase * sun;
         }
         let absorbed = 1.0 - exp(-tau);

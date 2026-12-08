@@ -124,6 +124,7 @@ pub fn adjust(settings: &mut RenderSettings, quality: &ViewQuality, mode: ViewMo
         settings.vignette.enabled = false;
         settings.lens_distortion.enabled = false;
         settings.film_grain.enabled = false;
+        settings.lens_flare.enabled = false;
         settings.screen_space_reflections.enabled = false;
         settings.contact_shadows.enabled = false;
     }
