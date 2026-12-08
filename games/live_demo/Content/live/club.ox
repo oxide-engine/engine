@@ -91,3 +91,30 @@ patch Filter {
     signal amount = midi.control("Filter").smooth(50ms)
     bind Bus("Music").low_pass.cutoff_hz <- 20000.0 - amount * 19400.0
 }
+
+/// The microphone takes over when the music stops: speak, clap or play near
+/// it and the satellites light up. The line-in is on in this project
+/// (`a.line_in.enabled` in `Live Demo.oxideprj`); choose the device, the gain
+/// and the monitor in the Live panel (Line In) or with
+/// `oxide editor live.line_in.set device=...`. "Stop Music" in the Live panel
+/// silences the track during Play.
+@persistent
+patch Voice {
+    /// The music: up at once, down a second after it stops.
+    signal music = audio.bus("Music").level().follow(attack: 20ms, release: 1s)
+    /// 1 while the music is silent.
+    signal quiet = (1.0 - music * 3.0).clamp(0.0, 1.0)
+    /// The level of the line-in, while the music is silent.
+    signal voice = audio.bus("Line In").level().follow(attack: 10ms, release: 250ms) * quiet
+    /// A flash on every hit (a clap, a word).
+    signal clap = audio.bus("Line In").onset().pulse(300ms) * quiet
+
+    bind Entity("Satellite 0").material.emissive <- hsv(0.000, 0.7, 1.0) * (voice * 8.0 + clap * 12.0)
+    bind Entity("Satellite 1").material.emissive <- hsv(0.125, 0.7, 1.0) * (voice * 8.0 + clap * 12.0)
+    bind Entity("Satellite 2").material.emissive <- hsv(0.250, 0.7, 1.0) * (voice * 8.0 + clap * 12.0)
+    bind Entity("Satellite 3").material.emissive <- hsv(0.375, 0.7, 1.0) * (voice * 8.0 + clap * 12.0)
+    bind Entity("Satellite 4").material.emissive <- hsv(0.500, 0.7, 1.0) * (voice * 8.0 + clap * 12.0)
+    bind Entity("Satellite 5").material.emissive <- hsv(0.625, 0.7, 1.0) * (voice * 8.0 + clap * 12.0)
+    bind Entity("Satellite 6").material.emissive <- hsv(0.750, 0.7, 1.0) * (voice * 8.0 + clap * 12.0)
+    bind Entity("Satellite 7").material.emissive <- hsv(0.875, 0.7, 1.0) * (voice * 8.0 + clap * 12.0)
+}
