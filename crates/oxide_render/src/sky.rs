@@ -51,7 +51,12 @@ pub struct Sky {
     pub weather_transition: f32,
     /// L'esposizione segue il sole (giorno, tramonto, notte) invece di
     /// quella delle Render Settings.
+    #[reflect(default = "default_true")]
     pub auto_exposure: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for Sky {

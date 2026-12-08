@@ -29,7 +29,9 @@ use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::pbr::{MeshPipelineSystems, MeshPipelineViewLayoutKey, MeshPipelineViewLayouts, MeshViewBindGroup, ViewKeyCache};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use bevy::render::render_resource::binding_types::{texture_depth_2d, texture_depth_2d_multisampled, uniform_buffer_sized};
+use bevy::render::render_resource::binding_types::{sampler, texture_2d, texture_depth_2d, texture_depth_2d_multisampled, uniform_buffer_sized};
+use bevy::render::renderer::RenderDevice;
+use bevy::render::texture::FallbackImage;
 use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderContext, ViewQuery};
 use bevy::render::sync_world::RenderEntity;
@@ -73,7 +75,8 @@ pub(crate) struct GpuHeightFog {
     shape: [f32; 4],
     /// anisotropia, intensità del sole, tratti, crescita massima sotto la base.
     lighting: [f32; 4],
-    /// Intensità delle luci puntiformi e spot, il resto libero.
+    /// Point and spot light intensity; cloud shadow strength (0 = none) and
+    /// the side of the cloud shadow map in metres, filled per view; one free.
     local: [f32; 4],
 }
 
@@ -128,6 +131,7 @@ pub(crate) struct HeightFogShader {
     layouts: [BindGroupLayoutDescriptor; 2],
     shader: Handle<Shader>,
     fullscreen: FullscreenShader,
+    cloud_sampler: Sampler,
 }
 
 #[derive(Resource, Default)]
@@ -138,7 +142,14 @@ fn init_height_fog(
     mesh_view_layouts: Res<MeshPipelineViewLayouts>,
     fullscreen: Res<FullscreenShader>,
     asset_server: Res<AssetServer>,
+    device: Res<RenderDevice>,
 ) {
+    let cloud_sampler = device.create_sampler(&SamplerDescriptor {
+        label: Some("height_fog_cloud_shadow"),
+        mag_filter: FilterMode::Linear,
+        min_filter: FilterMode::Linear,
+        ..default()
+    });
     let layout = |label: &'static str, multisampled: bool| {
         BindGroupLayoutDescriptor::new(
             label,
@@ -147,6 +158,9 @@ fn init_height_fog(
                 (
                     uniform_buffer_sized(false, None),
                     if multisampled { texture_depth_2d_multisampled() } else { texture_depth_2d() },
+                    // The cloud shadow map of the view, or a white texture.
+                    texture_2d(TextureSampleType::Float { filterable: true }),
+                    sampler(SamplerBindingType::Filtering),
                 ),
             ),
         )
@@ -156,19 +170,30 @@ fn init_height_fog(
         layouts: [layout("height_fog", false), layout("height_fog_msaa", true)],
         shader: load_embedded_asset!(asset_server.as_ref(), "height_fog.wesl"),
         fullscreen: fullscreen.clone(),
+        cloud_sampler,
     });
 }
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn height_fog(
-    view: ViewQuery<(&ViewTarget, &ViewDepthStencilTexture, &ExtractedView, &MeshViewBindGroup, &Msaa, &ViewHeightFog)>,
+    view: ViewQuery<(
+        &ViewTarget,
+        &ViewDepthStencilTexture,
+        &ExtractedView,
+        &MeshViewBindGroup,
+        &Msaa,
+        &ViewHeightFog,
+        Option<&crate::clouds::ViewClouds>,
+        Option<&crate::clouds::ViewCloudShadowMap>,
+    )>,
     shader: Option<Res<HeightFogShader>>,
+    fallback: Res<FallbackImage>,
     mut pipelines: ResMut<HeightFogPipelines>,
     pipeline_cache: Res<PipelineCache>,
     view_keys: Res<ViewKeyCache>,
     mut ctx: RenderContext,
 ) {
-    let (target, depth, extracted, view_bind_group, msaa, fog) = view.into_inner();
+    let (target, depth, extracted, view_bind_group, msaa, fog, clouds, cloud_map) = view.into_inner();
     let Some(shader) = shader else { return };
     let Some(mesh_key) = view_keys.get(&extracted.retained_view_entity) else { return };
     let view_key = MeshPipelineViewLayoutKey::from(*mesh_key);
@@ -208,15 +233,26 @@ pub(crate) fn height_fog(
     let Some(pipeline) = pipeline_cache.get_render_pipeline(id) else { return };
     let Some(depth_view) = depth.attachment.depth_stencil_views().depth_only_view() else { return };
     let device = ctx.render_device().clone();
+    // The cloud shadows darken the sun in the fog too (light shafts between
+    // clouds), with the map the ground shadows use this frame.
+    let mut gpu = fog.0;
+    let shadow_map = match (clouds, cloud_map) {
+        (Some(clouds), Some(map)) => {
+            gpu.local[1] = clouds.0.shadow[1];
+            gpu.local[2] = clouds.0.shadow[0];
+            &map.0.default_view
+        }
+        _ => &fallback.d2.texture_view,
+    };
     let params = device.create_buffer_with_data(&BufferInitDescriptor {
         label: Some("height_fog_params"),
-        contents: bytemuck::bytes_of(&fog.0),
+        contents: bytemuck::bytes_of(&gpu),
         usage: BufferUsages::UNIFORM,
     });
     let bind_group = device.create_bind_group(
         "height_fog",
         &pipeline_cache.get_bind_group_layout(&shader.layouts[usize::from(multisampled)]),
-        &BindGroupEntries::sequential((params.as_entire_binding(), depth_view)),
+        &BindGroupEntries::sequential((params.as_entire_binding(), depth_view, shadow_map, &shader.cloud_sampler)),
     );
     let mut pass = ctx.command_encoder().begin_render_pass(&RenderPassDescriptor {
         label: Some("height_fog"),
