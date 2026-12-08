@@ -1,7 +1,9 @@
 # Live: visual, musica e palco
 
-Stato: **design**, nulla implementato (2026-12-06). Priorità bassa: per ora
-conta che i lavori già in coda preparino il terreno (vedi
+Stato: **design** (2026-12-06, rivisto il 2026-12-08). Del modulo esiste solo
+la sintassi delle patch in Tarsia (`patch`/`signal`/`bind`/`@node`: parser e
+controllo dei tipi, niente esecuzione); il resto non è cominciato. Priorità
+bassa: per ora conta che i lavori già in coda preparino il terreno (vedi
 [Cosa chiedere ai lavori in coda](#cosa-chiedere-ai-lavori-in-coda)).
 
 ## Che cos'è
@@ -92,13 +94,16 @@ di note, CC, pitch bend; indirizzi OSC con pattern.
 
 ### 2. Segnali (Tarsia)
 
-Una patch è codice Tarsia dichiarativo. La sintassi qui sotto è una
-**proposta da concordare** con chi progetta Tarsia ([tarsia.md](tarsia.md)):
+Una patch è codice Tarsia dichiarativo. La sintassi c'è già in Tarsia
+([tarsia.md](tarsia.md), commit `2fcb3ea`): il parser riconosce `patch`,
+`signal`, `bind` e `<-`, e un test (`multi_file_use_and_live_patch_check_cleanly`
+in `crates/oxide_tarsia/tests/tarsia_core.rs`) controlla una patch come questa:
 
 ```rust
 // Content/live/club.ox
 patch Club {
     /// Cassa: banda bassa, attacco rapido e rilascio lento.
+    @node(10, 20)
     signal kick = audio.bus("Music").band(Low).follow(attack: 5ms, release: 120ms)
     signal swell = lfo(sine, period: 4 beats).range(0.2, 1.0)
     signal knob = midi.cc(channel: 1, number: 21)
@@ -116,11 +121,25 @@ Regole:
 - `bind destinazione <- espressione` collega un segnale a un campo.
 - Le espressioni sono pure: operatori, funzioni di libreria (mappature, curve,
   filtri, smoothing, quantizzazione, generatori), nessun effetto collaterale.
-- Una patch si attiva come un componente (su un'entità o sul livello) e il
-  ricaricamento a caldo è quello di Tarsia: sotto il secondo, senza perdere
-  lo stato.
-- Lo stato dei filtri (smoothing, follower) vive piatto nella colonna ECS
-  come i task di Tarsia, quindi è salvabile e ripetibile.
+- Una patch vive **a livello di mondo**, come un `system` di Tarsia (il
+  checker la registra fra i sistemi): niente entità fittizie, si vede nelle
+  World Settings, le destinazioni si indicano per nome. Il ricaricamento a
+  caldo è quello di Tarsia: sotto il secondo, senza perdere lo stato.
+- Lo stato dei filtri (smoothing, follower) vive con quello del sistema,
+  quindi è salvabile e ripetibile come il resto di Tarsia.
+- Le funzioni della libreria si scrivono in Rust con `#[tarsia_fn]`
+  (`oxide_tarsia_macros`), come i binding di `NavAgent` e `Physics`.
+
+**Cosa c'è e cosa manca in Tarsia** (verificato il 2026-12-08):
+
+| | Stato |
+|---|---|
+| `patch`, `signal` (con tipo facoltativo), `bind destinazione <- espressione`, attributo `@node(x, y)` | parser e AST fatti |
+| Tipi: un `signal` diventa un campo della patch, leggibile dai `bind` | fatto |
+| `audio`, `midi`, `osc`, `clock`, `lfo`, `Light("...")`, `Material("...")` | **mancano nello schema**: oggi il checker non li riconosce e non dà errori (tipo sconosciuto), quindi non aiuta neanche con completamento e controlli |
+| Purezza di `signal` e `bind` (niente `wait`, `send`, `spawn`, chiamate a task) | **non controllata**: va aggiunta come errore del checker |
+| Cosa può stare in una patch | oggi qualsiasi membro (anche stati e task): la logica dentro una patch è ammessa, ma il grafo la mostra come blocco chiuso |
+| Compilazione in bytecode ed esecuzione | **mancano**: è il "runtime dei grafi Live" nei prossimi passi di Tarsia |
 
 Libreria minima di partenza:
 
@@ -146,8 +165,12 @@ chiuso, non come nodi.
 - Funziona solo sul sottoinsieme dichiarativo: se una patch contiene altro,
   quella parte appare come un nodo di codice chiuso, modificabile solo a
   testo.
-- La posizione dei nodi sta in annotazioni (`@node(x, y)`) o in un file
-  accanto, da decidere con Tarsia: il testo deve restare leggibile.
+- La posizione dei nodi sta nell'attributo `@node(x, y)`, già nel
+  linguaggio. Nodi senza posizione si dispongono da soli; spostare un nodo
+  riscrive solo il suo attributo.
+- Tarsia ha già un pannello che disegna dal vivo il grafo degli stati e il
+  comando `oxide tarsia graph` (anche `--json`): il grafo delle patch segue
+  la stessa strada, partendo dall'analisi in `crates/oxide_tarsia/src/ide.rs`.
 - Commenti e formattazione si conservano: la riscrittura tocca solo le
   espressioni cambiate (modifiche sull'AST con gli span, non ristampa del
   file intero).
@@ -168,7 +191,11 @@ lo stesso per tutto:
   `entity.set_field`);
 - parametri dei materiali a grafo e delle loro istanze;
 - campi delle particelle, per singola istanza (non per file `.oxfx`);
-- cvar ([console-variables-plan.md](console-variables-plan.md));
+- campi dei componenti scritti in Tarsia: non sono tipi Rust, stanno nel
+  `TarsiaRegistry` (colonne ECS dinamiche), già modificabili via
+  `oxide.tarsia.set_field`;
+- cvar ([console-variables.md](console-variables.md), crate `oxide_cvar`):
+  Tarsia le legge già (`cvar.get*`) e le collega ai campi con `@cvar(...)`;
 - volume, invii e parametri degli effetti dei bus audio.
 
 Le scritture dei binding non sono modifiche alla scena: non sporcano il
@@ -267,19 +294,20 @@ lasciare la porta aperta:
 
 | Lavoro | Cosa serve al Live |
 |---|---|
-| Console variables | un indirizzamento unico (percorso, tipo, range) valido per cvar, componenti e parametri dei materiali |
+| Console variables | fatte (`oxide_cvar`, collegate a Tarsia). Resta un indirizzamento unico (percorso, tipo, range) valido per cvar, componenti Rust, componenti Tarsia e parametri dei materiali |
 | Grafo dei materiali | estrarre il canvas a nodi in un componente generico; parametri modificabili dal vivo per istanza |
 | Particelle | campi guidabili per singola istanza, senza riscrivere il `.oxfx` |
 | Audio | effetto analizzatore sui bus (livello, bande, colpi) |
 | Rendering | più finestre e più camere di uscita; un target condivisibile (Spout) previsto nella pipeline |
-| Tarsia | costrutti `patch`/`signal`/`bind` e il loro sottoinsieme disegnabile; ricarica a caldo delle patch |
+| Tarsia | sintassi fatta. Restano: namespace `audio`/`midi`/`osc`/`clock` e costruttori delle destinazioni nello schema, controllo di purezza di `signal`/`bind`, compilazione ed esecuzione delle patch, scelta tick fisso o frame |
 | Control API | comandi per patch, clock e palco, così l'AI li pilota come il resto |
 
 ## Fasi
 
 1. **Segnali e binding**: analisi audio sui bus, clock interno, MIDI e OSC
-   in ingresso con MIDI learn, patch Tarsia senza grafo, valori dal vivo
-   nell'inspector. Basta per una prima demo audio-reattiva.
+   in ingresso con MIDI learn; in Tarsia schema dei namespace, purezza ed
+   esecuzione delle patch (senza grafo); valori dal vivo nell'inspector.
+   Basta per una prima demo audio-reattiva.
 2. **Grafo delle patch**: canvas generico, vista modificabile delle patch,
    oscilloscopi sui fili.
 3. **Palco virtuale**: fixture DMX con Art-Net/sACN in ingresso e in uscita,
@@ -293,10 +321,15 @@ lasciare la porta aperta:
 
 ## Da decidere
 
-- Sintassi e semantica di `patch`/`signal`/`bind` con chi progetta Tarsia,
-  e dove salvare le posizioni dei nodi.
-- Se le patch girano al tick fisso di Tarsia o a frame (i visual vogliono il
-  frame; la ripetibilità vuole il tick).
+- Se le patch girano al tick fisso di Tarsia o a frame. I visual vogliono il
+  frame (un tick più lento del frame fa scalini sulla luce); la ripetibilità
+  e il Time-Travel vogliono il tick. Proposta: valutazione a frame, con lo
+  stato dei filtri fuori dal Time-Travel, e la logica delle patch (stati,
+  `when`) al tick come il resto di Tarsia.
+- Come si scrivono le destinazioni: `Light("Stage Wash").intensity` (per
+  nome) va bene per le entità, ma servono forme stabili anche per
+  materiali, cvar e bus audio, e un riferimento che non si rompa se
+  un'entità cambia nome (GUID dietro al nome, come gli asset).
 - Licenza di Ableton Link (GPL) rispetto alla licenza futura dell'engine.
 - Template di progetto "Live" (palco di esempio, una patch, un brano di
   prova) e preset di layout dell'editor.
