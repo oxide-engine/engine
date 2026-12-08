@@ -52,6 +52,7 @@ mod settings;
 mod splash;
 mod strings;
 mod model_viewer;
+mod node_canvas;
 mod thumbnail_view;
 mod thumbnails;
 mod toasts;
