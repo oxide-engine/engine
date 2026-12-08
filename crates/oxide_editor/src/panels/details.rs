@@ -29,6 +29,7 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
 mod animator;
+mod live;
 mod script;
 
 /// Cosa rappresenta una casella di testo dell'inspector.
@@ -97,6 +98,8 @@ pub struct DetailsPanel {
     pending_search: Option<String>,
     /// Il componente disegnato ha tanti gruppi (Render Settings): partono chiusi.
     fold_top_groups: bool,
+    /// The fields of the entity driven by Live patches, with their values.
+    live: live::LiveBindings,
 }
 
 /// Da quanti gruppi in su un componente li mostra chiusi, come le categorie di Unreal.
@@ -152,6 +155,7 @@ impl DetailsPanel {
             searching: false,
             pending_search: None,
             fold_top_groups: false,
+            live: live::LiveBindings::default(),
         }
     }
 
@@ -914,6 +918,12 @@ impl Render for DetailsPanel {
                 }
                 if !pinned && query.is_empty() {
                     body = body.children(used_assets(entity, &values, &components.assets, cx));
+                }
+                if !pinned {
+                    live::LiveBindings::poll(self, entity, cx);
+                    if query.is_empty() {
+                        body = body.children(self.live.section());
+                    }
                 }
                 // Ciò che calcola il motore sta in fondo, chiuso, come le
                 // proprietà avanzate di Unreal.
