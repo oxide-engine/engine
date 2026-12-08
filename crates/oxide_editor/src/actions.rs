@@ -69,6 +69,12 @@ actions!(
         AddParticleEffect,
         AddTerrain,
         AddUiRoot,
+        AddFixture,
+        AddProjector,
+        AddScreen,
+        AddLaser,
+        AddLaserZone,
+        LaserStop,
         GizmoTranslate,
         GizmoRotate,
         GizmoScale,
@@ -149,10 +155,17 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("add.particle_effect", "Add Particle Effect", "Add", None, AddParticleEffect),
     command!("add.terrain", "Add Terrain", "Add", None, AddTerrain),
     command!("add.ui_root", "Add UI Root", "Add", None, AddUiRoot),
+    command!("add.fixture", "Add Fixture", "Add", None, AddFixture),
+    command!("add.projector", "Add Projector", "Add", None, AddProjector),
+    command!("add.screen", "Add Screen", "Add", None, AddScreen),
+    command!("add.laser", "Add Laser", "Add", None, AddLaser),
+    command!("add.laser_zone", "Add Laser Zone", "Add", None, AddLaserZone),
     command!("play.toggle", "Play / Pause", "Play", Some("alt-p"), TogglePlay),
     command!("play.stop", "Stop", "Play", Some("shift-escape"), Stop),
     command!("play.eject", "Eject / Possess", "Play", Some("f8"), ToggleEject),
     command!("play.release_mouse", "Release Mouse", "Play", Some("shift-f1"), ReleaseMouse),
+    // Works everywhere in the editor, in Play and out: the lasers blank at once.
+    command!("live.laser_stop", "Laser Emergency Stop", "Play", Some("f12"), LaserStop),
     command!("game.restart", "Compile", "Build", Some("ctrl-alt-f11"), RestartGame),
     command!("game.reload", "Reload Level", "Build", None, ReloadLevel),
     command!("viewport.translate", "Gizmo: Move", "Viewport", Some("w"), GizmoTranslate),
@@ -314,6 +327,7 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &ShowConsoleVariables, cx| {
         Workspace::global(cx).update(cx, |this, cx| this.show_panel(crate::panels::PanelKind::ConsoleVariables, cx))
     });
+    cx.on_action(|_: &LaserStop, cx| laser_stop(cx));
     cx.on_action(|_: &ShowLive, cx| Workspace::global(cx).update(cx, |this, cx| this.show_panel(crate::panels::PanelKind::Live, cx)));
     cx.on_action(|_: &ShowReferenceViewer, cx| {
         Workspace::global(cx).update(cx, |this, cx| this.show_panel(crate::panels::PanelKind::ReferenceViewer, cx))
@@ -407,6 +421,20 @@ pub fn init(cx: &mut App) {
     cx.on_action(move |_: &ViewWireframe, cx| session(cx).update(cx, |session, cx| session.set_view_mode(ViewMode::Wireframe, cx)));
 }
 
+/// Emergency stop of the lasers: every laser of the game blanks until
+/// someone arms them again (Live panel, `live.laser.arm`).
+pub fn laser_stop(cx: &mut App) {
+    let Some(client) = Session::global(cx).read(cx).client() else { return };
+    cx.background_executor()
+        .spawn(async move {
+            if let Err(err) = client.call(oxide_protocol::stage::methods::LASER_STOP, None) {
+                eprintln!("laser emergency stop: {err:#}");
+            }
+        })
+        .detach();
+    crate::toasts::Toast::info(tr("Lasers stopped: arm them again in the Live panel")).show(cx);
+}
+
 /// Le voci Add creano l'entità davanti alla camera, figlia della selezione
 /// se c'è (come in Unreal con "Add Child").
 fn register_add(kind: EntityKind, cx: &mut App) {
@@ -433,6 +461,11 @@ fn register_add(kind: EntityKind, cx: &mut App) {
         EntityKind::Terrain => cx.on_action(move |_: &AddTerrain, cx| create(cx)),
         EntityKind::Sky => cx.on_action(move |_: &AddSky, cx| create(cx)),
         EntityKind::UiRoot => cx.on_action(move |_: &AddUiRoot, cx| create(cx)),
+        EntityKind::Fixture => cx.on_action(move |_: &AddFixture, cx| create(cx)),
+        EntityKind::Projector => cx.on_action(move |_: &AddProjector, cx| create(cx)),
+        EntityKind::Screen => cx.on_action(move |_: &AddScreen, cx| create(cx)),
+        EntityKind::Laser => cx.on_action(move |_: &AddLaser, cx| create(cx)),
+        EntityKind::LaserZone => cx.on_action(move |_: &AddLaserZone, cx| create(cx)),
     };
 }
 

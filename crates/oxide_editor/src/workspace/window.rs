@@ -196,6 +196,12 @@ impl EditorWindow {
             "add.audio_emitter",
             "add.particle_effect",
             "add.ui_root",
+            "",
+            "add.fixture",
+            "add.projector",
+            "add.screen",
+            "add.laser",
+            "add.laser_zone",
         ]
         .into_iter()
         .map(|id| if id.is_empty() { MenuEntry::Separator } else { command(id, connected && !state.playing) })
@@ -231,6 +237,8 @@ impl EditorWindow {
             *label = if state.ejected { tr("Possess") } else { tr("Eject") };
         }
         game.push(command("play.release_mouse", state.playing && !state.ejected));
+        game.push(MenuEntry::Separator);
+        game.push(command("live.laser_stop", connected));
         game.push(MenuEntry::Separator);
         game.push(command("game.restart", !state.is_building()));
         game.push(command("game.reload", !state.playing));
@@ -845,6 +853,12 @@ fn command_icon(id: &str) -> Option<&'static str> {
         "window.console_variables" => "console-variables",
         "window.reference_viewer" | "edit.references" => "references",
         "add.ui_root" => "ui",
+        "add.fixture" => "fixture",
+        "add.projector" => "projector",
+        "add.screen" => "screen",
+        "add.laser" => "laser",
+        "add.laser_zone" => "laser-zone",
+        "live.laser_stop" => "laser-stop",
         "window.command_palette" => "keyboard",
         "play.toggle" => "play",
         "play.stop" => "stop",
