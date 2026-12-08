@@ -31,7 +31,8 @@ patch go on (the binds to the missing `Orbit` stay still). Each level can
 choose its level patches in the Live panel (the level icon next to each
 patch, saved with the level), or with
 `oxide editor live.level_patches patches='["Filter"]'`; with none chosen all
-of them run.
+of them run. `club_2` chooses `Spectrum` only: after the change the
+`Filter` patch stops (and the Music low-pass opens again).
 
 ## Run it
 
