@@ -258,6 +258,45 @@ impl Render for LivePanel {
             ).tooltip(ui::tooltip(tr("Open every MIDI input of this computer"))));
         }
 
+        // Laser safety stays in the toolbar, in view whatever the panel shows,
+        // whenever the level has lasers.
+        if let Some(stage) = self.stage.as_ref().filter(|stage| !stage.lasers.is_empty()) {
+            let safety = stage.safety.clone();
+            let (badge, color) = match (safety.armed, safety.stopped) {
+                (true, _) => (tr("ARMED"), ui::ERROR),
+                (false, true) => (tr("STOPPED"), ui::WARN),
+                (false, false) => (tr("Disarmed"), ui::TEXT_DIM),
+            };
+            let armed = safety.armed;
+            let stop_tip = crate::actions::tip(&tr("Emergency stop: every laser blanks until armed again"), "live.laser_stop", cx);
+            // Why they are off (stop key, hitch, Play) shows on hover.
+            let status = div()
+                .id("live-laser-status")
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(crate::icons::icon("laser", color, 14.))
+                .child(div().text_sm().text_color(rgb(color)).child(badge))
+                .when_some(safety.reason.filter(|_| !armed), |this, reason| this.tooltip(ui::tooltip(SharedString::from(reason))));
+            toolbar = toolbar
+                .child(div().w(px(8.)))
+                .child(status)
+                .child(
+                    ui::tool_button("live-laser-arm", if armed { tr("Disarm Lasers") } else { tr("Arm Lasers") }, armed, cx.listener(move |this, _, _, cx| {
+                        this.send(stage::methods::LASER_ARM, json!({ "armed": !armed }), cx)
+                    }))
+                    .tooltip(ui::tooltip(tr("Lasers emit only when a person arms them; every game start, Play and Stop disarms them"))),
+                )
+                .child(
+                    ui::icon_button("live-laser-stop", "laser-stop", Some(tr("Emergency Stop")), false, cx.listener(|this, _, _, cx| {
+                        this.send(stage::methods::LASER_STOP, json!({}), cx)
+                    }))
+                    .bg(rgb(0x5a1d1d))
+                    .border_color(rgb(ui::ERROR))
+                    .tooltip(ui::tooltip(stop_tip)),
+                );
+        }
+
         let mut body = div().id("live-body").flex().flex_col().flex_1().min_h(px(0.)).overflow_y_scroll().pb_3();
         match (&state, connected) {
             (_, false) => body = body.child(div().p_3().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("Loading level…"))),
@@ -314,6 +353,11 @@ impl LivePanel {
                 .child(meter(clock.phase as f32, 0x4fc3f7, 80.))
                 .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(source)),
         );
+
+        // The stage comes before the long lists: who runs a show looks here.
+        if let Some(stage) = self.stage.clone() {
+            body = self.render_stage(body, stage);
+        }
 
         // Audio analysis.
         let analysis = &state.analysis;
@@ -467,10 +511,6 @@ impl LivePanel {
             }
         }
 
-        if let Some(stage) = self.stage.clone() {
-            body = self.render_stage(body, stage, cx);
-        }
-
         // Controllers.
         let controllers = &state.controllers;
         body = body.child(section(tr("Controllers")));
@@ -536,6 +576,10 @@ impl LivePanel {
                 );
             }
         }
+        // DMX last: its monitor is the tallest part of the panel.
+        if let Some(stage) = self.stage.clone() {
+            body = self.render_dmx(body, &stage, cx);
+        }
         body
     }
 }
@@ -551,50 +595,11 @@ fn swatch(color: [f32; 3], level: f32) -> gpui::Div {
 }
 
 impl LivePanel {
-    fn render_stage(&self, mut body: gpui::Stateful<gpui::Div>, stage: StageState, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    fn render_stage(&self, mut body: gpui::Stateful<gpui::Div>, stage: StageState) -> gpui::Stateful<gpui::Div> {
         let empty = stage.fixtures.is_empty() && stage.projectors.is_empty() && stage.screens.is_empty() && stage.lasers.is_empty();
         body = body.child(section(tr("Stage")));
         if empty {
             body = body.child(div().px_2().pt_1().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("No stage devices in this level: Add > Fixture, Projector, Screen or Laser.")));
-        }
-
-        // Laser safety: always visible when there are lasers.
-        if !stage.lasers.is_empty() {
-            let safety = stage.safety.clone();
-            let (badge, color) = match (safety.armed, safety.stopped) {
-                (true, _) => (tr("ARMED"), ui::ERROR),
-                (false, true) => (tr("STOPPED"), ui::WARN),
-                (false, false) => (tr("Disarmed"), ui::TEXT_DIM),
-            };
-            let armed = safety.armed;
-            let stop_tip = crate::actions::tip(&tr("Emergency stop: every laser blanks until armed again"), "live.laser_stop", cx);
-            let mut row = div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_2()
-                .px_2()
-                .pt_2()
-                .child(crate::icons::icon("laser", color, 14.))
-                .child(div().text_sm().text_color(rgb(color)).child(badge))
-                .child(
-                    ui::tool_button("live-laser-arm", if armed { tr("Disarm Lasers") } else { tr("Arm Lasers") }, armed, cx.listener(move |this, _, _, cx| {
-                        this.send(stage::methods::LASER_ARM, json!({ "armed": !armed }), cx)
-                    }))
-                    .tooltip(ui::tooltip(tr("Lasers emit only when a person arms them; every game start, Play and Stop disarms them"))),
-                )
-                .child(
-                    ui::icon_button("live-laser-stop", "laser-stop", Some(tr("Emergency Stop")), false, cx.listener(|this, _, _, cx| {
-                        this.send(stage::methods::LASER_STOP, json!({}), cx)
-                    }))
-                    .bg(rgb(0x5a1d1d))
-                    .border_color(rgb(ui::ERROR))
-                    .tooltip(ui::tooltip(stop_tip)),
-                );
-            if let Some(reason) = safety.reason.filter(|_| !armed) {
-                row = row.child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(reason));
-            }
-            body = body.child(row);
         }
 
         for laser in &stage.lasers {
@@ -683,7 +688,6 @@ impl LivePanel {
             body = body.child(row);
         }
 
-        body = self.render_dmx(body, &stage, cx);
         body
     }
 
