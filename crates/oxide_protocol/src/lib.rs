@@ -12,6 +12,7 @@ pub mod devloop;
 pub mod editing;
 pub mod editor_control;
 pub mod gameplay;
+pub mod live;
 pub mod profiler;
 pub mod shared_image;
 pub mod material;
