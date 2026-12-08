@@ -1,0 +1,11 @@
+# Packaging with `oxide package` / `oxide-package`.
+
+[product]
+name = "Live Demo"
+publisher = "OxideEngine"
+description = "Audio-reactive demo of the Live module of OxideEngine"
+copyright = "© 2026 OxideEngine"
+icon = "packaging/icon.ico"
+
+[build]
+binary = "live_demo"

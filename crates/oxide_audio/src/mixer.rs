@@ -26,6 +26,7 @@ use kira::track::{TrackBuilder, TrackHandle};
 use kira::{Decibels, Mix, Tween};
 use oxide_protocol::audio::{BusConfig, BusEffect, MixerConfig};
 
+use crate::analysis::{AnalyzerBuilder, AnalyzerTap};
 use crate::engine::{Manager, Meter, MeterBuilder};
 
 /// Il mixer del gioco: configurazione corrente e da dove viene.
@@ -144,6 +145,8 @@ pub(crate) struct BusTrack {
     pub name: String,
     pub track: TrackHandle,
     pub meter: Arc<Meter>,
+    /// Pre-fader copy of the signal for the analysis.
+    pub tap: Arc<AnalyzerTap>,
     fader: VolumeControlHandle,
     effects: Vec<EffectHandle>,
     applied: Option<BusConfig>,
@@ -232,6 +235,9 @@ impl MixerTracks {
         for bus in &config.buses {
             let mut builder = TrackBuilder::new().sub_track_capacity(512).sound_capacity(256);
             let effects = bus.effects.iter().map(|effect| add_effect(&mut builder, effect)).collect();
+            // The analysis is pre-fader: visuals keep reacting when the bus is muted.
+            let tap = Arc::new(AnalyzerTap::default());
+            builder.add_effect(AnalyzerBuilder(tap.clone()));
             let fader = builder.add_effect(VolumeControlBuilder::new(Decibels(fader_db(bus, false, 1.0))));
             let meter = Arc::new(Meter::default());
             builder.add_effect(MeterBuilder(meter.clone()));
@@ -245,6 +251,7 @@ impl MixerTracks {
                     name: bus.name.clone(),
                     track,
                     meter,
+                    tap,
                     fader,
                     effects,
                     applied: None,
@@ -260,6 +267,10 @@ impl MixerTracks {
                 }
             }
         }
+    }
+
+    pub fn taps(&self) -> Vec<(String, Arc<AnalyzerTap>)> {
+        self.buses.iter().map(|b| (b.name.clone(), b.tap.clone())).collect()
     }
 
     pub fn meters(&self) -> HashMap<String, Arc<Meter>> {
