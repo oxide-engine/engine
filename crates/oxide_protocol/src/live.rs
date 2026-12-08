@@ -53,6 +53,13 @@ pub mod methods {
     /// [`super::EntityQuery`] → [`super::EntityBindings`]: the bindings that
     /// drive an entity, with their current values (Details panel).
     pub const ENTITY: &str = "oxide.live.entity";
+    /// [`super::LevelPatchesSet`] → [`super::LevelPatchesResult`]: the level
+    /// patches that run in the open level (saved with it, on the "Live
+    /// Settings" entity, created when missing).
+    pub const LEVEL_PATCHES: &str = "oxide.live.level_patches";
+    /// [`super::PatchValuesQuery`] → [`super::PatchValues`]: the value of
+    /// every node of a running patch this frame (live values of the patch graph).
+    pub const PATCH_VALUES: &str = "oxide.live.patch.values";
 }
 
 /// Normalised levels of one mixer bus, measured before its fader.
@@ -312,6 +319,10 @@ pub struct PatchRow {
     /// `@persistent`: survives level changes.
     pub persistent: bool,
     pub enabled: bool,
+    /// Runs in the open level: `@persistent`, or chosen by the level (or the
+    /// level chooses none).
+    #[serde(default = "yes")]
+    pub in_level: bool,
     pub signals: Vec<SignalRow>,
     pub binds: Vec<BindRow>,
     pub error: Option<String>,
@@ -321,6 +332,51 @@ pub struct PatchRow {
 pub struct PatchSet {
     pub patch: String,
     pub enabled: bool,
+}
+
+/// Type path of the component that holds the level's choice of patches
+/// (`oxide_live::LevelPatches`, on the "Live Settings" entity).
+pub const LEVEL_PATCHES_COMPONENT: &str = "oxide_live::patches::LevelPatches";
+
+/// The level's choice of patches.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct LevelPatchesState {
+    /// The "Live Settings" entity that holds it.
+    pub entity: u64,
+    /// Names of the level patches that run here; empty: all of them.
+    pub patches: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct LevelPatchesSet {
+    pub patches: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct LevelPatchesResult {
+    pub entity: u64,
+    /// The entity did not exist: it was spawned now.
+    pub created: bool,
+    pub before: Vec<String>,
+    pub patches: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct PatchValuesQuery {
+    pub patch: String,
+}
+
+/// The values of the nodes of a running patch, in the order of its program.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct PatchValues {
+    pub patch: String,
+    /// Identifies the compiled program: values match the editor's compile
+    /// of the same text only when the shapes are equal.
+    pub shape: u64,
+    /// One entry per node: one number, or 3–4 for vectors and colours.
+    pub values: Vec<Vec<f32>>,
+    /// The patch runs now (enabled and in this level).
+    pub running: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -356,6 +412,9 @@ pub struct LiveState {
     /// Bindings write to the scene only while playing (or in a game outside
     /// the editor).
     pub applying: bool,
+    /// The open level's choice of patches, if it has one.
+    #[serde(default)]
+    pub level_patches: Option<LevelPatchesState>,
 }
 
 #[cfg(test)]

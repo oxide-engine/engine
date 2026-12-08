@@ -18,7 +18,14 @@
 //! - fields of the standard material of a mesh (`Entity("Ball").material.emissive`);
 //! - parameters of graph materials (`Material("Screen").param("hue")`), per entity;
 //! - fields of Tarsia components (`Entity("Guard").Hunter.sight`);
-//! - console variables (`Cvar("r.exposure")`).
+//! - console variables (`Cvar("r.exposure")`);
+//! - buses of the audio mixer (`Bus("Music").volume_db`, `.muted`, and the
+//!   parameters of the first effect of a kind: `.low_pass.cutoff_hz`,
+//!   `.high_pass.resonance`, `.reverb.mix`).
+//!
+//! Graph materials are found by file, stem or entity name, or by the asset
+//! GUID of the material (`Material("3f2a…")`); a name that resolves is
+//! remembered with the GUID of its file, so a renamed material is still found.
 //!
 //! Writes are not scene edits: they do not dirty the level and are not in
 //! undo. The first write remembers the value it replaced, and when the bind
@@ -31,6 +38,7 @@ use std::path::PathBuf;
 use bevy::asset::{ReflectAsset, UntypedAssetId};
 use bevy::prelude::*;
 use bevy::reflect::{GetPath, PartialReflect, ReflectFromReflect, ReflectPath, TypeRegistry};
+use oxide_audio::{AudioMixer, BusConfig, BusEffect};
 use oxide_cvar::CvarSource;
 use oxide_tarsia::bevy_runtime::{TarsiaRuntime, TarsiaScript};
 use oxide_tarsia::live::{Destination, Selector, Sig};
@@ -57,6 +65,8 @@ pub struct DestinationTable {
     pub content_dir: Option<PathBuf>,
     dirty: bool,
     counter: u64,
+    /// Asset GUID of material files (from their `.oxmeta`), by Content path.
+    asset_guids: HashMap<String, Option<String>>,
 }
 
 impl DestinationTable {
@@ -86,6 +96,20 @@ impl DestinationTable {
         }
     }
 
+    /// The asset GUID of a Content file, read from its `.oxmeta` sidecar.
+    pub fn asset_guid(&mut self, path: &str) -> Option<String> {
+        let key = path.replace('\\', "/").to_ascii_lowercase();
+        if let Some(guid) = self.asset_guids.get(&key) {
+            return guid.clone();
+        }
+        let guid = self.content_dir.as_ref().and_then(|dir| {
+            let source = dir.join(path.replace('\\', "/"));
+            oxide_project::meta::AssetMeta::read(&oxide_project::meta::AssetMeta::sidecar_path(&source)).ok().map(|meta| meta.guid.to_string())
+        });
+        self.asset_guids.insert(key, guid.clone());
+        guid
+    }
+
     fn new_guid(&mut self) -> String {
         self.counter += 1;
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
@@ -102,6 +126,8 @@ pub enum Target {
     GraphParameter { entity: Entity, name: String },
     Tarsia { entity: Entity, field: String, label: String },
     Cvar { name: String },
+    /// `volume_db`, `muted` or `<effect kind>.<parameter>` of a mixer bus.
+    Bus { bus: String, field: String },
 }
 
 impl Target {
@@ -110,7 +136,7 @@ impl Target {
             Self::Component { entity, .. } | Self::StandardMaterial { entity, .. } | Self::GraphParameter { entity, .. } | Self::Tarsia { entity, .. } => {
                 Some(*entity)
             }
-            Self::Cvar { .. } => None,
+            Self::Cvar { .. } | Self::Bus { .. } => None,
         }
     }
 
@@ -121,6 +147,7 @@ impl Target {
             Self::StandardMaterial { path, .. } => format!("StandardMaterial.{path}"),
             Self::GraphParameter { name, .. } => format!("GraphMaterial.{name}"),
             Self::Cvar { name } => name.clone(),
+            Self::Bus { bus, field } => format!("Bus {bus}.{field}"),
         }
     }
 
@@ -132,6 +159,7 @@ impl Target {
             Self::GraphParameter { entity, name } => format!("g:{}:{name}", entity.to_bits()),
             Self::Tarsia { entity, field, .. } => format!("t:{}:{field}", entity.to_bits()),
             Self::Cvar { name } => format!("v:{name}"),
+            Self::Bus { bus, field } => format!("b:{bus}:{field}"),
         }
     }
 }
@@ -143,6 +171,7 @@ pub enum Original {
     GraphParameter(Target, Option<Vec4>),
     Tarsia(Target, Value),
     Cvar(Target),
+    Bus(Target, f32),
 }
 
 /// Names of the entities of the world, once a frame.
@@ -219,22 +248,80 @@ pub fn resolve(
     let entities = match &destination.selector {
         Selector::Cvar(name) => return Ok(vec![Target::Cvar { name: name.clone() }]),
         Selector::Entity(name) | Selector::Light(name) | Selector::Particles(name) => entities_named(world, name, &key, index, table, assign_guid),
+        Selector::Bus(name) => {
+            let mixer = world.get_resource::<AudioMixer>().ok_or("this game has no audio mixer")?;
+            let bus = mixer
+                .config
+                .buses
+                .iter()
+                .find(|b| b.name.eq_ignore_ascii_case(name))
+                .ok_or_else(|| format!("no bus {name:?} in the mixer"))?;
+            let field = bus_field(&destination.path)?;
+            if bus_get(bus, &field).is_none() {
+                let kind = field.split('.').next().unwrap_or_default();
+                return Err(format!("the bus {:?} has no {kind} effect", bus.name));
+            }
+            return Ok(vec![Target::Bus { bus: bus.name.clone(), field }]);
+        }
         Selector::Material(name) => {
             let param = destination.path.join(".");
             let wanted = name.to_ascii_lowercase();
-            let mut out = Vec::new();
+            let by_guid = uuid_like(name).then(|| wanted.clone());
             let Some(graph) = short_name(registry, "GraphMaterial") else { return Err("graph materials are not available in this game".into()) };
+            // Every graph material of the level: entity, file, entity name matches.
+            let mut candidates: Vec<(Entity, String, bool)> = Vec::new();
             let mut query = world.query::<(Entity, EntityRef, Option<&Name>)>();
             for (entity, entity_ref, entity_name) in query.iter(world) {
                 let Some(component) = registry.get(graph).and_then(|r| r.data::<ReflectComponent>()).and_then(|c| c.reflect(entity_ref)) else { continue };
                 let material = component.reflect_path("material").ok().and_then(|m| m.try_downcast_ref::<String>()).cloned().unwrap_or_default();
+                let by_entity = entity_name.is_some_and(|n| n.as_str().eq_ignore_ascii_case(name));
+                candidates.push((entity, material, by_entity));
+            }
+            let named = |material: &str| {
                 let path = material.replace('\\', "/").to_ascii_lowercase();
                 let stem = path.rsplit('/').next().unwrap_or(&path).split('.').next().unwrap_or("").to_owned();
-                let by_entity = entity_name.is_some_and(|n| n.as_str().eq_ignore_ascii_case(name));
-                if path == wanted || stem == wanted || by_entity {
-                    out.push(Target::GraphParameter { entity, name: param.clone() });
+                path == wanted || stem == wanted
+            };
+            let mut matched: Vec<Entity> = Vec::new();
+            let mut remembered_file = None;
+            for (entity, material, by_entity) in &candidates {
+                let hit = match &by_guid {
+                    Some(guid) => table.asset_guid(material).is_some_and(|g| g.eq_ignore_ascii_case(guid)),
+                    None => *by_entity || named(material),
+                };
+                if hit {
+                    matched.push(*entity);
+                    if remembered_file.is_none() && !material.is_empty() && !*by_entity {
+                        remembered_file = Some(material.clone());
+                    }
                 }
             }
+            if by_guid.is_none() {
+                match (matched.is_empty(), remembered_file) {
+                    // Found by name: remember the GUID of its file.
+                    (false, Some(file)) => {
+                        if let Some(guid) = table.asset_guid(&file) {
+                            let value = format!("asset:{guid}");
+                            if table.guids.get(&key) != Some(&value) {
+                                table.guids.insert(key.clone(), value);
+                                table.dirty = true;
+                            }
+                        }
+                    }
+                    // Not found: the file may have been renamed.
+                    (true, _) => {
+                        if let Some(guid) = table.guids.get(&key).and_then(|v| v.strip_prefix("asset:")).map(str::to_owned) {
+                            for (entity, material, _) in &candidates {
+                                if table.asset_guid(material).is_some_and(|g| g.eq_ignore_ascii_case(&guid)) {
+                                    matched.push(*entity);
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let mut out: Vec<Target> = matched.into_iter().map(|entity| Target::GraphParameter { entity, name: param.clone() }).collect();
             out.sort_by_key(|t| t.entity().map(Entity::to_bits));
             return Ok(out);
         }
@@ -265,6 +352,95 @@ pub fn resolve(
         (true, Some(err)) => Err(err),
         _ => Ok(targets),
     }
+}
+
+/// `8-4-4-4-12` hexadecimal: an asset GUID.
+fn uuid_like(text: &str) -> bool {
+    let parts: Vec<&str> = text.split('-').collect();
+    parts.len() == 5
+        && parts.iter().zip([8, 4, 4, 4, 12]).all(|(part, len)| part.len() == len && part.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
+/// The field of a bus a destination names: `volume_db`, `muted`,
+/// `low_pass.cutoff_hz`, `reverb.mix`…
+fn bus_field(path: &[String]) -> Result<String, String> {
+    let lower: Vec<String> = path.iter().map(|p| p.to_ascii_lowercase()).collect();
+    let field = match lower.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        ["volume_db"] | ["volume"] => "volume_db".to_owned(),
+        ["muted"] | ["mute"] => "muted".to_owned(),
+        [kind, param] => {
+            let kind = match *kind {
+                "low_pass" | "lowpass" => "low_pass",
+                "high_pass" | "highpass" => "high_pass",
+                "reverb" => "reverb",
+                other => return Err(format!("`{other}` is not an effect of a bus (low_pass, high_pass, reverb)")),
+            };
+            let param = match *param {
+                "cutoff" | "cutoff_hz" => "cutoff_hz",
+                "width" | "stereo_width" => "stereo_width",
+                other => other,
+            };
+            format!("{kind}.{param}")
+        }
+        _ => return Err("a bus drives `volume_db`, `muted` or an effect parameter such as `reverb.mix`".into()),
+    };
+    Ok(field)
+}
+
+fn effect_param<'a>(effect: &'a mut BusEffect, param: &str) -> Option<&'a mut f32> {
+    let field: &mut f32 = match (effect, param) {
+        (BusEffect::LowPass { cutoff_hz, .. } | BusEffect::HighPass { cutoff_hz, .. }, "cutoff_hz") => cutoff_hz,
+        (BusEffect::LowPass { resonance, .. } | BusEffect::HighPass { resonance, .. }, "resonance") => resonance,
+        (BusEffect::LowPass { mix, .. } | BusEffect::HighPass { mix, .. } | BusEffect::Reverb { mix, .. }, "mix") => mix,
+        (BusEffect::Reverb { feedback, .. }, "feedback") => feedback,
+        (BusEffect::Reverb { damping, .. }, "damping") => damping,
+        (BusEffect::Reverb { stereo_width, .. }, "stereo_width") => stereo_width,
+        _ => return None,
+    };
+    Some(field)
+}
+
+/// The value of a field of a bus, if it has it.
+pub fn bus_get(bus: &BusConfig, field: &str) -> Option<f32> {
+    let mut copy = bus.clone();
+    bus_slot(&mut copy, field, |value| *value)
+}
+
+/// Runs `f` on the field of a bus (`muted` as 0/1).
+fn bus_slot<R>(bus: &mut BusConfig, field: &str, f: impl FnOnce(&mut f32) -> R) -> Option<R> {
+    match field {
+        "volume_db" => Some(f(&mut bus.volume_db)),
+        "muted" => {
+            let mut value = if bus.muted { 1.0 } else { 0.0 };
+            let out = f(&mut value);
+            bus.muted = value > 0.5;
+            Some(out)
+        }
+        _ => {
+            let (kind, param) = field.split_once('.')?;
+            let effect = bus.effects.iter_mut().find(|e| e.kind() == kind)?;
+            effect_param(effect, param).map(f)
+        }
+    }
+}
+
+/// Writes a field of a bus: the mixer applies it the next frame. Not an
+/// edit: the mixer file is not marked to save.
+fn bus_set(world: &mut World, bus: &str, field: &str, value: f32) -> Result<f32, String> {
+    let mut mixer = world.get_resource_mut::<AudioMixer>().ok_or("this game has no audio mixer")?;
+    let config = mixer.bypass_change_detection();
+    let bus_config = config.config.bus_mut(bus).ok_or_else(|| format!("no bus {bus:?}"))?;
+    let value = if field == "volume_db" { value.clamp(-60.0, 12.0) } else { value };
+    let mut old = 0.0;
+    bus_slot(bus_config, field, |slot| {
+        old = *slot;
+        *slot = value;
+    })
+    .ok_or_else(|| format!("no field {field} on the bus"))?;
+    if (old - value).abs() > f32::EPSILON {
+        mixer.set_changed();
+    }
+    Ok(old)
 }
 
 fn has(world: &World, entity: Entity, registry: &TypeRegistry, type_id: TypeId) -> bool {
@@ -488,6 +664,11 @@ pub fn write(world: &mut World, target: &Target, value: Sig, registry: &TypeRegi
             *current = sig_to_value(value, current);
             Ok(())
         }
+        Target::Bus { bus, field } => {
+            let old = bus_set(world, bus, field, value.x())?;
+            originals.entry(key).or_insert(Original::Bus(target.clone(), old));
+            Ok(())
+        }
         Target::Cvar { name } => {
             let text = if value.n > 1 {
                 value.components().iter().map(|v| format!("{v:.4}")).collect::<Vec<_>>().join(",")
@@ -576,6 +757,10 @@ pub fn restore(world: &mut World, original: Original, registry: &TypeRegistry) {
             let _ = oxide_cvar::reset_cvar(world, &name, CvarSource::Runtime);
         }
         Original::Cvar(..) => {}
+        Original::Bus(Target::Bus { bus, field }, value) => {
+            let _ = bus_set(world, &bus, &field, value);
+        }
+        Original::Bus(..) => {}
     }
 }
 
