@@ -5,13 +5,14 @@ use bevy::prelude::*;
 use bevy::remote::BrpResult;
 use oxide_audio::{AudioAnalysis, MusicClock, MusicPlayer};
 use oxide_protocol::live::{
-    EntityBindings, EntityQuery, LearnRequest, LevelPatchesResult, LevelPatchesSet, LevelPatchesState, LevelState, LiveState, MappingEdit,
+    ControllerState, EntityBindings, EntityQuery, LearnRequest, LevelPatchesResult, LevelPatchesSet, LevelPatchesState, LevelState, LiveState, MappingEdit,
     MidiConnect, OscListen, PatchSet, PatchValues, PatchValuesQuery, methods,
 };
 use oxide_remote::{CurrentLevel, OxideRemotePlugin, internal_error, invalid_params, parse_params};
 use serde_json::Value;
 
 use crate::LiveSettings;
+use crate::clock_out::{ClockOut, midi_output_names};
 use crate::controllers::{Controllers, Inbox, InputPorts, Source, midi_port_names};
 use crate::patches::{LevelPatches, LivePatches, level_scope};
 
@@ -40,18 +41,32 @@ fn level_state(world: &World) -> LevelState {
     LevelState { path: level.path, generation: level.generation, pending: None }
 }
 
+/// The controllers with the MIDI clock in and out.
+fn controller_state(world: &World) -> ControllerState {
+    let Some(controllers) = world.get_resource::<Controllers>() else { return ControllerState::default() };
+    let mut state = controllers.state();
+    let now = world.get_resource::<Time<Real>>().map_or(0.0, |time| time.elapsed_secs_f64());
+    state.clock_in_pulses = world.get_resource::<MusicClock>().map_or(0, |clock| clock.midi_pulse_rate(now));
+    if let Some(out) = world.get_resource::<ClockOut>() {
+        (state.clock_out, state.clock_out_error) = out.status();
+    }
+    state
+}
+
 pub fn live_state(world: &mut World) -> LiveState {
     let level_patches = level_scope(world).map(|(entity, scope)| LevelPatchesState { entity: entity.to_bits(), patches: scope.patches });
+    let line_in = oxide_audio::brp::line_in_state(world, false).unwrap_or_default();
     let patches = world.get_resource::<LivePatches>();
     LiveState {
         analysis: world.get_resource::<AudioAnalysis>().map(AudioAnalysis::state).unwrap_or_default(),
         clock: world.get_resource::<MusicClock>().map(MusicClock::state).unwrap_or_default(),
         music: world.get_resource::<MusicPlayer>().map(MusicPlayer::state).unwrap_or_default(),
         level: level_state(world),
-        controllers: world.get_resource::<Controllers>().map(Controllers::state).unwrap_or_default(),
+        controllers: controller_state(world),
         patches: patches.map(LivePatches::rows).unwrap_or_default(),
         applying: patches.is_some_and(|p| p.applying),
         level_patches,
+        line_in,
     }
 }
 
@@ -64,7 +79,10 @@ fn controllers(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
     if let Ok(ports) = midi_port_names() {
         world.resource_mut::<Controllers>().midi_ports = ports;
     }
-    to_json(world.resource::<Controllers>().state())
+    if let Ok(outputs) = midi_output_names() {
+        world.resource_mut::<Controllers>().midi_outputs = outputs;
+    }
+    to_json(controller_state(world))
 }
 
 fn midi_connect(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
