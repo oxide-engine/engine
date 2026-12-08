@@ -36,6 +36,7 @@ pub fn kinds(component: &str, path: &str, value: &str, cx: &App) -> Option<Vec<A
         (true, "ShaderMaterial", ".shader") => &[AssetKind::Shader],
         (true, "ShaderMaterial", ".base_color_texture" | ".texture")
         | (true, "Decal", ".image")
+        | (true, "Projector" | "Screen", ".image")
         | (true, "ParticleEffect", ".definition.texture") => &[AssetKind::Texture, AssetKind::HdrTexture],
         (true, "ReflectionProbe", ".cubemap") => &[AssetKind::HdrTexture],
         (true, "ParticleEffect", ".effect") => &[AssetKind::Effect],

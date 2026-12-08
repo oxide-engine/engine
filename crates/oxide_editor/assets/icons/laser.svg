@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>laser</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M22 28.998 L61.21 4.725 L62.79 7.275 L28.677 28.392 L61.653 20.541 L62.347 23.459 L26.475 32 L62.347 40.541 L61.653 43.459 L28.677 35.608 L62.79 56.725 L61.21 59.275 L22 35.002 L22 36 C22 38.209 20.209 40 18 40 L6 40 C3.791 40 2 38.209 2 36 L2 28 C2 25.791 3.791 24 6 24 L18 24 C20.209 24 22 25.791 22 28 Z" fill="#ffffff"/>
+  </g>
+</svg>

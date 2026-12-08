@@ -9,8 +9,11 @@
 //!   destination; a patch can be switched off.
 //! - Controllers: MIDI ports, OSC port, the last messages, the named
 //!   controls and MIDI learn.
+//! - Stage: laser safety (arm, emergency stop), lasers with their warnings,
+//!   fixtures, projectors and screens, the DMX ports and a DMX monitor.
 //!
-//! Reads `oxide.live.state` about fifteen times a second, only while the
+//! Reads `oxide.live.state` and `oxide.live.stage` (and `oxide.live.dmx`
+//! while the monitor is open) about fifteen times a second, only while the
 //! panel is visible. A game without the Live module still shows analysis,
 //! clock and music.
 
@@ -21,6 +24,7 @@ use crate::ui;
 use gpui::{Context, FocusHandle, Render, SharedString, Window, div, prelude::*, px, relative, rgb};
 use gpui_component::dock::BasePanel;
 use oxide_protocol::live::{self as protocol, AnalysisState, ClockSource, ClockState, LiveState, MusicState};
+use oxide_protocol::stage::{self as stage, DmxMonitor, DmxOutput, StageState};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
@@ -42,6 +46,11 @@ pub struct LivePanel {
     learn_name: u32,
     /// Why the last read failed, shown while there is nothing to show.
     error: Option<String>,
+    /// The stage, when the game has one.
+    stage: Option<StageState>,
+    /// The DMX monitor is open on this universe (and direction).
+    monitor: Option<(u16, bool)>,
+    dmx: Option<DmxMonitor>,
 }
 
 impl LivePanel {
@@ -59,6 +68,9 @@ impl LivePanel {
             flashes: Vec::new(),
             learn_name: 1,
             error: None,
+            stage: None,
+            monitor: None,
+            dmx: None,
         }
     }
 
@@ -68,6 +80,8 @@ impl LivePanel {
         if self.generation != Some(generation) {
             self.generation = Some(generation);
             self.state = None;
+            self.stage = None;
+            self.dmx = None;
             self.without_live = false;
         }
         if self.in_flight || self.last.is_some_and(|t| t.elapsed() < REFRESH) {
@@ -75,6 +89,7 @@ impl LivePanel {
         }
         let Some(client) = session.client() else { return };
         let without_live = self.without_live;
+        let monitor = self.monitor;
         self.in_flight = true;
         self.last = Some(Instant::now());
         cx.spawn(async move |this, cx| {
@@ -83,7 +98,16 @@ impl LivePanel {
                 .spawn(async move {
                     if !without_live {
                         match client.call(protocol::methods::STATE, None) {
-                            Ok(value) => return Ok((serde_json::from_value::<LiveState>(value)?, false)),
+                            Ok(value) => {
+                                let state = serde_json::from_value::<LiveState>(value)?;
+                                // The stage is optional (a game built before it).
+                                let stage = client.call(stage::methods::STATE, None).ok().and_then(|v| serde_json::from_value::<StageState>(v).ok());
+                                let dmx = match monitor {
+                                    Some((universe, _)) => client.call(stage::methods::DMX, Some(json!({ "universe": universe }))).ok().and_then(|v| serde_json::from_value::<DmxMonitor>(v).ok()),
+                                    None => None,
+                                };
+                                return Ok((state, false, stage, dmx));
+                            }
                             Err(err) if !format!("{err:#}").contains("not found") && !format!("{err:#}").contains("Method") => return Err(err),
                             Err(_) => {}
                         }
@@ -92,13 +116,15 @@ impl LivePanel {
                     let analysis: AnalysisState = serde_json::from_value(client.call(protocol::methods::ANALYSIS, None)?)?;
                     let clock: ClockState = serde_json::from_value(client.call(protocol::methods::CLOCK, None)?)?;
                     let music: MusicState = serde_json::from_value(client.call(protocol::methods::MUSIC, None)?)?;
-                    Ok::<_, anyhow::Error>((LiveState { analysis, clock, music, ..Default::default() }, true))
+                    Ok::<_, anyhow::Error>((LiveState { analysis, clock, music, ..Default::default() }, true, None, None))
                 })
                 .await;
             this.update(cx, |this, cx| {
                 this.in_flight = false;
                 match result {
-                    Ok((state, without_live)) => {
+                    Ok((state, without_live, stage, dmx)) => {
+                        this.stage = stage;
+                        this.dmx = dmx;
                         let now = Instant::now();
                         for bus in state.analysis.buses.iter().filter(|b| b.onset || b.onset_low) {
                             this.flashes.retain(|(name, _)| *name != bus.bus);
@@ -441,6 +467,10 @@ impl LivePanel {
             }
         }
 
+        if let Some(stage) = self.stage.clone() {
+            body = self.render_stage(body, stage, cx);
+        }
+
         // Controllers.
         let controllers = &state.controllers;
         body = body.child(section(tr("Controllers")));
@@ -507,5 +537,267 @@ impl LivePanel {
             }
         }
         body
+    }
+}
+
+/// A small row of text for the stage lists.
+fn stage_row() -> gpui::Div {
+    div().flex().items_center().gap_2().px_2().h(px(18.)).text_xs()
+}
+
+fn swatch(color: [f32; 3], level: f32) -> gpui::Div {
+    let to = |v: f32| ((v * level).clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0) as u32;
+    div().w(px(14.)).h(px(10.)).rounded(px(2.)).border_1().border_color(rgb(0x444444)).bg(rgb((to(color[0]) << 16) | (to(color[1]) << 8) | to(color[2])))
+}
+
+impl LivePanel {
+    fn render_stage(&self, mut body: gpui::Stateful<gpui::Div>, stage: StageState, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let empty = stage.fixtures.is_empty() && stage.projectors.is_empty() && stage.screens.is_empty() && stage.lasers.is_empty();
+        body = body.child(section(tr("Stage")));
+        if empty {
+            body = body.child(div().px_2().pt_1().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("No stage devices in this level: Add > Fixture, Projector, Screen or Laser.")));
+        }
+
+        // Laser safety: always visible when there are lasers.
+        if !stage.lasers.is_empty() {
+            let safety = stage.safety.clone();
+            let (badge, color) = match (safety.armed, safety.stopped) {
+                (true, _) => (tr("ARMED"), ui::ERROR),
+                (false, true) => (tr("STOPPED"), ui::WARN),
+                (false, false) => (tr("Disarmed"), ui::TEXT_DIM),
+            };
+            let armed = safety.armed;
+            let stop_tip = crate::actions::tip(&tr("Emergency stop: every laser blanks until armed again"), "live.laser_stop", cx);
+            let mut row = div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .px_2()
+                .pt_2()
+                .child(crate::icons::icon("laser", color, 14.))
+                .child(div().text_sm().text_color(rgb(color)).child(badge))
+                .child(
+                    ui::tool_button("live-laser-arm", if armed { tr("Disarm Lasers") } else { tr("Arm Lasers") }, armed, cx.listener(move |this, _, _, cx| {
+                        this.send(stage::methods::LASER_ARM, json!({ "armed": !armed }), cx)
+                    }))
+                    .tooltip(ui::tooltip(tr("Lasers emit only when a person arms them; every game start, Play and Stop disarms them"))),
+                )
+                .child(
+                    ui::icon_button("live-laser-stop", "laser-stop", Some(tr("Emergency Stop")), false, cx.listener(|this, _, _, cx| {
+                        this.send(stage::methods::LASER_STOP, json!({}), cx)
+                    }))
+                    .bg(rgb(0x5a1d1d))
+                    .border_color(rgb(ui::ERROR))
+                    .tooltip(ui::tooltip(stop_tip)),
+                );
+            if let Some(reason) = safety.reason.filter(|_| !armed) {
+                row = row.child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(reason));
+            }
+            body = body.child(row);
+        }
+
+        for laser in &stage.lasers {
+            let color = if laser.emitting { 0x5fe08a } else { ui::TEXT_DIM };
+            let state = if laser.emitting { tr("emitting") } else { tr("blanked") };
+            body = body.child(
+                stage_row()
+                    .pt_1()
+                    .child(crate::icons::icon("laser", color, 12.))
+                    .child(div().w(px(100.)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(laser.name.clone()))
+                    .child(div().w(px(110.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_color(rgb(ui::TEXT_DIM)).child(laser.source.clone()))
+                    .child(div().w(px(60.)).text_color(rgb(color)).child(state))
+                    .child(div().w(px(130.)).text_color(rgb(ui::TEXT_DIM)).child(trf("{points} pts · {hz} Hz", &[("points", &laser.points), ("hz", &format!("{:.0}", laser.refresh_hz))])))
+                    .child(meter(laser.power, 0x5fe08a, 50.)),
+            );
+            let mut notes: Vec<(String, u32)> = laser.warnings.iter().map(|w| (w.clone(), ui::WARN)).collect();
+            if laser.cut_by_zones > 0 {
+                notes.push((trf("{count} points cut by forbidden zones", &[("count", &laser.cut_by_zones)]), ui::TEXT_DIM));
+            }
+            if laser.limited_by_zones > 0 {
+                notes.push((trf("{count} points dimmed by power limits", &[("count", &laser.limited_by_zones)]), ui::TEXT_DIM));
+            }
+            if let Some(error) = &laser.error {
+                notes.push((error.clone(), ui::ERROR));
+            }
+            for (note, color) in notes {
+                body = body.child(div().pl(px(28.)).pr_2().text_xs().text_color(rgb(color)).child(note));
+            }
+        }
+        if !stage.zones.is_empty() {
+            let forbidden = stage.zones.iter().filter(|z| z.kind == "forbidden").count();
+            let limits = stage.zones.len() - forbidden;
+            body = body.child(stage_row().child(crate::icons::icon("laser-zone", 0xe86a5f, 12.)).child(div().text_color(rgb(ui::TEXT_DIM)).child(trf(
+                "Laser zones: {forbidden} forbidden, {limits} with a power limit",
+                &[("forbidden", &forbidden), ("limits", &limits)],
+            ))));
+        }
+
+        if !stage.fixtures.is_empty() {
+            body = body.child(
+                stage_row()
+                    .pt_2()
+                    .text_color(rgb(ui::TEXT_DIM))
+                    .child(div().w(px(12.)))
+                    .child(div().w(px(100.)).child(tr("Fixture")))
+                    .child(div().w(px(56.)).child(tr("Address")))
+                    .child(div().w(px(50.)).child(tr("From")))
+                    .child(div().w(px(50.)).child(tr("Dimmer")))
+                    .child(div().w(px(14.)))
+                    .child(div().child(tr("Pan / Tilt"))),
+            );
+            for fixture in &stage.fixtures {
+                let source = match fixture.source.as_str() {
+                    "dmx" => tr("console"),
+                    "patch" => tr("patch"),
+                    _ => tr("settings"),
+                };
+                let mut row = stage_row()
+                    .child(crate::icons::icon("fixture", 0xf0c95a, 12.))
+                    .child(div().w(px(100.)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(fixture.name.clone()))
+                    .child(div().w(px(56.)).text_color(rgb(ui::TEXT_DIM)).child(format!("{}.{:03}", fixture.universe, fixture.address)))
+                    .child(div().w(px(50.)).text_color(rgb(if fixture.source == "fixture" { ui::TEXT_DIM } else { 0x4fc3f7 })).child(source))
+                    .child(meter(fixture.dimmer, 0xf0c95a, 50.))
+                    .child(swatch(fixture.color, 1.0))
+                    .child(div().text_color(rgb(ui::TEXT_DIM)).child(format!("{:.0}° / {:.0}°", fixture.pan, fixture.tilt)));
+                if let Some(error) = &fixture.error {
+                    row = row.child(div().text_color(rgb(ui::WARN)).child(error.clone()));
+                }
+                body = body.child(row);
+            }
+        }
+        for (icon, name, source, brightness, error) in stage
+            .projectors
+            .iter()
+            .map(|p| ("projector", &p.name, &p.source, p.brightness, &p.error))
+            .chain(stage.screens.iter().map(|s| ("screen", &s.name, &s.source, s.brightness, &s.error)))
+        {
+            let mut row = stage_row()
+                .child(crate::icons::icon(icon, if icon == "projector" { 0xe8b96a } else { 0x6fc8e8 }, 12.))
+                .child(div().w(px(100.)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(name.clone()))
+                .child(div().w(px(130.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_color(rgb(ui::TEXT_DIM)).child(source.clone()))
+                .child(div().text_color(rgb(ui::TEXT_DIM)).child(format!("× {brightness:.2}")));
+            if let Some(error) = error {
+                row = row.child(div().text_color(rgb(ui::WARN)).child(error.clone()));
+            }
+            body = body.child(row);
+        }
+
+        body = self.render_dmx(body, &stage, cx);
+        body
+    }
+
+    fn render_dmx(&self, mut body: gpui::Stateful<gpui::Div>, stage: &StageState, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let ports = &stage.dmx;
+        body = body.child(section(tr("DMX")));
+        let input = |port: Option<u16>| port.map(|p| p.to_string()).unwrap_or_else(|| tr("off").to_string());
+        let receiving = if ports.receiving.is_empty() {
+            tr("nothing received").to_string()
+        } else {
+            trf("receiving universes {list}", &[("list", &ports.receiving.iter().map(u16::to_string).collect::<Vec<_>>().join(", "))])
+        };
+        body = body.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_3()
+                .px_2()
+                .pt_1()
+                .text_xs()
+                .child(crate::icons::icon("dmx", ui::TEXT_DIM, 12.))
+                .child(trf("Art-Net in: {port}", &[("port", &input(ports.artnet_port))]))
+                .child(trf("sACN in: {port}", &[("port", &input(ports.sacn_port))]))
+                .child(div().text_color(rgb(if ports.receiving.is_empty() { ui::TEXT_DIM } else { ui::OK })).child(receiving)),
+        );
+        let output = ports.output;
+        let lan = ports.lan;
+        let mut controls = div().flex().flex_wrap().items_center().gap_1().px_2().pt_1().child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("Output")));
+        for (id, label, value, tip) in [
+            ("live-dmx-off", tr("Off"), DmxOutput::Off, tr("The fixtures stay virtual")),
+            ("live-dmx-artnet", tr("Art-Net"), DmxOutput::ArtNet, tr("Send the fixtures as Art-Net (to the output address)")),
+            ("live-dmx-sacn", tr("sACN"), DmxOutput::Sacn, tr("Send the fixtures as sACN (E1.31)")),
+        ] {
+            let key = match value {
+                DmxOutput::Off => "off",
+                DmxOutput::ArtNet => "art_net",
+                DmxOutput::Sacn => "sacn",
+            };
+            controls = controls.child(
+                ui::tool_button(id, label, output == value, cx.listener(move |this, _, _, cx| this.send(stage::methods::DMX_CONFIG, json!({ "output": key }), cx))).tooltip(ui::tooltip(tip)),
+            );
+        }
+        controls = controls
+            .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(ports.output_address.clone()))
+            .child(div().w(px(8.)))
+            .child(ui::checkbox("live-dmx-lan", lan).on_click(cx.listener(move |this, _, _, cx| this.send(stage::methods::DMX_CONFIG, json!({ "lan": !lan }), cx))))
+            .child(div().id("live-dmx-lan-label").text_xs().child(tr("Listen on the network")).tooltip(ui::tooltip(tr("Receive DMX from other computers, not only from this one"))));
+        body = body.child(controls);
+        if let Some(error) = &ports.error {
+            body = body.child(div().px_2().text_xs().text_color(rgb(ui::WARN)).child(error.clone()));
+        }
+        body = body.child(div().px_2().text_xs().text_color(rgb(ui::TEXT_DIM)).child(trf(
+            "Packets: {input} in, {output} out",
+            &[("input", &ports.packets_in), ("output", &ports.packets_out)],
+        )));
+
+        // The monitor: one button per universe and direction.
+        let mut universes: Vec<(u16, bool)> = Vec::new();
+        for fixture in &stage.fixtures {
+            universes.push((fixture.universe, true));
+        }
+        for universe in &ports.receiving {
+            universes.push((*universe, false));
+        }
+        universes.sort();
+        universes.dedup();
+        let mut pick = div().flex().flex_wrap().items_center().gap_1().px_2().pt_1().child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("Monitor")));
+        for (universe, out) in universes {
+            let on = self.monitor == Some((universe, out));
+            let label = if out { trf("U{n} out", &[("n", &universe)]) } else { trf("U{n} in", &[("n", &universe)]) };
+            pick = pick.child(ui::tool_button(SharedString::from(format!("live-dmx-u{universe}-{out}")), label, on, cx.listener(move |this, _, _, cx| {
+                this.monitor = if on { None } else { Some((universe, out)) };
+                this.dmx = None;
+                this.last = None;
+                cx.notify();
+            })));
+        }
+        body = body.child(pick);
+        let Some((universe, out)) = self.monitor else { return body };
+        let direction = if out { "output" } else { "input" };
+        let Some(values) = self.dmx.as_ref().and_then(|m| m.universes.iter().find(|u| u.universe == universe && u.direction == direction)) else {
+            return body.child(div().px_2().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("No values for this universe yet")));
+        };
+        let patch: Vec<(u16, u16, String)> = self.dmx.as_ref().map(|m| m.patch.iter().filter(|p| p.0 == universe).map(|p| (p.1, p.2, p.3.clone())).collect()).unwrap_or_default();
+        let mut grid = div().flex().flex_wrap().gap(px(1.)).px_2().pt_1();
+        for (i, value) in values.channels.iter().enumerate() {
+            let channel = i as u16 + 1;
+            let owner = patch.iter().position(|(first, last, _)| channel >= *first && channel <= *last);
+            let tint = match owner {
+                Some(n) if n % 2 == 0 => 0x2a3540,
+                Some(_) => 0x3a3326,
+                None => 0x1b1b1b,
+            };
+            let level = f32::from(*value) / 255.0;
+            let mut cell = div()
+                .id(SharedString::from(format!("dmx-{channel}")))
+                .w(px(24.))
+                .h(px(22.))
+                .flex()
+                .flex_col()
+                .bg(rgb(tint))
+                .text_size(px(9.))
+                .child(div().text_color(rgb(ui::TEXT_DIM)).child(channel.to_string()))
+                .child(div().text_color(rgb(if *value > 0 { ui::TEXT } else { 0x555555 })).child(value.to_string()))
+                .child(div().h(px(2.)).w(relative(level)).bg(rgb(0x4fc3f7)));
+            if let Some(n) = owner {
+                let (first, last, name) = &patch[n];
+                cell = cell.tooltip(ui::tooltip(format!("{name}: {first}–{last}")));
+            }
+            grid = grid.child(cell);
+        }
+        body.child(grid).child(div().px_2().pt_1().text_xs().text_color(rgb(ui::TEXT_DIM)).child(trf(
+            "Universe {n} {direction} · from {source}",
+            &[("n", &universe), ("direction", &tr(if out { "out" } else { "in" })), ("source", &values.source)],
+        )))
     }
 }

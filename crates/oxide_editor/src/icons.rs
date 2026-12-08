@@ -130,6 +130,14 @@ const ICONS: &[(&str, &[u8])] = &[
     ("foliage", include_bytes!("../assets/icons/foliage.svg")),
     // Barra delle schede del dock: schede su più righe (scritta a mano).
     ("tabs-wrap", include_bytes!("../assets/icons/tabs-wrap.svg")),
+    // Live stage (icons-stage.ps1).
+    ("fixture", include_bytes!("../assets/icons/fixture.svg")),
+    ("projector", include_bytes!("../assets/icons/projector.svg")),
+    ("screen", include_bytes!("../assets/icons/screen.svg")),
+    ("laser", include_bytes!("../assets/icons/laser.svg")),
+    ("laser-zone", include_bytes!("../assets/icons/laser-zone.svg")),
+    ("laser-stop", include_bytes!("../assets/icons/laser-stop.svg")),
+    ("dmx", include_bytes!("../assets/icons/dmx.svg")),
 ];
 
 const PREFIX: &str = "icons/oxide/";
@@ -204,6 +212,12 @@ pub enum EntityIcon {
     Terrain,
     /// Radice della UI di gioco.
     UiRoot,
+    /// Stage devices of the Live module.
+    Fixture,
+    Projector,
+    Screen,
+    Laser,
+    LaserZone,
     /// Istanza di un glTF (scena importata).
     Scene,
     Mesh,
@@ -218,7 +232,7 @@ impl EntityIcon {
     /// "principali" (camera, luci, volumi, decal, mesh), poi quelli che di
     /// solito si aggiungono a un oggetto (suono, particelle): un cubo con un
     /// Audio Emitter resta un cubo, con il suono come badge accanto al nome.
-    pub const DETECTED: [EntityIcon; 17] = [
+    pub const DETECTED: [EntityIcon; 22] = [
         Self::Camera,
         Self::DirectionalLight,
         Self::PointLight,
@@ -230,6 +244,11 @@ impl EntityIcon {
         Self::Decal,
         Self::Terrain,
         Self::UiRoot,
+        Self::Fixture,
+        Self::Projector,
+        Self::Screen,
+        Self::Laser,
+        Self::LaserZone,
         Self::Animated,
         Self::Mesh,
         Self::Particles,
@@ -260,6 +279,11 @@ impl EntityIcon {
             Self::Scene => &["SceneRoot", "WorldAssetRoot", "ImportedScene", "AssetInstance"],
             Self::Terrain => &["Terrain"],
             Self::UiRoot => &["UiRoot"],
+            Self::Fixture => &["Fixture"],
+            Self::Projector => &["Projector"],
+            Self::Screen => &["Screen"],
+            Self::Laser => &["LaserProjector"],
+            Self::LaserZone => &["LaserZone"],
             Self::Mesh => &["Mesh3d", "Shape"],
             Self::Group | Self::Empty => &[],
         }
@@ -282,6 +306,11 @@ impl EntityIcon {
             Self::Animated => "animation",
             Self::Terrain => "terrain",
             Self::UiRoot => "ui",
+            Self::Fixture => "fixture",
+            Self::Projector => "projector",
+            Self::Screen => "screen",
+            Self::Laser => "laser",
+            Self::LaserZone => "laser-zone",
             Self::Scene => "scene",
             Self::Mesh => "mesh",
             Self::Group => "group",
@@ -306,6 +335,11 @@ impl EntityIcon {
             Self::Animated => 0x4fc3a1,
             Self::Terrain => 0x8fb86a,
             Self::UiRoot => 0x4fc1c9,
+            Self::Fixture => 0xf0c95a,
+            Self::Projector => 0xe8b96a,
+            Self::Screen => 0x6fc8e8,
+            Self::Laser => 0x5fe08a,
+            Self::LaserZone => 0xe86a5f,
             Self::Scene => SCENE_COLOR,
             Self::Mesh => 0x6fa8dc,
             Self::Group => 0xa89a7a,
@@ -330,6 +364,11 @@ impl EntityIcon {
             Self::Animated => "Animated Character",
             Self::Terrain => "Terrain",
             Self::UiRoot => "UI Root",
+            Self::Fixture => "Fixture",
+            Self::Projector => "Projector",
+            Self::Screen => "Screen",
+            Self::Laser => "Laser",
+            Self::LaserZone => "Laser Zone",
             Self::Scene => "Scene Instance",
             Self::Mesh => "Mesh",
             Self::Group => "Group",
