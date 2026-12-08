@@ -12,6 +12,12 @@ pub const OXBC_VERSION: u32 = 2;
 
 pub type Reg = u16;
 
+/// Names that compile to their own text, for the natives of `audio`,
+/// `music`, `level` and `lfo`.
+const LIVE_SYMBOLS: &[&str] = &[
+    "Low", "Mid", "High", "sine", "triangle", "saw", "square", "random", "now", "next_beat", "next_bar", "end",
+];
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Op {
     LoadConst { dst: Reg, idx: u32 },
@@ -103,6 +109,10 @@ pub struct CompiledFn {
 pub struct CompiledUnit {
     pub name: String,
     pub is_system: bool,
+    /// A Live `patch`: a system whose signals (fields) are written every
+    /// frame by the patch runtime; it can be disabled.
+    #[serde(default)]
+    pub is_patch: bool,
     pub fields: Vec<CompiledField>,
     pub states: Vec<CompiledState>,
     pub functions: Vec<CompiledFn>,
@@ -119,6 +129,9 @@ pub struct CompiledUnit {
 pub struct BytecodeModule {
     pub version: u32,
     pub units: Vec<CompiledUnit>,
+    /// Signals and binds of the Live patches (evaluated every frame).
+    #[serde(default)]
+    pub patches: Vec<crate::live::PatchProgram>,
 }
 
 impl BytecodeModule {
@@ -141,9 +154,16 @@ impl BytecodeModule {
         }
 
         let mut units = Vec::new();
+        let mut patches = Vec::new();
         for m in modules {
             for item in &m.items {
                 match item {
+                    Item::Patch(p) => {
+                        let mut unit = compile_unit(&p.name.name, true, &[], &p.members, &shared_fns, &shared_tasks);
+                        unit.is_patch = true;
+                        units.push(unit);
+                        patches.push(crate::live::compile_patch(p).0);
+                    }
                     Item::Component(c) => units.push(compile_unit(
                         &c.name.name,
                         false,
@@ -167,6 +187,7 @@ impl BytecodeModule {
         Self {
             version: OXBC_VERSION,
             units,
+            patches,
         }
     }
 
@@ -221,6 +242,19 @@ fn compile_unit(
     let mut handlers = HashMap::new();
 
     for m in members {
+        // The signals of a patch are fields: states and handlers read them.
+        if let Member::Signal(sig) = m {
+            compiler.self_fields.insert(sig.name.name.clone());
+            fields.push(CompiledField {
+                name: sig.name.name.clone(),
+                default: Value::Float(0.0),
+                is_private: false,
+                doc: sig.doc.clone(),
+                unit: None,
+                range: None,
+                cvar: None,
+            });
+        }
         if let Member::Field(f) = m {
             let mut def = f.default.as_ref().map(eval_const).unwrap_or(Value::None);
             if let Value::Float(v) = def {
@@ -335,6 +369,7 @@ fn compile_unit(
     CompiledUnit {
         name: name.to_string(),
         is_system,
+        is_patch: false,
         fields,
         states,
         functions: compiler.functions,
@@ -1004,8 +1039,11 @@ impl UnitCompiler {
                     self.emit(Op::GetSelfField { dst, name_idx });
                     return dst;
                 }
+                // Symbolic constants of the Live namespaces (`Low`, `next_bar`, …)
+                // reach the natives as text.
                 let dst = self.alloc_reg();
-                let idx = self.intern_const(Value::None);
+                let value = if LIVE_SYMBOLS.contains(&id.name.as_str()) { Value::String(id.name.clone()) } else { Value::None };
+                let idx = self.intern_const(value);
                 self.emit(Op::LoadConst { dst, idx });
                 dst
             }
