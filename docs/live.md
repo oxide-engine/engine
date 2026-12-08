@@ -123,7 +123,8 @@ Regole:
   filtri, smoothing, quantizzazione, generatori), nessun effetto collaterale.
 - Una patch vive **a livello di mondo**, come un `system` di Tarsia (il
   checker la registra fra i sistemi): niente entità fittizie, si vede nelle
-  World Settings, le destinazioni si indicano per nome. Il ricaricamento a
+  World Settings, le destinazioni si indicano per nome. Può essere del
+  livello o del gioco (vedi [Tra un livello e l'altro](#tra-un-livello-e-laltro)). Il ricaricamento a
   caldo è quello di Tarsia: sotto il secondo, senza perdere lo stato.
 - Lo stato dei filtri (smoothing, follower) vive con quello del sistema,
   quindi è salvabile e ripetibile come il resto di Tarsia.
@@ -319,17 +320,56 @@ lasciare la porta aperta:
 7. **Hardware vero**: DAC laser con la sicurezza completa, NDI, quando c'è
    chi li prova.
 
+## Tra un livello e l'altro
+
+Un set dal vivo cambia scena senza fermare la musica, e un gioco cambia
+livello con la colonna sonora che continua. Oggi l'engine non ha un cambio
+di livello a runtime (solo l'apertura dall'editor), e i `system` di Tarsia
+vivono in `TarsiaRuntime`, una risorsa unica del gioco, anche se
+[tarsia.md](tarsia.md) li descrive come "del livello". Va deciso adesso,
+prima che le patch girino. Proposta:
+
+- **Due portate**, come livello e partita in Unreal:
+  - **livello** (predefinita): la patch è salvata nel livello, parte quando
+    il livello si carica e si ferma quando si scarica;
+  - **gioco**: la patch è del progetto (dichiarata con un attributo, per
+    esempio `@persistent`, o elencata nelle impostazioni del progetto),
+    parte all'avvio e sopravvive ai cambi di livello.
+- **Clock, transport e analisi audio sono sempre del gioco**: se il tempo
+  ripartisse a ogni livello, la sincronizzazione al battito si romperebbe.
+- **La musica non sta su un'entità del livello.** Un `AudioEmitter` muore
+  col suo livello; per la musica serve un lettore del gioco (risorsa, non
+  entità) sul bus Music, che le patch e i livelli comandano
+  (`music.play`, `music.crossfade`, `music.queue` alla prossima battuta).
+- **Le destinazioni si risolvono di nuovo a ogni livello.** Una patch del
+  gioco che pilota `Light("Stage Wash")` trova la luce con quel nome (o
+  quel GUID) nel livello nuovo; se non c'è, quel `bind` resta fermo senza
+  errori e l'editor lo mostra spento. Così una patch è un "set" che si
+  porta da una scena all'altra.
+- **Cambio di livello quantizzato**: `level.open("club_2", at: next_bar)`,
+  con dissolvenza facoltativa delle uscite, per cambiare scena a tempo.
+- Lo stato dei filtri di una patch del gioco non si azzera al cambio di
+  livello; quello di una patch del livello sì.
+
+Il cambio di livello a runtime serve anche ai giochi: va progettato nel
+runtime (`oxide_runtime`) per tutti, non solo per il Live.
+
+## Decisioni sui segnali
+
+Prese con l'utente il 2026-12-08.
+
+- **Frame per i valori, tick per la logica.** `signal` e `bind` si valutano
+  a ogni frame (un tick più lento del frame fa scalini sulla luce), con lo
+  stato dei filtri fuori dal Time-Travel; stati, `when` e `wait` dentro una
+  patch girano al tick fisso come il resto di Tarsia.
+- **Destinazioni stabili**: si scrivono per nome ma dietro c'è un GUID,
+  come per gli asset, così non si rompono se un'entità cambia nome. Servono
+  forme stabili anche per materiali, cvar e bus audio.
+
 ## Da decidere
 
-- Se le patch girano al tick fisso di Tarsia o a frame. I visual vogliono il
-  frame (un tick più lento del frame fa scalini sulla luce); la ripetibilità
-  e il Time-Travel vogliono il tick. Proposta: valutazione a frame, con lo
-  stato dei filtri fuori dal Time-Travel, e la logica delle patch (stati,
-  `when`) al tick come il resto di Tarsia.
-- Come si scrivono le destinazioni: `Light("Stage Wash").intensity` (per
-  nome) va bene per le entità, ma servono forme stabili anche per
-  materiali, cvar e bus audio, e un riferimento che non si rompa se
-  un'entità cambia nome (GUID dietro al nome, come gli asset).
+- Come si dichiara la portata "gioco" di una patch e dove si vede
+  nell'editor.
 - Licenza di Ableton Link (GPL) rispetto alla licenza futura dell'engine.
 - Template di progetto "Live" (palco di esempio, una patch, un brano di
   prova) e preset di layout dell'editor.
