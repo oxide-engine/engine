@@ -538,6 +538,12 @@ impl WorldSchema {
             live("min", &[("a", Type::Float), ("b", Type::Float)], Type::Float, "The smallest value."),
             live("Entity", &[("name", Type::String)], Type::Entity(vec![]), "An entity of the level by name (Live destination)."),
             live("Cvar", &[("name", Type::String)], Type::Named("CvarHandle".into()), "A console variable (Live destination)."),
+            live(
+                "Bus",
+                &[("name", Type::String)],
+                Type::Named("BusHandle".into()),
+                "A bus of the audio mixer (Live destination): `volume_db`, `muted`, `low_pass.cutoff_hz`, `reverb.mix`…",
+            ),
         ] {
             s.functions.insert(f.name.clone(), f);
         }
