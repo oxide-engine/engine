@@ -179,7 +179,8 @@ fn level_patches(In(params): In<Option<Value>>, world: &mut World) -> BrpResult 
             (entity, false, scope.patches)
         }
         None => {
-            let entity = world.spawn((Name::new(LevelPatches::ENTITY_NAME), LevelPatches { patches: wanted.clone() })).id();
+            // A Transform makes it part of the level: saved with it, shown in the Outliner.
+            let entity = world.spawn((Name::new(LevelPatches::ENTITY_NAME), Transform::default(), LevelPatches { patches: wanted.clone() })).id();
             (entity, true, Vec::new())
         }
     };
@@ -196,4 +197,26 @@ fn patch_values(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         values: patch.state.values.iter().map(|v| v.components().to_vec()).collect(),
         running: patches.runs(&request.patch),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn level_patches_live_on_a_level_entity() {
+        let mut world = World::new();
+        let first: LevelPatchesResult = serde_json::from_value(level_patches(In(Some(json!({ "patches": ["Filter", " Filter", ""] }))), &mut world).unwrap()).unwrap();
+        assert!(first.created);
+        assert_eq!(first.patches, ["Filter"]);
+        let entity = Entity::try_from_bits(first.entity).unwrap();
+        // A Transform makes it part of the level (saved with it).
+        assert!(world.entity(entity).contains::<Transform>());
+        let second: LevelPatchesResult = serde_json::from_value(level_patches(In(Some(json!({ "patches": [] }))), &mut world).unwrap()).unwrap();
+        assert!(!second.created);
+        assert_eq!(second.entity, first.entity);
+        assert_eq!(second.before, ["Filter"]);
+        assert!(world.get::<LevelPatches>(entity).unwrap().patches.is_empty());
+    }
 }
