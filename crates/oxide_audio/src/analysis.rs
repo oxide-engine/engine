@@ -42,6 +42,8 @@ pub const HIGH_BAND: (f32, f32) = (4_000.0, 16_000.0);
 pub const SPECTRUM_RANGE: (f32, f32) = (30.0, 16_000.0);
 /// Minimum time between two onsets of the same band.
 const ONSET_GAP_SECS: f64 = 0.09;
+/// `since_kick` before the first kick (JSON has no infinity).
+pub const NO_KICK: f32 = 1.0e6;
 /// The bus whose kicks give the tempo, when it has signal.
 pub const DEFAULT_BPM_BUS: &str = "Music";
 
@@ -250,7 +252,7 @@ impl Default for BusAnalyzer {
             previous: vec![0.0; FFT_SIZE / 2],
             detectors: Default::default(),
             last_written: usize::MAX,
-            result: BusAnalysis { spectrum: vec![0.0; SPECTRUM_BANDS], since_kick: f32::INFINITY, ..default() },
+            result: BusAnalysis { spectrum: vec![0.0; SPECTRUM_BANDS], since_kick: NO_KICK, ..default() },
         }
     }
 }
@@ -316,7 +318,7 @@ impl BusAnalyzer {
         result.onset_low = onsets[1];
         result.onset_mid = onsets[2];
         result.onset_high = onsets[3];
-        result.since_kick = self.detectors[1].last_onset.map_or(f32::INFINITY, |last| (now - last) as f32);
+        result.since_kick = self.detectors[1].last_onset.map_or(NO_KICK, |last| ((now - last) as f32).min(NO_KICK));
         &self.result
     }
 
