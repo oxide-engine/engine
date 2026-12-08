@@ -1,0 +1,15 @@
+[project]
+name = "Live Demo"
+format = 1
+
+[content]
+dir = "Content"
+
+[import]
+
+[package]
+roots = []
+output = "Build"
+
+[game]
+start_level = "levels/club.scn.ron"
