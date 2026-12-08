@@ -8071,6 +8071,7 @@ dependencies = [
  "bevy",
  "kira",
  "mint",
+ "oxide_cvar",
  "oxide_protocol",
  "oxide_remote",
  "ron",

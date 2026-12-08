@@ -28,6 +28,7 @@ use oxide_protocol::audio::{BusConfig, BusEffect, MixerConfig};
 
 use crate::analysis::{AnalyzerBuilder, AnalyzerTap};
 use crate::engine::{Manager, Meter, MeterBuilder};
+use crate::line_in::{LINE_IN_BUS, LineInShared, LineInSound};
 
 /// Il mixer del gioco: configurazione corrente e da dove viene.
 #[derive(Resource, Debug, Clone)]
@@ -155,10 +156,25 @@ pub(crate) struct BusTrack {
     paused: bool,
 }
 
+/// The Line In bus: not part of the `.oxmixer`, a child of Master while the
+/// line-in is on. Its fader is the monitor.
+pub(crate) struct LineInTrack {
+    /// Kept alive: dropping it removes the bus.
+    _track: TrackHandle,
+    tap: Arc<AnalyzerTap>,
+    meter: Arc<Meter>,
+    fader: VolumeControlHandle,
+    monitor: bool,
+    /// The generation of the bus tracks it hangs under.
+    generation: u64,
+    shared: Arc<LineInShared>,
+}
+
 /// Le tracce di kira dei bus, nello stesso ordine della configurazione.
 #[derive(Default)]
 pub(crate) struct MixerTracks {
     pub buses: Vec<BusTrack>,
+    pub line_in: Option<LineInTrack>,
     /// Firma della forma del mixer con cui sono state costruite le tracce.
     shape: Vec<(String, Option<String>, Vec<&'static str>)>,
     /// Cresce a ogni ricostruzione: le voci delle generazioni vecchie sono morte.
@@ -170,6 +186,10 @@ fn shape_of(config: &MixerConfig) -> Vec<(String, Option<String>, Vec<&'static s
 }
 
 const TWEEN_SECS: f32 = 0.05;
+
+fn monitor_db(monitor: bool) -> f32 {
+    if monitor { 0.0 } else { Decibels::SILENCE.0 }
+}
 
 fn tween() -> Tween {
     Tween { duration: std::time::Duration::from_secs_f32(TWEEN_SECS), ..Default::default() }
@@ -270,11 +290,60 @@ impl MixerTracks {
     }
 
     pub fn taps(&self) -> Vec<(String, Arc<AnalyzerTap>)> {
-        self.buses.iter().map(|b| (b.name.clone(), b.tap.clone())).collect()
+        let mut taps: Vec<_> = self.buses.iter().map(|b| (b.name.clone(), b.tap.clone())).collect();
+        if let Some(line_in) = &self.line_in {
+            taps.push((LINE_IN_BUS.to_owned(), line_in.tap.clone()));
+        }
+        taps
     }
 
     pub fn meters(&self) -> HashMap<String, Arc<Meter>> {
-        self.buses.iter().map(|b| (b.name.clone(), b.meter.clone())).collect()
+        let mut meters: HashMap<_, _> = self.buses.iter().map(|b| (b.name.clone(), b.meter.clone())).collect();
+        if let Some(line_in) = &self.line_in {
+            meters.insert(LINE_IN_BUS.to_owned(), line_in.meter.clone());
+        }
+        meters
+    }
+
+    /// Builds, keeps or removes the Line In bus. `shared` is `None` when the
+    /// line-in is off; `monitor` opens its fader.
+    pub fn sync_line_in(&mut self, manager: &mut Manager, shared: Option<&Arc<LineInShared>>, monitor: bool) {
+        let Some(shared) = shared else {
+            self.line_in = None;
+            return;
+        };
+        let stale = self.line_in.as_ref().is_none_or(|track| track.generation != self.generation || !Arc::ptr_eq(&track.shared, shared));
+        if stale {
+            self.line_in = None;
+            let mut builder = TrackBuilder::new().sound_capacity(4);
+            let tap = Arc::new(AnalyzerTap::default());
+            builder.add_effect(AnalyzerBuilder(tap.clone()));
+            let fader = builder.add_effect(VolumeControlBuilder::new(Decibels(monitor_db(monitor))));
+            let meter = Arc::new(Meter::default());
+            builder.add_effect(MeterBuilder(meter.clone()));
+            let track = match self.index("Master") {
+                Some(master) => self.buses[master].track.add_sub_track(builder),
+                None => manager.add_sub_track(builder),
+            };
+            let mut track = match track {
+                Ok(track) => track,
+                Err(err) => {
+                    error!("Line In bus not created: {err}");
+                    return;
+                }
+            };
+            if let Err(err) = track.play(LineInSound::new(shared.clone())) {
+                error!("line-in not played: {err:?}");
+                return;
+            }
+            self.line_in = Some(LineInTrack { _track: track, tap, meter, fader, monitor, generation: self.generation, shared: shared.clone() });
+        }
+        if let Some(line_in) = &mut self.line_in
+            && line_in.monitor != monitor
+        {
+            line_in.fader.set_volume(monitor_db(monitor), tween());
+            line_in.monitor = monitor;
+        }
     }
 }
 

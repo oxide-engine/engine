@@ -430,6 +430,8 @@ pub struct AudioAnalysis {
     pub bpm_confidence: f32,
     /// The bus whose kicks give the tempo.
     pub bpm_bus: String,
+    /// The bus chosen for the tempo; empty: automatic (see [`tempo_bus_for`]).
+    pub tempo_bus: String,
     pub sample_rate: u32,
     analyzers: HashMap<String, BusAnalyzer>,
     tempo: BpmEstimator,
@@ -493,8 +495,30 @@ impl AudioAnalysis {
             bpm: self.bpm,
             bpm_confidence: self.bpm_confidence,
             bpm_bus: self.bpm_bus.clone(),
+            tempo_bus: self.tempo_bus.clone(),
             sample_rate: self.sample_rate,
         }
+    }
+}
+
+/// Below this RMS (0..1) a bus counts as silent for the tempo.
+const TEMPO_SIGNAL: f32 = 0.05;
+
+/// The bus whose hits give the tempo: the chosen one, else the Music bus
+/// while it has signal, then the line-in while it has signal, else Master.
+pub fn tempo_bus_for(analysis: &AudioAnalysis) -> String {
+    let chosen = analysis.tempo_bus.trim();
+    if !chosen.is_empty() {
+        // The name as the mixer spells it.
+        return analysis.bus(chosen).map_or_else(|| chosen.to_owned(), |bus| bus.bus.clone());
+    }
+    let loud = |name: &str| analysis.bus(name).is_some_and(|bus| bus.rms >= TEMPO_SIGNAL);
+    if loud(DEFAULT_BPM_BUS) {
+        DEFAULT_BPM_BUS.to_owned()
+    } else if loud(crate::LINE_IN_BUS) {
+        crate::LINE_IN_BUS.to_owned()
+    } else {
+        "Master".to_owned()
     }
 }
 
@@ -502,11 +526,9 @@ impl AudioAnalysis {
 pub(crate) fn update_analysis(mut engine: ResMut<AudioEngine>, mut analysis: ResMut<AudioAnalysis>, time: Res<Time<Real>>) {
     let taps = engine.inner.get().tracks.taps();
     let now = time.elapsed_secs_f64();
-    // The tempo comes from the Music bus while it has signal, else from Master.
-    let music_quiet = analysis.bus(DEFAULT_BPM_BUS).is_none_or(|bus| bus.rms < 0.05);
-    let wanted = if music_quiet { "Master" } else { DEFAULT_BPM_BUS };
+    let wanted = tempo_bus_for(&analysis);
     if analysis.bpm_bus != wanted {
-        analysis.bpm_bus = wanted.to_owned();
+        analysis.bpm_bus = wanted;
     }
     let mut scratch = std::mem::take(&mut analysis.scratch);
     scratch.resize(FFT_SIZE, 0.0);
@@ -609,6 +631,21 @@ mod tests {
         }
         assert!((analysis.bpm - 120.0).abs() < 2.0, "bpm {} ({})", analysis.bpm, analysis.bpm_confidence);
         assert!(analysis.bpm_confidence > 0.3, "confidence {}", analysis.bpm_confidence);
+    }
+
+    #[test]
+    fn tempo_bus_prefers_music_then_line_in() {
+        let mut analysis = AudioAnalysis::default();
+        let row = |bus: &str, rms: f32| BusAnalysis { bus: bus.into(), rms, ..default() };
+        analysis.buses = vec![row("Master", 0.3), row("Music", 0.0), row(crate::LINE_IN_BUS, 0.4)];
+        assert_eq!(tempo_bus_for(&analysis), crate::LINE_IN_BUS);
+        analysis.buses[1].rms = 0.6;
+        assert_eq!(tempo_bus_for(&analysis), "Music");
+        analysis.buses[1].rms = 0.0;
+        analysis.buses[2].rms = 0.0;
+        assert_eq!(tempo_bus_for(&analysis), "Master");
+        analysis.tempo_bus = "SFX".into();
+        assert_eq!(tempo_bus_for(&analysis), "SFX");
     }
 
     #[test]
