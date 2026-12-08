@@ -5,14 +5,15 @@ use bevy::prelude::*;
 use bevy::remote::BrpResult;
 use oxide_audio::{AudioAnalysis, MusicClock, MusicPlayer};
 use oxide_protocol::live::{
-    EntityBindings, EntityQuery, LearnRequest, LevelState, LiveState, MappingEdit, MidiConnect, OscListen, PatchSet, methods,
+    EntityBindings, EntityQuery, LearnRequest, LevelPatchesResult, LevelPatchesSet, LevelPatchesState, LevelState, LiveState, MappingEdit,
+    MidiConnect, OscListen, PatchSet, PatchValues, PatchValuesQuery, methods,
 };
 use oxide_remote::{CurrentLevel, OxideRemotePlugin, internal_error, invalid_params, parse_params};
 use serde_json::Value;
 
 use crate::LiveSettings;
 use crate::controllers::{Controllers, Inbox, InputPorts, Source, midi_port_names};
-use crate::patches::LivePatches;
+use crate::patches::{LevelPatches, LivePatches, level_scope};
 
 pub fn register_methods(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
     plugin
@@ -25,6 +26,8 @@ pub fn register_methods(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
         .with_method(methods::PATCHES, patches)
         .with_method(methods::PATCH_SET, patch_set)
         .with_method(methods::ENTITY, entity)
+        .with_method(methods::LEVEL_PATCHES, level_patches)
+        .with_method(methods::PATCH_VALUES, patch_values)
 }
 
 fn to_json<T: serde::Serialize>(value: T) -> BrpResult {
@@ -37,7 +40,8 @@ fn level_state(world: &World) -> LevelState {
     LevelState { path: level.path, generation: level.generation, pending: None }
 }
 
-pub fn live_state(world: &World) -> LiveState {
+pub fn live_state(world: &mut World) -> LiveState {
+    let level_patches = level_scope(world).map(|(entity, scope)| LevelPatchesState { entity: entity.to_bits(), patches: scope.patches });
     let patches = world.get_resource::<LivePatches>();
     LiveState {
         analysis: world.get_resource::<AudioAnalysis>().map(AudioAnalysis::state).unwrap_or_default(),
@@ -47,6 +51,7 @@ pub fn live_state(world: &World) -> LiveState {
         controllers: world.get_resource::<Controllers>().map(Controllers::state).unwrap_or_default(),
         patches: patches.map(LivePatches::rows).unwrap_or_default(),
         applying: patches.is_some_and(|p| p.applying),
+        level_patches,
     }
 }
 
@@ -157,4 +162,38 @@ fn entity(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let entity = Entity::try_from_bits(request.entity).ok_or_else(|| invalid_params("invalid entity"))?;
     let bindings = world.resource::<LivePatches>().bindings_of(entity);
     to_json(EntityBindings { entity: request.entity, bindings })
+}
+
+fn level_patches(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let request: LevelPatchesSet = parse_params(params)?;
+    let mut wanted: Vec<String> = Vec::new();
+    for name in request.patches {
+        let name = name.trim().to_owned();
+        if !name.is_empty() && !wanted.contains(&name) {
+            wanted.push(name);
+        }
+    }
+    let (entity, created, before) = match level_scope(world) {
+        Some((entity, scope)) => {
+            world.entity_mut(entity).insert(LevelPatches { patches: wanted.clone() });
+            (entity, false, scope.patches)
+        }
+        None => {
+            let entity = world.spawn((Name::new(LevelPatches::ENTITY_NAME), LevelPatches { patches: wanted.clone() })).id();
+            (entity, true, Vec::new())
+        }
+    };
+    to_json(LevelPatchesResult { entity: entity.to_bits(), created, before, patches: wanted })
+}
+
+fn patch_values(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let request: PatchValuesQuery = parse_params(params)?;
+    let patches = world.resource::<LivePatches>();
+    let patch = patches.running.get(&request.patch).ok_or_else(|| invalid_params(format!("no patch {:?}", request.patch)))?;
+    to_json(PatchValues {
+        patch: request.patch.clone(),
+        shape: patch.program.shape(),
+        values: patch.state.values.iter().map(|v| v.components().to_vec()).collect(),
+        running: patches.runs(&request.patch),
+    })
 }
