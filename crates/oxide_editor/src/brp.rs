@@ -18,6 +18,8 @@ pub const TRANSFORM: &str = "bevy_transform::components::transform::Transform";
 pub const NAME: &str = "bevy_ecs::name::Name";
 pub const CHILD_OF: &str = "bevy_ecs::hierarchy::ChildOf";
 pub const EDITOR_ONLY: &str = "oxide_remote::editor::EditorOnly";
+/// The component that runs a Tarsia script on an entity.
+pub const TARSIA_SCRIPT: &str = "oxide_tarsia::bevy_runtime::TarsiaScript";
 /// La cartella dell'Outliner di un'entità (`oxide_runtime::folders`).
 pub const EDITOR_FOLDER: &str = "oxide_runtime::folders::EditorFolder";
 /// I pezzi di un'istanza di asset (i nodi di un glTF): l'Outliner mostra l'istanza.
@@ -59,6 +61,8 @@ pub struct EntityComponents {
     pub unreadable: Vec<(String, String)>,
     /// Gli asset del Content usati attraverso gli handle.
     pub assets: Vec<String>,
+    /// The settings of the entity's Tarsia script (`oxide.tarsia.fields`).
+    pub script_fields: Option<Value>,
 }
 
 impl BrpClient {
@@ -234,6 +238,9 @@ impl BrpClient {
         // Un gioco compilato con un engine più vecchio non lo sa dire.
         if let Ok(used) = self.call(oxide_protocol::editing::methods::ENTITY_ASSETS, Some(json!({ "entity": entity }))) {
             out.assets = serde_json::from_value::<oxide_protocol::editing::EntityAssets>(used)?.assets;
+        }
+        if out.values.iter().any(|(name, _)| name == TARSIA_SCRIPT) {
+            out.script_fields = self.call(oxide_protocol::editing::methods::TARSIA_FIELDS, Some(json!({ "entity": entity }))).ok();
         }
         out.values.sort_by(|a, b| a.0.cmp(&b.0));
         out.unreadable.sort_by(|a, b| a.0.cmp(&b.0));

@@ -48,6 +48,10 @@ pub mod methods {
     /// Nessun parametro. Risponde con [`super::LevelAssets`]: per ogni entità
     /// del livello gli asset che usa (per il Reference Viewer).
     pub const LEVEL_ASSETS: &str = "oxide.level.assets";
+    /// `{ "entity" }`: the editable fields of the entity's Tarsia script
+    /// (`{ script, component, fields: [{ name, kind, doc, unit, range, default,
+    /// value, overridden }] }`), for the Details panel.
+    pub const TARSIA_FIELDS: &str = "oxide.tarsia.fields";
     /// Parametri: [`super::ComponentRef`]. Inserisce il componente con il suo
     /// valore di default e risponde con il valore inserito (JSON).
     pub const COMPONENT_ADD_DEFAULT: &str = "oxide.component.add_default";
