@@ -50,7 +50,18 @@ fn load_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let request: ScenePath = parse_params(params)?;
     forget_terrains(world);
     let loaded = load(world, Path::new(&request.path)).map_err(|err| internal_error(format!("{err:#}")))?;
-    world.get_resource_or_init::<oxide_remote::CurrentLevel>().changed_to(Some(request.path.replace('\\', "/")));
+    // The level as a Content path when it is in the project's Content.
+    let path = request.path.replace('\\', "/");
+    let content = world
+        .get_resource::<crate::assets::ProjectAssets>()
+        .and_then(|assets| assets.content_dir().map(|dir| dir.to_string_lossy().replace('\\', "/")));
+    let path = match content {
+        Some(dir) if path.to_lowercase().starts_with(&format!("{}/", dir.trim_end_matches('/').to_lowercase())) => {
+            path[dir.trim_end_matches('/').len() + 1..].to_owned()
+        }
+        _ => path,
+    };
+    world.get_resource_or_init::<oxide_remote::CurrentLevel>().changed_to(Some(path));
     serde_json::to_value(loaded).map_err(|err| internal_error(err.to_string()))
 }
 
