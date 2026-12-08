@@ -313,6 +313,7 @@ lasciare la porta aperta:
    oscilloscopi sui fili.
 3. **Palco virtuale**: fixture DMX con Art-Net/sACN in ingresso e in uscita,
    proiettori e schermi virtuali, laser simulati (senza uscita reale).
+   Fatta il 2026-12-08, vedi "Phase 3 decisions".
 4. **Uscite**: più finestre, warp e blend, Spout, modalità spettacolo,
    registrazione.
 5. **Ingressi in più**: line-in, MIDI clock (Ableton Link dopo la licenza).
@@ -564,6 +565,154 @@ detailed decisions taken while building it; they can be revisited.
   `@persistent` patches go on; level patches restart. In the editor, Stop
   brings back the level that was open at Play. Fades of the outputs and
   streaming are later.
+
+## Phase 3 decisions
+
+Phase 3, the virtual stage, was implemented on 2026-12-08 (branch
+`claude/live-phase3-e2c51b`), in `oxide_live::stage` behind the same `live`
+feature. Messages in `oxide_protocol::stage`; editor control methods
+`live.stage`, `live.dmx`, `live.dmx.config`, `live.dmx.inject`,
+`live.profiles`, `live.laser.arm`, `live.laser.stop`, `live.laser.frame`
+(`CONTROL_VERSION` 30, `PROTOCOL_VERSION` 20).
+
+### Devices and their parts
+
+- Five components, all reflected and saved with the level: `Fixture`,
+  `Projector`, `Screen`, `LaserProjector`, `LaserZone`. The Add menu creates
+  them (`add.fixture`, `add.projector`, `add.screen`, `add.laser`,
+  `add.laser_zone`, `entity.create kind=…`); Details edits them like any
+  component (the image of a projector or screen has the asset picker).
+- What you see of a device (the yoke and head of a moving light, its beam
+  cone, the body of a projector, the laser beams) is **not saved**: the
+  parts hang under a root entity marked `StageRoot` + `AssetPart`, made
+  again when missing, removed when the device goes. The root is a separate
+  top-level entity that copies the device's transform every frame
+  (`PostUpdate`, before propagation): children of the device would be
+  written into the level. A click on a part selects the device; the
+  Outliner lists only the device, with its own icon.
+- Values written by patches go to a `StageOverrides` component (not saved),
+  never into the device's settings: Stop or a disabled bind removes them and
+  the device is back to what is saved.
+
+### Fixtures and DMX
+
+- **Priority**: the fixture's own settings, then a console (only when
+  `follow_dmx` is on and its universe arrived in the last 3 s), then the
+  patch, attribute by attribute. The Live panel shows where each fixture's
+  values come from.
+- **Profiles**: our own RON format in `Content/live/fixtures/*.ron`
+  (`name`, `kind` spot/wash/bar/dimmer, `channels` with names like
+  `dimmer`, `pan`, `pan_fine`, `red`, `cyan`, `white`, `gobo`, `zoom`,
+  `strobe`, `none` for unused, `cell_channels` × `cells` for LED bars, pan/tilt
+  range in degrees, zoom range, gobo count). Five built-ins: Generic Dimmer,
+  RGB Par, Moving Spot (CMY, 7 gobos), Moving Wash (RGBW), LED Bar 8. Files
+  are read again every 3 s (hot reload); a broken file is reported and
+  skipped. **GDTF is not imported**: its zip + XML + geometry is not cheap;
+  the RON format covers what the simulation uses.
+- **Art-Net and sACN**: own minimal parsers and writers (no extra crates),
+  universes numbered from 1 everywhere (Art-Net universe 0 = 1, like most
+  consoles show it). Inputs listen on 127.0.0.1 by default (`stage.dmx_lan`
+  opens them to the network and makes sACN join its multicast groups); ports
+  `stage.artnet_port` 6454 and `stage.sacn_port` 5568, `0` closes. When two
+  sources send the same universe the last packet wins (no HTP/LTP merge).
+- **Output** is off by default (`stage.dmx_output` off/artnet/sacn,
+  `stage.dmx_output_address`, default 127.0.0.1; `multicast` for sACN). It
+  sends what the fixtures do (whatever drives them), at most 44 packets a
+  second per universe, only on change plus a 1 s keep-alive. Our own output
+  arriving back on a loopback input is ignored.
+- **Motion**: pan and tilt follow their target at most 300°/s with a soft
+  start (a real head does not jump); strobe gates the dimmer.
+- **Beams in haze**: a cheap additive cone per beam (8 meshes: open and 7
+  gobo patterns), scaled by zoom and range, its brightness by dimmer,
+  intensity, `beam` and `stage.haze`. A real spot light lights the stage;
+  `volumetric` on a fixture also adds Bevy's volumetric light (shadow map
+  per fixture, so off by default).
+
+### Projectors and screens
+
+- A projector draws the **back faces of its frustum** with an additive
+  material (`projector.wesl`): every pixel reads the depth prepass, rebuilds
+  the world position, projects it into the projector and adds the image as
+  light (Lambert, inverse square normalised at `reference_distance`, soft
+  edge). Rejected: spot light textures (Bevy uses only the red channel and
+  needs an extra feature) and clustered decals (orthographic, no
+  perspective throw).
+- Limits, accepted for previsualisation: no occlusion from the projector's
+  point of view (a surface behind another one is lit too), no surface
+  albedo (the light is added, not multiplied), it needs the depth prepass
+  (every 3D camera of the engine has it, Patina adds it).
+- Sources: a built-in test card (to line up), an image of the Content, or a
+  **camera of the level**: an internal `EditorOnly` camera renders it into a
+  texture at the given resolution, follows it every frame and goes away when
+  nobody uses it. **Video and Spout/NDI are not there**: there is no video
+  decoder in the engine yet; they belong to phase 4 (outputs).
+- A screen is an unlit quad with the texture in a thin frame. Unlit
+  surfaces stay outside the camera's exposure: brightness 1 shows the
+  picture as it is, like a monitor in a photo exposed for the room, and
+  above 1 it blooms.
+- The internal capture cameras are rendered in the frame they appear, so
+  they are created with a bindable, single-sampled depth (the height fog
+  and Facet sample it); a default `Camera3d` there stops the game with a
+  validation error.
+
+### Lasers
+
+- Frames come from shapes and text drawn by the engine (circle, square,
+  triangle, star, line, spiral, wave, beams, single-stroke text), from ILDA
+  files (formats 0, 1, 2, 4, 5; frames played at `ilda_fps`; hot reload)
+  or from the network: OSC `/laser/<name> x y r g b …` (on the Live OSC
+  port) or `live.laser.frame`. Size, rotation, offset and power apply to
+  every source; the colour only to shapes.
+- **Galvos**: each axis is a first-order system with a bandwidth of about
+  pps/12. Warnings (Live panel) when the frame redraws under 20 Hz
+  (flicker), when the mean error is over 2.5 % of the field (corners
+  rounded) or when the drawing goes past the scan angle (clipped).
+- **Drawing**: up to 192 beams per laser and frame, each cast against the
+  stage meshes (`MeshRayCast`, stage parts ignored), drawn as a thin strip in
+  the haze, a faint sheet to the next beam of the path (what a fast scan
+  looks like) and a hit spot where it lands.
+- **Safety**, the same code the real outputs will use:
+  - `LaserSafety` starts **disarmed** in every game, and every Play and
+    Stop disarm it again. Only a person arms it (Live panel, `live.laser.arm
+    armed=true`); a patch cannot.
+  - Disarmed means nothing is drawn, not even in the simulation, so what
+    you see is what would leave the projector.
+  - **Emergency stop**: F12 in the editor (`live.laser_stop`, also in the
+    Play menu and the Live panel), F12 or Pause in the game window,
+    `live.laser.stop` from the control API. It latches until the next arm.
+  - **Zones**: a `LaserZone` is a box (the unit cube of its transform).
+    `Forbidden` cuts every beam whose segment from the projector to its hit
+    point crosses it; `Limit` dims it to `max_power`. A beam stopped by a
+    wall before the zone is not cut.
+  - **Blanking**: the frame is blanked when its lit part fits in 1 % of the
+    field (a still point concentrates the power), for a frame of the game
+    longer than 0.1 s (a hitch), and when a network source has not sent for
+    0.25 s.
+- Real DAC output (Ether Dream, Helios) stays in phase 7.
+
+### Editor
+
+- Icons (VectorCraft, `docs/brand/icons/icons-stage.ps1`): fixture,
+  projector, screen, laser, laser zone, laser stop, DMX.
+- Gizmos outside Play: the frustum of every projector (full at the reference
+  distance, the range when selected), the scan pyramid of every laser and,
+  when selected, the frame it would draw, the zones (red forbidden, orange
+  limit).
+- Live panel: when the level has lasers, the **toolbar** shows their
+  state (ARMED, STOPPED with the reason on hover, Disarmed), Arm/Disarm and
+  the red emergency stop, so they are in view whatever the panel is
+  scrolled to. Section **Stage**, right after the clock and before the long
+  lists (audio, patches): every laser with source, state, points, redraw
+  rate, power and its warnings, the fixtures with address, source, dimmer,
+  colour, pan/tilt, projectors and screens. Section **DMX**, last because
+  its monitor is the tallest part: ports, output (Off/Art-Net/sACN),
+  network listening, packet counters and a **DMX monitor** (512 channels of
+  a universe, input or output, fixtures' channels shaded with the name in
+  the tooltip).
+- Beams, hit points and screens are unlit and additive, outside the
+  camera's exposure: 1 is display white. Beam strips are drawn at 3× the
+  laser's `beam` (they bloom), sheets share 1.5× over the beams of the
+  figure, so a 600-point figure does not wash the frame out.
 
 ## Da decidere
 
