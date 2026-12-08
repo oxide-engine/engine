@@ -1,6 +1,21 @@
 (
   resources: {},
   entities: {
+    4294960002: (
+      components: {
+        "bevy_ecs::name::Name": "Live Settings",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_live::patches::LevelPatches": (
+          patches: [
+            "Stage",
+          ],
+        ),
+      },
+    ),
     4294966277: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
