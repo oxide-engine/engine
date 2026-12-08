@@ -7,10 +7,10 @@ Stato: decisioni della Fase 2. Il prototipo implementa i punti 1–6 e l'archivi
 ```text
 MioGioco/
   <Nome>.oxideprj   configurazione (TOML), in git; doppio clic lo apre nell'editor
-  Content/          sorgenti + sidecar .oxmeta, in git
+  Content/          sorgenti + .oxassets (GUID e impostazioni), in git
   Source/           crate Rust del gioco (Fase 3)
   .oxide/           cache locale, mai in git
-    assets.json     database (rigenerabile)
+    index.db        indice degli asset (SQLite, rigenerabile)
     imported/       blob processati + manifest.json
   Build/            output di `oxide package`
 ```
@@ -34,24 +34,72 @@ output = "Build"
 start_level = "levels/main.scn.ron"   # il livello con cui parte il gioco fuori dall'editor
 ```
 
-TOML perché è quello di Cargo: chi scrive il gameplay in Rust lo conosce già. Il file ha il nome del progetto e l'estensione `.oxideprj`, come il `.uproject` di Unreal: con un doppio clic Windows lo apre nell'editor (`oxide_editor.exe --project "<file>"`) e lo mostra con l'icona dei progetti (`docs/brand/gen_project_icon.py`). L'editor si registra per l'utente (`HKCU\Software\Classes`) al primo avvio, se nessun altro editor è registrato; Editor Preferences → Startup → *Project files* dice quale editor li apre e può prenderne il posto (`crates/oxide_editor/src/file_association.rs`). I progetti con il vecchio `oxide.toml` si aprono ancora e l'editor lo rinomina in `<Nome>.oxideprj`. Windows 11 non lascia a un programma la scelta definitiva per un tipo di file: al primo doppio clic su un `.oxideprj` mostra la scelta dell'app, e basta scegliere **OxideEngine Editor** con **Sempre** (il nome e l'icona vengono da `HKCU\Software\Classes\Applications\oxide_editor.exe`). `oxide new` crea anche il `.gitignore` per `.oxide/` e `Build/`.
+TOML perché è quello di Cargo: chi scrive il gameplay in Rust lo conosce già. Il file ha il nome del progetto e l'estensione `.oxideprj`, come il `.uproject` di Unreal: con un doppio clic Windows lo apre nell'editor (`oxide_editor.exe --project "<file>"`) e lo mostra con l'icona dei progetti (`docs/brand/gen_project_icon.py`). L'editor si registra per l'utente (`HKCU\Software\Classes`) al primo avvio, se nessun altro editor è registrato; Editor Preferences → Startup → *Project files* dice quale editor li apre e può prenderne il posto (`crates/oxide_editor/src/file_association.rs`). Windows 11 non lascia a un programma la scelta definitiva per un tipo di file: al primo doppio clic su un `.oxideprj` mostra la scelta dell'app, e basta scegliere **OxideEngine Editor** con **Sempre** (il nome e l'icona vengono da `HKCU\Software\Classes\Applications\oxide_editor.exe`). `oxide new` crea anche il `.gitignore` per `.oxide/` e `Build/`.
 
-## 2. Identità degli asset
+## 2. Asset identity, metadata and the index
 
-**GUID in un sidecar `<file>.oxmeta` accanto alla sorgente.** Non usiamo un registro centrale.
+Decided on 2026-12-08, replacing the per-file `.oxmeta` sidecars. Two layers:
+the **truth** is text in git, everything **derived** is a local database.
 
-- Il GUID viaggia con il file: rinomina o sposta nell'editor = sposta anche il sidecar, nessun riferimento si rompe. Funziona anche con il merge di git, dove un registro centrale genererebbe conflitti a ogni asset aggiunto.
-- Spostamento fatto fuori dall'editor (Esplora risorse, git): la scansione trova un sidecar orfano e una sorgente senza sidecar con lo **stesso hash BLAKE3**. Il GUID viene riattaccato e il vecchio sidecar cancellato.
-- Copia di sorgente e sidecar insieme: due file con lo stesso GUID; il secondo in ordine di percorso riceve un GUID nuovo.
-- Il sidecar contiene solo GUID e impostazioni scelte a mano (`[texture] role`, `max_size`). Hash, date e dipendenze stanno in `.oxide/assets.json`, che è cache: cancellarlo costa solo un nuovo hash dei file (3,6 GB in 1,7 s su Sponza).
-- Estensione `.oxmeta`, non `.meta`: l'`AssetServer` di Bevy cerca `.meta` RON accanto agli asset e li interpreterebbe.
+**Registry: `Content/.oxassets`, in git.** One file for the whole project,
+JSON Lines, one asset per line, sorted by path:
 
-I riferimenti *nostri* (scene, materiali, prefab Oxide) useranno il GUID. I riferimenti *interni ai formati sorgente* (l'URI di una texture in un glTF) restano percorsi: se si sposta una texture fuori dall'editor il glTF si rompe, e lo segnaliamo come dipendenza mancante. Quando lo spostamento lo fa l'editor, l'editor riscrive anche quegli URI.
+```text
+{"path":"levels/club.scn.ron","guid":"57df0494-909b-4903-bc14-7a42c98e9da0"}
+{"path":"textures/wood_n.png","guid":"…","texture":{"role":"normal","max_size":1024}}
+{"path":"props/rock.glb","guid":"…","gltf":{"virtual_geometry":true}}
+```
+
+- Every asset of `Content` has a line: its GUID and only the import settings
+  chosen by hand. No file next to each asset.
+- The repository marks it `merge=union` (`.gitattributes`): two branches or
+  worktrees that add assets merge without conflicts. Loading tolerates what
+  a union merge can leave (the same path twice: the first line wins; the same
+  GUID on two paths: the second gets a new one), and the next scan writes the
+  file back clean. The file is written only when its text changes.
+- Rename, move and duplicate in the editor update the registry: the asset
+  keeps its GUID and settings (a duplicate gets a new GUID and the same
+  settings). A deleted asset leaves the registry at the next scan.
+- Moved outside the editor (Explorer, git): the scan finds a registry line
+  whose file is gone and a new file with the **same BLAKE3 hash**, and gives
+  the new path the old GUID. The editor then rewrites the quoted paths in the
+  text assets that named the old path (levels, materials, scripts, UI…), as a
+  rename in the editor does. A glTF's internal URIs are paths of the source
+  format: a texture moved away from its glTF is reported as missing.
+- Why not the GUID inside each file: Bevy scenes (`.scn.ron`) and the source
+  formats (PNG, WAV, glTF) cannot hold it, and one uniform file is simpler
+  than a header per format.
+
+**Index: `.oxide/index.db`, never in git.** A SQLite database (bundled, with
+FTS5), behind the `index` feature of `oxide_project`: the editor, the CLI,
+import and packaging have it; the game never links it.
+
+- `assets`: GUID, path, kind, size, date, BLAKE3 hash and the resolved
+  record; `dependencies` (asset → target, indexed both ways).
+- `search`: an FTS5 table (`unicode61`, no diacritics) with name, path and
+  body. The body is the whole text of the engine's text formats (levels,
+  materials, effects, UI, themes, string tables, animation graphs, mixers,
+  terrains, Tarsia scripts, shaders) up to 2 MiB, the clip names of a glTF,
+  nothing for binary files. Only assets whose hash changed are read again.
+- It is a cache: deleting it costs one hash of the content. A file with
+  another layout (`PRAGMA user_version`) is rebuilt, never migrated.
+- Search (`AssetDatabase::search`): every word of the query must match as a
+  word prefix (`cam` finds `CameraShake` and `camera_rig`), ranked by BM25
+  with the name weighing more than the path and the body; each hit carries
+  the snippet and the byte ranges of the matching words. Query text is
+  always quoted, never FTS syntax.
+- In the editor: **Find in Project** (Window menu, Ctrl+Shift+F, or the
+  button next to the Content Browser search). Click selects the asset in the
+  Content Browser, double click opens it. Control API: `content.find`
+  (`{ "text", "kinds"?, "limit"?, "show"? }`).
+
+Things that belong to one user (favourites, recent assets, saved filters)
+go in the user's settings, never in the registry.
 
 ## 3. Pipeline di import
 
 ```text
-Content/ (sorgente)  ──scan──▶  assets.json (GUID, hash, dipendenze)
+Content/ (sorgente)  ──scan──▶  index.db (GUID, hash, dipendenze, ricerca)
                      ──import─▶ .oxide/imported/<chiave>.<ext> + manifest.json
 ```
 
@@ -67,7 +115,7 @@ Content/ (sorgente)  ──scan──▶  assets.json (GUID, hash, dipendenze)
 - La **chiave della cache** è l'hash di (hash sorgente, impostazioni effettive, versione dell'importer). Rinominare una sorgente non ricompila nulla; cambiare un'impostazione rifà solo gli asset toccati; cambiare `TEXTURE_PIPELINE_VERSION` rifà le texture. Il blob di un glTF è indirizzato dal JSON prodotto, quindi non ha bisogno di versione.
 - **Luci senza `range`**: il glTF lo permette e Bevy usa 20 m. L'import scrive la distanza a cui l'illuminamento scende sotto 0,1 lux (`√(I/0,1)` con I in candele), così il clustering può scartarle.
 - **Budget di luci puntiformi** (`[import] max_point_lights`, default 256 per glTF): oltre il budget l'import le accorpa in una griglia (cella da 0,5 m che raddoppia finché si sta nel budget). Ogni cella diventa una luce nel baricentro pesato, con intensità sommata e colore medio; i nodi rimasti vuoti escono dalla gerarchia, così non diventano entità.
-- Il **ruolo di una texture** si deduce dai materiali glTF che la usano (base color → sRGB, alpha se il materiale è MASK/BLEND; normal → BC5; metallic-roughness/occlusion → lineare). Il sidecar può forzarlo.
+- Il **ruolo di una texture** si deduce dai materiali glTF che la usano (base color → sRGB, alpha se il materiale è MASK/BLEND; normal → BC5; metallic-roughness/occlusion → lineare). Il registro degli asset può forzarlo.
 - Si processano solo le texture **referenziate**: in Sponza 80 su 147, le altre sono mappe separate che il glTF non usa.
 - Il **percorso logico** del processato è quello della sorgente (le texture cambiano estensione in `.ktx2`). Il gioco carica `main_sponza/NewSponza_Main_glTF_003.gltf#Scene0` e il manifest dice in quale blob si trova.
 - L'import gira in parallelo (rayon) dentro `oxide_import`, che non linka Bevy. Lo usano sia la CLI sia l'editor.
@@ -177,7 +225,7 @@ L'editor linka `oxide_project` e `oxide_import` (nessuno dei due dipende da Bevy
   - per un glTF: accorpamento delle luci puntiformi (sì/no) e il loro budget, con il risultato dell'ultimo import;
   - per il progetto (`[import]` del file di progetto): qualità BCn, lato massimo, budget delle luci.
 
-  Le impostazioni dell'asset vanno nel suo `.oxmeta` (`[texture]`, `[gltf]`). Ogni modifica reimporta, e **Reimport** rifà i processati di quell'asset anche se la cache è valida (cancella i suoi blob prima dell'import).
+  Le impostazioni dell'asset vanno nella sua riga di `Content/.oxassets` (`texture`, `gltf`). Ogni modifica reimporta, e **Reimport** rifà i processati di quell'asset anche se la cache è valida (cancella i suoi blob prima dell'import).
 - **Hot reload**: dopo ogni import l'editor confronta il manifest con quello di prima (`oxide_import::import::changed_paths`). Se un processato è cambiato manda al gioco `oxide.asset.reload` con i percorsi logici. Il gioco rilegge `manifest.json`, chiama `AssetServer::reload` per quelli che aveva caricato, e Bevy rigenera le istanze delle scene modificate. L'Output Log segna il file cambiato su disco, l'import e gli asset ricaricati.
 - **Asset nella scena**: un glTF trascinato dal Content Browser nel viewport diventa un'entità con `AssetInstance { path }`, un componente di soli dati come `Shape` (`oxide.asset.spawn`):
   - l'istanza va dove il raggio dalla camera dell'editor tocca la scena, o sul piano a quota 0;
@@ -185,11 +233,11 @@ L'editor linka `oxide_project` e `oxide_import` (nessuno dei due dipende da Bevy
   - i nodi creati dalla scena sono marcati `AssetPart`: l'Outliner non li mostra, le scene non li salvano e un click su uno di loro seleziona l'istanza;
   - per questo l'istanza si salva nelle scene, si copia, si duplica, torna con Stop dopo il Play e si annulla come ogni altra entità (lo spawn registra un `Spawned` con il gruppo serializzato).
 
-Il gioco non è mai il proprietario del database: legge solo il manifest. La CLI espone lo stesso database con `oxide assets --json` e `oxide deps <percorso>`, la control API dell'editor con `content.list`, `content.search`, `content.info`, `content.settings`, `content.import`, `content.reimport` e `content.spawn`.
+Il gioco non è mai il proprietario del database: legge solo il manifest. La CLI espone lo stesso database con `oxide assets --json` e `oxide deps <percorso>`, la control API dell'editor con `content.list`, `content.search`, `content.find`, `content.info`, `content.settings`, `content.import`, `content.reimport` e `content.spawn`.
 
 ## 9. Geometria virtualizzata (Facet)
 
-Un **passo di import per glTF**, attivato nel sidecar con `[gltf] virtual_geometry = true`. Non serve un worker Bevy: il builder (`oxide_render::facet::core`) non dipende da Bevy e gira dentro `oxide_import`.
+Un **passo di import per glTF**, attivato nel registro degli asset con `"gltf":{"virtual_geometry":true}` (Import Settings o `content.settings`). Non serve un worker Bevy: il builder (`oxide_render::facet::core`) non dipende da Bevy e gira dentro `oxide_import`.
 
 1. Si leggono le primitive triangolari dal glTF e dai suoi `.bin`: `POSITION`, `NORMAL`, `TEXCOORD_0`, `COLOR_0` e indici. Senza normali se ne calcolano di lisce. Le primitive con materiali `BLEND` restano mesh normali, salvo `[gltf] alpha_blend_as_mask = true` (fogliame Fab, ritagliato ma marcato `BLEND`): allora entrano come alpha mask. `ignore_vertex_colors = true` scarta `COLOR_0` (lo stesso fogliame lo usa per dati dello shader di Unreal).
 2. Per ogni primitiva si costruiscono il DAG di cluster, la gerarchia e le pagine, su una griglia di posizioni unica per progetto (`[import] facet_position_precision`), così mesh adiacenti non hanno crepe.

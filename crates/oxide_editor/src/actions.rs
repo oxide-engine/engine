@@ -48,6 +48,7 @@ actions!(
         ShowConsoleVariables,
         ShowReferenceViewer,
         ShowLive,
+        ShowFindInProject,
         ShowReferences,
         ToggleOutputLog,
         AddEmpty,
@@ -180,6 +181,7 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("window.console_variables", "Console Variables", "Window", None, ShowConsoleVariables),
     command!("window.reference_viewer", "Reference Viewer", "Window", None, ShowReferenceViewer),
     command!("window.live", "Live", "Window", Some("shift-5"), ShowLive),
+    command!("window.find_in_project", "Find in Project", "Window", Some("ctrl-shift-f"), ShowFindInProject),
     command!("window.output_log", "Output Log", "Window", Some("ctrl-space"), ToggleOutputLog),
     command!("window.reset_layout", "Reset Layout", "Window", None, ResetLayout),
     // Editor dei materiali a grafo: valgono con il grafo a fuoco. Lì Undo,
@@ -328,6 +330,7 @@ pub fn init(cx: &mut App) {
         Workspace::global(cx).update(cx, |this, cx| this.show_panel(crate::panels::PanelKind::ConsoleVariables, cx))
     });
     cx.on_action(|_: &LaserStop, cx| laser_stop(cx));
+    cx.on_action(|_: &ShowFindInProject, cx| crate::panels::find_in_project::show(None, cx));
     cx.on_action(|_: &ShowLive, cx| Workspace::global(cx).update(cx, |this, cx| this.show_panel(crate::panels::PanelKind::Live, cx)));
     cx.on_action(|_: &ShowReferenceViewer, cx| {
         Workspace::global(cx).update(cx, |this, cx| this.show_panel(crate::panels::PanelKind::ReferenceViewer, cx))

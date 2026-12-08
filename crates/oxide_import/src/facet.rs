@@ -1,7 +1,7 @@
 //! Passo di import di Facet: dalle primitive di un glTF ai blob `.facet` e
 //! `.facet_pages` (geometria virtualizzata, vedi `oxide_render::facet`).
 //!
-//! Si attiva per file con `[gltf] virtual_geometry = true` nel sidecar. Ogni
+//! Si attiva per file con `[gltf] virtual_geometry = true` nel registro degli asset. Ogni
 //! primitiva triangolare diventa una mesh Facet con chiave `MeshN/PrimitiveM`,
 //! la stessa etichetta che Bevy dà alla primitiva caricata dal glTF.
 
@@ -29,7 +29,7 @@ pub struct FacetStats {
     pub skipped: Vec<String>,
 }
 
-/// Opzioni di conversione (dal progetto e dal sidecar del glTF).
+/// Opzioni di conversione (dal progetto e dal registro degli asset).
 #[derive(Clone, Copy, Debug)]
 pub struct ConvertOptions {
     /// Griglia delle posizioni: passo `2^-precision` m.
