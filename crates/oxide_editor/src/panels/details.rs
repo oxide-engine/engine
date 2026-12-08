@@ -29,6 +29,7 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
 mod animator;
+mod script;
 
 /// Cosa rappresenta una casella di testo dell'inspector.
 #[derive(Clone)]
@@ -47,6 +48,12 @@ enum Slot {
     ColorChannel(String),
     /// Un parametro numerico di un `Animator`: si riscrive l'elenco.
     AnimParam(String),
+    /// A number setting of a Tarsia script: the override list is rewritten.
+    ScriptNumber { name: String, range: Option<(f64, f64)>, unit: Option<String>, integer: bool },
+    /// A text setting of a Tarsia script.
+    ScriptText(String),
+    /// One axis of a `vec3` setting of a Tarsia script.
+    ScriptVector(String, usize, [f64; 3]),
 }
 
 /// Il legame fra una casella e il campo che modifica, aggiornato a ogni disegno.
@@ -86,6 +93,8 @@ pub struct DetailsPanel {
     search: Option<(Entity<InputState>, Subscription)>,
     /// C'è una ricerca: i gruppi chiusi si aprono per mostrare le righe trovate.
     searching: bool,
+    /// Search text set from outside (control API), applied at the next draw.
+    pending_search: Option<String>,
     /// Il componente disegnato ha tanti gruppi (Render Settings): partono chiusi.
     fold_top_groups: bool,
 }
@@ -141,6 +150,7 @@ impl DetailsPanel {
             anim_graph: None,
             search: None,
             searching: false,
+            pending_search: None,
             fold_top_groups: false,
         }
     }
@@ -253,6 +263,7 @@ impl DetailsPanel {
         }
         let after = match &binding.slot {
             Slot::Text | Slot::Name => Some(json!(text)),
+            Slot::ScriptText(name) => Some(script::with_override(&binding.raw, name, Some(text.clone()))),
             _ => number_box::parse(&text).and_then(|v| number_value(&binding, v)),
         };
         let Some(after) = after else {
@@ -282,7 +293,7 @@ impl DetailsPanel {
             return editing_box(input, axis).into_any_element();
         };
         let scrubbing = self.scrub.as_ref().filter(|scrub| scrub.key == key && scrub.moved).map(|scrub| scrub.current);
-        let integer = matches!(binding.slot, Slot::Int);
+        let integer = matches!(binding.slot, Slot::Int | Slot::ScriptNumber { integer: true, .. });
         let value = scrubbing.unwrap_or_else(|| number_box::parse(&binding.text).unwrap_or(0.));
         let look = NumberLook {
             text: match scrubbing {
@@ -294,7 +305,11 @@ impl DetailsPanel {
             value,
             axis: axis.map(|(letter, color)| (SharedString::from(letter), color)),
             gauge: gauge(&binding.slot),
-            unit: matches!(binding.slot, Slot::Euler(..) | Slot::Radians(_)).then(|| SharedString::from("°")),
+            unit: match &binding.slot {
+                Slot::Euler(..) | Slot::Radians(_) => Some(SharedString::from("°")),
+                Slot::ScriptNumber { unit, .. } => unit.clone().map(SharedString::from),
+                _ => None,
+            },
             active: scrubbing.is_some(),
         };
         let (panel, press_key) = (cx.entity().downgrade(), key.clone());
@@ -311,7 +326,7 @@ impl DetailsPanel {
                     min,
                     max,
                     snap: None,
-                    integer: matches!(binding.slot, Slot::Int),
+                    integer: matches!(binding.slot, Slot::Int | Slot::ScriptNumber { integer: true, .. }),
                 };
                 this.scrub = Some(Scrub { key: press_key.clone(), binding, start_x: event.position.x, spec, current: start, moved: false, last_sent: None });
                 cx.notify();
@@ -555,6 +570,7 @@ impl DetailsPanel {
                 for child in children {
                     let row = match component {
                         animator::ANIMATOR if child.path == ".params" => self.animator_params(entity, &field.raw, child, window, cx),
+                        script::TARSIA_SCRIPT if child.path == ".overrides" => self.script_settings(entity, child, window, cx),
                         _ => self.render_field(entity, component, child, child_depth, window, cx),
                     };
                     column = column.child(row);
@@ -670,7 +686,14 @@ fn number_value(binding: &Binding, v: f64) -> Option<Value> {
         Slot::Float(_) => Some(json!(v)),
         Slot::Radians(_) => Some(json!(v.to_radians())),
         Slot::Int => Some(json!(v.round() as i64)),
-        Slot::Text | Slot::Name => None,
+        Slot::Text | Slot::Name | Slot::ScriptText(_) => None,
+        Slot::ScriptNumber { name, integer, .. } => Some(script::with_override(&binding.raw, name, Some(script::number_text(v, *integer)))),
+        Slot::ScriptVector(name, axis, values) => {
+            let mut values = *values;
+            values[*axis] = v;
+            let text = values.iter().map(|value| script::number_text(*value, false)).collect::<Vec<_>>().join(", ");
+            Some(script::with_override(&binding.raw, name, Some(text)))
+        }
         Slot::VectorAxis(axis, values) => {
             let mut values = values.clone();
             values[*axis] = v;
@@ -693,7 +716,7 @@ fn scrub_step(slot: &Slot, start: f64) -> f64 {
     match slot {
         Slot::Euler(..) | Slot::Radians(_) => 0.5,
         Slot::ColorChannel(_) => 0.005,
-        Slot::Int => 0.25,
+        Slot::Int | Slot::ScriptNumber { integer: true, .. } => 0.25,
         _ => number_box::free_step(start),
     }
 }
@@ -702,7 +725,7 @@ fn scrub_step(slot: &Slot, start: f64) -> f64 {
 fn gauge(slot: &Slot) -> Gauge {
     match slot {
         Slot::Euler(..) | Slot::Radians(_) => Gauge::Angle,
-        Slot::Float(Some((min, max))) => Gauge::bar(Some(*min), Some(*max), 1.),
+        Slot::Float(Some((min, max))) | Slot::ScriptNumber { range: Some((min, max)), .. } => Gauge::bar(Some(*min), Some(*max), 1.),
         // I canali di colore: la barra va da 0 a 1 (oltre, HDR, si scrive);
         // la tinta degli spazi HSL/HSV in gradi.
         Slot::ColorChannel(channel) if channel == "hue" => Gauge::bar(Some(0.), Some(360.), 1.),
@@ -714,7 +737,7 @@ fn gauge(slot: &Slot) -> Gauge {
 /// I limiti che il trascinamento non passa.
 fn limits(slot: &Slot) -> (Option<f64>, Option<f64>) {
     match slot {
-        Slot::Radians(Some((min, max))) => (Some(*min), Some(*max)),
+        Slot::Radians(Some((min, max))) | Slot::ScriptNumber { range: Some((min, max)), .. } => (Some(*min), Some(*max)),
         Slot::ColorChannel(_) => (Some(0.), None),
         _ => (None, None),
     }
@@ -822,6 +845,9 @@ impl Render for DetailsPanel {
             self.inputs_window = Some(window_id);
         }
         let search = self.search_input(window, cx);
+        if let Some(text) = self.pending_search.take() {
+            search.update(cx, |input, cx| input.set_value(text, window, cx));
+        }
         let query = search.read(cx).value().trim().to_lowercase();
         self.searching = !query.is_empty();
         let session = Session::global(cx);
@@ -1111,6 +1137,16 @@ impl DetailsPanel {
             section = section.child(self.render_field(entity, component, &field, 0, window, cx));
         }
         Some(section.into_any_element())
+    }
+
+    /// Sets the quick search of the main Details panel (control API).
+    pub fn set_search(text: String, cx: &mut gpui::App) {
+        let details = cx.global::<super::Panels>().details.clone();
+        details.update(cx, |details, cx| {
+            details.pending_search = Some(text);
+            cx.notify();
+        });
+        cx.refresh_windows();
     }
 
     fn search_input(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {

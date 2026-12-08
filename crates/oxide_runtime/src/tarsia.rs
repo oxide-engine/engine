@@ -22,6 +22,7 @@ pub(crate) fn register(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
         .with_method("oxide.tarsia.rewind", rewind_method)
         .with_method("oxide.tarsia.inspect", inspect_method)
         .with_method("oxide.tarsia.set_field", set_field_method)
+        .with_method(oxide_protocol::editing::methods::TARSIA_FIELDS, fields_method)
 }
 
 pub(crate) struct TarsiaGluePlugin;
@@ -35,6 +36,10 @@ impl Plugin for TarsiaGluePlugin {
                 prepare_runtime_hooks
                     .after(TarsiaSchedule::PrepareCvars)
                     .before(TarsiaSchedule::StepScripts),
+            )
+            .add_systems(
+                FixedUpdate,
+                apply_changed_overrides.before(TarsiaSchedule::StepScripts),
             )
             .add_systems(
                 FixedUpdate,
@@ -93,6 +98,122 @@ fn prepare_runtime_hooks(
                 .filter(|(eid, _, _)| !ignore.contains(eid))
                 .any(|(_, c, h)| segment_hits_aabb(from, to, *c, *h))
         }));
+    }
+}
+
+/// Overrides edited after the instance started (Details, undo, a drag in
+/// progress) reach the running script: changed ones are parsed into the
+/// field, removed ones put the script's default back.
+fn apply_changed_overrides(
+    scripts: Query<(Entity, Ref<TarsiaScript>)>,
+    mut runtime: ResMut<TarsiaRuntime>,
+    mut applied: Local<std::collections::HashMap<Entity, Vec<TarsiaFieldOverride>>>,
+) {
+    for (entity, script) in &scripts {
+        let previous = applied.get(&entity);
+        if !script.is_changed() && previous.is_some() {
+            continue;
+        }
+        let previous = previous.cloned().unwrap_or_default();
+        if previous == script.overrides {
+            applied.insert(entity, script.overrides.clone());
+            continue;
+        }
+        let defaults = runtime
+            .resolve_unit(&script.script, &script.component)
+            .map(|unit| unit.fields.iter().map(|field| (field.name.clone(), field.default.clone())).collect::<Vec<_>>())
+            .unwrap_or_default();
+        if let Some(instance) = runtime.instances.get_mut(&entity) {
+            for old in previous.iter().filter(|old| !script.overrides.iter().any(|new| new.name == old.name)) {
+                if let (Some(current), Some((_, default))) = (instance.fields.get_mut(&old.name), defaults.iter().find(|(name, _)| *name == old.name)) {
+                    *current = default.clone();
+                }
+            }
+            for new in script.overrides.iter().filter(|new| !previous.contains(new)) {
+                if let Some(current) = instance.fields.get_mut(&new.name)
+                    && let Some(parsed) = parse_override_value(&new.value, current)
+                {
+                    *current = parsed;
+                }
+            }
+        }
+        applied.insert(entity, script.overrides.clone());
+    }
+    let alive: std::collections::HashSet<Entity> = scripts.iter().map(|(entity, _)| entity).collect();
+    applied.retain(|entity, _| alive.contains(entity));
+}
+
+/// The editable fields of an entity's script, for the Details panel: public
+/// fields in declaration order, with type, doc comment, `@unit`, `@range`,
+/// the script's default and the value now.
+fn fields_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let entity_bits = params
+        .as_ref()
+        .and_then(|params| params.get("entity"))
+        .and_then(Value::as_u64)
+        .ok_or_else(|| internal_error("missing `entity`"))?;
+    let entity = Entity::try_from_bits(entity_bits)
+        .filter(|entity| world.get_entity(*entity).is_ok())
+        .ok_or_else(|| internal_error(format!("no entity {entity_bits}")))?;
+    let script = world.get::<TarsiaScript>(entity).cloned().ok_or_else(|| internal_error("the entity has no TarsiaScript"))?;
+    let runtime = world.resource::<TarsiaRuntime>();
+    let Some(unit) = runtime.resolve_unit(&script.script, &script.component) else {
+        return Ok(json!({ "script": script.script, "component": Value::Null, "fields": [] }));
+    };
+    let current = runtime.instances.get(&entity);
+    let fields: Vec<Value> = unit
+        .fields
+        .iter()
+        .filter(|field| !field.is_private)
+        .map(|field| {
+            let value = current.and_then(|instance| instance.fields.get(&field.name)).unwrap_or(&field.default);
+            json!({
+                "name": field.name,
+                "kind": value_kind(&field.default),
+                "doc": field.doc,
+                "unit": field.unit,
+                "range": field.range.map(|(min, max)| [min, max]),
+                "default": value_text(&field.default),
+                "value": value_text(value),
+                "overridden": script.overrides.iter().any(|over| over.name == field.name),
+            })
+        })
+        .collect();
+    Ok(json!({ "script": script.script, "component": unit.name, "fields": fields }))
+}
+
+/// The kind of a field for the editor: the controls it gets.
+fn value_kind(value: &oxide_tarsia::vm::Value) -> &'static str {
+    use oxide_tarsia::vm::Value as V;
+    match value {
+        V::Bool(_) => "bool",
+        V::Int(_) => "int",
+        V::Float(_) => "float",
+        V::Duration(_) => "duration",
+        V::Angle(_) => "angle",
+        V::String(_) => "string",
+        V::Vec3(_) => "vec3",
+        _ => "other",
+    }
+}
+
+/// A value as the text an override holds (`parse_override_value` reads it back).
+fn value_text(value: &oxide_tarsia::vm::Value) -> String {
+    use oxide_tarsia::vm::Value as V;
+    let number = |value: f32| {
+        let text = format!("{value:.4}");
+        let text = text.trim_end_matches('0').trim_end_matches('.');
+        if text.is_empty() || text == "-" { "0".to_owned() } else { text.to_owned() }
+    };
+    match value {
+        V::Bool(on) => on.to_string(),
+        V::Int(value) => value.to_string(),
+        V::Float(value) | V::Duration(value) | V::Angle(value) => number(*value),
+        V::String(text) => text.clone(),
+        V::Vec3([x, y, z]) => format!("{}, {}, {}", number(*x), number(*y), number(*z)),
+        V::None | V::Void => "none".to_owned(),
+        V::List(items) => format!("[{} items]", items.len()),
+        other => format!("{other:?}"),
     }
 }
 
@@ -287,4 +408,30 @@ fn set_field_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
         "value": value_str,
         "applied_runtime": applied_runtime,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oxide_tarsia::vm::Value as V;
+
+    #[test]
+    fn override_sync_has_valid_access() {
+        let mut world = World::new();
+        let mut system = IntoSystem::into_system(apply_changed_overrides);
+        system.initialize(&mut world);
+    }
+
+    #[test]
+    fn values_read_back_as_overrides() {
+        assert_eq!(value_text(&V::Float(3.3)), "3.3");
+        assert_eq!(value_text(&V::Float(7.0)), "7");
+        assert_eq!(value_text(&V::Int(-2)), "-2");
+        assert_eq!(value_text(&V::Vec3([1.0, 0.5, -2.0])), "1, 0.5, -2");
+        for value in [V::Float(3.3), V::Bool(true), V::Int(4), V::Vec3([1.0, 2.0, 3.0]), V::String("a b".into())] {
+            assert_eq!(parse_override_value(&value_text(&value), &value), Some(value.clone()), "{value:?}");
+        }
+        assert_eq!(value_kind(&V::Duration(1.0)), "duration");
+        assert_eq!(value_kind(&V::List(Vec::new())), "other");
+    }
 }
