@@ -81,8 +81,8 @@ battute, tempo in battiti, fase, play/stop. Sorgenti:
 
 - interna (BPM impostato o stimato);
 - MIDI clock in ingresso;
-- Ableton Link (`rusty_link`, da verificare la licenza: Link è GPL o con
-  licenza commerciale).
+- Ableton Link (`rusty_link`): **rimandato**, Link è GPL o con licenza
+  commerciale; si decide con la licenza dell'engine.
 
 La quantizzazione ("al prossimo battito", "alla prossima battuta") si fa sul
 clock. Il clock deve essere preciso al campione per sincronizzare l'audio
@@ -315,7 +315,7 @@ lasciare la porta aperta:
    proiettori e schermi virtuali, laser simulati (senza uscita reale).
 4. **Uscite**: più finestre, warp e blend, Spout, modalità spettacolo,
    registrazione.
-5. **Ingressi in più**: line-in, MIDI clock, Ableton Link.
+5. **Ingressi in più**: line-in, MIDI clock (Ableton Link dopo la licenza).
 6. **Particelle a moduli** e **Gaussian splatting**, in fila col rendering.
 7. **Hardware vero**: DAC laser con la sicurezza completa, NDI, quando c'è
    chi li prova.
@@ -366,11 +366,18 @@ Prese con l'utente il 2026-12-08.
   come per gli asset, così non si rompono se un'entità cambia nome. Servono
   forme stabili anche per materiali, cvar e bus audio.
 
+- **Portata "gioco" con un attributo**: `@persistent patch Club { … }`.
+  L'editor mostra un'icona sulle patch persistenti.
+- **Cambio di livello a runtime, versione minima, dentro il lavoro Live**:
+  `level.open` da Rust, Tarsia e control API; le patch del livello si
+  fermano, quelle `@persistent`, il clock e la musica continuano.
+  Transizioni elaborate e streaming dei livelli dopo.
+- **Ableton Link rimandato** finché non c'è la licenza dell'engine: subito
+  clock interno e MIDI clock.
+
 ## Da decidere
 
-- Come si dichiara la portata "gioco" di una patch e dove si vede
-  nell'editor.
-- Licenza di Ableton Link (GPL) rispetto alla licenza futura dell'engine.
+- Licenza dell'engine (e quindi Ableton Link).
 - Template di progetto "Live" (palco di esempio, una patch, un brano di
   prova) e preset di layout dell'editor.
 
