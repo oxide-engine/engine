@@ -80,13 +80,18 @@ pub struct Toast {
     progress: Option<Option<f32>>,
     /// Interrompe l'attività in corso.
     cancel: Option<Rc<dyn Fn(&mut App)>>,
+    /// Stays on screen with no close button until the code that showed it
+    /// replaces or removes it (a long wait the user must not miss).
+    persistent: bool,
+    /// The looping building animation in place of the icon.
+    building: bool,
 }
 
 pub type ToastId = u64;
 
 impl Toast {
     pub fn new(kind: Kind) -> Self {
-        Self { kind, title: None, text: None, actions: Vec::new(), progress: None, cancel: None }
+        Self { kind, title: None, text: None, actions: Vec::new(), progress: None, cancel: None, persistent: false, building: false }
     }
 
     pub fn info(title: impl Into<SharedString>) -> Self {
@@ -129,6 +134,18 @@ impl Toast {
 
     pub fn progress(mut self, fraction: Option<f32>) -> Self {
         self.progress = Some(fraction);
+        self
+    }
+
+    /// No close button: the toast stays until it is replaced or removed.
+    pub fn persistent(mut self) -> Self {
+        self.persistent = true;
+        self
+    }
+
+    /// The building animation (`crate::build_animation`) instead of the icon.
+    pub fn building(mut self) -> Self {
+        self.building = true;
         self
     }
 
@@ -243,8 +260,14 @@ impl Toasts {
         .detach();
     }
 
+    /// Takes the toast away for good, from the screen and from the bell list.
+    pub fn remove(&mut self, id: ToastId, cx: &mut Context<Self>) {
+        self.entries.retain(|entry| entry.id != id);
+        cx.notify();
+    }
+
     pub fn dismiss(&mut self, id: ToastId, cx: &mut Context<Self>) {
-        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
+        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id && !entry.toast.persistent) {
             entry.visible = false;
             cx.notify();
         }
@@ -257,6 +280,11 @@ impl Toasts {
             for entry in &mut self.entries {
                 entry.visible = false;
                 entry.unread = false;
+            }
+        } else {
+            // A persistent toast comes back when the list closes.
+            for entry in self.entries.iter_mut().filter(|entry| entry.toast.persistent) {
+                entry.visible = true;
             }
         }
         cx.notify();
@@ -336,7 +364,7 @@ fn card(entry: &Entry, listed: bool) -> AnyElement {
         }))
         .children(cancel)
     });
-    let close = (!listed).then(|| {
+    let close = (!listed && !toast.persistent).then(|| {
         div()
             .id(key("close"))
             .flex_none()
@@ -371,7 +399,11 @@ fn card(entry: &Entry, listed: bool) -> AnyElement {
         .py_2()
         .border_l_3()
         .border_color(rgb(color))
-        .child(div().pt(px(2.)).child(icons::icon(if toast.kind == Kind::Info { "info" } else { toast.kind.key() }, color, 15.)))
+        .child(if toast.building && !listed {
+            div().flex_none().p_1().child(crate::build_animation::element(52.)).into_any_element()
+        } else {
+            div().pt(px(2.)).child(icons::icon(if toast.kind == Kind::Info { "info" } else { toast.kind.key() }, color, 15.)).into_any_element()
+        })
         .child(
             div()
                 .flex_1()
@@ -581,6 +613,7 @@ pub fn control(method: &str, params: &Value, cx: &mut App) -> Option<Result<Valu
                     "in_progress": entry.toast.progress.is_some(),
                     "progress": entry.toast.progress.flatten(),
                     "cancelable": entry.toast.cancel.is_some(),
+                    "persistent": entry.toast.persistent,
                     "visible": entry.visible,
                 })
             })

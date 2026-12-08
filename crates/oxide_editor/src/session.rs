@@ -150,6 +150,10 @@ pub struct Session {
     output: Option<Receiver<OutputLine>>,
     pub log: LogBuffer,
     pub entities: Vec<EntityRow>,
+    /// The toast that asks to wait while the game compiles.
+    compile_toast: Option<crate::toasts::ToastId>,
+    /// The progress the compile toast shows now.
+    compile_toast_percent: Option<Option<u8>>,
     /// Le cartelle dell'Outliner create o lasciate vuote in questa sessione
     /// (quelle con entità vengono dal gioco): vedi `crate::folders`.
     pub empty_folders: std::collections::BTreeSet<String>,
@@ -291,6 +295,8 @@ impl Session {
                 output: None,
                 log: LogBuffer::default(),
                 entities: Vec::new(),
+                compile_toast: None,
+                compile_toast_percent: None,
                 empty_folders: Default::default(),
                 selected: None,
                 selection: Vec::new(),
@@ -621,6 +627,7 @@ impl Session {
 
     fn tick(&mut self, cx: &mut Context<Self>) {
         let mut changed = self.drain_build(cx) | self.keep_level(cx);
+        self.sync_compile_toast(cx);
         if !self.playing
             && ProjectState::global(cx).read(cx).current.as_ref().is_none_or(|open| open.imported)
             && let Some(executable) = self.pending_launch.take().or_else(|| self.previous_executable())
@@ -1179,6 +1186,42 @@ impl Session {
             self.compile_finished(result, cx);
         }
         changed
+    }
+
+    /// While the game compiles, a toast that cannot be closed asks the user to
+    /// wait, with the building animation and the progress; it goes away by
+    /// itself when the build ends (the result has its own messages).
+    fn sync_compile_toast(&mut self, cx: &mut Context<Self>) {
+        use crate::toasts::{Toast, Toasts};
+        let compiling = match self.level.code {
+            Code::Compiling(percent) => Some(percent),
+            _ => None,
+        };
+        match (compiling, self.compile_toast) {
+            (Some(percent), id) => {
+                let toast = Toast::info(tr("Compiling the game"))
+                    .text(tr("Please wait until the build is complete: the level reloads by itself when it is ready."))
+                    .progress(percent.map(|percent| f32::from(percent) / 100.))
+                    .persistent()
+                    .building();
+                match id {
+                    Some(id) => {
+                        // Only when the progress changes: a replace redraws the toast.
+                        if self.compile_toast_percent != Some(percent) {
+                            toast.replace(id, cx);
+                        }
+                    }
+                    None => self.compile_toast = Some(toast.show(cx)),
+                }
+                self.compile_toast_percent = Some(percent);
+            }
+            (None, Some(id)) => {
+                self.compile_toast = None;
+                self.compile_toast_percent = None;
+                Toasts::global(cx).update(cx, |toasts, cx| toasts.remove(id, cx));
+            }
+            (None, None) => {}
+        }
     }
 
     /// Che cosa succede, detto a chi usa l'editor.
