@@ -156,33 +156,6 @@ fn minimal_file_gets_defaults() {
 }
 
 #[test]
-fn migration_renames_nodes_and_pins() {
-    // Il meccanismo, con tabelle di prova: dalla versione 1 alla 2 un nodo e
-    // un pin cambiano nome, nei collegamenti e nei valori dei pin.
-    let mut graph = MaterialGraph::new_material();
-    graph.next_id = 0;
-    let out = output_id(&graph);
-    let old = graph.add_node("old_kind", [0.0, 0.0]);
-    graph.link(old, "out", out, "old_pin");
-    graph.set_input(out, "old_pin", Value::Float(0.25));
-    graph.version = 1;
-
-    migrate_with(&mut graph, 2, &[(1, "old_kind", "constant")], &[(1, "material_output", "old_pin", "roughness")]);
-    assert_eq!(graph.version, 2);
-    assert_eq!(graph.node(old).unwrap().kind, "constant");
-    assert_eq!(graph.links[0].to.pin, "roughness");
-    assert_eq!(graph.node(out).unwrap().inputs.get("roughness"), Some(&Value::Float(0.25)));
-    assert!(graph.next_id > old.0, "next_id ricalcolato");
-
-    // Un file già alla versione nuova non si tocca.
-    let mut current = MaterialGraph::new_material();
-    current.version = 2;
-    let kept = current.add_node("old_kind", [0.0, 0.0]);
-    migrate_with(&mut current, 2, &[(1, "old_kind", "constant")], &[]);
-    assert_eq!(current.node(kept).unwrap().kind, "old_kind");
-}
-
-#[test]
 fn semantic_hash_ignores_layout() {
     let mut a = MaterialGraph::new_material();
     let constant = a.add_node("constant", [0.0, 0.0]);

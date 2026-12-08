@@ -1,10 +1,8 @@
 //! Il file di progetto (`<Nome>.oxideprj`) e i percorsi standard di un
 //! progetto.
 //!
-//! Il file di progetto è TOML, come il vecchio `oxide.toml`, ma ha la sua
-//! estensione come il `.uproject` di Unreal: Windows lo apre con l'editor e
-//! gli dà la sua icona. I progetti con ancora `oxide.toml` si aprono lo
-//! stesso; [`Project::migrate`] lo rinomina.
+//! The project file is TOML with its own extension, like Unreal's
+//! `.uproject`: Windows opens it with the editor and gives it its icon.
 
 use std::path::{Path, PathBuf};
 
@@ -13,11 +11,8 @@ use serde::{Deserialize, Serialize};
 
 /// L'estensione del file di progetto, senza punto.
 pub const PROJECT_EXTENSION: &str = "oxideprj";
-/// Il file di progetto di prima di `.oxideprj`: si legge ancora.
-pub const LEGACY_PROJECT_FILE: &str = "oxide.toml";
 
-/// Il file di progetto di una cartella: il primo `*.oxideprj` (in ordine di
-/// nome), altrimenti un `oxide.toml`.
+/// The project file of a folder: the first `*.oxideprj` by name.
 pub fn project_file_in(dir: &Path) -> Option<PathBuf> {
     let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
         .into_iter()
@@ -27,13 +22,12 @@ pub fn project_file_in(dir: &Path) -> Option<PathBuf> {
         .filter(|path| path.is_file() && path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case(PROJECT_EXTENSION)))
         .collect();
     found.sort();
-    found.into_iter().next().or_else(|| Some(dir.join(LEGACY_PROJECT_FILE)).filter(|file| file.is_file()))
+    found.into_iter().next()
 }
 
-/// `path` è un file di progetto (`.oxideprj` o il vecchio `oxide.toml`).
+/// `path` is a project file (`.oxideprj`).
 pub fn is_project_file(path: &Path) -> bool {
     path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case(PROJECT_EXTENSION))
-        || path.file_name().is_some_and(|name| name == LEGACY_PROJECT_FILE)
 }
 
 /// Il nome del file di progetto per un progetto chiamato `name`: il nome
@@ -140,7 +134,7 @@ impl BuildConfiguration {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ProjectSection {
     pub name: String,
-    /// Versione del formato di `oxide.toml`.
+    /// Version of the project file format.
     #[serde(default = "default_format")]
     pub format: u32,
 }
@@ -266,7 +260,7 @@ impl Project {
         Self::open_file(&file)
     }
 
-    /// Apre il progetto dal suo file (`.oxideprj` o `oxide.toml`).
+    /// Apre il progetto dal suo file (`.oxideprj`).
     pub fn open_file(file: &Path) -> anyhow::Result<Self> {
         let text = std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
         let config: ProjectConfig = toml::from_str(&text).with_context(|| format!("invalid {}", file.display()))?;
@@ -277,21 +271,6 @@ impl Project {
     pub fn save(&self) -> anyhow::Result<()> {
         std::fs::write(&self.file, toml::to_string_pretty(&self.config)?)?;
         Ok(())
-    }
-
-    /// Un progetto con il vecchio `oxide.toml` passa a `<Nome>.oxideprj`
-    /// (stesso contenuto). Restituisce il file nuovo se l'ha rinominato.
-    pub fn migrate(&mut self) -> anyhow::Result<Option<PathBuf>> {
-        if self.file.file_name().is_none_or(|name| name != LEGACY_PROJECT_FILE) {
-            return Ok(None);
-        }
-        let target = self.root.join(project_file_name(self.name()));
-        if target.exists() {
-            return Ok(None);
-        }
-        std::fs::rename(&self.file, &target).with_context(|| format!("renaming {} to {}", self.file.display(), target.display()))?;
-        self.file = target.clone();
-        Ok(Some(target))
     }
 
     pub fn content_dir(&self) -> PathBuf {
@@ -373,7 +352,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn game_profile_is_read_from_oxide_toml() {
+    fn game_profile_is_read_from_the_project_file() {
         let config: ProjectConfig = toml::from_str("[project]
 name = \"X\"
 [game]
@@ -389,7 +368,7 @@ name = \"X\"
     }
 
     #[test]
-    fn project_files_are_named_after_the_project_and_old_ones_migrate() {
+    fn project_files_are_named_after_the_project() {
         assert_eq!(project_file_name("Gameplay Demo"), "Gameplay Demo.oxideprj");
         assert_eq!(project_file_name("A/B: c?"), "AB c.oxideprj");
         assert_eq!(project_file_name("  "), "Project.oxideprj");
@@ -402,14 +381,6 @@ name = \"X\"
         std::fs::create_dir_all(root.join("Content/sub")).unwrap();
         assert_eq!(Project::discover(&root.join("Content/sub")).unwrap().name(), "Demo");
         assert_eq!(Project::discover(&root.join("Demo.oxideprj")).unwrap().root, root);
-        // Un progetto vecchio si apre e si rinomina.
-        std::fs::remove_file(root.join("Demo.oxideprj")).unwrap();
-        std::fs::write(root.join("oxide.toml"), "[project]\nname = \"Vecchio\"\n").unwrap();
-        let mut old = Project::open(&root).unwrap();
-        assert_eq!(old.name(), "Vecchio");
-        assert_eq!(old.migrate().unwrap(), Some(root.join("Vecchio.oxideprj")));
-        assert!(!root.join("oxide.toml").exists());
-        assert_eq!(Project::open(&root).unwrap().file, root.join("Vecchio.oxideprj"));
         std::fs::remove_dir_all(&root).unwrap();
     }
 
