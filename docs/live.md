@@ -1,10 +1,13 @@
 # Live: visual, musica e palco
 
-Stato: **fase 1 fatta** (2026-12-08, vedi
+Stato: **fasi 1–3 fatte** (2026-12-08). Fase 1 (vedi
 [Decisioni della fase 1](#decisioni-della-fase-1)): analisi audio, clock,
 musica del gioco, `level.open`, MIDI/OSC con MIDI learn, patch Tarsia
-eseguite, pannello Live e valori dal vivo nei Details; demo in
-`games/live_demo`. Il resto (grafo, palco virtuale, uscite) è design.
+eseguite, pannello Live e valori dal vivo nei Details. Fase 2: grafo delle
+patch come vista del testo, patch per livello, destinazioni `Bus` e materiali
+per GUID. Fase 3: palco virtuale (fixture DMX con Art-Net/sACN, proiettori,
+schermi, laser simulati con sicurezza). Demo in `games/live_demo`. Il resto
+(uscite, line-in, particelle a moduli) è design.
 
 ## Che cos'è
 
