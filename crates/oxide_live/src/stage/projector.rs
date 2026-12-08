@@ -23,7 +23,7 @@ use bevy::mesh::{Indices, MeshVertexBufferLayoutRef, PrimitiveTopology};
 use bevy::pbr::{MaterialPipeline, MaterialPipelineKey};
 use bevy::prelude::*;
 use bevy::render::render_resource::{
-    AsBindGroup, CompareFunction, Extent3d, Face, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError, TextureDimension, TextureFormat,
+    AsBindGroup, CompareFunction, Extent3d, Face, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError, TextureDimension, TextureFormat, TextureUsages,
 };
 use bevy::shader::ShaderRef;
 use bevy::transform::helper::TransformHelper;
@@ -321,7 +321,14 @@ pub fn update_sources(
                     let camera = commands
                         .spawn((
                             Name::new(format!("Capture of {name}")),
-                            Camera3d::default(),
+                            // Rendered in the frame it is spawned: the passes that
+                            // sample the depth (height fog, Facet) need it bindable
+                            // now, and single-sampled like the game's cameras.
+                            Camera3d {
+                                depth_texture_usages: (TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING).into(),
+                                ..default()
+                            },
+                            Msaa::Off,
                             Camera { order: -20, ..default() },
                             RenderTarget::Image(image.clone().into()),
                             global.compute_transform(),
@@ -589,10 +596,11 @@ pub fn apply_screens(
             }
         }
         if let Some(mut material) = materials.get_mut(&rig.material) {
-            // Unlit: the texture times this colour is what leaves the surface.
-            // A bright monitor is about 300 nits; the engine's exposure makes
-            // `brightness` 1 look like one.
-            let k = brightness * 300.0;
+            // Unlit: the texture times this colour is what reaches the screen,
+            // outside the camera's exposure (like a monitor in a photo set to
+            // the room). `brightness` 1 shows the image as it is; above 1 it
+            // blooms.
+            let k = brightness;
             material.base_color = Color::linear_rgb(tint.x * k, tint.y * k, tint.z * k);
             if material.base_color_texture != live.image {
                 material.base_color_texture = live.image.clone();
