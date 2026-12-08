@@ -6,9 +6,11 @@
 //!   Music bus and the estimated tempo.
 //! - Music: the track playing and the one waiting for its beat.
 //! - Patches: every signal with its value and every bind with its
-//!   destination; a patch can be switched off.
+//!   destination; a patch can be switched off, and the open level chooses
+//!   which level patches run in it (saved with the level, with undo).
 //! - Controllers: MIDI ports, OSC port, the last messages, the named
-//!   controls and MIDI learn.
+//!   controls (renamed or removed here) and MIDI learn with a name typed
+//!   before learning.
 //!
 //! Reads `oxide.live.state` about fifteen times a second, only while the
 //! panel is visible. A game without the Live module still shows analysis,
@@ -18,7 +20,9 @@ use super::{PanelKind, bounds_tracker, panel_presentation};
 use crate::i18n::{tr, trf};
 use crate::session::Session;
 use crate::ui;
-use gpui::{Context, FocusHandle, Render, SharedString, Window, div, prelude::*, px, relative, rgb};
+use gpui::{Context, Entity, FocusHandle, Render, SharedString, Subscription, Window, div, prelude::*, px, relative, rgb};
+use gpui_component::Sizable as _;
+use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::dock::BasePanel;
 use oxide_protocol::live::{self as protocol, AnalysisState, ClockSource, ClockState, LiveState, MusicState};
 use serde_json::{Value, json};
@@ -40,6 +44,10 @@ pub struct LivePanel {
     /// When each bus last had a hit.
     flashes: Vec<(String, Instant)>,
     learn_name: u32,
+    /// The name the next MIDI learn gives (empty: "Control N").
+    learn_input: Option<(Entity<InputState>, Subscription)>,
+    /// A named control being renamed, and its new name.
+    renaming: Option<(String, Entity<InputState>, Subscription)>,
     /// Why the last read failed, shown while there is nothing to show.
     error: Option<String>,
 }
@@ -58,8 +66,82 @@ impl LivePanel {
             generation: None,
             flashes: Vec::new(),
             learn_name: 1,
+            learn_input: None,
+            renaming: None,
             error: None,
         }
+    }
+
+    /// Starts MIDI learn with the typed name (or "Control N").
+    fn start_learn(&mut self, cx: &mut Context<Self>) {
+        let typed = self.learn_input.as_ref().map(|(input, _)| input.read(cx).value().trim().to_string()).unwrap_or_default();
+        let name = if typed.is_empty() {
+            let name = format!("Control {}", self.learn_name);
+            self.learn_name += 1;
+            name
+        } else {
+            typed
+        };
+        self.send(protocol::methods::LEARN, json!({ "name": name }), cx);
+    }
+
+    fn ensure_learn_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.learn_input.is_some() {
+            return;
+        }
+        let input = cx.new(|cx| {
+            let mut state = InputState::new(window, cx);
+            state.set_placeholder(tr("Name of the control"), window, cx);
+            state
+        });
+        let subscription = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, _, cx| {
+            if let InputEvent::PressEnter { .. } = event {
+                this.start_learn(cx);
+            }
+        });
+        self.learn_input = Some((input, subscription));
+    }
+
+    fn start_rename(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        let input = cx.new(|cx| {
+            let mut state = InputState::new(window, cx);
+            state.set_value(name.clone(), window, cx);
+            state
+        });
+        let old = name.clone();
+        let subscription = cx.subscribe_in(&input, window, move |this, input, event: &InputEvent, _, cx| {
+            if let InputEvent::PressEnter { .. } | InputEvent::Blur = event {
+                let new = input.read(cx).value().trim().to_string();
+                this.renaming = None;
+                if !new.is_empty() && new != old {
+                    this.send(protocol::methods::MAPPING, json!({ "name": old, "rename": new }), cx);
+                }
+                cx.notify();
+            }
+        });
+        input.update(cx, |input, cx| input.focus(window, cx));
+        self.renaming = Some((name, input, subscription));
+        cx.notify();
+    }
+
+    /// Switches a level patch on or off in the open level.
+    fn toggle_level_patch(&mut self, state: &LiveState, patch: &str, cx: &mut Context<Self>) {
+        let level: Vec<String> = state.patches.iter().filter(|p| !p.persistent).map(|p| p.name.clone()).collect();
+        let chosen = state.level_patches.as_ref().map(|l| l.patches.clone()).filter(|l| !l.is_empty()).unwrap_or_else(|| level.clone());
+        let mut list: Vec<String> = if chosen.iter().any(|p| p == patch) {
+            chosen.into_iter().filter(|p| p != patch).collect()
+        } else {
+            let mut list = chosen;
+            list.push(patch.to_owned());
+            list
+        };
+        list.sort();
+        if list.is_empty() {
+            Session::global(cx).update(cx, |session, _| session.log_editor(crate::log::Level::Warn, tr("A level runs at least one level patch: use \"All\" to run them all.").to_string()));
+            return;
+        }
+        Session::global(cx).update(cx, |session, cx| session.set_level_patches(list, cx));
+        self.last = None;
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -198,8 +280,9 @@ fn value_view(values: &[f32]) -> gpui::AnyElement {
 }
 
 impl Render for LivePanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh(cx);
+        self.ensure_learn_input(window, cx);
         let connected = Session::global(cx).read(cx).client().is_some();
         let state = self.state.clone();
 
@@ -383,6 +466,19 @@ impl LivePanel {
         if !state.applying && !state.patches.is_empty() {
             body = body.child(div().px_2().pt_1().text_xs().text_color(rgb(ui::WARN)).child(tr("Bindings move the scene during Play.")));
         }
+        let level_count = state.patches.iter().filter(|p| !p.persistent).count();
+        if level_count > 0 {
+            let chosen = state.level_patches.as_ref().is_some_and(|l| !l.patches.is_empty());
+            let text = if chosen { tr("This level runs only the level patches ticked on the right.") } else { tr("This level runs every level patch.") };
+            let mut row = div().flex().items_center().gap_2().px_2().pt_1().text_xs().text_color(rgb(ui::TEXT_DIM)).child(crate::icons::icon("level-patches", ui::TEXT_DIM, 12.)).child(text);
+            if chosen {
+                row = row.child(ui::tool_button("live-level-all", tr("All"), false, cx.listener(|this, _, _, cx| {
+                    Session::global(cx).update(cx, |session, cx| session.set_level_patches(Vec::new(), cx));
+                    this.last = None;
+                })).tooltip(ui::tooltip(tr("Run every level patch in this level"))));
+            }
+            body = body.child(row);
+        }
         for patch in &state.patches {
             let name = patch.name.clone();
             let enabled = patch.enabled;
@@ -402,6 +498,29 @@ impl LivePanel {
                 title = title.child(div().id(SharedString::from(format!("live-persistent-{}", patch.name))).text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("persistent")).tooltip(ui::tooltip(tr("@persistent: keeps playing when the level changes"))));
             }
             title = title.child(div().flex_1()).child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(patch.script.clone()));
+            if !patch.persistent {
+                let in_level = patch.in_level;
+                let toggle_state = state.clone();
+                let toggle_name = patch.name.clone();
+                title = title.child(
+                    ui::icon_button(SharedString::from(format!("live-level-{}", patch.name)), "level-patches", None, in_level, cx.listener(move |this, _, _, cx| {
+                        this.toggle_level_patch(&toggle_state, &toggle_name, cx);
+                    }))
+                    .tooltip(ui::tooltip(if in_level { tr("Runs in this level: click to leave it out (saved with the level)") } else { tr("Not in this level: click to run it here (saved with the level)") })),
+                );
+            }
+            let script = patch.script.clone();
+            title = title.child(
+                ui::icon_button(SharedString::from(format!("live-graph-{}", patch.name)), "patch-graph", None, false, cx.listener(move |_, _, _, cx| {
+                    let script = script.clone();
+                    if let Some(workspace) = crate::workspace::Workspace::try_global(cx) {
+                        workspace.update(cx, |workspace, cx| {
+                            workspace.open_asset_document(script, cx);
+                        });
+                    }
+                }))
+                .tooltip(ui::tooltip(tr("Open the graph of this patch"))),
+            );
             body = body.child(title);
             for signal in &patch.signals {
                 body = body.child(
@@ -458,37 +577,61 @@ impl LivePanel {
             body = body.child(div().px_2().text_xs().text_color(rgb(ui::WARN)).child(error.clone()));
         }
         let learning = controllers.learning.clone();
-        let next_name = format!("Control {}", self.learn_name);
+        let mut learn_row = div().flex().items_center().gap_2().px_2().pt_1();
+        if learning.is_none()
+            && let Some((input, _)) = &self.learn_input
+        {
+            learn_row = learn_row.child(div().w(px(150.)).child(Input::new(input).xsmall()));
+        }
         body = body.child(
-            div().flex().items_center().gap_2().px_2().pt_1().child(ui::tool_button(
+            learn_row.child(ui::icon_button(
                 "live-learn",
-                match &learning {
+                "midi-learn",
+                Some(match &learning {
                     Some(name) => SharedString::from(trf("Move a control for \"{name}\"… (click to cancel)", &[("name", name)])),
                     None => tr("MIDI Learn"),
-                },
+                }),
                 learning.is_some(),
                 cx.listener(move |this, _, _, cx| {
                     if learning.is_some() {
                         this.send(protocol::methods::LEARN, json!({ "cancel": true }), cx);
                     } else {
-                        this.learn_name += 1;
-                        this.send(protocol::methods::LEARN, json!({ "name": next_name }), cx);
+                        this.start_learn(cx);
                     }
                 }),
-            ).tooltip(ui::tooltip(tr("The next knob, fader or pad you move gets a name: midi.control(\"name\") in a patch")))),
+            ).tooltip(ui::tooltip(tr("Type a name, then move a knob, fader or pad: midi.control(\"name\") in a patch (Enter starts)")))),
         );
         for mapping in &controllers.mappings {
+            let editing = self.renaming.as_ref().filter(|(name, _, _)| *name == mapping.name).map(|(_, input, _)| input.clone());
+            let name_cell = match editing {
+                Some(input) => div().w(px(130.)).child(Input::new(&input).xsmall()).into_any_element(),
+                None => div().w(px(130.)).overflow_hidden().whitespace_nowrap().child(mapping.name.clone()).into_any_element(),
+            };
+            let (rename, remove) = (mapping.name.clone(), mapping.name.clone());
             body = body.child(
                 div()
                     .flex()
                     .items_center()
                     .gap_2()
                     .px_2()
-                    .h(px(16.))
+                    .min_h(px(18.))
                     .text_xs()
-                    .child(div().w(px(110.)).child(mapping.name.clone()))
+                    .child(name_cell)
                     .child(div().w(px(90.)).text_color(rgb(ui::TEXT_DIM)).child(mapping.source.clone()))
-                    .child(meter(mapping.value, 0x4fc3f7, 60.)),
+                    .child(meter(mapping.value, 0x4fc3f7, 60.))
+                    .child(div().flex_1())
+                    .child(
+                        ui::icon_button(SharedString::from(format!("live-rename-{}", mapping.name)), "rename", None, false, cx.listener(move |this, _, window, cx| {
+                            this.start_rename(rename.clone(), window, cx);
+                        }))
+                        .tooltip(ui::tooltip(tr("Rename this control (patches read it by name)"))),
+                    )
+                    .child(
+                        ui::tool_button(SharedString::from(format!("live-remove-{}", mapping.name)), "×", false, cx.listener(move |this, _, _, cx| {
+                            this.send(protocol::methods::MAPPING, json!({ "name": remove, "remove": true }), cx);
+                        }))
+                        .tooltip(ui::tooltip(tr("Forget this control"))),
+                    ),
             );
         }
         if !controllers.recent.is_empty() {
