@@ -634,6 +634,11 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                 .collect();
             done(json!(types))
         }
+        methods::DETAILS_SEARCH => {
+            let text = params.get("text").and_then(Value::as_str).unwrap_or("").to_owned();
+            crate::panels::DetailsPanel::set_search(text.clone(), cx);
+            done(json!({ "search": text }))
+        }
         methods::OUTLINER_FILTER => {
             let text = params.get("text").and_then(Value::as_str).unwrap_or("").to_owned();
             crate::panels::OutlinerPanel::set_filter(text.clone(), cx);

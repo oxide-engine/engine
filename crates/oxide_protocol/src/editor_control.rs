@@ -72,7 +72,8 @@ use std::path::PathBuf;
 ///   `cvar.reset`).
 /// - 26: Reference Viewer (`references.show`, `references.state`).
 /// - 27: cartelle dell'Outliner (`folder.*`), `folder` in `entity.list`.
-pub const CONTROL_VERSION: u32 = 27;
+/// - 28: `details.search`.
+pub const CONTROL_VERSION: u32 = 28;
 
 /// Variabile d'ambiente con cui si fissa la porta del server di controllo.
 /// Senza, l'editor sceglie una porta libera.
@@ -220,6 +221,9 @@ pub mod methods {
     pub const COMPONENT_TYPES: &str = "component.types";
     /// `{ "text": string }`: il filtro di ricerca dell'Outliner.
     pub const OUTLINER_FILTER: &str = "outliner.filter";
+    /// `{ "text" }`: the quick search of the Details panel (components and
+    /// rows whose name contains it).
+    pub const DETAILS_SEARCH: &str = "details.search";
     /// `{ "translate"?: m | null, "rotate"?: deg | null, "scale"?: n | null }`.
     pub const VIEWPORT_SNAP: &str = "viewport.snap";
     /// `{ "mode": "lit" | "unlit" | "wireframe" | id di un visualizer }`, ad
@@ -670,6 +674,7 @@ pub mod methods {
         (COMPONENT_REMOVE, r#"{ "entity"?: <id>, "component": <type path> }"#),
         (COMPONENT_TYPES, r#"{ "filter"?: string }"#),
         (OUTLINER_FILTER, r#"{ "text": string }"#),
+        (DETAILS_SEARCH, r#"{ "text": string }"#),
         (VIEWPORT_SNAP, r#"{ "translate"?: m | null, "rotate"?: deg | null, "scale"?: n | null }"#),
         (VIEWPORT_VIEW_MODE, r#"{ "mode": "lit" | "unlit" | "wireframe" }"#),
         (PROJECT_PACKAGE, r#"{ "path"?: <folder>, "configuration"?: "shipping" | "development", "zip"?: bool }"#),
