@@ -279,6 +279,9 @@ pub enum Selector {
     Singleton(String),
     /// `Cvar("name")` / `cvar("name")`.
     Cvar(String),
+    /// `Bus("Music")`: a bus of the audio mixer (`volume_db`, `muted`, effect
+    /// parameters such as `reverb.mix`).
+    Bus(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -297,6 +300,7 @@ impl Destination {
             Selector::Particles(name) => ("ParticleEffect", Some(name)),
             Selector::Material(name) => ("Material", Some(name)),
             Selector::Cvar(name) => ("Cvar", Some(name)),
+            Selector::Bus(name) => ("Bus", Some(name)),
             Selector::Singleton(component) => (component.as_str(), None),
         };
         let mut text = match name {
@@ -855,7 +859,7 @@ pub fn compile_destination(target: &Expr) -> Result<Destination, (String, Span)>
             }
             Expr::Call { callee, args, span } => {
                 let Expr::Ident(id) = callee.as_ref() else {
-                    return Err(("a destination starts with Entity(\"…\"), Light(\"…\"), ParticleEffect(\"…\"), Material(\"…\"), Cvar(\"…\") or a component".into(), *span));
+                    return Err(("a destination starts with Entity(\"…\"), Light(\"…\"), ParticleEffect(\"…\"), Material(\"…\"), Bus(\"…\"), Cvar(\"…\") or a component".into(), *span));
                 };
                 let name = const_str(arg(args, 0, "name"), "the name", *span).map_err(|e| (e.message, e.span))?;
                 let selector = match id.name.as_str() {
@@ -864,7 +868,8 @@ pub fn compile_destination(target: &Expr) -> Result<Destination, (String, Span)>
                     "ParticleEffect" => Selector::Particles(name),
                     "Material" => Selector::Material(name),
                     "Cvar" | "cvar" => Selector::Cvar(name),
-                    other => return Err((format!("`{other}(…)` is not a destination (Entity, Light, ParticleEffect, Material, Cvar)"), id.span)),
+                    "Bus" => Selector::Bus(name),
+                    other => return Err((format!("`{other}(…)` is not a destination (Entity, Light, ParticleEffect, Material, Bus, Cvar)"), id.span)),
                 };
                 path.reverse();
                 let needs_path = !matches!(selector, Selector::Cvar(_));
@@ -1366,6 +1371,9 @@ patch Club {
         assert_eq!(program.binds[4].width, 3);
         assert_eq!(program.binds[5].target.selector, Selector::Cvar("r.exposure".into()));
         assert_eq!(program.signals[3].width, 4);
+        let bus = compile_destination(&crate::patch_graph::parse_value("Bus(\"Music\").reverb.mix").unwrap()).unwrap();
+        assert_eq!(bus, Destination { selector: Selector::Bus("Music".into()), path: vec!["reverb".into(), "mix".into()] });
+        assert_eq!(bus.text(), r#"Bus("Music").reverb.mix"#);
         // Serialisable (packaged games keep patches in `.oxbc`).
         let json = serde_json::to_string(&program).unwrap();
         let back: PatchProgram = serde_json::from_str(&json).unwrap();

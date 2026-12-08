@@ -993,7 +993,7 @@ fn is_identifier(name: &str) -> bool {
 }
 
 /// The text of an expression, if it parses as one.
-fn parse_value(text: &str) -> Option<Expr> {
+pub(crate) fn parse_value(text: &str) -> Option<Expr> {
     let snippet = format!("patch __Probe {{\n    signal __value = {text}\n}}\n");
     let lexed = lex(FileId(0), &snippet);
     let parsed = parse(FileId(0), &lexed);
