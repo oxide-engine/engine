@@ -29,7 +29,7 @@ fn copy_method(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
     let (data, _) = scene::serialize(world).map_err(internal_error)?;
     #[cfg(feature = "terrain")]
     oxide_terrain::remote::keep_copy(world, false);
-    serde_json::to_value(SceneCopy { data }).map_err(|err| internal_error(err.to_string()))
+    serde_json::to_value(SceneCopy { data, level: None }).map_err(|err| internal_error(err.to_string()))
 }
 
 fn recover_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
@@ -37,6 +37,10 @@ fn recover_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult
     #[cfg(feature = "terrain")]
     oxide_terrain::remote::recover(world);
     let map = recover(world, &request.data).map_err(internal_error)?;
+    if let Some(level) = &request.level {
+        let level = scene::content_path(world, level);
+        world.get_resource_or_init::<oxide_remote::CurrentLevel>().changed_to(Some(level));
+    }
     info!("scene recovered ({} entities)", map.len());
     let entities = map.into_iter().map(|(old, new)| (old.to_bits(), new.to_bits())).collect();
     serde_json::to_value(SceneRecovered { entities }).map_err(|err| internal_error(err.to_string()))

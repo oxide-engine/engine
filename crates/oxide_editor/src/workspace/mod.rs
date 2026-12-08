@@ -364,10 +364,15 @@ impl Workspace {
         let _ = main.handle.update(cx, |_, window, cx| {
             main.area.update(cx, |area, cx| {
                 area.add_panel_view(Panels::handle(kind, cx), DockPlacement::Center, None, window, cx);
-                // Gli strumenti del terreno si usano guardando il viewport: di lato.
-                if kind == PanelKind::Landscape
-                    && let Some(node) = find_group(area, Panels::id(PanelKind::Details, cx))
-                {
+                // Panels used while watching the viewport never cover it:
+                // the terrain tools go beside Details, the Live panel (wide
+                // meters) goes under the viewport, next to the Content Browser.
+                let neighbour = match kind {
+                    PanelKind::Landscape => Some(PanelKind::Details),
+                    PanelKind::Live => Some(PanelKind::ContentBrowser),
+                    _ => None,
+                };
+                if let Some(node) = neighbour.and_then(|neighbour| find_group(area, Panels::id(neighbour, cx))) {
                     area.move_panel(id, InsertTarget::Tabs { node, ix: None, activate: true }, window, cx);
                 }
             });

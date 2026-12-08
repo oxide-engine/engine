@@ -382,6 +382,7 @@ impl Session {
         // Finché la scena non è tornata non si copia quella appena creata.
         self.level.copied = Some(self.undo.changes());
         let copy = self.level.copy.clone();
+        let level = self.scene_path.as_ref().map(|path| path.to_string_lossy().into_owned());
         let camera = self.level.camera.clone();
         let selection = std::mem::take(&mut self.selection);
         self.selected = None;
@@ -395,7 +396,7 @@ impl Session {
                         client.set_editor_camera(&camera)?;
                     }
                     match copy {
-                        Some(copy) => client.recover_scene(&SceneCopy { data: copy.to_string() }).map(|recovered| Some(recovered.entities)),
+                        Some(copy) => client.recover_scene(&SceneCopy { data: copy.to_string(), level }).map(|recovered| Some(recovered.entities)),
                         None => Ok(None),
                     }
                 })
@@ -503,7 +504,10 @@ impl Session {
         self.run_brp(
             "Recover",
             cx,
-            move |client| client.recover_scene(&SceneCopy { data: saved.data }).map(|_| saved.scene_path),
+            move |client| {
+                let level = saved.scene_path.as_ref().map(|path| path.to_string_lossy().into_owned());
+                client.recover_scene(&SceneCopy { data: saved.data, level }).map(|_| saved.scene_path)
+            },
             |this, scene_path, cx| {
                 match scene_path {
                     Some(path) => this.scene_is_file(path, cx),

@@ -397,7 +397,9 @@ pub fn forget(world: &mut World) {
 struct BeforePlay(Vec<Saved>);
 
 pub fn play_started(world: &mut World) {
-    let saved = world.resource::<Terrains>().iter().map(TerrainState::remember).collect();
+    // A game without the terrain plugin has nothing to remember.
+    let Some(terrains) = world.get_resource::<Terrains>() else { return };
+    let saved = terrains.iter().map(TerrainState::remember).collect();
     world.insert_resource(BeforePlay(saved));
 }
 
