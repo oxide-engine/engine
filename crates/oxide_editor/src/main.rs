@@ -15,6 +15,7 @@ mod actions;
 mod asset_actions;
 mod asset_picker;
 mod brp;
+mod build_animation;
 mod audio_preview;
 mod cli;
 mod control;
