@@ -14,7 +14,8 @@
 //! Here:
 //!
 //! - [`controllers`]: MIDI (midir) and OSC (rosc) input, named controls,
-//!   MIDI learn, MIDI clock;
+//!   MIDI learn, MIDI clock in;
+//! - [`clock_out`]: MIDI clock out, so other gear follows the engine clock;
 //! - [`patches`]: signals and binds evaluated every frame;
 //! - [`destinations`]: where binds write, with GUIDs behind the names;
 //! - [`brp`]: `oxide.live.*` methods for the editor and the control API;
@@ -23,6 +24,7 @@
 //! - Tarsia natives `midi.*` and `osc.*` for states and handlers.
 
 pub mod brp;
+pub mod clock_out;
 pub mod controllers;
 pub mod destinations;
 pub mod patches;
@@ -52,11 +54,13 @@ pub struct LiveSettings {
     pub osc_lan: bool,
     #[reflect(@CvarHelp("Open every MIDI input when the game starts."))]
     pub midi_autoconnect: bool,
+    #[reflect(@CvarHelp("MIDI output port (name or part of it) that receives MIDI clock, Start, Stop and Song Position from the engine clock; empty = off."))]
+    pub midi_clock_out: String,
 }
 
 impl Default for LiveSettings {
     fn default() -> Self {
-        Self { osc_port: 9000, osc_lan: false, midi_autoconnect: false }
+        Self { osc_port: 9000, osc_lan: false, midi_autoconnect: false, midi_clock_out: String::new() }
     }
 }
 
@@ -71,12 +75,13 @@ impl Plugin for OxideLivePlugin {
             .init_resource::<Inbox>()
             .init_resource::<Controllers>()
             .init_resource::<InputPorts>()
+            .init_resource::<clock_out::ClockOut>()
             .init_resource::<LivePatches>()
             .init_resource::<DestinationTable>()
             .add_systems(PostStartup, controllers::open_inputs)
             .add_systems(
                 PreUpdate,
-                (controllers::pump_controllers, publish_natives).chain().after(oxide_audio::AudioAnalysisSystems),
+                (controllers::pump_controllers, publish_natives, clock_out::publish_clock).chain().after(oxide_audio::AudioAnalysisSystems),
             )
             .add_systems(Update, patches::run_patches)
             .add_plugins(stage::StagePlugin);
@@ -172,6 +177,7 @@ mod tests {
         IntoSystem::into_system(publish_natives).initialize(&mut world);
         IntoSystem::into_system(controllers::pump_controllers).initialize(&mut world);
         IntoSystem::into_system(controllers::open_inputs).initialize(&mut world);
+        IntoSystem::into_system(clock_out::publish_clock).initialize(&mut world);
         IntoSystem::into_system(patches::run_patches).initialize(&mut world);
     }
 
