@@ -98,6 +98,7 @@ Esito: ✅ funziona, 🔧 era rotto ed è corretto, ⚠️ funziona con un limit
 | Doppio clic su un `.oxideprj` in Esplora risorse; Editor Preferences → Project files (*Use This Editor*) | ⚠️ non provati a mano | |
 | Outliner: cartelle (crea, rinomina, annida, elimina con il contenuto che sale), annulla e ripeti, salvate nel livello, dopo il riavvio del gioco e Play/Stop (7 dicembre) | ✅ nuovo | API e screenshot |
 | Outliner col mouse: menu delle cartelle, trascinamento su cartelle e nel vuoto, doppio clic e F2 per rinominare | ⚠️ non provati a mano | |
+| Mentre il gioco si compila: avviso fisso (senza chiusura) con il logo che si costruisce a blocchetti, a serpentina dal basso, e la percentuale; sparisce da solo a compilazione finita (8 dicembre) | ✅ nuovo | API e screenshot |
 | Istanza di un materiale | 🔧 senza un materiale selezionato il pulsante sembrava non fare nulla | clic |
 | Anteprima di un'istanza riaperta | 🔧 mostrava l'asset di prima | screenshot |
 | Particelle del livello nelle anteprime degli asset | 🔧 non compaiono più | screenshot |
