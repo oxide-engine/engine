@@ -324,7 +324,7 @@ pub(crate) fn advance_clock(
 ) {
     let now = time.elapsed_secs_f64();
     let anchor = music.clock_anchor(now);
-    let kick = analysis.bus(&analysis.bpm_bus).and_then(|bus| bus.since_kick.is_finite().then(|| now - f64::from(bus.since_kick)));
+    let kick = analysis.bus(&analysis.bpm_bus).and_then(|bus| (bus.since_kick < crate::analysis::NO_KICK).then(|| now - f64::from(bus.since_kick)));
     let estimate = Some((f64::from(analysis.bpm), f64::from(analysis.bpm_confidence), kick.map(|k| (k * 100.0).round() / 100.0)));
     clock.advance(time.delta_secs_f64(), now, anchor, estimate);
 }
