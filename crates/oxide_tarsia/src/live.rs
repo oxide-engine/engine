@@ -279,7 +279,13 @@ pub enum Selector {
     Singleton(String),
     /// `Cvar("name")` / `cvar("name")`.
     Cvar(String),
+    /// A device of the virtual stage: `Fixture("name")`, `Projector("name")`,
+    /// `Screen("name")`, `Laser("name")`. The first text is the kind.
+    Device(String, String),
 }
+
+/// The kinds of stage devices a bind can drive (`Fixture("Wash 1").dimmer`).
+pub const DEVICE_KINDS: [&str; 4] = ["Fixture", "Projector", "Screen", "Laser"];
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Destination {
@@ -298,6 +304,7 @@ impl Destination {
             Selector::Material(name) => ("Material", Some(name)),
             Selector::Cvar(name) => ("Cvar", Some(name)),
             Selector::Singleton(component) => (component.as_str(), None),
+            Selector::Device(kind, name) => (kind.as_str(), Some(name)),
         };
         let mut text = match name {
             Some(name) => format!("{head}({name:?})"),
@@ -774,7 +781,7 @@ impl Compiler<'_> {
                 let ids = nodes(self, &[("r", 0.0), ("g", 0.0), ("b", 0.0), ("a", 1.0)])?;
                 Ok(call(self, Func::Color, ids, 4))
             }
-            "Light" | "Entity" | "Material" | "ParticleEffect" | "Cvar" => {
+            "Light" | "Entity" | "Material" | "ParticleEffect" | "Cvar" | "Fixture" | "Projector" | "Screen" | "Laser" => {
                 Err(error("T0281", format!("`{name}(…)` is a destination: use it on the left of `<-` in a `bind`"), span))
             }
             other => Err(error(
@@ -847,7 +854,7 @@ pub fn compile_destination(target: &Expr) -> Result<Destination, (String, Span)>
             }
             Expr::Call { callee, args, span } => {
                 let Expr::Ident(id) = callee.as_ref() else {
-                    return Err(("a destination starts with Entity(\"…\"), Light(\"…\"), ParticleEffect(\"…\"), Material(\"…\"), Cvar(\"…\") or a component".into(), *span));
+                    return Err(("a destination starts with Entity(\"…\"), Light(\"…\"), ParticleEffect(\"…\"), Material(\"…\"), Cvar(\"…\"), Fixture(\"…\"), Projector(\"…\"), Screen(\"…\"), Laser(\"…\") or a component".into(), *span));
                 };
                 let name = const_str(arg(args, 0, "name"), "the name", *span).map_err(|e| (e.message, e.span))?;
                 let selector = match id.name.as_str() {
@@ -856,7 +863,13 @@ pub fn compile_destination(target: &Expr) -> Result<Destination, (String, Span)>
                     "ParticleEffect" => Selector::Particles(name),
                     "Material" => Selector::Material(name),
                     "Cvar" | "cvar" => Selector::Cvar(name),
-                    other => return Err((format!("`{other}(…)` is not a destination (Entity, Light, ParticleEffect, Material, Cvar)"), id.span)),
+                    kind if DEVICE_KINDS.contains(&kind) => Selector::Device(kind.to_owned(), name),
+                    other => {
+                        return Err((
+                            format!("`{other}(…)` is not a destination (Entity, Light, ParticleEffect, Material, Cvar, Fixture, Projector, Screen, Laser)"),
+                            id.span,
+                        ));
+                    }
                 };
                 path.reverse();
                 let needs_path = !matches!(selector, Selector::Cvar(_));
@@ -1429,6 +1442,23 @@ patch Club {
     fn bad_destinations_are_reported() {
         let (_, diagnostics) = patch("patch P { bind Light(\"A\") <- 1.0 \n bind 3.0 <- 1.0 \n bind Foo(\"x\").y <- 1.0 }");
         assert_eq!(diagnostics.iter().filter(|d| d.code == "T0282").count(), 3, "{diagnostics:?}");
+    }
+
+    #[test]
+    fn stage_devices_are_destinations() {
+        let (program, diagnostics) = patch(
+            "patch Stage { 
+ bind Fixture(\"Wash 1\").dimmer <- 0.5 
+ bind Fixture(\"Wash 1\").color <- rgb(1.0, 0.0, 0.0) 
+ bind Laser(\"L\").rotation <- clock.beats() 
+ bind Projector(\"P\").brightness <- 1.0 
+ bind Screen(\"S\").brightness <- 2.0 }",
+        );
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(program.binds[0].target.selector, Selector::Device("Fixture".into(), "Wash 1".into()));
+        assert_eq!(program.binds[0].target.text(), r#"Fixture("Wash 1").dimmer"#);
+        assert_eq!(program.binds[2].target.selector, Selector::Device("Laser".into(), "L".into()));
+        assert_eq!(program.binds[3].target.path, vec!["brightness"]);
     }
 
     #[test]
