@@ -273,9 +273,22 @@ impl Voice {
 
     pub fn stop(&mut self) {
         let tween = Tween { duration: Duration::from_millis(30), ..Default::default() };
+        self.stop_with(tween);
+    }
+
+    /// Stops with a fade (that can start later, `tween.start_time`).
+    pub fn stop_with(&mut self, tween: Tween) {
         match self {
             Self::Static(h) => h.stop(tween),
             Self::Streaming(h) => h.stop(tween),
+        }
+    }
+
+    /// Playback position in seconds.
+    pub fn position(&self) -> f64 {
+        match self {
+            Self::Static(h) => h.position(),
+            Self::Streaming(h) => h.position(),
         }
     }
 }

@@ -10,7 +10,8 @@ use bevy::time::TimeUpdateStrategy;
 use crate::clip::encode_wav;
 use crate::emitter::{AudioEmitter, EmitterPlayback, PlaySound};
 use crate::mixer::{AudioContent, AudioMixer};
-use crate::{AudioClip, OxideAudioPlugin, brp};
+use crate::{AudioAnalysis, AudioClip, MusicClock, MusicPlayer, OxideAudioPlugin, brp};
+use oxide_protocol::live::{ClockSource, MusicPlay, Quantize};
 
 fn temp_content(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("oxide_audio_test_{name}_{}", std::process::id()));
@@ -184,4 +185,63 @@ fn autoplay_waits_for_play_in_editor() {
     app.world_mut().resource_mut::<oxide_remote::editor::EditorState>().playing = true;
     wait_playing(&mut app, entity);
     let _ = std::fs::remove_dir_all(&content);
+}
+
+#[test]
+fn music_plays_on_the_music_bus_and_drives_the_clock() {
+    let content = temp_content("music");
+    let mut app = app(&content);
+    app.world_mut().resource_mut::<MusicPlayer>().play(MusicPlay {
+        path: "audio/tone.wav".into(),
+        bpm: Some(100.0),
+        looping: true,
+        ..default()
+    });
+    let mut heard = false;
+    for _ in 0..300 {
+        run(&mut app, 1);
+        if bus_peak(&mut app, "Music") > -20.0 {
+            heard = true;
+            break;
+        }
+    }
+    assert!(heard, "the track plays on the Music bus: {:?}", app.world().resource::<MusicPlayer>().state());
+    run(&mut app, 40);
+    let music = app.world().resource::<AudioAnalysis>().bus("Music").cloned().unwrap();
+    assert!(music.rms > 0.5, "analysis of the Music bus: {music:?}");
+    let clock = app.world().resource::<MusicClock>();
+    assert_eq!(clock.effective_source(), ClockSource::Music);
+    assert!((clock.bpm - 100.0).abs() < 1e-6);
+    // The track loops (half a second): the clock keeps going forward.
+    let before = clock.beats();
+    run(&mut app, 60);
+    assert!(app.world().resource::<MusicClock>().beats() > before + 1.0);
+    app.world_mut().resource_mut::<MusicPlayer>().stop(0.0);
+    run(&mut app, 20);
+    assert!(!app.world().resource::<MusicPlayer>().is_playing());
+    let _ = std::fs::remove_dir_all(&content);
+}
+
+#[test]
+fn queued_music_waits_for_the_next_bar() {
+    let content = temp_content("queue");
+    let mut app = app(&content);
+    run(&mut app, 5);
+    app.world_mut().resource_mut::<MusicPlayer>().queue("audio/tone.wav", Quantize::NextBar, None);
+    run(&mut app, 40);
+    // 120 BPM, 4/4: the first bar ends at two seconds.
+    assert!(app.world().resource::<MusicPlayer>().state().queued.is_some(), "still waiting for the bar");
+    assert!(app.world().resource::<MusicPlayer>().state().current.is_none());
+    run(&mut app, 100);
+    let state = app.world().resource::<MusicPlayer>().state();
+    assert!(state.queued.is_none() && state.current.is_some(), "{state:?}");
+    let _ = std::fs::remove_dir_all(&content);
+}
+
+#[test]
+fn new_audio_systems_have_valid_access() {
+    let mut world = World::new();
+    IntoSystem::into_system(crate::analysis::update_analysis).initialize(&mut world);
+    IntoSystem::into_system(crate::clock::advance_clock).initialize(&mut world);
+    IntoSystem::into_system(crate::music::drive_music).initialize(&mut world);
 }
