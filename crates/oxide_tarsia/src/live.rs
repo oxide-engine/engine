@@ -279,6 +279,9 @@ pub enum Selector {
     Singleton(String),
     /// `Cvar("name")` / `cvar("name")`.
     Cvar(String),
+    /// `Bus("Music")`: a bus of the audio mixer (`volume_db`, `muted`, effect
+    /// parameters such as `reverb.mix`).
+    Bus(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -297,6 +300,7 @@ impl Destination {
             Selector::Particles(name) => ("ParticleEffect", Some(name)),
             Selector::Material(name) => ("Material", Some(name)),
             Selector::Cvar(name) => ("Cvar", Some(name)),
+            Selector::Bus(name) => ("Bus", Some(name)),
             Selector::Singleton(component) => (component.as_str(), None),
         };
         let mut text = match name {
@@ -371,6 +375,8 @@ struct Compiler<'a> {
     signals: &'a HashMap<String, u32>,
     fields: &'a HashMap<String, u8>,
     dedup: HashMap<String, NodeId>,
+    /// The node each compiled expression became (for the graph's live values).
+    spans: Vec<(Span, NodeId)>,
 }
 
 /// Name of an argument (`attack:`) or its position.
@@ -460,6 +466,12 @@ impl Compiler<'_> {
     }
 
     fn expr(&mut self, expr: &Expr) -> Compiled<NodeId> {
+        let id = self.expr_inner(expr)?;
+        self.spans.push((expr.span(), id));
+        Ok(id)
+    }
+
+    fn expr_inner(&mut self, expr: &Expr) -> Compiled<NodeId> {
         match expr {
             Expr::Int(v, _) => Ok(self.constant(*v as f32)),
             Expr::Float(v, _) | Expr::Duration(v, _) | Expr::Angle(v, _) => Ok(self.constant(*v)),
@@ -847,7 +859,7 @@ pub fn compile_destination(target: &Expr) -> Result<Destination, (String, Span)>
             }
             Expr::Call { callee, args, span } => {
                 let Expr::Ident(id) = callee.as_ref() else {
-                    return Err(("a destination starts with Entity(\"…\"), Light(\"…\"), ParticleEffect(\"…\"), Material(\"…\"), Cvar(\"…\") or a component".into(), *span));
+                    return Err(("a destination starts with Entity(\"…\"), Light(\"…\"), ParticleEffect(\"…\"), Material(\"…\"), Bus(\"…\"), Cvar(\"…\") or a component".into(), *span));
                 };
                 let name = const_str(arg(args, 0, "name"), "the name", *span).map_err(|e| (e.message, e.span))?;
                 let selector = match id.name.as_str() {
@@ -856,7 +868,8 @@ pub fn compile_destination(target: &Expr) -> Result<Destination, (String, Span)>
                     "ParticleEffect" => Selector::Particles(name),
                     "Material" => Selector::Material(name),
                     "Cvar" | "cvar" => Selector::Cvar(name),
-                    other => return Err((format!("`{other}(…)` is not a destination (Entity, Light, ParticleEffect, Material, Cvar)"), id.span)),
+                    "Bus" => Selector::Bus(name),
+                    other => return Err((format!("`{other}(…)` is not a destination (Entity, Light, ParticleEffect, Material, Bus, Cvar)"), id.span)),
                 };
                 path.reverse();
                 let needs_path = !matches!(selector, Selector::Cvar(_));
@@ -892,6 +905,13 @@ fn width_of_type(ty: &crate::ast::TypeExpr) -> u8 {
 /// diagnostics (the checker reports them); a patch with problems still
 /// yields a program without the parts that failed.
 pub fn compile_patch(patch: &PatchDecl) -> (PatchProgram, Vec<Diagnostic>) {
+    let (program, diagnostics, _) = compile_patch_with_spans(patch);
+    (program, diagnostics)
+}
+
+/// [`compile_patch`], plus the program node of every compiled expression
+/// (by its span): the patch graph uses it to show live values on its nodes.
+pub fn compile_patch_with_spans(patch: &PatchDecl) -> (PatchProgram, Vec<Diagnostic>, Vec<(Span, NodeId)>) {
     let mut signals = HashMap::new();
     let mut fields = HashMap::new();
     for member in &patch.members {
@@ -906,7 +926,7 @@ pub fn compile_patch(patch: &PatchDecl) -> (PatchProgram, Vec<Diagnostic>) {
             _ => {}
         }
     }
-    let mut compiler = Compiler { nodes: Vec::new(), widths: Vec::new(), signals: &signals, fields: &fields, dedup: HashMap::new() };
+    let mut compiler = Compiler { nodes: Vec::new(), widths: Vec::new(), signals: &signals, fields: &fields, dedup: HashMap::new(), spans: Vec::new() };
     let mut program = PatchProgram {
         name: patch.name.name.clone(),
         persistent: patch.is_persistent(),
@@ -959,7 +979,7 @@ pub fn compile_patch(patch: &PatchDecl) -> (PatchProgram, Vec<Diagnostic>) {
         }
     }
     program.nodes = compiler.nodes;
-    (program, diagnostics)
+    (program, diagnostics, compiler.spans)
 }
 
 // ---- Evaluation ----------------------------------------------------------------
@@ -1024,6 +1044,13 @@ fn time_constant(dt: f32, time: f32) -> f32 {
 }
 
 impl PatchProgram {
+    /// A hash of the graph: two programs with the same shape have the same
+    /// nodes in the same order (the editor checks it before showing the
+    /// game's values on its own compilation).
+    pub fn shape(&self) -> u64 {
+        shape_of(self)
+    }
+
     pub fn new_state(&self) -> PatchState {
         PatchState {
             values: vec![Sig::default(); self.nodes.len()],
@@ -1344,6 +1371,9 @@ patch Club {
         assert_eq!(program.binds[4].width, 3);
         assert_eq!(program.binds[5].target.selector, Selector::Cvar("r.exposure".into()));
         assert_eq!(program.signals[3].width, 4);
+        let bus = compile_destination(&crate::patch_graph::parse_value("Bus(\"Music\").reverb.mix").unwrap()).unwrap();
+        assert_eq!(bus, Destination { selector: Selector::Bus("Music".into()), path: vec!["reverb".into(), "mix".into()] });
+        assert_eq!(bus.text(), r#"Bus("Music").reverb.mix"#);
         // Serialisable (packaged games keep patches in `.oxbc`).
         let json = serde_json::to_string(&program).unwrap();
         let back: PatchProgram = serde_json::from_str(&json).unwrap();

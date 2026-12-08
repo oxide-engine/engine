@@ -48,7 +48,7 @@ impl Args {
         while let Some(arg) = raw.next() {
             if let Some(name) = arg.strip_prefix("--") {
                 let value = match name {
-                    "help" | "force" | "json" | "no-zip" | "no-game" | "markdown" | "body" => None,
+                    "help" | "force" | "json" | "no-zip" | "no-game" | "markdown" | "body" | "dry-run" => None,
                     _ => raw.next(),
                 };
                 flags.push((name.to_owned(), value));
@@ -126,6 +126,8 @@ fn run() -> anyhow::Result<()> {
             positional: &args.positional,
             project: args.value("project"),
             json: args.flag("json"),
+            patch: args.value("patch"),
+            dry_run: args.flag("dry-run"),
         })?,
         "scan" => {
             let project = args.project()?;

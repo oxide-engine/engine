@@ -1,4 +1,5 @@
-//! `oxide tarsia`: controllo, grafo degli stati e compilazione `.ox` -> `.oxbc` da CLI.
+//! `oxide tarsia`: checks, state and patch graphs, graph edits and
+//! `.ox` -> `.oxbc` compilation from the command line.
 
 use std::path::{Path, PathBuf};
 
@@ -6,6 +7,7 @@ use anyhow::{Context, bail};
 use oxide_project::Project;
 use oxide_tarsia::diagnostic::Severity;
 use oxide_tarsia::ide::IdeAnalysis;
+use oxide_tarsia::patch_graph::{GraphEdit, LIBRARY, PatchGraph};
 use oxide_tarsia::project::TarsiaProject;
 use oxide_tarsia::span::{FileId, LineIndex};
 use oxide_tarsia::types::WorldSchema;
@@ -15,23 +17,30 @@ pub struct TarsiaArgs<'a> {
     pub positional: &'a [String],
     pub project: Option<&'a str>,
     pub json: bool,
+    pub patch: Option<&'a str>,
+    pub dry_run: bool,
 }
 
 pub fn run(args: TarsiaArgs<'_>) -> anyhow::Result<()> {
     let Some(cmd) = args.positional.first() else {
-        bail!("usage: oxide tarsia check|graph|pack …");
+        bail!("usage: oxide tarsia check|graph|nodes|edit|pack …");
     };
     match cmd.as_str() {
         "check" => check(args.positional.get(1).map(PathBuf::from), args.project, args.json),
         "graph" => {
             let file = args.positional.get(1).map(PathBuf::from).context("missing .ox file")?;
-            graph(&file, args.json)
+            graph(&file, args.patch, args.json)
+        }
+        "nodes" => nodes(args.json),
+        "edit" => {
+            let file = args.positional.get(1).map(PathBuf::from).context("missing .ox file")?;
+            edit(&file, &args.positional[2..], args.patch, args.dry_run)
         }
         "pack" => {
             let out = args.positional.get(1).map(PathBuf::from).context("missing output .oxbc path")?;
             pack(&out, args.project)
         }
-        other => bail!("unknown command 'tarsia {other}': check, graph, pack"),
+        other => bail!("unknown command 'tarsia {other}': check, graph, nodes, edit, pack"),
     }
 }
 
@@ -153,14 +162,20 @@ fn check(file: Option<PathBuf>, project_arg: Option<&str>, as_json: bool) -> any
     Ok(())
 }
 
-fn graph(file: &Path, as_json: bool) -> anyhow::Result<()> {
+fn graph(file: &Path, patch: Option<&str>, as_json: bool) -> anyhow::Result<()> {
     let src = std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
     let schema = WorldSchema::with_oxide_builtins();
     let analysis = IdeAnalysis::analyze(FileId(0), &src, &schema);
     let graphs = analysis.state_graphs();
+    let patches: Vec<PatchGraph> = PatchGraph::build_all(&src).into_iter().filter(|g| patch.is_none_or(|name| g.patch == name)).collect();
+    if let Some(name) = patch
+        && patches.is_empty()
+    {
+        bail!("no patch '{name}' in {}", file.display());
+    }
 
     if as_json {
-        let out: Vec<_> = graphs
+        let states: Vec<_> = graphs
             .iter()
             .map(|g| {
                 json!({
@@ -177,8 +192,11 @@ fn graph(file: &Path, as_json: bool) -> anyhow::Result<()> {
                 })
             })
             .collect();
-        println!("{}", serde_json::to_string_pretty(&out)?);
+        println!("{}", serde_json::to_string_pretty(&json!({ "states": states, "patches": patches }))?);
     } else {
+        for g in &patches {
+            print_patch(g);
+        }
         for g in &graphs {
             println!("{}", g.owner);
             for n in &g.nodes {
@@ -190,6 +208,94 @@ fn graph(file: &Path, as_json: bool) -> anyhow::Result<()> {
             }
         }
     }
+    Ok(())
+}
+
+fn print_patch(g: &PatchGraph) {
+    println!("patch {}{}", g.patch, if g.persistent { " (@persistent)" } else { "" });
+    for node in &g.nodes {
+        let mut parts: Vec<String> = Vec::new();
+        for prop in &node.props {
+            parts.push(format!("{}={}", prop.name, prop.value));
+        }
+        for pin in &node.inputs {
+            match (&pin.source, &pin.value) {
+                (Some(source), _) => parts.push(format!("{} <- {source}", pin.name)),
+                (None, Some(value)) => parts.push(format!("{}={value}", pin.name)),
+                (None, None) => parts.push(pin.name.clone()),
+            }
+        }
+        let op = if node.op.is_empty() { String::new() } else { format!(" [{}]", node.op) };
+        println!("  {} {}{op} @({}, {}){}  {}", node.id, node.title.replace('\n', " "), node.pos[0], node.pos[1], if node.placed { "" } else { " auto" }, parts.join(", "));
+    }
+}
+
+fn nodes(as_json: bool) -> anyhow::Result<()> {
+    if as_json {
+        let out: Vec<_> = LIBRARY
+            .iter()
+            .map(|def| {
+                json!({
+                    "op": def.op,
+                    "title": def.title,
+                    "category": def.kind.category(),
+                    "receiver": def.receiver,
+                    "params": def.params.iter().map(|p| json!({ "name": p.name, "default": p.default, "constant": p.prop })).collect::<Vec<_>>(),
+                    "code": def.template,
+                    "description": def.description,
+                })
+            })
+            .collect();
+        println!("{}", serde_json::to_string_pretty(&out)?);
+    } else {
+        let mut category = "";
+        for def in LIBRARY {
+            if def.kind.category() != category {
+                category = def.kind.category();
+                println!("{category}");
+            }
+            println!("  {:<18} {:<18} {}", def.op, def.title, def.description);
+        }
+    }
+    Ok(())
+}
+
+/// `key=value` pairs (numbers stay numbers; `into=node,pin` is a pair) or one JSON object.
+fn edit_from_args(args: &[String]) -> anyhow::Result<GraphEdit> {
+    let joined = args.join(" ");
+    let value = if joined.trim_start().starts_with('{') {
+        serde_json::from_str(&joined).context("the edit is not valid JSON")?
+    } else {
+        let mut object = serde_json::Map::new();
+        for arg in args {
+            let (key, value) = arg.split_once('=').with_context(|| format!("'{arg}' is not key=value"))?;
+            let value = match key {
+                "into" => {
+                    let (node, pin) = value.split_once(',').context("into=<node>,<pin>")?;
+                    json!([node, pin])
+                }
+                "x" | "y" => json!(value.parse::<f64>().with_context(|| format!("{key} must be a number"))?),
+                _ => json!(value),
+            };
+            object.insert(key.to_owned(), value);
+        }
+        serde_json::Value::Object(object)
+    };
+    serde_json::from_value(value).context("unknown edit: edit=move|set_value|connect|disconnect|add|remove|rename with its fields (see oxide --help)")
+}
+
+fn edit(file: &Path, args: &[String], patch: Option<&str>, dry_run: bool) -> anyhow::Result<()> {
+    let edit = edit_from_args(args)?;
+    let source = std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
+    let outcome = oxide_tarsia::patch_graph::apply(&source, patch, &edit).map_err(anyhow::Error::msg)?;
+    if dry_run {
+        print!("{}", outcome.text);
+        return Ok(());
+    }
+    if outcome.text != source {
+        std::fs::write(file, &outcome.text).with_context(|| format!("writing {}", file.display()))?;
+    }
+    println!("{}", serde_json::to_string(&json!({ "changed": outcome.text != source, "node": outcome.node }))?);
     Ok(())
 }
 

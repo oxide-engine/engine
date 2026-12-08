@@ -1,6 +1,10 @@
 //! Editor di codice Tarsia (`.ox`) integrato in Oxide Editor:
 //! syntax highlighting semantico, autocompletamento, `Ctrl+Click` (go-to-definition),
 //! hover/tooltip, diagnostica/insight di gameplay, quick-fix e outline degli stati.
+//!
+//! A file with a `patch` also opens as a node graph (`crate::patch_view`):
+//! the Graph/Text buttons of the toolbar (Ctrl+Shift+G) switch between the
+//! two views of the same text.
 
 use std::ops::Range;
 use std::rc::Rc;
@@ -33,6 +37,7 @@ use oxide_tarsia::types::{ComponentSchema, PrefabSchema, WorldSchema};
 use ropey::Rope;
 
 use crate::i18n::{tr, trf};
+use crate::patch_view::PatchView;
 use crate::panels::asset_document::{discard_draft, is_dirty, save_draft, set_draft};
 use crate::project::ProjectState;
 use crate::session::Session;
@@ -536,12 +541,22 @@ pub struct TarsiaEditorPanel {
     diagnostics: Vec<TarsiaDiagnostic>,
     state_graphs: Vec<StateGraph>,
     lines: LineIndex,
+    /// The graph of the patches of the file, shown instead of the text.
+    graph: Option<Entity<PatchView>>,
+    show_graph: bool,
+    /// Text written by a graph edit, put in the text editor at the next draw.
+    pending_text: Option<String>,
+    /// A line to show in the text view at the next draw (1-based).
+    pending_line: Option<u32>,
 }
 
 impl TarsiaEditorPanel {
     pub fn new(path: String, cx: &mut Context<Self>) -> Self {
         let state = ProjectState::global(cx);
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
+        crate::patch_doc::register_panel(&path, cx.entity().downgrade());
+        // A file with a patch opens on its graph.
+        let show_graph = crate::patch_doc::text(&path, cx).is_some_and(|text| crate::patch_doc::has_patch(&text));
         Self {
             focus: cx.focus_handle(),
             path,
@@ -550,6 +565,64 @@ impl TarsiaEditorPanel {
             diagnostics: Vec::new(),
             state_graphs: Vec::new(),
             lines: LineIndex::new(""),
+            graph: None,
+            show_graph,
+            pending_text: None,
+            pending_line: None,
+        }
+    }
+
+    /// A graph edit (or an undo of one) changed the text.
+    pub fn text_from_graph(&mut self, text: String, cx: &mut Context<Self>) {
+        self.pending_text = Some(text);
+        cx.notify();
+    }
+
+    /// The text view, at a line (1-based).
+    pub fn show_text_at(&mut self, line: u32, cx: &mut Context<Self>) {
+        self.show_graph = false;
+        self.pending_line = Some(line);
+        cx.notify();
+    }
+
+    pub fn shows_graph(&self) -> bool {
+        self.show_graph
+    }
+
+    pub fn set_show_graph(&mut self, graph: bool, cx: &mut Context<Self>) {
+        self.show_graph = graph;
+        cx.notify();
+    }
+
+    /// The graph view, made with the text of the file the first time.
+    pub fn graph_view(&mut self, cx: &mut Context<Self>) -> Entity<PatchView> {
+        if let Some(graph) = &self.graph {
+            return graph.clone();
+        }
+        let text = match &self.editor {
+            Some((editor, _)) => editor.read(cx).value().to_string(),
+            None => crate::patch_doc::text(&self.path, cx).unwrap_or_default(),
+        };
+        let path = self.path.clone();
+        let graph = cx.new(|cx| PatchView::new(path, text, cx));
+        self.graph = Some(graph.clone());
+        graph
+    }
+
+    /// Puts the text written by the graph in the text editor, and a pending
+    /// line under the cursor.
+    fn apply_pending(&mut self, editor: &Entity<EditorState>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(text) = self.pending_text.take() {
+            if editor.read(cx).value().to_string() != text {
+                editor.update(cx, |ed, cx| ed.set_value(text.clone(), window, cx));
+            }
+            self.refresh_analysis(&editor.clone(), &text, cx);
+            if let Some(graph) = &self.graph {
+                graph.update(cx, |graph, cx| graph.set_text(text, cx));
+            }
+        }
+        if let Some(line) = self.pending_line.take() {
+            editor.update(cx, |ed, cx| ed.set_cursor_position(Position::new(line.saturating_sub(1), 0), window, cx));
         }
     }
 
@@ -634,6 +707,9 @@ impl TarsiaEditorPanel {
                     set_draft(&path, text.clone());
                 }
                 this.refresh_analysis(&editor, &text, cx);
+                if let Some(graph) = &this.graph {
+                    graph.update(cx, |graph, cx| graph.set_text(text, cx));
+                }
                 Workspace::global(cx).update(cx, |_, cx| cx.notify());
                 cx.notify();
             }
@@ -770,6 +846,9 @@ impl TarsiaEditorPanel {
             editor.update(cx, |ed, cx| ed.set_value(saved.clone(), window, cx));
             self.refresh_analysis(&editor.clone(), &saved, cx);
         }
+        if let Some(graph) = &self.graph {
+            graph.update(cx, |graph, cx| graph.set_text(saved, cx));
+        }
         Workspace::global(cx).update(cx, |_, cx| cx.notify());
         cx.notify();
     }
@@ -810,7 +889,10 @@ impl BasePanel for TarsiaEditorPanel {
 impl Render for TarsiaEditorPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let editor = self.ensure_editor(window, cx);
+        self.apply_pending(&editor, window, cx);
         let dirty = is_dirty(&self.path);
+        let graph_view = self.show_graph.then(|| self.graph_view(cx));
+        let patches = graph_view.as_ref().map(|g| (g.read(cx).patch_names(), g.read(cx).current_patch())).unwrap_or_default();
 
         let err_count = self.diagnostics.iter().filter(|d| d.severity == Severity::Error).count();
         let warn_count = self.diagnostics.iter().filter(|d| d.severity == Severity::Warning).count();
@@ -843,6 +925,28 @@ impl Render for TarsiaEditorPanel {
                         Session::global(cx).read(cx).state.is_connected(),
                         cx.listener(|this, _, _, cx| this.rewind_1s(cx)),
                     ))
+                    .child(
+                        ui::icon_button("tarsia-view-graph", "patch-graph", Some(tr("Graph")), self.show_graph, cx.listener(|this, _, window, cx| {
+                            this.set_show_graph(true, cx);
+                            let graph = this.graph_view(cx);
+                            graph.read(cx).focus_handle().focus(window, cx);
+                        }))
+                        .tooltip(ui::tooltip(tr("Show the patch as a node graph (Ctrl+Shift+G)"))),
+                    )
+                    .child(
+                        ui::icon_button("tarsia-view-text", "code", Some(tr("Text")), !self.show_graph, cx.listener(|this, _, _, cx| this.set_show_graph(false, cx)))
+                            .tooltip(ui::tooltip(tr("Show the code (Ctrl+Shift+G)"))),
+                    )
+                    .children(patches.0.iter().filter(|_| patches.0.len() > 1).map(|name| {
+                        let picked = patches.1.as_ref() == Some(name);
+                        let name = name.clone();
+                        ui::tool_button(SharedString::from(format!("tarsia-patch-{name}")), name.clone(), picked, cx.listener(move |this, _, _, cx| {
+                            if let Some(graph) = &this.graph {
+                                graph.update(cx, |graph, cx| graph.show_patch(&name, cx));
+                            }
+                        }))
+                        .tooltip(ui::tooltip(tr("Show this patch")))
+                    }))
                     .child(
                         div()
                             .text_size(px(11.))
@@ -1010,6 +1114,15 @@ impl Render for TarsiaEditorPanel {
                     this.save(cx);
                     return;
                 }
+                if event.keystroke.modifiers.control && event.keystroke.modifiers.shift && event.keystroke.key == "g" {
+                    let graph = !this.show_graph;
+                    this.set_show_graph(graph, cx);
+                    if graph {
+                        let view = this.graph_view(cx);
+                        view.read(cx).focus_handle().focus(window, cx);
+                    }
+                    return;
+                }
                 if event.keystroke.key == "tab" && !event.keystroke.modifiers.shift {
                     if let Some((ed, _)) = &this.editor {
                         if ed.read(cx).completion_menu_state().open {
@@ -1025,8 +1138,9 @@ impl Render for TarsiaEditorPanel {
                 }
             }))
             .child(toolbar)
-            .child(
-                div()
+            .child(match graph_view {
+                Some(graph) => div().flex_1().min_h_0().flex().child(graph),
+                None => div()
                     .flex_1()
                     .min_h_0()
                     .flex()
@@ -1039,7 +1153,7 @@ impl Render for TarsiaEditorPanel {
                             .child(Editor::new(&editor).h_full().bordered(false).appearance(false)),
                     )
                     .child(graph_list),
-            );
+            });
 
         if !self.diagnostics.is_empty() {
             root = root.child(diag_panel);

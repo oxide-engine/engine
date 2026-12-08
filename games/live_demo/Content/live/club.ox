@@ -1,5 +1,6 @@
 /// The club of the Live demo: the stage follows the music and, if a MIDI or
-/// OSC control is learnt as "Intensity", a knob.
+/// OSC control is learnt as "Intensity", a knob. Open this file in the
+/// editor to see the patches as node graphs (Graph/Text in the toolbar).
 ///
 /// Signals and binds run every frame; binds move the scene while the game
 /// plays (in the editor: during Play). `@persistent`: the patch belongs to
@@ -11,25 +12,18 @@ patch Club {
     gain: float = 1.0
 
     /// Kick and bass: low band, fast attack, slower release.
-    @node(0, 0)
     signal kick = audio.bus("Music").band(Low).follow(attack: 5ms, release: 160ms)
     /// Snare and pads: the mid band, smoothed.
-    @node(0, 80)
     signal mids = audio.bus("Music").band(Mid).smooth(80ms)
     /// Hats and arpeggio: the high band.
-    @node(0, 160)
     signal highs = audio.bus("Music").band(High).follow(attack: 2ms, release: 90ms)
     /// A flash on every kick.
-    @node(0, 240)
     signal hit = audio.bus("Music").kick().pulse(180ms)
     /// One turn of the colour wheel every four bars.
-    @node(0, 320)
     signal hue = clock.phase(16.0)
     /// A slow breath over two bars.
-    @node(0, 400)
     signal swell = lfo(sine, period: 8.0).range(0.35, 1.0)
     /// A knob learnt as "Intensity" (0 while nothing is connected).
-    @node(0, 480)
     signal knob = midi.control("Intensity")
 
     bind Entity("Core").Transform.scale <- vec3(1.0, 1.0, 1.0) * (0.75 + kick * 0.8)
@@ -41,6 +35,19 @@ patch Club {
     bind RenderSettings.height_fog.density <- 0.015 + mids * 0.05
     bind Entity("Orbit").Transform.rotation <- vec3(0.0, clock.beats() * 0.3927, 0.0)
 
+    /// Logic runs at the fixed tick, like the rest of Tarsia: the knob sets
+    /// the gain when it is moved away from zero.
+    on tick(dt) {
+        if knob > 0.01 {
+            gain = 0.2 + knob * 2.8
+        }
+    }
+}
+
+/// The spectrum bars: a level patch (not `@persistent`). A level chooses
+/// its level patches in the Live panel (saved with the level): the second
+/// club leaves this one out, so its bars stay still.
+patch Spectrum {
     bind Entity("Band 0").Transform.scale <- vec3(1.0, 0.1 + audio.spectrum("Music", 0) * 5.0, 1.0)
     bind Entity("Band 1").Transform.scale <- vec3(1.0, 0.1 + audio.spectrum("Music", 1) * 5.0, 1.0)
     bind Entity("Band 2").Transform.scale <- vec3(1.0, 0.1 + audio.spectrum("Music", 2) * 5.0, 1.0)
@@ -74,12 +81,13 @@ patch Club {
     bind Entity("Band 13").material.emissive <- hsv(0.875, 0.8, 1.0) * audio.spectrum("Music", 13) * 3.0
     bind Entity("Band 14").material.emissive <- hsv(0.900, 0.8, 1.0) * audio.spectrum("Music", 14) * 3.0
     bind Entity("Band 15").material.emissive <- hsv(0.925, 0.8, 1.0) * audio.spectrum("Music", 15) * 3.0
+}
 
-    /// Logic runs at the fixed tick, like the rest of Tarsia: the knob sets
-    /// the gain when it is moved away from zero.
-    on tick(dt) {
-        if knob > 0.01 {
-            gain = 0.2 + knob * 2.8
-        }
-    }
+/// A low-pass filter on the music bus, closed by a control learnt as
+/// "Filter" (fully open while nothing is connected). Bus destinations write
+/// the mixer while the game plays and put the value back when they stop.
+patch Filter {
+    /// The learnt control, smoothed so the filter does not click.
+    signal amount = midi.control("Filter").smooth(50ms)
+    bind Bus("Music").low_pass.cutoff_hz <- 20000.0 - amount * 19400.0
 }

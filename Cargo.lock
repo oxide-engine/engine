@@ -8201,6 +8201,7 @@ dependencies = [
  "midir",
  "oxide_audio",
  "oxide_cvar",
+ "oxide_project",
  "oxide_protocol",
  "oxide_remote",
  "oxide_tarsia",

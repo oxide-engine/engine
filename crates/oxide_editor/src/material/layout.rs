@@ -4,25 +4,16 @@
 use oxide_render::material_graph::core::codegen::NodePins;
 use oxide_render::material_graph::core::nodes::{self, PinKind};
 use oxide_render::material_graph::core::{Comment, MaterialGraph, Node, NodeId, PinType};
+use crate::node_canvas::{Hit as CanvasHit, Scene, SceneComment, SceneNode, ScenePin, SceneWire, Shape};
 use std::collections::BTreeMap;
 
 pub const NODE_WIDTH: f32 = 190.;
 pub const OUTPUT_WIDTH: f32 = 210.;
-pub const HEADER: f32 = 26.;
-pub const ROW: f32 = 22.;
-pub const PADDING: f32 = 8.;
+pub use crate::node_canvas::{COMMENT_TITLE, HEADER, PADDING, REROUTE, ROW};
 /// Lato dell'anteprima dentro il nodo.
 pub const THUMBNAIL: f32 = 96.;
 /// Righe occupate al minimo da un nodo con il campione di colore.
 const SWATCH_ROWS: f32 = 3.;
-pub const REROUTE: f32 = 22.;
-/// Raggio entro cui un pin "prende" il mouse.
-pub const PIN_GRAB: f32 = 10.;
-pub const PIN_RADIUS: f32 = 5.;
-pub const COMMENT_TITLE: f32 = 26.;
-pub const COMMENT_HANDLE: f32 = 16.;
-/// Distanza entro cui un filo "prende" il mouse.
-pub const LINK_GRAB: f32 = 6.;
 
 pub type Point = [f32; 2];
 
@@ -94,46 +85,9 @@ pub fn pin_position(node: &Node, pins: &NodePins, pin: &str, output: bool) -> Op
     Some([node.pos[0] + x, node.pos[1] + HEADER + index as f32 * ROW + ROW / 2.])
 }
 
-/// I punti di controllo del filo fra un'uscita (`from`) e un ingresso (`to`).
-pub fn link_curve(from: Point, to: Point) -> [Point; 4] {
-    let reach = ((to[0] - from[0]).abs() * 0.5).clamp(30., 160.);
-    [from, [from[0] + reach, from[1]], [to[0] - reach, to[1]], to]
-}
-
-pub fn bezier(curve: &[Point; 4], t: f32) -> Point {
-    let u = 1. - t;
-    let weights = [u * u * u, 3. * u * u * t, 3. * u * t * t, t * t * t];
-    let mut point = [0.; 2];
-    for (weight, control) in weights.iter().zip(curve) {
-        point[0] += weight * control[0];
-        point[1] += weight * control[1];
-    }
-    point
-}
-
-fn distance_to_segment(p: Point, a: Point, b: Point) -> f32 {
-    let (abx, aby) = (b[0] - a[0], b[1] - a[1]);
-    let length = abx * abx + aby * aby;
-    let t = if length <= f32::EPSILON { 0. } else { (((p[0] - a[0]) * abx + (p[1] - a[1]) * aby) / length).clamp(0., 1.) };
-    let (dx, dy) = (p[0] - (a[0] + abx * t), p[1] - (a[1] + aby * t));
-    (dx * dx + dy * dy).sqrt()
-}
-
-pub fn distance_to_curve(p: Point, curve: &[Point; 4]) -> f32 {
-    const STEPS: usize = 24;
-    let mut best = f32::MAX;
-    let mut previous = curve[0];
-    for step in 1..=STEPS {
-        let current = bezier(curve, step as f32 / STEPS as f32);
-        best = best.min(distance_to_segment(p, previous, current));
-        previous = current;
-    }
-    best
-}
-
-fn inside(p: Point, origin: Point, size: Point) -> bool {
-    p[0] >= origin[0] && p[1] >= origin[1] && p[0] <= origin[0] + size[0] && p[1] <= origin[1] + size[1]
-}
+pub use crate::node_canvas::inside;
+#[cfg(test)]
+use crate::node_canvas::link_curve;
 
 /// Che cosa c'è in un punto del grafo.
 #[derive(Clone, Debug, PartialEq)]
@@ -149,70 +103,54 @@ pub enum Hit {
     Empty,
 }
 
+/// The geometry of the graph as a canvas scene (no colours or text): the
+/// drawing fills in the rest, hit testing uses it as it is, so the two agree.
+pub fn scene_geometry(graph: &MaterialGraph, pins: &BTreeMap<NodeId, NodePins>) -> Scene {
+    let empty = NodePins::default();
+    let pin = |name: &str, row: usize| ScenePin { name: name.to_owned(), row, ..Default::default() };
+    let nodes = graph
+        .nodes
+        .iter()
+        .map(|node| {
+            let node_pins = pins.get(&node.id).unwrap_or(&empty);
+            let reroute = is_reroute(node);
+            SceneNode {
+                id: node.id.0,
+                pos: node.pos,
+                size: node_size(node, node_pins),
+                shape: if reroute { Shape::Reroute } else { Shape::Box },
+                inputs: if reroute { vec![pin("in", 0)] } else { node_pins.inputs.iter().enumerate().map(|(i, p)| pin(&p.name, i)).collect() },
+                outputs: if reroute { vec![pin("out", 0)] } else { node_pins.outputs.iter().enumerate().map(|(i, (name, _, _))| pin(name, i)).collect() },
+                hot: swatch_rect(node),
+                ..Default::default()
+            }
+        })
+        .collect();
+    let wires = graph
+        .links
+        .iter()
+        .map(|link| SceneWire { from: (link.from.node.0, link.from.pin.clone()), to: (link.to.node.0, link.to.pin.clone()), ..Default::default() })
+        .collect();
+    let comments = graph.comments.iter().map(|c| SceneComment { id: c.id.0, pos: c.pos, size: c.size, ..Default::default() }).collect();
+    Scene { nodes, wires, comments }
+}
+
 /// Che cosa c'è sotto `p`: prima i pin, poi i nodi (quello disegnato sopra
 /// vince), i fili, e in fondo i riquadri di commento.
 pub fn hit_test(graph: &MaterialGraph, pins: &BTreeMap<NodeId, NodePins>, p: Point) -> Hit {
-    let empty = NodePins::default();
-    let pins_of = |node: &Node| pins.get(&node.id).unwrap_or(&empty);
-    for node in graph.nodes.iter().rev() {
-        let node_pins = pins_of(node);
-        if is_reroute(node) {
-            // Metà sinistra: ingresso; metà destra: uscita. Il centro sposta il nodo.
-            let center = [node.pos[0] + REROUTE / 2., node.pos[1] + REROUTE / 2.];
-            let (dx, dy) = (p[0] - center[0], p[1] - center[1]);
-            if dx.abs() <= REROUTE / 2. + 3. && dy.abs() <= REROUTE / 2. + 3. {
-                if dx.abs() < 5. {
-                    return Hit::Node(node.id);
-                }
-                return Hit::Pin { node: node.id, pin: if dx > 0. { "out" } else { "in" }.to_owned(), output: dx > 0. };
-            }
-            continue;
-        }
-        let candidates = node_pins.inputs.iter().map(|pin| (pin.name.as_str(), false)).chain(node_pins.outputs.iter().map(|(name, _, _)| (name.as_str(), true)));
-        for (name, output) in candidates {
-            if let Some(position) = pin_position(node, node_pins, name, output) {
-                let (dx, dy) = (p[0] - position[0], p[1] - position[1]);
-                if dx * dx + dy * dy <= PIN_GRAB * PIN_GRAB {
-                    return Hit::Pin { node: node.id, pin: name.to_owned(), output };
-                }
-            }
-        }
+    match scene_geometry(graph, pins).hit_test(p) {
+        CanvasHit::Pin { node, pin, output } => Hit::Pin { node: NodeId(node), pin, output },
+        CanvasHit::Node(id) => Hit::Node(NodeId(id)),
+        CanvasHit::Hot(id) => Hit::Swatch(NodeId(id)),
+        CanvasHit::CommentTitle(id) => Hit::CommentTitle(NodeId(id)),
+        CanvasHit::CommentResize(id) => Hit::CommentResize(NodeId(id)),
+        CanvasHit::Wire(index) => Hit::Link(index),
+        CanvasHit::Empty => Hit::Empty,
     }
-    for node in graph.nodes.iter().rev() {
-        if !is_reroute(node) && inside(p, node.pos, node_size(node, pins_of(node))) {
-            if let Some((origin, size)) = swatch_rect(node)
-                && inside(p, [node.pos[0] + origin[0], node.pos[1] + origin[1]], size)
-            {
-                return Hit::Swatch(node.id);
-            }
-            return Hit::Node(node.id);
-        }
-    }
-    for (index, link) in graph.links.iter().enumerate().rev() {
-        if let Some(curve) = link_points(graph, pins, index)
-            && distance_to_curve(p, &curve) <= LINK_GRAB
-        {
-            let _ = link;
-            return Hit::Link(index);
-        }
-    }
-    for comment in graph.comments.iter().rev() {
-        if let Some(hit) = comment_hit(comment, p) {
-            return hit;
-        }
-    }
-    Hit::Empty
-}
-
-fn comment_hit(comment: &Comment, p: Point) -> Option<Hit> {
-    let corner = [comment.pos[0] + comment.size[0] - COMMENT_HANDLE, comment.pos[1] + comment.size[1] - COMMENT_HANDLE];
-    if inside(p, corner, [COMMENT_HANDLE, COMMENT_HANDLE]) {
-        return Some(Hit::CommentResize(comment.id));
-    }
-    inside(p, comment.pos, [comment.size[0], COMMENT_TITLE]).then_some(Hit::CommentTitle(comment.id))
 }
 
 /// La curva del collegamento `index`, se i suoi due pin esistono.
+#[cfg(test)]
 pub fn link_points(graph: &MaterialGraph, pins: &BTreeMap<NodeId, NodePins>, index: usize) -> Option<[Point; 4]> {
     let link = graph.links.get(index)?;
     let empty = NodePins::default();
@@ -255,6 +193,7 @@ pub fn bounds_of(graph: &MaterialGraph, pins: &BTreeMap<NodeId, NodePins>, ids: 
 mod tests {
     use super::*;
     use oxide_render::material_graph::core::codegen::{NoFunctions, node_pins};
+    use crate::node_canvas::bezier;
 
     fn pins_for(graph: &MaterialGraph) -> BTreeMap<NodeId, NodePins> {
         graph.nodes.iter().map(|node| (node.id, node_pins(node, &NoFunctions))).collect()

@@ -310,7 +310,8 @@ lasciare la porta aperta:
    esecuzione delle patch (senza grafo); valori dal vivo nell'inspector.
    Basta per una prima demo audio-reattiva.
 2. **Grafo delle patch**: canvas generico, vista modificabile delle patch,
-   oscilloscopi sui fili.
+   oscilloscopi sui fili; patch scelte per livello, bus audio come
+   destinazioni, nomi nel MIDI learn. Fatta: «Phase 2 decisions».
 3. **Palco virtuale**: fixture DMX con Art-Net/sACN in ingresso e in uscita,
    proiettori e schermi virtuali, laser simulati (senza uscita reale).
 4. **Uscite**: più finestre, warp e blend, Spout, modalità spettacolo,
@@ -451,8 +452,8 @@ detailed decisions taken while building it; they can be revisited.
 - **Scope**: `@persistent patch` = game scope (starts at load, survives
   `level.open`, filter state kept). A plain `patch` = level scope: in phase
   1 it runs in every level and **restarts** (filters and Tarsia state) at
-  every level change. Choosing which level patches run in which level
-  (World Settings) is phase 2.
+  every level change. Since phase 2 a level can choose which level patches
+  run in it (see "Phase 2 decisions").
 - **Two compilations of the same `patch`**: states, handlers and `when`
   become a Tarsia `system` (`CompiledUnit::is_patch`) that runs at the fixed
   tick and sees the signals as fields; signals and binds become a
@@ -516,7 +517,7 @@ detailed decisions taken while building it; they can be revisited.
 - **GUID behind the name**: when a name resolves outside Play in the editor,
   the entity gets a `LiveGuid` component (saved with the level) and the pair
   goes into `Content/live/destinations.ron`; a renamed entity is still found.
-  Material GUIDs and audio buses as destinations are left for phase 2.
+  Material GUIDs and audio buses as destinations came in phase 2.
 - **Writes are not edits**: they bypass undo and the dirty flag, and happen
   only while the game plays (in the editor: **during Play**; while editing
   the patches are still evaluated, so the values show in the Live panel and
@@ -564,6 +565,147 @@ detailed decisions taken while building it; they can be revisited.
   `@persistent` patches go on; level patches restart. In the editor, Stop
   brings back the level that was open at Play. Fades of the outputs and
   streaming are later.
+
+## Phase 2 decisions
+
+Taken while the user was away (2026-12-08), in the spirit of the decisions
+above; anything here can be revisited.
+
+### Node canvas
+
+- `crates/oxide_editor/src/node_canvas.rs` is the generic canvas: an editor
+  describes what it shows as a `Scene` (nodes with typed pins, wires,
+  comments, decorations: colour swatch, thumbnail, code text, property
+  rows, a live-value meter, a badge in the header) and gets back drawing,
+  hit testing, camera (zoom, pan, framing) and the node search menu.
+  Interaction stays in each editor, because each edits its own document.
+- The material graph draws through it (`material/canvas.rs` builds the
+  scene) and behaves as before: same geometry, colours, swatches,
+  thumbnails, menu.
+
+### The patch graph is a view of the text
+
+- `oxide_tarsia::patch_graph` builds the graph from the AST with spans and
+  applies graph edits (`GraphEdit`: move, set a value, connect, disconnect,
+  add, remove, rename) as **span edits**: only the changed ranges are
+  rewritten, comments and formatting stay. An edit that would add a parse
+  error is refused. The same module serves the editor, the CLI
+  (`oxide tarsia graph --json` now answers `{ states, patches }`,
+  `oxide tarsia nodes`, `oxide tarsia edit`) and the control API.
+- Nodes: `signal`, `field` and `bind` members; inputs (`audio.*`,
+  `clock.*`, `midi.*`, `osc.get`, `cvar.get`, `time`), generators, math,
+  mappings (`.range`, `.remap`…), filters (`.smooth`, `.follow`…), colours
+  and operators. **Literal constants are pin values, not nodes.** An
+  expression the library does not know is an opaque expression node.
+  `state`, `on`, `fn` and `task` members are closed code nodes, dimmed and
+  edited only as text (a double click opens the text at that line).
+- Positions: **only members carry `@node(x, y)`**; the nodes of an
+  expression are laid out to the left of their member, and moving one moves
+  its member. Members without `@node` are laid out automatically (signals
+  and fields on the left, binds on the right, code below). Code members
+  cannot carry attributes in the parser, so they are always placed
+  automatically.
+- **Signals are the sharing mechanism**: connecting an expression to a
+  second place extracts it into a new signal (`name1`, with `@node`); a new
+  free-standing node becomes a new signal. Removing a signal writes the
+  default where it was read in signals and binds (code that reads it is left
+  for the checker to flag); removing an expression node bypasses it with
+  its first wired input. Rename is token-level in the patch (code
+  included), never touching `.field` or `name:`.
+- A signal reads only the signals declared before it (checker and
+  evaluation go in order). After a graph edit, signals that read a later
+  one are moved into the place of another signal (stable topological
+  order; only the signals that must move are rewritten); signals that would
+  read each other are refused.
+- Binds are identified by their index (`b:0`), signals and fields by name
+  (`s:kick`), code by index (`c:0`), expression nodes by path
+  (`s:kick/value/in`).
+- **One text, three editors**: the Tarsia editor (text), the graph view and
+  `live.graph.*` all change the draft of the file through
+  `oxide_editor::patch_doc`. Graph edits have their own undo history per
+  file (Ctrl+Z / Ctrl+Y in the graph, `live.graph.undo/redo`): an undo
+  puts back the text before the edit only if the text has not been changed
+  by hand since; typing clears it (the text editor has its own undo).
+  Saving works as before (Ctrl+S, hot reload into the game).
+- Opening: a `.ox` with a patch opens on its graph (double click in the
+  Content Browser); Graph/Text in the toolbar or Ctrl+Shift+G switches.
+  With several patches in a file, the toolbar picks one. The Live panel
+  has a graph button next to each patch.
+- Interaction as in the material graph: drag from a pin to connect, from a
+  connected input to move its wire (dropped in the void it disconnects),
+  Alt+click on a pin or wire to disconnect, right click or a wire dropped
+  in the void for the node search (filtered to what fits there), Delete,
+  F to frame, box select. The panel on the right edits the constants and
+  properties of the selected node (Enter applies) and the name of a signal
+  or field.
+
+### Live values
+
+- The editor compiles the patch itself with
+  `compile_patch_with_spans` and maps each graph node to the program node
+  of its expression (by span). The game answers
+  `oxide.live.patch.values` with the value of every program node and the
+  **shape** (a hash) of its program; values are shown only when the shapes
+  match, i.e. the game runs the version of the text being viewed. After an
+  edit, saving (hot reload) brings the values back.
+- Every node shows its value in the header and a meter; every wire a small
+  oscilloscope of the last ~3 s (48 samples at ~15 Hz, kept by the editor:
+  the game sends only the current frame). Polled only while the graph is
+  drawn.
+
+### Patch scope per level
+
+- A level chooses its level patches with the component
+  `oxide_live::LevelPatches { patches }` on a "Live Settings" entity saved
+  with the level. **Empty list or no entity = every level patch runs**
+  (phase-1 behaviour). `@persistent` patches always run.
+- A patch out of the level is treated like a switched-off one (no
+  evaluation, no states, its destinations go back); when it comes back into
+  the level it restarts. `PatchRow.in_level` and `LiveState.level_patches`
+  report it.
+- **There is no World Settings panel yet**, so the choice lives in the
+  Live panel: a level icon next to each level patch (ticked = runs here),
+  "All" to go back to every patch. It goes through
+  `oxide.live.level_patches` (which spawns the entity when missing) and is
+  recorded in the editor's undo (spawn or field write) and saved with the
+  level. Control API: `live.level_patches patches=[…]`.
+
+### Destinations
+
+- `Bus("Music").volume_db`, `.muted` (0/1) and the parameters of the first
+  effect of a kind: `.low_pass.cutoff_hz | resonance | mix`,
+  `.high_pass.…`, `.reverb.feedback | damping | stereo_width | mix`
+  (`lowpass`, `cutoff`, `width` are accepted too). Bus names ignore case.
+  The write goes into the mixer configuration without marking it as an
+  unsaved edit; the original value comes back when the bind stops. A bus
+  without that effect is an error shown on the bind.
+- Materials: `Material("…")` also accepts the asset GUID of the material
+  file (from its `.oxmeta`); when a name resolves by file, the GUID of the
+  file is remembered in `destinations.ron` (`asset:<guid>`), so a renamed
+  material file is still found.
+
+### MIDI learn names
+
+- The Live panel has a name field before "MIDI Learn" (Enter starts
+  learning; empty = "Control N"), and every named control can be renamed
+  (pencil, Enter) or forgotten (×). Renaming does not rewrite the patches
+  that read the old name.
+
+### Control API 30
+
+- `live.graph` (graph JSON from the open text, with `dirty`, `view`,
+  `can_undo`), `live.graph.add | connect | disconnect | set_value | move |
+  remove | rename | undo | redo | view`, `live.level_patches`,
+  `live.patch.values`.
+
+### Known limits
+
+- The graph shows one patch at a time; comments of the material graph
+  (boxes) do not exist in patches.
+- Live values need the game to run the same text: unsaved edits hide them
+  until Ctrl+S.
+- Rename of a MIDI control and rename of a signal do not follow each other
+  (patches read controls by name).
 
 ## Da decidere
 
