@@ -258,14 +258,24 @@ impl<'a> Parser<'a> {
     fn parse_item(&mut self) -> Item {
         let start_span = self.cur().span;
         let doc = self.doc_before(start_span.start);
+        // Item attributes: today only `@persistent` on a `patch`.
+        let attrs = self.parse_attributes();
         let is_pub = self.eat_kw(Keyword::Pub);
+        if !attrs.is_empty() && !self.at_kw(Keyword::Patch) {
+            let span = attrs[0].span;
+            self.diagnostics.push(Diagnostic::error(
+                "T0106",
+                "Attributes before a declaration are only allowed on `patch` (for example `@persistent patch Club { … }`)",
+                span,
+            ));
+        }
 
         if self.at_kw(Keyword::Component) {
             Item::Component(self.parse_component(is_pub, doc, start_span))
         } else if self.at_kw(Keyword::System) {
             Item::System(self.parse_system(is_pub, doc, start_span))
         } else if self.at_kw(Keyword::Patch) {
-            Item::Patch(self.parse_patch(is_pub, doc, start_span))
+            Item::Patch(self.parse_patch(is_pub, doc, attrs, start_span))
         } else if self.at_kw(Keyword::Interface) {
             Item::Interface(self.parse_interface(is_pub, doc, start_span))
         } else if self.at_kw(Keyword::Struct) {
@@ -342,7 +352,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn parse_patch(&mut self, is_pub: bool, doc: Option<String>, start: Span) -> PatchDecl {
+    fn parse_patch(&mut self, is_pub: bool, doc: Option<String>, attrs: Vec<Attribute>, start: Span) -> PatchDecl {
         self.advance(); // patch
         let name = self.expect_ident("nome della patch");
         let members = self.parse_member_block();
@@ -350,6 +360,7 @@ impl<'a> Parser<'a> {
         PatchDecl {
             is_pub,
             doc,
+            attrs,
             name,
             members,
             span: start.merge(end),

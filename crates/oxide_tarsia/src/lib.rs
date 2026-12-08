@@ -7,6 +7,7 @@ pub mod checker;
 pub mod diagnostic;
 pub mod ide;
 pub mod lexer;
+pub mod live;
 pub mod parser;
 pub mod project;
 pub mod span;

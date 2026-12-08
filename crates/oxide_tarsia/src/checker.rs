@@ -526,6 +526,18 @@ impl<'a> Checker<'a> {
                         if let Some(existing) = self.accesses.get_mut(&p.name.name) {
                             existing.reads.extend(summary.reads);
                         }
+                        // Purity of `signal`/`bind`, supported inputs and destinations.
+                        let (_, live_diagnostics) = crate::live::compile_patch(p);
+                        self.diagnostics.extend(live_diagnostics);
+                        for attr in &p.attrs {
+                            if attr.name.name != "persistent" {
+                                self.diagnostics.push(Diagnostic::warning(
+                                    "T0283",
+                                    format!("Unknown patch attribute `@{}` (only `@persistent` exists)", attr.name.name),
+                                    attr.span,
+                                ));
+                            }
+                        }
                     }
                 }
                 Item::Fn(f) => {
@@ -1518,8 +1530,12 @@ impl<'a> Checker<'a> {
                 _ => Type::Unknown,
             },
             Type::Float => match field.name.as_str() {
+                // Signal methods (see `crate::live`).
                 "range" | "smooth" | "follow" | "onset" | "pulse" | "fract" | "band"
-                | "remap" | "quantize" | "clamp" | "invert" => Type::Float,
+                | "remap" | "quantize" | "clamp" | "invert" | "slew" | "hold"
+                | "sample_and_hold" | "toggle" | "counter" | "gate" | "abs" | "pow"
+                | "sqrt" | "floor" | "level" | "rms" | "peak" | "spectrum" | "kick"
+                | "low" | "mid" | "high" => Type::Float,
                 _ => Type::Unknown,
             },
             Type::List(inner) => match field.name.as_str() {

@@ -73,7 +73,11 @@ use std::path::PathBuf;
 /// - 26: Reference Viewer (`references.show`, `references.state`).
 /// - 27: cartelle dell'Outliner (`folder.*`), `folder` in `entity.list`.
 /// - 28: `details.search`.
-pub const CONTROL_VERSION: u32 = 28;
+/// - 29: Live module: `live.*` (state, analysis, clock and tap tempo, MIDI
+///   and OSC ports, MIDI learn and named controls, patches with their
+///   signals, bindings of an entity), `music.*` (state, play, crossfade,
+///   queue, stop), `level.open` and `level.current`; panel `live`.
+pub const CONTROL_VERSION: u32 = 29;
 
 /// Variabile d'ambiente con cui si fissa la porta del server di controllo.
 /// Senza, l'editor sceglie una porta libera.
@@ -107,7 +111,7 @@ pub mod methods {
 
     /// `{ "panel": "viewport" | "outliner" | "details" | "output_log" |
     ///   "content_browser" | "import_settings" | "render_settings" | "lights" |
-    ///   "audio_mixer" | "particles" | "profiler" }`.
+    ///   "audio_mixer" | "particles" | "profiler" | "live" | … }`.
     pub const PANEL_SHOW: &str = "panel.show";
     /// `{ "panel", "x"?, "y"? }`: stacca il pannello in una finestra flottante
     /// (coordinate schermo in pixel fisici).
@@ -286,6 +290,51 @@ pub mod methods {
     /// `{}`: il grafo del Reference Viewer (nodi con colonna e riga, frecce
     /// da chi usa a chi è usato) e se sta ancora cercando.
     pub const REFERENCES_STATE: &str = "references.state";
+    /// `{}`: everything the Live panel shows (`oxide_protocol::live::LiveState`):
+    /// analysis of the buses, clock, music, level, controllers, patches.
+    pub const LIVE_STATE: &str = "live.state";
+    /// `{}`: levels, bands, spectrum, onsets of every bus and the estimated tempo.
+    pub const LIVE_ANALYSIS: &str = "live.analysis";
+    /// `{ "bpm"?, "beats_per_bar"?, "playing"?, "beats"?, "source"?: "internal" |
+    /// "music" | "analysis" | "midi_clock", "follow_analysis"? }`: reads or sets the clock.
+    pub const LIVE_CLOCK: &str = "live.clock";
+    /// `{}`: one tap of tap tempo.
+    pub const LIVE_CLOCK_TAP: &str = "live.clock.tap";
+    /// `{}`: MIDI ports, OSC port, last messages, named controls, MIDI learn.
+    pub const LIVE_CONTROLLERS: &str = "live.controllers";
+    /// `{ "ports"?: [name], "all"?: bool }`: opens MIDI inputs (none: closes them).
+    pub const LIVE_MIDI_CONNECT: &str = "live.midi.connect";
+    /// `{ "port": n }`: the UDP port for OSC (0 closes it).
+    pub const LIVE_OSC_LISTEN: &str = "live.osc.listen";
+    /// `{ "name" } | { "cancel": true }`: MIDI learn, the next MIDI or OSC
+    /// message becomes the control `name` (`midi.control("name")` in Tarsia).
+    pub const LIVE_LEARN: &str = "live.learn";
+    /// `{ "name", "source"?: "cc 1/21" | "note 1/60" | "bend 1" | "/osc/address",
+    /// "rename"?, "remove"?: true }`: edits a named control by hand.
+    pub const LIVE_MAPPING: &str = "live.mapping";
+    /// `{}`: the patches with their signals and binds (values of this frame).
+    pub const LIVE_PATCHES: &str = "live.patches";
+    /// `{ "patch", "enabled": bool }`.
+    pub const LIVE_PATCH_SET: &str = "live.patch.set";
+    /// `{ "entity"?: id }` (the selection if missing): the binds that drive it, with values.
+    pub const LIVE_ENTITY: &str = "live.entity";
+    /// `{}`: the music player (current and queued track, position, tempo).
+    pub const MUSIC_STATE: &str = "music.state";
+    /// `{ "path", "fade"?: s, "at"?: "now" | "next_beat" | "next_bar" | "end",
+    /// "bpm"?, "looping"?: bool, "volume_db"? }`: plays a track on the Music bus.
+    pub const MUSIC_PLAY: &str = "music.play";
+    /// `{ "path", "seconds"?: 2, "bpm"? }`: crossfade to a track.
+    pub const MUSIC_CROSSFADE: &str = "music.crossfade";
+    /// `{ "path", "at"?: "next_bar" | "next_beat" | "end", "bpm"? }`.
+    pub const MUSIC_QUEUE: &str = "music.queue";
+    /// `{ "fade"?: s }`.
+    pub const MUSIC_STOP: &str = "music.stop";
+    /// `{ "path": <.scn.ron content path>, "at"?: "now" | "next_beat" | "next_bar" }`:
+    /// during Play the game changes level by itself (`@persistent` patches,
+    /// clock and music go on); otherwise the editor opens the level.
+    pub const LEVEL_OPEN: &str = "level.open";
+    /// `{}`: the level the game opened last and the pending change.
+    pub const LEVEL_CURRENT: &str = "level.current";
     /// Nessun parametro: lo stato dell'audio del gioco (`oxide_protocol::audio::AudioState`):
     /// backend, listener, bus con VU (picco e RMS in dBFS), emitter, voci.
     pub const AUDIO_STATE: &str = "audio.state";
@@ -625,6 +674,25 @@ pub mod methods {
         (WINDOWS, "{}"),
         (SCREENSHOT, r#"{ "path"?: string, "window"?: "main" | <id> | <panel> }"#),
         (QUIT, "{}"),
+        (LIVE_STATE, "{}"),
+        (LIVE_ANALYSIS, "{}"),
+        (LIVE_CLOCK, r#"{ "bpm"?, "beats_per_bar"?, "playing"?: bool, "beats"?, "source"?: "internal" | "music" | "analysis" | "midi_clock", "follow_analysis"?: bool }"#),
+        (LIVE_CLOCK_TAP, "{}"),
+        (LIVE_CONTROLLERS, "{}"),
+        (LIVE_MIDI_CONNECT, r#"{ "ports"?: [<name or part of it>], "all"?: bool }"#),
+        (LIVE_OSC_LISTEN, r#"{ "port": n }"#),
+        (LIVE_LEARN, r#"{ "name": string } | { "cancel": true }"#),
+        (LIVE_MAPPING, r#"{ "name", "source"?: "cc 1/21" | "note 1/60" | "bend 1" | "/osc/address", "rename"?, "remove"?: true }"#),
+        (LIVE_PATCHES, "{}"),
+        (LIVE_PATCH_SET, r#"{ "patch": string, "enabled": bool }"#),
+        (LIVE_ENTITY, r#"{ "entity"?: id }"#),
+        (MUSIC_STATE, "{}"),
+        (MUSIC_PLAY, r#"{ "path": <content path>, "fade"?: seconds, "at"?: "now" | "next_beat" | "next_bar" | "end", "bpm"?, "looping"?: bool, "volume_db"? }"#),
+        (MUSIC_CROSSFADE, r#"{ "path": <content path>, "seconds"?: 2, "bpm"? }"#),
+        (MUSIC_QUEUE, r#"{ "path": <content path>, "at"?: "next_bar" | "next_beat" | "end", "bpm"? }"#),
+        (MUSIC_STOP, r#"{ "fade"?: seconds }"#),
+        (LEVEL_OPEN, r#"{ "path": <.scn.ron content path>, "at"?: "now" | "next_beat" | "next_bar" }"#),
+        (LEVEL_CURRENT, "{}"),
         (PANEL_SHOW, r#"{ "panel": "viewport" | "outliner" | "details" | "output_log" | "content_browser" | "import_settings" | "render_settings" | "lights" | "audio_mixer" | "particles" | "profiler" | "animation" | "landscape" | "console_variables" | "reference_viewer" }"#),
         (PANEL_FLOAT, r#"{ "panel", "x"?: px, "y"?: px }"#),
         (PANEL_DOCK, r#"{ "panel", "window"?: "main" | <id>, "next_to"?: <panel>, "zone"?: "center" | "left" | "right" | "top" | "bottom" }"#),

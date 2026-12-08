@@ -15,6 +15,7 @@ pub mod editing;
 pub mod folders;
 pub mod hot_restart;
 pub mod instances;
+pub mod level;
 pub mod used_assets;
 pub mod play;
 mod recover;
@@ -43,6 +44,9 @@ use oxide_protocol::LaunchArgs;
 use oxide_remote::OxideRemotePlugin;
 
 pub use oxide_remote::EditorOnly;
+/// Editor state seen by the game (selection, Play-In-Editor): `playing` is
+/// true during Play; outside the editor the resource does not exist.
+pub use oxide_remote::editor::EditorState;
 pub use primitives::{BaseColor, Shape};
 pub use hot_restart::{HotRestartPlugin, HotRestartPolicy};
 #[cfg(feature = "physics")]
@@ -63,6 +67,8 @@ pub use oxide_animation as animation;
 pub use oxide_tarsia as tarsia_lang;
 #[cfg(feature = "terrain")]
 pub use oxide_terrain as terrain;
+#[cfg(feature = "live")]
+pub use oxide_live as live;
 
 /// I plugin di Bevy più quelli dell'engine. Lo stesso eseguibile gira sia da
 /// solo sia dentro l'editor: la differenza la fanno gli argomenti di avvio.
@@ -87,6 +93,7 @@ impl PluginGroup for OxidePlugins {
         // Prima di LogPlugin: il layer del file deve trovare il file già aperto.
         diagnostics::init(&self.title, hosted);
         let remote = used_assets::register(recover::register(play::register(instances::register(editing::register(scene::register(OxideRemotePlugin::new(launch)))))));
+        let remote = level::register(remote);
         let remote = profiler::register(remote);
         let remote = cvars::register(remote);
         let remote = console_commands::register(remote);
@@ -106,6 +113,8 @@ impl PluginGroup for OxidePlugins {
         let remote = tarsia::register(remote);
         #[cfg(feature = "terrain")]
         let remote = oxide_terrain::register_methods(remote);
+        #[cfg(feature = "live")]
+        let remote = oxide_live::register_methods(remote);
         let plugins = DefaultPlugins
             .build()
             .set(LogPlugin {
@@ -168,6 +177,8 @@ impl PluginGroup for OxidePlugins {
         let plugins = plugins.add(tarsia::TarsiaGluePlugin);
         #[cfg(feature = "terrain")]
         let plugins = plugins.add(oxide_terrain::OxideTerrainPlugin).add(TerrainGluePlugin);
+        #[cfg(feature = "live")]
+        let plugins = plugins.add(oxide_live::OxideLivePlugin).add(LiveGluePlugin);
         // Gli asset del progetto, se il progetto è indicato (l'editor imposta
         // OXIDE_PROJECT; il gioco distribuito ha il suo `.oxpak`). Un gioco
         // può sostituirlo con `assets::use_project_assets`.
@@ -254,6 +265,21 @@ impl Plugin for TerrainGluePlugin {
     }
 }
 
+/// The Content of the project for the Live module: where MIDI learn and the
+/// GUIDs of the destinations are saved.
+#[cfg(feature = "live")]
+struct LiveGluePlugin;
+
+#[cfg(feature = "live")]
+impl Plugin for LiveGluePlugin {
+    fn build(&self, _app: &mut App) {}
+
+    fn finish(&self, app: &mut App) {
+        let content = app.world().get_resource::<assets::ProjectAssets>().and_then(|a| a.content_dir().map(std::path::Path::to_path_buf));
+        oxide_live::set_content_dir(app.world_mut(), content);
+    }
+}
+
 /// Gli eventi delle clip con un suono lo suonano dove sta il personaggio.
 #[cfg(all(feature = "animation", feature = "audio"))]
 fn notify_sounds(
@@ -282,7 +308,7 @@ pub struct OxideCorePlugin;
 
 impl Plugin for OxideCorePlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((primitives::plugin, instances::plugin, folders::plugin));
+        app.add_plugins((primitives::plugin, instances::plugin, folders::plugin, level::plugin));
     }
 }
 

@@ -52,6 +52,12 @@ function Icon-import-settings {
 function Icon-audio-mixer {
     Unite (Shapes @((Box 12 6 5 52 2.5), (Box 30 6 5 52 2.5), (Box 48 6 5 52 2.5), (Box 6 32 17 9 3), (Box 24 14 17 9 3), (Box 42 40 17 9 3))) | Out-Null
 }
+function Icon-live {
+    # Live module: a waveform (music, controllers, signals) and a beat.
+    $wave = @((Strip 4 36 13 36 5), (Strip 13 36 20 16 5), (Strip 20 16 29 54 5), (Strip 29 54 37 26 5), (Strip 37 26 43 44 5), (Strip 43 44 47 36 5), (Strip 47 36 60 36 5))
+    $joints = @((Circ 13 36 2.5), (Circ 20 16 2.5), (Circ 29 54 2.5), (Circ 37 26 2.5), (Circ 43 44 2.5), (Circ 47 36 2.5))
+    Unite (Shapes ($wave + $joints + @((Circ 54 12 6)))) | Out-Null
+}
 function Icon-document {
     $page = Shapes @((Path 'M12 4 L40 4 L54 18 L54 60 L12 60 Z'))
     $cut = Shapes @((Path 'M36 2 L56 2 L56 22 Z'), (Box 20 28 26 5), (Box 20 38 26 5), (Box 20 48 18 5))
@@ -225,4 +231,4 @@ function Icon-info {
 $script:UiIcons = 'viewport', 'outliner', 'details', 'content-browser', 'output-log', 'console-variables', 'import-settings', 'audio-mixer', 'document',
 'project-browser', 'folder', 'texture', 'hdr', 'shader', 'buffer', 'play', 'pause', 'stop', 'restart', 'move', 'rotate', 'scale',
 'snap-grid', 'snap-angle', 'snap-scale', 'lit', 'unlit', 'wireframe', 'visualize', 'camera-speed', 'view-quality', 'facet', 'patina', 'appearance', 'startup',
-'language', 'keyboard', 'info'
+'language', 'keyboard', 'info', 'live'

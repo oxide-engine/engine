@@ -110,6 +110,8 @@ pub struct SystemDecl {
 pub struct PatchDecl {
     pub is_pub: bool,
     pub doc: Option<String>,
+    /// Item attributes, e.g. `@persistent` (game scope instead of level scope).
+    pub attrs: Vec<Attribute>,
     pub name: Ident,
     pub members: Vec<Member>,
     pub span: Span,
@@ -194,6 +196,13 @@ pub struct SignalDecl {
     pub ty: Option<TypeExpr>,
     pub expr: Expr,
     pub span: Span,
+}
+
+impl PatchDecl {
+    /// `@persistent`: the patch belongs to the game and survives level changes.
+    pub fn is_persistent(&self) -> bool {
+        self.attrs.iter().any(|attr| attr.name.name == "persistent")
+    }
 }
 
 #[derive(Debug, Clone)]

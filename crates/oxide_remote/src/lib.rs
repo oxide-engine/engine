@@ -26,6 +26,23 @@ pub use editor::{AssetPart, EditorOnly, FramedWith};
 
 type MethodRegistration = Box<dyn FnOnce(RemotePlugin) -> RemotePlugin + Send + Sync>;
 
+/// The level open in the game, and a counter that grows at every level
+/// change (scene opened by the editor, `level.open` at runtime). Level-scoped
+/// Live patches restart when it changes.
+#[derive(Resource, Default, Debug, Clone, PartialEq, Eq)]
+pub struct CurrentLevel {
+    /// Content path of the level, when known.
+    pub path: Option<String>,
+    pub generation: u64,
+}
+
+impl CurrentLevel {
+    pub fn changed_to(&mut self, path: Option<String>) {
+        self.path = path;
+        self.generation += 1;
+    }
+}
+
 pub struct OxideRemotePlugin {
     launch: LaunchArgs,
     /// Metodi `oxide.*` aggiunti da altri crate del runtime (per esempio le scene).
@@ -74,6 +91,7 @@ struct EditorHost {
 
 impl Plugin for OxideRemotePlugin {
     fn build(&self, app: &mut App) {
+        app.init_resource::<CurrentLevel>();
         let mut remote = RemotePlugin::default()
             .with_method_main(methods::HELLO, hello)
             // Al posto di quello di Bevy.

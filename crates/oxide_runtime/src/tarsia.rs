@@ -29,6 +29,9 @@ pub(crate) struct TarsiaGluePlugin;
 
 impl Plugin for TarsiaGluePlugin {
     fn build(&self, app: &mut App) {
+        app.init_resource::<natives::NativeRequests>()
+            .add_systems(PreUpdate, natives::publish_runtime_natives)
+            .add_systems(Update, natives::apply_native_requests);
         app.add_plugins(TarsiaPlugin)
             .add_systems(Startup, autoload_scripts)
             .add_systems(
@@ -408,6 +411,206 @@ fn set_field_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
         "value": value_str,
         "applied_runtime": applied_runtime,
     }))
+}
+
+/// Natives of the Live namespaces for states and handlers (`docs/live.md`):
+/// `audio.*` and `clock.*` read this frame's values, `music.*` and
+/// `level.*` ask for changes (applied in `Update`). `midi.*` and `osc.*`
+/// come from `oxide_live`.
+mod natives {
+    use std::sync::{Arc, Mutex};
+
+    use bevy::prelude::*;
+    use oxide_protocol::live::Quantize;
+    use oxide_tarsia::bevy_runtime::{NativeHook, TarsiaNativeHooks};
+    use oxide_tarsia::vm::Value;
+
+    use crate::level::LevelRequests;
+
+    pub(super) enum NativeRequest {
+        #[cfg(feature = "audio")]
+        Music(oxide_protocol::live::MusicPlay),
+        #[cfg(feature = "audio")]
+        MusicStop(f32),
+        Level(String, Quantize),
+    }
+
+    #[derive(Resource, Clone, Default)]
+    pub(super) struct NativeRequests(Arc<Mutex<Vec<NativeRequest>>>);
+
+    impl NativeRequests {
+        fn push(&self, request: NativeRequest) {
+            if let Ok(mut queue) = self.0.lock() {
+                queue.push(request);
+            }
+        }
+    }
+
+    fn text(args: &[Value], i: usize) -> Option<String> {
+        match args.get(i) {
+            Some(Value::String(text)) => Some(text.clone()),
+            _ => None,
+        }
+    }
+
+    fn number(args: &[Value], i: usize) -> Option<f32> {
+        args.get(i).filter(|v| v.is_some()).map(Value::as_f32)
+    }
+
+    fn quantize(args: &[Value], i: usize) -> Quantize {
+        match text(args, i).as_deref() {
+            Some("next_beat") => Quantize::NextBeat,
+            Some("next_bar") => Quantize::NextBar,
+            Some("end") => Quantize::End,
+            _ => Quantize::Now,
+        }
+    }
+
+    pub(super) fn publish_runtime_natives(
+        requests: Res<NativeRequests>,
+        hooks: Option<ResMut<TarsiaNativeHooks>>,
+        #[cfg(feature = "audio")] analysis: Option<Res<oxide_audio::AudioAnalysis>>,
+        #[cfg(feature = "audio")] clock: Option<Res<oxide_audio::MusicClock>>,
+    ) {
+        let Some(mut hooks) = hooks else { return };
+        let level: NativeHook = {
+            let requests = requests.clone();
+            Arc::new(move |name: &str, args: &[Value]| match name {
+                "level.open" => {
+                    if let Some(path) = text(args, 0) {
+                        requests.push(NativeRequest::Level(path, quantize(args, 1)));
+                    }
+                    Some(Value::Void)
+                }
+                _ => None,
+            })
+        };
+        hooks.natives.insert("level".into(), level);
+        #[cfg(feature = "audio")]
+        {
+            let music: NativeHook = {
+                let requests = requests.clone();
+                Arc::new(move |name: &str, args: &[Value]| {
+                    let play = |fade: f32, at: Quantize, bpm: Option<f32>| {
+                        if let Some(path) = text(args, 0) {
+                            requests.push(NativeRequest::Music(oxide_protocol::live::MusicPlay {
+                                path,
+                                fade,
+                                at,
+                                bpm: bpm.filter(|b| *b > 0.0).map(f64::from),
+                                looping: true,
+                                volume_db: 0.0,
+                            }));
+                        }
+                    };
+                    match name {
+                        "music.play" => play(number(args, 1).unwrap_or(0.0), Quantize::Now, number(args, 2)),
+                        "music.crossfade" => play(number(args, 1).unwrap_or(2.0), Quantize::Now, number(args, 2)),
+                        "music.queue" => play(0.0, quantize(args, 1), number(args, 2)),
+                        "music.stop" => requests.push(NativeRequest::MusicStop(number(args, 0).unwrap_or(0.0))),
+                        _ => return None,
+                    }
+                    Some(Value::Void)
+                })
+            };
+            hooks.natives.insert("music".into(), music);
+            if let Some(analysis) = analysis {
+                let buses = Arc::new(analysis.buses.clone());
+                let bpm = analysis.bpm;
+                let audio: NativeHook = Arc::new(move |name: &str, args: &[Value]| {
+                    let bus_name = text(args, 0).unwrap_or_else(|| "Master".to_owned());
+                    let bus = buses.iter().find(|b| b.bus.eq_ignore_ascii_case(&bus_name));
+                    let band = text(args, 1).and_then(|b| oxide_audio::Band::parse(&b));
+                    let flag = |on: bool| if on { 1.0 } else { 0.0 };
+                    Some(Value::Float(match name {
+                        "audio.bus" | "audio.level" | "audio.rms" => bus.map_or(0.0, |b| b.rms),
+                        "audio.peak" => bus.map_or(0.0, |b| b.peak),
+                        "audio.band" => bus.map_or(0.0, |b| match band {
+                            Some(oxide_audio::Band::Low) | None => b.low,
+                            Some(oxide_audio::Band::Mid) => b.mid,
+                            Some(oxide_audio::Band::High) => b.high,
+                        }),
+                        "audio.spectrum" => bus.and_then(|b| b.spectrum.get(number(args, 1).unwrap_or(0.0).max(0.0) as usize).copied()).unwrap_or(0.0),
+                        "audio.onset" => bus.map_or(0.0, |b| {
+                            flag(match band {
+                                None => b.onset,
+                                Some(oxide_audio::Band::Low) => b.onset_low,
+                                Some(oxide_audio::Band::Mid) => b.onset_mid,
+                                Some(oxide_audio::Band::High) => b.onset_high,
+                            })
+                        }),
+                        "audio.kick" => bus.map_or(0.0, |b| flag(b.onset_low)),
+                        "audio.bpm" => bpm,
+                        _ => return None,
+                    }))
+                });
+                hooks.natives.insert("audio".into(), audio);
+            }
+            if let Some(clock) = clock {
+                let (beats, previous, bar, beat, bpm) = (clock.beats(), clock.previous_beats(), clock.bar(), clock.beat_in_bar(), clock.bpm);
+                let clock: NativeHook = Arc::new(move |name: &str, args: &[Value]| {
+                    let division = f64::from(number(args, 0).unwrap_or(1.0)).max(1e-3);
+                    Some(Value::Float(match name {
+                        "clock.beats" => beats as f32,
+                        "clock.bar" => bar as f32,
+                        "clock.beat" => beat as f32,
+                        "clock.bpm" => bpm as f32,
+                        "clock.phase" => ((beats / division).fract()) as f32,
+                        "clock.on_beat" => {
+                            if beats > previous && (beats / division).floor() != (previous / division).floor() {
+                                1.0
+                            } else {
+                                0.0
+                            }
+                        }
+                        _ => return None,
+                    }))
+                });
+                hooks.natives.insert("clock".into(), clock);
+            }
+        }
+    }
+
+    pub(super) fn apply_native_requests(
+        requests: Res<NativeRequests>,
+        mut levels: Option<ResMut<LevelRequests>>,
+        #[cfg(feature = "audio")] mut music: Option<ResMut<oxide_audio::MusicPlayer>>,
+    ) {
+        let pending = requests.0.lock().map(|mut queue| std::mem::take(&mut *queue)).unwrap_or_default();
+        for request in pending {
+            match request {
+                #[cfg(feature = "audio")]
+                NativeRequest::Music(play) => {
+                    if let Some(music) = music.as_mut() {
+                        music.play(play);
+                    }
+                }
+                #[cfg(feature = "audio")]
+                NativeRequest::MusicStop(fade) => {
+                    if let Some(music) = music.as_mut() {
+                        music.stop(fade);
+                    }
+                }
+                NativeRequest::Level(path, at) => {
+                    if let Some(levels) = levels.as_mut() {
+                        levels.open(path, at);
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn native_systems_have_valid_access() {
+            let mut world = World::new();
+            IntoSystem::into_system(publish_runtime_natives).initialize(&mut world);
+            IntoSystem::into_system(apply_native_requests).initialize(&mut world);
+        }
+    }
 }
 
 #[cfg(test)]

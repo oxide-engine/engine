@@ -109,9 +109,16 @@ pub struct TarsiaNavIntent {
     pub arrived: bool,
 }
 
+/// A native namespace served by the host: `(full name, args) -> value`
+/// (`None` if the function does not exist).
+pub type NativeHook = Arc<dyn Fn(&str, &[Value]) -> Option<Value> + Send + Sync>;
+
 /// Hook estendibili dall'host (es. `oxide_runtime` con `PhysicsQuery`/collider e `NavAgent`).
 #[derive(Resource, Default, Clone)]
 pub struct TarsiaNativeHooks {
+    /// Native namespaces served by other crates (`audio`, `clock`, `music`,
+    /// `level`, `midi`, `osc`), by namespace name. Read at the fixed tick.
+    pub natives: HashMap<String, NativeHook>,
     pub raycast_any: Option<Arc<dyn Fn([f32; 3], [f32; 3], &[u64]) -> bool + Send + Sync>>,
     /// Entità dotate di `NavAgent` esterno (`oxide_gameplay`): i comandi di navigazione
     /// emettono `pending_nav` senza muovere direttamente `Transform` nel fallback cinematico.
@@ -278,6 +285,11 @@ pub struct TarsiaRuntime {
     pub cvar_generation: u64,
     pub last_errors: Vec<(Entity, String)>,
     pub next_ask_id: u64,
+    /// Compiled Live patches (signals and binds), by name.
+    pub patches: HashMap<String, crate::live::PatchProgram>,
+    /// Systems and patches that do not run (a disabled patch, a level patch
+    /// outside its level).
+    pub disabled_systems: HashSet<String>,
 }
 
 impl Default for TarsiaRuntime {
@@ -300,6 +312,8 @@ impl Default for TarsiaRuntime {
             cvar_generation: 0,
             last_errors: Vec::new(),
             next_ask_id: 1,
+            patches: HashMap::new(),
+            disabled_systems: HashSet::new(),
         }
     }
 }
@@ -373,6 +387,7 @@ impl TarsiaRuntime {
         for unit in module.units {
             self.units.insert(unit.name.clone(), unit);
         }
+        self.patches = module.patches.into_iter().map(|patch| (patch.name.clone(), patch)).collect();
         self.registry.update_from_units(&self.units);
         self.sync_runtime_instances();
         self.generation += 1;
@@ -391,7 +406,7 @@ impl TarsiaRuntime {
             return Err(errors);
         }
 
-        let BytecodeModule { units, .. } = build.bytecode;
+        let BytecodeModule { units, patches, .. } = build.bytecode;
         let count = units.len();
         self.units.clear();
         for unit in units {
@@ -410,10 +425,20 @@ impl TarsiaRuntime {
                     crate::ast::Item::System(s) => {
                         self.unit_scripts.insert(s.name.name.clone(), f.path.clone());
                     }
+                    crate::ast::Item::Patch(p) => {
+                        self.unit_scripts.insert(p.name.name.clone(), f.path.clone());
+                    }
                     _ => {}
                 }
             }
         }
+        self.patches = patches
+            .into_iter()
+            .map(|mut patch| {
+                patch.script = self.unit_scripts.get(&patch.name).cloned().unwrap_or_default();
+                (patch.name.clone(), patch)
+            })
+            .collect();
 
         self.sync_runtime_instances();
         self.generation += 1;
@@ -811,6 +836,7 @@ struct BevyHostBridge<'a> {
     cvar_snapshot: &'a HashMap<String, Value>,
     colliders: &'a [(u64, [f32; 3], [f32; 3])],
     raycast_hook: Option<&'a (dyn Fn([f32; 3], [f32; 3], &[u64]) -> bool + Send + Sync)>,
+    natives: &'a HashMap<String, NativeHook>,
     use_external_nav: bool,
     external_nav_status: Option<(bool, [f32; 3])>,
     nav_intent: Option<TarsiaNavIntent>,
@@ -1004,7 +1030,11 @@ impl<'a> HostBridge for BevyHostBridge<'a> {
                     .count() as i64;
                 Value::Int(c)
             }
-            _ => Value::None,
+            _ => name
+                .split_once('.')
+                .and_then(|(namespace, _)| self.natives.get(namespace))
+                .and_then(|hook| hook(name, args))
+                .unwrap_or(Value::None),
         }
     }
 
@@ -1148,6 +1178,7 @@ fn step_tarsia_scripts(
     *registry = runtime.registry.clone();
     hooks.pending_nav.clear();
     let raycast_hook = hooks.raycast_any.clone();
+    let natives = hooks.natives.clone();
     let external_nav = hooks.external_nav_entities.clone();
     let external_nav_status = hooks.external_nav_status.clone();
 
@@ -1236,6 +1267,7 @@ fn step_tarsia_scripts(
                 cvar_snapshot: &cvar_snapshot.values,
                 colliders: &colliders,
                 raycast_hook: raycast_hook.as_deref(),
+                natives: &natives,
                 use_external_nav: external_nav.contains(entity),
                 external_nav_status: external_nav_status.get(entity).copied(),
                 nav_intent: None,
@@ -1304,7 +1336,7 @@ fn step_tarsia_scripts(
     let mut system_names: Vec<String> = runtime
         .units
         .iter()
-        .filter(|(_, u)| u.is_system)
+        .filter(|(n, u)| u.is_system && !runtime.disabled_systems.contains(*n))
         .map(|(n, _)| n.clone())
         .collect();
     system_names.sort();
@@ -1328,6 +1360,7 @@ fn step_tarsia_scripts(
                 cvar_snapshot: &cvar_snapshot.values,
                 colliders: &colliders,
                 raycast_hook: raycast_hook.as_deref(),
+                natives: &natives,
                 use_external_nav: false,
                 external_nav_status: None,
                 nav_intent: None,
@@ -1403,6 +1436,7 @@ fn step_tarsia_scripts(
                 &cvar_snapshot.values,
                 &colliders,
                 raycast_hook.as_deref(),
+                &natives,
                 &mut all_spawns,
                 &mut all_despawns,
             );
@@ -1418,6 +1452,7 @@ fn step_tarsia_scripts(
                     &cvar_snapshot.values,
                     &colliders,
                     raycast_hook.as_deref(),
+                    &natives,
                     &mut all_spawns,
                     &mut all_despawns,
                 );
@@ -1432,6 +1467,7 @@ fn step_tarsia_scripts(
                     &cvar_snapshot.values,
                     &colliders,
                     raycast_hook.as_deref(),
+                    &natives,
                     &mut all_spawns,
                     &mut all_despawns,
                 );
@@ -1451,6 +1487,7 @@ fn step_tarsia_scripts(
             &cvar_snapshot.values,
             &colliders,
             raycast_hook.as_deref(),
+            &natives,
             &mut all_spawns,
             &mut all_despawns,
         )
@@ -1526,6 +1563,7 @@ fn deliver_event_to(
     cvar_snapshot: &HashMap<String, Value>,
     colliders: &[(u64, [f32; 3], [f32; 3])],
     raycast_hook: Option<&(dyn Fn([f32; 3], [f32; 3], &[u64]) -> bool + Send + Sync)>,
+    natives: &HashMap<String, NativeHook>,
     all_spawns: &mut Vec<PendingSpawn>,
     all_despawns: &mut Vec<u64>,
 ) -> Option<Value> {
@@ -1541,6 +1579,7 @@ fn deliver_event_to(
         cvar_snapshot,
         colliders,
         raycast_hook,
+        natives,
         use_external_nav: false,
         external_nav_status: None,
         nav_intent: None,
@@ -1575,6 +1614,7 @@ fn deliver_event_to_system(
     cvar_snapshot: &HashMap<String, Value>,
     colliders: &[(u64, [f32; 3], [f32; 3])],
     raycast_hook: Option<&(dyn Fn([f32; 3], [f32; 3], &[u64]) -> bool + Send + Sync)>,
+    natives: &HashMap<String, NativeHook>,
     all_spawns: &mut Vec<PendingSpawn>,
     all_despawns: &mut Vec<u64>,
 ) -> Option<Value> {
@@ -1589,6 +1629,7 @@ fn deliver_event_to_system(
         cvar_snapshot,
         colliders,
         raycast_hook,
+        natives,
         use_external_nav: false,
         external_nav_status: None,
         nav_intent: None,
