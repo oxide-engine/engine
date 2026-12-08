@@ -508,7 +508,7 @@ impl WorldSchema {
         s.namespaces.insert(
             "audio".into(),
             vec![
-                live("bus", &[("name", Type::String)], Type::Float, "A mixer bus for the analysis: `audio.bus(\"Music\").band(Low)`; alone it is the RMS level 0..1."),
+                live("bus", &[("name", Type::String)], Type::Float, "A mixer bus for the analysis: `audio.bus(\"Music\").band(Low)`; alone it is the RMS level 0..1. `\"Line In\"` is the microphone or line input (`a.line_in.enabled`)."),
                 live("level", &[("bus", Type::String)], Type::Float, "RMS level of a bus, 0..1."),
                 live("peak", &[("bus", Type::String)], Type::Float, "Peak level of a bus, 0..1."),
                 live("band", &[("bus", Type::String), ("band", band.clone())], Type::Float, "Level of a band (Low 20-250 Hz, Mid 250 Hz-4 kHz, High 4-16 kHz), 0..1."),

@@ -57,6 +57,26 @@ A patch edited outside the editor reaches the running game when it is saved
 from the editor's script view, or with `oxide.tarsia.reload` through
 `oxide editor game.brp`.
 
+## Microphone and line-in
+
+The project turns the line-in on (`[cvars]` in `Live Demo.oxideprj`): the
+system's default input plays on the "Line In" bus, analysed like the
+others and not heard unless Monitor is on. The `Voice` patch in
+`Content/live/club.ox` lights the satellites with your voice and claps
+while the music is stopped (Live panel › Stop Music, or `oxide editor
+music.stop`). Choose the input in the Live panel, section Line In, or
+
+```powershell
+oxide editor live.line_in
+oxide editor live.line_in.set device=Snowball gain_db=24
+oxide editor live.line_in.set "device=Loopback: Speakers"
+```
+
+A `Loopback:` device listens to what an output plays, music from another
+program for example; "Tempo from the line-in" makes the clock follow it.
+`live.midi_clock_out` sends the clock to a MIDI port (Live panel ›
+Controllers › Clock out).
+
 ## Driving it from the command line
 
 ```powershell
