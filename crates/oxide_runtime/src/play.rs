@@ -31,12 +31,13 @@ use bevy::remote::BrpResult;
 use bevy::world_serialization::{DynamicEntity, DynamicWorld, DynamicWorldBuilder, WorldAssetRoot};
 use oxide_protocol::editing::{SceneRecovered, methods};
 use oxide_remote::editor::EditorState;
-use oxide_remote::{OxideRemotePlugin, internal_error};
+use oxide_remote::{CurrentLevel, OxideRemotePlugin, internal_error};
 use serde_json::Value;
 
-/// La scena com'era al Play, e cosa era selezionato.
+/// The scene as it was at Play, what was selected, and the level that was
+/// open (a `level.open` during Play changes it; Stop puts it back).
 #[derive(Resource)]
-struct PlaySnapshot(DynamicWorld, Vec<Entity>);
+struct PlaySnapshot(DynamicWorld, Vec<Entity>, Option<String>);
 
 pub(crate) fn register(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
     plugin
@@ -55,7 +56,8 @@ pub fn start(world: &mut World) -> Result<(), String> {
     #[cfg(feature = "terrain")]
     oxide_terrain::remote::play_started(world);
     let selection = world.resource::<EditorState>().selection.clone();
-    world.insert_resource(PlaySnapshot(snapshot, selection));
+    let level = world.get_resource::<CurrentLevel>().and_then(|level| level.path.clone());
+    world.insert_resource(PlaySnapshot(snapshot, selection, level));
     let mut state = world.resource_mut::<EditorState>();
     state.playing = true;
     state.play_revision += 1;
@@ -67,11 +69,17 @@ pub fn start(world: &mut World) -> Result<(), String> {
 
 /// Restituisce i nuovi id delle entità distrutte giocando e ricreate.
 pub fn stop(world: &mut World) -> Result<SceneRecovered, String> {
-    let Some(PlaySnapshot(snapshot, selection)) = world.remove_resource::<PlaySnapshot>() else {
+    let Some(PlaySnapshot(snapshot, selection, level)) = world.remove_resource::<PlaySnapshot>() else {
         return Err("not playing".to_owned());
     };
     world.resource_mut::<Time<Virtual>>().pause();
     let (restored, entities) = restore(world, snapshot)?;
+    // A level changed during Play: the scene is the editor's level again, so
+    // is the current level (level-scoped patches restart with it).
+    let mut current = world.get_resource_or_init::<CurrentLevel>();
+    if current.path != level {
+        current.changed_to(level);
+    }
     #[cfg(feature = "terrain")]
     oxide_terrain::remote::play_stopped(world);
     if let Some(mut state) = world.get_resource_mut::<EditorState>() {
@@ -344,5 +352,26 @@ mod tests {
         assert_eq!(world.get::<ChildOf>(child).map(ChildOf::parent), Some(a));
         assert_eq!(world.get::<Children>(a).map(|c| c.to_vec()), Some(vec![child]));
         assert!(world.get::<Children>(b).is_none_or(|c| c.is_empty()));
+    }
+
+    #[test]
+    fn stop_puts_back_the_level_changed_during_play() {
+        let mut world = world();
+        world.insert_resource(EditorState::default());
+        world.init_resource::<Time<Virtual>>();
+        world.insert_resource(CurrentLevel { path: Some("levels/club.scn.ron".into()), generation: 1 });
+
+        // No level change: Stop leaves the level (and the patches) alone.
+        start(&mut world).unwrap();
+        stop(&mut world).unwrap();
+        assert_eq!(world.resource::<CurrentLevel>().generation, 1);
+
+        // `level.open` during Play: Stop goes back to the editor's level.
+        start(&mut world).unwrap();
+        world.resource_mut::<CurrentLevel>().changed_to(Some("levels/club_2.scn.ron".into()));
+        stop(&mut world).unwrap();
+        let level = world.resource::<CurrentLevel>();
+        assert_eq!(level.path.as_deref(), Some("levels/club.scn.ron"));
+        assert_eq!(level.generation, 3);
     }
 }

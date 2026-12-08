@@ -88,6 +88,10 @@ pub struct PlayView {
 pub struct SceneCopy {
     /// Formato del runtime, da rimandargli così com'è.
     pub data: String,
+    /// The file of the level the copy belongs to, when the editor knows it:
+    /// a game restored after a restart knows which level is open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
