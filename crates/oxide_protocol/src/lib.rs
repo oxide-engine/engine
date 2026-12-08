@@ -14,6 +14,7 @@ pub mod editor_control;
 pub mod fingerprint;
 pub mod gameplay;
 pub mod live;
+pub mod outputs;
 pub mod profiler;
 pub mod shared_image;
 pub mod stage;
@@ -237,8 +238,12 @@ pub struct LaunchArgs {
     /// `None` quando il gioco parte da solo, con una finestra normale.
     pub parent_hwnd: Option<isize>,
     pub brp_port: Option<u16>,
+    /// Show mode (`--oxide-show`, Live module): the game opens its outputs
+    /// on their monitors at start and its own window is the operator's view.
+    pub show: bool,
 }
 
+const ARG_SHOW: &str = "--oxide-show";
 const ARG_PARENT_HWND: &str = "--oxide-parent-hwnd";
 const ARG_BRP_PORT: &str = "--oxide-brp-port";
 
@@ -253,6 +258,9 @@ impl LaunchArgs {
             args.push(ARG_BRP_PORT.to_owned());
             args.push(port.to_string());
         }
+        if self.show {
+            args.push(ARG_SHOW.to_owned());
+        }
         args
     }
 
@@ -264,6 +272,7 @@ impl LaunchArgs {
             match arg.as_str() {
                 ARG_PARENT_HWND => out.parent_hwnd = args.next().and_then(|v| v.parse().ok()),
                 ARG_BRP_PORT => out.brp_port = args.next().and_then(|v| v.parse().ok()),
+                ARG_SHOW => out.show = true,
                 _ => {}
             }
         }
@@ -284,6 +293,7 @@ mod tests {
         let args = LaunchArgs {
             parent_hwnd: Some(0x1234_5678),
             brp_port: Some(4242),
+            show: true,
         };
         assert_eq!(LaunchArgs::parse(args.to_args()), args);
     }
