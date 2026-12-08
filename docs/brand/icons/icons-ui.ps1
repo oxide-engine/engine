@@ -58,6 +58,24 @@ function Icon-live {
     $joints = @((Circ 13 36 2.5), (Circ 20 16 2.5), (Circ 29 54 2.5), (Circ 37 26 2.5), (Circ 43 44 2.5), (Circ 47 36 2.5))
     Unite (Shapes ($wave + $joints + @((Circ 54 12 6)))) | Out-Null
 }
+function Icon-patch-graph {
+    # The patch graph: three nodes and the wires between them.
+    $nodes = @((Box 4 7 22 20 5), (Box 4 37 22 20 5), (Box 38 22 22 20 5))
+    $wires = @((Strip 24 17 30 17 5), (Strip 30 17 30 32 5), (Strip 30 32 40 32 5), (Strip 24 47 30 47 5), (Strip 30 47 30 32 5))
+    Unite (Shapes ($nodes + $wires)) | Out-Null
+}
+function Icon-level-patches {
+    # The patches of a level: a level (frame, mountains, sun).
+    $f = Frame 4 8 56 48 7 6
+    $m = Shapes @((Path 'M14 44 L25 28 L32 37 L38 30 L50 44 Z'), (Circ 45 21 4))
+    Unite (@($f) + $m) | Out-Null
+}
+function Icon-midi-learn {
+    # MIDI learn: a knob and the light that waits for a message.
+    $ring = Ring 32 34 26 26 8
+    $p = Shapes @((Box 29 18 6 19 3), (Box 48 0 16 16 4))
+    Unite (@($ring) + $p) | Out-Null
+}
 function Icon-document {
     $page = Shapes @((Path 'M12 4 L40 4 L54 18 L54 60 L12 60 Z'))
     $cut = Shapes @((Path 'M36 2 L56 2 L56 22 Z'), (Box 20 28 26 5), (Box 20 38 26 5), (Box 20 48 18 5))
@@ -231,4 +249,4 @@ function Icon-info {
 $script:UiIcons = 'viewport', 'outliner', 'details', 'content-browser', 'output-log', 'console-variables', 'import-settings', 'audio-mixer', 'document',
 'project-browser', 'folder', 'texture', 'hdr', 'shader', 'buffer', 'play', 'pause', 'stop', 'restart', 'move', 'rotate', 'scale',
 'snap-grid', 'snap-angle', 'snap-scale', 'lit', 'unlit', 'wireframe', 'visualize', 'camera-speed', 'view-quality', 'facet', 'patina', 'appearance', 'startup',
-'language', 'keyboard', 'info', 'live'
+'language', 'keyboard', 'info', 'live', 'patch-graph', 'level-patches', 'midi-learn'

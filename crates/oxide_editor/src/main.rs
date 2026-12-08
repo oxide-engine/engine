@@ -53,6 +53,8 @@ mod splash;
 mod strings;
 mod model_viewer;
 mod node_canvas;
+mod patch_doc;
+mod patch_view;
 mod thumbnail_view;
 mod thumbnails;
 mod toasts;
