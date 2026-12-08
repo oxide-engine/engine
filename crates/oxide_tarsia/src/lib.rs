@@ -9,6 +9,7 @@ pub mod ide;
 pub mod lexer;
 pub mod live;
 pub mod parser;
+pub mod patch_graph;
 pub mod project;
 pub mod span;
 pub mod types;

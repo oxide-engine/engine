@@ -1,8 +1,14 @@
 //! The control API of the Live module (`live.*`, `music.*`, `level.current`):
 //! everything goes to the game (`oxide_protocol::live`). `level.open` is in
 //! `control.rs`, because outside Play it opens the level in the editor.
+//!
+//! `live.graph.*` edits the patch graph of a `.ox` file: the edits go
+//! through [`crate::patch_doc`] like those made with the mouse (the text of
+//! the file changes only in the spans they touch, the open editor follows,
+//! one undo history per file). `live.level_patches` changes the open level
+//! with undo, like the Live panel.
 
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, bail};
 use gpui::App;
 use oxide_protocol::editor_control::methods;
 use oxide_protocol::live::methods as game;
@@ -43,6 +49,22 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
             };
             forward(game::ENTITY, Some(json!({ "entity": entity })), cx)
         })(),
+        methods::LIVE_PATCH_VALUES => (|| {
+            params.get("patch").and_then(Value::as_str).context("`patch`: the name of the patch")?;
+            forward(game::PATCH_VALUES, Some(params), cx)
+        })(),
+        methods::LIVE_LEVEL_PATCHES => level_patches(&params, cx),
+        methods::LIVE_GRAPH
+        | methods::LIVE_GRAPH_ADD
+        | methods::LIVE_GRAPH_CONNECT
+        | methods::LIVE_GRAPH_DISCONNECT
+        | methods::LIVE_GRAPH_SET_VALUE
+        | methods::LIVE_GRAPH_MOVE
+        | methods::LIVE_GRAPH_REMOVE
+        | methods::LIVE_GRAPH_RENAME
+        | methods::LIVE_GRAPH_UNDO
+        | methods::LIVE_GRAPH_REDO
+        | methods::LIVE_GRAPH_VIEW => graph(method, &params, cx).map(Step::Done),
         methods::MUSIC_STATE => forward(game::MUSIC, None, cx),
         methods::MUSIC_PLAY => (|| {
             params.get("path").and_then(Value::as_str).context("`path`: the Content path of the track")?;
@@ -77,4 +99,132 @@ fn forward(method: &'static str, params: Option<Value>, cx: &App) -> Result<Step
     let client = client(cx)?;
     let params = params.filter(|p| !p.is_null());
     Ok(Step::Offload { work: Box::new(move || client.call(method, params)), after: None })
+}
+
+/// Reads (no `patches`) or sets the level's choice of patches.
+fn level_patches(params: &Value, cx: &App) -> Result<Step> {
+    let client = client(cx)?;
+    let Some(list) = params.get("patches") else {
+        return Ok(Step::Offload {
+            work: Box::new(move || {
+                let state: oxide_protocol::live::LiveState = serde_json::from_value(client.call(game::STATE, None)?)?;
+                let names: Vec<Value> = state.patches.iter().map(|p| json!({ "patch": p.name, "persistent": p.persistent, "in_level": p.in_level })).collect();
+                Ok(json!({ "level_patches": state.level_patches, "patches": names }))
+            }),
+            after: None,
+        });
+    };
+    let patches: Vec<String> = serde_json::from_value(list.clone()).context("`patches`: a list of patch names (empty: all of them)")?;
+    Ok(Step::Offload {
+        work: Box::new(move || {
+            let (result, group) = crate::session::level_patches_call(&client, patches)?;
+            Ok(json!({ "result": result, "group": group }))
+        }),
+        after: Some(Box::new(|value: &Value, cx: &mut App| {
+            let result = serde_json::from_value(value["result"].clone());
+            let group = serde_json::from_value(value["group"].clone()).ok().flatten();
+            if let Ok(result) = result {
+                Session::global(cx).update(cx, |session, cx| session.record_level_patches(result, group, cx));
+            }
+        })),
+    })
+}
+
+fn path_param(params: &Value) -> Result<String> {
+    let path = params.get("path").and_then(Value::as_str).context("`path`: the Content path of a .ox file")?;
+    Ok(path.replace('\\', "/"))
+}
+
+fn text_param(params: &Value, key: &str) -> Result<String> {
+    match params.get(key) {
+        Some(Value::String(text)) => Ok(text.clone()),
+        Some(Value::Number(n)) => Ok(n.to_string()),
+        Some(Value::Bool(b)) => Ok(b.to_string()),
+        _ => bail!("`{key}` required"),
+    }
+}
+
+fn number_param(params: &Value, key: &str) -> Result<f32> {
+    params.get(key).and_then(Value::as_f64).map(|v| v as f32).with_context(|| format!("`{key}`: a number"))
+}
+
+/// The graph of the file as JSON, with the live values the editor shows.
+fn graph_json(path: &str, patch: Option<&str>, cx: &mut App) -> Result<Value> {
+    let text = crate::patch_doc::text(path, cx).with_context(|| format!("cannot read {path}"))?;
+    let graphs: Vec<oxide_tarsia::patch_graph::PatchGraph> = oxide_tarsia::patch_graph::PatchGraph::build_all(&text)
+        .into_iter()
+        .filter(|g| patch.is_none_or(|name| g.patch == name))
+        .collect();
+    if graphs.is_empty() {
+        match patch {
+            Some(name) => bail!("{path} has no patch `{name}`"),
+            None => bail!("{path} has no patch"),
+        }
+    }
+    let panel = crate::patch_doc::panel_for(path, cx);
+    let view = panel.as_ref().map(|panel| panel.read(cx).shows_graph());
+    Ok(json!({
+        "path": path,
+        "dirty": crate::panels::asset_document::is_dirty(path),
+        "open": panel.is_some(),
+        "view": view.map(|graph| if graph { "graph" } else { "text" }),
+        "can_undo": crate::patch_doc::can_undo(path, false),
+        "can_redo": crate::patch_doc::can_undo(path, true),
+        "patches": graphs,
+    }))
+}
+
+fn graph(method: &str, params: &Value, cx: &mut App) -> Result<Value> {
+    use oxide_tarsia::patch_graph::GraphEdit;
+    let path = path_param(params)?;
+    let patch = params.get("patch").and_then(Value::as_str).map(str::to_owned);
+    let node = || text_param(params, "node");
+    let edit = match method {
+        methods::LIVE_GRAPH => return graph_json(&path, patch.as_deref(), cx),
+        methods::LIVE_GRAPH_UNDO | methods::LIVE_GRAPH_REDO => {
+            let redo = method == methods::LIVE_GRAPH_REDO;
+            let label = crate::patch_doc::undo(&path, redo, cx).map_err(anyhow::Error::msg)?;
+            return Ok(json!({ "undone": label, "redo": redo }));
+        }
+        methods::LIVE_GRAPH_VIEW => {
+            let graph = match params.get("view").and_then(Value::as_str).unwrap_or("graph") {
+                "graph" => true,
+                "text" => false,
+                other => bail!("`view`: graph or text, not {other:?}"),
+            };
+            let workspace = crate::workspace::Workspace::try_global(cx).context("no project is open")?;
+            workspace.update(cx, |workspace, cx| workspace.open_asset_document(path.clone(), cx)).with_context(|| format!("{path} is not in the Content folder"))?;
+            let panel = crate::patch_doc::panel_for(&path, cx).context("the Tarsia editor opens at the next draw: call again")?;
+            panel.update(cx, |panel, cx| panel.set_show_graph(graph, cx));
+            return Ok(json!({ "path": path, "view": if graph { "graph" } else { "text" } }));
+        }
+        methods::LIVE_GRAPH_ADD => {
+            let into = match params.get("into") {
+                Some(Value::Array(items)) if items.len() == 2 => Some((
+                    items[0].as_str().context("`into`: [node, pin]")?.to_owned(),
+                    items[1].as_str().context("`into`: [node, pin]")?.to_owned(),
+                )),
+                Some(Value::Null) | None => None,
+                Some(_) => bail!("`into`: [node, pin]"),
+            };
+            GraphEdit::Add {
+                op: text_param(params, "op")?,
+                x: params.get("x").and_then(Value::as_f64).unwrap_or(0.) as f32,
+                y: params.get("y").and_then(Value::as_f64).unwrap_or(0.) as f32,
+                name: params.get("name").and_then(Value::as_str).map(str::to_owned),
+                into,
+                from: params.get("from").and_then(Value::as_str).map(str::to_owned),
+            }
+        }
+        methods::LIVE_GRAPH_CONNECT => GraphEdit::Connect { from: text_param(params, "from")?, to: text_param(params, "to")?, pin: text_param(params, "pin")? },
+        methods::LIVE_GRAPH_DISCONNECT => GraphEdit::Disconnect { node: node()?, pin: text_param(params, "pin")? },
+        methods::LIVE_GRAPH_SET_VALUE => GraphEdit::SetValue { node: node()?, pin: text_param(params, "pin")?, value: text_param(params, "value")? },
+        methods::LIVE_GRAPH_MOVE => GraphEdit::Move { node: node()?, x: number_param(params, "x")?, y: number_param(params, "y")? },
+        methods::LIVE_GRAPH_REMOVE => GraphEdit::Remove { node: node()? },
+        methods::LIVE_GRAPH_RENAME => GraphEdit::Rename { node: node()?, name: text_param(params, "name")? },
+        other => bail!("unknown method {other}"),
+    };
+    let before = crate::patch_doc::text(&path, cx).with_context(|| format!("cannot read {path}"))?;
+    let outcome = crate::patch_doc::edit(&path, patch.as_deref(), &[edit], cx).map_err(anyhow::Error::msg)?;
+    Ok(json!({ "path": path, "changed": outcome.text != before, "node": outcome.node, "dirty": crate::panels::asset_document::is_dirty(&path) }))
 }

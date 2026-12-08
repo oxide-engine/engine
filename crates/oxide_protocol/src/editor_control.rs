@@ -77,7 +77,11 @@ use std::path::PathBuf;
 ///   and OSC ports, MIDI learn and named controls, patches with their
 ///   signals, bindings of an entity), `music.*` (state, play, crossfade,
 ///   queue, stop), `level.open` and `level.current`; panel `live`.
-pub const CONTROL_VERSION: u32 = 29;
+/// - 30: Live phase 2: the patch graph of a `.ox` file (`live.graph.*`: read,
+///   add, connect, disconnect, set a value, move, remove, rename, undo, redo,
+///   view), the level's choice of patches (`live.level_patches`), the live
+///   values of a patch (`live.patch.values`).
+pub const CONTROL_VERSION: u32 = 30;
 
 /// Variabile d'ambiente con cui si fissa la porta del server di controllo.
 /// Senza, l'editor sceglie una porta libera.
@@ -318,6 +322,38 @@ pub mod methods {
     pub const LIVE_PATCH_SET: &str = "live.patch.set";
     /// `{ "entity"?: id }` (the selection if missing): the binds that drive it, with values.
     pub const LIVE_ENTITY: &str = "live.entity";
+    /// `{ "patches": [name] }`: the level patches that run in the open level
+    /// (saved with it; empty: all of them), with undo. Without `patches`:
+    /// reads the choice.
+    pub const LIVE_LEVEL_PATCHES: &str = "live.level_patches";
+    /// `{ "patch" }`: the value of every node of a running patch this frame.
+    pub const LIVE_PATCH_VALUES: &str = "live.patch.values";
+    /// `{ "path": <.ox>, "patch"? }`: the patch graph of the file (nodes with
+    /// pins, values, positions; wires), from the open text (unsaved changes
+    /// included), with live values while the game runs the same version.
+    pub const LIVE_GRAPH: &str = "live.graph";
+    /// `{ "path", "patch"?, "op", "x"?, "y"?, "name"?, "into"?: [node, pin],
+    /// "from"?: node }`: adds a node (`oxide tarsia nodes` lists `op`).
+    pub const LIVE_GRAPH_ADD: &str = "live.graph.add";
+    /// `{ "path", "patch"?, "from": node, "to": node, "pin" }`: a wire.
+    pub const LIVE_GRAPH_CONNECT: &str = "live.graph.connect";
+    /// `{ "path", "patch"?, "node", "pin" }`: the pin goes back to its default.
+    pub const LIVE_GRAPH_DISCONNECT: &str = "live.graph.disconnect";
+    /// `{ "path", "patch"?, "node", "pin", "value": text }`: a constant.
+    pub const LIVE_GRAPH_SET_VALUE: &str = "live.graph.set_value";
+    /// `{ "path", "patch"?, "node", "x", "y" }`: writes `@node(x, y)`.
+    pub const LIVE_GRAPH_MOVE: &str = "live.graph.move";
+    /// `{ "path", "patch"?, "node" }`.
+    pub const LIVE_GRAPH_REMOVE: &str = "live.graph.remove";
+    /// `{ "path", "patch"?, "node", "name" }`: renames a signal or a field.
+    pub const LIVE_GRAPH_RENAME: &str = "live.graph.rename";
+    /// `{ "path" }`: undoes the last graph edit of the file.
+    pub const LIVE_GRAPH_UNDO: &str = "live.graph.undo";
+    /// `{ "path" }`.
+    pub const LIVE_GRAPH_REDO: &str = "live.graph.redo";
+    /// `{ "path", "view"?: "graph" | "text" }`: opens the file in the Tarsia
+    /// editor and shows the graph or the text.
+    pub const LIVE_GRAPH_VIEW: &str = "live.graph.view";
     /// `{}`: the music player (current and queued track, position, tempo).
     pub const MUSIC_STATE: &str = "music.state";
     /// `{ "path", "fade"?: s, "at"?: "now" | "next_beat" | "next_bar" | "end",
@@ -686,6 +722,19 @@ pub mod methods {
         (LIVE_PATCHES, "{}"),
         (LIVE_PATCH_SET, r#"{ "patch": string, "enabled": bool }"#),
         (LIVE_ENTITY, r#"{ "entity"?: id }"#),
+        (LIVE_LEVEL_PATCHES, r#"{ "patches"?: [name] }"#),
+        (LIVE_PATCH_VALUES, r#"{ "patch": string }"#),
+        (LIVE_GRAPH, r#"{ "path": <.ox>, "patch"? }"#),
+        (LIVE_GRAPH_ADD, r#"{ "path", "patch"?, "op", "x"?, "y"?, "name"?, "into"?: [node, pin], "from"?: node }"#),
+        (LIVE_GRAPH_CONNECT, r#"{ "path", "patch"?, "from": node, "to": node, "pin" }"#),
+        (LIVE_GRAPH_DISCONNECT, r#"{ "path", "patch"?, "node", "pin" }"#),
+        (LIVE_GRAPH_SET_VALUE, r#"{ "path", "patch"?, "node", "pin", "value": text }"#),
+        (LIVE_GRAPH_MOVE, r#"{ "path", "patch"?, "node", "x", "y" }"#),
+        (LIVE_GRAPH_REMOVE, r#"{ "path", "patch"?, "node" }"#),
+        (LIVE_GRAPH_RENAME, r#"{ "path", "patch"?, "node", "name" }"#),
+        (LIVE_GRAPH_UNDO, r#"{ "path" }"#),
+        (LIVE_GRAPH_REDO, r#"{ "path" }"#),
+        (LIVE_GRAPH_VIEW, r#"{ "path", "view"?: "graph" | "text" }"#),
         (MUSIC_STATE, "{}"),
         (MUSIC_PLAY, r#"{ "path": <content path>, "fade"?: seconds, "at"?: "now" | "next_beat" | "next_bar" | "end", "bpm"?, "looping"?: bool, "volume_db"? }"#),
         (MUSIC_CROSSFADE, r#"{ "path": <content path>, "seconds"?: 2, "bpm"? }"#),
