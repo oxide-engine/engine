@@ -28,9 +28,28 @@ pub struct Project {
 /// (`rust-toolchain.toml`) e la configurazione (`.cargo/config.toml`) dalla
 /// cartella di lavoro, non dal manifest. Quella dell'editor può essere qualunque.
 fn cargo_in(dir: &Path) -> Command {
-    let mut command = Command::new("cargo");
+    let mut command = Command::new(cargo_program());
     command.current_dir(dir);
     command
+}
+
+/// The `cargo` to run. An editor opened by double-clicking a project file may
+/// not inherit a `PATH` that contains Cargo, so after `PATH` this looks where
+/// rustup installs it (`%CARGO_HOME%\bin`, then `%USERPROFILE%\.cargo\bin`).
+/// The rustup proxy is kept on purpose: it picks the toolchain from the
+/// game's `rust-toolchain.toml`.
+pub fn cargo_program() -> std::path::PathBuf {
+    find_cargo(std::env::var_os("PATH"), std::env::var_os("CARGO_HOME"), std::env::var_os("USERPROFILE"))
+}
+
+fn find_cargo(path: Option<std::ffi::OsString>, cargo_home: Option<std::ffi::OsString>, profile: Option<std::ffi::OsString>) -> std::path::PathBuf {
+    const EXE: &str = "cargo.exe";
+    let in_path = path.iter().flat_map(std::env::split_paths).map(|dir| dir.join(EXE));
+    let rustup = cargo_home
+        .map(|home| std::path::PathBuf::from(home).join("bin").join(EXE))
+        .into_iter()
+        .chain(profile.map(|profile| std::path::PathBuf::from(profile).join(".cargo").join("bin").join(EXE)));
+    in_path.chain(rustup).find(|candidate| candidate.is_file()).unwrap_or_else(|| "cargo".into())
 }
 
 /// Variabile d'ambiente che forza la cartella di build condivisa dei giochi.
@@ -330,5 +349,21 @@ mod meter_tests {
         assert_eq!(meter.advance(470, 480, at(1)), 0);
         assert_eq!(meter.advance(475, 480, at(40)), 50);
         assert_eq!(meter.advance(480, 480, at(90)), 100);
+    }
+}
+
+#[cfg(test)]
+mod cargo_path_tests {
+    use super::*;
+
+    #[test]
+    fn cargo_is_found_outside_path() {
+        let home = std::env::temp_dir().join(format!("oxide_cargo_home_{}", std::process::id()));
+        std::fs::create_dir_all(home.join("bin")).unwrap();
+        std::fs::write(home.join("bin").join("cargo.exe"), b"").unwrap();
+        let found = find_cargo(Some(r"C:\nowhere".into()), Some(home.clone().into_os_string()), None);
+        assert_eq!(found, home.join("bin").join("cargo.exe"));
+        assert_eq!(find_cargo(None, None, None), std::path::PathBuf::from("cargo"));
+        std::fs::remove_dir_all(&home).ok();
     }
 }
