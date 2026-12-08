@@ -81,7 +81,11 @@ use std::path::PathBuf;
 ///   add, connect, disconnect, set a value, move, remove, rename, undo, redo,
 ///   view), the level's choice of patches (`live.level_patches`), the live
 ///   values of a patch (`live.patch.values`).
-pub const CONTROL_VERSION: u32 = 30;
+/// - 31: Live virtual stage: `live.stage`, `live.dmx`, `live.dmx.config`,
+///   `live.dmx.inject`, `live.profiles`, `live.laser.arm`, `live.laser.stop`,
+///   `live.laser.frame`; `entity.create` accepts `fixture`, `projector`,
+///   `screen`, `laser`, `laser_zone`.
+pub const CONTROL_VERSION: u32 = 31;
 
 /// Variabile d'ambiente con cui si fissa la porta del server di controllo.
 /// Senza, l'editor sceglie una porta libera.
@@ -354,6 +358,30 @@ pub mod methods {
     /// `{ "path", "view"?: "graph" | "text" }`: opens the file in the Tarsia
     /// editor and shows the graph or the text.
     pub const LIVE_GRAPH_VIEW: &str = "live.graph.view";
+    /// `{}`: the virtual stage (`oxide_protocol::stage::StageState`): fixtures,
+    /// projectors, screens, lasers with their warnings, laser zones, laser
+    /// safety, DMX ports.
+    pub const LIVE_STAGE: &str = "live.stage";
+    /// `{ "universe"? }`: DMX monitor, the 512 values of every universe that
+    /// arrives from a console or that the game sends, and the fixture patch.
+    pub const LIVE_DMX: &str = "live.dmx";
+    /// `{ "artnet_port"?, "sacn_port"? (0 closes), "lan"?: bool,
+    /// "output"?: "off" | "art_net" | "sacn", "output_address"? }`.
+    pub const LIVE_DMX_CONFIG: &str = "live.dmx.config";
+    /// `{ "universe", "start"?: 1, "values": [0..255] }`: DMX values received
+    /// as if a console had sent them.
+    pub const LIVE_DMX_INJECT: &str = "live.dmx.inject";
+    /// `{}`: the fixture profiles (built-in and `Content/live/fixtures/*.ron`).
+    pub const LIVE_PROFILES: &str = "live.profiles";
+    /// `{ "armed": bool }`: arms or disarms the lasers. They are always
+    /// disarmed when the game starts and when Play starts or stops.
+    pub const LIVE_LASER_ARM: &str = "live.laser.arm";
+    /// `{}`: emergency stop of every laser (also F12 in the editor and F12 or
+    /// Pause in the game window).
+    pub const LIVE_LASER_STOP: &str = "live.laser.stop";
+    /// `{ "laser": name, "points": [{ "x", "y", "r", "g", "b" }] }`: a frame
+    /// for a laser whose source is the network (x, y in -1..1).
+    pub const LIVE_LASER_FRAME: &str = "live.laser.frame";
     /// `{}`: the music player (current and queued track, position, tempo).
     pub const MUSIC_STATE: &str = "music.state";
     /// `{ "path", "fade"?: s, "at"?: "now" | "next_beat" | "next_bar" | "end",
@@ -735,6 +763,14 @@ pub mod methods {
         (LIVE_GRAPH_UNDO, r#"{ "path" }"#),
         (LIVE_GRAPH_REDO, r#"{ "path" }"#),
         (LIVE_GRAPH_VIEW, r#"{ "path", "view"?: "graph" | "text" }"#),
+        (LIVE_STAGE, "{}"),
+        (LIVE_DMX, r#"{ "universe"?: n }"#),
+        (LIVE_DMX_CONFIG, r#"{ "artnet_port"?: n, "sacn_port"?: n, "lan"?: bool, "output"?: "off" | "art_net" | "sacn", "output_address"?: ip }"#),
+        (LIVE_DMX_INJECT, r#"{ "universe": n, "start"?: 1, "values": [0..255] }"#),
+        (LIVE_PROFILES, "{}"),
+        (LIVE_LASER_ARM, r#"{ "armed": bool }"#),
+        (LIVE_LASER_STOP, "{}"),
+        (LIVE_LASER_FRAME, r#"{ "laser": name, "points": [{ "x": -1..1, "y": -1..1, "r"?, "g"?, "b"? }] }"#),
         (MUSIC_STATE, "{}"),
         (MUSIC_PLAY, r#"{ "path": <content path>, "fade"?: seconds, "at"?: "now" | "next_beat" | "next_bar" | "end", "bpm"?, "looping"?: bool, "volume_db"? }"#),
         (MUSIC_CROSSFADE, r#"{ "path": <content path>, "seconds"?: 2, "bpm"? }"#),
@@ -773,7 +809,7 @@ pub mod methods {
         (PLAY_STOP, "{}"),
         (PLAY_EJECT, "{}"),
         (PLAY_POSSESS, "{}"),
-        (ENTITY_CREATE, r#"{ "kind": "cube" | "sphere" | ... | "ui_root", "parent"?: <id> }"#),
+        (ENTITY_CREATE, r#"{ "kind": "cube" | "sphere" | ... | "ui_root" | "fixture" | "projector" | "screen" | "laser" | "laser_zone", "parent"?: <id> }"#),
         (ENTITY_DUPLICATE, r#"{ "entities"?: [<id>] }"#),
         (ENTITY_DELETE, r#"{ "entities"?: [<id>] }"#),
         (ENTITY_COPY, r#"{ "entities"?: [<id>] }"#),

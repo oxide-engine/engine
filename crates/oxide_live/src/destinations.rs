@@ -21,7 +21,10 @@
 //! - console variables (`Cvar("r.exposure")`);
 //! - buses of the audio mixer (`Bus("Music").volume_db`, `.muted`, and the
 //!   parameters of the first effect of a kind: `.low_pass.cutoff_hz`,
-//!   `.high_pass.resonance`, `.reverb.mix`).
+//!   `.high_pass.resonance`, `.reverb.mix`);
+//! - attributes of stage devices (`Fixture("Wash 1").dimmer`,
+//!   `Laser("Main").shape`): they go into [`crate::stage::StageOverrides`],
+//!   see [`crate::stage::device_attributes`].
 //!
 //! Graph materials are found by file, stem or entity name, or by the asset
 //! GUID of the material (`Material("3f2a…")`); a name that resolves is
@@ -128,6 +131,8 @@ pub enum Target {
     Cvar { name: String },
     /// `volume_db`, `muted` or `<effect kind>.<parameter>` of a mixer bus.
     Bus { bus: String, field: String },
+    /// An attribute of a stage device (`kind` is `Fixture`, `Laser`, …).
+    Device { entity: Entity, kind: String, attribute: String },
 }
 
 impl Target {
@@ -136,6 +141,7 @@ impl Target {
             Self::Component { entity, .. } | Self::StandardMaterial { entity, .. } | Self::GraphParameter { entity, .. } | Self::Tarsia { entity, .. } => {
                 Some(*entity)
             }
+            Self::Device { entity, .. } => Some(*entity),
             Self::Cvar { .. } | Self::Bus { .. } => None,
         }
     }
@@ -148,6 +154,7 @@ impl Target {
             Self::GraphParameter { name, .. } => format!("GraphMaterial.{name}"),
             Self::Cvar { name } => name.clone(),
             Self::Bus { bus, field } => format!("Bus {bus}.{field}"),
+            Self::Device { kind, attribute, .. } => format!("{kind}.{attribute}"),
         }
     }
 
@@ -160,6 +167,7 @@ impl Target {
             Self::Tarsia { entity, field, .. } => format!("t:{}:{field}", entity.to_bits()),
             Self::Cvar { name } => format!("v:{name}"),
             Self::Bus { bus, field } => format!("b:{bus}:{field}"),
+            Self::Device { entity, attribute, .. } => format!("d:{}:{attribute}", entity.to_bits()),
         }
     }
 }
@@ -172,6 +180,8 @@ pub enum Original {
     Tarsia(Target, Value),
     Cvar(Target),
     Bus(Target, f32),
+    /// A device attribute: the override goes away.
+    Device(Target),
 }
 
 /// Names of the entities of the world, once a frame.
@@ -262,6 +272,23 @@ pub fn resolve(
                 return Err(format!("the bus {:?} has no {kind} effect", bus.name));
             }
             return Ok(vec![Target::Bus { bus: bus.name.clone(), field }]);
+        }
+        Selector::Device(kind, name) => {
+            let attribute = destination.path.join(".");
+            let allowed = crate::stage::device_attributes(kind);
+            if !allowed.contains(&attribute.as_str()) {
+                return Err(format!("{kind} has no `{attribute}`: {}", allowed.join(", ")));
+            }
+            let named = entities_named(world, name, &key, index, table, assign_guid);
+            let devices: Vec<Target> = named
+                .iter()
+                .filter(|e| crate::stage::is_device(world, **e, kind))
+                .map(|&entity| Target::Device { entity, kind: kind.clone(), attribute: attribute.clone() })
+                .collect();
+            if devices.is_empty() && !named.is_empty() {
+                return Err(format!("{name:?} is not a {kind}"));
+            }
+            return Ok(devices);
         }
         Selector::Material(name) => {
             let param = destination.path.join(".");
@@ -689,6 +716,23 @@ pub fn write(world: &mut World, target: &Target, value: Sig, registry: &TypeRegi
             };
             oxide_cvar::set_cvar(world, name, &text, CvarSource::Runtime).map(|_| ()).map_err(|err| err.to_string())
         }
+        Target::Device { entity, attribute, .. } => {
+            let mut entity_mut = world.get_entity_mut(*entity).map_err(|err| err.to_string())?;
+            originals.entry(key).or_insert(Original::Device(target.clone()));
+            match entity_mut.get_mut::<crate::stage::StageOverrides>() {
+                Some(mut overrides) => {
+                    if overrides.values.get(attribute) != Some(&value) {
+                        overrides.values.insert(attribute.clone(), value);
+                    }
+                }
+                None => {
+                    let mut overrides = crate::stage::StageOverrides::default();
+                    overrides.values.insert(attribute.clone(), value);
+                    entity_mut.insert(overrides);
+                }
+            }
+            Ok(())
+        }
     }
 }
 
@@ -761,6 +805,12 @@ pub fn restore(world: &mut World, original: Original, registry: &TypeRegistry) {
             let _ = bus_set(world, &bus, &field, value);
         }
         Original::Bus(..) => {}
+        Original::Device(Target::Device { entity, attribute, .. }) => {
+            if let Some(mut overrides) = world.get_mut::<crate::stage::StageOverrides>(entity) {
+                overrides.values.remove(&attribute);
+            }
+        }
+        Original::Device(..) => {}
     }
 }
 

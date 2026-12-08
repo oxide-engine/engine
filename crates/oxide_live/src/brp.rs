@@ -16,7 +16,7 @@ use crate::controllers::{Controllers, Inbox, InputPorts, Source, midi_port_names
 use crate::patches::{LevelPatches, LivePatches, level_scope};
 
 pub fn register_methods(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
-    plugin
+    crate::stage::brp::register_methods(plugin)
         .with_method(methods::STATE, state)
         .with_method(methods::CONTROLLERS, controllers)
         .with_method(methods::MIDI_CONNECT, midi_connect)
