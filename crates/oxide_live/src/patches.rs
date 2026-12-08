@@ -424,6 +424,37 @@ patch Pulse {
     }
 
     #[test]
+    fn binds_drive_stage_devices() {
+        let mut app = app_with_patch(
+            r#"
+patch Stage {
+    bind Fixture("Wash 1").dimmer <- 0.25
+    bind Fixture("Wash 1").color <- rgb(1.0, 0.0, 0.5)
+    bind Laser("Main").shape <- 3.0
+    bind Fixture("Ball").dimmer <- 1.0
+}
+"#,
+        );
+        let wash = app.world_mut().spawn((Name::new("Wash 1"), crate::stage::Fixture::default())).id();
+        let laser = app.world_mut().spawn((Name::new("Main"), crate::stage::LaserProjector::default())).id();
+        app.world_mut().spawn((Name::new("Ball"), Transform::default()));
+        app.update();
+        app.update();
+        let overrides = app.world().get::<crate::stage::StageOverrides>(wash).expect("overrides on the fixture");
+        assert_eq!(overrides.scalar("dimmer"), Some(0.25));
+        assert_eq!(overrides.rgb("color"), Some([1.0, 0.0, 0.5]));
+        assert_eq!(app.world().get::<crate::stage::Fixture>(wash).unwrap().dimmer, 1.0, "the saved settings stay as they are");
+        assert_eq!(app.world().get::<crate::stage::StageOverrides>(laser).unwrap().scalar("shape"), Some(3.0));
+        let rows = app.world().resource::<LivePatches>().rows();
+        let ball = rows[0].binds.iter().find(|b| b.target.contains("Ball")).expect("the bind to Ball");
+        assert!(ball.error.as_deref().is_some_and(|e| e.contains("not a Fixture")), "{ball:?}");
+        // Disabled: the overrides go away.
+        app.world_mut().resource_mut::<LivePatches>().disabled.insert("Stage".into());
+        app.update();
+        assert!(app.world().get::<crate::stage::StageOverrides>(wash).unwrap().values.is_empty());
+    }
+
+    #[test]
     fn editor_writes_only_while_playing_and_remembers_guids() {
         let mut app = app_with_patch("patch P { bind Light(\"Wash\").intensity <- 7.0 }");
         app.init_resource::<EditorState>();
