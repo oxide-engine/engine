@@ -684,7 +684,7 @@ above; anything here can be revisited.
   unsaved edit; the original value comes back when the bind stops. A bus
   without that effect is an error shown on the bind.
 - Materials: `Material("…")` also accepts the asset GUID of the material
-  file (from its `.oxmeta`); when a name resolves by file, the GUID of the
+  file (from the asset registry, `Content/.oxassets`); when a name resolves by file, the GUID of the
   file is remembered in `destinations.ron` (`asset:<guid>`), so a renamed
   material file is still found.
 

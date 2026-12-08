@@ -18,15 +18,13 @@ Codice in `crates/oxide_render/src/facet`:
 
 ## Uso
 
-1. Nel sidecar del glTF:
+1. In the glTF's line of the asset registry (`Content/.oxassets`, or Import
+   Settings): `virtual_geometry`. Only for foliage exported from Fab (marked
+   BLEND but cut out, with `COLOR_0` holding Unreal shader data rather than a
+   tint) also `alpha_blend_as_mask` and `ignore_vertex_colors`:
 
-   ```toml
-   [gltf]
-   virtual_geometry = true
-   # Solo per il fogliame esportato da Fab, marcato BLEND ma ritagliato,
-   # con COLOR_0 che contiene dati dello shader di Unreal e non una tinta:
-   alpha_blend_as_mask = true
-   ignore_vertex_colors = true
+   ```text
+   {"path":"foliage/fern.glb","guid":"…","gltf":{"virtual_geometry":true,"alpha_blend_as_mask":true,"ignore_vertex_colors":true}}
    ```
 
 2. `oxide import` produce accanto al glTF `<glTF>.facet` (gerarchia, tabelle, pagine radice) e `<glTF>.facet_pages` (pagine di streaming). La griglia delle posizioni si regola per progetto con `[import] facet_position_precision` (passo `2^-n` m, default 14).

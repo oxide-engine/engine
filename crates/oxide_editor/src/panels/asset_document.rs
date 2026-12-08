@@ -11,7 +11,7 @@
 //! modifiche non salvate (le "bozze") stanno qui, per asset, e non nel
 //! pannello, così sopravvivono a uno stacco o riaggancio del documento; chiudere
 //! un documento con una bozza chiede se salvarla. Le impostazioni d'import si
-//! applicano subito (vanno nell'`.oxmeta` e fanno partire il reimport).
+//! applicano subito (vanno nel registro degli asset e fanno partire il reimport).
 
 
 use super::import_settings;

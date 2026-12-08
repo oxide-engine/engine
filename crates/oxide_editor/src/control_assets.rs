@@ -161,6 +161,30 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
             };
             Ok(Step::Done(json!({ "text": text, "assets": assets_json(&records, cx) })))
         })(),
+        methods::CONTENT_FIND => (|| {
+            let text = str_param(params, "text")?.to_owned();
+            let kinds = match params.get("kinds").and_then(Value::as_array) {
+                Some(list) => list
+                    .iter()
+                    .map(|key| {
+                        let key = key.as_str().context("`kinds` holds kind names")?;
+                        project::parse_kind(key).with_context(|| format!("unknown kind {key:?}"))
+                    })
+                    .collect::<Result<Vec<_>>>()?,
+                None => Vec::new(),
+            };
+            let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(crate::panels::find_in_project::MAX_RESULTS as u64) as usize;
+            let project = open_project(ProjectState::global(cx).read(cx).current.as_ref())?.project.clone();
+            let hits = oxide_project::AssetDatabase::search(&project, &text, &kinds, limit)?;
+            if params.get("show").and_then(Value::as_bool).unwrap_or(false) {
+                crate::panels::find_in_project::show(Some(text.clone()), cx);
+            }
+            let hits: Vec<Value> = hits
+                .iter()
+                .map(|hit| json!({ "path": hit.path, "kind": project::kind_key(hit.kind), "snippet": hit.snippet, "highlights": hit.highlights.iter().map(|range| [range.start, range.end]).collect::<Vec<_>>() }))
+                .collect();
+            Ok(Step::Done(json!({ "text": text, "hits": hits })))
+        })(),
         methods::CONTENT_INFO => (|| {
             let path = str_param(params, "path")?;
             let state = ProjectState::global(cx);
@@ -450,9 +474,8 @@ fn content_settings(params: &Value, cx: &mut App) -> Result<Step> {
             cx,
         )
     })?;
-    let meta = oxide_project::AssetMeta::read(&oxide_project::AssetMeta::sidecar_path(
-        &open_project(state.read(cx).current.as_ref())?.content_dir().join(&path),
-    ))?;
+    let registry = oxide_project::AssetRegistry::load(&open_project(state.read(cx).current.as_ref())?.content_dir())?;
+    let meta = registry.get(&path).cloned().with_context(|| format!("{path} is not in the asset registry"))?;
     Ok(Step::Done(json!({ "path": path, "texture": meta.texture, "gltf": meta.gltf, "reimporting": true })))
 }
 
