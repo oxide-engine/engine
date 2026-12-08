@@ -963,17 +963,17 @@ impl Render for TarsiaEditorPanel {
                     .child(
                         div()
                             .text_color(rgb(if err_count > 0 { 0xf47067 } else { ui::TEXT_DIM }))
-                            .child(format!("{err_count} errori")),
+                            .child(trf("{count} errors", &[("count", &err_count)])),
                     )
                     .child(
                         div()
                             .text_color(rgb(if warn_count > 0 { 0xffcb6b } else { ui::TEXT_DIM }))
-                            .child(format!("{warn_count} warning")),
+                            .child(trf("{count} warnings", &[("count", &warn_count)])),
                     )
                     .child(
                         div()
                             .text_color(rgb(if insight_count > 0 { 0x56d4dd } else { ui::TEXT_DIM }))
-                            .child(format!("{insight_count} insight")),
+                            .child(trf("{count} insights", &[("count", &insight_count)])),
                     ),
             );
 
