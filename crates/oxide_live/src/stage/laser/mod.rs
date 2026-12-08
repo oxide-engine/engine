@@ -511,7 +511,7 @@ pub fn draw_lasers(
     settings: Option<Res<StageSettings>>,
     lasers: Query<(Entity, &LaserProjector, &LaserRuntime, Option<&LaserRig>, Option<&Name>)>,
     roots: Query<(), With<StageRoot>>,
-    cameras: Query<(&Camera, &GlobalTransform), (With<Camera3d>, Without<super::projector::CaptureCamera>)>,
+    cameras: Query<(&Camera, &GlobalTransform), (With<Camera3d>, Without<crate::capture::CaptureCamera>)>,
     helper: TransformHelper,
     mut visibility: Query<&mut Visibility, Without<LaserProjector>>,
 ) {
