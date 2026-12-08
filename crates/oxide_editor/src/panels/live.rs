@@ -550,10 +550,10 @@ impl LivePanel {
                     .child(div().text_color(rgb(color)).child("←"))
                     .child(div().flex_1().overflow_hidden().whitespace_nowrap().text_ellipsis().child(bind.target.clone()))
                     .child(value_view(&bind.value))
-                    .child(div().w(px(90.)).text_color(rgb(ui::TEXT_DIM)).child(number(&bind.value)));
+                    .child(div().w(px(160.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_color(rgb(ui::TEXT_DIM)).child(number(&bind.value)));
                 if let Some(error) = &bind.error {
                     row = row.child(div().text_color(rgb(ui::WARN)).child(error.clone()));
-                } else if bind.entities.is_empty() && !bind.target.starts_with("Cvar") {
+                } else if bind.entities.is_empty() && !bind.target.starts_with("Cvar") && !bind.target.starts_with("Bus") {
                     row = row.child(div().text_color(rgb(ui::TEXT_DIM)).child(tr("not in this level")));
                 }
                 body = body.child(row);
