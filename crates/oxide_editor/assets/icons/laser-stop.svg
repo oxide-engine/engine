@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>laser-stop</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M5.207 20.902 L20.902 5.207 L43.098 5.207 L58.793 20.902 L58.793 43.098 L43.098 58.793 L20.902 58.793 L5.207 43.098 Z M17 27 C15.343 27 14 28.343 14 30 L14 34 C14 35.657 15.343 37 17 37 L47 37 C48.657 37 50 35.657 50 34 L50 30 C50 28.343 48.657 27 47 27 Z" fill="#ffffff"/>
+  </g>
+</svg>

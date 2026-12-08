@@ -15,6 +15,7 @@ pub mod gameplay;
 pub mod live;
 pub mod profiler;
 pub mod shared_image;
+pub mod stage;
 pub mod material;
 pub mod render;
 pub mod terrain;
@@ -55,7 +56,10 @@ pub mod visualization;
 /// - 18: `oxide.vfx.preview`.
 /// - 19: terreno ([`terrain`]): `oxide.terrain.*`, `EditorPoll::terrain_edits`,
 ///   `EntityKind::Terrain`.
-pub const PROTOCOL_VERSION: u32 = 19;
+/// - 20: virtual stage of the Live module ([`stage`]): `oxide.live.stage`,
+///   `oxide.live.dmx*`, `oxide.live.laser.*`; `EntityKind::Fixture`,
+///   `Projector`, `Screen`, `Laser`, `LaserZone`.
+pub const PROTOCOL_VERSION: u32 = 20;
 
 /// Porta BRP (HTTP su localhost) usata quando l'editor non ne indica una.
 pub const DEFAULT_BRP_PORT: u16 = 15702;

@@ -1,5 +1,5 @@
 //! The control API of the Live module (`live.*`, `music.*`, `level.current`):
-//! everything goes to the game (`oxide_protocol::live`). `level.open` is in
+//! everything goes to the game (`oxide_protocol::live`, `oxide_protocol::stage`). `level.open` is in
 //! `control.rs`, because outside Play it opens the level in the editor.
 //!
 //! `live.graph.*` edits the patch graph of a `.ox` file: the edits go
@@ -12,6 +12,7 @@ use anyhow::{Context as _, Result, bail};
 use gpui::App;
 use oxide_protocol::editor_control::methods;
 use oxide_protocol::live::methods as game;
+use oxide_protocol::stage::methods as stage;
 use serde_json::{Value, json};
 
 use crate::control::{Step, client};
@@ -90,6 +91,30 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
         })(),
         methods::MUSIC_STOP => forward(game::MUSIC_STOP, Some(params), cx),
         methods::LEVEL_CURRENT => forward(game::LEVEL, None, cx),
+        methods::LIVE_STAGE => forward(stage::STATE, None, cx),
+        methods::LIVE_DMX => forward(stage::DMX, Some(params), cx),
+        methods::LIVE_DMX_CONFIG => (|| {
+            if let Some(output) = params.get("output") {
+                output.as_str().filter(|o| matches!(*o, "off" | "art_net" | "sacn")).context("`output`: off, art_net or sacn")?;
+            }
+            forward(stage::DMX_CONFIG, Some(params), cx)
+        })(),
+        methods::LIVE_DMX_INJECT => (|| {
+            params.get("universe").and_then(Value::as_u64).filter(|u| *u >= 1).context("`universe`: from 1")?;
+            params.get("values").and_then(Value::as_array).context("`values`: channel values 0..255")?;
+            forward(stage::DMX_INJECT, Some(params), cx)
+        })(),
+        methods::LIVE_PROFILES => forward(stage::PROFILES, None, cx),
+        methods::LIVE_LASER_ARM => (|| {
+            params.get("armed").and_then(Value::as_bool).context("`armed`: true or false")?;
+            forward(stage::LASER_ARM, Some(params), cx)
+        })(),
+        methods::LIVE_LASER_STOP => forward(stage::LASER_STOP, None, cx),
+        methods::LIVE_LASER_FRAME => (|| {
+            params.get("laser").and_then(Value::as_str).context("`laser`: the name of the laser")?;
+            params.get("points").and_then(Value::as_array).context("`points`: [{x, y, r, g, b}, …]")?;
+            forward(stage::LASER_FRAME, Some(params), cx)
+        })(),
         _ => return None,
     };
     Some(result)

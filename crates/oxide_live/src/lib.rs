@@ -18,12 +18,15 @@
 //! - [`patches`]: signals and binds evaluated every frame;
 //! - [`destinations`]: where binds write, with GUIDs behind the names;
 //! - [`brp`]: `oxide.live.*` methods for the editor and the control API;
+//! - [`stage`]: the virtual stage (DMX fixtures, projectors, screens,
+//!   simulated lasers);
 //! - Tarsia natives `midi.*` and `osc.*` for states and handlers.
 
 pub mod brp;
 pub mod controllers;
 pub mod destinations;
 pub mod patches;
+pub mod stage;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -75,7 +78,8 @@ impl Plugin for OxideLivePlugin {
                 PreUpdate,
                 (controllers::pump_controllers, publish_natives).chain().after(oxide_audio::AudioAnalysisSystems),
             )
-            .add_systems(Update, patches::run_patches);
+            .add_systems(Update, patches::run_patches)
+            .add_plugins(stage::StagePlugin);
     }
 }
 
@@ -83,6 +87,9 @@ impl Plugin for OxideLivePlugin {
 pub fn set_content_dir(world: &mut World, dir: Option<PathBuf>) {
     if let Some(mut controllers) = world.get_resource_mut::<Controllers>() {
         controllers.content_dir = dir.clone();
+    }
+    if let Some(mut content) = world.get_resource_mut::<stage::StageContent>() {
+        content.0 = dir.clone();
     }
     if let Some(mut table) = world.get_resource_mut::<DestinationTable>() {
         table.content_dir = dir;
