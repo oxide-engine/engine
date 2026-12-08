@@ -50,12 +50,14 @@ fn load_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let request: ScenePath = parse_params(params)?;
     forget_terrains(world);
     let loaded = load(world, Path::new(&request.path)).map_err(|err| internal_error(format!("{err:#}")))?;
+    world.get_resource_or_init::<oxide_remote::CurrentLevel>().changed_to(Some(request.path.replace('\\', "/")));
     serde_json::to_value(loaded).map_err(|err| internal_error(err.to_string()))
 }
 
 fn new_method(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
     forget_terrains(world);
     let entities = new_scene(world);
+    world.get_resource_or_init::<oxide_remote::CurrentLevel>().changed_to(None);
     serde_json::to_value(SceneLoaded { entities }).map_err(|err| internal_error(err.to_string()))
 }
 
@@ -301,7 +303,10 @@ fn load_start_level(world: &mut World) {
         }
     };
     match replace_scene(world, &text) {
-        Ok(count) => info!("start level {level} ({count} entities)"),
+        Ok(count) => {
+            world.get_resource_or_init::<oxide_remote::CurrentLevel>().changed_to(Some(level.clone()));
+            info!("start level {level} ({count} entities)")
+        }
         Err(error) => error!("cannot load the start level {level}: {error}"),
     }
 }
