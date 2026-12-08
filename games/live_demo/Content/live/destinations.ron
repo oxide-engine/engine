@@ -1,5 +1,12 @@
 (
     entities: [
+        ("Device(\"Fixture\", \"Front Wash\")", "00021a240000001818ef5796b05b3b2c"),
+        ("Device(\"Fixture\", \"LED Bar\")", "00021a240000001918ef5796c5e28ec8"),
+        ("Device(\"Fixture\", \"Spot L\")", "00021a240000001618ef57968193cb74"),
+        ("Device(\"Fixture\", \"Spot R\")", "00021a240000001718ef57969adc4e58"),
+        ("Device(\"Laser\", \"Laser\")", "00021a240000001c18ef5796f930498c"),
+        ("Device(\"Projector\", \"Projector\")", "00021a240000001a18ef5796d25160bc"),
+        ("Device(\"Screen\", \"LED Wall\")", "00021a240000001b18ef5796ea505344"),
         ("Entity(\"Band 0\")", "000766880000000618ef47670abfe24c"),
         ("Entity(\"Band 1\")", "000766880000000718ef47670abfec74"),
         ("Entity(\"Band 10\")", "000766880000001018ef47670ac049d0"),
