@@ -45,16 +45,18 @@ pub fn run(args: Vec<String>) -> Result<()> {
             _ => rest.push(arg),
         }
     }
+    // `--help` anywhere prints the usage and runs nothing: `launch --help`
+    // must not start an editor.
+    if rest.iter().any(|arg| arg == "--help" || arg == "-h") {
+        println!("{}", include_str!("usage.txt"));
+        return Ok(());
+    }
     let Some(command) = rest.first().cloned() else {
         bail!("missing method: try `oxide editor help`");
     };
     let result = match command.as_str() {
         "launch" => launch(editor, project, game, port, timeout, no_splash)?,
         "wait" => wait_connected(port, timeout)?,
-        "--help" | "-h" => {
-            println!("{}", include_str!("usage.txt"));
-            return Ok(());
-        }
         "help" => call(port, methods::HELP, json!({}))?,
         method => call(port, method, params(&rest[1..])?)?,
     };
