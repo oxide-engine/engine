@@ -164,6 +164,34 @@ pub fn create(world: &mut World, kind: EntityKind, parent: Option<Entity>) -> En
                 Err(err) => error!("terrain: {err}"),
             }
         }
+        // Stage devices (Live module): they look along their -Z, except
+        // fixtures, which hang and shine down.
+        EntityKind::Fixture => {
+            #[cfg(feature = "live")]
+            entity.insert(oxide_live::stage::Fixture::default());
+        }
+        EntityKind::Projector => {
+            #[cfg(feature = "live")]
+            entity.insert(oxide_live::stage::Projector::default());
+        }
+        EntityKind::Screen => {
+            #[cfg(feature = "live")]
+            entity.insert(oxide_live::stage::Screen::default());
+        }
+        EntityKind::Laser => {
+            #[cfg(feature = "live")]
+            entity.insert(oxide_live::stage::LaserProjector::default());
+        }
+        // A box the size of an audience block, to scale.
+        EntityKind::LaserZone => {
+            #[cfg(feature = "live")]
+            {
+                entity.insert(oxide_live::stage::LaserZone::default());
+                if let Some(mut transform) = entity.get_mut::<Transform>() {
+                    transform.scale = Vec3::new(6.0, 2.5, 4.0);
+                }
+            }
+        }
     }
     let id = entity.id();
     if let Some(parent) = parent {
