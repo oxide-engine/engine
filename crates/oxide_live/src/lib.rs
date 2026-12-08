@@ -20,11 +20,17 @@
 //! - [`brp`]: `oxide.live.*` methods for the editor and the control API;
 //! - [`stage`]: the virtual stage (DMX fixtures, projectors, screens,
 //!   simulated lasers);
+//! - [`outputs`]: extra windows on monitors and projectors with warp and
+//!   blend, Spout, recording, show mode;
+//! - [`capture`]: cameras of the level rendered into textures (stage and
+//!   outputs);
 //! - Tarsia natives `midi.*` and `osc.*` for states and handlers.
 
 pub mod brp;
+pub mod capture;
 pub mod controllers;
 pub mod destinations;
+pub mod outputs;
 pub mod patches;
 pub mod stage;
 
@@ -73,13 +79,15 @@ impl Plugin for OxideLivePlugin {
             .init_resource::<InputPorts>()
             .init_resource::<LivePatches>()
             .init_resource::<DestinationTable>()
+            .init_resource::<capture::CameraCaptures>()
             .add_systems(PostStartup, controllers::open_inputs)
             .add_systems(
                 PreUpdate,
                 (controllers::pump_controllers, publish_natives).chain().after(oxide_audio::AudioAnalysisSystems),
             )
             .add_systems(Update, patches::run_patches)
-            .add_plugins(stage::StagePlugin);
+            .add_systems(Update, capture::maintain_captures.after(patches::run_patches))
+            .add_plugins((stage::StagePlugin, outputs::OutputsPlugin));
     }
 }
 
@@ -90,6 +98,9 @@ pub fn set_content_dir(world: &mut World, dir: Option<PathBuf>) {
     }
     if let Some(mut content) = world.get_resource_mut::<stage::StageContent>() {
         content.0 = dir.clone();
+    }
+    if let Some(mut outputs) = world.get_resource_mut::<outputs::Outputs>() {
+        outputs.set_content_dir(dir.clone());
     }
     if let Some(mut table) = world.get_resource_mut::<DestinationTable>() {
         table.content_dir = dir;
