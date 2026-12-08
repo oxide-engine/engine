@@ -342,12 +342,10 @@ impl ProjectState {
         self.current.as_ref().map(|open| open.project.root.as_path())
     }
 
-    /// Apre il progetto che contiene `path` (la cartella o il suo file
-    /// `.oxideprj`). Un progetto con il vecchio `oxide.toml` passa a
-    /// `<Nome>.oxideprj`.
+    /// Opens the project that contains `path` (the folder or its
+    /// `.oxideprj` file).
     pub fn open(&mut self, path: &Path, cx: &mut Context<Self>) -> Result<()> {
-        let mut project = Project::discover(path)?;
-        let migrated = project.migrate();
+        let project = Project::discover(path)?;
         self.generation += 1;
         // Da qui il log parla di questo progetto.
         let name = project.config.project.name.clone();
@@ -370,15 +368,6 @@ impl ProjectState {
         );
         if let Err(err) = &game_dir {
             log(Level::Warn, err.clone(), cx);
-        }
-        match migrated {
-            Ok(Some(file)) => log(
-                Level::Info,
-                trf("The project file is now {file} (it was oxide.toml)", &[("file", &file.file_name().unwrap_or_default().to_string_lossy())]),
-                cx,
-            ),
-            Ok(None) => {}
-            Err(err) => log(Level::Warn, trf("Cannot rename oxide.toml: {error}", &[("error", &format!("{err:#}"))]), cx),
         }
         crate::settings::remember_project(&project.root, project.name(), cx);
         self.current = Some(OpenProject {

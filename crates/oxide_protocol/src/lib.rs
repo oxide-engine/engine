@@ -11,6 +11,7 @@ pub mod cvar;
 pub mod devloop;
 pub mod editing;
 pub mod editor_control;
+pub mod fingerprint;
 pub mod gameplay;
 pub mod live;
 pub mod profiler;
@@ -24,42 +25,9 @@ pub mod ui;
 pub mod vfx;
 pub mod visualization;
 
-/// Va incrementato a ogni modifica incompatibile dei messaggi.
-///
-/// - 1: `oxide.hello`, `oxide.viewport.set_bounds`.
-/// - 2: aggancio a un HWND qualsiasi (finestre flottanti), visibilità del
-///   viewport, picking, selezione, gizmo, simulazione e scene.
-/// - 3: Play-In-Editor, selezione multipla, operazioni sulle entità
-///   ([`editing`]), snapping, modi di vista, statistiche.
-/// - 4: asset del progetto: istanze di glTF trascinate dal Content Browser
-///   (`oxide.asset.spawn`) e ricarica dopo un reimport (`oxide.asset.reload`).
-/// - 5: visualizer del renderer: `ViewMode::Visualize` e l'elenco dei modi
-///   disponibili (`oxide.view.modes`, vedi [`visualization`]).
-/// - 6: rendering della scena: stato per i pannelli Render Settings e Lights
-///   e bake delle reflection probe ([`render`]).
-/// - 7: effetti di particelle ([`vfx`]): stato, riavvio, salvataggio.
-/// - 8: audio ([`audio`]): stato, bus, effetti, mixer, emitter, clip;
-///   `EntityKind::AudioEmitter`.
-/// - 9: UI di gioco ([`ui`]): `oxide.ui.*` (radici, albero, anteprima del
-///   UI Editor, pick, poll, lingua, schermate, click, navigazione,
-///   impostazioni); `EntityKind::UiRoot`; `oxide.asset.spawn` accetta i `.oxui`.
-/// - 10: animazione ([`animation`]): entità animate, parametri, macchine a
-///   stati `.oxanim`, anteprima dell'Asset Editor.
-/// - 11: materiali a grafo ([`material`]): stato, grafo dal vivo, anteprima
-///   renderizzata dal gioco, assegnazione a una mesh.
-/// - 12: `oxide.view.set_show` (griglia e gizmo); `EditorPoll::keystrokes`.
-/// - 13: `oxide.scene.copy`/`recover`, `oxide.view.camera`; camera nel poll.
-/// - 14: `oxide.scene.new`, `oxide.view.frame`.
-/// - 15: più ritagli nel viewport (`ViewportAttach::holes`).
-/// - 16: `oxide.view.camera_speed`, `oxide.view.quality`; `EditorPoll::camera_speed`.
-/// - 17: `oxide.entity.assets`.
-/// - 18: `oxide.vfx.preview`.
-/// - 19: terreno ([`terrain`]): `oxide.terrain.*`, `EditorPoll::terrain_edits`,
-///   `EntityKind::Terrain`.
-/// - 20: virtual stage of the Live module ([`stage`]): `oxide.live.stage`,
-///   `oxide.live.dmx*`, `oxide.live.laser.*`; `EntityKind::Fixture`,
-///   `Projector`, `Screen`, `Laser`, `LaserZone`.
-pub const PROTOCOL_VERSION: u32 = 20;
+/// The editor ⇄ game protocol version: the fingerprint of this crate's
+/// sources, computed at build time ([`fingerprint`]). Never bumped by hand.
+pub const PROTOCOL_VERSION: u32 = fingerprint::parse_u32(env!("OXIDE_PROTOCOL_FINGERPRINT"));
 
 /// Porta BRP (HTTP su localhost) usata quando l'editor non ne indica una.
 pub const DEFAULT_BRP_PORT: u16 = 15702;

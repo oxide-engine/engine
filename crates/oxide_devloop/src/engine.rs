@@ -20,11 +20,10 @@ pub fn engine_of(game_dir: &Path) -> Option<PathBuf> {
     }
 }
 
-/// La versione del protocollo di una copia dell'engine, letta dai sorgenti.
+/// The protocol version of a copy of the engine: the fingerprint of its
+/// `oxide_protocol` sources, as its build would compute it.
 pub fn protocol_of(engine: &Path) -> Option<u32> {
-    let source = std::fs::read_to_string(engine.join("crates/oxide_protocol/src/lib.rs")).ok()?;
-    let value = source.split("pub const PROTOCOL_VERSION: u32 =").nth(1)?;
-    value.split(';').next()?.trim().parse().ok()
+    oxide_protocol::fingerprint::source_fingerprint(&engine.join("crates/oxide_protocol/src"))
 }
 
 /// Fa usare al progetto la copia dell'engine in `engine`.

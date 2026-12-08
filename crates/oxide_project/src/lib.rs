@@ -8,7 +8,7 @@
 //!
 //! ```text
 //! MioGioco/
-//!   <Nome>.oxideprj     configurazione del progetto (TOML; prima oxide.toml)
+//!   <Nome>.oxideprj     configurazione del progetto (TOML)
 //!   Content/            sorgenti (glTF, PNG, HDR...) e i loro sidecar `.oxmeta`
 //!   .oxide/             cache locale, mai in git
 //!     assets.json       database degli asset (rigenerabile con una scansione)

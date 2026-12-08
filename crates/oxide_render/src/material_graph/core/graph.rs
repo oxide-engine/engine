@@ -5,8 +5,8 @@ use super::types::Value;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// Versione del formato scritta nei file. Si alza quando un file vecchio non
-/// si può più leggere così com'è: [`migrate`] porta i file vecchi a questa.
+/// Format version written in the files. Old files are not migrated: when the
+/// format changes, the files in the repository change with it.
 pub const FORMAT_VERSION: u32 = 1;
 
 /// Estensione dei materiali a grafo.
@@ -358,13 +358,14 @@ impl MaterialGraph {
         parameters
     }
 
-    /// Legge un grafo dal testo RON, portandolo alla versione corrente.
+    /// Reads a graph from RON text.
     pub fn from_ron(text: &str) -> Result<Self, FormatError> {
-        let mut graph: MaterialGraph = ron::from_str(text).map_err(|e| FormatError::Parse(e.to_string()))?;
+        // A hand-written file may lack `next_id`: `alloc_id` never goes below
+        // the ids in use.
+        let graph: MaterialGraph = ron::from_str(text).map_err(|e| FormatError::Parse(e.to_string()))?;
         if graph.version > FORMAT_VERSION {
             return Err(FormatError::TooNew { found: graph.version, supported: FORMAT_VERSION });
         }
-        migrate(&mut graph);
         Ok(graph)
     }
 
@@ -403,63 +404,3 @@ pub fn fnv1a(bytes: &[u8]) -> u64 {
     hash
 }
 
-/// Una rinomina di un tipo di nodo: `(ultima versione col nome vecchio, vecchio, nuovo)`.
-pub type KindRename = (u32, &'static str, &'static str);
-/// Una rinomina di un pin: `(ultima versione col nome vecchio, nodo, vecchio, nuovo)`.
-pub type PinRename = (u32, &'static str, &'static str, &'static str);
-
-/// I nodi che hanno cambiato nome. Vuota finché il formato è alla versione 1:
-/// quando un nodo si rinomina si alza [`FORMAT_VERSION`] e si aggiunge qui.
-const RENAMED_KINDS: &[KindRename] = &[];
-
-/// I pin che hanno cambiato nome (come [`RENAMED_KINDS`]).
-const RENAMED_PINS: &[PinRename] = &[];
-
-/// Porta un grafo letto da un file vecchio alla versione corrente.
-pub fn migrate(graph: &mut MaterialGraph) {
-    migrate_with(graph, FORMAT_VERSION, RENAMED_KINDS, RENAMED_PINS);
-}
-
-/// [`migrate`] con le tabelle date (i test ci provano il meccanismo).
-pub fn migrate_with(graph: &mut MaterialGraph, target: u32, kinds_table: &[KindRename], pins_table: &[PinRename]) {
-    let from = graph.version;
-    if from >= target {
-        return;
-    }
-    for node in &mut graph.nodes {
-        for (last, old, new) in kinds_table {
-            if from <= *last && node.kind == *old {
-                node.kind = (*new).to_owned();
-            }
-        }
-    }
-    let kinds: BTreeMap<NodeId, String> = graph.nodes.iter().map(|n| (n.id, n.kind.clone())).collect();
-    let rename = |node: NodeId, pin: &mut String| {
-        let Some(kind) = kinds.get(&node) else { return };
-        for (last, of, old, new) in pins_table {
-            if from <= *last && kind == of && pin == old {
-                *pin = (*new).to_owned();
-            }
-        }
-    };
-    for link in &mut graph.links {
-        rename(link.from.node, &mut link.from.pin);
-        rename(link.to.node, &mut link.to.pin);
-    }
-    for node in &mut graph.nodes {
-        let id = node.id;
-        let inputs = std::mem::take(&mut node.inputs);
-        node.inputs = inputs
-            .into_iter()
-            .map(|(mut pin, value)| {
-                rename(id, &mut pin);
-                (pin, value)
-            })
-            .collect();
-    }
-    // Un file scritto a mano può non avere `next_id`: si ricalcola.
-    graph.next_id = 0;
-    let next = graph.alloc_id();
-    graph.next_id = next.0;
-    graph.version = target;
-}
