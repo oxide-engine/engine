@@ -1,4 +1,5 @@
-# The icons of the Live stage: fixtures, projectors, screens, lasers, zones, DMX.
+# The icons of the Live module: the stage (fixtures, projectors, screens, lasers, zones, DMX)
+# and the inputs (line-in, MIDI clock).
 # Same style as build.ps1: filled, rounded shapes cut with the Pathfinder, one colour.
 function Icon-fixture {
     # A moving head: base on top, the yoke, the round head and its beam.
@@ -65,4 +66,22 @@ function Icon-dmx {
     Unite (@($r) + (Shapes $pins) + $key) | Out-Null
 }
 
-$script:StageIcons = 'fixture', 'projector', 'screen', 'laser', 'laser-zone', 'laser-stop', 'dmx'
+function Icon-line-in {
+    # A microphone: the capsule with its grille, the holder, the stem and the base.
+    $capsule = Shapes @((Box 21 2 22 36 11))
+    $slots = Shapes @((Box 26 11 12 3 1.5), (Box 26 18 12 3 1.5), (Box 26 25 12 3 1.5))
+    $c = Minus (@($capsule[0]) + $slots)
+    $holder = Shapes @((Path 'M12 26 L17 26 C17 36 23 43 32 43 C41 43 47 36 47 26 L52 26 C52 39 43 48 32 48 C21 48 12 39 12 26 Z'))
+    $stand = Shapes @((Box 29 47 6 10 1), (Box 17 55 30 7 3.5))
+    Unite (@($c) + $holder + $stand) | Out-Null
+}
+function Icon-midi-clock {
+    # A metronome: the body with its window and the swinging arm.
+    $body = Shapes @((Path 'M25 4 L39 4 L54 60 L10 60 Z'))
+    $window = Shapes @((Path 'M28.5 12 L35.5 12 L45 48 L19 48 Z'))
+    $b = Minus @($body[0], $window[0])
+    $arm = Shapes @((Strip 32 52 41 8 4.5), (Circ 36.8 27.2 5))
+    Unite (@($b) + $arm) | Out-Null
+}
+
+$script:StageIcons = 'fixture', 'projector', 'screen', 'laser', 'laser-zone', 'laser-stop', 'dmx', 'line-in', 'midi-clock'

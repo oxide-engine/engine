@@ -26,6 +26,8 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
         methods::LIVE_ANALYSIS => forward(game::ANALYSIS, None, cx),
         methods::LIVE_CLOCK => forward(game::CLOCK, Some(params), cx),
         methods::LIVE_CLOCK_TAP => forward(game::CLOCK_TAP, None, cx),
+        methods::LIVE_LINE_IN => forward(game::LINE_IN, Some(params), cx),
+        methods::LIVE_LINE_IN_SET => line_in_set(&params, cx),
         methods::LIVE_CONTROLLERS => forward(game::CONTROLLERS, None, cx),
         methods::LIVE_MIDI_CONNECT => forward(game::MIDI_CONNECT, Some(params), cx),
         methods::LIVE_OSC_LISTEN => (|| {
@@ -124,6 +126,89 @@ fn forward(method: &'static str, params: Option<Value>, cx: &App) -> Result<Step
     let client = client(cx)?;
     let params = params.filter(|p| !p.is_null());
     Ok(Step::Offload { work: Box::new(move || client.call(method, params)), after: None })
+}
+
+/// The console variables of the line-in that `live.line_in.set` changes,
+/// from its parameters: `(name, value)`.
+pub fn line_in_changes(params: &Value) -> Result<Vec<(&'static str, String)>> {
+    let mut changes = Vec::new();
+    if let Some(enabled) = params.get("enabled") {
+        changes.push(("a.line_in.enabled", enabled.as_bool().context("`enabled`: true or false")?.to_string()));
+    }
+    if let Some(device) = params.get("device") {
+        changes.push(("a.line_in.device", device.as_str().context("`device`: a device name, or \"\" for the system default")?.trim().to_owned()));
+    }
+    if let Some(gain) = params.get("gain_db") {
+        let gain = gain.as_f64().filter(|g| (-20.0..=40.0).contains(g)).context("`gain_db`: -20..40")?;
+        changes.push(("a.line_in.gain_db", format!("{gain}")));
+    }
+    if let Some(monitor) = params.get("monitor") {
+        changes.push(("a.line_in.monitor", monitor.as_bool().context("`monitor`: true or false")?.to_string()));
+    }
+    Ok(changes)
+}
+
+/// Sets the line-in console variables in the game (saved in the project's
+/// `Saved/cvars.toml` with `save`) and answers with the new line-in state.
+/// Runs off the UI thread.
+pub fn line_in_apply(client: &crate::brp::BrpClient, changes: &[(&'static str, String)], save: bool) -> Result<Value> {
+    for (name, value) in changes {
+        client
+            .call(oxide_protocol::cvar::methods::SET, Some(json!({ "name": name, "value": value, "save": save })))
+            .with_context(|| format!("{name} = {value}"))?;
+    }
+    // The game opens the device on its own thread: wait for it to settle
+    // (a second and a half at most) so the answer shows the outcome.
+    // A new device or on/off: the old state is still there for a frame and a turn of the thread.
+    if changes.iter().any(|(name, _)| matches!(*name, "a.line_in.device" | "a.line_in.enabled")) {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    let mut state = client.call(game::LINE_IN, Some(json!({ "refresh": true })))?;
+    for _ in 0..10 {
+        if line_in_settled(&state, changes) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        state = client.call(game::LINE_IN, None)?;
+    }
+    Ok(state)
+}
+
+/// The answer of `live.line_in` reflects the changes and the device is open, or failed.
+fn line_in_settled(state: &Value, changes: &[(&'static str, String)]) -> bool {
+    let applied = changes.iter().all(|(name, value)| match *name {
+        "a.line_in.enabled" => state["enabled"].as_bool().map(|b| b.to_string()).as_deref() == Some(value.as_str()),
+        "a.line_in.device" => state["device"].as_str() == Some(value.as_str()),
+        _ => true,
+    });
+    let status = state["status"].as_str().unwrap_or_default();
+    let device = state["device"].as_str().unwrap_or_default().to_lowercase();
+    let active = state["active_device"].as_str().unwrap_or_default().to_lowercase();
+    let open = match status {
+        "opening" => false,
+        "running" => device.is_empty() || active.contains(&device),
+        _ => true,
+    };
+    applied && open
+}
+
+/// The editor passes session values back to the game at every start: a
+/// saved value must not be covered by an older session value.
+pub fn line_in_remember(changes: &[(&'static str, String)], save: bool, cx: &mut App) {
+    for (name, value) in changes {
+        crate::cvars::remember(name, (!save).then(|| value.clone()), cx);
+    }
+}
+
+fn line_in_set(params: &Value, cx: &App) -> Result<Step> {
+    let changes = line_in_changes(params)?;
+    let save = params.get("save").and_then(Value::as_bool).unwrap_or(true);
+    let client = client(cx)?;
+    let remembered = changes.clone();
+    Ok(Step::Offload {
+        work: Box::new(move || line_in_apply(&client, &changes, save)),
+        after: Some(Box::new(move |_: &Value, cx: &mut App| line_in_remember(&remembered, save, cx))),
+    })
 }
 
 /// Reads (no `patches`) or sets the level's choice of patches.
