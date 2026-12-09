@@ -219,6 +219,7 @@ impl Session {
         if self.game.is_none() {
             return self.launch(executable, cx);
         }
+        self.switching = true;
         self.copy_scene(cx, move |this, cx| {
             this.level.restore = true;
             this.launch(executable, cx);
