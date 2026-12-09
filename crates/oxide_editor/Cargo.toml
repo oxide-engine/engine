@@ -12,7 +12,7 @@ gpui-component.workspace = true
 gpui-base.workspace = true
 gpui-kit-assets.workspace = true
 oxide_protocol.workspace = true
-oxide_project.workspace = true
+oxide_project = { workspace = true, features = ["index"] }
 oxide_import.workspace = true
 # File › Package Project….
 oxide_build.workspace = true

@@ -21,7 +21,7 @@ use notify::{EventKind, RecursiveMode, Watcher as _};
 use oxide_import::lights::LightMerge;
 use oxide_import::{ImportOptions, import};
 use oxide_project::manifest::MANIFEST_FILE;
-use oxide_project::{AssetDatabase, AssetGuid, AssetKind, AssetMeta, AssetRecord, Manifest, Project, TextureRole};
+use oxide_project::{AssetDatabase, AssetGuid, AssetKind, AssetMeta, AssetRecord, AssetRegistry, Manifest, Project, TextureRole};
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -440,11 +440,10 @@ impl ProjectState {
         self.request_import(ImportRequest { reason, force: paths }, cx);
     }
 
-    /// Cambia le impostazioni d'import di una sorgente (nel suo `.oxmeta`) e reimporta.
+    /// Changes the import settings of a source (in the asset registry) and reimports.
     pub fn update_settings(&mut self, path: &str, change: impl FnOnce(&mut AssetMeta), cx: &mut Context<Self>) -> Result<()> {
         let open = self.current.as_ref().context("no project is open")?;
-        let source = open.content_dir().join(path);
-        AssetMeta::update(&source, change)?;
+        AssetRegistry::update(&open.content_dir(), path, change)?;
         self.request_import(ImportRequest { reason: trf("Import settings of {path} changed", &[("path", &path)]), force: Vec::new() }, cx);
         Ok(())
     }
@@ -595,10 +594,11 @@ impl ProjectState {
         {
             paths.sort();
             paths.dedup();
-            // I sidecar cambiano anche per mano nostra: nel messaggio contano le sorgenti.
-            // Se sono cambiati solo i sidecar (li scrivono la scansione e Import
-            // Settings) si reimporta in silenzio: l'import segnala da sé ciò che cambia.
-            let sources: Vec<&String> = paths.iter().filter(|path| !path.ends_with(".oxmeta")).collect();
+            // The asset registry also changes by our own hand (scan, Import
+            // Settings): only sources count in the message. With only the
+            // registry changed the reimport is silent: the import reports
+            // what it changes by itself.
+            let sources: Vec<&String> = paths.iter().filter(|path| !path.ends_with(oxide_project::registry::REGISTRY_FILE)).collect();
             if sources.is_empty() {
                 self.import_all(tr("import settings changed on disk").to_string(), cx);
             } else {
@@ -752,7 +752,12 @@ fn scan_and_import(project: &Project, request: &ImportRequest) -> Result<ImportO
             }
         }
     }
-    let (db, scan) = AssetDatabase::scan(project)?;
+    let (mut db, scan) = AssetDatabase::scan(project)?;
+    // Moved in Explorer or by git: the files that named the old paths follow.
+    let references_fixed = crate::asset_actions::fix_moved_references(&project.content_dir(), &db, &scan.moved);
+    if !references_fixed.is_empty() {
+        db = AssetDatabase::scan(project)?.0;
+    }
     db.save(project)?;
     let options = ImportOptions::for_project(project)?;
     let report = import(project, &db, &options)?;
@@ -791,6 +796,9 @@ fn scan_and_import(project: &Project, request: &ImportRequest) -> Result<ImportO
     }
     for path in &scan.removed {
         scan_lines.push(trf("Asset removed: {path}", &[("path", path)]));
+    }
+    if !references_fixed.is_empty() {
+        scan_lines.push(trf("Moved assets: references updated in {files}", &[("files", &references_fixed.join(", "))]));
     }
     // Troppe righe al primo import di un progetto grande: basta il conteggio.
     if scan_lines.len() > 20 {

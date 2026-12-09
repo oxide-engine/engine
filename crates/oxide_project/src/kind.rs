@@ -60,6 +60,26 @@ pub fn companion(path: &str) -> Option<String> {
 }
 
 impl AssetKind {
+    /// The name used in the index, the control API and the CLI (`scene`,
+    /// `material`, …): the serde name.
+    pub fn key(self) -> String {
+        serde_json::to_value(self).ok().and_then(|value| value.as_str().map(str::to_owned)).unwrap_or_default()
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        serde_json::from_value(serde_json::Value::String(key.to_owned())).ok()
+    }
+
+    /// Text formats of the engine and shaders: their content is searchable,
+    /// and the paths they quote are rewritten when an asset is renamed.
+    pub fn is_text(self) -> bool {
+        use AssetKind::*;
+        matches!(
+            self,
+            Scene | Material | MaterialInstance | MaterialFunction | Effect | Ui | UiTheme | Locale | AnimGraph | AudioMixer | Terrain | Script | Shader
+        )
+    }
+
     /// `None` per i file che il database ignora (licenze, `desktop.ini`...).
     pub fn from_path(path: &str) -> Option<Self> {
         if path.to_ascii_lowercase().ends_with(".scn.ron") {
