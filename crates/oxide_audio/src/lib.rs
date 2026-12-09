@@ -213,7 +213,7 @@ fn sync_mixer(
         inner.oneshots.clear();
     }
     let shared = line_in.existing().filter(|_| line_in_settings.enabled);
-    inner.tracks.sync_line_in(&mut inner.manager, shared, line_in_settings.monitoring());
+    inner.tracks.sync_line_in(&mut inner.manager, shared, line_in_settings.monitoring() && !line_in.active_is_loopback());
 }
 
 fn update_listener(

@@ -70,9 +70,9 @@ impl Default for LineInSettings {
 }
 
 impl LineInSettings {
-    /// Whether the chosen device is the loopback of an output.
+    /// Whether the chosen device names the loopback of an output ("Loopback", any case).
     pub fn is_loopback(&self) -> bool {
-        self.device.starts_with(LOOPBACK_PREFIX)
+        self.device.trim().to_lowercase().starts_with("loopback")
     }
 
     /// Monitoring a loopback would play the output into itself.
@@ -90,6 +90,9 @@ pub struct InputRing {
     left: Box<[AtomicU32]>,
     right: Box<[AtomicU32]>,
     written: AtomicUsize,
+    /// The first frame of the stream open now: frames before it came from
+    /// another device and are never played again.
+    start: AtomicUsize,
     sample_rate: AtomicU32,
 }
 
@@ -99,6 +102,7 @@ impl Default for InputRing {
             left: (0..RING_FRAMES).map(|_| AtomicU32::new(0)).collect(),
             right: (0..RING_FRAMES).map(|_| AtomicU32::new(0)).collect(),
             written: AtomicUsize::new(0),
+            start: AtomicUsize::new(0),
             sample_rate: AtomicU32::new(0),
         }
     }
@@ -129,6 +133,15 @@ impl InputRing {
         self.written.load(Ordering::Acquire)
     }
 
+    /// A new stream begins with the next frame written.
+    pub fn mark_stream_start(&self) {
+        self.start.store(self.written(), Ordering::Release);
+    }
+
+    fn stream_start(&self) -> usize {
+        self.start.load(Ordering::Acquire)
+    }
+
     pub fn sample_rate(&self) -> u32 {
         self.sample_rate.load(Ordering::Relaxed)
     }
@@ -147,6 +160,8 @@ pub struct Resampler {
     started: bool,
     /// Generation of the input stream the position belongs to.
     stream: u64,
+    /// Ran dry: silent until the input is again `TARGET_LAG_SECS` ahead.
+    waiting: bool,
 }
 
 impl Resampler {
@@ -162,12 +177,28 @@ impl Resampler {
         let step = rate * dt;
         let block = step * out.len() as f64;
         let target = (TARGET_LAG_SECS * rate).max(block * 2.0);
+        // Start, a new stream or an overrun: jump to the target lag, never
+        // before the first frame of the stream open now.
+        let first = ring.stream_start().min(written) as f64;
         let lag = written as f64 - self.position;
-        // Start, a new stream, an underrun or an overrun: jump to the target lag.
-        if !self.started || self.stream != stream || lag < block || lag > (RING_FRAMES / 2) as f64 {
-            self.position = (written as f64 - target).max(0.0);
+        if !self.started || self.stream != stream || lag > (RING_FRAMES / 2) as f64 || self.position < first {
+            self.position = (written as f64 - target).max(first);
             self.started = true;
             self.stream = stream;
+            self.waiting = false;
+        }
+        // An underrun (or a stream that has just begun): silence until the input
+        // is ahead again, instead of playing the last frames over and over.
+        let lag = written as f64 - self.position;
+        if lag < block {
+            self.waiting = true;
+        }
+        if self.waiting {
+            if lag < target {
+                out.fill(Frame::ZERO);
+                return;
+            }
+            self.waiting = false;
         }
         // Drift between the two clocks: up to ±1 % faster or slower.
         let error = (written as f64 - self.position - target) / rate;
@@ -369,6 +400,14 @@ impl LineIn {
         }
     }
 
+    /// Whether the device open now is the loopback of an output (a name typed
+    /// without "Loopback" can still pick one).
+    pub fn active_is_loopback(&self) -> bool {
+        self.existing()
+            .and_then(|shared| shared.report.lock().ok().and_then(|r| r.active_device.clone()))
+            .is_some_and(|name| name.starts_with(LOOPBACK_PREFIX))
+    }
+
     /// The state for the editor. `refresh` lists the devices again.
     pub fn state(&mut self, settings: &LineInSettings, refresh: bool) -> LineInState {
         let shared = self.shared();
@@ -377,6 +416,7 @@ impl LineIn {
         }
         let report = shared.report.lock().map(|r| r.clone()).unwrap_or_default();
         let running = report.status == LineInStatus::Running;
+        let loopback = report.active_device.as_deref().is_some_and(|name| name.starts_with(LOOPBACK_PREFIX));
         // After the gain: the meter shows what the analysis hears.
         let gain = f32::from_bits(shared.gain.load(Ordering::Relaxed));
         let peak = if running { f32::from_bits(shared.peak.load(Ordering::Relaxed)) * gain } else { 0.0 };
@@ -388,7 +428,7 @@ impl LineIn {
             devices: report.devices,
             default_device: report.default_device,
             gain_db: settings.gain_db,
-            monitor: settings.monitoring(),
+            monitor: settings.monitoring() && !loopback,
             status: if settings.enabled { report.status } else { LineInStatus::Off },
             message: if settings.enabled { report.message } else { None },
             sample_rate: report.sample_rate,
@@ -464,7 +504,11 @@ fn find_device(host: &cpal::Host, wanted: &str) -> Option<Found> {
         host.input_devices().ok()?.filter_map(|d| Some((device_name(&d)?, d))).collect()
     };
     let names: Vec<String> = devices.iter().map(|(name, _)| name.clone()).collect();
-    let chosen = pick_device(&names, wanted)?.clone();
+    let Some(chosen) = pick_device(&names, wanted).cloned() else {
+        // No input by that name: "Loopback" or "Loopback: Speak" without the full prefix.
+        let outputs: Vec<String> = host.output_devices().ok()?.filter_map(|d| device_name(&d)).map(|n| format!("{LOOPBACK_PREFIX}{n}")).collect();
+        return if loopback { None } else { pick_device(&outputs, wanted).and_then(|name| find_device(host, name)) };
+    };
     let device = devices.into_iter().find(|(name, _)| *name == chosen)?.1;
     let name = if loopback { format!("{LOOPBACK_PREFIX}{chosen}") } else { chosen };
     Some(Found { device, name, loopback })
@@ -548,6 +592,7 @@ fn supervise(shared: Arc<LineInShared>) {
     let mut next_list = Instant::now();
     let mut last_written = 0usize;
     let mut last_progress = Instant::now();
+    let mut opened_loopback = false;
     while !shared.stop.load(Ordering::Relaxed) {
         let wanted = shared.wanted.lock().map(|w| w.clone()).unwrap_or_default();
         let now = Instant::now();
@@ -596,7 +641,7 @@ fn supervise(shared: Arc<LineInShared>) {
             next_try = now + Duration::from_secs_f64(RETRY_SECS);
         }
         // A loopback sends nothing while the computer is silent: that is not a fault.
-        if stream.is_some() && !wanted.device.starts_with(LOOPBACK_PREFIX) {
+        if stream.is_some() && !opened_loopback {
             let written = shared.ring.written();
             if written != last_written {
                 last_written = written;
@@ -640,11 +685,15 @@ fn supervise(shared: Arc<LineInShared>) {
                 }
                 Some(found) => {
                     shared.failed.store(false, Ordering::Release);
+                    shared.ring.mark_stream_start();
                     match open_stream(&found, &shared) {
                         Ok((opened_stream, rate, channels)) => {
                             info!("line-in: {} ({rate} Hz, {channels} channels)", found.name);
                             shared.stream.fetch_add(1, Ordering::AcqRel);
+                            // The meter starts from this device, not the last one.
+                            shared.peak.store(0f32.to_bits(), Ordering::Relaxed);
                             stream = Some(opened_stream);
+                            opened_loopback = found.loopback;
                             last_written = shared.ring.written();
                             last_progress = now;
                             set_report(&shared, |report| {
@@ -755,6 +804,30 @@ mod tests {
     }
 
     #[test]
+    fn resampler_never_replays_old_input() {
+        let ring = InputRing::default();
+        let mut resampler = Resampler::default();
+        let dt = 1.0 / 48_000.0;
+        let mut out = vec![Frame::ZERO; 128];
+        ring.push_interleaved(&vec![0.5; 2 * 4096], 2, 48_000);
+        resampler.process(&ring, 1, &mut out, dt, 1.0);
+        assert!(out.iter().all(|f| (f.left - 0.5).abs() < 1e-6));
+        // The input stops: once the buffer is used up, silence, not a loop.
+        for _ in 0..40 {
+            resampler.process(&ring, 1, &mut out, dt, 1.0);
+        }
+        assert!(out.iter().all(|f| f.left == 0.0), "an underrun is silent");
+        // Another device opens and sends a little: nothing of the old one.
+        ring.mark_stream_start();
+        ring.push_interleaved(&vec![-0.25; 2 * 300], 2, 48_000);
+        resampler.process(&ring, 2, &mut out, dt, 1.0);
+        assert!(out.iter().all(|f| f.left == 0.0 || (f.left + 0.25).abs() < 1e-6), "old input after a new stream");
+        ring.push_interleaved(&vec![-0.25; 2 * 2000], 2, 48_000);
+        resampler.process(&ring, 2, &mut out, dt, 1.0);
+        assert!(out.iter().all(|f| (f.left + 0.25).abs() < 1e-6));
+    }
+
+    #[test]
     fn devices_are_picked_by_name() {
         let names = vec!["Microphone (Blue Snowball)".to_owned(), "Line In (Realtek)".to_owned(), "Microphone".to_owned()];
         assert_eq!(pick_device(&names, "microphone").unwrap(), "Microphone");
@@ -767,5 +840,12 @@ mod tests {
         let settings = LineInSettings { monitor: true, device: format!("{LOOPBACK_PREFIX}Speakers"), ..default() };
         assert!(!settings.monitoring());
         assert!(LineInSettings { monitor: true, ..default() }.monitoring());
+        // Typed in part, any case.
+        assert!(!LineInSettings { monitor: true, device: "loopback".into(), ..default() }.monitoring());
+        // A device opened as a loopback is never monitored, whatever was typed.
+        let shared = Arc::new(LineInShared::default());
+        shared.report.lock().unwrap().active_device = Some(format!("{LOOPBACK_PREFIX}Speakers"));
+        let line_in = LineIn::with_shared(shared);
+        assert!(line_in.active_is_loopback());
     }
 }
