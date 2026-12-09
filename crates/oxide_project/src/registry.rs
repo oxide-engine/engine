@@ -41,11 +41,14 @@ pub struct AssetMeta {
     /// glTF overrides.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gltf: Option<GltfSettings>,
+    /// Gaussian splat overrides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub splat: Option<SplatSettings>,
 }
 
 impl AssetMeta {
     pub fn new(guid: AssetGuid) -> Self {
-        Self { guid, texture: None, gltf: None }
+        Self { guid, texture: None, gltf: None, splat: None }
     }
 
     /// Empty settings are dropped, so a line stays as small as a new one.
@@ -55,6 +58,9 @@ impl AssetMeta {
         }
         if self.gltf.as_ref().is_some_and(GltfSettings::is_empty) {
             self.gltf = None;
+        }
+        if self.splat.as_ref().is_some_and(SplatSettings::is_empty) {
+            self.splat = None;
         }
     }
 }
@@ -237,6 +243,51 @@ impl GltfSettings {
     }
 }
 
+/// Import settings of a Gaussian splat (`.ply`, `.spz`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SplatSettings {
+    /// Axes of the source. Default: `y_down` for `.ply` (3DGS training output,
+    /// COLMAP axes), `y_up` for `.spz`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub axes: Option<SplatAxes>,
+    /// Bands of spherical harmonics kept (0–3): fewer is smaller and cheaper,
+    /// the colour no longer changes with the view. Default: all of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_sh_degree: Option<u32>,
+}
+
+impl SplatSettings {
+    pub fn is_empty(&self) -> bool {
+        self.axes.is_none() && self.max_sh_degree.is_none()
+    }
+}
+
+/// Up axis of a splat source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SplatAxes {
+    /// +Y up, as the engine.
+    YUp,
+    /// +Y down, +Z forward (COLMAP): turned 180° around X on import.
+    YDown,
+}
+
+impl SplatAxes {
+    pub const ALL: [Self; 2] = [Self::YUp, Self::YDown];
+
+    /// The name in the registry and the control API.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::YUp => "y_up",
+            Self::YDown => "y_down",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|axes| axes.key() == key)
+    }
+}
+
 /// Come viene campionata una texture: decide formato BCn, spazio colore e alpha.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -338,7 +389,7 @@ mod tests {
         let content = temp_content("rename");
         let guid = AssetGuid::new();
         let mut registry = AssetRegistry::default();
-        registry.assets.insert("a.png".into(), AssetMeta { guid, texture: Some(TextureSettings { role: None, max_size: Some(256) }), gltf: None });
+        registry.assets.insert("a.png".into(), AssetMeta { guid, texture: Some(TextureSettings { role: None, max_size: Some(256) }), gltf: None, splat: None });
         registry.save(&content).unwrap();
         AssetRegistry::rename(&content, "a.png", "b.png").unwrap();
         AssetRegistry::duplicate(&content, "b.png", "c.png").unwrap();
