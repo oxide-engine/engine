@@ -1,7 +1,7 @@
 //! `oxide-dev`: il ciclo di sviluppo da terminale.
 //!
 //! ```text
-//! oxide-dev new <cartella> [--name N] [--title T] [--engine RADICE]
+//! oxide-dev new <cartella> [--template ID] [--name N] [--title T] [--engine RADICE]
 //! oxide-dev build <gioco> [--json] [--features F] [--target-dir D]
 //! oxide-dev run <gioco> [--no-restore] [--features F] [--target-dir D] [--watch DIR]... [-- ARGOMENTI]
 //! ```
@@ -17,7 +17,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const USAGE: &str = "uso:
-  oxide-dev new <cartella> [--name N] [--title T] [--engine RADICE]
+  oxide-dev new <cartella> [--template ID] [--name N] [--title T] [--engine RADICE]
+  oxide-dev templates [--engine RADICE]
   oxide-dev build <gioco> [--json] [--features F] [--target-dir D]
   oxide-dev run <gioco> [--no-restore] [--features F] [--target-dir D] [--watch DIR]... [-- ARGOMENTI]";
 
@@ -30,6 +31,7 @@ struct Args {
     path: Option<PathBuf>,
     name: Option<String>,
     title: Option<String>,
+    template: Option<String>,
     engine: Option<PathBuf>,
     json: bool,
     no_restore: bool,
@@ -50,6 +52,7 @@ fn parse_args() -> Result<Args> {
         match arg.as_str() {
             "--name" => args.name = Some(value("--name")?),
             "--title" => args.title = Some(value("--title")?),
+            "--template" => args.template = Some(value("--template")?),
             "--engine" => args.engine = Some(value("--engine")?.into()),
             "--features" => args.features.push(value("--features")?),
             "--target-dir" => args.target_dir = Some(value("--target-dir")?.into()),
@@ -75,6 +78,7 @@ fn main() -> Result<()> {
     let args = parse_args()?;
     match args.command.as_str() {
         "new" => new(args),
+        "templates" => templates(args),
         "build" => build(args),
         "run" => run(args),
         "-h" | "--help" | "help" => {
@@ -85,20 +89,33 @@ fn main() -> Result<()> {
     }
 }
 
+fn engine_root(args: &Args) -> Result<PathBuf> {
+    args.engine.clone().or_else(template::engine_root).context("pass the engine root with --engine")
+}
+
+/// A complete project from a template: the game, `<name>.oxideprj` and
+/// `Content/` with the template's level.
 fn new(args: Args) -> Result<()> {
+    let engine_root = engine_root(&args)?;
     let dir = args.path.context(USAGE)?;
-    let engine_root = args
-        .engine
-        .or_else(template::engine_root_from_build)
-        .context("pass the engine root with --engine")?;
-    let name = template::instantiate(&NewGame {
+    let project = template::create_project(&NewGame {
         dir: dir.clone(),
         name: args.name,
         title: args.title,
         engine_root,
+        template: args.template,
     })?;
-    println!("creato `{name}` in {}", dir.display());
-    println!("avvialo con: oxide-dev run \"{}\"", dir.display());
+    println!("created `{}` in {}", project.name(), dir.display());
+    println!("run it with: oxide-dev run \"{}\"", dir.display());
+    Ok(())
+}
+
+/// The project templates of the engine.
+fn templates(args: Args) -> Result<()> {
+    for info in template::engine_templates(&engine_root(&args)?)? {
+        let default = if info.default { " (default)" } else { "" };
+        println!("{:<14} {}{default}: {}", info.id, info.name, info.description);
+    }
     Ok(())
 }
 

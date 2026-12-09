@@ -277,8 +277,8 @@ fn node_list(as_json: bool, markdown: bool) {
 
 /// Le texture degli esempi, incorporate dal template.
 const EXAMPLE_TEXTURES: &[(&str, &[u8])] = &[
-    ("materials/textures/rock_albedo.png", include_bytes!("../../../templates/game/Content/materials/textures/rock_albedo.png")),
-    ("materials/textures/rock_normal.png", include_bytes!("../../../templates/game/Content/materials/textures/rock_normal.png")),
+    ("materials/textures/rock_albedo.png", include_bytes!("../../../templates/third_person/Content/materials/textures/rock_albedo.png")),
+    ("materials/textures/rock_normal.png", include_bytes!("../../../templates/third_person/Content/materials/textures/rock_normal.png")),
 ];
 
 fn write_examples(content: &Path, force: bool) -> anyhow::Result<()> {

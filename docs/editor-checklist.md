@@ -4,7 +4,7 @@ Ultimo giro: 3 dicembre 2026, build di debug dell'editor, RTX 4080, Vulkan.
 
 Progetti provati:
 
-- **Tour Game**: un progetto nuovo creato dal Project Browser con il template.
+- **Tour Game**: un progetto nuovo creato dal Project Browser con il template Third Person.
 - **Gameplay Demo**: `games/gameplay_demo`.
 - **Sponza**: i contenuti di New Sponza con il gioco di `games/sponza`.
 

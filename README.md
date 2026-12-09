@@ -48,7 +48,7 @@ Produce in `target\package\` la cartella di distribuzione (eseguibile senza cons
 | `sandbox` | Gioco di prova. |
 | `games/sponza` | Intel New Sponza in tre varianti (tasti 1/2/3): base, tende, 10k candele. Asset da un progetto Oxide esterno al repo (vedi `docs/asset-pipeline.md`). |
 | `oxide_devloop` | Ciclo di sviluppo dei giochi: build, diagnostica strutturata, hot-restart; binario `oxide-dev`. Non dipende da Bevy. Vedi [docs/gameplay.md](docs/gameplay.md). |
-| `templates/game` | Template di un nuovo gioco (`oxide-dev new`). |
+| `templates/<id>` | Project templates, read from disk when a project is created: `blank` (the default), `first_person`, `third_person`, `landscape`. Adding a template is adding a folder. See [docs/gameplay.md](docs/gameplay.md). |
 
 Editor e gioco sono processi separati. L'editor passa al gioco il proprio HWND e una porta (`--oxide-parent-hwnd`, `--oxide-brp-port`). Il gioco rende la sua finestra figlia di quella dell'editor. L'editor poi comunica via BRP su `127.0.0.1` per posizione e visibilità del viewport e per leggere e modificare il mondo. Il gioco sta in un Job Object di Windows, quindi termina con l'editor anche se questo crasha. Il suo stdout e stderr finiscono nell'Output Log.
 
@@ -119,7 +119,7 @@ Il design è in [docs/asset-pipeline.md](docs/asset-pipeline.md). In breve:
 cargo run --release -p oxide_cli -- new N:\OxideProjects\Prova
 ```
 
-`oxide new` crea il crate del gioco dal template più `<Nome>.oxideprj` e `Content/` (con `--no-game` solo il progetto degli asset).
+`oxide new` creates the game crate from a project template plus `<Name>.oxideprj` and `Content/` with the template's level (`--template blank|first_person|third_person|landscape`, Blank by default; `oxide templates` lists them; `--no-game` makes only the asset project). The editor's Project Browser offers the same templates as cards.
 
 ```powershell
 cargo run --release -p oxide_cli -- import --project N:\OxideProjects\Prova

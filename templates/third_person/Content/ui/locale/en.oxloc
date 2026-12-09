@@ -1,0 +1,11 @@
+// The game's English strings. The standard ones of Oxide (menus, settings,
+// saves) are built in: here go the game's keys and the standard ones to
+// change.
+(
+    language: "en",
+    name: "English",
+    strings: {
+        "game.title": "{{title}}",
+        "game.subtitle": "Made with OxideEngine",
+    },
+)

@@ -144,7 +144,7 @@ Uno shader WESL o WGSL del Content che estende `StandardMaterial` (`crates/oxide
 - **Hot reload**: i `.wesl` e `.wgsl` del Content sono asset di tipo `Shader`, copiati all'import (filtro "Shaders" nel Content Browser). Salvando il file con l'editor aperto, il watcher reimporta, il gioco ricarica l'asset e Bevy ricompila le pipeline.
 - Facet usa solo `StandardMaterial`: su una mesh di Facet il componente lascia il materiale di base (avviso nel log).
 
-Il template di `oxide new` ha l'esempio `Content/shaders/pulse.wesl` (strisce luminose che salgono), usato dal cubo in `src/main.rs`.
+The Third Person template (`oxide new --template third_person`) has the example `Content/shaders/pulse.wesl` (glowing stripes going up), used by the Cube of its level.
 
 ## Come una camera mostra la scena (`ViewStyle`)
 
