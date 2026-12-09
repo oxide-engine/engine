@@ -1251,7 +1251,7 @@ fn parse_panel(name: &str) -> Result<PanelKind> {
         .into_iter()
         .find(|kind| kind.name() == normalized || kind.name().trim_start_matches("oxide.") == normalized)
         .with_context(|| {
-            format!("unknown panel {name:?}: viewport, outliner, details, output_log, content_browser, import_settings, render_settings, lights, audio_mixer, particles, profiler, animation, landscape, console_variables, reference_viewer, live, outputs")
+            format!("unknown panel {name:?}: viewport, outliner, details, output_log, content_browser, import_settings, render_settings, lights, audio_mixer, particles, profiler, animation, landscape, console_variables, reference_viewer, live, outputs, find_in_project")
         })
 }
 

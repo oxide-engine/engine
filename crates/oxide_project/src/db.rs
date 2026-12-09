@@ -1,22 +1,31 @@
-//! Database degli asset: scansione di `Content`, GUID e grafo delle dipendenze.
+//! The asset database: scan of `Content`, GUIDs, dependency graph and the
+//! local search index.
 //!
-//! La verità sta nei file: sorgente più sidecar `.oxmeta` con il GUID. Il file
-//! `.oxide/assets.json` è solo una cache (hash, date, dipendenze risolte) che
-//! rende veloci le scansioni successive e che l'editor può leggere senza
-//! rifare il lavoro. Cancellarlo non perde nulla.
+//! The truth is in files that go in git: the sources in `Content` and the
+//! registry `Content/.oxassets` (GUIDs and import settings, see
+//! [`crate::registry`]). Everything else is derived and lives in
+//! `.oxide/index.db`, a SQLite database that is never versioned and can be
+//! deleted at any time: hashes and dates (so the next scan only reads what
+//! changed), resolved dependencies, and a full-text index (FTS5) over names,
+//! paths and the text of the engine's formats, for project-wide search.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
 use anyhow::Context;
+use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
 use crate::gltf;
-use crate::meta::{AssetMeta, META_EXTENSION};
+use crate::registry::{AssetMeta, AssetRegistry};
 use crate::{AssetGuid, AssetKind, ContentPath, GltfSettings, Project, TextureSettings};
 
-pub const DATABASE_VERSION: u32 = 1;
+/// Layout of `index.db`. A file with another layout is thrown away and
+/// rebuilt: it is a cache.
+const INDEX_SCHEMA: i32 = 1;
+/// Text assets larger than this are indexed by name only.
+const MAX_INDEXED_TEXT: u64 = 2 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AssetRecord {
@@ -52,53 +61,197 @@ fn is_zero(value: &u32) -> bool {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct AssetDatabase {
-    pub version: u32,
     pub assets: BTreeMap<AssetGuid, AssetRecord>,
     #[serde(skip)]
     by_path: HashMap<ContentPath, AssetGuid>,
 }
 
-/// Cosa è cambiato rispetto alla scansione precedente.
+/// What changed since the previous scan.
 #[derive(Clone, Debug, Default)]
 pub struct ScanReport {
     pub added: Vec<ContentPath>,
-    /// (da, a): stesso contenuto ritrovato altrove senza il suo sidecar.
+    /// (from, to): the same content found at another path, moved outside the
+    /// editor. It keeps its GUID and settings.
     pub moved: Vec<(ContentPath, ContentPath)>,
     pub changed: Vec<ContentPath>,
     pub removed: Vec<ContentPath>,
-    /// Sidecar copiati insieme alla sorgente: la copia riceve un GUID nuovo.
+    /// Copies of an asset that carried its GUID along: they get a new one.
     pub regenerated_guid: Vec<ContentPath>,
     pub unchanged: usize,
-    /// Byte effettivamente letti per calcolare gli hash.
+    /// Bytes actually read to compute hashes.
     pub hashed_bytes: u64,
+}
+
+/// One result of [`AssetDatabase::search`].
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SearchHit {
+    pub path: ContentPath,
+    pub kind: AssetKind,
+    /// The matching text around the words; empty when only the name or the
+    /// path matched.
+    pub snippet: String,
+    /// Byte ranges of the matching words in `snippet`.
+    pub highlights: Vec<std::ops::Range<usize>>,
+}
+
+/// Marks the start and the end of a matching word in SQLite's snippets:
+/// control characters, which never appear in the indexed text, unlike brackets.
+const MATCH_START: char = '\u{2}';
+const MATCH_END: char = '\u{3}';
+
+impl SearchHit {
+    /// The snippet with every matching word between `open` and `close`.
+    pub fn marked(&self, open: &str, close: &str) -> String {
+        let mut text = String::new();
+        let mut at = 0;
+        for range in &self.highlights {
+            text.push_str(&self.snippet[at..range.start]);
+            text.push_str(open);
+            text.push_str(&self.snippet[range.clone()]);
+            text.push_str(close);
+            at = range.end;
+        }
+        text.push_str(&self.snippet[at..]);
+        text
+    }
+}
+
+/// Splits a snippet with [`MATCH_START`]/[`MATCH_END`] marks into plain text
+/// and the ranges of the marked words. Whitespace runs become one space.
+fn parse_snippet(marked: &str) -> (String, Vec<std::ops::Range<usize>>) {
+    let marked = marked.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut text = String::with_capacity(marked.len());
+    let mut highlights = Vec::new();
+    let mut start = None;
+    for ch in marked.chars() {
+        match ch {
+            MATCH_START => start = Some(text.len()),
+            MATCH_END => {
+                if let Some(start) = start.take() {
+                    highlights.push(start..text.len());
+                }
+            }
+            ch if ch.is_control() => {}
+            ch => text.push(ch),
+        }
+    }
+    (text, highlights)
 }
 
 impl AssetDatabase {
     pub fn empty() -> Self {
-        Self { version: DATABASE_VERSION, ..Default::default() }
+        Self::default()
     }
 
-    /// Legge la cache; se manca o è di un'altra versione parte da vuoto.
+    /// Reads the index; empty if it is missing or unreadable.
     pub fn load(project: &Project) -> Self {
         let read = || -> anyhow::Result<Self> {
-            let bytes = std::fs::read(project.database_path())?;
-            let mut db: Self = serde_json::from_slice(&bytes)?;
-            anyhow::ensure!(db.version == DATABASE_VERSION);
+            let path = project.database_path();
+            anyhow::ensure!(path.is_file());
+            let connection = open_index(&path)?;
+            let mut statement = connection.prepare("SELECT record FROM assets")?;
+            let mut db = Self::empty();
+            for record in statement.query_map([], |row| row.get::<_, String>(0))? {
+                let record: AssetRecord = serde_json::from_str(&record?)?;
+                db.assets.insert(record.guid, record);
+            }
             db.reindex();
             Ok(db)
         };
         read().unwrap_or_else(|_| Self::empty())
     }
 
+    /// Writes the index: records and dependencies, and the search text of the
+    /// assets whose content changed since the last save.
     pub fn save(&self, project: &Project) -> anyhow::Result<()> {
         std::fs::create_dir_all(project.cache_dir())?;
-        std::fs::write(project.database_path(), serde_json::to_vec_pretty(self)?)?;
+        let mut connection = open_index(&project.database_path())?;
+        let content = project.content_dir();
+        let tx = connection.transaction()?;
+        tx.execute("DELETE FROM assets", [])?;
+        tx.execute("DELETE FROM dependencies", [])?;
+        {
+            let mut insert = tx.prepare("INSERT INTO assets (guid, path, kind, hash, record) VALUES (?1, ?2, ?3, ?4, ?5)")?;
+            let mut dependency = tx.prepare("INSERT OR IGNORE INTO dependencies (asset, target) VALUES (?1, ?2)")?;
+            for record in self.assets.values() {
+                let guid = record.guid.to_string();
+                insert.execute(params![guid, record.path, record.kind.key(), record.hash, serde_json::to_string(record)?])?;
+                for target in &record.dependencies {
+                    dependency.execute(params![guid, target.to_string()])?;
+                }
+            }
+        }
+        // Search text: only what changed is read again.
+        let indexed: HashMap<String, (i64, String)> = {
+            let mut statement = tx.prepare("SELECT id, path, hash FROM search_state")?;
+            let rows = statement.query_map([], |row| Ok((row.get::<_, String>(1)?, (row.get::<_, i64>(0)?, row.get::<_, String>(2)?))))?;
+            rows.collect::<Result<_, _>>()?
+        };
+        let current: HashSet<&str> = self.assets.values().map(|record| record.path.as_str()).collect();
+        for (path, (id, _)) in &indexed {
+            if !current.contains(path.as_str()) {
+                tx.execute("DELETE FROM search WHERE rowid = ?1", [id])?;
+                tx.execute("DELETE FROM search_state WHERE id = ?1", [id])?;
+            }
+        }
+        for record in self.assets.values() {
+            let previous = indexed.get(&record.path);
+            if previous.is_some_and(|(_, hash)| *hash == record.hash) {
+                continue;
+            }
+            if let Some((id, _)) = previous {
+                tx.execute("DELETE FROM search WHERE rowid = ?1", [id])?;
+                tx.execute("DELETE FROM search_state WHERE id = ?1", [id])?;
+            }
+            tx.execute("INSERT INTO search_state (path, hash) VALUES (?1, ?2)", params![record.path, record.hash])?;
+            let id = tx.last_insert_rowid();
+            let name = record.path.rsplit('/').next().unwrap_or(&record.path);
+            tx.execute(
+                "INSERT INTO search (rowid, name, path, kind, body) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![id, name, record.path, record.kind.key(), search_body(&content, record)],
+            )?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
+    /// Project-wide search: names, paths and the text of the engine's
+    /// formats (levels, materials, scripts, UI, string tables…). Every word
+    /// must match, as a word prefix (`cam` finds `CameraShake` and
+    /// `camera_rig`). Best matches first; names weigh more than content.
+    pub fn search(project: &Project, query: &str, kinds: &[AssetKind], limit: usize) -> anyhow::Result<Vec<SearchHit>> {
+        let Some(expression) = fts_query(query) else { return Ok(Vec::new()) };
+        let path = project.database_path();
+        if !path.is_file() {
+            return Ok(Vec::new());
+        }
+        let connection = open_index(&path)?;
+        let mut sql = String::from(
+            "SELECT path, kind, snippet(search, 3, char(2), char(3), '…', 12) FROM search WHERE search MATCH ?1",
+        );
+        if !kinds.is_empty() {
+            let list: Vec<String> = kinds.iter().map(|kind| format!("'{}'", kind.key())).collect();
+            sql.push_str(&format!(" AND kind IN ({})", list.join(",")));
+        }
+        sql.push_str(" ORDER BY bm25(search, 10.0, 4.0, 0.0, 1.0) LIMIT ?2");
+        let mut statement = connection.prepare(&sql)?;
+        let rows = statement.query_map(params![expression, limit as i64], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?))
+        })?;
+        let mut hits = Vec::new();
+        for row in rows {
+            let (path, kind, snippet) = row?;
+            let Some(kind) = AssetKind::from_key(&kind) else { continue };
+            let (snippet, highlights) = parse_snippet(&snippet);
+            // No marked word: the name or the path matched, the text is noise.
+            let snippet = if highlights.is_empty() { String::new() } else { snippet };
+            hits.push(SearchHit { path, kind, snippet, highlights });
+        }
+        Ok(hits)
+    }
+
     fn reindex(&mut self) {
-        self.by_path =
-            self.assets.values().map(|record| (record.path.clone(), record.guid)).collect();
+        self.by_path = self.assets.values().map(|record| (record.path.clone(), record.guid)).collect();
     }
 
     pub fn get(&self, guid: AssetGuid) -> Option<&AssetRecord> {
@@ -109,17 +262,13 @@ impl AssetDatabase {
         self.by_path.get(path).and_then(|guid| self.assets.get(guid))
     }
 
-    /// Chi dipende da `guid`: serve al hot reload per sapere cosa rifare.
+    /// Who depends on `guid`: hot reload uses it to know what to redo.
     pub fn dependents(&self, guid: AssetGuid) -> Vec<AssetGuid> {
-        self.assets
-            .values()
-            .filter(|record| record.dependencies.contains(&guid))
-            .map(|record| record.guid)
-            .collect()
+        self.assets.values().filter(|record| record.dependencies.contains(&guid)).map(|record| record.guid).collect()
     }
 
-    /// Le radici più tutto ciò da cui dipendono, transitivamente: è
-    /// l'insieme che finisce nel pacchetto.
+    /// The roots plus everything they depend on, transitively: the set that
+    /// goes in the package.
     pub fn closure(&self, roots: impl IntoIterator<Item = AssetGuid>) -> BTreeSet<AssetGuid> {
         let mut seen = BTreeSet::new();
         let mut stack: Vec<_> = roots.into_iter().collect();
@@ -133,63 +282,45 @@ impl AssetDatabase {
         seen
     }
 
-    /// Scansiona `Content`: assegna i GUID mancanti, riconosce gli spostamenti,
-    /// ricalcola gli hash dei file cambiati e risolve le dipendenze. Scrive i
-    /// sidecar nuovi ma non salva la cache: lo fa il chiamante con [`save`](Self::save).
+    /// Scans `Content`: gives GUIDs to new files, recognises files moved
+    /// outside the editor (same content, new path), hashes what changed and
+    /// resolves dependencies. Writes the registry if it changed; the index
+    /// is written by the caller with [`save`](Self::save).
     pub fn scan(project: &Project) -> anyhow::Result<(Self, ScanReport)> {
         let previous = Self::load(project);
         let content = project.content_dir();
+        let mut registry = AssetRegistry::load(&content)?;
         let mut report = ScanReport::default();
 
         let mut sources = Vec::new();
-        let mut sidecars = Vec::new();
-        walk(&content, "", &mut sources, &mut sidecars)
-            .with_context(|| format!("scanning {}", content.display()))?;
+        walk(&content, "", &mut sources).with_context(|| format!("scanning {}", content.display()))?;
         sources.sort();
-        let source_set: HashSet<&str> = sources.iter().map(|(path, _)| path.as_str()).collect();
+        let on_disk: HashSet<&str> = sources.iter().map(|(path, _)| path.as_str()).collect();
 
-        // Sidecar rimasti senza sorgente: candidati per riconoscere uno spostamento.
-        let mut orphans: HashMap<String, (AssetMeta, ContentPath, String)> = HashMap::new();
-        let mut orphan_paths = Vec::new();
-        for sidecar in &sidecars {
-            let source = sidecar.strip_suffix(&format!(".{META_EXTENSION}")).unwrap_or(sidecar);
-            if source_set.contains(source) {
+        // Registry entries whose file is gone: a file with the same content
+        // elsewhere is the same asset, moved.
+        let mut gone: HashMap<String, (ContentPath, AssetMeta)> = HashMap::new();
+        let mut gone_paths: Vec<ContentPath> = Vec::new();
+        for (path, meta) in &registry.assets {
+            if on_disk.contains(path.as_str()) {
                 continue;
             }
-            orphan_paths.push(sidecar.clone());
-            let Ok(meta) = AssetMeta::read(&content.join(sidecar)) else { continue };
-            if let Some(old) = previous.get(meta.guid) {
-                orphans.insert(old.hash.clone(), (meta, old.path.clone(), sidecar.clone()));
+            gone_paths.push(path.clone());
+            if let Some(old) = previous.get(meta.guid).filter(|old| old.path == *path) {
+                gone.insert(old.hash.clone(), (path.clone(), meta.clone()));
             }
         }
 
         let mut db = Self::empty();
         let mut seen_guids = HashSet::new();
+        let mut entries: BTreeMap<ContentPath, AssetMeta> = BTreeMap::new();
         for (path, kind) in &sources {
             let file = content.join(path);
-            let sidecar = AssetMeta::sidecar_path(&file);
             let fs_meta = std::fs::metadata(&file)?;
             let size = fs_meta.len();
-            let modified = fs_meta
-                .modified()
-                .ok()
-                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-                .map_or(0, |d| d.as_nanos() as u64);
+            let modified = fs_meta.modified().ok().and_then(|time| time.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as u64);
 
-            let mut meta = sidecar.is_file().then(|| AssetMeta::read(&sidecar)).transpose()?;
-            if let Some(existing) = &meta
-                && !seen_guids.insert(existing.guid)
-            {
-                // Sorgente copiata insieme al suo sidecar: due file, un GUID.
-                report.regenerated_guid.push(path.clone());
-                meta = Some(AssetMeta { guid: AssetGuid::new(), ..existing.clone() });
-                meta.as_ref().unwrap().write(&sidecar)?;
-            }
-
-            let cached = meta
-                .as_ref()
-                .and_then(|m| previous.get(m.guid))
-                .filter(|old| old.path == *path && old.size == size && old.modified == modified);
+            let cached = previous.by_path(path).filter(|old| old.size == size && old.modified == modified);
             let hash = match cached {
                 Some(old) => old.hash.clone(),
                 None => {
@@ -198,8 +329,14 @@ impl AssetDatabase {
                 }
             };
 
-            let meta = match meta {
+            let meta = match registry.assets.get(path) {
                 Some(meta) => {
+                    let mut meta = meta.clone();
+                    if !seen_guids.insert(meta.guid) {
+                        report.regenerated_guid.push(path.clone());
+                        meta.guid = AssetGuid::new();
+                        seen_guids.insert(meta.guid);
+                    }
                     match previous.get(meta.guid) {
                         None => report.added.push(path.clone()),
                         Some(old) if old.hash != hash => report.changed.push(path.clone()),
@@ -208,10 +345,8 @@ impl AssetDatabase {
                     meta
                 }
                 None => {
-                    let meta = match orphans.remove(&hash) {
-                        Some((meta, old_path, orphan_sidecar)) => {
-                            std::fs::remove_file(content.join(&orphan_sidecar)).ok();
-                            orphan_paths.retain(|p| *p != orphan_sidecar);
+                    let meta = match gone.remove(&hash) {
+                        Some((old_path, meta)) => {
                             report.moved.push((old_path, path.clone()));
                             meta
                         }
@@ -221,7 +356,6 @@ impl AssetDatabase {
                         }
                     };
                     seen_guids.insert(meta.guid);
-                    meta.write(&sidecar)?;
                     meta
                 }
             };
@@ -237,25 +371,34 @@ impl AssetDatabase {
                     hash,
                     dependencies: Vec::new(),
                     missing: Vec::new(),
-                    texture: meta.texture,
-                    gltf: meta.gltf,
+                    texture: meta.texture.clone(),
+                    gltf: meta.gltf.clone(),
                     animations: Vec::new(),
                     joints: 0,
                 },
             );
+            entries.insert(path.clone(), meta);
         }
 
-        // Sidecar orfani senza un contenuto corrispondente: la sorgente è stata cancellata.
-        for sidecar in orphan_paths {
-            std::fs::remove_file(content.join(&sidecar)).ok();
+        for path in gone_paths {
+            if !report.moved.iter().any(|(from, _)| *from == path) {
+                report.removed.push(path);
+            }
         }
-        for (guid, old) in &previous.assets {
-            if !db.assets.contains_key(guid) && !report.moved.iter().any(|(from, _)| *from == old.path)
+        // Assets known to the index but never registered (an index older
+        // than the registry): also removed.
+        for old in previous.assets.values() {
+            if !db.assets.contains_key(&old.guid)
+                && !on_disk.contains(old.path.as_str())
+                && !report.removed.contains(&old.path)
+                && !report.moved.iter().any(|(from, _)| *from == old.path)
             {
                 report.removed.push(old.path.clone());
             }
         }
 
+        registry.assets = entries;
+        registry.save(&content)?;
         db.reindex();
         db.resolve_dependencies(&content)?;
         Ok((db, report))
@@ -335,6 +478,52 @@ impl AssetDatabase {
     }
 }
 
+
+/// Opens (and creates, or rebuilds when its layout is old) the index.
+fn open_index(path: &Path) -> anyhow::Result<Connection> {
+    let connection = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
+    connection.busy_timeout(std::time::Duration::from_secs(5))?;
+    let version: i32 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if version != INDEX_SCHEMA {
+        connection.execute_batch(
+            "DROP TABLE IF EXISTS assets;
+             DROP TABLE IF EXISTS dependencies;
+             DROP TABLE IF EXISTS search;
+             DROP TABLE IF EXISTS search_state;",
+        )?;
+        connection.execute_batch(&format!(
+            "PRAGMA journal_mode = WAL;
+             CREATE TABLE assets (guid TEXT PRIMARY KEY, path TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, hash TEXT NOT NULL, record TEXT NOT NULL);
+             CREATE TABLE dependencies (asset TEXT NOT NULL, target TEXT NOT NULL, PRIMARY KEY (asset, target)) WITHOUT ROWID;
+             CREATE INDEX dependencies_target ON dependencies (target);
+             CREATE TABLE search_state (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, hash TEXT NOT NULL);
+             CREATE VIRTUAL TABLE search USING fts5 (name, path, kind UNINDEXED, body, tokenize = 'unicode61 remove_diacritics 2');
+             PRAGMA user_version = {INDEX_SCHEMA};"
+        ))?;
+    }
+    Ok(connection)
+}
+
+/// The searchable text of an asset: the whole text of the engine's formats,
+/// the clip names of a glTF, nothing for binary files.
+fn search_body(content: &Path, record: &AssetRecord) -> String {
+    if record.kind.is_text() && record.size <= MAX_INDEXED_TEXT {
+        return std::fs::read_to_string(content.join(&record.path)).unwrap_or_default();
+    }
+    record.animations.iter().map(|clip| clip.name.clone()).collect::<Vec<_>>().join(" ")
+}
+
+/// The FTS5 expression for what the user typed: every word, as a prefix,
+/// all required. Words are quoted, so no character of the query is syntax.
+fn fts_query(query: &str) -> Option<String> {
+    let words: Vec<String> = query
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(|word| format!("\"{}\"*", word.replace('"', "")))
+        .collect();
+    (!words.is_empty()).then(|| words.join(" "))
+}
+
 /// I glTF nominati da un `.oxanim`: le stringhe tra virgolette che finiscono
 /// in `.glb`/`.gltf` (prima di un `#`). Stessa regola di
 /// `oxide_protocol::animation::scan_dependencies`, senza dipendere da quel crate.
@@ -366,12 +555,7 @@ pub fn named_assets(text: &str) -> Vec<String> {
     out
 }
 
-fn walk(
-    root: &Path,
-    prefix: &str,
-    sources: &mut Vec<(ContentPath, AssetKind)>,
-    sidecars: &mut Vec<ContentPath>,
-) -> anyhow::Result<()> {
+fn walk(root: &Path, prefix: &str, sources: &mut Vec<(ContentPath, AssetKind)>) -> anyhow::Result<()> {
     let dir = if prefix.is_empty() { root.to_owned() } else { root.join(prefix) };
     for entry in std::fs::read_dir(&dir)? {
         let entry = entry?;
@@ -381,9 +565,7 @@ fn walk(
         }
         let path = if prefix.is_empty() { name.clone() } else { format!("{prefix}/{name}") };
         if entry.file_type()?.is_dir() {
-            walk(root, &path, sources, sidecars)?;
-        } else if name.ends_with(&format!(".{META_EXTENSION}")) {
-            sidecars.push(path);
+            walk(root, &path, sources)?;
         } else if let Some(kind) = AssetKind::from_path(&name) {
             sources.push((path, kind));
         }
@@ -437,7 +619,9 @@ mod tests {
         assert_eq!(scena.missing, vec!["tex/manca.png".to_string()]);
         assert_eq!(db.dependents(colore), vec![scena.guid]);
         assert_eq!(db.closure([scena.guid]).len(), 3);
-        assert!(project.content_dir().join("scena.gltf.oxmeta").is_file());
+        let registry = AssetRegistry::load(&project.content_dir()).unwrap();
+        assert_eq!(registry.get("tex/colore.png").unwrap().guid, colore);
+        assert_eq!(registry.assets.len(), 3);
 
         // Seconda scansione: niente da rifare, GUID identici.
         db.save(&project).unwrap();
@@ -468,14 +652,14 @@ mod tests {
     }
 
     #[test]
-    fn spostamento_senza_sidecar_mantiene_il_guid() {
+    fn a_file_moved_outside_the_editor_keeps_its_guid() {
         let project = temp_project("move");
         populate(&project);
         let (db, _) = AssetDatabase::scan(&project).unwrap();
         db.save(&project).unwrap();
         let colore = db.by_path("tex/colore.png").unwrap().guid;
 
-        // Spostato da Esplora risorse: il sidecar resta indietro.
+        // Moved in Explorer: the registry still has the old path.
         let content = project.content_dir();
         std::fs::create_dir_all(content.join("altro")).unwrap();
         std::fs::rename(content.join("tex/colore.png"), content.join("altro/colore.png")).unwrap();
@@ -483,25 +667,67 @@ mod tests {
         let (db, report) = AssetDatabase::scan(&project).unwrap();
         assert_eq!(report.moved, vec![("tex/colore.png".into(), "altro/colore.png".into())]);
         assert_eq!(db.by_path("altro/colore.png").unwrap().guid, colore);
-        assert!(!content.join("tex/colore.png.oxmeta").exists());
+        let registry = AssetRegistry::load(&content).unwrap();
+        assert!(registry.get("tex/colore.png").is_none());
+        assert_eq!(registry.get("altro/colore.png").unwrap().guid, colore);
         // Il glTF punta ancora al vecchio percorso: è un riferimento del formato sorgente.
         assert_eq!(db.by_path("scena.gltf").unwrap().missing.len(), 2);
     }
 
     #[test]
-    fn copia_con_sidecar_riceve_guid_nuovo() {
-        let project = temp_project("copy");
+    fn a_deleted_file_leaves_the_registry() {
+        let project = temp_project("delete");
         populate(&project);
         AssetDatabase::scan(&project).unwrap().0.save(&project).unwrap();
+        std::fs::remove_file(project.content_dir().join("scena.bin")).unwrap();
+        let (_, report) = AssetDatabase::scan(&project).unwrap();
+        assert_eq!(report.removed, vec!["scena.bin".to_string()]);
+        assert!(AssetRegistry::load(&project.content_dir()).unwrap().get("scena.bin").is_none());
+    }
+
+    #[test]
+    fn search_finds_names_paths_and_text() {
+        let project = temp_project("search");
+        populate(&project);
         let content = project.content_dir();
-        std::fs::copy(content.join("tex/colore.png"), content.join("tex/copia.png")).unwrap();
-        std::fs::copy(content.join("tex/colore.png.oxmeta"), content.join("tex/copia.png.oxmeta"))
-            .unwrap();
-        let (db, report) = AssetDatabase::scan(&project).unwrap();
-        assert_eq!(report.regenerated_guid.len(), 1);
-        assert_ne!(
-            db.by_path("tex/colore.png").unwrap().guid,
-            db.by_path("tex/copia.png").unwrap().guid
-        );
+        std::fs::create_dir_all(content.join("levels")).unwrap();
+        std::fs::write(content.join("levels/club.scn.ron"), r#"(entities: { 1: (components: { "Name": "DiscoBallRig" }) })"#).unwrap();
+        std::fs::write(content.join("club.ox"), "patch Club {\n  signal kick = audio.bus(\"Music\").low\n}\n").unwrap();
+        let (db, _) = AssetDatabase::scan(&project).unwrap();
+        db.save(&project).unwrap();
+
+        let paths = |query: &str, kinds: &[AssetKind]| -> Vec<String> {
+            AssetDatabase::search(&project, query, kinds, 20).unwrap().into_iter().map(|hit| hit.path).collect()
+        };
+        // Names first: both club files, the level and the script.
+        let club = paths("club", &[]);
+        assert_eq!(club.len(), 2, "{club:?}");
+        assert_eq!(paths("club", &[AssetKind::Scene]), ["levels/club.scn.ron"]);
+        // Content, by word prefix.
+        assert_eq!(paths("discoball", &[]), ["levels/club.scn.ron"]);
+        assert_eq!(paths("kick music", &[]), ["club.ox"]);
+        let hit = &AssetDatabase::search(&project, "kick", &[], 5).unwrap()[0];
+        assert!(hit.marked("[", "]").contains("[kick]"), "{}", hit.snippet);
+        // Brackets in the text are text, never highlights.
+        let (text, highlights) = parse_snippet("x: [\"a\"] \u{2}kick\u{3}  [b]");
+        assert_eq!(text, "x: [\"a\"] kick [b]");
+        assert_eq!(highlights, [9..13]);
+        // Folders are words of the path.
+        assert_eq!(paths("tex colore", &[]), ["tex/colore.png"]);
+        // Query syntax is never syntax.
+        assert!(paths("\"(*NEAR", &[]).is_empty());
+        assert!(paths("", &[]).is_empty());
+
+        // A changed file is indexed again, a deleted one leaves the index.
+        std::fs::write(content.join("club.ox"), "patch Club {\n  signal snare = 1.0\n}\n").unwrap();
+        std::fs::remove_file(content.join("levels/club.scn.ron")).unwrap();
+        let (db, _) = AssetDatabase::scan(&project).unwrap();
+        db.save(&project).unwrap();
+        assert!(paths("kick", &[]).is_empty());
+        assert_eq!(paths("snare", &[]), ["club.ox"]);
+        assert!(paths("discoball", &[]).is_empty());
+        // The index is a cache: without it the database is empty, and a scan rebuilds it.
+        std::fs::remove_file(project.database_path()).ok();
+        assert!(AssetDatabase::load(&project).assets.is_empty());
     }
 }

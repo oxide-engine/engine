@@ -7,7 +7,7 @@
 //! - Progetto (file `.oxideprj`): qualità della compressione, lato massimo delle
 //!   texture, budget delle luci.
 //!
-//! Le impostazioni dell'asset vanno nel suo `.oxmeta`; ogni modifica fa
+//! Le impostazioni dell'asset vanno nel registro degli asset (`Content/.oxassets`); ogni modifica fa
 //! partire un reimport, e Reimport rifà i processati anche se la cache è valida.
 
 use super::{PanelKind, bounds_tracker, panel_presentation};
@@ -75,7 +75,7 @@ pub(crate) fn info(label: SharedString, value: String) -> impl IntoElement {
     )
 }
 
-/// Cambia l'`.oxmeta` dell'asset e reimporta; un errore finisce nell'Output Log.
+/// Cambia le impostazioni dell'asset nel registro e reimporta; un errore finisce nell'Output Log.
 fn change_meta(path: String, change: impl FnOnce(&mut AssetMeta) + 'static, cx: &mut App) {
     let state = ProjectState::global(cx);
     let result = state.update(cx, |state, cx| state.update_settings(&path, change, cx));

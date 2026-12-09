@@ -37,6 +37,7 @@ const ICONS: &[(&str, &[u8])] = &[
     ("render-settings", include_bytes!("../assets/icons/render-settings.svg")),
     ("sky", include_bytes!("../assets/icons/sky.svg")),
     ("references", include_bytes!("../assets/icons/references.svg")),
+    ("find-in-project", include_bytes!("../assets/icons/find-in-project.svg")),
     ("live", include_bytes!("../assets/icons/live.svg")),
     // Live outputs (icons-outputs.ps1).
     ("outputs", include_bytes!("../assets/icons/outputs.svg")),

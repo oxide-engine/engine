@@ -17,6 +17,7 @@ pub mod audio_mixer;
 pub mod console_variables;
 pub mod content_browser;
 pub mod details;
+pub mod find_in_project;
 pub mod import_settings;
 pub mod landscape;
 pub mod lights;
@@ -36,6 +37,7 @@ pub use audio_mixer::AudioMixerPanel;
 pub use console_variables::ConsoleVariablesPanel;
 pub use content_browser::ContentBrowserPanel;
 pub use details::DetailsPanel;
+pub use find_in_project::FindInProjectPanel;
 pub use import_settings::ImportSettingsPanel;
 pub use landscape::LandscapePanel;
 pub use lights::LightsPanel;
@@ -68,10 +70,11 @@ pub enum PanelKind {
     ReferenceViewer,
     Live,
     Outputs,
+    FindInProject,
 }
 
 impl PanelKind {
-    pub const ALL: [PanelKind; 17] = [
+    pub const ALL: [PanelKind; 18] = [
         Self::Viewport,
         Self::Outliner,
         Self::Details,
@@ -89,6 +92,7 @@ impl PanelKind {
         Self::ReferenceViewer,
         Self::Live,
         Self::Outputs,
+        Self::FindInProject,
     ];
 
     /// Nome nel layout salvato. Una volta scelto non si cambia.
@@ -111,6 +115,7 @@ impl PanelKind {
             Self::ReferenceViewer => "oxide.reference_viewer",
             Self::Live => "oxide.live",
             Self::Outputs => "oxide.outputs",
+            Self::FindInProject => "oxide.find_in_project",
         }
     }
 
@@ -133,6 +138,7 @@ impl PanelKind {
             Self::ReferenceViewer => "Reference Viewer",
             Self::Live => "Live",
             Self::Outputs => "Outputs",
+            Self::FindInProject => "Find in Project",
         }
     }
 
@@ -156,6 +162,7 @@ impl PanelKind {
             Self::ReferenceViewer => "references",
             Self::Live => "live",
             Self::Outputs => "outputs",
+            Self::FindInProject => "find-in-project",
         }
     }
 
@@ -183,6 +190,7 @@ pub struct Panels {
     pub reference_viewer: Entity<ReferenceViewerPanel>,
     pub live: Entity<LivePanel>,
     pub outputs: Entity<OutputsPanel>,
+    pub find_in_project: Entity<FindInProjectPanel>,
 }
 
 impl Global for Panels {}
@@ -207,6 +215,7 @@ impl Panels {
             reference_viewer: cx.new(ReferenceViewerPanel::new),
             live: cx.new(LivePanel::new),
             outputs: cx.new(OutputsPanel::new),
+            find_in_project: cx.new(FindInProjectPanel::new),
         };
         cx.set_global(panels);
         cx.set_global(PanelBounds::default());
@@ -239,6 +248,7 @@ impl Panels {
             PanelKind::ReferenceViewer => panel_handle(panels.reference_viewer.clone()),
             PanelKind::Live => panel_handle(panels.live.clone()),
             PanelKind::Outputs => panel_handle(panels.outputs.clone()),
+            PanelKind::FindInProject => panel_handle(panels.find_in_project.clone()),
         }
     }
 
@@ -262,6 +272,7 @@ impl Panels {
             PanelKind::ReferenceViewer => panels.reference_viewer.entity_id(),
             PanelKind::Live => panels.live.entity_id(),
             PanelKind::Outputs => panels.outputs.entity_id(),
+            PanelKind::FindInProject => panels.find_in_project.entity_id(),
         };
         PanelId::from(entity_id)
     }
@@ -340,6 +351,10 @@ impl Panels {
             }
             PanelKind::Outputs => {
                 let panel = panels.outputs.clone();
+                area.remove_panel(panel, window, cx)
+            }
+            PanelKind::FindInProject => {
+                let panel = panels.find_in_project.clone();
                 area.remove_panel(panel, window, cx)
             }
         }
