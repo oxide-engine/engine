@@ -1,13 +1,15 @@
 # Live: visual, musica e palco
 
-Stato: **fasi 1–3 fatte** (2026-12-08). Fase 1 (vedi
+Stato: **fasi 1–6 fatte** (2026-12-08/09). Fase 1 (vedi
 [Decisioni della fase 1](#decisioni-della-fase-1)): analisi audio, clock,
 musica del gioco, `level.open`, MIDI/OSC con MIDI learn, patch Tarsia
 eseguite, pannello Live e valori dal vivo nei Details. Fase 2: grafo delle
 patch come vista del testo, patch per livello, destinazioni `Bus` e materiali
 per GUID. Fase 3: palco virtuale (fixture DMX con Art-Net/sACN, proiettori,
-schermi, laser simulati con sicurezza). Demo in `games/live_demo`. Il resto
-(uscite, line-in, particelle a moduli) è design.
+schermi, laser simulati con sicurezza). Fase 4: uscite, warp e blend, Spout,
+modalità spettacolo, registrazione. Fase 5: line-in e MIDI clock. Fase 6:
+particelle a moduli e Gaussian splatting. Demo in `games/live_demo`. Resta la
+fase 7 (hardware vero).
 
 ## Che cos'è
 
@@ -323,7 +325,9 @@ lasciare la porta aperta:
 5. **Ingressi in più**: line-in, MIDI clock (Ableton Link dopo la licenza).
    Fatta il 2026-12-08: line-in e microfono sul bus "Line In", MIDI clock
    in ingresso completo e in uscita, vedi "Phase 5 decisions".
-6. **Particelle a moduli** e **Gaussian splatting**, in fila col rendering.
+6. **Particelle a moduli** e **Gaussian splatting**. Fatta il 2026-12-09, vedi
+   "Phase 6 decisions: modular particles" e "Phase 6 decisions: Gaussian
+   splatting".
 7. **Hardware vero**: DAC laser con la sicurezza completa, NDI, quando c'è
    chi li prova.
 
