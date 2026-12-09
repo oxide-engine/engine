@@ -21,6 +21,7 @@ pub mod import_settings;
 pub mod landscape;
 pub mod lights;
 pub mod live;
+pub mod outputs;
 mod log_map;
 pub mod outliner;
 pub mod output_log;
@@ -39,6 +40,7 @@ pub use import_settings::ImportSettingsPanel;
 pub use landscape::LandscapePanel;
 pub use lights::LightsPanel;
 pub use live::LivePanel;
+pub use outputs::OutputsPanel;
 pub use particles::ParticlesPanel;
 pub use profiler::ProfilerPanel;
 pub use reference_viewer::ReferenceViewerPanel;
@@ -65,10 +67,11 @@ pub enum PanelKind {
     ConsoleVariables,
     ReferenceViewer,
     Live,
+    Outputs,
 }
 
 impl PanelKind {
-    pub const ALL: [PanelKind; 16] = [
+    pub const ALL: [PanelKind; 17] = [
         Self::Viewport,
         Self::Outliner,
         Self::Details,
@@ -85,6 +88,7 @@ impl PanelKind {
         Self::ConsoleVariables,
         Self::ReferenceViewer,
         Self::Live,
+        Self::Outputs,
     ];
 
     /// Nome nel layout salvato. Una volta scelto non si cambia.
@@ -106,6 +110,7 @@ impl PanelKind {
             Self::ConsoleVariables => "oxide.console_variables",
             Self::ReferenceViewer => "oxide.reference_viewer",
             Self::Live => "oxide.live",
+            Self::Outputs => "oxide.outputs",
         }
     }
 
@@ -127,6 +132,7 @@ impl PanelKind {
             Self::ConsoleVariables => "Console Variables",
             Self::ReferenceViewer => "Reference Viewer",
             Self::Live => "Live",
+            Self::Outputs => "Outputs",
         }
     }
 
@@ -149,6 +155,7 @@ impl PanelKind {
             Self::ConsoleVariables => "console-variables",
             Self::ReferenceViewer => "references",
             Self::Live => "live",
+            Self::Outputs => "outputs",
         }
     }
 
@@ -175,6 +182,7 @@ pub struct Panels {
     pub console_variables: Entity<ConsoleVariablesPanel>,
     pub reference_viewer: Entity<ReferenceViewerPanel>,
     pub live: Entity<LivePanel>,
+    pub outputs: Entity<OutputsPanel>,
 }
 
 impl Global for Panels {}
@@ -198,6 +206,7 @@ impl Panels {
             console_variables: cx.new(ConsoleVariablesPanel::new),
             reference_viewer: cx.new(ReferenceViewerPanel::new),
             live: cx.new(LivePanel::new),
+            outputs: cx.new(OutputsPanel::new),
         };
         cx.set_global(panels);
         cx.set_global(PanelBounds::default());
@@ -229,6 +238,7 @@ impl Panels {
             PanelKind::ConsoleVariables => panel_handle(panels.console_variables.clone()),
             PanelKind::ReferenceViewer => panel_handle(panels.reference_viewer.clone()),
             PanelKind::Live => panel_handle(panels.live.clone()),
+            PanelKind::Outputs => panel_handle(panels.outputs.clone()),
         }
     }
 
@@ -251,6 +261,7 @@ impl Panels {
             PanelKind::ConsoleVariables => panels.console_variables.entity_id(),
             PanelKind::ReferenceViewer => panels.reference_viewer.entity_id(),
             PanelKind::Live => panels.live.entity_id(),
+            PanelKind::Outputs => panels.outputs.entity_id(),
         };
         PanelId::from(entity_id)
     }
@@ -325,6 +336,10 @@ impl Panels {
             }
             PanelKind::Live => {
                 let panel = panels.live.clone();
+                area.remove_panel(panel, window, cx)
+            }
+            PanelKind::Outputs => {
+                let panel = panels.outputs.clone();
                 area.remove_panel(panel, window, cx)
             }
         }
