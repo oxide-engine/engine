@@ -233,10 +233,22 @@ pub mod methods {
     /// `{}`: levels, bands, spectrum, onsets of every bus and the estimated tempo.
     pub const LIVE_ANALYSIS: &str = "live.analysis";
     /// `{ "bpm"?, "beats_per_bar"?, "playing"?, "beats"?, "source"?: "internal" |
-    /// "music" | "analysis" | "midi_clock", "follow_analysis"? }`: reads or sets the clock.
+    /// "music" | "analysis" | "midi_clock", "follow_analysis"?, "tempo_bus"? }`:
+    /// reads or sets the clock (`tempo_bus`: the bus whose hits give the
+    /// estimated tempo, empty = automatic).
     pub const LIVE_CLOCK: &str = "live.clock";
     /// `{}`: one tap of tap tempo.
     pub const LIVE_CLOCK_TAP: &str = "live.clock.tap";
+    /// `{ "refresh"?: bool }`: the line-in or microphone input
+    /// (`oxide_protocol::live::LineInState`): input devices, the one in use,
+    /// status, gain, monitor, input peak. Its levels, bands and hits are the
+    /// bus "Line In" of `live.analysis`.
+    pub const LIVE_LINE_IN: &str = "live.line_in";
+    /// `{ "enabled"?: bool, "device"?: name ("" = system default),
+    /// "gain_db"?: -20..40, "monitor"?: bool, "save"?: true }`: sets the
+    /// line-in (console variables `a.line_in.*`, saved on this machine unless
+    /// `save` is false) and answers with the new state.
+    pub const LIVE_LINE_IN_SET: &str = "live.line_in.set";
     /// `{}`: MIDI ports, OSC port, last messages, named controls, MIDI learn.
     pub const LIVE_CONTROLLERS: &str = "live.controllers";
     /// `{ "ports"?: [name], "all"?: bool }`: opens MIDI inputs (none: closes them).
@@ -731,8 +743,10 @@ pub mod methods {
         (QUIT, "{}"),
         (LIVE_STATE, "{}"),
         (LIVE_ANALYSIS, "{}"),
-        (LIVE_CLOCK, r#"{ "bpm"?, "beats_per_bar"?, "playing"?: bool, "beats"?, "source"?: "internal" | "music" | "analysis" | "midi_clock", "follow_analysis"?: bool }"#),
+        (LIVE_CLOCK, r#"{ "bpm"?, "beats_per_bar"?, "playing"?: bool, "beats"?, "source"?: "internal" | "music" | "analysis" | "midi_clock", "follow_analysis"?: bool, "tempo_bus"?: bus | "" }"#),
         (LIVE_CLOCK_TAP, "{}"),
+        (LIVE_LINE_IN, r#"{ "refresh"?: bool }"#),
+        (LIVE_LINE_IN_SET, r#"{ "enabled"?: bool, "device"?: name | "", "gain_db"?: -20..40, "monitor"?: bool, "save"?: bool }"#),
         (LIVE_CONTROLLERS, "{}"),
         (LIVE_MIDI_CONNECT, r#"{ "ports"?: [<name or part of it>], "all"?: bool }"#),
         (LIVE_OSC_LISTEN, r#"{ "port": n }"#),

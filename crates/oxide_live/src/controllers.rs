@@ -82,19 +82,31 @@ pub enum RawMessage {
     Osc { address: String, args: Vec<f32> },
 }
 
-/// Filled by the input threads, emptied once a frame.
+/// Filled by the input threads, emptied once a frame. Every message keeps
+/// the instant it arrived: MIDI clock needs the time of each pulse, not the
+/// time of the frame that read it.
 #[derive(Resource, Clone, Default)]
-pub struct Inbox(pub Arc<Mutex<Vec<RawMessage>>>);
+pub struct Inbox(pub Arc<Mutex<Vec<(RawMessage, Instant)>>>);
 
 impl Inbox {
     pub fn push(&self, message: RawMessage) {
+        self.push_at(message, Instant::now());
+    }
+
+    pub fn push_at(&self, message: RawMessage, at: Instant) {
         if let Ok(mut queue) = self.0.lock() {
             // A flood of messages while the game is stuck must not eat memory.
             if queue.len() < 8192 {
-                queue.push(message);
+                queue.push((message, at));
             }
         }
     }
+}
+
+/// The game time (seconds of `Time<Real>`) of an instant, given the frame's
+/// time `now` and its instant `frame`.
+pub fn game_time(now: f64, frame: Instant, at: Instant) -> f64 {
+    if at <= frame { now - frame.duration_since(at).as_secs_f64() } else { now + at.duration_since(frame).as_secs_f64() }
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -115,6 +127,8 @@ pub struct Controllers {
     pub recent: VecDeque<ControllerMessage>,
     pub midi_ports: Vec<String>,
     pub midi_connected: Vec<String>,
+    /// MIDI output ports (MIDI clock out), listed with the inputs.
+    pub midi_outputs: Vec<String>,
     pub osc_port: Option<u16>,
     pub error: Option<String>,
     /// Where the mappings are saved (the project's Content), if anywhere.
@@ -213,8 +227,28 @@ impl Controllers {
                             clock.midi_stop();
                         }
                     }
+                    0xF2 => {
+                        let position = u16::from(bytes.get(1).copied().unwrap_or(0) & 0x7F) | (u16::from(bytes.get(2).copied().unwrap_or(0) & 0x7F) << 7);
+                        if let Some(clock) = clock {
+                            clock.midi_song_position(position);
+                        }
+                        self.remember(ControllerMessage { kind: "midi".into(), source: format!("song position {position}"), value: 0.0, time: now });
+                        return;
+                    }
                     0xFE | 0xFF => return,
                     _ => {}
+                }
+                if let Some(name) = match status {
+                    0xFA => Some("start"),
+                    0xFB => Some("continue"),
+                    0xFC => Some("stop"),
+                    _ => None,
+                } {
+                    self.remember(ControllerMessage { kind: "midi".into(), source: name.into(), value: 0.0, time: now });
+                    return;
+                }
+                if status >= 0xF0 {
+                    return;
                 }
                 let channel = (status & 0x0F) + 1;
                 let data = |i: usize| bytes.get(i).copied().unwrap_or(0);
@@ -289,6 +323,8 @@ impl Controllers {
                 .collect(),
             learning: self.learning.clone(),
             error: self.error.clone(),
+            midi_outputs: self.midi_outputs.clone(),
+            ..Default::default()
         }
     }
 
@@ -375,7 +411,7 @@ impl InputPorts {
             input.ignore(midir::Ignore::ActiveSense);
             let Some(port) = input.ports().into_iter().find(|port| input.port_name(port).is_ok_and(|n| n == name)) else { continue };
             let sink = inbox.clone();
-            match input.connect(&port, "oxide-live", move |_, bytes, _| sink.push(RawMessage::Midi(bytes.to_vec())), ()) {
+            match input.connect(&port, "oxide-live", move |_, bytes, _| sink.push_at(RawMessage::Midi(bytes.to_vec()), Instant::now()), ()) {
                 Ok(connection) => connections.push((name.clone(), MidiConnection(connection))),
                 Err(err) => errors.push(format!("{name}: {err}")),
             }
@@ -456,9 +492,10 @@ pub fn pump_controllers(
 ) {
     let messages = inbox.0.lock().map(|mut queue| std::mem::take(&mut *queue)).unwrap_or_default();
     let now = time.elapsed_secs_f64();
+    let frame = time.last_update().unwrap_or_else(Instant::now);
     let mut clock = clock;
-    for message in &messages {
-        controllers.receive(message, now, clock.as_deref_mut());
+    for (message, at) in &messages {
+        controllers.receive(message, game_time(now, frame, *at), clock.as_deref_mut());
     }
     // Mappings reach the disk at most twice a second.
     if controllers.mappings_dirty && last_save.is_none_or(|last| last.elapsed() > Duration::from_millis(500)) {
@@ -491,9 +528,11 @@ pub fn open_inputs(world: &mut World) {
     }
     let connected = inputs.connected_midi();
     world.insert_resource(inputs);
+    let outputs = crate::clock_out::midi_output_names().unwrap_or_default();
     let mut controllers = world.resource_mut::<Controllers>();
     controllers.load_mappings();
     controllers.midi_ports = ports;
+    controllers.midi_outputs = outputs;
     controllers.midi_connected = connected;
     controllers.osc_port = osc;
     if !errors.is_empty() {
@@ -550,12 +589,36 @@ mod tests {
         let mut clock = MusicClock::default();
         controllers.receive(&RawMessage::Midi(vec![0xFA]), 0.0, Some(&mut clock));
         assert_eq!(clock.source, oxide_protocol::live::ClockSource::MidiClock);
-        for i in 0..24 {
+        // The first pulse after Start is the first beat.
+        for i in 0..25 {
             controllers.receive(&RawMessage::Midi(vec![0xF8]), 0.02 * f64::from(i + 1), Some(&mut clock));
         }
-        clock.advance(0.0, 0.48, None, None);
-        assert!((clock.beats() - 1.0).abs() < 1e-6);
+        clock.advance(0.0, 0.5, None, None);
+        assert!((clock.beats() - 1.0).abs() < 1e-6, "{}", clock.beats());
         assert!((clock.bpm - 125.0).abs() < 0.5, "{}", clock.bpm);
+        // Stop, Song Position (bar 2 = 16 sixteenths), Continue.
+        controllers.receive(&RawMessage::Midi(vec![0xFC]), 0.6, Some(&mut clock));
+        assert!(!clock.playing);
+        controllers.receive(&RawMessage::Midi(vec![0xF2, 16, 0]), 0.61, Some(&mut clock));
+        assert!((clock.beats() - 4.0).abs() < 1e-9, "{}", clock.beats());
+        controllers.receive(&RawMessage::Midi(vec![0xFB]), 0.62, Some(&mut clock));
+        assert!(clock.playing);
+        let labels: Vec<&str> = controllers.recent.iter().map(|m| m.source.as_str()).collect();
+        assert_eq!(labels, ["continue", "song position 16", "stop", "start"]);
+    }
+
+    #[test]
+    fn messages_keep_their_arrival_time() {
+        let frame = Instant::now();
+        let before = frame - Duration::from_millis(10);
+        assert!((game_time(5.0, frame, before) - 4.99).abs() < 1e-6);
+        assert!((game_time(5.0, frame, frame + Duration::from_millis(3)) - 5.003).abs() < 1e-6);
+        // Pulses that arrive during one frame keep their spacing.
+        let inbox = Inbox::default();
+        inbox.push_at(RawMessage::Midi(vec![0xF8]), before);
+        inbox.push_at(RawMessage::Midi(vec![0xF8]), frame);
+        let times: Vec<f64> = inbox.0.lock().unwrap().iter().map(|(_, at)| game_time(1.0, frame, *at)).collect();
+        assert!((times[1] - times[0] - 0.01).abs() < 1e-6);
     }
 
     #[test]
@@ -572,7 +635,7 @@ mod tests {
         for _ in 0..50 {
             sender.send_to(&bytes, ("127.0.0.1", port)).unwrap();
             std::thread::sleep(Duration::from_millis(20));
-            if inbox.0.lock().unwrap().iter().any(|m| matches!(m, RawMessage::Osc { address, .. } if address == "/live/knob")) {
+            if inbox.0.lock().unwrap().iter().any(|(m, _)| matches!(m, RawMessage::Osc { address, .. } if address == "/live/knob")) {
                 received = true;
                 break;
             }

@@ -321,6 +321,8 @@ lasciare la porta aperta:
 4. **Uscite**: più finestre, warp e blend, Spout, modalità spettacolo,
    registrazione. Fatta il 2026-12-08, vedi "Phase 4 decisions".
 5. **Ingressi in più**: line-in, MIDI clock (Ableton Link dopo la licenza).
+   Fatta il 2026-12-08: line-in e microfono sul bus "Line In", MIDI clock
+   in ingresso completo e in uscita, vedi "Phase 5 decisions".
 6. **Particelle a moduli** e **Gaussian splatting**, in fila col rendering.
 7. **Hardware vero**: DAC laser con la sicurezza completa, NDI, quando c'è
    chi li prova.
@@ -1015,6 +1017,155 @@ Messages in `oxide_protocol::outputs`; editor control methods
   the camera it follows.
 - The handles are drawn on the output window: on a monitor nobody can see
   (a projector behind the audience), use the numbers in the panel.
+
+## Phase 5 decisions
+
+Phase 5, more inputs, was implemented on 2026-12-08 (branch
+`claude/live-phase5-10a6ea`) while the user was away; anything here can be
+revisited. Line-in in `oxide_audio::line_in` (games can use a microphone
+too), MIDI clock in `oxide_audio::clock` and `oxide_live::controllers`,
+MIDI clock out in `oxide_live::clock_out`.
+
+### Line-in and microphone
+
+- **cpal from kira**: the capture uses `kira::backend::cpal::cpal`, the
+  same crate and version (0.18) kira plays through; no new dependency.
+- **A bus of its own, "Line In"**: not part of the `.oxmixer` (an input is
+  a property of the machine, not of the game's mix), created under Master
+  while the input is on, removed when it is off. It has the analysis tap
+  before its fader like every bus, so levels, bands, spectrum, onsets and
+  the tempo estimate work unchanged: `audio.bus("Line In")` in a patch, the
+  "Line In" row in the Live panel, `live.analysis`. No new Tarsia syntax:
+  the bus name is the interface (the schema documents it).
+- **Monitoring is the fader**: silent unless `a.line_in.monitor` is on, so a
+  microphone near the speakers cannot howl by default. A loopback input is
+  never monitored (it would play the output into itself), whatever the
+  setting says.
+- **Gain before the analysis**, −20..+40 dB: the analysis is normalised
+  from −54..−6 dBFS, and a microphone at a few metres sits far below a mix.
+- **Threads**: a supervisor thread owns the cpal stream; the cpal callback
+  writes stereo frames into a lock-free ring (16384 frames, ~340 ms); a kira
+  `Sound` on the Line In bus reads it at the mixer's rate. The audio threads
+  take no locks and allocate nothing. The game frame never calls cpal.
+- **Resampling**: linear interpolation, reading about 25 ms behind the
+  newest input frame; the reader speeds up or slows down by at most 1 % to
+  absorb the drift between two sound cards. After an underrun it stays
+  silent until the input is 25 ms ahead again (it never loops the last
+  frames), and it never plays frames of the device open before. Good enough for analysis and
+  monitoring; it is not a recording path.
+- **Devices** by name or part of it (`a.line_in.device`), the system
+  default when empty (a default stream follows Windows when the default
+  changes). Output devices are listed as `Loopback: <name>`: WASAPI
+  loopback captures what that output plays (music from another program).
+  A name that matches no input is looked for among the loopbacks
+  (`device=Loopback`, `device=Speakers`); whether the device is a loopback,
+  for the monitor, is decided by the device actually open. The default is
+  opened as the device it is now (cpal's "follow the default" stream failed
+  for good after a few device changes); the supervisor opens again when
+  Windows changes the default.
+- **Failure**: a missing device, a stream error, an unplugged device or a
+  microphone that delivers nothing for 1.5 s turn into a status and a
+  message in words (`NoDevice`, `Error`; "Snowball" is not connected, the
+  microphone privacy setting of Windows, busy device), and the thread tries
+  again every 2 s: a device that comes back is opened again by itself; a
+  device chosen while waiting is opened at once. The game never stops. A
+  buffer underrun or overrun (a glitch) is not a failure, and a loopback
+  that sends nothing is just a silent computer (WASAPI sends no blocks
+  while nothing plays). Devices with more than two channels give their
+  first two.
+- **Tempo from the line-in**: the estimated tempo listens to the Music bus
+  while it has signal, then to the Line In, then to Master. `live.clock
+  tempo_bus="Line In"` (the Live panel checkbox "Tempo from the line-in")
+  forces a bus; empty goes back to automatic.
+
+### Settings
+
+- Console variables `a.line_in.enabled`, `a.line_in.device`,
+  `a.line_in.gain_db`, `a.line_in.monitor`, registered by `oxide_audio`.
+  The editor saves them on this machine (`Saved/cvars.toml`, out of git):
+  device names mean nothing on another computer. A project can turn the
+  input on for everyone in its `[cvars]` (live_demo does); the machine's
+  choice wins.
+- The input thread starts only when the input is turned on or its state is
+  asked for (device list); a game that never uses it opens nothing.
+- Control API: `live.line_in` (state: devices, device in use, status,
+  message, rate, channels, input peak after the gain, clipping) and
+  `live.line_in.set enabled= device= gain_db= monitor= save=` (cvars, saved
+  unless `save=false`). Levels and bands are the "Line In" bus of
+  `live.analysis`. Game BRP: `oxide.audio.line_in`.
+- Live panel, section **Line In** (icon `line-in`), after the stage and
+  before the audio list: on/off, status, input peak with a clip light,
+  gain in 3 dB steps, monitor, tempo from the line-in, device buttons.
+
+### MIDI clock in
+
+- Verified through the code paths and unit tests only: this computer has
+  no virtual MIDI port the engine can open (midir uses WinMM; the Windows
+  MIDI Services loopback endpoints are not listed there and loopMIDI is not
+  installed). The unit tests feed timed Start, pulses, Stop, Song Position
+  and Continue through the same receive path the MIDI thread uses.
+- Every MIDI message keeps the instant it arrived (`Inbox::push_at`), and
+  the clock sees pulses at their own time, not at the frame that read them:
+  before, all the pulses of a frame had the same time and the tempo
+  measured the frame rate.
+- **Start** goes to the first beat and makes MIDI clock the source; the
+  first pulse after Start (or Continue) is the position itself, as the MIDI
+  specification says. **Stop** keeps the position (the clock stops,
+  pulses keep giving the tempo). **Continue** goes on from the song
+  position. **Song Position Pointer** (sixteenths) moves the position.
+  Pulses received while stopped measure the tempo but do not move.
+- The Live panel shows the tempo of the incoming clock ("MIDI clock in: 120
+  BPM"), and Start, Stop, Continue and Song Position in the last messages.
+
+### MIDI clock out
+
+- Decided to add it: a show often has a drum machine, a DAW or a lighting
+  desk that must follow the visuals' clock. `live.midi_clock_out` names a
+  MIDI output port (or part of it); empty is off. The Live panel lists the
+  outputs next to "Clock out". Saved per machine like the line-in.
+- A thread of its own opens the port and sends 24 pulses per beat from a
+  snapshot of the clock the game writes every frame (tempo, position, the
+  instant of the frame), so the pulses do not depend on the frame rate.
+  Start when the clock starts from the first beat; otherwise Song Position
+  and Continue on the next sixteenth, so the receivers' bars line up; Stop
+  when the clock stops; a jump of the position (`MusicClock::jumps`) is
+  Stop, Song Position, Continue. Tap tempo and the phase corrections of the
+  analysis are not jumps.
+- Pulses are sent only while the clock plays (some receivers start on any
+  pulse).
+- **Nothing is sent while the clock follows MIDI clock in**: the engine is
+  the master or a follower, never both, and a port wired back to its own
+  input would otherwise restart itself forever.
+- A missing port or a send error is shown in the Live panel and the port
+  is tried again every 3 s.
+- Verified live that the port opens and the pulses go out without error
+  (to the Microsoft GS Wavetable Synth, which ignores them); the bytes and
+  their timing are verified by unit tests.
+- Ableton Link stays out until the engine has a licence.
+
+### Tested live
+
+On 2026-12-08, in an editor started normally (splash, Project Browser,
+live_demo), on a computer with a Blue Snowball microphone, a DualSense
+headset and a Realtek output: the device list (two inputs, two loopbacks),
+the default input opening by itself, the Snowball chosen by part of its
+name, the meter and the Line In analysis moving with the room (+30 dB of
+gain), a loopback of the output the music played on (levels, bands, and
+the tempo found on the Line In: 120 BPM), a wrong device name ("not
+connected", then another device chosen at once), the `Voice` patch of
+live_demo answering the microphone in Play once the music stopped.
+
+### Known limits
+
+- The tempo estimate on a loopback wanders more than on the Music bus (the
+  same track read 120 BPM, then 86 BPM at 12 % a minute later): the
+  estimator is the phase 1 one, tuned on clean buses.
+- The line-in is analysed at the mixer's rate after resampling; with the
+  silent backend (no output device, 8 kHz) the high band has no content.
+- One line-in per game. More inputs (several microphones, a multichannel
+  card) would be more buses; not needed yet.
+- The clock out follows the game's frame snapshots: a hitch longer than two
+  beats skips pulses instead of sending a burst.
 
 ## Da decidere
 
