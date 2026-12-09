@@ -5,7 +5,7 @@
 //! quanto il pannello dell'editor e gli arriva in memoria condivisa. Senza
 //! richieste per qualche secondo lo studio si smonta.
 
-use super::{EffectClock, EffectCounter, EffectDef, EffectPicture, ParticleEffect, RestartEffect};
+use super::{EffectClock, EffectCounter, EffectDef, EffectPictures, ParticleEffect, RestartEffect};
 use crate::material_graph::preview::PreviewCamera;
 use crate::settings::RenderInternal;
 use bevy::asset::RenderAssetUsages;
@@ -45,8 +45,9 @@ const FLOOR_SIZE: f32 = 60.0;
 #[derive(Clone, PartialEq, Debug)]
 pub struct PreviewView {
     pub definition: EffectDef,
-    /// Il file della texture: appena scelta non è ancora stata importata.
-    pub texture: Option<PathBuf>,
+    /// The files of the textures, by Content path: one just chosen is not
+    /// imported yet.
+    pub pictures: Vec<(String, PathBuf)>,
     pub size: UVec2,
     pub yaw: f32,
     pub pitch: f32,
@@ -95,7 +96,7 @@ struct Studio {
     reader: Entity,
     counter: Entity,
     image: Handle<Image>,
-    texture: Option<PathBuf>,
+    pictures: Vec<(String, PathBuf)>,
     size: UVec2,
     restart: u32,
 }
@@ -201,6 +202,10 @@ fn drive(
     for preview in previews.previews.values_mut() {
         let view = preview.view.clone();
         let layer = RenderLayers::layer(preview.layer);
+        // Loading a level clears the world: the studio is made again.
+        if preview.studio.as_ref().is_some_and(|studio| cameras.get(studio.camera).is_err()) {
+            graveyard.extend(preview.studio.take().map(|studio| studio.root));
+        }
         if preview.studio.is_none() {
             let root = commands.spawn((Name::new("Effect Preview"), RenderInternal, Transform::default(), Visibility::default())).id();
             let count = buffers.add(ShaderBuffer::new(vec![0u32], RenderAssetUsages::default()));
@@ -248,14 +253,14 @@ fn drive(
                 ))
                 .id();
             let reader = commands.spawn((Name::new("Effect Preview Readback"), RenderInternal, ChildOf(root))).id();
-            preview.studio = Some(Studio { root, effect, camera, floor, reader, counter, image, texture: None, size: view.size, restart: view.restart });
+            preview.studio = Some(Studio { root, effect, camera, floor, reader, counter, image, pictures: Vec::new(), size: view.size, restart: view.restart });
             share(preview, &mut previews.blocks);
         }
         let Some(studio) = &mut preview.studio else { continue };
         if studio.size != view.size {
             studio.size = view.size;
             studio.image = images.add(target_image(view.size));
-            commands.entity(studio.camera).insert(RenderTarget::Image(studio.image.clone().into()));
+            commands.entity(studio.camera).try_insert(RenderTarget::Image(studio.image.clone().into()));
             // Le letture in volo sono della dimensione di prima.
             graveyard.push(studio.reader);
             studio.reader = commands.spawn((Name::new("Effect Preview Readback"), RenderInternal, ChildOf(studio.root))).id();
@@ -264,12 +269,14 @@ fn drive(
         let Some(studio) = &mut preview.studio else { continue };
 
         // ----- l'effetto
-        if studio.texture != view.texture {
-            studio.texture = view.texture.clone();
-            match view.texture.as_deref().and_then(read_picture) {
-                Some(picture) => commands.entity(studio.effect).insert(EffectPicture(images.add(picture))),
-                None => commands.entity(studio.effect).remove::<EffectPicture>(),
-            };
+        if studio.pictures != view.pictures {
+            studio.pictures = view.pictures.clone();
+            let pictures = view
+                .pictures
+                .iter()
+                .filter_map(|(path, file)| Some((path.clone(), images.add(read_picture(file)?))))
+                .collect();
+            commands.entity(studio.effect).try_insert(EffectPictures(pictures));
         }
         let dt = if view.paused { 0.0 } else { time.delta_secs().min(0.1) * view.speed };
         preview.time += dt;
@@ -278,7 +285,7 @@ fn drive(
             studio.restart = view.restart;
             preview.time = 0.0;
             preview.settle = SETTLE_FRAMES;
-            commands.entity(studio.effect).insert(RestartEffect);
+            commands.entity(studio.effect).try_insert(RestartEffect);
         }
         if let Ok((mut effect, mut clock)) = effects.get_mut(studio.effect) {
             if effect.definition != view.definition {
@@ -306,9 +313,9 @@ fn drive(
         let read = drawing && now - preview.last_read >= 0.9 / MAX_FPS;
         if read {
             preview.last_read = now;
-            commands.entity(studio.reader).insert(Readback::texture(studio.image.clone()));
+            commands.entity(studio.reader).try_insert(Readback::texture(studio.image.clone()));
         } else {
-            commands.entity(studio.reader).remove::<Readback>();
+            commands.entity(studio.reader).try_remove::<Readback>();
         }
     }
 }
@@ -324,9 +331,10 @@ fn share(preview: &mut Preview, blocks: &mut u32) {
     }
 }
 
-/// Quanto dura un effetto che finisce da solo: una raffica sola.
+/// How long an effect that ends by itself lasts: bursts that fire once only.
 pub fn one_shot_length(def: &EffectDef) -> Option<f32> {
-    (def.spawn_rate <= 0.0 && (def.burst_interval <= 0.0 || def.burst_count == 0)).then(|| def.lifetime.max_element().max(0.0))
+    let once = def.spawn_rate() <= 0.0 && def.bursts().iter().all(|(count, interval)| *interval <= 0.0 || *count == 0);
+    once.then(|| def.lifetime().into_iter().fold(0.0, f32::max))
 }
 
 fn receive(event: On<ReadbackComplete>, mut previews: ResMut<EffectPreviews>) {
@@ -447,7 +455,7 @@ mod tests {
             speed: f32::NAN,
             looping: true,
             floor: true,
-            texture: None,
+            pictures: Vec::new(),
             restart: 0,
         }
     }
@@ -469,11 +477,13 @@ mod tests {
 
     #[test]
     fn only_a_single_burst_ends() {
+        use crate::material_graph::core::Value;
         let mut def = EffectDef::default();
         assert_eq!(one_shot_length(&def), None);
-        (def.spawn_rate, def.burst_count) = (0.0, 10);
+        assert!(def.set("spawn_rate", &Value::Float(0.0)));
+        def.add_module("spawn_burst", None);
         assert_eq!(one_shot_length(&def), Some(2.0));
-        def.burst_interval = 1.0;
+        assert!(def.set("spawn_burst.interval", &Value::Float(1.0)));
         assert_eq!(one_shot_length(&def), None);
     }
 

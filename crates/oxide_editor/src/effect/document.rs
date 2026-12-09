@@ -3,7 +3,7 @@
 //! bozza del documento, come per gli altri asset di testo.
 
 use crate::panels::asset_document;
-use oxide_render::effect_model::EffectModel;
+use oxide_render::effect_model::EffectDef;
 use oxide_render::material_graph::core::Value;
 use std::path::{Path, PathBuf};
 
@@ -11,7 +11,7 @@ const MAX_UNDO: usize = 200;
 
 #[derive(Clone, Debug, PartialEq)]
 struct Snapshot {
-    model: EffectModel,
+    model: EffectDef,
     text: String,
 }
 
@@ -42,20 +42,20 @@ impl Document {
     }
 
     pub fn from_text(path: &str, file: PathBuf, text: String) -> Self {
-        let (model, error) = match EffectModel::from_ron(&text) {
+        let (model, error) = match EffectDef::from_ron(&text) {
             Ok(model) => (model, None),
-            Err(error) => (EffectModel::default(), Some(error.to_string())),
+            Err(error) => (EffectDef::default(), Some(error.to_string())),
         };
         let now = Snapshot { model, text };
         Self { path: path.to_owned(), file, saved: now.clone(), now, error, undo: Vec::new(), redo: Vec::new(), drafted: false }
     }
 
-    pub fn model(&self) -> &EffectModel {
+    pub fn model(&self) -> &EffectDef {
         &self.now.model
     }
 
     /// L'effetto com'è nel file.
-    pub fn saved(&self) -> &EffectModel {
+    pub fn saved(&self) -> &EffectDef {
         &self.saved.model
     }
 
@@ -120,7 +120,21 @@ impl Document {
         done
     }
 
-    fn put(&mut self, model: EffectModel) {
+    /// A change to the stack of modules, with its undo step. `None` if it
+    /// cannot be done (or the text is not valid).
+    pub fn edit_stack<T>(&mut self, edit: impl FnOnce(&mut EffectDef) -> Option<T>) -> Option<T> {
+        if self.error.is_some() {
+            return None;
+        }
+        let before = self.now.clone();
+        let mut model = self.now.model.clone();
+        let done = edit(&mut model)?;
+        self.put(model);
+        self.record(before);
+        Some(done)
+    }
+
+    fn put(&mut self, model: EffectDef) {
         if model == self.now.model {
             return;
         }
@@ -132,7 +146,7 @@ impl Document {
 
     /// Il testo scritto a mano. Se non è valido il modello resta com'era.
     pub fn set_text(&mut self, text: String) {
-        match EffectModel::from_ron(&text) {
+        match EffectDef::from_ron(&text) {
             Ok(model) => {
                 self.now.model = model;
                 self.error = None;
@@ -150,7 +164,7 @@ impl Document {
     }
 
     fn restore(&mut self, snapshot: Snapshot) {
-        self.error = EffectModel::from_ron(&snapshot.text).err().map(|error| error.to_string());
+        self.error = EffectDef::from_ron(&snapshot.text).err().map(|error| error.to_string());
         self.now = snapshot;
     }
 
@@ -242,44 +256,59 @@ mod tests {
 
     #[test]
     fn comments_survive_and_returning_to_the_file_is_not_a_change() {
-        let mut doc = document("// Fire.\n(\n    spawn_rate: 10.0, // ten\n)\n");
+        let mut doc = document("// Fire.
+(
+    modules: [SpawnRate(rate: 10.0)], // ten
+)
+");
         assert!(doc.set("spawn_rate", &Value::Float(20.0)) && doc.is_dirty());
-        assert!(doc.text().starts_with("// Fire.\n("));
-        assert_eq!(EffectModel::from_ron(doc.text()).unwrap().spawn_rate, 20.0);
-        assert!(doc.set("spawn_rate", &Value::Float(10.0)));
+        assert!(doc.text().starts_with("// Fire.
+("));
+        assert_eq!(EffectDef::from_ron(doc.text()).unwrap().spawn_rate(), 20.0);
+        assert!(doc.set("spawn_rate.rate", &Value::Float(10.0)));
         assert!(!doc.is_dirty() && doc.text().contains("// ten"));
-        assert!(doc.undo() && doc.model().spawn_rate == 20.0 && doc.undo() && !doc.undo());
+        assert!(doc.undo() && doc.model().spawn_rate() == 20.0 && doc.undo() && !doc.undo());
         assert!(!doc.is_dirty() && doc.redo() && doc.is_dirty());
     }
 
     #[test]
     fn a_drag_is_one_step_and_ranges_stay_ordered() {
-        let mut doc = document("(speed: (1.0, 2.0))");
+        let mut doc = document("(modules: [Velocity(speed: (1.0, 2.0))])");
         doc.checkpoint();
         for x in [1.5, 2.5, 3.0] {
-            doc.set_live("speed", &Value::Vec2([x, 2.0]));
+            doc.set_live("velocity.speed", &Value::Vec2([x, 2.0]));
         }
         doc.settle();
-        assert_eq!(doc.model().speed, [3.0, 3.0]);
-        doc.set("speed", &Value::Vec2([3.0, 0.5]));
-        assert_eq!(doc.model().speed, [0.5, 0.5]);
+        assert_eq!(doc.model().get("velocity.speed"), Some(Value::Vec2([3.0, 3.0])));
+        doc.set("velocity.speed", &Value::Vec2([3.0, 0.5]));
+        assert_eq!(doc.model().get("velocity.speed"), Some(Value::Vec2([0.5, 0.5])));
         doc.undo();
         doc.undo();
-        assert_eq!(doc.model().speed, [1.0, 2.0]);
-        // Un click che non cambia nulla non lascia passi.
-        doc.set("speed", &Value::Vec2([1.0, 2.0]));
+        assert_eq!(doc.model().get("velocity.speed"), Some(Value::Vec2([1.0, 2.0])));
+        // A click that changes nothing leaves no step.
+        doc.set("velocity.speed", &Value::Vec2([1.0, 2.0]));
         assert!(!doc.can_undo());
     }
 
     #[test]
+    fn stack_changes_are_steps() {
+        let mut doc = document("(modules: [Drag(amount: 1.0)])");
+        assert_eq!(doc.edit_stack(|def| def.add_module("gravity", None)), Some(1));
+        assert_eq!(doc.edit_stack(|def| def.add_module("no such module", None)), None);
+        assert_eq!(doc.model().module_ids(), ["drag", "gravity"]);
+        assert!(doc.undo() && doc.model().modules.len() == 1 && !doc.can_undo());
+    }
+
+    #[test]
     fn broken_text_keeps_the_last_good_effect() {
-        let mut doc = document("(drag: 1.0)");
-        doc.set_text("(drag: ".into());
-        assert!(doc.error.is_some() && doc.is_dirty() && doc.model().drag == 1.0);
-        doc.set_text("(drag: 2.0)".into());
-        assert!(doc.error.is_none() && doc.model().drag == 2.0);
+        let mut doc = document("(modules: [Drag(amount: 1.0)])");
+        doc.set_text("(modules: [".into());
+        assert!(doc.error.is_some() && doc.is_dirty() && doc.model().get("drag") == Some(Value::Float(1.0)));
+        assert!(doc.edit_stack(|def| def.add_module("gravity", None)).is_none());
+        doc.set_text("(modules: [Drag(amount: 2.0)])".into());
+        assert!(doc.error.is_none() && doc.model().get("drag") == Some(Value::Float(2.0)));
         doc.revert();
-        assert!(!doc.is_dirty() && doc.model().drag == 1.0);
+        assert!(!doc.is_dirty() && doc.model().get("drag") == Some(Value::Float(1.0)));
         assert!(document("not an effect").error.is_some());
     }
 }

@@ -155,7 +155,7 @@ pub fn file_name(path: &str) -> &str {
 }
 
 /// Tutti i tipi di asset, nell'ordine dei filtri.
-pub const ALL_KINDS: [AssetKind; 20] = [
+pub const ALL_KINDS: [AssetKind; 21] = [
     AssetKind::Scene,
     AssetKind::Terrain,
     AssetKind::Gltf,
@@ -167,6 +167,7 @@ pub const ALL_KINDS: [AssetKind; 20] = [
     AssetKind::HdrTexture,
     AssetKind::Shader,
     AssetKind::Effect,
+    AssetKind::VectorField,
     AssetKind::Splat,
     AssetKind::Audio,
     AssetKind::AudioMixer,
@@ -190,6 +191,7 @@ pub fn kind_label(kind: AssetKind) -> &'static str {
         AssetKind::AudioMixer => "Audio Mixer",
         AssetKind::AnimGraph => "Animation State Machine",
         AssetKind::Effect => "Particle Effect",
+        AssetKind::VectorField => "Vector Field",
         AssetKind::Splat => "Gaussian Splat",
         AssetKind::Terrain => "Terrain",
         AssetKind::Scene => "Scene",
@@ -216,6 +218,7 @@ pub fn kind_key(kind: AssetKind) -> &'static str {
         AssetKind::AudioMixer => "audio_mixer",
         AssetKind::AnimGraph => "animation",
         AssetKind::Effect => "effect",
+        AssetKind::VectorField => "vector_field",
         AssetKind::Splat => "splat",
         AssetKind::Terrain => "terrain",
         AssetKind::Scene => "scene",

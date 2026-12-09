@@ -12,9 +12,13 @@
 //!
 //! - fields of reflected components (`Entity("Ball").Transform.scale`,
 //!   `RenderSettings.height_fog.density`), with shortcuts for lights
-//!   (`intensity` on point, spot and directional lights), particles
-//!   (`ParticleEffect("Sparks").spawn_rate` is `definition.spawn_rate`) and
-//!   transforms (`scale`, `position`);
+//!   (`intensity` on point, spot and directional lights) and transforms
+//!   (`scale`, `position`);
+//! - parameters of the modules of particle effects
+//!   (`ParticleEffect("Sparks").gravity.acceleration`, or a module alone for
+//!   its first parameter: `ParticleEffect("Sparks").spawn_rate`): they go into
+//!   [`ParticleOverrides`], so the `.oxfx` is not rewritten and the shader is
+//!   not compiled again; `playing` is the field of the component;
 //! - fields of the standard material of a mesh (`Entity("Ball").material.emissive`);
 //! - parameters of graph materials (`Material("Screen").param("hue")`), per entity;
 //! - fields of Tarsia components (`Entity("Guard").Hunter.sight`);
@@ -42,6 +46,8 @@ use bevy::asset::{ReflectAsset, UntypedAssetId};
 use bevy::prelude::*;
 use bevy::reflect::{GetPath, PartialReflect, ReflectFromReflect, ReflectPath, TypeRegistry};
 use oxide_audio::{AudioMixer, BusConfig, BusEffect};
+use oxide_render::effect_model::Widget;
+use oxide_render::vfx::{ParticleEffect, ParticleOverrides};
 use oxide_cvar::CvarSource;
 use oxide_tarsia::bevy_runtime::{TarsiaRuntime, TarsiaScript};
 use oxide_tarsia::live::{Destination, Selector, Sig};
@@ -135,6 +141,8 @@ pub enum Target {
     Bus { bus: String, field: String },
     /// An attribute of a stage device (`kind` is `Fixture`, `Laser`, …).
     Device { entity: Entity, kind: String, attribute: String },
+    /// A parameter of a module of a particle effect (`gravity.acceleration`).
+    Particle { entity: Entity, param: String },
 }
 
 impl Target {
@@ -143,7 +151,7 @@ impl Target {
             Self::Component { entity, .. } | Self::StandardMaterial { entity, .. } | Self::GraphParameter { entity, .. } | Self::Tarsia { entity, .. } => {
                 Some(*entity)
             }
-            Self::Device { entity, .. } => Some(*entity),
+            Self::Device { entity, .. } | Self::Particle { entity, .. } => Some(*entity),
             Self::Cvar { .. } | Self::Bus { .. } => None,
         }
     }
@@ -157,6 +165,7 @@ impl Target {
             Self::Cvar { name } => name.clone(),
             Self::Bus { bus, field } => format!("Bus {bus}.{field}"),
             Self::Device { kind, attribute, .. } => format!("{kind}.{attribute}"),
+            Self::Particle { param, .. } => format!("ParticleEffect.{param}"),
         }
     }
 
@@ -170,6 +179,7 @@ impl Target {
             Self::Cvar { name } => format!("v:{name}"),
             Self::Bus { bus, field } => format!("b:{bus}:{field}"),
             Self::Device { entity, attribute, .. } => format!("d:{}:{attribute}", entity.to_bits()),
+            Self::Particle { entity, param } => format!("p:{}:{param}", entity.to_bits()),
         }
     }
 }
@@ -184,6 +194,8 @@ pub enum Original {
     Bus(Target, f32),
     /// A device attribute: the override goes away.
     Device(Target),
+    /// A parameter of a particle effect: the override goes away.
+    Particle(Target),
 }
 
 /// Names of the entities of the world, once a frame.
@@ -503,8 +515,11 @@ fn field_of(world: &World, entity: Entity, destination: &Destination, registry: 
             return Err(format!("{:?} is not a light", world.get::<Name>(entity).map(|n| n.as_str().to_owned()).unwrap_or_default()));
         }
         Selector::Particles(_) => {
-            let field = if matches!(first, "playing" | "effect") { path.join(".") } else { format!("definition.{}", path.join(".")) };
-            return component("ParticleEffect", field).ok_or_else(|| "not a particle effect".into());
+            if matches!(first, "playing" | "effect") {
+                return component("ParticleEffect", path.join(".")).ok_or_else(|| "not a particle effect".into());
+            }
+            let effect = world.get::<ParticleEffect>(entity).ok_or("not a particle effect")?;
+            return particle_param(&effect.definition, &path.join(".")).map(|param| Target::Particle { entity, param });
         }
         _ => {}
     }
@@ -609,6 +624,19 @@ fn sig_to_value(value: Sig, template: &Value) -> Value {
             4 => Value::Color(value.v),
             _ => Value::Float(value.x()),
         },
+    }
+}
+
+/// The full name of a parameter of an effect (`spawn_rate` is
+/// `spawn_rate.rate`), if a signal can drive it.
+fn particle_param(def: &oxide_render::effect_model::EffectDef, wanted: &str) -> Result<String, String> {
+    if wanted == "capacity" {
+        return Err("capacity cannot follow a signal: every change starts the effect again".into());
+    }
+    let param = def.resolve(wanted).ok_or_else(|| format!("no `{wanted}` in the effect: its modules are {}", def.module_ids().join(", ")))?;
+    match def.param(&param).map(|p| p.widget) {
+        Some(Widget::Asset(_)) => Err(format!("`{param}` is a file, not a number")),
+        _ => Ok(param),
     }
 }
 
@@ -735,6 +763,24 @@ pub fn write(world: &mut World, target: &Target, value: Sig, registry: &TypeRegi
             }
             Ok(())
         }
+        Target::Particle { entity, param } => {
+            let mut entity_mut = world.get_entity_mut(*entity).map_err(|err| err.to_string())?;
+            originals.entry(key).or_insert(Original::Particle(target.clone()));
+            let numbers = (value.v, value.n as usize);
+            match entity_mut.get_mut::<ParticleOverrides>() {
+                Some(mut overrides) => {
+                    if overrides.values.get(param) != Some(&numbers) {
+                        overrides.values.insert(param.clone(), numbers);
+                    }
+                }
+                None => {
+                    let mut overrides = ParticleOverrides::default();
+                    overrides.values.insert(param.clone(), numbers);
+                    entity_mut.insert(overrides);
+                }
+            }
+            Ok(())
+        }
     }
 }
 
@@ -813,6 +859,17 @@ pub fn restore(world: &mut World, original: Original, registry: &TypeRegistry) {
             }
         }
         Original::Device(..) => {}
+        Original::Particle(Target::Particle { entity, param }) => {
+            let Ok(mut entity_mut) = world.get_entity_mut(entity) else { return };
+            let empty = entity_mut.get_mut::<ParticleOverrides>().is_some_and(|mut overrides| {
+                overrides.values.remove(&param);
+                overrides.values.is_empty()
+            });
+            if empty {
+                entity_mut.remove::<ParticleOverrides>();
+            }
+        }
+        Original::Particle(..) => {}
     }
 }
 
@@ -839,5 +896,32 @@ mod tests {
         assert!(on);
         let mut text = String::new();
         assert!(write_value(&mut text, Sig::scalar(1.0)).is_err());
+    }
+
+    #[test]
+    fn particle_parameters_go_to_the_overrides_and_back() {
+        let mut world = World::new();
+        let registry = TypeRegistry::default();
+        let mut def = oxide_render::effect_model::EffectDef::default();
+        def.add_module("gravity", None);
+        let entity = world.spawn(ParticleEffect { definition: def.clone(), ..default() }).id();
+        assert_eq!(particle_param(&def, "spawn_rate").unwrap(), "spawn_rate.rate");
+        assert_eq!(particle_param(&def, "gravity.acceleration").unwrap(), "gravity.acceleration");
+        assert!(particle_param(&def, "sprite.texture").unwrap_err().contains("file"));
+        assert!(particle_param(&def, "capacity").is_err());
+        assert!(particle_param(&def, "vortex").unwrap_err().contains("gravity"));
+
+        let mut originals = HashMap::new();
+        let target = Target::Particle { entity, param: "spawn_rate.rate".into() };
+        write(&mut world, &target, Sig::scalar(400.0), &registry, &mut originals).unwrap();
+        let effect = world.get::<ParticleEffect>(entity).unwrap();
+        let overrides = world.get::<ParticleOverrides>(entity);
+        assert_eq!(effect.effective(overrides).spawn_rate(), 400.0);
+        // The definition (and so the file) does not change.
+        assert_eq!(effect.definition, def);
+        for (_, original) in originals.drain() {
+            restore(&mut world, original, &registry);
+        }
+        assert!(world.get::<ParticleOverrides>(entity).is_none());
     }
 }

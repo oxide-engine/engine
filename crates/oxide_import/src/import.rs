@@ -301,6 +301,7 @@ pub fn import(
             AssetKind::HdrTexture
                 | AssetKind::Shader
                 | AssetKind::Effect
+                | AssetKind::VectorField
                 | AssetKind::Audio
                 | AssetKind::AudioMixer
                 | AssetKind::Scene
@@ -346,7 +347,7 @@ pub fn import(
 /// alpha per le altre. Un file che non si legge è un avviso, non un errore
 /// dell'import (lo segnala l'editor sul materiale).
 fn material_texture_roles(db: &AssetDatabase, content: &Path, report: &mut ImportReport) -> Vec<(String, TextureRole)> {
-    use oxide_render::effect_model::EffectModel;
+    use oxide_render::effect_model::{AssetHint, EffectDef};
     use oxide_render::material_graph::core::usage::{TextureUse, texture_usage};
     use oxide_render::material_graph::core::{MaterialGraph, MaterialInstance, Value, instance};
     let role = |usage: TextureUse| match usage {
@@ -385,10 +386,10 @@ fn material_texture_roles(db: &AssetDatabase, content: &Path, report: &mut Impor
             AssetKind::Effect => {
                 // Testo non valido: lo dice l'editor dell'effetto.
                 let text = std::fs::read_to_string(content.join(&record.path)).unwrap_or_default();
-                if let Ok(effect) = EffectModel::from_ron(&text)
-                    && !effect.texture.trim().is_empty()
-                {
-                    roles.push((effect.texture.trim().replace('\\', "/"), TextureRole::ColorAlpha));
+                if let Ok(effect) = EffectDef::from_ron(&text) {
+                    roles.extend(
+                        effect.files().into_iter().filter(|(hint, _)| *hint == AssetHint::Texture).map(|(_, path)| (path, TextureRole::ColorAlpha)),
+                    );
                 }
             }
             _ => {}

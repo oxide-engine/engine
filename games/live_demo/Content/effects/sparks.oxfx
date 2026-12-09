@@ -1,0 +1,20 @@
+// Sparks from the floor under the core: the club patch opens them on the hits
+// (`ParticleEffect("Sparks").spawn_rate`).
+(
+    capacity: 4096,
+    modules: [
+        SpawnRate(rate: 20.0),
+        Lifetime(seconds: (0.6, 1.4)),
+        Velocity(speed: (3.0, 6.0), spread: 40.0),
+        Gravity(acceleration: (0.0, -9.81, 0.0)),
+        Drag(amount: 0.4),
+        ColorOverLife(
+            start: LinearRgba(red: 1.0, green: 0.85, blue: 0.5, alpha: 1.0),
+            middle: LinearRgba(red: 1.0, green: 0.45, blue: 0.2, alpha: 1.0),
+            end: LinearRgba(red: 0.6, green: 0.2, blue: 0.9, alpha: 0.0),
+            intensity: 10.0,
+        ),
+        SizeOverLife(start: 0.04, end: 0.015, random: 0.2),
+        Sprite(stretch: 0.06, soft_distance: 0.0),
+    ],
+)

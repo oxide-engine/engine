@@ -33,7 +33,6 @@ use bevy::render::view::Msaa;
 use bevy::world_serialization::WorldAsset;
 use oxide_protocol::thumbnail::{RenderParams, RenderReply, ThumbnailDone, ThumbnailJob, ThumbnailKind, frame_file, frames_dir};
 use oxide_remote::{EditorOnly, parse_params};
-use oxide_render::effect_model::EffectModel;
 use oxide_render::material_graph::preview::{PreviewCamera, environment_cubemap};
 use oxide_render::material_graph::{GraphMaterial, GraphMaterials, MaterialState};
 use oxide_render::settings::RenderInternal;
@@ -413,7 +412,7 @@ fn drive(
                             Some(Err(())) => failed = Some("the effect cannot be loaded".to_owned()),
                             Some(Ok(definition)) => {
                                 // Inquadratura come nell'Effect Editor, un po' più stretta.
-                                let (center, radius) = EffectModel::from_ron(&definition.to_ron()).map(|model| model.bounds()).unwrap_or(([0.0; 3], 1.0));
+                                let (center, radius) = definition.bounds();
                                 let distance = (radius * 2.5).clamp(0.5, 120.0);
                                 if let Ok((_, mut transform)) = cameras.get_mut(slot.camera) {
                                     *transform = studio::orbit(Vec3::from_array(center), 30.0, 14.0, distance);
@@ -447,7 +446,7 @@ fn drive(
                             // Un effetto continuo parte già pieno; una raffica dall'inizio.
                             let warm = match oxide_render::vfx::preview::one_shot_length(&definition) {
                                 Some(_) => 0,
-                                None => (definition.lifetime.max_element().clamp(0.0, 3.0) / EFFECT_WARM_STEP) as u32,
+                                None => (definition.lifetime()[1].clamp(0.0, 3.0) / EFFECT_WARM_STEP) as u32,
                             };
                             EffectStage::Warm(warm)
                         };
