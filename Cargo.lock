@@ -8301,7 +8301,9 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "bytemuck",
+ "flate2",
  "glam 0.33.12",
+ "half",
  "ktx2",
  "meshopt",
  "naga",
