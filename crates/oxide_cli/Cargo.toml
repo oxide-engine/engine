@@ -10,7 +10,7 @@ name = "oxide"
 path = "src/main.rs"
 
 [dependencies]
-oxide_project.workspace = true
+oxide_project = { workspace = true, features = ["index"] }
 oxide_import.workspace = true
 oxide_build.workspace = true
 oxide_devloop.workspace = true

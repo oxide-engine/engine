@@ -1,0 +1,15 @@
+{"path":"ai/guard.ox","guid":"a639c9dd-1c03-45f2-b76a-d4033ff20485"}
+{"path":"ai/hunter.ox","guid":"ba2abb52-1549-49bc-bf59-451402dacc42"}
+{"path":"audio/alarm.wav","guid":"1393354f-eb11-43f8-9618-c681d350fe3b"}
+{"path":"audio/coin.wav","guid":"8e69618c-643e-4aa0-8844-8d3a17553491"}
+{"path":"audio/hum.wav","guid":"0ae8d361-0c85-483d-bd26-eb29cfd51707"}
+{"path":"audio/hurt.wav","guid":"a7009b45-ea41-4feb-b48d-8a106980b8c7"}
+{"path":"audio/main.oxmixer","guid":"e9b15e4f-d97c-4527-b29e-adc7df5c9bd5"}
+{"path":"audio/music.wav","guid":"25e49893-214d-4acd-bd75-901442dad979"}
+{"path":"audio/step.wav","guid":"8cc3c858-d5b8-4a4a-b13f-86b377294c4a"}
+{"path":"characters/mannequin/Mannequin.glb","guid":"d6dcf89c-e675-4c26-afc1-fcfe567395a3"}
+{"path":"characters/mannequin/player.oxanim","guid":"fa76b7ef-2cdf-4e05-8c8b-607c11d5d887"}
+{"path":"ui/enemy_bar.oxui","guid":"4cfcd757-018f-4c16-bfdd-8fcb5fdb2dff"}
+{"path":"ui/hud.oxui","guid":"2cf321fc-f983-4721-9d59-9a78c5ecb329"}
+{"path":"ui/locale/en.oxloc","guid":"6f35228b-11ad-4f4b-a1b1-10e1b1b7bca5"}
+{"path":"ui/locale/it.oxloc","guid":"254a2ef2-5442-4e86-8018-b3876b157542"}

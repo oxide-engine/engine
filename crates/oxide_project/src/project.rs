@@ -282,7 +282,7 @@ impl Project {
     }
 
     pub fn database_path(&self) -> PathBuf {
-        self.cache_dir().join("assets.json")
+        self.cache_dir().join("index.db")
     }
 
     /// Cartella dei processati: blob indirizzati per contenuto più `manifest.json`.

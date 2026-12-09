@@ -1,0 +1,9 @@
+{"path":"foliage/grass.glb","guid":"81b801da-1f55-4f27-a140-541164e78484"}
+{"path":"foliage/pine.glb","guid":"6f6c457e-14dc-4747-a8c4-da0c0e93254e"}
+{"path":"ground/dirt.png","guid":"043b80fa-5e10-48f8-8312-24502f5b751e"}
+{"path":"ground/dirt_normal.png","guid":"bfc20594-9c6c-4f50-84c8-e5b9b3c7cf54"}
+{"path":"ground/grass.png","guid":"6d31d21b-c006-497f-ac75-9bae05d1cbec"}
+{"path":"ground/grass_normal.png","guid":"8a32027e-e743-4e2d-8966-2f6143f697a8"}
+{"path":"ground/rock.png","guid":"f831ace9-f523-4c62-9ddb-4966f373a71e"}
+{"path":"ground/rock_normal.png","guid":"733f67bc-9ae7-4caa-bf97-24af6306605e"}
+{"path":"terrains/valley.oxterrain","guid":"1baf3f8a-e48e-4b69-b47c-9f90878ecd14"}
