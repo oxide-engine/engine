@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>show-launch</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M44.879 14.879 L36 6 L58 6 L58 28 L49.121 19.121 L26.121 42.121 L21.879 37.879 Z M4 19 C4 16.239 6.239 14 9 14 L30 14 L30 19 L11 19 C9.895 19 9 19.895 9 21 L9 51 C9 52.105 9.895 53 11 53 L41 53 C42.105 53 43 52.105 43 51 L43 34 L48 34 L48 53 C48 55.761 45.761 58 43 58 L9 58 C6.239 58 4 55.761 4 53 Z" fill="#ffffff"/>
+  </g>
+</svg>

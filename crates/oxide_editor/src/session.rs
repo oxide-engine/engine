@@ -29,6 +29,7 @@ use std::time::{Duration, Instant};
 
 mod folders;
 pub mod level;
+pub mod show;
 pub use level::Code;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -163,6 +164,12 @@ pub struct Session {
     pub selection: Vec<u64>,
     /// Play-In-Editor in corso.
     pub playing: bool,
+    /// Show mode asked while Play was starting: it begins with Play.
+    show_pending: bool,
+    /// Show mode is on in the game.
+    show_on: bool,
+    /// The show started with "Launch Show Without Editor".
+    launched_show: Option<show::LaunchedShow>,
     /// L'ultimo stato annunciato con la scritta nel viewport.
     hinted: (bool, bool, bool),
     /// In Play, staccati dalla camera del gioco.
@@ -301,6 +308,9 @@ impl Session {
                 selected: None,
                 selection: Vec::new(),
                 playing: false,
+                show_pending: false,
+                show_on: false,
+                launched_show: None,
                 hinted: Default::default(),
                 ejected: false,
                 mouse_released: false,
@@ -492,6 +502,8 @@ impl Session {
 
     fn launch(&mut self, executable: PathBuf, cx: &mut Context<Self>) {
         self.drop_process();
+        self.show_on = false;
+        self.show_pending = false;
         self.hide_level();
         self.set_executable(&executable);
         let project = ProjectState::global(cx).read(cx).root().map(PathBuf::from);
@@ -1368,6 +1380,9 @@ impl Session {
             this.level_parked();
             this.playing = true;
             this.paused = false;
+            if std::mem::take(&mut this.show_pending) {
+                this.send_show_mode(true, cx);
+            }
             this.play_hint(cx);
             // Si gioca nel viewport: se davanti c'è un altro documento, si passa al livello.
             cx.defer(|cx| {
@@ -1381,11 +1396,14 @@ impl Session {
     }
 
     pub fn stop(&mut self, cx: &mut Context<Self>) {
+        self.show_pending = false;
         if !self.playing {
             return;
         }
         self.run_brp("Stop", cx, |client| client.play_stop(), |this, recovered, cx| {
             this.playing = false;
+            // The game ends show mode with Play.
+            this.show_on = false;
             this.paused = true;
             this.level_back(recovered.entities.into_iter().collect(), cx);
             this.play_hint(cx);
