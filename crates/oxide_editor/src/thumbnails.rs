@@ -15,22 +15,23 @@
 //! un'animazione di due secondi (vedi [`Thumbnails::frames`]). Gli altri tipi
 //! hanno un'icona per tipo disegnata dal pannello: niente da generare.
 
-use oxide_project::{AssetDatabase, AssetKind, AssetRecord};
+use oxide_project::{AssetDatabase, AssetGuid, AssetKind, AssetRecord};
 use oxide_protocol::thumbnail::{ThumbnailDone, ThumbnailJob, ThumbnailKind, frame_file, frames_dir};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
-/// Lato massimo delle miniature, in pixel.
-pub const SIZE: u32 = 128;
+/// The longest side of a thumbnail, in pixels: sharp up to the Content
+/// Browser's biggest tiles on a high-DPI screen.
+pub const SIZE: u32 = 256;
 /// Fotogrammi dell'animazione degli effetti, e a che velocità girano.
 pub const EFFECT_FRAMES: u32 = 24;
 pub const EFFECT_FPS: f32 = 12.0;
 /// Cambia quando lo studio del gioco cambia aspetto: le miniature si rifanno.
-const STUDIO_VERSION: u32 = 1;
+const STUDIO_VERSION: u32 = 2;
 /// Lavori mandati al gioco insieme, al massimo.
-const IN_FLIGHT: usize = 8;
+const IN_FLIGHT: usize = 12;
 
 struct Job {
     key: String,
@@ -52,6 +53,9 @@ pub struct Thumbnails {
     frames: HashMap<String, Vec<PathBuf>>,
     /// Miniature generate in questa sessione (le altre erano in cache).
     pub generated: usize,
+    /// The file name of each asset's thumbnail, worked out once per scan:
+    /// the panel asks for every visible thumbnail at every draw.
+    keys: HashMap<AssetGuid, String>,
 }
 
 impl Thumbnails {
@@ -91,6 +95,7 @@ impl Thumbnails {
             remote_sent: Vec::new(),
             frames: HashMap::new(),
             generated: 0,
+            keys: HashMap::new(),
         }
     }
 
@@ -103,6 +108,12 @@ impl Thumbnails {
         self.remote_queue.clear();
         self.remote_sent.clear();
         self.frames.clear();
+        self.keys.clear();
+    }
+
+    /// The asset database changed (a scan): thumbnail names are worked out again.
+    pub fn forget_keys(&mut self) {
+        self.keys.clear();
     }
 
     /// `true` se il tipo ha una miniatura vera (non un'icona).
@@ -115,7 +126,7 @@ impl Thumbnails {
         if !Self::supports(record.kind) {
             return None;
         }
-        let key = key(record, db);
+        let key = self.keys.entry(record.guid).or_insert_with(|| key(record, db)).clone();
         if let Some(path) = self.ready.get(&key) {
             return Some(path.clone());
         }
@@ -234,7 +245,7 @@ fn rendered(kind: AssetKind) -> Option<ThumbnailKind> {
 /// l'hash dell'asset, delle sue impostazioni e di tutto ciò che usa.
 fn key(record: &AssetRecord, db: &AssetDatabase) -> String {
     let Some(kind) = rendered(record.kind) else {
-        return record.hash.get(..32).unwrap_or(&record.hash).to_owned();
+        return format!("tex{SIZE}-{}", record.hash.get(..32).unwrap_or(&record.hash));
     };
     let mut hash = Fnv::default();
     hash.write(&STUDIO_VERSION.to_le_bytes());
@@ -328,7 +339,7 @@ mod tests {
         assert_ne!(key(&material, &db), before);
         assert_ne!(key(&instance, &db), before_instance);
         // Le texture restano col nome di prima: l'hash della sorgente.
-        assert_eq!(key(&texture, &db), "aaaa");
+        assert_eq!(key(&texture, &db), format!("tex{SIZE}-aaaa"));
     }
 
     #[test]
@@ -358,11 +369,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("oxide-thumbnails-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let source = dir.join("big.png");
-        image::RgbaImage::from_pixel(512, 256, image::Rgba([200, 10, 10, 255])).save(&source).unwrap();
+        image::RgbaImage::from_pixel(1024, 512, image::Rgba([200, 10, 10, 255])).save(&source).unwrap();
         let out = dir.join("cache/thumb.png");
         make(&source, &out).unwrap();
         let thumb = image::open(&out).unwrap();
-        assert_eq!((thumb.width(), thumb.height()), (128, 64));
+        assert_eq!((thumb.width(), thumb.height()), (SIZE, SIZE / 2));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

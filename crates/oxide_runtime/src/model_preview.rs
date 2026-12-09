@@ -11,7 +11,6 @@
 
 use crate::studio::{self, ModelInfo, ModelParts, StudioModelReady};
 use bevy::camera::RenderTarget;
-use bevy::camera::visibility::RenderLayers;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::light::GeneratedEnvironmentMapLight;
 use bevy::pbr::wireframe::NoWireframe;
@@ -212,9 +211,9 @@ fn drive(
             viewer.error = None;
         }
         if viewer.studio.is_none() {
-            let render_layers = RenderLayers::layer(layer);
+            let render_layers = studio::layers(layer);
             let root = commands.spawn((Name::new("Model Preview"), Transform::from_translation(origin), Visibility::default(), RenderInternal, EditorOnly)).id();
-            let (model, scene) = studio::spawn_model(&mut commands, &server, assets.as_deref(), root, &params.path, layer);
+            let (model, scene) = studio::spawn_model(&mut commands, &server, assets.as_deref(), root, &params.path, layer, true);
             let floor = commands
                 .spawn((
                     Name::new("Model Preview Floor"),
@@ -229,7 +228,7 @@ fn drive(
                     ChildOf(root),
                 ))
                 .id();
-            studio::spawn_lights(&mut commands, root, layer, true);
+            studio::spawn_lights(&mut commands, root, studio::layers(layer), true);
             let image = images.add(target_image(size));
             let camera = commands
                 .spawn((

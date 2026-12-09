@@ -45,10 +45,12 @@ use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
-/// Studi aperti insieme.
-const SLOTS: usize = 2;
-/// Il layer del primo studio; gli altri lo seguono.
-const FIRST_LAYER: usize = 52;
+/// Studios open at the same time: most of a thumbnail's time is spent
+/// waiting (assets, shaders), so several run side by side.
+const SLOTS: usize = 6;
+/// The layer of the first studio; the others follow it. After the model
+/// viewers (`model_preview`, 56–59).
+const FIRST_LAYER: usize = 60;
 /// Lontano dalla scena (e dagli altri studi).
 const ORIGIN: Vec3 = Vec3::new(0.0, -7000.0, 0.0);
 /// Si rende a questa scala e si riduce.
@@ -75,6 +77,10 @@ const FOV_DEGREES: f32 = 30.0;
 
 #[derive(Component)]
 struct ThumbnailCamera;
+
+/// The key and fill lights all studios share (see [`light_studios`]).
+#[derive(Component)]
+struct ThumbnailLight;
 
 enum Stage {
     /// File, shader e scena si stanno caricando.
@@ -179,7 +185,7 @@ impl ThumbnailStudio {
 }
 
 pub(crate) fn plugin(app: &mut App) {
-    app.init_resource::<ThumbnailStudio>().add_observer(receive).add_systems(First, bury).add_systems(Update, (prepare, drive).chain());
+    app.init_resource::<ThumbnailStudio>().add_observer(receive).add_systems(First, bury).add_systems(Update, (prepare, drive, light_studios).chain());
 }
 
 /// `oxide.thumbnail.render`: accoda i lavori nuovi e dice quali sono finiti.
@@ -242,6 +248,33 @@ fn prepare(mut studio: ResMut<ThumbnailStudio>, mut images: ResMut<Assets<Image>
     studio.environment = Some(images.add(environment_cubemap()));
     let mesh = Sphere::new(0.5).mesh().uv(64, 32);
     studio.sphere = Some(meshes.add(mesh.clone().with_generated_tangents().unwrap_or(mesh)));
+}
+
+/// One pair of lights for every studio: their layers follow the studios
+/// that light their subject (effects are not lit). One pair per studio would
+/// pass Bevy's ten directional lights with a few studios open.
+fn light_studios(mut commands: Commands, studio: Res<ThumbnailStudio>, mut lights: Query<&mut RenderLayers, With<ThumbnailLight>>) {
+    let mut wanted = RenderLayers::none();
+    for (index, slot) in studio.slots.iter().enumerate() {
+        if slot.as_ref().is_some_and(|slot| slot.job.kind != ThumbnailKind::Effect) {
+            wanted = wanted.with(FIRST_LAYER + index);
+        }
+    }
+    if lights.is_empty() {
+        if studio.slots.iter().all(Option::is_none) {
+            return;
+        }
+        let root = commands.spawn((Name::new("Thumbnail Lights"), Transform::default(), Visibility::default(), RenderInternal, EditorOnly)).id();
+        for light in studio::spawn_lights(&mut commands, root, wanted, false) {
+            commands.entity(light).insert(ThumbnailLight);
+        }
+        return;
+    }
+    for mut layers in &mut lights {
+        if *layers != wanted {
+            *layers = wanted.clone();
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -459,7 +492,7 @@ fn open(
     let image = images.add(target_image(side));
     let origin = ORIGIN + Vec3::X * 1000.0 * index as f32;
     let root = commands.spawn((Name::new("Thumbnail Studio"), Transform::from_translation(origin), Visibility::default(), RenderInternal, EditorOnly)).id();
-    let render_layers = RenderLayers::layer(layer);
+    let render_layers = studio::layers(layer);
     let mut scene = None;
     let subject = match job.kind {
         ThumbnailKind::Material => commands
@@ -488,14 +521,11 @@ fn open(
             ))
             .id(),
         ThumbnailKind::Model => {
-            let (entity, handle) = studio::spawn_model(commands, server, assets, root, &job.path, layer);
+            let (entity, handle) = studio::spawn_model(commands, server, assets, root, &job.path, layer, false);
             scene = Some(handle);
             entity
         }
     };
-    if job.kind != ThumbnailKind::Effect {
-        studio::spawn_lights(commands, root, layer, false);
-    }
     let fov = FOV_DEGREES.to_radians();
     let eye = match job.kind {
         // La sfera (raggio 0.5) riempie l'immagine.
@@ -676,6 +706,16 @@ mod tests {
         prepare.initialize(&mut world);
         let mut drive = IntoSystem::into_system(drive);
         drive.initialize(&mut world);
+        let mut light = IntoSystem::into_system(light_studios);
+        light.initialize(&mut world);
+    }
+
+    #[test]
+    fn every_studio_has_render_layers() {
+        // `RenderLayers::layer` panics past layer 63.
+        for index in 0..SLOTS {
+            assert!(studio::layers(FIRST_LAYER + index).intersects(&studio::layers(FIRST_LAYER + index)));
+        }
     }
 
     fn job(out: &str) -> ThumbnailJob {
