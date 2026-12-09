@@ -202,6 +202,10 @@ fn drive(
     for preview in previews.previews.values_mut() {
         let view = preview.view.clone();
         let layer = RenderLayers::layer(preview.layer);
+        // Loading a level clears the world: the studio is made again.
+        if preview.studio.as_ref().is_some_and(|studio| cameras.get(studio.camera).is_err()) {
+            graveyard.extend(preview.studio.take().map(|studio| studio.root));
+        }
         if preview.studio.is_none() {
             let root = commands.spawn((Name::new("Effect Preview"), RenderInternal, Transform::default(), Visibility::default())).id();
             let count = buffers.add(ShaderBuffer::new(vec![0u32], RenderAssetUsages::default()));
@@ -256,7 +260,7 @@ fn drive(
         if studio.size != view.size {
             studio.size = view.size;
             studio.image = images.add(target_image(view.size));
-            commands.entity(studio.camera).insert(RenderTarget::Image(studio.image.clone().into()));
+            commands.entity(studio.camera).try_insert(RenderTarget::Image(studio.image.clone().into()));
             // Le letture in volo sono della dimensione di prima.
             graveyard.push(studio.reader);
             studio.reader = commands.spawn((Name::new("Effect Preview Readback"), RenderInternal, ChildOf(studio.root))).id();
@@ -272,7 +276,7 @@ fn drive(
                 .iter()
                 .filter_map(|(path, file)| Some((path.clone(), images.add(read_picture(file)?))))
                 .collect();
-            commands.entity(studio.effect).insert(EffectPictures(pictures));
+            commands.entity(studio.effect).try_insert(EffectPictures(pictures));
         }
         let dt = if view.paused { 0.0 } else { time.delta_secs().min(0.1) * view.speed };
         preview.time += dt;
@@ -281,7 +285,7 @@ fn drive(
             studio.restart = view.restart;
             preview.time = 0.0;
             preview.settle = SETTLE_FRAMES;
-            commands.entity(studio.effect).insert(RestartEffect);
+            commands.entity(studio.effect).try_insert(RestartEffect);
         }
         if let Ok((mut effect, mut clock)) = effects.get_mut(studio.effect) {
             if effect.definition != view.definition {
@@ -309,9 +313,9 @@ fn drive(
         let read = drawing && now - preview.last_read >= 0.9 / MAX_FPS;
         if read {
             preview.last_read = now;
-            commands.entity(studio.reader).insert(Readback::texture(studio.image.clone()));
+            commands.entity(studio.reader).try_insert(Readback::texture(studio.image.clone()));
         } else {
-            commands.entity(studio.reader).remove::<Readback>();
+            commands.entity(studio.reader).try_remove::<Readback>();
         }
     }
 }
