@@ -177,6 +177,15 @@ fn run() -> anyhow::Result<()> {
                     report.facet_cached,
                 );
             }
+            if report.splats_processed + report.splats_cached > 0 {
+                println!(
+                    "splat:  {} converted ({:.2} M splats, {:.1} s), {} from cache",
+                    report.splats_processed,
+                    report.splat_count as f64 / 1e6,
+                    report.splat_time.as_secs_f64(),
+                    report.splats_cached,
+                );
+            }
         }
         "facet" => {
             let path = args.positional.first().context("usage: oxide facet <glTF in Content> [--project <folder>]")?;

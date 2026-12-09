@@ -151,3 +151,23 @@ oxide editor live.outputs.record output=Left record=false
 oxide editor show.start
 oxide editor show.stop
 ```
+
+## The garden: Gaussian splats
+
+`Content/levels/garden.scn.ron` holds a Gaussian splat capture of a bouquet,
+`Content/splats/flowers.spz` (100 000 Gaussians, "3D gaussian model of a
+bouquet of flowers" by Jean-Eudes Marvie, CC BY 4.0: source and changes in
+`Content/splats/flowers.LICENSE.md`). The `Garden` patch in
+`Content/live/garden.ox` moves it with the music: the Gaussians swell on the
+kick, the cloud bursts open a little on every hit, shimmers with the hats,
+glows with the mids and turns once every 32 beats (`docs/splatting.md`).
+
+Open the level from the Content Browser (or `oxide editor level.open
+path=levels/garden.scn.ron`) and press Play. Any `.ply` or `.spz` dropped in
+`Content` can be dragged into the level the same way; try the deformations
+from the command line while it plays:
+
+```powershell
+oxide editor splat.list
+oxide editor live.patch.set patch=Garden enabled=false
+```

@@ -24,6 +24,7 @@
         ("Entity(\"Band 8\")", "000766880000000e18ef47670ac03db4"),
         ("Entity(\"Band 9\")", "000766880000000f18ef47670ac043f4"),
         ("Entity(\"Core\")", "000766880000000118ef47670ab63940"),
+        ("Entity(\"Flowers\")", "000835c80000001e18efa67dca27cd78"),
         ("Entity(\"Orbit\")", "000766880000000518ef47670abfa2a0"),
         ("Entity(\"Satellite 0\")", "00007cac0000001e18ef625c50b2bd00"),
         ("Entity(\"Satellite 1\")", "00007cac0000001f18ef625c50b3529c"),

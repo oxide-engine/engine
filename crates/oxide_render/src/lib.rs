@@ -4,6 +4,7 @@
 //! - [`patina`]: illuminazione globale dinamica e riflessioni.
 //! - [`material_graph`]: i materiali a grafo (`.oxmat`), dal modello al WESL.
 //! - [`effect_model`]: gli effetti di particelle (`.oxfx`) come li vede l'editor.
+//! - [`splat`]: Gaussian splats, from `.ply`/`.spz` to the GPU sort and draw.
 //! - [`view_style`]: come una camera mostra la scena (Lit, Unlit, Wireframe).
 //! - [`visualize`]: i visualizer del viewport (buffer intermedi), condivisi da
 //!   tutti i sottosistemi del renderer.
@@ -16,6 +17,8 @@ pub mod effect_model;
 pub mod facet;
 pub mod material_graph;
 pub mod patina;
+/// Gaussian splatting (`.ply`, `.spz`).
+pub mod splat;
 #[cfg(feature = "bevy")]
 pub mod decals;
 #[cfg(feature = "bevy")]
@@ -83,6 +86,7 @@ mod plugin {
                 crate::materials::CustomMaterialPlugin,
                 crate::material_graph::MaterialGraphPlugin,
                 crate::vfx::VfxPlugin,
+                crate::splat::SplatPlugin,
                 crate::probes::ProbePlugin,
                 crate::facet::FacetPlugin,
                 crate::patina::PatinaPlugin { deferred_by_default: self.deferred_by_default },

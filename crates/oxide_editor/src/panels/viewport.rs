@@ -519,8 +519,11 @@ impl Render for ViewportPanel {
                             [x.clamp(0., 1.), y.clamp(0., 1.)]
                         });
                         let path = asset.path.clone();
-                        // I glTF diventano istanze, i suoni Audio Emitter.
-                        let placeable = matches!(asset.kind, oxide_project::AssetKind::Gltf | oxide_project::AssetKind::Audio | oxide_project::AssetKind::Ui);
+                        // I glTF diventano istanze, i suoni Audio Emitter, i splat Gaussian Splat.
+                        let placeable = matches!(
+                            asset.kind,
+                            oxide_project::AssetKind::Gltf | oxide_project::AssetKind::Audio | oxide_project::AssetKind::Ui | oxide_project::AssetKind::Splat
+                        );
                         // Un materiale a grafo va sulla mesh sotto il cursore.
                         if matches!(asset.kind, oxide_project::AssetKind::Material | oxide_project::AssetKind::MaterialInstance) {
                             match point {
@@ -535,7 +538,7 @@ impl Render for ViewportPanel {
                             } else {
                                 session.log.editor(
                                     crate::log::Level::Warn,
-                                    crate::i18n::trf("{path}: only glTF scenes, sounds and UI documents can be placed in the level", &[("path", &path)]),
+                                    crate::i18n::trf("{path}: only glTF scenes, splats, sounds and UI documents can be placed in the level", &[("path", &path)]),
                                 );
                                 cx.notify();
                             }

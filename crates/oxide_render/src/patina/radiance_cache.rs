@@ -187,7 +187,7 @@ pub(super) fn build(app: &mut App) {
         .add_systems(Render, prepare_radiance_cache.in_set(RenderSystems::PrepareResources));
 }
 
-pub(super) fn init_radiance_cache(
+pub(crate) fn init_radiance_cache(
     mut commands: Commands,
     device: Res<RenderDevice>,
     asset_server: Res<AssetServer>,

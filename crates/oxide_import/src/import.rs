@@ -6,6 +6,7 @@
 //! - glTF → stesso JSON con gli URI delle immagini riscritti in `.ktx2` e le
 //!   luci a intensità zero rimosse. I `.bin` restano identici.
 //! - HDR → copiati così come sono.
+//! - Gaussian splats (`.ply`, `.spz`) → `.oxsplat` (see `splat`).
 //!
 //! Ogni processato è un blob il cui nome è l'hash di (sorgente, impostazioni,
 //! versione della pipeline): rinominare una sorgente non costa nulla, cambiare
@@ -103,6 +104,12 @@ pub struct ImportReport {
     /// Triangoli sorgente delle primitive convertite in questo import.
     pub facet_triangles: u64,
     pub facet_time: Duration,
+    /// Gaussian splats converted in this import and taken from the cache.
+    pub splats_processed: usize,
+    pub splats_cached: usize,
+    /// Splats written by this import.
+    pub splat_count: u64,
+    pub splat_time: Duration,
 }
 
 /// Impostazioni effettive di una texture: entrano nella chiave della cache.
@@ -323,6 +330,9 @@ pub fn import(
         }
     }
 
+    // 4b. Gaussian splats → `.oxsplat`.
+    crate::splat::import_splats(project, db, options, &mut manifest, &mut report)?;
+
     // 5. Script Tarsia (`.ox`) -> bytecode `.oxbc` senza includere sorgenti nel pacchetto.
     compile_tarsia_scripts(&content, &imported, db, options.force, &mut manifest)?;
 
@@ -451,7 +461,7 @@ fn import_facet(
     Ok(())
 }
 
-fn cache_key(parts: &[&str]) -> String {
+pub(crate) fn cache_key(parts: &[&str]) -> String {
     let mut hasher = blake3::Hasher::new();
     hasher.update(&TEXTURE_PIPELINE_VERSION.to_le_bytes());
     for part in parts {
@@ -488,7 +498,7 @@ fn copy_blob(
     Ok(ManifestEntry { source: record.guid, blob, size: record.size })
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     let tmp = path.with_extension("tmp");
     std::fs::write(&tmp, bytes)?;
     std::fs::rename(&tmp, path)?;
