@@ -40,6 +40,9 @@ pub mod methods {
     /// [`super::Record`] → [`super::OutputsState`]: starts or stops recording
     /// the picture of an output to a video file.
     pub const RECORD: &str = "oxide.live.outputs.record";
+    /// [`super::OutputScreenshot`] → `{ "path" }`: saves what an output
+    /// window shows (after warp and blend) to a PNG, a frame or two later.
+    pub const SCREENSHOT: &str = "oxide.live.outputs.screenshot";
     /// [`super::ShowMode`] → [`super::OutputsState`]: show mode on or off.
     pub const SHOW: &str = "oxide.live.show";
     /// No parameters. Answers with `Vec<`[`super::SpoutSender`]`>`: the Spout
@@ -129,12 +132,20 @@ impl OutputWindow {
 
 /// A monitor: by name when the name is known (it survives a change of the
 /// order of the monitors), else by its index in the list of the system
-/// (0 = the first one).
+/// (0 = the first one), else (neither given, the default) the primary
+/// monitor, whichever it is.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(default)]
 pub struct MonitorRef {
-    pub index: u32,
+    pub index: Option<u32>,
     pub name: String,
+}
+
+impl MonitorRef {
+    /// The primary monitor of the computer the show runs on.
+    pub fn is_primary(&self) -> bool {
+        self.index.is_none() && self.name.trim().is_empty()
+    }
 }
 
 /// The picture of an output.
@@ -345,6 +356,12 @@ pub struct Record {
     pub path: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct OutputScreenshot {
+    pub output: String,
+    pub path: String,
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
 pub struct ShowMode {
     pub show: bool,
@@ -398,7 +415,7 @@ mod tests {
     #[test]
     fn config_round_trips_through_json() {
         let config = OutputConfig {
-            window: OutputWindow::Fullscreen { monitor: MonitorRef { index: 1, name: "\\\\.\\DISPLAY2".into() } },
+            window: OutputWindow::Fullscreen { monitor: MonitorRef { index: Some(1), name: "\\\\.\\DISPLAY2".into() } },
             source: OutputSource::Camera { name: "Wide".into() },
             ..Default::default()
         };
@@ -416,12 +433,12 @@ mod tests {
         assert_eq!(config.blend.right, 0.15);
         assert_eq!(config.blend.gamma, 2.2);
         assert_eq!(config.brightness, 0.5);
-        assert_eq!(config.window, OutputWindow::Fullscreen { monitor: MonitorRef { index: 1, name: String::new() } });
+        assert_eq!(config.window, OutputWindow::Fullscreen { monitor: MonitorRef { index: Some(1), name: String::new() } });
         assert_eq!(config.source, OutputSource::TestPattern);
         // Same variant: merged.
         let mut value = serde_json::to_value(&config).unwrap();
         merge_json(&mut value, &json!({ "window": { "fullscreen": { "monitor": { "index": 2 } } } }));
         let config: OutputConfig = serde_json::from_value(value).unwrap();
-        assert_eq!(config.window.monitor().unwrap().index, 2);
+        assert_eq!(config.window.monitor().unwrap().index, Some(2));
     }
 }
