@@ -12,6 +12,7 @@ use anyhow::{Context as _, Result, bail};
 use gpui::App;
 use oxide_protocol::editor_control::methods;
 use oxide_protocol::live::methods as game;
+use oxide_protocol::outputs::methods as outputs;
 use oxide_protocol::stage::methods as stage;
 use serde_json::{Value, json};
 
@@ -115,6 +116,63 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
             params.get("points").and_then(Value::as_array).context("`points`: [{x, y, r, g, b}, …]")?;
             forward(stage::LASER_FRAME, Some(params), cx)
         })(),
+        methods::LIVE_OUTPUTS => forward(outputs::STATE, None, cx),
+        methods::LIVE_OUTPUTS_ADD => forward(outputs::ADD, Some(params), cx),
+        methods::LIVE_OUTPUTS_REMOVE => (|| {
+            output_param(&params)?;
+            forward(outputs::REMOVE, Some(params), cx)
+        })(),
+        methods::LIVE_OUTPUTS_SET => (|| {
+            let output = output_param(&params)?;
+            // `changes`, or every other field of the call.
+            let changes = match params.get("changes") {
+                Some(changes) => changes.clone(),
+                None => {
+                    let mut fields = params.as_object().cloned().unwrap_or_default();
+                    fields.remove("output");
+                    Value::Object(fields)
+                }
+            };
+            if !changes.is_object() || changes.as_object().is_some_and(|c| c.is_empty()) {
+                bail!("`changes`: the fields to change, e.g. {{\"brightness\": 0.8}}");
+            }
+            forward(outputs::SET, Some(json!({ "output": output, "changes": changes })), cx)
+        })(),
+        methods::LIVE_OUTPUTS_OPEN => (|| {
+            params.get("open").and_then(Value::as_bool).context("`open`: true or false")?;
+            forward(outputs::OPEN, Some(params), cx)
+        })(),
+        methods::LIVE_OUTPUTS_CALIBRATE => forward(outputs::CALIBRATE, Some(params), cx),
+        methods::LIVE_OUTPUTS_WARP => (|| {
+            output_param(&params)?;
+            forward(outputs::WARP, Some(params), cx)
+        })(),
+        methods::LIVE_OUTPUTS_UNDO => forward(outputs::UNDO, Some(params), cx),
+        methods::LIVE_OUTPUTS_SCREENSHOT => (|| {
+            output_param(&params)?;
+            params.get("path").and_then(Value::as_str).context("`path`: the PNG to write")?;
+            forward(outputs::SCREENSHOT, Some(params), cx)
+        })(),
+        methods::LIVE_OUTPUTS_RECORD => (|| {
+            output_param(&params)?;
+            params.get("record").and_then(Value::as_bool).context("`record`: true to start, false to stop")?;
+            forward(outputs::RECORD, Some(params), cx)
+        })(),
+        methods::LIVE_SPOUT_SENDERS => forward(outputs::SPOUT_SENDERS, None, cx),
+        methods::SHOW_START => Session::global(cx).update(cx, |session, cx| session.start_show(cx)).map(|()| Step::Done(json!({ "show": true }))),
+        methods::SHOW_STOP => {
+            Session::global(cx).update(cx, |session, cx| session.stop_show(cx));
+            Ok(Step::Done(json!({ "show": false })))
+        }
+        methods::SHOW_LAUNCH => Session::global(cx).update(cx, |session, cx| session.launch_show(cx)).map(Step::Done),
+        methods::SHOW_STATUS => Ok(Step::Done(Session::global(cx).update(cx, |session, _| session.launched_show_status()))),
+        methods::SHOW_CLOSE => Session::global(cx).update(cx, |session, _| session.close_launched_show()).map(Step::Done),
+        methods::SHOW_BRP => (|| {
+            let method = params.get("method").and_then(Value::as_str).context("`method`: a game method, e.g. oxide.live.clock.tap")?.to_owned();
+            let call_params = params.get("params").cloned().filter(|p| !p.is_null());
+            let client = Session::global(cx).read(cx).launched_show_client().context("no show is running: start one with show.launch")?;
+            Ok(Step::Offload { work: Box::new(move || client.call(&method, call_params)), after: None })
+        })(),
         _ => return None,
     };
     Some(result)
@@ -153,6 +211,10 @@ fn level_patches(params: &Value, cx: &App) -> Result<Step> {
             }
         })),
     })
+}
+
+fn output_param(params: &Value) -> Result<String> {
+    params.get("output").and_then(Value::as_str).map(str::to_owned).context("`output`: the name of the output")
 }
 
 fn path_param(params: &Value) -> Result<String> {

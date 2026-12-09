@@ -239,6 +239,13 @@ impl EditorWindow {
         game.push(command("play.release_mouse", state.playing && !state.ejected));
         game.push(MenuEntry::Separator);
         game.push(command("live.laser_stop", connected));
+        game.push(command("live.show", connected));
+        if state.showing()
+            && let Some(MenuEntry::Item { label, .. }) = game.last_mut()
+        {
+            *label = tr("End Show");
+        }
+        game.push(command("live.show_launch", connected));
         game.push(MenuEntry::Separator);
         game.push(command("game.restart", !state.is_building()));
         game.push(command("game.reload", !state.playing));
@@ -859,6 +866,9 @@ fn command_icon(id: &str) -> Option<&'static str> {
         "add.laser" => "laser",
         "add.laser_zone" => "laser-zone",
         "live.laser_stop" => "laser-stop",
+        "live.show" => "show-mode",
+        "live.show_launch" => "show-launch",
+        "window.outputs" => "outputs",
         "window.command_palette" => "keyboard",
         "play.toggle" => "play",
         "play.stop" => "stop",
