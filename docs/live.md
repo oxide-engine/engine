@@ -1224,7 +1224,23 @@ id and name, as in the editor; a module alone is its first parameter, so
 
 ### Measures
 
-See "Misure" below in this section, filled in after the GPU runs.
+GPU time of the particle passes, release build of
+`cargo run -p oxide_render --release --example vfx_demo -- --measure [--stress]`
+(1280×720, deferred, RTX 4080, average of frames 300–900, three runs each,
+the old system built from 01db51e with the same scene). `--stress` is
+100 000 additive particles alive (50 000 a second, sphere, turbulence,
+gravity, drag).
+
+| Scene | Before: simulate + draw | After: simulate + draw |
+|---|---|---|
+| Template campfire (fire, smoke, sparks) | 0.014 + 0.038 ms | 0.015 + 0.038 ms |
+| Stress, 100 000 particles | 0.048 + 0.091 ms | 0.049 + 0.093 ms |
+
+The generated shader costs the same as the fixed one within the noise
+(about 2 %): it does only what the stack asks, but reads the values from a
+uniform instead of constants. At steady state (frame 900) the campfire looks
+the same before and after. Not measured: collisions, ribbons, vector
+fields and mesh surfaces under load.
 
 ### Known limits
 

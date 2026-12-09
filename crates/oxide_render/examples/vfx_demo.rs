@@ -47,7 +47,7 @@ const STRESS: &str = r#"(
         SpawnRate(rate: 50000.0),
         Lifetime(seconds: (2.0, 2.0)),
         Shape(shape: Sphere, radius: 0.5),
-        Velocity(speed: (1.0, 3.0), spread: 60.0),
+        Velocity(speed: (1.0, 3.0), mode: Outward),
         Gravity(acceleration: (0.0, -2.0, 0.0)),
         Drag(amount: 0.5),
         Turbulence(strength: 2.0),
