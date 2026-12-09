@@ -363,7 +363,8 @@ impl Render for OutputsPanel {
                 };
                 body = body.child(div().p_3().text_sm().text_color(rgb(ui::TEXT_DIM)).child(text))
             }
-            (Some(state), true) => body = self.render_state(body, state.clone(), window, cx),
+            // One column inside the scrolling one: rows keep their height.
+            (Some(state), true) => body = body.child(self.render_state(div().flex().flex_col().flex_none(), state.clone(), window, cx)),
         }
 
         div()
@@ -382,7 +383,7 @@ impl Render for OutputsPanel {
 }
 
 impl OutputsPanel {
-    fn render_state(&mut self, mut body: gpui::Stateful<gpui::Div>, state: OutputsState, window: &mut Window, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    fn render_state(&mut self, mut body: gpui::Div, state: OutputsState, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         if let Some(error) = &state.error {
             body = body.child(div().px_2().py_1().text_xs().text_color(rgb(ui::ERROR)).child(error.clone()));
         }
@@ -458,7 +459,7 @@ impl OutputsPanel {
             .into_any_element()
     }
 
-    fn render_output(&mut self, mut body: gpui::Stateful<gpui::Div>, state: &OutputsState, output: &OutputRow, window: &mut Window, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    fn render_output(&mut self, mut body: gpui::Div, state: &OutputsState, output: &OutputRow, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         let config = output.config.clone();
         let name = config.name.clone();
         let key = |field: &str| format!("{name}|{field}");
@@ -505,7 +506,7 @@ impl OutputsPanel {
         }
         body = body.child(row(tr("Placement"), buttons));
         if current != "off" {
-            let mut monitors = div().flex().flex_col().gap_1().py_1();
+            let mut monitors = div().flex().flex_wrap().gap_1().py_1();
             let output_name = name.clone();
             monitors = monitors.child(
                 ui::tool_button("output-monitor-primary", tr("Primary Monitor"), monitor.is_primary(), cx.listener(move |this, _, _, cx| {
