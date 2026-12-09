@@ -1167,6 +1167,96 @@ live_demo answering the microphone in Play once the music stopped.
 - The clock out follows the game's frame snapshots: a hitch longer than two
   beats skips pulses instead of sending a burst.
 
+## Phase 6 decisions: Gaussian splatting
+
+Phase 6, part B, was implemented on 2026-12-09 (branch
+`claude/live-phase6-splatting-dcb1c4`) while the user was away; anything
+here can be revisited. Details, use and limits in `docs/splatting.md`.
+
+- **Our own renderer, not `bevy_gaussian_splatting`**: the crate has no
+  `.spz`, sorts each cloud on its own (clouds that cross blend wrong), needs
+  a marker on every camera and knows nothing of Patina; the comparison is in
+  `docs/splatting.md`. Ours lives in `oxide_render::splat`, next to the
+  particles, and draws in every 3D camera: editor viewport, Play, outputs,
+  projectors and thumbnails.
+- **One import format**: `.ply` and `.spz` become `<file>.oxsplat` in the
+  import (`oxide_import::splat`, cached by hash and settings like textures):
+  32 bytes a splat plus 3–45 half floats of spherical harmonics, in Morton
+  order. The game never parses a PLY. Settings per asset: up axis (Y down by
+  default for `.ply`, as 3DGS training writes them) and SH bands kept.
+- **One sort per view for every cloud**: projection per cloud, then a 16-bit
+  counting sort of all the visible splats of the view, then one draw. A show
+  with several clouds crossing each other blends right, and the cost grows
+  with the visible splats, not with the number of clouds.
+- **Depth**: drawn after Bevy's transparent pass with a depth test against
+  Bevy's depth buffer, which Facet resolves into: meshes and Facet geometry
+  hide the splats behind them, in forward and deferred. Splats do not write
+  depth.
+- **Patina**: `lighting` 0..1 mixes the captured colour with the colour lit
+  by Patina's radiance cache, sampled along the thinnest axis of each splat.
+  Off by default: a capture already has its light baked in.
+- **Live destinations**: every field of `GaussianSplat` is a destination
+  with the generic selector, `Entity("Flowers").GaussianSplat.size`,
+  `.opacity`, `.tint`, `.intensity`, `.lighting`, `.deform.noise`,
+  `.deform.explode`, `.deform.twist`, `.deform.dissolve`. No dedicated
+  `Splat("…")` selector: the generic one reads as well and needs no Tarsia
+  change.
+- **Editor**: Content Browser kind with its filter, icon and thumbnail;
+  *Add › Gaussian Splat*; drag and drop, *Add to Level*, `content.spawn`;
+  Import Settings; Outliner icon; picking and the selection box use the bulk
+  of the cloud (2nd–98th percentile of the centres), so floaters do not make
+  it huge. Control API: `splat.list`, `content.settings axes=…
+  max_sh_degree=…`, `entity.create kind=gaussian_splat`.
+
+### Sample in live_demo
+
+`games/live_demo/Content/splats/flowers.spz`: "3D gaussian model of a
+bouquet of flowers" by Jean-Eudes Marvie (CC BY 4.0, attribution and changes
+in `flowers.LICENSE.md` next to it), cut from 562 974 to the 100 000 most
+visible Gaussians with one SH band, 2.2 MB. The level
+`levels/garden.scn.ron` holds it as the entity "Flowers" and runs only the
+`Garden` patch of `live/garden.ox`: size on the kick, `deform.explode` on
+every hit, `deform.noise` with the hats, intensity with the mids, a tint that
+drifts with the hue, one turn every 32 beats.
+
+Tried in the editor on 2026-12-09: import on opening the project, thumbnail,
+Splats filter, asset document with Import Settings (a change of SH bands
+reimports and the level follows), *Add › Gaussian Splat*, `content.spawn`,
+picking and the selection box, the level saved and opened again, Play with
+the six binds active and the cloud moving with the music, the state back
+after Stop. The profiler in the editor's Play showed project 0.03 ms, sort
+0.35 ms and draw 0.66 ms; why the sort costs more there than in the example
+was not looked into.
+
+### GPU cost
+
+Measured on 2026-12-09 with `cargo run -p oxide_render --release --example
+splat_demo -- <file> --measure 1920x1080 [--distance 1.0]`: RTX 4080,
+Vulkan, 1920×1080, the camera turning around the cloud, average of about
+2300 frames of the profiler spans. "Framed": the bulk of the cloud fills
+about half the height of the image; "close": it fills the screen.
+
+| Cloud | Splats | SH | Project | Sort | Draw | Total |
+|---|---|---|---|---|---|---|
+| `splats/flowers.spz` (live_demo), framed | 100 000 | 1 | 0.02 ms | 0.14 ms | 0.48 ms | **0.64 ms** |
+| same, close | 100 000 | 1 | 0.02 ms | 0.13 ms | 1.48 ms | **1.63 ms** |
+| `flowers_1.ply` (full model), framed | 562 974 | 3 | 0.16 ms | 0.16 ms | 0.82 ms | **1.15 ms** |
+| same, close | 562 974 | 3 | 0.15 ms | 0.16 ms | 2.52 ms | **2.83 ms** |
+
+The sort costs about the same for any count (65 536 keys to clear and scan);
+the draw is fill rate, so it grows with how much of the screen the cloud
+covers and how many splats overlap there.
+
+### Known limits
+
+- Splats are not in the depth buffer: no shadows from or onto them, no SSAO
+  or depth of field on them; height fog does not cover them.
+- 16-bit depth keys: two splats within about 0.03 % of each other's depth
+  can swap order.
+- Patina lights splats only where the radiance cache has probes (near
+  visible opaque surfaces).
+- No SuperSplat compressed PLY and no `.splat` files.
+
 ## Da decidere
 
 - Licenza dell'engine (e quindi Ableton Link).
