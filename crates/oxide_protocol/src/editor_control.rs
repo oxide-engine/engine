@@ -337,6 +337,9 @@ pub mod methods {
     /// `{ "output", "record": bool, "path"?: <.mp4> }`: records the picture of
     /// an output (default `Saved/Recordings/<output> <time>.mp4`).
     pub const LIVE_OUTPUTS_RECORD: &str = "live.outputs.record";
+    /// `{ "output", "path" }`: saves what an output window shows now (after
+    /// warp and blend) to a PNG, written a frame or two later.
+    pub const LIVE_OUTPUTS_SCREENSHOT: &str = "live.outputs.screenshot";
     /// `{}`: Spout senders of this computer.
     pub const LIVE_SPOUT_SENDERS: &str = "live.spout.senders";
     /// `{}`: show mode: Play starts (if needed) and every enabled output opens
@@ -753,6 +756,7 @@ pub mod methods {
         (LIVE_OUTPUTS_WARP, r#"{ "output", "corner"?: 0..3, "point"?: [col, row], "x"?, "y"?, "relative"?: bool, "grid"?: [cols, rows], "reset"?: "corners" | "grid" | "all" }"#),
         (LIVE_OUTPUTS_UNDO, r#"{ "redo"?: bool }"#),
         (LIVE_OUTPUTS_RECORD, r#"{ "output", "record": bool, "path"?: <.mp4> }"#),
+        (LIVE_OUTPUTS_SCREENSHOT, r#"{ "output", "path": <.png> }"#),
         (LIVE_SPOUT_SENDERS, "{}"),
         (SHOW_START, "{}"),
         (SHOW_STOP, "{}"),
