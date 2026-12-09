@@ -6,7 +6,7 @@ use bevy::prelude::*;
 use bevy::remote::BrpResult;
 use bevy::window::{Monitor, PrimaryMonitor};
 use oxide_protocol::outputs::{
-    Calibrate, OUTPUTS_FILE, OutputAdd, OutputConfig, OutputRef, OutputRow, OutputSet, OutputUndo, OutputWindow, OutputsOpen, OutputsState, Record, ShowMode, WarpEdit, merge_json, methods,
+    Calibrate, OUTPUTS_FILE, OutputAdd, OutputConfig, OutputRef, OutputRow, OutputScreenshot, OutputSet, OutputUndo, OutputWindow, OutputsOpen, OutputsState, Record, ShowMode, WarpEdit, merge_json, methods,
 };
 use oxide_remote::{OxideRemotePlugin, internal_error, invalid_params, parse_params};
 use serde_json::Value;
@@ -24,6 +24,7 @@ pub fn register_methods(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
         .with_method(methods::WARP, warp_edit)
         .with_method(methods::UNDO, undo)
         .with_method(methods::RECORD, record_method)
+        .with_method(methods::SCREENSHOT, screenshot)
         .with_method(methods::SHOW, show)
         .with_method(methods::SPOUT_SENDERS, spout_senders)
 }
@@ -258,6 +259,23 @@ fn undo(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         return Err(invalid_params(if request.redo { "nothing to redo" } else { "nothing to undo" }));
     }
     answer(world)
+}
+
+fn screenshot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+    let request: OutputScreenshot = parse_params(params)?;
+    let outputs = world.get_resource::<Outputs>().ok_or_else(|| internal_error("no Live outputs"))?;
+    let live = outputs.live.get(&request.output).ok_or_else(|| invalid_params(format!("no output {:?}", request.output)))?;
+    let window = live.window.filter(|_| live.is_open()).ok_or_else(|| invalid_params(format!("{:?} has no window open", request.output)))?;
+    let path = std::path::PathBuf::from(request.path.trim());
+    if path.as_os_str().is_empty() {
+        return Err(invalid_params("`path`: the PNG to write"));
+    }
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).map_err(|e| internal_error(e.to_string()))?;
+    }
+    world.spawn(Screenshot::window(window)).observe(save_to_disk(path.clone()));
+    Ok(serde_json::json!({ "path": path.display().to_string() }))
 }
 
 fn record_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {

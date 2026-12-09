@@ -100,6 +100,8 @@ pub struct OutputLive {
     built: Option<oxide_protocol::outputs::Warp>,
     /// Placement the window was made with.
     placed: Option<(OutputWindow, Option<Entity>)>,
+    /// Times the window size was asked again (see `sync_windows`).
+    size_fixes: u8,
     /// The window was closed by hand: it stays closed until the outputs are
     /// opened again.
     dismissed: bool,
@@ -386,7 +388,7 @@ fn resolve_monitor<'a>(list: &'a [(Entity, MonitorRow)], wanted: &oxide_protocol
     (!name.is_empty())
         .then(|| list.iter().find(|(_, m)| m.name == name))
         .flatten()
-        .or_else(|| list.get(wanted.index as usize))
+        .or_else(|| wanted.index.and_then(|index| list.get(index as usize)))
         .or_else(|| list.iter().find(|(_, m)| m.primary))
         .or_else(|| list.first())
 }
@@ -525,6 +527,16 @@ pub fn sync_windows(
                         current.position = position;
                         current.resolution.set_physical_resolution(size.x, size.y);
                         live.placed = Some(placed);
+                        live.size_fixes = 0;
+                    } else if mode == WindowMode::Windowed
+                        && (current.physical_width(), current.physical_height()) != (size.x, size.y)
+                        && live.size_fixes < 10
+                    {
+                        // A window created on a monitor with another scale
+                        // factor comes out scaled: ask for the pixels again.
+                        current.resolution.set_physical_resolution(size.x, size.y);
+                        current.position = position;
+                        live.size_fixes += 1;
                     }
                     let title = format!("{} – Output", config.name);
                     if current.title != title {
@@ -1040,7 +1052,7 @@ mod tests {
         let text = include_str!("../../../../games/live_demo/Content/live/outputs.ron");
         let file: OutputsFile = ron::from_str(text).expect("live_demo outputs.ron");
         assert_eq!(file.outputs.len(), 2);
-        assert!(matches!(file.outputs[1].window, OutputWindow::Window { x: 690, .. }));
+        assert!(matches!(&file.outputs[1].window, OutputWindow::Window { x: 690, monitor, .. } if monitor.is_primary()));
         assert_eq!(file.outputs[1].region, [0.45, 0.0, 0.55, 1.0]);
     }
 }
