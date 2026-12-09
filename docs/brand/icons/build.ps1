@@ -188,6 +188,8 @@ $icons += $TerrainIcons
 $icons += $StageIcons
 . "$here\icons-find.ps1"
 $icons += $FindIcons
+. "$here\icons-content-view.ps1"
+$icons += $ContentViewIcons
 # Con -Only si rigenerano solo le icone indicate.
 if ($Only) { $icons = $icons | Where-Object { $Only -contains $_ } }
 foreach ($name in $icons) {

@@ -19,6 +19,10 @@ use oxide_render::settings::RenderInternal;
 #[derive(Component)]
 pub struct StudioModel {
     pub layer: usize,
+    /// Whether the model keeps the lights it carries. Thumbnails drop them:
+    /// their cameras have no light clusters, and every point light counts in
+    /// the clustering of the level camera, whatever its render layer.
+    pub lights: bool,
 }
 
 /// La scena del glTF è comparsa.
@@ -29,8 +33,17 @@ pub(crate) fn plugin(app: &mut App) {
     app.add_observer(mark_model_parts);
 }
 
-/// Il glTF `path` (percorso nel Content) come figlio di `parent`.
-pub fn spawn_model(commands: &mut Commands, server: &AssetServer, assets: Option<&crate::assets::ProjectAssets>, parent: Entity, path: &str, layer: usize) -> (Entity, Handle<WorldAsset>) {
+/// The glTF at `path` (a Content path) as a child of `parent`, on `layer`.
+/// `lights: false` drops the lights the model carries.
+pub fn spawn_model(
+    commands: &mut Commands,
+    server: &AssetServer,
+    assets: Option<&crate::assets::ProjectAssets>,
+    parent: Entity,
+    path: &str,
+    layer: usize,
+    lights: bool,
+) -> (Entity, Handle<WorldAsset>) {
     let logical = assets.map_or_else(|| path.to_owned(), |assets| assets.versioned(path));
     let scene = server.load(GltfAssetLabel::Scene(0).from_asset(logical));
     let entity = commands
@@ -39,8 +52,8 @@ pub fn spawn_model(commands: &mut Commands, server: &AssetServer, assets: Option
             Transform::default(),
             Visibility::default(),
             WorldAssetRoot(scene.clone()),
-            StudioModel { layer },
-            RenderLayers::layer(layer),
+            StudioModel { layer, lights },
+            layers(layer),
             RenderInternal,
             EditorOnly,
             ChildOf(parent),
@@ -55,7 +68,11 @@ fn mark_model_parts(ready: On<WorldInstanceReady>, models: Query<&StudioModel>, 
     let model = ready.entity;
     let Ok(studio) = models.get(model) else { return };
     for part in children.iter_descendants(model) {
-        commands.entity(part).insert((RenderLayers::layer(studio.layer), RenderInternal, EditorOnly));
+        let mut part = commands.entity(part);
+        part.insert((layers(studio.layer), RenderInternal, EditorOnly));
+        if !studio.lights {
+            part.remove::<(PointLight, SpotLight, RectLight)>();
+        }
     }
     commands.entity(model).insert(StudioModelReady);
 }
@@ -160,22 +177,29 @@ impl ModelParts<'_, '_> {
     }
 }
 
-/// La luce delle immagini degli studi: una principale e una di riempimento.
-pub fn spawn_lights(commands: &mut Commands, parent: Entity, layer: usize, shadows: bool) {
-    for (name, illuminance, direction, shadows) in [
-        ("Key", 6000.0, Vec3::new(-0.6, -0.8, -0.5), shadows),
-        ("Fill", 1500.0, Vec3::new(0.8, -0.2, 0.3), false),
-    ] {
-        commands.spawn((
-            Name::new(format!("Studio {name} Light")),
-            DirectionalLight { illuminance, shadow_maps_enabled: shadows, ..default() },
-            Transform::default().looking_to(direction, Vec3::Y),
-            RenderLayers::layer(layer),
-            RenderInternal,
-            EditorOnly,
-            ChildOf(parent),
-        ));
-    }
+/// The render layers of a studio. `RenderLayers::layer` stops at layer 63
+/// (it panics beyond): this works for any layer.
+pub fn layers(layer: usize) -> RenderLayers {
+    RenderLayers::none().with(layer)
+}
+
+/// The light of the studios' pictures: a key light and a fill light, on
+/// `layers` (one studio, or several sharing them: Bevy lights at most ten
+/// directional lights).
+pub fn spawn_lights(commands: &mut Commands, parent: Entity, layers: RenderLayers, shadows: bool) -> [Entity; 2] {
+    [("Key", 6000.0, Vec3::new(-0.6, -0.8, -0.5), shadows), ("Fill", 1500.0, Vec3::new(0.8, -0.2, 0.3), false)].map(|(name, illuminance, direction, shadows)| {
+        commands
+            .spawn((
+                Name::new(format!("Studio {name} Light")),
+                DirectionalLight { illuminance, shadow_maps_enabled: shadows, ..default() },
+                Transform::default().looking_to(direction, Vec3::Y),
+                layers.clone(),
+                RenderInternal,
+                EditorOnly,
+                ChildOf(parent),
+            ))
+            .id()
+    })
 }
 
 /// La posizione di una camera che guarda `target` da `distance`, girata di

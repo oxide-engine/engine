@@ -553,6 +553,7 @@ impl ProjectState {
             Session::global(cx).update(cx, |session, cx| session.reload_assets(changed, cx));
         }
         open.db = Arc::new(outcome.db);
+        self.thumbnails.forget_keys();
         open.manifest = Arc::new(outcome.manifest);
         open.roles = Arc::new(outcome.roles);
         open.last_import = Some(summary);

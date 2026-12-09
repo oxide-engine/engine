@@ -16,12 +16,13 @@ use crate::session::Session;
 use crate::thumbnails::Thumbnails;
 use crate::ui;
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, Context, Entity, FocusHandle, Focusable as _, MouseButton, MouseDownEvent, ObjectFit, Pixels, Point, Render,
-    ScrollHandle, SharedString, Subscription, Window, WindowId, anchored, deferred, div, img, prelude::*, px, rgb,
+    Animation, AnimationExt as _, AnyElement, App, Context, DispatchPhase, Entity, FocusHandle, Focusable as _, MouseButton, MouseDownEvent, ObjectFit, Pixels,
+    Point, Render, ScrollEvent, ScrollHandle, SharedString, Subscription, Window, WindowId, anchored, canvas, deferred, div, img, prelude::*, px, rgb,
 };
 use gpui_component::Sizable as _;
 use gpui_component::dock::BasePanel;
 use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::slider::{Slider, SliderEvent, SliderState};
 use oxide_project::AssetKind;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -69,8 +70,95 @@ impl Render for DragPreview {
     }
 }
 
-const TILE: f32 = 104.;
-const THUMB: f32 = 88.;
+/// The thumbnail sizes the slider and Ctrl+mouse wheel step through, in
+/// pixels. 0 is the list view.
+pub const THUMBNAIL_SIZES: [u32; 14] = [0, 48, 56, 64, 72, 80, 88, 96, 112, 128, 144, 160, 192, 224];
+pub const DEFAULT_THUMBNAIL_SIZE: u32 = 88;
+/// The list view: row height and column widths.
+const LIST_ROW_HEIGHT: f32 = 26.;
+const LIST_KIND_WIDTH: f32 = 150.;
+const LIST_FOLDER_WIDTH: f32 = 200.;
+const LIST_SIZE_WIDTH: f32 = 72.;
+/// Pixels of a precise scroll (a touchpad) that make one Ctrl+wheel step.
+const WHEEL_PIXELS: f32 = 50.;
+
+/// The allowed size nearest to `size`.
+pub fn snap_thumbnail_size(size: u32) -> u32 {
+    THUMBNAIL_SIZES.into_iter().min_by_key(|allowed| allowed.abs_diff(size)).unwrap_or(DEFAULT_THUMBNAIL_SIZE)
+}
+
+/// The thumbnail size the Content Browser shows (0: the list view).
+pub fn thumbnail_size(cx: &App) -> u32 {
+    crate::settings::Settings::global(cx).content_thumbnail_size
+}
+
+/// Shows thumbnails of this size (0: the list view), remembered in the preferences.
+pub fn set_thumbnail_size(size: u32, cx: &mut App) {
+    crate::settings::update(cx, |settings| settings.content_thumbnail_size = snap_thumbnail_size(size));
+}
+
+/// Bigger (positive) or smaller thumbnails, by steps of the slider; below
+/// the smallest tiles comes the list view.
+pub fn step_thumbnail_size(steps: i32, cx: &mut App) {
+    let index = size_index(thumbnail_size(cx)) as i32;
+    let next = (index + steps).clamp(0, THUMBNAIL_SIZES.len() as i32 - 1) as usize;
+    set_thumbnail_size(THUMBNAIL_SIZES[next], cx);
+}
+
+fn size_index(size: u32) -> usize {
+    THUMBNAIL_SIZES.iter().position(|allowed| *allowed == snap_thumbnail_size(size)).unwrap_or(0)
+}
+
+/// A size on disk, short: `512 B`, `14.2 KB`, `3.1 MB`.
+fn file_size(bytes: u64) -> String {
+    const KB: f64 = 1024.;
+    let value = bytes as f64;
+    if value < KB {
+        format!("{bytes} B")
+    } else if value < KB * KB {
+        format!("{:.1} KB", value / KB)
+    } else if value < KB * KB * KB {
+        format!("{:.1} MB", value / (KB * KB))
+    } else {
+        format!("{:.2} GB", value / (KB * KB * KB))
+    }
+}
+
+thread_local! {
+    /// Ctrl+wheel scroll not yet turned into a size step (touchpads scroll
+    /// by a few pixels at a time).
+    static WHEEL: std::cell::Cell<f32> = const { std::cell::Cell::new(0.) };
+}
+
+/// Ctrl+mouse wheel over the assets changes the thumbnail size instead of
+/// scrolling: it listens before the scrolling list does.
+fn zoom_listener() -> AnyElement {
+    canvas(
+        |bounds, _, _| bounds,
+        |bounds, _, window, _| {
+            window.on_mouse_event(move |event: &ScrollEvent, phase, _, cx| {
+                if phase != DispatchPhase::Capture || !event.modifiers.control || !bounds.contains(&event.position) {
+                    return;
+                }
+                cx.stop_propagation();
+                // One step per wheel notch, whatever lines a notch scrolls.
+                let delta = match event.delta {
+                    gpui::ScrollDelta::Lines(lines) => lines.y / crate::win32::wheel_scroll_lines(),
+                    gpui::ScrollDelta::Pixels(pixels) => f32::from(pixels.y) / WHEEL_PIXELS,
+                };
+                let total = WHEEL.with(|wheel| wheel.get()) + delta;
+                let steps = total.trunc();
+                WHEEL.with(|wheel| wheel.set(total - steps));
+                if steps != 0. {
+                    step_thumbnail_size(steps as i32, cx);
+                }
+            });
+        },
+    )
+    .absolute()
+    .inset_0()
+    .into_any_element()
+}
 
 pub struct ContentBrowserPanel {
     focus: FocusHandle,
@@ -90,6 +178,8 @@ pub struct ContentBrowserPanel {
     grid_scroll: ScrollHandle,
     /// L'ultimo "Show in Content Browser" a cui si è già scorso.
     revealed: u64,
+    /// The thumbnail size slider under the assets.
+    size_slider: Option<(Entity<SliderState>, Subscription)>,
 }
 
 /// Una riga dell'albero delle cartelle.
@@ -148,7 +238,31 @@ impl ContentBrowserPanel {
             tree_scroll: ScrollHandle::new(),
             grid_scroll: ScrollHandle::new(),
             revealed: 0,
+            size_slider: None,
         }
+    }
+
+    /// The thumbnail size slider; it follows the size when Ctrl+wheel or the
+    /// control API change it.
+    fn ensure_size_slider(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<SliderState> {
+        let index = size_index(thumbnail_size(cx)) as f32;
+        if self.size_slider.is_none() {
+            let slider = cx.new(|_| SliderState::new().min(0.).max((THUMBNAIL_SIZES.len() - 1) as f32).step(1.).default_value(index));
+            let subscription = cx.subscribe(&slider, |_, _, event: &SliderEvent, cx| {
+                if let SliderEvent::Change(value) = event {
+                    let index = (value.start().round().max(0.) as usize).min(THUMBNAIL_SIZES.len() - 1);
+                    if THUMBNAIL_SIZES[index] != thumbnail_size(cx) {
+                        set_thumbnail_size(THUMBNAIL_SIZES[index], cx);
+                    }
+                }
+            });
+            self.size_slider = Some((slider, subscription));
+        }
+        let slider = self.size_slider.as_ref().map(|(slider, _)| slider.clone()).expect("created above");
+        if slider.read(cx).value().start() != index {
+            slider.update(cx, |slider, cx| slider.set_value(index, window, cx));
+        }
+        slider
     }
 
     fn ensure_search(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
@@ -157,6 +271,7 @@ impl ContentBrowserPanel {
             self.inputs_window = Some(window_id);
             self.search = None;
             self.renaming = None;
+            self.size_slider = None;
         }
         if self.search.is_none() {
             let input = cx.new(|cx| {
@@ -526,6 +641,11 @@ impl ContentBrowserPanel {
             let subfolders = if searching { Vec::new() } else { open.subfolders(&s.folder) };
             (true, s.folder.clone(), searching, subfolders, s.visible_assets(), s.selected.clone())
         };
+        let size = thumbnail_size(cx);
+        let list = size == 0;
+        let thumb = size as f32;
+        let tile_width = thumb + 16.;
+        let picture_size = if list { 20. } else { thumb };
         // Le miniature si chiedono tutte in un passo: quelle mancanti vanno in coda.
         let thumbnails: Vec<Option<PathBuf>> =
             state.update(cx, |state, _| records.iter().map(|record| state.thumbnail(&record.path)).collect());
@@ -540,11 +660,13 @@ impl ContentBrowserPanel {
         if let Some(parent) = project::parent_folder(&folder).filter(|_| !searching && has_project) {
             let name = if parent.is_empty() { tr("Content").to_string() } else { project::file_name(parent).to_owned() };
             let tip = trf("Double-click to go back to {name}", &[("name", &name)]);
-            tiles.push(self.folder_tile(FolderTile { id: "content-up".into(), icon: "folder-up", label: "..".into(), folder: parent.to_owned() }, cx).tooltip(ui::tooltip(tip)).into_any_element());
+            let tile = FolderTile { id: "content-up".into(), icon: "folder-up", label: "..".into(), folder: parent.to_owned() };
+            tiles.push(self.folder_tile(tile, list, thumb, cx).tooltip(ui::tooltip(tip)).into_any_element());
         }
         for (index, subfolder) in subfolders.into_iter().enumerate() {
             let label: SharedString = project::file_name(&subfolder).to_owned().into();
-            tiles.push(self.folder_tile(FolderTile { id: ("content-subfolder", index).into(), icon: "folder", label, folder: subfolder }, cx).into_any_element());
+            let tile = FolderTile { id: ("content-subfolder", index).into(), icon: "folder", label, folder: subfolder };
+            tiles.push(self.folder_tile(tile, list, thumb, cx).into_any_element());
         }
         // "Show in Content Browser": si scorre all'asset, che lampeggia.
         let reveal = state.read(cx).revealed.clone();
@@ -566,23 +688,24 @@ impl ContentBrowserPanel {
             // Gli effetti sotto il mouse fanno girare la loro animazione.
             let animated = if kind == AssetKind::Effect { crate::thumbnail_view::frame(&record.path, window, cx) } else { None };
             let picture: AnyElement = match (animated, thumbnail) {
-                (Some(frame), _) => img(frame).size(px(THUMB)).object_fit(ObjectFit::Contain).into_any_element(),
-                (None, Some(file)) => img(file).size(px(THUMB)).object_fit(ObjectFit::Contain).into_any_element(),
-                (None, None) => kind_icon(kind, Thumbnails::supports(kind)).into_any_element(),
+                (Some(frame), _) => img(frame).size(px(picture_size)).object_fit(ObjectFit::Contain).into_any_element(),
+                (None, Some(file)) => img(file).size(px(picture_size)).object_fit(ObjectFit::Contain).into_any_element(),
+                (None, None) if list => crate::icons::icon(kind_icon_name(kind), kind_color(kind), 16.).into_any_element(),
+                (None, None) => kind_icon(kind, Thumbnails::supports(kind), thumb).into_any_element(),
             };
             let hover_path = path.clone();
-            // I suoni si ascoltano dal riquadro, senza un gioco collegato.
+            // Sounds play from the tile, with no game connected.
             let source = content_dir.as_ref().map(|dir| dir.join(&record.path));
             let previewing = now_playing.as_deref() == Some(record.path.as_str());
             let preview_button = (kind == AssetKind::Audio).then(|| {
                 let path = path.clone();
                 let source = source.clone();
+                let side = if list { 18. } else { 22. };
                 div()
                     .id(("content-preview", index))
-                    .absolute()
-                    .bottom(px(4.))
-                    .right(px(4.))
-                    .size(px(22.))
+                    .when(!list, |button| button.absolute().bottom(px(4.)).right(px(4.)))
+                    .flex_none()
+                    .size(px(side))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -590,10 +713,10 @@ impl ContentBrowserPanel {
                     .text_xs()
                     .bg(rgb(if previewing { ui::ACCENT } else { 0x3a3a3a }))
                     .hover(|b| b.bg(rgb(ui::ACCENT)))
-                    .child(crate::icons::icon(if previewing { "stop" } else { "play" }, 0xffffff, 11.))
+                    .child(crate::icons::icon(if previewing { "stop" } else { "play" }, 0xffffff, side / 2.))
                     .on_click(move |event, _, cx| {
                         cx.stop_propagation();
-                        // Un doppio click sul pulsante non fa partire e fermare il suono.
+                        // A double click on the button does not start and stop the sound.
                         if event.click_count() == 1
                             && let Some(source) = source.clone()
                         {
@@ -602,43 +725,81 @@ impl ContentBrowserPanel {
                     })
             });
             let flash = reveal.as_ref().filter(|(revealed, _)| *revealed == path).map(|(_, serial)| flash(*serial));
-            // Il livello con cui parte il gioco.
+            // The level the game starts with.
             let start_badge = (start_level.as_deref() == Some(path.as_str())).then(|| {
+                let side = if list { 16. } else { 20. };
                 div()
                     .id(("content-start-level", index))
-                    .absolute()
-                    .top(px(4.))
-                    .left(px(4.))
-                    .size(px(20.))
+                    .when(!list, |badge| badge.absolute().top(px(4.)).left(px(4.)))
+                    .flex_none()
+                    .size(px(side))
                     .flex()
                     .items_center()
                     .justify_center()
                     .rounded_full()
                     .bg(rgb(ui::ACCENT))
-                    .child(crate::icons::icon("startup", 0xffffff, 12.))
+                    .child(crate::icons::icon("startup", 0xffffff, side * 0.6))
                     .tooltip(ui::tooltip(tr("Start level: the game opens here when it runs on its own or packaged")))
             });
-            tiles.push(
-                div()
-                    .id(("content-asset", index))
-                    .relative()
-                    .w(px(TILE))
+            let label = match renaming.as_ref().filter(|(renamed, _)| *renamed == path) {
+                Some((_, input)) => div().w_full().id("content-rename").on_click(|_, _, cx| cx.stop_propagation()).child(Input::new(input).xsmall()).into_any_element(),
+                None => div()
+                    .w_full()
+                    .text_xs()
+                    .when(!list, |label| label.text_center())
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .child(name.clone())
+                    .into_any_element(),
+            };
+            let kind_text = div().text_xs().text_color(rgb(ui::TEXT_DIM)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(tr(project::kind_label(kind)));
+            let item = div()
+                .id(("content-asset", index))
+                .relative()
+                .cursor_pointer()
+                .when(is_selected, |item| item.bg(rgb(ui::SELECTED)))
+                .when(!is_selected, |item| item.hover(|item| item.bg(rgb(ui::ROW_HOVER))));
+            let item = if list {
+                // A row: picture, name, type, folder (in search results) and size.
+                let folder_text = project::parent_folder(&record.path).filter(|folder| !folder.is_empty()).map_or_else(|| "Content".to_owned(), |folder| format!("Content/{folder}"));
+                item.flex()
+                    .items_center()
+                    .gap_2()
+                    .h(px(LIST_ROW_HEIGHT))
+                    .px_2()
+                    .border_b_1()
+                    .border_color(rgb(ui::ROW_LINE))
+                    .child(
+                        div()
+                            .flex_none()
+                            .size(px(picture_size))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .border_b_1()
+                            .border_color(rgb(kind_color(kind)))
+                            .child(picture),
+                    )
+                    .child(div().flex_1().min_w(px(80.)).flex().items_center().gap_1().children(start_badge).child(label))
+                    .children(preview_button)
+                    .child(div().w(px(LIST_KIND_WIDTH)).flex_none().child(kind_text))
+                    .when(searching, |row| {
+                        row.child(div().w(px(LIST_FOLDER_WIDTH)).flex_none().text_xs().text_color(rgb(ui::TEXT_DIM)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(folder_text))
+                    })
+                    .child(div().w(px(LIST_SIZE_WIDTH)).flex_none().text_xs().text_color(rgb(ui::TEXT_DIM)).text_right().child(file_size(record.size)))
+            } else {
+                item.w(px(tile_width))
                     .flex()
                     .flex_col()
                     .items_center()
                     .gap_1()
                     .p_1()
                     .rounded(px(4.))
-                    .cursor_pointer()
-                    .when(is_selected, |tile| tile.bg(rgb(ui::SELECTED)))
-                    .when(!is_selected, |tile| tile.hover(|tile| tile.bg(rgb(ui::ROW_HOVER))))
-                    .when(kind == AssetKind::Effect, |tile| {
-                        tile.on_hover(move |hovered, window, _| crate::thumbnail_view::set_hovered(&hover_path, *hovered, window))
-                    })
                     .child(
                         div()
                             .relative()
-                            .size(px(THUMB))
+                            .size(px(thumb))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -650,74 +811,127 @@ impl ContentBrowserPanel {
                             .children(preview_button)
                             .children(start_badge),
                     )
-                    .child(match renaming.as_ref().filter(|(renamed, _)| *renamed == path) {
-                        Some((_, input)) => div().w_full().id("content-rename").on_click(|_, _, cx| cx.stop_propagation()).child(Input::new(input).xsmall()).into_any_element(),
-                        None => div()
-                            .w_full()
-                            .text_xs()
-                            .text_center()
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .whitespace_nowrap()
-                            .child(name.clone())
-                            .into_any_element(),
+                    .child(label)
+                    .child(kind_text)
+            };
+            tiles.push(
+                item.when(kind == AssetKind::Effect, |item| {
+                    item.on_hover(move |hovered, window, _| crate::thumbnail_view::set_hovered(&hover_path, *hovered, window))
+                })
+                .on_mouse_down(MouseButton::Right, {
+                    let path = path.clone();
+                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.open_menu(event.position, Some(path.clone()), cx);
                     })
-                    .on_mouse_down(MouseButton::Right, {
-                        let path = path.clone();
-                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                            cx.stop_propagation();
-                            this.open_menu(event.position, Some(path.clone()), cx);
-                        })
-                    })
-                    .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr(project::kind_label(kind))))
-                    .on_click(move |event, _, cx| {
-                        let selected = path.clone();
-                        state.update(cx, |state, cx| {
-                            state.selected = Some(selected);
-                            cx.notify();
-                        });
-                        // Click singolo: si seleziona, e un suono parte in anteprima
-                        // (un altro click singolo lo ferma). Doppio click: la scheda
-                        // dell'asset nell'Asset Editor, senza toccare l'anteprima
-                        // partita con il primo click; una scena si apre nel livello.
-                        match event.click_count() {
-                            1 if kind == AssetKind::Audio => {
-                                if let Some(source) = source.clone() {
-                                    crate::audio_preview::toggle(&path, source);
-                                }
+                })
+                .on_click(move |event, _, cx| {
+                    let selected = path.clone();
+                    state.update(cx, |state, cx| {
+                        state.selected = Some(selected);
+                        cx.notify();
+                    });
+                    // Single click: select, and a sound starts playing (another
+                    // single click stops it). Double click: the asset's tab in the
+                    // Asset Editor, leaving alone the preview the first click
+                    // started; a scene opens in the level.
+                    match event.click_count() {
+                        1 if kind == AssetKind::Audio => {
+                            if let Some(source) = source.clone() {
+                                crate::audio_preview::toggle(&path, source);
                             }
-                            2 => crate::asset_actions::open_asset(&path, cx),
-                            _ => {}
                         }
-                    })
-                    .on_drag(drag, move |drag: &DraggedAsset, _, _, cx| {
-                        let thumbnail = preview_thumb.clone();
-                        ASSET_DRAG.store(true, std::sync::atomic::Ordering::Relaxed);
-                        cx.new(|_| DragPreview { label: drag.label.clone(), thumbnail })
-                    })
-                    .when(!menu_open, |tile| tile.tooltip(crate::asset_picker::tooltip(record.path.clone())))
-                    .children(flash)
-                    .into_any_element(),
+                        2 => crate::asset_actions::open_asset(&path, cx),
+                        _ => {}
+                    }
+                })
+                .on_drag(drag, move |drag: &DraggedAsset, _, _, cx| {
+                    let thumbnail = preview_thumb.clone();
+                    ASSET_DRAG.store(true, std::sync::atomic::Ordering::Relaxed);
+                    cx.new(|_| DragPreview { label: drag.label.clone(), thumbnail })
+                })
+                .when(!menu_open, |item| item.tooltip(crate::asset_picker::tooltip(record.path.clone())))
+                .children(flash)
+                .into_any_element(),
             );
         }
         if records.is_empty() && searching {
             tiles.push(div().p_2().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("No assets match the search.")).into_any_element());
         }
+        let item_count = tiles.len();
+        let slider = self.ensure_size_slider(window, cx);
+        // The column titles of the list view.
+        let header = list.then(|| {
+            let title = |text: &'static str| div().text_xs().text_color(rgb(ui::TEXT_DIM)).font_weight(gpui::FontWeight::SEMIBOLD).child(tr(text));
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .h(px(LIST_ROW_HEIGHT))
+                .px_2()
+                .pr_4()
+                .border_b_1()
+                .border_color(rgb(ui::BORDER))
+                .bg(rgb(ui::HEADER_BG))
+                .child(div().flex_none().w(px(picture_size)))
+                .child(div().flex_1().min_w(px(80.)).child(title("Name")))
+                .child(div().w(px(LIST_KIND_WIDTH)).flex_none().child(title("Type")))
+                .when(searching, |row| row.child(div().w(px(LIST_FOLDER_WIDTH)).flex_none().child(title("Folder"))))
+                .child(div().w(px(LIST_SIZE_WIDTH)).flex_none().flex().justify_end().child(title("Size")))
+        });
+        let footer = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1()
+            .h(px(28.))
+            .px_2()
+            .border_t_1()
+            .border_color(rgb(ui::BORDER))
+            .bg(rgb(ui::HEADER_BG))
+            .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(trf("{count} items", &[("count", &item_count)])))
+            .child(div().flex_1())
+            .child(
+                ui::icon_button("content-view-list", "content-list", None, list, |_, _, cx| set_thumbnail_size(0, cx))
+                    .tooltip(ui::tooltip(tr("List view (Ctrl+Mouse Wheel down)"))),
+            )
+            .child(
+                div()
+                    .id("content-thumbnail-size")
+                    .w(px(120.))
+                    .px_1()
+                    .child(Slider::new(&slider))
+                    .tooltip(ui::tooltip(tr("Thumbnail size (Ctrl+Mouse Wheel)"))),
+            )
+            .child(
+                ui::icon_button("content-view-tiles", "content-tiles", None, !list, |_, _, cx| {
+                    if thumbnail_size(cx) == 0 {
+                        set_thumbnail_size(DEFAULT_THUMBNAIL_SIZE, cx);
+                    }
+                })
+                .tooltip(ui::tooltip(tr("Thumbnails (Ctrl+Mouse Wheel up)"))),
+            );
         div()
             .size_full()
             .flex()
             .flex_col()
             .children(searching.then(|| filter_bar(records.len(), cx)))
-            .child(ui::scroll_column("content-grid", &self.grid_scroll, |this| {
-                this.flex()
-                    .flex_wrap()
-                    .content_start()
-                    .gap_2()
-                    .p_2()
-                    .pr_4()
-                    .on_mouse_down(MouseButton::Right, cx.listener(|this, event: &MouseDownEvent, _, cx| this.open_menu(event.position, None, cx)))
-                    .children(tiles)
-            }))
+            .children(header)
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .flex()
+                    .flex_col()
+                    .child(ui::scroll_column("content-grid", &self.grid_scroll, |this| {
+                        let this = if list { this.flex().flex_col().pr_3() } else { this.flex().flex_wrap().content_start().gap_2().p_2().pr_4() };
+                        this.on_mouse_down(MouseButton::Right, cx.listener(|this, event: &MouseDownEvent, _, cx| this.open_menu(event.position, None, cx)))
+                            .children(tiles)
+                    }))
+                    .child(zoom_listener()),
+            )
+            .child(footer)
             .into_any_element()
     }
 }
@@ -850,23 +1064,37 @@ struct FolderTile {
 
 impl ContentBrowserPanel {
     /// Un click seleziona la cartella, due la aprono.
-    fn folder_tile(&self, tile: FolderTile, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    fn folder_tile(&self, tile: FolderTile, list: bool, thumb: f32, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let selected = self.selected_folder.as_deref() == Some(tile.folder.as_str()) && ProjectState::global(cx).read(cx).selected.is_none();
         let folder = tile.folder;
-        div()
+        let label = div().w_full().text_xs().when(!list, |label| label.text_center()).overflow_hidden().text_ellipsis().whitespace_nowrap().child(tile.label);
+        let item = div()
             .id(tile.id)
-            .w(px(TILE))
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap_1()
-            .p_1()
-            .rounded(px(4.))
             .cursor_pointer()
             .when(selected, |tile| tile.bg(rgb(ui::SELECTED)))
-            .when(!selected, |tile| tile.hover(|tile| tile.bg(rgb(ui::ROW_HOVER))))
-            .child(div().size(px(THUMB)).flex().items_center().justify_center().child(crate::icons::icon(tile.icon, FOLDER_COLOR, 52.)))
-            .child(div().w_full().text_xs().text_center().overflow_hidden().text_ellipsis().whitespace_nowrap().child(tile.label))
+            .when(!selected, |tile| tile.hover(|tile| tile.bg(rgb(ui::ROW_HOVER))));
+        let item = if list {
+            item.flex()
+                .items_center()
+                .gap_2()
+                .h(px(LIST_ROW_HEIGHT))
+                .px_2()
+                .border_b_1()
+                .border_color(rgb(ui::ROW_LINE))
+                .child(div().flex_none().size(px(20.)).flex().items_center().justify_center().child(crate::icons::icon(tile.icon, FOLDER_COLOR, 16.)))
+                .child(label)
+        } else {
+            item.w(px(thumb + 16.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_1()
+                .p_1()
+                .rounded(px(4.))
+                .child(div().size(px(thumb)).flex().items_center().justify_center().child(crate::icons::icon(tile.icon, FOLDER_COLOR, (thumb * 0.6).round())))
+                .child(label)
+        };
+        item
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
                 if event.click_count() >= 2 {
                     open_folder(&folder, cx);
@@ -942,14 +1170,15 @@ pub fn kind_icon_large(kind: AssetKind) -> AnyElement {
 }
 
 /// Icona per i tipi senza miniatura (o mentre la miniatura si genera).
-fn kind_icon(kind: AssetKind, loading: bool) -> impl IntoElement {
+fn kind_icon(kind: AssetKind, loading: bool, thumb: f32) -> impl IntoElement {
     div()
         .flex()
         .flex_col()
         .items_center()
         .gap_1()
-        .child(crate::icons::icon(kind_icon_name(kind), kind_color(kind), 44.))
-        .when(loading, |icon| icon.child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("loading…"))))
+        .child(crate::icons::icon(kind_icon_name(kind), kind_color(kind), (thumb * 0.5).round()))
+        // Small tiles have no room for the word.
+        .when(loading && thumb >= 72., |icon| icon.child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("loading…"))))
 }
 
 panel_presentation!(ContentBrowserPanel, PanelKind::ContentBrowser);
@@ -1017,6 +1246,21 @@ impl Render for ContentBrowserPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thumbnail_sizes_snap_to_the_steps() {
+        assert_eq!(snap_thumbnail_size(0), 0);
+        // Closer to the list than to the smallest tiles.
+        assert_eq!(snap_thumbnail_size(20), 0);
+        assert_eq!(snap_thumbnail_size(30), 48);
+        assert_eq!(snap_thumbnail_size(90), 88);
+        assert_eq!(snap_thumbnail_size(10_000), 224);
+        assert_eq!(size_index(0), 0);
+        assert_eq!(THUMBNAIL_SIZES[size_index(DEFAULT_THUMBNAIL_SIZE)], DEFAULT_THUMBNAIL_SIZE);
+        assert_eq!(file_size(512), "512 B");
+        assert_eq!(file_size(2048), "2.0 KB");
+        assert_eq!(file_size(3 * 1024 * 1024), "3.0 MB");
+    }
 
     #[test]
     fn closed_folders_hide_their_content() {

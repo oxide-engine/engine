@@ -203,17 +203,18 @@ Aperto un progetto, l'editor compila il crate del gioco con `oxide_devloop` (car
 L'editor linka `oxide_project` e `oxide_import` (nessuno dei due dipende da Bevy) e non chiede nulla al gioco per sapere che asset ci sono:
 
 - **Scansione e import** girano su un thread di lavoro all'apertura del progetto, da **⟳ Import**, da **File › Import All Assets** e a ogni modifica in `Content/`. Un watcher (`notify`) aspetta 400 ms di calma prima di partire. Le richieste che arrivano durante un import si accodano in una sola.
-- **Content Browser** (pannello agganciabile, sotto il viewport):
-  - albero delle cartelle di `Content` e griglia degli asset;
-  - ricerca che, con un testo, guarda anche nelle sottocartelle;
-  - filtro per tipo (glTF, texture, HDR, buffer).
-- **Miniature** (Content Browser, picker degli asset e tooltip), PNG da 128 px in `.oxide/thumbnails/`, generate senza fermare l'interfaccia e tenute fra una sessione e l'altra:
-  - per le texture le generano da 2 a 4 thread di lavoro dell'editor; il nome è l'hash della sorgente, così una sorgente modificata ne ha una nuova e la cache di GPUI non mostra mai la vecchia;
+- **Content Browser** (dockable panel, under the viewport):
+  - the folder tree of `Content` and the assets, as thumbnails or as a list;
+  - a search that, with some text, also looks in subfolders;
+  - a filter by kind;
+  - the thumbnail size: the slider at the bottom right, or Ctrl+mouse wheel over the assets, in steps from 48 to 224 px; below the smallest tiles comes the list view (name, type, folder in search results, size on disk). The size is a preference (`content_thumbnail_size`), and `content.view` reads and sets it.
+- **Thumbnails** (Content Browser, asset picker and tooltips): 256 px PNGs in `.oxide/thumbnails/`, made without stopping the UI and kept from one session to the next:
+  - textures: 2 to 4 editor worker threads; the name is the source's hash (with the size), so a changed source gets a new one and GPUI's image cache never shows the old one;
   - materiali, istanze, effetti e glTF li disegna il gioco (`oxide.thumbnail.render`, vedi sotto); il nome è l'hash dell'asset, delle sue impostazioni d'import e di tutto ciò che usa (texture, funzioni, il materiale padre), così cambiare una texture rifà le miniature dei materiali che la usano;
   - gli effetti hanno anche un'animazione di due secondi (24 fotogrammi in `<miniatura>.png.frames/`): parte quando il mouse è sul riquadro, nel Content Browser e nel picker, e si ferma quando esce;
   - funzioni di materiale, buffer, suoni e documenti hanno un'icona per tipo;
   - senza gioco collegato le miniature disegnate dal gioco aspettano, e arrivano appena il gioco è pronto.
-- **Studio delle miniature** (`oxide_runtime::thumbnails`): l'editor manda una coda di lavori (chiave, tipo, asset, file da scrivere) e la ripete a intervalli finché non sono finiti; il gioco ne fa due alla volta, ognuno in uno studio suo (render layer proprio, lontano dalla scena, smontato a lavoro finito), e scrive i PNG su un thread a parte, solo nella cartella `thumbnails`:
+- **Studio delle miniature** (`oxide_runtime::thumbnails`): l'editor manda una coda di lavori (chiave, tipo, asset, file da scrivere) e la ripete a intervalli finché non sono finiti; il gioco ne fa sei alla volta, ognuno in uno studio suo (render layer proprio, lontano dalla scena, smontato a lavoro finito; le due luci sono una coppia sola per tutti gli studi, perché Bevy illumina con dieci luci direzionali al massimo; i modelli entrano senza le luci che portano con sé, perché Bevy conta ogni luce puntiforme nel clustering della vista del livello, qualunque sia il suo render layer), e scrive i PNG su un thread a parte, solo nella cartella `thumbnails`:
   - **materiale**: una sfera con il materiale, la luce e la mappa d'ambiente dell'anteprima del Material Editor; un materiale con errori mostra il materiale d'errore;
   - **glTF**: la prima scena, inquadrata per intero di tre quarti (anche le parti in Facet);
   - **effetto**: un orologio suo fermo finché texture e shader sono pronti, poi l'effetto a regime (un effetto continuo parte già pieno, una raffica dall'inizio), poi 24 fotogrammi a 1/12 di secondo; la miniatura ferma è il fotogramma più pieno;
