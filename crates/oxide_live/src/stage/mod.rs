@@ -235,7 +235,8 @@ impl Plugin for StagePlugin {
                     (laser::safety_inputs, laser::build_frames, laser::project_lasers, laser::draw_lasers).chain(),
                     gizmos::draw_stage_gizmos,
                 )
-                    .after(crate::patches::run_patches),
+                    .after(crate::patches::run_patches)
+                    .before(crate::capture::maintain_captures),
             )
             .add_systems(PostUpdate, (follow_devices.before(bevy::transform::TransformSystems::Propagate), dmx::send_dmx));
     }

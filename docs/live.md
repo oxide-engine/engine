@@ -319,7 +319,7 @@ lasciare la porta aperta:
    proiettori e schermi virtuali, laser simulati (senza uscita reale).
    Fatta il 2026-12-08, vedi "Phase 3 decisions".
 4. **Uscite**: più finestre, warp e blend, Spout, modalità spettacolo,
-   registrazione.
+   registrazione. Fatta il 2026-12-08, vedi "Phase 4 decisions".
 5. **Ingressi in più**: line-in, MIDI clock (Ableton Link dopo la licenza).
 6. **Particelle a moduli** e **Gaussian splatting**, in fila col rendering.
 7. **Hardware vero**: DAC laser con la sicurezza completa, NDI, quando c'è
@@ -857,6 +857,164 @@ feature. Messages in `oxide_protocol::stage`; editor control methods
   camera's exposure: 1 is display white. Beam strips are drawn at 3× the
   laser's `beam` (they bloom), sheets share 1.5× over the beams of the
   figure, so a 600-point figure does not wash the frame out.
+
+## Phase 4 decisions
+
+Phase 4, the outputs, was implemented on 2026-12-08 (branch
+`claude/live-phase4-3c8bd3`), in `oxide_live::outputs` (with
+`oxide_live::capture`, the camera renders shared with the projectors).
+Messages in `oxide_protocol::outputs`; editor control methods
+`live.outputs`, `live.outputs.add`, `.remove`, `.set`, `.open`,
+`.calibrate`, `.warp`, `.undo`, `.record`, `.screenshot`, `live.spout.senders`,
+`show.start`, `show.stop`, `show.launch`, `show.status`, `show.close`,
+`show.brp`.
+
+### Outputs belong to the project
+
+- The outputs are saved in `Content/live/outputs.ron`, one file for the
+  project, not per level. They describe the room (projectors, LED
+  processors, monitors), which does not change when the show changes level:
+  a level change keeps them open and in place. A level only decides what
+  they see, through the camera names.
+- The picture of an output is the **main camera** (the active game camera
+  with the highest order), a **camera by name** (resolved in every level;
+  when the open level has no camera with that name the output shows the
+  main camera, so a set never goes black on a level change), a **test
+  pattern** to line up projectors, or a **Spout** sender.
+- **Canvas and region**: a camera is rendered at the output's canvas size
+  (default 1920 × 1080) and the output shows a region of it (x, y, width,
+  height in 0..1). Outputs with the same camera and canvas share one render
+  (`CameraCaptures`, the same cache the projectors of phase 3 use), so two
+  projectors side by side are one wide picture cut in two, with an overlap
+  for the blend.
+- The **game owns the file**: the panel and the control API send changes,
+  the game applies them, writes the file half a second after the last
+  change and keeps 100 undo steps. A drag of a number is one step. The file
+  is read again when it changes on disk (checked every 2 s).
+- Each output is a Bevy window with its own 2D camera (render layer
+  24 + n, so nothing else of the game is drawn there, `EditorOnly`, no
+  tonemapping or dithering: the picture arrives already graded by its
+  camera) and one warp mesh.
+- **Windows**: `off` (the picture is still made for Spout and recording),
+  `fullscreen` (borderless on the whole monitor) or `window` (borderless at
+  a rectangle of a monitor: two outputs tried side by side on one screen, a
+  part of a LED processor's input). Monitors are chosen **by name, else by
+  index, else the primary one**, so a setup survives a change of the order
+  of the monitors and still opens when one is missing. A new output (and
+  the demo) asks for neither: it goes on whichever monitor is the primary
+  one on the computer the show runs on.
+- The windows open with **Open Outputs** (panel, `live.outputs.open`) to
+  set them up, and by themselves in show mode. An output window closed by
+  hand stays closed until the outputs are opened again. When the game's
+  main window closes the outputs close with it.
+
+### Warp and blend
+
+- One WESL pass per output (`output.wesl`, a `Material2d`): the warp is
+  geometry, the blend and the brightness are in the fragment shader.
+- **Warp**: the picture is first bent by a grid of control points (2 × 2
+  is no grid, up to 33 × 33, smooth Catmull-Rom between the points) and
+  then placed by the **four corners** with a perspective mapping
+  (square-to-quad homography). Corners fix keystone, the grid follows
+  curved or uneven surfaces. The mesh is a dense 65 × 65 lattice
+  evaluated on the CPU when the warp changes, so the GPU cost is one quad
+  worth of pixels.
+- **Edge blend**: a width per side (fraction of the output's picture), a
+  ramp shaped by `curve` (1 straight, 2 a smooth S) and corrected by the
+  projector's `gamma` (`f^(1/gamma)` in light, applied in linear space), so
+  two overlapping ramps add up to an even brightness on the wall.
+- **Calibration** happens on the output itself: `Calibrate` shows handles
+  (corners and grid points) on the output window, with the grid lines, an
+  orange border and the blend zones tinted red. Drag a handle with the
+  mouse, arrows nudge the selected one (Shift × 10), Tab picks the next,
+  Ctrl+Z / Ctrl+Y undo and redo, Esc ends. The same numbers are in the
+  Outputs panel, and `live.outputs.warp` moves a corner or a point from the
+  control API. Show mode hides the handles and refuses calibration.
+
+### Spout
+
+- Spout 2 written in Rust on `windows` (D3D11, DXGI, shared memory), no
+  Spout SDK and no DLL: the protocol is the documented one (sender list
+  `SpoutSenderNames`, per-sender shared memory with the texture handle,
+  `<name>_SpoutAccessMutex`, frame count semaphore), so any Spout 2 program
+  (Resolume, TouchDesigner, OBS with the Spout plugin) sees and sends to
+  OxideEngine. Spout is BSD-2: nothing to redistribute.
+- **Not zero-copy.** Bevy 0.20 renders with wgpu on DX12; Spout shares a
+  D3D11 texture through a legacy shared handle, which wgpu does not create
+  and does not import. Sharing from DX12 would need D3D11On12 or a fence
+  dance outside wgpu's control. The working path: the output's picture is
+  read back from the GPU (`Readback`, one frame late), handed to a thread
+  that copies it into a D3D11 shared texture (BGRA). Cost: about 8 MB per
+  frame at 1080p through the CPU (a few ms of the thread's time, not of the
+  game's frame), one or two frames of latency. Only outputs with a Spout
+  name (or recording) pay it.
+- Spout **in**: an output can show a sender (by name, or the active one);
+  the receiver opens the shared texture on its own D3D11 device and copies
+  it to a Bevy image each frame. The same path will feed projectors and
+  screens (not done in this phase: their sources stay test card, image,
+  camera).
+- What is sent is the picture **before** warp and blend (what other
+  programs want to mix), at the region's size.
+- NDI stays out (proprietary SDK, phase 7).
+
+### Show mode
+
+- In the editor, **Start Show** (Play menu, Outputs panel, Alt+Shift+P,
+  `show.start`) is Play plus show mode in the game: every enabled output
+  opens fullscreen or at its rectangle on its monitor, without handles,
+  with the cursor hidden over the outputs. The editor stays on its monitor
+  as the console (viewport, Live and Outputs panels, control API). Stop
+  ends both; the game also ends show mode by itself when Play stops.
+- **Launch Without Editor** (`show.launch`) runs the built game on its own
+  with `--oxide-show`, its own control port and the project, outside the
+  editor's job object: closing the editor leaves the show running. While
+  the editor is open, `show.status` tells whether it runs, `show.brp`
+  forwards a call to it (patches, Live state, outputs) and `show.close`
+  ends it, by its process only.
+- Patches, controllers and the control API work as in Play. Lasers keep
+  phase 3's safety: the game starts disarmed (also in show mode), F12 in
+  the game window and in the editor stops them.
+
+### Recording
+
+- An output records to an **MP4 (H.264)** with Media Foundation's sink
+  writer: the encoder of Windows, nothing to ship or license, the file
+  plays everywhere. Rejected: an image sequence plus ffmpeg (huge files and
+  a tool to install) and bundling an encoder.
+- Files go to `<project>/Saved/Recordings/<output> <date time>.mp4`. Frames
+  carry their real time, so a slow frame keeps the video in sync; the
+  encoder runs on its own thread behind a short queue and drops frames it
+  cannot keep up with (counted in the panel). Bitrate about 0.12 bits per
+  pixel at 60 fps, 2 to 80 Mbit/s.
+- What is recorded is the picture before warp and blend, at the region's
+  size rounded to even numbers. No sound (the audio module is another
+  phase); a recording ends with Stop Recording or when the game closes
+  (it goes on across Play and Stop, and across level changes).
+
+### Editor
+
+- **Outputs panel** (Window › Outputs, Shift+6; under the viewport beside
+  the Content Browser): toolbar (Open/Close Outputs, Add, Duplicate,
+  Remove, Undo, Redo, Start/End Show, Launch Without Editor or Close
+  Launched Show), the list of outputs with what each is doing (size and
+  monitor, recording, Spout), and the selected output: name, brightness,
+  window placement and monitor, position and size, source, canvas, region,
+  warp (Calibrate, Reset Corners, Reset Grid, the four corners, grid size),
+  edge blend, Spout name and recording.
+- Icons (VectorCraft, `docs/brand/icons/icons-outputs.ps1`): outputs,
+  show-mode, show-launch, record, warp, spout.
+- `games/live_demo` has two outputs, Left and Right, side by side on the
+  primary monitor: one 2304 × 720 canvas of the main camera cut in two 16:9
+  halves with a 10 % overlap and its blend.
+
+### Known limits
+
+- Spout is a CPU copy (see above); Spout in feeds outputs only.
+- Output windows are made of the game's own render: a camera rendered for
+  an output uses the global render settings of the game, not the ones of
+  the camera it follows.
+- The handles are drawn on the output window: on a monitor nobody can see
+  (a projector behind the audience), use the numbers in the panel.
 
 ## Da decidere
 

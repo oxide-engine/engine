@@ -22,6 +22,7 @@ pub mod import_settings;
 pub mod landscape;
 pub mod lights;
 pub mod live;
+pub mod outputs;
 mod log_map;
 pub mod outliner;
 pub mod output_log;
@@ -41,6 +42,7 @@ pub use import_settings::ImportSettingsPanel;
 pub use landscape::LandscapePanel;
 pub use lights::LightsPanel;
 pub use live::LivePanel;
+pub use outputs::OutputsPanel;
 pub use particles::ParticlesPanel;
 pub use profiler::ProfilerPanel;
 pub use reference_viewer::ReferenceViewerPanel;
@@ -67,11 +69,12 @@ pub enum PanelKind {
     ConsoleVariables,
     ReferenceViewer,
     Live,
+    Outputs,
     FindInProject,
 }
 
 impl PanelKind {
-    pub const ALL: [PanelKind; 17] = [
+    pub const ALL: [PanelKind; 18] = [
         Self::Viewport,
         Self::Outliner,
         Self::Details,
@@ -88,6 +91,7 @@ impl PanelKind {
         Self::ConsoleVariables,
         Self::ReferenceViewer,
         Self::Live,
+        Self::Outputs,
         Self::FindInProject,
     ];
 
@@ -110,6 +114,7 @@ impl PanelKind {
             Self::ConsoleVariables => "oxide.console_variables",
             Self::ReferenceViewer => "oxide.reference_viewer",
             Self::Live => "oxide.live",
+            Self::Outputs => "oxide.outputs",
             Self::FindInProject => "oxide.find_in_project",
         }
     }
@@ -132,6 +137,7 @@ impl PanelKind {
             Self::ConsoleVariables => "Console Variables",
             Self::ReferenceViewer => "Reference Viewer",
             Self::Live => "Live",
+            Self::Outputs => "Outputs",
             Self::FindInProject => "Find in Project",
         }
     }
@@ -155,6 +161,7 @@ impl PanelKind {
             Self::ConsoleVariables => "console-variables",
             Self::ReferenceViewer => "references",
             Self::Live => "live",
+            Self::Outputs => "outputs",
             Self::FindInProject => "find-in-project",
         }
     }
@@ -182,6 +189,7 @@ pub struct Panels {
     pub console_variables: Entity<ConsoleVariablesPanel>,
     pub reference_viewer: Entity<ReferenceViewerPanel>,
     pub live: Entity<LivePanel>,
+    pub outputs: Entity<OutputsPanel>,
     pub find_in_project: Entity<FindInProjectPanel>,
 }
 
@@ -206,6 +214,7 @@ impl Panels {
             console_variables: cx.new(ConsoleVariablesPanel::new),
             reference_viewer: cx.new(ReferenceViewerPanel::new),
             live: cx.new(LivePanel::new),
+            outputs: cx.new(OutputsPanel::new),
             find_in_project: cx.new(FindInProjectPanel::new),
         };
         cx.set_global(panels);
@@ -238,6 +247,7 @@ impl Panels {
             PanelKind::ConsoleVariables => panel_handle(panels.console_variables.clone()),
             PanelKind::ReferenceViewer => panel_handle(panels.reference_viewer.clone()),
             PanelKind::Live => panel_handle(panels.live.clone()),
+            PanelKind::Outputs => panel_handle(panels.outputs.clone()),
             PanelKind::FindInProject => panel_handle(panels.find_in_project.clone()),
         }
     }
@@ -261,6 +271,7 @@ impl Panels {
             PanelKind::ConsoleVariables => panels.console_variables.entity_id(),
             PanelKind::ReferenceViewer => panels.reference_viewer.entity_id(),
             PanelKind::Live => panels.live.entity_id(),
+            PanelKind::Outputs => panels.outputs.entity_id(),
             PanelKind::FindInProject => panels.find_in_project.entity_id(),
         };
         PanelId::from(entity_id)
@@ -336,6 +347,10 @@ impl Panels {
             }
             PanelKind::Live => {
                 let panel = panels.live.clone();
+                area.remove_panel(panel, window, cx)
+            }
+            PanelKind::Outputs => {
+                let panel = panels.outputs.clone();
                 area.remove_panel(panel, window, cx)
             }
             PanelKind::FindInProject => {
