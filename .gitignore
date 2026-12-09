@@ -4,3 +4,5 @@
 .idea/
 /scenes/
 .claude/worktrees/
+# Saved/ of the games: recordings, screenshots, profiles, local cvars.
+games/*/Saved/
