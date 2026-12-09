@@ -13,6 +13,8 @@ use std::borrow::Cow;
 /// Colore semantico delle scene (Outliner, Content Browser, schede): un
 /// giallino sbiadito.
 pub const SCENE_COLOR: u32 = 0xd9cc8a;
+/// The colour of Gaussian splats (Content Browser, Outliner).
+pub const SPLAT_COLOR: u32 = 0xd88ac8;
 /// Il colore degli script Tarsia (Content Browser, Outliner, Reference Viewer).
 pub const SCRIPT_COLOR: u32 = 0x56d4dd;
 
@@ -27,6 +29,7 @@ const ICONS: &[(&str, &[u8])] = &[
     ("group", include_bytes!("../assets/icons/group.svg")),
     ("empty", include_bytes!("../assets/icons/empty.svg")),
     ("particles", include_bytes!("../assets/icons/particles.svg")),
+    ("splat", include_bytes!("../assets/icons/splat.svg")),
     ("animation", include_bytes!("../assets/icons/animation.svg")),
     ("ui", include_bytes!("../assets/icons/ui.svg")),
     ("font", include_bytes!("../assets/icons/font.svg")),
@@ -239,6 +242,8 @@ pub enum EntityIcon {
     /// Entità con uno script Tarsia (`TarsiaScript`).
     Script,
     Particles,
+    /// A Gaussian splat cloud (`GaussianSplat`).
+    Splat,
     /// Entità con un `Animator` (personaggio animato).
     Animated,
     Terrain,
@@ -264,7 +269,7 @@ impl EntityIcon {
     /// "principali" (camera, luci, volumi, decal, mesh), poi quelli che di
     /// solito si aggiungono a un oggetto (suono, particelle): un cubo con un
     /// Audio Emitter resta un cubo, con il suono come badge accanto al nome.
-    pub const DETECTED: [EntityIcon; 22] = [
+    pub const DETECTED: [EntityIcon; 23] = [
         Self::Camera,
         Self::DirectionalLight,
         Self::PointLight,
@@ -283,6 +288,7 @@ impl EntityIcon {
         Self::LaserZone,
         Self::Animated,
         Self::Mesh,
+        Self::Splat,
         Self::Particles,
         Self::AudioEmitter,
         Self::Script,
@@ -306,6 +312,7 @@ impl EntityIcon {
             Self::AudioEmitter => &["AudioEmitter"],
             Self::Script => &["TarsiaScript"],
             Self::Particles => &["ParticleEffect"],
+            Self::Splat => &["GaussianSplat"],
             Self::Animated => &["Animator"],
             // In Bevy 0.20 la radice di un glTF istanziato è `WorldAssetRoot`.
             Self::Scene => &["SceneRoot", "WorldAssetRoot", "ImportedScene", "AssetInstance"],
@@ -335,6 +342,7 @@ impl EntityIcon {
             Self::AudioEmitter => "audio",
             Self::Script => "script",
             Self::Particles => "particles",
+            Self::Splat => "splat",
             Self::Animated => "animation",
             Self::Terrain => "terrain",
             Self::UiRoot => "ui",
@@ -364,6 +372,7 @@ impl EntityIcon {
             Self::AudioEmitter => 0x9b6fd8,
             Self::Script => SCRIPT_COLOR,
             Self::Particles => 0xe0a03f,
+            Self::Splat => SPLAT_COLOR,
             Self::Animated => 0x4fc3a1,
             Self::Terrain => 0x8fb86a,
             Self::UiRoot => 0x4fc1c9,
@@ -392,6 +401,7 @@ impl EntityIcon {
             Self::Decal => "Decal",
             Self::AudioEmitter => "Audio Emitter",
             Self::Particles => "Particle Effect",
+            Self::Splat => "Gaussian Splat",
             Self::Script => "Tarsia Script",
             Self::Animated => "Animated Character",
             Self::Terrain => "Terrain",

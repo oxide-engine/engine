@@ -32,6 +32,9 @@ serde_json = "1"
 anyhow = "1"
 ureq = { version = "3", features = ["json"] }
 windows = "0.61"
+# Gaussian splats: `.spz` is gzip, the runtime format stores `f16`.
+flate2 = "1"
+half = { version = "2", features = ["bytemuck"] }
 
 oxide_protocol = { path = "crates/oxide_protocol" }
 oxide_runtime = { path = "crates/oxide_runtime" }

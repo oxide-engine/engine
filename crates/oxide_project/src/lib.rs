@@ -33,7 +33,7 @@ pub use db::{AssetDatabase, AssetRecord, ScanReport, SearchHit};
 pub use guid::AssetGuid;
 pub use kind::{AssetKind, companion};
 pub use manifest::{Manifest, ManifestEntry};
-pub use registry::{AssetMeta, AssetRegistry, GltfSettings, TextureRole, TextureSettings};
+pub use registry::{AssetMeta, AssetRegistry, GltfSettings, SplatAxes, SplatSettings, TextureRole, TextureSettings};
 pub use project::{BuildConfiguration, Project, ProjectConfig};
 
 /// Percorso di un asset relativo alla cartella `Content`, sempre con `/`.

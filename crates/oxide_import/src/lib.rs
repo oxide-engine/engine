@@ -8,6 +8,7 @@ pub mod facet;
 pub mod import;
 pub mod lights;
 pub mod package;
+pub mod splat;
 
 pub use import::{ImportOptions, ImportReport, import};
 pub use package::{OxpakPackager, pack_project};

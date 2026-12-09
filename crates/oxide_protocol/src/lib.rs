@@ -17,6 +17,7 @@ pub mod live;
 pub mod outputs;
 pub mod profiler;
 pub mod shared_image;
+pub mod splat;
 pub mod stage;
 pub mod material;
 pub mod render;
