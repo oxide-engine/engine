@@ -1004,8 +1004,8 @@ Messages in `oxide_protocol::outputs`; editor control methods
 - Icons (VectorCraft, `docs/brand/icons/icons-outputs.ps1`): outputs,
   show-mode, show-launch, record, warp, spout.
 - `games/live_demo` has two outputs, Left and Right, side by side on the
-  first monitor: one 1920 × 1080 canvas of the main camera cut in two with
-  a 10 % overlap and its blend.
+  primary monitor: one 2304 × 720 canvas of the main camera cut in two 16:9
+  halves with a 10 % overlap and its blend.
 
 ### Known limits
 
