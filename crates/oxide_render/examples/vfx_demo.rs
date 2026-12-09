@@ -89,9 +89,9 @@ fn setup(
     if flag("--stress") {
         commands.spawn((effect(STRESS), Transform::from_xyz(0.0, 1.0, 0.0)));
     } else {
-        commands.spawn((effect(include_str!("../../../templates/game/Content/effects/fire.oxfx")), Transform::from_xyz(0.0, 0.05, 0.0)));
-        commands.spawn((effect(include_str!("../../../templates/game/Content/effects/smoke.oxfx")), Transform::from_xyz(0.0, 1.0, 0.0)));
-        commands.spawn((effect(include_str!("../../../templates/game/Content/effects/sparks.oxfx")), Transform::from_xyz(-1.8, 0.1, 0.3)));
+        commands.spawn((effect(include_str!("../../../templates/third_person/Content/effects/fire.oxfx")), Transform::from_xyz(0.0, 0.05, 0.0)));
+        commands.spawn((effect(include_str!("../../../templates/third_person/Content/effects/smoke.oxfx")), Transform::from_xyz(0.0, 1.0, 0.0)));
+        commands.spawn((effect(include_str!("../../../templates/third_person/Content/effects/sparks.oxfx")), Transform::from_xyz(-1.8, 0.1, 0.3)));
     }
     commands.spawn((
         Camera3d::default(),

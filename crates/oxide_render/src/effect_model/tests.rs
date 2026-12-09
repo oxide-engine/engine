@@ -3,9 +3,9 @@ use super::*;
 
 /// Every `.oxfx` of the repository.
 const FILES: &[(&str, &str)] = &[
-    ("template fire", include_str!("../../../../templates/game/Content/effects/fire.oxfx")),
-    ("template smoke", include_str!("../../../../templates/game/Content/effects/smoke.oxfx")),
-    ("template sparks", include_str!("../../../../templates/game/Content/effects/sparks.oxfx")),
+    ("template fire", include_str!("../../../../templates/third_person/Content/effects/fire.oxfx")),
+    ("template smoke", include_str!("../../../../templates/third_person/Content/effects/smoke.oxfx")),
+    ("template sparks", include_str!("../../../../templates/third_person/Content/effects/sparks.oxfx")),
     ("new effect", include_str!("../../../oxide_editor/assets/new/effect.oxfx")),
     ("live_demo sparks", include_str!("../../../../games/live_demo/Content/effects/sparks.oxfx")),
 ];

@@ -895,13 +895,13 @@ fn texture_usage_tells_colors_from_normal_maps() {
 #[test]
 fn example_materials_compile_and_match_the_template() {
     use super::examples;
-    let template = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../templates/game/Content");
+    let template = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../templates/third_person/Content");
     let files = examples::files();
     let function = |path: &str| files.iter().find(|f| f.path == path).and_then(|f| MaterialGraph::from_ron(&f.text).ok());
     let mut materials = 0;
     for file in &files {
         // Il file nel template è quello generato (si rigenera con
-        // `oxide material examples templates/game/Content --force`).
+        // `oxide material examples templates/third_person/Content --force`).
         let on_disk = std::fs::read_to_string(template.join(&file.path)).unwrap_or_default().replace("\r\n", "\n");
         // git può convertire gli a capo: si confronta il contenuto.
         assert_eq!(on_disk, file.text.replace("\r\n", "\n"), "{} non è aggiornato: rigenera gli esempi", file.path);

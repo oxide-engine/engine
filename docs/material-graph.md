@@ -439,7 +439,7 @@ Ogni modifica passa dal documento dell'editor: annulla, validazione, anteprima e
 
 ## Esempi
 
-Nel template (`oxide new`) e in `oxide material examples`, cartella `Content/materials`:
+Nel template Third Person (`oxide new --template third_person`) e in `oxide material examples`, cartella `Content/materials`:
 
 | File | Che cosa mostra |
 |---|---|

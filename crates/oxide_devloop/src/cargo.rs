@@ -66,7 +66,7 @@ fn shared_build_dir() -> Option<PathBuf> {
             if let Some(dir) = std::env::var_os(ENV_GAMES_BUILD_DIR) {
                 return Some(PathBuf::from(dir));
             }
-            let engine = crate::template::engine_root_from_build()?;
+            let engine = crate::template::engine_root()?;
             let output = cargo_in(&engine)
                 .args(["metadata", "--no-deps", "--format-version", "1", "--manifest-path"])
                 .arg(engine.join("Cargo.toml"))
@@ -107,7 +107,7 @@ impl Project {
         };
         // I giochi dentro il workspace dell'engine (games/*) usano già la sua
         // build-dir; quelli fuori (progetti creati dal template) la condividono.
-        let in_engine = crate::template::engine_root_from_build()
+        let in_engine = crate::template::engine_root()
             .and_then(|engine| std::fs::canonicalize(engine).ok())
             .zip(std::fs::canonicalize(&workspace_root).ok())
             .is_some_and(|(engine, root)| engine == root);
