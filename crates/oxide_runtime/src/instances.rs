@@ -134,6 +134,12 @@ pub fn is_ui_document(path: &str) -> bool {
     path.to_ascii_lowercase().ends_with(".oxui")
 }
 
+/// Gaussian splat sources (`AssetKind::Splat`) go in the level as Gaussian Splats.
+pub fn is_splat(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    lower.ends_with(".ply") || lower.ends_with(".spz")
+}
+
 /// I suoni (`AssetKind::Audio`) si mettono nella scena come Audio Emitter.
 pub fn is_sound(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
@@ -185,11 +191,14 @@ fn spawn_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 pub fn spawn(world: &mut World, request: &SpawnAsset) -> Result<Entity, String> {
     let sound = is_sound(&request.path);
     let ui = is_ui_document(&request.path);
-    if !is_instantiable(&request.path) && !sound && !ui {
-        return Err(format!("{}: only glTF scenes, sounds and UI documents can be placed in the level", request.path));
+    let splat = is_splat(&request.path);
+    if !is_instantiable(&request.path) && !sound && !ui && !splat {
+        return Err(format!("{}: only glTF scenes, sounds, UI documents and Gaussian splats can be placed in the level", request.path));
     }
+    // A splat is imported to `<source>.oxsplat`.
+    let imported = if splat { format!("{}.oxsplat", request.path) } else { request.path.clone() };
     if let Some(assets) = world.get_resource::<ProjectAssets>()
-        && !assets.contains(&request.path)
+        && !assets.contains(&imported)
     {
         return Err(format!("{} is not among the imported assets of the project", request.path));
     }
@@ -223,6 +232,18 @@ pub fn spawn(world: &mut World, request: &SpawnAsset) -> Result<Entity, String> 
     #[cfg(not(feature = "audio"))]
     if sound {
         return Err("audio is not enabled in this game".to_owned());
+    }
+    // A splat source becomes a Gaussian Splat with that file.
+    #[cfg(feature = "render")]
+    if splat {
+        let component = oxide_render::splat::GaussianSplat { splat: request.path.clone(), ..Default::default() };
+        let entity = world.spawn((Name::new(name), Transform::from_translation(position), Visibility::default(), component)).id();
+        info!("placed Gaussian splat {} at {position}", request.path);
+        return Ok(entity);
+    }
+    #[cfg(not(feature = "render"))]
+    if splat {
+        return Err("rendering is not enabled in this game".to_owned());
     }
     // Un documento della UI diventa una radice UI.
     #[cfg(feature = "ui")]
