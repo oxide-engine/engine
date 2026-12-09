@@ -116,12 +116,22 @@ fn vfx_preview_method(
     let request: oxide_protocol::vfx::PreviewParams = parse_params(params)?;
     let definition = EffectDef::from_ron(&request.effect).map_err(|err| invalid_params(err.to_string()))?;
     let content = assets.as_ref().and_then(|assets| assets.content_dir());
-    let texture = content.filter(|_| !definition.texture.trim().is_empty()).map(|content| content.join(definition.texture.trim()));
+    // The textures straight from their files: one just chosen is not imported yet.
+    let pictures = content
+        .map(|content| {
+            definition
+                .files()
+                .into_iter()
+                .filter(|(hint, _)| *hint == oxide_render::effect_model::AssetHint::Texture)
+                .map(|(_, path)| (path.clone(), content.join(&path)))
+                .collect()
+        })
+        .unwrap_or_default();
     let state = previews.request(
         &request.session,
         PreviewView {
             definition,
-            texture,
+            pictures,
             size: UVec2::from_array(request.size),
             yaw: request.yaw,
             pitch: request.pitch,

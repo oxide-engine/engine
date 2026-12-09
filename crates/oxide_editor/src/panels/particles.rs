@@ -3,12 +3,11 @@
 //!
 //! - In alto l'elenco degli effetti (nome, file `.oxfx` o "inline", se
 //!   emette); cliccando se ne sceglie uno, che diventa anche la selezione.
-//! - Sotto, l'inspector fissato sul componente `ParticleEffect`: ogni campo di
-//!   `definition` cambia subito l'effetto nel gioco. Se l'effetto viene da un
-//!   file, il gioco riscrive il file (e lo prendono gli altri effetti che lo
-//!   usano); altrimenti la definizione si salva con la scena.
-//! - Restart fa ripartire l'effetto; Save as Asset scrive un effetto inline in
-//!   `Content/effects/<nome>.oxfx` e lo collega al file.
+//! - Below, the inspector pinned on the `ParticleEffect` component (file,
+//!   playing, the definition as it is).
+//! - Restart starts the effect again; Edit Effect opens its `.oxfx` in the
+//!   Effect Editor, where the stack of modules is edited; Save as Asset
+//!   writes an inline effect to `Content/effects/<name>.oxfx` and links it.
 
 use super::{DetailsPanel, PanelKind, bounds_tracker, panel_presentation};
 use crate::i18n::{tr, trf};
@@ -182,10 +181,26 @@ impl Render for ParticlesPanel {
                 move |_, _, cx| this.update(cx, |this, cx| this.restart(id, cx))
             }));
             if row.effect.is_empty() {
-                toolbar = toolbar.child(ui::tool_button("particles-save", tr("Save as Asset"), false, {
-                    let this = cx.entity();
-                    move |_, _, cx| this.update(cx, |this, cx| this.save_as_asset(id, cx))
-                }));
+                toolbar = toolbar.child(
+                    ui::tool_button("particles-save", tr("Save as Asset"), false, {
+                        let this = cx.entity();
+                        move |_, _, cx| this.update(cx, |this, cx| this.save_as_asset(id, cx))
+                    })
+                    .tooltip(ui::tooltip(tr("Write the effect to a file of the Content, to edit its modules in the Effect Editor"))),
+                );
+            } else {
+                let path = row.effect.clone();
+                toolbar = toolbar.child(
+                    ui::icon_button("particles-edit", "particles", Some(tr("Edit Effect")), false, move |_, _, cx| {
+                        let path = path.clone();
+                        if let Some(workspace) = crate::workspace::Workspace::try_global(cx) {
+                            workspace.update(cx, |workspace, cx| {
+                                workspace.open_asset_document(path, cx);
+                            });
+                        }
+                    })
+                    .tooltip(ui::tooltip(tr("Open the effect in the Effect Editor: its stack of modules"))),
+                );
             }
         }
 

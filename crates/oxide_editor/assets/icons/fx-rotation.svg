@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>fx-rotation</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M30 8.076 L30 -2 L46 12 L30 26 L30 17.116 C21.554 18.106 15 25.288 15 34 C15 43.389 22.611 51 32 51 C41.389 51 49 43.389 49 34 C49 32.622 48.836 31.283 48.527 30 L57.694 30 C57.896 31.304 58 32.64 58 34 C58 48.359 46.359 60 32 60 C17.641 60 6 48.359 6 34 C6 20.314 16.575 9.097 30 8.076 Z" fill="#ffffff"/>
+  </g>
+</svg>

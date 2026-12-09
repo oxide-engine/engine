@@ -192,6 +192,8 @@ $icons += $OutputIcons
 $icons += $FindIcons
 . "$here\icons-content-view.ps1"
 $icons += $ContentViewIcons
+. "$here\icons-particles.ps1"
+$icons += $ParticleIcons
 . "$here\icons-splat.ps1"
 $icons += $SplatIcons
 # Con -Only si rigenerano solo le icone indicate.

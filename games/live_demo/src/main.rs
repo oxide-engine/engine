@@ -20,7 +20,7 @@ use bevy::prelude::*;
 use oxide_runtime::audio::{MusicClock, MusicPlayer};
 use oxide_runtime::live::LivePatches;
 use oxide_runtime::renderer::settings::RenderSettings;
-use oxide_runtime::renderer::vfx::{EffectDef, EmitterShape, ParticleEffect};
+use oxide_runtime::renderer::vfx::ParticleEffect;
 use oxide_runtime::{BaseColor, EditorState, OxidePlugins, Shape};
 use oxide_runtime::audio::music::{MusicPlay, Quantize};
 
@@ -157,30 +157,9 @@ fn spawn_stage(mut commands: Commands) {
     ));
 
     // Sparks from the floor under the core: the patch opens them on the hits.
-    let sparks = EffectDef {
-        capacity: 4096,
-        spawn_rate: 20.0,
-        burst_count: 0,
-        lifetime: Vec2::new(0.6, 1.4),
-        shape: EmitterShape::Point,
-        cone_angle: 40.0,
-        direction: Vec3::Y,
-        speed: Vec2::new(3.0, 6.0),
-        gravity: Vec3::new(0.0, -9.81, 0.0),
-        drag: 0.4,
-        color_start: Color::LinearRgba(LinearRgba::new(1.0, 0.85, 0.5, 1.0)),
-        color_mid: Color::LinearRgba(LinearRgba::new(1.0, 0.45, 0.2, 1.0)),
-        color_end: Color::LinearRgba(LinearRgba::new(0.6, 0.2, 0.9, 0.0)),
-        intensity: 10.0,
-        size_start: 0.04,
-        size_end: 0.015,
-        stretch: 0.06,
-        soft_distance: 0.0,
-        ..default()
-    };
     commands.spawn((
         Name::new("Sparks"),
-        ParticleEffect { effect: String::new(), playing: true, definition: sparks },
+        ParticleEffect { effect: "effects/sparks.oxfx".into(), ..default() },
         Transform::from_xyz(0.0, 0.05, 0.0),
     ));
 }

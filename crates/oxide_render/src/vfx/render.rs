@@ -1,47 +1,51 @@
-//! Lato render world delle particelle.
+//! Render world of the particles.
 //!
-//! - Estrazione: per ogni `ParticleEffect` visibile la definizione, la
-//!   trasformazione, se emette, se va fatto ripartire e la texture.
-//! - Preparazione: un buffer di particelle per emettitore (ricreato se cambia
-//!   la capacità o si riparte), quante ne nascono in questo frame (spawn
-//!   rate con accumulo, raffiche) e i parametri.
-//! - Nella prima vista del frame una dispatch per emettitore simula tutte le
-//!   particelle; poi, in ogni vista 3D, dopo la passata trasparente, un draw
-//!   per emettitore (quad orientati alla camera) sopra la luce, con il test di
-//!   profondità della scena (Bevy e Facet) e le soft particles dalla depth del
-//!   prepass.
+//! - Extraction: for every visible `ParticleEffect` its definition (with the
+//!   Live values), transform, generated shader, textures, vector field and
+//!   mesh surface.
+//! - Preparation: a buffer of particles per emitter (made again when the
+//!   capacity changes or the effect restarts), how many are born this frame
+//!   (rates with accumulation, bursts) and the uniform: a header and the
+//!   values of the modules (`codegen::pack`).
+//! - Pipelines per stack: when the stack changes the new shader compiles
+//!   while the old one keeps playing with the old values.
+//! - In the first 3D view that sees it (after the transparent pass) the
+//!   emitter is simulated once per frame, with that view's depth for the
+//!   collisions; then every view that sees it draws each of its renderers
+//!   (sprites, ribbons) with the depth test of the scene (Bevy and Facet) and
+//!   soft particles from the depth of the prepass.
 
-use bevy::render::diagnostic::RecordDiagnostics;
-use bevy::camera::visibility::RenderLayers;
 use bevy::asset::{AssetId, embedded_asset, load_embedded_asset};
+use bevy::camera::visibility::RenderLayers;
 use bevy::core_pipeline::core_3d::{CORE_3D_DEPTH_FORMAT, main_transparent_pass_3d};
 use bevy::core_pipeline::prepass::ViewPrepassTextures;
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
-use bevy::platform::collections::HashMap;
+use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use bevy::render::camera::ExtractedCamera;
+use bevy::render::diagnostic::RecordDiagnostics;
 use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::binding_types::{
-    sampler, storage_buffer_read_only_sized, storage_buffer_sized, texture_2d, texture_depth_2d, uniform_buffer,
+    sampler, storage_buffer_read_only_sized, storage_buffer_sized, texture_2d, texture_3d, texture_depth_2d, uniform_buffer,
+    uniform_buffer_sized,
 };
 use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
+use bevy::render::storage::{GpuShaderBuffer, ShaderBuffer};
 use bevy::render::texture::{FallbackImage, GpuImage};
 use bevy::render::view::{Msaa, ViewDepthStencilTexture, ViewTarget, ViewUniform, ViewUniformOffset, ViewUniforms};
 use bevy::render::{Extract, Render, RenderApp, RenderStartup, RenderSystems};
 
-use super::{EffectClock, EffectCounter, EffectDef, EmitterShape, ParticleBlend, ParticleEffect, RestartEffect};
-use bevy::render::storage::{GpuShaderBuffer, ShaderBuffer};
+use super::sources::{EffectFields, EffectTextures, MeshSurfaces, VectorField};
+use super::{EffectClock, EffectCounter, EffectDef, EffectShaders, ParticleBlend, ParticleEffect, ParticleOverrides, RestartEffect};
+use crate::effect_model::MAX_CAPACITY;
+use crate::effect_model::codegen::{self, Renderer, StackKey};
 
-/// Particelle al più per emettitore.
-const MAX_CAPACITY: u32 = 1 << 20;
 const PARTICLE_BYTES: u64 = 48;
 
 pub(super) fn build(app: &mut App) {
-    embedded_asset!(app, "particles.wesl");
-    app.init_resource::<EffectTextures>()
-        .add_systems(PostUpdate, load_textures)
-        .add_systems(First, clear_restarts);
+    embedded_asset!(app, "count.wesl");
+    app.add_systems(First, clear_restarts);
     let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
     render_app
         .init_resource::<ExtractedEmitters>()
@@ -53,37 +57,7 @@ pub(super) fn build(app: &mut App) {
         .add_systems(Core3d, particles_pass.after(main_transparent_pass_3d).in_set(Core3dSystems::MainPass));
 }
 
-// ---------------------------------------------------------------------------
-// Main world.
-
-/// La texture di ogni effetto, caricata dal Content.
-#[derive(Resource, Default)]
-struct EffectTextures(HashMap<Entity, (String, Handle<Image>)>);
-
-fn load_textures(effects: Query<(Entity, &ParticleEffect, Option<&super::EffectPicture>)>, assets: Res<AssetServer>, mut textures: ResMut<EffectTextures>) {
-    let mut seen = Vec::new();
-    for (entity, effect, picture) in &effects {
-        let path = effect.definition.texture.trim();
-        if path.is_empty() {
-            continue;
-        }
-        seen.push(entity);
-        if let Some(super::EffectPicture(handle)) = picture {
-            if textures.0.get(&entity).is_none_or(|(_, current)| current != handle) {
-                textures.0.insert(entity, (path.to_owned(), handle.clone()));
-            }
-            continue;
-        }
-        if textures.0.get(&entity).is_some_and(|(p, _)| p == path) {
-            continue;
-        }
-        let handle = assets.load(crate::decals::content_texture_path(path));
-        textures.0.insert(entity, (path.to_owned(), handle));
-    }
-    textures.0.retain(|entity, _| seen.contains(entity));
-}
-
-/// `RestartEffect` vale un frame: il render world lo ha già visto.
+/// `RestartEffect` lasts one frame: the render world has seen it.
 fn clear_restarts(mut commands: Commands, restarts: Query<Entity, With<RestartEffect>>) {
     for entity in &restarts {
         commands.entity(entity).remove::<RestartEffect>();
@@ -91,15 +65,21 @@ fn clear_restarts(mut commands: Commands, restarts: Query<Entity, With<RestartEf
 }
 
 // ---------------------------------------------------------------------------
-// Estrazione.
+// Extraction.
 
 struct ExtractedEmitter {
     entity: Entity,
     world_from_local: Mat4,
     def: EffectDef,
+    shader: Handle<Shader>,
     playing: bool,
     restart: bool,
-    texture: Option<AssetId<Image>>,
+    /// One per renderer.
+    textures: Vec<Option<AssetId<Image>>>,
+    /// Texture and box of the vector field.
+    field: Option<(AssetId<Image>, Vec3, Vec3)>,
+    /// Triangles of the mesh surface and how many.
+    mesh: Option<(AssetId<ShaderBuffer>, u32)>,
     layers: RenderLayers,
     clock: Option<EffectClock>,
     counter: Option<AssetId<ShaderBuffer>>,
@@ -112,7 +92,7 @@ struct ExtractedEmitters {
     elapsed: f32,
 }
 
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn extract_emitters(
     effects: Extract<
         Query<(
@@ -121,29 +101,44 @@ fn extract_emitters(
             &GlobalTransform,
             &InheritedVisibility,
             Has<RestartEffect>,
-            (Option<&RenderLayers>, Option<&EffectClock>, Option<&EffectCounter>),
+            (Option<&ParticleOverrides>, Option<&RenderLayers>, Option<&EffectClock>, Option<&EffectCounter>),
         )>,
     >,
+    shaders: Extract<Res<EffectShaders>>,
     textures: Extract<Res<EffectTextures>>,
+    fields: Extract<Res<EffectFields>>,
+    field_assets: Extract<Res<Assets<VectorField>>>,
+    surfaces: Extract<Res<MeshSurfaces>>,
     time: Extract<Res<Time<Real>>>,
     mut extracted: ResMut<ExtractedEmitters>,
 ) {
     extracted.emitters.clear();
-    // Tempo reale: le particelle si muovono anche con la simulazione in pausa
-    // nell'editor, come l'anteprima dei Niagara di Unreal.
+    // Real time: particles move even with the simulation paused in the editor.
     extracted.dt = time.delta_secs().min(0.1);
     extracted.elapsed = time.elapsed_secs_wrapped();
-    for (entity, effect, transform, visibility, restart, (layers, clock, counter)) in &effects {
+    for (entity, effect, transform, visibility, restart, (overrides, layers, clock, counter)) in &effects {
         if !visibility.get() {
             continue;
         }
+        let Some(shader) = shaders.by_entity.get(&entity) else { continue };
+        let field = fields
+            .0
+            .get(&entity)
+            .and_then(|(_, handle)| field_assets.get(handle))
+            .map(|field| (field.texture.id(), field.min, field.max));
+        let mesh = surfaces.0.get(&entity).and_then(|s| Some((s.buffer.as_ref()?.id(), s.triangles)));
         extracted.emitters.push(ExtractedEmitter {
             entity,
             world_from_local: transform.to_matrix(),
-            def: effect.definition.clone(),
+            def: effect.effective(overrides).into_owned(),
+            shader: shader.clone(),
             playing: effect.playing,
             restart,
-            texture: textures.0.get(&entity).map(|(_, h)| h.id()),
+            textures: textures.0.get(&entity).map_or_else(Vec::new, |slots| {
+                slots.iter().map(|slot| slot.as_ref().map(|(_, handle)| handle.id())).collect()
+            }),
+            field,
+            mesh,
             layers: layers.cloned().unwrap_or_default(),
             clock: clock.copied(),
             counter: counter.map(|counter| counter.0.id()),
@@ -152,26 +147,30 @@ fn extract_emitters(
 }
 
 // ---------------------------------------------------------------------------
-// Emettitori in GPU.
+// Emitters on the GPU.
 
-/// `Params` in `particles.wesl`.
+/// `Emitter` in the generated shaders, before `modules`.
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct GpuEmitterParams {
+struct EmitterHeader {
     world_from_local: [[f32; 4]; 4],
-    direction: [f32; 4],
-    shape: [f32; 4],
-    box_size: [f32; 4],
-    gravity: [f32; 4],
-    speed_life: [f32; 4],
-    color_start: [f32; 4],
-    color_mid: [f32; 4],
-    color_end: [f32; 4],
-    size: [f32; 4],
-    spin_turb: [f32; 4],
-    flipbook: [f32; 4],
-    misc: [f32; 4],
+    local_from_world: [[f32; 4]; 4],
+    clock: [f32; 4],
+    field_min: [f32; 4],
+    field_max: [f32; 4],
     spawn: [u32; 4],
+}
+
+const _: () = assert!(size_of::<EmitterHeader>() == codegen::HEADER_BYTES);
+
+/// A stack with its shader: what is playing, or what is compiling.
+struct Stack {
+    key: StackKey,
+    shader: Handle<Shader>,
+    /// The last definition with this stack (its values fill the uniform).
+    def: EffectDef,
+    renderers: Vec<Renderer>,
+    simulate: CachedComputePipelineId,
 }
 
 struct GpuEmitter {
@@ -180,16 +179,21 @@ struct GpuEmitter {
     capacity: u32,
     head: u32,
     accumulated: f32,
-    burst_timer: f32,
-    burst_due: bool,
+    /// Per burst: time since it fired (`None`: not fired yet).
+    bursts: Vec<Option<f32>>,
     frame: u32,
-    blend: ParticleBlend,
-    texture: Option<AssetId<Image>>,
+    stack: Stack,
+    /// A new stack whose shader is not ready yet.
+    pending: Option<Stack>,
+    textures: Vec<Option<AssetId<Image>>>,
+    field: Option<AssetId<Image>>,
+    mesh: Option<AssetId<ShaderBuffer>>,
     compute_group: Option<BindGroup>,
-    draw_group: Option<BindGroup>,
-    /// Il bind group di disegno ha già la texture (non quella di ripiego).
-    texture_bound: bool,
-    /// Chi lo vede: le camere con un layer in comune.
+    /// What the compute group holds: the field and the mesh (or the stand-ins).
+    compute_bound: (Option<AssetId<Image>>, Option<AssetId<ShaderBuffer>>),
+    /// Per renderer, with the texture it holds (`None`: the white stand-in).
+    draw_groups: Vec<(BindGroup, Option<AssetId<Image>>)>,
+    /// Who sees it: the cameras with a layer in common.
     layers: RenderLayers,
     counter: Option<AssetId<ShaderBuffer>>,
 }
@@ -197,79 +201,121 @@ struct GpuEmitter {
 #[derive(Resource, Default)]
 struct Emitters {
     map: HashMap<Entity, GpuEmitter>,
-    /// In ordine di estrazione (disegno stabile).
+    /// In the order of extraction (stable drawing).
     order: Vec<Entity>,
-    /// La simulazione di questo frame è già partita (nella prima vista).
-    simulated: bool,
+    /// Simulated in this frame already (by the first view that sees them).
+    simulated: HashSet<Entity>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn prepare_emitters(
     extracted: Res<ExtractedEmitters>,
     mut emitters: ResMut<Emitters>,
+    pipelines: Option<ResMut<ParticlePipelines>>,
+    pipeline_cache: Res<PipelineCache>,
+    images: Res<RenderAssets<GpuImage>>,
+    buffers: Res<RenderAssets<GpuShaderBuffer>>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
 ) {
+    let Some(mut pipelines) = pipelines else { return };
     let emitters = &mut *emitters;
-    emitters.simulated = false;
+    emitters.simulated.clear();
     emitters.order.clear();
     for e in &extracted.emitters {
         let def = &e.def;
         let EffectClock { dt, elapsed } = e.clock.unwrap_or(EffectClock { dt: extracted.dt, elapsed: extracted.elapsed });
         let capacity = def.capacity.clamp(16, MAX_CAPACITY);
+        let key = StackKey::of(def);
         let recreate = e.restart || emitters.map.get(&e.entity).is_none_or(|g| g.capacity != capacity);
         if recreate {
-            // I buffer nuovi sono a zero: tutte le particelle morte.
+            // New buffers are zero: every particle dead.
             let particles = device.create_buffer(&BufferDescriptor {
                 label: Some("particles"),
                 size: capacity as u64 * PARTICLE_BYTES,
                 usage: BufferUsages::STORAGE,
                 mapped_at_creation: false,
             });
-            let params = device.create_buffer(&BufferDescriptor {
-                label: Some("particle_params"),
-                size: size_of::<GpuEmitterParams>() as u64,
-                usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
+            // The stack that was playing goes on (no wait for a shader).
+            let (stack, pending) = match emitters.map.remove(&e.entity) {
+                Some(old) => (old.stack, old.pending),
+                None => (pipelines.stack(&pipeline_cache, key.clone(), e.shader.clone(), def), None),
+            };
             emitters.map.insert(
                 e.entity,
                 GpuEmitter {
                     particles,
-                    params,
+                    params: params_buffer(&device, &stack.def),
                     capacity,
                     head: 0,
                     accumulated: 0.0,
-                    burst_timer: 0.0,
-                    burst_due: true,
+                    bursts: Vec::new(),
                     frame: 0,
-                    blend: def.blend,
-                    texture: None,
+                    stack,
+                    pending,
+                    textures: Vec::new(),
+                    field: None,
+                    mesh: None,
                     compute_group: None,
-                    draw_group: None,
-                    texture_bound: false,
+                    compute_bound: (None, None),
+                    draw_groups: Vec::new(),
                     layers: RenderLayers::default(),
                     counter: None,
                 },
             );
         }
-        let gpu = emitters.map.get_mut(&e.entity).expect("appena inserito");
+        let gpu = emitters.map.get_mut(&e.entity).expect("just inserted");
         emitters.order.push(e.entity);
         gpu.layers = e.layers.clone();
         gpu.counter = e.counter;
 
-        // Quante nascono: spawn rate con accumulo e raffiche.
+        // The stack: the same one takes the new values; another one compiles
+        // while this one plays on.
+        if gpu.stack.key == key {
+            gpu.stack.def = def.clone();
+            gpu.pending = None;
+        } else if let Some(pending) = gpu.pending.as_mut().filter(|p| p.key == key) {
+            pending.def = def.clone();
+        } else {
+            gpu.pending = Some(pipelines.stack(&pipeline_cache, key, e.shader.clone(), def));
+        }
+        if gpu.pending.as_ref().is_some_and(|p| pipeline_cache.get_compute_pipeline(p.simulate).is_some()) {
+            gpu.stack = gpu.pending.take().expect("checked");
+            gpu.draw_groups.clear();
+            gpu.compute_group = None;
+        }
+        let size = (codegen::HEADER_BYTES + codegen::slot_count(&gpu.stack.def) * 16) as u64;
+        if gpu.params.size() != size {
+            gpu.params = params_buffer(&device, &gpu.stack.def);
+            gpu.draw_groups.clear();
+            gpu.compute_group = None;
+        }
+        // The textures follow the renderers of the stack that plays.
+        let renderers = gpu.stack.renderers.len();
+        gpu.textures = if e.textures.len() == renderers { e.textures.clone() } else { vec![None; renderers] };
+        gpu.field = e.field.map(|(id, ..)| id).filter(|id| images.get(*id).is_some());
+        gpu.mesh = e.mesh.map(|(id, _)| id).filter(|id| buffers.get(*id).is_some());
+
+        // How many are born: rates with accumulation, and bursts.
         let mut count = 0u32;
+        let bursts = def.bursts();
+        gpu.bursts.resize(bursts.len(), None);
         if e.playing {
-            gpu.accumulated += def.spawn_rate.max(0.0) * dt;
+            gpu.accumulated += def.spawn_rate() * dt;
             let whole = gpu.accumulated.floor();
             gpu.accumulated -= whole;
             count += whole as u32;
-            if def.burst_count > 0 {
-                gpu.burst_timer += dt;
-                if gpu.burst_due || (def.burst_interval > 0.0 && gpu.burst_timer >= def.burst_interval) {
-                    count += def.burst_count;
-                    gpu.burst_timer = 0.0;
-                    gpu.burst_due = false;
+            for ((burst, interval), timer) in bursts.iter().zip(&mut gpu.bursts) {
+                let fire = match timer {
+                    None => true,
+                    Some(t) => {
+                        *t += dt;
+                        *interval > 0.0 && *t >= *interval
+                    }
+                };
+                if fire {
+                    count = count.saturating_add(*burst);
+                    *timer = Some(0.0);
                 }
             }
         }
@@ -277,81 +323,85 @@ fn prepare_emitters(
         let start = gpu.head;
         gpu.head = (gpu.head + count) % capacity;
         gpu.frame = gpu.frame.wrapping_add(1);
-        if gpu.blend != def.blend || gpu.texture != e.texture {
-            gpu.blend = def.blend;
-            gpu.texture = e.texture;
-            gpu.draw_group = None;
-            gpu.texture_bound = false;
-        }
 
-        let linear = |c: Color| c.to_linear().to_f32_array();
-        let shape = match def.shape {
-            EmitterShape::Point => 0.0,
-            EmitterShape::Sphere => 1.0,
-            EmitterShape::Hemisphere => 2.0,
-            EmitterShape::Cone => 3.0,
-            EmitterShape::Box => 4.0,
+        let (field_min, field_max) = match e.field.filter(|_| gpu.field.is_some()) {
+            Some((_, min, max)) => (min.extend(0.0), max.extend(1.0)),
+            None => (Vec4::ZERO, Vec4::ZERO),
         };
-        let direction = def.direction.try_normalize().unwrap_or(Vec3::Y);
-        let params = GpuEmitterParams {
+        let triangles = e.mesh.filter(|_| gpu.mesh.is_some()).map_or(0, |(_, n)| n);
+        let header = EmitterHeader {
             world_from_local: e.world_from_local.to_cols_array_2d(),
-            direction: [direction.x, direction.y, direction.z, def.cone_angle.clamp(0.0, 180.0).to_radians()],
-            shape: [shape, def.shape_radius.max(0.0), 0.0, 0.0],
-            box_size: def.box_size.extend(0.0).to_array(),
-            gravity: [def.gravity.x, def.gravity.y, def.gravity.z, def.drag.max(0.0)],
-            speed_life: [def.speed.x, def.speed.y, def.lifetime.x.max(0.01), def.lifetime.y.max(def.lifetime.x).max(0.01)],
-            color_start: linear(def.color_start),
-            color_mid: linear(def.color_mid),
-            color_end: linear(def.color_end),
-            size: [def.size_start.max(0.0), def.size_end.max(0.0), def.size_random.clamp(0.0, 1.0), def.stretch.max(0.0)],
-            spin_turb: [def.spin.x.to_radians(), def.spin.y.to_radians(), def.turbulence, def.color_mid_time],
-            flipbook: [def.flipbook_columns.max(1) as f32, def.flipbook_rows.max(1) as f32, def.flipbook_fps, def.intensity.max(0.0)],
-            misc: [def.soft_distance.max(0.0), e.texture.is_some() as u32 as f32, elapsed, dt],
+            local_from_world: e.world_from_local.inverse().to_cols_array_2d(),
+            clock: [elapsed, dt, 0.0, triangles as f32],
+            field_min: field_min.to_array(),
+            field_max: field_max.to_array(),
             spawn: [start, count, capacity, gpu.frame.wrapping_mul(2654435761)],
         };
-        queue.write_buffer(&gpu.params, 0, bytemuck::bytes_of(&params));
+        let mut bytes = bytemuck::bytes_of(&header).to_vec();
+        bytes.extend_from_slice(bytemuck::cast_slice(&codegen::pack(&gpu.stack.def)));
+        queue.write_buffer(&gpu.params, 0, &bytes);
     }
     let order = emitters.order.clone();
     emitters.map.retain(|entity, _| order.contains(entity));
 }
 
+fn params_buffer(device: &RenderDevice, def: &EffectDef) -> Buffer {
+    device.create_buffer(&BufferDescriptor {
+        label: Some("particle_emitter"),
+        size: (codegen::HEADER_BYTES + codegen::slot_count(def) * 16) as u64,
+        usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
 // ---------------------------------------------------------------------------
-// Pipeline.
+// Pipelines.
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct DrawKey {
+    shader: AssetId<Shader>,
+    renderer: usize,
+    format: TextureFormat,
+    samples: u32,
+    blend: ParticleBlend,
+}
 
 #[derive(Resource)]
 struct ParticlePipelines {
-    empty_layout: BindGroupLayoutDescriptor,
     view_layout: BindGroupLayoutDescriptor,
     compute_layout: BindGroupLayoutDescriptor,
     draw_layout: BindGroupLayoutDescriptor,
-    simulate: CachedComputePipelineId,
     count_layout: BindGroupLayoutDescriptor,
     count: CachedComputePipelineId,
-    draw: HashMap<(TextureFormat, u32, ParticleBlend), CachedRenderPipelineId>,
-    shader: Handle<Shader>,
-    /// Profondità finta per le viste senza prepass (soft particles spente).
+    simulate: HashMap<AssetId<Shader>, CachedComputePipelineId>,
+    draw: HashMap<DrawKey, CachedRenderPipelineId>,
+    /// Depth for views without a prepass: 0, infinitely far (no soft fade,
+    /// no collisions).
     dummy_depth: TextureView,
-    empty_group: Option<BindGroup>,
+    /// Triangles for effects without a mesh surface.
+    dummy_mesh: Buffer,
 }
 
-fn init_pipelines(
-    mut commands: Commands,
-    pipeline_cache: Res<PipelineCache>,
-    asset_server: Res<AssetServer>,
-    device: Res<RenderDevice>,
-) {
-    let shader = load_embedded_asset!(asset_server.as_ref(), "particles.wesl");
-    let stages = ShaderStages::VERTEX_FRAGMENT | ShaderStages::COMPUTE;
-    let empty_layout = BindGroupLayoutDescriptor::new("particle_empty_layout", &[]);
+fn init_pipelines(mut commands: Commands, pipeline_cache: Res<PipelineCache>, asset_server: Res<AssetServer>, device: Res<RenderDevice>) {
+    let count_shader = load_embedded_asset!(asset_server.as_ref(), "count.wesl");
     let view_layout = BindGroupLayoutDescriptor::new(
         "particle_view_layout",
-        &BindGroupLayoutEntries::with_indices(stages, ((0, uniform_buffer::<ViewUniform>(true)), (1, texture_depth_2d()))),
+        &BindGroupLayoutEntries::with_indices(
+            ShaderStages::VERTEX_FRAGMENT | ShaderStages::COMPUTE,
+            ((0, uniform_buffer::<ViewUniform>(true)), (1, texture_depth_2d())),
+        ),
     );
     let compute_layout = BindGroupLayoutDescriptor::new(
         "particle_compute_layout",
         &BindGroupLayoutEntries::with_indices(
             ShaderStages::COMPUTE,
-            ((0, uniform_buffer::<[[f32; 4]; 17]>(false)), (1, storage_buffer_sized(false, None))),
+            (
+                (0, uniform_buffer_sized(false, None)),
+                (1, storage_buffer_sized(false, None)),
+                (6, texture_3d(TextureSampleType::Float { filterable: true })),
+                (7, sampler(SamplerBindingType::Filtering)),
+                (8, storage_buffer_read_only_sized(false, None)),
+            ),
         ),
     );
     let draw_layout = BindGroupLayoutDescriptor::new(
@@ -359,31 +409,24 @@ fn init_pipelines(
         &BindGroupLayoutEntries::with_indices(
             ShaderStages::VERTEX_FRAGMENT,
             (
-                (0, uniform_buffer::<[[f32; 4]; 17]>(false)),
+                (0, uniform_buffer_sized(false, None)),
                 (2, texture_2d(TextureSampleType::Float { filterable: true })),
                 (3, sampler(SamplerBindingType::Filtering)),
                 (4, storage_buffer_read_only_sized(false, None)),
             ),
         ),
     );
-    let simulate = pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
-        label: Some("particle_simulate".into()),
-        layout: vec![empty_layout.clone(), compute_layout.clone()],
-        shader: shader.clone(),
-        entry_point: Some("simulate".into()),
-        ..default()
-    });
     let count_layout = BindGroupLayoutDescriptor::new(
         "particle_count_layout",
-        &BindGroupLayoutEntries::with_indices(
+        &BindGroupLayoutEntries::sequential(
             ShaderStages::COMPUTE,
-            ((1, storage_buffer_sized(false, None)), (5, storage_buffer_sized(false, None))),
+            (storage_buffer_read_only_sized(false, None), storage_buffer_sized(false, None)),
         ),
     );
     let count = pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
         label: Some("particle_count".into()),
-        layout: vec![empty_layout.clone(), count_layout.clone()],
-        shader: shader.clone(),
+        layout: vec![count_layout.clone()],
+        shader: count_shader,
         entry_point: Some("count_alive".into()),
         ..default()
     });
@@ -397,27 +440,45 @@ fn init_pipelines(
         usage: TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
     });
+    let dummy_mesh = device.create_buffer(&BufferDescriptor {
+        label: Some("particle_dummy_mesh"),
+        size: 48,
+        usage: BufferUsages::STORAGE,
+        mapped_at_creation: false,
+    });
     commands.insert_resource(ParticlePipelines {
-        empty_layout,
         view_layout,
         compute_layout,
         draw_layout,
-        simulate,
         count_layout,
         count,
+        simulate: HashMap::default(),
         draw: HashMap::default(),
-        shader,
         dummy_depth: dummy.create_view(&TextureViewDescriptor::default()),
-        empty_group: None,
+        dummy_mesh,
     });
 }
 
 impl ParticlePipelines {
-    fn draw_pipeline(&mut self, cache: &PipelineCache, format: TextureFormat, samples: u32, blend: ParticleBlend) -> CachedRenderPipelineId {
-        let (view_layout, draw_layout, shader) = (self.view_layout.clone(), self.draw_layout.clone(), self.shader.clone());
-        *self.draw.entry((format, samples, blend)).or_insert_with(|| {
-            let component = match blend {
-                // Somma (alpha della destinazione invariata).
+    fn stack(&mut self, cache: &PipelineCache, key: StackKey, shader: Handle<Shader>, def: &EffectDef) -> Stack {
+        let layout = vec![self.view_layout.clone(), self.compute_layout.clone()];
+        let simulate = *self.simulate.entry(shader.id()).or_insert_with(|| {
+            cache.queue_compute_pipeline(ComputePipelineDescriptor {
+                label: Some("particle_simulate".into()),
+                layout,
+                shader: shader.clone(),
+                entry_point: Some("simulate".into()),
+                ..default()
+            })
+        });
+        Stack { key, shader, def: def.clone(), renderers: codegen::renderers(def), simulate }
+    }
+
+    fn draw_pipeline(&mut self, cache: &PipelineCache, shader: &Handle<Shader>, key: DrawKey) -> CachedRenderPipelineId {
+        let (view_layout, draw_layout) = (self.view_layout.clone(), self.draw_layout.clone());
+        *self.draw.entry(key).or_insert_with(|| {
+            let component = match key.blend {
+                // A sum (the alpha of the target stays).
                 ParticleBlend::Additive => BlendState {
                     color: BlendComponent { src_factor: BlendFactor::One, dst_factor: BlendFactor::One, operation: BlendOperation::Add },
                     alpha: BlendComponent { src_factor: BlendFactor::Zero, dst_factor: BlendFactor::One, operation: BlendOperation::Add },
@@ -428,11 +489,15 @@ impl ParticlePipelines {
                 label: Some("particle_draw".into()),
                 layout: vec![view_layout, draw_layout],
                 immediate_size: 8,
-                vertex: VertexState { shader: shader.clone(), entry_point: Some("particle_vertex".into()), ..default() },
+                vertex: VertexState {
+                    shader: shader.clone(),
+                    entry_point: Some(format!("vertex_{}", key.renderer).into()),
+                    ..default()
+                },
                 fragment: Some(FragmentState {
-                    shader,
-                    entry_point: Some("particle_fragment".into()),
-                    targets: vec![Some(ColorTargetState { format, blend: Some(component), write_mask: ColorWrites::ALL })],
+                    shader: shader.clone(),
+                    entry_point: Some(format!("fragment_{}", key.renderer).into()),
+                    targets: vec![Some(ColorTargetState { format: key.format, blend: Some(component), write_mask: ColorWrites::ALL })],
                     ..default()
                 }),
                 depth_stencil: Some(DepthStencilState {
@@ -442,7 +507,7 @@ impl ParticlePipelines {
                     stencil: StencilState::default(),
                     bias: DepthBiasState::default(),
                 }),
-                multisample: MultisampleState { count: samples, ..default() },
+                multisample: MultisampleState { count: key.samples, ..default() },
                 ..default()
             })
         })
@@ -456,6 +521,7 @@ fn prepare_bind_groups(
     mut emitters: ResMut<Emitters>,
     views: Query<(&ViewTarget, Option<&Msaa>)>,
     images: Res<RenderAssets<GpuImage>>,
+    buffers: Res<RenderAssets<GpuShaderBuffer>>,
     fallback: Res<FallbackImage>,
     device: Res<RenderDevice>,
 ) {
@@ -463,52 +529,70 @@ fn prepare_bind_groups(
     if emitters.map.is_empty() {
         return;
     }
-    for (target, msaa) in &views {
-        let samples = msaa.map_or(1, |m| m.samples());
-        for blend in [ParticleBlend::Additive, ParticleBlend::Alpha] {
-            pipelines.draw_pipeline(&pipeline_cache, target.main_texture_format(), samples, blend);
+    // The draw pipelines of every stack (also those compiling) for every view.
+    for gpu in emitters.map.values() {
+        for stack in [Some(&gpu.stack), gpu.pending.as_ref()].into_iter().flatten() {
+            for (target, msaa) in &views {
+                for (renderer, r) in stack.renderers.iter().enumerate() {
+                    let key = DrawKey {
+                        shader: stack.shader.id(),
+                        renderer,
+                        format: target.main_texture_format(),
+                        samples: msaa.map_or(1, |m| m.samples()),
+                        blend: r.blend,
+                    };
+                    pipelines.draw_pipeline(&pipeline_cache, &stack.shader, key);
+                }
+            }
         }
-    }
-    if pipelines.empty_group.is_none() {
-        pipelines.empty_group =
-            Some(device.create_bind_group("particle_empty", &pipeline_cache.get_bind_group_layout(&pipelines.empty_layout), &[]));
     }
     let compute_layout = pipeline_cache.get_bind_group_layout(&pipelines.compute_layout);
     let draw_layout = pipeline_cache.get_bind_group_layout(&pipelines.draw_layout);
     for gpu in emitters.map.values_mut() {
-        if gpu.compute_group.is_none() {
+        if gpu.compute_group.is_none() || gpu.compute_bound != (gpu.field, gpu.mesh) {
+            gpu.compute_bound = (gpu.field, gpu.mesh);
+            let field = gpu.field.and_then(|id| images.get(id)).unwrap_or(&fallback.d3);
+            let mesh = gpu.mesh.and_then(|id| buffers.get(id)).map_or(&pipelines.dummy_mesh, |b| &b.buffer);
             gpu.compute_group = Some(device.create_bind_group(
                 "particle_compute",
                 &compute_layout,
-                &BindGroupEntries::with_indices(((0, gpu.params.as_entire_binding()), (1, gpu.particles.as_entire_binding()))),
-            ));
-        }
-        // La texture può arrivare dopo (caricamento): fino ad allora il bianco,
-        // poi il bind group si rifà.
-        let image = gpu.texture.and_then(|id| images.get(id));
-        let late_texture = image.is_some() && !gpu.texture_bound;
-        if gpu.draw_group.is_none() || late_texture {
-            gpu.texture_bound = image.is_some();
-            let (view, sampler) = match image {
-                Some(image) => (&image.texture_view, &image.sampler),
-                None => (&fallback.d2.texture_view, &fallback.d2.sampler),
-            };
-            gpu.draw_group = Some(device.create_bind_group(
-                "particle_draw",
-                &draw_layout,
                 &BindGroupEntries::with_indices((
                     (0, gpu.params.as_entire_binding()),
-                    (2, view),
-                    (3, sampler),
-                    (4, gpu.particles.as_entire_binding()),
+                    (1, gpu.particles.as_entire_binding()),
+                    (6, &field.texture_view),
+                    (7, &field.sampler),
+                    (8, mesh.as_entire_binding()),
                 )),
             ));
+        }
+        // A texture can arrive later (loading): until then white, then the
+        // bind group is made again.
+        let wanted: Vec<Option<AssetId<Image>>> =
+            gpu.textures.iter().map(|id| id.filter(|id| images.get(*id).is_some())).collect();
+        if gpu.draw_groups.len() != wanted.len() || gpu.draw_groups.iter().zip(&wanted).any(|((_, bound), want)| bound != want) {
+            gpu.draw_groups = wanted
+                .iter()
+                .map(|texture| {
+                    let image = texture.and_then(|id| images.get(id)).unwrap_or(&fallback.d2);
+                    let group = device.create_bind_group(
+                        "particle_draw",
+                        &draw_layout,
+                        &BindGroupEntries::with_indices((
+                            (0, gpu.params.as_entire_binding()),
+                            (2, &image.texture_view),
+                            (3, &image.sampler),
+                            (4, gpu.particles.as_entire_binding()),
+                        )),
+                    );
+                    (group, *texture)
+                })
+                .collect();
         }
     }
 }
 
 // ---------------------------------------------------------------------------
-// Passata.
+// The pass.
 
 #[allow(clippy::too_many_arguments)]
 fn particles_pass(
@@ -534,42 +618,17 @@ fn particles_pass(
     if emitters.order.is_empty() {
         return;
     }
-    let Some(view_binding) = view_uniforms.uniforms.binding() else { return };
-    let Some(empty_group) = pipelines.empty_group.as_ref() else { return };
-
-    // Span del profiler (tempi GPU di simulazione e disegno).
-    let ctx_diagnostics = ctx.diagnostic_recorder();
-    // Simulazione: una volta per frame, nella prima vista.
-    if !emitters.simulated
-        && let Some(simulate) = pipeline_cache.get_compute_pipeline(pipelines.simulate)
-    {
-        emitters.simulated = true;
-        let mut pass = ctx
-            .command_encoder()
-            .begin_compute_pass(&ComputePassDescriptor { label: Some("particles_simulate"), timestamp_writes: None });
-        let diagnostics = ctx_diagnostics.as_deref();
-        let span = diagnostics.pass_span(&mut pass, "vfx_simulate");
-        pass.set_pipeline(simulate);
-        pass.set_bind_group(0, empty_group, &[]);
-        for entity in &emitters.order {
-            let Some(gpu) = emitters.map.get(entity) else { continue };
-            let Some(group) = gpu.compute_group.as_ref() else { continue };
-            pass.set_bind_group(1, group, &[]);
-            pass.dispatch_workgroups(gpu.capacity.div_ceil(64), 1, 1);
-        }
-        span.end(&mut pass);
-        drop(pass);
-        count_alive(&mut ctx, &pipelines, &pipeline_cache, &emitters, &counters, &device);
-    }
-
-    // Una vista disegna solo gli effetti dei suoi layer: le anteprime degli
-    // asset ne hanno di loro.
+    // A view draws only the effects of its layers: the previews of the
+    // assets have their own.
     let layers = layers.cloned().unwrap_or_default();
-    if !emitters.map.values().any(|gpu| gpu.layers.intersects(&layers)) {
+    let seen: Vec<Entity> =
+        emitters.order.iter().copied().filter(|e| emitters.map.get(e).is_some_and(|gpu| gpu.layers.intersects(&layers))).collect();
+    if seen.is_empty() {
         return;
     }
+    let Some(view_binding) = view_uniforms.uniforms.binding() else { return };
     let samples = msaa.map_or(1, |m| m.samples());
-    // Soft particles dalla depth del prepass (non multicampionata).
+    // The depth of the prepass (not multisampled): soft particles and collisions.
     let prepass_depth = prepass.and_then(|p| p.depth.as_ref()).filter(|_| samples == 1);
     let soft = prepass_depth.is_some() as u32;
     let depth_view = prepass_depth.map_or(&pipelines.dummy_depth, |d| &d.texture.default_view);
@@ -578,6 +637,35 @@ fn particles_pass(
         &pipeline_cache.get_bind_group_layout(&pipelines.view_layout),
         &BindGroupEntries::with_indices(((0, view_binding), (1, depth_view))),
     );
+    // Profiler spans (GPU times of simulation and drawing).
+    let ctx_diagnostics = ctx.diagnostic_recorder();
+
+    // Simulation: once per frame, in the first view that sees the emitter.
+    let emitters = &mut *emitters;
+    let to_simulate: Vec<Entity> = seen.iter().copied().filter(|e| !emitters.simulated.contains(e)).collect();
+    if !to_simulate.is_empty() {
+        let mut pass = ctx
+            .command_encoder()
+            .begin_compute_pass(&ComputePassDescriptor { label: Some("particles_simulate"), timestamp_writes: None });
+        let diagnostics = ctx_diagnostics.as_deref();
+        let span = diagnostics.pass_span(&mut pass, "vfx_simulate");
+        pass.set_bind_group(0, &view_group, &[view_offset.offset]);
+        for entity in &to_simulate {
+            let Some(gpu) = emitters.map.get(entity) else { continue };
+            let (Some(group), Some(simulate)) = (gpu.compute_group.as_ref(), pipeline_cache.get_compute_pipeline(gpu.stack.simulate))
+            else {
+                continue;
+            };
+            emitters.simulated.insert(*entity);
+            pass.set_pipeline(simulate);
+            pass.set_bind_group(1, group, &[]);
+            pass.dispatch_workgroups(gpu.capacity.div_ceil(64), 1, 1);
+        }
+        span.end(&mut pass);
+        drop(pass);
+        count_alive(&mut ctx, &pipelines, &pipeline_cache, &emitters, &to_simulate, &counters, &device);
+    }
+
     let format = target.main_texture_format();
     let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
         label: Some("particles"),
@@ -593,42 +681,56 @@ fn particles_pass(
         pass.set_camera_viewport(viewport);
     }
     pass.set_bind_group(0, &view_group, &[view_offset.offset]);
-    for entity in &emitters.order {
-        let Some(gpu) = emitters.map.get(entity).filter(|gpu| gpu.layers.intersects(&layers)) else { continue };
-        let Some(group) = gpu.draw_group.as_ref() else { continue };
-        let Some(id) = pipelines.draw.get(&(format, samples, gpu.blend)) else { continue };
-        let Some(pipeline) = pipeline_cache.get_render_pipeline(*id) else { continue };
-        pass.set_render_pipeline(pipeline);
-        pass.set_immediates(0, bytemuck::bytes_of(&[soft, 0u32]));
-        pass.set_bind_group(1, group, &[]);
-        pass.draw(0..6, 0..gpu.capacity);
+    for entity in &seen {
+        let Some(gpu) = emitters.map.get(entity) else { continue };
+        for (renderer, (r, (group, _))) in gpu.stack.renderers.iter().zip(&gpu.draw_groups).enumerate() {
+            let key = DrawKey { shader: gpu.stack.shader.id(), renderer, format, samples, blend: r.blend };
+            let Some(pipeline) = pipelines.draw.get(&key).and_then(|id| pipeline_cache.get_render_pipeline(*id)) else { continue };
+            pass.set_render_pipeline(pipeline);
+            pass.set_immediates(0, bytemuck::bytes_of(&[soft, 0u32]));
+            pass.set_bind_group(1, group, &[]);
+            pass.draw(0..6, 0..gpu.capacity);
+        }
     }
     span.end(&mut pass);
 }
 
-/// Conta le particelle vive degli effetti che lo chiedono ([`EffectCounter`]).
+/// Counts the living particles of the effects that ask for it ([`EffectCounter`]).
 fn count_alive(
     ctx: &mut RenderContext,
     pipelines: &ParticlePipelines,
     cache: &PipelineCache,
     emitters: &Emitters,
+    simulated: &[Entity],
     counters: &RenderAssets<GpuShaderBuffer>,
     device: &RenderDevice,
 ) {
-    let (Some(count), Some(empty_group)) = (cache.get_compute_pipeline(pipelines.count), pipelines.empty_group.as_ref()) else { return };
-    for gpu in emitters.map.values() {
+    let Some(count) = cache.get_compute_pipeline(pipelines.count) else { return };
+    for gpu in simulated.iter().filter_map(|e| emitters.map.get(e)) {
         let Some(counter) = gpu.counter.and_then(|id| counters.get(id)) else { continue };
         let group = device.create_bind_group(
             "particle_count",
             &cache.get_bind_group_layout(&pipelines.count_layout),
-            &BindGroupEntries::with_indices(((1, gpu.particles.as_entire_binding()), (5, counter.buffer.as_entire_binding()))),
+            &BindGroupEntries::sequential((gpu.particles.as_entire_binding(), counter.buffer.as_entire_binding())),
         );
         let encoder = ctx.command_encoder();
         encoder.clear_buffer(&counter.buffer, 0, None);
         let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor { label: Some("particles_count"), timestamp_writes: None });
         pass.set_pipeline(count);
-        pass.set_bind_group(0, empty_group, &[]);
-        pass.set_bind_group(1, &group, &[]);
+        pass.set_bind_group(0, &group, &[]);
         pass.dispatch_workgroups(gpu.capacity.div_ceil(64), 1, 1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn systems_have_no_access_conflicts() {
+        let mut world = World::new();
+        IntoSystem::into_system(clear_restarts).initialize(&mut world);
+        IntoSystem::into_system(prepare_emitters).initialize(&mut world);
+        IntoSystem::into_system(prepare_bind_groups).initialize(&mut world);
     }
 }
