@@ -29,6 +29,7 @@ pub fn register_methods(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
         .with_method(live::methods::ANALYSIS, analysis_method)
         .with_method(live::methods::CLOCK, clock_method)
         .with_method(live::methods::CLOCK_TAP, clock_tap_method)
+        .with_method(live::methods::LINE_IN, line_in_method)
         .with_method(live::methods::MUSIC, music_method)
         .with_method(live::methods::MUSIC_PLAY, music_play_method)
         .with_method(live::methods::MUSIC_STOP, music_stop_method)
@@ -50,6 +51,11 @@ fn analysis_method(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
 
 fn clock_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let set: live::ClockSet = optional_params(params)?;
+    if let Some(bus) = &set.tempo_bus
+        && let Some(mut analysis) = world.get_resource_mut::<AudioAnalysis>()
+    {
+        analysis.tempo_bus = bus.trim().to_owned();
+    }
     let mut clock = world.get_resource_mut::<MusicClock>().ok_or_else(no_audio)?;
     clock.apply(&set);
     to_json(clock.state())
@@ -60,6 +66,19 @@ fn clock_tap_method(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
     let mut clock = world.get_resource_mut::<MusicClock>().ok_or_else(no_audio)?;
     clock.tap(now);
     to_json(clock.state())
+}
+
+fn line_in_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let query: live::LineInQuery = optional_params(params)?;
+    to_json(line_in_state(world, query.refresh).ok_or_else(no_audio)?)
+}
+
+/// The line-in state (devices, status, input peak). Starts the thread that
+/// lists the devices, never the input itself.
+pub fn line_in_state(world: &mut World, refresh: bool) -> Option<live::LineInState> {
+    let settings = world.get_resource::<crate::LineInSettings>()?.clone();
+    let mut line_in = world.get_resource_mut::<crate::LineIn>()?;
+    Some(line_in.state(&settings, refresh))
 }
 
 fn music_method(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {

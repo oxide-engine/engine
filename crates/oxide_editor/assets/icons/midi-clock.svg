@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>midi-clock</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M10 60 L25 4 L39 4 L40.018 7.799 L43.204 8.451 L41.9 14.826 L54 60 Z M28.5 12 L19 48 L30.522 48 L33.938 31.3 C32.645 30.396 31.8 28.897 31.8 27.2 C31.8 24.789 33.507 22.776 35.778 22.305 L36.844 17.093 L35.5 12 Z M40.421 30.648 C39.868 31.229 39.177 31.676 38.4 31.939 L35.114 48 L45 48 Z" fill="#ffffff"/>
+  </g>
+</svg>

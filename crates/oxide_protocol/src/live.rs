@@ -17,6 +17,10 @@ pub mod methods {
     pub const CLOCK: &str = "oxide.audio.clock";
     /// No parameters: one tap of tap tempo. Answers with [`super::ClockState`].
     pub const CLOCK_TAP: &str = "oxide.audio.clock.tap";
+    /// Optional [`super::LineInQuery`]; answers with [`super::LineInState`]:
+    /// the line-in or microphone input (devices, status, levels). Its settings
+    /// are the console variables `a.line_in.*`.
+    pub const LINE_IN: &str = "oxide.audio.line_in";
     /// No parameters. Answers with [`super::MusicState`].
     pub const MUSIC: &str = "oxide.audio.music";
     /// [`super::MusicPlay`] → [`super::MusicState`]: play, crossfade or queue a track.
@@ -92,7 +96,67 @@ pub struct AnalysisState {
     /// 0..1: how regular the onsets are.
     pub bpm_confidence: f32,
     pub bpm_bus: String,
+    /// The bus chosen for the tempo; empty: automatic (Music while it has
+    /// signal, then Line In, then Master).
+    #[serde(default)]
+    pub tempo_bus: String,
     pub sample_rate: u32,
+}
+
+/// Name of the bus the line-in or microphone feeds (`audio.bus("Line In")`).
+pub const LINE_IN_BUS: &str = "Line In";
+
+/// What the line-in input is doing.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum LineInStatus {
+    /// `a.line_in.enabled` is off.
+    #[default]
+    Off,
+    /// Looking for the device and opening it.
+    Opening,
+    /// Sound arrives.
+    Running,
+    /// The device is not connected (or there is no input at all): it opens
+    /// again by itself when it comes back.
+    NoDevice,
+    /// The device is there but could not be opened or stopped working; it is
+    /// tried again every few seconds.
+    Error,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct LineInQuery {
+    /// Lists the input devices again now (they are also listed every few
+    /// seconds while the input is on).
+    #[serde(default)]
+    pub refresh: bool,
+}
+
+/// The line-in or microphone input of the game.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct LineInState {
+    pub enabled: bool,
+    /// The chosen device (a name or part of it); empty: the system default.
+    pub device: String,
+    /// The device in use.
+    pub active_device: Option<String>,
+    /// Input devices of this computer.
+    pub devices: Vec<String>,
+    pub default_device: Option<String>,
+    pub gain_db: f32,
+    /// The input is heard through the mixer.
+    pub monitor: bool,
+    pub status: LineInStatus,
+    /// Why it is not running, in words for the user.
+    pub message: Option<String>,
+    /// Format of the device (the mixer resamples it).
+    pub sample_rate: u32,
+    pub channels: u16,
+    /// Peak of the input after the gain, dBFS (−60 = silence or below).
+    pub input_peak_db: f32,
+    /// The device itself reached full scale in the last second (lower the level at the source).
+    pub clipping: bool,
 }
 
 /// Where the clock takes its tempo and position from.
@@ -144,6 +208,10 @@ pub struct ClockSet {
     pub source: Option<ClockSource>,
     #[serde(default)]
     pub follow_analysis: Option<bool>,
+    /// The bus whose hits give the estimated tempo (`"Line In"`, `"Music"`…);
+    /// empty: automatic.
+    #[serde(default)]
+    pub tempo_bus: Option<String>,
 }
 
 /// When a queued track (or a level change) starts.
@@ -255,6 +323,17 @@ pub struct ControllerState {
     /// The control MIDI learn is waiting for.
     pub learning: Option<String>,
     pub error: Option<String>,
+    /// MIDI output ports of this computer (for MIDI clock out).
+    #[serde(default)]
+    pub midi_outputs: Vec<String>,
+    /// The port MIDI clock is sent to (`live.midi_clock_out`), when open.
+    #[serde(default)]
+    pub clock_out: Option<String>,
+    #[serde(default)]
+    pub clock_out_error: Option<String>,
+    /// MIDI clock pulses received in the last second (24 per beat).
+    #[serde(default)]
+    pub clock_in_pulses: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -415,6 +494,8 @@ pub struct LiveState {
     /// The open level's choice of patches, if it has one.
     #[serde(default)]
     pub level_patches: Option<LevelPatchesState>,
+    #[serde(default)]
+    pub line_in: LineInState,
 }
 
 #[cfg(test)]

@@ -151,6 +151,9 @@ const ICONS: &[(&str, &[u8])] = &[
     ("laser-zone", include_bytes!("../assets/icons/laser-zone.svg")),
     ("laser-stop", include_bytes!("../assets/icons/laser-stop.svg")),
     ("dmx", include_bytes!("../assets/icons/dmx.svg")),
+    // Live inputs (icons-stage.ps1).
+    ("line-in", include_bytes!("../assets/icons/line-in.svg")),
+    ("midi-clock", include_bytes!("../assets/icons/midi-clock.svg")),
 ];
 
 const PREFIX: &str = "icons/oxide/";

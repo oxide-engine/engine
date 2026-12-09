@@ -13,3 +13,8 @@ output = "Build"
 
 [game]
 start_level = "levels/club.scn.ron"
+
+# The microphone feeds the "Line In" bus (the Voice patch of live/club.ox).
+# Turning it off in the Live panel is saved on this machine and wins.
+[cvars]
+"a.line_in.enabled" = true
