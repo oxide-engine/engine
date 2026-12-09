@@ -31,6 +31,9 @@ thiserror = "2"
 # lo usano l'import e l'editor.
 serde = { workspace = true }
 ron = { version = "0.12" }
+# Gaussian splats (`splat::core`): `.spz` is gzip, `.oxsplat` stores `f16`.
+flate2 = { workspace = true }
+half = { workspace = true }
 
 [dev-dependencies]
 # Rilettura dei KTX2 scritti dal bake delle probe (stessa versione di Bevy).
@@ -44,6 +47,10 @@ required-features = ["bevy"]
 
 [[example]]
 name = "vfx_demo"
+required-features = ["bevy"]
+
+[[example]]
+name = "splat_demo"
 required-features = ["bevy"]
 
 [[example]]
