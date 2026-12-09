@@ -237,6 +237,15 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
                 "visible": s.visible_assets().len(),
             })))
         })(),
+        methods::CONTENT_VIEW => (|| {
+            use crate::panels::content_browser::{THUMBNAIL_SIZES, set_thumbnail_size, thumbnail_size};
+            if let Some(size) = params.get("thumbnail_size") {
+                let size = size.as_f64().filter(|size| size.is_finite() && *size >= 0.).ok_or_else(|| anyhow::anyhow!("thumbnail_size: a number of pixels, 0 for the list"))?;
+                set_thumbnail_size(size.round() as u32, cx);
+            }
+            let size = thumbnail_size(cx);
+            Ok(Step::Done(json!({ "thumbnail_size": size, "view": if size == 0 { "list" } else { "tiles" }, "sizes": THUMBNAIL_SIZES })))
+        })(),
         methods::CONTENT_IMPORT => (|| {
             let state = ProjectState::global(cx);
             open_project(state.read(cx).current.as_ref())?;

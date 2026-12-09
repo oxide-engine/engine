@@ -129,6 +129,9 @@ pub struct Settings {
     /// Le schede di un riquadro vanno a capo su più righe invece di
     /// restringersi sulla stessa riga.
     pub wrap_tabs: bool,
+    /// The side of the Content Browser's thumbnails, in pixels; 0 shows a
+    /// list instead of tiles. One of `content_browser::THUMBNAIL_SIZES`.
+    pub content_thumbnail_size: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -184,6 +187,7 @@ impl Default for Settings {
             property_label_width: crate::ui::DEFAULT_LABEL_WIDTH,
             view_quality: ViewQuality::default(),
             wrap_tabs: false,
+            content_thumbnail_size: crate::panels::content_browser::DEFAULT_THUMBNAIL_SIZE,
         }
     }
 }
@@ -203,6 +207,7 @@ impl Settings {
         self.camera_speed = CameraSpeed::clamp(self.camera_speed);
         self.property_label_width = crate::ui::clamp_label_width(self.property_label_width);
         self.view_quality = self.view_quality.sanitized();
+        self.content_thumbnail_size = crate::panels::content_browser::snap_thumbnail_size(self.content_thumbnail_size);
         self
     }
 

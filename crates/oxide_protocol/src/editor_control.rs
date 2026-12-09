@@ -578,6 +578,11 @@ pub mod methods {
     /// `{ "folder"?, "search"?, "kind"?: tipo | null, "kinds"?: [tipo], "select"?: path | null }`:
     /// cambia quello che mostra il Content Browser (e Import Settings).
     pub const CONTENT_BROWSE: &str = "content.browse";
+    /// `{ "thumbnail_size"?: n }`: how big the Content Browser draws its
+    /// thumbnails, in pixels; 0 is the list view. Other sizes snap to the
+    /// nearest of `sizes`. Answers `{ "thumbnail_size", "view": "list" |
+    /// "tiles", "sizes": [n] }`.
+    pub const CONTENT_VIEW: &str = "content.view";
     /// Parametri: `path`. Come "Show in Content Browser": apre il pannello
     /// nella cartella dell'asset e lo seleziona.
     pub const CONTENT_REVEAL: &str = "content.reveal";
@@ -880,6 +885,7 @@ pub mod methods {
         (CONTENT_FIND, r#"{ "text": string, "kinds"?: [<kind>], "limit"?: number, "show"?: bool }"#),
         (CONTENT_INFO, r#"{ "path": <content path> }"#),
         (CONTENT_BROWSE, r#"{ "folder"?: string, "search"?: string, "kind"?: <kind> | null, "kinds"?: [<kind>], "select"?: <content path> | null }"#),
+        (CONTENT_VIEW, r#"{ "thumbnail_size"?: number (0 = list) }"#),
         (CONTENT_REVEAL, r#"{ "path": <content path> }"#),
         (CONTENT_CREATE, r#"{ "kind": "scene" | "material" | "material_instance" | "material_function" | "effect" | "animation" | "ui" | "ui_theme" | "locale", "name": string, "folder"?: string, "parent"?: <content path> }"#),
         (CONTENT_DUPLICATE, r#"{ "path": <content path> }"#),

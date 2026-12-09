@@ -14,6 +14,17 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::BOOL;
 
+/// The lines one mouse wheel notch scrolls (Windows' mouse settings, 3 by
+/// default). GPUI multiplies wheel notches by it.
+pub fn wheel_scroll_lines() -> f32 {
+    use windows::Win32::UI::WindowsAndMessaging::{SPI_GETWHEELSCROLLLINES, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW};
+    let mut lines: u32 = 3;
+    // SAFETY: SPI_GETWHEELSCROLLLINES writes one u32 to the pointer.
+    let read = unsafe { SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, Some(std::ptr::from_mut(&mut lines).cast()), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)) };
+    // `u32::MAX` means "a page per notch".
+    if read.is_err() || lines == 0 || lines == u32::MAX { 3. } else { lines as f32 }
+}
+
 pub fn hwnd_of(window: &Window) -> Option<isize> {
     match HasWindowHandle::window_handle(window).ok()?.as_raw() {
         RawWindowHandle::Win32(win32) => Some(win32.hwnd.get()),
