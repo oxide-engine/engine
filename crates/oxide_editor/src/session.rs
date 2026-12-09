@@ -141,6 +141,9 @@ pub struct Session {
     level: level::Level,
     /// Compilato, da lanciare appena finisce il primo import.
     pending_launch: Option<PathBuf>,
+    /// A new build is replacing the running game: the scene is being copied
+    /// and the old process still answers. Cleared when the process goes.
+    switching: bool,
     main_hwnd: isize,
     pub state: GameState,
     pub loading: Loading,
@@ -293,6 +296,7 @@ impl Session {
                 build: None,
                 level: Default::default(),
                 pending_launch: None,
+                switching: false,
                 main_hwnd: 0,
                 state: GameState::NotStarted,
                 loading: Loading::Game,
@@ -441,6 +445,7 @@ impl Session {
         }
         // Il vecchio processo (se c'è) muore qui: `Drop` lo termina.
         self.game = None;
+        self.switching = false;
         self.client = None;
         self.viewport.set_client(None);
         self.generation += 1;
@@ -1256,9 +1261,10 @@ impl Session {
         }
     }
 
-    /// `true` mentre il gioco si compila o aspetta gli asset.
+    /// `true` while the game compiles, waits for the assets or is being
+    /// replaced by the new build.
     pub fn is_building(&self) -> bool {
-        self.build.is_some() || self.pending_launch.is_some()
+        self.build.is_some() || self.pending_launch.is_some() || self.switching
     }
 
     /// Hot reload: il gioco rilegge il manifest e ricarica gli asset cambiati.

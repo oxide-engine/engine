@@ -1113,6 +1113,8 @@ pub(crate) fn short_status(cx: &App) -> Value {
             "state": s.state.label().to_string(),
             "connected": s.state.is_connected(),
             "building": s.is_building(),
+            // The level is on screen (shaders compiled, scene restored).
+            "level_ready": s.level_shown(),
             "brp_port": s.brp_port(),
         },
         "paused": s.paused,

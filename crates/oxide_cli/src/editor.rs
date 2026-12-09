@@ -4,7 +4,7 @@
 //!
 //! ```text
 //! oxide editor launch [--editor <exe>] [--project <cartella>] [--game <exe>] [--port <n>] [--timeout <s>] [--nosplash]
-//! oxide editor wait   [--timeout <s>]                 # finché il gioco è connesso
+//! oxide editor wait   [--timeout <s>]                 # until the game runs the latest build
 //! oxide editor <metodo> [<json> | chiave=valore …] [--port <n>]
 //! oxide editor help                                   # elenco dei metodi
 //! ```
@@ -175,23 +175,41 @@ fn launch(
 }
 
 /// Aspetta che il gioco dentro l'editor sia connesso.
+/// Waits for the game built from the current code: connected, no build still
+/// running (while it compiles, the previous game stays connected) and the
+/// level on screen.
 fn wait_connected(port: Option<u16>, timeout: Duration) -> Result<Value> {
     let started = Instant::now();
     loop {
         let status = call(port, methods::STATUS, json!({}))?;
-        if status["game"]["connected"].as_bool() == Some(true) {
+        if ready(&status) {
             return Ok(status);
         }
         if started.elapsed() > timeout {
-            bail!("the game did not connect within {:?}: {}", timeout, status["game"]["state"]);
+            let what = if status["game"]["building"].as_bool() == Some(true) { "the build did not finish" } else { "the game did not connect" };
+            bail!("{what} within {:?}: {}", timeout, status["game"]["state"]);
         }
         std::thread::sleep(Duration::from_millis(250));
     }
 }
 
+fn ready(status: &Value) -> bool {
+    let game = &status["game"];
+    game["connected"].as_bool() == Some(true) && game["building"].as_bool() != Some(true) && game["level_ready"].as_bool() != Some(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wait_skips_the_previous_game_while_building() {
+        let status = |connected: bool, building: bool, level: bool| json!({ "game": { "connected": connected, "building": building, "level_ready": level } });
+        assert!(!ready(&status(true, true, true)), "the old game answers while the new build compiles");
+        assert!(!ready(&status(false, false, false)));
+        assert!(!ready(&status(true, false, false)), "connected, the level still loading");
+        assert!(ready(&status(true, false, true)));
+    }
 
     #[test]
     fn key_value_params_parse_json_or_string() {
