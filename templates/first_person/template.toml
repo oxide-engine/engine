@@ -1,0 +1,8 @@
+# A project template: this folder is copied into each new project (except
+# this file and the preview), with {{name}}, {{title}}, {{oxide_runtime_path}}
+# and {{bevy_version}} replaced in text files. See docs/gameplay.md.
+id = "first_person"
+name = "First Person"
+description = "Walk, run, jump and look around through the player's eyes, on a simple level with blocks and a ramp."
+order = 10
+preview = "preview.webp"

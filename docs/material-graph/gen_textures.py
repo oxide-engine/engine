@@ -1,7 +1,7 @@
 """Genera le texture d'esempio dei materiali a grafo (roccia: albedo e normal map).
 
 Uso: python docs/material-graph/gen_textures.py
-Scrive in templates/game/Content/materials/textures/. Le immagini si ripetono
+Scrive in templates/third_person/Content/materials/textures/. Le immagini si ripetono
 senza giunture (rumore periodico) e sono deterministiche (seme fisso).
 """
 import os
@@ -9,7 +9,7 @@ import numpy as np
 from PIL import Image
 
 SIZE = 512
-OUT = os.path.join(os.path.dirname(__file__), "..", "..", "templates", "game", "Content", "materials", "textures")
+OUT = os.path.join(os.path.dirname(__file__), "..", "..", "templates", "third_person", "Content", "materials", "textures")
 
 
 def value_noise(rng, cells):

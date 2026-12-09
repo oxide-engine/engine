@@ -236,7 +236,7 @@ Control API (`strings.*`): `state` e `view` (filtro, ricerca, selezione), `set`,
 
 ## Schermate standard
 
-Incorporate in Oxide e copiate nel Content dal template:
+Incorporate in Oxide e copiate nel Content dal template Third Person:
 
 | documento | contenuto |
 |---|---|

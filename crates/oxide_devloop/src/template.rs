@@ -1,122 +1,240 @@
-//! Creazione di un progetto di gioco dal template in `templates/game`.
+//! Project templates: new games are copied from a folder in `templates/`.
+//!
+//! Each template is a folder `templates/<id>/` with a `template.toml`
+//! ([`TemplateInfo`]), a preview image and the files of the game: `Cargo.toml`,
+//! `src/`, `Content/` with its levels. Templates are read from disk when a
+//! project is created, so adding a template means adding a folder; nothing is
+//! compiled into the binaries.
+//!
+//! Every text file of a template can use placeholders, replaced at creation:
+//! `{{name}}` (crate name), `{{title}}` (project name), `{{oxide_runtime_path}}`
+//! and `{{bevy_version}}`.
+//!
+//! Where the engine and its templates are is decided at run time
+//! ([`engine_root`]): `OXIDE_ENGINE_ROOT`, then the `Engine` folder of an
+//! installation (`<exe folder>\..\Engine`), then the repository the binary was
+//! built from.
 
 use anyhow::{Context as _, Result, bail};
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-/// Versione di Bevy usata dall'engine. Il gioco deve dipendere dalla stessa,
-/// altrimenti ne compila una seconda copia incompatibile (un test lo verifica).
+/// The Bevy version of the engine. A game must use the same one, otherwise it
+/// builds a second, incompatible copy (a test checks it).
 pub const BEVY_VERSION: &str = "=0.20.1";
 
-/// I file del template, inclusi nell'eseguibile: (percorso relativo, contenuto).
-const FILES: &[(&str, &str)] = &[
-    ("Cargo.toml", include_str!("../../../templates/game/Cargo.toml")),
-    (".gitignore", include_str!("../../../templates/game/.gitignore")),
-    ("rust-toolchain.toml", include_str!("../../../templates/game/rust-toolchain.toml")),
-    ("src/main.rs", include_str!("../../../templates/game/src/main.rs")),
-    ("src/rotator.rs", include_str!("../../../templates/game/src/rotator.rs")),
-    ("src/stroller.rs", include_str!("../../../templates/game/src/stroller.rs")),
-    ("Content/characters/mannequin/mannequin.oxanim", include_str!("../../../templates/game/Content/characters/mannequin/mannequin.oxanim")),
-    ("Content/characters/mannequin/LICENSE-UAL.txt", include_str!("../../../templates/game/Content/characters/mannequin/LICENSE-UAL.txt")),
-    ("Content/shaders/pulse.wesl", include_str!("../../../templates/game/Content/shaders/pulse.wesl")),
-    ("Content/effects/fire.oxfx", include_str!("../../../templates/game/Content/effects/fire.oxfx")),
-    ("Content/effects/smoke.oxfx", include_str!("../../../templates/game/Content/effects/smoke.oxfx")),
-    ("Content/effects/sparks.oxfx", include_str!("../../../templates/game/Content/effects/sparks.oxfx")),
-    ("Content/materials/stone.oxmat", include_str!("../../../templates/game/Content/materials/stone.oxmat")),
-    ("Content/materials/lava.oxmat", include_str!("../../../templates/game/Content/materials/lava.oxmat")),
-    ("Content/materials/water.oxmat", include_str!("../../../templates/game/Content/materials/water.oxmat")),
-    ("Content/materials/foliage.oxmat", include_str!("../../../templates/game/Content/materials/foliage.oxmat")),
-    ("Content/materials/crystal.oxmat", include_str!("../../../templates/game/Content/materials/crystal.oxmat")),
-    ("Content/materials/functions/rim_glow.oxmatfn", include_str!("../../../templates/game/Content/materials/functions/rim_glow.oxmatfn")),
-    ("Content/materials/stone_mossy.oxmatinst", include_str!("../../../templates/game/Content/materials/stone_mossy.oxmatinst")),
-    ("Content/materials/lava_blue.oxmatinst", include_str!("../../../templates/game/Content/materials/lava_blue.oxmatinst")),
-    // UI: le stringhe del gioco, più il tema e le schermate standard di Oxide
-    // (le stesse incorporate in oxide_ui), da modificare col UI Editor.
-    ("Content/ui/locale/en.oxloc", include_str!("../../../templates/game/Content/ui/locale/en.oxloc")),
-    ("Content/ui/locale/it.oxloc", include_str!("../../../templates/game/Content/ui/locale/it.oxloc")),
-    ("Content/ui/theme.oxtheme", include_str!("../../oxide_ui/builtin/ui/theme.oxtheme")),
-    ("Content/ui/screens/main_menu.oxui", include_str!("../../oxide_ui/builtin/ui/screens/main_menu.oxui")),
-    ("Content/ui/screens/pause.oxui", include_str!("../../oxide_ui/builtin/ui/screens/pause.oxui")),
-    ("Content/ui/screens/settings.oxui", include_str!("../../oxide_ui/builtin/ui/screens/settings.oxui")),
-    ("Content/ui/screens/save_load.oxui", include_str!("../../oxide_ui/builtin/ui/screens/save_load.oxui")),
-];
+/// Environment variable with the engine root (the folder with `crates/` and
+/// `templates/`). It wins over the installation and the build-time folder.
+pub const ENV_ENGINE_ROOT: &str = "OXIDE_ENGINE_ROOT";
 
-/// I file binari del template (suoni, il manichino animato, le texture dei
-/// materiali d'esempio), copiati così come sono.
-const BINARY_FILES: &[(&str, &[u8])] = &[
-    ("Content/audio/hum.wav", include_bytes!("../../../templates/game/Content/audio/hum.wav")),
-    ("Content/characters/mannequin/Mannequin.glb", include_bytes!("../../../templates/game/Content/characters/mannequin/Mannequin.glb")),
-    ("Content/materials/textures/rock_albedo.png", include_bytes!("../../../templates/game/Content/materials/textures/rock_albedo.png")),
-    ("Content/materials/textures/rock_normal.png", include_bytes!("../../../templates/game/Content/materials/textures/rock_normal.png")),
-];
+/// The description of a template in its folder.
+pub const TEMPLATE_FILE: &str = "template.toml";
+
+/// Folder names never copied from a template into a project: build output and
+/// per-machine state left there while working on the template.
+const SKIPPED_DIRS: &[&str] = &["target", ".oxide", "Saved", "Build"];
+
+/// A project template, from `templates/<id>/template.toml`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TemplateInfo {
+    /// Identifier used by `--template` and the control API; the folder name.
+    pub id: String,
+    /// Name shown in the Project Browser.
+    pub name: String,
+    /// One or two sentences on what the project starts with.
+    pub description: String,
+    /// Position in lists, lowest first.
+    #[serde(default)]
+    pub order: i32,
+    /// The template chosen when none is asked for. Exactly one has it.
+    #[serde(default)]
+    pub default: bool,
+    /// Preview image, relative to the template folder (not copied).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<String>,
+    /// The level the game opens with (`[game] start_level` of the project),
+    /// a path in `Content/`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_level: Option<String>,
+    /// The template folder (filled in when it is read).
+    #[serde(skip_deserializing)]
+    pub dir: PathBuf,
+}
+
+impl TemplateInfo {
+    /// Reads `template.toml` from a template folder.
+    pub fn read(dir: &Path) -> Result<Self> {
+        let file = dir.join(TEMPLATE_FILE);
+        let text = std::fs::read_to_string(&file).with_context(|| format!("reading {}", file.display()))?;
+        let mut info: Self = toml::from_str(&text).with_context(|| format!("invalid {}", file.display()))?;
+        let folder = dir.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+        if info.id != folder {
+            bail!("{}: the id `{}` must be the folder name `{folder}`", file.display(), info.id);
+        }
+        info.dir = dir.to_owned();
+        Ok(info)
+    }
+
+    /// The preview image, if the template has one on disk.
+    pub fn preview_path(&self) -> Option<PathBuf> {
+        self.preview.as_ref().map(|preview| self.dir.join(preview)).filter(|path| path.is_file())
+    }
+}
+
+/// The templates in a folder (one sub-folder with a `template.toml` each),
+/// sorted by `order`, then by name. Folders without `template.toml` are not
+/// templates and are skipped.
+pub fn list_templates(templates_dir: &Path) -> Result<Vec<TemplateInfo>> {
+    let entries = std::fs::read_dir(templates_dir).with_context(|| format!("reading {}", templates_dir.display()))?;
+    let mut templates = Vec::new();
+    for entry in entries {
+        let dir = entry?.path();
+        if dir.join(TEMPLATE_FILE).is_file() {
+            templates.push(TemplateInfo::read(&dir)?);
+        }
+    }
+    templates.sort_by(|a, b| a.order.cmp(&b.order).then_with(|| a.name.cmp(&b.name)));
+    Ok(templates)
+}
+
+/// The templates of the engine in `engine_root`.
+pub fn engine_templates(engine_root: &Path) -> Result<Vec<TemplateInfo>> {
+    list_templates(&templates_dir(engine_root))
+}
+
+/// The templates folder of an engine.
+pub fn templates_dir(engine_root: &Path) -> PathBuf {
+    engine_root.join("templates")
+}
+
+/// The template with `id`, or the default one (`default = true`, else the
+/// first) when `id` is `None`.
+pub fn find_template<'a>(templates: &'a [TemplateInfo], id: Option<&str>) -> Result<&'a TemplateInfo> {
+    match id {
+        Some(id) => templates.iter().find(|template| template.id == id).with_context(|| {
+            let ids: Vec<&str> = templates.iter().map(|template| template.id.as_str()).collect();
+            format!("there is no template `{id}` (templates: {})", ids.join(", "))
+        }),
+        None => templates
+            .iter()
+            .find(|template| template.default)
+            .or_else(|| templates.first())
+            .context("there are no project templates"),
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct NewGame {
-    /// Cartella da creare.
+    /// Folder to create.
     pub dir: PathBuf,
-    /// Nome del crate; di default il nome della cartella.
+    /// Crate name; the folder name by default.
     pub name: Option<String>,
-    /// Titolo della finestra; di default il nome.
+    /// Window title and project name; the folder name by default.
     pub title: Option<String>,
-    /// Radice del repository dell'engine (contiene `crates/oxide_runtime`).
+    /// Root of the engine (with `crates/oxide_runtime` and `templates/`).
     pub engine_root: PathBuf,
+    /// Template id; the default template when `None`.
+    pub template: Option<String>,
 }
 
-/// Crea il progetto e restituisce il nome del crate.
-pub fn instantiate(new: &NewGame) -> Result<String> {
+/// Creates the game from its template and returns the crate name and the
+/// template used.
+pub fn instantiate(new: &NewGame) -> Result<(String, TemplateInfo)> {
     let runtime = new.engine_root.join("crates").join("oxide_runtime");
     if !runtime.join("Cargo.toml").is_file() {
         bail!("{} does not look like the OxideEngine root", new.engine_root.display());
     }
+    let templates = engine_templates(&new.engine_root)?;
+    let template = find_template(&templates, new.template.as_deref())?.clone();
     if new.dir.exists() && std::fs::read_dir(&new.dir)?.next().is_some() {
         bail!("{} already exists and is not empty", new.dir.display());
     }
-    let folder = new
-        .dir
-        .file_name()
-        .and_then(|n| n.to_str())
-        .context("folder without a name")?;
+    let folder = new.dir.file_name().and_then(|n| n.to_str()).context("folder without a name")?;
     let name = new.name.clone().unwrap_or_else(|| crate_name(folder));
     let title = new.title.clone().unwrap_or_else(|| folder.to_owned());
     let runtime = std::path::absolute(&runtime)?;
-    // Barre normali: il percorso finisce in una stringa TOML.
+    // Forward slashes: the path ends up in a TOML string.
     let runtime_path = runtime.to_string_lossy().replace('\\', "/");
+    let placeholders = [
+        ("{{name}}", name.clone()),
+        ("{{title}}", title.replace('"', "\\\"")),
+        ("{{oxide_runtime_path}}", runtime_path),
+        ("{{bevy_version}}", BEVY_VERSION.to_owned()),
+    ];
 
-    for (relative, content) in FILES {
-        let path = new.dir.join(relative);
-        std::fs::create_dir_all(path.parent().expect("ha un genitore"))?;
-        let content = content
-            .replace("{{name}}", &name)
-            .replace("{{title}}", &title.replace('"', "\\\""))
-            .replace("{{oxide_runtime_path}}", &runtime_path)
-            .replace("{{bevy_version}}", BEVY_VERSION);
-        std::fs::write(&path, content).with_context(|| format!("writing {}", path.display()))?;
+    for relative in template_files(&template)? {
+        let from = template.dir.join(&relative);
+        let to = new.dir.join(&relative);
+        std::fs::create_dir_all(to.parent().expect("has a parent"))?;
+        let bytes = std::fs::read(&from).with_context(|| format!("reading {}", from.display()))?;
+        // Placeholders only in text files; everything else is copied as is.
+        let bytes = match String::from_utf8(bytes) {
+            Ok(text) if text.contains("{{") => {
+                placeholders.iter().fold(text, |text, (key, value)| text.replace(key, value)).into_bytes()
+            }
+            Ok(text) => text.into_bytes(),
+            Err(binary) => binary.into_bytes(),
+        };
+        std::fs::write(&to, bytes).with_context(|| format!("writing {}", to.display()))?;
     }
-    for (relative, bytes) in BINARY_FILES {
-        let path = new.dir.join(relative);
-        std::fs::create_dir_all(path.parent().expect("ha un genitore"))?;
-        std::fs::write(&path, bytes).with_context(|| format!("writing {}", path.display()))?;
-    }
-    // Lo stesso Cargo.lock dell'engine: stesse versioni delle dipendenze, e la
-    // cache di build si può condividere.
+    // The engine's own Cargo.lock: same dependency versions, and the build
+    // cache can be shared.
     let lock = new.engine_root.join("Cargo.lock");
     if lock.is_file() {
         std::fs::copy(&lock, new.dir.join("Cargo.lock"))?;
     }
-    Ok(name)
+    Ok((name, template))
 }
 
-/// Un progetto Oxide completo: il gioco dal template più `<nome>.oxideprj` e
-/// `Content/` nella stessa cartella. È quello che fanno `oxide new` e il
-/// pulsante New del Project Browser dell'editor.
+/// The files a template copies into a project, relative to its folder:
+/// everything except `template.toml`, the preview image, build output and
+/// project files left there by hand.
+fn template_files(template: &TemplateInfo) -> Result<Vec<PathBuf>> {
+    let preview = template.preview.as_deref().map(PathBuf::from);
+    let mut files = Vec::new();
+    let mut pending = vec![PathBuf::new()];
+    while let Some(relative) = pending.pop() {
+        for entry in std::fs::read_dir(template.dir.join(&relative))? {
+            let entry = entry?;
+            let path = relative.join(entry.file_name());
+            if entry.file_type()?.is_dir() {
+                if !SKIPPED_DIRS.iter().any(|skipped| entry.file_name() == *skipped) {
+                    pending.push(path);
+                }
+                continue;
+            }
+            let skipped = path == Path::new(TEMPLATE_FILE)
+                || preview.as_deref() == Some(path.as_path())
+                || path == Path::new("Cargo.lock")
+                || oxide_project::project::is_project_file(&path);
+            if !skipped {
+                files.push(path);
+            }
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
+/// A complete Oxide project: the game from the template plus `<name>.oxideprj`
+/// and `Content/` in the same folder, starting from the template's level. It
+/// is what `oxide new` and Create in the editor's Project Browser do.
 pub fn create_project(new: &NewGame) -> Result<oxide_project::Project> {
-    instantiate(new)?;
+    let (_, template) = instantiate(new)?;
     let name = new.title.clone().unwrap_or_else(|| {
         new.dir.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| "Game".into())
     });
-    oxide_project::Project::create(&new.dir, &name)
+    let mut project = oxide_project::Project::create(&new.dir, &name)?;
+    if let Some(level) = template.start_level {
+        anyhow::ensure!(project.content_dir().join(&level).is_file(), "the template `{}` has no level {level}", template.id);
+        project.config.game.start_level = Some(level);
+        project.save()?;
+    }
+    Ok(project)
 }
 
-/// Un nome di cartella reso valido come nome di crate.
+/// A folder name made into a valid crate name.
 fn crate_name(folder: &str) -> String {
     let mut name: String = folder
         .chars()
@@ -128,8 +246,25 @@ fn crate_name(folder: &str) -> String {
     name
 }
 
-/// La radice dell'engine dedotta dalla posizione di questo crate (vale quando
-/// `oxide-dev` è compilato dal repository).
+/// The engine root, looked up at run time: `OXIDE_ENGINE_ROOT`, then the
+/// `Engine` folder next to the installed binaries (`<exe folder>\..\Engine`),
+/// then the repository this crate was built from. Only folders with
+/// `crates/oxide_runtime` count.
+pub fn engine_root() -> Option<PathBuf> {
+    let env = std::env::var_os(ENV_ENGINE_ROOT).map(PathBuf::from);
+    let installed = std::env::current_exe()
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.parent()?.join("Engine")));
+    [env, installed, engine_root_from_build()].into_iter().flatten().find(|root| is_engine_root(root))
+}
+
+/// `dir` holds a copy of the engine sources.
+pub fn is_engine_root(dir: &Path) -> bool {
+    dir.join("crates").join("oxide_runtime").join("Cargo.toml").is_file()
+}
+
+/// The engine root this crate was built from (the repository, during
+/// development). Prefer [`engine_root`], which also finds an installation.
 pub fn engine_root_from_build() -> Option<PathBuf> {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -141,14 +276,20 @@ pub fn engine_root_from_build() -> Option<PathBuf> {
 mod tests {
     use super::*;
 
+    fn engine() -> PathBuf {
+        engine_root_from_build().unwrap()
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("oxide-template-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
     #[test]
     fn bevy_version_matches_workspace() {
-        let root = engine_root_from_build().unwrap();
-        let manifest = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
-        assert!(
-            manifest.contains(&format!("bevy = \"{BEVY_VERSION}\"")),
-            "BEVY_VERSION non corrisponde a [workspace.dependencies]"
-        );
+        let manifest = std::fs::read_to_string(engine().join("Cargo.toml")).unwrap();
+        assert!(manifest.contains(&format!("bevy = \"{BEVY_VERSION}\"")), "BEVY_VERSION does not match [workspace.dependencies]");
     }
 
     #[test]
@@ -158,46 +299,137 @@ mod tests {
     }
 
     #[test]
-    fn creates_a_project_with_its_game() {
-        let dir = std::env::temp_dir().join(format!("oxide-template-project-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+    fn engine_root_is_found() {
+        assert!(is_engine_root(&engine_root().unwrap()));
+    }
+
+    /// The templates of the repository: one default (Blank), each with a
+    /// preview, a start level and a game that uses the engine by path.
+    #[test]
+    fn repository_templates_are_complete() {
+        let templates = engine_templates(&engine()).unwrap();
+        let ids: Vec<&str> = templates.iter().map(|t| t.id.as_str()).collect();
+        for expected in ["blank", "first_person", "third_person", "landscape"] {
+            assert!(ids.contains(&expected), "missing template {expected}: {ids:?}");
+        }
+        let defaults: Vec<&str> = templates.iter().filter(|t| t.default).map(|t| t.id.as_str()).collect();
+        assert_eq!(defaults, ["blank"]);
+        assert_eq!(find_template(&templates, None).unwrap().id, "blank");
+        for template in &templates {
+            assert!(template.preview_path().is_some(), "{}: the preview image is missing", template.id);
+            let level = template.start_level.as_deref().unwrap_or_else(|| panic!("{}: no start level", template.id));
+            assert!(template.dir.join("Content").join(level).is_file(), "{}: {level} is missing", template.id);
+            let manifest = std::fs::read_to_string(template.dir.join("Cargo.toml")).unwrap();
+            assert!(manifest.contains("{{oxide_runtime_path}}") && manifest.contains("{{bevy_version}}"), "{}: Cargo.toml", template.id);
+            assert!(template.dir.join("src/main.rs").is_file(), "{}: src/main.rs", template.id);
+            assert!(template.dir.join("README.md").is_file(), "{}: README.md", template.id);
+        }
+    }
+
+    /// The UI screens in the Third Person template are copies of the ones
+    /// built into `oxide_ui`, so the UI Editor starts from the real ones.
+    #[test]
+    fn template_ui_screens_match_the_builtin_ones() {
+        let builtin = engine().join("crates/oxide_ui/builtin/ui");
+        let template = engine().join("templates/third_person/Content/ui");
+        for file in ["theme.oxtheme", "screens/main_menu.oxui", "screens/pause.oxui", "screens/settings.oxui", "screens/save_load.oxui"] {
+            let a = std::fs::read_to_string(builtin.join(file)).unwrap();
+            let b = std::fs::read_to_string(template.join(file)).unwrap();
+            assert_eq!(a.replace("\r\n", "\n"), b.replace("\r\n", "\n"), "{file} differs from oxide_ui's builtin copy");
+        }
+    }
+
+    #[test]
+    fn unknown_template_is_an_error() {
+        let templates = engine_templates(&engine()).unwrap();
+        let error = find_template(&templates, Some("nope")).unwrap_err().to_string();
+        assert!(error.contains("blank"), "{error}");
+    }
+
+    #[test]
+    fn creates_a_project_from_the_default_template() {
+        let dir = scratch("project");
         let project = create_project(&NewGame {
             dir: dir.join("Space Game"),
             name: None,
             title: None,
-            engine_root: engine_root_from_build().unwrap(),
+            engine_root: engine(),
+            template: None,
         })
         .unwrap();
         assert_eq!(project.name(), "Space Game");
         assert_eq!(project.game_dir().unwrap(), dir.join("Space Game"));
         assert!(project.content_dir().is_dir());
+        let level = project.config.game.start_level.clone().unwrap();
+        assert!(project.content_dir().join(&level).is_file(), "{level}");
         let ignore = std::fs::read_to_string(dir.join("Space Game/.gitignore")).unwrap();
         assert!(ignore.contains("/.oxide/"), "{ignore}");
+        // Template metadata stays in the template.
+        assert!(!dir.join("Space Game").join(TEMPLATE_FILE).exists());
+        let blank = find_template(&engine_templates(&engine()).unwrap(), None).unwrap().clone();
+        assert!(!dir.join("Space Game").join(blank.preview.unwrap()).exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
-    fn instantiates_template() {
-        let dir = std::env::temp_dir().join(format!("oxide-template-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let name = instantiate(&NewGame {
-            dir: dir.join("Demo Game"),
-            name: None,
-            title: None,
-            engine_root: engine_root_from_build().unwrap(),
-        })
+    fn instantiates_every_template() {
+        let dir = scratch("each");
+        for template in engine_templates(&engine()).unwrap() {
+            let game = dir.join(format!("Demo {}", template.id));
+            let (name, used) = instantiate(&NewGame {
+                dir: game.clone(),
+                name: None,
+                title: None,
+                engine_root: engine(),
+                template: Some(template.id.clone()),
+            })
+            .unwrap();
+            assert_eq!(used.id, template.id);
+            assert_eq!(name, format!("demo_{}", template.id));
+            let manifest = std::fs::read_to_string(game.join("Cargo.toml")).unwrap();
+            assert!(manifest.contains(&format!("name = \"{name}\"")), "{manifest}");
+            assert!(!manifest.contains("{{"), "{manifest}");
+            let main = std::fs::read_to_string(game.join("src/main.rs")).unwrap();
+            assert!(main.contains(&format!("OxidePlugins::new(\"Demo {}\")", template.id)), "{}", template.id);
+            assert!(!main.contains("{{"));
+            assert!(game.join("Cargo.lock").is_file());
+        }
+        // Binary files are copied byte for byte.
+        let third = dir.join("Demo third_person");
+        assert!(std::fs::read(third.join("Content/audio/hum.wav")).unwrap().starts_with(b"RIFF"));
+        assert!(std::fs::read(third.join("Content/characters/mannequin/Mannequin.glb")).unwrap().starts_with(b"glTF"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_template_is_just_a_folder() {
+        let engine_copy = scratch("engine");
+        let templates = engine_copy.join("templates");
+        std::fs::create_dir_all(templates.join("tiny/src")).unwrap();
+        std::fs::create_dir_all(templates.join("tiny/target")).unwrap();
+        std::fs::create_dir_all(templates.join("not_a_template")).unwrap();
+        std::fs::write(
+            templates.join("tiny/template.toml"),
+            "id = \"tiny\"\nname = \"Tiny\"\ndescription = \"A test.\"\npreview = \"preview.png\"\n",
+        )
         .unwrap();
-        assert_eq!(name, "demo_game");
-        let manifest = std::fs::read_to_string(dir.join("Demo Game/Cargo.toml")).unwrap();
-        assert!(manifest.contains("name = \"demo_game\""));
-        assert!(!manifest.contains("{{"));
-        let main = std::fs::read_to_string(dir.join("Demo Game/src/main.rs")).unwrap();
-        assert!(main.contains("OxidePlugins::new(\"Demo Game\")"));
-        let hum = std::fs::read(dir.join("Demo Game/Content/audio/hum.wav")).unwrap();
-        assert!(hum.starts_with(b"RIFF"));
-        let mannequin = std::fs::read(dir.join("Demo Game/Content/characters/mannequin/Mannequin.glb")).unwrap();
-        assert!(mannequin.starts_with(b"glTF"));
-        assert!(std::fs::read_to_string(dir.join("Demo Game/Content/characters/mannequin/mannequin.oxanim")).unwrap().contains("Mannequin.glb#Walk_Loop"));
+        std::fs::write(templates.join("tiny/preview.png"), [0x89, b'P', b'N', b'G']).unwrap();
+        std::fs::write(templates.join("tiny/src/main.rs"), "// {{title}} ({{name}})\n").unwrap();
+        std::fs::write(templates.join("tiny/target/junk"), "x").unwrap();
+        let list = list_templates(&templates).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(find_template(&list, None).unwrap().id, "tiny");
+        let files = template_files(&list[0]).unwrap();
+        assert_eq!(files, [PathBuf::from("src/main.rs")]);
+        std::fs::remove_dir_all(&engine_copy).unwrap();
+    }
+
+    #[test]
+    fn template_id_must_match_its_folder() {
+        let dir = scratch("id");
+        std::fs::create_dir_all(dir.join("one")).unwrap();
+        std::fs::write(dir.join("one/template.toml"), "id = \"two\"\nname = \"x\"\ndescription = \"x\"\n").unwrap();
+        assert!(list_templates(&dir).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

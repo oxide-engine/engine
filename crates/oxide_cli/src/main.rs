@@ -74,6 +74,15 @@ impl Args {
     }
 }
 
+/// The engine to create projects with: `--engine`, otherwise the one found
+/// at run time (`OXIDE_ENGINE_ROOT`, the installation, the repository).
+fn engine_root(args: &Args) -> anyhow::Result<PathBuf> {
+    match args.value("engine") {
+        Some(root) => Ok(PathBuf::from(root)),
+        None => template::engine_root().context("unknown engine folder: use --engine or set OXIDE_ENGINE_ROOT"),
+    }
+}
+
 fn run() -> anyhow::Result<()> {
     let mut raw = std::env::args().skip(1);
     let command = raw.next().unwrap_or_else(|| "help".to_owned());
@@ -101,18 +110,26 @@ fn run() -> anyhow::Result<()> {
             let project = if args.flag("no-game") {
                 Project::create(&dir, &name)?
             } else {
-                let engine_root = match args.value("engine") {
-                    Some(root) => PathBuf::from(root),
-                    None => template::engine_root_from_build().context("unknown engine folder: use --engine")?,
-                };
                 template::create_project(&template::NewGame {
                     dir: dir.clone(),
                     name: None,
                     title: Some(name.clone()),
-                    engine_root,
+                    engine_root: engine_root(&args)?,
+                    template: args.value("template").map(str::to_owned),
                 })?
             };
             println!("project \"{name}\" created in {}", project.root.display());
+        }
+        "templates" => {
+            let templates = template::engine_templates(&engine_root(&args)?)?;
+            if args.flag("json") {
+                println!("{}", serde_json::to_string_pretty(&templates)?);
+            } else {
+                for info in templates {
+                    let default = if info.default { " (default)" } else { "" };
+                    println!("{:<14} {}{default}: {}", info.id, info.name, info.description);
+                }
+            }
         }
         "material" => material::run(material::MaterialArgs {
             positional: &args.positional,
