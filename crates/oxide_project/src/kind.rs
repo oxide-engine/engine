@@ -24,6 +24,9 @@ pub enum AssetKind {
     /// Effetto di particelle (`.oxfx`, RON): copiato così com'è, ricaricato a
     /// caldo dal gioco quando cambia.
     Effect,
+    /// Gaussian splat (`.ply` from 3DGS training, `.spz`): imported to the
+    /// runtime `.oxsplat` (`<source>.oxsplat`).
+    Splat,
     /// Documento della UI di gioco (`.oxui`, RON): albero di widget, stili,
     /// binding. Copiato così com'è, ricaricato a caldo dal gioco.
     Ui,
@@ -95,6 +98,7 @@ impl AssetKind {
             "ogg" | "wav" | "flac" | "mp3" => Self::Audio,
             "oxmixer" => Self::AudioMixer,
             "oxfx" => Self::Effect,
+            "ply" | "spz" => Self::Splat,
             "oxmat" => Self::Material,
             "oxmatfn" => Self::MaterialFunction,
             "oxmatinst" => Self::MaterialInstance,
