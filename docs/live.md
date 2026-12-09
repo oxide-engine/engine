@@ -891,13 +891,20 @@ MIDI clock out in `oxide_live::clock_out`.
   take no locks and allocate nothing. The game frame never calls cpal.
 - **Resampling**: linear interpolation, reading about 25 ms behind the
   newest input frame; the reader speeds up or slows down by at most 1 % to
-  absorb the drift between two sound cards, and jumps back to 25 ms after
-  an underrun, an overrun or a new stream. Good enough for analysis and
+  absorb the drift between two sound cards. After an underrun it stays
+  silent until the input is 25 ms ahead again (it never loops the last
+  frames), and it never plays frames of the device open before. Good enough for analysis and
   monitoring; it is not a recording path.
 - **Devices** by name or part of it (`a.line_in.device`), the system
   default when empty (a default stream follows Windows when the default
   changes). Output devices are listed as `Loopback: <name>`: WASAPI
   loopback captures what that output plays (music from another program).
+  A name that matches no input is looked for among the loopbacks
+  (`device=Loopback`, `device=Speakers`); whether the device is a loopback,
+  for the monitor, is decided by the device actually open. The default is
+  opened as the device it is now (cpal's "follow the default" stream failed
+  for good after a few device changes); the supervisor opens again when
+  Windows changes the default.
 - **Failure**: a missing device, a stream error, an unplugged device or a
   microphone that delivers nothing for 1.5 s turn into a status and a
   message in words (`NoDevice`, `Error`; "Snowball" is not connected, the
