@@ -248,10 +248,12 @@ pub enum EntityKind {
     Laser,
     /// Live stage: a zone where laser beams are cut or limited (`LaserZone`).
     LaserZone,
+    /// A Gaussian splat (`GaussianSplat`), from a `.ply` or `.spz`.
+    GaussianSplat,
 }
 
 impl EntityKind {
-    pub const ALL: [EntityKind; 24] = [
+    pub const ALL: [EntityKind; 25] = [
         Self::Empty,
         Self::Cube,
         Self::Sphere,
@@ -276,6 +278,7 @@ impl EntityKind {
         Self::Screen,
         Self::Laser,
         Self::LaserZone,
+        Self::GaussianSplat,
     ];
 
     /// Il nome inglese, usato anche come nome della nuova entità.
@@ -305,6 +308,7 @@ impl EntityKind {
             Self::Screen => "Screen",
             Self::Laser => "Laser",
             Self::LaserZone => "Laser Zone",
+            Self::GaussianSplat => "Gaussian Splat",
         }
     }
 
@@ -335,6 +339,7 @@ impl EntityKind {
             Self::Screen => "screen",
             Self::Laser => "laser",
             Self::LaserZone => "laser_zone",
+            Self::GaussianSplat => "gaussian_splat",
         }
     }
 

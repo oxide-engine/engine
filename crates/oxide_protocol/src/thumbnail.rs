@@ -31,6 +31,8 @@ pub enum ThumbnailKind {
     Effect,
     /// La prima scena di un glTF, inquadrata per intero.
     Model,
+    /// A Gaussian splat (`.ply`, `.spz`), framed whole.
+    Splat,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

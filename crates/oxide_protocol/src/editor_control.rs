@@ -493,6 +493,12 @@ pub mod methods {
     /// `{ "entity": <id>, "path"?: <content path .oxfx> }`: salva la
     /// definizione in un file del Content e collega l'effetto al file.
     pub const VFX_SAVE: &str = "vfx.save";
+    /// No parameters: the Gaussian splats of the level (`[{ entity, name,
+    /// splat, status, count, sh_degree, min, max }]`). Their values change
+    /// with `entity.set_field` on `GaussianSplat` (`path=.opacity`,
+    /// `.deform.noise`); a new one comes from `entity.create kind=gaussian_splat`
+    /// or `content.spawn` of a `.ply`/`.spz`.
+    pub const SPLAT_LIST: &str = "splat.list";
     /// Nessun parametro: gli editor di effetti aperti (`[{ path, dirty }]`).
     pub const EFFECT_LIST: &str = "effect.list";
     /// `{ "path" }`: apre il documento dell'effetto e ne riporta campi,
@@ -831,7 +837,7 @@ pub mod methods {
         (PLAY_STOP, "{}"),
         (PLAY_EJECT, "{}"),
         (PLAY_POSSESS, "{}"),
-        (ENTITY_CREATE, r#"{ "kind": "cube" | "sphere" | ... | "ui_root" | "fixture" | "projector" | "screen" | "laser" | "laser_zone", "parent"?: <id> }"#),
+        (ENTITY_CREATE, r#"{ "kind": "cube" | "sphere" | ... | "ui_root" | "fixture" | "projector" | "screen" | "laser" | "laser_zone" | "gaussian_splat", "parent"?: <id> }"#),
         (ENTITY_DUPLICATE, r#"{ "entities"?: [<id>] }"#),
         (ENTITY_DELETE, r#"{ "entities"?: [<id>] }"#),
         (ENTITY_COPY, r#"{ "entities"?: [<id>] }"#),
@@ -947,6 +953,7 @@ pub mod methods {
         (VFX_LIST, "{}"),
         (VFX_RESTART, r#"{ "entity": <id> }"#),
         (VFX_SAVE, r#"{ "entity": <id>, "path"?: <content path .oxfx> }"#),
+        (SPLAT_LIST, "{}"),
         (COMMANDS, "{}"),
         (COMMAND_RUN, r#"{ "command": <id from command.list> }"#),
         (COMMAND_PALETTE, r#"{ "open"?: bool }"#),
@@ -958,7 +965,7 @@ pub mod methods {
         (PROJECT_START_LEVEL, r#"{ "path"?: <.scn.ron content path> | null }"#),
         (PROJECT_NEW, r#"{ "name": string, "location"?: <folder>, "force"?: bool }"#),
         (PROJECT_BROWSER, "{}"),
-        (CONTENT_LIST, r#"{ "folder"?: string, "recursive"?: bool, "kind"?: "gltf" | "texture" | "hdr" | "buffer" | "shader" | "effect" | "audio" | "audio_mixer" | "material" | "material_instance" | "material_function" }"#),
+        (CONTENT_LIST, r#"{ "folder"?: string, "recursive"?: bool, "kind"?: "gltf" | "texture" | "hdr" | "buffer" | "shader" | "effect" | "audio" | "audio_mixer" | "material" | "material_instance" | "material_function" | "splat" }"#),
         (CONTENT_SEARCH, r#"{ "text": string, "kind"?: <kind> }"#),
         (CONTENT_FIND, r#"{ "text": string, "kinds"?: [<kind>], "limit"?: number, "show"?: bool }"#),
         (CONTENT_INFO, r#"{ "path": <content path> }"#),
@@ -971,10 +978,10 @@ pub mod methods {
         (CONTENT_DELETE, r#"{ "path": <content path> }"#),
         (CONTENT_IMPORT, "{}"),
         (CONTENT_REIMPORT, r#"{ "path": <content path> } | { "paths": [<content path>] }"#),
-        (CONTENT_SETTINGS, r#"{ "path", "role"?: "auto" | "color" | "color_alpha" | "normal" | "linear", "max_size"?: n | null, "merge_point_lights"?: bool | null, "max_point_lights"?: n | null }"#),
+        (CONTENT_SETTINGS, r#"{ "path", "role"?: "auto" | "color" | "color_alpha" | "normal" | "linear", "max_size"?: n | null, "merge_point_lights"?: bool | null, "max_point_lights"?: n | null, "axes"?: "y_up" | "y_down" | null, "max_sh_degree"?: 0..3 | null }"#),
         (CONTENT_PROJECT_SETTINGS, r#"{ "quality"?: "ultrafast" | "veryfast" | "fast" | "basic" | "slow" | "veryslow", "max_texture_size"?: n | null, "max_point_lights"?: n | null }"#),
         (CONTENT_THUMBNAIL, r#"{ "path": <content path> }"#),
-        (CONTENT_SPAWN, r#"{ "path": <glTF, sound or .oxui content path>, "x"?: 0..1, "y"?: 0..1, "position"?: [x, y, z] }"#),
+        (CONTENT_SPAWN, r#"{ "path": <glTF, sound, .oxui or splat (.ply, .spz) content path>, "x"?: 0..1, "y"?: 0..1, "position"?: [x, y, z] }"#),
         (TERRAIN_LIST, "{}"),
         (TERRAIN_CREATE, r#"{ "size"?: meters, "heightmap"?: <file>, "asset"?: <content path .oxterrain> }"#),
         (TERRAIN_SET, r#"{ "terrain"?: <content path or name>, "chunks"?: [x, z], "spacing"?: m, "min_height"?: m, "max_height"?: m }"#),
