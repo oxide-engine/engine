@@ -440,8 +440,18 @@ pub fn pick_device<'a>(names: &'a [String], wanted: &str) -> Option<&'a String> 
 
 fn find_device(host: &cpal::Host, wanted: &str) -> Option<Found> {
     if wanted.is_empty() {
-        let device = host.default_input_device()?;
-        let name = device_name(&device).unwrap_or_else(|| "Default input".to_owned());
+        // The device that is the default now, opened as itself: cpal's "follow the
+        // default" stream goes through ActivateAudioInterfaceAsync, which was seen
+        // failing for good (RPC_E_CHANGED_MODE) after a few device changes, while
+        // the same device opened by itself kept working. The supervisor follows a
+        // change of the default by opening again.
+        let default = host.default_input_device()?;
+        let name = device_name(&default).unwrap_or_else(|| "Default input".to_owned());
+        let device = host
+            .input_devices()
+            .ok()
+            .and_then(|mut devices| devices.find(|d| device_name(d).as_deref() == Some(name.as_str())))
+            .unwrap_or(default);
         return Some(Found { device, name, loopback: false });
     }
     let (loopback, wanted) = match wanted.strip_prefix(LOOPBACK_PREFIX) {
@@ -563,8 +573,18 @@ fn supervise(shared: Arc<LineInShared>) {
             std::thread::sleep(Duration::from_millis(50));
             continue;
         }
-        // Reasons to open again: another device chosen, an error, no sound.
+        // Reasons to open again: another device chosen, an error, no sound, a new default.
         let mut reopen = wanted != opened && stream.is_some();
+        if stream.is_some() && wanted.device.is_empty() {
+            let report = shared.report.lock().map(|r| (r.default_device.clone(), r.active_device.clone())).unwrap_or_default();
+            if let (Some(default), Some(active)) = report {
+                if default != active {
+                    info!("line-in: the default input is now {default}");
+                    reopen = true;
+                    next_try = now;
+                }
+            }
+        }
         if stream.is_some() && shared.failed.swap(false, Ordering::AcqRel) {
             let message = shared.failure.lock().ok().and_then(|mut f| f.take()).unwrap_or_else(|| "The input stopped.".to_owned());
             warn!("line-in: {message}");
