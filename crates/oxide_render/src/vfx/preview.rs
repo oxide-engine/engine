@@ -443,6 +443,12 @@ fn grid_image() -> Image {
 mod tests {
     use super::*;
 
+    #[test]
+    fn systems_initialize() {
+        IntoSystem::into_system(bury).initialize(&mut World::new());
+        IntoSystem::into_system(drive).initialize(&mut World::new());
+    }
+
     fn view() -> PreviewView {
         PreviewView {
             definition: EffectDef::default(),
