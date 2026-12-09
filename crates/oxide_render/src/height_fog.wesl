@@ -1,15 +1,21 @@
-// Nebbia d'altezza volumetrica (vedi `height_fog.rs`).
+// Volumetric height fog (see `height_fog.rs`).
 //
-// La densità a quota y è `density * exp(-falloff * (y - base))`, con la
-// crescita sotto la base limitata a `max_growth`. Il raggio della camera si
-// divide in tratti più fitti vicino alla camera; per ogni tratto:
-// - spessore ottico: l'integrale esatto della densità lungo il tratto;
-// - luce diffusa verso la camera: sole (ombra dalle cascate, fase di
-//   Henyey-Greenstein, attenuazione analitica fra il punto e il sole), luci
-//   puntiformi e spot del cluster (con le loro ombre, senza attenuazione
-//   della nebbia fra luce e punto) più ambiente uniforme, per l'albedo della
-//   nebbia;
-// - l'integrazione del tratto conserva l'energia: (1 - exp(-τ)) · luce.
+// The density at height y is `density * exp(-falloff * (y - base))`, with the
+// growth below the base capped at `max_growth`. The camera ray goes all the
+// way to the surface (or out of the fog, on the sky) in segments:
+// - the march: `steps` segments, denser near the camera, up to where the sun
+//   shadows end (local lights and shadow shafts live there);
+// - the tail: a few segments growing geometrically from there to the end of
+//   the ray, so distant terrain and the horizon fade with no edge.
+// For each segment:
+// - optical depth: the exact integral of the density along it (closed form,
+//   cap included), so even kilometre-long segments are right;
+// - light scattered towards the camera, taken where the segment's fog is: the
+//   sun (cascade shadow, Henyey-Greenstein phase, analytic attenuation between
+//   the point and the sun, cloud shadow), the clustered point and spot lights
+//   (march only, with their shadows, no fog attenuation between light and
+//   point) and a uniform ambient, times the fog albedo;
+// - the segment integration conserves energy: (1 - exp(-τ)) · light.
 
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{globals, lights, view, clustered_lights};
@@ -29,11 +35,12 @@ import bevy_pbr::render::view_transformations::{frag_coord_to_ndc, position_ndc_
 struct HeightFog {
     color: vec4<f32>,
     ambient: vec4<f32>,
-    // density, base_height, falloff, distance
+    // density, base_height, falloff, free
     shape: vec4<f32>,
-    // anisotropia, intensità del sole, tratti, crescita massima sotto la base
+    // anisotropy, sun intensity, march steps, max growth below the base
     lighting: vec4<f32>,
-    // intensità delle luci puntiformi e spot, libero ×3
+    // point and spot light intensity, cloud shadow strength, cloud shadow
+    // map side in metres, free
     local: vec4<f32>,
 }
 
@@ -73,31 +80,84 @@ fn cloud_transmittance(p: vec3<f32>, l: vec3<f32>) -> f32 {
 
 const FRAC_1_4_PI: f32 = 0.07957747154594767;
 const FRAC_1_PI: f32 = 0.3183098861837907;
-/// Fin dove si concentrano i tratti, in metri.
+/// Where most march segments go, in metres.
 const NEAR_RANGE: f32 = 64.0;
+/// How far the march goes without a shadowed sun, in metres; with one, it goes
+/// to the end of the last cascade (within `MAX_MARCH_RANGE`).
+const UNSHADOWED_MARCH_RANGE: f32 = 256.0;
+const MAX_MARCH_RANGE: f32 = 2000.0;
+/// Segments of the analytic tail, from the end of the march to the end of the ray.
+const TAIL_STEPS: u32 = 6u;
+/// Above `base + FOG_TOP / falloff` the density is under e^-16 of the base:
+/// a sky ray ends there.
+const FOG_TOP: f32 = 16.0;
+/// The longest ray, in metres: sky rays that never leave the fog (level or
+/// pointing down) end here, past any horizon.
+const MAX_RAY: f32 = 1.0e6;
 
-/// exp(-falloff · (y - base)), con la crescita sotto la base limitata.
+/// exp(-falloff · (y - base)), with the growth below the base capped.
 fn profile(y: f32) -> f32 {
     return exp(min(-fog.shape.z * (y - fog.shape.y), log(fog.lighting.w)));
 }
 
-/// Spessore ottico di un tratto lungo `length` fra le quote `y0` e `y1`.
-fn optical_depth(y0: f32, y1: f32, length: f32) -> f32 {
-    let density = fog.shape.x;
-    let falloff = fog.shape.z;
-    let dy = y1 - y0;
-    if abs(falloff * dy) < 1e-3 {
-        return density * profile(0.5 * (y0 + y1)) * length;
-    }
-    // ∫ exp(-f (y0 + dy t - b)) dt su [0, 1], per la lunghezza. Con la crescita
-    // limitata l'integrale è un'approssimazione sotto la base: basta.
-    return density * length * (profile(y0) - profile(y1)) / (falloff * dy);
+/// Below this height the profile is capped at `max_growth`.
+fn cap_height() -> f32 {
+    return fog.shape.y - log(fog.lighting.w) / fog.shape.z;
 }
 
-/// Spessore ottico da quota `y` verso il sole, fino all'infinito.
+/// ∫ profile(y) dy from `lo` to `hi` (lo ≤ hi), exact: constant below the cap,
+/// exponential above it.
+fn profile_integral(lo: f32, hi: f32) -> f32 {
+    let cap = cap_height();
+    let below = clamp(cap - lo, 0.0, hi - lo) * fog.lighting.w;
+    if hi <= cap {
+        return below;
+    }
+    return below + (profile(max(lo, cap)) - profile(hi)) / fog.shape.z;
+}
+
+/// The fog of a segment between heights `y0` and `y1`, `length` long:
+/// x = optical depth, y = where along it (0..1) the density equals its mean,
+/// the point that stands for the segment when it is lit.
+fn segment_fog(y0: f32, y1: f32, length: f32) -> vec2<f32> {
+    let density = fog.shape.x;
+    let falloff = fog.shape.z;
+    let lo = min(y0, y1);
+    let hi = max(y0, y1);
+    if falloff * (hi - lo) < 1e-3 {
+        return vec2(density * profile(0.5 * (y0 + y1)) * length, 0.5);
+    }
+    let mean = profile_integral(lo, hi) / (hi - lo);
+    let y = clamp(fog.shape.y - log(max(mean, 1e-30)) / falloff, lo, hi);
+    return vec2(density * mean * length, (y - y0) / (y1 - y0));
+}
+
+/// Optical depth from height `y` towards the sun, to infinity.
 fn sun_optical_depth(y: f32, sun_up: f32) -> f32 {
-    // Col sole basso il cammino nella nebbia è lunghissimo: si limita il seno.
-    return fog.shape.x * profile(y) / (fog.shape.z * max(sun_up, 0.02));
+    // With a low sun the path through the fog is very long: the sine is clamped.
+    return fog.shape.x * profile_integral(y, max(y, cap_height()) + FOG_TOP / fog.shape.z) / max(sun_up, 0.02);
+}
+
+/// How far the march goes: to the end of the sun's shadows, where the light
+/// stops changing quickly along the ray.
+fn march_range() -> f32 {
+    if lights.n_directional_lights == 0u {
+        return UNSHADOWED_MARCH_RANGE;
+    }
+    let light = &lights.directional_lights[0];
+    if ((*light).flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) == 0u || (*light).num_cascades == 0u {
+        return UNSHADOWED_MARCH_RANGE;
+    }
+    return clamp((*light).cascades[(*light).num_cascades - 1u].far_bound, 2.0 * NEAR_RANGE, MAX_MARCH_RANGE);
+}
+
+/// Where a ray that hits nothing leaves the fog (0 if it never enters it).
+fn sky_ray_end(camera_y: f32, direction_y: f32) -> f32 {
+    let top = max(fog.shape.y, cap_height()) + FOG_TOP / fog.shape.z;
+    if direction_y > 1e-4 {
+        return clamp((top - camera_y) / direction_y, 0.0, MAX_RAY);
+    }
+    return select(MAX_RAY, 0.0, camera_y >= top && direction_y >= 0.0);
 }
 
 fn henyey_greenstein(cos_theta: f32) -> f32 {
@@ -202,12 +262,18 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let depth = textureLoad(depth_texture, vec2<i32>(frag.xy), 0);
     let camera = view.world_position;
     let ndc = frag_coord_to_ndc(vec4(frag.xy, 1.0, 1.0)).xy;
-    // Il punto sul piano vicino dà la direzione anche dove non c'è geometria.
+    // The point on the near plane gives the direction where there is no geometry too.
     let near = position_ndc_to_world(vec3(ndc, 1.0));
     let direction = normalize(near - camera);
-    var end = fog.shape.w;
+    // The ray goes to the surface, or out of the fog on the sky.
+    var end: f32;
     if depth > 0.0 {
-        end = min(distance(position_ndc_to_world(vec3(ndc, depth)), camera), end);
+        end = distance(position_ndc_to_world(vec3(ndc, depth)), camera);
+    } else {
+        end = sky_ray_end(camera.y, direction.y);
+    }
+    if end <= 0.0 {
+        return vec4(0.0);
     }
 
     let steps = u32(fog.lighting.z);
@@ -221,50 +287,61 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         sun_direction = (*light).direction_to_light.xyz;
         phase = henyey_greenstein(dot(sun_direction, direction));
     }
-    // Il cielo ambiente come radianza uniforme: E / π, con la fase isotropa
-    // che integra a 1 sulla sfera.
+    // The ambient sky as a uniform radiance: E / π, with the isotropic phase
+    // integrating to 1 over the sphere.
     let ambient = fog.ambient.rgb * FRAC_1_PI * view.exposure;
 
-    // Tre quarti dei tratti, quadratici (t_i = near · (i / n)²), nei primi
-    // NEAR_RANGE metri dove la luce cambia (coni delle spot, ombre); il resto,
-    // lineare, fino a `end`: oltre conta soprattutto lo spessore ottico, che è
-    // esatto. Il bordo dei tratti si sposta di un rumore per pixel.
+    // The march: three quarters of the segments, quadratic (t_i = near · (i / n)²),
+    // in the first NEAR_RANGE metres where the light changes (spot cones,
+    // shadows); the rest, linear, to the end of the sun's shadows. The segment
+    // edges move by a per-pixel noise. Then the tail, to `end`.
     let jitter = interleaved_gradient_noise(frag.xy, globals.frame_count);
-    let near_end = min(end, NEAR_RANGE);
-    let has_far = end > near_end + 1.0;
+    let march_end = min(end, march_range());
+    let near_end = min(march_end, NEAR_RANGE);
+    let has_far = march_end > near_end + 1.0;
     let near_steps = select(steps, steps - max(steps / 4u, 1u), has_far);
+    let has_tail = end > march_end * 1.01 + 1.0;
+    let total = steps + select(0u, TAIL_STEPS, has_tail);
+    // The tail segments grow by the same ratio from `march_end` to `end`.
+    let tail_ratio = pow(end / max(march_end, 1.0), 1.0 / f32(TAIL_STEPS));
     var transmittance = 1.0;
     var light = vec3(0.0);
     var t0 = 0.0;
-    for (var i = 0u; i < steps; i += 1u) {
+    for (var i = 0u; i < total; i += 1u) {
         var t1: f32;
         if i < near_steps {
             let s = (f32(i) + jitter) / f32(near_steps);
             t1 = select(near_end * s * s, near_end, i + 1u == near_steps);
-        } else {
+        } else if i < steps {
             let s = (f32(i - near_steps) + jitter) / f32(steps - near_steps);
-            t1 = select(near_end + (end - near_end) * s, end, i + 1u == steps);
+            t1 = select(near_end + (march_end - near_end) * s, march_end, i + 1u == steps);
+        } else {
+            t1 = select(t0 * tail_ratio, end, i + 1u == total);
         }
         if t1 <= t0 {
             continue;
         }
         let y0 = camera.y + direction.y * t0;
         let y1 = camera.y + direction.y * t1;
-        let tau = optical_depth(y0, y1, t1 - t0);
-        let mid = camera + direction * (0.5 * (t0 + t1));
-        var incoming = ambient;
-        // La profondità di vista del punto: cascata del sole e cluster delle luci.
-        let view_z = (view.view_from_world * vec4(mid, 1.0)).z;
-        if fog.local.x > 0.0 {
-            incoming += local_lights(mid, view_z, frag.xy, direction);
+        let segment = segment_fog(y0, y1, t1 - t0);
+        let tau = segment.x;
+        if tau > 1e-6 {
+            // The segment is lit where its fog is (the middle of a level one).
+            let point = camera + direction * mix(t0, t1, segment.y);
+            var incoming = ambient;
+            // The view depth of the point: sun cascade and light cluster.
+            let view_z = (view.view_from_world * vec4(point, 1.0)).z;
+            if fog.local.x > 0.0 && i < steps {
+                incoming += local_lights(point, view_z, frag.xy, direction);
+            }
+            if has_sun {
+                let sun = sun_visibility(point, view_z) * exp(-sun_optical_depth(point.y, sun_direction.y)) * cloud_transmittance(point, sun_direction);
+                incoming += sun_color * phase * sun;
+            }
+            let absorbed = 1.0 - exp(-tau);
+            light += transmittance * absorbed * incoming;
+            transmittance *= 1.0 - absorbed;
         }
-        if has_sun {
-            let sun = sun_visibility(mid, view_z) * exp(-sun_optical_depth(mid.y, sun_direction.y)) * cloud_transmittance(mid, sun_direction);
-            incoming += sun_color * phase * sun;
-        }
-        let absorbed = 1.0 - exp(-tau);
-        light += transmittance * absorbed * incoming;
-        transmittance *= 1.0 - absorbed;
         t0 = t1;
         if transmittance < 0.002 {
             break;
