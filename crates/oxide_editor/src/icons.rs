@@ -38,6 +38,13 @@ const ICONS: &[(&str, &[u8])] = &[
     ("sky", include_bytes!("../assets/icons/sky.svg")),
     ("references", include_bytes!("../assets/icons/references.svg")),
     ("live", include_bytes!("../assets/icons/live.svg")),
+    // Live outputs (icons-outputs.ps1).
+    ("outputs", include_bytes!("../assets/icons/outputs.svg")),
+    ("show-mode", include_bytes!("../assets/icons/show-mode.svg")),
+    ("show-launch", include_bytes!("../assets/icons/show-launch.svg")),
+    ("record", include_bytes!("../assets/icons/record.svg")),
+    ("warp", include_bytes!("../assets/icons/warp.svg")),
+    ("spout", include_bytes!("../assets/icons/spout.svg")),
     ("patch-graph", include_bytes!("../assets/icons/patch-graph.svg")),
     ("level-patches", include_bytes!("../assets/icons/level-patches.svg")),
     ("midi-learn", include_bytes!("../assets/icons/midi-learn.svg")),

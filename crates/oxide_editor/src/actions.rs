@@ -75,6 +75,9 @@ actions!(
         AddLaser,
         AddLaserZone,
         LaserStop,
+        ToggleShow,
+        LaunchShow,
+        ShowOutputs,
         GizmoTranslate,
         GizmoRotate,
         GizmoScale,
@@ -166,6 +169,9 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("play.release_mouse", "Release Mouse", "Play", Some("shift-f1"), ReleaseMouse),
     // Works everywhere in the editor, in Play and out: the lasers blank at once.
     command!("live.laser_stop", "Laser Emergency Stop", "Play", Some("f12"), LaserStop),
+    // Show mode: Play with every output on its monitor (Stop ends it).
+    command!("live.show", "Start Show", "Play", Some("alt-shift-p"), ToggleShow),
+    command!("live.show_launch", "Launch Show Without Editor", "Play", None, LaunchShow),
     command!("game.restart", "Compile", "Build", Some("ctrl-alt-f11"), RestartGame),
     command!("game.reload", "Reload Level", "Build", None, ReloadLevel),
     command!("viewport.translate", "Gizmo: Move", "Viewport", Some("w"), GizmoTranslate),
@@ -180,6 +186,7 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("window.console_variables", "Console Variables", "Window", None, ShowConsoleVariables),
     command!("window.reference_viewer", "Reference Viewer", "Window", None, ShowReferenceViewer),
     command!("window.live", "Live", "Window", Some("shift-5"), ShowLive),
+    command!("window.outputs", "Outputs", "Window", Some("shift-6"), ShowOutputs),
     command!("window.output_log", "Output Log", "Window", Some("ctrl-space"), ToggleOutputLog),
     command!("window.reset_layout", "Reset Layout", "Window", None, ResetLayout),
     // Editor dei materiali a grafo: valgono con il grafo a fuoco. Lì Undo,
@@ -328,6 +335,23 @@ pub fn init(cx: &mut App) {
         Workspace::global(cx).update(cx, |this, cx| this.show_panel(crate::panels::PanelKind::ConsoleVariables, cx))
     });
     cx.on_action(|_: &LaserStop, cx| laser_stop(cx));
+    cx.on_action(move |_: &ToggleShow, cx| {
+        session(cx).update(cx, |session, cx| {
+            if session.showing() {
+                session.stop_show(cx);
+            } else if let Err(err) = session.start_show(cx) {
+                session.log.editor(crate::log::Level::Warn, format!("{err:#}"));
+            }
+        })
+    });
+    cx.on_action(move |_: &LaunchShow, cx| {
+        let result = session(cx).update(cx, |session, cx| session.launch_show(cx));
+        match result {
+            Ok(_) => crate::toasts::Toast::info(tr("The show runs on its own: you can close the editor")).show(cx),
+            Err(err) => crate::toasts::Toast::error(format!("{err:#}")).show(cx),
+        };
+    });
+    cx.on_action(|_: &ShowOutputs, cx| Workspace::global(cx).update(cx, |this, cx| this.show_panel(crate::panels::PanelKind::Outputs, cx)));
     cx.on_action(|_: &ShowLive, cx| Workspace::global(cx).update(cx, |this, cx| this.show_panel(crate::panels::PanelKind::Live, cx)));
     cx.on_action(|_: &ShowReferenceViewer, cx| {
         Workspace::global(cx).update(cx, |this, cx| this.show_panel(crate::panels::PanelKind::ReferenceViewer, cx))
