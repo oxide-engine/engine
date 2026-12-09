@@ -4,6 +4,7 @@
 //! - Texture: ruolo (che decide BC7 sRGB, BC7 con alpha, BC5 per le normal,
 //!   BC7 lineare) e lato massimo.
 //! - glTF: accorpamento delle luci puntiformi e il loro budget.
+//! - Gaussian splat: up axis of the source and spherical harmonics kept.
 //! - Progetto (file `.oxideprj`): qualità della compressione, lato massimo delle
 //!   texture, budget delle luci.
 //!
@@ -20,7 +21,7 @@ use gpui::{AnyElement, App, Context, FocusHandle, Render, SharedString, Window, 
 use gpui::ObjectFit;
 use gpui_component::dock::BasePanel;
 use oxide_import::import::{DEFAULT_POINT_LIGHT_BUDGET, QUALITY_NAMES};
-use oxide_project::{AssetKind, AssetMeta, AssetRecord, GltfSettings, TextureRole, TextureSettings};
+use oxide_project::{AssetKind, AssetMeta, AssetRecord, GltfSettings, SplatAxes, SplatSettings, TextureRole, TextureSettings};
 
 pub struct ImportSettingsPanel {
     focus: FocusHandle,
@@ -221,6 +222,53 @@ pub(crate) fn gltf_settings(open: &OpenProject, record: &AssetRecord) -> AnyElem
         .into_any_element()
 }
 
+pub(crate) fn splat_settings(record: &AssetRecord) -> AnyElement {
+    let settings = record.splat.clone().unwrap_or_default();
+    let path = record.path.clone();
+    let source_default = if record.path.to_ascii_lowercase().ends_with(".ply") { tr("Auto (Y down)") } else { tr("Auto (Y up)") };
+
+    let mut axes = div().flex().flex_wrap().gap_1();
+    {
+        let path = path.clone();
+        axes = axes.child(ui::tool_button("splat-axes-auto", source_default, settings.axes.is_none(), move |_, _, cx| {
+            change_meta(path.clone(), |meta| meta.splat.get_or_insert_with(SplatSettings::default).axes = None, cx)
+        }));
+    }
+    for (value, label) in [(SplatAxes::YUp, "Y up"), (SplatAxes::YDown, "Y down")] {
+        let path = path.clone();
+        axes = axes.child(ui::tool_button(
+            SharedString::from(format!("splat-axes-{}", value.key())),
+            tr(label),
+            settings.axes == Some(value),
+            move |_, _, cx| change_meta(path.clone(), move |meta| meta.splat.get_or_insert_with(SplatSettings::default).axes = Some(value), cx),
+        ));
+    }
+    let mut detail = div().flex().flex_wrap().gap_1();
+    for (value, label) in [(None, "All (3)"), (Some(2), "2"), (Some(1), "1"), (Some(0), "Color only")] {
+        let path = path.clone();
+        detail = detail.child(ui::tool_button(
+            SharedString::from(format!("splat-sh-{}", value.map_or("all".to_owned(), |degree: u32| degree.to_string()))),
+            tr(label),
+            settings.max_sh_degree.filter(|degree| *degree < 3) == value,
+            move |_, _, cx| change_meta(path.clone(), move |meta| meta.splat.get_or_insert_with(SplatSettings::default).max_sh_degree = value, cx),
+        ));
+    }
+    div()
+        .flex()
+        .flex_col()
+        .child(section(tr("Gaussian Splat")))
+        .child(row(tr("Up axis"), axes))
+        .child(row(tr("View-dependent color"), detail))
+        .child(
+            div()
+                .px_3()
+                .text_xs()
+                .text_color(rgb(ui::TEXT_DIM))
+                .child(tr("Splats trained with 3DGS have Y down. Fewer color bands: smaller file, the color no longer changes with the view.")),
+        )
+        .into_any_element()
+}
+
 fn project_settings(open: &OpenProject) -> AnyElement {
     let import = &open.project.config.import;
     let quality = import.quality.clone().unwrap_or_else(|| "basic".to_owned());
@@ -329,6 +377,7 @@ impl Render for ImportSettingsPanel {
                     .child(match record.kind {
                         AssetKind::Texture => texture_settings(open, record),
                         AssetKind::Gltf => gltf_settings(open, record),
+                        AssetKind::Splat => splat_settings(record),
                         _ => div()
                             .px_3()
                             .pt_3()
