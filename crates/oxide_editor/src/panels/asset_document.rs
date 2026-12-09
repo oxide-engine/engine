@@ -483,6 +483,7 @@ fn preview<T: 'static>(path: &str, cx: &mut Context<T>) -> AnyElement {
         },
         AssetKind::Shader
         | AssetKind::Effect
+        | AssetKind::VectorField
         | AssetKind::AudioMixer
         | AssetKind::Scene
         | AssetKind::Terrain

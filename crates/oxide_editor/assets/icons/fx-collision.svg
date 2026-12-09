@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>fx-collision</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M5.741 9.07 L10.259 6.93 L26.418 41.043 L37.952 24.566 L42.048 27.434 L28.048 47.434 L26 46 L23.741 47.07 Z M37 18 C37 13.029 41.029 9 46 9 C50.971 9 55 13.029 55 18 C55 22.971 50.971 27 46 27 C41.029 27 37 22.971 37 18 Z M2 58 C2 55.791 3.791 54 6 54 L58 54 C60.209 54 62 55.791 62 58 C62 60.209 60.209 62 58 62 L6 62 C3.791 62 2 60.209 2 58 Z" fill="#ffffff"/>
+  </g>
+</svg>

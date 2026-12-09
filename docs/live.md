@@ -510,8 +510,9 @@ detailed decisions taken while building it; they can be revisited.
   this level".
 - Forms: `Entity("name").Component.field.path`, `Light("name").intensity`
   (point, spot, directional — `intensity` is `illuminance` on directional
-  lights), `ParticleEffect("name").field` (= `definition.field`, except
-  `playing`), `Material("name").param("p")` (every entity whose graph
+  lights), `ParticleEffect("name").module.param` (a parameter of a module
+  of the effect, `spawn_rate` alone for the first one; `playing` is the
+  field of the component; see phase 6), `Material("name").param("p")` (every entity whose graph
   material file or entity name is `name`; a per-entity parameter is added
   and removed again), `Entity("name").material.field` (the standard
   material of the mesh), `Entity("name").<TarsiaComponent>.field`,
@@ -1166,6 +1167,90 @@ live_demo answering the microphone in Play once the music stopped.
   card) would be more buses; not needed yet.
 - The clock out follows the game's frame snapshots: a hitch longer than two
   beats skips pulses instead of sending a burst.
+
+## Phase 6 decisions: modular particles
+
+Phase 6, part A, was implemented on 2026-12-09 (branch
+`claude/live-phase6-particles-f028e6`). The `.oxfx` is no longer a fixed
+list of fields: it is an emitter (`capacity`) and a stack of modules chosen
+and ordered in the Effect Editor, and the shader of an effect is generated
+from its stack, as materials are generated from their graph. The details of
+the format and of the editor are in `docs/vfx.md`.
+
+### A stack of modules, a shader per stack
+
+- **Four stages**, as in Niagara: Emitter (CPU: spawn rate, bursts),
+  Particle Spawn (GPU, at birth), Particle Update (GPU, every frame),
+  Render. The order of a module counts inside its stage: two forces add up
+  in their order, colour and size are evaluated before the renderers.
+- **Twenty kinds.** The behaviour that was there became modules (Spawn
+  Rate, Spawn Burst, Lifetime, Shape, Velocity, Rotation, Gravity, Drag,
+  Turbulence, Color over Life, Size over Life, Sprite, Light); new ones are
+  Mesh Surface, Attractor, Vortex, Vector Field, Collision (with the scene
+  depth) and Ribbon. Each kind is a row of `effect_model/modules.rs`, read
+  by the game, the editor, the control API and the bindings.
+- **Codegen.** `effect_model::codegen::wesl` writes the shader of a stack
+  (the kinds that are on, in order). The parameters are not in the code:
+  each is a `vec4` slot of a uniform, so **a value changed live rewrites a
+  few bytes and compiles nothing**; only adding, removing, moving or
+  switching a module makes another shader, compiled in the background while
+  the effect keeps the old one (`EffectShaders` keeps one per stack, so
+  going back is free). A test compiles every kind, alone and all together,
+  with naga.
+- **No backward compatibility**: every `.oxfx` and scene of the repository
+  was converted (fire, smoke and sparks of the template, the sparks of
+  live_demo, the new-effect template, the club levels); old files do not
+  load.
+- **No particle graph** yet: a stack covers today's effects. When events,
+  attributes or several emitters per effect are needed, a graph can write
+  the same kind of shader.
+
+### Bindings drive parameters without touching the effect
+
+`ParticleEffect("Sparks").gravity.acceleration` names a parameter by module
+id and name, as in the editor; a module alone is its first parameter, so
+`ParticleEffect("Sparks").spawn_rate` (the club patch) still works.
+
+- The value goes into **`ParticleOverrides`**, a component that is not
+  saved, applied on top of the definition when the game extracts the
+  emitters. The `.oxfx` is not rewritten (a binding that wrote
+  `definition` of an effect from a file would have the game write the file
+  back on every change), undo and the dirty flag do not see it, and the
+  shader stays the same.
+- When the bind stops the override goes away and the effect is the file
+  again.
+- Files (textures, meshes, vector fields) and `capacity` cannot follow a
+  signal: the destination says why.
+
+### Measures
+
+GPU time of the particle passes, release build of
+`cargo run -p oxide_render --release --example vfx_demo -- --measure [--stress]`
+(1280×720, deferred, RTX 4080, average of frames 300–900, three runs each,
+the old system built from 01db51e with the same scene). `--stress` is
+100 000 additive particles alive (50 000 a second, sphere, turbulence,
+gravity, drag).
+
+| Scene | Before: simulate + draw | After: simulate + draw |
+|---|---|---|
+| Template campfire (fire, smoke, sparks) | 0.014 + 0.038 ms | 0.015 + 0.038 ms |
+| Stress, 100 000 particles | 0.048 + 0.091 ms | 0.049 + 0.093 ms |
+
+The generated shader costs the same as the fixed one within the noise
+(about 2 %): it does only what the stack asks, but reads the values from a
+uniform instead of constants. At steady state (frame 900) the campfire looks
+the same before and after. Not measured: collisions, ribbons, vector
+fields and mesh surfaces under load.
+
+### Known limits
+
+- Collisions use the depth of the first view that sees the emitter: what
+  that camera does not see does not collide, and with MSAA collisions are
+  off. In the editor the viewport is that view.
+- One Vector Field and one Mesh Surface per effect.
+- Ribbons join particles in birth order; bursts are not split into strands.
+- Changing the stack compiles a shader (a few hundred ms in debug builds):
+  live, switch values, not modules.
 
 ## Phase 6 decisions: Gaussian splatting
 

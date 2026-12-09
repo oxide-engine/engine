@@ -625,20 +625,7 @@ patch Mix {
         assert_ne!(destinations::bus_get(&music, "reverb.mix"), Some(0.25));
     }
 
-    /// Stands in for `oxide_render`'s graph material (found by its short name).
-    #[derive(Component, Reflect, Default)]
-    #[reflect(Component, Default)]
-    struct GraphMaterial {
-        material: String,
-        parameters: Vec<TestParameter>,
-    }
-
-    #[derive(Reflect, Default, Clone)]
-    #[reflect(Default)]
-    struct TestParameter {
-        name: String,
-        value: Vec4,
-    }
+    use oxide_render::material_graph::{GraphMaterial, MaterialParameter};
 
     #[test]
     fn materials_are_found_by_asset_guid() {
@@ -654,11 +641,11 @@ patch Mix {
 }}
 "
         ));
-        app.register_type::<GraphMaterial>().register_type::<TestParameter>();
+        app.register_type::<GraphMaterial>().register_type::<MaterialParameter>();
         let mut table = DestinationTable::default();
         table.content_dir = Some(content.clone());
         app.insert_resource(table);
-        let screen = app.world_mut().spawn(GraphMaterial { material: "materials/screen.oxmat".into(), parameters: vec![] }).id();
+        let screen = app.world_mut().spawn(GraphMaterial::new("materials/screen.oxmat")).id();
         app.update();
         let parameters = |app: &App| app.world().get::<GraphMaterial>(screen).unwrap().parameters.iter().map(|p| (p.name.clone(), p.value.x)).collect::<Vec<_>>();
         assert_eq!(parameters(&app), vec![("hue".to_owned(), 0.5), ("gain".to_owned(), 2.0)]);
