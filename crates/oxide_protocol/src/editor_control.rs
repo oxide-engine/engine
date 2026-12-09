@@ -484,9 +484,8 @@ pub mod methods {
     /// (davanti a `before`, o in fondo).
     pub const DOCUMENT_MOVE: &str = "document.move";
     /// Nessun parametro: gli effetti di particelle (`[{ entity, name, effect, playing }]`).
-    /// I valori si cambiano con `entity.set_field` su `ParticleEffect`
-    /// (`path=.definition.spawn_rate`): se l'effetto viene da un `.oxfx`, il
-    /// gioco riscrive il file.
+    /// An effect from a `.oxfx` is edited with `effect.*` on its file; an
+    /// inline one is saved to a file first (`vfx.save`).
     pub const VFX_LIST: &str = "vfx.list";
     /// `{ "entity": <id> }`: l'effetto riparte da zero.
     pub const VFX_RESTART: &str = "vfx.restart";
@@ -498,9 +497,27 @@ pub mod methods {
     /// `{ "path" }`: apre il documento dell'effetto e ne riporta campi,
     /// modifiche non salvate e anteprima (lo riportano anche gli altri `effect.*`).
     pub const EFFECT_STATE: &str = "effect.state";
-    /// `{ "path", "field", "value" }`: cambia un campo (`spawn_rate`,
-    /// `light.range`…), con annulla; si vede subito nell'anteprima.
+    /// `{ "path", "field", "value" }`: changes a parameter, `<module id>.<param>`
+    /// (`gravity.acceleration`, `spawn_rate.rate`, `attractor_2.strength`), a
+    /// module id alone for its first parameter, or `capacity`; with undo, seen
+    /// at once in the preview.
     pub const EFFECT_SET: &str = "effect.set";
+    /// No parameters: every kind of module, by stage, with its parameters.
+    pub const EFFECT_MODULES: &str = "effect.modules";
+    /// `{ "path", "kind", "index"? }`: adds a module (by default at the end of
+    /// its stage) and reports its id.
+    pub const EFFECT_MODULE_ADD: &str = "effect.module.add";
+    /// `{ "path", "module": <id or index> }`.
+    pub const EFFECT_MODULE_REMOVE: &str = "effect.module.remove";
+    /// `{ "path", "module", "to": <index> }`: moves a module in the stack.
+    pub const EFFECT_MODULE_MOVE: &str = "effect.module.move";
+    /// `{ "path", "module", "enabled": bool }`: switches a module on or off.
+    pub const EFFECT_MODULE_ENABLE: &str = "effect.module.enable";
+    /// `{ "path", "module"?, "collapsed"?: bool }`: selects a module in the
+    /// panel (`null`: none) and opens or closes it.
+    pub const EFFECT_MODULE_SELECT: &str = "effect.module.select";
+    /// `{ "path" }`: the shader generated for the stack of modules (WESL).
+    pub const EFFECT_SHADER: &str = "effect.shader";
     /// `{ "path", "restart"?, "paused"?, "speed"?, "looping"?, "floor"?,
     /// "yaw"?, "pitch"?, "distance"?, "reset"? }`: l'anteprima.
     pub const EFFECT_PREVIEW: &str = "effect.preview";
@@ -891,7 +908,14 @@ pub mod methods {
         (ASSET_OPEN, r#"{ "path": <content path>, "force"?: bool } | { "close": <content path> }"#),
         (EFFECT_LIST, "{}"),
         (EFFECT_STATE, r#"{ "path": <.oxfx> }"#),
-        (EFFECT_SET, r#"{ "path", "field": <effect field>, "value": <json> }"#),
+        (EFFECT_SET, r#"{ "path", "field": "<module id>.<param>" | "<module id>" | "capacity", "value": <json> }"#),
+        (EFFECT_MODULES, "{}"),
+        (EFFECT_MODULE_ADD, r#"{ "path", "kind": <module kind, see effect.modules>, "index"?: number }"#),
+        (EFFECT_MODULE_REMOVE, r#"{ "path", "module": <id> | <index> }"#),
+        (EFFECT_MODULE_MOVE, r#"{ "path", "module": <id> | <index>, "to": number }"#),
+        (EFFECT_MODULE_ENABLE, r#"{ "path", "module": <id> | <index>, "enabled": bool }"#),
+        (EFFECT_MODULE_SELECT, r#"{ "path", "module"?: <id> | <index> | null, "collapsed"?: bool }"#),
+        (EFFECT_SHADER, r#"{ "path" }"#),
         (EFFECT_PREVIEW, r#"{ "path", "restart"?: bool, "paused"?: bool, "speed"?: number, "looping"?: bool, "floor"?: bool, "yaw"?, "pitch"?: degrees, "distance"?, "reset"?: bool }"#),
         (EFFECT_TEXT, r#"{ "path", "text"?: string, "edit"?: bool }"#),
         (EFFECT_UNDO, r#"{ "path" }"#),
