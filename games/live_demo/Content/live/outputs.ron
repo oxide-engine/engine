@@ -5,7 +5,7 @@
             enabled: true,
             window: window(
                 monitor: (
-                    index: 0,
+                    index: None,
                     name: "",
                 ),
                 x: 40,
@@ -14,7 +14,7 @@
                 height: 360,
             ),
             source: main_camera,
-            canvas: (1920, 1080),
+            canvas: (2304, 720),
             region: (0.0, 0.0, 0.55, 1.0),
             warp: (
                 corners: ((0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)),
@@ -37,7 +37,7 @@
             enabled: true,
             window: window(
                 monitor: (
-                    index: 0,
+                    index: None,
                     name: "",
                 ),
                 x: 690,
@@ -46,10 +46,10 @@
                 height: 360,
             ),
             source: main_camera,
-            canvas: (1920, 1080),
+            canvas: (2304, 720),
             region: (0.45, 0.0, 0.55, 1.0),
             warp: (
-                corners: ((0.0, 0.0), (0.9, 0.1), (1.0, 1.0), (0.0, 1.0)),
+                corners: ((0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)),
                 grid: (2, 2),
                 points: [],
             ),
