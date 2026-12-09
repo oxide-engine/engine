@@ -9,6 +9,7 @@ Assets
   oxide import  [--project <folder>] [--force] [--quality ultrafast|veryfast|fast|basic|slow|veryslow]
   oxide assets  [--project <folder>] [--json]
   oxide deps    <path in Content> [--project <folder>]
+  oxide find    <words…> [--project <folder>] [--kind <kind>] [--json]   search names, folders and content
   oxide facet   <glTF in Content> [--project <folder>]
   oxide pack    [--project <folder>] [--out <file.oxpak>]
 

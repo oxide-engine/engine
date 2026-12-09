@@ -9,28 +9,31 @@
 //! ```text
 //! MioGioco/
 //!   <Nome>.oxideprj     configurazione del progetto (TOML)
-//!   Content/            sorgenti (glTF, PNG, HDR...) e i loro sidecar `.oxmeta`
-//!   .oxide/             cache locale, mai in git
-//!     assets.json       database degli asset (rigenerabile con una scansione)
+//!   Content/            sources (glTF, PNG, HDR…), and `.oxassets`: GUIDs and
+//!                       import settings of every asset (`registry`)
+//!   .oxide/             local cache, never in git
+//!     index.db          asset index: hashes, dependencies, search (SQLite)
 //!     imported/         processati indirizzati per contenuto + manifest.json
 //!   Build/              output del packaging
 //! ```
 
 pub mod cvars;
+#[cfg(feature = "index")]
 pub mod db;
 pub mod gltf;
 pub mod guid;
 pub mod kind;
 pub mod manifest;
-pub mod meta;
 pub mod pack;
 pub mod project;
+pub mod registry;
 
-pub use db::{AssetDatabase, AssetRecord, ScanReport};
+#[cfg(feature = "index")]
+pub use db::{AssetDatabase, AssetRecord, ScanReport, SearchHit};
 pub use guid::AssetGuid;
 pub use kind::{AssetKind, companion};
 pub use manifest::{Manifest, ManifestEntry};
-pub use meta::{AssetMeta, GltfSettings, TextureRole, TextureSettings};
+pub use registry::{AssetMeta, AssetRegistry, GltfSettings, TextureRole, TextureSettings};
 pub use project::{BuildConfiguration, Project, ProjectConfig};
 
 /// Percorso di un asset relativo alla cartella `Content`, sempre con `/`.
