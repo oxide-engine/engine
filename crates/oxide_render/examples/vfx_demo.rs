@@ -5,6 +5,11 @@
 //! ```powershell
 //! cargo run -p oxide_render --release --example vfx_demo -- --screenshot vfx.png
 //! ```
+//!
+//! `--measure` prints the GPU time of the simulation and of the drawing of
+//! the particles (average of 600 frames after a warm up) and exits;
+//! `--stress` replaces the campfire with 100 000 additive particles with
+//! turbulence, gravity and drag.
 
 use std::sync::Arc;
 
@@ -25,10 +30,32 @@ fn main() {
             oxide_render::facet::FacetPlugin,
             oxide_render::vfx::VfxPlugin,
         ))
+        .add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin)
         .add_systems(Startup, setup)
-        .add_systems(Update, screenshot_and_exit)
+        .add_systems(Update, (screenshot_and_exit, measure))
         .run();
 }
+
+fn flag(name: &str) -> bool {
+    std::env::args().any(|a| a == name)
+}
+
+/// 100 000 particles alive: 50 000 a second for two seconds.
+const STRESS: &str = r#"(
+    capacity: 100000,
+    modules: [
+        SpawnRate(rate: 50000.0),
+        Lifetime(seconds: (2.0, 2.0)),
+        Shape(shape: Sphere, radius: 0.5),
+        Velocity(speed: (1.0, 3.0), spread: 60.0),
+        Gravity(acceleration: (0.0, -2.0, 0.0)),
+        Drag(amount: 0.5),
+        Turbulence(strength: 2.0),
+        ColorOverLife(intensity: 2.0),
+        SizeOverLife(start: 0.03, end: 0.01),
+        Sprite(),
+    ],
+)"#;
 
 fn effect(text: &str) -> ParticleEffect {
     ParticleEffect { definition: EffectDef::from_ron(text).unwrap(), ..default() }
@@ -59,9 +86,13 @@ fn setup(
         DirectionalLight { illuminance: 1500.0, shadow_maps_enabled: true, ..default() },
         Transform::from_xyz(-3.0, 6.0, 2.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
-    commands.spawn((effect(include_str!("../../../templates/game/Content/effects/fire.oxfx")), Transform::from_xyz(0.0, 0.05, 0.0)));
-    commands.spawn((effect(include_str!("../../../templates/game/Content/effects/smoke.oxfx")), Transform::from_xyz(0.0, 1.0, 0.0)));
-    commands.spawn((effect(include_str!("../../../templates/game/Content/effects/sparks.oxfx")), Transform::from_xyz(-1.8, 0.1, 0.3)));
+    if flag("--stress") {
+        commands.spawn((effect(STRESS), Transform::from_xyz(0.0, 1.0, 0.0)));
+    } else {
+        commands.spawn((effect(include_str!("../../../templates/game/Content/effects/fire.oxfx")), Transform::from_xyz(0.0, 0.05, 0.0)));
+        commands.spawn((effect(include_str!("../../../templates/game/Content/effects/smoke.oxfx")), Transform::from_xyz(0.0, 1.0, 0.0)));
+        commands.spawn((effect(include_str!("../../../templates/game/Content/effects/sparks.oxfx")), Transform::from_xyz(-1.8, 0.1, 0.3)));
+    }
     commands.spawn((
         Camera3d::default(),
         Msaa::Off,
@@ -79,6 +110,37 @@ fn screenshot_and_exit(mut commands: Commands, mut frame: Local<u32>, mut exit: 
         commands.spawn(Screenshot::primary_window()).observe(save_to_disk(path));
     }
     if *frame == 170 {
+        exit.write(AppExit::Success);
+    }
+}
+
+/// `--measure`: GPU milliseconds of the particle passes, frames 300 to 900.
+fn measure(store: Res<bevy::diagnostic::DiagnosticsStore>, mut frame: Local<u32>, mut sums: Local<Vec<(String, f64, u32)>>, mut exit: MessageWriter<AppExit>) {
+    if !flag("--measure") {
+        return;
+    }
+    *frame += 1;
+    if *frame < 300 {
+        return;
+    }
+    for diagnostic in store.iter() {
+        let path = diagnostic.path().as_str();
+        if !(path.contains("vfx_") && path.ends_with("elapsed_gpu")) {
+            continue;
+        }
+        let Some(value) = diagnostic.value() else { continue };
+        match sums.iter_mut().find(|(p, ..)| p == path) {
+            Some(entry) => {
+                entry.1 += value;
+                entry.2 += 1;
+            }
+            None => sums.push((path.to_owned(), value, 1)),
+        }
+    }
+    if *frame == 900 {
+        for (path, sum, count) in sums.iter() {
+            println!("{path}: {:.4} ms ({count} frames)", sum / f64::from(*count));
+        }
         exit.write(AppExit::Success);
     }
 }
