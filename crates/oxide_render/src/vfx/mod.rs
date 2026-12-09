@@ -1,194 +1,44 @@
-//! VFX: particelle simulate e disegnate sulla GPU (vedi `docs/vfx.md`).
+//! VFX: particles simulated and drawn on the GPU (see `docs/vfx.md`).
 //!
-//! - [`EffectDef`]: la definizione di un effetto, a campi fissi (spawn,
-//!   forma dell'emettitore, velocità, forze, colore e dimensione nel tempo,
-//!   lifetime, texture e flipbook, blend, soft particles, luce emessa).
-//! - [`ParticleEffectAsset`]: un file `.oxfx` (RON di un `EffectDef`) del
-//!   Content, ricaricato a caldo quando cambia.
-//! - [`ParticleEffect`]: il componente salvato nella scena. Con `effect`
-//!   indica un `.oxfx` e `definition` ne è lo specchio (le modifiche
-//!   dall'editor si riscrivono nel file, vedi il runtime); con `effect` vuoto
-//!   la definizione è quella del componente, salvata con la scena.
-//! - [`render`]: simulazione (compute) e disegno (quad orientati alla camera)
-//!   dopo la passata trasparente, con la profondità della scena (Bevy e Facet)
-//!   e soft particles dalla depth del prepass.
-//! - [`preview`]: un effetto da solo su un'immagine, per l'editor.
-//! - La luce emessa è una `PointLight` figlia dell'effetto (interna: non si
-//!   salva né si vede nell'Outliner), che Patina illumina come le altre.
+//! - [`EffectDef`] (`crate::effect_model`): an emitter with a stack of
+//!   modules. The stack decides the shader (generated WESL, cached by stack);
+//!   the values of the modules are a uniform.
+//! - [`ParticleEffectAsset`]: a `.oxfx` file of the Content, reloaded when it
+//!   changes.
+//! - [`ParticleEffect`]: the component saved in the scene. With `effect` it
+//!   names a `.oxfx` and `definition` mirrors it (edits from the editor are
+//!   written back to the file, see the runtime); with `effect` empty the
+//!   definition is the component's own, saved with the scene.
+//! - [`ParticleOverrides`]: values written by the Live bindings on one
+//!   effect, on top of its definition: they never touch the file nor the
+//!   shader.
+//! - [`render`]: simulation (compute) and drawing after the transparent pass,
+//!   with the depth of the scene (Bevy and Facet) for soft particles and
+//!   collisions.
+//! - [`preview`]: one effect alone on an image, for the editor.
+//! - The light is a `PointLight` child of the effect (internal: neither saved
+//!   nor shown in the Outliner), lit by Patina like the others.
 
 pub mod preview;
 pub mod render;
+mod sources;
+
+pub use crate::effect_model::{EffectDef, Module, ParticleBlend};
+pub use sources::{EffectFields, EffectTextures, FieldData, MeshSurfaces, VectorField, VectorFieldLoader, surface_mesh_path};
 
 use bevy::asset::io::Reader;
 use bevy::asset::{AssetLoader, LoadContext};
 use bevy::camera::visibility::RenderLayers;
+use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::render::storage::ShaderBuffer;
-use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
+use std::collections::BTreeMap;
 
+use crate::effect_model::codegen::{self, StackKey};
 use crate::settings::RenderInternal;
 
-/// Forma dell'emettitore, nello spazio dell'entità.
-#[derive(Reflect, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
-#[reflect(Default, Clone, PartialEq)]
-pub enum EmitterShape {
-    #[default]
-    Point,
-    Sphere,
-    Hemisphere,
-    /// Cono intorno a `direction`, apertura `cone_angle`.
-    Cone,
-    /// Scatola di lati `box_size`.
-    Box,
-}
-
-#[derive(Reflect, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
-#[reflect(Default, Clone, PartialEq)]
-pub enum ParticleBlend {
-    /// Somma: fuoco, scintille, magia (l'ordine non conta).
-    #[default]
-    Additive,
-    /// Trasparenza: fumo, polvere (senza ordinamento per profondità).
-    Alpha,
-}
-
-/// La luce emessa dall'effetto (una `PointLight` al centro dell'emettitore).
-#[derive(Reflect, Serialize, Deserialize, Clone, PartialEq, Debug)]
-#[reflect(Default, Clone, PartialEq)]
-#[serde(default)]
-pub struct EffectLight {
-    pub enabled: bool,
-    pub color: Color,
-    /// Lumen.
-    pub intensity: f32,
-    pub range: f32,
-    /// 0 = costante; 1 = tremolio forte (fuoco).
-    pub flicker: f32,
-    pub shadows: bool,
-}
-
-impl Default for EffectLight {
-    fn default() -> Self {
-        Self { enabled: false, color: Color::srgb(1.0, 0.6, 0.25), intensity: 20_000.0, range: 8.0, flicker: 0.0, shadows: false }
-    }
-}
-
-/// Un effetto di particelle. I campi sono quelli del pannello Particles.
-#[derive(Reflect, Serialize, Deserialize, Clone, PartialEq, Debug)]
-#[reflect(Default, Clone, PartialEq)]
-#[serde(default)]
-pub struct EffectDef {
-    /// Particelle vive al più (dimensione del buffer GPU).
-    pub capacity: u32,
-    /// Particelle al secondo.
-    pub spawn_rate: f32,
-    /// Particelle per raffica, ogni `burst_interval` secondi (0 = una sola
-    /// raffica alla partenza).
-    pub burst_count: u32,
-    pub burst_interval: f32,
-    /// Durata minima e massima di una particella, in secondi.
-    pub lifetime: Vec2,
-    pub shape: EmitterShape,
-    /// Raggio di sfera, emisfero e base del cono, in metri.
-    pub shape_radius: f32,
-    /// Apertura del cono, in gradi.
-    pub cone_angle: f32,
-    pub box_size: Vec3,
-    /// Direzione principale (spazio dell'entità).
-    pub direction: Vec3,
-    /// Velocità iniziale minima e massima, m/s.
-    pub speed: Vec2,
-    /// Accelerazione costante, m/s² (mondo).
-    pub gravity: Vec3,
-    /// Attrito con l'aria: frazione di velocità persa al secondo.
-    pub drag: f32,
-    /// Forza di un rumore che fa ondeggiare le particelle.
-    pub turbulence: f32,
-    /// Colore all'inizio, a `color_mid_time` (0..1 della vita) e alla fine;
-    /// l'alpha è l'opacità.
-    pub color_start: Color,
-    pub color_mid: Color,
-    pub color_end: Color,
-    pub color_mid_time: f32,
-    /// Moltiplica il colore (oltre 1 per fuoco e scintille in HDR).
-    pub intensity: f32,
-    /// Dimensione (lato del quad, metri) all'inizio e alla fine della vita.
-    pub size_start: f32,
-    pub size_end: f32,
-    /// Variazione casuale della dimensione (0..1).
-    pub size_random: f32,
-    /// Allungamento lungo la velocità (scintille): 0 = quad quadrato.
-    pub stretch: f32,
-    /// Rotazione in gradi al secondo, minima e massima.
-    pub spin: Vec2,
-    /// Texture del Content (vuota = disco morbido).
-    pub texture: String,
-    /// Flipbook: colonne e righe della texture; `flipbook_fps` 0 = tutti i
-    /// fotogrammi lungo la vita.
-    pub flipbook_columns: u32,
-    pub flipbook_rows: u32,
-    pub flipbook_fps: f32,
-    pub blend: ParticleBlend,
-    /// Distanza (metri) entro cui la particella sfuma contro la scena
-    /// (soft particles); 0 = spento.
-    pub soft_distance: f32,
-    pub light: EffectLight,
-}
-
-impl Default for EffectDef {
-    fn default() -> Self {
-        Self {
-            capacity: 2048,
-            spawn_rate: 60.0,
-            burst_count: 0,
-            burst_interval: 0.0,
-            lifetime: Vec2::new(1.0, 2.0),
-            shape: EmitterShape::Cone,
-            shape_radius: 0.1,
-            cone_angle: 20.0,
-            box_size: Vec3::ONE,
-            direction: Vec3::Y,
-            speed: Vec2::new(1.0, 2.0),
-            gravity: Vec3::ZERO,
-            drag: 0.0,
-            turbulence: 0.0,
-            color_start: Color::WHITE,
-            color_mid: Color::WHITE,
-            color_end: Color::srgba(1.0, 1.0, 1.0, 0.0),
-            color_mid_time: 0.5,
-            intensity: 1.0,
-            size_start: 0.2,
-            size_end: 0.4,
-            size_random: 0.2,
-            stretch: 0.0,
-            spin: Vec2::ZERO,
-            texture: String::new(),
-            flipbook_columns: 1,
-            flipbook_rows: 1,
-            flipbook_fps: 0.0,
-            blend: ParticleBlend::Additive,
-            soft_distance: 0.3,
-            light: EffectLight::default(),
-        }
-    }
-}
-
-impl EffectDef {
-    pub fn from_ron(text: &str) -> Result<Self, ron::error::SpannedError> {
-        ron::from_str(text)
-    }
-
-    pub fn to_ron(&self) -> String {
-        ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default().struct_names(false)).unwrap_or_default()
-    }
-
-    /// Particelle vive a regime: quante il buffer deve tenere almeno.
-    pub fn steady_count(&self) -> f32 {
-        crate::effect_model::steady_count(self.lifetime.to_array(), self.spawn_rate, self.burst_count, self.burst_interval)
-    }
-}
-
-/// Un file `.oxfx` del Content.
+/// A `.oxfx` file of the Content.
 #[derive(Asset, TypePath, Clone, Debug)]
 pub struct ParticleEffectAsset(pub EffectDef);
 
@@ -212,16 +62,16 @@ impl AssetLoader for ParticleEffectLoader {
     }
 }
 
-/// Un effetto di particelle nella scena.
+/// A particle effect in the scene.
 #[derive(Component, Reflect, Clone, PartialEq, Debug)]
 #[reflect(Component, Default, Clone, PartialEq)]
 #[require(Transform, Visibility)]
 pub struct ParticleEffect {
-    /// File `.oxfx` del Content; vuoto = la definizione è quella qui sotto.
+    /// `.oxfx` file of the Content; empty = the definition below.
     pub effect: String,
-    /// Emette nuove particelle (quelle già vive finiscono comunque).
+    /// Emits new particles (those alive finish anyway).
     pub playing: bool,
-    /// Lo specchio del file (o l'effetto stesso, se `effect` è vuoto).
+    /// The mirror of the file (or the effect itself, when `effect` is empty).
     pub definition: EffectDef,
 }
 
@@ -231,37 +81,81 @@ impl Default for ParticleEffect {
     }
 }
 
-/// Fa ripartire l'effetto da zero (lo toglie il renderer).
+/// Values of parameters written on one effect by the Live bindings
+/// (`ParticleEffect("Sparks").gravity.acceleration`), on top of its definition:
+/// the file, the shader and the undo history do not change. Not saved.
+#[derive(Component, Clone, Debug, Default, PartialEq)]
+pub struct ParticleOverrides {
+    /// Full parameter name (`gravity.acceleration`) → numbers and how many.
+    pub values: BTreeMap<String, ([f32; 4], usize)>,
+}
+
+impl ParticleEffect {
+    /// The definition with the Live values applied.
+    pub fn effective<'a>(&'a self, overrides: Option<&ParticleOverrides>) -> Cow<'a, EffectDef> {
+        match overrides.filter(|o| !o.values.is_empty()) {
+            None => Cow::Borrowed(&self.definition),
+            Some(overrides) => {
+                let mut def = self.definition.clone();
+                for (path, (values, count)) in &overrides.values {
+                    let _ = def.set_numbers(path, *values, *count);
+                }
+                Cow::Owned(def)
+            }
+        }
+    }
+}
+
+/// Starts the effect again from nothing (the renderer removes it).
 #[derive(Component, Default)]
 pub struct RestartEffect;
 
-/// Un effetto con un orologio suo (anteprima: pausa e velocità) al posto del
-/// tempo reale.
+/// An effect with a clock of its own (preview: pause and speed) instead of
+/// real time.
 #[derive(Component, Clone, Copy, Default)]
 pub struct EffectClock {
     pub dt: f32,
     pub elapsed: f32,
 }
 
-/// Chiede alla GPU quante particelle dell'effetto sono vive: un `u32` nel buffer.
+/// Asks the GPU how many particles of the effect are alive: a `u32` in the buffer.
 #[derive(Component, Clone)]
 pub struct EffectCounter(pub Handle<ShaderBuffer>);
 
-/// Il file di un effetto che ne indica uno.
+/// The file of an effect that names one.
 pub struct EffectSource {
     pub path: String,
     pub handle: Handle<ParticleEffectAsset>,
-    /// L'ultima definizione arrivata dal file (per distinguere le modifiche
-    /// dall'editor, da riscrivere, da quelle del file).
+    /// The last definition that came from the file (to tell edits from the
+    /// editor, to be written back, from those of the file).
     pub from_file: Option<EffectDef>,
 }
 
-/// I file degli effetti, per entità (una risorsa e non un componente:
-/// l'editor non lo mostrerebbe leggibile).
+/// The files of the effects, per entity (a resource and not a component:
+/// the editor would not show it readably).
 #[derive(Resource, Default)]
-pub struct EffectSources(pub bevy::platform::collections::HashMap<Entity, EffectSource>);
+pub struct EffectSources(pub HashMap<Entity, EffectSource>);
 
-/// La luce interna di un effetto.
+/// The generated shader of every stack in use: shaders stay in the cache
+/// (few and small), so switching a module back costs nothing.
+#[derive(Resource, Default)]
+pub struct EffectShaders {
+    by_stack: HashMap<u64, Handle<Shader>>,
+    pub(crate) by_entity: HashMap<Entity, Handle<Shader>>,
+}
+
+impl EffectShaders {
+    /// The shader of a stack, generated the first time.
+    pub fn shader(&mut self, def: &EffectDef, shaders: &mut Assets<Shader>) -> Handle<Shader> {
+        let key = StackKey::of(def).hash();
+        self.by_stack
+            .entry(key)
+            .or_insert_with(|| shaders.add(Shader::from_wesl(codegen::wesl(def), format!("oxide_particles/s{key:016x}.wesl"))))
+            .clone()
+    }
+}
+
+/// The internal light of an effect.
 #[derive(Component)]
 struct EffectLightOf(Entity);
 
@@ -273,13 +167,16 @@ impl Plugin for VfxPlugin {
             .init_asset_loader::<ParticleEffectLoader>()
             .register_type::<ParticleEffect>()
             .init_resource::<EffectSources>()
-            .add_systems(Update, (load_sources, sync_from_files, effect_lights).chain());
+            .init_resource::<EffectShaders>()
+            .add_systems(Update, (load_sources, sync_from_files, effect_lights).chain())
+            .add_systems(PostUpdate, effect_shaders);
+        sources::build(app);
         render::build(app);
         preview::build(app);
     }
 }
 
-/// Carica (o ricarica, se cambia il percorso) il file di ogni effetto.
+/// Loads (or loads again, if the path changes) the file of every effect.
 fn load_sources(effects: Query<(Entity, &ParticleEffect)>, assets: Res<AssetServer>, mut sources: ResMut<EffectSources>) {
     let mut seen = Vec::new();
     for (entity, effect) in &effects {
@@ -297,13 +194,9 @@ fn load_sources(effects: Query<(Entity, &ParticleEffect)>, assets: Res<AssetServ
     sources.0.retain(|entity, _| seen.contains(entity));
 }
 
-/// Quando il file arriva o cambia (hot reload), la definizione del
-/// componente lo segue.
-fn sync_from_files(
-    mut effects: Query<&mut ParticleEffect>,
-    files: Res<Assets<ParticleEffectAsset>>,
-    mut sources: ResMut<EffectSources>,
-) {
+/// When the file arrives or changes (hot reload), the definition of the
+/// component follows it.
+fn sync_from_files(mut effects: Query<&mut ParticleEffect>, files: Res<Assets<ParticleEffectAsset>>, mut sources: ResMut<EffectSources>) {
     for (entity, source) in sources.0.iter_mut() {
         let Some(file) = files.get(&source.handle) else { continue };
         if source.from_file.as_ref() == Some(&file.0) {
@@ -318,60 +211,82 @@ fn sync_from_files(
     }
 }
 
-/// Un'immagine già pronta al posto della texture del Content (anteprima).
-#[derive(Component)]
-pub(crate) struct EffectPicture(pub Handle<Image>);
+/// The shader of each effect follows its stack.
+fn effect_shaders(effects: Query<(Entity, &ParticleEffect)>, mut cache: ResMut<EffectShaders>, mut shaders: ResMut<Assets<Shader>>) {
+    let cache = cache.as_mut();
+    cache.by_entity.retain(|entity, _| effects.contains(*entity));
+    for (entity, effect) in &effects {
+        let handle = cache.shader(&effect.definition, &mut shaders);
+        if cache.by_entity.get(&entity) != Some(&handle) {
+            cache.by_entity.insert(entity, handle);
+        }
+    }
+}
 
-/// La `PointLight` interna degli effetti con la luce accesa, con il tremolio.
+/// An image already loaded in place of a texture of the Content (preview: a
+/// texture just chosen is not imported yet), by Content path.
+#[derive(Component, Default)]
+pub(crate) struct EffectPictures(pub HashMap<String, Handle<Image>>);
+
+/// The internal `PointLight` of the effects whose light is on, with the flicker.
 fn effect_lights(
     mut commands: Commands,
-    effects: Query<(Entity, &ParticleEffect, Option<&RenderLayers>, Has<EffectClock>)>,
+    effects: Query<(Entity, &ParticleEffect, Option<&ParticleOverrides>, Option<&RenderLayers>, Has<EffectClock>)>,
     mut lights: Query<(Entity, &EffectLightOf, &mut PointLight)>,
     time: Res<Time<Real>>,
 ) {
     let t = time.elapsed_secs();
     let mut has_light = Vec::new();
     for (light_entity, owner, mut light) in &mut lights {
-        let Ok((_, effect, ..)) = effects.get(owner.0) else {
+        let Ok((_, effect, overrides, ..)) = effects.get(owner.0) else {
             commands.entity(light_entity).despawn();
             continue;
         };
-        let def = &effect.definition.light;
-        if !def.enabled || !effect.playing {
+        let def = effect.effective(overrides);
+        let Some(def) = def.light().filter(|_| effect.playing) else {
             commands.entity(light_entity).despawn();
             continue;
-        }
+        };
         has_light.push(owner.0);
-        // Tremolio: somma di sinusoidi a frequenze non multiple.
+        // Flicker: a sum of sines at frequencies that are not multiples.
         let wobble = (t * 11.0).sin() * 0.5 + (t * 17.3 + 1.7).sin() * 0.3 + (t * 23.9 + 4.1).sin() * 0.2;
         let intensity = def.intensity * (1.0 + def.flicker.clamp(0.0, 1.0) * 0.5 * wobble).max(0.0);
-        light.color = def.color;
+        let color = Color::linear_rgba(def.color.0[0], def.color.0[1], def.color.0[2], 1.0);
+        if light.color != color {
+            light.color = color;
+        }
         light.intensity = intensity;
-        light.range = def.range;
-        light.shadow_maps_enabled = def.shadows;
+        if light.range != def.range {
+            light.range = def.range;
+        }
+        if light.shadow_maps_enabled != def.shadows {
+            light.shadow_maps_enabled = def.shadows;
+        }
     }
-    for (entity, effect, layers, preview) in &effects {
-        if effect.definition.light.enabled && effect.playing && !has_light.contains(&entity) {
-            let def = &effect.definition.light;
-            let mut spawned = commands.spawn((
-                Name::new("Effect Light"),
-                RenderInternal,
-                EffectLightOf(entity),
-                PointLight {
-                    color: def.color,
-                    intensity: def.intensity,
-                    range: def.range,
-                    shadow_maps_enabled: def.shadows,
-                    ..default()
-                },
-                // Nell'anteprima l'emettitore sta sul pavimento: da lì non lo illuminerebbe.
-                Transform::from_xyz(0.0, if preview { 0.35 } else { 0.0 }, 0.0),
-                ChildOf(entity),
-            ));
-            // Un effetto su un altro layer (anteprima) illumina solo quello.
-            if let Some(layers) = layers {
-                spawned.insert(layers.clone());
-            }
+    for (entity, effect, overrides, layers, preview) in &effects {
+        if !effect.playing || has_light.contains(&entity) {
+            continue;
+        }
+        let def = effect.effective(overrides);
+        let Some(def) = def.light() else { continue };
+        let mut spawned = commands.spawn((
+            Name::new("Effect Light"),
+            RenderInternal,
+            EffectLightOf(entity),
+            PointLight {
+                color: Color::linear_rgba(def.color.0[0], def.color.0[1], def.color.0[2], 1.0),
+                intensity: def.intensity,
+                range: def.range,
+                shadow_maps_enabled: def.shadows,
+                ..default()
+            },
+            // In the preview the emitter is on the floor: from there it would not light it.
+            Transform::from_xyz(0.0, if preview { 0.35 } else { 0.0 }, 0.0),
+            ChildOf(entity),
+        ));
+        // An effect on another layer (preview) lights only that one.
+        if let Some(layers) = layers {
+            spawned.insert(layers.clone());
         }
     }
 }
@@ -379,29 +294,63 @@ fn effect_lights(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::material_graph::core::Value;
 
     #[test]
-    fn ron_andata_e_ritorno() {
-        let mut def = EffectDef::default();
-        def.light.enabled = true;
-        def.texture = "effects/fumo.png".into();
-        let text = def.to_ron();
-        assert_eq!(EffectDef::from_ron(&text).unwrap(), def);
-        // Campi mancanti: i default.
-        let partial = EffectDef::from_ron("(spawn_rate: 10.0)").unwrap();
-        assert_eq!(partial.spawn_rate, 10.0);
-        assert_eq!(partial.capacity, EffectDef::default().capacity);
+    fn systems_have_no_access_conflicts() {
+        let mut world = World::new();
+        IntoSystem::into_system(load_sources).initialize(&mut world);
+        IntoSystem::into_system(sync_from_files).initialize(&mut world);
+        IntoSystem::into_system(effect_shaders).initialize(&mut world);
+        IntoSystem::into_system(effect_lights).initialize(&mut world);
     }
 
     #[test]
-    fn effetti_del_template() {
-        for (name, text) in [
-            ("fire", include_str!("../../../../templates/game/Content/effects/fire.oxfx")),
-            ("smoke", include_str!("../../../../templates/game/Content/effects/smoke.oxfx")),
-            ("sparks", include_str!("../../../../templates/game/Content/effects/sparks.oxfx")),
-        ] {
-            let def = EffectDef::from_ron(text).unwrap_or_else(|e| panic!("{name}: {e}"));
-            assert!(def.steady_count() <= def.capacity as f32, "{name}: capacità troppo piccola per il regime");
+    fn overrides_apply_on_top_of_the_definition() {
+        let effect = ParticleEffect::default();
+        assert!(matches!(effect.effective(None), Cow::Borrowed(_)));
+        let mut overrides = ParticleOverrides::default();
+        overrides.values.insert("spawn_rate.rate".into(), ([500.0, 0.0, 0.0, 0.0], 1));
+        overrides.values.insert("nothing.at_all".into(), ([1.0; 4], 1));
+        let def = effect.effective(Some(&overrides));
+        assert_eq!(def.get("spawn_rate"), Some(Value::Float(500.0)));
+        assert_eq!(effect.definition.get("spawn_rate"), Some(Value::Float(60.0)));
+        assert_eq!(StackKey::of(&def), StackKey::of(&effect.definition));
+    }
+
+    /// The component as scenes save it (`OXIDE_PRINT_SCENE=1` prints it, to
+    /// write a scene by hand).
+    #[test]
+    fn the_component_round_trips_through_reflection() {
+        use bevy::reflect::serde::{TypedReflectDeserializer, TypedReflectSerializer};
+        use serde::de::DeserializeSeed;
+        let mut registry = bevy::reflect::TypeRegistry::default();
+        registry.register::<ParticleEffect>();
+        let text = include_str!("../../../../games/live_demo/Content/effects/sparks.oxfx");
+        let mut definition = EffectDef::from_ron(text).unwrap();
+        definition.modules[1].set_enabled(false);
+        let effect = ParticleEffect { effect: "effects/sparks.oxfx".into(), playing: true, definition };
+        let pretty = ron::ser::PrettyConfig::default().indentor("  ".to_owned());
+        let ron = ron::ser::to_string_pretty(&TypedReflectSerializer::new(&effect, &registry), pretty).unwrap();
+        if std::env::var_os("OXIDE_PRINT_SCENE").is_some() {
+            println!("{ron}");
         }
+        let registration = registry.get(std::any::TypeId::of::<ParticleEffect>()).unwrap();
+        let mut deserializer = ron::de::Deserializer::from_str(&ron).unwrap();
+        let value = TypedReflectDeserializer::new(registration, &registry).deserialize(&mut deserializer).unwrap();
+        assert_eq!(<ParticleEffect as FromReflect>::from_reflect(value.as_partial_reflect()), Some(effect));
+    }
+
+    #[test]
+    fn one_shader_per_stack() {
+        let mut shaders = Assets::<Shader>::default();
+        let mut cache = EffectShaders::default();
+        let a = cache.shader(&EffectDef::default(), &mut shaders);
+        let mut other_values = EffectDef::default();
+        other_values.set("spawn_rate", &Value::Float(3.0));
+        assert_eq!(cache.shader(&other_values, &mut shaders), a);
+        other_values.add_module("gravity", None);
+        assert_ne!(cache.shader(&other_values, &mut shaders), a);
+        assert_eq!(shaders.len(), 2);
     }
 }
