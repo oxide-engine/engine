@@ -311,6 +311,53 @@ pub mod methods {
     /// `{ "laser": name, "points": [{ "x", "y", "r", "g", "b" }] }`: a frame
     /// for a laser whose source is the network (x, y in -1..1).
     pub const LIVE_LASER_FRAME: &str = "live.laser.frame";
+    /// `{}`: the outputs of the project (`oxide_protocol::outputs::OutputsState`):
+    /// every output with its window, picture, warp, blend, Spout and
+    /// recording, the monitors, show mode.
+    pub const LIVE_OUTPUTS: &str = "live.outputs";
+    /// `{ "name"?, "copy_of"? }`: a new output (a window on the main monitor
+    /// showing the main camera), or a copy of one.
+    pub const LIVE_OUTPUTS_ADD: &str = "live.outputs.add";
+    /// `{ "output" }`.
+    pub const LIVE_OUTPUTS_REMOVE: &str = "live.outputs.remove";
+    /// `{ "output", "changes": { … } }` or `{ "output", <field>: … }`: fields of
+    /// the output to change (`name`, `enabled`, `window`, `source`, `canvas`,
+    /// `region`, `warp`, `blend`, `brightness`, `spout`); objects are merged.
+    pub const LIVE_OUTPUTS_SET: &str = "live.outputs.set";
+    /// `{ "open": bool }`: opens or closes the output windows.
+    pub const LIVE_OUTPUTS_OPEN: &str = "live.outputs.open";
+    /// `{ "output"?: name | null }`: shows the warp handles on that output
+    /// (drag them there, arrows nudge, Tab picks, Esc ends), or hides them.
+    pub const LIVE_OUTPUTS_CALIBRATE: &str = "live.outputs.calibrate";
+    /// `{ "output", "corner"?: 0..3, "point"?: [column, row], "x", "y",
+    /// "relative"?: bool, "grid"?: [columns, rows], "reset"?: "corners" | "grid" | "all" }`.
+    pub const LIVE_OUTPUTS_WARP: &str = "live.outputs.warp";
+    /// `{ "redo"?: bool }`: undoes the last change of the outputs.
+    pub const LIVE_OUTPUTS_UNDO: &str = "live.outputs.undo";
+    /// `{ "output", "record": bool, "path"?: <.mp4> }`: records the picture of
+    /// an output (default `Saved/Recordings/<output> <time>.mp4`).
+    pub const LIVE_OUTPUTS_RECORD: &str = "live.outputs.record";
+    /// `{ "output", "path" }`: saves what an output window shows now (after
+    /// warp and blend) to a PNG, written a frame or two later.
+    pub const LIVE_OUTPUTS_SCREENSHOT: &str = "live.outputs.screenshot";
+    /// `{}`: Spout senders of this computer.
+    pub const LIVE_SPOUT_SENDERS: &str = "live.spout.senders";
+    /// `{}`: show mode: Play starts (if needed) and every enabled output opens
+    /// on its monitor; the editor stays the operator's console.
+    pub const SHOW_START: &str = "show.start";
+    /// `{}`: ends show mode and Play.
+    pub const SHOW_STOP: &str = "show.stop";
+    /// `{}`: runs the game on its own in show mode (outputs on their
+    /// monitors, its window as the operator's view); it keeps running when
+    /// the editor closes. Answers `{ "pid", "port" }`.
+    pub const SHOW_LAUNCH: &str = "show.launch";
+    /// `{}`: whether a show launched with `show.launch` is running.
+    pub const SHOW_STATUS: &str = "show.status";
+    /// `{}`: closes the show launched with `show.launch`.
+    pub const SHOW_CLOSE: &str = "show.close";
+    /// `{ "method", "params"? }`: a call to the show launched with
+    /// `show.launch` (e.g. `oxide.live.clock.tap`, `oxide.live.laser.stop`).
+    pub const SHOW_BRP: &str = "show.brp";
     /// `{}`: the music player (current and queued track, position, tempo).
     pub const MUSIC_STATE: &str = "music.state";
     /// `{ "path", "fade"?: s, "at"?: "now" | "next_beat" | "next_bar" | "end",
@@ -715,6 +762,23 @@ pub mod methods {
         (LIVE_LASER_ARM, r#"{ "armed": bool }"#),
         (LIVE_LASER_STOP, "{}"),
         (LIVE_LASER_FRAME, r#"{ "laser": name, "points": [{ "x": -1..1, "y": -1..1, "r"?, "g"?, "b"? }] }"#),
+        (LIVE_OUTPUTS, "{}"),
+        (LIVE_OUTPUTS_ADD, r#"{ "name"?, "copy_of"? }"#),
+        (LIVE_OUTPUTS_REMOVE, r#"{ "output" }"#),
+        (LIVE_OUTPUTS_SET, r#"{ "output", "changes"?: { "name"?, "enabled"?, "window"?: "off" | { "fullscreen": { "monitor": { "index", "name"? } } } | { "window": { "monitor", "x", "y", "width", "height" } }, "source"?: "main_camera" | "test_pattern" | { "camera": { "name" } } | { "spout": { "sender" } }, "canvas"?: [w, h], "region"?: [x, y, w, h], "warp"?, "blend"?: { "left", "right", "top", "bottom", "gamma", "curve" }, "brightness"?, "spout"?: name } }"#),
+        (LIVE_OUTPUTS_OPEN, r#"{ "open": bool }"#),
+        (LIVE_OUTPUTS_CALIBRATE, r#"{ "output"?: name | null }"#),
+        (LIVE_OUTPUTS_WARP, r#"{ "output", "corner"?: 0..3, "point"?: [col, row], "x"?, "y"?, "relative"?: bool, "grid"?: [cols, rows], "reset"?: "corners" | "grid" | "all" }"#),
+        (LIVE_OUTPUTS_UNDO, r#"{ "redo"?: bool }"#),
+        (LIVE_OUTPUTS_RECORD, r#"{ "output", "record": bool, "path"?: <.mp4> }"#),
+        (LIVE_OUTPUTS_SCREENSHOT, r#"{ "output", "path": <.png> }"#),
+        (LIVE_SPOUT_SENDERS, "{}"),
+        (SHOW_START, "{}"),
+        (SHOW_STOP, "{}"),
+        (SHOW_LAUNCH, "{}"),
+        (SHOW_STATUS, "{}"),
+        (SHOW_CLOSE, "{}"),
+        (SHOW_BRP, r#"{ "method", "params"? }"#),
         (MUSIC_STATE, "{}"),
         (MUSIC_PLAY, r#"{ "path": <content path>, "fade"?: seconds, "at"?: "now" | "next_beat" | "next_bar" | "end", "bpm"?, "looping"?: bool, "volume_db"? }"#),
         (MUSIC_CROSSFADE, r#"{ "path": <content path>, "seconds"?: 2, "bpm"? }"#),
@@ -722,7 +786,7 @@ pub mod methods {
         (MUSIC_STOP, r#"{ "fade"?: seconds }"#),
         (LEVEL_OPEN, r#"{ "path": <.scn.ron content path>, "at"?: "now" | "next_beat" | "next_bar" }"#),
         (LEVEL_CURRENT, "{}"),
-        (PANEL_SHOW, r#"{ "panel": "viewport" | "outliner" | "details" | "output_log" | "content_browser" | "import_settings" | "render_settings" | "lights" | "audio_mixer" | "particles" | "profiler" | "animation" | "landscape" | "console_variables" | "reference_viewer" | "find_in_project" }"#),
+        (PANEL_SHOW, r#"{ "panel": "viewport" | "outliner" | "details" | "output_log" | "content_browser" | "import_settings" | "render_settings" | "lights" | "audio_mixer" | "particles" | "profiler" | "animation" | "landscape" | "console_variables" | "reference_viewer" | "live" | "outputs" | "find_in_project" }"#),
         (PANEL_FLOAT, r#"{ "panel", "x"?: px, "y"?: px }"#),
         (PANEL_DOCK, r#"{ "panel", "window"?: "main" | <id>, "next_to"?: <panel>, "zone"?: "center" | "left" | "right" | "top" | "bottom" }"#),
         (PANEL_CLOSE, r#"{ "panel": <panel> }"#),

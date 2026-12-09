@@ -107,3 +107,27 @@ universe back, the third sends what the fixtures show as Art-Net (to
 127.0.0.1 unless `output_address` says otherwise).
 
 The Live panel shows the DMX ports and a monitor of every universe.
+
+## Outputs and show mode
+
+`Content/live/outputs.ron` holds two outputs (`docs/live.md`, "Phase 4
+decisions"), Left and Right: two borderless 640 × 360 windows side by side
+on the primary monitor, each showing one half of a wide picture of the main
+camera, with a 10 % overlap softened by an edge blend, as two projectors
+would be set up on a wall.
+
+Window › Outputs (Shift+6) lists them. Open Outputs shows the two windows;
+select one, press Calibrate and drag the handles on its window (arrows nudge,
+Shift ×10, Tab picks the next handle, Ctrl+Z undoes, Esc ends). Start Show
+(Alt+Shift+P) plays with every output in place, Stop ends it; Launch Without
+Editor runs the game on its own in show mode. Record saves an MP4 of an
+output in `Saved/Recordings`; Spout › Send As shares it with other programs.
+
+```powershell
+oxide editor live.outputs.open open=true
+oxide editor live.outputs.warp output=Right corner=1 x=0.95 y=0.05
+oxide editor live.outputs.record output=Left record=true
+oxide editor live.outputs.record output=Left record=false
+oxide editor show.start
+oxide editor show.stop
+```

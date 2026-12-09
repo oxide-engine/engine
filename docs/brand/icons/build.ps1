@@ -186,6 +186,8 @@ $icons += $UiIcons
 $icons += $TerrainIcons
 . "$here\icons-stage.ps1"
 $icons += $StageIcons
+. "$here\icons-outputs.ps1"
+$icons += $OutputIcons
 . "$here\icons-find.ps1"
 $icons += $FindIcons
 . "$here\icons-content-view.ps1"

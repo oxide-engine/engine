@@ -58,6 +58,7 @@ impl GameProcess {
         let launch = LaunchArgs {
             parent_hwnd: Some(parent_hwnd),
             brp_port: Some(brp_port),
+            show: false,
         };
         let mut command = Command::new(executable);
         if let Some(project) = project {

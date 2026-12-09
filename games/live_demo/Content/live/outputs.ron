@@ -1,0 +1,68 @@
+(
+    outputs: [
+        (
+            name: "Left",
+            enabled: true,
+            window: window(
+                monitor: (
+                    index: None,
+                    name: "",
+                ),
+                x: 40,
+                y: 80,
+                width: 640,
+                height: 360,
+            ),
+            source: main_camera,
+            canvas: (2304, 720),
+            region: (0.0, 0.0, 0.55, 1.0),
+            warp: (
+                corners: ((0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)),
+                grid: (2, 2),
+                points: [],
+            ),
+            blend: (
+                left: 0.0,
+                right: 0.18,
+                top: 0.0,
+                bottom: 0.0,
+                gamma: 2.2,
+                curve: 2.0,
+            ),
+            brightness: 1.0,
+            spout: "",
+        ),
+        (
+            name: "Right",
+            enabled: true,
+            window: window(
+                monitor: (
+                    index: None,
+                    name: "",
+                ),
+                x: 690,
+                y: 80,
+                width: 640,
+                height: 360,
+            ),
+            source: main_camera,
+            canvas: (2304, 720),
+            region: (0.45, 0.0, 0.55, 1.0),
+            warp: (
+                corners: ((0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)),
+                grid: (2, 2),
+                points: [],
+            ),
+            blend: (
+                left: 0.18,
+                right: 0.0,
+                top: 0.0,
+                bottom: 0.0,
+                gamma: 2.2,
+                curve: 2.0,
+            ),
+            brightness: 1.0,
+            spout: "",
+        ),
+    ],
+)
