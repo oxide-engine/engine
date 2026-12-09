@@ -1,114 +1,231 @@
-# VFX: particelle GPU
+# VFX: GPU particles
 
-## Scelta: sistema nostro in `oxide_render`, non `bevy_hanabi`
+## Choice: our own system in `oxide_render`, not `bevy_hanabi`
 
-Valutato `bevy_hanabi` 0.20.0 (l'ultima, per Bevy 0.20) contro un sistema nostro in compute WESL.
+`bevy_hanabi` 0.20.0 (the latest, for Bevy 0.20) was weighed against a
+system of our own in WESL compute.
 
-| | `bevy_hanabi` 0.20 | Sistema nostro |
+| | `bevy_hanabi` 0.20 | Our system |
 |---|---|---|
-| Compatibilità con Bevy 0.20.1 | sì | sì (stesso codice del renderer) |
-| Simulazione | GPU, molto ottimizzata (dispatch indiretti, batching, ordinamento) | GPU: una dispatch e un draw per emettitore |
-| Moduli richiesti (spawn, forma, velocità, forze, colore e dimensione nel tempo, lifetime, flipbook, blend) | tutti, e molti di più | tutti, a parametri fissi |
-| **Soft particles** | **no**: gli shader generati non leggono la profondità | sì, dalla depth del prepass (che contiene anche Facet) |
-| Formato dell'effetto | grafo di espressioni (`EffectAsset`), RON verboso e legato alla versione | `.oxfx` RON a campi fissi, lo stesso che modifica l'editor |
-| Modifiche dal vivo | cambiare struttura ricompila gli shader dell'effetto | solo uniform: niente ricompilazione |
-| Deferred, Facet, Patina | fasi di Bevy (Transparent3d): funziona sopra la luce, niente aggancio a Patina | passata dopo il trasparente, profondità di Bevy e Facet; luce emessa come `PointLight`, che Patina legge |
-| Manutenzione | ~45 000 righe esterne; ogni versione di Bevy aspetta la sua release | ~1 500 righe nostre, aggiornate insieme al renderer (Bevy è già fissato a `=0.20.1`) |
+| Compatible with Bevy 0.20.1 | yes | yes (same code as the renderer) |
+| Simulation | GPU, very optimised (indirect dispatch, batching, sorting) | GPU: one dispatch per emitter, one draw per renderer |
+| Modules | a graph of expressions, many modules | a stack of modules, one shader generated per stack |
+| **Soft particles, collisions with the depth** | **no**: the generated shaders do not read the depth | yes, from the depth of the prepass (Facet included) |
+| Effect format | `EffectAsset`, verbose RON tied to the version | `.oxfx`, short RON, the same the editor writes |
+| Live changes | changing values or structure rebuilds | values are a uniform; only the stack builds a shader |
+| Deferred, Facet, Patina | Bevy phases (Transparent3d) | a pass after the transparent one, depth of Bevy and Facet; the light is a `PointLight` Patina reads |
+| Upkeep | ~45 000 external lines, waits for each Bevy release | ~3 000 lines of ours, updated with the renderer |
 
-Il sistema nostro copre ciò che serve, aggiunge le soft particles e si integra con il resto del renderer senza strati di traduzione. `bevy_hanabi` resta l'alternativa se servissero effetti molto più ricchi: grafi di moduli arbitrari, ribbon/trail, collisioni con la profondità.
+Ours covers what is needed, adds soft particles and collisions with the
+scene depth, and fits the rest of the renderer with no translation layer.
 
-![Fuoco, fumo e scintille su una sfera Facet (`cargo run -p oxide_render --example vfx_demo`)](rendering/vfx-demo.png)
+![Fire, smoke and sparks on a Facet sphere (`cargo run -p oxide_render --example vfx_demo`)](rendering/vfx-demo.png)
 
-## Uso
+## Use
 
-- **L'editor degli effetti**: doppio click su un `.oxfx` nel Content Browser (vedi sotto).
-- **Nella scena**: *Add › Particle Effect* (o *+ Particle Effect* nel pannello Particles) crea un effetto con la definizione nel componente; *Save as Asset* la scrive in `Content/effects/<nome>.oxfx` e collega l'effetto al file.
-- **Nel codice**: `ParticleEffect { effect: "effects/fire.oxfx".into(), ..default() }` su un'entità con `Transform`.
-- **Il template** di `oxide new` ha un falò (`Campfire`) con `effects/fire.oxfx` (fuoco additivo con luce), `effects/smoke.oxfx` (fumo trasparente con soft particles) ed `effects/sparks.oxfx` (scintille a raffica, allungate, con gravità).
+- **The Effect Editor**: double click a `.oxfx` in the Content Browser (below).
+- **In the scene**: *Add › Particle Effect* (or *+ Particle Effect* in the
+  Particles panel) makes an effect with the definition in the component;
+  *Save as Asset* writes it to `Content/effects/<name>.oxfx` and links the
+  effect to the file; *Edit Effect* opens the file in the Effect Editor.
+- **In code**: `ParticleEffect { effect: "effects/fire.oxfx".into(), ..default() }`
+  on an entity with a `Transform`.
+- **The template** of `oxide new` has a campfire (`Campfire`) with
+  `effects/fire.oxfx` (additive fire with a light), `effects/smoke.oxfx`
+  (translucent smoke with soft particles) and `effects/sparks.oxfx`
+  (stretched sparks in bursts, with gravity).
 
-## Il componente e l'asset
+## The file: an emitter and a stack of modules
 
-`ParticleEffect` (`crates/oxide_render/src/vfx/mod.rs`), salvato nella scena:
-- `effect`: file `.oxfx` del Content; vuoto = effetto "inline";
-- `playing`: se emette particelle nuove;
-- `definition` (`EffectDef`): con un file è il suo specchio, inline è l'effetto stesso.
+`EffectDef` (`crates/oxide_render/src/effect_model/`) is the file, the
+component of the game and the document of the editor, which does not link
+Bevy (with the `bevy` feature the same types are also `Reflect`):
 
-Un `.oxfx` è il RON di un `EffectDef`; i campi mancanti prendono il default. I campi sono quelli del pannello:
+```ron
+// Sparks that rise and fall.
+(
+    capacity: 1024,
+    modules: [
+        SpawnRate(rate: 25.0),
+        SpawnBurst(count: 60, interval: 1.5),
+        Lifetime(seconds: (0.6, 1.4)),
+        Velocity(speed: (2.5, 5.0), spread: 45.0),
+        Gravity(acceleration: (0.0, -9.81, 0.0)),
+        Drag(amount: 0.4),
+        ColorOverLife(
+            start: LinearRgba(red: 1.0, green: 0.85, blue: 0.5, alpha: 1.0),
+            middle: LinearRgba(red: 1.0, green: 0.5, blue: 0.15, alpha: 1.0),
+            end: LinearRgba(red: 0.8, green: 0.2, blue: 0.05, alpha: 0.0),
+            intensity: 12.0,
+        ),
+        SizeOverLife(start: 0.03, end: 0.015, random: 0.3),
+        Sprite(stretch: 0.06, soft_distance: 0.0),
+    ],
+)
+```
 
-| Gruppo | Campi |
+Missing parameters take their default, `enabled: false` switches a module
+off without removing it, and colours can be `Srgba(…)` (read as sRGB,
+written linear).
+
+| Stage | Modules |
 |---|---|
-| Emissione | `capacity` (particelle vive al più), `spawn_rate` (al secondo), `burst_count` e `burst_interval` (0 = una raffica all'avvio) |
-| Emettitore | `shape` (`Point`, `Sphere`, `Hemisphere`, `Cone`, `Box`), `shape_radius`, `cone_angle`, `box_size`, `direction` |
-| Moto | `speed` (min, max), `lifetime` (min, max), `gravity`, `drag`, `turbulence`, `spin` (gradi al secondo, min e max) |
-| Aspetto | `color_start`, `color_mid`, `color_end`, `color_mid_time`, `intensity` (HDR), `size_start`, `size_end`, `size_random`, `stretch` (allungamento lungo la velocità) |
-| Texture | `texture` (Content; vuota = disco morbido), `flipbook_columns`, `flipbook_rows`, `flipbook_fps` (0 = fotogrammi lungo la vita) |
-| Fusione | `blend` (`Additive`, `Alpha`), `soft_distance` (0 = niente soft particles) |
-| Luce | `light`: `enabled`, `color`, `intensity` (lumen), `range`, `flicker`, `shadows` |
+| **Emitter** (CPU, every frame) | `SpawnRate` (`rate`), `SpawnBurst` (`count`, `interval`: 0 = once at the start) |
+| **Particle Spawn** (GPU, at birth) | `Lifetime`, `Shape` (`Point`, `Sphere`, `Hemisphere` ("Dome"), `Disc`, `Box`, `Ring`; `radius`, `size`, `axis`, `surface`), `MeshSurface` (`mesh`, `offset`), `Velocity` (`speed`, `mode`: `Direction` or `Outward` ("From Shape"), `direction`, `spread`), `Rotation` (`spin`, `random_start`) |
+| **Particle Update** (GPU, every frame) | `Gravity`, `Drag`, `Turbulence` (`strength`, `frequency`, `speed`), `Attractor` (`position`, `strength`, `radius`, `kill_radius`), `Vortex` (`center`, `axis`, `strength`, `pull`), `VectorField` (`field`, `strength`, `tightness`, `scale`, `tile`), `Collision` (`bounce`, `friction`, `radius`, `thickness`, `kill`) |
+| **Render** | `ColorOverLife` (`start`, `middle`, `end`, `middle_time`, `intensity`), `SizeOverLife` (`start`, `end`, `random`), `Sprite` (`texture`, `columns`, `rows`, `fps`, `stretch`, `blend`, `soft_distance`), `Ribbon` (`texture`, `width`, `blend`, `soft_distance`), `Light` (`intensity`, `color`, `range`, `flicker`, `shadows`) |
 
-I `.oxfx` del Content sono asset di tipo *Effect* (filtro "Effects" nel Content Browser), copiati all'import.
+Each kind is a row of a table (`effect_model/modules.rs`): its parameters
+with label, unit, tooltip, widget and limits serve the game, the editor, the
+control API and the Live bindings at once. A parameter is named
+`<module id>.<parameter>`: the id of a module is its kind (`gravity`), with
+`_2`, `_3`… for the second and third of the same kind (`attractor_2`). A
+module id alone means its first parameter (`spawn_rate` is
+`spawn_rate.rate`). `capacity` is the only field of the emitter.
 
-**Modifiche dal vivo e file.**
-- Un campo cambiato dall'editor (pannello Particles o `entity.set_field`) cambia subito l'effetto. Se l'effetto viene da un file, il gioco lo riscrive (`oxide_runtime::render::write_back_effects`) e aggiorna l'asset in memoria: gli altri effetti che usano lo stesso file cambiano insieme.
-- Un file cambiato fuori dall'editor (hot reload) arriva con il reimport: la definizione dei componenti lo segue (`sync_from_files`). L'import e la ricarica dopo una scrittura del gioco trovano la stessa definizione e non cambiano nulla.
+- **Positions** of the Spawn modules (shape, mesh, attractor and vortex
+  centres, the box of a vector field) are in the space of the effect; the
+  velocity and the forces are in the world.
+- **Mesh Surface**: `mesh` names a model of the Content (`props/rock.glb`,
+  its first mesh, or `rock.glb#Mesh2/Primitive0`); empty, the mesh of the
+  effect's own entity or of its parent, where it is. Triangles are chosen by
+  area (at most 65 536, a bigger mesh is thinned out evenly).
+- **Vector Field**: a `.fga` file of the Content (the text format of Houdini
+  and other tools: grid size, box, one vector per cell; at most 256 cells per
+  side), an asset of kind *Vector Field*, copied at import. `tightness` 0 adds
+  the field as a force, 1 makes it the velocity; `tile` repeats it outside
+  its box, otherwise it does nothing there.
+- **Collision** bounces particles off the surface the camera sees in front
+  of them, from the depth of the prepass (Bevy and Facet) and its normal:
+  `radius` keeps them off the surface, `thickness` is how far behind the
+  surface a particle still counts as hitting it (thin walls), `kill` makes
+  them die instead. What the camera does not see does not collide.
+- **Ribbon** joins the particles in the order they were born (the ring of
+  the buffer), wide as their size times `width`: a trail, or a band with a
+  high spawn rate.
+- **Renderers**: every Sprite and Ribbon draws the same particles, each with
+  its blend; none draws nothing (a Light alone is possible).
 
-## Simulazione e disegno
+## Live changes, files and shaders
 
-(`crates/oxide_render/src/vfx/render.rs`, `particles.wesl`)
-- **Buffer ad anello.** Ogni emettitore ha un buffer di `capacity` particelle (48 byte l'una). A ogni frame la CPU calcola quante ne nascono (spawn rate con accumulo, raffiche) e da quale cella; le nuove prendono le celle successive dell'anello. Se `capacity` è minore delle particelle vive a regime, le più vecchie vengono rimpiazzate prima del tempo: il test dei file del template lo controlla.
-- **Simulazione.** Una dispatch compute per emettitore, una volta per frame (nella prima vista): nascita (forma, cono, velocità, vita, rotazione, scala casuali da un hash), poi gravità, turbolenza, attrito, età.
-- **Disegno.** Dopo la passata trasparente di ogni vista 3D, un draw di `capacity` quad orientati alla camera (le morte collassano). Si disegna sopra la luce nel target HDR, con il test della profondità della scena (Bevy e Facet) e senza scriverla.
-  - Colore e dimensione si interpolano lungo la vita; `stretch` allunga il quad lungo la velocità vista dalla camera.
-  - Il flipbook sceglie la cella della texture.
-- **Soft particles.** Nelle viste con depth prepass (tutte quelle deferred) la particella sfuma entro `soft_distance` dalla superficie dietro di lei, Facet compreso. Con MSAA le soft particles sono spente.
-- **Tempo.** Il tempo reale: nell'editor le particelle si muovono anche con la simulazione in pausa, come l'anteprima di Unreal.
-- **Luce emessa.** Una `PointLight` interna figlia dell'effetto (nascosta all'Outliner, non salvata), con un tremolio di tre sinusoidi. Patina la illumina come le altre luci.
+- **Shader per stack.** `codegen::wesl` writes one WESL shader for the kinds
+  of the modules that are on, in their order (`StackKey`): the birth
+  (`spawn_particle`), the update (`simulate`), colour and size along the
+  life, and a vertex and fragment entry point per renderer (`vertex_0`,
+  `fragment_0`…). Values are not in the shader: every parameter is a
+  `vec4` slot of the uniform `emitter.modules` (`codegen::pack`).
+  Changing a value rewrites the uniform; adding, removing, moving or
+  switching a module makes another shader. Shaders stay cached by stack
+  (`vfx::EffectShaders`), so going back costs nothing, and while a new one
+  compiles the effect keeps playing with the old shader and the old values.
+- **Edits and files.** A change from the editor to an effect from a file is
+  written back by the game (`oxide_runtime::render::write_back_effects`) and
+  the other effects that use the file follow. A file changed outside (hot
+  reload) arrives with the reimport and the components follow it
+  (`sync_from_files`).
+- **Live bindings** (`ParticleEffect("Sparks").gravity.acceleration`) do not
+  touch the definition: they write [`ParticleOverrides`], a component that is
+  not saved, applied on top of the definition at extraction (so no file is
+  rewritten, nothing enters undo, the shader stays). See `docs/live.md`,
+  "Phase 6 decisions: modular particles".
 
-## L'editor degli effetti
+## Simulation and drawing
 
-Un `.oxfx` si apre in un documento suo (`crates/oxide_editor/src/effect/`): l'anteprima a sinistra, i moduli a destra.
+(`crates/oxide_render/src/vfx/render.rs`)
+- **Ring buffer.** Each emitter has a buffer of `capacity` particles (48
+  bytes each). Every frame the CPU works out how many are born (rates with
+  accumulation, bursts) and from which cell; new particles take the next
+  cells of the ring. With a `capacity` below the particles alive at steady
+  state the oldest are replaced early: the editor says so, and a test checks
+  the files of the repository.
+- **Simulation.** One compute dispatch per emitter, once per frame, in the
+  first 3D view that sees the emitter (render layers), with that view's
+  depth for collisions.
+- **Drawing.** After the transparent pass of each 3D view, one draw of
+  `capacity` instances per renderer (dead particles collapse), over the
+  lighting in the HDR target, with the depth test of the scene and without
+  writing it.
+- **Soft particles.** In views with a depth prepass (all the deferred ones)
+  a particle fades within `soft_distance` of the surface behind it. With
+  MSAA soft particles and collisions are off.
+- **Time.** Real time: in the editor particles move with the simulation
+  paused too, as in Unreal's preview.
+- **Light.** The first Light module that is on is a `PointLight` child of
+  the effect (hidden from the Outliner, not saved), with a flicker of three
+  sines. Patina lights it like the others.
+- **Counting.** The preview of the editor counts living particles on the GPU
+  (`count.wesl`).
 
-**Anteprima.** La rende il gioco fuori schermo (`oxide.vfx.preview`, `oxide_render::vfx::preview`) e arriva in memoria condivisa. Ogni documento ha il suo studio, su un render layer proprio e con un suo orologio: pausa, velocità e viewport non si toccano. Si orbita trascinando, si sposta con il tasto destro (o Maiusc), si ingrandisce con la rotella. Restart, Pause, Loop, velocità da 0,1× a 2×, griglia del pavimento, Reset View (inquadra le traiettorie dell'effetto) e il numero di particelle vive, contate sulla GPU.
+## The Effect Editor
 
-**Moduli**, in ordine di vita della particella: Emission, Emitter Shape, Motion, Color over Life, Size over Life, Texture & Flipbook, Blending, Light. Sono una tabella in `modules.rs`: un campo nuovo è una riga, e un test controlla che ci siano tutti. I campi che non contano con i valori di adesso (il raggio di un punto) non si vedono. Gli slider sono campi con la barra, come in Unreal: si trascinano (la barra segue il mouse, Shift per il passo fine), un clic scrive il numero, e scrivendo si va oltre la fine della barra fino ai limiti del campo; lo Spread, in gradi, ha il quadrante. Le modifiche si vedono subito nell'anteprima; gli effetti della scena si aggiornano salvando. *Edit as Text* mostra il RON; un testo non valido non si può salvare dai moduli, e l'anteprima resta all'ultimo valido.
+A `.oxfx` opens in a document of its own (`crates/oxide_editor/src/effect/`):
+the preview on the left, the stack of modules on the right.
 
-**I file.** L'editor non usa Bevy: legge e scrive `.oxfx` con `oxide_render::effect_model`, che ha gli stessi campi di `EffectDef` (lo controlla un test). Salvando dai moduli restano i commenti in testa al file, non quelli fra i campi.
+**Preview.** The game renders it off screen (`oxide.vfx.preview`,
+`oxide_render::vfx::preview`) and shares it in memory. Each document has its
+studio, on a render layer of its own with its own clock. Orbit dragging,
+pan with the right button (or Shift), zoom with the wheel. Restart, Pause,
+Loop, speeds from 0.1× to 2×, the floor grid, Reset View (frames the paths
+of the effect) and the number of living particles.
 
-### Moduli a pila, non un grafo
-
-Il sistema ha parametri fissi: una particella fa sempre gli stessi passi, nello stesso ordine, e una modifica cambia solo degli uniform. Un grafo avrebbe un nodo per modulo e un solo modo di collegarli: più lavoro per chi lo usa, nessun effetto in più. Anche Niagara usa una pila, e tiene il grafo per scrivere i moduli.
-
-Un grafo avrebbe senso con:
-- moduli arbitrari, cioè uno shader di simulazione generato per effetto (come fa già `material_graph` per i materiali);
-- attributi per particella scelti dall'utente, da leggere e scrivere fra moduli;
-- eventi (nascita, morte, collisione) che fanno partire altri emettitori;
-- più emettitori in un effetto, con ribbon e mesh oltre ai quad.
-
-Il primo passo utile prima di un grafo sarebbero più emettitori nello stesso `.oxfx`: oggi il falò del template ne usa tre, in tre entità.
+**The stack.** Four groups, like Niagara: *Emitter* (Max Particles and the
+spawn modules, with the warning when the capacity is short), *Particle
+Spawn*, *Particle Update*, *Render*. Each group has **+ Add** with the kinds
+it can take, each with its icon and a line on what it does. A module has
+its header (icon, title, on/off switch, move up, move down, remove) and its
+parameters; a click selects it, then **Delete** removes it and
+**Alt+↑ / Alt+↓** move it inside its group (the tooltips say so).
+Color over Life has the colour bar (the middle colour moves by dragging),
+Size over Life the curve with its two ends draggable; parameters that do
+not count with the other values (the radius of a point) are hidden. Changes
+show in the preview at once; the effects of the scene update on Save.
+*Edit as Text* shows the RON.
 
 ### Control API
 
-Versione 20. Ogni metodo apre il documento se serve e, tranne `list` e `text`, risponde con lo stato: campi, modifiche non salvate, anteprima.
+Every method opens the document if needed and, except `list`, `modules`,
+`text` and `shader`, answers with the state: capacity, the particles needed
+at steady state, the stack (`[{ index, id, kind, stage, enabled, selected,
+collapsed, params }]`), unsaved changes, preview.
 
-| Metodo | Parametri |
+| Method | Parameters |
 |---|---|
 | `effect.list` | — |
+| `effect.modules` | — : every kind with its stage and parameters |
 | `effect.state`, `effect.undo`, `effect.redo`, `effect.save`, `effect.revert` | `{ "path" }` |
-| `effect.set` | `{ "path", "field", "value" }`: un campo di `EffectDef`, per la luce `light.range` e simili |
+| `effect.set` | `{ "path", "field": "<module id>.<param>" \| "<module id>" \| "capacity", "value" }` |
+| `effect.module.add` | `{ "path", "kind", "index"? }`: by default at the end of its stage; answers `added: { index, id }` |
+| `effect.module.remove` | `{ "path", "module": <id> \| <index> }` |
+| `effect.module.move` | `{ "path", "module", "to" }` |
+| `effect.module.enable` | `{ "path", "module", "enabled" }` |
+| `effect.module.select` | `{ "path", "module"?: <id> \| <index> \| null, "collapsed"? }` |
+| `effect.shader` | `{ "path" }`: the generated WESL, the stack and the number of slots |
 | `effect.preview` | `{ "path", "restart"?, "paused"?, "speed"?, "looping"?, "floor"?, "yaw"?, "pitch"?, "distance"?, "reset"? }` |
-| `effect.text` | `{ "path", "text"?, "edit"? }`: legge o sostituisce il RON; `edit` mostra il testo o i moduli |
+| `effect.text` | `{ "path", "text"?, "edit"? }` |
 
-## Gli effetti della scena
+From the CLI: `oxide editor effect.module.add path=effects/fire.oxfx kind=collision`.
 
-![Il falò del template nell'editor, con il pannello Particles](rendering/vfx-editor.png)
+### A stack, not a graph
 
-**Pannello Particles** (scheda accanto a Details):
-- l'elenco degli effetti della scena (file o *inline*, ▶ se emettono): cliccando se ne sceglie uno, che diventa anche la selezione;
-- sotto, l'inspector di `ParticleEffect`;
-- *+ Particle Effect*, *⟲ Restart*, *Save as Asset*.
+A stack covers what effects need today: the order of the modules is the
+order of the shader, and a module is one block of code with its slots. A
+graph pays off with attributes chosen by the user and read between modules,
+events (birth, death, collision) that start other emitters, and several
+emitters in one effect; it would generate the same kind of shader
+(`effect_model::codegen`, like `material_graph` for materials). The first
+useful step before a graph would be several emitters in one `.oxfx`: the
+campfire of the template uses three, in three entities.
 
-**Control API** (versione 6):
+## Effects in the scene
 
-| Metodo | Parametri | Risposta |
+![The campfire of the template in the editor, with the Particles panel](rendering/vfx-editor.png)
+
+**Particles panel** (a tab next to Details): the effects of the scene (file
+or *inline*, ▶ if emitting); a click selects one; below, the inspector of
+`ParticleEffect`; *+ Particle Effect*, *⟲ Restart*, *Edit Effect* (with a
+file), *Save as Asset* (inline).
+
+| Method | Parameters | Answer |
 |---|---|---|
 | `vfx.list` | — | `[{ entity, name, effect, playing }]` |
 | `vfx.restart` | `{ "entity" }` | |
@@ -116,16 +233,26 @@ Versione 20. Ogni metodo apre il documento se serve e, tranne `list` e `text`, r
 | `entity.create` | `{ "kind": "particle_effect" }` | |
 | `panel.show` | `"particles"` | |
 
-I valori si cambiano con `entity.set_field component=oxide_render::vfx::ParticleEffect path=.definition.<campo>`.
+## Limits
 
-## Limiti
+- `Alpha` particles are not sorted by depth: with many overlaps of the same
+  emitter the order can show. `Additive` ones do not have the problem.
+- Particles are not lit: colour and intensity are those of the effect.
+- Collisions see only what the camera sees, in the first view that sees the
+  emitter: a particle behind a wall the camera cannot see goes through it,
+  and the depth of the view lags one frame behind the particles. Off with
+  MSAA.
+- One vector field and one mesh surface per effect (the first module that is
+  on); the Mesh Surface of a skinned mesh uses the rest pose.
+- Ribbons join particles in birth order: with bursts, the ends of two bursts
+  are not joined but a ribbon with several emitters' worth of spawn rate
+  zigzags.
+- Particles are drawn in every 3D view with a render layer in common,
+  probe bakes included.
+- An effect just saved with *Save as Asset* reaches the cache of the project
+  only after the editor's import: until then the `AssetServer` logs
+  `Path not found` and the effect uses its definition.
 
-- Le particelle `Alpha` non sono ordinate per profondità: con molte sovrapposizioni dello stesso emettitore l'ordine può vedersi. Le `Additive` non hanno il problema.
-- Particelle non illuminate: colore e intensità sono quelli dell'effetto.
-- Si disegnano in tutte le viste 3D con un render layer in comune, compresi i bake delle probe.
-- Niente collisioni, ribbon/trail o moduli arbitrari: per quelli vedi `bevy_hanabi` sopra.
-- Un effetto appena salvato con *Save as Asset* finisce nella cache del progetto solo dopo l'import dell'editor: fino ad allora l'`AssetServer` scrive nel log `Path not found` e l'effetto usa la sua definizione, poi il file viene caricato.
+## Measures
 
-## Misure da rifare
-
-Le misure finora sono di build debug con la macchina carica (altre sessioni in compilazione): l'editor sul template passa da circa 48 a 14–25 FPS durante gli screenshot, lo stesso che succede senza particelle. Da rifare in release a macchina scarica: costo della simulazione e del disegno per 1 000, 10 000 e 100 000 particelle, additive e alpha, con e senza soft particles.
+See "Measures" in `docs/live.md`, "Phase 6 decisions: modular particles".
