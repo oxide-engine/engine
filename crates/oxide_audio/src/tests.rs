@@ -239,8 +239,50 @@ fn queued_music_waits_for_the_next_bar() {
 }
 
 #[test]
+fn line_in_feeds_its_bus_and_the_analysis() {
+    use crate::line_in::{LineIn, LineInSettings, LineInShared};
+    use std::sync::Arc;
+    let content = temp_content("line_in");
+    let mut app = app(&content);
+    let shared = Arc::new(LineInShared::default());
+    app.insert_resource(LineIn::with_shared(shared.clone()));
+    app.world_mut().resource_mut::<LineInSettings>().enabled = true;
+    // 16 ms of a 100 Hz tone at -26 dBFS per frame at 48 kHz, as a device would deliver it
+    // (quiet enough that +6 dB of gain still shows in the normalised levels).
+    let mut fed = 0usize;
+    let mut feed = |app: &mut App, frames: usize| {
+        for _ in 0..frames {
+            let block: Vec<f32> = (fed..fed + 768).map(|i| (i as f32 / 48_000.0 * 100.0 * std::f32::consts::TAU).sin() * 0.05).collect();
+            shared.ring.push_interleaved(&block, 1, 48_000);
+            fed += 768;
+            run(app, 1);
+        }
+    };
+    feed(&mut app, 90);
+    let bus = app.world().resource::<AudioAnalysis>().bus(crate::LINE_IN_BUS).cloned().expect("the Line In bus is analysed");
+    assert!(bus.rms > 0.3 && bus.low > bus.high, "analysis of the line-in: {bus:?}");
+    // Monitor off: nothing reaches Master.
+    assert!(bus_peak(&mut app, "Master") < -50.0, "not monitored: {}", bus_peak(&mut app, "Master"));
+    app.world_mut().resource_mut::<LineInSettings>().monitor = true;
+    feed(&mut app, 30);
+    assert!(bus_peak(&mut app, "Master") > -40.0, "monitored: {}", bus_peak(&mut app, "Master"));
+    // Gain: +6 dB doubles the level of the bus (an eighth of the normalised range).
+    app.world_mut().resource_mut::<LineInSettings>().gain_db = 6.0;
+    feed(&mut app, 30);
+    let louder = app.world().resource::<AudioAnalysis>().bus(crate::LINE_IN_BUS).cloned().unwrap();
+    assert!(louder.rms > bus.rms + 0.08, "gain: {} -> {}", bus.rms, louder.rms);
+    // Off: the bus goes away.
+    app.world_mut().resource_mut::<LineInSettings>().enabled = false;
+    run(&mut app, 3);
+    assert!(app.world().resource::<AudioAnalysis>().bus(crate::LINE_IN_BUS).is_none());
+    let _ = std::fs::remove_dir_all(&content);
+}
+
+#[test]
 fn new_audio_systems_have_valid_access() {
     let mut world = World::new();
+    IntoSystem::into_system(crate::line_in::apply_line_in).initialize(&mut world);
+    IntoSystem::into_system(crate::sync_mixer).initialize(&mut world);
     IntoSystem::into_system(crate::analysis::update_analysis).initialize(&mut world);
     IntoSystem::into_system(crate::clock::advance_clock).initialize(&mut world);
     IntoSystem::into_system(crate::music::drive_music).initialize(&mut world);
