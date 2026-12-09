@@ -40,6 +40,7 @@ pub struct ImportSummary {
     pub textures_processed: usize,
     pub textures_cached: usize,
     pub gltf_processed: usize,
+    pub splats_processed: usize,
     pub lights_merged: Vec<(String, LightMerge)>,
     pub warnings: Vec<String>,
     pub seconds: f64,
@@ -154,7 +155,7 @@ pub fn file_name(path: &str) -> &str {
 }
 
 /// Tutti i tipi di asset, nell'ordine dei filtri.
-pub const ALL_KINDS: [AssetKind; 20] = [
+pub const ALL_KINDS: [AssetKind; 21] = [
     AssetKind::Scene,
     AssetKind::Terrain,
     AssetKind::Gltf,
@@ -167,6 +168,7 @@ pub const ALL_KINDS: [AssetKind; 20] = [
     AssetKind::Shader,
     AssetKind::Effect,
     AssetKind::VectorField,
+    AssetKind::Splat,
     AssetKind::Audio,
     AssetKind::AudioMixer,
     AssetKind::Ui,
@@ -190,6 +192,7 @@ pub fn kind_label(kind: AssetKind) -> &'static str {
         AssetKind::AnimGraph => "Animation State Machine",
         AssetKind::Effect => "Particle Effect",
         AssetKind::VectorField => "Vector Field",
+        AssetKind::Splat => "Gaussian Splat",
         AssetKind::Terrain => "Terrain",
         AssetKind::Scene => "Scene",
         AssetKind::Material => "Material",
@@ -216,6 +219,7 @@ pub fn kind_key(kind: AssetKind) -> &'static str {
         AssetKind::AnimGraph => "animation",
         AssetKind::Effect => "effect",
         AssetKind::VectorField => "vector_field",
+        AssetKind::Splat => "splat",
         AssetKind::Terrain => "terrain",
         AssetKind::Scene => "scene",
         AssetKind::Material => "material",
@@ -819,6 +823,7 @@ fn scan_and_import(project: &Project, request: &ImportRequest) -> Result<ImportO
         textures_processed: report.textures_processed,
         textures_cached: report.textures_cached,
         gltf_processed: report.gltf_processed,
+        splats_processed: report.splats_processed,
         lights_merged: report.lights_merged,
         warnings: report.warnings,
         seconds: 0.0,

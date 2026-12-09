@@ -148,6 +148,12 @@ pub fn create(world: &mut World, kind: EntityKind, parent: Option<Entity>) -> En
             #[cfg(feature = "render")]
             entity.insert(oxide_render::vfx::ParticleEffect::default());
         }
+        // Without a file: it is chosen in Details (or a `.ply`/`.spz` dragged
+        // from the Content Browser creates the splat with its file).
+        EntityKind::GaussianSplat => {
+            #[cfg(feature = "render")]
+            entity.insert(oxide_render::splat::GaussianSplat::default());
+        }
         // Senza documento: si sceglie nell'inspector (o si trascina un `.oxui`
         // dal Content Browser, che crea la radice già col documento).
         EntityKind::UiRoot => {

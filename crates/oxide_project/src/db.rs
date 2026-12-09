@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::gltf;
 use crate::registry::{AssetMeta, AssetRegistry};
-use crate::{AssetGuid, AssetKind, ContentPath, GltfSettings, Project, TextureSettings};
+use crate::{AssetGuid, AssetKind, ContentPath, GltfSettings, Project, SplatSettings, TextureSettings};
 
 /// Layout of `index.db`. A file with another layout is thrown away and
 /// rebuilt: it is a cache.
@@ -47,6 +47,8 @@ pub struct AssetRecord {
     pub texture: Option<TextureSettings>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gltf: Option<GltfSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub splat: Option<SplatSettings>,
     /// glTF: le animazioni (clip) contenute.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub animations: Vec<gltf::AnimationInfo>,
@@ -373,6 +375,7 @@ impl AssetDatabase {
                     missing: Vec::new(),
                     texture: meta.texture.clone(),
                     gltf: meta.gltf.clone(),
+                    splat: meta.splat.clone(),
                     animations: Vec::new(),
                     joints: 0,
                 },
