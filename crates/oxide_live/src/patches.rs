@@ -360,7 +360,11 @@ pub fn run_patches(world: &mut World) {
         let editor = world.get_resource::<EditorState>().map(|e| e.playing);
         let applying = editor.is_none_or(|playing| playing);
         patches.applying = applying;
-        let assign_guid = editor == Some(false);
+        // GUIDs are saved with the level, so only once the editor has opened
+        // one: before that the world holds what the game code spawned at
+        // Startup, which the level replaces (same names, its own GUIDs).
+        let level_open = world.get_resource::<CurrentLevel>().is_some_and(|level| level.generation > 0);
+        let assign_guid = editor == Some(false) && level_open;
         let registry = world.resource::<AppTypeRegistry>().clone();
         let registry = registry.read();
         let mut table = world.remove_resource::<DestinationTable>().unwrap_or_default();
@@ -524,8 +528,12 @@ patch Stage {
         app.init_resource::<EditorState>();
         let light = app.world_mut().spawn((Name::new("Wash"), PointLight { intensity: 1.0, ..default() })).id();
         app.update();
+        assert!(app.world().get::<LiveGuid>(light).is_none(), "no GUID before the editor opens a level");
+        assert!(app.world().resource::<DestinationTable>().guids.is_empty());
+        app.world_mut().resource_mut::<CurrentLevel>().changed_to(Some("levels/a.scn.ron".into()));
+        app.update();
         assert_eq!(app.world().get::<PointLight>(light).unwrap().intensity, 1.0, "not while editing");
-        let guid = app.world().get::<LiveGuid>(light).cloned().expect("a GUID behind the name");
+        let guid =app.world().get::<LiveGuid>(light).cloned().expect("a GUID behind the name");
         app.world_mut().resource_mut::<EditorState>().playing = true;
         app.update();
         assert_eq!(app.world().get::<PointLight>(light).unwrap().intensity, 7.0);
