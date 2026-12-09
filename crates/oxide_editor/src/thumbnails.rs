@@ -237,6 +237,7 @@ fn rendered(kind: AssetKind) -> Option<ThumbnailKind> {
         AssetKind::Material | AssetKind::MaterialInstance => Some(ThumbnailKind::Material),
         AssetKind::Effect => Some(ThumbnailKind::Effect),
         AssetKind::Gltf => Some(ThumbnailKind::Model),
+        AssetKind::Splat => Some(ThumbnailKind::Splat),
         _ => None,
     }
 }
@@ -249,7 +250,7 @@ fn key(record: &AssetRecord, db: &AssetDatabase) -> String {
     };
     let mut hash = Fnv::default();
     hash.write(&STUDIO_VERSION.to_le_bytes());
-    hash.write(format!("{kind:?}|{}|{:?}|{:?}", record.hash, record.gltf, record.texture).as_bytes());
+    hash.write(format!("{kind:?}|{}|{:?}|{:?}|{:?}", record.hash, record.gltf, record.texture, record.splat).as_bytes());
     for guid in db.closure([record.guid]) {
         if guid == record.guid {
             continue;
@@ -262,6 +263,7 @@ fn key(record: &AssetRecord, db: &AssetDatabase) -> String {
         ThumbnailKind::Material => "mat",
         ThumbnailKind::Effect => "fx",
         ThumbnailKind::Model => "mdl",
+        ThumbnailKind::Splat => "splat",
     };
     format!("{prefix}-{:016x}", hash.0)
 }
@@ -318,6 +320,7 @@ mod tests {
             missing: Vec::new(),
             texture: None,
             gltf: None,
+            splat: None,
             animations: Vec::new(),
             joints: 0,
         }

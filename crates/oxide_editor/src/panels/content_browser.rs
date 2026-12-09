@@ -388,12 +388,12 @@ impl ContentBrowserPanel {
                 let mut first = vec![OPEN];
                 match kind {
                     Some(AssetKind::Material | AssetKind::MaterialInstance) => first.push(INSTANCE),
-                    Some(AssetKind::Gltf | AssetKind::Audio | AssetKind::Ui | AssetKind::Effect) => first.push(PLACE),
+                    Some(AssetKind::Gltf | AssetKind::Audio | AssetKind::Ui | AssetKind::Effect | AssetKind::Splat) => first.push(PLACE),
                     Some(AssetKind::Scene) if ProjectState::global(cx).read(cx).start_level() != asset.as_deref() => first.push(START),
                     _ => {}
                 }
                 let mut tools = vec![EXPLORER];
-                if matches!(kind, Some(AssetKind::Gltf | AssetKind::Texture | AssetKind::HdrTexture | AssetKind::Audio)) {
+                if matches!(kind, Some(AssetKind::Gltf | AssetKind::Texture | AssetKind::HdrTexture | AssetKind::Audio | AssetKind::Splat)) {
                     tools.insert(0, REIMPORT);
                 }
                 vec![first, vec![REFERENCES], vec![RENAME, DUPLICATE], tools, vec![DELETE]]
@@ -529,6 +529,7 @@ impl ContentBrowserPanel {
             .child(filter_button("filter-shader", "Shaders", Some(AssetKind::Shader)))
             .child(filter_button("filter-audio", "Audio", Some(AssetKind::Audio)))
             .child(filter_button("filter-effect", "Effects", Some(AssetKind::Effect)))
+            .child(filter_button("filter-splat", "Splats", Some(AssetKind::Splat)))
             .child(filter_button("filter-ui", "UI", Some(AssetKind::Ui)))
             .child(filter_button("filter-animation", "Animation", Some(AssetKind::AnimGraph)))
             .child(filter_button("filter-buffer", "Buffers", Some(AssetKind::Buffer)))
@@ -1121,6 +1122,7 @@ pub fn kind_color(kind: AssetKind) -> u32 {
         AssetKind::AudioMixer => 0xb48ae6,
         AssetKind::AnimGraph => 0x4fc3a1,
         AssetKind::Effect => 0xe0a03f,
+        AssetKind::Splat => crate::icons::SPLAT_COLOR,
         AssetKind::Scene => crate::icons::SCENE_COLOR,
         AssetKind::Terrain => 0x8fb86a,
         AssetKind::Material => 0x5fc98f,
@@ -1146,6 +1148,7 @@ pub fn kind_icon_name(kind: AssetKind) -> &'static str {
         AssetKind::AudioMixer => "audio-mixer",
         AssetKind::AnimGraph => "animation",
         AssetKind::Effect => "particles",
+        AssetKind::Splat => "splat",
         AssetKind::Scene => "scene",
         AssetKind::Terrain => "terrain",
         AssetKind::Material => "material",

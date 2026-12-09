@@ -15,7 +15,7 @@ use anyhow::{Context as _, Result, bail};
 use gpui::App;
 use oxide_protocol::editing::{SerializedEntities, SpawnAsset};
 use oxide_protocol::editor_control::{CONTROL_VERSION, methods};
-use oxide_project::{AssetKind, AssetRecord, GltfSettings, TextureRole, TextureSettings};
+use oxide_project::{AssetKind, AssetRecord, GltfSettings, SplatAxes, SplatSettings, TextureRole, TextureSettings};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -366,6 +366,7 @@ pub fn project_status(cx: &App) -> Value {
             "textures_processed": last.textures_processed,
             "textures_cached": last.textures_cached,
             "gltf_processed": last.gltf_processed,
+            "splats_processed": last.splats_processed,
             "lights_merged": last.lights_merged.iter().map(|(path, merge)| json!({
                 "path": path, "before": merge.before, "after": merge.after, "cell": merge.cell,
             })).collect::<Vec<_>>(),
@@ -422,6 +423,7 @@ fn info_json(open: &OpenProject, record: &AssetRecord, thumbnail: Option<PathBuf
         "settings": {
             "texture": record.texture,
             "gltf": record.gltf,
+            "splat": record.splat,
         },
         "detected_role": open.roles.get(&record.guid).map(|role| role.key()),
         "lights_merged": open.last_import.as_ref().and_then(|last| last.lights_merged.iter().find(|(path, _)| *path == record.path)).map(|(_, merge)| json!({
@@ -444,6 +446,18 @@ fn content_settings(params: &Value, cx: &mut App) -> Result<Step> {
     let max_size = optional_u32(params, "max_size")?;
     let merge = optional_bool(params, "merge_point_lights")?;
     let lights = optional_u32(params, "max_point_lights")?;
+    let axes = match params.get("axes") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(Value::String(key)) => Some(Some(SplatAxes::from_key(key).with_context(|| format!("unknown axes {key:?}: y_up, y_down"))?)),
+        Some(_) => bail!("axes must be \"y_up\", \"y_down\" or null"),
+    };
+    let sh_degree = optional_u32(params, "max_sh_degree")?;
+    if let Some(Some(degree)) = sh_degree
+        && degree > 3
+    {
+        bail!("max_sh_degree goes from 0 to 3");
+    }
     let state = ProjectState::global(cx);
     let kind = {
         let s = state.read(cx);
@@ -456,6 +470,10 @@ fn content_settings(params: &Value, cx: &mut App) -> Result<Step> {
     }
     if gltf_change && kind != oxide_project::AssetKind::Gltf {
         bail!("merge_point_lights and max_point_lights apply to glTF files only");
+    }
+    let splat_change = axes.is_some() || sh_degree.is_some();
+    if splat_change && kind != oxide_project::AssetKind::Splat {
+        bail!("axes and max_sh_degree apply to Gaussian splats only");
     }
     state.update(cx, |state, cx| {
         state.update_settings(
@@ -479,13 +497,22 @@ fn content_settings(params: &Value, cx: &mut App) -> Result<Step> {
                         gltf.max_point_lights = lights;
                     }
                 }
+                if splat_change {
+                    let splat = meta.splat.get_or_insert_with(SplatSettings::default);
+                    if let Some(axes) = axes {
+                        splat.axes = axes;
+                    }
+                    if let Some(degree) = sh_degree {
+                        splat.max_sh_degree = degree;
+                    }
+                }
             },
             cx,
         )
     })?;
     let registry = oxide_project::AssetRegistry::load(&open_project(state.read(cx).current.as_ref())?.content_dir())?;
     let meta = registry.get(&path).cloned().with_context(|| format!("{path} is not in the asset registry"))?;
-    Ok(Step::Done(json!({ "path": path, "texture": meta.texture, "gltf": meta.gltf, "reimporting": true })))
+    Ok(Step::Done(json!({ "path": path, "texture": meta.texture, "gltf": meta.gltf, "splat": meta.splat, "reimporting": true })))
 }
 
 fn content_spawn(params: &Value, cx: &mut App) -> Result<Step> {

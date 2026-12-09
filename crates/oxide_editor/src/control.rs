@@ -875,6 +875,10 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                 after: None,
             })
         }
+        methods::SPLAT_LIST => {
+            let client = client(cx)?;
+            Ok(Step::Offload { work: Box::new(move || client.call(oxide_protocol::splat::methods::STATE, None)), after: None })
+        }
         methods::RENDER_BAKE_PROBE => {
             let client = client(cx)?;
             let entity = params.get("entity").and_then(Value::as_u64).context("entity required")?;

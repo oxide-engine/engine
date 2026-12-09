@@ -470,7 +470,7 @@ fn preview<T: 'static>(path: &str, cx: &mut Context<T>) -> AnyElement {
             .p_3()
             .child(img(source).size_full().object_fit(ObjectFit::Contain))
             .into_any_element(),
-        AssetKind::HdrTexture | AssetKind::Gltf | AssetKind::Material | AssetKind::MaterialInstance => match thumbnail {
+        AssetKind::HdrTexture | AssetKind::Gltf | AssetKind::Splat | AssetKind::Material | AssetKind::MaterialInstance => match thumbnail {
             Some(file) => div()
                 .size_full()
                 .flex()
@@ -553,6 +553,7 @@ fn details<T: 'static>(path: &str, cx: &mut Context<T>) -> AnyElement {
     let settings: Option<AnyElement> = match kind {
         AssetKind::Texture => Some(import_settings::texture_settings(open, &record)),
         AssetKind::Gltf => Some(import_settings::gltf_settings(open, &record)),
+        AssetKind::Splat => Some(import_settings::splat_settings(&record)),
         _ => None,
     };
     div()
@@ -584,7 +585,7 @@ fn actions(kind: AssetKind, path: &str, source: PathBuf) -> impl IntoElement {
                 open_scene_in_level(&path, cx);
             }));
         }
-        AssetKind::Gltf => {
+        AssetKind::Gltf | AssetKind::Splat => {
             let path = path_owned.clone();
             row = row.child(ui::tool_button("asset-place", tr("Place in Level"), false, move |_, _, cx| {
                 let path = path.clone();
