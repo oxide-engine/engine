@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>fx-burst</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M27.025 19.99 L32 2 L36.975 19.99 L53.213 10.787 L44.01 27.025 L62 32 L44.01 36.975 L53.213 53.213 L36.975 44.01 L32 62 L27.025 44.01 L10.787 53.213 L19.99 36.975 L2 32 L19.99 27.025 L10.787 10.787 Z M32 26 C28.686 26 26 28.686 26 32 C26 35.314 28.686 38 32 38 C35.314 38 38 35.314 38 32 C38 28.686 35.314 26 32 26 Z" fill="#ffffff"/>
+  </g>
+</svg>

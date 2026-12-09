@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>fx-attractor</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M32 20 L23 6 L41 6 Z M6 41 L6 23 L20 32 Z M44 32 L58 23 L58 41 Z M24 32 C24 27.582 27.582 24 32 24 C36.418 24 40 27.582 40 32 C40 36.418 36.418 40 32 40 C27.582 40 24 36.418 24 32 Z M23 58 L32 44 L41 58 Z" fill="#ffffff"/>
+  </g>
+</svg>

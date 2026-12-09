@@ -36,8 +36,11 @@ pub fn kinds(component: &str, path: &str, value: &str, cx: &App) -> Option<Vec<A
         (true, "ShaderMaterial", ".shader") => &[AssetKind::Shader],
         (true, "ShaderMaterial", ".base_color_texture" | ".texture")
         | (true, "Decal", ".image")
-        | (true, "Projector" | "Screen", ".image")
-        | (true, "ParticleEffect", ".definition.texture") => &[AssetKind::Texture, AssetKind::HdrTexture],
+        | (true, "Projector" | "Screen", ".image") => &[AssetKind::Texture, AssetKind::HdrTexture],
+        // The files of the modules (`.definition.modules[6].0.texture`).
+        (true, "ParticleEffect", path) if path.starts_with(".definition.modules") && path.ends_with(".texture") => &[AssetKind::Texture],
+        (true, "ParticleEffect", path) if path.starts_with(".definition.modules") && path.ends_with(".field") => &[AssetKind::VectorField],
+        (true, "ParticleEffect", path) if path.starts_with(".definition.modules") && path.ends_with(".mesh") => &[AssetKind::Gltf],
         (true, "ReflectionProbe", ".cubemap") => &[AssetKind::HdrTexture],
         (true, "ParticleEffect", ".effect") => &[AssetKind::Effect],
         (true, "Animator", ".graph") => &[AssetKind::AnimGraph],

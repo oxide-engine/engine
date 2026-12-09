@@ -192,6 +192,8 @@ $icons += $OutputIcons
 $icons += $FindIcons
 . "$here\icons-content-view.ps1"
 $icons += $ContentViewIcons
+. "$here\icons-particles.ps1"
+$icons += $ParticleIcons
 # Con -Only si rigenerano solo le icone indicate.
 if ($Only) { $icons = $icons | Where-Object { $Only -contains $_ } }
 foreach ($name in $icons) {
