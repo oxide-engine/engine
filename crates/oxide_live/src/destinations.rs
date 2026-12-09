@@ -68,7 +68,7 @@ pub struct DestinationTable {
     pub content_dir: Option<PathBuf>,
     dirty: bool,
     counter: u64,
-    /// Asset GUID of material files (from their `.oxmeta`), by Content path.
+    /// Asset GUID of material files (from the asset registry), by Content path.
     asset_guids: HashMap<String, Option<String>>,
 }
 
@@ -99,15 +99,17 @@ impl DestinationTable {
         }
     }
 
-    /// The asset GUID of a Content file, read from its `.oxmeta` sidecar.
+    /// The asset GUID of a Content file, read from the asset registry.
     pub fn asset_guid(&mut self, path: &str) -> Option<String> {
         let key = path.replace('\\', "/").to_ascii_lowercase();
         if let Some(guid) = self.asset_guids.get(&key) {
             return guid.clone();
         }
         let guid = self.content_dir.as_ref().and_then(|dir| {
-            let source = dir.join(path.replace('\\', "/"));
-            oxide_project::meta::AssetMeta::read(&oxide_project::meta::AssetMeta::sidecar_path(&source)).ok().map(|meta| meta.guid.to_string())
+            let registry = oxide_project::AssetRegistry::load(dir).ok()?;
+            let path = path.replace('\\', "/");
+            let meta = registry.get(&path).or_else(|| registry.assets.iter().find(|(known, _)| known.eq_ignore_ascii_case(&path)).map(|(_, meta)| meta))?;
+            Some(meta.guid.to_string())
         });
         self.asset_guids.insert(key, guid.clone());
         guid

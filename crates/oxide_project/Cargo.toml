@@ -12,3 +12,9 @@ serde_json.workspace = true
 toml = "0.9"
 uuid = { version = "1", features = ["v4", "serde"] }
 blake3 = { version = "1", features = ["mmap", "rayon"] }
+# The local asset index (SQLite with FTS5, compiled in). Only the tools need
+# it (editor, CLI, import, packaging), never the game.
+rusqlite = { version = "0.43", features = ["bundled"], optional = true }
+
+[features]
+index = ["dep:rusqlite"]
