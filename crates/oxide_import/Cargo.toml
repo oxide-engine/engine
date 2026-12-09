@@ -6,7 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-oxide_project.workspace = true
+oxide_project = { workspace = true, features = ["index"] }
 oxide_build.workspace = true
 oxide_protocol.workspace = true
 oxide_tarsia.workspace = true

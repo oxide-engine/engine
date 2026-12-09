@@ -6,6 +6,7 @@
 //! oxide import  [--project <cartella>] [--force] [--quality ultrafast|veryfast|fast|basic|slow|veryslow]
 //! oxide assets  [--project <cartella>] [--json]
 //! oxide deps <percorso in Content> [--project <cartella>]
+//! oxide find <parole…> [--project <cartella>] [--kind <tipo>] [--json]
 //! oxide facet <glTF in Content> [--project <cartella>]
 //! oxide pack    [--project <cartella>] [--out <file.oxpak>]
 //! oxide package [--project <cartella>] [--game <cartella o Cargo.toml>] [--no-zip]
@@ -199,6 +200,29 @@ fn run() -> anyhow::Result<()> {
                 for (kind, (count, bytes)) in oxide_import::import::summarize(&db) {
                     println!("{kind:?}: {count} files, {:.1} MiB", mib(bytes));
                 }
+            }
+        }
+        "find" => {
+            let project = args.project()?;
+            anyhow::ensure!(!args.positional.is_empty(), "usage: oxide find <words…> [--project <folder>] [--kind <kind>] [--json]");
+            // The index follows the files: a scan first (only changed files are read).
+            let (db, _) = AssetDatabase::scan(&project)?;
+            db.save(&project)?;
+            let kinds = match args.value("kind") {
+                Some(key) => vec![oxide_project::AssetKind::from_key(key).with_context(|| format!("unknown kind {key:?}"))?],
+                None => Vec::new(),
+            };
+            let hits = AssetDatabase::search(&project, &args.positional.join(" "), &kinds, 200)?;
+            if args.flag("json") {
+                println!("{}", serde_json::to_string_pretty(&hits)?);
+            } else {
+                for hit in &hits {
+                    println!("{}", hit.path);
+                    if !hit.snippet.is_empty() {
+                        println!("    {}", hit.marked("[", "]"));
+                    }
+                }
+                println!("{} results", hits.len());
             }
         }
         "deps" => {

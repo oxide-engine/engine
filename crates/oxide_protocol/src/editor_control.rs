@@ -48,7 +48,7 @@ pub mod methods {
 
     /// `{ "panel": "viewport" | "outliner" | "details" | "output_log" |
     ///   "content_browser" | "import_settings" | "render_settings" | "lights" |
-    ///   "audio_mixer" | "particles" | "profiler" | "live" | … }`.
+    ///   "audio_mixer" | "particles" | "profiler" | "live" | "find_in_project" | … }`.
     pub const PANEL_SHOW: &str = "panel.show";
     /// `{ "panel", "x"?, "y"? }`: stacca il pannello in una finestra flottante
     /// (coordinate schermo in pixel fisici).
@@ -575,6 +575,16 @@ pub mod methods {
     pub const CONTENT_LIST: &str = "content.list";
     /// `{ "text", "kind"? }`: cerca negli asset (percorso, senza maiuscole).
     pub const CONTENT_SEARCH: &str = "content.search";
+    /// `{ "text", "kinds"?: [kind], "limit"?: n (200), "show"?: bool }`:
+    /// project-wide search through the index (Find in Project): asset names,
+    /// folders and the text of levels, materials, scripts, UI and string
+    /// tables. Every word must match as a word prefix. Answers
+    /// `{ "hits": [{ "path", "kind", "snippet", "highlights" }] }`, best
+    /// first; `snippet` is the matching text (empty when only the name or the
+    /// folder matched) and `highlights` the `[start, end]` byte ranges of the
+    /// matching words in it. `show` also opens the Find in
+    /// Project panel with this search.
+    pub const CONTENT_FIND: &str = "content.find";
     /// `{ "path" }`: un asset con impostazioni, processati, dipendenze.
     pub const CONTENT_INFO: &str = "content.info";
     /// `{ "folder"?, "search"?, "kind"?: tipo | null, "kinds"?: [tipo], "select"?: path | null }`:
@@ -599,7 +609,7 @@ pub mod methods {
     /// `{ "path", "role"?: "auto" | "color" | "color_alpha" | "normal" |
     ///   "linear", "max_size"?: n | null, "merge_point_lights"?: bool | null,
     ///   "max_point_lights"?: n | null }`: impostazioni d'import dell'asset
-    /// (nel suo `.oxmeta`), poi reimport.
+    /// (nel registro degli asset, `Content/.oxassets`), poi reimport.
     pub const CONTENT_SETTINGS: &str = "content.settings";
     /// `{ "quality"?: "ultrafast"…"veryslow", "max_texture_size"?: n | null,
     ///   "max_point_lights"?: n | null }`: `[import]` del file di progetto.
@@ -721,7 +731,7 @@ pub mod methods {
         (MUSIC_STOP, r#"{ "fade"?: seconds }"#),
         (LEVEL_OPEN, r#"{ "path": <.scn.ron content path>, "at"?: "now" | "next_beat" | "next_bar" }"#),
         (LEVEL_CURRENT, "{}"),
-        (PANEL_SHOW, r#"{ "panel": "viewport" | "outliner" | "details" | "output_log" | "content_browser" | "import_settings" | "render_settings" | "lights" | "audio_mixer" | "particles" | "profiler" | "animation" | "landscape" | "console_variables" | "reference_viewer" }"#),
+        (PANEL_SHOW, r#"{ "panel": "viewport" | "outliner" | "details" | "output_log" | "content_browser" | "import_settings" | "render_settings" | "lights" | "audio_mixer" | "particles" | "profiler" | "animation" | "landscape" | "console_variables" | "reference_viewer" | "find_in_project" }"#),
         (PANEL_FLOAT, r#"{ "panel", "x"?: px, "y"?: px }"#),
         (PANEL_DOCK, r#"{ "panel", "window"?: "main" | <id>, "next_to"?: <panel>, "zone"?: "center" | "left" | "right" | "top" | "bottom" }"#),
         (PANEL_CLOSE, r#"{ "panel": <panel> }"#),
@@ -881,6 +891,7 @@ pub mod methods {
         (PROJECT_BROWSER, "{}"),
         (CONTENT_LIST, r#"{ "folder"?: string, "recursive"?: bool, "kind"?: "gltf" | "texture" | "hdr" | "buffer" | "shader" | "effect" | "audio" | "audio_mixer" | "material" | "material_instance" | "material_function" }"#),
         (CONTENT_SEARCH, r#"{ "text": string, "kind"?: <kind> }"#),
+        (CONTENT_FIND, r#"{ "text": string, "kinds"?: [<kind>], "limit"?: number, "show"?: bool }"#),
         (CONTENT_INFO, r#"{ "path": <content path> }"#),
         (CONTENT_BROWSE, r#"{ "folder"?: string, "search"?: string, "kind"?: <kind> | null, "kinds"?: [<kind>], "select"?: <content path> | null }"#),
         (CONTENT_REVEAL, r#"{ "path": <content path> }"#),

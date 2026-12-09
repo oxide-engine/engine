@@ -10,7 +10,7 @@ use crate::toasts::Toast;
 use crate::workspace::Workspace;
 use anyhow::{Context as _, Result, bail};
 use gpui::{App, PromptButton, PromptLevel, Window};
-use oxide_project::{AssetGuid, AssetKind, AssetMeta};
+use oxide_project::{AssetKind, AssetRegistry};
 use std::path::{Path, PathBuf};
 
 /// Gli asset che l'editor sa creare.
@@ -222,14 +222,10 @@ pub fn duplicate(path: &str, cx: &mut App) -> Result<String> {
     if let Some((from, to)) = companions(&source, &copy) {
         std::fs::copy(from, to)?;
     }
-    // Un asset diverso, quindi un altro identificatore.
-    let sidecar = AssetMeta::sidecar_path(&source);
-    if sidecar.is_file() {
-        let mut meta = AssetMeta::read(&sidecar)?;
-        meta.guid = AssetGuid::new();
-        meta.write(&AssetMeta::sidecar_path(&copy))?;
-    }
-    let path = join(parent_folder(path).unwrap_or_default(), &name);
+    // Another asset: same import settings, its own GUID.
+    let copy_path = join(parent_folder(path).unwrap_or_default(), &name);
+    AssetRegistry::duplicate(&open(cx)?, path, &copy_path)?;
+    let path = copy_path;
     ProjectState::global(cx).update(cx, |state, cx| {
         state.selected = Some(path.clone());
         state.import_all(trf("New {path}", &[("path", &path)]), cx);
@@ -274,11 +270,39 @@ pub fn users(project: &OpenProject, path: &str) -> Vec<String> {
     users
 }
 
-/// Le scene e gli altri asset che nominano i percorsi nel loro testo. I glTF
-/// no: usano nomi relativi, e li conosce il database.
+/// The engine's text formats (levels, materials, scripts, UI…) name paths
+/// in their text. glTFs don't: they use relative names, known to the database.
 fn is_text(kind: AssetKind) -> bool {
-    use AssetKind::*;
-    matches!(kind, Scene | Material | MaterialInstance | MaterialFunction | Effect | Ui | UiTheme | Locale | AnimGraph | AudioMixer | Terrain)
+    kind.is_text()
+}
+
+/// `text` with every quoted mention of `from` (`"from"`, `"from#part"`) pointing to `to`.
+fn rewrite_path(text: &str, from: &str, to: &str) -> String {
+    text.replace(&format!("\"{from}\""), &format!("\"{to}\"")).replace(&format!("\"{from}#"), &format!("\"{to}#"))
+}
+
+/// After assets were moved outside the editor (Explorer, git), the text
+/// assets that named the old paths name the new ones. Returns the files
+/// rewritten. Runs on the scan thread.
+pub fn fix_moved_references(content: &Path, db: &oxide_project::AssetDatabase, moved: &[(String, String)]) -> Vec<String> {
+    let mut fixed = Vec::new();
+    if moved.is_empty() {
+        return fixed;
+    }
+    for record in db.assets.values().filter(|record| is_text(record.kind)) {
+        let file = content.join(&record.path);
+        let Ok(text) = std::fs::read_to_string(&file) else { continue };
+        let mut new_text = text.clone();
+        for (from, to) in moved {
+            if mentions(&new_text, from) {
+                new_text = rewrite_path(&new_text, from, to);
+            }
+        }
+        if new_text != text && std::fs::write(&file, new_text).is_ok() {
+            fixed.push(record.path.clone());
+        }
+    }
+    fixed
 }
 
 /// `"percorso"` o `"percorso#parte"` fra virgolette.
@@ -331,12 +355,12 @@ pub fn ask_delete(path: String, window: &mut Window, cx: &mut App) {
 /// errore del Cestino arriva dopo, con un avviso.
 pub fn delete(path: &str, cx: &mut App) -> Result<()> {
     let source = open(cx)?.join(path);
-    let sidecar = AssetMeta::sidecar_path(&source);
+    // The next scan drops it from the asset registry.
     // Prima la scheda: il suo testo non deve poter riscrivere il file.
     crate::panels::asset_document::discard_draft(path);
     Workspace::global(cx).update(cx, |workspace, cx| workspace.close_asset_document(path, cx));
     let data = oxide_project::companion(&source.to_string_lossy()).map(PathBuf::from);
-    let files: Vec<PathBuf> = [source, sidecar].into_iter().chain(data).filter(|file| file.exists()).collect();
+    let files: Vec<PathBuf> = [source].into_iter().chain(data).filter(|file| file.exists()).collect();
     let path = path.to_owned();
     let level = Session::global(cx).read(cx).scene_path.clone().filter(|level| files.first() == Some(level));
     // Fuori dal thread dell'interfaccia: con un disco occupato il Cestino può
@@ -396,18 +420,15 @@ pub fn rename(path: &str, name: &str, cx: &mut App) -> Result<String> {
     if let Some((from, to)) = companions(&from, &to) {
         std::fs::rename(from, to)?;
     }
-    let sidecar = AssetMeta::sidecar_path(&from);
-    if sidecar.is_file() {
-        std::fs::rename(&sidecar, AssetMeta::sidecar_path(&to))?;
-    }
+    // Same asset under a new name: it keeps its GUID and settings.
+    AssetRegistry::rename(&content, path, &new_path)?;
     // Il codice del gioco e i glTF restano com'erano: li cambia chi li ha scritti.
     let mut left = Vec::new();
     for user in &users {
         let file = content.join(user);
         match std::fs::read_to_string(&file) {
             Ok(text) if AssetKind::from_path(user).is_some_and(is_text) && mentions(&text, path) => {
-                let text = text.replace(&format!("\"{path}\""), &format!("\"{new_path}\"")).replace(&format!("\"{path}#"), &format!("\"{new_path}#"));
-                std::fs::write(&file, text)?;
+                std::fs::write(&file, rewrite_path(&text, path, &new_path))?;
             }
             _ => left.push(format!("• {user}")),
         }
@@ -523,6 +544,26 @@ mod tests {
         assert!(mentions(r#"(mesh: "a/rock.glb#Mesh0")"#, "a/rock.glb"));
         assert!(mentions(r#"(material: "a/rock.oxmat")"#, "a/rock.oxmat"));
         assert!(!mentions(r#"(material: "a/rock.oxmatinst")"#, "a/rock.oxmat"));
+    }
+
+    #[test]
+    fn moved_assets_are_followed_by_the_files_that_name_them() {
+        let root = std::env::temp_dir().join(format!("oxide_moved_refs_{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let project = oxide_project::Project::create(&root, "Moved").unwrap();
+        let content = project.content_dir();
+        std::fs::create_dir_all(content.join("materials")).unwrap();
+        std::fs::write(content.join("materials/rock.oxmat"), "(version: 1, nodes: [])").unwrap();
+        std::fs::write(content.join("level.scn.ron"), r#"(a: "materials/rock.oxmat", b: "materials/rock.oxmatinst", c: "materials/rock.oxmat#x")"#).unwrap();
+        oxide_project::AssetDatabase::scan(&project).unwrap().0.save(&project).unwrap();
+        std::fs::create_dir_all(content.join("stone")).unwrap();
+        std::fs::rename(content.join("materials/rock.oxmat"), content.join("stone/rock.oxmat")).unwrap();
+        let (db, scan) = oxide_project::AssetDatabase::scan(&project).unwrap();
+        assert_eq!(scan.moved, vec![("materials/rock.oxmat".to_owned(), "stone/rock.oxmat".to_owned())]);
+        assert_eq!(fix_moved_references(&content, &db, &scan.moved), vec!["level.scn.ron".to_owned()]);
+        let level = std::fs::read_to_string(content.join("level.scn.ron")).unwrap();
+        assert_eq!(level, r#"(a: "stone/rock.oxmat", b: "materials/rock.oxmatinst", c: "stone/rock.oxmat#x")"#);
+        std::fs::remove_dir_all(&root).ok();
     }
 
     #[test]
