@@ -499,6 +499,7 @@
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
+        "oxide_live::destinations::LiveGuid": ("00007cac0000002518ef625c50b3a184"),
         "oxide_runtime::primitives::BaseColor": (Hsla((
           hue: 315.0,
           saturation: 0.7,
@@ -520,6 +521,7 @@
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
+        "oxide_live::destinations::LiveGuid": ("00007cac0000002418ef625c50b397c0"),
         "oxide_runtime::primitives::BaseColor": (Hsla((
           hue: 270.0,
           saturation: 0.7,
@@ -541,6 +543,7 @@
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
+        "oxide_live::destinations::LiveGuid": ("00007cac0000002318ef625c50b38dfc"),
         "oxide_runtime::primitives::BaseColor": (Hsla((
           hue: 225.0,
           saturation: 0.7,
@@ -562,6 +565,7 @@
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
+        "oxide_live::destinations::LiveGuid": ("00007cac0000002218ef625c50b37178"),
         "oxide_runtime::primitives::BaseColor": (Hsla((
           hue: 180.0,
           saturation: 0.7,
@@ -583,6 +587,7 @@
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
+        "oxide_live::destinations::LiveGuid": ("00007cac0000002118ef625c50b367b4"),
         "oxide_runtime::primitives::BaseColor": (Hsla((
           hue: 135.0,
           saturation: 0.7,
@@ -604,6 +609,7 @@
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
+        "oxide_live::destinations::LiveGuid": ("00007cac0000002018ef625c50b35d8c"),
         "oxide_runtime::primitives::BaseColor": (Hsla((
           hue: 90.0,
           saturation: 0.7,
@@ -625,6 +631,7 @@
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
+        "oxide_live::destinations::LiveGuid": ("00007cac0000001f18ef625c50b3529c"),
         "oxide_runtime::primitives::BaseColor": (Hsla((
           hue: 45.0,
           saturation: 0.7,
@@ -646,6 +653,7 @@
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
+        "oxide_live::destinations::LiveGuid": ("00007cac0000001e18ef625c50b2bd00"),
         "oxide_runtime::primitives::BaseColor": (Hsla((
           hue: 0.0,
           saturation: 0.7,
