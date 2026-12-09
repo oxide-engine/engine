@@ -845,7 +845,8 @@ impl LivePanel {
         let peak = ((line_in.input_peak_db + 60.0) / 60.0).clamp(0.0, 1.0);
         let gain = line_in.gain_db;
         let monitor = line_in.monitor;
-        let loopback = line_in.device.starts_with("Loopback: ");
+        let loopback = line_in.device.trim().to_lowercase().starts_with("loopback")
+            || line_in.active_device.as_deref().is_some_and(|name| name.starts_with("Loopback: "));
         let tempo_here = analysis.tempo_bus.eq_ignore_ascii_case(protocol::LINE_IN_BUS);
         body = body.child(
             div()
