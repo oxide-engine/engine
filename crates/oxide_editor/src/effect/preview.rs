@@ -6,7 +6,7 @@ use super::EffectEditor;
 use crate::session::Session;
 use gpui::{Context, RenderImage, Window};
 use oxide_protocol::vfx::{PreviewParams, PreviewReply, methods};
-use oxide_render::effect_model::EffectModel;
+use oxide_render::effect_model::EffectDef;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -53,7 +53,7 @@ pub struct Preview {
 }
 
 impl Preview {
-    pub fn new(model: &EffectModel) -> Self {
+    pub fn new(model: &EffectDef) -> Self {
         let mut preview = Self {
             yaw: YAW,
             pitch: PITCH,
@@ -83,7 +83,7 @@ impl Preview {
     }
 
     /// L'effetto intero nell'immagine.
-    pub fn reset_view(&mut self, model: &EffectModel) {
+    pub fn reset_view(&mut self, model: &EffectDef) {
         let (center, radius) = model.bounds();
         (self.yaw, self.pitch) = (YAW, PITCH);
         self.target = center;
@@ -254,8 +254,12 @@ mod tests {
 
     #[test]
     fn the_view_frames_the_effect() {
-        let small = EffectModel { speed: [0.5; 2], lifetime: [0.5; 2], ..Default::default() };
-        let large = EffectModel { speed: [20.; 2], ..Default::default() };
+        use oxide_render::material_graph::core::Value;
+        let mut small = EffectDef::default();
+        small.set("velocity.speed", &Value::Vec2([0.5; 2]));
+        small.set("lifetime", &Value::Vec2([0.5; 2]));
+        let mut large = EffectDef::default();
+        large.set("velocity.speed", &Value::Vec2([20.; 2]));
         let mut preview = Preview::new(&small);
         let near = preview.distance;
         preview.reset_view(&large);

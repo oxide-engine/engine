@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>fx-gravity</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M27 5 C27 3.343 28.343 2 30 2 L34 2 C35.657 2 37 3.343 37 5 L37 25 C37 25.351 36.94 25.687 36.829 26 L52 26 L32 48 L12 26 L27.171 26 C27.06 25.687 27 25.351 27 25 Z M4 58 C4 55.791 5.791 54 8 54 L56 54 C58.209 54 60 55.791 60 58 C60 60.209 58.209 62 56 62 L8 62 C5.791 62 4 60.209 4 58 Z" fill="#ffffff"/>
+  </g>
+</svg>

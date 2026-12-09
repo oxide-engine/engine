@@ -1,7 +1,8 @@
-//! L'editor di un effetto: anteprima a sinistra, moduli (o testo) a destra.
+//! The editor of an effect: preview on the left, the stack of modules (or the
+//! text) on the right.
 
 use super::document::Document;
-use super::modules::{self, Field, MODULES, Module, Widget};
+use super::modules;
 use super::preview::{self, Preview, SPEEDS};
 use super::widgets;
 use crate::i18n::{tr, trf};
@@ -13,12 +14,12 @@ use crate::session::Session;
 use crate::workspace::Workspace;
 use crate::{actions, icons, ui};
 use gpui::{
-    AnyElement, App, Bounds, Context, CursorStyle, DispatchPhase, Entity, FocusHandle, Focusable, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
+    AnyElement, App, Bounds, Context, CursorStyle, DispatchPhase, Entity, FocusHandle, Focusable, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
     Pixels, Point, Render, ScrollEvent, SharedString, Subscription, Window, canvas, div, img, prelude::*, px, relative, rgb,
 };
 use gpui_component::input::{Editor as TextEditor, EditorState, InputEvent};
 use oxide_project::AssetKind;
-use oxide_render::effect_model::EffectModel;
+use oxide_render::effect_model::{AssetHint, ColorOverLife, EffectDef, MAX_CAPACITY, MODULE_KINDS, Module, Param, SizeOverLife, Stage, Widget};
 use oxide_render::material_graph::core::Value;
 use std::cell::Cell;
 use std::collections::HashSet;
@@ -30,9 +31,10 @@ const CLICK_SLOP: f32 = 3.;
 
 type Measured = Rc<Cell<Bounds<Pixels>>>;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// A parameter (`gravity.acceleration`, `capacity`) and the component of it.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Target {
-    field: &'static str,
+    path: SharedString,
     index: usize,
 }
 
@@ -41,9 +43,10 @@ enum Drag {
     Pan(Point<Pixels>),
     /// Il bordo fra anteprima e moduli.
     Side { start: Pixels, width: f32 },
-    /// Il colore di mezzo: trascinato cambia posizione, cliccato si modifica.
-    Middle { bounds: Bounds<Pixels>, start: Point<Pixels>, moved: bool },
-    Size { field: &'static str, bounds: Bounds<Pixels>, top: f32 },
+    /// The middle colour of a Color over Life: dragged it moves, clicked it changes.
+    Middle { module: String, bounds: Bounds<Pixels>, start: Point<Pixels>, moved: bool },
+    /// An end of a Size over Life (the full path of the parameter).
+    Size { path: String, bounds: Bounds<Pixels>, top: f32 },
 }
 
 struct TextMode {
@@ -62,7 +65,12 @@ pub struct EffectEditor {
     fields: Fields<Target>,
     picker: Option<(Entity<ColorPicker>, Point<Pixels>, Subscription)>,
     drag: Option<Drag>,
-    collapsed: HashSet<&'static str>,
+    /// Closed modules, by id.
+    collapsed: HashSet<String>,
+    /// The module the keyboard acts on (Delete, Alt+↑/↓), by index.
+    selected: Option<usize>,
+    /// The stage whose list of modules to add is open.
+    adding: Option<Stage>,
     side: f32,
     /// Il testo al posto dei moduli.
     as_text: bool,
@@ -103,6 +111,8 @@ impl EffectEditor {
             picker: None,
             drag: None,
             collapsed: HashSet::new(),
+            selected: None,
+            adding: None,
             side: 440.,
             text: None,
             window: None,
@@ -216,7 +226,7 @@ impl EffectEditor {
                 self.preview.pan(f32::from(delta.x), f32::from(delta.y));
             }
             Drag::Side { start, width } => self.side = (*width - f32::from(at.x - *start)).clamp(*SIDE.start(), *SIDE.end()),
-            Drag::Middle { bounds, start, moved } => {
+            Drag::Middle { module, bounds, start, moved } => {
                 if !*moved && f32::from(at.x - start.x).abs() < CLICK_SLOP {
                     return;
                 }
@@ -224,12 +234,14 @@ impl EffectEditor {
                     self.doc.checkpoint();
                 }
                 let time = (share(bounds) * 100.).round() / 100.;
-                self.doc.set_live("color_mid_time", &Value::Float(time.clamp(0.01, 0.99)));
+                let path = format!("{module}.middle_time");
+                self.doc.set_live(&path, &Value::Float(time.clamp(0.01, 0.99)));
             }
-            Drag::Size { field, bounds, top } => {
+            Drag::Size { path, bounds, top } => {
                 let height = 1. - (at.y - bounds.origin.y) / bounds.size.height.max(px(1.));
                 let size = (height.clamp(0., 1.) * *top * 1000.).round() / 1000.;
-                self.doc.set_live(field, &Value::Float(size));
+                let path = path.clone();
+                self.doc.set_live(&path, &Value::Float(size));
             }
         }
         cx.notify();
@@ -238,23 +250,24 @@ impl EffectEditor {
     fn drag_end(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.drag.take() {
             None => return,
-            Some(Drag::Middle { moved: false, start, .. }) => self.pick_color("color_mid", start, window, cx),
+            Some(Drag::Middle { moved: false, start, module, .. }) => self.pick_color(format!("{module}.middle"), start, window, cx),
             Some(Drag::Size { .. } | Drag::Middle { .. }) => self.doc.settle(),
             Some(_) => {}
         }
         cx.notify();
     }
 
-    fn pick_color(&mut self, field: &'static str, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Value::Color(color)) = self.doc.model().get(field) else { return };
-        // L'opacità di una luce non vuol dire nulla.
-        let picker = cx.new(|cx| ColorPicker::new(color, field != "light.color", cx));
+    fn pick_color(&mut self, field: String, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Value::Color(color)) = self.doc.model().get(&field) else { return };
+        // The opacity of a light means nothing.
+        let light = self.doc.model().resolve(&field).is_some_and(|path| path.starts_with("light"));
+        let picker = cx.new(|cx| ColorPicker::new(color, !light, cx));
         picker.read(cx).focus_handle(cx).focus(window, cx);
         let subscription = cx.subscribe(&picker, move |this, _, event: &PickerEvent, cx| {
             match event {
                 PickerEvent::Begin => this.doc.checkpoint(),
                 PickerEvent::Change(rgba) => {
-                    this.doc.set_live(field, &Value::Color(*rgba));
+                    this.doc.set_live(&field, &Value::Color(*rgba));
                 }
                 PickerEvent::End => this.doc.settle(),
                 PickerEvent::Close => this.picker = None,
@@ -463,9 +476,9 @@ impl EffectEditor {
             .into_any_element()
     }
 
-    // ----- i campi
+    // ----- the stack of modules
 
-    /// Una barra con la parte piena: il click e il trascinamento cambiano il valore.
+    /// A bar with a colour: a click changes it.
     fn swatch(id: String, color: [f32; 4]) -> gpui::Stateful<gpui::Div> {
         div()
             .id(SharedString::from(id))
@@ -477,37 +490,38 @@ impl EffectEditor {
             .bg(fields::swatch_color(color))
     }
 
-    /// Il colore lungo la vita: la barra e i tre colori, quello di mezzo mobile.
-    fn gradient(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let model = self.doc.model().clone();
+    /// Color over Life: the bar and its three colours, the middle one movable.
+    fn gradient(&mut self, id: &str, color: &ColorOverLife, cx: &mut Context<Self>) -> AnyElement {
         let measured: Measured = Default::default();
         let measure = measured.clone();
-        let painted = model.clone();
-        let middle = model.color_mid_time.clamp(0., 1.);
+        let painted = color.clone();
+        let middle = color.middle_time.clamp(0., 1.);
         let picking = self.picker.is_some();
-        let end = |field: &'static str, color: [f32; 4], left: f32, tip: &'static str, cx: &mut Context<Self>| {
-            Self::swatch(format!("fx-{field}"), color)
+        let end = |param: &str, value: [f32; 4], left: f32, tip: &'static str, cx: &mut Context<Self>| {
+            let path = format!("{id}.{param}");
+            Self::swatch(format!("fx-{path}"), value)
                 .absolute()
                 .left(relative(left))
                 .ml(px(-9.))
                 .size(px(18.))
                 .when(!picking, |s| s.tooltip(ui::tooltip(tr(tip))))
-                .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| this.pick_color(field, event.position(), window, cx)))
+                .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| this.pick_color(path.clone(), event.position(), window, cx)))
         };
-        let start_swatch = end("color_start", model.color_start.0, 0., "Color and opacity at birth", cx);
-        let end_swatch = end("color_end", model.color_end.0, 1., "Color and opacity at the end of life", cx);
-        let middle_swatch = Self::swatch("fx-color_mid".into(), model.color_mid.0)
+        let start_swatch = end("start", color.start.0, 0., "Color and opacity at birth", cx);
+        let end_swatch = end("end", color.end.0, 1., "Color and opacity at the end of life", cx);
+        let module = id.to_owned();
+        let middle_swatch = Self::swatch(format!("fx-{id}.middle"), color.middle.0)
             .absolute()
             .left(relative(middle))
             .ml(px(-9.))
             .size(px(18.))
             .rounded_full()
-            .when(self.picker.is_none(), |s| s.tooltip(ui::tooltip(tr("Color and opacity halfway: click to change it, drag to move it"))))
+            .when(!picking, |s| s.tooltip(ui::tooltip(tr("Color and opacity halfway: click to change it, drag to move it"))))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
-                    this.drag = Some(Drag::Middle { bounds: measured.get(), start: event.position, moved: false });
+                    this.drag = Some(Drag::Middle { module: module.clone(), bounds: measured.get(), start: event.position, moved: false });
                 }),
             );
         div()
@@ -530,24 +544,24 @@ impl EffectEditor {
             .into_any_element()
     }
 
-    /// La dimensione lungo la vita, con i due estremi trascinabili.
-    fn size_curve(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let model = self.doc.model().clone();
-        // Trascinando, la scala resta ferma sotto il mouse.
+    /// Size over Life, with the two ends draggable.
+    fn size_curve(&mut self, id: &str, size: &SizeOverLife, cx: &mut Context<Self>) -> AnyElement {
+        // While dragging, the scale stays still under the mouse.
         let top = match &self.drag {
-            Some(Drag::Size { top, .. }) => *top,
-            _ => widgets::size_top(&model),
+            Some(Drag::Size { path, top, .. }) if path.starts_with(&format!("{id}.")) => *top,
+            _ => widgets::size_top(size),
         };
         let measured: Measured = Default::default();
         let measure = measured.clone();
-        let painted = model.clone();
-        let handle = |field: &'static str, size: f32, left: f32, tip: &'static str, cx: &mut Context<Self>| {
+        let painted = size.clone();
+        let handle = |param: &str, value: f32, left: f32, tip: &'static str, cx: &mut Context<Self>| {
             let measured = measured.clone();
+            let path = format!("{id}.{param}");
             div()
-                .id(SharedString::from(format!("fx-curve-{field}")))
+                .id(SharedString::from(format!("fx-curve-{path}")))
                 .absolute()
                 .left(relative(left))
-                .top(relative(1. - (size / top).clamp(0., 1.)))
+                .top(relative(1. - (value / top).clamp(0., 1.)))
                 .ml(px(-6.))
                 .mt(px(-6.))
                 .size(px(12.))
@@ -562,13 +576,13 @@ impl EffectEditor {
                     cx.listener(move |this, _: &MouseDownEvent, _, cx| {
                         cx.stop_propagation();
                         this.doc.checkpoint();
-                        this.drag = Some(Drag::Size { field, bounds: measured.get(), top });
+                        this.drag = Some(Drag::Size { path: path.clone(), bounds: measured.get(), top });
                         cx.notify();
                     }),
                 )
         };
-        let start = handle("size_start", model.size_start, 0., "Drag to change the size at birth", cx);
-        let end = handle("size_end", model.size_end, 1., "Drag to change the size at the end of life", cx);
+        let start = handle("start", size.start, 0., "Drag to change the size at birth", cx);
+        let end = handle("end", size.end, 1., "Drag to change the size at the end of life", cx);
         div()
             .px(px(22.))
             .py_2()
@@ -589,24 +603,25 @@ impl EffectEditor {
             .into_any_element()
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn number(
         &mut self,
-        field: &'static str,
+        path: &SharedString,
         index: usize,
         value: f32,
         letter: Option<(&'static str, u32)>,
-        min: Option<f32>,
+        param: &Param,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let options = NumberOptions { min: min.map(f64::from), max: modules::limits(field).1.map(f64::from), ..Default::default() };
+        let options = NumberOptions { min: param.min.map(f64::from), max: param.max.map(f64::from), ..Default::default() };
         let axis = letter.map(|(letter, color)| (letter, Hsla::from(rgb(color))));
-        fields::number_field(self, &format!("{field}|{index}"), f64::from(value), axis, options, Target { field, index }, window, cx)
+        fields::number_field(self, &format!("{path}|{index}"), f64::from(value), axis, options, Target { path: path.clone(), index }, window, cx)
     }
 
-    fn toggle(&mut self, field: &'static str, on: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn toggle(&mut self, id: String, on: bool, tip: SharedString, set: impl Fn(&mut Self, bool) + 'static, cx: &mut Context<Self>) -> AnyElement {
         div()
-            .id(SharedString::from(format!("fx-toggle-{field}")))
+            .id(SharedString::from(format!("fx-toggle-{id}")))
             .w(px(30.))
             .h(px(16.))
             .flex_none()
@@ -616,88 +631,93 @@ impl EffectEditor {
             .rounded_full()
             .bg(rgb(if on { ui::ACCENT } else { 0x4a4a4a }))
             .cursor_pointer()
+            .tooltip(ui::tooltip(tip))
             .child(div().size(px(12.)).rounded_full().bg(rgb(0xffffff)))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
-                this.doc.set(field, &Value::Bool(!on));
+                set(this, !on);
                 cx.notify();
             }))
             .into_any_element()
     }
 
-    fn control(&mut self, field: &'static Field, value: &Value, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let name = field.name;
+    fn control(&mut self, path: SharedString, param: &'static Param, value: &Value, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let row = || div().flex().flex_1().min_w(px(0.)).items_center().gap_1();
-        Some(match (field.widget, value) {
-            (Widget::Slider(scale), _) => {
-                // Un solo campo, come Unreal: la barra va da `scale.min` a
-                // `scale.max`, oltre si scrive il numero (fino ai limiti).
-                let (min, max) = modules::limits(name);
+        Some(match (param.widget, value) {
+            (Widget::Number { slider, power }, _) => {
+                // One field, like Unreal: the bar goes from `slider.0` to
+                // `slider.1`, beyond it the number is typed (up to the limits).
                 let options = NumberOptions {
-                    min: min.map(f64::from),
-                    max: max.map(f64::from),
-                    slider: Some((scale.min.into(), scale.max.into())),
-                    power: scale.power.into(),
+                    min: param.min.map(f64::from),
+                    max: param.max.map(f64::from),
+                    slider: Some((slider.0.into(), slider.1.into())),
+                    power: power.into(),
                     integer: matches!(value, Value::Int(_)),
-                    angle: field.unit == "°",
+                    angle: param.unit == "°",
                     ..Default::default()
                 };
-                let number = fields::number_field(self, &format!("{name}|0"), number_of(value).into(), None, options, Target { field: name, index: 0 }, window, cx);
+                let key = format!("{path}|0");
+                let number = fields::number_field(self, &key, number_of(value).into(), None, options, Target { path, index: 0 }, window, cx);
                 row().child(number).into_any_element()
             }
-            (Widget::Range { min }, Value::Vec2(range)) => {
-                let low = self.number(name, 0, range[0], Some(("Min", ui::TEXT_DIM)), min, window, cx);
-                let high = self.number(name, 1, range[1], Some(("Max", ui::TEXT_DIM)), min, window, cx);
+            (Widget::Range, Value::Vec2(range)) => {
+                let low = self.number(&path, 0, range[0], Some(("Min", ui::TEXT_DIM)), param, window, cx);
+                let high = self.number(&path, 1, range[1], Some(("Max", ui::TEXT_DIM)), param, window, cx);
                 row().child(low).child(high).into_any_element()
             }
-            (Widget::Vector { min }, Value::Vec3(vector)) => {
+            (Widget::Vector, Value::Vec3(vector)) => {
                 let mut row = row();
                 for (index, axis) in [("X", ui::AXIS_X), ("Y", ui::AXIS_Y), ("Z", ui::AXIS_Z)].into_iter().enumerate() {
-                    row = row.child(self.number(name, index, vector[index], Some(axis), min, window, cx));
+                    row = row.child(self.number(&path, index, vector[index], Some(axis), param, window, cx));
                 }
                 row.into_any_element()
             }
             (Widget::Choice(choices), Value::Text(current)) => {
                 let mut row = row().flex_wrap().gap(px(3.));
                 for (index, (choice, label)) in choices.iter().copied().enumerate() {
-                    row = row.child(ui::tool_button(
-                        SharedString::from(format!("fx-{name}-{index}")),
-                        tr(label),
-                        choice == current,
-                        cx.listener(move |this, _, _, cx| {
-                            this.doc.set(name, &Value::Text(choice.to_owned()));
+                    let path = path.clone();
+                    row = row.child(
+                        ui::tool_button(SharedString::from(format!("fx-{path}-{index}")), tr(label), choice == current, cx.listener(move |this, _, _, cx| {
+                            this.doc.set(&path, &Value::Text(choice.to_owned()));
                             cx.notify();
-                        }),
-                    ).px(px(6.)));
+                        }))
+                        .px(px(6.)),
+                    );
                 }
                 row.into_any_element()
             }
-            (Widget::Toggle, Value::Bool(on)) => row().child(self.toggle(name, *on, cx)).into_any_element(),
-            (Widget::Color, Value::Color(color)) => row()
-                .child(
-                    Self::swatch(format!("fx-{name}"), *color)
-                        .h(px(20.))
-                        .w_full()
-                        .border_1()
-                        .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| this.pick_color(name, event.position(), window, cx))),
-                )
-                .into_any_element(),
-            (Widget::Texture, Value::Texture(path)) => fields::asset_field("texture", path, vec![AssetKind::Texture], Target { field: "texture", index: 0 }, cx),
+            (Widget::Toggle, Value::Bool(on)) => {
+                let set = move |this: &mut Self, on: bool| {
+                    this.doc.set(&path, &Value::Bool(on));
+                };
+                row().child(self.toggle(param.name.to_owned(), *on, tr(param.tip), set, cx)).into_any_element()
+            }
+            (Widget::Color, Value::Color(color)) => {
+                let key = format!("fx-{path}");
+                row()
+                    .child(Self::swatch(key, *color).h(px(20.)).w_full().border_1().on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                        this.pick_color(path.to_string(), event.position(), window, cx)
+                    })))
+                    .into_any_element()
+            }
+            (Widget::Asset(hint), Value::Texture(file)) => {
+                let kinds = match hint {
+                    AssetHint::Texture => vec![AssetKind::Texture],
+                    AssetHint::Model => vec![AssetKind::Gltf],
+                    AssetHint::VectorField => vec![AssetKind::VectorField],
+                };
+                fields::asset_field(&path, file, kinds, Target { path: path.clone(), index: 0 }, cx)
+            }
             _ => return None,
         })
     }
 
-    fn row(&mut self, field: &'static Field, saved: &EffectModel, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        match field.widget {
-            Widget::Gradient => return Some(self.gradient(cx)),
-            Widget::SizeCurve => return Some(self.size_curve(cx)),
-            _ => {}
-        }
-        let name = field.name;
-        let value = self.doc.model().get(name)?;
-        let control = self.control(field, &value, window, cx)?;
-        let original = saved.get(name).filter(|original| *original != value);
-        let label = ui::property_label(tr(field.label), 0).id(SharedString::from(format!("fx-label-{name}"))).tooltip(ui::tooltip(tr(field.tip)));
+    /// A parameter: label, control, unit and the way back to the saved value.
+    fn row(&mut self, path: SharedString, param: &'static Param, saved: &EffectDef, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let value = self.doc.model().get(&path)?;
+        let control = self.control(path.clone(), param, &value, window, cx)?;
+        let original = saved.get(&path).filter(|original| *original != value);
+        let label = ui::property_label(tr(param.label), 0).id(SharedString::from(format!("fx-label-{path}"))).tooltip(ui::tooltip(tr(param.tip)));
         Some(
             ui::property_row(
                 label,
@@ -708,29 +728,29 @@ impl EffectEditor {
                     .items_center()
                     .gap_2()
                     .child(control)
-                    .child(div().w(px(26.)).flex_none().text_size(px(10.)).text_color(rgb(ui::TEXT_DIM)).whitespace_nowrap().child(field.unit))
-                .child(div().id(SharedString::from(format!("fx-reset-{name}"))).w(px(14.)).flex_none().when_some(original, |reset, original| {
-                    reset
-                        .cursor_pointer()
-                        .opacity(0.6)
-                        .hover(|style| style.opacity(1.))
-                        .tooltip(ui::tooltip(tr("Back to the saved value")))
-                        .child(icons::icon("restart", 0xc8c8c8, 11.))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.doc.set(name, &original);
-                            cx.notify();
-                        }))
-                })),
+                    .child(div().w(px(26.)).flex_none().text_size(px(10.)).text_color(rgb(ui::TEXT_DIM)).whitespace_nowrap().child(param.unit))
+                    .child(div().id(SharedString::from(format!("fx-reset-{path}"))).w(px(14.)).flex_none().when_some(original, |reset, original| {
+                        reset
+                            .cursor_pointer()
+                            .opacity(0.6)
+                            .hover(|style| style.opacity(1.))
+                            .tooltip(ui::tooltip(tr("Back to the saved value")))
+                            .child(icons::icon("restart", 0xc8c8c8, 11.))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.doc.set(&path, &original);
+                                cx.notify();
+                            }))
+                    })),
             )
             .into_any_element(),
         )
     }
 
-    /// Più particelle di quante ce ne stanno: lo si dice, con il rimedio.
+    /// More particles than fit: said, with the remedy.
     fn capacity_warning(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let model = self.doc.model();
         let needed = model.steady_count().ceil();
-        if needed <= model.capacity as f32 || needed > 1_000_000. {
+        if needed <= model.capacity as f32 || needed > MAX_CAPACITY as f32 {
             return None;
         }
         let count = fields::format_number(f64::from(needed));
@@ -756,23 +776,132 @@ impl EffectEditor {
         )
     }
 
-    fn module(&mut self, module: &'static Module, saved: &EffectModel, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let switch = module.switch.map(|name| (name, self.doc.model().get(name) == Some(Value::Bool(true))));
-        let active = switch.is_none_or(|(_, on)| on);
-        let open = active && !self.collapsed.contains(module.key);
-        let key = module.key;
+    /// The capacity of the emitter: how many particles live at the same time.
+    fn capacity(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        const PARAM: Param = Param {
+            name: "capacity",
+            label: "Max Particles",
+            unit: "",
+            tip: "Particles alive at the same time, at most. Beyond it the oldest disappear",
+            widget: Widget::Number { slider: (1., 100_000.), power: 4. },
+            min: Some(1.),
+            max: Some(MAX_CAPACITY as f32),
+        };
+        let saved = self.doc.saved().clone();
+        let mut body = div().flex().flex_col().py_1();
+        body = body.children(self.row("capacity".into(), &PARAM, &saved, window, cx));
+        body.children(self.capacity_warning(cx)).into_any_element()
+    }
+
+    /// The header of a stage, with its button to add a module.
+    fn stage_header(&mut self, stage: Stage, cx: &mut Context<Self>) -> AnyElement {
+        let adding = self.adding == Some(stage);
+        let title = tr(stage.title());
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .h(px(26.))
+            .bg(rgb(0x232323))
+            .border_b_1()
+            .border_color(rgb(ui::BORDER))
+            .child(div().flex_1().text_xs().font_weight(gpui::FontWeight::BOLD).text_color(rgb(0xe0a03f)).child(title.clone()))
+            .child(
+                ui::icon_button(SharedString::from(format!("fx-add-{}", stage.key())), "create", Some(tr("Add")), adding, cx.listener(move |this, _, window, cx| {
+                    this.adding = if this.adding == Some(stage) { None } else { Some(stage) };
+                    this.focus.focus(window, cx);
+                    cx.notify();
+                }))
+                .tooltip(ui::tooltip(trf("Add a module to {stage}", &[("stage", &title)]))),
+            )
+            .into_any_element()
+    }
+
+    /// The kinds of module a stage can have, to add one.
+    fn catalog(&mut self, stage: Stage, cx: &mut Context<Self>) -> AnyElement {
+        let mut list = div().flex().flex_col().py_1().bg(rgb(0x1e1e1e)).border_b_1().border_color(rgb(ui::BORDER));
+        for kind in MODULE_KINDS.iter().filter(|kind| kind.stage == stage) {
+            let key = kind.key;
+            list = list.child(
+                div()
+                    .id(SharedString::from(format!("fx-catalog-{key}")))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .py_1()
+                    .cursor_pointer()
+                    .hover(|style| style.bg(rgb(ui::ROW_HOVER)))
+                    .child(icons::icon(kind.icon, 0xe0a03f, 14.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .min_w(px(0.))
+                            .child(div().text_sm().child(tr(kind.title)))
+                            .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr(kind.description))),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.add_module(key, None, cx);
+                    })),
+            );
+        }
+        list.into_any_element()
+    }
+
+    fn module(&mut self, index: usize, id: &str, saved: &EffectDef, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let Some(module) = self.doc.model().modules.get(index).cloned() else { return div().into_any_element() };
+        let info = module.info();
+        let on = module.enabled();
+        let open = on && !self.collapsed.contains(id);
+        let selected = self.selected == Some(index);
+        let title = match id.rsplit_once('_').filter(|(_, n)| n.parse::<u32>().is_ok()) {
+            Some((_, n)) => format!("{} {n}", tr(info.title)),
+            None => tr(info.title).to_string(),
+        };
         let mut body = div().flex().flex_col().when(open, |body| body.pt_1().pb_2());
         if open {
-            for field in module.fields {
-                if (field.shown)(self.doc.model()) {
-                    body = body.children(self.row(field, saved, window, cx));
+            match &module {
+                Module::ColorOverLife(color) => body = body.child(self.gradient(id, color, cx)),
+                Module::SizeOverLife(size) => body = body.child(self.size_curve(id, size, cx)),
+                _ => {}
+            }
+            for param in info.params {
+                if modules::shown(&module, param.name) && !modules::drawn_by_widget(&module, param.name) {
+                    body = body.children(self.row(format!("{id}.{}", param.name).into(), param, saved, window, cx));
                 }
             }
-            if key == "emission" {
-                body = body.children(self.capacity_warning(cx));
-            }
         }
-        let toggle = switch.map(|(name, on)| self.toggle(name, on, cx));
+        let collapse_id = id.to_owned();
+        let toggle = self.toggle(
+            format!("module-{id}"),
+            on,
+            tr("Switch the module on or off: off, it stays in the stack and does nothing"),
+            move |this, on| {
+                this.enable_module(index, on);
+            },
+            cx,
+        );
+        let small = |name: &str, icon: &'static str, tip: SharedString, enabled: bool, action: fn(&mut Self, usize, &mut Context<Self>)| {
+            ui::icon_button(SharedString::from(format!("fx-{name}-{index}")), icon, None, false, cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.focus.focus(window, cx);
+                action(this, index, cx);
+            }))
+            .tooltip(ui::tooltip(tip))
+            .when(!enabled, |b| b.opacity(0.35))
+        };
+        let (can_up, can_down) = (self.neighbour(index, -1).is_some(), self.neighbour(index, 1).is_some());
+        let up = small("up", "move-up", tr("Move the module up (Alt+↑)"), can_up, |this, index, cx| {
+            this.move_module(index, -1, cx);
+        });
+        let down = small("down", "move-down", tr("Move the module down (Alt+↓)"), can_down, |this, index, cx| {
+            this.move_module(index, 1, cx);
+        });
+        let remove = small("remove", "trash", tr("Remove the module (Delete)"), true, |this, index, cx| {
+            this.remove_module(index, cx);
+        });
         div()
             .flex()
             .flex_col()
@@ -780,28 +909,172 @@ impl EffectEditor {
             .border_color(rgb(ui::BORDER))
             .child(
                 div()
-                    .id(SharedString::from(format!("fx-module-{key}")))
+                    .id(SharedString::from(format!("fx-module-{id}")))
                     .flex()
                     .items_center()
                     .gap_2()
                     .px_2()
                     .h(px(28.))
-                    .bg(rgb(0x2e2e2e))
+                    .bg(rgb(if selected { 0x37414f } else { 0x2e2e2e }))
+                    .when(selected, |header| header.border_l_2().border_color(rgb(ui::ACCENT)))
                     .hover(|style| style.bg(rgb(ui::ROW_HOVER)))
                     .cursor_pointer()
-                    .child(div().w(px(10.)).text_size(px(9.)).text_color(rgb(ui::TEXT_DIM)).child(if open { "▼" } else { "▶" }))
-                    .child(icons::icon(module.icon, if active { 0xe0a03f } else { 0x7a7a7a }, 14.))
-                    .child(div().flex_1().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(if active { 0xe8e8e8 } else { ui::TEXT_DIM })).child(tr(module.title)))
-                    .children(toggle)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if active && !this.collapsed.remove(key) {
-                            this.collapsed.insert(key);
-                        }
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("fx-collapse-{id}")))
+                            .w(px(12.))
+                            .text_size(px(9.))
+                            .text_color(rgb(ui::TEXT_DIM))
+                            .child(if open { "▼" } else { "▶" })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                if !this.collapsed.remove(&collapse_id) {
+                                    this.collapsed.insert(collapse_id.clone());
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(icons::icon(info.icon, if on { 0xe0a03f } else { 0x7a7a7a }, 14.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .text_sm()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(if on { 0xe8e8e8 } else { ui::TEXT_DIM }))
+                            .child(title),
+                    )
+                    .child(toggle)
+                    .child(up)
+                    .child(down)
+                    .child(remove)
+                    .tooltip(ui::tooltip(tr(info.description)))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.selected = Some(index);
+                        this.focus.focus(window, cx);
                         cx.notify();
                     })),
             )
             .child(body)
             .into_any_element()
+    }
+
+    /// The modules, grouped by stage: Emitter, Particle Spawn, Particle Update, Render.
+    fn stack(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let saved = self.doc.saved().clone();
+        let ids = self.doc.model().module_ids();
+        let stages: Vec<(Stage, Vec<usize>)> =
+            Stage::ALL.iter().map(|&stage| (stage, self.doc.model().stage(stage).map(|(index, _)| index).collect())).collect();
+        let mut list = div().id("fx-modules").size_full().overflow_y_scroll();
+        for (stage, indices) in stages {
+            list = list.child(self.stage_header(stage, cx));
+            if self.adding == Some(stage) {
+                list = list.child(self.catalog(stage, cx));
+            }
+            if stage == Stage::Emit {
+                list = list.child(self.capacity(window, cx));
+            }
+            for index in indices {
+                list = list.child(self.module(index, &ids[index], &saved, window, cx));
+            }
+        }
+        list.into_any_element()
+    }
+
+    // ----- changes to the stack
+
+    /// The module of the same stage before (`-1`) or after (`1`) this one.
+    fn neighbour(&self, index: usize, step: i32) -> Option<usize> {
+        let model = self.doc.model();
+        let stage = model.modules.get(index)?.info().stage;
+        let same: Vec<usize> = model.stage(stage).map(|(i, _)| i).collect();
+        let at = same.iter().position(|i| *i == index)?;
+        same.get(at.checked_add_signed(step as isize)?).copied()
+    }
+
+    pub fn add_module(&mut self, key: &str, index: Option<usize>, cx: &mut Context<Self>) -> Option<usize> {
+        let added = self.doc.edit_stack(|def| def.add_module(key, index));
+        if added.is_some() {
+            self.selected = added;
+            self.adding = None;
+        }
+        cx.notify();
+        added
+    }
+
+    pub fn remove_module(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
+        let done = self.doc.edit_stack(|def| def.remove_module(index)).is_some();
+        if done {
+            self.selected = None;
+            self.picker = None;
+        }
+        cx.notify();
+        done
+    }
+
+    /// One place up or down inside its stage.
+    pub fn move_module(&mut self, index: usize, step: i32, cx: &mut Context<Self>) -> bool {
+        let Some(to) = self.neighbour(index, step) else { return false };
+        self.move_module_to(index, to, cx)
+    }
+
+    pub fn move_module_to(&mut self, index: usize, to: usize, cx: &mut Context<Self>) -> bool {
+        let done = self.doc.edit_stack(|def| def.move_module(index, to).then_some(())).is_some();
+        if done && self.selected == Some(index) {
+            self.selected = Some(to);
+        }
+        cx.notify();
+        done
+    }
+
+    pub fn enable_module(&mut self, index: usize, on: bool) -> bool {
+        self.doc
+            .edit_stack(|def| {
+                let module = def.modules.get_mut(index)?;
+                module.set_enabled(on);
+                Some(())
+            })
+            .is_some()
+    }
+
+    pub fn selected(&self) -> Option<usize> {
+        self.selected
+    }
+
+    /// Selects a module (`None`: none) and opens or closes it.
+    pub fn select_module(&mut self, index: Option<usize>, collapsed: Option<bool>, cx: &mut Context<Self>) {
+        self.selected = index.filter(|i| *i < self.doc.model().modules.len());
+        if let (Some(index), Some(collapsed)) = (self.selected, collapsed) {
+            let id = self.doc.model().module_ids()[index].clone();
+            if collapsed {
+                self.collapsed.insert(id);
+            } else {
+                self.collapsed.remove(&id);
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn is_collapsed(&self, id: &str) -> bool {
+        self.collapsed.contains(id)
+    }
+
+    /// Delete and Alt+↑/↓ on the selected module, when no field has the keyboard.
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.as_text || !self.focus.is_focused(window) {
+            return;
+        }
+        let Some(index) = self.selected else { return };
+        let keys = &event.keystroke;
+        let handled = match (keys.key.as_str(), keys.modifiers.alt) {
+            ("delete", false) => self.remove_module(index, cx),
+            ("up", true) => self.move_module(index, -1, cx),
+            ("down", true) => self.move_module(index, 1, cx),
+            _ => false,
+        };
+        if handled {
+            cx.stop_propagation();
+        }
     }
 
     fn text_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -858,16 +1131,16 @@ impl FieldHost for EffectEditor {
     }
 
     fn apply_field(&mut self, target: &Target, edit: FieldEdit, live: bool, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(before) = self.doc.model().get(target.field) else { return };
+        let Some(before) = self.doc.model().get(&target.path) else { return };
         let after = match edit {
             FieldEdit::Number(number) => fields::with_component(&before, target.index, number),
             FieldEdit::Text(text) => Value::Texture(text),
         };
         if live {
-            self.doc.set_live(target.field, &after);
+            self.doc.set_live(&target.path, &after);
         } else {
-            // Un trascinamento tornato al punto di partenza non lascia passi.
-            self.doc.set(target.field, &after);
+            // A drag back to where it started leaves no step.
+            self.doc.set(&target.path, &after);
             self.doc.settle();
         }
         cx.notify();
@@ -898,12 +1171,7 @@ impl Render for EffectEditor {
         let side: AnyElement = if self.as_text {
             self.text_view(window, cx)
         } else {
-            let saved = self.doc.saved().clone();
-            let mut list = div().id("fx-modules").size_full().overflow_y_scroll();
-            for module in MODULES {
-                list = list.child(self.module(module, &saved, window, cx));
-            }
-            list.into_any_element()
+            self.stack(window, cx)
         };
         let splitter = div()
             .id("fx-splitter")
@@ -924,6 +1192,7 @@ impl Render for EffectEditor {
         div()
             .track_focus(&focus)
             .key_context("EffectEditor")
+            .on_key_down(cx.listener(Self::key_down))
             .size_full()
             .flex()
             .flex_col()
