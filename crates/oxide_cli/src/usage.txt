@@ -34,7 +34,7 @@ Tarsia Scripts
 
 Editor
   oxide editor launch [--project <folder> | --game <exe>] [--port <n>] [--nosplash]
-  oxide editor wait [--timeout <seconds>]
+  oxide editor wait [--timeout <seconds>]     until the game built from the current code runs
   oxide editor help
   oxide editor <method> [<json> | key=value ...] [--port <n>]
 
