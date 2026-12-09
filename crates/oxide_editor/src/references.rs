@@ -243,7 +243,7 @@ fn kind_rank(kind: AssetKind) -> u8 {
         Material | MaterialInstance | MaterialFunction => 3,
         Texture | HdrTexture => 4,
         AnimGraph => 5,
-        Effect => 6,
+        Effect | Splat => 6,
         Audio | AudioMixer => 7,
         Ui | UiTheme | Font | Locale => 8,
         Terrain => 9,
