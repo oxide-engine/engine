@@ -30,6 +30,8 @@ mod editor_quality;
 #[cfg(feature = "render")]
 pub mod model_preview;
 #[cfg(feature = "render")]
+pub mod splat;
+#[cfg(feature = "render")]
 pub mod studio;
 #[cfg(feature = "render")]
 pub mod thumbnails;

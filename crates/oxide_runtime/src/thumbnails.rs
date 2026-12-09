@@ -37,6 +37,7 @@ use oxide_render::effect_model::EffectModel;
 use oxide_render::material_graph::preview::{PreviewCamera, environment_cubemap};
 use oxide_render::material_graph::{GraphMaterial, GraphMaterials, MaterialState};
 use oxide_render::settings::RenderInternal;
+use oxide_render::splat::{GaussianSplat, SplatAsset, SplatHandles};
 use oxide_render::vfx::{EffectClock, EffectSources, ParticleEffect};
 use serde_json::Value;
 use std::collections::VecDeque;
@@ -256,7 +257,8 @@ fn prepare(mut studio: ResMut<ThumbnailStudio>, mut images: ResMut<Assets<Image>
 fn light_studios(mut commands: Commands, studio: Res<ThumbnailStudio>, mut lights: Query<&mut RenderLayers, With<ThumbnailLight>>) {
     let mut wanted = RenderLayers::none();
     for (index, slot) in studio.slots.iter().enumerate() {
-        if slot.as_ref().is_some_and(|slot| slot.job.kind != ThumbnailKind::Effect) {
+        // Effects and splats carry their own light.
+        if slot.as_ref().is_some_and(|slot| !matches!(slot.job.kind, ThumbnailKind::Effect | ThumbnailKind::Splat)) {
             wanted = wanted.with(FIRST_LAYER + index);
         }
     }
@@ -291,6 +293,7 @@ fn drive(
     mut cameras: Query<(&mut Camera, &mut Transform), With<ThumbnailCamera>>,
     ready: Query<(), With<StudioModelReady>>,
     parts: ModelParts,
+    splats: (Res<SplatHandles>, Res<Assets<SplatAsset>>),
 ) {
     let studio = studio.as_mut();
     // PNG scritti.
@@ -309,7 +312,14 @@ fn drive(
         if studio.slots[index].is_none()
             && let Some(job) = studio.queue.pop_front()
         {
-            if job.kind == ThumbnailKind::Model && assets.as_ref().is_some_and(|assets| !assets.contains(&job.path)) {
+            let imported = match job.kind {
+                ThumbnailKind::Model => Some(job.path.clone()),
+                ThumbnailKind::Splat => Some(oxide_render::splat::runtime_path(&job.path)),
+                _ => None,
+            };
+            if let Some(imported) = imported
+                && assets.as_ref().is_some_and(|assets| !assets.contains(&imported))
+            {
                 studio.finish(job.key, Some(format!("{} is not imported yet", job.path)));
                 continue;
             }
@@ -368,6 +378,28 @@ fn drive(
                             }
                         } else {
                             *since = 0;
+                        }
+                    }
+                    ThumbnailKind::Splat => {
+                        let (handles, splat_assets) = &splats;
+                        match handles.0.get(&slot.subject) {
+                            Some((_, handle)) if server.load_state(handle).is_failed() => {
+                                failed = Some("the splat cannot be loaded".to_owned());
+                            }
+                            Some((_, handle)) => {
+                                if let Some(asset) = splat_assets.get(handle) {
+                                    // The bulk of the cloud, without the floaters.
+                                    let (min, max) = asset.core_bounds();
+                                    let center = (min + max) * 0.5;
+                                    let radius = ((max - min).length() * 0.5).max(0.05);
+                                    if let Ok((_, mut transform)) = cameras.get_mut(slot.camera) {
+                                        *transform = studio::orbit(center, YAW, PITCH, studio::fit_distance(radius, FOV_DEGREES.to_radians()));
+                                    }
+                                    // A few more frames: the upload and the pipelines.
+                                    slot.stage = Stage::Warming(WARM_FRAMES * 3);
+                                }
+                            }
+                            None => {}
                         }
                     }
                     ThumbnailKind::Effect => {
@@ -525,6 +557,17 @@ fn open(
             scene = Some(handle);
             entity
         }
+        ThumbnailKind::Splat => commands
+            .spawn((
+                Name::new("Thumbnail Splat"),
+                GaussianSplat { splat: job.path.clone(), ..default() },
+                Transform::default(),
+                render_layers.clone(),
+                RenderInternal,
+                EditorOnly,
+                ChildOf(root),
+            ))
+            .id(),
     };
     let fov = FOV_DEGREES.to_radians();
     let eye = match job.kind {
