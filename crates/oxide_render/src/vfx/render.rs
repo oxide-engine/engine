@@ -732,5 +732,10 @@ mod tests {
         IntoSystem::into_system(clear_restarts).initialize(&mut world);
         IntoSystem::into_system(prepare_emitters).initialize(&mut world);
         IntoSystem::into_system(prepare_bind_groups).initialize(&mut world);
+        IntoSystem::into_system(init_pipelines).initialize(&mut World::new());
+        IntoSystem::into_system(particles_pass).initialize(&mut World::new());
+        let mut world = World::new();
+        world.insert_resource(bevy::render::MainWorld::default());
+        IntoSystem::into_system(extract_emitters).initialize(&mut world);
     }
 }
