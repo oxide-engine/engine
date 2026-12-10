@@ -56,7 +56,7 @@
           near_clip_plane: (0.0, 0.0, -1.0, -0.1),
         )),
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::name::Name": "Camera",
+        "bevy_ecs::name::Name": "Prologue Camera",
         "bevy_render::view::Msaa": Off,
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 3.2, 11.0),
