@@ -54,6 +54,7 @@ oxide_tarsia_macros = { path = "crates/oxide_tarsia_macros" }
 oxide_terrain = { path = "crates/oxide_terrain" }
 oxide_cvar = { path = "crates/oxide_cvar" }
 oxide_live = { path = "crates/oxide_live" }
+oxide_beat = { path = "crates/oxide_beat" }
 
 # Il nostro codice resta veloce da ricompilare, le dipendenze girano ottimizzate.
 [profile.dev]
@@ -70,6 +71,10 @@ opt-level = 3
 
 # Pennelli, normali, LOD e vegetazione del terreno: cicli su milioni di campioni.
 [profile.dev.package.oxide_terrain]
+opt-level = 3
+
+# Track analysis (oxide_beat): an FFT per 10 ms of a whole track, at import and in the editor.
+[profile.dev.package.oxide_beat]
 opt-level = 3
 
 # Distribuzione: lo usa `oxide-package` (crate oxide_build). Rispetto a release:
@@ -107,4 +112,7 @@ opt-level = 3
 opt-level = 3
 
 [profile.development.package.oxide_terrain]
+opt-level = 3
+
+[profile.development.package.oxide_beat]
 opt-level = 3
