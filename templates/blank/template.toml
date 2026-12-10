@@ -7,3 +7,4 @@ description = "An empty level with a camera, a sun and the sky, and the smallest
 order = 0
 default = true
 preview = "preview.webp"
+start_level = "levels/main.scn.ron"

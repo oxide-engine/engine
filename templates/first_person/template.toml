@@ -6,3 +6,4 @@ name = "First Person"
 description = "Walk, run, jump and look around through the player's eyes, on a simple level with blocks and a ramp."
 order = 10
 preview = "preview.webp"
+start_level = "levels/main.scn.ron"

@@ -1,0 +1,367 @@
+(
+  resources: {},
+  entities: {
+    4294966450: (
+      components: {
+        "bevy_camera::components::Camera3d": (
+          depth_load_op: Clear(0.0),
+          depth_texture_usages: (20),
+        ),
+        "bevy_camera::projection::Projection": Perspective((
+          fov: 0.7853982,
+          aspect_ratio: 2.164495,
+          near: 0.1,
+          far: 1000.0,
+          near_clip_plane: (0.0, 0.0, -1.0, -0.1),
+        )),
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Camera",
+        "bevy_render::view::Msaa": Off,
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 1.6, 8.0),
+          rotation: (-0.07437623, -0.0, -0.0, 0.9972303),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_gameplay::character::FirstPersonCamera": (
+          sensitivity: 0.002,
+          max_pitch_degrees: 85.0,
+        ),
+      },
+    ),
+    4294966451: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Player",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.9, 8.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_gameplay::character::FirstPersonController": (
+          walk_speed: 5.0,
+          run_speed: 10.0,
+          jump_speed: 6.0,
+          eye_height: 0.7,
+        ),
+        "oxide_physics::character::CharacterController": (
+          max_slope_degrees: 45.0,
+          step_height: 0.3,
+          gravity: 20.0,
+          snap_distance: 0.2,
+          push_mass: 80.0,
+        ),
+        "oxide_physics::character::CharacterInput": (
+          velocity: (0.0, 0.0, 0.0),
+          jump_speed: 0.0,
+        ),
+        "oxide_physics::character::CharacterState": (
+          grounded: false,
+          ground_normal: (0.0, 1.0, 0.0),
+          velocity: (0.0, 0.0, 0.0),
+        ),
+        "oxide_physics::components::Collider": Capsule(
+          radius: 0.4,
+          height: 1.8,
+        ),
+        "oxide_physics::components::RigidBody": Kinematic,
+      },
+    ),
+    4294966452: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Crate",
+        "bevy_transform::components::transform::Transform": (
+          translation: (1.5, 0.5, -2.0),
+          rotation: (0.0, 0.19866933, 0.0, 0.9800666),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_physics::components::Collider": Cuboid(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "oxide_physics::components::RigidBody": Static,
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.86,
+          green: 0.36,
+          blue: 0.16,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+    4294966453: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pillar 2",
+        "bevy_transform::components::transform::Transform": (
+          translation: (8.0, 1.5, -8.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 3.0, 1.0),
+        ),
+        "oxide_physics::components::Collider": Cuboid(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "oxide_physics::components::RigidBody": Static,
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.2,
+          green: 0.45,
+          blue: 0.85,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+    4294966454: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pillar 1",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-8.0, 1.5, -8.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 3.0, 1.0),
+        ),
+        "oxide_physics::components::Collider": Cuboid(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "oxide_physics::components::RigidBody": Static,
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.2,
+          green: 0.45,
+          blue: 0.85,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+    4294966455: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Wall",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.5, -7.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (6.0, 1.0, 0.5),
+        ),
+        "oxide_physics::components::Collider": Cuboid(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "oxide_physics::components::RigidBody": Static,
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.72,
+          green: 0.72,
+          blue: 0.74,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+    4294966456: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Platform",
+        "bevy_transform::components::transform::Transform": (
+          translation: (4.0, 1.0, -4.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (3.0, 2.0, 3.0),
+        ),
+        "oxide_physics::components::Collider": Cuboid(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "oxide_physics::components::RigidBody": Static,
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.72,
+          green: 0.72,
+          blue: 0.74,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+    4294966457: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Ramp",
+        "bevy_transform::components::transform::Transform": (
+          translation: (4.0, 1.0, 0.5),
+          rotation: (0.17364818, 0.0, 0.0, 0.9848077),
+          scale: (3.0, 0.3, 6.0),
+        ),
+        "oxide_physics::components::Collider": Cuboid(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "oxide_physics::components::RigidBody": Static,
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.86,
+          green: 0.36,
+          blue: 0.16,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+    4294966458: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Step 3",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-4.0, 1.125, -3.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (2.0, 2.25, 2.0),
+        ),
+        "oxide_physics::components::Collider": Cuboid(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "oxide_physics::components::RigidBody": Static,
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.72,
+          green: 0.72,
+          blue: 0.74,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+    4294966459: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Step 2",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-4.0, 0.75, -0.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (2.0, 1.5, 2.0),
+        ),
+        "oxide_physics::components::Collider": Cuboid(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "oxide_physics::components::RigidBody": Static,
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.72,
+          green: 0.72,
+          blue: 0.74,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+    4294966460: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Step 1",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-4.0, 0.375, 2.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (2.0, 0.75, 2.0),
+        ),
+        "oxide_physics::components::Collider": Cuboid(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "oxide_physics::components::RigidBody": Static,
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.72,
+          green: 0.72,
+          blue: 0.74,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+    4294966461: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Floor",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, -0.1, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (40.0, 0.2, 40.0),
+        ),
+        "oxide_physics::components::Collider": Cuboid(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "oxide_physics::components::RigidBody": Static,
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.32,
+          green: 0.33,
+          blue: 0.35,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+    4294966462: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Sky",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_render::sky::Sky": (
+          time_of_day: 14.0,
+          day_length_minutes: 0.0,
+          latitude: 28.0,
+          day_of_year: 172.0,
+          north: 0.0,
+          sun_illuminance: 100000.0,
+          weather: PartlyCloudy,
+          weather_transition: 10.0,
+          auto_exposure: true,
+        ),
+      },
+    ),
+    4294966463: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Sun",
+        "bevy_light::cascade::CascadeShadowConfig": (
+          bounds: [
+            10.0,
+            24.66212,
+            60.82202,
+            149.99998,
+          ],
+          overlap_proportion: 0.2,
+          minimum_distance: 0.1,
+        ),
+        "bevy_light::directional_light::DirectionalLight": (
+          color: LinearRgba((
+            red: 1.0,
+            green: 1.0,
+            blue: 1.0,
+            alpha: 1.0,
+          )),
+          illuminance: 100000.0,
+          shadow_maps_enabled: true,
+          contact_shadows_enabled: false,
+          affects_lightmapped_mesh_diffuse: true,
+          shadow_depth_bias: 0.02,
+          shadow_normal_bias: 1.8,
+        ),
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (-0.37630463, -0.5894823, -0.35883826, 0.6181752),
+          scale: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+  },
+)
