@@ -30,7 +30,7 @@ scene depth, and fits the rest of the renderer with no translation layer.
   effect to the file; *Edit Effect* opens the file in the Effect Editor.
 - **In code**: `ParticleEffect { effect: "effects/fire.oxfx".into(), ..default() }`
   on an entity with a `Transform`.
-- **The template** of `oxide new` has a campfire (`Campfire`) with
+- **The Third Person template** (`oxide new --template third_person`) has a campfire (`Campfire`) with
   `effects/fire.oxfx` (additive fire with a light), `effects/smoke.oxfx`
   (translucent smoke with soft particles) and `effects/sparks.oxfx`
   (stretched sparks in bursts, with gravity).

@@ -75,7 +75,7 @@ Dove stanno:
 |---|---|
 | `N:\OxideProjects\AnimTest` (il gioco dipende da `N:\Projects\OxideEngine\crates\oxide_runtime`: compila quando il checkout principale ha l'animazione) | glb UAL originale (`UAL1_Standard_RM.glb`, 7,6 MB, 43 clip), `UAL1_Oxide_Extra.glb` (solo scheletro, le tre clip nostre), `mocap/rgbmocap_car_exit.glb` (286 KB), `mannequin.oxanim` |
 | `games/gameplay_demo` | `characters/mannequin/Mannequin.glb` (2,3 MB): manichino con idle, walk, jog, sprint, salto, colpo, morte e `Wave` (`ual_clips.py subset`) |
-| `templates/game` | `characters/mannequin/Mannequin.glb` (1,4 MB): manichino con idle, walk, jog e `Wave` |
+| `templates/third_person` | `characters/mannequin/Mannequin.glb` (2,3 MB, the same as `games/gameplay_demo`): the player and the strolling Mannequin, with `mannequin.oxanim` at full size |
 
 Tempi dei passi (contatto della punta del piede col suolo, calcolati dal glb):
 walk 0,033 e 0,70 s su 1,333; jog 0,1 e 0,533 su 0,933; sprint 0,1 e 0,433 su

@@ -98,13 +98,15 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
                 .and_then(Value::as_str)
                 .map(PathBuf::from)
                 .unwrap_or_else(project_browser::default_location);
-            let root = project_browser::create_project(&location, &name)?;
+            let template = params.get("template").and_then(Value::as_str);
+            let root = project_browser::create_project(&location, &name, template)?;
             crate::enter_project(&root, None, cx)?;
             Ok(Step::Done(project_status(cx)))
         })(),
+        methods::PROJECT_TEMPLATES => project_browser::templates_json().map(Step::Done),
         methods::PROJECT_BROWSER => {
-            project_browser::open(cx);
-            Ok(Step::Done(json!("open")))
+            let text = |key: &str| params.get(key).and_then(Value::as_str);
+            project_browser::fill_form(text("template"), text("name"), text("location"), cx).map(Step::Done)
         }
 
         methods::CONTENT_REVEAL => (|| {

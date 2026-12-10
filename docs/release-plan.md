@@ -281,8 +281,8 @@ Le sessioni non fanno mai merge in `main`. Due strade:
     Cargo.lock
     rust-toolchain.toml
     crates\oxide_runtime\ ...            solo i crate che servono a oxide_runtime (non editor, CLI, test)
-  Templates\
-    game\                                il template dei progetti (oggi templates/game)
+    templates\<id>\                      i template dei progetti, copiati così come sono dal repository
+                                         (blank, first_person, third_person, landscape, ...)
   Samples\                               facoltativo: gameplay_demo
   unins000.exe / .dat                    disinstallazione
 ```
@@ -301,7 +301,9 @@ in CI verifica che un progetto creato dal template compili contro la cartella `E
 
 1. **Radice dell'engine a runtime**, non a compile time: `engine_root()` che prova nell'ordine
    `OXIDE_ENGINE_ROOT`, `<cartella dell'exe>\..\Engine` (installazione), poi `CARGO_MANIFEST_DIR`
-   (sviluppo dal repository). Stessa cosa per la cartella dei template.
+   (sviluppo dal repository). I template stanno in `<engine>\templates\<id>\` e si leggono dal disco
+   alla creazione del progetto: niente è incorporato negli eseguibili. **Fatto** (dicembre 2026):
+   `oxide_devloop::template::engine_root()` ed `engine_templates()`.
 2. **Versione** da `OXIDE_VERSION` (vedi §2.2).
 3. **Cartella di build dei giochi** letta dalle preferenze dell'editor (impostata dall'installer),
    con `OXIDE_GAMES_BUILD_DIR` che resta come override. Oggi, senza variabile, si ricade sulla build-dir

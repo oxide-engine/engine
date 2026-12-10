@@ -1,11 +1,13 @@
-//! Il Project Browser, la prima finestra dell'editor come in Unreal:
-//! progetti recenti, Apri (un `.oxideprj`) e Nuovo (dal template del gioco).
+//! The Project Browser, the editor's first window as in Unreal: recent
+//! projects, Open (a `.oxideprj`) and New Project from a template.
 //!
-//! Scelto un progetto la finestra si chiude e si apre l'editor vero e
-//! proprio, che compila e lancia il gioco del progetto. Con
-//! `--project <cartella>` l'editor salta questa finestra (serve alla CLI e
-//! agli agenti AI, che possono anche usare `project.open` e `project.new`
-//! dalla control API mentre la finestra è aperta).
+//! New Project shows the engine's templates (`templates/<id>/`, see
+//! `oxide_devloop::template`) as cards with their preview; the default one
+//! (Blank) is selected. Once a project is chosen the window closes and the
+//! editor proper opens, builds and starts the project's game. With
+//! `--project <folder>` the editor skips this window (for the CLI and AI
+//! agents, which can also use `project.templates`, `project.browser`,
+//! `project.open` and `project.new` from the control API while it is open).
 
 use crate::i18n::{tr, trf};
 use crate::settings::{self, RecentProject, Settings};
@@ -14,25 +16,27 @@ use crate::workspace::titlebar;
 use crate::workspace::unsaved::{Leaving, confirm_leaving};
 use anyhow::{Context as _, Result, bail};
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, Global, IntoElement, PathPromptOptions, Render,
-    SharedString, Subscription, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions, div, prelude::*,
-    px, rgb, size,
+    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, Global, IntoElement, ObjectFit, PathPromptOptions, Render,
+    SharedString, Subscription, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions, div, img,
+    prelude::*, px, rgb, size,
 };
 use gpui_component::Root;
 use gpui_component::Sizable as _;
 use gpui_component::input::{Input, InputEvent, InputState};
+use oxide_devloop::template::{self, TemplateInfo};
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
-struct OpenBrowser(WindowHandle<Root>);
+struct OpenBrowser(WindowHandle<Root>, Entity<ProjectBrowser>);
 
 impl Global for OpenBrowser {}
 
-/// Apre (o porta in primo piano) il Project Browser.
+/// Opens the Project Browser (or brings it to the front).
 pub fn open(cx: &mut App) {
     open_with(None, cx);
 }
 
-/// Come [`open`], con l'errore del progetto che non si è aperto.
+/// Like [`open`], with the error of the project that did not open.
 pub fn open_with(error: Option<String>, cx: &mut App) {
     if let Some(handle) = cx.try_global::<OpenBrowser>().map(|open| open.0)
         && handle.update(cx, |_, window, _| window.activate_window()).is_ok()
@@ -40,7 +44,7 @@ pub fn open_with(error: Option<String>, cx: &mut App) {
         return;
     }
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(980.), px(600.)), cx))),
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1180.), px(680.)), cx))),
         titlebar: Some(TitlebarOptions {
             title: Some(tr("Oxide Project Browser")),
             appears_transparent: true,
@@ -48,21 +52,64 @@ pub fn open_with(error: Option<String>, cx: &mut App) {
         }),
         ..Default::default()
     };
+    let mut browser = None;
     let opened = cx.open_window(options, |window, cx| {
-        // Chiudere il browser senza un progetto aperto chiude l'editor.
+        // Closing the browser without an open project closes the editor.
         window.on_window_should_close(cx, |_, cx| {
             if crate::workspace::Workspace::try_global(cx).is_none() {
                 cx.quit();
             }
             true
         });
-        let view = cx.new(|_| ProjectBrowser { name: None, location: None, error, busy: None });
+        let view = cx.new(|_| ProjectBrowser::new(error));
+        // Kept, so the control API can fill in the form.
+        browser = Some(view.clone());
         cx.new(|cx| Root::new(view, window, cx))
     });
-    match opened {
-        Ok(handle) => cx.set_global(OpenBrowser(handle)),
-        Err(err) => eprintln!("cannot open the Project Browser: {err}"),
+    match (opened, browser) {
+        (Ok(handle), Some(view)) => cx.set_global(OpenBrowser(handle, view)),
+        (Ok(_), None) => eprintln!("cannot open the Project Browser"),
+        (Err(err), _) => eprintln!("cannot open the Project Browser: {err}"),
     }
+}
+
+/// The engine's project templates, in display order.
+pub fn templates() -> Result<Vec<TemplateInfo>> {
+    let engine_root = template::engine_root().context("the OxideEngine folder is unknown")?;
+    template::engine_templates(&engine_root)
+}
+
+/// `project.templates`: the templates and the default one.
+pub fn templates_json() -> Result<Value> {
+    let templates = templates()?;
+    let default = template::find_template(&templates, None)?.id.clone();
+    Ok(json!({ "templates": templates, "default": default }))
+}
+
+/// `project.browser`: opens the browser and fills in the New Project form
+/// as if typed. Answers with the form.
+pub fn fill_form(template: Option<&str>, name: Option<&str>, location: Option<&str>, cx: &mut App) -> Result<Value> {
+    open(cx);
+    let (handle, view) = cx.try_global::<OpenBrowser>().map(|open| (open.0, open.1.clone())).context("the Project Browser did not open")?;
+    handle
+        .update(cx, |_, window, cx| {
+            view.update(cx, |this, cx| {
+                this.ensure_inputs(window, cx);
+                if let Some(id) = template {
+                    anyhow::ensure!(this.templates.iter().any(|t| t.id == id), "there is no template `{id}`");
+                    this.selected = Some(id.to_owned());
+                }
+                for (input, value) in [(&this.name, name), (&this.location, location)] {
+                    if let (Some((input, _)), Some(value)) = (input, value) {
+                        input.update(cx, |input, cx| input.set_value(value.to_owned(), window, cx));
+                    }
+                }
+                cx.notify();
+                let (name, location) = this.values(cx);
+                Ok(json!({ "template": this.selected, "name": name, "location": location }))
+            })
+        })
+        .map_err(|err| anyhow::anyhow!("the Project Browser window is closed: {err}"))?
 }
 
 /// La finestra del browser, se è aperta.
@@ -90,9 +137,10 @@ pub fn default_location() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("OxideProjects"))
 }
 
-/// Crea un progetto dal template (`oxide new`): il crate del gioco più
-/// `<nome>.oxideprj` e `Content/` nella cartella `location/name`.
-pub fn create_project(location: &Path, name: &str) -> Result<PathBuf> {
+/// Creates a project from a template (`oxide new`): the game crate plus
+/// `<name>.oxideprj` and `Content/` in the folder `location/name`. Without
+/// `template`, the default one.
+pub fn create_project(location: &Path, name: &str, template: Option<&str>) -> Result<PathBuf> {
     let name = name.trim();
     if name.is_empty() {
         bail!("the project needs a name");
@@ -101,12 +149,13 @@ pub fn create_project(location: &Path, name: &str) -> Result<PathBuf> {
         bail!("the name cannot contain \\ / : * ? \" < > |");
     }
     let dir = location.join(name);
-    let engine_root = oxide_devloop::template::engine_root_from_build().context("the OxideEngine folder is unknown")?;
-    let project = oxide_devloop::template::create_project(&oxide_devloop::template::NewGame {
+    let engine_root = template::engine_root().context("the OxideEngine folder is unknown")?;
+    let project = template::create_project(&template::NewGame {
         dir,
         name: None,
         title: Some(name.to_owned()),
         engine_root,
+        template: template.map(str::to_owned),
     })?;
     Ok(project.root)
 }
@@ -124,11 +173,28 @@ struct ProjectBrowser {
     name: Option<(Entity<InputState>, Subscription)>,
     location: Option<(Entity<InputState>, Subscription)>,
     error: Option<String>,
-    /// Operazione in corso (creazione del progetto).
+    /// What is being done (creating the project).
     busy: Option<String>,
+    /// The engine's templates; empty if they could not be read (`error` says why).
+    templates: Vec<TemplateInfo>,
+    /// The id of the chosen template.
+    selected: Option<String>,
 }
 
 impl ProjectBrowser {
+    fn new(error: Option<String>) -> Self {
+        let (templates, template_error) = match templates() {
+            Ok(templates) => (templates, None),
+            Err(err) => (Vec::new(), Some(trf("Cannot read the project templates: {error}", &[("error", &format!("{err:#}"))]))),
+        };
+        let selected = template::find_template(&templates, None).ok().map(|template| template.id.clone());
+        Self { name: None, location: None, error: error.or(template_error), busy: None, templates, selected }
+    }
+
+    fn selected_template(&self) -> Option<&TemplateInfo> {
+        self.templates.iter().find(|template| Some(&template.id) == self.selected.as_ref())
+    }
+
     fn ensure_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.name.is_none() {
             let input = cx.new(|cx| {
@@ -176,11 +242,12 @@ impl ProjectBrowser {
 
     fn create_now(&mut self, cx: &mut Context<Self>) {
         let (name, location) = self.values(cx);
+        let template = self.selected.clone();
         self.error = None;
         self.busy = Some(trf("Creating {name}…", &[("name", &name)]));
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let created = cx.background_executor().spawn(async move { create_project(&location, &name) }).await;
+            let created = cx.background_executor().spawn(async move { create_project(&location, &name, template.as_deref()) }).await;
             let _ = this.update(cx, |this, cx| {
                 this.busy = None;
                 match created {
@@ -287,11 +354,16 @@ impl ProjectBrowser {
                                 tr("Missing: the project folder was moved or deleted").to_string()
                             })),
                     )
-                    .child(ui::tool_button(("recent-forget", index), tr("Remove from list"), false, move |_, _, cx| {
-                        // Senza, il click aprirebbe anche il progetto della riga.
-                        cx.stop_propagation();
-                        settings::forget_project(&forget, cx);
-                    }))
+                    .child(
+                        // An icon, so the narrow column keeps the name and the path on one line.
+                        ui::icon_button(("recent-forget", index), "trash", None, false, move |_, _, cx| {
+                            // Without this the click would also open the row's project.
+                            cx.stop_propagation();
+                            settings::forget_project(&forget, cx);
+                        })
+                        .flex_shrink_0()
+                        .tooltip(ui::tooltip(tr("Remove from the list (the project folder stays on disk)"))),
+                    )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if !exists {
                             return;
@@ -302,6 +374,121 @@ impl ProjectBrowser {
         }
         list
     }
+
+    /// The template cards, like the template grid of Unreal's New Project
+    /// dialog: preview and name; the chosen one is outlined.
+    fn render_templates(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut grid = div().id("template-grid").flex_1().min_h(px(0.)).overflow_y_scroll().flex().flex_wrap().content_start().gap_3().p_3();
+        for (index, template) in self.templates.iter().enumerate() {
+            let selected = self.selected.as_ref() == Some(&template.id);
+            let id = template.id.clone();
+            grid = grid.child(
+                div()
+                    .id(("template", index))
+                    .w(px(CARD_WIDTH))
+                    .flex()
+                    .flex_col()
+                    .rounded(px(4.))
+                    .overflow_hidden()
+                    .border_2()
+                    .border_color(rgb(if selected { ui::ACCENT } else { 0x2a2a2a }))
+                    .bg(rgb(if selected { 0x1d3d5e } else { 0x2a2a2a }))
+                    .cursor_pointer()
+                    .when(!selected, |card| card.hover(|card| card.bg(rgb(ui::ROW_HOVER))))
+                    .child(preview(template, CARD_WIDTH - 4.))
+                    .child(div().px_2().py_1p5().text_sm().child(template.name.clone()))
+                    .tooltip(ui::tooltip(template.description.clone()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.selected = Some(id.clone());
+                        cx.notify();
+                    })),
+            );
+        }
+        div()
+            .flex_1()
+            .min_w(px(0.))
+            .flex()
+            .flex_col()
+            .border_r_1()
+            .border_color(rgb(ui::BORDER))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().pl_3().pt_3().pb_1().child(crate::icons::icon("project-template", ui::TEXT_DIM, 14.)))
+                    .child(heading(tr("New Project"))),
+            )
+            .child(div().px_3().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("Choose a template: the project starts from its level and its code.")))
+            .child(grid)
+    }
+
+    /// The chosen template (large preview, description) and the form that
+    /// creates the project.
+    fn render_details(
+        &self,
+        target: Option<PathBuf>,
+        name_input: Entity<InputState>,
+        location_input: Entity<InputState>,
+        busy: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let template = self.selected_template();
+        let can_create = target.is_some() && template.is_some();
+        div()
+            .w(px(DETAILS_WIDTH))
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .children(template.map(|template| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .p_3()
+                    .child(div().rounded(px(4.)).overflow_hidden().child(preview(template, DETAILS_WIDTH - 24.)))
+                    .child(div().text_base().font_weight(gpui::FontWeight::MEDIUM).child(template.name.clone()))
+                    .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(template.description.clone()))
+            }))
+            .child(div().flex_1())
+            .child(div().px_3().text_sm().child(tr("Name")))
+            .child(div().px_3().child(Input::new(&name_input).small()))
+            .child(div().px_3().text_sm().child(tr("Location")))
+            .child(div().px_3().child(Input::new(&location_input).small()))
+            .child(div().px_3().text_xs().text_color(rgb(ui::TEXT_DIM)).child(match &target {
+                Some(target) => trf("Folder: {path}", &[("path", &target.display())]),
+                None => tr("Type a name for the project").to_string(),
+            }))
+            .child(
+                div().px_3().pt_1().pb_3().child(
+                    ui::tool_button("browser-create", busy.clone().unwrap_or_else(|| tr("Create Project").to_string()), can_create, cx.listener(|this, _, window, cx| this.create(window, cx)))
+                        .tooltip(ui::tooltip(tr("Create the project from the chosen template and open it (Enter)")))
+                        .when(!can_create || busy.is_some(), |this| this.opacity(0.5)),
+                ),
+            )
+    }
+}
+
+/// Width of a template card.
+const CARD_WIDTH: f32 = 200.;
+/// Width of the column with the chosen template and the form.
+const DETAILS_WIDTH: f32 = 340.;
+
+/// A template's preview at `width`, 16:9; its icon when it has no image.
+fn preview(template: &TemplateInfo, width: f32) -> impl IntoElement {
+    let height = (width * 9. / 16.).round();
+    div()
+        .w(px(width))
+        .h(px(height))
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(rgb(0x1a1a1a))
+        .child(match template.preview_path() {
+            Some(file) => img(file).size_full().object_fit(ObjectFit::Cover).into_any_element(),
+            None => crate::icons::icon("project-template", ui::TEXT_DIM, 32.).into_any_element(),
+        })
 }
 
 /// "3 minutes ago", "2 days ago".
@@ -365,8 +552,8 @@ impl Render for ProjectBrowser {
                     .min_h(px(0.))
                     .child(
                         div()
-                            .flex_1()
-                            .min_w(px(0.))
+                            .w(px(330.))
+                            .flex_shrink_0()
                             .flex()
                             .flex_col()
                             .border_r_1()
@@ -383,38 +570,8 @@ impl Render for ProjectBrowser {
                                     .child(ui::tool_button("browser-open", tr("Open Project…"), false, cx.listener(|this, _, _, cx| this.open_from_disk(cx)))),
                             ),
                     )
-                    .child(
-                        div()
-                            .w(px(380.))
-                            .flex_shrink_0()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .child(heading(tr("New Project")))
-                            .child(
-                                div()
-                                    .px_3()
-                                    .text_xs()
-                                    .text_color(rgb(ui::TEXT_DIM))
-                                    .child(tr("A small level to start from, with a character, sounds and menus you can change.")),
-                            )
-                            .child(div().px_3().text_sm().child(tr("Name")))
-                            .child(div().px_3().child(Input::new(&name_input).small()))
-                            .child(div().px_3().text_sm().child(tr("Location")))
-                            .child(div().px_3().child(Input::new(&location_input).small()))
-                            .child(
-                                div().px_3().text_xs().text_color(rgb(ui::TEXT_DIM)).child(match &target {
-                                    Some(target) => trf("Folder: {path}", &[("path", &target.display())]),
-                                    None => tr("Type a name for the project").to_string(),
-                                }),
-                            )
-                            .child(
-                                div().px_3().pt_2().child(
-                                    ui::tool_button("browser-create", busy.clone().unwrap_or_else(|| tr("Create Project").to_string()), target.is_some(), cx.listener(|this, _, window, cx| this.create(window, cx)))
-                                        .when(target.is_none() || busy.is_some(), |this| this.opacity(0.5)),
-                                ),
-                            ),
-                    ),
+                    .child(self.render_templates(cx))
+                    .child(self.render_details(target, name_input, location_input, busy, cx)),
             )
             .children(self.error.clone().map(|error| {
                 div().px_3().py_2().border_t_1().border_color(rgb(ui::BORDER)).text_sm().text_color(rgb(ui::ERROR)).child(error)

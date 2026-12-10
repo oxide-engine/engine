@@ -283,6 +283,27 @@ Il pannello dell'editor che usa questi metodi lo farà la sessione dell'editor. 
 oxide editor game.brp '{"method": "oxide.ai.inspect", "params": {"entity": 4294967339}}' --port 17803
 ```
 
+## Player controllers
+
+`oxide_gameplay::character` (in the prelude) has the controllers of Unreal's
+First Person and Third Person templates, as components set up in the level:
+
+| Component | On | What it does |
+|---|---|---|
+| `FirstPersonController` | the player (adds a `CharacterController` capsule) | WASD walk (`walk_speed`), Shift run (`run_speed`), Space jump (`jump_speed`), relative to where the camera looks |
+| `FirstPersonCamera` | a camera | sits at the player's eyes (`eye_height` of the controller), turns with the mouse (`sensitivity`, `max_pitch_degrees`) |
+| `ThirdPersonController` | the player | the same keys relative to the camera; turns towards where it walks (`turn_rate`) |
+| `ThirdPersonCamera` | a camera | orbits the player with the mouse (`yaw_degrees`, `pitch_degrees` and limits), zooms with the wheel (`distance`, `min_distance`, `max_distance`) |
+
+They run in `GameplaySystems` (only in `GameState::Playing`: a game without a
+main menu sets `GameMode { start_in_menu: false, .. }`) and, in the editor,
+only during Play, so the level does not change while it is edited. While they
+play they capture the mouse; Shift+F1 frees it in the editor, Esc in a game
+running on its own (a click captures it again). Animation stays in the game:
+the Third Person template's `src/player.rs` sets the Mannequin's `speed`,
+`grounded` and `jump` from `CharacterState`. The First Person, Third Person
+and Landscape templates use them ([gameplay.md](gameplay.md)).
+
 ## La demo: `games/gameplay_demo`
 
 | cosa | dove |
