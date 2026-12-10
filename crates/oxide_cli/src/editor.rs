@@ -99,13 +99,21 @@ fn discovered_port() -> Result<u16> {
     Ok(discovery.port)
 }
 
+/// How long one call waits for the editor's answer.
+const CALL_TIMEOUT: Duration = Duration::from_secs(60);
+
 pub fn call(port: Option<u16>, method: &str, params: Value) -> Result<Value> {
+    call_within(port, method, params, CALL_TIMEOUT)
+}
+
+/// [`call`] that gives up after `timeout`.
+fn call_within(port: Option<u16>, method: &str, params: Value, timeout: Duration) -> Result<Value> {
     let port = match port {
         Some(port) => port,
         None => discovered_port()?,
     };
     let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(60)))
+        .timeout_global(Some(timeout))
         .build()
         .into();
     let request = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
@@ -178,19 +186,48 @@ fn launch(
 /// Waits for the game built from the current code: connected, no build still
 /// running (while it compiles, the previous game stays connected) and the
 /// level on screen.
+///
+/// An editor busy for a while (it can be, while a game compiles or starts)
+/// does not end the wait: a status request that times out is asked again
+/// until `timeout`. Only an editor that never answered is an error at once.
 fn wait_connected(port: Option<u16>, timeout: Duration) -> Result<Value> {
+    wait_ready(port, timeout, CALL_TIMEOUT)
+}
+
+/// [`wait_connected`] with the longest wait for one answer.
+fn wait_ready(port: Option<u16>, timeout: Duration, call_timeout: Duration) -> Result<Value> {
     let started = Instant::now();
+    let mut answered = false;
+    let mut last: Option<Value> = None;
     loop {
-        let status = call(port, methods::STATUS, json!({}))?;
-        if ready(&status) {
-            return Ok(status);
+        let remaining = timeout.saturating_sub(started.elapsed()).clamp(Duration::from_millis(100), call_timeout);
+        match call_within(port, methods::STATUS, json!({}), remaining) {
+            Ok(status) => {
+                answered = true;
+                if ready(&status) {
+                    return Ok(status);
+                }
+                last = Some(status);
+            }
+            Err(error) if answered || is_timeout(&error) => {
+                if started.elapsed() > timeout {
+                    return Err(error.context(format!("the editor did not answer within {timeout:?}")));
+                }
+            }
+            Err(error) => return Err(error),
         }
         if started.elapsed() > timeout {
+            let status = last.unwrap_or(Value::Null);
             let what = if status["game"]["building"].as_bool() == Some(true) { "the build did not finish" } else { "the game did not connect" };
             bail!("{what} within {:?}: {}", timeout, status["game"]["state"]);
         }
         std::thread::sleep(Duration::from_millis(250));
     }
+}
+
+/// The editor took too long to answer (as opposed to not listening at all).
+fn is_timeout(error: &anyhow::Error) -> bool {
+    matches!(error.downcast_ref::<ureq::Error>(), Some(ureq::Error::Timeout(_)))
 }
 
 fn ready(status: &Value) -> bool {
@@ -209,6 +246,43 @@ mod tests {
         assert!(!ready(&status(false, false, false)));
         assert!(!ready(&status(true, false, false)), "connected, the level still loading");
         assert!(ready(&status(true, false, true)));
+    }
+
+    /// A status request that times out is asked again; an editor that is not
+    /// listening at all is an error at once.
+    #[test]
+    fn wait_retries_a_busy_editor_but_not_a_missing_one() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for (n, stream) in listener.incoming().enumerate() {
+                let mut stream = stream.unwrap();
+                std::thread::spawn(move || {
+                    if n == 0 {
+                        // Busy: no answer before the client gives up.
+                        std::thread::sleep(Duration::from_secs(3));
+                        return;
+                    }
+                    let mut buffer = [0u8; 4096];
+                    let _ = stream.read(&mut buffer);
+                    let body = r#"{"jsonrpc":"2.0","id":1,"result":{"game":{"connected":true,"building":false,"level_ready":true}}}"#;
+                    let _ = write!(stream, "HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: {}
+Connection: close
+
+{body}", body.len());
+                });
+            }
+        });
+        let status = wait_ready(Some(port), Duration::from_secs(10), Duration::from_millis(500)).unwrap();
+        assert!(ready(&status), "{status}");
+
+        let closed = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
+        let started = Instant::now();
+        assert!(wait_connected(Some(closed), Duration::from_secs(30)).is_err());
+        assert!(started.elapsed() < Duration::from_secs(10), "no editor: no waiting");
     }
 
     #[test]
