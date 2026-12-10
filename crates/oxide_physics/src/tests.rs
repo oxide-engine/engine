@@ -199,6 +199,39 @@ fn character_walks_up_slopes_but_not_walls_and_falls_off_ledges() {
     assert!(blocked.x < 14.0 && blocked.y < 1.2, "il muro a 60° non si sale: {blocked}");
 }
 
+/// Pressed against a rock smaller than itself (a sphere resting on the
+/// floor, as in the Third Person template), the character still stands on the
+/// floor and jumps: the rock's lower half is not a ceiling.
+#[test]
+fn character_jumps_while_pressed_against_a_sphere() {
+    let mut app = app();
+    floor(&mut app);
+    app.world_mut().spawn((RigidBody::Static, Collider::Sphere { radius: 0.45 }, Transform::from_xyz(1.5, 0.45, 0.0)));
+    let character = app
+        .world_mut()
+        .spawn((CharacterController::default(), Collider::Capsule { radius: 0.35, height: 1.8 }, Transform::from_xyz(0.0, 0.9, 0.0)))
+        .id();
+    steps(&mut app, 10);
+    app.world_mut().get_mut::<CharacterInput>(character).unwrap().velocity = Vec3::new(3.0, 0.0, 0.0);
+    steps(&mut app, 60);
+    let pressed = app.world().get::<Transform>(character).unwrap().translation;
+    let state = *app.world().get::<CharacterState>(character).unwrap();
+    assert!(pressed.x > 0.5 && pressed.x < 1.5, "stopped by the rock: {pressed}");
+    assert!(state.grounded, "still on the floor while pushing: {state:?}");
+
+    let start = pressed.y;
+    let mut top = start;
+    for frame in 0..40 {
+        // The game asks for the jump every frame the key is down.
+        app.world_mut().get_mut::<CharacterInput>(character).unwrap().jump_speed = if frame == 0 { 6.0 } else { 0.0 };
+        app.world_mut().get_mut::<CharacterInput>(character).unwrap().velocity = Vec3::new(3.0, 0.0, 0.0);
+        steps(&mut app, 1);
+        let y = app.world().get::<Transform>(character).unwrap().translation.y;
+        top = top.max(y);
+    }
+    assert!(top - start > 0.6, "the jump goes up: {start} -> {top}");
+}
+
 #[test]
 fn debug_draw_method_toggles_the_setting() {
     let mut app = app();

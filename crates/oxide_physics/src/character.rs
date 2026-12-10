@@ -219,7 +219,13 @@ fn read_results(
         }
         let walkable = controller.max_slope_degrees.clamp(0.0, 89.0).to_radians().cos();
         let moved = output.effective_translation / dt;
-        state.grounded = output.grounded;
+        // Going up because it asked to (a jump) the character is in the air,
+        // whatever Rapier says: touching the side of a rock or a box while
+        // rising reads as grounded there, and would end the jump in the first
+        // frame. Walking up a slope asks for no vertical movement, so it is
+        // not affected.
+        let rising = output.desired_translation.y > 0.0 && output.effective_translation.y > 1e-4;
+        state.grounded = output.grounded && !rising;
         state.ground_normal = output
             .collisions
             .iter()
@@ -228,7 +234,7 @@ fn read_results(
             .max_by(|a, b| a.y.total_cmp(&b.y))
             .unwrap_or(Vec3::Y);
         // Pavimenti e soffitti fermano la velocità verticale.
-        let vertical = if output.grounded {
+        let vertical = if state.grounded {
             0.0
         } else if output.effective_translation.y.abs() < output.desired_translation.y.abs() - 1e-4 {
             moved.y
