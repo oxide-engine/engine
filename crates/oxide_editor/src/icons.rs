@@ -44,6 +44,7 @@ const ICONS: &[(&str, &[u8])] = &[
     ("content-list", include_bytes!("../assets/icons/content-list.svg")),
     ("content-tiles", include_bytes!("../assets/icons/content-tiles.svg")),
     ("live", include_bytes!("../assets/icons/live.svg")),
+    ("track-timeline", include_bytes!("../assets/icons/track-timeline.svg")),
     // Live outputs (icons-outputs.ps1).
     ("outputs", include_bytes!("../assets/icons/outputs.svg")),
     ("show-mode", include_bytes!("../assets/icons/show-mode.svg")),

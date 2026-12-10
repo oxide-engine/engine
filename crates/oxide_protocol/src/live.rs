@@ -235,7 +235,8 @@ pub struct MusicPlay {
     pub fade: f32,
     #[serde(default)]
     pub at: Quantize,
-    /// Tempo of the track: the clock follows it.
+    /// Tempo of the track, overriding its analysis (`<track>.oxbeat`); the
+    /// clock follows the analysis, or this tempo for a track without one.
     #[serde(default)]
     pub bpm: Option<f64>,
     #[serde(default = "yes")]
@@ -259,10 +260,17 @@ pub struct MusicTrackState {
     pub path: String,
     pub position: f64,
     pub duration: f64,
+    /// The tempo in use: the override of the request, or the analysis.
     pub bpm: Option<f64>,
     pub looping: bool,
     /// Still loading, or waiting for its beat/bar.
     pub pending: bool,
+    /// The track has an analysis (`<track>.oxbeat`).
+    #[serde(default)]
+    pub analysed: bool,
+    /// Where the playback is in the structure of the track (analysed tracks).
+    #[serde(default)]
+    pub structure: Option<crate::track::TrackPosition>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]

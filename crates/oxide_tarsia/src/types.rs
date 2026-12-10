@@ -529,6 +529,27 @@ impl WorldSchema {
                 live("on_beat", &[("division", Type::Float)], Type::Float, "1 on the frame a multiple of `division` beats is crossed."),
             ],
         );
+        let section = Type::Named("SectionKind".into());
+        s.namespaces.insert(
+            "track".into(),
+            vec![
+                live("section", &[], Type::Float, "Kind of the current section of the analysed track: Intro 0, Build 1, Drop 2, Break 3, Outro 4 (-1 without one)."),
+                live("section_index", &[], Type::Float, "Index of the current section in the track, from 0."),
+                live("progress", &[], Type::Float, "0..1 through the current section."),
+                live("beats_to_next", &[], Type::Float, "Beats to the next section."),
+                live("seconds_to_next", &[], Type::Float, "Seconds to the next section."),
+                live("beats_to_drop", &[], Type::Float, "Beats to the start of the next drop (9999 when none comes)."),
+                live("seconds_to_drop", &[], Type::Float, "Seconds to the start of the next drop (9999 when none comes)."),
+                live("on_drop", &[], Type::Float, "1 on the frame a drop starts."),
+                live("on_section", &[], Type::Float, "1 on the frame a section starts."),
+                live("energy", &[], Type::Float, "Loudness of the track around now, 0..1, from the analysis."),
+                live("is", &[("kind", section)], Type::Float, "1 while the current section is `Intro`, `Build`, `Drop`, `Break` or `Outro`."),
+                live("drop_ramp", &[("beats", Type::Float)], Type::Float, "0 -> 1 over the last `beats` (16 by default) before the next drop: the tension of a build-up."),
+                live("beats", &[], Type::Float, "Beats from the first downbeat of the track."),
+                live("bar", &[], Type::Float, "Bar from the first downbeat, from 0."),
+                live("playing", &[], Type::Float, "1 while an analysed track plays."),
+            ],
+        );
         s.namespaces.insert(
             "midi".into(),
             vec![
@@ -648,6 +669,11 @@ impl WorldSchema {
             ("Low", Type::Named("AudioBand".into())),
             ("Mid", Type::Named("AudioBand".into())),
             ("High", Type::Named("AudioBand".into())),
+            ("Intro", Type::Named("SectionKind".into())),
+            ("Build", Type::Named("SectionKind".into())),
+            ("Drop", Type::Named("SectionKind".into())),
+            ("Break", Type::Named("SectionKind".into())),
+            ("Outro", Type::Named("SectionKind".into())),
             ("now", Type::Named("Quantize".into())),
             ("next_beat", Type::Named("Quantize".into())),
             ("next_bar", Type::Named("Quantize".into())),

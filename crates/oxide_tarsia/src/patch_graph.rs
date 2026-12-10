@@ -156,6 +156,15 @@ pub static LIBRARY: &[OpDef] = &[
     op!("clock.bpm", "Clock Tempo", Input, [], "clock.bpm()", "Tempo of the clock, in BPM."),
     op!("clock.phase", "Clock Phase", Input, [prop("division", "1.0")], "clock.phase({division})", "0..1 inside a span of beats (4 = one bar in 4/4)."),
     op!("clock.on_beat", "On Beat", Input, [prop("division", "1.0")], "clock.on_beat({division})", "1 on the frame the clock crosses a multiple of the division."),
+    op!("track.section", "Track Section", Input, [], "track.section()", "Kind of the current section of the analysed track: Intro 0, Build-up 1, Drop 2, Break 3, Outro 4 (-1 without one)."),
+    op!("track.is", "In Section", Input, [prop("kind", "Drop")], "track.is({kind})", "1 while the current section is of a kind (Intro, Build, Drop, Break, Outro)."),
+    op!("track.progress", "Section Progress", Input, [], "track.progress()", "0..1 through the current section."),
+    op!("track.beats_to_next", "Beats to Next Section", Input, [], "track.beats_to_next()", "Beats to the next section."),
+    op!("track.beats_to_drop", "Beats to Drop", Input, [], "track.beats_to_drop()", "Beats to the next drop (9999 when none comes)."),
+    op!("track.drop_ramp", "Drop Ramp", Input, [prop("beats", "16.0")], "track.drop_ramp({beats})", "0 → 1 over the last beats before the next drop: the tension of a build-up."),
+    op!("track.on_drop", "On Drop", Input, [], "track.on_drop()", "1 on the frame a drop starts."),
+    op!("track.on_section", "On Section", Input, [], "track.on_section()", "1 on the frame a section starts."),
+    op!("track.energy", "Track Energy", Input, [], "track.energy()", "Loudness of the track around now, 0..1, from its analysis."),
     op!("on_beat", "On Beat", Input, [prop("division", "1.0")], "on_beat({division})", "1 on the frame the clock crosses a multiple of the division."),
     op!("midi.cc", "MIDI CC", Input, [prop("channel", "1"), prop("number", "1")], "midi.cc(channel: {channel}, number: {number})", "A control change of a MIDI controller, 0..1."),
     op!("midi.note", "MIDI Note", Input, [prop("channel", "1"), prop("note", "60")], "midi.note(channel: {channel}, note: {note})", "Velocity of a held MIDI note, 0..1."),
@@ -422,7 +431,7 @@ fn is_literal(expr: &Expr) -> bool {
     }
 }
 
-const NAMESPACES: &[&str] = &["audio", "clock", "midi", "osc", "cvar"];
+const NAMESPACES: &[&str] = &["audio", "clock", "track", "midi", "osc", "cvar"];
 
 enum Feed {
     Constant(String),

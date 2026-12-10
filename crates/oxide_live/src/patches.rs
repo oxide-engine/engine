@@ -24,12 +24,13 @@
 use std::collections::{HashMap, HashSet};
 
 use bevy::prelude::*;
-use oxide_audio::{AudioAnalysis, MusicClock};
+use oxide_audio::{AudioAnalysis, MusicClock, MusicStructure};
+use oxide_protocol::track::SectionKind;
 use oxide_protocol::live::{BindRow, EntityBinding, PatchRow, SignalRow};
 use oxide_remote::CurrentLevel;
 use oxide_remote::editor::EditorState;
 use oxide_tarsia::bevy_runtime::TarsiaRuntime;
-use oxide_tarsia::live::{AudioMeasure, Band, Input, PatchHost, PatchProgram, PatchState, Sig};
+use oxide_tarsia::live::{AudioMeasure, Band, Input, PatchHost, PatchProgram, PatchState, Sig, TrackInput};
 use oxide_tarsia::vm::Value;
 
 use crate::controllers::Controllers;
@@ -191,12 +192,43 @@ fn sig_to_value(value: Sig) -> Value {
     }
 }
 
+/// `track.*` from the structure of the music.
+fn track_input(s: &MusicStructure, measure: TrackInput) -> f32 {
+    match measure {
+        TrackInput::Section => s.section_kind(),
+        TrackInput::SectionIndex => s.section_index(),
+        TrackInput::Progress => s.progress(),
+        TrackInput::BeatsToNext => s.beats_to_next(),
+        TrackInput::SecondsToNext => s.seconds_to_next(),
+        TrackInput::BeatsToDrop => s.beats_to_drop(),
+        TrackInput::SecondsToDrop => s.seconds_to_drop(),
+        TrackInput::OnDrop => f32::from(u8::from(s.drop_started)),
+        TrackInput::OnSection => f32::from(u8::from(s.section_started)),
+        TrackInput::Energy => s.energy(),
+        TrackInput::Is(kind) => SectionKind::from_index(u32::from(kind)).map_or(0.0, |kind| s.is(kind)),
+        TrackInput::DropRamp(beats) => s.drop_ramp(beats),
+        TrackInput::Beats => s.beats(),
+        TrackInput::Bar => s.bar(),
+        TrackInput::Playing => f32::from(u8::from(s.position.is_some())),
+    }
+}
+
+/// `track.*` without the audio plugin.
+fn track_default(measure: TrackInput) -> f32 {
+    match measure {
+        TrackInput::Section | TrackInput::SectionIndex => -1.0,
+        TrackInput::BeatsToDrop | TrackInput::SecondsToDrop => oxide_audio::structure::NO_DROP,
+        _ => 0.0,
+    }
+}
+
 /// The inputs of this frame, read by every patch.
 struct Host<'w> {
     world: &'w World,
     patch: &'w str,
     analysis: Option<&'w AudioAnalysis>,
     clock: Option<&'w MusicClock>,
+    structure: Option<&'w MusicStructure>,
     controllers: Option<&'w Controllers>,
     tarsia: Option<&'w TarsiaRuntime>,
     time: f32,
@@ -228,6 +260,7 @@ impl PatchHost for Host<'_> {
             Input::ClockBpm => self.clock.map_or(0.0, |c| c.bpm as f32),
             Input::ClockPhase(division) => self.clock.map_or(0.0, |c| c.phase_of(f64::from(*division)) as f32),
             Input::ClockOnBeat(division) => self.clock.map_or(0.0, |c| f32::from(u8::from(c.crossed(f64::from(*division))))),
+            Input::Track(measure) => self.structure.map_or_else(|| track_default(*measure), |s| track_input(s, *measure)),
             Input::MidiCc { channel, number } => self.controllers.map_or(0.0, |c| c.cc(*channel, *number)),
             Input::MidiNote { channel, note } => self.controllers.map_or(0.0, |c| c.note(*channel, *note)),
             Input::MidiBend { channel } => self.controllers.map_or(0.0, |c| c.bend(*channel)),
@@ -336,12 +369,13 @@ pub fn run_patches(world: &mut World) {
             let world_ref: &World = world;
             let analysis = world_ref.get_resource::<AudioAnalysis>();
             let clock = world_ref.get_resource::<MusicClock>();
+            let structure = world_ref.get_resource::<MusicStructure>();
             let controllers = world_ref.get_resource::<Controllers>();
             let tarsia = world_ref.get_resource::<TarsiaRuntime>();
             let enabled: Vec<String> = patches.running.keys().filter(|n| patches.runs(n)).cloned().collect();
             for name in enabled {
                 let patch = patches.running.get_mut(&name).expect("listed above");
-                let mut host = Host { world: world_ref, patch: &name, analysis, clock, controllers, tarsia, time };
+                let mut host = Host { world: world_ref, patch: &name, analysis, clock, structure, controllers, tarsia, time };
                 patch.program.evaluate(&mut patch.state, dt, &mut host);
             }
         }
