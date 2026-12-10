@@ -465,9 +465,9 @@ pub struct HeightFogSettings {
     pub local_lights_intensity: f32,
     /// Quanto la luce prosegue in avanti (0 uniforme, verso 1 alone attorno al sole).
     pub anisotropy: f32,
-    /// Fin dove arriva la nebbia, in metri dalla camera.
-    pub distance: f32,
-    /// Campioni lungo ogni raggio: più sono, meno rumore e più costo.
+    /// Samples along each ray near the camera, up to where the sun shadows
+    /// end (past them the fog goes on analytically to the surface): more
+    /// means less noise and more cost.
     pub steps: u32,
 }
 
@@ -484,7 +484,6 @@ impl Default for HeightFogSettings {
             sun_intensity: 1.0,
             local_lights_intensity: 1.0,
             anisotropy: 0.2,
-            distance: 800.0,
             steps: 32,
         }
     }
