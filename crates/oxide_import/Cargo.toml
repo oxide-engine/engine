@@ -10,6 +10,7 @@ oxide_project = { workspace = true, features = ["index"] }
 oxide_build.workspace = true
 oxide_protocol.workspace = true
 oxide_tarsia.workspace = true
+oxide_beat.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
