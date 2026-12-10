@@ -1,0 +1,22 @@
+// A burst of sparks out of a sphere: the EDM patches fire it when a drop
+// starts (`track.on_drop`) and on the kicks of a drop.
+(
+    capacity: 16384,
+    modules: [
+        SpawnRate(rate: 0.0),
+        Shape(shape: Sphere, radius: 0.4, surface: true),
+        Lifetime(seconds: (0.8, 2.0)),
+        Velocity(speed: (6.0, 14.0), mode: Outward),
+        Gravity(acceleration: (0.0, -4.0, 0.0)),
+        Drag(amount: 0.9),
+        ColorOverLife(
+            start: LinearRgba(red: 1.0, green: 1.0, blue: 0.9, alpha: 1.0),
+            middle: LinearRgba(red: 1.0, green: 0.4, blue: 0.15, alpha: 1.0),
+            end: LinearRgba(red: 0.5, green: 0.1, blue: 0.9, alpha: 0.0),
+            middle_time: 0.4,
+            intensity: 14.0,
+        ),
+        SizeOverLife(start: 0.06, end: 0.01, random: 0.3),
+        Sprite(stretch: 0.1, soft_distance: 0.0),
+    ],
+)

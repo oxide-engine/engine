@@ -23,6 +23,7 @@ oxide-dev run C:\games\demo
 | `first_person` | a level with blocks, steps and a ramp; WASD/Shift/Space and mouse look (`FirstPersonController`, `FirstPersonCamera`) |
 | `third_person` | the animated Mannequin with an orbiting camera (`ThirdPersonController`, `ThirdPersonCamera`), material samples, a campfire, a shader cube with a spatial hum, main and pause menus |
 | `landscape` | a 512 m valley with grass and pines (`oxide_terrain`), walked in first person |
+| `live` | visuals that follow the music (`docs/live.md`): an EDM level whose effects follow the track's build-ups and drops, a second EDM level, a club, a virtual stage with lasers and DMX, a splat garden; a copy of `games/live_demo` |
 
 The same choice everywhere: `oxide new --template <id>`, `oxide-dev new
 --template <id>` (and `oxide-dev templates`), and the control API:
@@ -30,7 +31,8 @@ The same choice everywhere: `oxide new --template <id>`, `oxide-dev new
 one, `project.browser { "template"?, "name"?, "location"? }` fills in the
 Project Browser's form. Without a template, the default one (Blank).
 
-**Every template starts from a level**, `Content/levels/main.scn.ron`, which
+**Every template starts from a level** (`Content/levels/main.scn.ron`; Live
+opens on `levels/night_away.scn.ron`), which
 becomes `[game] start_level` in the project's `.oxideprj`: the world is data,
 edited in the editor, and the Rust code only has gameplay systems. The player
 controllers are components of the engine (`oxide_runtime::gameplay::character`,

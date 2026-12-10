@@ -1,0 +1,792 @@
+(
+  resources: {},
+  entities: {
+    4294966271: (
+      components: {
+        "bevy_ecs::name::Name": "Live Settings",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_live::patches::LevelPatches": (
+          patches: [
+            "Spectrum",
+          ],
+        ),
+      },
+    ),
+    4294966354: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Sparks",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.05, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_live::destinations::LiveGuid": ("000766880000000418ef47670abe8ed8"),
+        "oxide_render::vfx::ParticleEffect": (
+          effect: "effects/sparks.oxfx",
+          playing: true,
+          definition: (
+            capacity: 4096,
+            modules: [
+              SpawnRate((
+                enabled: true,
+                rate: 20.0,
+              )),
+              Lifetime((
+                enabled: true,
+                seconds: (0.6, 1.4),
+              )),
+              Velocity((
+                enabled: true,
+                speed: (3.0, 6.0),
+                mode: Direction,
+                direction: (0.0, 1.0, 0.0),
+                spread: 40.0,
+              )),
+              Gravity((
+                enabled: true,
+                acceleration: (0.0, -9.81, 0.0),
+              )),
+              Drag((
+                enabled: true,
+                amount: 0.4,
+              )),
+              ColorOverLife((
+                enabled: true,
+                start: ((1.0, 0.85, 0.5, 1.0)),
+                middle: ((1.0, 0.45, 0.2, 1.0)),
+                end: ((0.6, 0.2, 0.9, 0.0)),
+                middle_time: 0.5,
+                intensity: 10.0,
+              )),
+              SizeOverLife((
+                enabled: true,
+                start: 0.04,
+                end: 0.015,
+                random: 0.2,
+              )),
+              Sprite((
+                enabled: true,
+                texture: "",
+                columns: 1,
+                rows: 1,
+                fps: 0.0,
+                stretch: 0.06,
+                blend: Additive,
+                soft_distance: 0.0,
+              )),
+            ],
+          ),
+        ),
+      },
+    ),
+    4294966355: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Wash",
+        "bevy_light::spot_light::SpotLight": (
+          color: Srgba((
+            red: 0.3,
+            green: 0.5,
+            blue: 1.0,
+            alpha: 1.0,
+          )),
+          intensity: 400000.0,
+          range: 40.0,
+          radius: 0.0,
+          shadow_maps_enabled: true,
+          contact_shadows_enabled: false,
+          affects_lightmapped_mesh_diffuse: true,
+          shadow_depth_bias: 0.02,
+          shadow_normal_bias: 1.8,
+          shadow_map_near_z: 0.1,
+          outer_angle: 0.6,
+          inner_angle: 0.35,
+        ),
+        "bevy_transform::components::transform::Transform": (
+          translation: (-6.0, 8.0, 6.0),
+          rotation: (-0.3123552, -0.36014855, -0.12938175, 0.86947554),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_live::destinations::LiveGuid": ("000766880000000318ef47670abc0be0"),
+      },
+    ),
+    4294966356: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Kick Light",
+        "bevy_light::point_light::PointLight": (
+          color: Srgba((
+            red: 1.0,
+            green: 0.55,
+            blue: 0.25,
+            alpha: 1.0,
+          )),
+          intensity: 200000.0,
+          range: 25.0,
+          radius: 0.0,
+          shadow_maps_enabled: true,
+          contact_shadows_enabled: false,
+          affects_lightmapped_mesh_diffuse: true,
+          shadow_depth_bias: 0.08,
+          shadow_normal_bias: 0.6,
+          shadow_map_near_z: 0.1,
+        ),
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 5.0, 1.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_live::destinations::LiveGuid": ("000766880000000218ef47670abb7fa4"),
+      },
+    ),
+    4294966357: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Band 15",
+        "bevy_transform::components::transform::Transform": (
+          translation: (5.625, 0.5, -6.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_live::destinations::LiveGuid": ("000766880000001518ef47670ac06b68"),
+        "oxide_runtime::primitives::BaseColor": (Hsla((
+          hue: 331.25,
+          saturation: 0.8,
+          lightness: 0.5,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (0.5, 1.0, 0.5),
+        ),
+      },
+    ),
+    4294966358: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Band 14",
+        "bevy_transform::components::transform::Transform": (
+          translation: (4.875, 0.5, -6.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_live::destinations::LiveGuid": ("000766880000001418ef47670ac063fc"),
+        "oxide_runtime::primitives::BaseColor": (Hsla((
+          hue: 322.5,
+          saturation: 0.8,
+          lightness: 0.5,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (0.5, 1.0, 0.5),
+        ),
+      },
+    ),
+    4294966359: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Band 13",
+        "bevy_transform::components::transform::Transform": (
+          translation: (4.125, 0.5, -6.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_live::destinations::LiveGuid": ("000766880000001318ef47670ac05dbc"),
+        "oxide_runtime::primitives::BaseColor": (Hsla((
+          hue: 313.75,
+          saturation: 0.8,
+          lightness: 0.5,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (0.5, 1.0, 0.5),
+        ),
+      },
+    ),
+    4294966360: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Band 12",
+        "bevy_transform::components::transform::Transform": (
+          translation: (3.375, 0.5, -6.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_live::destinations::LiveGuid": ("000766880000001218ef47670ac0577c"),
+        "oxide_runtime::primitives::BaseColor": (Hsla((
+          hue: 305.0,
+          saturation: 0.8,
+          lightness: 0.5,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (0.5, 1.0, 0.5),
+        ),
+      },
+    ),
+    4294966361: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Band 11",
+        "bevy_transform::components::transform::Transform": (
+          translation: (2.625, 0.5, -6.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_live::destinations::LiveGuid": ("000766880000001118ef47670ac05074"),
+        "oxide_runtime::primitives::BaseColor": (Hsla((
+          hue: 296.25,
+          saturation: 0.8,
+          lightness: 0.5,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (0.5, 1.0, 0.5),
+        ),
+      },
+    ),
+    4294966362: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Band 10",
+        "bevy_transform::components::transform::Transform": (
+          translation: (1.875, 0.5, -6.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_live::destinations::LiveGuid": ("000766880000001018ef47670ac049d0"),
+        "oxide_runtime::primitives::BaseColor": (Hsla((
+          hue: 287.5,
+          saturation: 0.8,
+          lightness: 0.5,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (0.5, 1.0, 0.5),
+        ),
+      },
+    ),
+    8589933729: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Band 7",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-0.375, 0.5, -6.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_live::destinations::LiveGuid": ("000766880000000d18ef47670ac02c84"),
+        "oxide_runtime::primitives::BaseColor": (Hsla((
+          hue: 261.25,
+          saturation: 0.8,
+          lightness: 0.5,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (0.5, 1.0, 0.5),
+        ),
+      },
+    ),
+    8589933730: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Band 6",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-1.125, 0.5, -6.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_live::destinations::LiveGuid": ("000766880000000c18ef47670ac022c0"),
+        "oxide_runtime::primitives::BaseColor": (Hsla((
+          hue: 252.5,
+          saturation: 0.8,
+          lightness: 0.5,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (0.5, 1.0, 0.5),
+        ),
+      },
+    ),
+    8589933731: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Band 5",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-1.875, 0.5, -6.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_live::destinations::LiveGuid": ("000766880000000b18ef47670ac01b54"),
+        "oxide_runtime::primitives::BaseColor": (Hsla((
+          hue: 243.75,
+          saturation: 0.8,
+          lightness: 0.5,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (0.5, 1.0, 0.5),
+        ),
+      },
+    ),
+    8589933732: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Band 4",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-2.625, 0.5, -6.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_live::destinations::LiveGuid": ("000766880000000a18ef47670ac01384"),
+        "oxide_runtime::primitives::BaseColor": (Hsla((
+          hue: 235.0,
+          saturation: 0.8,
+          lightness: 0.5,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (0.5, 1.0, 0.5),
+        ),
+      },
+    ),
+    8589933733: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Band 3",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-3.375, 0.5, -6.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_live::destinations::LiveGuid": ("000766880000000918ef47670abffda4"),
+        "oxide_runtime::primitives::BaseColor": (Hsla((
+          hue: 226.25,
+          saturation: 0.8,
+          lightness: 0.5,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (0.5, 1.0, 0.5),
+        ),
+      },
+    ),
+    8589933734: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Band 2",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-4.125, 0.5, -6.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_live::destinations::LiveGuid": ("000766880000000818ef47670abff50c"),
+        "oxide_runtime::primitives::BaseColor": (Hsla((
+          hue: 217.5,
+          saturation: 0.8,
+          lightness: 0.5,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (0.5, 1.0, 0.5),
+        ),
+      },
+    ),
+    8589933735: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Band 1",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-4.875, 0.5, -6.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_live::destinations::LiveGuid": ("000766880000000718ef47670abfec74"),
+        "oxide_runtime::primitives::BaseColor": (Hsla((
+          hue: 208.75,
+          saturation: 0.8,
+          lightness: 0.5,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (0.5, 1.0, 0.5),
+        ),
+      },
+    ),
+    8589933736: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Band 0",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-5.625, 0.5, -6.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_live::destinations::LiveGuid": ("000766880000000618ef47670abfe24c"),
+        "oxide_runtime::primitives::BaseColor": (Hsla((
+          hue: 200.0,
+          saturation: 0.8,
+          lightness: 0.5,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (0.5, 1.0, 0.5),
+        ),
+      },
+    ),
+    8589933737: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Core",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 3.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_live::destinations::LiveGuid": ("000766880000000118ef47670ab63940"),
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.05,
+          green: 0.05,
+          blue: 0.05,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Sphere(
+          radius: 1.0,
+        ),
+      },
+    ),
+    8589933738: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Floor",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.08,
+          green: 0.08,
+          blue: 0.09,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Plane(
+          size: (40.0, 40.0),
+        ),
+      },
+    ),
+    8589933739: (
+      components: {
+        "bevy_camera::components::Camera3d": (
+          depth_load_op: Clear(0.0),
+          depth_texture_usages: (20),
+        ),
+        "bevy_camera::projection::Projection": Perspective((
+          fov: 0.7853982,
+          aspect_ratio: 2.164495,
+          near: 0.1,
+          far: 1000.0,
+          near_clip_plane: (0.0, 0.0, -1.0, -0.1),
+        )),
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Camera",
+        "bevy_render::view::Msaa": Off,
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 3.2, 11.0),
+          rotation: (-0.07215803, -0.0, -0.0, 0.9973933),
+          scale: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+    8589933740: (
+      components: {
+        "bevy_ecs::name::Name": "Render Settings",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_render::settings::RenderSettings": (
+          tonemapping: TonyMcMapface,
+          exposure: (
+            mode: Manual,
+            ev100: 9.7,
+            auto_min_ev: -8.0,
+            auto_max_ev: 8.0,
+            auto_speed_brighten: 3.0,
+            auto_speed_darken: 1.0,
+          ),
+          bloom: (
+            enabled: true,
+            intensity: 0.25,
+            low_frequency_boost: 0.7,
+            threshold: 0.0,
+            threshold_softness: 0.0,
+            mode: EnergyConserving,
+          ),
+          ambient_occlusion: (
+            enabled: false,
+            quality: High,
+            radius: 0.7285,
+            thickness: 0.25,
+          ),
+          anti_aliasing: Smaa,
+          color_grading: (
+            exposure: 0.0,
+            temperature: 0.0,
+            tint: 0.0,
+            hue: 0.0,
+            post_saturation: 1.0,
+            shadows: (
+              saturation: 1.0,
+              contrast: 1.0,
+              gamma: 1.0,
+              gain: 1.0,
+              lift: 0.0,
+            ),
+            midtones: (
+              saturation: 1.0,
+              contrast: 1.0,
+              gamma: 1.0,
+              gain: 1.0,
+              lift: 0.0,
+            ),
+            highlights: (
+              saturation: 1.0,
+              contrast: 1.0,
+              gamma: 1.0,
+              gain: 1.0,
+              lift: 0.0,
+            ),
+          ),
+          sky: (
+            mode: r#None,
+            ground_albedo: LinearRgba((
+              red: 0.3,
+              green: 0.3,
+              blue: 0.3,
+              alpha: 1.0,
+            )),
+            sun_disk_degrees: 0.53,
+            sun_disk_intensity: 1.0,
+            environment_lighting: true,
+            environment_intensity: 1.0,
+          ),
+          fog: (
+            enabled: false,
+            color: Srgba((
+              red: 0.6,
+              green: 0.65,
+              blue: 0.72,
+              alpha: 1.0,
+            )),
+            sun_color: Srgba((
+              red: 1.0,
+              green: 0.92,
+              blue: 0.75,
+              alpha: 1.0,
+            )),
+            sun_exponent: 8.0,
+            falloff: Exponential,
+            start: 10.0,
+            end: 200.0,
+            density: 0.02,
+            visibility: 300.0,
+          ),
+          volumetric_fog: (
+            enabled: false,
+            ambient_color: LinearRgba((
+              red: 1.0,
+              green: 1.0,
+              blue: 1.0,
+              alpha: 1.0,
+            )),
+            ambient_intensity: 0.1,
+            step_count: 64,
+            jitter: 0.0,
+          ),
+          height_fog: (
+            enabled: true,
+            density: 0.03,
+            base_height: 0.0,
+            falloff: 0.25,
+            color: Srgba((
+              red: 0.6,
+              green: 0.65,
+              blue: 0.8,
+              alpha: 1.0,
+            )),
+            ambient_color: Srgba((
+              red: 0.55,
+              green: 0.65,
+              blue: 0.8,
+              alpha: 1.0,
+            )),
+            ambient_intensity: 0.0,
+            sun_intensity: 1.0,
+            local_lights_intensity: 1.0,
+            anisotropy: 0.2,
+            steps: 32,
+          ),
+          clouds: (
+            enabled: false,
+            coverage: 0.35,
+            density: 0.03,
+            bottom_altitude: 1500.0,
+            thickness: 2000.0,
+            color: LinearRgba((
+              red: 1.0,
+              green: 1.0,
+              blue: 1.0,
+              alpha: 1.0,
+            )),
+            sun_intensity: 1.0,
+            multiple_scattering: 0.6,
+            shadow_strength: 1.0,
+            ambient_color: Srgba((
+              red: 0.62,
+              green: 0.74,
+              blue: 0.95,
+              alpha: 1.0,
+            )),
+            ambient_intensity: 0.12,
+            wind_direction: (1.0, 0.0),
+            wind_speed: 10.0,
+            shape_size: 8000.0,
+            detail_size: 600.0,
+            detail_strength: 0.35,
+            distance: 40000.0,
+            steps: 64,
+          ),
+          global_illumination: (
+            mode: Game,
+            quality: High,
+          ),
+          depth_of_field: (
+            enabled: false,
+            style: Gaussian,
+            focal_distance: 10.0,
+            aperture_f_stops: 2.8,
+            sensor_height_mm: 18.66,
+            max_blur: 64.0,
+            max_depth: 1000.0,
+          ),
+          motion_blur: (
+            enabled: false,
+            shutter_angle: 0.5,
+            samples: 2,
+          ),
+          chromatic_aberration: (
+            enabled: false,
+            intensity: 0.01,
+            max_samples: 8,
+          ),
+          vignette: (
+            enabled: false,
+            intensity: 0.5,
+            radius: 0.75,
+            smoothness: 5.0,
+            roundness: 1.0,
+            center: (0.5, 0.5),
+            edge_compensation: 1.0,
+            color: LinearRgba((
+              red: 0.0,
+              green: 0.0,
+              blue: 0.0,
+              alpha: 1.0,
+            )),
+          ),
+          lens_distortion: (
+            enabled: false,
+            intensity: 0.2,
+            scale: 1.1,
+            multiplier: (1.0, 1.0),
+            center: (0.5, 0.5),
+            edge_curvature: 0.0,
+          ),
+          film_grain: (
+            enabled: false,
+            intensity: 0.3,
+            size: 1.5,
+            highlights: 0.3,
+          ),
+          lens_flare: (
+            enabled: false,
+            intensity: 1.0,
+            glare: 1.0,
+            glare_size: 0.35,
+            ghosts: 0.6,
+            ghost_count: 6,
+            halo: 0.3,
+            tint: Srgba((
+              red: 1.0,
+              green: 0.85,
+              blue: 0.7,
+              alpha: 1.0,
+            )),
+          ),
+          screen_space_reflections: (
+            enabled: false,
+            thickness: 0.25,
+            steps: 16,
+            refine_steps: 5,
+            max_roughness: 0.4,
+            fade_roughness: 0.6,
+          ),
+          contact_shadows: (
+            enabled: false,
+            length: 0.3,
+            thickness: 0.1,
+            steps: 16,
+          ),
+        ),
+      },
+    ),
+    8589933755: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Band 8",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.375, 0.5, -6.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_live::destinations::LiveGuid": ("000766880000000e18ef47670ac03db4"),
+        "oxide_runtime::primitives::BaseColor": (Hsla((
+          hue: 270.0,
+          saturation: 0.8,
+          lightness: 0.5,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (0.5, 1.0, 0.5),
+        ),
+      },
+    ),
+    8589933756: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Band 9",
+        "bevy_transform::components::transform::Transform": (
+          translation: (1.125, 0.5, -6.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_live::destinations::LiveGuid": ("000766880000000f18ef47670ac043f4"),
+        "oxide_runtime::primitives::BaseColor": (Hsla((
+          hue: 278.75,
+          saturation: 0.8,
+          lightness: 0.5,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (0.5, 1.0, 0.5),
+        ),
+      },
+    ),
+  },
+)

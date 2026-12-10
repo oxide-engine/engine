@@ -5,6 +5,10 @@
 A small club that follows the music: the first demo of the Live module of
 OxideEngine (`docs/live.md`).
 
+The Live project template (`templates/live`) is a copy of this game, opening
+on the EDM level `night_away`: when you change the content or `src/main.rs`
+here, copy the change there too.
+
 - `src/main.rs` builds the stage as plain data (spheres, a spectrum of
   bars, a point light and a spot light, sparks, height fog) and starts the
   music on the game's music player.
