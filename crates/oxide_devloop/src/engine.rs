@@ -45,7 +45,7 @@ pub fn update_project(project: &mut Project, engine: &Path) -> Result<()> {
     };
     std::fs::write(&manifest, text).with_context(|| format!("writing {}", manifest.display()))?;
     // Come alla creazione: le stesse versioni delle dipendenze dell'engine.
-    for (from, to) in [("Cargo.lock", "Cargo.lock"), ("templates/game/rust-toolchain.toml", "rust-toolchain.toml")] {
+    for (from, to) in [("Cargo.lock", "Cargo.lock"), ("rust-toolchain.toml", "rust-toolchain.toml")] {
         let from = engine.join(from);
         if from.is_file() {
             std::fs::copy(&from, game_dir.join(to)).with_context(|| format!("copying {}", from.display()))?;

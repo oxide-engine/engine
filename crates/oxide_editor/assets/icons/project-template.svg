@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>project-template</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M14 11 C14 8.239 16.239 6 19 6 L55 6 C57.761 6 60 8.239 60 11 L60 39 C60 41.761 57.761 44 55 44 L54 44 L54 20 C54 15.582 50.418 12 46 12 L14 12 Z M4 22 C4 19.239 6.239 17 9 17 L45 17 C47.761 17 50 19.239 50 22 L50 53 C50 55.761 47.761 58 45 58 L9 58 C6.239 58 4 55.761 4 53 Z M37 24 C34.239 24 32 26.239 32 29 C32 31.761 34.239 34 37 34 C39.761 34 42 31.761 42 29 C42 26.239 39.761 24 37 24 Z M21 34 L9 52 L45 52 L35 38 L29 44 Z" fill="#ffffff"/>
+  </g>
+</svg>

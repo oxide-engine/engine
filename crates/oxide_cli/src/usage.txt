@@ -1,7 +1,8 @@
 Oxide Engine command line
 
 Projects
-  oxide new <folder> [--name <name>] [--engine <engine folder>] [--no-game]
+  oxide new <folder> [--template <id>] [--name <name>] [--engine <engine folder>] [--no-game]
+  oxide templates [--engine <engine folder>] [--json]   the project templates (blank is the default)
   oxide package [--project <folder>] [--game <folder or Cargo.toml>] [--no-zip]
 
 Assets

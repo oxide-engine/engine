@@ -8,6 +8,8 @@
 //!   versione e migrazioni, I/O nel pool di IO;
 //! - [`nav`]: navmesh generata dai collider della fisica, percorsi, agenti;
 //! - [`ai`]: behavior tree e macchine a stati, da codice o da RON;
+//! - [`character`]: first- and third-person player controllers, set up from
+//!   the level (the project templates use them);
 //! - metodi BRP per l'editor ([`register_methods`]).
 //!
 //! `oxide_runtime` lo aggiunge da solo con la feature `gameplay` (attiva di
@@ -16,6 +18,7 @@
 
 pub mod ai;
 mod brp;
+pub mod character;
 pub mod flow;
 pub mod input;
 pub mod nav;
@@ -32,7 +35,7 @@ pub struct OxideGameplayPlugin;
 
 impl Plugin for OxideGameplayPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((input::plugin, flow::plugin, save::plugin, nav::plugin, ai::plugin));
+        app.add_plugins((input::plugin, flow::plugin, save::plugin, nav::plugin, ai::plugin, character::plugin));
     }
 }
 
@@ -61,6 +64,9 @@ pub mod prelude {
     pub use crate::ai::{
         AiAppExt, AiSystems, BbValue, BehaviorTree, BehaviorTreeRunner, BehaviorTrees, Blackboard, BtNode, BtStatus,
         Condition, StateChanged, StateMachine, StateMachineDef, StateMachines, Test,
+    };
+    pub use crate::character::{
+        CharacterControlSystems, FirstPersonCamera, FirstPersonController, ThirdPersonCamera, ThirdPersonController, game_running,
     };
     pub use crate::flow::{
         GameFlow, GameMode, GameState, GameplaySystems, InMatch, MatchEnded, MatchResult, MatchScoped, MatchStarted,

@@ -393,7 +393,7 @@ impl Session {
     /// "Update Project": il progetto passa all'engine di questo editor.
     pub fn update_project(&mut self, cx: &mut Context<Self>) -> Result<()> {
         anyhow::ensure!(matches!(self.state, GameState::Incompatible(_)), "the project already uses this version of OxideEngine");
-        let engine = oxide_devloop::template::engine_root_from_build().context("the OxideEngine folder is unknown")?;
+        let engine = oxide_devloop::template::engine_root().context("the OxideEngine folder is unknown")?;
         ProjectState::global(cx).update(cx, |state, cx| state.update_engine(&engine, cx))?;
         self.log.editor(Level::Info, tr("The project now uses this version of OxideEngine").to_string());
         self.open_level(cx);

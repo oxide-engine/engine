@@ -1,0 +1,19 @@
+// Menu di pausa standard (Oxide): si apre entrando in GameState::Paused.
+(
+    on_back: [Resume],
+    root: (
+        id: "pause",
+        class: ["screen", "dim"],
+        children: [(
+            id: "card",
+            class: ["card"],
+            children: [
+                (id: "title", kind: Text(text: "@pause.title"), class: ["title"]),
+                (id: "resume", kind: Button(text: "@pause.resume"), class: ["menu_button", "primary"], on_click: [Resume], focus: true),
+                (id: "save_load", kind: Button(text: "@pause.save_load"), class: ["menu_button"], on_click: [Open("ui/screens/save_load.oxui")]),
+                (id: "settings", kind: Button(text: "@pause.settings"), class: ["menu_button"], on_click: [Open("ui/screens/settings.oxui")]),
+                (id: "main_menu", kind: Button(text: "@pause.main_menu"), class: ["menu_button"], on_click: [ToMenu]),
+            ],
+        )],
+    ),
+)

@@ -5,26 +5,79 @@ Chi lo sviluppa scrive componenti e sistemi Bevy in Rust; l'orchestratore
 (`oxide_devloop`) lo ricompila e lo riavvia a ogni salvataggio senza perdere lo
 stato della scena.
 
-## Creare un gioco
+## Creating a game: project templates
+
+A new project starts from a **template**: in the editor's Project Browser
+(New Project: pick a card, type a name, Create Project), or from the command
+line:
 
 ```powershell
-.\target\debug\oxide-dev.exe new C:\giochi\demo
+oxide templates
+oxide new C:\games\demo --template first_person
+oxide-dev run C:\games\demo
 ```
 
-```powershell
-.\target\debug\oxide-dev.exe run C:\giochi\demo
+| Template | What the project starts with |
+|---|---|
+| `blank` (default) | an empty level with a camera, a sun and the sky; `main.rs` only adds the engine |
+| `first_person` | a level with blocks, steps and a ramp; WASD/Shift/Space and mouse look (`FirstPersonController`, `FirstPersonCamera`) |
+| `third_person` | the animated Mannequin with an orbiting camera (`ThirdPersonController`, `ThirdPersonCamera`), material samples, a campfire, a shader cube with a spatial hum, main and pause menus |
+| `landscape` | a 512 m valley with grass and pines (`oxide_terrain`), walked in first person |
+
+The same choice everywhere: `oxide new --template <id>`, `oxide-dev new
+--template <id>` (and `oxide-dev templates`), and the control API:
+`project.templates` lists them, `project.new { "name", "template"? }` creates
+one, `project.browser { "template"?, "name"?, "location"? }` fills in the
+Project Browser's form. Without a template, the default one (Blank).
+
+**Every template starts from a level**, `Content/levels/main.scn.ron`, which
+becomes `[game] start_level` in the project's `.oxideprj`: the world is data,
+edited in the editor, and the Rust code only has gameplay systems. The player
+controllers are components of the engine (`oxide_runtime::gameplay::character`,
+in `oxide_gameplay`), so the levels set them up and no template copies their
+code: First Person and Landscape share them, and so will any game.
+
+### How templates work
+
+A template is a folder `templates/<id>/` of the engine with a `template.toml`:
+
+```toml
+id = "first_person"          # the folder name, used by --template
+name = "First Person"        # shown on the card
+description = "Walk, run, jump and look around..."
+order = 10                   # position in lists, lowest first
+default = false              # exactly one template is the default (blank)
+preview = "preview.webp"     # the card's picture (not copied)
+start_level = "levels/main.scn.ron"
 ```
 
-`new` copia `templates/game/` sostituendo i segnaposto `{{name}}`, `{{title}}`,
-`{{oxide_runtime_path}}` (percorso assoluto di `crates/oxide_runtime`) e
-`{{bevy_version}}`, e copia il `Cargo.lock` dell'engine così le versioni delle
-dipendenze coincidono. Il `Cargo.toml` del gioco ha una tabella `[workspace]`
-vuota: è un progetto a sé anche se creato dentro un altro workspace.
+The rest of the folder (`Cargo.toml`, `src/`, `Content/`, `README.md`,
+`.gitignore`, `rust-toolchain.toml`) is copied into the project. In text files
+the placeholders `{{name}}` (crate name), `{{title}}` (project name),
+`{{oxide_runtime_path}}` (absolute path of `crates/oxide_runtime`) and
+`{{bevy_version}}` are replaced; levels use `{{name}}::` in the type paths of
+the game's own components (`{{name}}::rotator::Rotator`). The engine's
+`Cargo.lock` is copied too, so dependency versions match. `target/`, `Saved/`,
+`.oxide/`, `Build/`, `Cargo.lock` and `.oxideprj` files in a template folder
+are never copied, so a template can be tried in place.
 
-Il gioco dipende direttamente anche da `bevy`, alla stessa versione dell'engine:
-i derive (`Component`, `Reflect`) cercano il crate `bevy` tra le dipendenze
-dirette. Un test di `oxide_devloop` verifica che `template::BEVY_VERSION`
-corrisponda a `[workspace.dependencies]`.
+**Adding a template is adding a folder**: nothing is compiled into the
+binaries. Templates are read from disk when a project is created, from the
+engine root found at run time (`oxide_devloop::template::engine_root()`):
+`OXIDE_ENGINE_ROOT`, then `<exe folder>\..\Engine` (an installation), then
+the repository the binaries were built from. Tests in `oxide_devloop` check
+that every template of the repository has a preview, a start level and a game
+that depends on the engine by path, and that exactly one is the default.
+
+The previews are 640×360 WebP pictures of the template's level, taken in the
+editor (`oxide editor editor.screenshot`) and cropped to the viewport.
+
+The game's `Cargo.toml` has an empty `[workspace]` table: it is a project of
+its own even when created inside another workspace. It also depends on `bevy`
+directly, at the engine's version: the derives (`Component`, `Reflect`) look
+for the `bevy` crate among the game's direct dependencies. A test of
+`oxide_devloop` checks that `template::BEVY_VERSION` matches
+`[workspace.dependencies]`.
 
 ### Build condivisa tra i progetti
 
@@ -223,5 +276,5 @@ il PDB del gioco pesa 1,3 GB), backend Cranelift per il crate del gioco.
   `oxide_editor/src/game_process.rs`: al merge conviene che l'editor usi
   `oxide_devloop::process::GameProcess` (che in più copia l'eseguibile, così la
   build non è bloccata dal gioco in esecuzione).
-- La CLI (`oxide_cli` della Fase 2) può esporre `oxide new` e `oxide dev`
-  delegando a `template::instantiate` e a `DevSession`, come fa `oxide-dev`.
+- La CLI (`oxide_cli` della Fase 2) può esporre `oxide dev` delegando a
+  `DevSession`, come fa `oxide-dev` (`oxide new` usa già `template::create_project`).
