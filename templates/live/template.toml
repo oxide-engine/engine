@@ -1,0 +1,9 @@
+# A project template: this folder is copied into each new project (except
+# this file and the preview), with {{name}}, {{title}}, {{oxide_runtime_path}}
+# and {{bevy_version}} replaced in text files. See docs/gameplay.md.
+id = "live"
+name = "Live"
+description = "Visuals that follow the music: an EDM level whose effects follow the track's build-ups and drops, a club, a virtual stage with lasers and DMX, and a splat garden."
+order = 40
+preview = "preview.webp"
+start_level = "levels/night_away.scn.ron"
