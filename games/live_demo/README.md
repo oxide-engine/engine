@@ -21,6 +21,9 @@ OxideEngine (`docs/live.md`).
 - `Content/audio/live_demo_track.wav` is a synthesised test track (120 BPM,
   eight bars that loop), free to redistribute. Regenerate it with
   `cargo run -p oxide_audio --example gen_live_track`.
+- `Content/audio/dance_the_night_away_ii.ogg` and
+  `Content/audio/electro_prologue.ogg` are the music of the EDM levels
+  (CC BY 4.0, see below).
 
 The stage is saved as the start level `Content/levels/club.scn.ron` (what
 `src/main.rs` spawns); `Content/levels/club_2.scn.ron` is a variant for
@@ -151,6 +154,48 @@ oxide editor live.outputs.record output=Left record=false
 oxide editor show.start
 oxide editor show.stop
 ```
+
+## The EDM levels: effects on the structure of the track
+
+Two levels follow the structure of a real track, not only its beats:
+`Content/levels/night_away.scn.ron` plays "Dance the Night Away II" and
+`Content/levels/prologue.scn.ron` plays "Electro Prologue" (both 128 BPM).
+The import analyses every track offline (`oxide_beat`: tempo, beat grid,
+downbeats, energy, sections) into `<track>.oxbeat` next to it, and the
+patches `NightAway` and `Prologue` in `Content/live/edm.ox` read it as
+`track.*` (`docs/live.md`, "Track analysis"):
+
+- **build-up**: the strobe bar flashes 1, 2, 4 then 8 times a beat, embers
+  rise from the floor, the moving heads close on the centre and the camera
+  moves in (`track.drop_ramp(32)`, 0 → 1 over the eight bars before a drop);
+- **drop**: a burst of sparks, a white flash in the fog, lasers, a new
+  colour, the heads sweep fast and the camera jumps back (`track.on_drop()`,
+  `track.is(Drop)`);
+- **intro, breaks, outro**: slow and dim, one colour per section.
+
+Each level starts its own track when it runs (`LevelMusic` on its Live
+Settings entity, in the editor at Play) and runs only its patch. The lasers
+draw once armed (Live panel › Arm Lasers). Window › Track Timeline shows the
+track with its beat grid and sections; drag a section marker to correct it
+(saved in the `manual` block of the `.oxbeat`, kept on reimport), or from a
+terminal:
+
+```powershell
+oxide track show audio/electro_prologue.ogg
+oxide track edit audio/electro_prologue.ogg move_bar=44 to_bar=46
+oxide editor track.analysis path=audio/dance_the_night_away_ii.ogg
+```
+
+Detected sections (bars count from the first downbeat):
+
+| Track | Tempo | First downbeat | Sections |
+|---|---|---|---|
+| Dance the Night Away II | 128.00 BPM | 1.090 s | Intro 0:00, Build-up 0:16.1, Drop 0:31.1, Build-up 0:57.3, Drop 1:01.1, Break 1:31.1, Build-up 1:49.8, Drop 2:04.8, Break 2:34.8, Build-up 2:42.3, Drop 2:49.8, Outro 3:19.8 |
+| Electro Prologue | 128.00 BPM | 0.040 s | Intro 0:00, Build-up 0:22.5, Drop 0:30.0, Break 1:15.0, Build-up 1:22.5, Drop 1:30.0, Outro 2:30.0 |
+
+Music: "Dance the Night Away II" by JMHBM (Beat Mekanik) and "Electro
+Prologue" by tcarisland, both CC BY 4.0: sources and changes in
+`Content/audio/*.LICENSE.md`.
 
 ## The garden: Gaussian splats
 
