@@ -8112,6 +8112,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxide_beat"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "kira",
+ "oxide_protocol",
+]
+
+[[package]]
 name = "oxide_build"
 version = "0.1.0"
 dependencies = [
