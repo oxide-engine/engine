@@ -1,0 +1,144 @@
+(
+  resources: {},
+  entities: {
+    4294966459: (
+      components: {
+        "bevy_camera::components::Camera3d": (
+          depth_load_op: Clear(0.0),
+          depth_texture_usages: (20),
+        ),
+        "bevy_camera::projection::Projection": Perspective((
+          fov: 0.7853982,
+          aspect_ratio: 2.164495,
+          near: 0.1,
+          far: 1000.0,
+          near_clip_plane: (0.0, 0.0, -1.0, -0.1),
+        )),
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Camera",
+        "bevy_render::view::Msaa": Off,
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 30.7, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_gameplay::character::FirstPersonCamera": (
+          sensitivity: 0.002,
+          max_pitch_degrees: 85.0,
+        ),
+      },
+    ),
+    4294966460: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Player",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 30.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_gameplay::character::FirstPersonController": (
+          walk_speed: 5.0,
+          run_speed: 10.0,
+          jump_speed: 6.0,
+          eye_height: 0.7,
+        ),
+        "oxide_physics::character::CharacterController": (
+          max_slope_degrees: 45.0,
+          step_height: 0.3,
+          gravity: 20.0,
+          snap_distance: 0.2,
+          push_mass: 80.0,
+        ),
+        "oxide_physics::character::CharacterInput": (
+          velocity: (0.0, 0.0, 0.0),
+          jump_speed: 0.0,
+        ),
+        "oxide_physics::character::CharacterState": (
+          grounded: false,
+          ground_normal: (0.0, 1.0, 0.0),
+          velocity: (0.0, 0.0, 0.0),
+        ),
+        "oxide_physics::components::Collider": Capsule(
+          radius: 0.4,
+          height: 1.8,
+        ),
+        "oxide_physics::components::RigidBody": Kinematic,
+      },
+    ),
+    4294966461: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Sky",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_render::sky::Sky": (
+          time_of_day: 14.0,
+          day_length_minutes: 0.0,
+          latitude: 28.0,
+          day_of_year: 172.0,
+          north: 0.0,
+          sun_illuminance: 100000.0,
+          weather: PartlyCloudy,
+          weather_transition: 10.0,
+          auto_exposure: true,
+        ),
+      },
+    ),
+    4294966462: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Sun",
+        "bevy_light::cascade::CascadeShadowConfig": (
+          bounds: [
+            10.0,
+            27.144176,
+            73.68063,
+            200.00002,
+          ],
+          overlap_proportion: 0.2,
+          minimum_distance: 0.1,
+        ),
+        "bevy_light::directional_light::DirectionalLight": (
+          color: LinearRgba((
+            red: 1.0,
+            green: 1.0,
+            blue: 1.0,
+            alpha: 1.0,
+          )),
+          illuminance: 100000.0,
+          shadow_maps_enabled: true,
+          contact_shadows_enabled: false,
+          affects_lightmapped_mesh_diffuse: true,
+          shadow_depth_bias: 0.02,
+          shadow_normal_bias: 1.8,
+        ),
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (-0.37630463, -0.5894823, -0.35883826, 0.6181752),
+          scale: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+    4294966463: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Valley",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_terrain::Terrain": (
+          asset: "terrains/valley.oxterrain",
+          collision: true,
+          cast_shadows: true,
+          lod_error: 1.0,
+        ),
+      },
+    ),
+  },
+)
