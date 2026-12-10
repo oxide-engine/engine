@@ -1,0 +1,9 @@
+# A project template: this folder is copied into each new project (except
+# this file and the preview), with {{name}}, {{title}}, {{oxide_runtime_path}}
+# and {{bevy_version}} replaced in text files. See docs/gameplay.md.
+id = "third_person"
+name = "Third Person"
+description = "An animated character with an orbiting camera, among material samples, a campfire, a shader cube with sound, and main and pause menus."
+order = 20
+preview = "preview.webp"
+start_level = "levels/main.scn.ron"

@@ -634,10 +634,17 @@ pub mod methods {
     /// `{ "path"?: <.scn.ron nel Content> | null }`: il livello con cui parte
     /// il gioco fuori dall'editor (`[game] start_level`); senza `path` lo legge.
     pub const PROJECT_START_LEVEL: &str = "project.start_level";
-    /// `{ "name", "location"? }`: crea un progetto dal template (come
-    /// `oxide new`) in `location/name` e lo apre.
+    /// `{ "name", "location"?, "template"?: id, "force"? }`: creates a project
+    /// from a template (like `oxide new`; the default template without
+    /// `template`) in `location/name` and opens it.
     pub const PROJECT_NEW: &str = "project.new";
-    /// Apre il Project Browser.
+    /// `{}`: the project templates, in the Project Browser's order: `{
+    /// "templates": [{ "id", "name", "description", "default", "preview",
+    /// "start_level", "dir" }], "default": id }`.
+    pub const PROJECT_TEMPLATES: &str = "project.templates";
+    /// `{ "template"?: id, "name"?, "location"? }`: opens the Project Browser;
+    /// the optional fields fill in its New Project form (the template card
+    /// selected, the name and the folder) as if typed. Answers with the form.
     pub const PROJECT_BROWSER: &str = "project.browser";
 
     /// `{ "folder"?: "", "recursive"?: bool, "kind"?: "gltf" | "texture" |
@@ -987,8 +994,9 @@ pub mod methods {
         (PROJECT_OPEN, r#"{ "path": <folder or .oxideprj file>, "game"?: <exe>, "force"?: bool }"#),
         (PROJECT_UPDATE, "{}"),
         (PROJECT_START_LEVEL, r#"{ "path"?: <.scn.ron content path> | null }"#),
-        (PROJECT_NEW, r#"{ "name": string, "location"?: <folder>, "force"?: bool }"#),
-        (PROJECT_BROWSER, "{}"),
+        (PROJECT_NEW, r#"{ "name": string, "location"?: <folder>, "template"?: <id from project.templates>, "force"?: bool }"#),
+        (PROJECT_TEMPLATES, "{}"),
+        (PROJECT_BROWSER, r#"{ "template"?: <id>, "name"?: string, "location"?: <folder> }"#),
         (CONTENT_LIST, r#"{ "folder"?: string, "recursive"?: bool, "kind"?: "gltf" | "texture" | "hdr" | "buffer" | "shader" | "effect" | "audio" | "audio_mixer" | "material" | "material_instance" | "material_function" | "splat" }"#),
         (CONTENT_SEARCH, r#"{ "text": string, "kind"?: <kind> }"#),
         (CONTENT_FIND, r#"{ "text": string, "kinds"?: [<kind>], "limit"?: number, "show"?: bool }"#),

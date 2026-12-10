@@ -1,0 +1,10 @@
+# A project template: this folder is copied into each new project (except
+# this file and the preview), with {{name}}, {{title}}, {{oxide_runtime_path}}
+# and {{bevy_version}} replaced in text files. See docs/gameplay.md.
+id = "blank"
+name = "Blank"
+description = "An empty level with a camera, a sun and the sky, and the smallest game code. Start from scratch."
+order = 0
+default = true
+preview = "preview.webp"
+start_level = "levels/main.scn.ron"

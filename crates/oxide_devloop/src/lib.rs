@@ -4,7 +4,7 @@
 //! - [`diagnostics`]: errori e warning strutturati (file, riga, colonna, livello);
 //! - [`session`]: hot-restart (snapshot via BRP → riavvio → ripristino);
 //! - [`watch`]: osservazione dei sorgenti;
-//! - [`template`]: creazione di un nuovo gioco;
+//! - [`template`]: project templates (`templates/<id>/`) and new games;
 //! - [`engine`]: la copia dell'engine usata da un gioco.
 //!
 //! Lo usano il binario `oxide-dev` e, dopo il merge, l'editor e la CLI.
