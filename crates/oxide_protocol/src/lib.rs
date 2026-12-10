@@ -23,6 +23,7 @@ pub mod material;
 pub mod render;
 pub mod terrain;
 pub mod thumbnail;
+pub mod track;
 pub mod ui;
 pub mod vfx;
 pub mod visualization;

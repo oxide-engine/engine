@@ -125,6 +125,11 @@ così com'è. Il loader gira nei thread degli asset di Bevy:
 - quelle più grandi (musica) restano compresse in memoria e si decodificano in
   streaming nel thread di kira mentre suonano.
 
+Every track is also analysed at import (crate `oxide_beat`, about a second
+per track): tempo, beat grid, downbeats, energy and sections go into
+`<track>.oxbeat` next to it, which the clip loader reads with the track.
+See `docs/live.md`, "Track analysis".
+
 ### Multithreading
 
 | lavoro | dove |

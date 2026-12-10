@@ -202,6 +202,10 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
     if let Some(step) = crate::control_assets::dispatch(method, &params, cx) {
         return step;
     }
+    // The analysis of the music tracks (files of the Content).
+    if let Some(step) = crate::control_track::dispatch(method, &params, cx) {
+        return step;
+    }
     // Gli effetti di particelle: i moduli del documento aperto.
     if let Some(result) = crate::control_effect::dispatch(method, &params, cx) {
         return result.map(Step::Done);
@@ -1257,7 +1261,7 @@ fn parse_panel(name: &str) -> Result<PanelKind> {
         .into_iter()
         .find(|kind| kind.name() == normalized || kind.name().trim_start_matches("oxide.") == normalized)
         .with_context(|| {
-            format!("unknown panel {name:?}: viewport, outliner, details, output_log, content_browser, import_settings, render_settings, lights, audio_mixer, particles, profiler, animation, landscape, console_variables, reference_viewer, live, outputs, find_in_project")
+            format!("unknown panel {name:?}: viewport, outliner, details, output_log, content_browser, import_settings, render_settings, lights, audio_mixer, particles, profiler, animation, landscape, console_variables, reference_viewer, live, outputs, find_in_project, track_timeline")
         })
 }
 
