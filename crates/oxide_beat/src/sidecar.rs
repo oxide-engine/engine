@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
-use oxide_protocol::track::{ANALYSIS_VERSION, TrackAnalysis, analysis_path};
+use oxide_protocol::track::{ANALYSIS_VERSION, TrackAnalysis, TrackEdit, analysis_path};
 
 use crate::decode::{Audio, decode};
 
@@ -71,6 +71,15 @@ pub fn refresh(track: &Path, force: bool) -> anyhow::Result<Refresh> {
     }
     write(&sidecar, &analysis)?;
     Ok(Refresh { analysis, analysed: true, sidecar })
+}
+
+/// Applies a correction by hand to the sidecar of `track` (analysing the
+/// track first if it has none) and writes it.
+pub fn edit(track: &Path, edit: &TrackEdit) -> anyhow::Result<TrackAnalysis> {
+    let mut analysis = refresh(track, false)?.analysis;
+    analysis.apply_edit(edit).map_err(|e| anyhow::anyhow!(e))?;
+    write(&sidecar_of(track), &analysis)?;
+    Ok(analysis)
 }
 
 /// A waveform for a timeline: per column the peak and the share of the low
