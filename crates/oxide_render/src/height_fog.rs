@@ -1,27 +1,32 @@
-//! Nebbia d'altezza volumetrica, come l'Exponential Height Fog di Unreal con
-//! la Volumetric Fog accesa.
+//! Volumetric height fog, like Unreal's Exponential Height Fog with Volumetric
+//! Fog on.
 //!
-//! La densità cala con la quota: `density * exp(-falloff * (y - base_height))`
-//! (sotto la base cresce, fino a [`MAX_GROWTH`] volte). Un pass a schermo
-//! intero, dopo la luce e prima del post-processing, segue il raggio di ogni
-//! pixel fino alla superficie (o fino a `distance` sul cielo):
-//! - lo spessore ottico di ogni tratto è l'integrale esatto della densità
-//!   esponenziale, quindi anche i tratti lunghi lontano dalla camera sono giusti;
-//! - in ogni tratto il sole entra con la sua ombra (le cascate della shadow
-//!   map), la fase di Henyey-Greenstein e l'attenuazione della nebbia fra il
-//!   punto e il sole, anche questa analitica;
-//! - le luci puntiformi e spot del cluster del punto, con le loro ombre
-//!   (`local_lights_intensity`, 0 le spegne);
-//! - la luce ambiente è uniforme (un cielo di illuminamento `ambient_intensity`).
+//! The density falls with height: `density * exp(-falloff * (y - base_height))`
+//! (below the base it grows, up to [`MAX_GROWTH`] times). A fullscreen pass,
+//! after lighting and before post-processing, follows each pixel's ray all the
+//! way to the surface, or out of the fog on the sky, so distant terrain and
+//! the horizon fade with no edge:
+//! - the optical depth of every segment is the exact integral of the
+//!   exponential density (closed form), so even the kilometre-long segments
+//!   far from the camera are right;
+//! - in each segment the sun comes in with its shadow (the shadow map
+//!   cascades), the Henyey-Greenstein phase and the fog attenuation between
+//!   the point and the sun, analytic too;
+//! - the clustered point and spot lights, with their shadows
+//!   (`local_lights_intensity`, 0 turns them off);
+//! - the ambient light is uniform (a sky of illuminance `ambient_intensity`).
 //!
-//! Tre quarti dei tratti stanno nei primi 64 m, più fitti vicino alla camera; il punto di partenza ha un
-//! rumore per pixel che cambia a ogni frame, che il TAA leviga (con SMAA resta una grana fine). I
-//! raggi di luce fra i tronchi escono dalle ombre del sole.
+//! The ray is marched in `steps` segments up to the end of the sun's shadow
+//! cascades: three quarters within the first 64 m, denser near the camera,
+//! with a per-pixel start noise that changes every frame (TAA smooths it, SMAA
+//! leaves a fine grain). The light shafts between trunks come from the sun
+//! shadows. Past the cascades a few segments growing geometrically carry the
+//! fog analytically to the end of the ray.
 //!
-//! Le impostazioni stanno in `RenderSettings::height_fog`: l'estrazione le
-//! risolve per camera (proprie o globali) senza componenti nel mondo del gioco.
-//! La camera prende la `VolumetricFog` di Bevy (vedi `settings`), che rende
-//! leggibile la profondità.
+//! The settings live in `RenderSettings::height_fog`: the extraction resolves
+//! them per camera (own or global) with no components in the game world. The
+//! camera gets Bevy's `VolumetricFog` (see `settings`), which makes the depth
+//! readable.
 
 use bevy::asset::{embedded_asset, load_embedded_asset};
 use bevy::core_pipeline::FullscreenShader;
@@ -33,6 +38,7 @@ use bevy::render::render_resource::binding_types::{sampler, texture_2d, texture_
 use bevy::render::renderer::RenderDevice;
 use bevy::render::texture::FallbackImage;
 use bevy::render::render_resource::*;
+use bevy::render::diagnostic::RecordDiagnostics;
 use bevy::render::renderer::{RenderContext, ViewQuery};
 use bevy::render::sync_world::RenderEntity;
 use bevy::render::view::{ExtractedView, Msaa, ViewDepthStencilTexture, ViewTarget};
@@ -71,9 +77,9 @@ pub(crate) struct GpuHeightFog {
     color: [f32; 4],
     /// Luce ambiente: colore per illuminamento in lux, w libero.
     ambient: [f32; 4],
-    /// density, base_height, falloff, distance.
+    /// density, base_height, falloff, one free.
     shape: [f32; 4],
-    /// anisotropia, intensità del sole, tratti, crescita massima sotto la base.
+    /// Anisotropy, sun intensity, march steps, max growth below the base.
     lighting: [f32; 4],
     /// Point and spot light intensity; cloud shadow strength (0 = none) and
     /// the side of the cloud shadow map in metres, filled per view; one free.
@@ -88,7 +94,7 @@ impl GpuHeightFog {
         Self {
             color: [color.red, color.green, color.blue, 0.0],
             ambient: [ambient.red * lux, ambient.green * lux, ambient.blue * lux, 0.0],
-            shape: [s.density.max(0.0), s.base_height, s.falloff.max(1e-4), s.distance.max(1.0)],
+            shape: [s.density.max(0.0), s.base_height, s.falloff.max(1e-4), 0.0],
             lighting: [s.anisotropy.clamp(-0.95, 0.95), s.sun_intensity.max(0.0), s.steps.clamp(4, 128) as f32, MAX_GROWTH],
             local: [s.local_lights_intensity.max(0.0), 0.0, 0.0, 0.0],
         }
@@ -254,6 +260,8 @@ pub(crate) fn height_fog(
         &pipeline_cache.get_bind_group_layout(&shader.layouts[usize::from(multisampled)]),
         &BindGroupEntries::sequential((params.as_entire_binding(), depth_view, shadow_map, &shader.cloud_sampler)),
     );
+    let diagnostics = ctx.diagnostic_recorder();
+    let diagnostics = diagnostics.as_deref();
     let mut pass = ctx.command_encoder().begin_render_pass(&RenderPassDescriptor {
         label: Some("height_fog"),
         color_attachments: &[Some(RenderPassColorAttachment {
@@ -267,10 +275,12 @@ pub(crate) fn height_fog(
         occlusion_query_set: None,
         multiview_mask: None,
     });
+    let span = diagnostics.pass_span(&mut pass, "height_fog");
     pass.set_pipeline(pipeline);
     pass.set_bind_group(0, &view_bind_group.main, &view_bind_group.main_offsets);
     pass.set_bind_group(1, &bind_group, &[]);
     pass.draw(0..3, 0..1);
+    span.end(&mut pass);
 }
 
 #[cfg(test)]
@@ -279,12 +289,11 @@ mod tests {
 
     #[test]
     fn i_valori_dello_shader_restano_nei_limiti() {
-        let settings = HeightFogSettings { falloff: 0.0, steps: 1000, anisotropy: 2.0, distance: 0.0, ..default() };
+        let settings = HeightFogSettings { falloff: 0.0, steps: 1000, anisotropy: 2.0, ..default() };
         let gpu = GpuHeightFog::from_settings(&settings);
         assert!(gpu.shape[2] > 0.0, "il falloff non può essere zero: lo shader divide");
         assert_eq!(gpu.lighting[2], 128.0);
         assert!(gpu.lighting[0] < 1.0);
-        assert!(gpu.shape[3] >= 1.0);
         assert_eq!(std::mem::size_of::<GpuHeightFog>(), 80);
     }
 
