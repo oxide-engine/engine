@@ -42,7 +42,7 @@ mod fft;
 use oxide_protocol::track::{BeatGrid, Detected};
 
 pub use decode::{Audio, decode};
-pub use sidecar::{Refresh, refresh, waveform};
+pub use sidecar::{Refresh, edit, refresh, waveform};
 
 /// Analyses a decoded track.
 pub fn analyze(audio: &Audio) -> Detected {

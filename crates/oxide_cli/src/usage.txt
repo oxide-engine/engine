@@ -13,6 +13,14 @@ Assets
   oxide facet   <glTF in Content> [--project <folder>]
   oxide pack    [--project <folder>] [--out <file.oxpak>]
 
+Music tracks
+  oxide track analyze <track> [--project <folder>]   analyses again (keeps corrections), writes <track>.oxbeat
+  oxide track show    <track> [--project <folder>] [--json]   tempo, grid, sections with times
+  oxide track edit    <track> <key=value ...> [--project <folder>]
+      corrections by hand, e.g. bpm=128 · first_beat=0.15 · downbeat=2 · move_bar=30 to_bar=32
+      · bar=48 kind=break · remove_bar=58 · reset=true
+  (<track> is a path in Content, e.g. audio/song.ogg, or a file)
+
 Materials
   oxide material new <file.oxmat|.oxmatfn|.oxmatinst> [--parent <material>]
   oxide material check <file> [--project <folder>] [--json]
