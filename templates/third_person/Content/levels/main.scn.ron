@@ -1,0 +1,821 @@
+(
+  resources: {},
+  entities: {
+    4294966437: (
+      components: {
+        "bevy_camera::components::Camera3d": (
+          depth_load_op: Clear(0.0),
+          depth_texture_usages: (20),
+        ),
+        "bevy_camera::projection::Projection": Perspective((
+          fov: 0.7853982,
+          aspect_ratio: 2.164495,
+          near: 0.1,
+          far: 1000.0,
+          near_clip_plane: (0.0, 0.0, -1.0, -0.1),
+        )),
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Camera",
+        "bevy_render::view::Msaa": Off,
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 2.5, 10.0),
+          rotation: (-0.12218326, -0.0, -0.0, 0.9925075),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_gameplay::character::ThirdPersonCamera": (
+          distance: 4.0,
+          min_distance: 1.5,
+          max_distance: 10.0,
+          target_height: 0.6,
+          yaw_degrees: 0.0,
+          pitch_degrees: -15.0,
+          min_pitch_degrees: -70.0,
+          max_pitch_degrees: 40.0,
+          sensitivity: 0.002,
+          zoom_step: 0.1,
+        ),
+      },
+    ),
+    4294966438: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966439),
+        "bevy_ecs::name::Name": "Player Model",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, -0.9, 0.0),
+          rotation: (0.0, 1.0, 0.0, -4.371139e-8),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "characters/mannequin/Mannequin.glb",
+        ),
+        "oxide_runtime::instances::ImportedScene": (
+          path: "",
+        ),
+      },
+    ),
+    4294966439: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::Children": ([
+          4294966438,
+        ]),
+        "bevy_ecs::name::Name": "Player",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.9, 6.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_animation::animator::Animator": (
+          graph: "characters/mannequin/mannequin.oxanim",
+          params: [],
+          speed: 1.0,
+          paused: false,
+          root_motion: Apply,
+        ),
+        "oxide_gameplay::character::ThirdPersonController": (
+          walk_speed: 2.0,
+          run_speed: 5.5,
+          jump_speed: 6.0,
+          turn_rate: 12.0,
+        ),
+        "oxide_physics::character::CharacterController": (
+          max_slope_degrees: 45.0,
+          step_height: 0.3,
+          gravity: 20.0,
+          snap_distance: 0.2,
+          push_mass: 80.0,
+        ),
+        "oxide_physics::character::CharacterInput": (
+          velocity: (0.0, 0.0, 0.0),
+          jump_speed: 0.0,
+        ),
+        "oxide_physics::character::CharacterState": (
+          grounded: false,
+          ground_normal: (0.0, 1.0, 0.0),
+          velocity: (0.0, 0.0, 0.0),
+        ),
+        "oxide_physics::components::Collider": Capsule(
+          radius: 0.35,
+          height: 1.8,
+        ),
+        "oxide_physics::components::RigidBody": Kinematic,
+      },
+    ),
+    4294966440: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966441),
+        "bevy_ecs::name::Name": "Mannequin Model",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "characters/mannequin/Mannequin.glb",
+        ),
+        "oxide_runtime::instances::ImportedScene": (
+          path: "",
+        ),
+      },
+    ),
+    4294966441: (
+      components: {
+        "{{name}}::stroller::Stroller": (
+          center: (2.0, 0.0, -1.0),
+          radius: 2.5,
+          time: 0.0,
+        ),
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::Children": ([
+          4294966440,
+        ]),
+        "bevy_ecs::name::Name": "Mannequin",
+        "bevy_transform::components::transform::Transform": (
+          translation: (4.5, 0.0, -1.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_animation::animator::Animator": (
+          graph: "characters/mannequin/mannequin.oxanim",
+          params: [
+            (
+              name: "speed",
+              value: Float(0.0),
+            ),
+            (
+              name: "wave",
+              value: Bool(true),
+            ),
+          ],
+          speed: 1.0,
+          paused: false,
+          root_motion: Apply,
+        ),
+      },
+    ),
+    4294966442: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Step 3",
+        "bevy_transform::components::transform::Transform": (
+          translation: (7.0, 0.75, -3.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (2.0, 1.5, 2.0),
+        ),
+        "oxide_physics::components::Collider": Cuboid(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "oxide_physics::components::RigidBody": Static,
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.62,
+          green: 0.62,
+          blue: 0.65,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+    4294966443: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Step 2",
+        "bevy_transform::components::transform::Transform": (
+          translation: (7.0, 0.5, -1.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (2.0, 1.0, 2.0),
+        ),
+        "oxide_physics::components::Collider": Cuboid(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "oxide_physics::components::RigidBody": Static,
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.62,
+          green: 0.62,
+          blue: 0.65,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+    4294966444: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Step 1",
+        "bevy_transform::components::transform::Transform": (
+          translation: (7.0, 0.25, 1.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (2.0, 0.5, 2.0),
+        ),
+        "oxide_physics::components::Collider": Cuboid(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "oxide_physics::components::RigidBody": Static,
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.62,
+          green: 0.62,
+          blue: 0.65,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+    4294966445: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Platform",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-7.0, 1.0, -6.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (3.0, 2.0, 3.0),
+        ),
+        "oxide_physics::components::Collider": Cuboid(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "oxide_physics::components::RigidBody": Static,
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.62,
+          green: 0.62,
+          blue: 0.65,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+    4294966446: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Ramp",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-7.0, 1.0, -1.5),
+          rotation: (0.17364818, 0.0, 0.0, 0.9848077),
+          scale: (3.0, 0.3, 6.0),
+        ),
+        "oxide_physics::components::Collider": Cuboid(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "oxide_physics::components::RigidBody": Static,
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.86,
+          green: 0.36,
+          blue: 0.16,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+    4294966447: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966450),
+        "bevy_ecs::name::Name": "Sparks",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.1, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_render::vfx::ParticleEffect": (
+          effect: "effects/sparks.oxfx",
+          playing: true,
+          definition: (
+            capacity: 1024,
+            modules: [
+              SpawnRate((
+                enabled: true,
+                rate: 25.0,
+              )),
+              SpawnBurst((
+                enabled: true,
+                count: 60,
+                interval: 1.5,
+              )),
+              Lifetime((
+                enabled: true,
+                seconds: (0.6, 1.4),
+              )),
+              Velocity((
+                enabled: true,
+                speed: (2.5, 5.0),
+                mode: Direction,
+                direction: (0.0, 1.0, 0.0),
+                spread: 45.0,
+              )),
+              Gravity((
+                enabled: true,
+                acceleration: (0.0, -9.81, 0.0),
+              )),
+              Drag((
+                enabled: true,
+                amount: 0.4,
+              )),
+              ColorOverLife((
+                enabled: true,
+                start: ((1.0, 0.85, 0.5, 1.0)),
+                middle: ((1.0, 0.5, 0.15, 1.0)),
+                end: ((0.8, 0.2, 0.05, 0.0)),
+                middle_time: 0.5,
+                intensity: 12.0,
+              )),
+              SizeOverLife((
+                enabled: true,
+                start: 0.03,
+                end: 0.015,
+                random: 0.3,
+              )),
+              Sprite((
+                enabled: true,
+                texture: "",
+                columns: 1,
+                rows: 1,
+                fps: 0.0,
+                stretch: 0.06,
+                blend: Additive,
+                soft_distance: 0.0,
+              )),
+            ],
+          ),
+        ),
+      },
+    ),
+    4294966448: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966450),
+        "bevy_ecs::name::Name": "Smoke",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.9, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_render::vfx::ParticleEffect": (
+          effect: "effects/smoke.oxfx",
+          playing: true,
+          definition: (
+            capacity: 512,
+            modules: [
+              SpawnRate((
+                enabled: true,
+                rate: 14.0,
+              )),
+              Lifetime((
+                enabled: true,
+                seconds: (3.0, 5.0),
+              )),
+              Shape((
+                enabled: true,
+                shape: Sphere,
+                radius: 0.2,
+                size: (1.0, 1.0, 1.0),
+                axis: (0.0, 1.0, 0.0),
+                surface: false,
+              )),
+              Velocity((
+                enabled: true,
+                speed: (0.2, 0.5),
+                mode: Outward,
+                direction: (0.0, 1.0, 0.0),
+                spread: 0.0,
+              )),
+              Rotation((
+                enabled: true,
+                spin: (-20.0, 20.0),
+                random_start: true,
+              )),
+              Gravity((
+                enabled: true,
+                acceleration: (0.25, 0.6, 0.0),
+              )),
+              Drag((
+                enabled: true,
+                amount: 0.3,
+              )),
+              Turbulence((
+                enabled: true,
+                strength: 0.4,
+                frequency: 0.7,
+                speed: 1.0,
+              )),
+              ColorOverLife((
+                enabled: true,
+                start: ((0.25, 0.24, 0.23, 0.0)),
+                middle: ((0.22, 0.21, 0.2, 0.45)),
+                end: ((0.3, 0.3, 0.3, 0.0)),
+                middle_time: 0.2,
+                intensity: 1.0,
+              )),
+              SizeOverLife((
+                enabled: true,
+                start: 0.4,
+                end: 2.2,
+                random: 0.25,
+              )),
+              Sprite((
+                enabled: true,
+                texture: "",
+                columns: 1,
+                rows: 1,
+                fps: 0.0,
+                stretch: 0.0,
+                blend: Alpha,
+                soft_distance: 0.8,
+              )),
+            ],
+          ),
+        ),
+      },
+    ),
+    4294966449: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966450),
+        "bevy_ecs::hierarchy::Children": ([
+          4294966400,
+        ]),
+        "bevy_ecs::name::Name": "Fire",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.05, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_render::vfx::ParticleEffect": (
+          effect: "effects/fire.oxfx",
+          playing: true,
+          definition: (
+            capacity: 1024,
+            modules: [
+              SpawnRate((
+                enabled: true,
+                rate: 160.0,
+              )),
+              Lifetime((
+                enabled: true,
+                seconds: (0.5, 1.0),
+              )),
+              Shape((
+                enabled: true,
+                shape: Disc,
+                radius: 0.18,
+                size: (1.0, 1.0, 1.0),
+                axis: (0.0, 1.0, 0.0),
+                surface: false,
+              )),
+              Velocity((
+                enabled: true,
+                speed: (0.6, 1.4),
+                mode: Direction,
+                direction: (0.0, 1.0, 0.0),
+                spread: 12.0,
+              )),
+              Rotation((
+                enabled: true,
+                spin: (-90.0, 90.0),
+                random_start: true,
+              )),
+              Gravity((
+                enabled: true,
+                acceleration: (0.0, 1.2, 0.0),
+              )),
+              Drag((
+                enabled: true,
+                amount: 0.8,
+              )),
+              Turbulence((
+                enabled: true,
+                strength: 1.2,
+                frequency: 0.7,
+                speed: 1.0,
+              )),
+              ColorOverLife((
+                enabled: true,
+                start: ((1.0, 0.75, 0.3, 0.9)),
+                middle: ((1.0, 0.35, 0.06, 0.7)),
+                end: ((0.5, 0.08, 0.02, 0.0)),
+                middle_time: 0.35,
+                intensity: 6.0,
+              )),
+              SizeOverLife((
+                enabled: true,
+                start: 0.35,
+                end: 0.08,
+                random: 0.3,
+              )),
+              Sprite((
+                enabled: true,
+                texture: "",
+                columns: 1,
+                rows: 1,
+                fps: 0.0,
+                stretch: 0.0,
+                blend: Additive,
+                soft_distance: 0.25,
+              )),
+              Light((
+                enabled: true,
+                intensity: 30000.0,
+                color: ((1.0, 0.55, 0.2, 1.0)),
+                range: 10.0,
+                flicker: 0.6,
+                shadows: false,
+              )),
+            ],
+          ),
+        ),
+      },
+    ),
+    4294966450: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::Children": ([
+          4294966449,
+          4294966448,
+          4294966447,
+        ]),
+        "bevy_ecs::name::Name": "Campfire",
+        "bevy_transform::components::transform::Transform": (
+          translation: (2.0, 0.0, -1.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+    4294966451: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Leaf",
+        "bevy_transform::components::transform::Transform": (
+          translation: (1.9, 0.7, 1.4),
+          rotation: (0.70710677, 0.0, 0.0, 0.70710677),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_render::material_graph::runtime::GraphMaterial": (
+          material: "materials/foliage.oxmat",
+          parameters: [],
+          textures: [],
+        ),
+        "oxide_runtime::primitives::Shape": Plane(
+          size: (0.9, 1.4),
+        ),
+      },
+    ),
+    4294966452: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Water",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-2.4, 0.02, -1.6),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_render::material_graph::runtime::GraphMaterial": (
+          material: "materials/water.oxmat",
+          parameters: [],
+          textures: [],
+        ),
+        "oxide_runtime::primitives::Shape": Plane(
+          size: (2.2, 2.2),
+        ),
+      },
+    ),
+    4294966453: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Mossy Rock",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.9, 0.45, 2.3),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_physics::components::Collider": Sphere(
+          radius: 0.45,
+        ),
+        "oxide_physics::components::RigidBody": Static,
+        "oxide_render::material_graph::runtime::GraphMaterial": (
+          material: "materials/stone_mossy.oxmatinst",
+          parameters: [],
+          textures: [],
+        ),
+        "oxide_runtime::primitives::Shape": Sphere(
+          radius: 0.45,
+        ),
+      },
+    ),
+    4294966454: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Crystal",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-0.2, 0.45, 2.3),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_physics::components::Collider": Sphere(
+          radius: 0.45,
+        ),
+        "oxide_physics::components::RigidBody": Static,
+        "oxide_render::material_graph::runtime::GraphMaterial": (
+          material: "materials/crystal.oxmat",
+          parameters: [],
+          textures: [],
+        ),
+        "oxide_runtime::primitives::Shape": Sphere(
+          radius: 0.45,
+        ),
+      },
+    ),
+    4294966455: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Blue Lava",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-1.3, 0.45, 1.9),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_physics::components::Collider": Sphere(
+          radius: 0.45,
+        ),
+        "oxide_physics::components::RigidBody": Static,
+        "oxide_render::material_graph::runtime::GraphMaterial": (
+          material: "materials/lava_blue.oxmatinst",
+          parameters: [],
+          textures: [],
+        ),
+        "oxide_runtime::primitives::Shape": Sphere(
+          radius: 0.45,
+        ),
+      },
+    ),
+    4294966456: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Lava",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-2.4, 0.45, 1.2),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_physics::components::Collider": Sphere(
+          radius: 0.45,
+        ),
+        "oxide_physics::components::RigidBody": Static,
+        "oxide_render::material_graph::runtime::GraphMaterial": (
+          material: "materials/lava.oxmat",
+          parameters: [],
+          textures: [],
+        ),
+        "oxide_runtime::primitives::Shape": Sphere(
+          radius: 0.45,
+        ),
+      },
+    ),
+    4294966457: (
+      components: {
+        "{{name}}::rotator::Rotator": (
+          speed: 1.0,
+        ),
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Cube",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.5, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_audio::emitter::AudioEmitter": (
+          clip: "audio/hum.wav",
+          bus: "SFX",
+          volume_db: -12.0,
+          pitch: 1.0,
+          looping: true,
+          autoplay: true,
+          spatial: true,
+          min_distance: 1.0,
+          max_distance: 12.0,
+          falloff: Linear,
+          panning: 0.75,
+          doppler: 1.0,
+        ),
+        "oxide_physics::components::Collider": Cuboid(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "oxide_physics::components::RigidBody": Static,
+        "oxide_render::materials::ShaderMaterial": (
+          shader: "shaders/pulse.wesl",
+          base_color: Srgba((
+            red: 0.9,
+            green: 0.45,
+            blue: 0.2,
+            alpha: 1.0,
+          )),
+          base_color_texture: "",
+          metallic: 0.0,
+          roughness: 0.5,
+          emissive: LinearRgba((
+            red: 0.0,
+            green: 0.0,
+            blue: 0.0,
+            alpha: 1.0,
+          )),
+          params0: (2.0, 8.0, 4.0, 0.0),
+          params1: (0.2, 0.8, 1.0, 1.0),
+          params2: (0.0, 0.0, 0.0, 0.0),
+          params3: (0.0, 0.0, 0.0, 0.0),
+          texture: "",
+        ),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+    4294966459: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Ground",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, -0.1, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (40.0, 0.2, 40.0),
+        ),
+        "oxide_physics::components::Collider": Cuboid(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "oxide_physics::components::RigidBody": Static,
+        "oxide_render::material_graph::runtime::GraphMaterial": (
+          material: "materials/stone.oxmat",
+          parameters: [],
+          textures: [],
+        ),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+    4294966460: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Sky",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_render::sky::Sky": (
+          time_of_day: 14.0,
+          day_length_minutes: 0.0,
+          latitude: 28.0,
+          day_of_year: 172.0,
+          north: 0.0,
+          sun_illuminance: 100000.0,
+          weather: PartlyCloudy,
+          weather_transition: 10.0,
+          auto_exposure: true,
+        ),
+      },
+    ),
+    4294966461: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Sun",
+        "bevy_light::cascade::CascadeShadowConfig": (
+          bounds: [
+            10.0,
+            24.66212,
+            60.82202,
+            149.99998,
+          ],
+          overlap_proportion: 0.2,
+          minimum_distance: 0.1,
+        ),
+        "bevy_light::directional_light::DirectionalLight": (
+          color: LinearRgba((
+            red: 1.0,
+            green: 1.0,
+            blue: 1.0,
+            alpha: 1.0,
+          )),
+          illuminance: 100000.0,
+          shadow_maps_enabled: true,
+          contact_shadows_enabled: false,
+          affects_lightmapped_mesh_diffuse: true,
+          shadow_depth_bias: 0.02,
+          shadow_normal_bias: 1.8,
+        ),
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (-0.37630463, -0.5894823, -0.35883826, 0.6181752),
+          scale: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+  },
+)

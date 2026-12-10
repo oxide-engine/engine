@@ -6,3 +6,4 @@ name = "Third Person"
 description = "An animated character with an orbiting camera, among material samples, a campfire, a shader cube with sound, and main and pause menus."
 order = 20
 preview = "preview.webp"
+start_level = "levels/main.scn.ron"

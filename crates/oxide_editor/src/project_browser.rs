@@ -354,11 +354,16 @@ impl ProjectBrowser {
                                 tr("Missing: the project folder was moved or deleted").to_string()
                             })),
                     )
-                    .child(ui::tool_button(("recent-forget", index), tr("Remove from list"), false, move |_, _, cx| {
-                        // Senza, il click aprirebbe anche il progetto della riga.
-                        cx.stop_propagation();
-                        settings::forget_project(&forget, cx);
-                    }))
+                    .child(
+                        // An icon, so the narrow column keeps the name and the path on one line.
+                        ui::icon_button(("recent-forget", index), "trash", None, false, move |_, _, cx| {
+                            // Without this the click would also open the row's project.
+                            cx.stop_propagation();
+                            settings::forget_project(&forget, cx);
+                        })
+                        .flex_shrink_0()
+                        .tooltip(ui::tooltip(tr("Remove from the list (the project folder stays on disk)"))),
+                    )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if !exists {
                             return;

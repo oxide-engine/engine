@@ -6,3 +6,4 @@ name = "Landscape"
 description = "A valley with grass and trees to explore on foot, ready to sculpt and paint with the Landscape panel."
 order = 30
 preview = "preview.webp"
+start_level = "levels/main.scn.ron"
