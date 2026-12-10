@@ -11,8 +11,10 @@
 //!   start, in the editor when Play starts.
 //! - The clock follows the track (its tempo is given), so `clock.*` in the
 //!   patch stays on the beat.
+//! - A level with its own music (`LevelMusic`, the EDM levels) starts it
+//!   instead: tempo, bars and sections come from the track's analysis.
 //! - Keys: Space taps the tempo, Enter switches the patch on and off, 1 and
-//!   2 queue the track again on the next bar or crossfade to it.
+//!   2 queue the track that plays again on the next bar or crossfade to it.
 //!
 //! Development with hot-restart: `oxide-dev run games/live_demo`.
 
@@ -22,7 +24,7 @@ use oxide_runtime::live::LivePatches;
 use oxide_runtime::renderer::settings::RenderSettings;
 use oxide_runtime::renderer::vfx::ParticleEffect;
 use oxide_runtime::{BaseColor, EditorState, OxidePlugins, Shape};
-use oxide_runtime::audio::music::{MusicPlay, Quantize};
+use oxide_runtime::audio::music::{LevelMusic, MusicPlay, Quantize};
 
 /// The test track and its tempo.
 const TRACK: &str = "audio/live_demo_track.wav";
@@ -41,13 +43,27 @@ fn main() {
 }
 
 /// Music while the game runs: at start outside the editor, at Play inside it
-/// (the music player stops it at Stop).
-fn start_music(mut music: ResMut<MusicPlayer>, editor: Option<Res<EditorState>>, mut was_running: Local<bool>) {
+/// (the music player stops it at Stop). A level with its own music starts
+/// that one (`LevelMusic`).
+fn start_music(
+    mut music: ResMut<MusicPlayer>,
+    editor: Option<Res<EditorState>>,
+    level_music: Query<(), With<LevelMusic>>,
+    mut was_running: Local<bool>,
+) {
     let running = editor.is_none_or(|editor| editor.playing);
-    if running && !*was_running {
+    if running && !*was_running && level_music.is_empty() {
         music.play(MusicPlay { path: TRACK.into(), fade: 0.5, bpm: Some(TRACK_BPM), looping: true, ..default() });
     }
     *was_running = running;
+}
+
+/// The track that plays (the test track has its tempo given).
+fn current_track(music: &MusicPlayer) -> (String, Option<f64>) {
+    match music.current_path() {
+        Some(path) if path != TRACK => (path.to_owned(), None),
+        _ => (TRACK.to_owned(), Some(TRACK_BPM)),
+    }
 }
 
 fn keys(
@@ -66,10 +82,12 @@ fn keys(
         }
     }
     if input.just_pressed(KeyCode::Digit1) {
-        music.queue(TRACK, Quantize::NextBar, Some(TRACK_BPM));
+        let (track, bpm) = current_track(&music);
+        music.queue(track, Quantize::NextBar, bpm);
     }
     if input.just_pressed(KeyCode::Digit2) {
-        music.crossfade(TRACK, 2.0, Some(TRACK_BPM));
+        let (track, bpm) = current_track(&music);
+        music.crossfade(track, 2.0, bpm);
     }
 }
 
@@ -162,4 +180,15 @@ fn spawn_stage(mut commands: Commands) {
         ParticleEffect { effect: "effects/sparks.oxfx".into(), ..default() },
         Transform::from_xyz(0.0, 0.05, 0.0),
     ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn music_systems_have_valid_access() {
+        IntoSystem::into_system(start_music).initialize(&mut World::new());
+        IntoSystem::into_system(keys).initialize(&mut World::new());
+    }
 }
