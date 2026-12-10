@@ -12,13 +12,22 @@
 //!   thread with a sub-frame delay); `at: end` waits for the current track
 //!   (or its current loop) to end.
 //!
-//! A track with a tempo (`bpm`) drives the [`crate::MusicClock`]: the clock
-//! position comes from the playback position, so visuals stay on the beat of
-//! the music across loops and crossfades.
+//! A track with an analysis (`<track>.oxbeat`, written by the import, see
+//! [`crate::structure`]) drives the [`crate::MusicClock`] with its tempo and
+//! beat grid: bar 0, beat 0 of the clock is the first downbeat of the track
+//! when it starts now (the clock jumps there), and a track queued on the
+//! next bar starts early by its lead-in so that its first downbeat lands on
+//! that bar. Each loop starts on a new bar. `MusicPlay.bpm` overrides the
+//! tempo; a track without analysis follows `bpm` alone, from its first
+//! sample, as before. The clock position comes from the playback position,
+//! so visuals stay on the beat across loops and crossfades.
+//!
+//! [`LevelMusic`] in a level starts its track with the level.
 //!
 //! In the editor, music started during Play stops with Play, like emitters.
 
 use std::io::Cursor;
+use std::sync::Arc;
 use std::time::Duration;
 
 use bevy::asset::LoadState;
@@ -27,11 +36,13 @@ use kira::sound::static_sound::StaticSoundSettings;
 use kira::sound::streaming::{StreamingSoundData, StreamingSoundSettings};
 use kira::{Decibels, StartTime, Tween};
 pub use oxide_protocol::live::{MusicPlay, MusicState, MusicTrackState, Quantize};
+use oxide_protocol::track::{BeatGrid, TrackAnalysis, TrackPosition, analysis_path};
 use oxide_remote::editor::EditorState;
 
 use crate::clip::{AudioClip, ClipData};
 use crate::clock::MusicClock;
 use crate::emitter::Voice;
+use crate::structure::TrackAnalysisAsset;
 use crate::AudioEngine;
 
 /// The bus music plays on.
@@ -46,8 +57,13 @@ struct Track {
     handle: Handle<AudioClip>,
     voice: Option<Voice>,
     duration: f64,
-    /// Beat of the clock where the track's first beat falls.
+    /// Beat of the clock where the track's first downbeat falls (its first
+    /// sample without an analysis).
     start_beats: f64,
+    /// The analysis, from the clip and then from its own asset (corrections
+    /// made while the game runs).
+    analysis: Option<Arc<TrackAnalysis>>,
+    analysis_handle: Option<Handle<TrackAnalysisAsset>>,
     /// Seconds played since the start, loops included.
     played: f64,
     last_position: f64,
@@ -67,6 +83,8 @@ impl Track {
             voice: None,
             duration: 0.0,
             start_beats: 0.0,
+            analysis: None,
+            analysis_handle: None,
             played: 0.0,
             last_position: 0.0,
             sampled_at: 0.0,
@@ -81,10 +99,36 @@ impl Track {
             path: self.request.path.clone(),
             position: self.last_position,
             duration: self.duration,
-            bpm: self.request.bpm,
+            bpm: self.bpm(),
             looping: self.request.looping,
             pending: self.voice.is_none() || self.scheduled_at.is_some(),
+            analysed: self.analysis.is_some(),
+            structure: self.analysis.as_ref().map(|analysis| analysis.position(self.last_position)),
         }
+    }
+
+    /// The beat grid: the analysis, with the request's tempo if it has one.
+    fn grid(&self) -> Option<BeatGrid> {
+        let mut grid = self.analysis.as_ref()?.grid();
+        if let Some(bpm) = self.request.bpm {
+            grid.bpm = bpm;
+        }
+        Some(grid)
+    }
+
+    /// The tempo in use.
+    fn bpm(&self) -> Option<f64> {
+        self.request.bpm.or_else(|| self.analysis.as_ref().map(|analysis| analysis.grid().bpm))
+    }
+
+    /// Seconds from the start of the audio to the first downbeat.
+    fn lead_in(&self) -> f64 {
+        self.grid().map_or(0.0, |grid| grid.first_downbeat().max(0.0))
+    }
+
+    /// Playback position in the current loop, extrapolated to `now`.
+    fn position_at(&self, now: f64) -> f64 {
+        self.last_position + (now - self.sampled_at).clamp(0.0, 0.1)
     }
 
     fn fade_out(&mut self, seconds: f32, start: StartTime) {
@@ -148,17 +192,53 @@ impl MusicPlayer {
         }
     }
 
-    /// What the clock follows: seconds played (extrapolated to `now`), tempo
-    /// and the beat of the track's start. Only for tracks with a tempo.
-    pub fn clock_anchor(&self, now: f64) -> Option<(f64, f64, f64)> {
+    /// What the clock follows: its position in beats at `now` and the
+    /// tempo. Only for tracks with an analysis or a tempo.
+    pub fn clock_anchor(&self, now: f64) -> Option<(f64, f64)> {
         let track = self.current.as_ref()?;
-        let bpm = track.request.bpm?;
         let voice = track.voice.as_ref()?;
         if !voice.is_alive() || track.scheduled_at.is_some() {
             return None;
         }
         let since = (now - track.sampled_at).clamp(0.0, 0.1);
-        Some((track.played + since, bpm, track.start_beats))
+        match track.grid() {
+            Some(grid) => {
+                let per_second = grid.bpm / 60.0;
+                // Loops so far; each one starts on a new bar.
+                let loops = if track.duration > 0.0 { ((track.played - track.last_position) / track.duration).round().max(0.0) } else { 0.0 };
+                let bar = f64::from(grid.beats_per_bar.max(1));
+                let loop_beats = ((track.duration * per_second) / bar).ceil() * bar;
+                let beats = track.start_beats + loops * loop_beats + (track.last_position + since - grid.first_downbeat()) * per_second;
+                Some((beats, grid.bpm))
+            }
+            None => {
+                let bpm = track.request.bpm?;
+                Some((track.start_beats + (track.played + since) * bpm / 60.0, bpm))
+            }
+        }
+    }
+
+    /// Where the current track is in its structure (analysed tracks).
+    pub fn structure(&self, now: f64) -> Option<TrackPosition> {
+        let track = self.current.as_ref()?;
+        let analysis = track.analysis.as_ref()?;
+        let voice = track.voice.as_ref()?;
+        if !voice.is_alive() || track.scheduled_at.is_some() {
+            return None;
+        }
+        let mut position = analysis.position(track.position_at(now));
+        if let Some(bpm) = track.request.bpm {
+            // A tempo override rescales the beat counts.
+            let scale = bpm / analysis.grid().bpm;
+            position.beats_to_next *= scale;
+            position.beats_to_drop = position.beats_to_drop.map(|b| b * scale);
+        }
+        Some(position)
+    }
+
+    /// The analysis of the current track.
+    pub fn analysis(&self) -> Option<&Arc<TrackAnalysis>> {
+        self.current.as_ref()?.analysis.as_ref()
     }
 }
 
@@ -168,6 +248,7 @@ pub(crate) fn drive_music(
     mut engine: ResMut<AudioEngine>,
     mut player: ResMut<MusicPlayer>,
     clips: Res<Assets<AudioClip>>,
+    analyses: Res<Assets<TrackAnalysisAsset>>,
     server: Res<AssetServer>,
     clock: Res<MusicClock>,
     time: Res<Time<Real>>,
@@ -219,9 +300,18 @@ pub(crate) fn drive_music(
         if track.voice.is_none() || track.generation != generation {
             match clips.get(&track.handle) {
                 Some(clip) => {
-                    let resume = if track.voice.is_some() { track.last_position } else { 0.0 };
+                    let fresh = track.voice.is_none();
+                    let resume = if fresh { 0.0 } else { track.last_position };
                     match start(clip, inner.tracks.track_mut(MUSIC_BUS), &track.request, StartTime::Immediate, resume) {
                         Ok(voice) => {
+                            if fresh {
+                                attach_analysis(track, clip, &server);
+                                // An analysed track restarts the clock: its
+                                // first downbeat is bar 0, beat 0.
+                                if track.analysis.is_some() {
+                                    track.start_beats = 0.0;
+                                }
+                            }
                             track.voice = Some(voice);
                             track.duration = clip.duration.as_secs_f64();
                             track.generation = generation;
@@ -248,6 +338,9 @@ pub(crate) fn drive_music(
         let mut started = false;
         match clips.get(&queued.handle) {
             Some(clip) => {
+                if queued.analysis.is_none() && queued.analysis_handle.is_none() {
+                    attach_analysis(&mut queued, clip, &server);
+                }
                 let current_end = player.current.as_ref().and_then(|current| {
                     let voice = current.voice.as_ref()?;
                     if !voice.is_alive() {
@@ -260,8 +353,19 @@ pub(crate) fn drive_music(
                     Quantize::End => current_end.unwrap_or(0.0),
                     Quantize::NextBeat | Quantize::NextBar => {
                         let at = queued.request.at;
-                        let target = *queued.target_beats.get_or_insert_with(|| if at == Quantize::NextBeat { clock.next_beat() } else { clock.next_bar() });
-                        if clock.playing { clock.seconds_until(target) } else { 0.0 }
+                        // The audio starts its lead-in early, so its first
+                        // downbeat lands on the beat (or bar); a later one if
+                        // that one is too close.
+                        let lead = queued.lead_in();
+                        let target = *queued.target_beats.get_or_insert_with(|| {
+                            let step = if at == Quantize::NextBeat { 1.0 } else { f64::from(clock.beats_per_bar.max(1)) };
+                            let mut target = if at == Quantize::NextBeat { clock.next_beat() } else { clock.next_bar() };
+                            while clock.playing && clock.seconds_until(target) < lead {
+                                target += step;
+                            }
+                            target
+                        });
+                        if clock.playing { (clock.seconds_until(target) - lead).max(0.0) } else { 0.0 }
                     }
                 };
                 if wait <= SCHEDULE_AHEAD_SECS {
@@ -274,7 +378,10 @@ pub(crate) fn drive_music(
                             queued.generation = generation;
                             queued.scheduled_at = Some(now + wait);
                             queued.sampled_at = now + wait;
-                            queued.start_beats = queued.target_beats.unwrap_or_else(|| clock.beats() + wait / clock.seconds_per_beat());
+                            queued.start_beats = queued.target_beats.unwrap_or_else(|| {
+                                // At the end of the track: an analysed one starts a new bar count.
+                                if queued.analysis.is_some() { 0.0 } else { clock.beats() + wait / clock.seconds_per_beat() }
+                            });
                             if let Some(mut old) = player.current.take() {
                                 old.fade_out(queued.request.fade, delay);
                                 player.fading.push(old);
@@ -295,6 +402,15 @@ pub(crate) fn drive_music(
             player.current = Some(queued);
         } else if keep {
             player.queued = Some(queued);
+        }
+    }
+
+    // Corrections of the analysis made while the game runs.
+    for track in player.current.iter_mut().chain(player.queued.iter_mut()) {
+        if let Some(asset) = track.analysis_handle.as_ref().and_then(|handle| analyses.get(handle))
+            && track.analysis.as_ref().is_none_or(|current| !Arc::ptr_eq(current, &asset.0))
+        {
+            track.analysis = Some(asset.0.clone());
         }
     }
 
@@ -332,6 +448,65 @@ pub(crate) fn drive_music(
     player.fading.retain(|track| track.voice.as_ref().is_some_and(Voice::is_alive) && track.generation == generation);
 }
 
+/// The analysis read with the clip, and its own asset (followed for
+/// corrections) when there is one.
+fn attach_analysis(track: &mut Track, clip: &AudioClip, server: &AssetServer) {
+    if let Some(analysis) = &clip.analysis {
+        track.analysis = Some(analysis.clone());
+        if track.analysis_handle.is_none() {
+            track.analysis_handle = Some(server.load(analysis_path(&track.request.path)));
+        }
+    }
+}
+
+/// The music of a level: its track starts when the level does (when the
+/// game runs; in the editor at Play), crossfading from what plays. A track
+/// that is already playing goes on.
+#[derive(Component, Reflect, Clone, Debug, PartialEq)]
+#[reflect(Component, Default)]
+pub struct LevelMusic {
+    /// Content path of the track.
+    pub track: String,
+    /// Fade-in and crossfade, seconds.
+    pub fade: f32,
+    pub looping: bool,
+    pub volume_db: f32,
+}
+
+impl Default for LevelMusic {
+    fn default() -> Self {
+        Self { track: String::new(), fade: 0.5, looping: true, volume_db: 0.0 }
+    }
+}
+
+impl LevelMusic {
+    pub const TYPE_PATH: &'static str = "oxide_audio::music::LevelMusic";
+}
+
+/// `Update`: starts the music of the level when it appears while the game
+/// runs, or when Play starts.
+pub(crate) fn play_level_music(
+    mut player: ResMut<MusicPlayer>,
+    levels: Query<Ref<LevelMusic>>,
+    editor: Option<Res<EditorState>>,
+    mut was_running: Local<bool>,
+) {
+    let running = editor.as_ref().is_none_or(|editor| editor.playing);
+    let started = running && !*was_running;
+    *was_running = running;
+    if !running {
+        return;
+    }
+    let Some(music) = levels.iter().find(|music| !music.track.is_empty() && (started || music.is_added() || music.is_changed())) else { return };
+    let playing = player.current_path() == Some(music.track.as_str()) && player.is_playing();
+    let queued = player.queued.as_ref().is_some_and(|track| track.request.path == music.track);
+    let requested = player.requests.iter().any(|request| matches!(request, Request::Play(play) if play.path == music.track));
+    if playing || queued || requested {
+        return;
+    }
+    player.play(MusicPlay { path: music.track.clone(), fade: music.fade, looping: music.looping, volume_db: music.volume_db, ..default() });
+}
+
 fn start(
     clip: &AudioClip,
     bus: Option<&mut kira::track::TrackHandle>,
@@ -361,4 +536,26 @@ fn start(
         }
     };
     Ok(voice)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn play_level_music_has_valid_access() {
+        let mut world = World::new();
+        IntoSystem::into_system(play_level_music).initialize(&mut world);
+    }
+
+    #[test]
+    fn level_music_starts_its_track_once() {
+        let mut app = App::new();
+        app.init_resource::<MusicPlayer>().add_systems(Update, play_level_music);
+        app.world_mut().spawn(LevelMusic { track: "audio/a.ogg".into(), ..default() });
+        app.update();
+        app.update();
+        let player = app.world().resource::<MusicPlayer>();
+        assert_eq!(player.requests.len(), 1);
+    }
 }

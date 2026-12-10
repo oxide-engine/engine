@@ -8188,6 +8188,7 @@ dependencies = [
  "kira",
  "lsp-types",
  "notify",
+ "oxide_beat",
  "oxide_build",
  "oxide_devloop",
  "oxide_import",

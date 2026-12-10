@@ -471,6 +471,7 @@ mod natives {
         hooks: Option<ResMut<TarsiaNativeHooks>>,
         #[cfg(feature = "audio")] analysis: Option<Res<oxide_audio::AudioAnalysis>>,
         #[cfg(feature = "audio")] clock: Option<Res<oxide_audio::MusicClock>>,
+        #[cfg(feature = "audio")] structure: Option<Res<oxide_audio::MusicStructure>>,
     ) {
         let Some(mut hooks) = hooks else { return };
         let level: NativeHook = {
@@ -567,6 +568,35 @@ mod natives {
                     }))
                 });
                 hooks.natives.insert("clock".into(), clock);
+            }
+            if let Some(structure) = structure {
+                let structure = structure.clone();
+                let track: NativeHook = Arc::new(move |name: &str, args: &[Value]| {
+                    let s = &structure;
+                    let flag = |on: bool| if on { 1.0 } else { 0.0 };
+                    Some(Value::Float(match name {
+                        "track.section" => s.section_kind(),
+                        "track.section_index" => s.section_index(),
+                        "track.progress" => s.progress(),
+                        "track.beats_to_next" => s.beats_to_next(),
+                        "track.seconds_to_next" => s.seconds_to_next(),
+                        "track.beats_to_drop" => s.beats_to_drop(),
+                        "track.seconds_to_drop" => s.seconds_to_drop(),
+                        "track.on_drop" => flag(s.drop_started),
+                        "track.on_section" => flag(s.section_started),
+                        "track.energy" => s.energy(),
+                        "track.is" => text(args, 0)
+                            .and_then(|kind| oxide_tarsia::live::section_kind_index(&kind))
+                            .and_then(|kind| oxide_protocol::track::SectionKind::from_index(u32::from(kind)))
+                            .map_or(0.0, |kind| s.is(kind)),
+                        "track.drop_ramp" => s.drop_ramp(number(args, 0).unwrap_or(16.0)),
+                        "track.beats" => s.beats(),
+                        "track.bar" => s.bar(),
+                        "track.playing" => flag(s.position.is_some()),
+                        _ => return None,
+                    }))
+                });
+                hooks.natives.insert("track".into(), track);
             }
         }
     }
