@@ -153,6 +153,7 @@ Libreria minima di partenza:
 |---|---|
 | Generatori | `lfo(shape, period)` (sine, triangle, saw, square, random), `noise`, `ramp`, `const` |
 | Tempo | `clock.beats()`, `clock.bar()`, `clock.phase(division)`, `time()` |
+| Struttura del brano | `track.section()`, `track.is(Drop)`, `track.progress()`, `track.beats_to_drop()`, `track.drop_ramp(beats)`, `track.on_drop()`, `track.on_section()`, `track.energy()` |
 | Mappature | `range`, `clamp`, `curve(asset)`, `remap`, `quantize(step)`, `invert` |
 | Filtri | `smooth(time)`, `follow(attack, release)`, `slew(rate)`, `hold`, `sample_and_hold(trigger)` |
 | Eventi | `onset()`, `pulse(length)`, `toggle`, `counter`, `on_beat(division)` |
@@ -454,6 +455,8 @@ detailed decisions taken while building it; they can be revisited.
   `queue` (`at: next_beat | next_bar | end`), `stop(fade)`. Looping by
   default. A new track replaces the queued one.
 - Tracks are `AudioClip`s of the Content (streaming above 1 MiB, as before).
+- An analysed track (see "Track analysis") gives the clock its tempo and
+  bar 1: `MusicPlay.bpm` only overrides the tempo.
 - In the editor, music started during Play stops at Stop (like emitters);
   music started from the control API while editing keeps playing.
 
@@ -497,6 +500,7 @@ detailed decisions taken while building it; they can be revisited.
   `.peak()`, `.spectrum(i)`, `.onset(band?)`, `.kick()`; also the flat
   forms `audio.band("Music", Low)`, `audio.spectrum("Music", i)`,
   `audio.bpm()`. `clock.beats/bar/beat/bpm/phase(division)/on_beat(division)`.
+  `track.*` for the structure of the music (see "Track analysis").
   `midi.cc(channel, number)`, `midi.note(channel, note)`, `midi.bend(channel)`,
   `midi.control(name)`; `osc.get(address, index)`; `cvar.get(name)`;
   `time()`. Patch fields (`gain: float = 1.0`) are readable by signals and
@@ -1345,6 +1349,83 @@ covers and how many splats overlap there.
 - Patina lights splats only where the radiance cache has probes (near
   visible opaque surfaces).
 - No SuperSplat compressed PLY and no `.splat` files.
+
+## Track analysis
+
+Effects follow the structure of the music (build-up, drop, break), not only
+its beats. Every track is analysed **offline at import**, with classic DSP
+and no machine learning (crate `oxide_beat`, about a second for a 3-minute
+track):
+
+| Step | How |
+|---|---|
+| Spectrum | STFT, 46 ms Hann window, 10 ms hop, 40 log bands; the window is centred a bit early so onsets are not late |
+| Onset envelope | spectral flux of log magnitudes, minus a 1 s moving average, normalised |
+| Tempo | autocorrelation of the envelope in 60–200 BPM, plus half of it at twice the lag (octave errors), times a log-normal prior at 120 BPM |
+| Beat grid | dynamic programming beat tracking (Ellis 2007), then a straight grid fitted on the beats; a whole tempo within 0.05 BPM wins |
+| Downbeats | per phase of the bar: kicks, changes of loudness and of the low band between 4-beat windows, chord changes (chroma) |
+| Energy | loudness per beat, 0..1 over the loudest part of the track |
+| Sections | per bar: "full" bars (loud and with the bass) in runs of 4+ are **drops**; the last 4/8/16 bars of the quiet part before a drop with the most rising tension (highs, noise, onsets) are the **build-up**; the start is the **intro** (split by a **break** where the bass leaves), the quiet middle a **break**, after the last drop the **outro** |
+
+The result is `<track>.oxbeat` (RON) next to the track:
+
+```ron
+(version: 1, source_hash: "…", duration: 206.72,
+ detected: (grid: (bpm: 128.0, first_beat: 0.153, downbeat: 2, beats_per_bar: 4),
+            tempo_confidence: 1.0, downbeat_confidence: 0.31,
+            energy: [ … one value per beat … ],
+            sections: [(bar: 0, kind: Intro), (bar: 8, kind: Build), (bar: 16, kind: Drop), …]),
+ manual: (sections: Some([ … ])))
+```
+
+- The import re-runs the analysis when the track changes (hash of its
+  bytes) or the format version does; `oxide import --force` always. The
+  **`manual` block survives**: tempo, first beat, downbeat and sections
+  corrected by hand win over the detected ones.
+- Bars count from the **first downbeat**; sections start on bars.
+- `oxide track analyze|show|edit <track>` from a terminal; `track.analysis`,
+  `track.analyze` and `track.edit` from the control API (the editor runs
+  them on the files, then reimports).
+- The **Track Timeline** panel of the editor draws the waveform with the
+  beat and bar grid and the sections, like the deck of a DJ program:
+  dragging a section marker (on bars) saves it in `manual`.
+
+At runtime:
+
+- The clip loader reads `<track>.oxbeat` with the track; the file is also
+  an asset of its own, so a correction in the editor reaches the running
+  game.
+- The **music player** takes tempo, grid and downbeats from the analysis:
+  started now, the clock jumps so that the track's first downbeat is bar 0
+  (the lead-in is negative); queued on the next bar or beat, the audio starts
+  its lead-in early so that the first downbeat lands on that bar. Each loop
+  starts on a new bar. `MusicPlay.bpm` overrides only the tempo.
+- `MusicStructure` (a resource, updated in `PreUpdate` after the clock) holds
+  where the music is; Tarsia reads it as `track.*`, in signals and in states:
+
+| Function | Value |
+|---|---|
+| `track.section()` | kind of the current section: Intro 0, Build 1, Drop 2, Break 3, Outro 4; −1 without an analysed track |
+| `track.is(kind)` | 1 while the section is `Intro`, `Build`, `Drop`, `Break` or `Outro` |
+| `track.section_index()` | index of the section in the track, from 0 |
+| `track.progress()` | 0..1 through the section |
+| `track.beats_to_next()`, `track.seconds_to_next()` | to the next section |
+| `track.beats_to_drop()`, `track.seconds_to_drop()` | to the start of the next drop; 9999 when none comes |
+| `track.drop_ramp(beats)` | 0 → 1 over the last `beats` (16 by default) before the next drop |
+| `track.on_drop()`, `track.on_section()` | 1 on the frame a drop (a section) starts |
+| `track.energy()` | loudness of the track around now, 0..1 |
+| `track.beats()`, `track.bar()` | position from the first downbeat |
+| `track.playing()` | 1 while an analysed track plays |
+
+- `LevelMusic` (a component saved in the level: track, fade, looping,
+  volume) starts its track when the level runs (in the editor, at Play),
+  crossfading from what plays; the same track goes on.
+- `oxide editor live.state` shows the structure in `music.current`.
+
+In `games/live_demo`, `levels/night_away.scn.ron` and
+`levels/prologue.scn.ron` are choreographed this way (`live/edm.ox`) on
+"Dance the Night Away II" by JMHBM (Beat Mekanik) and "Electro Prologue" by
+tcarisland, both CC BY 4.0 (`Content/audio/*.LICENSE.md`).
 
 ## Da decidere
 

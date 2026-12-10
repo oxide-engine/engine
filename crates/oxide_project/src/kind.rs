@@ -60,9 +60,16 @@ pub enum AssetKind {
     Script,
 }
 
-/// Il file che accompagna sempre un asset (i dati di un terreno), se quel tipo ne ha uno.
+/// The file that goes with an asset, if its kind has one: the data of a
+/// terrain (`.oxterraindata`), the analysis of a music track (`.oxbeat`,
+/// `oxide_protocol::track::analysis_path`). It moves, is copied and is
+/// deleted with it.
 pub fn companion(path: &str) -> Option<String> {
-    (AssetKind::from_path(path) == Some(AssetKind::Terrain)).then(|| format!("{path}data"))
+    match AssetKind::from_path(path)? {
+        AssetKind::Terrain => Some(format!("{path}data")),
+        AssetKind::Audio => Some(format!("{path}.oxbeat")),
+        _ => None,
+    }
 }
 
 impl AssetKind {

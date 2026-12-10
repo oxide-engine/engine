@@ -230,6 +230,18 @@ pub mod methods {
     /// `{}`: everything the Live panel shows (`oxide_protocol::live::LiveState`):
     /// analysis of the buses, clock, music, level, controllers, patches.
     pub const LIVE_STATE: &str = "live.state";
+    /// `{ "path": <track>, "waveform"?: columns }`: the offline analysis of a
+    /// music track (`oxide_protocol::track::TrackAnalysisView`: tempo, grid,
+    /// sections with times, confidences, corrections), and with `waveform`
+    /// the peak and low-band share of each column.
+    pub const TRACK_ANALYSIS: &str = "track.analysis";
+    /// `{ "path": <track> }`: analyses the track again (the corrections by
+    /// hand stay) and reimports it.
+    pub const TRACK_ANALYZE: &str = "track.analyze";
+    /// `oxide_protocol::track::TrackEdit`: corrects the analysis by hand
+    /// (tempo, first beat, downbeat, sections: move, set, remove, reset),
+    /// saved in the `manual` block of `<track>.oxbeat`, then reimports.
+    pub const TRACK_EDIT: &str = "track.edit";
     /// `{}`: levels, bands, spectrum, onsets of every bus and the estimated tempo.
     pub const LIVE_ANALYSIS: &str = "live.analysis";
     /// `{ "bpm"?, "beats_per_bar"?, "playing"?, "beats"?, "source"?: "internal" |
@@ -772,6 +784,9 @@ pub mod methods {
         (SCREENSHOT, r#"{ "path"?: string, "window"?: "main" | <id> | <panel> }"#),
         (QUIT, "{}"),
         (LIVE_STATE, "{}"),
+        (TRACK_ANALYSIS, r#"{ "path": <track>, "waveform"?: columns }"#),
+        (TRACK_ANALYZE, r#"{ "path": <track> }"#),
+        (TRACK_EDIT, r#"{ "path": <track>, "bpm"?, "first_beat"?: s, "downbeat"?: beat, "move_bar"?, "to_bar"?, "bar"?, "kind"?: "Intro" | "Build" | "Drop" | "Break" | "Outro", "remove_bar"?, "reset"?: bool }"#),
         (LIVE_ANALYSIS, "{}"),
         (LIVE_CLOCK, r#"{ "bpm"?, "beats_per_bar"?, "playing"?: bool, "beats"?, "source"?: "internal" | "music" | "analysis" | "midi_clock", "follow_analysis"?: bool, "tempo_bus"?: bus | "" }"#),
         (LIVE_CLOCK_TAP, "{}"),
@@ -830,7 +845,7 @@ pub mod methods {
         (MUSIC_STOP, r#"{ "fade"?: seconds }"#),
         (LEVEL_OPEN, r#"{ "path": <.scn.ron content path>, "at"?: "now" | "next_beat" | "next_bar" }"#),
         (LEVEL_CURRENT, "{}"),
-        (PANEL_SHOW, r#"{ "panel": "viewport" | "outliner" | "details" | "output_log" | "content_browser" | "import_settings" | "render_settings" | "lights" | "audio_mixer" | "particles" | "profiler" | "animation" | "landscape" | "console_variables" | "reference_viewer" | "live" | "outputs" | "find_in_project" }"#),
+        (PANEL_SHOW, r#"{ "panel": "viewport" | "outliner" | "details" | "output_log" | "content_browser" | "import_settings" | "render_settings" | "lights" | "audio_mixer" | "particles" | "profiler" | "animation" | "landscape" | "console_variables" | "reference_viewer" | "live" | "outputs" | "find_in_project" | "track_timeline" }"#),
         (PANEL_FLOAT, r#"{ "panel", "x"?: px, "y"?: px }"#),
         (PANEL_DOCK, r#"{ "panel", "window"?: "main" | <id>, "next_to"?: <panel>, "zone"?: "center" | "left" | "right" | "top" | "bottom" }"#),
         (PANEL_CLOSE, r#"{ "panel": <panel> }"#),

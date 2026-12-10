@@ -11,6 +11,7 @@
 //! oxide pack    [--project <cartella>] [--out <file.oxpak>]
 //! oxide package [--project <cartella>] [--game <cartella o Cargo.toml>] [--no-zip]
 //! oxide material new|check|wesl|nodes|examples …      (vedi `material.rs`)
+//! oxide track   analyze|show|edit <track> …           (see `track.rs`)
 //! oxide editor  <metodo> [<json> | chiave=valore …]   (vedi `editor.rs`)
 //! ```
 
@@ -28,6 +29,7 @@ use oxide_project::{AssetDatabase, Project, ScanReport};
 mod editor;
 mod material;
 mod tarsia;
+mod track;
 
 fn main() {
     if let Err(error) = run() {
@@ -140,6 +142,7 @@ fn run() -> anyhow::Result<()> {
             body: args.flag("body"),
             force: args.flag("force"),
         })?,
+        "track" => track::run(&args.positional, args.value("project"), args.flag("json"))?,
         "tarsia" => tarsia::run(tarsia::TarsiaArgs {
             positional: &args.positional,
             project: args.value("project"),
@@ -193,6 +196,9 @@ fn run() -> anyhow::Result<()> {
                     report.facet_time.as_secs_f64(),
                     report.facet_cached,
                 );
+            }
+            if report.tracks_analysed > 0 {
+                println!("tracks: {} analysed ({:.1} s)", report.tracks_analysed, report.track_time.as_secs_f64());
             }
             if report.splats_processed + report.splats_cached > 0 {
                 println!(
