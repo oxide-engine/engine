@@ -28,6 +28,9 @@ pub struct AudioClip {
     pub duration: Duration,
     pub sample_rate: u32,
     pub channels: u16,
+    /// The offline analysis of the track (`<clip>.oxbeat`, written by the
+    /// import), read with the clip; `None` for clips without one.
+    pub analysis: Option<Arc<oxide_protocol::track::TrackAnalysis>>,
 }
 
 #[derive(Clone)]
@@ -46,10 +49,10 @@ impl AudioClip {
         let bytes: Arc<[u8]> = bytes.into();
         if bytes.len() > STREAM_ABOVE_BYTES {
             let probe = StreamingSoundData::from_cursor(Cursor::new(bytes.clone()))?;
-            Ok(Self { duration: probe.duration(), sample_rate: 0, channels: 2, data: ClipData::Streaming(bytes) })
+            Ok(Self { duration: probe.duration(), sample_rate: 0, channels: 2, data: ClipData::Streaming(bytes), analysis: None })
         } else {
             let data = StaticSoundData::from_cursor(Cursor::new(bytes))?;
-            Ok(Self { duration: data.duration(), sample_rate: data.sample_rate, channels: 2, data: ClipData::Static(data) })
+            Ok(Self { duration: data.duration(), sample_rate: data.sample_rate, channels: 2, data: ClipData::Static(data), analysis: None })
         }
     }
 
@@ -61,7 +64,7 @@ impl AudioClip {
             settings: Default::default(),
             slice: None,
         };
-        Self { duration: data.duration(), sample_rate, channels: 2, data: ClipData::Static(data) }
+        Self { duration: data.duration(), sample_rate, channels: 2, data: ClipData::Static(data), analysis: None }
     }
 }
 
@@ -84,10 +87,19 @@ impl AssetLoader for AudioClipLoader {
     type Settings = ();
     type Error = ClipLoadError;
 
-    async fn load(&self, reader: &mut dyn Reader, _: &(), _: &mut LoadContext<'_>) -> Result<AudioClip, Self::Error> {
+    async fn load(&self, reader: &mut dyn Reader, _: &(), context: &mut LoadContext<'_>) -> Result<AudioClip, Self::Error> {
         let mut bytes = Vec::new();
         reader.read_to_end(&mut bytes).await.map_err(|err| ClipLoadError(err.to_string()))?;
-        AudioClip::from_bytes(bytes).map_err(|err| ClipLoadError(format!("cannot decode audio: {err}")))
+        let mut clip = AudioClip::from_bytes(bytes).map_err(|err| ClipLoadError(format!("cannot decode audio: {err}")))?;
+        // The analysis next to the track, if the import wrote one.
+        let path = oxide_protocol::track::analysis_path(&context.path().path().to_string_lossy().replace('\\', "/"));
+        if let Ok(bytes) = context.read_asset_bytes(path.clone()).await {
+            match std::str::from_utf8(&bytes).map_err(|e| e.to_string()).and_then(oxide_protocol::track::TrackAnalysis::from_ron) {
+                Ok(analysis) => clip.analysis = Some(Arc::new(analysis)),
+                Err(err) => warn!("{path}: {err}"),
+            }
+        }
+        Ok(clip)
     }
 
     fn extensions(&self) -> &[&str] {

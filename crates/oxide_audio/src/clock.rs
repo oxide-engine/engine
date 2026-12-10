@@ -5,9 +5,11 @@
 //! not restart time, so visuals stay on the beat. Sources:
 //!
 //! - internal: tempo set by hand, by code or by tap tempo;
-//! - the music player: while a track with a known tempo plays, the position
-//!   comes from the playback position of the track (sample accurate, read
-//!   from kira) and the clock follows it through loops and crossfades;
+//! - the music player: while a track with an analysis or a known tempo
+//!   plays, the position comes from the playback position of the track
+//!   (sample accurate, read from kira) and the clock follows it through
+//!   loops and crossfades. With an analysis, bar 0 is the first downbeat of
+//!   the track, so the position is negative during its lead-in;
 //! - the audio analysis: with `follow_analysis`, the tempo slides towards
 //!   the estimate and the phase locks onto the kicks;
 //! - MIDI clock (24 pulses per quarter note), fed by `oxide_live`.
@@ -287,19 +289,24 @@ impl MusicClock {
     }
 
     /// Advances by `dt` seconds of real time at time `now`. `music` is the
-    /// music player's anchor (played seconds, tempo, beat at its start);
+    /// music player's anchor (position in beats, tempo);
     /// `analysis` the estimated tempo, its confidence and the last kick.
-    pub fn advance(&mut self, dt: f64, now: f64, music: Option<(f64, f64, f64)>, analysis: Option<(f64, f64, Option<f64>)>) {
+    pub fn advance(&mut self, dt: f64, now: f64, music: Option<(f64, f64)>, analysis: Option<(f64, f64, Option<f64>)>) {
         self.previous = self.beats;
         if !self.playing {
             self.effective = self.source;
             return;
         }
         let dt = dt.clamp(0.0, 0.5);
-        if let Some((played, bpm, start)) = music.filter(|_| self.source != ClockSource::MidiClock) {
+        if let Some((beats, bpm)) = music.filter(|_| self.source != ClockSource::MidiClock) {
+            let expected = self.beats + dt * self.bpm / 60.0;
             self.effective = ClockSource::Music;
             self.set_bpm(bpm);
-            self.beats = (start + played * self.bpm / 60.0).max(0.0);
+            // A new track (or a jump in it) moves the position by itself.
+            if (beats - expected).abs() > 0.5 {
+                self.jumps = self.jumps.wrapping_add(1);
+            }
+            self.beats = beats;
             return;
         }
         match self.source {
@@ -450,10 +457,17 @@ mod tests {
     #[test]
     fn follows_music_anchor() {
         let mut clock = MusicClock::default();
-        clock.advance(0.1, 0.1, Some((3.0, 100.0, 8.0)), None);
+        clock.advance(0.1, 0.1, Some((13.0, 100.0)), None);
         assert_eq!(clock.effective_source(), ClockSource::Music);
         assert!((clock.bpm - 100.0).abs() < 1e-9);
         assert!((clock.beats() - 13.0).abs() < 1e-9);
+        assert_eq!(clock.jumps, 1);
+        // Moving with the tempo is not a jump; the lead-in of a track is negative.
+        clock.advance(0.1, 0.2, Some((13.0 + 1.0 / 6.0, 100.0)), None);
+        assert_eq!(clock.jumps, 1);
+        clock.advance(0.1, 0.3, Some((-1.5, 100.0)), None);
+        assert_eq!(clock.jumps, 2);
+        assert_eq!(clock.bar(), -1);
     }
 
     fn pulses(clock: &mut MusicClock, count: usize, bpm: f64, now: &mut f64) {
