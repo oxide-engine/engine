@@ -32,6 +32,7 @@ pub mod engine;
 pub mod line_in;
 pub mod mixer;
 pub mod music;
+pub mod structure;
 #[cfg(test)]
 mod tests;
 
@@ -47,7 +48,8 @@ pub use analysis::{AudioAnalysis, Band};
 pub use brp::register_methods;
 pub use clock::MusicClock;
 pub use line_in::{LINE_IN_BUS, LineIn, LineInSettings};
-pub use music::MusicPlayer;
+pub use music::{LevelMusic, MusicPlayer};
+pub use structure::{MusicStructure, TrackAnalysisAsset};
 pub use clip::{AudioClip, AudioClipLoader};
 pub use emitter::{AudioEmitter, AudioEmitterCommand, AudioListener, EmitterPlayback, Falloff, PlaySound};
 pub use mixer::{AudioContent, AudioMixer, MixerAsset};
@@ -60,13 +62,13 @@ use mixer::MixerTracks;
 pub mod prelude {
     pub use crate::{
         AudioAnalysis, AudioClip, AudioEmitter, AudioEmitterCommand, AudioListener, AudioMixer, Band, EmitterPlayback, Falloff, MusicClock,
-        MusicPlayer, PlaySound,
+        LevelMusic, MusicPlayer, MusicStructure, PlaySound,
     };
 }
 
 /// Tipi da conservare negli hot-restart (oltre a quelli delle scene).
 pub fn persistent_type_paths() -> Vec<&'static str> {
-    vec![oxide_protocol::audio::AUDIO_EMITTER, oxide_protocol::audio::AUDIO_LISTENER]
+    vec![oxide_protocol::audio::AUDIO_EMITTER, oxide_protocol::audio::AUDIO_LISTENER, LevelMusic::TYPE_PATH]
 }
 
 /// Analysis and clock, in `PreUpdate`: everything in `Update` reads this
@@ -94,7 +96,10 @@ impl Plugin for OxideAudioPlugin {
             .init_asset_loader::<AudioClipLoader>()
             .init_asset::<MixerAsset>()
             .init_asset_loader::<mixer::MixerLoader>()
+            .init_asset::<TrackAnalysisAsset>()
+            .init_asset_loader::<structure::TrackAnalysisLoader>()
             .register_type::<AudioEmitter>()
+            .register_type::<LevelMusic>()
             .register_type::<AudioListener>()
             .register_type::<Falloff>()
             .init_resource::<AudioMixer>()
@@ -102,6 +107,7 @@ impl Plugin for OxideAudioPlugin {
             .init_resource::<AudioAnalysis>()
             .init_resource::<MusicClock>()
             .init_resource::<MusicPlayer>()
+            .init_resource::<MusicStructure>()
             .init_resource::<LineIn>()
             .register_cvars::<LineInSettings>("a.line_in")
             .add_message::<AudioEmitterCommand>()
@@ -109,7 +115,8 @@ impl Plugin for OxideAudioPlugin {
             .insert_resource(AudioEngine::new(if self.silent { Manager::silent() } else { Manager::new() }))
             .configure_sets(PostUpdate, AudioSystems.after(TransformSystems::Propagate))
             .add_systems(Startup, mixer::load_mixer_file)
-            .add_systems(PreUpdate, (analysis::update_analysis, clock::advance_clock).chain().in_set(AudioAnalysisSystems))
+            .add_systems(PreUpdate, (analysis::update_analysis, clock::advance_clock, structure::update_structure).chain().in_set(AudioAnalysisSystems))
+            .add_systems(Update, music::play_level_music)
             .add_systems(
                 PostUpdate,
                 (

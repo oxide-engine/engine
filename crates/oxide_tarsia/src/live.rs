@@ -155,6 +155,8 @@ pub enum Input {
     ClockPhase(f32),
     /// 1 on the frame a multiple of `division` beats is crossed.
     ClockOnBeat(f32),
+    /// The structure of the analysed track playing (`track.*`).
+    Track(TrackInput),
     /// Control change, 0..1. Channels from 1.
     MidiCc { channel: u8, number: u8 },
     /// Velocity 0..1 while the note is held.
@@ -166,6 +168,52 @@ pub enum Input {
     /// Argument `index` of the last OSC message at `address`.
     Osc { address: String, index: u32 },
     Cvar(String),
+}
+
+/// What `track.*` reads: the structure of the music player's track, from
+/// its offline analysis (`docs/live.md`, "Track analysis").
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum TrackInput {
+    /// Kind of the current section: Intro 0, Build 1, Drop 2, Break 3,
+    /// Outro 4; -1 without an analysed track.
+    Section,
+    /// Index of the current section in the track, from 0.
+    SectionIndex,
+    /// 0..1 through the current section.
+    Progress,
+    BeatsToNext,
+    SecondsToNext,
+    /// To the start of the next drop (9999 when none comes).
+    BeatsToDrop,
+    SecondsToDrop,
+    /// 1 on the frame a drop starts.
+    OnDrop,
+    /// 1 on the frame a section starts.
+    OnSection,
+    /// Loudness of the track around now, 0..1.
+    Energy,
+    /// 1 while the current section is of this kind (index as `Section`).
+    Is(u8),
+    /// 0 → 1 over the last `beats` before the next drop.
+    DropRamp(f32),
+    /// Beats from the first downbeat of the track.
+    Beats,
+    /// Bar from the first downbeat, from 0.
+    Bar,
+    /// 1 while an analysed track plays.
+    Playing,
+}
+
+/// Section kinds by name, as `track.is(Drop)` takes them.
+pub fn section_kind_index(name: &str) -> Option<u8> {
+    match name.to_ascii_lowercase().as_str() {
+        "intro" => Some(0),
+        "build" | "buildup" | "build_up" => Some(1),
+        "drop" => Some(2),
+        "break" | "breakdown" => Some(3),
+        "outro" => Some(4),
+        _ => None,
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -664,6 +712,40 @@ impl Compiler<'_> {
             ("clock", "bpm") => Ok(self.input(Input::ClockBpm)),
             ("clock", "phase") => Ok(self.input(Input::ClockPhase(const_num(arg(args, 0, "division")).unwrap_or(1.0).max(1e-3)))),
             ("clock", "on_beat") => Ok(self.input(Input::ClockOnBeat(const_num(arg(args, 0, "division")).unwrap_or(1.0).max(1e-3)))),
+            ("track", name) => {
+                let measure = match name {
+                    "section" => TrackInput::Section,
+                    "section_index" => TrackInput::SectionIndex,
+                    "progress" => TrackInput::Progress,
+                    "beats_to_next" => TrackInput::BeatsToNext,
+                    "seconds_to_next" => TrackInput::SecondsToNext,
+                    "beats_to_drop" => TrackInput::BeatsToDrop,
+                    "seconds_to_drop" => TrackInput::SecondsToDrop,
+                    "on_drop" => TrackInput::OnDrop,
+                    "on_section" => TrackInput::OnSection,
+                    "energy" => TrackInput::Energy,
+                    "beats" => TrackInput::Beats,
+                    "bar" => TrackInput::Bar,
+                    "playing" => TrackInput::Playing,
+                    "is" => {
+                        let kind = match arg(args, 0, "kind") {
+                            Some(Expr::Ident(id)) => section_kind_index(&id.name),
+                            Some(Expr::String(text, _)) => section_kind_index(text),
+                            _ => None,
+                        };
+                        TrackInput::Is(kind.ok_or_else(|| error("T0281", "`track.is(…)` takes Intro, Build, Drop, Break or Outro", span))?)
+                    }
+                    "drop_ramp" => TrackInput::DropRamp(const_num(arg(args, 0, "beats")).unwrap_or(16.0).max(1e-3)),
+                    other => {
+                        return Err(error(
+                            "T0281",
+                            format!("`track.{other}` does not exist (section, section_index, progress, beats_to_next, seconds_to_next, beats_to_drop, seconds_to_drop, on_drop, on_section, energy, is, drop_ramp, beats, bar, playing)"),
+                            span,
+                        ));
+                    }
+                };
+                Ok(self.input(Input::Track(measure)))
+            }
             ("midi", "cc") => {
                 let number = const_num(arg(args, 1, "number")).ok_or_else(|| error("T0281", "`midi.cc` needs `number:` (0..127)", span))?;
                 Ok(self.input(Input::MidiCc { channel: channel(args), number: number.clamp(0.0, 127.0) as u8 }))
@@ -1451,6 +1533,25 @@ patch Club {
         assert!((state.signals[1].x() - 0.5).abs() < 1e-4);
         program.evaluate(&mut state, 0.06, &mut host);
         assert_eq!(state.signals[1].x(), 0.0);
+    }
+
+    #[test]
+    fn track_structure_is_an_input() {
+        let source = "patch P {
+ signal a = track.is(Drop)
+ signal b = track.drop_ramp(16.0)
+ signal c = track.section
+ signal d = track.on_drop().pulse(1s)
+ signal e = track.beats_to_drop() }";
+        let (program, diagnostics) = patch(source);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let inputs: Vec<&Input> = program.nodes.iter().filter_map(|node| if let Node::Input(input) = node { Some(input) } else { None }).collect();
+        assert!(inputs.contains(&&Input::Track(TrackInput::Is(2))), "{inputs:?}");
+        assert!(inputs.contains(&&Input::Track(TrackInput::DropRamp(16.0))));
+        assert!(inputs.contains(&&Input::Track(TrackInput::Section)));
+        let (_, diagnostics) = patch("patch P { signal a = track.is(Chorus) 
+ signal b = track.nope }");
+        assert_eq!(diagnostics.iter().filter(|d| d.code == "T0281").count(), 2, "{diagnostics:?}");
     }
 
     #[test]
