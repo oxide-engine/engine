@@ -531,6 +531,9 @@ pub const DEFAULT_POINT_LIGHT_BUDGET: u32 = 256;
 
 /// Riscrive il glTF processato. Restituisce il numero di luci tolte.
 fn rewrite_gltf(doc: &mut Value) -> usize {
+    // Only the images a material uses are converted to KTX2: the others go, with
+    // their textures, so the loader never looks for a file the import did not write.
+    gltf::prune_unused_textures(doc);
     // Attenzione: `doc["chiave"]` in contesto mutabile inserisce `null` se manca.
     if let Some(images) = doc.get_mut("images").and_then(Value::as_array_mut) {
         for image in images {
@@ -744,6 +747,8 @@ mod tests {
         let mut doc: Value = serde_json::from_str(
             r#"{
               "images": [{"uri": "textures/a.png", "mimeType": "image/png"}, {"uri": "data:x"}],
+              "textures": [{"source": 0}, {"source": 1}],
+              "materials": [{"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}, "emissiveTexture": {"index": 1}}],
               "extensions": {"KHR_lights_punctual": {"lights": [{"type":"point","intensity":0.0},{"type":"spot","intensity":5.0},{"type":"point","intensity":1.0,"range":7.0}]}},
               "nodes": [
                 {"extensions": {"KHR_lights_punctual": {"light": 0}}},
