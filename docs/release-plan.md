@@ -1,161 +1,160 @@
-# Piano: CI, release e installer di OxideEngine
+# Plan: CI, release and installer for OxideEngine
 
-Stato: scritto il 2026-12-07 sul branch `dev`. **Il 2026-12-11 l'utente ha scelto una strada più
-semplice**, descritta subito sotto; il resto del documento resta come riferimento (la CI dell'engine è
-rimandata).
+Status: written on 2026-12-07 on the `dev` branch. **On 2026-12-11 the user chose a simpler route**,
+described right below; the rest of the document stays as a reference (the engine CI is postponed).
 
-## Decisioni del 2026-12-11: release a mano, senza CI
+## Decisions of 2026-12-11: manual releases, no CI
 
-- **Niente CI dell'engine** per ora: le release le fa Claude a mano su questa macchina, con la skill
-  personale `oxide-release` (`~/.claude/skills/oxide-release`).
-- **Versione**: `0.1.0` dal `Cargo.toml` più un numero di build `AAAAMMGGHH` passato alla compilazione
-  (`OXIDE_BUILD`): l'editor mostra "Version 0.1.0 (build 2026121115)", `oxide --version` lo stesso.
-  Tag `v0.1.0-build.2026121115`.
-- **Build** da un worktree pulito di un commit di `dev` (`S:/oxide-release/src`), mai dalla cartella
-  condivisa: `tools/release/stage.ps1` (build `dist`, cartella `bin\` + `Engine\`, prova dei template
-  contro l'engine preparato, zip, simboli, setup).
-- **Installer**: setup.exe con **Inno Setup** (non MSI), già dalla prima release:
-  `tools/installer/oxide.iss`. La cartella delle build scelta nel setup finisce in
-  `Engine\.cargo\config.toml` (`[build] build-dir`), che l'editor legge con `cargo metadata`.
-- **Pubblicazione**: `tools/release/publish.ps1` carica i file nel Package Registry, crea tag e release
-  con `glab`, poi rilancia la pipeline del sito di presentazione.
-- **Download** (decisioni dell'utente dell'11 dicembre): su **GitLab Pages** (non Cloudflare R2, lo
-  spazio gratuito è finito), **un solo installer online, l'ultimo**, scaricabile da
-  **oxideengine.com** (`altercode/oxideengine-site`, submodule `web-site/`). La sua CI
-  (`scripts/fetch-release.sh`) legge l'ultima release dell'engine con il job token del progetto del sito
-  e mette in `public/download/` il setup e `release.json`
-  (`{ "version", "build", "file", "size", "date" }`), che la scheda di download di `public/main.js`
-  mostra. Le release dell'engine sono private e il sito pubblico: per questo il setup passa dal sito.
-  Il progetto dell'engine deve autorizzare `altercode/oxideengine-site` in Settings > CI/CD > Job token
+- **No engine CI** for now: Claude makes the releases by hand on this machine, with the personal skill
+  `oxide-release` (`~/.claude/skills/oxide-release`).
+- **Version**: `0.1.0` from `Cargo.toml` plus a build number `YYYYMMDDHH` passed to the compilation
+  (`OXIDE_BUILD`): the editor shows "Version 0.1.0 (build 2026121115)", and `oxide --version` shows the
+  same. Tag `v0.1.0-build.2026121115`.
+- **Build** from a clean worktree of a `dev` commit (`S:/oxide-release/src`), never from the shared
+  folder: `tools/release/stage.ps1` (`dist` build, `bin\` + `Engine\` folder, template test against the
+  staged engine, zip, symbols, setup).
+- **Installer**: setup.exe with **Inno Setup** (not MSI), from the first release:
+  `tools/installer/oxide.iss`. The build folder chosen in the setup ends up in
+  `Engine\.cargo\config.toml` (`[build] build-dir`), which the editor reads with `cargo metadata`.
+- **Publishing**: `tools/release/publish.ps1` uploads the files to the Package Registry, creates the tag
+  and the release with `glab`, then restarts the presentation site pipeline.
+- **Download** (user decisions of 11 December): on **GitLab Pages** (not Cloudflare R2, the free space
+  ran out), **a single online installer, the latest one**, downloadable from
+  **oxideengine.com** (`altercode/oxideengine-site`, submodule `web-site/`). Its CI
+  (`scripts/fetch-release.sh`) reads the latest engine release with the site project's job token
+  and puts the setup and `release.json` in `public/download/`
+  (`{ "version", "build", "file", "size", "date" }`), which the download card of `public/main.js`
+  shows. The engine releases are private and the site is public: this is why the setup goes through the
+  site. The engine project must authorize `altercode/oxideengine-site` in Settings > CI/CD > Job token
   permissions.
-- **Documentazione** (oxideengine.org): un bottone **Download** nell'header, su ogni pagina, e un
-  rimando nella pagina Installation, entrambi verso `https://oxideengine.com/#download`.
-- Limiti dell'istanza già alzati dall'utente: `max_pages_size` e `max_artifacts_size` a 2048 MB;
-  gitlab.altercode.dev non passa da Cloudflare e nginx ha `client_max_body_size 0`.
+- **Documentation** (oxideengine.org): a **Download** button in the header, on every page, and a
+  pointer in the Installation page, both to `https://oxideengine.com/#download`.
+- Instance limits already raised by the user: `max_pages_size` and `max_artifacts_size` at 2048 MB;
+  gitlab.altercode.dev does not go through Cloudflare and nginx has `client_max_body_size 0`.
 
 ---
 
-## 0. Cosa c'è oggi (verificato)
+## 0. What exists today (verified)
 
 ### GitLab
 
-- Server GitLab **19.6.1-ee**, piano free. Progetto `altercode/oxideengine` (id 48), privato,
-  default branch `main`, nessuna pipeline finora, timeout dei job **60 min** (impostazione del
-  progetto), Releases e Package Registry abilitati.
-- Submodule `web-docs` → `altercode/oxideengine-docs`, con `update = none`: la CI dell'engine non
-  deve scaricarlo (`GIT_SUBMODULE_STRATEGY: none`).
-- Runner registrati (entrambi *instance runner*, condivisi da tutti i progetti):
+- **GitLab 19.6.1-ee** server, free plan. Project `altercode/oxideengine` (id 48), private,
+  default branch `main`, no pipeline so far, job timeout **60 min** (project setting), Releases and
+  Package Registry enabled.
+- Submodule `web-docs` → `altercode/oxideengine-docs`, with `update = none`: the engine CI must not
+  download it (`GIT_SUBMODULE_STRATEGY: none`).
+- Registered runners (both *instance runners*, shared by all projects):
 
-| id | Dove | Executor | Tag | Untagged | Note |
+| id | Where | Executor | Tag | Untagged | Notes |
 |---|---|---|---|---|---|
-| 1 | server Linux **arm64** (Hetzner) | ? | `ongitlab` | no | timeout max 10 min. Inutile per noi. |
-| 2 | **questa macchina** (XPOL555PC), servizio `gitlab-runner-altercode`, `B:\gitlab-runner-altercodegitlab` | **docker** (Docker Desktop, container **Linux**) | `xpol555pc` | **sì** | è quello del sito web-docs (`node:24-bookworm`, ~4 min a job) |
+| 1 | **arm64** Linux server (Hetzner) | ? | `ongitlab` | no | max timeout 10 min. Useless for us. |
+| 2 | **this machine** (XPOL555PC), service `gitlab-runner-altercode`, `B:\gitlab-runner-altercodegitlab` | **docker** (Docker Desktop, **Linux** container) | `xpol555pc` | **yes** | it is the web-docs site runner (`node:24-bookworm`, ~4 min per job) |
 
-  Su questa macchina c'è anche il servizio `gitlab-runner` registrato su gitlab.com (non ci riguarda).
+  This machine also runs the `gitlab-runner` service registered on gitlab.com (not our concern).
 
-**Conseguenza:** oggi non esiste un runner capace di compilare per Windows MSVC. Il runner 2 esegue
-container Linux, e prende anche i job senza tag: tutti i job dell'engine dovranno avere un tag
-Windows, altrimenti finiscono in un container Linux e falliscono.
+**Consequence:** today there is no runner able to build for Windows MSVC. Runner 2 runs Linux
+containers, and it also takes jobs without tags: all engine jobs must have a Windows tag, otherwise
+they end up in a Linux container and fail.
 
-### Macchina
+### Machine
 
-- Ryzen 9 5950X (16 core / 32 thread), 64 GB di RAM.
-- Spazio libero oggi: **A: 23 GB, B: 10 GB, C: 23 GB, S: 25 GB, N: 54 GB, E: 186 GB**. A:, B:, S:
-  sono SSD SATA, C: e N: SSD NVMe; **E: è un disco esterno USB (LaCie)**, non adatto alle build. Le
-  build-dir arrivano a 150 GB: **lo spazio è il primo problema da risolvere**, prima della CI.
-- Rust con rustup (toolchain fissato a **1.100.1** in `rust-toolchain.toml`, anche nel template dei
-  giochi), Visual Studio Community 2022 (MSVC + Windows SDK, `rc.exe` per le icone), WiX 5 come
-  dotnet tool. Inno Setup, NSIS e `signtool` non ci sono.
+- Ryzen 9 5950X (16 cores / 32 threads), 64 GB of RAM.
+- Free space today: **A: 23 GB, B: 10 GB, C: 23 GB, S: 25 GB, N: 54 GB, E: 186 GB**. A:, B:, S:
+  are SATA SSDs, C: and N: are NVMe SSDs; **E: is an external USB disk (LaCie)**, not suited to builds.
+  Build dirs grow up to 150 GB: **space is the first problem to solve**, before the CI.
+- Rust with rustup (toolchain pinned to **1.100.1** in `rust-toolchain.toml`, also in the game
+  template), Visual Studio Community 2022 (MSVC + Windows SDK, `rc.exe` for icons), WiX 5 as a
+  dotnet tool. Inno Setup, NSIS and `signtool` are not installed.
 
-### Codice (cosa vincola il piano)
+### Code (what constrains the plan)
 
-- Una sola versione per tutto: `[workspace.package] version = "0.1.0"` nel `Cargo.toml` radice, tutti
-  i crate hanno `version.workspace = true`. Nessun tag git.
-- Binari: `oxide_editor` (editor GPUI), `oxide` (crate `oxide_cli`), `oxide-dev` (`oxide_devloop`),
-  `oxide-package` (`oxide_build`). Il profilo `dist` (LTO thin, 1 codegen unit, CRT statico) esiste
-  già per il packaging dei giochi. Misure della fase 4: build `dist` a freddo ~24 min, incrementale
-  ~8.5 min; un exe di gioco ~62 MiB, zip ~21 MiB, PDB ~300 MiB.
-- Le risorse dell'editor (icone, font, brand) sono incorporate nell'exe con `include_bytes!`; l'icona
-  dei progetti è la risorsa 2 dell'exe (`oxide_editor.exe,-2`).
-- **I giochi si compilano contro i sorgenti dell'engine**: il `Cargo.toml` del template dipende da
-  `oxide_runtime = { path = "<engine>/crates/oxide_runtime" }`, e copia il `Cargo.lock` dell'engine.
-  La radice dell'engine si ricava da `oxide_devloop::template::engine_root_from_build()`, che usa
-  `env!("CARGO_MANIFEST_DIR")`, cioè **il percorso in cui l'editor è stato compilato**. Un editor
-  compilato in CI e installato altrove punterebbe a una cartella che non esiste: va cambiato (fase 0).
-- La cartella di build condivisa dei giochi si sceglie già con la variabile `OXIDE_GAMES_BUILD_DIR`
-  (`crates/oxide_devloop/src/cargo.rs`), altrimenti è la build-dir del workspace dell'engine.
-- I file di progetto diventano `<Nome>.oxideprj` (lavoro in corso in un'altra sessione); l'editor
-  registrerà da solo in HKCU l'associazione `.oxideprj` → editor.
+- One version for everything: `[workspace.package] version = "0.1.0"` in the root `Cargo.toml`, all
+  crates have `version.workspace = true`. No git tags.
+- Binaries: `oxide_editor` (GPUI editor), `oxide` (crate `oxide_cli`), `oxide-dev` (`oxide_devloop`),
+  `oxide-package` (`oxide_build`). The `dist` profile (thin LTO, 1 codegen unit, static CRT) already
+  exists for game packaging. Phase 4 measurements: cold `dist` build ~24 min, incremental
+  ~8.5 min; one game exe ~62 MiB, zip ~21 MiB, PDB ~300 MiB.
+- The editor resources (icons, fonts, brand) are embedded in the exe with `include_bytes!`; the project
+  icon is resource 2 of the exe (`oxide_editor.exe,-2`).
+- **Games are built against the engine sources**: the template's `Cargo.toml` depends on
+  `oxide_runtime = { path = "<engine>/crates/oxide_runtime" }`, and copies the engine's `Cargo.lock`.
+  The engine root comes from `oxide_devloop::template::engine_root_from_build()`, which uses
+  `env!("CARGO_MANIFEST_DIR")`, that is **the path where the editor was built**. An editor built in CI
+  and installed elsewhere would point to a folder that does not exist: this must change (phase 0).
+- The shared games build folder is already chosen with the `OXIDE_GAMES_BUILD_DIR` variable
+  (`crates/oxide_devloop/src/cargo.rs`), otherwise it is the build dir of the engine workspace.
+- Project files become `<Name>.oxideprj` (work in progress in another session); the editor will
+  register the `.oxideprj` → editor association in HKCU by itself.
 
 ---
 
-## 1. CI su GitLab
+## 1. CI on GitLab
 
-### 1.1 Dove gira la build Windows: le opzioni
+### 1.1 Where the Windows build runs: the options
 
-| Opzione | Pro | Contro |
+| Option | Pros | Cons |
 |---|---|---|
-| **A. Secondo runner su questa macchina, executor `shell` (PowerShell)** | Usa toolchain e MSVC già installati; build-dir **persistente** (le build incrementali costano minuti, non mezz'ore); GPU vera disponibile; zero costi | Condivide CPU, RAM e dischi con le sessioni di lavoro; serve disciplina sull'isolamento (utente, `CARGO_HOME`, build-dir propri) |
-| B. Docker con container Windows | Ambiente pulito e riproducibile | Docker Desktop lavora in **una sola modalità per volta**: passare ai container Windows ferma la CI del sito (container Linux); immagini servercore + Build Tools da ~20 GB; niente GPU; niente build-dir persistente senza volumi; molto più lento |
-| C. Cross-compilazione da Linux (`cargo-xwin`) sul runner Docker | Nessun nuovo runner | Non si possono **eseguire** i test; `rc.exe`, GPUI e i crate `windows` sono da verificare; complessità alta per un risultato parziale |
-| D. Macchina Windows dedicata (VM o server in affitto) | Non disturba il lavoro | Costi mensili, setup e manutenzione; una VM cloud senza GPU non fa girare i test grafici |
+| **A. Second runner on this machine, `shell` executor (PowerShell)** | Uses the toolchain and MSVC already installed; **persistent** build dir (incremental builds cost minutes, not half an hour); real GPU available; no cost | Shares CPU, RAM and disks with the work sessions; needs discipline on isolation (own user, `CARGO_HOME`, build dir) |
+| B. Docker with Windows containers | Clean, reproducible environment | Docker Desktop works in **one mode at a time**: switching to Windows containers stops the site CI (Linux containers); servercore + Build Tools images of ~20 GB; no GPU; no persistent build dir without volumes; much slower |
+| C. Cross-compilation from Linux (`cargo-xwin`) on the Docker runner | No new runner | Tests cannot be **run**; `rc.exe`, GPUI and the `windows` crates still need checking; high complexity for a partial result |
+| D. Dedicated Windows machine (VM or rented server) | Does not disturb the work | Monthly costs, setup and maintenance; a cloud VM without a GPU cannot run the graphics tests |
 
-**Raccomandazione: A.** È l'unica che dà build incrementali veloci senza costi. D resta l'evoluzione
-se la CI dovesse disturbare troppo il lavoro quotidiano.
+**Recommendation: A.** It is the only one that gives fast incremental builds at no cost. D remains the
+next step if the CI disturbs the daily work too much.
 
-### 1.2 Il runner Windows (opzione A)
+### 1.2 The Windows runner (option A)
 
-- Nuovo runner registrato **solo sul progetto** `altercode/oxideengine` (project runner, non instance
-  runner), executor `shell` con `pwsh`, tag `windows-msvc`, `run_untagged = false`, `concurrent = 1`
-  (due build Rust insieme esauriscono la memoria, vedi le note sulle build parallele).
-- Servizio Windows separato (es. `gitlab-runner-oxide`) con config propria, che giri come **utente
-  locale dedicato** (es. `oxide-ci`) e non come `LocalSystem` né come l'utente di lavoro:
-  - rustup e cargo propri: `RUSTUP_HOME`/`CARGO_HOME` in `<disco CI>:\ci\rustup` e `\ci\cargo`, così
-    la CI non tocca i toolchain e il registry dell'utente;
-  - MSVC/Windows SDK: quelli di Visual Studio 2022 già installati (sono per macchina);
-  - non può chiudere per errore i processi dell'utente.
-- Cartelle persistenti sul disco della CI:
-  - `builds_dir` del runner (il checkout) — piccolo;
-  - `CARGO_BUILD_BUILD_DIR=<disco CI>:\ci\cargo-build\oxideengine` — **grande** (vedi 1.5);
-  - `CARGO_TARGET_DIR` dentro la cartella di build del job (solo gli exe finali).
-- Il percorso del checkout deve restare **stabile** (cargo usa percorsi assoluti nelle impronte):
-  con `concurrent = 1` e un solo progetto lo è.
-- **Test che aprono finestre o usano la GPU:** un servizio gira nella sessione 0, senza desktop. I test
-  che creano finestre (GPUI, Bevy con `WinitPlugin`) falliranno o resteranno appesi. Due strade:
-  marcarli `#[ignore]` (o dietro una feature `gpu-tests`) e farli girare in un job manuale; oppure far
-  girare il runner nella sessione interattiva (`gitlab-runner run` in un'attività pianificata
-  all'accesso) — più fragile. Raccomando la prima.
-- **Precedenza al lavoro interattivo:** `-j8` nei job (metà dei thread), e la possibilità di mettere in
-  pausa il runner (`glab api -X PUT runners/<id> -F paused=true`) nelle giornate di build pesanti.
+- New runner registered **only on the project** `altercode/oxideengine` (project runner, not an
+  instance runner), `shell` executor with `pwsh`, tag `windows-msvc`, `run_untagged = false`,
+  `concurrent = 1` (two Rust builds together exhaust the memory, see the notes on parallel builds).
+- Separate Windows service (e.g. `gitlab-runner-oxide`) with its own config, running as a
+  **dedicated local user** (e.g. `oxide-ci`) and not as `LocalSystem` or as the work user:
+  - its own rustup and cargo: `RUSTUP_HOME`/`CARGO_HOME` in `<CI disk>:\ci\rustup` and `\ci\cargo`, so
+    the CI does not touch the user's toolchains and registry;
+  - MSVC/Windows SDK: those of Visual Studio 2022 already installed (they are per machine);
+  - it cannot close the user's processes by mistake.
+- Persistent folders on the CI disk:
+  - `builds_dir` of the runner (the checkout) — small;
+  - `CARGO_BUILD_BUILD_DIR=<CI disk>:\ci\cargo-build\oxideengine` — **large** (see 1.5);
+  - `CARGO_TARGET_DIR` inside the job's build folder (only the final exes).
+- The checkout path must stay **stable** (cargo uses absolute paths in fingerprints):
+  with `concurrent = 1` and a single project it is.
+- **Tests that open windows or use the GPU:** a service runs in session 0, without a desktop. Tests
+  that create windows (GPUI, Bevy with `WinitPlugin`) will fail or hang. Two ways:
+  mark them `#[ignore]` (or behind a `gpu-tests` feature) and run them in a manual job; or run the
+  runner in the interactive session (`gitlab-runner run` in a scheduled task at logon)
+  — more fragile. I recommend the first.
+- **Priority to interactive work:** `-j8` in the jobs (half of the threads), and the ability to pause
+  the runner (`glab api -X PUT runners/<id> -F paused=true`) on heavy build days.
 
-### 1.3 Pipeline proposta
+### 1.3 Proposed pipeline
 
 ```
 stages: [build, package, release]
 
-build-test     push su dev, MR verso dev/main     cargo build + cargo nextest (o cargo test)
-package        manuale su dev; automatico nel job di release     build dist + cartella + zip + installer
-release        manuale su dev (vedi §2)          versione, upload pacchetti, release e tag
-gpu-tests      manuale                           test #[ignore] che vogliono finestra/GPU
-cleanup        schedule settimanale               pulizia della build-dir quando supera la soglia
+build-test     push on dev, MR to dev/main     cargo build + cargo nextest (or cargo test)
+package        manual on dev; automatic in the release job     dist build + folder + zip + installer
+release        manual on dev (see §2)          version, package upload, release and tag
+gpu-tests      manual                           #[ignore] tests that need a window/GPU
+cleanup        weekly schedule                  build dir cleanup when it exceeds the threshold
 ```
 
-Schizzo (da rifinire; **non è stato creato**):
+Sketch (to be refined; **it has not been created**):
 
 ```yaml
 default:
-  tags: [windows-msvc]          # mai sul runner Docker
+  tags: [windows-msvc]          # never on the Docker runner
   interruptible: true
 
 variables:
   GIT_DEPTH: "50"
-  GIT_SUBMODULE_STRATEGY: none  # web-docs non serve
+  GIT_SUBMODULE_STRATEGY: none  # web-docs is not needed
   GIT_STRATEGY: fetch
   CARGO_INCREMENTAL: "0"
   CARGO_TERM_COLOR: always
   CARGO_BUILD_JOBS: "8"
-  CARGO_BUILD_BUILD_DIR: "A:/ci/cargo-build/oxideengine"   # disco da decidere (D2)
-  _LINK_: "-DEBUG:NONE"         # nei job di test: link più rapidi e build-dir più piccola
+  CARGO_BUILD_BUILD_DIR: "A:/ci/cargo-build/oxideengine"   # disk to be decided (D2)
+  _LINK_: "-DEBUG:NONE"         # in test jobs: faster links and smaller build dir
 
 build-test:
   stage: build
@@ -164,7 +163,7 @@ build-test:
     - if: $CI_COMMIT_BRANCH == "dev"
   script:
     - cargo build --workspace --locked --all-targets
-    - cargo nextest run --workspace --locked --profile ci   # report JUnit
+    - cargo nextest run --workspace --locked --profile ci   # JUnit report
   artifacts:
     when: always
     reports:
@@ -176,338 +175,340 @@ package:
     - if: $CI_COMMIT_BRANCH == "dev"
       when: manual
   variables:
-    _LINK_: ""                  # i PDB servono per i crash report
+    _LINK_: ""                  # the PDBs are needed for crash reports
   script:
-    - ./tools/release/stage.ps1 -Version $env:OXIDE_VERSION      # build dist + cartella
+    - ./tools/release/stage.ps1 -Version $env:OXIDE_VERSION      # dist build + folder
     - iscc /DVersion=$env:OXIDE_VERSION tools/installer/oxide.iss
   artifacts:
     expire_in: 7 days
     paths: [dist/*.exe, dist/*.zip]
 ```
 
-Scelte e motivi:
+Choices and reasons:
 
-- **Un solo job per build e test**: con una build-dir persistente sullo stesso runner non c'è niente da
-  passare fra job; separarli aggiungerebbe solo attese.
-- **`cargo nextest`** al posto di `cargo test`: più veloce sul workspace grande, report JUnit che GitLab
-  mostra nelle MR, retry dei test instabili. Va installato nel `CARGO_HOME` della CI (`cargo install
-  cargo-nextest --locked`). In alternativa `cargo test` e niente report.
-- **Niente `cache:` di GitLab per la build**: comprime e ricarica la cache a ogni job; con decine di GB
-  sarebbe più lento di ricompilare. Con l'executor `shell` la persistenza la danno le cartelle sul
-  disco. Il registry di cargo sta in `CARGO_HOME` (1–2 GB), anch'esso persistente.
-- **Timeout del progetto da alzare** da 60 a 180 minuti: una build `dist` a freddo più i test non ci
-  sta in un'ora.
-- Clippy e `cargo fmt --check` come job separati, **non bloccanti** all'inizio (`allow_failure: true`):
-  oggi non so se il codice li passa, e una CI rossa dal primo giorno si smette di guardarla.
+- **One job for build and test**: with a persistent build dir on the same runner there is nothing to
+  pass between jobs; splitting them would only add waiting.
+- **`cargo nextest`** instead of `cargo test`: faster on the large workspace, JUnit report that GitLab
+  shows in MRs, retry of flaky tests. It must be installed in the CI's `CARGO_HOME` (`cargo install
+  cargo-nextest --locked`). Alternatively `cargo test` and no report.
+- **No GitLab `cache:` for the build**: it compresses and reloads the cache on every job; with tens of
+  GB it would be slower than recompiling. With the `shell` executor, persistence comes from the folders
+  on disk. The cargo registry lives in `CARGO_HOME` (1–2 GB), also persistent.
+- **Project timeout to raise** from 60 to 180 minutes: a cold `dist` build plus the tests does not fit
+  in one hour.
+- Clippy and `cargo fmt --check` as separate jobs, **non-blocking** at first (`allow_failure: true`):
+  today I do not know whether the code passes them, and a red CI from day one stops being looked at.
 
-### 1.4 Tempi realistici (stime su questa macchina, con `-j8`)
+### 1.4 Realistic times (estimates on this machine, with `-j8`)
 
-| Job | A freddo | Con build-dir calda |
+| Job | Cold | With a warm build dir |
 |---|---|---|
-| `build-test` (dev, tutto il workspace + test) | 35–50 min | 5–12 min (dipende da quali crate cambiano: toccare `oxide_runtime` ricompila quasi tutto il nostro codice, non Bevy) |
-| `package` (`dist` di 4 binari, LTO thin) | 30–45 min | 10–20 min (il link LTO di ogni exe pesa minuti) |
-| Inno Setup (compressione LZMA2) | 2–4 min | 2–4 min |
-| Upload dei pacchetti (~150–300 MB) | 1–5 min | dipende dalla banda in uscita |
-| **Release completa** | **~1 h 15** | **~20–30 min** |
+| `build-test` (dev, whole workspace + tests) | 35–50 min | 5–12 min (depends on which crates change: touching `oxide_runtime` recompiles almost all of our code, not Bevy) |
+| `package` (`dist` of 4 binaries, thin LTO) | 30–45 min | 10–20 min (the LTO link of each exe takes minutes) |
+| Inno Setup (LZMA2 compression) | 2–4 min | 2–4 min |
+| Package upload (~150–300 MB) | 1–5 min | depends on upload bandwidth |
+| **Complete release** | **~1 h 15** | **~20–30 min** |
 
-Riferimenti misurati: `dist` di un gioco a freddo ~24 min e incrementale ~8.5 min (fase 4, macchina
-condivisa); prima build Development di un gioco ~10 min e ~25 GB. Le cifre vanno confermate dalla
-prima pipeline vera.
+Measured references: `dist` of a game cold ~24 min and incremental ~8.5 min (phase 4, shared machine);
+first Development build of a game ~10 min and ~25 GB. The figures must be confirmed by the first real
+pipeline.
 
-### 1.5 Spazio su disco della CI
+### 1.5 CI disk space
 
-- Build-dir dev+test: stimo 40–80 GB; più `dist`: altri 20–40 GB. Con la crescita nel tempo (artefatti
-  vecchi mai cancellati da cargo) si arriva ai 150 GB già visti.
-- Serve **un disco con almeno 200 GB liberi** dedicati. Oggi nessun SSD li ha; E: ne ha 186 ma è un
-  disco esterno USB: le build sarebbero molto più lente e la CI dipenderebbe da un disco scollegabile.
-- Job `cleanup` settimanale: se la build-dir supera la soglia (es. 150 GB) la svuota; la build dopo è a
-  freddo. Alternativa più fine: `cargo sweep --time 14` (rimuove gli artefatti non usati da 14 giorni).
-- Facoltativo (decisione dell'utente, è un'impostazione di sicurezza): esclusione di Windows Defender
-  per la build-dir della CI; sulle build Rust su Windows fa risparmiare parecchio tempo.
+- Dev+test build dir: I estimate 40–80 GB; plus `dist`: another 20–40 GB. With growth over time (old
+  artifacts never deleted by cargo) it reaches the 150 GB already seen.
+- It needs **a disk with at least 200 GB free** dedicated to it. Today no SSD has that; E: has 186 but
+  it is an external USB disk: builds would be much slower and the CI would depend on a disk that can be
+  unplugged.
+- Weekly `cleanup` job: if the build dir exceeds the threshold (e.g. 150 GB) it empties it; the next
+  build is cold. Finer alternative: `cargo sweep --time 14` (removes artifacts unused for 14 days).
+- Optional (user decision, it is a security setting): a Windows Defender exclusion for the CI build
+  dir; on Rust builds on Windows it saves a lot of time.
 
 ---
 
 ## 2. Release 0.1.*
 
-### 2.1 Cosa è una release
+### 2.1 What a release is
 
-- Tag `v0.1.N` su un commit verde.
-- Release GitLab con lo stesso nome, note di rilascio (changelog) e collegamenti ai pacchetti:
-  - `OxideEngine-0.1.N-setup.exe` — l'installer;
-  - `OxideEngine-0.1.N-win64.zip` — versione portatile (stessa cartella, senza installer);
-  - `OxideEngine-0.1.N-symbols.zip` — PDB per simbolizzare i crash (uso interno).
-- I file vanno nel **Generic Package Registry** del progetto
-  (`/projects/48/packages/generic/OxideEngine/0.1.N/<file>`): restano anche dopo la scadenza degli
-  artefatti dei job e la release li collega con `link_type: package`. Policy di pulizia: tenere le
-  ultime ~20 versioni (i simboli magari più a lungo).
+- Tag `v0.1.N` on a green commit.
+- GitLab release with the same name, release notes (changelog) and links to the packages:
+  - `OxideEngine-0.1.N-setup.exe` — the installer;
+  - `OxideEngine-0.1.N-win64.zip` — portable version (same folder, without installer);
+  - `OxideEngine-0.1.N-symbols.zip` — PDBs to symbolicate crashes (internal use).
+- The files go in the project's **Generic Package Registry**
+  (`/projects/48/packages/generic/OxideEngine/0.1.N/<file>`): they remain after the job artifacts
+  expire and the release links them with `link_type: package`. Cleanup policy: keep the
+  last ~20 versions (symbols maybe longer).
 
-### 2.2 Chi fa il bump: le opzioni
+### 2.2 Who does the bump: the options
 
-| Opzione | Come | Pro | Contro |
+| Option | How | Pros | Cons |
 |---|---|---|---|
-| **A. Versione dal tag, nessun commit di bump** | Job manuale `release` su `dev`: calcola `0.1.(N+1)` dall'ultimo tag, compila con `OXIDE_VERSION=0.1.N+1` nell'ambiente, crea la release e **il tag sul commit della pipeline** (la Releases API crea il tag se manca) | Un clic; nessuna credenziale in più (basta il `CI_JOB_TOKEN`); nessun commit da tirare giù nella cartella condivisa | Il `Cargo.toml` resta a `0.1.0`: i binari devono leggere la versione da `option_env!("OXIDE_VERSION")` (con ripiego `0.1.0-dev`). Il changelog vive nelle release, non in un file |
-| B. Job manuale che fa un commit di bump | Il job modifica `Cargo.toml`/`Cargo.lock`/`CHANGELOG.md`, committa, crea il tag e fa push | La versione nei sorgenti è sempre vera | Serve un **project access token** con `write_repository` come variabile CI; il push su `dev` obbliga tutte le sessioni a fare pull sulla cartella condivisa (dove ci sono modifiche non committate di altri) |
-| C. Script locale `tools/release/bump.ps1` | Lanciato a mano (o da me su richiesta): bump, commit, tag, push | Nessuna logica nuova in CI | Si committa dalla cartella condivisa: `Cargo.lock` oggi è spesso modificato da altre sessioni (lo è anche adesso), il commit di bump rischia di portarsi dietro lavoro altrui |
+| **A. Version from the tag, no bump commit** | Manual `release` job on `dev`: computes `0.1.(N+1)` from the last tag, builds with `OXIDE_VERSION=0.1.N+1` in the environment, creates the release and **the tag on the pipeline's commit** (the Releases API creates the tag if missing) | One click; no extra credentials (`CI_JOB_TOKEN` is enough); no commit to pull into the shared folder | `Cargo.toml` stays at `0.1.0`: the binaries must read the version from `option_env!("OXIDE_VERSION")` (falling back to `0.1.0-dev`). The changelog lives in the releases, not in a file |
+| B. Manual job that makes a bump commit | The job edits `Cargo.toml`/`Cargo.lock`/`CHANGELOG.md`, commits, creates the tag and pushes | The version in the sources is always true | Needs a **project access token** with `write_repository` as a CI variable; the push to `dev` forces every session to pull into the shared folder (which holds other people's uncommitted changes) |
+| C. Local script `tools/release/bump.ps1` | Run by hand (or by me on request): bump, commit, tag, push | No new logic in CI | It commits from the shared folder: `Cargo.lock` is often modified by other sessions today (it is right now too), so the bump commit risks carrying other people's work along |
 
-**Raccomandazione: A.** È quella che rende davvero "piccole e frequenti" le release: un clic su una
-pipeline verde di `dev`, nessun token, niente commit nella cartella condivisa. Per la serie 0.1 la
-versione nel `Cargo.toml` non serve a nessuno (i crate non si pubblicano). Il salto a 0.2 si fa a mano
-cambiando `0.1.0` → `0.2.0` nel `Cargo.toml` (la linea minor la decide il `Cargo.toml`, la patch il tag).
+**Recommendation: A.** It is the one that really makes releases "small and frequent": one click on a
+green `dev` pipeline, no token, no commits in the shared folder. For the 0.1 series the version in
+`Cargo.toml` is useless to everyone (the crates are not published). The jump to 0.2 is done by hand by
+changing `0.1.0` → `0.2.0` in `Cargo.toml` (`Cargo.toml` decides the minor line, the tag decides the
+patch).
 
-Dettagli dell'opzione A:
+Details of option A:
 
-- Il job `release` ha `resource_group: release` (mai due release insieme) e regola
-  `if: $CI_COMMIT_BRANCH == "dev"` + `when: manual`; parte solo se `build-test` è verde.
-- La pipeline del tag appena creato non deve ricompilare tutto: le regole escludono
+- The `release` job has `resource_group: release` (never two releases at once) and the rule
+  `if: $CI_COMMIT_BRANCH == "dev"` + `when: manual`; it starts only if `build-test` is green.
+- The pipeline of the newly created tag must not rebuild everything: the rules exclude
   `$CI_COMMIT_TAG`.
-- Creazione della release: parola chiave `release:` di GitLab CI, che sul runner shell chiama
-  `glab` o `release-cli` (uno dei due va installato nel PATH del runner). Upload dei pacchetti con
+- Release creation: GitLab CI `release:` keyword, which on the shell runner calls
+  `glab` or `release-cli` (one of the two must be installed in the runner's PATH). Package upload with
   `curl --header "JOB-TOKEN: $CI_JOB_TOKEN" --upload-file`.
-- Versione nei binari: `OXIDE_VERSION` letta da `option_env!` in editor (About, titolo), CLI
-  (`oxide --version`) e scritta nel `.oxideprj` come versione dell'engine che ha salvato il progetto.
+- Version in the binaries: `OXIDE_VERSION` read by `option_env!` in the editor (About, title), CLI
+  (`oxide --version`) and written in the `.oxideprj` as the version of the engine that saved the
+  project.
 
 ### 2.3 Changelog
 
-- I commit del repository sono in italiano e senza trailer `Changelog:`, quindi l'API changelog di
-  GitLab non serve. Le note si generano dai soggetti dei commit:
-  `git log --first-parent --no-merges vPRECEDENTE..HEAD --format="- %s"`, togliendo i `Merge ...`.
-- Le note vanno nella descrizione della release; in più, una sezione "Note" che il job prende da una
-  variabile `RELEASE_NOTES` facoltativa quando si lancia il job a mano (per due righe scritte da noi).
-- Se un domani si vuole un `CHANGELOG.md` nel repository, lo si rigenera dalle release (API) con uno
-  script: non serve committarlo a ogni release.
+- The repository commits are in Italian and without a `Changelog:` trailer, so the GitLab changelog
+  API is not useful. The notes are generated from the commit subjects:
+  `git log --first-parent --no-merges vPREVIOUS..HEAD --format="- %s"`, dropping the `Merge ...` ones.
+- The notes go in the release description; in addition, a "Notes" section that the job takes from an
+  optional `RELEASE_NOTES` variable when the job is started by hand (for two lines written by us).
+- If one day we want a `CHANGELOG.md` in the repository, it is regenerated from the releases (API) with
+  a script: there is no need to commit it on every release.
 
-### 2.4 Da quale branch
+### 2.4 From which branch
 
-Le sessioni non fanno mai merge in `main`. Due strade:
+Sessions never merge into `main`. Two ways:
 
-- **release da `dev`** (raccomandata per la 0.1): ogni commit verde di `dev` può diventare una release;
-- release da `main`: l'utente fa il merge `dev` → `main` quando vuole rilasciare, e il job sta su
-  `main`. Più controllo, release meno frequenti.
+- **release from `dev`** (recommended for 0.1): every green `dev` commit can become a release;
+- release from `main`: the user merges `dev` → `main` when they want to release, and the job lives on
+  `main`. More control, less frequent releases.
 
 ---
 
-## 3. Installer per Windows
+## 3. Installer for Windows
 
-### 3.1 Cosa installa
+### 3.1 What it installs
 
 ```
-<cartella di installazione>\            es. %LOCALAPPDATA%\Programs\OxideEngine
+<install folder>\                       e.g. %LOCALAPPDATA%\Programs\OxideEngine
   bin\
-    oxide_editor.exe                     icona incorporata (risorsa 1), icona dei progetti (risorsa 2)
+    oxide_editor.exe                     embedded icon (resource 1), project icon (resource 2)
     oxide.exe                            CLI
     oxide-dev.exe                        dev loop / hotpatch
-    oxide-package.exe                    packaging dei giochi
-  Engine\                                i sorgenti con cui si compilano i giochi
-    Cargo.toml                           manifest del workspace generato per l'installazione (vedi sotto)
+    oxide-package.exe                    game packaging
+  Engine\                                the sources games are built with
+    Cargo.toml                           workspace manifest generated for the installation (see below)
     Cargo.lock
     rust-toolchain.toml
-    crates\oxide_runtime\ ...            solo i crate che servono a oxide_runtime (non editor, CLI, test)
-    templates\<id>\                      i template dei progetti, copiati così come sono dal repository
+    crates\oxide_runtime\ ...            only the crates oxide_runtime needs (not editor, CLI, tests)
+    templates\<id>\                      the project templates, copied as they are from the repository
                                          (blank, first_person, third_person, landscape, ...)
-  Samples\                               facoltativo: gameplay_demo
-  unins000.exe / .dat                    disinstallazione
+  Samples\                               optional: gameplay_demo
+  unins000.exe / .dat                    uninstaller
 ```
 
-Più: voce in **App installate** (con versione, editore, icona, dimensione), collegamenti nel menu Start
-(OxideEngine Editor, Documentazione → oxideengine.altercode.dev), collegamento sul desktop facoltativo,
-`bin\` nel PATH dell'utente facoltativo (per `oxide` da terminale).
+Plus: an entry in **Installed apps** (with version, publisher, icon, size), Start menu shortcuts
+(OxideEngine Editor, Documentation → oxideengine.altercode.dev), an optional desktop shortcut,
+an optional `bin\` in the user's PATH (for `oxide` from a terminal).
 
-Perché i sorgenti: i giochi sono crate Rust che dipendono da `oxide_runtime` per percorso. Senza
-`Engine\` un progetto nuovo non compilerebbe. Il `Cargo.toml` radice del repository elenca membri che
-nell'installazione non ci sono (`sandbox`, `games/*`, editor): lo script di staging genera un
-manifest ridotto (stesse `[workspace.dependencies]` e profili, membri solo i crate copiati), e un test
-in CI verifica che un progetto creato dal template compili contro la cartella `Engine\` preparata.
+Why the sources: games are Rust crates that depend on `oxide_runtime` by path. Without
+`Engine\` a new project would not compile. The repository's root `Cargo.toml` lists members that are
+not in the installation (`sandbox`, `games/*`, editor): the staging script generates a
+reduced manifest (same `[workspace.dependencies]` and profiles, members only the copied crates), and a
+CI test checks that a project created from the template compiles against the staged `Engine\` folder.
 
-### 3.2 Prerequisiti nel codice (fase 0)
+### 3.2 Code prerequisites (phase 0)
 
-1. **Radice dell'engine a runtime**, non a compile time: `engine_root()` che prova nell'ordine
-   `OXIDE_ENGINE_ROOT`, `<cartella dell'exe>\..\Engine` (installazione), poi `CARGO_MANIFEST_DIR`
-   (sviluppo dal repository). I template stanno in `<engine>\templates\<id>\` e si leggono dal disco
-   alla creazione del progetto: niente è incorporato negli eseguibili. **Fatto** (dicembre 2026):
-   `oxide_devloop::template::engine_root()` ed `engine_templates()`.
-2. **Versione** da `OXIDE_VERSION` (vedi §2.2).
-3. **Cartella di build dei giochi** letta dalle preferenze dell'editor (impostata dall'installer),
-   con `OXIDE_GAMES_BUILD_DIR` che resta come override. Oggi, senza variabile, si ricade sulla build-dir
-   del workspace dell'engine: in un'installazione sarebbe dentro `Engine\`, cioè nel posto sbagliato.
-4. **Associazione `.oxideprj`: una sola convenzione** fra editor e installer, così l'installer "prende
-   in carico" quella dell'editor:
-   - ProgID unico `OxideEngine.Project`, in `HKCU\Software\Classes`: `.oxideprj` → `OxideEngine.Project`,
+1. **Engine root at runtime**, not at compile time: `engine_root()` that tries, in order,
+   `OXIDE_ENGINE_ROOT`, `<exe folder>\..\Engine` (installation), then `CARGO_MANIFEST_DIR`
+   (development from the repository). Templates live in `<engine>\templates\<id>\` and are read from
+   disk at project creation: nothing is embedded in the executables. **Done** (December 2026):
+   `oxide_devloop::template::engine_root()` and `engine_templates()`.
+2. **Version** from `OXIDE_VERSION` (see §2.2).
+3. **Games build folder** read from the editor preferences (set by the installer),
+   with `OXIDE_GAMES_BUILD_DIR` remaining as an override. Today, without the variable, it falls back to
+   the engine workspace build dir: in an installation it would be inside `Engine\`, which is the wrong
+   place.
+4. **`.oxideprj` association: a single convention** between editor and installer, so the installer
+   "takes over" the editor's one:
+   - single ProgID `OxideEngine.Project`, in `HKCU\Software\Classes`: `.oxideprj` → `OxideEngine.Project`,
      `DefaultIcon` = `"<bin>\oxide_editor.exe",-2`, `shell\open\command` =
      `"<bin>\oxide_editor.exe" "%1"`;
-   - l'editor installato **non riscrive** l'associazione se esiste già e punta a un exe esistente;
-     la scrive (o la ripara) solo se manca o punta a un exe sparito — è il caso dell'editor compilato
-     dal repository;
-   - l'installer la scrive sempre (se l'opzione è attiva) e alla disinstallazione la toglie **solo se
-     punta ancora alla propria cartella**, così non rompe un editor di sviluppo registrato dopo.
-5. **Test GPU/finestra** marcati, perché il job dei test giri da servizio (§1.2).
+   - the installed editor **does not rewrite** the association if it already exists and points to an
+     existing exe; it writes (or repairs) it only if it is missing or points to a vanished exe — which is
+     the case for an editor built from the repository;
+   - the installer always writes it (if the option is on) and at uninstall removes it **only if it
+     still points to its own folder**, so it does not break a development editor registered later.
+5. **GPU/window tests** marked, so that the test job can run as a service (§1.2).
 
-### 3.3 Pagine e opzioni durante l'installazione
+### 3.3 Pages and options during installation
 
-1. Benvenuto e licenza (MIT OR Apache-2.0).
-2. **Cartella di installazione**: default per utente `%LOCALAPPDATA%\Programs\OxideEngine`, senza
-   permessi di amministratore. (In alternativa `C:\Program Files\OxideEngine` con UAC: vedi decisioni.)
-3. **Cartella delle build**: la cartella in cui cargo mette i file intermedi dei giochi. La pagina
-   mostra i dischi con lo spazio libero e propone quello con più spazio, avvisando sotto i 50 GB
-   ("le build possono arrivare a 100–150 GB"). Default `<disco>:\OxideBuild`. Si salva nelle
-   preferenze dell'editor (e si può cambiare dopo in Editor Preferences).
-4. **Componenti**: editor e CLI (obbligatori), sorgenti dell'engine e template (obbligatori),
-   progetto di esempio (facoltativo), associazione `.oxideprj` (attiva), `oxide` nel PATH (attiva),
-   collegamento sul desktop (spento).
-5. **Dipendenze** (pagina personalizzata, vedi 3.4).
-6. Facoltativo, a fine installazione: **"Prepara le dipendenze"** — compila una volta il template nella
-   cartella delle build, così il primo progetto non aspetta ~10 minuti di Bevy. Spento di default
-   (costa ~25 GB e 10 minuti), con la stima scritta accanto.
-7. Fine: "Avvia OxideEngine".
+1. Welcome and license (MIT OR Apache-2.0).
+2. **Install folder**: per-user default `%LOCALAPPDATA%\Programs\OxideEngine`, without administrator
+   permissions. (Alternatively `C:\Program Files\OxideEngine` with UAC: see decisions.)
+3. **Build folder**: the folder where cargo puts the games' intermediate files. The page
+   shows the disks with their free space and proposes the one with the most space, warning below 50 GB
+   ("builds can reach 100–150 GB"). Default `<disk>:\OxideBuild`. It is saved in the editor
+   preferences (and can be changed later in Editor Preferences).
+4. **Components**: editor and CLI (required), engine sources and templates (required),
+   sample project (optional), `.oxideprj` association (on), `oxide` in PATH (on),
+   desktop shortcut (off).
+5. **Dependencies** (custom page, see 3.4).
+6. Optional, at the end of the installation: **"Prepare dependencies"** — compiles the template once in
+   the build folder, so the first project does not wait ~10 minutes for Bevy. Off by default
+   (it costs ~25 GB and 10 minutes), with the estimate written next to it.
+7. Finish: "Launch OxideEngine".
 
-### 3.4 Controllo e installazione delle dipendenze
+### 3.4 Checking and installing dependencies
 
-Servono **per compilare il codice dei giochi** (ogni progetto oggi è un crate Rust: il template ha
-`src/main.rs`). Editor e CLI partono anche senza; l'editor però non può compilare né lanciare il gioco.
+They are needed **to compile the game code** (every project today is a Rust crate: the template has
+`src/main.rs`). The editor and CLI start without them; but the editor cannot compile or launch the game.
 
-| Dipendenza | Come si controlla | Come si installa | Note |
+| Dependency | How to check | How to install | Notes |
 |---|---|---|---|
-| **rustup + toolchain 1.100.1** | `rustup.exe` nel PATH o in `%USERPROFILE%\.cargo\bin`; `rustup toolchain list` | Scarica `rustup-init.exe` da static.rust-lang.org (HTTPS, verifica SHA-256 dal `.sha256` pubblicato), poi `rustup-init -y --profile minimal --default-toolchain 1.100.1` | Se rustup c'è già: solo `rustup toolchain install 1.100.1 --profile minimal`. Non cambia il toolchain di default dell'utente |
-| **MSVC (linker) + Windows SDK** | `vswhere.exe -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath` e presenza di un Windows 10/11 SDK (`Windows Kits\10\Lib\<ver>\um\x64\kernel32.lib`) | Scarica il bootstrapper di **Visual Studio Build Tools 2022** e lo lancia con `--passive --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended` | Chiede UAC, 6–8 GB, 10–20 minuti. La licenza dei Build Tools la accetta l'utente nel loro installer: non va resa silenziosa. Chi ha già Visual Studio con C++ salta il passo |
-| `rc.exe` (icone degli exe dei giochi) | Arriva con il Windows SDK | — | Senza, i giochi si compilano lo stesso ma senza icona |
-| `dx` (hotpatching, facoltativo) | `dx --version` | `cargo install dioxus-cli` | Non nell'installer della 0.1: lo propone l'editor quando serve |
-| GPU con DX12/Vulkan | — | — | Non è compito dell'installer: l'editor dà un messaggio chiaro se manca |
+| **rustup + toolchain 1.100.1** | `rustup.exe` in PATH or in `%USERPROFILE%\.cargo\bin`; `rustup toolchain list` | Downloads `rustup-init.exe` from static.rust-lang.org (HTTPS, verifies SHA-256 from the published `.sha256`), then `rustup-init -y --profile minimal --default-toolchain 1.100.1` | If rustup is already there: only `rustup toolchain install 1.100.1 --profile minimal`. Does not change the user's default toolchain |
+| **MSVC (linker) + Windows SDK** | `vswhere.exe -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath` and presence of a Windows 10/11 SDK (`Windows Kits\10\Lib\<ver>\um\x64\kernel32.lib`) | Downloads the **Visual Studio Build Tools 2022** bootstrapper and launches it with `--passive --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended` | Asks for UAC, 6–8 GB, 10–20 minutes. The Build Tools license is accepted by the user in their installer: it must not be made silent. Anyone who already has Visual Studio with C++ skips the step |
+| `rc.exe` (icons of the game exes) | Comes with the Windows SDK | — | Without it, games still compile but without an icon |
+| `dx` (hotpatching, optional) | `dx --version` | `cargo install dioxus-cli` | Not in the 0.1 installer: the editor offers it when needed |
+| GPU with DX12/Vulkan | — | — | Not the installer's job: the editor gives a clear message if it is missing |
 
-La pagina mostra lo stato di ciascuna (✔ presente / ✖ mancante con dimensione e tempo stimati) e un
-pulsante "Installa"; si può proseguire senza, con l'avviso che i giochi non si compileranno finché
-mancano. L'editor ripete lo stesso controllo all'avvio (Project Browser) con un link per risolvere.
+The page shows the status of each (✔ present / ✖ missing with estimated size and time) and an
+"Install" button; the user can continue without it, with a warning that games will not compile while
+they are missing. The editor repeats the same check at startup (Project Browser) with a link to fix it.
 
-Più avanti (non nella 0.1): un **player precompilato** per i progetti senza codice Rust (solo contenuti
-e script Tarsia) permetterebbe di non installare Rust e MSVC a chi non scrive codice, come i progetti
-"solo Blueprint" di Unreal.
+Later (not in 0.1): a **precompiled player** for projects without Rust code (only content
+and Tarsia scripts) would let people who do not write code skip installing Rust and MSVC, like the
+"Blueprint-only" projects of Unreal.
 
-### 3.5 Aggiornamento
+### 3.5 Update
 
-- Stesso `AppId` per tutte le versioni: la nuova installazione **sostituisce** la precedente nella
-  stessa cartella (le release 0.1.* sono frequenti, tenerle tutte affiancate occuperebbe spazio e
-  duplicherebbe la cache di build). Chiude l'editor se è aperto (Restart Manager), conserva
-  preferenze e cartella delle build, rifiuta il downgrade.
-- La cache di build resta valida: il percorso di `Engine\` non cambia, quindi dopo un aggiornamento
-  si ricompilano i crate dell'engine cambiati, non Bevy (se `Cargo.lock` non cambia).
-- Il `.oxideprj` registra la versione dell'engine; l'editor avvisa quando apre un progetto salvato da
-  una versione più nuova.
-- Fase successiva: **controllo aggiornamenti nell'editor** (Releases API, "È disponibile la 0.1.N").
-  Richiede che le release siano scaricabili senza login (vedi decisioni) oppure un token.
-- Versioni affiancate (come il launcher di Unreal) solo quando ci saranno progetti fermi a una
-  versione: è il compito naturale di un futuro launcher.
+- Same `AppId` for all versions: the new installation **replaces** the previous one in the same
+  folder (0.1.* releases are frequent, keeping them all side by side would take up space and
+  duplicate the build cache). It closes the editor if it is open (Restart Manager), keeps
+  preferences and the build folder, and refuses downgrades.
+- The build cache stays valid: the `Engine\` path does not change, so after an update
+  the changed engine crates are rebuilt, not Bevy (if `Cargo.lock` does not change).
+- The `.oxideprj` records the engine version; the editor warns when it opens a project saved by a
+  newer version.
+- Next phase: **update check in the editor** (Releases API, "0.1.N is available").
+  It requires releases to be downloadable without login (see decisions) or a token.
+- Side-by-side versions (like the Unreal launcher) only when there are projects pinned to one
+  version: this is the natural job of a future launcher.
 
-### 3.6 Disinstallazione
+### 3.6 Uninstall
 
-- Toglie: `bin\`, `Engine\`, `Templates\`, `Samples\`, collegamenti, voce in App installate,
-  `bin\` dal PATH, l'associazione `.oxideprj` (solo se punta ancora alla cartella di installazione,
-  §3.2), le chiavi in `HKCU\Software\OxideEngine`.
-- **Chiede** se cancellare la cartella delle build, mostrandone la dimensione (può essere 100+ GB).
-- **Non tocca**: i progetti dell'utente, le preferenze dell'editor (casella "rimuovi anche le
-  impostazioni"), rustup e il toolchain, Visual Studio Build Tools (possono servire ad altro: la pagina
-  finale dice come rimuoverli a mano).
+- Removes: `bin\`, `Engine\`, `Templates\`, `Samples\`, shortcuts, the Installed apps entry,
+  `bin\` from PATH, the `.oxideprj` association (only if it still points to the install folder,
+  §3.2), the keys in `HKCU\Software\OxideEngine`.
+- **Asks** whether to delete the build folder, showing its size (it can be 100+ GB).
+- **Does not touch**: the user's projects, the editor preferences ("also remove settings"
+  checkbox), rustup and the toolchain, Visual Studio Build Tools (they may be needed for other things:
+  the final page says how to remove them by hand).
 
-### 3.7 Strumenti a confronto
+### 3.7 Tool comparison
 
-| | **Inno Setup 6** | WiX 5 (MSI + Burn) | NSIS 3 | Installer in Rust (su misura) |
+| | **Inno Setup 6** | WiX 5 (MSI + Burn) | NSIS 3 | Installer in Rust (custom) |
 |---|---|---|---|---|
-| Installazione per utente, senza admin | Sì, nativa (`PrivilegesRequired=lowest`) | Possibile, con limiti noti degli MSI per utente | Sì | Sì |
-| Pagine personalizzate (cartella build, dipendenze) | Pascal Script, semplice | Interfaccia MSI rigida; una UI vera richiede un Bootstrapper .NET/C++ | Sì, script poco leggibile | Totale libertà (anche GPUI, stesso stile dell'editor) |
-| Download e lancio di rustup-init / Build Tools | Pagina di download integrata con verifica SHA-256 | Burn concatena i pacchetti (bene) | Plugin | Da scrivere |
-| Associazioni file, PATH, `uninsdeletekey` | Integrati (`ChangesAssociations`) | Integrati | A mano | Da scrivere |
-| Aggiornamento, chiusura app aperte, rollback | `AppId`, Restart Manager; rollback dei file | Il migliore (MajorUpgrade, transazioni) | Base | Da scrivere tutto |
-| Uso in CI | `iscc.exe` da riga di comando | `wix build` (già installato qui) | `makensis` | `cargo build` |
-| Costo di sviluppo | **Basso** | Alto | Medio | Molto alto |
-| Distribuzione aziendale (Intune/GPO) | No (exe) | Sì (MSI) | No | No |
+| Per-user install, no admin | Yes, native (`PrivilegesRequired=lowest`) | Possible, with known per-user MSI limits | Yes | Yes |
+| Custom pages (build folder, dependencies) | Pascal Script, simple | Rigid MSI interface; a real UI needs a .NET/C++ Bootstrapper | Yes, hard-to-read script | Total freedom (even GPUI, same style as the editor) |
+| Download and launch of rustup-init / Build Tools | Built-in download page with SHA-256 check | Burn chains the packages (good) | Plugin | To be written |
+| File associations, PATH, `uninsdeletekey` | Built in (`ChangesAssociations`) | Built in | By hand | To be written |
+| Update, closing running apps, rollback | `AppId`, Restart Manager; file rollback | The best (MajorUpgrade, transactions) | Basic | All to be written |
+| Use in CI | `iscc.exe` from the command line | `wix build` (already installed here) | `makensis` | `cargo build` |
+| Development cost | **Low** | High | Medium | Very high |
+| Enterprise distribution (Intune/GPO) | No (exe) | Yes (MSI) | No | No |
 
-**Raccomandazione: Inno Setup 6** per la 0.1: fa già tutto quello che serve (per utente, pagine
-personalizzate, dipendenze scaricate e verificate, associazioni, aggiornamento in place), si compila
-in CI con un comando e lo script resta leggibile. WiX ha senso solo se servirà un MSI per ambienti
-aziendali. Un programma in Rust ha senso più avanti come **launcher** (versioni affiancate,
-aggiornamenti, notizie), non come primo installer: dovrebbe reimplementare rollback, disinstallazione
-e registrazione in App installate.
+**Recommendation: Inno Setup 6** for 0.1: it already does everything needed (per-user, custom pages,
+downloaded and verified dependencies, associations, in-place update), it builds in CI with one command
+and the script stays readable. WiX only makes sense if an MSI is needed for enterprise environments. A
+program in Rust makes sense later as a **launcher** (side-by-side versions, updates, news), not as the
+first installer: it would have to reimplement rollback, uninstall and registration in Installed apps.
 
-### 3.8 Firma del codice
+### 3.8 Code signing
 
-Senza firma, al primo avvio dell'installer Windows SmartScreen mostra "Windows ha protetto il PC"
-("Ulteriori informazioni" → "Esegui comunque"), e Defender può essere più sospettoso con exe nuovi.
+Without a signature, at the first launch of the installer Windows SmartScreen shows "Windows protected
+your PC" ("More info" → "Run anyway"), and Defender may be more suspicious of new exes.
 
-- **Nessuna firma** finché le release sono private: accettabile.
-- **Azure Trusted Signing** (servizio a pagamento mensile, richiede la verifica dell'identità): firma
-  da CI senza chiavette hardware.
-- Certificato OV/EV tradizionale: costoso, chiave su token hardware, scomodo in CI.
+- **No signing** while releases are private: acceptable.
+- **Azure Trusted Signing** (paid monthly service, requires identity verification): signs from CI
+  without hardware tokens.
+- Traditional OV/EV certificate: expensive, key on a hardware token, awkward in CI.
 
 ---
 
-## 4. Fasi
+## 4. Phases
 
-| Fase | Contenuto | Dipende da | Esito |
+| Phase | Content | Depends on | Outcome |
 |---|---|---|---|
-| **0. Prerequisiti nel codice** | `engine_root()` a runtime, `OXIDE_VERSION`, cartella build nelle preferenze, convenzione `.oxideprj` concordata con la sessione dei progetti, test GPU marcati | — | l'editor funziona fuori dal repository |
-| **1. Runner e CI di build/test** | spazio su disco, utente `oxide-ci`, runner shell sul progetto, `.gitlab-ci.yml` con `build-test` su `dev` e MR, timeout a 180 min | decisioni D1–D3 | pipeline verde su `dev`, tempi misurati |
-| **2. Staging e zip** | `tools/release/stage.ps1`: build `dist`, cartella `bin/ Engine/ Templates/`, manifest ridotto, test "un progetto dal template compila contro `Engine\`", zip portatile, zip dei simboli | 0, 1 | artefatto scaricabile dal job `package` |
-| **3. Installer** | `tools/installer/oxide.iss`: pagine, dipendenze, associazione, PATH, aggiornamento, disinstallazione; prova su una macchina/VM pulita senza Rust né Visual Studio | 2 | `OxideEngine-0.1.N-setup.exe` |
-| **4. Release** | job manuale `release`: versione dal tag, upload nel Package Registry, release con note e link | 3, decisioni D4–D6 | prima release `v0.1.1` |
-| 5. Dopo | controllo aggiornamenti nell'editor, firma, player precompilato, launcher/versioni affiancate, cache condivisa (`sccache`) | — | — |
+| **0. Code prerequisites** | runtime `engine_root()`, `OXIDE_VERSION`, build folder in preferences, `.oxideprj` convention agreed with the projects session, GPU tests marked | — | the editor works outside the repository |
+| **1. Runner and build/test CI** | disk space, `oxide-ci` user, shell runner on the project, `.gitlab-ci.yml` with `build-test` on `dev` and MRs, timeout at 180 min | decisions D1–D3 | green pipeline on `dev`, times measured |
+| **2. Staging and zip** | `tools/release/stage.ps1`: `dist` build, `bin/ Engine/ Templates/` folder, reduced manifest, test "a project from the template compiles against `Engine\`", portable zip, symbols zip | 0, 1 | artifact downloadable from the `package` job |
+| **3. Installer** | `tools/installer/oxide.iss`: pages, dependencies, association, PATH, update, uninstall; test on a clean machine/VM without Rust or Visual Studio | 2 | `OxideEngine-0.1.N-setup.exe` |
+| **4. Release** | manual `release` job: version from the tag, upload to the Package Registry, release with notes and links | 3, decisions D4–D6 | first release `v0.1.1` |
+| 5. After | update check in the editor, signing, precompiled player, launcher/side-by-side versions, shared cache (`sccache`) | — | — |
 
-Stima del lavoro: fase 0 mezza giornata; fase 1 mezza giornata più la prima build; fase 2 mezza
-giornata; fase 3 una giornata (incluse le prove su macchina pulita); fase 4 mezza giornata.
-
----
-
-## 5. Rischi
-
-- **Spazio su disco**: tutti i dischi veloci sono quasi pieni. Senza 200 GB dedicati la CI riempie un
-  disco e fa fallire anche le build delle sessioni.
-- **La CI rallenta il lavoro**: una build a freddo occupa CPU e 20–30 GB di RAM per mezz'ora;
-  `concurrent = 1`, `-j8` e la pausa del runner mitigano, non eliminano.
-- **Job finiti sul runner sbagliato**: il runner Docker accetta job senza tag. Ogni job dell'engine
-  deve avere `tags: [windows-msvc]` (messo in `default:`).
-- **Test che aprono finestre** in un servizio senza desktop: appesi fino al timeout se non marcati.
-- **Sorgenti dell'engine nell'installazione**: il manifest ridotto può divergere dal repository; il
-  test "progetto dal template contro `Engine\`" in CI è l'unica difesa.
-- **Prima compilazione del gioco lenta** sulle macchine degli utenti (Bevy da zero, ~10 min e ~25 GB),
-  e più lenta ancora su un portatile: va detto chiaramente (installer e editor).
-- **Licenza dei Visual Studio Build Tools**: la accetta l'utente; per organizzazioni grandi richiede una
-  licenza Visual Studio. Non va installata in modo silenzioso.
-- **Release private**: chi installa deve avere un account GitLab; il controllo aggiornamenti
-  nell'editor non funziona senza un canale pubblico o un token.
-- **SmartScreen** senza firma.
-- **Cartella condivisa**: il `Cargo.lock` locale è spesso modificato da altre sessioni; con l'opzione
-  A delle release la CI lavora su un checkout pulito e non committa niente, quindi il problema non si
-  presenta.
+Work estimate: phase 0 half a day; phase 1 half a day plus the first build; phase 2 half a
+day; phase 3 one day (including tests on a clean machine); phase 4 half a day.
 
 ---
 
-## Decisioni da prendere
+## 5. Risks
 
-| # | Decisione | Opzioni | Raccomandazione |
+- **Disk space**: all fast disks are almost full. Without 200 GB dedicated, the CI fills a
+  disk and also makes the sessions' builds fail.
+- **The CI slows down the work**: a cold build occupies the CPU and 20–30 GB of RAM for half an hour;
+  `concurrent = 1`, `-j8` and pausing the runner mitigate it, they do not eliminate it.
+- **Jobs ending up on the wrong runner**: the Docker runner accepts jobs without tags. Every engine job
+  must have `tags: [windows-msvc]` (set in `default:`).
+- **Tests that open windows** in a service without a desktop: hung until the timeout if not marked.
+- **Engine sources in the installation**: the reduced manifest may diverge from the repository; the
+  CI test "project from the template against `Engine\`" is the only defense.
+- **Slow first game compilation** on users' machines (Bevy from scratch, ~10 min and ~25 GB),
+  and even slower on a laptop: this must be said clearly (installer and editor).
+- **Visual Studio Build Tools license**: the user accepts it; for large organizations it requires a
+  Visual Studio license. It must not be installed silently.
+- **Private releases**: whoever installs must have a GitLab account; the update check
+  in the editor does not work without a public channel or a token.
+- **SmartScreen** without a signature.
+- **Shared folder**: the local `Cargo.lock` is often modified by other sessions; with release option
+  A the CI works on a clean checkout and commits nothing, so the problem does not arise.
+
+---
+
+## Decisions to make
+
+| # | Decision | Options | Recommendation |
 |---|---|---|---|
-| D1 | Dove gira la build Windows | A runner shell su questa macchina · B container Windows · C cross-compilazione · D macchina dedicata | **A** |
-| D2 | Disco per la CI (≥ 200 GB) | liberare spazio su A: (SSD da 2 TB, oggi 23 GB liberi) · un SSD nuovo · E: (USB esterno, sconsigliato) | **liberare ~200 GB su A:** o un SSD nuovo; **da scegliere dall'utente** |
-| D3 | Utente del servizio runner | utente dedicato `oxide-ci` · l'utente di lavoro · `LocalSystem` | **utente dedicato** |
-| D4 | Bump della versione | A versione dal tag, job manuale · B commit di bump in CI · C script locale | **A** |
-| D5 | Branch delle release | `dev` · `main` (merge a mano dell'utente) | **`dev`** per la serie 0.1 |
-| D6 | Chi può scaricare | release private (solo account GitLab) · pacchetti pubblici (progetto pubblico separato o link dal sito) | **private** ora; pubbliche quando servirà il controllo aggiornamenti |
-| D7 | Strumento dell'installer | Inno Setup · WiX · NSIS · Rust | **Inno Setup** |
-| D8 | Tipo di installazione | per utente senza admin (`%LOCALAPPDATA%\Programs`) · per macchina (`Program Files`, UAC) | **per utente** |
-| D9 | Versioni affiancate | una installazione aggiornata in place · una cartella per versione | **in place** per la 0.1 |
-| D10 | Firma del codice | nessuna · Azure Trusted Signing · certificato OV/EV | **nessuna** finché le release sono private |
-| D11 | Test con finestra/GPU | job manuale separato · runner nella sessione interattiva | **job manuale** |
-| D12 | Test runner | `cargo nextest` (report JUnit nelle MR) · `cargo test` | **nextest** |
+| D1 | Where the Windows build runs | A shell runner on this machine · B Windows containers · C cross-compilation · D dedicated machine | **A** |
+| D2 | Disk for the CI (≥ 200 GB) | free space on A: (2 TB SSD, 23 GB free today) · a new SSD · E: (external USB, not recommended) | **free ~200 GB on A:** or a new SSD; **to be chosen by the user** |
+| D3 | Runner service user | dedicated `oxide-ci` user · the work user · `LocalSystem` | **dedicated user** |
+| D4 | Version bump | A version from the tag, manual job · B bump commit in CI · C local script | **A** |
+| D5 | Release branch | `dev` · `main` (manual merge by the user) | **`dev`** for the 0.1 series |
+| D6 | Who can download | private releases (GitLab accounts only) · public packages (separate public project or link from the site) | **private** now; public when the update check is needed |
+| D7 | Installer tool | Inno Setup · WiX · NSIS · Rust | **Inno Setup** |
+| D8 | Installation type | per user without admin (`%LOCALAPPDATA%\Programs`) · per machine (`Program Files`, UAC) | **per user** |
+| D9 | Side-by-side versions | one installation updated in place · one folder per version | **in place** for 0.1 |
+| D10 | Code signing | none · Azure Trusted Signing · OV/EV certificate | **none** while releases are private |
+| D11 | Window/GPU tests | separate manual job · runner in the interactive session | **manual job** |
+| D12 | Test runner | `cargo nextest` (JUnit report in MRs) · `cargo test` | **nextest** |
 
-## Cosa serve dall'utente
+## What is needed from the user
 
-- **OK esplicito** per: registrare il nuovo runner, creare `.gitlab-ci.yml`, cambiare il timeout del
-  progetto, creare tag e release. Niente di questo è stato fatto.
-- **Spazio**: il disco della CI con almeno 200 GB liberi (D2).
-- **Account Windows** per il runner (D3): crearlo richiede i privilegi di amministratore, e la password
-  la sceglie e la inserisce l'utente nella configurazione del servizio.
-- **Token di registrazione del runner**: con GitLab 19 si crea dall'interfaccia (Progetto → Settings →
-  CI/CD → Runners → New project runner) o via API dall'account `xpol`; la registrazione sulla macchina
-  la può fare l'utente o io con il suo ok.
-- **Installazioni sulla macchina della CI**: Inno Setup 6, `glab` (o `release-cli`) e `cargo-nextest`
-  nell'ambiente dell'utente del runner.
-- Facoltativo: **esclusione di Defender** per la build-dir della CI (impostazione di sicurezza: la
-  decide l'utente).
-- Facoltativo: una **macchina o VM Windows pulita** (senza Rust né Visual Studio) per provare
-  l'installer prima della prima release.
-- Per la firma (D10), se e quando: account Azure e verifica dell'identità.
+- **Explicit OK** to: register the new runner, create `.gitlab-ci.yml`, change the project
+  timeout, create tags and releases. None of this has been done.
+- **Space**: the CI disk with at least 200 GB free (D2).
+- **Windows account** for the runner (D3): creating it requires administrator privileges, and the
+  password is chosen and entered by the user in the service configuration.
+- **Runner registration token**: with GitLab 19 it is created from the interface (Project → Settings →
+  CI/CD → Runners → New project runner) or via API from the `xpol` account; the registration on the
+  machine can be done by the user or by me with their OK.
+- **Installations on the CI machine**: Inno Setup 6, `glab` (or `release-cli`) and `cargo-nextest`
+  in the runner user's environment.
+- Optional: a **Defender exclusion** for the CI build dir (security setting: the user
+  decides).
+- Optional: a **clean Windows machine or VM** (without Rust or Visual Studio) to test the
+  installer before the first release.
+- For signing (D10), if and when: an Azure account and identity verification.

@@ -1,71 +1,71 @@
 # Gameplay framework
 
-Il crate `crates/oxide_gameplay` contiene i pezzi che quasi ogni gioco riscrive:
+The `crates/oxide_gameplay` crate contains the pieces that almost every game rewrites:
 
-- azioni di input rimappabili;
-- stati di gioco e regole della partita;
-- salvataggi;
-- navmesh e percorsi;
-- behavior tree e macchine a stati.
+- remappable input actions;
+- game states and match rules;
+- saves;
+- navmesh and paths;
+- behavior trees and state machines.
 
-`oxide_runtime` lo aggiunge da solo con la feature `gameplay`, attiva di default. La feature richiede `physics`, perché la navmesh nasce dai collider. Il crate si raggiunge come `oxide_runtime::gameplay`:
+`oxide_runtime` adds it by itself with the `gameplay` feature, on by default. The feature requires `physics`, because the navmesh is built from colliders. You reach the crate as `oxide_runtime::gameplay`:
 
 ```rust
 use oxide_runtime::gameplay::prelude::*;
 ```
 
-Tutto lo stato del framework sta in componenti e risorse `Reflect`. Quindi:
+All the framework state lives in `Reflect` components and resources. So it:
 
-- si vede e si modifica nell'inspector dell'editor;
-- finisce nei salvataggi;
-- sopravvive all'hot-restart di `oxide-dev`;
-- si legge e si scrive via BRP.
+- can be seen and edited in the editor's inspector;
+- ends up in saves;
+- survives the `oxide-dev` hot-restart;
+- can be read and written via BRP.
 
-Il gioco d'esempio è `games/gameplay_demo`. Usa ogni parte del framework; vedi l'ultima sezione.
+The example game is `games/gameplay_demo`. It uses every part of the framework; see the last section.
 
-## Le scelte: crate esistenti o nostri
+## The choices: existing crates or our own
 
-Sono stati valutati i crate per Bevy 0.20 su crates.io (dicembre 2026).
+We evaluated the crates for Bevy 0.20 on crates.io (December 2026).
 
-| bisogno | candidati | stato per Bevy 0.20 | scelta |
+| need | candidates | status for Bevy 0.20 | choice |
 |---|---|---|---|
-| input | `bevy_enhanced_input` 0.27.2, `leafwing-input-manager` 0.22.0 | entrambi supportano Bevy `^0.20` | nostro |
-| navmesh | `oxidized_navigation` 0.12, `vleue_navigator` 0.17 (+ `polyanya`), `bevy_landmass` 0.13 | `oxidized_navigation` è fermo a Bevy 0.15 e bevy_rapier 0.28; `vleue_navigator` genera la navmesh solo da collider Avian; `landmass` non genera navmesh | nostra |
-| behavior tree | `bevy_behave` 0.5, `big-brain` 0.22 (utility AI), `beet` 0.0.9-rc | `bevy_behave` è a Bevy 0.18, `big-brain` a 0.15, `beet` è una release candidate | nostri |
+| input | `bevy_enhanced_input` 0.27.2, `leafwing-input-manager` 0.22.0 | both support Bevy `^0.20` | our own |
+| navmesh | `oxidized_navigation` 0.12, `vleue_navigator` 0.17 (+ `polyanya`), `bevy_landmass` 0.13 | `oxidized_navigation` is stuck on Bevy 0.15 and bevy_rapier 0.28; `vleue_navigator` generates the navmesh only from Avian colliders; `landmass` does not generate navmeshes | our own |
+| behavior tree | `bevy_behave` 0.5, `big-brain` 0.22 (utility AI), `beet` 0.0.9-rc | `bevy_behave` is on Bevy 0.18, `big-brain` on 0.15, `beet` is a release candidate | our own |
 
 ### Input
 
-I due crate di input funzionano. Perché non usarli:
+Both input crates work. Why we do not use them:
 
-- **I binding devono essere dati.** L'inspector li deve mostrare e modificare, un file RON li deve salvare, BRP li deve leggere.
-  - `bevy_enhanced_input` modella contesti e binding come entità e componenti con osservatori. La serializzazione è una feature opzionale e rimappare vuol dire ricreare entità.
-  - `leafwing-input-manager` serializza i binding con trait object (`dyn-clone`, `dyn-eq`, `serde_flexitos`). Funziona, ma non è `Reflect` e ogni lettura passa per dispatch dinamico.
-- **Le API cambiano spesso.** `bevy_enhanced_input` è arrivato alla 0.27 in meno di due anni, con un cambio incompatibile quasi a ogni versione. Il gioco non vedrebbe mai i suoi tipi, come con Rapier nella fisica, ma il costo dell'adattamento resterebbe a noi.
-- **Prestazioni.** Il lavoro per frame è un ciclo piatto sui binding: si legge l'hardware una volta e si sommano i valori. Con 200 azioni da 3 binding costa circa 25 µs a frame (misura sotto). Un crate esterno non può fare molto meglio di così; le nostre misure non coprono i due crate.
+- **Bindings must be data.** The inspector must show and edit them, a RON file must save them, BRP must read them.
+  - `bevy_enhanced_input` models contexts and bindings as entities and components with observers. Serialization is an optional feature and remapping means recreating entities.
+  - `leafwing-input-manager` serializes bindings with trait objects (`dyn-clone`, `dyn-eq`, `serde_flexitos`). It works, but it is not `Reflect` and every read goes through dynamic dispatch.
+- **The APIs change often.** `bevy_enhanced_input` reached 0.27 in less than two years, with a breaking change in almost every version. The game would never see its types, as with Rapier in physics, but the cost of adapting would stay with us.
+- **Performance.** The per-frame work is a flat loop over the bindings: the hardware is read once and the values are summed. With 200 actions of 3 bindings each it costs about 25 µs per frame (measurement below). An external crate cannot do much better than that; our measurements do not cover the two crates.
 
 ### Navmesh
 
-Nessun crate genera una navmesh dai collider Rapier con Bevy 0.20, e scrivere l'estrazione della geometria serviva comunque. A quel punto è stata scritta anche la generazione: è la prima metà di Recast (heightfield, superfici calpestabili, erosione del raggio dell'agente) su una griglia regolare. Così:
+No crate generates a navmesh from Rapier colliders with Bevy 0.20, and writing the geometry extraction was needed anyway. At that point the generation was written too: it is the first half of Recast (heightfield, walkable surfaces, agent-radius erosion) on a regular grid. So:
 
-- la navmesh capisce pendenze, gradini, più piani sovrapposti e mesh trimesh;
-- la generazione è un calcolo per colonna, banale da parallelizzare;
-- il percorso esce già accorciato in linea retta.
+- the navmesh understands slopes, steps, several overlapping floors and trimesh meshes;
+- generation is a per-column computation, trivial to parallelize;
+- the path comes out already shortened to straight lines.
 
-Il limite è la memoria: un nodo per superficie per cella. Un livello di 200 × 200 m con celle da 25 cm sono 640 000 colonne. Va bene fino a qualche centinaio di metri per lato. Oltre servono una gerarchia di regioni (HPA\*) o poligoni veri (`polyanya`); vedi "Cosa manca".
+The limit is memory: one node per surface per cell. A 200 × 200 m level with 25 cm cells is 640,000 columns. It is fine up to a few hundred meters per side. Beyond that you need a hierarchy of regions (HPA\*) or real polygons (`polyanya`); see "What is missing".
 
-### Behavior tree e macchine a stati
+### Behavior trees and state machines
 
-L'unico crate di behavior tree vivo (`bevy_behave`) è fermo alla 0.18. Il modello nostro è piccolo, circa 450 righe con i test:
+The only live behavior tree crate (`bevy_behave`) is stuck at 0.18. Our model is small, about 450 lines with tests:
 
-- alberi compilati in un vettore piatto in pre-ordine;
-- memoria per nodo in un componente `Reflect`;
-- azioni implementate come normali sistemi del gioco.
+- trees compiled into a flat pre-order vector;
+- per-node memory in a `Reflect` component;
+- actions implemented as normal game systems.
 
-È esattamente quello che serve per l'inspector e per i file RON.
+This is exactly what the inspector and the RON files need.
 
 ## Input
 
-Il gioco non legge tasti: legge **azioni**.
+The game does not read keys: it reads **actions**.
 
 ```rust
 app.add_input_context("gameplay", 0, true)
@@ -84,41 +84,41 @@ fn read(actions: Res<ActionState>) {
 }
 ```
 
-- **Tipi di azione.** `Button` (pressed, just_pressed, just_released, held_secs), `Axis1D` e `Axis2D`. Il valore è sempre un `Vec2`.
-- **Sorgenti.** Tasto, bottone del mouse, bottone o asse del gamepad, coppia di tasti (asse 1D), quattro tasti (asse 2D), levette, croce, movimento e rotella del mouse.
-  - `scale` orienta un tasto su un asse.
-  - `dead_zone` vale per le levette, 0,15 di default.
-- **Contesti.** Si leggono in ordine di priorità. Un ingresso usato da un contesto più prioritario non arriva a quelli sotto: il menu "mangia" Invio prima del gameplay.
-  - Un'azione appena attivata, o liberata, con il tasto già premuto non scatta. Il tasto che apre il menu non preme anche il primo bottone.
-- **Input simulato.** `InjectedInput` (`hold`, `release`, `tap`) si somma all'hardware e vale anche per i contesti spenti. Serve a test, BRP e agenti.
-- **Rimappatura.** `Rebinding::start(azione, slot)` assegna il prossimo tasto o bottone premuto; Esc annulla. `InputMap::rebind` lo fa da codice.
-- **Salvataggio.** Con la risorsa `BindingsFile` i binding salvati sostituiscono i default all'avvio. Ogni rimappatura li riscrive in RON, nel pool di IO, con scrittura atomica. `oxide_runtime` la imposta su `%LOCALAPPDATA%\<titolo>\input.ron`. Il file ha una versione e le azioni che non esistono più vengono ignorate.
+- **Action types.** `Button` (pressed, just_pressed, just_released, held_secs), `Axis1D` and `Axis2D`. The value is always a `Vec2`.
+- **Sources.** Key, mouse button, gamepad button or axis, key pair (1D axis), four keys (2D axis), sticks, d-pad, mouse motion and wheel.
+  - `scale` orients a key onto an axis.
+  - `dead_zone` applies to sticks, 0.15 by default.
+- **Contexts.** They are read in priority order. An input used by a higher-priority context does not reach the ones below: the menu "eats" Enter before the gameplay.
+  - An action that has just been activated, or released, with the key already pressed does not fire. The key that opens the menu does not also press the first button.
+- **Simulated input.** `InjectedInput` (`hold`, `release`, `tap`) adds to the hardware and also applies to contexts that are off. It is meant for tests, BRP and agents.
+- **Remapping.** `Rebinding::start(action, slot)` assigns the next key or button pressed; Esc cancels. `InputMap::rebind` does it from code.
+- **Saving.** With the `BindingsFile` resource, saved bindings replace the defaults at startup. Every remap rewrites them in RON, in the IO pool, with an atomic write. `oxide_runtime` sets it to `%LOCALAPPDATA%\<title>\input.ron`. The file has a version and actions that no longer exist are ignored.
 
-L'aggiornamento è in `PreUpdate`, set `InputActionSystems`, dopo l'input di Bevy. Un sistema in `FixedUpdate` che legge `just_pressed` può perdere la pressione se in quel frame non c'è un passo fisso: conviene leggerla in `Update`.
+The update is in `PreUpdate`, set `InputActionSystems`, after Bevy's input. A system in `FixedUpdate` that reads `just_pressed` can miss the press if there is no fixed step in that frame: read it in `Update` instead.
 
-## Stati di gioco e regole
+## Game states and rules
 
-- **`GameState`** (uno `States` di Bevy): `MainMenu`, `Playing`, `Paused`, `MatchOver`.
-  - Lo stato calcolato `InMatch` vale per tutti gli stati tranne il menu.
-  - `Paused` ferma il tempo virtuale, e con lui `FixedUpdate` e la fisica. Il framework lo rimette in moto solo se l'aveva fermato lui: la pausa dell'editor resta dell'editor.
-- **`GameplaySystems`** è un set che gira solo in `Playing`, in `Update` e in `FixedUpdate`. Le regole del gioco vanno lì.
-- **`GameMode`** (risorsa): sono le regole come dati.
-  - `time_limit_secs` e `on_time_up` (esito allo scadere);
+- **`GameState`** (a Bevy `States`): `MainMenu`, `Playing`, `Paused`, `MatchOver`.
+  - The computed state `InMatch` holds for all states except the menu.
+  - `Paused` stops virtual time, and with it `FixedUpdate` and physics. The framework restarts it only if it was the one that stopped it: the editor's pause stays the editor's.
+- **`GameplaySystems`** is a set that runs only in `Playing`, in `Update` and in `FixedUpdate`. The game rules go there.
+- **`GameMode`** (resource): the rules as data.
+  - `time_limit_secs` and `on_time_up` (outcome when time runs out);
   - `score_to_win`;
-  - `lives` e `respawn_delay_secs`;
+  - `lives` and `respawn_delay_secs`;
   - `start_in_menu`.
-- **`MatchState`** (risorsa): la partita in corso.
-  - tempo, punti, vite rimaste, conto alla rovescia per rinascere;
-  - esito e motivo;
-  - lo stato di gioco, copiato qui perché si salvi e passi l'hot-restart.
-- **Comandi.** Il messaggio `GameFlow` porta `StartMatch`, `Pause`, `Resume`, `TogglePause`, `ToMenu`, `End { result, reason }`, `PlayerDied` e `AddScore(n)`.
-- **Eventi** (observer): `MatchStarted { match_index }`, per rimettere a posto il livello, e `MatchEnded { result, reason }`.
-- **Giocatore.** Nasce sul `PlayerStart` con `order` più basso.
-  - Con una risorsa `PlayerSpawner` il framework lo crea, gli aggiunge `PlayerPawn` e `MatchScoped`, e lo distrugge alla morte.
-  - Senza spawner, le entità `PlayerPawn` già nel livello vengono riportate al punto di partenza. È il caso della demo: così il personaggio ha un nome stabile per salvataggi e hot-restart.
-- **`MatchScoped`.** Le entità con questo componente si distruggono a ogni nuova partita e tornando al menu.
+- **`MatchState`** (resource): the match in progress.
+  - time, score, lives left, respawn countdown;
+  - result and reason;
+  - the game state, copied here so that it is saved and passes through hot-restart.
+- **Commands.** The `GameFlow` message carries `StartMatch`, `Pause`, `Resume`, `TogglePause`, `ToMenu`, `End { result, reason }`, `PlayerDied` and `AddScore(n)`.
+- **Events** (observers): `MatchStarted { match_index }`, to reset the level, and `MatchEnded { result, reason }`.
+- **Player.** It spawns on the `PlayerStart` with the lowest `order`.
+  - With a `PlayerSpawner` resource the framework creates it, adds `PlayerPawn` and `MatchScoped` to it, and destroys it on death.
+  - Without a spawner, the `PlayerPawn` entities already in the level are moved back to the start point. This is the demo's case: it gives the character a stable name for saves and hot-restart.
+- **`MatchScoped`.** Entities with this component are destroyed at every new match and when returning to the menu.
 
-## Salvataggi
+## Saves
 
 ```rust
 commands.spawn((Name::new("Chest 7"), Saveable::default(), Health(80.0)));
@@ -127,50 +127,50 @@ saves.write(SaveRequest::save("quick"));
 saves.write(SaveRequest::load("quick"));
 ```
 
-- **Cosa si salva.**
-  - Le entità con `Saveable`, identificate da `Saveable::id` o, se vuoto, dal `Name`.
-  - Di ciascuna, i componenti accettati da `SavePolicy`: di default quelli del gioco (type path fuori dall'engine), più `Transform`, `Visibility` e lo stato del framework (`MatchState`, `Blackboard`, `BehaviorTreeRunner`, `StateMachine`, `NavAgent`).
-  - Le risorse con lo stesso criterio.
-- **Caricamento.**
-  - Un'entità che non c'è più viene ricreata.
-  - Con `SaveSettings::despawn_missing` si distruggono le entità `Saveable` assenti dal file.
-  - Un `MatchState` caricato riporta anche lo stato di gioco: si riprende in pausa se si era salvato dalla pausa.
-- **Formato.** JSON con un'intestazione: formato `oxide-save`, `format_version`, `data_version` del gioco, slot, data ed etichetta.
-  - Un file con dati più vecchi passa per le `SaveMigrations` del gioco (`add(da_versione, |file| ...)`), applicate in fila.
-  - Uno più nuovo viene rifiutato.
-- **Thread.** La cattura dei valori `Reflect` è sul thread principale, perché serve il mondo, e costa poco. Codifica JSON, scrittura atomica (file temporaneo e rinomina), lettura, decodifica e migrazioni girano nel pool di IO. L'applicazione al mondo torna sul thread principale.
-- **Esito.** Arriva in due forme:
-  - messaggi e observer `SaveFinished` e `LoadFinished`;
-  - la risorsa `SaveStatus`, con le operazioni in corso, gli slot su disco e l'ultimo messaggio.
-- **Dove.** `oxide_runtime` mette gli slot in `%LOCALAPPDATA%\<titolo>\saves\<slot>.json`.
+- **What is saved.**
+  - Entities with `Saveable`, identified by `Saveable::id` or, if empty, by `Name`.
+  - For each, the components accepted by `SavePolicy`: by default the game's own (type path outside the engine), plus `Transform`, `Visibility` and the framework state (`MatchState`, `Blackboard`, `BehaviorTreeRunner`, `StateMachine`, `NavAgent`).
+  - Resources with the same criterion.
+- **Loading.**
+  - An entity that no longer exists is recreated.
+  - With `SaveSettings::despawn_missing`, `Saveable` entities absent from the file are destroyed.
+  - A loaded `MatchState` also restores the game state: you resume paused if you saved from the pause.
+- **Format.** JSON with a header: `oxide-save` format, `format_version`, the game's `data_version`, slot, date and label.
+  - A file with older data goes through the game's `SaveMigrations` (`add(from_version, |file| ...)`), applied in sequence.
+  - A newer one is rejected.
+- **Threads.** Capturing the `Reflect` values is on the main thread, because it needs the world, and it costs little. JSON encoding, atomic write (temporary file and rename), reading, decoding and migrations run in the IO pool. Applying to the world returns to the main thread.
+- **Result.** It comes in two forms:
+  - `SaveFinished` and `LoadFinished` messages and observers;
+  - the `SaveStatus` resource, with the operations in progress, the slots on disk and the last message.
+- **Where.** `oxide_runtime` puts the slots in `%LOCALAPPDATA%\<title>\saves\<slot>.json`.
 
-## Navmesh e percorsi
+## Navmesh and paths
 
-- **Sorgente.** I collider di `oxide_physics` statici o senza `RigidBody`. Restano fuori i corpi dinamici e cinematici, i sensori, i personaggi e le entità con `NavMeshIgnore`.
-  - Forme supportate: scatole (anche ruotate), sfere, capsule, cilindri e mesh (`ConvexFromMesh`, `TrimeshFromMesh`, presi come triangoli).
+- **Source.** The `oxide_physics` colliders that are static or have no `RigidBody`. Dynamic and kinematic bodies, sensors, characters and entities with `NavMeshIgnore` are left out.
+  - Supported shapes: boxes (also rotated), spheres, capsules, cylinders and meshes (`ConvexFromMesh`, `TrimeshFromMesh`, taken as triangles).
 - **`NavMeshSettings`:**
-  - `cell_size` (0,25 m);
-  - `agent_radius` (0,4);
-  - `agent_height` (1,6);
-  - `step_height` (0,3);
+  - `cell_size` (0.25 m);
+  - `agent_radius` (0.4);
+  - `agent_height` (1.6);
+  - `step_height` (0.3);
   - `max_slope_degrees` (40);
-  - limiti automatici o fissi;
+  - automatic or fixed bounds;
   - `auto_rebuild`;
   - `debug_draw`.
-- **Generazione.** È descritta in `nav/build.rs`. Il gioco non fa niente:
-  1. la geometria si copia sul thread principale;
-  2. il calcolo gira nel pool asincrono, e le righe di colonne in parallelo sul pool di calcolo;
-  3. si rigenera da sola quando cambia un collider statico, dopo 0,25 s di calma, così trascinare un muro nell'editor non genera a ogni frame;
-  4. il messaggio `RebuildNavMesh` la forza;
-  5. finché la nuova non è pronta vale la vecchia.
-- **`CurrentNavMesh`** è la navmesh attuale (`Arc`, immutabile). `NavMeshStatus` ne riassume lo stato per inspector e BRP.
-- **Percorsi.** `mesh.find_path(da, a)` si chiama da qualunque thread. Fa un A\* a 8 direzioni sulle superfici e poi accorcia in linea retta dove la navmesh lo permette. Due punti in regioni diverse si rifiutano subito.
-- **Agenti.** `NavAgent { speed, destination, arrive_distance, repath_secs, face_movement, height_offset }`.
-  - I percorsi si calcolano in parallelo (`par_iter_mut`) quando cambia la destinazione o la navmesh.
-  - Se l'entità ha un character controller, l'agente scrive la velocità nel suo `CharacterInput`, e la fisica fa il resto. Altrimenti sposta il `Transform`.
-  - `NavPath` mostra punti, stato (`Following`, `Arrived`, `Unreachable`) e velocità voluta.
+- **Generation.** It is described in `nav/build.rs`. The game does nothing:
+  1. the geometry is copied on the main thread;
+  2. the computation runs in the async pool, and the rows of columns run in parallel on the compute pool;
+  3. it regenerates by itself when a static collider changes, after 0.25 s of quiet, so dragging a wall in the editor does not regenerate every frame;
+  4. the `RebuildNavMesh` message forces it;
+  5. until the new one is ready, the old one applies.
+- **`CurrentNavMesh`** is the current navmesh (`Arc`, immutable). `NavMeshStatus` summarizes its state for the inspector and BRP.
+- **Paths.** `mesh.find_path(from, to)` can be called from any thread. It runs an 8-direction A\* on the surfaces and then shortens to straight lines where the navmesh allows. Two points in different regions are rejected immediately.
+- **Agents.** `NavAgent { speed, destination, arrive_distance, repath_secs, face_movement, height_offset }`.
+  - Paths are computed in parallel (`par_iter_mut`) when the destination or the navmesh changes.
+  - If the entity has a character controller, the agent writes the velocity into its `CharacterInput`, and physics does the rest. Otherwise it moves the `Transform`.
+  - `NavPath` shows points, state (`Following`, `Arrived`, `Unreachable`) and desired velocity.
 
-## Behavior tree e macchine a stati
+## Behavior trees and state machines
 
 ```ron
 // Content/ai/hunter.bt.ron
@@ -194,90 +194,90 @@ fn chase(mut q: Query<(&mut BehaviorTreeRunner, &mut NavAgent)>, player: Single<
 }
 ```
 
-### Nodi
+### Nodes
 
-| nodo | cosa fa |
+| node | what it does |
 |---|---|
-| `Sequence` | Ricorda il figlio in corso; le condizioni (`Check`) prima di lui si rivalutano a ogni tick, e una che diventa falsa interrompe il ramo. |
-| `Selector` | Reattivo: riparte dal primo figlio e interrompe i rami meno importanti in corso. |
-| `Invert`, `Succeed`, `Repeat { count, child }`, `Cooldown { secs, child }` | Decoratori. |
-| `Check((key, test))` | Verifica sul blackboard. `test`: `IsTrue`, `IsFalse`, `Greater(x)`, `Less(x)`, `Equals(v)`, `Exists`, `Missing`. |
-| `Action("nome")` | La implementa il gioco. Resta `Running` finché un sistema non chiama `succeed()` o `fail()`; se il ramo viene interrotto, `is_running` torna falso. |
-| `Wait(s)`, `Set(key, value)` | Attesa; scrittura sul blackboard. |
+| `Sequence` | Remembers the running child; the conditions (`Check`) before it are re-evaluated at every tick, and one that becomes false interrupts the branch. |
+| `Selector` | Reactive: restarts from the first child and interrupts the less important running branches. |
+| `Invert`, `Succeed`, `Repeat { count, child }`, `Cooldown { secs, child }` | Decorators. |
+| `Check((key, test))` | Checks the blackboard. `test`: `IsTrue`, `IsFalse`, `Greater(x)`, `Less(x)`, `Equals(v)`, `Exists`, `Missing`. |
+| `Action("name")` | Implemented by the game. It stays `Running` until a system calls `succeed()` or `fail()`; if the branch is interrupted, `is_running` returns false. |
+| `Wait(s)`, `Set(key, value)` | Wait; write to the blackboard. |
 
-### Macchine a stati
+### State machines
 
-Le macchine a stati (`StateMachineDef`, da codice o da RON) hanno stati con transizioni in ordine. Una transizione scatta quando tutte le sue condizioni `when` sono vere e lo stato dura almeno `after_secs`.
+State machines (`StateMachineDef`, from code or RON) have states with ordered transitions. A transition fires when all its `when` conditions are true and the state has lasted at least `after_secs`.
 
-- Uno stato può nominare un behavior tree: entrando, il `BehaviorTreeRunner` dell'entità passa a quell'albero.
-- Lo stato corrente finisce nel blackboard alla chiave `"state"`.
-- `StateChanged` è un messaggio.
-- Le definizioni si validano al caricamento: un errore di battitura nel nome di uno stato è un errore, non un blocco silenzioso.
+- A state can name a behavior tree: on entering, the entity's `BehaviorTreeRunner` switches to that tree.
+- The current state ends up in the blackboard under the key `"state"`.
+- `StateChanged` is a message.
+- Definitions are validated at load time: a typo in a state name is an error, not a silent stall.
 
-### Aggiornamento e inspector
+### Update and inspector
 
-Alberi e macchine si aggiornano in `AiSystems` (in `Update`, prima di `GameplaySystems`), un agente per task (`par_iter_mut`). Con il tempo in pausa non avanzano.
+Trees and machines update in `AiSystems` (in `Update`, before `GameplaySystems`), one agent per task (`par_iter_mut`). They do not advance while time is paused.
 
-Nell'inspector:
+In the inspector:
 
-- `BehaviorTreeRunner` mostra albero, azione in corso, esito di ogni nodo all'ultimo tick e memorie;
-- `StateMachine` mostra stato corrente, precedente e tempo nello stato;
-- `Blackboard` mostra i fatti.
+- `BehaviorTreeRunner` shows the tree, the running action, the result of every node at the last tick and the memories;
+- `StateMachine` shows the current state, the previous one and the time in the state;
+- `Blackboard` shows the facts.
 
 ## Multithreading
 
-| lavoro | dove gira |
+| work | where it runs |
 |---|---|
-| generazione della navmesh | pool asincrono; colonne divise sul pool di calcolo (`par_chunk_map`) |
-| percorsi degli agenti | `par_iter_mut` sul pool di calcolo |
-| behavior tree e macchine a stati | `par_iter_mut`, un agente per task |
-| salvataggi e binding | codifica, I/O, decodifica e migrazioni nel pool di IO |
-| input | thread principale (pochi µs) |
+| navmesh generation | async pool; columns split on the compute pool (`par_chunk_map`) |
+| agent paths | `par_iter_mut` on the compute pool |
+| behavior trees and state machines | `par_iter_mut`, one agent per task |
+| saves and bindings | encoding, I/O, decoding and migrations in the IO pool |
+| input | main thread (a few µs) |
 
-## Misure
+## Measurements
 
-Si ripetono con:
+Repeat them with:
 
 ```powershell
-cargo run --release -p oxide_gameplay --example bench_gameplay -- <thread>
+cargo run --release -p oxide_gameplay --example bench_gameplay -- <threads>
 ```
 
-I livelli sono casuali ma ripetibili: un pavimento e N ostacoli (scatole ruotate e cilindri) con celle da 25 cm. Ogni livello fa 1000 percorsi fra punti casuali. Macchina: Ryzen 9 5950X, profilo `release`.
+The levels are random but repeatable: a floor and N obstacles (rotated boxes and cylinders) with 25 cm cells. Each level runs 1000 paths between random points. Machine: Ryzen 9 5950X, `release` profile.
 
-| livello | griglia | superfici calpestabili | generazione, 1 thread | generazione, 16 thread | un percorso (serie) | 1000 percorsi, 1 thread | 1000 percorsi, 16 thread |
+| level | grid | walkable surfaces | generation, 1 thread | generation, 16 threads | one path (serial) | 1000 paths, 1 thread | 1000 paths, 16 threads |
 |---|---|---|---|---|---|---|---|
-| 20 × 20 m, 20 ostacoli | 80 × 80 | 4 327 | 2,5 ms | 1,8 ms | 48 µs | 25 ms | 4,3 ms |
-| 100 × 100 m, 400 ostacoli | 400 × 400 | 122 216 | 346 ms | 76 ms | 1,2 ms | 584 ms | 97 ms |
-| 200 × 200 m, 1500 ostacoli | 800 × 800 | 500 239 | 4,46 s | 0,80 s | 4,4 ms | 2,24 s | 355 ms |
+| 20 × 20 m, 20 obstacles | 80 × 80 | 4,327 | 2.5 ms | 1.8 ms | 48 µs | 25 ms | 4.3 ms |
+| 100 × 100 m, 400 obstacles | 400 × 400 | 122,216 | 346 ms | 76 ms | 1.2 ms | 584 ms | 97 ms |
+| 200 × 200 m, 1500 obstacles | 800 × 800 | 500,239 | 4.46 s | 0.80 s | 4.4 ms | 2.24 s | 355 ms |
 
-- **Generazione.** Scala bene: 5,6 volte da 1 a 16 thread sul livello grande. Gira nel pool asincrono, quindi anche 0,8 s non fermano il gioco: finché la nuova non è pronta vale la navmesh vecchia.
-- **Percorsi.** Le ricerche in parallelo scalano 6 volte. L'A\* usa memoria di lavoro per thread, riusata fra le ricerche, e la colonna di ogni nodo è precalcolata. Le due cose insieme l'hanno reso 2,6 volte più veloce della prima versione, che usava una `HashMap` (11,5 ms per percorso sul livello grande). Un percorso che attraversa un livello da 200 m costa ancora qualche millisecondo: per mappe così grandi serve una gerarchia (vedi "Cosa manca").
-- **Input.** 200 azioni con 3 binding ciascuna costano circa 25 µs a frame. Un gioco vero ne ha una ventina: pochi microsecondi.
+- **Generation.** It scales well: 5.6 times from 1 to 16 threads on the large level. It runs in the async pool, so even 0.8 s does not stop the game: until the new one is ready, the old navmesh applies.
+- **Paths.** Parallel searches scale 6 times. A\* uses per-thread working memory, reused between searches, and each node's column is precomputed. Together these made it 2.6 times faster than the first version, which used a `HashMap` (11.5 ms per path on the large level). A path that crosses a 200 m level still costs a few milliseconds: maps this large need a hierarchy (see "What is missing").
+- **Input.** 200 actions with 3 bindings each cost about 25 µs per frame. A real game has about twenty: a few microseconds.
 
-Nella demo (arena di 20 × 20 m, 11 collider statici) la navmesh ha 88 × 88 celle e 5354 superfici calpestabili in 5 regioni: il pavimento e le cime dei quattro pilastri. Nella build di sviluppo si genera in 1,9 ms. Un percorso da un angolo all'altro passa per la rampa e costa 0,5 ms in debug (`oxide.nav.path` dal vivo).
+In the demo (20 × 20 m arena, 11 static colliders) the navmesh has 88 × 88 cells and 5354 walkable surfaces in 5 regions: the floor and the tops of the four pillars. In the development build it generates in 1.9 ms. A path from one corner to the other goes through the ramp and costs 0.5 ms in debug (`oxide.nav.path` live).
 
 ## BRP
 
-Le costanti sono in `oxide_protocol::gameplay::methods` e i parametri nello stesso modulo. Nei giochi senza la feature `gameplay` i metodi non esistono.
+The constants are in `oxide_protocol::gameplay::methods` and the parameters in the same module. In games without the `gameplay` feature the methods do not exist.
 
-| metodo | parametri | risposta |
+| method | parameters | response |
 |---|---|---|
-| `oxide.gameplay.state` | `{"command": "start" \| "pause" \| "resume" \| "toggle_pause" \| "menu"}` facoltativo | `state`, `mode`, `match`, `time_left` |
-| `oxide.gameplay.save` | `{"slot": "quick", "label": "..."}` | `{"queued": true}` (l'esito in `oxide.gameplay.saves`) |
+| `oxide.gameplay.state` | optional `{"command": "start" \| "pause" \| "resume" \| "toggle_pause" \| "menu"}` | `state`, `mode`, `match`, `time_left` |
+| `oxide.gameplay.save` | `{"slot": "quick", "label": "..."}` | `{"queued": true}` (the result in `oxide.gameplay.saves`) |
 | `oxide.gameplay.load` | `{"slot": "quick"}` | `{"queued": true}` |
-| `oxide.gameplay.saves` | nessuno | `directory`, `pending`, `last_message`, `slots` |
-| `oxide.input.actions` | nessuno | contesti, azioni con binding (anche come testo), valori correnti, rimappatura in ascolto |
-| `oxide.input.rebind` | `{"action", "slot", "source": {"Key": "KeyJ"}}` oppure `{"action", "slot", "listen": true}` | etichetta del binding |
-| `oxide.input.inject` | `{"action", "value": [x, y] \| null, "tap": bool}` | azioni tenute |
-| `oxide.nav.debug_draw` | `{"enabled": bool}`, oppure nessun parametro per invertire | `{"enabled": bool}` |
-| `oxide.nav.info` | `{"polygons": bool}` facoltativo | stato, impostazioni e, se chiesti, i quadrilateri `[[x, y, z]; 4]` per disegnarla nell'editor |
+| `oxide.gameplay.saves` | none | `directory`, `pending`, `last_message`, `slots` |
+| `oxide.input.actions` | none | contexts, actions with bindings (also as text), current values, remap listening |
+| `oxide.input.rebind` | `{"action", "slot", "source": {"Key": "KeyJ"}}` or `{"action", "slot", "listen": true}` | binding label |
+| `oxide.input.inject` | `{"action", "value": [x, y] \| null, "tap": bool}` | held actions |
+| `oxide.nav.debug_draw` | `{"enabled": bool}`, or no parameter to toggle | `{"enabled": bool}` |
+| `oxide.nav.info` | optional `{"polygons": bool}` | state, settings and, if requested, the quads `[[x, y, z]; 4]` to draw it in the editor |
 | `oxide.nav.path` | `{"from": [x, y, z], "to": [x, y, z]}` | `found`, `points`, `length`, `micros` |
-| `oxide.nav.rebuild` | nessuno | `{"queued": true}` |
-| `oxide.ai.agents` | nessuno | entità con albero o macchina: nome, albero, azione, stato |
-| `oxide.ai.inspect` | `{"entity": <bit dell'Entity>}` | albero con l'esito di ogni nodo (indice, profondità, etichetta), azione in corso, macchina a stati, blackboard |
-| `oxide.ai.define` | `{"kind": "behavior_tree" \| "state_machine", "name", "ron"}` | registra o sostituisce la definizione; gli agenti di quell'albero ripartono da capo |
+| `oxide.nav.rebuild` | none | `{"queued": true}` |
+| `oxide.ai.agents` | none | entities with a tree or machine: name, tree, action, state |
+| `oxide.ai.inspect` | `{"entity": <bit of the Entity>}` | tree with the result of every node (index, depth, label), running action, state machine, blackboard |
+| `oxide.ai.define` | `{"kind": "behavior_tree" \| "state_machine", "name", "ron"}` | registers or replaces the definition; the agents of that tree restart from scratch |
 
-Il pannello dell'editor che usa questi metodi lo farà la sessione dell'editor. Intanto si chiamano con `game.brp`:
+The editor panel that uses these methods will be built by the editor session. Meanwhile they are called with `game.brp`:
 
 ```powershell
 oxide editor game.brp '{"method": "oxide.ai.inspect", "params": {"entity": 4294967339}}' --port 17803
@@ -304,27 +304,27 @@ the Third Person template's `src/player.rs` sets the Mannequin's `speed`,
 `grounded` and `jump` from `CharacterState`. The First Person, Third Person
 and Landscape templates use them ([gameplay.md](gameplay.md)).
 
-## La demo: `games/gameplay_demo`
+## The demo: `games/gameplay_demo`
 
-| cosa | dove |
+| what | where |
 |---|---|
-| input | azioni `move`, `jump`, `pause`, `restart`, `confirm`, `back`, `quick_save`, `quick_load` in tre contesti (`gameplay`, `menu`, `system`); il salto si rimappa dal menu di pausa (`input.rs`) |
-| stati | menu principale, partita *Coin Rush* (150 s, 3 vite, rinascita invulnerabile per 2,5 s), pausa, fine partita; UI in inglese (`ui.rs`) |
-| salvataggi | F5 / F9 e menu di pausa; *Continue* nel menu principale |
-| macchina a stati | le guardie rosse, `Content/ai/guard.fsm.ron`: Patrol → Chase → Return |
-| navmesh + behavior tree | il cacciatore viola (`hunter.rs`, `Content/ai/hunter.bt.ron`): gira gli angoli dell'arena sulla navmesh; se ti vede (raggio della fisica, i pilastri lo nascondono) ti insegue, se ti perde va a controllare dove ti ha visto |
+| input | actions `move`, `jump`, `pause`, `restart`, `confirm`, `back`, `quick_save`, `quick_load` in three contexts (`gameplay`, `menu`, `system`); the jump is remapped from the pause menu (`input.rs`) |
+| states | main menu, *Coin Rush* match (150 s, 3 lives, respawn invulnerable for 2.5 s), pause, match end; UI in English (`ui.rs`) |
+| saves | F5 / F9 and the pause menu; *Continue* in the main menu |
+| state machine | the red guards, `Content/ai/guard.fsm.ron`: Patrol → Chase → Return |
+| navmesh + behavior tree | the purple hunter (`hunter.rs`, `Content/ai/hunter.bt.ron`): walks around the arena corners on the navmesh; if it sees you (physics ray, the pillars hide you) it chases you, if it loses you it goes to check where it saw you |
 
-I test della demo usano l'app completa (`App::finish`) con fisica e framework veri. Coprono:
+The demo tests use the full app (`App::finish`) with real physics and framework. They cover:
 
-- movimento e salto;
-- vittoria e nuova partita;
-- vite e rinascita;
-- macchina a stati delle guardie;
-- il cacciatore che aggira un muro sulla navmesh, che vede e cattura, che non vede dietro un pilastro.
+- movement and jump;
+- victory and new match;
+- lives and respawn;
+- the guards' state machine;
+- the hunter that goes around a wall on the navmesh, that sees and catches, that does not see behind a pillar.
 
-## Cosa manca
+## What is missing
 
-- **Navmesh grandi.** Per livelli oltre qualche centinaio di metri per lato servono una gerarchia di regioni o poligoni veri con `polyanya`. Servono anche la rigenerazione a tile (oggi si rigenera tutto) e gli ostacoli dinamici (casse) come costi invece che come parte della geometria.
-- **Più giocatori locali.** Oggi l'input somma tutti i gamepad in un unico giocatore.
-- **Debug draw nell'editor.** Il disegno della navmesh è nel gioco (gizmo). Un disegno nel pannello dell'editor può usare `oxide.nav.info` con `polygons: true`.
-- **Behavior tree.** Mancano il nodo `Parallel` e i sottoalberi per nome. Le definizioni RON si caricano con `include_str!` o da file; un `AssetLoader` con ricarica a caldo è un passo successivo.
+- **Large navmeshes.** For levels beyond a few hundred meters per side you need a hierarchy of regions or real polygons with `polyanya`. You also need tile-based regeneration (today everything is regenerated) and dynamic obstacles (crates) as costs instead of part of the geometry.
+- **Multiple local players.** Today the input sums all gamepads into a single player.
+- **Debug draw in the editor.** The navmesh drawing is in the game (gizmos). A drawing in the editor panel can use `oxide.nav.info` with `polygons: true`.
+- **Behavior trees.** The `Parallel` node and subtrees by name are missing. RON definitions are loaded with `include_str!` or from files; an `AssetLoader` with hot reload is a later step.

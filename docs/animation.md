@@ -1,8 +1,8 @@
-# Animazione
+# Animation
 
-L'animazione di Oxide sta nel crate `crates/oxide_animation`. `OxidePlugins` la
-aggiunge da solo con la feature `animation` di `oxide_runtime`, attiva di
-default; dal gioco si raggiunge come `oxide_runtime::animation`.
+Oxide's animation lives in the crate `crates/oxide_animation`. `OxidePlugins`
+adds it by itself with the `animation` feature of `oxide_runtime`, which is on
+by default. From the game you reach it as `oxide_runtime::animation`.
 
 ```rust
 use oxide_runtime::animation::prelude::*;
@@ -13,7 +13,7 @@ commands.spawn((
     Animator::new("characters/mannequin/mannequin.oxanim"),
     Transform::from_xyz(0.0, 0.9, 0.0),
 )).with_children(|p| {
-    // Il modello glTF (un figlio qualsiasi con l'AnimationPlayer di Bevy).
+    // The glTF model (any child with Bevy's AnimationPlayer).
     p.spawn((AssetInstance { path: "characters/mannequin/UAL1_Standard_RM.glb".into() }, Transform::from_xyz(0.0, -0.9, 0.0)));
 });
 
@@ -25,361 +25,363 @@ fn drive(mut q: Query<(&mut Animator, &CharacterState)>) {
 }
 ```
 
-## Manichino e clip
+## Mannequin and clips
 
-Servivano un manichino umanoide e animazioni vere, con una licenza che
-permetta di metterli nei progetti e nel template. Le fonti, nell'ordine
-richiesto:
+We needed a humanoid mannequin and real animations, with a license that
+allows putting them in projects and in the template. The sources, in the
+order requested:
 
-| fonte | cosa c'è | uso |
+| source | what is there | use |
 |---|---|---|
-| RGBMocap dell'utente (`N:\Projects\SurviveCanarias\Mocap\rgbmocap`, progetti in `S:\RGBMoCap\projects`) | 20 FBX di salita e discesa da un pick-up (Hilux), scheletro di Unreal (Manny: `pelvis`, `spine_01…05`, `neck_01…02`, 88 ossa), 30 fps, nessuna mesh | una clip, convertita in glTF (sola lettura sulla sorgente) e usata con il retarget come azione `car_exit` |
-| export non-`.uasset` di SurviveCanarias | solo gli stessi FBX; le animazioni di Unreal sono `.uasset` | nessuno in più |
-| **Quaternius, Universal Animation Library [Standard]** (itch.io, v3.0 del 16/6/2026) | manichino umanoide (8,5 k vertici, 65 ossa con nomi alla Unreal: `root`, `pelvis`, `spine_01…03`, `Head`, `clavicle_l`…) e 43 clip a 30 fps, in due versioni: con root motion (`_RM`) e senza | manichino e locomozione |
+| The user's RGBMocap (`N:\Projects\SurviveCanarias\Mocap\rgbmocap`, projects in `S:\RGBMoCap\projects`) | 20 FBX files of getting into and out of a pick-up (Hilux), Unreal skeleton (Manny: `pelvis`, `spine_01…05`, `neck_01…02`, 88 bones), 30 fps, no mesh | one clip, converted to glTF (read-only on the source) and used with retarget as the `car_exit` action |
+| non-`.uasset` export of SurviveCanarias | only the same FBX files; Unreal animations are `.uasset` | no more |
+| **Quaternius, Universal Animation Library [Standard]** (itch.io, v3.0 of 2026-06-16) | humanoid mannequin (8.5 k vertices, 65 bones with Unreal-style names: `root`, `pelvis`, `spine_01…03`, `Head`, `clavicle_l`…) and 43 clips at 30 fps, in two versions: with root motion (`_RM`) and without | mannequin and locomotion |
 
-Licenze:
+Licenses:
 
-- **Universal Animation Library: CC0 1.0** (pubblico dominio, `License.txt`
-  nel pacchetto, copiato come `LICENSE-UAL.txt` accanto al modello). Scaricata
-  da <https://quaternius.itch.io/universal-animation-library> (pagina del
-  pacchetto: <https://quaternius.com/packs/universalanimationlibrary.html>),
-  file `Universal Animation Library[Standard].zip`, 15 MB, versione gratuita.
-- **Clip nostre** (`Wave`, `Turn_L90`, `Turn_R90`): CC0 come la sorgente da cui
-  sono derivate. Le genera `tools/animation/ual_clips.py` (Python, solo
-  libreria standard) dal glb della UAL:
-  - `Wave`: `Idle_Loop` con il braccio destro alzato che saluta;
-  - `Turn_L90` / `Turn_R90`: i passi di `Walk_Loop` sul posto con l'osso
-    radice che ruota di ±90°, per provare il root motion di rotazione.
-- **Clip RGBMocap**: registrazione dell'utente (progetto SurviveCanarias),
-  usata solo nel progetto di prova `AnimTest`, non nel repository.
+- **Universal Animation Library: CC0 1.0** (public domain, `License.txt`
+  in the package, copied as `LICENSE-UAL.txt` next to the model). Downloaded
+  from <https://quaternius.itch.io/universal-animation-library> (package
+  page: <https://quaternius.com/packs/universalanimationlibrary.html>),
+  file `Universal Animation Library[Standard].zip`, 15 MB, free version.
+- **Our clips** (`Wave`, `Turn_L90`, `Turn_R90`): CC0 like the source they
+  are derived from. `tools/animation/ual_clips.py` (Python, standard library
+  only) generates them from the UAL glb:
+  - `Wave`: `Idle_Loop` with the right arm raised, waving;
+  - `Turn_L90` / `Turn_R90`: the steps of `Walk_Loop` in place with the root
+    bone rotating ±90°, to test rotation root motion.
+- **RGBMocap clip**: a recording by the user (SurviveCanarias project),
+  used only in the `AnimTest` test project, not in the repository.
 
-Mancavano nella UAL gratuita il giro sul posto e il saluto: sono le clip
-nostre sopra. Le altre richieste ci sono: `Idle_Loop`, `Walk_Loop`,
-`Jog_Fwd_Loop`, `Sprint_Loop`, `Jump_Start`, `Jump_Loop`, `Jump_Land`,
-`Punch_Jab`, `Sword_Attack`, `Roll`, `Hit_Chest` e altre 30.
+The free UAL lacked the turn in place and the wave: they are our clips above.
+The other requests are there: `Idle_Loop`, `Walk_Loop`, `Jog_Fwd_Loop`,
+`Sprint_Loop`, `Jump_Start`, `Jump_Loop`, `Jump_Land`, `Punch_Jab`,
+`Sword_Attack`, `Roll`, `Hit_Chest` and 30 more.
 
-Conversioni:
+Conversions:
 
-- FBX RGBMocap → glTF con Blender 5.1 in background
-  (`import_scene.fbx` con `automatic_bone_orientation=False`, export GLB con
-  campionamento forzato a 30 fps, solo scheletro). L'armatura ha scala 0,01
-  (centimetri di Unreal): il retarget lavora in coordinate globali, quindi la
-  scala non conta.
-- UAL: nessuna conversione, i glb sono già pronti. Il manichino guarda +Z
-  (convenzione glTF), è in T-pose, alto ~1,8 m; il root motion sta sull'osso
-  `root`, figlio del nodo `Armature`.
+- RGBMocap FBX → glTF with Blender 5.1 in the background
+  (`import_scene.fbx` with `automatic_bone_orientation=False`, GLB export with
+  sampling forced to 30 fps, skeleton only). The armature has scale 0.01
+  (Unreal centimeters): the retarget works in global coordinates, so the
+  scale does not matter.
+- UAL: no conversion, the glb files are ready. The mannequin faces +Z
+  (glTF convention), is in T-pose, about 1.8 m tall. The root motion is on the
+  `root` bone, a child of the `Armature` node.
 
-Dove stanno:
+Where they are:
 
-| progetto | contenuto |
+| project | content |
 |---|---|
-| `N:\OxideProjects\AnimTest` (il gioco dipende da `N:\Projects\OxideEngine\crates\oxide_runtime`: compila quando il checkout principale ha l'animazione) | glb UAL originale (`UAL1_Standard_RM.glb`, 7,6 MB, 43 clip), `UAL1_Oxide_Extra.glb` (solo scheletro, le tre clip nostre), `mocap/rgbmocap_car_exit.glb` (286 KB), `mannequin.oxanim` |
-| `games/gameplay_demo` | `characters/mannequin/Mannequin.glb` (2,3 MB): manichino con idle, walk, jog, sprint, salto, colpo, morte e `Wave` (`ual_clips.py subset`) |
-| `templates/third_person` | `characters/mannequin/Mannequin.glb` (2,3 MB, the same as `games/gameplay_demo`): the player and the strolling Mannequin, with `mannequin.oxanim` at full size |
+| `N:\OxideProjects\AnimTest` (the game depends on `N:\Projects\OxideEngine\crates\oxide_runtime`: it builds when the main checkout has the animation) | original UAL glb (`UAL1_Standard_RM.glb`, 7.6 MB, 43 clips), `UAL1_Oxide_Extra.glb` (skeleton only, our three clips), `mocap/rgbmocap_car_exit.glb` (286 KB), `mannequin.oxanim` |
+| `games/gameplay_demo` | `characters/mannequin/Mannequin.glb` (2.3 MB): mannequin with idle, walk, jog, sprint, jump, hit, death and `Wave` (`ual_clips.py subset`) |
+| `templates/third_person` | `characters/mannequin/Mannequin.glb` (2.3 MB, the same as `games/gameplay_demo`): the player and the strolling Mannequin, with `mannequin.oxanim` at full size |
 
-Tempi dei passi (contatto della punta del piede col suolo, calcolati dal glb):
-walk 0,033 e 0,70 s su 1,333; jog 0,1 e 0,533 su 0,933; sprint 0,1 e 0,433 su
-0,667. Velocità del root motion: walk 0,975 m/s, jog 5,26 m/s, sprint 8,25 m/s.
-Usate come posizioni del blend space, i piedi non scivolano.
+Step timings (contact of the toe with the ground, computed from the glb):
+walk 0.033 and 0.70 s out of 1.333; jog 0.1 and 0.533 out of 0.933; sprint 0.1
+and 0.433 out of 0.667. Root motion speed: walk 0.975 m/s, jog 5.26 m/s,
+sprint 8.25 m/s. Used as blend space positions, the feet do not slide.
 
-## La scelta: sopra l'animazione di Bevy 0.20
+## The choice: on top of Bevy 0.20 animation
 
-Bevy 0.20 ha già:
+Bevy 0.20 already has:
 
-- `AnimationClip` caricate dai glTF, con le curve indirizzate per
-  `AnimationTargetId` (il percorso dei nomi dalla radice della scena): una
-  clip vale su ogni scheletro con gli stessi nomi;
-- `AnimationGraph` (asset) con nodi Clip, Blend e Add, pesi e maschere per
-  gruppi di ossa (64 gruppi);
-- `AnimationPlayer` con le animazioni attive (peso, tempo, velocità);
-- la valutazione: campiona le curve e mescola **in parallelo per osso**
-  (`animate_targets` con `par_iter_mut`), con valutatori per proprietà;
-- `AnimationTransitions` (una dissolvenza fra due animazioni) ed eventi sulle
-  clip, ma con funzioni nel codice.
+- `AnimationClip` loaded from glTFs, with curves addressed by
+  `AnimationTargetId` (the path of names from the scene root): a clip works
+  on every skeleton with the same names;
+- `AnimationGraph` (asset) with Clip, Blend and Add nodes, weights and masks
+  per bone group (64 groups);
+- `AnimationPlayer` with the active animations (weight, time, speed);
+- the evaluation: it samples the curves and blends **in parallel per bone**
+  (`animate_targets` with `par_iter_mut`), with evaluators per property;
+- `AnimationTransitions` (one fade between two animations) and events on
+  clips, but with functions in code.
 
-Non ha: macchine a stati, blend space, layer con peso per entità, root
-motion, IK, look-at, retarget, eventi come dati, ricarica a caldo di una
-definizione.
+It does not have: state machines, blend spaces, layers with per-entity
+weight, root motion, IK, look-at, retarget, events as data, hot reload of a
+definition.
 
-**Scelta: si tiene la valutazione di Bevy e si costruisce sopra il resto.**
-Riscrivere campionamento e miscela per osso non darebbe niente: è la parte
-più costosa ed è già parallela e testata. Manca il controllo (chi pesa quanto
-e a che tempo), e lo facciamo noi:
+**Choice: keep Bevy's evaluation and build the rest on top.** Rewriting
+sampling and per-bone blending would gain nothing: it is the most expensive
+part and it is already parallel and tested. What is missing is control (who
+weighs how much and at what time), and we do it ourselves:
 
-- il tempo di ogni clip lo tiene la nostra macchina a stati; Bevy riceve
-  pesi e tempi già calcolati (`ActiveAnimation` in pausa con `seek_to`), così
-  le clip dei blend space restano in fase e le dissolvenze sono nostre;
-- un `.oxanim` diventa **un** `AnimationGraph` condiviso fra tutte le entità
-  che lo usano; quello che cambia per entità sta nei pesi delle
-  `ActiveAnimation`;
-- root motion, IK e look-at lavorano sui `Transform` delle ossa dopo Bevy e
-  prima della propagazione dei transform;
-- le curve si leggono con `AnimationCurve::sample_clamped` (root motion,
-  retarget, versioni additive) e le clip nuove si scrivono con
+- the time of each clip is kept by our state machine. Bevy receives weights
+  and times already computed (`ActiveAnimation` paused with `seek_to`), so
+  the clips of blend spaces stay in phase and the fades are ours;
+- an `.oxanim` becomes **one** `AnimationGraph` shared by all the entities
+  that use it. What changes per entity is in the weights of the
+  `ActiveAnimation`s;
+- root motion, IK and look-at work on the bones' `Transform`s after Bevy and
+  before transform propagation;
+- curves are read with `AnimationCurve::sample_clamped` (root motion,
+  retarget, additive versions) and new clips are written with
   `AnimatableCurve` + `UnevenSampleAutoCurve`.
 
-### Il grafo compilato
+### The compiled graph
 
 ```text
-radice (Add)
-├── posa (Blend)                    creato per primo: Bevy somma i figli in ordine
-│   ├── clip dei layer Override     un nodo per (layer, stato, clip), maschera del layer
-│   └── un nodo "anteprima" per clip
-└── clip dei layer Additive         versione additiva della clip, maschera del layer
+root (Add)
+├── pose (Blend)                    created first: Bevy adds children in order
+│   ├── clips of Override layers    one node per (layer, state, clip), layer mask
+│   └── one "preview" node per clip
+└── clips of Additive layers        additive version of the clip, layer mask
 ```
 
-- **Layer Override con peso per entità.** Il peso di un nodo Blend di Bevy è
-  del grafo (condiviso), non dell'entità. Per questo i layer Override stanno
-  tutti sotto un solo Blend, che fa la media pesata normalizzata, e il peso
-  di ogni clip è `peso nel layer × peso del layer × Π(1 − peso dei layer
-  Override sopra)`. Sulle ossa fuori dalla maschera di un layer i suoi nodi
-  non contribuiscono e la normalizzazione lascia intatta la posa sotto. È
-  esatto con le maschere annidate (corpo, parte superiore, braccio: il caso
-  normale); con maschere che si incrociano è un'approssimazione. Il primo
-  layer non scende mai a peso zero (1e-4): Bevy salta i nodi a peso zero e le
-  ossa fuori dalle maschere resterebbero ferme.
-- **Additive.** La clip si converte al caricamento in differenza dalla posa
-  di riferimento (`q · q_ref⁻¹`, `p − p_ref`; riferimento: il primo
-  fotogramma, o `reference: Some((clip, secondo))`) e Bevy la somma con
-  `slerp(I, Δ, peso) · base`.
-- **Maschere.** Ogni layer con maschera ha un bit; le ossa fuori dalla
-  maschera entrano nel gruppo di quel bit e il nodo del layer lo esclude.
+- **Override layers with per-entity weight.** The weight of a Bevy Blend node
+  belongs to the graph (shared), not to the entity. So all the Override
+  layers sit under a single Blend, which takes the normalized weighted
+  average, and the weight of each clip is `weight in the layer × layer weight
+  × Π(1 − weight of the Override layers above)`. On bones outside a layer's
+  mask, its nodes do not contribute and the normalization leaves the pose
+  below intact. It is exact with nested masks (body, upper body, arm: the
+  normal case); with masks that cross, it is an approximation. The first
+  layer never drops to zero weight (1e-4): Bevy skips nodes with zero weight
+  and the bones outside the masks would stay still.
+- **Additive.** The clip is converted at load time into a difference from the
+  reference pose (`q · q_ref⁻¹`, `p − p_ref`; reference: the first frame, or
+  `reference: Some((clip, second))`) and Bevy adds it with
+  `slerp(I, Δ, weight) · base`.
+- **Masks.** Every layer with a mask has a bit. Bones outside the mask enter
+  the group of that bit and the layer's node excludes it.
 
-## Il file `.oxanim`
+## The `.oxanim` file
 
-RON, tipi in `oxide_protocol::animation` (li leggono anche editor e database
-degli asset). Esempio completo:
+RON, types in `oxide_protocol::animation` (the editor and the asset database
+read them too). Full example:
 `games/gameplay_demo/Content/characters/mannequin/player.oxanim`.
 
-| campo | cosa |
+| field | what |
 |---|---|
-| `model` | glTF del Content: scheletro di riferimento (maschere, retarget) e modello dell'anteprima |
-| `root_bone` | osso del root motion (vuoto: niente) |
+| `model` | glTF in Content: reference skeleton (masks, retarget) and preview model |
+| `root_bone` | root motion bone (empty: none) |
 | `parameters` | `(name, default: Float(x) \| Bool(b) \| Trigger)` |
-| `clips` | `(name, source: "file.glb#Animazione", looping, speed, root_motion, retarget, events: [(time, name, sound)])` |
+| `clips` | `(name, source: "file.glb#Animation", looping, speed, root_motion, retarget, events: [(time, name, sound)])` |
 | `layers` | `(name, mode: Override \| Additive, weight, weight_param, fade, mask, mask_exclude, reference, default_state, states, transitions)` |
-| stato | `(name, motion: Clip("c") \| BlendSpace1D(param, points: [(x, "c")]) \| BlendSpace2D(x, y, points: [((x, y), "c")]), speed, speed_param)` |
-| transizione | `(from: "Stato" \| "*", to, when: [(param, test: IsTrue \| IsFalse \| Greater(x) \| Less(x) \| Triggered)], exit_time: Some(0.9), duration)` |
+| state | `(name, motion: Clip("c") \| BlendSpace1D(param, points: [(x, "c")]) \| BlendSpace2D(x, y, points: [((x, y), "c")]), speed, speed_param)` |
+| transition | `(from: "State" \| "*", to, when: [(param, test: IsTrue \| IsFalse \| Greater(x) \| Less(x) \| Triggered)], exit_time: Some(0.9), duration)` |
 
-Regole:
+Rules:
 
-- le transizioni si valutano all'inizio di ogni aggiornamento, in ordine:
-  scatta la prima con tutte le condizioni vere e, se c'è, il tempo d'uscita
-  (frazione del ciclo dello stato) raggiunto; `"*"` vale da ogni altro stato,
-  non durante una dissolvenza;
-- un `Trigger` vale un aggiornamento: lo consuma la transizione che lo usa,
-  altrimenti si spegne da solo;
-- dissolvenze interrompibili: quando parte una transizione i pesi del
-  momento degli stati attivi scendono insieme (`base × (1 − α)`) e il nuovo
-  sale (`α`): un'interruzione parte dalla posa che si vede;
-- blend space 1D: i due punti vicini, lineari; 2D: triangolazione di Delaunay
-  e pesi baricentrici, fuori dall'inviluppo il punto più vicino sul bordo;
-  le clip in loop dello stesso stato condividono la fase (i passi cadono
-  insieme anche con durate diverse);
-- la validazione (nomi di clip, stati e parametri, tipi dei test) avviene al
-  caricamento: con errori resta la versione di prima, e gli errori arrivano
-  all'editor (Output Log, pannello Animation, editor del grafo).
+- transitions are evaluated at the start of each update, in order: the first
+  one fires that has all conditions true and, if set, its exit time (a
+  fraction of the state's cycle) reached. `"*"` applies from every other
+  state, not during a fade;
+- a `Trigger` lasts one update: the transition that uses it consumes it,
+  otherwise it turns off by itself;
+- interruptible fades: when a transition starts, the current weights of the
+  active states go down together (`base × (1 − α)`) and the new one goes up
+  (`α`): an interruption starts from the pose you see;
+- 1D blend space: the two nearest points, linear. 2D: Delaunay triangulation
+  and barycentric weights, outside the hull the nearest point on the edge.
+  Looping clips of the same state share the phase (steps land together even
+  with different durations);
+- validation (clip, state and parameter names, test types) happens at load
+  time: with errors the previous version stays, and the errors reach the
+  editor (Output Log, Animation panel, graph editor).
 
-Il database degli asset riconosce i `.oxanim` (tipo `AnimGraph`, filtro
-"Animation" del Content Browser), li copia all'import come gli altri file di
-testo e ne ricava le dipendenze dai glTF che nominano: il pacchetto del gioco
-porta con sé modello e clip. Dei glTF registra le animazioni (nome, durata,
-canali) e il numero di ossa.
+The asset database recognizes `.oxanim` files (type `AnimGraph`, "Animation"
+filter of the Content Browser), copies them at import like the other text
+files and derives their dependencies from the glTFs they name: the game
+package brings the model and clips with it. For glTFs it records the
+animations (name, duration, channels) and the number of bones.
 
-L'importer copiava solo `.gltf` + `.bin`: ora i `.glb` si copiano così come
-sono (buffer e immagini incorporati; le texture incorporate non passano per
-BCn). Senza, i personaggi scaricati in GLB non arrivavano al gioco.
+The importer used to copy only `.gltf` + `.bin`: now `.glb` files are copied
+as they are (embedded buffers and images; embedded textures do not go through
+BCn). Without this, characters downloaded as GLB did not reach the game.
 
 ## Runtime
 
 ```rust
 Animator {
     graph: "characters/mannequin/player.oxanim".into(),
-    params: vec![],                     // valori impostati dal gioco, per nome
-    speed: 1.0,                         // moltiplica il tempo
+    params: vec![],                     // values set by the game, by name
+    speed: 1.0,                         // multiplies the time
     paused: false,
-    root_motion: RootMotionMode::Apply, // o Ignore
+    root_motion: RootMotionMode::Apply, // or Ignore
 }
 animator.set_float("speed", 3.0);
 animator.set_bool("grounded", true);
 animator.trigger("jump");
 ```
 
-- `Animator` va sull'entità del personaggio; il modello glTF (con
-  l'`AnimationPlayer` che Bevy mette sulla radice dell'armatura) può essere
-  lei stessa o un discendente. Il grafo si compila una volta e si condivide.
-- **Root motion.** L'osso `root_bone` perde nella posa lo spostamento
-  orizzontale e la rotazione intorno a Y (sempre: le clip restano sul
-  posto). Le clip con `root_motion: true` del primo layer danno uno
-  spostamento (dalla traccia dell'osso campionata a 60 Hz, con i giri
-  completi dei loop) che, con `RootMotionMode::Apply`, va:
-  - al `CharacterInput` del primo character controller dall'entità in su,
-    come velocità mista a quella voluta dal gioco secondo il peso delle clip
-    con root motion (durante una rotolata guida la clip, uscendo torna il
-    gioco); la rotazione va al `Transform`;
-  - altrimenti al `Transform` dell'entità.
+- `Animator` goes on the character entity. The glTF model (with the
+  `AnimationPlayer` that Bevy puts on the armature root) can be that entity
+  itself or a descendant. The graph is compiled once and shared.
+- **Root motion.** The `root_bone` loses the horizontal displacement and the
+  rotation around Y in the pose (always: clips stay in place). Clips with
+  `root_motion: true` in the first layer give a displacement (from the bone
+  track sampled at 60 Hz, with the full turns of loops) that, with
+  `RootMotionMode::Apply`, goes:
+  - to the `CharacterInput` of the first character controller from the
+    entity upwards, as a velocity mixed with the one the game wants,
+    according to the weight of the clips with root motion (during a roll the
+    clip drives, on exit the game takes over again). The rotation goes to the
+    `Transform`;
+  - otherwise to the entity's `Transform`.
 
-  `AnimatorRuntime::root_velocity` dice la velocità applicata.
-- **Eventi.** Gli `events` delle clip scattano quando il tempo li
-  attraversa, dalla clip più pesante di ogni stato (nei blend space una sola:
-  niente passi doppi) se lo stato è il corrente o pesa almeno metà. Arrivano
-  come messaggio `AnimNotify { entity, name, clip, sound, position }` e come
-  evento sull'entità (observer). Con `sound` il runtime suona la clip audio
-  del Content nella posizione del personaggio (bus SFX).
-- **Look-at** (`LookAt`): ossa con la loro parte di rotazione (per esempio
-  `spine_03` 0,2, `neck_01` 0,3, `Head` 0,5), bersaglio entità o punto,
-  angolo massimo rispetto al davanti del corpo, peso e inseguimento morbidi.
-- **IK a due ossa** (`TwoBoneIk`): catene radice-mezzo-punta verso un'entità
-  o un punto, con polo (verso del gomito o del ginocchio) e peso; soluzione
-  analitica (teorema del coseno), lunghezze conservate, bersagli fuori
-  portata raggiunti in linea retta.
-- **Piedi sul suolo** (`FootIk`): i piedi si appoggiano su pendii e gradini
-  con i raycast della fisica, il bacino scende per il piede più basso. Vedi
-  sotto.
-- **Retarget** (`retarget: true` sulla clip): ossa riconosciute dal nome
-  (Unreal, Mixamo, Rigify, Unity), catene di lunghezza diversa accoppiate in
-  proporzione, assi del corpo allineati, direzioni di riposo degli arti
-  corrette (A-pose contro T-pose), bacino scalato con le altezze e spostamento
-  orizzontale passato all'osso radice (root motion anche per le clip che non
-  lo hanno). Si calcola al caricamento, a 30 campioni al secondo.
-- **Ricarica a caldo.** Il `.oxanim` è un asset dell'`AssetServer`: salvato
-  dall'editor (o da un altro programma, con il watcher dell'editor), il gioco
-  lo rilegge, ricompila e ricollega le entità ripartendo dagli stati con lo
-  stesso nome; i parametri restano. Anche un glTF reimportato ricompila i
-  grafi che lo usano.
-- **Scene e hot-restart.** `Animator`, `LookAt`, `TwoBoneIk` e `FootIk` sono
-  `Reflect`: stanno nelle scene, nell'inspector e negli snapshot
-  dell'hot-restart. Lo stato interno (`AnimatorRuntime`) si ricostruisce.
+  `AnimatorRuntime::root_velocity` gives the applied velocity.
+- **Events.** The `events` of clips fire when the time crosses them, from the
+  heaviest clip of each state (in blend spaces just one: no double steps) if
+  the state is the current one or weighs at least half. They arrive as an
+  `AnimNotify { entity, name, clip, sound, position }` message and as an
+  event on the entity (observer). With `sound`, the runtime plays the audio
+  clip from Content at the character's position (SFX bus).
+- **Look-at** (`LookAt`): bones with their share of rotation (for example
+  `spine_03` 0.2, `neck_01` 0.3, `Head` 0.5), an entity or point as target,
+  maximum angle from the body's front, soft weight and tracking.
+- **Two-bone IK** (`TwoBoneIk`): root-mid-tip chains towards an entity or a
+  point, with a pole (direction of the elbow or knee) and weight. Analytic
+  solution (law of cosines), lengths preserved, targets out of reach are
+  reached in a straight line.
+- **Feet on the ground** (`FootIk`): feet rest on slopes and steps using
+  physics raycasts, and the pelvis drops for the lowest foot. See below.
+- **Retarget** (`retarget: true` on the clip): bones recognized by name
+  (Unreal, Mixamo, Rigify, Unity), chains of different length matched in
+  proportion, body axes aligned, rest directions of limbs corrected (A-pose
+  versus T-pose), pelvis scaled with the heights and horizontal displacement
+  passed to the root bone (root motion also for clips that do not have it).
+  It is computed at load time, at 30 samples per second.
+- **Hot reload.** The `.oxanim` is an `AssetServer` asset: saved by the
+  editor (or by another program, through the editor's watcher), the game
+  rereads it, recompiles and reconnects the entities, restarting from the
+  states with the same name. Parameters stay. A reimported glTF also
+  recompiles the graphs that use it.
+- **Scenes and hot-restart.** `Animator`, `LookAt`, `TwoBoneIk` and `FootIk`
+  are `Reflect`: they are in scenes, in the inspector and in hot-restart
+  snapshots. The internal state (`AnimatorRuntime`) is rebuilt.
 
-### Piedi sul suolo
+### Feet on the ground
 
-Le clip sono fatte su un pavimento piano: il piano dell'origine del modello
-(il genitore dell'osso radice). `FootIk` misura, sotto ogni piede animato,
-quanto il suolo vero sta sopra o sotto quel piano, con un raggio verticale
-della fisica che parte `ray_above` sopra il piede e scende fino a
-`ray_below` sotto il piano. Poi:
+Clips are made on a flat floor: the plane of the model origin (the parent of
+the root bone). `FootIk` measures, under each animated foot, how far the real
+ground is above or below that plane, with a vertical physics ray that starts
+`ray_above` above the foot and goes down to `ray_below` below the plane.
+Then:
 
-- il piede si sposta di quel dislivello e tiene la sua altezza dal suolo:
-  un piede alzato nel passo resta alzato, quindi non serve sapere quando un
-  piede è in appoggio, e su un piano non cambia niente;
-- il bacino scende del dislivello del piede più basso, fino a
-  `max_pelvis_drop`, e non sale mai (sui gradini in salita lo alza già il
-  character controller); un piede non sale più di `max_foot_raise`;
-- coscia e ginocchio si risolvono con l'IK a due ossa, con il ginocchio dalla
-  parte dove la posa lo piega già (o verso `forward` a gamba tesa);
-- il piede si gira verso la normale del suolo, entro `max_foot_angle`;
-- dislivelli, normali e peso si smorzano in `smoothing` secondi; in aria
-  (il primo `CharacterState` dall'entità in su non è `grounded`) il peso va
-  a zero.
+- the foot moves by that height difference and keeps its height from the
+  ground: a foot raised in the step stays raised, so there is no need to know
+  when a foot is planted, and on a plane nothing changes;
+- the pelvis drops by the height difference of the lowest foot, up to
+  `max_pelvis_drop`, and never rises (on steps going up, the character
+  controller already raises it); a foot does not rise more than
+  `max_foot_raise`;
+- thigh and knee are solved with two-bone IK, with the knee on the side
+  where the pose already bends it (or towards `forward` for a straight leg);
+- the foot turns towards the ground normal, within `max_foot_angle`;
+- height differences, normals and weight are smoothed over `smoothing`
+  seconds. In the air (the first `CharacterState` from the entity upwards is
+  not `grounded`) the weight goes to zero.
 
-I raggi ignorano l'entità animata, i suoi antenati (la capsula) e i sensori;
-`ground_layers` limita il suolo a certi layer. Le ossa di default sono quelle
-del manichino (`pelvis`, `thigh_l`/`calf_l`/`foot_l`, `_r`); `FootIk::mixamo()`
-ha quelle di Mixamo. Il sistema gira dopo il root motion e prima di
-`TwoBoneIk`, così le mani partono dalla posa con i piedi già appoggiati. È
-nel crate solo con la feature `physics` (attiva di default).
+Rays ignore the animated entity, its ancestors (the capsule) and sensors;
+`ground_layers` limits the ground to certain layers. The default bones are
+those of the mannequin (`pelvis`, `thigh_l`/`calf_l`/`foot_l`, `_r`);
+`FootIk::mixamo()` has those of Mixamo. The system runs after root motion and
+before `TwoBoneIk`, so the hands start from the pose with the feet already
+planted. It is in the crate only with the `physics` feature (on by default).
 
 ```rust
-commands.spawn((Animator::new("characters/mannequin/player.oxanim"), FootIk { max_pelvis_drop: 0.3, ..default() }, /* capsula, controller */));
+commands.spawn((Animator::new("characters/mannequin/player.oxanim"), FootIk { max_pelvis_drop: 0.3, ..default() }, /* capsule, controller */));
 ```
 
-### Ordine nel frame e thread
+### Frame order and threads
 
 In `PostUpdate`:
 
-| set | sistemi | thread |
+| set | systems | thread |
 |---|---|---|
-| `AnimationControlSystems::Drive` (prima di `AnimationSystems`) | richieste dei grafi, caricamento e compilazione, collegamento ai modelli | principale |
-| | macchine a stati, blend space, tempi, eventi, root motion | `par_iter_mut`, un'entità per task |
-| | pesi e tempi negli `AnimationPlayer` | `par_iter_mut` |
-| `AnimationSystems` di Bevy | campionamento e miscela | parallelo per osso |
-| `AnimationControlSystems::Post` (prima della propagazione) | root motion tolto dalle ossa | `par_iter_mut` |
-| | root motion applicato | principale (scrive controller e transform) |
-| | piedi sul suolo (raycast compresi) | `par_iter_mut` |
-| | IK e look-at | `par_iter_mut` (ogni scheletro è di una sola entità) |
-| | eventi | principale |
+| `AnimationControlSystems::Drive` (before `AnimationSystems`) | graph requests, loading and compilation, connection to models | main |
+| | state machines, blend spaces, times, events, root motion | `par_iter_mut`, one entity per task |
+| | weights and times in the `AnimationPlayer`s | `par_iter_mut` |
+| Bevy's `AnimationSystems` | sampling and blending | parallel per bone |
+| `AnimationControlSystems::Post` (before propagation) | root motion removed from bones | `par_iter_mut` |
+| | root motion applied | main (writes controller and transform) |
+| | feet on the ground (raycasts included) | `par_iter_mut` |
+| | IK and look-at | `par_iter_mut` (each skeleton belongs to one entity only) |
+| | events | main |
 
 ## BRP
 
-Costanti e tipi in `oxide_protocol::animation` (`PROTOCOL_VERSION` 10, control API 10).
+Constants and types in `oxide_protocol::animation` (`PROTOCOL_VERSION` 10, control API 10).
 
-| metodo | parametri | risposta |
+| method | parameters | response |
 |---|---|---|
-| `oxide.animation.list` | — | entità animate: nome, grafo, stato corrente per layer, errore |
-| `oxide.animation.inspect` | `{entity}` | `AnimatorState`: parametri, layer (stato, tempo, peso, stati in uscita, clip con peso e tempo), ultimi eventi, velocità del root motion |
+| `oxide.animation.list` | — | animated entities: name, graph, current state per layer, error |
+| `oxide.animation.inspect` | `{entity}` | `AnimatorState`: parameters, layers (state, time, weight, outgoing states, clips with weight and time), latest events, root motion velocity |
 | `oxide.animation.set_param` | `{entity, name, value}` | |
-| `oxide.animation.graph` | `{path}` (`.oxanim` o glTF) | definizione, errori, clip (durata, loop, root motion e distanza, retarget, eventi), ossa del modello |
-| `oxide.animation.save_graph` | `{path, graph}` | scrive il RON nel Content e lo ricarica subito |
-| `oxide.animation.preview.open` | `{graph}` o `{model}`, `size?` | apre lo studio dell'anteprima (`size` in pixel) |
-| `oxide.animation.preview.set` | `clip?, playing?, looping?, time?, speed?, params?, orbit?, in_place?, restart?, size?, show?, bone?` | `show`: `mesh`, `skeleton`, `bone_names`, `root_motion`; `bone`: l'osso evidenziato |
-| `oxide.animation.preview.frame` | — | dove leggere l'ultima immagine, tempo e durata, stato |
+| `oxide.animation.graph` | `{path}` (`.oxanim` or glTF) | definition, errors, clips (duration, loop, root motion and distance, retarget, events), model bones |
+| `oxide.animation.save_graph` | `{path, graph}` | writes the RON in Content and reloads it right away |
+| `oxide.animation.preview.open` | `{graph}` or `{model}`, `size?` | opens the preview studio (`size` in pixels) |
+| `oxide.animation.preview.set` | `clip?, playing?, looping?, time?, speed?, params?, orbit?, in_place?, restart?, size?, show?, bone?` | `show`: `mesh`, `skeleton`, `bone_names`, `root_motion`; `bone`: the highlighted bone |
+| `oxide.animation.preview.frame` | — | where to read the latest image, time and duration, state |
 | `oxide.animation.preview.close` | — | |
 
-**Anteprima.** Lo studio sta sotto il livello (y = −5000), sul render layer 29
-che vede solo la sua camera: modello, pavimento, una luce direzionale e una
-puntiforme. La camera rende su un'immagine (`RenderTarget::Image`) grande
-quanto il pannello in pixel fisici, il readback della GPU la riporta sulla CPU
-(al massimo 30 volte al secondo) e passa all'editor in memoria condivisa, senza
-compressione (`oxide_protocol::shared_image`). Se l'editor smette di chiederla
-la camera si spegne. Le ossa le disegna il gioco con i gizmo (`bone_view.rs`),
-quindi stanno nello stesso frame della mesh. Lo studio è `EditorOnly` e le parti del modello sono
-`AssetPart`: niente Outliner, niente scene salvate. Anima con il tempo reale:
-funziona anche con la simulazione in pausa. Il runtime tiene la camera fuori
-da impostazioni di rendering, cielo e GI della scena.
+**Preview.** The studio sits below the level (y = −5000), on render layer 29,
+which only its camera sees: model, floor, a directional light and a point
+light. The camera renders to an image (`RenderTarget::Image`) as big as the
+panel in physical pixels, the GPU readback brings it to the CPU (at most 30
+times per second) and passes it to the editor in shared memory, without
+compression (`oxide_protocol::shared_image`). If the editor stops asking for
+it, the camera turns off. The game draws the bones with gizmos
+(`bone_view.rs`), so they are in the same frame as the mesh. The studio is
+`EditorOnly` and the model parts are `AssetPart`: no Outliner, no saved
+scenes. It animates with real time: it also works with the simulation
+paused. The runtime keeps the camera out of the scene's rendering settings,
+sky and GI.
 
 ## Editor
 
-**Editor delle animazioni.** Doppio click su un `.oxanim`, o su un glTF che
-contiene clip, nel Content Browser: si apre un documento (scheda in alto,
-come gli altri editor di asset) con quattro pannelli suoi più Details.
+**Animation editor.** Double-click on an `.oxanim`, or on a glTF that
+contains clips, in the Content Browser: a document opens (a tab at the top,
+like the other asset editors) with four panels of its own plus Details.
 
-- **Preview**: il modello animato, reso dal gioco nello studio
-  dell'anteprima e mostrato come immagine. Trascinando con il tasto sinistro
-  si gira intorno al personaggio, la rotella avvicina. Sotto, la timeline:
-  Play/Pause, Restart, Loop, la barra del tempo (trascinandola si va a un
-  istante e l'anteprima si ferma), il tempo e la clip in corso; più sotto lo
-  stato corrente di ogni layer. Il menu **Show** accende mesh, scheletro
-  (sempre sopra la mesh), nomi delle ossa e percorso del root motion.
-- **Skeleton** (scheda accanto a Clips): l'albero delle ossa; l'osso scelto si
-  evidenzia nell'anteprima. Per le entità della scena c'è **Show › Skeletons**
-  nel viewport.
-- **Clips**: le clip con durata e note (loop, root motion con i metri
-  percorsi in un ciclo, retarget, numero di eventi). Un click suona una clip
-  da sola; "State Machine" torna alla macchina a stati. Per un glTF, "+ Create
-  State Machine" scrive accanto un `.oxanim` con una clip per stato.
-- **State Machine**: niente editor a nodi (decisione dell'utente): i
-  parametri con i loro controlli dal vivo (slider per i `Float`, con la scala
-  presa dai blend space; interruttore per i `Bool`; "Fire" per i `Trigger`),
-  i layer con il peso, lo stato corrente evidenziato e quelli in uscita, la
-  tabella degli stati e quella delle transizioni, e l'inspector dell'elemento
-  scelto: velocità dello stato; loop, root motion e velocità delle sue clip;
-  durata della dissolvenza e tempo d'uscita delle transizioni. Le modifiche
-  sono la bozza del documento, come per shader ed effetti: ● sulla scheda,
-  Save / Revert, domanda alla chiusura. Save scrive il RON nel Content (i
-  commenti del file non restano), il Content lo reimporta e il gioco lo
-  ricarica subito.
+- **Preview**: the animated model, rendered by the game in the preview studio
+  and shown as an image. Dragging with the left button orbits around the
+  character, the wheel moves closer. Below, the timeline: Play/Pause,
+  Restart, Loop, the time bar (dragging it goes to a moment and the preview
+  stops), the time and the current clip. Further below, the current state of
+  each layer. The **Show** menu turns on mesh, skeleton (always above the
+  mesh), bone names and the root motion path.
+- **Skeleton** (tab next to Clips): the bone tree. The chosen bone is
+  highlighted in the preview. For entities in the scene there is
+  **Show › Skeletons** in the viewport.
+- **Clips**: the clips with duration and notes (loop, root motion with the
+  meters covered in one cycle, retarget, number of events). One click plays
+  a clip alone. "State Machine" goes back to the state machine. For a glTF,
+  "+ Create State Machine" writes next to it an `.oxanim` with one clip per
+  state.
+- **State Machine**: no node editor (the user's decision). Instead: the
+  parameters with their live controls (a slider for `Float`s, with the scale
+  taken from the blend spaces; a switch for `Bool`s; "Fire" for `Trigger`s),
+  the layers with weight, the current state highlighted and those going out,
+  the table of states and the one of transitions, and the inspector of the
+  chosen element: state speed; loop, root motion and speed of its clips;
+  fade duration and exit time of transitions. Changes are the document's
+  draft, as for shaders and effects: ● on the tab, Save / Revert, a question
+  on close. Save writes the RON in Content (the file's comments are not
+  kept), Content reimports it and the game reloads it right away.
 
-Il layout di questi documenti resta quello di default (non si ricorda per
-tipo, per non portare i pannelli dell'animazione sui glTF senza clip).
+The layout of these documents stays the default one (it is not remembered per
+type, so as not to carry the animation panels over to glTFs without clips).
 
-**Pannello Animation** (scheda accanto a Details, Window › Animation):
-l'entità selezionata se ha un `Animator`, altrimenti l'elenco delle entità
-animate (un click la seleziona). Mostra grafo (Open apre l'editor), stato,
-root motion, parametri modificabili dal vivo, layer con stato corrente, stati
-in uscita e clip con peso e tempo, ultimi eventi. L'Outliner ha un'icona
-per le entità animate.
+**Animation panel** (tab next to Details, Window › Animation): the selected
+entity if it has an `Animator`, otherwise the list of animated entities (one
+click selects it). It shows the graph (Open opens the editor), state, root
+motion, parameters editable live, layers with the current state, outgoing
+states and clips with weight and time, and the latest events. The Outliner
+has an icon for animated entities.
 
-**Control API** (`CONTROL_VERSION` 10), per la CLI e gli agenti:
+**Control API** (`CONTROL_VERSION` 10), for the CLI and agents:
 
-| metodo | parametri |
+| method | parameters |
 |---|---|
 | `animation.list` | — |
 | `animation.inspect` | `{entity}` |
 | `animation.set_param` | `{entity, name, value}` |
 | `animation.graph` | `{path}` |
 | `animation.save_graph` | `{path, graph}` |
-| `animation.open` | `{path}`: apre l'editor delle animazioni |
-| `animation.preview` | `clip?, playing?, looping?, time?, speed?, params?, orbit?, in_place?, restart?`: comanda l'anteprima e risponde con il suo stato (senza immagine) |
+| `animation.open` | `{path}`: opens the animation editor |
+| `animation.preview` | `clip?, playing?, looping?, time?, speed?, params?, orbit?, in_place?, restart?`: drives the preview and answers with its state (no image) |
 | `panel.show` | `"animation"` |
 
 ```powershell
@@ -390,49 +392,49 @@ oxide editor animation.open path=characters/mannequin/player.oxanim --port 17831
 oxide editor animation.preview '{"clip": "jog", "time": 0.3}' --port 17831
 ```
 
-## Verifiche
+## Checks
 
-Test (`cargo test -p oxide_animation`, 15): blend space 1D e 2D (Delaunay,
-punti allineati, fuori dall'inviluppo), fase condivisa dei blend space,
-trigger consumati e spenti, tempo d'uscita, dissolvenze, pesi dei layer
-annidati, eventi attraversati con il giro del loop, anteprima di una clip,
-traccia del root motion con i giri, yaw tolto dalla posa, IK a due ossa
-(bersaglio raggiunto, lunghezze conservate, polo, bersaglio fuori portata),
-ruoli umanoidi dai nomi, retarget di un braccio alzato da A-pose a T-pose con
-catene di lunghezza diversa e bacino scalato sull'osso radice, e una prova
-con l'app di Bevy (scheletro come quello del loader glTF, grafo compilato,
-sistemi veri): posa dell'idle, camminata con root motion tolto dall'osso e
-applicato all'entità (0,8 m in 0,8 s a 1 m/s), un passo dall'evento, layer
-mascherato solo sulla testa. In più: formato e validazione dei `.oxanim`
-(`oxide_protocol`), animazioni dei glTF nel database (`oxide_project`),
-template con il manichino (`oxide_devloop`).
+Tests (`cargo test -p oxide_animation`, 15): 1D and 2D blend spaces
+(Delaunay, collinear points, outside the hull), shared phase of blend spaces,
+triggers consumed and turned off, exit time, fades, weights of nested layers,
+events crossed with the loop wrap, preview of a clip, root motion track with
+turns, yaw removed from the pose, two-bone IK (target reached, lengths
+preserved, pole, target out of reach), humanoid roles from names, retarget of
+a raised arm from A-pose to T-pose with chains of different length and pelvis
+scaled onto the root bone, and a test with Bevy's app (skeleton like the one
+from the glTF loader, compiled graph, real systems): idle pose, walking with
+root motion removed from the bone and applied to the entity (0.8 m in 0.8 s
+at 1 m/s), a step from the event, a layer masked on the head only. Also: the
+format and validation of `.oxanim` files (`oxide_protocol`), glTF animations
+in the database (`oxide_project`), the template with the mannequin
+(`oxide_devloop`).
 
-Dal vivo nell'editor (porta di controllo propria):
+Live in the editor (own control port):
 
-| prova | risultato |
+| test | result |
 |---|---|
-| AnimTest: quattro manichini con lo stesso `.oxanim` | grafo pronto (14 clip, 3 layer, retarget compreso), `animation.list` con lo stato di ognuno; il Greeter saluta (layer del braccio), il Reacher porta la mano sulla sfera (IK), il Mocap esegue la clip RGBMocap convertita, il Player guarda il Greeter (`docs/animation/animtest-mocap-ik-lookat.png`) |
-| Gameplay Demo in Play con `oxide.input.inject` | il manichino corre: `speed` 6, `rate` 1,21, clip sprint, eventi `footstep` che fanno suonare i passi (`docs/animation/demo-giocatore-corsa.png`) |
-| Pannello Animation con il giocatore selezionato | grafo, stato, parametri modificabili, layer con lo stato corrente evidenziato e le clip con peso e tempo (`docs/animation/editor-pannello-animation.png`) |
-| Editor delle animazioni su `player.oxanim` | anteprima resa dal gioco (allora 640×400 in JPEG), clip, parametri dal vivo (speed 3 → blend walk/jog), layer, stati e transizioni (`docs/animation/editor-state-machine.png`) |
-| Gameplay Demo in Play, giocatore fermo sulla rampa da 15° (`FootIk` spento e acceso con `world.mutate_components`) | spento il piede a monte entra nella rampa; acceso tutti e due i piedi appoggiati, ginocchio a monte piegato, bacino più basso (`docs/animation/piedi-rampa.png`) |
-| Stesso, sul bordo del gradino da 25 cm con un piede fuori | spento il piede fuori resta sospeso; acceso arriva al pavimento, il bacino scende e il ginocchio sul gradino si piega (`docs/animation/piedi-gradino.png`) |
-| Corsa su per la rampa con `oxide.input.inject` | piedi che seguono il pendio, niente tremolii né gambe girate |
+| AnimTest: four mannequins with the same `.oxanim` | graph ready (14 clips, 3 layers, retarget included), `animation.list` with the state of each; the Greeter waves (arm layer), the Reacher puts a hand on the sphere (IK), the Mocap runs the converted RGBMocap clip, the Player looks at the Greeter (`docs/animation/animtest-mocap-ik-lookat.png`) |
+| Gameplay Demo in Play with `oxide.input.inject` | the mannequin runs: `speed` 6, `rate` 1.21, sprint clip, `footstep` events that play the steps (`docs/animation/demo-giocatore-corsa.png`) |
+| Animation panel with the player selected | graph, state, editable parameters, layers with the current state highlighted and clips with weight and time (`docs/animation/editor-pannello-animation.png`) |
+| Animation editor on `player.oxanim` | preview rendered by the game (640×400 JPEG at the time), clips, live parameters (speed 3 → walk/jog blend), layers, states and transitions (`docs/animation/editor-state-machine.png`) |
+| Gameplay Demo in Play, player standing still on the 15° ramp (`FootIk` off and on with `world.mutate_components`) | off, the uphill foot sinks into the ramp; on, both feet are planted, the uphill knee is bent, the pelvis is lower (`docs/animation/piedi-rampa.png`) |
+| Same, at the edge of the 25 cm step with one foot off it | off, the foot off the step hangs in the air; on, it reaches the floor, the pelvis drops and the knee on the step bends (`docs/animation/piedi-gradino.png`) |
+| Running up the ramp with `oxide.input.inject` | feet follow the slope, no jitter and no twisted legs |
 
-Trovato e corretto dal vivo: la texture dell'anteprima non aveva
-`COPY_SRC`, e la validazione di wgpu chiudeva il gioco alla prima immagine.
+Found and fixed live: the preview texture lacked `COPY_SRC`, and wgpu
+validation closed the game at the first image.
 
-Non provato a mano: le modifiche dell'inspector con il mouse (● e Save
-passano dalle bozze dei documenti, stessa via di shader ed effetti), lo
-scrub con il mouse, l'orbita trascinando sull'anteprima, "Create State
-Machine" su un glTF.
+Not tested by hand: inspector edits with the mouse (● and Save go through
+the document drafts, the same way as shaders and effects), scrubbing with the
+mouse, orbiting by dragging on the preview, "Create State Machine" on a glTF.
 
-## Cosa manca
+## What is missing
 
-- Sincronizzazione fra layer e gruppi di sincronia espliciti (oggi la fase è
-  condivisa solo dentro un blend space).
-- Curve di animazione (valori float sulle clip) e morph target.
-- Compressione delle clip: oggi le curve sono quelle del glTF (o ricampionate
-  a 30 Hz per retarget e additive).
-- Editor: i blend space si creano e si modificano nel file (stati, transizioni,
-  condizioni e parametri si gestiscono dal pannello State Machine).
+- Synchronization between layers and explicit sync groups (today the phase
+  is shared only inside a blend space).
+- Animation curves (float values on clips) and morph targets.
+- Clip compression: today the curves are those of the glTF (or resampled at
+  30 Hz for retarget and additive).
+- Editor: blend spaces are created and edited in the file (states,
+  transitions, conditions and parameters are managed from the State Machine
+  panel).

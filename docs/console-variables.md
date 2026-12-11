@@ -1,71 +1,71 @@
 # Console variables (`oxide_cvar`)
 
-Una console variable è un valore del **motore o della macchina** con un nome
-stabile, per esempio `r.patina.radiance_cache`. Si imposta da file, riga di
-comando, console e control API. I dati della scena (`RenderSettings`, i
-`system` di Tarsia) non sono console variables. Il piano e le fasi sono in
+A console variable is a value of the **engine or the machine** with a
+stable name, for example `r.patina.radiance_cache`. It is set from a file,
+the command line, the console and the control API. Scene data (`RenderSettings`, the
+Tarsia `system`s) are not console variables. The plan and phases are in
 [console-variables-plan.md](console-variables-plan.md).
 
-Stato: **fase 6, piano concluso**. Il gioco ha il registro, legge file e riga di comando, e
-risponde via BRP e control API. Registra la scalabilità del rendering (`r.*`),
-la GI di Patina (`r.patina.*`) e Tarsia (`tarsia.*`). Nell'editor ci sono la
-riga di console in fondo all'Output Log e il pannello Console Variables; i
-livelli di qualità `sg.*` impostano insieme le `r.*`; la stessa console esegue
-i comandi (`stat fps`, `screenshot`, `help`).
+Status: **phase 6, plan complete**. The game has the registry, reads files and the command line, and
+answers via BRP and the control API. It registers rendering scalability (`r.*`),
+Patina GI (`r.patina.*`) and Tarsia (`tarsia.*`). In the editor there are the
+console line at the bottom of the Output Log and the Console Variables panel; the
+`sg.*` quality levels set the `r.*` together; the same console runs
+commands (`stat fps`, `screenshot`, `help`).
 
-## Elenco
+## List
 
-Scalabilità del rendering (`RenderScalability`, `oxide_render::scalability`).
-Sono tetti: abbassano il costo, non cambiano l'aspetto scelto nelle
-`RenderSettings` della scena, e a default non tolgono niente. Con i limiti di
-qualità della vista dell'editor vale sempre il più basso.
+Rendering scalability (`RenderScalability`, `oxide_render::scalability`).
+They are caps: they lower the cost, they do not change the look chosen in the scene's
+`RenderSettings`, and by default they remove nothing. With the editor viewport's
+quality limits, the lowest always applies.
 
-| Nome | Default | Cosa limita |
+| Name | Default | What it limits |
 |---|---|---|
-| `r.clouds.max_steps` | 256 | passi delle nuvole volumetriche (8–256) |
-| `r.clouds.shadows` | 1 | ombre delle nuvole a terra; 0 non fa girare il pass |
-| `r.clouds.max_distance` | 0 | distanza massima delle nuvole in metri, 0 senza limite (con pochi passi evita le bande all'orizzonte) |
-| `r.height_fog.max_steps` | 128 | passi della nebbia d'altezza (4–128) |
-| `r.ssr.enabled` | 1 | 0 spegne i riflessi in screen space su tutte le camere |
-| `r.contact_shadows.enabled` | 1 | 0 spegne le contact shadows |
-| `r.motion_blur.max_samples` | 32 | campioni per lato del motion blur; 0 lo spegne |
-| `r.ssao.max_quality` | `Ultra` | qualità più alta dell'SSAO (`Low`, `Medium`, `High`, `Ultra`) |
-| `r.shadows.directional_map_size` | 2048 | lato della shadow map delle luci direzionali, arrotondato a una potenza di due |
-| `r.shadows.point_map_size` | 1024 | lato della shadow map di luci puntiformi e spot, potenza di due |
-| `r.patina.max_quality` | `Epic` | qualità più alta della GI di Patina (`Low`, `Medium`, `High`, `Epic`) |
+| `r.clouds.max_steps` | 256 | steps of the volumetric clouds (8–256) |
+| `r.clouds.shadows` | 1 | cloud shadows on the ground; 0 does not run the pass |
+| `r.clouds.max_distance` | 0 | maximum cloud distance in meters, 0 for no limit (with few steps it avoids banding at the horizon) |
+| `r.height_fog.max_steps` | 128 | steps of the height fog (4–128) |
+| `r.ssr.enabled` | 1 | 0 turns off screen-space reflections on all cameras |
+| `r.contact_shadows.enabled` | 1 | 0 turns off contact shadows |
+| `r.motion_blur.max_samples` | 32 | motion blur samples per side; 0 turns it off |
+| `r.ssao.max_quality` | `Ultra` | highest SSAO quality (`Low`, `Medium`, `High`, `Ultra`) |
+| `r.shadows.directional_map_size` | 2048 | side of the directional lights' shadow map, rounded to a power of two |
+| `r.shadows.point_map_size` | 1024 | side of the shadow map of point lights and spot lights, power of two |
+| `r.patina.max_quality` | `Epic` | highest Patina GI quality (`Low`, `Medium`, `High`, `Epic`) |
 
-Le dimensioni delle shadow map si danno con queste variabili, non inserendo
-`DirectionalLightShadowMap` o `PointLightShadowMap` nel gioco: il sistema
-delle variabili le riscrive quando cambiano.
+Shadow map sizes are given with these variables, not by inserting
+`DirectionalLightShadowMap` or `PointLightShadowMap` in the game: the variable
+system rewrites them when they change.
 
-GI di Patina (`PatinaSettings`): `r.patina.cached_lighting_pre_exposure_ev`,
+Patina GI (`PatinaSettings`): `r.patina.cached_lighting_pre_exposure_ev`,
 `r.patina.hardware_ray_tracing`, `r.patina.lighting_data_format`,
 `r.patina.radiance_cache`, `r.patina.trace_distance_scale`.
 
 Tarsia: `tarsia.instruction_budget`, `tarsia.time_travel`,
-`tarsia.time_travel_ticks` (vedi [tarsia.md](tarsia.md)).
+`tarsia.time_travel_ticks` (see [tarsia.md](tarsia.md)).
 
-L'elenco completo e aggiornato del gioco che gira: `oxide editor cvar.list`.
+The complete, up-to-date list for the running game: `oxide editor cvar.list`.
 
-## Livelli di qualità (`sg.*`)
+## Quality levels (`sg.*`)
 
-Gruppi di scalabilità come in Unreal (`oxide_render::scalability_groups`).
-Ogni gruppo ha un livello `Low`, `Medium`, `High`, `Epic` (anche `0`–`3`) e
-scrive le sue `r.*` con sorgente "scalabilità" (nel pannello: Quality).
+Scalability groups as in Unreal (`oxide_render::scalability_groups`).
+Each group has a level `Low`, `Medium`, `High`, `Epic` (also `0`–`3`) and
+writes its `r.*` with the "scalability" source (in the panel: Quality).
 
-| Gruppo | Variabili |
+| Group | Variables |
 |---|---|
-| `sg.overall` | imposta tutti i gruppi qui sotto |
+| `sg.overall` | sets all the groups below |
 | `sg.shadows` | `r.shadows.*`, `r.contact_shadows.enabled` |
 | `sg.effects` | `r.ssr.enabled`, `r.motion_blur.max_samples`, `r.ssao.max_quality` |
 | `sg.volumetrics` | `r.clouds.*`, `r.height_fog.max_steps` |
 | `sg.gi` | `r.patina.max_quality`, `r.patina.trace_distance_scale` |
 
-I valori di ogni livello (tabella `TABLE` nel codice). Low e Medium vengono
-dalla qualità della vista dell'editor; Epic sono i default, quindi a Epic non
-cambia niente (lo verifica un test, variabile per variabile).
+The values of each level (the `TABLE` in the code). Low and Medium come
+from the editor viewport's quality; Epic is the defaults, so at Epic nothing
+changes (a test checks it, variable by variable).
 
-| Variabile | Low | Medium | High | Epic |
+| Variable | Low | Medium | High | Epic |
 |---|---|---|---|---|
 | `r.shadows.directional_map_size` | 512 | 1024 | 2048 | 2048 |
 | `r.shadows.point_map_size` | 256 | 512 | 512 | 1024 |
@@ -80,73 +80,73 @@ cambia niente (lo verifica un test, variabile per variabile).
 | `r.patina.max_quality` | Low | Medium | High | Epic |
 | `r.patina.trace_distance_scale` | 0.5 | 0.75 | 1 | 1 |
 
-Come si combinano:
+How they combine:
 
-- a Epic un gruppo non scrive i suoi valori ma li toglie: valgono di nuovo il
-  default o il valore del progetto;
-- sotto Epic il gruppo vince su `[cvars]` del progetto, ma una `r.*` impostata
-  in `Saved/cvars.toml`, con `--set` o in sessione vince sul gruppo;
-- `sg.overall` imposta i gruppi con la stessa sorgente: un gruppo impostato a
-  mano (per esempio `sg.shadows High` mentre `sg.overall` è `Low`) resta.
+- at Epic a group does not write its values but removes them: the
+  default or the project's value applies again;
+- below Epic the group wins over the project's `[cvars]`, but an `r.*` set
+  in `Saved/cvars.toml`, with `--set` or in the session wins over the group;
+- `sg.overall` sets the groups with the same source: a group set by
+  hand (for example `sg.shadows High` while `sg.overall` is `Low`) stays.
 
-Per esempio, nel progetto: `"sg.overall" = "Medium"` in `[cvars]`; per un
-giocatore: `--set sg.volumetrics=Low`.
+For example, in the project: `"sg.overall" = "Medium"` in `[cvars]`; for a
+player: `--set sg.volumetrics=Low`.
 
-Le altre variabili di Patina non sono livelli di qualità e restano fuori dai
-gruppi: `r.patina.radiance_cache` (spenta costa di più),
-`r.patina.lighting_data_format` (il default è già il formato più leggero),
-`r.patina.cached_lighting_pre_exposure_ev` (esposizione, non qualità),
-`r.patina.hardware_ray_tracing` (scelta della GPU; a qualità Epic Patina usa
-già il ray tracing hardware se c'è).
+The other Patina variables are not quality levels and stay out of the
+groups: `r.patina.radiance_cache` (turning it off costs more),
+`r.patina.lighting_data_format` (the default is already the lightest format),
+`r.patina.cached_lighting_pre_exposure_ev` (exposure, not quality),
+`r.patina.hardware_ray_tracing` (GPU choice; at Epic quality Patina already uses
+hardware ray tracing if available).
 
-## Variabili DEV
+## DEV variables
 
-Le variabili con il flag `DEV` sono rifiutate nelle build Shipping (profilo
-`dist`, che il packaging passa al gioco come `OXIDE_PROFILE`) e permesse in
-tutte le altre, comprese le Development. Non c'è un'opzione di avvio per
-riaccenderle.
+Variables with the `DEV` flag are rejected in Shipping builds (the `dist`
+profile, which packaging passes to the game as `OXIDE_PROFILE`) and allowed in
+all the others, including Development. There is no startup option to turn
+them back on.
 
-## Usarle
+## Using them
 
-### Nell'editor
+### In the editor
 
-**Riga di console** in fondo all'Output Log (vista Editor):
+**Console line** at the bottom of the Output Log (Editor view):
 
-- `r.clouds.max_steps` stampa valore e da dove viene;
-- `r.clouds.max_steps 32` lo imposta per la sessione;
-- `r.clouds.max_steps ?` stampa l'aiuto (tipo, limiti, valore di default);
-- un comando (`stat fps`, `screenshot`, `help`) lo esegue il gioco: vedi
-  [Comandi](#comandi);
-- mentre si scrive, un menu propone comandi e variabili insieme, segnati
-  Command o Variable, con il valore (o gli argomenti) e l'aiuto breve: frecce
-  su e giù per scegliere, Tab per completare, Esc per chiuderlo;
-- senza menu aperto, le frecce scorrono la cronologia dei comandi;
-- gli errori sono in rosso e scritti come frasi
+- `r.clouds.max_steps` prints the value and where it comes from;
+- `r.clouds.max_steps 32` sets it for the session;
+- `r.clouds.max_steps ?` prints the help (type, limits, default value);
+- a command (`stat fps`, `screenshot`, `help`) is run by the game: see
+  [Commands](#commands);
+- while you type, a menu suggests commands and variables together, marked
+  Command or Variable, with the value (or the arguments) and the short help: up
+  and down arrows to choose, Tab to complete, Esc to close it;
+- with no menu open, the arrows scroll the command history;
+- errors are red and written as sentences
   (`Unknown command or variable: r.foo`).
 
-**Pannello Console Variables** (Window > Console Variables):
+**Console Variables panel** (Window > Console Variables):
 
-![Pannello Console Variables](console-variables/panel.png)
+![Console Variables panel](console-variables/panel.png)
 
-- una riga per variabile, raggruppate per prefisso, con ricerca per nome o
-  descrizione; in cima il gruppo Scalability con i livelli `sg.*`;
-- il valore si cambia nella riga: casella per i sì/no, pulsanti per le
-  scelte, campo per numeri e testo (Invio o clic fuori conferma, Esc annulla);
-- la colonna "Set by" dice chi ha deciso il valore: Default, Project, Quality,
-  User, Command line, Session; l'aiuto è nel tooltip del nome;
-- "Save to Project" scrive un valore di sessione in `Saved/cvars.toml`,
-  Reset lo toglie (con il file, se era salvato); "Save Session Values to
-  Project" li salva tutti;
-- "Restart needed" segna i valori che valgono dal prossimo avvio del gioco;
-- il pannello si aggiorna da solo quando i valori cambiano altrove (console,
+- one row per variable, grouped by prefix, with search by name or
+  description; at the top the Scalability group with the `sg.*` levels;
+- the value is changed in the row: checkbox for yes/no, buttons for
+  choices, field for numbers and text (Enter or a click outside confirms, Esc cancels);
+- the "Set by" column says who decided the value: Default, Project, Quality,
+  User, Command line, Session; the help is in the name's tooltip;
+- "Save to Project" writes a session value to `Saved/cvars.toml`,
+  Reset removes it (with the file, if it was saved); "Save Session Values to
+  Project" saves them all;
+- "Restart needed" marks the values that apply from the next game start;
+- the panel updates by itself when values change elsewhere (console,
   control API, CLI).
 
-I valori di sessione restano dopo `game.restart`: l'editor li ripassa al gioco
-come `--set` a ogni avvio.
+Session values stay after `game.restart`: the editor passes them to the game
+again as `--set` at every start.
 
-### Control API e CLI
+### Control API and CLI
 
-Dall'editor (control API, quindi anche dalla CLI):
+From the editor (control API, so also from the CLI):
 
 ```powershell
 oxide editor cvar.list prefix=r.patina
@@ -156,21 +156,21 @@ oxide editor cvar.set name=r.patina.trace_distance_scale value=0.5 save=true
 oxide editor cvar.reset name=r.patina.trace_distance_scale save=true
 ```
 
-- `cvar.list` restituisce `cvars` (una `CvarInfo` per variabile) e `text`,
-  l'elenco leggibile.
-- `cvar.set` senza `save` vale per la sessione dell'editor: l'editor la
-  ripassa al gioco come `--set` a ogni avvio, quindi resta dopo
-  `game.restart`. Con `save` va in `Saved/cvars.toml` e resta per sempre su
-  questa macchina.
-- `cvar.reset` toglie i valori della sessione (runtime e riga di comando);
-  con `save` anche quello di `Saved/cvars.toml`.
+- `cvar.list` returns `cvars` (one `CvarInfo` per variable) and `text`,
+  the readable list.
+- `cvar.set` without `save` applies to the editor session: the editor
+  passes it to the game again as `--set` at every start, so it stays after
+  `game.restart`. With `save` it goes to `Saved/cvars.toml` and stays forever on
+  this machine.
+- `cvar.reset` removes the session values (runtime and command line);
+  with `save` also the one in `Saved/cvars.toml`.
 
-All'avvio dell'editor: `oxide_editor --set r.patina.radiance_cache=0` (anche
-ripetuto) passa il valore al gioco a ogni suo avvio.
+At editor startup: `oxide_editor --set r.patina.radiance_cache=0` (also
+repeated) passes the value to the game at every start.
 
-Il gioco da solo: `mio_gioco.exe --set r.patina.radiance_cache=0`.
+The game on its own: `my_game.exe --set r.patina.radiance_cache=0`.
 
-Nel progetto, il file `.oxideprj`:
+In the project, the `.oxideprj` file:
 
 ```toml
 [cvars]
@@ -180,24 +180,24 @@ Nel progetto, il file `.oxideprj`:
 radiance_cache = true
 ```
 
-`Saved/cvars.toml` ha lo stesso formato senza la sezione `[cvars]`; il
-`.gitignore` dei progetti nuovi lo esclude. Un file rotto, un nome sconosciuto
-o un valore sbagliato finiscono nel log del gioco: l'avvio non si ferma mai.
+`Saved/cvars.toml` has the same format without the `[cvars]` section; the
+`.gitignore` of new projects excludes it. A broken file, an unknown name
+or a wrong value end up in the game log: startup never stops.
 
-BRP del gioco (`oxide_protocol::cvar::methods`): `oxide.cvar.list`,
-`oxide.cvar.get`, `oxide.cvar.set`, `oxide.cvar.reset`, con gli stessi
-parametri della control API.
+Game BRP (`oxide_protocol::cvar::methods`): `oxide.cvar.list`,
+`oxide.cvar.get`, `oxide.cvar.set`, `oxide.cvar.reset`, with the same
+parameters as the control API.
 
-## Nomi
+## Names
 
-Minuscoli, con i punti, i campi in snake_case. Prefissi: `r.` rendering, `p.`
-fisica, `a.` audio, `ui.` interfaccia, `tarsia.` linguaggio, `sg.` gruppi di
-qualità. I nomi si confrontano senza distinguere maiuscole e minuscole.
+Lowercase, with dots, fields in snake_case. Prefixes: `r.` rendering, `p.`
+physics, `a.` audio, `ui.` interface, `tarsia.` language, `sg.` quality
+groups. Names are compared case-insensitively.
 
-## Dichiarare variabili
+## Declaring variables
 
-Ogni campo di una `Resource` riflessa diventa una variabile `prefisso.campo`;
-le struct annidate aggiungono un livello.
+Every field of a reflected `Resource` becomes a variable `prefix.field`;
+nested structs add a level.
 
 ```rust
 use oxide_cvar::{CvarAppExt, CvarFlags, CvarHelp, CvarRange, CvarSkip};
@@ -218,144 +218,144 @@ app.add_plugins(oxide_cvar::CvarPlugin)
     .register_cvars::<PatinaSettings>("r.patina");
 ```
 
-`register_cvars` inizializza la risorsa se manca. Il default di ogni variabile
-è il valore che la risorsa ha al momento della registrazione.
+`register_cvars` initializes the resource if it is missing. The default of each variable
+is the value the resource has at registration time.
 
-| Tipo del campo | Testo accettato |
+| Field type | Accepted text |
 |---|---|
 | `bool` | `0 1 true false on off yes no` |
-| interi (`i8`…`u64`, `isize`, `usize`) | numero dentro i limiti del tipo |
-| `f32`, `f64` | numero finito |
-| enum con sole varianti senza dati | nome della variante |
-| `String` | il testo così com'è |
+| integers (`i8`…`u64`, `isize`, `usize`) | number within the type's limits |
+| `f32`, `f64` | finite number |
+| enum with only data-less variants | variant name |
+| `String` | the text as it is |
 
-Gli altri tipi (vettori, liste, `Duration`…) per ora non diventano variabili.
+Other types (vectors, lists, `Duration`…) do not become variables for now.
 
-Attributi per campo (quelli di un campo struct valgono anche per i suoi campi):
+Per-field attributes (those of a struct field also apply to its fields):
 
-| Attributo | Effetto |
+| Attribute | Effect |
 |---|---|
-| `@CvarHelp("…")` | testo di aiuto, **in inglese** come la UI dell'editor |
-| `@CvarRange::new(min, max)` | i numeri fuori dai limiti vengono portati al limite, con un avviso |
-| `@CvarFlags::DEV` | solo sviluppo: rifiutata se `CvarRegistry::allow_dev` è spento (gioco pacchettizzato) |
-| `@CvarFlags::READ_ONLY` | non si imposta da nessuna sorgente |
-| `@CvarFlags::RESTART` | dopo l'avvio il valore si salva ma vale al prossimo avvio |
-| `@CvarFlags::GAMEPLAY` | dopo l'avvio un cambio vale dall'inizio del prossimo tick fisso (`FixedFirst`) |
-| `@CvarSkip` | il campo non diventa una variabile |
+| `@CvarHelp("…")` | help text, **in English** like the editor UI |
+| `@CvarRange::new(min, max)` | numbers outside the limits are clamped to the limit, with a warning |
+| `@CvarFlags::DEV` | development only: rejected if `CvarRegistry::allow_dev` is off (packaged game) |
+| `@CvarFlags::READ_ONLY` | cannot be set from any source |
+| `@CvarFlags::RESTART` | after startup the value is saved but applies at the next start |
+| `@CvarFlags::GAMEPLAY` | after startup a change applies from the start of the next fixed tick (`FixedFirst`) |
+| `@CvarSkip` | the field does not become a variable |
 
-Più flag insieme: `@CvarFlags::DEV.with(CvarFlags::RESTART)`.
+Several flags together: `@CvarFlags::DEV.with(CvarFlags::RESTART)`.
 
-## Sorgenti e priorità
+## Sources and priority
 
-Ogni variabile tiene un valore per sorgente; vale quello della sorgente più
-alta che ne ha uno.
+Each variable keeps one value per source; the value of the highest source
+that has one applies.
 
-| `CvarSource` | Da dove |
+| `CvarSource` | From where |
 |---|---|
-| `Default` | il valore della risorsa alla registrazione |
-| `Project` | sezione `[cvars]` del file di progetto |
-| `Scalability` | gruppi di qualità `sg.*` |
-| `User` | `Saved/cvars.toml` (locale, escluso da git) |
-| `CommandLine` | `--set nome=valore` |
+| `Default` | the resource's value at registration |
+| `Project` | `[cvars]` section of the project file |
+| `Scalability` | `sg.*` quality groups |
+| `User` | `Saved/cvars.toml` (local, excluded from git) |
+| `CommandLine` | `--set name=value` |
 | `Runtime` | console, control API, BRP |
 
-Un valore impostato da una sorgente più bassa resta in attesa
-(`CvarApplied::Overridden`) e torna a valere quando le sorgenti sopra vengono
-tolte con `reset_cvar`.
+A value set by a lower source stays pending
+(`CvarApplied::Overridden`) and applies again when the sources above it
+are removed with `reset_cvar`.
 
 ## API
 
-Tutte le funzioni lavorano sul `World`. L'API pubblica è volutamente piccola.
+All functions work on the `World`. The public API is deliberately small.
 
-| Funzione | Cosa fa |
+| Function | What it does |
 |---|---|
-| `set_cvar(world, name, text, source)` | imposta da testo; restituisce `CvarSetReport` (valore scritto, se è stato portato nei limiti, `applied`: `Now`, `NextFixedTick`, `NextRestart`, `Overridden(source)`) |
-| `reset_cvar(world, name, source)` | toglie il valore di una sorgente |
-| `cvar_info(world, name)` | `CvarInfo`: valore attuale letto dal `World`, default, sorgente che decide, aiuto, tipo, flag, limiti, attesa di riavvio |
-| `list_cvars(world, prefix)` | le `CvarInfo` il cui nome comincia con `prefix`, in ordine alfabetico |
-| `format_cvar_list(&list)` | elenco leggibile, una riga per variabile: nome, valore, sorgente (`*` se aspetta un riavvio), aiuto |
-| `preset_cvar(world, name, text, source)` | valore di avvio anche per una variabile non ancora registrata; i nomi mai registrati finiscono nel log alla fine di `PostStartup` |
-| `parse_set_args(args)` | le coppie di `--set nome=valore` e `--set=nome=valore` |
+| `set_cvar(world, name, text, source)` | sets from text; returns `CvarSetReport` (value written, whether it was clamped, `applied`: `Now`, `NextFixedTick`, `NextRestart`, `Overridden(source)`) |
+| `reset_cvar(world, name, source)` | removes the value of a source |
+| `cvar_info(world, name)` | `CvarInfo`: current value read from the `World`, default, deciding source, help, type, flags, limits, restart pending |
+| `list_cvars(world, prefix)` | the `CvarInfo`s whose name starts with `prefix`, in alphabetical order |
+| `format_cvar_list(&list)` | readable list, one row per variable: name, value, source (`*` if waiting for a restart), help |
+| `preset_cvar(world, name, text, source)` | startup value even for a variable not yet registered; names never registered end up in the log at the end of `PostStartup` |
+| `parse_set_args(args)` | the pairs of `--set name=value` and `--set=name=value` |
 
-`CvarInfo`, `CvarSetReport` e `CvarKind` sono `Serialize`: sono il formato
-della control API e del BRP che arriveranno.
+`CvarInfo`, `CvarSetReport` and `CvarKind` are `Serialize`: they are the format
+of the upcoming control API and BRP.
 
-Errori (`CvarError`, testo in inglese perché va all'utente): nome sconosciuto
-con fino a cinque suggerimenti, sola lettura, solo sviluppo, valore non valido
-(con i valori ammessi), sorgente `Default`.
+Errors (`CvarError`, text in English because it goes to the user): unknown name
+with up to five suggestions, read-only, development-only, invalid value
+(with the allowed values), `Default` source.
 
-### Notifica di cambio
+### Change notification
 
-Quando il registro scrive un nuovo valore effettivo nel `World` invia il
-messaggio Bevy `CvarChanged { name, value, source }` (con `CvarPlugin`). Non
-scatta se il valore non cambia, né se il codice modifica la risorsa da sé.
-Anche il change detection della risorsa scatta solo quando il valore cambia
-davvero.
+When the registry writes a new effective value into the `World` it sends the
+Bevy message `CvarChanged { name, value, source }` (with `CvarPlugin`). It does not
+fire if the value does not change, nor if the code modifies the resource by itself.
+The resource's change detection also fires only when the value really
+changes.
 
-### Altri registri
+### Other registries
 
-Il registro non sa dove sta il valore: ogni variabile ha un `CvarAccess`
-(`read` e `write` di un `CvarValue` nel `World`). Le risorse riflesse usano la
-loro implementazione; un altro registro (per esempio quello di Tarsia, i cui
-tipi non hanno `TypeId`) può registrare le sue variabili con
+The registry does not know where the value lives: each variable has a `CvarAccess`
+(`read` and `write` of a `CvarValue` in the `World`). Reflected resources use their
+own implementation; another registry (for example Tarsia's, whose
+types have no `TypeId`) can register its variables with
 `register_cvar(world, CvarDesc { name, help, kind, flags, range }, Box::new(access))`.
 
-## Comandi
+## Commands
 
-I comandi sono azioni, non valori: stanno in un registro a parte
-(`CommandRegistry` in `oxide_cvar`) ma si scrivono nella stessa riga di
-console. Il gioco esegue la riga intera con `run_console_line`: un comando,
-`help`, oppure una variabile (`nome`, `nome valore`, `nome ?`).
+Commands are actions, not values: they live in a separate registry
+(`CommandRegistry` in `oxide_cvar`) but are typed in the same console
+line. The game runs the whole line with `run_console_line`: a command,
+`help`, or a variable (`name`, `name value`, `name ?`).
 
-| Comando | Cosa fa |
+| Command | What it does |
 |---|---|
-| `help` | elenca i comandi |
-| `help <nome>` | l'aiuto di un comando o di una variabile |
-| `stat fps` | FPS e tempo del frame in alto a destra nel gioco |
-| `stat unit` | frame, CPU del gioco, CPU del render e GPU (se la GPU ha le timestamp query) |
-| `stat gpu` | le passate GPU più costose |
-| `stat none` | toglie le statistiche |
-| `screenshot [file]` | salva un'immagine del gioco in `Saved/Screenshots` del progetto (senza nome: `screenshot-AAAA-MM-GG-hhmmss.png`, ora UTC) |
-| `cvars [prefisso]` | elenco testuale delle variabili |
-| `quit` | chiude il gioco avviato da solo; nell'editor risponde che serve fermare Play o chiudere l'editor |
+| `help` | lists the commands |
+| `help <name>` | the help of a command or a variable |
+| `stat fps` | FPS and frame time at the top right in the game |
+| `stat unit` | frame, game CPU, render CPU and GPU (if the GPU has timestamp queries) |
+| `stat gpu` | the most expensive GPU passes |
+| `stat none` | removes the statistics |
+| `screenshot [file]` | saves an image of the game in the project's `Saved/Screenshots` (without a name: `screenshot-YYYY-MM-DD-hhmmss.png`, UTC time) |
+| `cvars [prefix]` | text list of the variables |
+| `quit` | closes a game started on its own; in the editor it answers that you must stop Play or close the editor |
 
-`stat unit` e `stat gpu` leggono il profiler: nell'editor è sempre acceso, un
-gioco avviato da solo lo accende con `--oxide-profiler`. `stat fps` non ne ha
-bisogno. Un gioco pacchettizzato salva gli screenshot nella sua cartella dei
-dati utente (`%LOCALAPPDATA%\<titolo>\Saved\Screenshots`).
+`stat unit` and `stat gpu` read the profiler: in the editor it is always on, a
+game started on its own turns it on with `--oxide-profiler`. `stat fps` does not
+need it. A packaged game saves screenshots in its user data
+folder (`%LOCALAPPDATA%\<title>\Saved\Screenshots`).
 
-Dall'editor la riga arriva al gioco con il metodo BRP `oxide.command.run`
-(`{ "line" }` → `{ "text" }`); `oxide.command.list` dà i comandi per il
-completamento. Dalla control API, e quindi dalla CLI:
+From the editor the line reaches the game with the BRP method `oxide.command.run`
+(`{ "line" }` → `{ "text" }`); `oxide.command.list` gives the commands for
+completion. From the control API, and so from the CLI:
 
 ```powershell
 oxide editor console.run "line=stat fps"
-oxide editor console.run "line=screenshot prova"
+oxide editor console.run "line=screenshot test"
 oxide editor console.run line=help
 ```
 
-È `console.run` e non `command.run`: quello esegue i comandi dell'editor (la
+It is `console.run` and not `command.run`: the latter runs the editor commands (the
 command palette).
 
-### Registrare un comando
+### Registering a command
 
 ```rust
 use oxide_cvar::CommandAppExt;
 
 app.add_console_command("spawn_wave", "<count>", "Spawns a wave of enemies.", |world, args| {
     let count: u32 = args.first().and_then(|a| a.parse().ok()).ok_or("Give the number of enemies")?;
-    // ... usa il World ...
+    // ... use the World ...
     Ok(format!("Spawned {count} enemies"))
 });
 ```
 
-- il nome è minuscolo, senza spazi; gli argomenti arrivano già divisi (le
-  virgolette tengono insieme gli spazi: `screenshot "la mia foto"`);
-- `usage` descrive gli argomenti per `help`, `help` è una frase in inglese;
-- il testo restituito va nell'Output Log, un `Err` diventa una riga rossa;
-- lo stesso nome registrato due volte: vince l'ultimo, con un avviso.
+- the name is lowercase, without spaces; arguments arrive already split (quotes
+  keep spaces together: `screenshot "my photo"`);
+- `usage` describes the arguments for `help`, `help` is a sentence in English;
+- the returned text goes to the Output Log, an `Err` becomes a red line;
+- the same name registered twice: the last one wins, with a warning.
 
-Senza `App` (per esempio dal registro di Tarsia, che Antigravity potrà
-collegare): `oxide_cvar::register_command(world, name, usage, help, |world,
-args| ...)`. `list_commands(world)` e `run_console_line(world, line)`
-completano l'API.
+Without `App` (for example from Tarsia's registry, which Antigravity will be able to
+connect): `oxide_cvar::register_command(world, name, usage, help, |world,
+args| ...)`. `list_commands(world)` and `run_console_line(world, line)`
+complete the API.

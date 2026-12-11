@@ -1,44 +1,44 @@
-# Materiali a grafo
+# Material graphs
 
-Un materiale si disegna come un grafo di nodi, come in Unreal o Godot: l'editor lo salva in un file `.oxmat`, il gioco lo compila in uno shader WESL e lo aggancia alle passate di `StandardMaterial`. Il grafo esiste solo per i materiali: il gameplay resta codice.
+A material is drawn as a graph of nodes, as in Unreal or Godot. The editor saves it in an `.oxmat` file, and the game compiles it into a WESL shader and hooks it into the `StandardMaterial` passes. The graph exists only for materials: gameplay stays code.
 
-| File | Che cos'è |
+| File | What it is |
 |---|---|
-| `.oxmat` | un materiale: nodi, collegamenti, commenti, impostazioni |
-| `.oxmatfn` | una funzione di materiale: un sotto-grafo riusabile con ingressi e uscite |
-| `.oxmatinst` | un'istanza: un genitore (`.oxmat` o un'altra istanza) più i parametri che cambiano |
+| `.oxmat` | a material: nodes, links, comments, settings |
+| `.oxmatfn` | a material function: a reusable sub-graph with inputs and outputs |
+| `.oxmatinst` | an instance: a parent (`.oxmat` or another instance) plus the parameters that change |
 
-Sono tutti RON, versionabili e leggibili. Il codice sta in `crates/oxide_render/src/material_graph`:
+All of them are RON, so they are versionable and readable. The code is in `crates/oxide_render/src/material_graph`:
 
-| Parte | File | Bevy |
+| Part | File | Bevy |
 |---|---|---|
-| Tipi dei pin, valori, conversioni | `core/types.rs` | no |
-| Modello e formato, versione, migrazione | `core/graph.rs` | no |
-| Libreria dei nodi | `core/nodes.rs`, `core/wgsl_lib.rs` | no |
-| Validazione e generazione del codice | `core/codegen.rs`, `core/wesl.rs` | no |
-| Istanze | `core/instance.rs` | no |
-| Texture usate da un grafo (per l'import) | `core/usage.rs` | no |
-| Esempi del template | `core/examples.rs` | no |
-| Asset, componente `GraphMaterial`, materiale di Bevy | `runtime.rs` | sì |
-| Anteprima per l'editor | `preview.rs` | sì |
+| Pin types, values, conversions | `core/types.rs` | no |
+| Model and format, version, migration | `core/graph.rs` | no |
+| Node library | `core/nodes.rs`, `core/wgsl_lib.rs` | no |
+| Validation and code generation | `core/codegen.rs`, `core/wesl.rs` | no |
+| Instances | `core/instance.rs` | no |
+| Textures used by a graph (for the import) | `core/usage.rs` | no |
+| Template examples | `core/examples.rs` | no |
+| Asset, `GraphMaterial` component, Bevy material | `runtime.rs` | yes |
+| Preview for the editor | `preview.rs` | yes |
 
-`core` non dipende da Bevy: lo usano il gioco, l'import, la CLI e l'editor.
+`core` does not depend on Bevy: the game, the import, the CLI and the editor all use it.
 
-## Usarlo
+## Using it
 
-1. Nel Content Browser: **Create** apre la scelta di che cosa creare: un materiale, una funzione o un'istanza, con nome e cartella; poi si apre il suo documento (una scheda accanto alla scena). Per un'istanza basta anche il tasto destro sul materiale, **Create Material Instance**.
-2. Nel grafo: click destro (o Tab) apre la ricerca dei nodi; si tira un filo da un pin a un altro; lasciandolo nel vuoto la ricerca mostra solo i nodi compatibili con quel tipo e collega quello scelto.
-3. Il materiale si assegna a una mesh trascinandolo dal Content Browser sul viewport (sulla mesh sotto il cursore) o sulla riga **Material** del pannello Details, oppure con **Apply to Selection** dalla barra del documento.
-4. **Save** (Ctrl+S) scrive il file: l'import lo copia e il gioco lo ricarica a caldo. Con **Live** acceso le mesh della scena seguono le modifiche anche prima di salvare.
+1. In the Content Browser: **Create** opens the choice of what to create (a material, a function or an instance), with name and folder. Then its document opens (a tab next to the scene). For an instance, you can also right-click the material and choose **Create Material Instance**.
+2. In the graph: right-click (or Tab) opens the node search. Drag a wire from one pin to another. If you drop it in empty space, the search shows only the nodes compatible with that type and connects the one you pick.
+3. Assign the material to a mesh by dragging it from the Content Browser onto the viewport (onto the mesh under the cursor) or onto the **Material** row of the Details panel, or use **Apply to Selection** in the document toolbar.
+4. **Save** (Ctrl+S) writes the file: the import copies it and the game hot-reloads it. With **Live** on, the meshes in the scene follow your changes even before you save.
 
-Dal codice del gioco:
+From game code:
 
 ```rust
 use oxide_runtime::renderer::material_graph::GraphMaterial;
 
 commands.spawn((Name::new("Rock"), Shape::Sphere { radius: 0.5 }, GraphMaterial::new("materials/stone.oxmat")));
 
-// Un parametro cambiato a runtime, solo per questa entità:
+// A parameter changed at runtime, for this entity only:
 fn glow(mut materials: Query<&mut GraphMaterial>) {
     for mut material in &mut materials {
         material.set("Intensity", Vec4::splat(12.0));
@@ -46,9 +46,9 @@ fn glow(mut materials: Query<&mut GraphMaterial>) {
 }
 ```
 
-`GraphMaterial` è un componente di dati e si salva nella scena: `material` è il percorso nel Content di un `.oxmat` o di un `.oxmatinst`; `parameters` e `textures` sono gli override per quella sola entità (sopra quelli dell'istanza). Tolto il componente, la mesh torna a uno `StandardMaterial` di default.
+`GraphMaterial` is a data component and is saved in the scene. `material` is the Content path of an `.oxmat` or an `.oxmatinst`. `parameters` and `textures` are overrides for that entity alone (on top of those of the instance). When the component is removed, the mesh goes back to a default `StandardMaterial`.
 
-## Il formato
+## The format
 
 ```ron
 (
@@ -65,85 +65,85 @@ fn glow(mut materials: Query<&mut GraphMaterial>) {
 )
 ```
 
-- **Nodi**: `kind` è il nome nella libreria; `props` le proprietà (nome del parametro, maschera, modalità); `inputs` i valori dei pin non collegati, quando diversi dal default; `note` un testo sopra il nodo.
-- **Collegamenti**: da un'uscita a un ingresso. Un ingresso ha un solo collegamento.
-- **Commenti**: riquadri con un titolo; trascinando il titolo si muovono i nodi che contengono.
-- **Parametri esposti**: li dichiarano i nodi parametro. Due nodi con lo stesso nome sono lo stesso parametro (devono avere lo stesso tipo).
-- **Versione**: `version` è quella del formato. Un file più nuovo dell'editor viene rifiutato con un messaggio; uno più vecchio viene portato alla versione corrente da `graph::migrate`, che rinomina nodi e pin secondo due tabelle (`RENAMED_KINDS`, `RENAMED_PINS`). Oggi il formato è alla 1 e le tabelle sono vuote: quando un nodo cambia nome si alza `FORMAT_VERSION` e si aggiunge una riga. I campi nuovi con un default non richiedono una versione nuova.
+- **Nodes**: `kind` is the name in the library. `props` are the properties (parameter name, mask, mode). `inputs` are the values of unconnected pins, when different from the default. `note` is a text above the node.
+- **Links**: from an output to an input. An input has only one link.
+- **Comments**: boxes with a title. Dragging the title moves the nodes they contain.
+- **Exposed parameters**: parameter nodes declare them. Two nodes with the same name are the same parameter (they must have the same type).
+- **Version**: `version` is the version of the format. A file newer than the editor is rejected with a message. An older one is brought to the current version by `graph::migrate`, which renames nodes and pins according to two tables (`RENAMED_KINDS`, `RENAMED_PINS`). Today the format is at 1 and the tables are empty: when a node changes name, `FORMAT_VERSION` goes up and a row is added. New fields with a default do not require a new version.
 
-### Tipi e conversioni
+### Types and conversions
 
-Tipi dei pin: `Float`, `Vector 2`, `Vector 3`, `Vector 4`, `Color` (RGBA lineare), `Bool`, `Texture 2D`, `Sampler`.
+Pin types: `Float`, `Vector 2`, `Vector 3`, `Vector 4`, `Color` (linear RGBA), `Bool`, `Texture 2D`, `Sampler`.
 
-| Da → a | Che cosa succede |
+| From → to | What happens |
 |---|---|
-| scalare → vettore o colore | ripetuto su tutte le componenti |
-| vettore → vettore più corto, o scalare | le prime componenti (uno swizzle implicito) |
+| scalar → vector or color | repeated on all components |
+| vector → shorter vector, or scalar | the first components (an implicit swizzle) |
 | `Vector 3` → `Vector 4` / `Color` | alpha 1 |
-| `Vector 4` ↔ `Color` | lo stesso valore |
-| `Bool` ↔ numero | 1 o 0; vero sopra 0,5 |
-| `Vector 2` → `Vector 3` o più | **errore**: serve un nodo Append |
-| texture, sampler | solo verso pin dello stesso tipo |
+| `Vector 4` ↔ `Color` | the same value |
+| `Bool` ↔ number | 1 or 0; true above 0.5 |
+| `Vector 2` → `Vector 3` or more | **error**: an Append node is needed |
+| texture, sampler | only towards pins of the same type |
 
-Molti nodi matematici hanno pin *dinamici*: lavorano nel tipo più largo fra i loro ingressi (uno scalare sommato a un `Vector 3` dà un `Vector 3`).
+Many math nodes have *dynamic* pins: they work in the widest type among their inputs (a scalar added to a `Vector 3` gives a `Vector 3`).
 
-### Validazione
+### Validation
 
-`core::validate` controlla tutto il grafo, anche i nodi non collegati all'uscita, e riporta ogni problema **sul nodo (e sul pin) che lo causa**:
+`core::validate` checks the whole graph, including nodes not connected to the output, and reports every problem **on the node (and pin) that causes it**:
 
-- cicli: l'errore compare su tutti i nodi del ciclo;
-- tipi incompatibili, sul nodo che riceve;
-- pin obbligatori non collegati;
-- collegamenti verso nodi o pin che non esistono più;
-- parametri con lo stesso nome e tipi diversi;
-- nodi che usano dati per pixel (Screen Position, Scene Depth, Triplanar, Parallax, Normal From Height) nel ramo di World Position Offset, che gira nel vertex shader;
-- Material Output mancante o doppio; ingressi e uscite di funzione in un materiale, e viceversa;
-- troppe texture (8) o troppi parametri (64).
+- cycles: the error appears on all the nodes of the cycle;
+- incompatible types, on the receiving node;
+- required pins that are not connected;
+- links to nodes or pins that no longer exist;
+- parameters with the same name and different types;
+- nodes that use per-pixel data (Screen Position, Scene Depth, Triplanar, Parallax, Normal From Height) in the World Position Offset branch, which runs in the vertex shader;
+- missing or duplicate Material Output; function inputs and outputs in a material, and the reverse;
+- too many textures (8) or too many parameters (64).
 
-L'editor rifiuta già alla fonte i collegamenti che creerebbero un ciclo o un tipo incompatibile, dicendo perché.
+The editor already refuses, at the source, links that would create a cycle or an incompatible type, and says why.
 
-## Generazione del codice
+## Code generation
 
-`core::compile` parte dai pin di Material Output e risale i collegamenti:
+`core::compile` starts from the Material Output pins and follows the links upwards:
 
-- **Codice morto**: un nodo entra nello shader solo se qualcuno ne legge un'uscita. I nodi non collegati non costano nulla, nemmeno i loro parametri e le loro texture.
-- **Switch statici**: Static Switch Parameter valuta un solo ramo; l'altro non entra nello shader. Un'istanza che lo cambia ha una variante sua.
-- **Funzioni di materiale**: si espandono sul posto. Gli errori dentro una funzione compaiono sul nodo che la chiama.
-- **Tre funzioni**: `oxmat_surface` (tutte le proprietà della superficie), `oxmat_opacity` (solo opacità o maschera, per il prepass di profondità e le ombre) e `oxmat_wpo` (World Position Offset, nel vertex).
-- **Cache**: lo shader è identificato dall'hash del WESL. I default dei parametri stanno nell'uniform, non nel codice: due materiali che differiscono solo per i valori, e tutte le istanze di un materiale, usano lo stesso `Shader` e la stessa pipeline. Cambiare un valore riscrive l'uniform e basta.
-- **Errori**: quelli del grafo arrivano con il nodo. Se il WESL generato non compila in Bevy (non dovrebbe succedere: ogni nodo è provato con naga), il gioco se ne accorge dalla pipeline, mostra il materiale d'errore magenta e riporta il messaggio del compilatore nel log e nel pannello Problems.
+- **Dead code**: a node enters the shader only if something reads one of its outputs. Unconnected nodes cost nothing, not even their parameters and textures.
+- **Static switches**: Static Switch Parameter evaluates only one branch. The other one does not enter the shader. An instance that changes it has its own variant.
+- **Material functions**: they are expanded in place. Errors inside a function appear on the node that calls it.
+- **Three functions**: `oxmat_surface` (all the surface properties), `oxmat_opacity` (opacity or mask only, for the depth prepass and the shadows) and `oxmat_wpo` (World Position Offset, in the vertex shader).
+- **Cache**: the shader is identified by the hash of the WESL. Parameter defaults live in the uniform, not in the code. Two materials that differ only in their values, and all the instances of a material, use the same `Shader` and the same pipeline. Changing a value only rewrites the uniform.
+- **Errors**: graph errors arrive with the node. If the generated WESL does not compile in Bevy (it should not happen: every node is tested with naga), the game notices it from the pipeline, shows the magenta error material and reports the compiler message in the log and in the Problems panel.
 
-Il WESL di un materiale si può leggere con `oxide material wesl <file>` (`--body` per il solo WGSL del grafo).
+You can read the WESL of a material with `oxide material wesl <file>` (`--body` for the graph WGSL only).
 
-### Aggancio a Bevy
+### Hooking into Bevy
 
-Il materiale è un `ExtendedMaterial<StandardMaterial, GraphShader>`. Il modulo generato sostituisce lo shader di `StandardMaterial` in ogni passata:
+The material is an `ExtendedMaterial<StandardMaterial, GraphShader>`. The generated module replaces the `StandardMaterial` shader in every pass:
 
-| Passata | Che cosa fa lo shader del grafo |
+| Pass | What the graph shader does |
 |---|---|
-| forward | riempie il `PbrInput`, poi luce e post-processing di Bevy |
-| G-buffer deferred | `deferred_output`: da lì in poi valgono la luce deferred e **Patina** |
-| prepass di normali e motion vector | normale del grafo, motion vector |
-| profondità e **ombre** | scarta i pixel sotto la maschera (materiali Masked) |
-| vertex di tutte le passate | solo con World Position Offset: il vertex di Bevy più lo spostamento |
+| forward | fills the `PbrInput`, then Bevy lighting and post-processing |
+| deferred G-buffer | `deferred_output`: from there on, deferred lighting and **Patina** apply |
+| normal and motion vector prepass | graph normal, motion vector |
+| depth and **shadows** | discards the pixels below the mask (Masked materials) |
+| vertex of all passes | only with World Position Offset: Bevy's vertex plus the displacement |
 
-Quindi valgono le impostazioni di rendering (`RenderSettings`), il percorso deferred, le ombre e il TAA. Con World Position Offset i motion vector seguono l'oggetto ma non l'animazione dello spostamento (la posizione del frame precedente riceve lo stesso offset).
+So the rendering settings (`RenderSettings`), the deferred path, the shadows and TAA all apply. With World Position Offset, the motion vectors follow the object but not the animation of the displacement (the position of the previous frame receives the same offset).
 
-Blend, shading e due facce diventano i campi del materiale di base: `Opaque`, `Masked` (`AlphaMode::Mask` con la soglia), `Translucent` (`Blend`), `Additive` (`Add`); `Unlit`; `double_sided` senza culling.
+Blend, shading and two-sided become fields of the base material: `Opaque`, `Masked` (`AlphaMode::Mask` with the threshold), `Translucent` (`Blend`), `Additive` (`Add`); `Unlit`; `double_sided` without culling.
 
-Binding del gruppo dei materiali: uniform dei parametri (110, 64 slot `vec4`), otto texture (111–118) e due sampler condivisi (120 ripetuto, 122 bloccato al bordo). I sampler sono due e non uno per texture per restare sotto il limite di sampler per stadio, che `StandardMaterial` e la vista occupano già in buona parte.
+Bindings of the material group: the parameter uniform (110, 64 `vec4` slots), eight textures (111–118) and two shared samplers (120 repeated, 122 clamped to the edge). There are two samplers and not one per texture, to stay under the per-stage sampler limit, which `StandardMaterial` and the view already use up for the most part.
 
-## Istanze
+## Instances
 
 ```ron
 (version: 1, parent: "materials/stone.oxmat", overrides: {"Tint": Color((0.5, 0.72, 0.38, 1.0)), "Roughness": Float(0.95)})
 ```
 
-Un'istanza usa lo shader del genitore e cambia solo uniform e texture. Il genitore può essere un'altra istanza: vince l'override più vicino. L'editor delle istanze elenca i parametri del grafo in cima alla catena, ognuno con la spunta **override**; senza spunta si vede il valore ereditato. Gli switch statici (⚑) danno all'istanza una variante propria dello shader.
+An instance uses the shader of its parent and changes only uniforms and textures. The parent can be another instance: the closest override wins. The instance editor lists the parameters of the graph at the top of the chain, each with an **override** checkbox. Without the check, you see the inherited value. Static switches (⚑) give the instance its own variant of the shader.
 
-## Libreria dei nodi
+## Node library
 
-100 nodi. L'elenco completo, con pin e proprietà, lo dà `oxide material nodes` (`--json` per gli agenti, `--markdown` per questa tabella).
+100 nodes. `oxide material nodes` gives the complete list, with pins and properties (`--json` for agents, `--markdown` for this table).
 
 ### Constants
 
@@ -306,93 +306,93 @@ Un'istanza usa lo shader del genitore e cambia solo uniform e texture. Il genito
 
 ### Material Output
 
-| Pin | Tipo | Senza collegamento | Note |
+| Pin | Type | When unconnected | Notes |
 |---|---|---|---|
-| Base Color | Vector 3 | 0,8 | |
+| Base Color | Vector 3 | 0.8 | |
 | Metallic | Float | 0 | |
-| Roughness | Float | 0,5 | |
-| Specular | Float | 0,5 | la riflettanza di Bevy |
+| Roughness | Float | 0.5 | |
+| Specular | Float | 0.5 | Bevy's reflectance |
 | Emissive | Vector 3 | 0 | |
-| Normal | Vector 3 | normale della mesh | in spazio tangente; senza tangenti nella mesh la base si ricava dalle derivate |
+| Normal | Vector 3 | mesh normal | in tangent space; without tangents in the mesh, the basis is derived from the derivatives |
 | Ambient Occlusion | Float | 1 | |
-| Opacity | Float | 1 | Translucent e Additive |
-| Opacity Mask | Float | 1 | Masked: sotto la soglia il pixel si scarta |
-| World Position Offset | Vector 3 | 0 | nel vertex shader, in metri |
+| Opacity | Float | 1 | Translucent and Additive |
+| Opacity Mask | Float | 1 | Masked: below the threshold the pixel is discarded |
+| World Position Offset | Vector 3 | 0 | in the vertex shader, in meters |
 
-Impostazioni (nel pannello Details con nessun nodo selezionato, o su Material Output): Blend Mode, Shading (Lit / Unlit), Two Sided, Mask Threshold, e Max WPO Displacement quando World Position Offset è collegato. Con Unlit si vede Emissive (più Base Color, se collegato).
+Settings (in the Details panel with no node selected, or on Material Output): Blend Mode, Shading (Lit / Unlit), Two Sided, Mask Threshold, and Max WPO Displacement when World Position Offset is connected. With Unlit you see Emissive (plus Base Color, if connected).
 
-**Max WPO Displacement** (`max_wpo_displacement`, metri, 0,5 di default) è di quanto lo spostamento può allontanare un vertice dalla sua posizione. Facet allarga di tanto i limiti dei cluster nel culling: con un valore troppo basso le parti spostate fuori dai limiti spariscono ai bordi dello schermo o dietro un occluder, con uno troppo alto si disegnano cluster che non servono.
+**Max WPO Displacement** (`max_wpo_displacement`, meters, 0.5 by default) is how far the displacement can move a vertex from its position. Facet widens the cluster bounds by that amount in culling. With a value that is too low, displaced parts outside the bounds vanish at the screen edges or behind an occluder. With a value that is too high, clusters that are not needed get drawn.
 
-## L'editor
+## The editor
 
-Il documento di un materiale ha il grafo al centro, **Preview** e **Details** a sinistra, **Parameters / Nodes / Problems** a destra.
+The document of a material has the graph in the center, **Preview** and **Details** on the left, and **Parameters / Nodes / Problems** on the right.
 
-| Gesto | Effetto |
+| Gesture | Effect |
 |---|---|
-| click destro, Tab | ricerca dei nodi nel punto del cursore |
-| trascinare da un pin | un filo; su un pin lo collega, nel vuoto apre la ricerca filtrata per tipo |
-| trascinare un ingresso già collegato | stacca il filo per portarlo altrove |
-| Alt+click su un pin o un filo | lo scollega |
-| doppio click su un filo | aggiunge un reroute |
-| trascinare nel vuoto | rettangolo di selezione (Ctrl o Shift aggiunge) |
-| destro o centrale trascinando, rotella | sposta la vista, zoom sul cursore |
-| Ctrl trascinando un nodo | senza aggancio alla griglia |
-| doppio click su una funzione | apre la funzione |
-| F, C, P | inquadra la selezione, commento intorno alla selezione, anteprime dei nodi |
-| Ctrl+Z/Y, Ctrl+C/V/D, Canc, Ctrl+A, Ctrl+S | annulla/ripeti, copia/incolla/duplica, elimina, seleziona tutto, salva |
+| right-click, Tab | node search at the cursor position |
+| drag from a pin | a wire; on a pin it connects, in empty space it opens the search filtered by type |
+| drag an input that is already connected | detaches the wire to take it elsewhere |
+| Alt+click on a pin or a wire | disconnects it |
+| double-click on a wire | adds a reroute |
+| drag in empty space | selection rectangle (Ctrl or Shift adds) |
+| right or middle button drag, wheel | pans the view, zooms on the cursor |
+| Ctrl while dragging a node | no grid snapping |
+| double-click on a function | opens the function |
+| F, C, P | frame the selection, comment around the selection, node previews |
+| Ctrl+Z/Y, Ctrl+C/V/D, Del, Ctrl+A, Ctrl+S | undo/redo, copy/paste/duplicate, delete, select all, save |
 
-Le scorciatoie proprie del grafo (Tab, F, C, P) sono comandi della categoria *Material Graph* in Editor Preferences › Shortcuts e si possono cambiare; le altre sono quelle dell'editor, che con il grafo a fuoco agiscono sul grafo.
+The graph's own shortcuts (Tab, F, C, P) are commands of the *Material Graph* category in Editor Preferences › Shortcuts, and you can change them. The others are the editor's own, which act on the graph when it has focus.
 
-- **Pin**: colorati per tipo (verde scalare, azzurro `Vector 2`, giallo `Vector 3`, arancio `Vector 4`, rosa colore, rosso bool, viola texture, grigio sampler); pieni se collegati. Accanto a un ingresso non collegato si legge il valore che vale.
-- **Errori**: i nodi con un errore hanno il bordo rosso e una ✕; il messaggio è nel Details del nodo e nell'elenco Problems, da cui un click porta al nodo.
-- **Anteprima del materiale**: sfera, cubo, piano o cilindro; si orbita trascinando, la rotella avvicina, Reset View torna alla vista di partenza. Lit e Unlit sono suoi, indipendenti dalla vista del viewport; in Unlit i pixel sono esattamente i colori del materiale. La rende il gioco in uno studio a parte (due luci, un cielo a gradiente, fondale a scacchi per le trasparenze), quindi mostra lo shader vero. Senza gioco collegato non c'è.
-- **Colori**: Color, Constant 3, Constant 4 e Color Parameter mostrano il colore in un campione grande nel nodo. Un click (nel nodo, nei dettagli o in un'istanza) apre il color picker; trascinando, nodo, anteprima e scena seguono in tempo reale senza ricompilare lo shader, con un solo passo di annulla per gesto.
-  - I valori del grafo sono **lineari**, 0–1. Il campione è lo stesso colore a schermo (sRGB), cioè ciò che si vede sull'oggetto senza luce.
-  - Oltre 1 un colore è una luce: serve per Emissive. Il campione lo mostra com'è a schermo, con accanto quanto è più luminoso del bianco (×4); il picker ha Intensity. Base Color si ferma a 1.
-  - Un colore scritto in 0–255 (255, 0, 0) si riconosce: i dettagli propongono Convert, e il picker lo legge già come #FF0000.
-- **Node Preview**: un interruttore nella barra (o P), uguale per tutti i grafi e ricordato. Acceso, ogni nodo mostra la sua prima uscita come colore senza luce (non le costanti, che sarebbero un quadrato uniforme). È uno shader solo per tutti i nodi (al più 64).
-- **Documento**: la scheda mostra ● con modifiche non salvate; **Save** e **Revert** nella barra; chiudendo si chiede se salvare. Staccare il documento in una finestra non perde il lavoro in corso.
+- **Pins**: colored by type (green scalar, light blue `Vector 2`, yellow `Vector 3`, orange `Vector 4`, pink color, red bool, purple texture, gray sampler). They are filled when connected. Next to an unconnected input you can read the value it has.
+- **Errors**: nodes with an error have a red border and a ✕. The message is in the node's Details and in the Problems list, where a click takes you to the node.
+- **Material preview**: sphere, cube, plane or cylinder. Drag to orbit, the wheel moves closer, Reset View goes back to the starting view. Lit and Unlit belong to the preview and are independent of the viewport view. In Unlit the pixels are exactly the colors of the material. The game renders it in a separate studio (two lights, a gradient sky, a checkerboard backdrop for transparency), so it shows the real shader. Without a connected game there is no preview.
+- **Colors**: Color, Constant 3, Constant 4 and Color Parameter show the color in a large swatch on the node. A click (on the node, in the details or in an instance) opens the color picker. While you drag, the node, the preview and the scene follow in real time without recompiling the shader, with a single undo step per gesture.
+  - Graph values are **linear**, 0–1. The swatch is the same color on screen (sRGB), that is, what you see on the object without light.
+  - Above 1 a color is a light: this is needed for Emissive. The swatch shows it as it is on screen, with how much brighter than white it is next to it (×4). The picker has Intensity. Base Color stops at 1.
+  - A color written in 0–255 (255, 0, 0) is recognized: the details offer Convert, and the picker already reads it as #FF0000.
+- **Node Preview**: a toggle in the bar (or P), the same for all graphs and remembered. When on, each node shows its first output as an unlit color (not constants, which would be a uniform square). It is a single shader for all the nodes (at most 64).
+- **Document**: the tab shows ● with unsaved changes. **Save** and **Revert** are in the bar. When you close, it asks whether to save. Detaching the document into a window does not lose work in progress.
 
 ## Facet
 
-I materiali **opachi e Masked, anche con World Position Offset,** si disegnano in Facet: la primitiva resta geometria virtualizzata e prende il materiale a grafo, come un `StandardMaterial`.
+**Opaque and Masked** materials, **even with World Position Offset**, are drawn in Facet: the primitive stays virtualized geometry and takes the graph material, like a `StandardMaterial`.
 
-- **Shader**: ogni grafo compatibile ha un secondo modulo, per la passata dei materiali di Facet (`crates/oxide_render/src/facet/graph.rs`, anche lui in cache per hash). È `facet.wesl` più le funzioni del grafo e un fragment, `graph_fragment`, che riempie `OxIn` dagli attributi ricostruiti dal visibility buffer e scrive il G-buffer come fa la passata standard. Una pipeline per shader (con le quattro varianti di normale e motion vector); uniform dei parametri, texture e sampler sono un bind group per materiale nel gruppo 1, agli stessi binding (110–122). Cambiare un valore riscrive l'uniform e basta.
-- **Derivate**: i nodi che campionano texture (mip) e quelli con `dpdx`/`dpdy` (Normal From Height, Parallax, la base tangente) usano le derivate del quad di 2×2 pixel. Nel visibility buffer i quattro pixel possono essere di triangoli diversi, o di nessuno: il quad valuta il grafo una volta per triangolo di quel materiale che contiene. Tutti e quattro ricostruiscono quel triangolo nel proprio punto (fuori dal triangolo, sul suo piano) e ognuno tiene il risultato del suo. È ciò che fa il raster con i pixel di aiuto, con lo stesso costo: un quad toccato da tre triangoli si ombreggia tre volte.
-- **Che cosa vede il grafo**:
-  - UV 0, anche come UV 1 (Facet salva un solo set);
-  - colore per vertice;
-  - tangente del triangolo, calcolata dalle UV (Facet non ha tangenti per vertice);
-  - Time (lo stesso tempo di Bevy);
-  - Scene Depth, che vale la profondità del pixel stesso come nel G-buffer deferred.
+- **Shader**: every compatible graph has a second module, for Facet's material pass (`crates/oxide_render/src/facet/graph.rs`, also cached by hash). It is `facet.wesl` plus the graph functions and a fragment, `graph_fragment`, which fills `OxIn` from the attributes rebuilt from the visibility buffer and writes the G-buffer as the standard pass does. There is one pipeline per shader (with the four variants of normal and motion vector). The parameter uniform, textures and samplers are one bind group per material in group 1, at the same bindings (110–122). Changing a value only rewrites the uniform.
+- **Derivatives**: nodes that sample textures (mip) and those with `dpdx`/`dpdy` (Normal From Height, Parallax, the tangent basis) use the derivatives of the 2×2 pixel quad. In the visibility buffer, the four pixels can belong to different triangles, or to none. The quad evaluates the graph once for each triangle of that material it contains. All four pixels rebuild that triangle at their own point (outside the triangle, on its plane), and each keeps the result of its own. This is what the raster does with helper pixels, at the same cost: a quad touched by three triangles is shaded three times.
+- **What the graph sees**:
+  - UV 0, also as UV 1 (Facet stores only one set);
+  - vertex color;
+  - the triangle tangent, computed from the UVs (Facet has no per-vertex tangents);
+  - Time (the same time as Bevy);
+  - Scene Depth, which is the depth of the pixel itself, as in the deferred G-buffer.
 
-  Lit o Unlit e la nebbia vengono dal materiale.
-- **Masked**: la maschera decide quali pixel entrano nel visibility buffer, quindi si valuta nel raster, come il programmable raster di Nanite. Il raster comune salta i cluster dei grafi Masked; dopo il culling di ogni passata un piccolo compute (`facet/shaders/bins.wesl`) li raggruppa per materiale e ogni gruppo si disegna con la pipeline del suo grafo: `graph_raster_vertex` ricostruisce i vertici, `graph_raster_fragment` riempie `OxIn` dagli attributi interpolati e scarta sotto la soglia (`oxmat_opacity`, cioè solo i nodi che portano a Opacity Mask). Le shadow map fanno lo stesso con `graph_shadow_fragment`. Poi la passata dei materiali è quella degli opachi. Questi cluster vanno sempre al raster hardware, anche quando sono piccoli: le derivate sono quelle vere del raster, ma il fogliame fitto costa di più che con il raster software. La soglia sta nel modulo (ogni soglia è un modulo suo). Al più 63 materiali Masked a grafo per frame; gli altri si disegnano senza maschera (avviso nel log).
-- **World Position Offset**: anche lo spostamento si valuta nel raster, con gli stessi gruppi per grafo dei Masked (un grafo con World Position Offset va sempre nel suo gruppo, Masked o no). `graph_raster_vertex` sposta ogni vertice con `oxmat_wpo` (normale, UV, colore e Time come nel vertex di Bevy) e le ombre lo seguono. La passata dei materiali ricostruisce i triangoli con i vertici spostati, quindi posizione, normale geometrica e derivate sono quelle della superficie spostata. Il culling allarga i limiti dei cluster di **Max WPO Displacement** (nei bit 16–30 dei `flags` dell'istanza, in centimetri, diviso per la scala di ciascun asse). L'errore del LOD resta quello della mesh ferma. Un grafo con lo spostamento ma senza il suo gruppo (pipeline non pronte, oltre 63 gruppi) si disegna con il materiale di default e senza spostamento, perché la passata dei materiali non combacerebbe con il raster comune.
-- **Mentre compila**: per i pochi frame in cui la pipeline compila, lo slot si disegna con il materiale di default, e un Masked senza maschera finché non sono pronte anche le pipeline del raster. Se lo shader non compila in Facet, resta così e il log lo dice.
+  Lit or Unlit and fog come from the material.
+- **Masked**: the mask decides which pixels enter the visibility buffer, so it is evaluated in the raster, like Nanite's programmable raster. The common raster skips the clusters of Masked graphs. After the culling of each pass, a small compute (`facet/shaders/bins.wesl`) groups them by material, and each group is drawn with the pipeline of its graph. `graph_raster_vertex` rebuilds the vertices, and `graph_raster_fragment` fills `OxIn` from the interpolated attributes and discards below the threshold (`oxmat_opacity`, that is, only the nodes that lead to Opacity Mask). Shadow maps do the same with `graph_shadow_fragment`. Then the material pass is the one for opaque materials. These clusters always go to the hardware raster, even when they are small: the derivatives are the real raster ones, but dense foliage costs more than with the software raster. The threshold is in the module (each threshold is its own module). There are at most 63 Masked graph materials per frame. The others are drawn without the mask (a warning in the log).
+- **World Position Offset**: the displacement is also evaluated in the raster, with the same per-graph groups as Masked (a graph with World Position Offset always goes in its own group, Masked or not). `graph_raster_vertex` moves each vertex with `oxmat_wpo` (normal, UV, color and Time as in Bevy's vertex shader), and the shadows follow it. The material pass rebuilds the triangles with the displaced vertices, so position, geometric normal and derivatives are those of the displaced surface. Culling widens the cluster bounds by **Max WPO Displacement** (in bits 16–30 of the instance `flags`, in centimeters, divided by the scale of each axis). The LOD error stays that of the still mesh. A graph with displacement but without its group (pipelines not ready, more than 63 groups) is drawn with the default material and without displacement, because the material pass would not match the common raster.
+- **While compiling**: for the few frames in which the pipeline compiles, the slot is drawn with the default material, and a Masked one without the mask until the raster pipelines are ready too. If the shader does not compile in Facet, it stays that way and the log says so.
 
-Una primitiva glTF con un materiale a grafo aspetta che il grafo sia compilato prima di entrare in Facet. Un grafo con errori prende il materiale d'errore, che Facet disegna. `material.assign` (control API) vale anche per le primitive di Facet.
+A glTF primitive with a graph material waits for the graph to be compiled before entering Facet. A graph with errors gets the error material, which Facet draws. `material.assign` (control API) also works for Facet primitives.
 
-![Roccia triplanare sulle scogliere e lava sugli aloe, tutti in Facet (FacetTest)](material-graph/facet-roccia-lava.png)
+![Triplanar rock on the cliffs and lava on the aloes, all in Facet (FacetTest)](material-graph/facet-roccia-lava.png)
 
-![Le scogliere di FacetTest in Facet con un fogliame Masked (maschera procedurale, soglia 0,4): fori e ombre dal grafo](material-graph/facet-maschera.png)
+![The FacetTest cliffs in Facet with Masked foliage (procedural mask, threshold 0.4): holes and shadows come from the graph](material-graph/facet-maschera.png)
 
-![Lo stesso fogliame con il vento (World Position Offset) in Facet: fori, bordi e ombre si muovono](material-graph/facet-wpo.png)
+![The same foliage with wind (World Position Offset) in Facet: holes, edges and shadows move](material-graph/facet-wpo.png)
 
-Restano fuori da Facet:
+Left out of Facet:
 
-- **Translucent e Additive**: Facet non disegna trasparenze.
+- **Translucent and Additive**: Facet does not draw transparency.
 
-In questo caso:
+In this case:
 
-- una primitiva glTF resta la mesh del glTF;
-- se il materiale viene assegnato a una primitiva già in Facet, per esempio dall'editor, la primitiva esce da Facet e si disegna con la sua **mesh di ripiego**, meno dettagliata, perché Facet ha tolto la mesh originale dalla memoria. Ricaricando la scena torna la mesh del glTF.
+- a glTF primitive stays the glTF mesh;
+- if the material is assigned to a primitive already in Facet, for example from the editor, the primitive leaves Facet and is drawn with its **fallback mesh**, which is less detailed, because Facet removed the original mesh from memory. Reloading the scene brings the glTF mesh back.
 
-In tutti e due i casi il log lo dice.
+In both cases the log says so.
 
-## Control API e CLI
+## Control API and CLI
 
-**CLI** (senza editor né gioco):
+**CLI** (no editor or game needed):
 
 ```powershell
 oxide material new Content/materials/metal.oxmat
@@ -402,97 +402,97 @@ oxide material new Content/materials/metal.oxmat
 oxide material check Content/materials/metal.oxmat --json
 ```
 
-| Comando | Che cosa fa |
+| Command | What it does |
 |---|---|
-| `oxide material new <file>` | un `.oxmat` o `.oxmatfn` vuoto; un `.oxmatinst` con `--parent <percorso>` |
-| `oxide material check <file> [--json]` | valida e compila: errori per nodo, parametri, texture, hash dello shader; esce con 1 se ci sono errori |
-| `oxide material wesl <file> [--body]` | stampa lo shader generato |
-| `oxide material nodes [--json\|--markdown]` | la libreria dei nodi |
-| `oxide material examples <Content> [--force]` | scrive gli esempi |
+| `oxide material new <file>` | an empty `.oxmat` or `.oxmatfn`; an `.oxmatinst` with `--parent <path>` |
+| `oxide material check <file> [--json]` | validates and compiles: errors per node, parameters, textures, shader hash; exits with 1 if there are errors |
+| `oxide material wesl <file> [--body]` | prints the generated shader |
+| `oxide material nodes [--json\|--markdown]` | the node library |
+| `oxide material examples <Content> [--force]` | writes the examples |
 
-**Control API dell'editor** (versione 13; `oxide editor <metodo> …`):
+**Editor control API** (version 13; `oxide editor <method> …`):
 
-| Metodo | Parametri | |
+| Method | Parameters | |
 |---|---|---|
-| `material.new` | `kind`: `material` \| `function` \| `instance`, `folder`?, `parent`? | crea l'asset e apre il documento |
-| `material.list` | — | gli editor aperti |
-| `material.node_types` | — | la libreria dei nodi |
-| `material.state` | `path` | il grafo: nodi con pin e valori, collegamenti, parametri, impostazioni, errori |
+| `material.new` | `kind`: `material` \| `function` \| `instance`, `folder`?, `parent`? | creates the asset and opens the document |
+| `material.list` | — | the open editors |
+| `material.node_types` | — | the node library |
+| `material.state` | `path` | the graph: nodes with pins and values, links, parameters, settings, errors |
 | `material.add_node` | `path`, `kind`, `x`?, `y`?, `props`?, `function`? | → `{ node }` |
 | `material.remove` | `path`, `nodes` | |
-| `material.connect` | `path`, `from: [nodo, pin]`, `to: [nodo, pin]` | errore se i tipi non vanno o nasce un ciclo |
+| `material.connect` | `path`, `from: [node, pin]`, `to: [node, pin]` | error if the types do not match or a cycle would arise |
 | `material.disconnect` | `path`, `node`, `pin`, `output`? | |
 | `material.set` | `path`, `node`, `prop` \| `input` \| `pos`, `value` | |
-| `material.preview` | `path`, `mesh`?, `unlit`?, `yaw`?, `pitch`?, `distance`?, `reset`?, `node_previews`? | la vista dell'anteprima; riporta anche `latency_ms`, quanto ci ha messo l'immagine a seguire l'ultimo gesto |
+| `material.preview` | `path`, `mesh`?, `unlit`?, `yaw`?, `pitch`?, `distance`?, `reset`?, `node_previews`? | the preview view; also reports `latency_ms`, how long the image took to follow the last gesture |
 | `material.settings` | `path`, `blend`?, `shading`?, `two_sided`?, `mask_threshold`?, `max_wpo_displacement`? | |
 | `material.undo`, `material.redo`, `material.save`, `material.revert` | `path` | |
-| `material.instance_state`, `material.instance_set` | `path`, `parent`?, `name`?, `value`? | `value: null` toglie l'override |
-| `material.assign` | `entity`, `material` | sulla mesh, con annulla; vuoto lo toglie |
+| `material.instance_state`, `material.instance_set` | `path`, `parent`?, `name`?, `value`? | `value: null` removes the override |
+| `material.assign` | `entity`, `material` | on the mesh, with undo; empty removes it |
 
-Ogni modifica passa dal documento dell'editor: annulla, validazione, anteprima e versione dal vivo valgono come per il mouse.
+Every change goes through the editor document: undo, validation, preview and live version work as they do for the mouse.
 
-**BRP del gioco** (protocollo 11): `oxide.material.status`, `oxide.material.set_live`, `oxide.material.preview`, `oxide.material.assign` (vedi `crates/oxide_protocol/src/material.rs`).
+**Game BRP** (protocol 11): `oxide.material.status`, `oxide.material.set_live`, `oxide.material.preview`, `oxide.material.assign` (see `crates/oxide_protocol/src/material.rs`).
 
 ## Import
 
-`.oxmat`, `.oxmatfn` e `.oxmatinst` si copiano così come sono. Le texture usate da un grafo vengono importate anche se nessun glTF le usa, con il ruolo dedotto da come sono lette: **Normal Map** (BC5) se le legge un nodo Normal Map o Triplanar Normal, **Color + Alpha** (BC7 sRGB) altrimenti. Per dati lineari (roughness, maschere) il ruolo si sceglie in Import Settings.
+`.oxmat`, `.oxmatfn` and `.oxmatinst` are copied as they are. Textures used by a graph are imported even if no glTF uses them, with the role inferred from how they are read: **Normal Map** (BC5) if a Normal Map or Triplanar Normal node reads them, **Color + Alpha** (BC7 sRGB) otherwise. For linear data (roughness, masks), choose the role in Import Settings.
 
-## Esempi
+## Examples
 
-Nel template Third Person (`oxide new --template third_person`) e in `oxide material examples`, cartella `Content/materials`:
+In the Third Person template (`oxide new --template third_person`) and in `oxide material examples`, folder `Content/materials`:
 
-| File | Che cosa mostra |
+| File | What it shows |
 |---|---|
-| `stone.oxmat` | albedo e normal map triplanari, senza UV |
-| `lava.oxmat` | rumore frattale che scorre nel tempo, emissivo animato |
-| `water.oxmat` | trasparente: onde da due rumori, fresnel, bordi morbidi con Depth Fade |
-| `foliage.oxmat` | masked a due facce, vento con World Position Offset, switch statico per la maschera da texture |
-| `crystal.oxmat` | usa la funzione `functions/rim_glow.oxmatfn` |
-| `stone_mossy.oxmatinst`, `lava_blue.oxmatinst` | istanze |
+| `stone.oxmat` | triplanar albedo and normal map, no UVs |
+| `lava.oxmat` | fractal noise that scrolls over time, animated emissive |
+| `water.oxmat` | transparent: waves from two noises, fresnel, soft edges with Depth Fade |
+| `foliage.oxmat` | two-sided masked, wind with World Position Offset, static switch for the mask from a texture |
+| `crystal.oxmat` | uses the function `functions/rim_glow.oxmatfn` |
+| `stone_mossy.oxmatinst`, `lava_blue.oxmatinst` | instances |
 
-Gli esempi sono costruiti da codice (`core/examples.rs`); un test controlla che i file del template siano quelli generati e che compilino. Le due texture della roccia vengono da `docs/material-graph/gen_textures.py`.
+The examples are built from code (`core/examples.rs`). A test checks that the template files are the generated ones and that they compile. The two rock textures come from `docs/material-graph/gen_textures.py`.
 
-![Gli esempi nella scena del sandbox: pietra triplanare sul pavimento, lava, la sua istanza blu, il cristallo, il masso muschiato (istanza della pietra), l'acqua e una foglia](material-graph/esempi-scena.png)
+![The examples in the sandbox scene: triplanar stone on the floor, lava, its blue instance, the crystal, the mossy boulder (an instance of the stone), the water and a leaf](material-graph/esempi-scena.png)
 
-![Le anteprime renderizzate dal gioco: pietra, lava, acqua, fogliame, cristallo, masso muschiato](material-graph/esempi-anteprima.png)
+![Previews rendered by the game: stone, lava, water, foliage, crystal, mossy boulder](material-graph/esempi-anteprima.png)
 
-![L'editor a nodi con il fogliame: maschera procedurale e switch statico, colore, vento con World Position Offset](material-graph/editor-fogliame.png)
+![The node editor with the foliage: procedural mask and static switch, color, wind with World Position Offset](material-graph/editor-fogliame.png)
 
-![L'editor di un'istanza: override spuntati, valori ereditati in grigio](material-graph/editor-istanza.png)
+![The editor of an instance: checked overrides, inherited values in gray](material-graph/editor-istanza.png)
 
-Altre catture: `material-graph/editor-lava.png` (grafo grande inquadrato), `material-graph/editor-funzione.png` (la funzione Rim Glow).
+More captures: `material-graph/editor-lava.png` (a large graph in frame), `material-graph/editor-funzione.png` (the Rim Glow function).
 
-## Limiti
+## Limits
 
-- Facet non disegna i materiali a grafo trasparenti (vedi sopra); i Masked e quelli con World Position Offset passano tutti dal raster hardware, e per il LOD conta la mesh ferma.
-- Due soli sampler (ripetuto e bloccato al bordo): il filtro è sempre lineare con mip.
-- Otto texture e 64 parametri per materiale.
-- I motion vector non seguono l'animazione di World Position Offset.
-- Scene Depth e Depth Fade vogliono il prepass di profondità (c'è sempre nel percorso deferred).
-- Normal From Height e la base tangente senza tangenti usano le derivate a schermo: su rumore ad alta frequenza la normale è a blocchi di 2×2 pixel, quindi conviene tenere bassa la forza (è l'altezza dei rilievi in metri).
-- L'anteprima la rende il gioco: senza gioco collegato l'editor mostra il grafo ma non le immagini.
+- Facet does not draw transparent graph materials (see above). Masked ones and those with World Position Offset all go through the hardware raster, and the LOD uses the still mesh.
+- Only two samplers (repeated and clamped to the edge): filtering is always linear with mips.
+- Eight textures and 64 parameters per material.
+- Motion vectors do not follow the World Position Offset animation.
+- Scene Depth and Depth Fade need the depth prepass (it is always there in the deferred path).
+- Normal From Height and the tangent basis without tangents use screen-space derivatives. On high-frequency noise the normal is blocky in 2×2 pixels, so keep the strength low (it is the height of the bumps in meters).
+- The game renders the preview: without a connected game, the editor shows the graph but not the images.
 
-## Verifiche
+## Checks
 
-Editor sulla porta 17841, gioco `sandbox` (debug), progetto di prova creato con `oxide new --no-game` e `oxide material examples`, RTX 4080 / Vulkan.
+Editor on port 17841, `sandbox` game (debug), test project created with `oxide new --no-game` and `oxide material examples`, RTX 4080 / Vulkan.
 
-| Prova | Risultato |
+| Test | Result |
 |---|---|
-| Ogni uscita di ogni nodo compilata e validata da naga (fragment e, dove ammesso, World Position Offset) | `cargo test -p oxide_render --no-default-features --lib material_graph` |
-| Gli esempi assegnati alle mesh della scena | tutti `ready`, nessun errore di shader; deferred con ombre (`esempi-scena.png`) |
-| Anteprima offscreen di materiali e istanze (sfera, cubo, piano) | `esempi-anteprima.png` |
-| Miniature dei nodi della lava | griglia di 6 celle: rumore, soglia, normale da altezza, i lerp |
-| Hot reload: esempi riscritti con l'editor aperto | lo shader della lava cambia in ~1 s, senza riavviare il gioco |
-| Primo WESL del fogliame | non compilava (import del vertex dopo le dichiarazioni): errore riportato con materiale magenta; corretto, ora c'è un test |
-| Documento: doppio click / `document.open` su `.oxmat` e `.oxmatinst` | scheda "Graph" nella barra dei documenti; ● con modifiche non salvate; Save / Revert |
-| `material.new`, `add_node`, `connect`, `set`, `remove`, `undo`, `redo`, `save` | il documento si apre a import finito; i collegamenti sbagliati sono rifiutati con il motivo (tipo, ciclo, pin inesistente) |
-| `material.instance_set` su un'istanza nuova della lava | override salvato, anteprima aggiornata, file scritto |
-| Un'anteprima smontata nello stesso frame in cui Bevy accodava componenti sulla sua camera | panic del gioco (`PbrDeferredLightingDepthId` su entità sparita): corretto rimandando la despawn al frame dopo |
-| Facet: roccia (texture triplanari) sulle sei scogliere e lava (rumore animato, Normal From Height) sugli aloe di una copia di FacetTest, con `material.assign` | le primitive restano in Facet (nessuna `Mesh3d`), nessun avviso; texture e normali senza puntini sui bordi dei triangoli da vicino (`facet-roccia-lava.png`) |
-| Facet: il fogliame (Masked con World Position Offset) sulle sei scogliere di una copia di FacetTest, `material.assign` dall'editor con la simulazione in corso | le primitive restano in Facet; fori, ombre e bordi si muovono col vento (due screenshot a 0,4 s: 11 000 pixel diversi sulle scogliere, nessuno fuori), la passata dei materiali combacia col raster spostato (`facet-wpo.png`). Prima della correzione il bind group del grafo era solo del fragment e la pipeline delle ombre falliva la validazione |
-| Facet: il fogliame senza World Position Offset (Masked, maschera procedurale) sulle sei scogliere di una copia di FacetTest | le primitive restano in Facet, nessun avviso; le scogliere sono ritagliate dalla maschera e le ombre hanno gli stessi fori, anche sulle scogliere lontane (`facet-maschera.png`) |
-| Facet: Mask Threshold da 0,4 a 0,8 dal documento | modulo nuovo, fori più grandi nella vista e nelle ombre |
-| Facet: parametri della lava cambiati nel documento | l'aloe in Facet e il terreno (mesh normale) cambiano insieme, senza ricompilare |
-| `material.assign` su una primitiva di Facet | prima rifiutato ("the entity has no mesh"): corretto |
+| Every output of every node compiled and validated by naga (fragment and, where allowed, World Position Offset) | `cargo test -p oxide_render --no-default-features --lib material_graph` |
+| The examples assigned to the scene meshes | all `ready`, no shader errors; deferred with shadows (`esempi-scena.png`) |
+| Offscreen preview of materials and instances (sphere, cube, plane) | `esempi-anteprima.png` |
+| Thumbnails of the lava nodes | grid of 6 cells: noise, threshold, normal from height, the lerps |
+| Hot reload: examples rewritten with the editor open | the lava shader changes in ~1 s, without restarting the game |
+| First WESL of the foliage | did not compile (vertex import after the declarations): error reported with a magenta material; fixed, now there is a test |
+| Document: double-click / `document.open` on `.oxmat` and `.oxmatinst` | "Graph" tab in the document bar; ● with unsaved changes; Save / Revert |
+| `material.new`, `add_node`, `connect`, `set`, `remove`, `undo`, `redo`, `save` | the document opens when the import ends; wrong links are rejected with the reason (type, cycle, missing pin) |
+| `material.instance_set` on a new lava instance | override saved, preview updated, file written |
+| A preview torn down in the same frame in which Bevy queued components on its camera | game panic (`PbrDeferredLightingDepthId` on a vanished entity): fixed by postponing the despawn to the next frame |
+| Facet: rock (triplanar textures) on the six cliffs and lava (animated noise, Normal From Height) on the aloes of a copy of FacetTest, with `material.assign` | the primitives stay in Facet (no `Mesh3d`), no warning; textures and normals without dots on triangle edges up close (`facet-roccia-lava.png`) |
+| Facet: the foliage (Masked with World Position Offset) on the six cliffs of a copy of FacetTest, `material.assign` from the editor with the simulation running | the primitives stay in Facet; holes, shadows and edges move with the wind (two screenshots at 0.4 s: 11,000 different pixels on the cliffs, none outside), the material pass matches the displaced raster (`facet-wpo.png`). Before the fix, the graph bind group was fragment-only and the shadow pipeline failed validation |
+| Facet: the foliage without World Position Offset (Masked, procedural mask) on the six cliffs of a copy of FacetTest | the primitives stay in Facet, no warning; the cliffs are cut out by the mask and the shadows have the same holes, even on distant cliffs (`facet-maschera.png`) |
+| Facet: Mask Threshold from 0.4 to 0.8 from the document | new module, bigger holes in the view and in the shadows |
+| Facet: lava parameters changed in the document | the aloe in Facet and the terrain (normal mesh) change together, without recompiling |
+| `material.assign` on a Facet primitive | first rejected ("the entity has no mesh"): fixed |
 
-Non provato dal vivo: interazione con il mouse sul canvas (trascinamenti, menu contestuale, rettangolo di selezione: coperti dai test di `layout` e `document`, non da un utente), copia/incolla fra due documenti, trascinamento di un materiale dal Content Browser sul viewport e sul Details (il codice c'è, ma il trascinamento non si pilota dalla control API), una primitiva glTF che nasce già con un `GraphMaterial` (l'editor non salva i materiali assegnati ai pezzi di un glTF, quindi la si ottiene solo dal codice del gioco: l'attesa del grafo prima di entrare in Facet è provata solo dal codice), Patina con questi materiali oltre al percorso deferred di base, la conferma alla chiusura di un documento modificato (i pulsanti del dialogo nativo non si premono dalla control API).
+Not tested live: mouse interaction on the canvas (drags, context menu, selection rectangle: covered by the `layout` and `document` tests, not by a user), copy/paste between two documents, dragging a material from the Content Browser onto the viewport and onto Details (the code is there, but the drag cannot be driven from the control API), a glTF primitive that is born with a `GraphMaterial` already (the editor does not save the materials assigned to glTF parts, so you only get it from game code: the wait for the graph before entering Facet is tested only by code), Patina with these materials beyond the base deferred path, the confirmation on closing a modified document (the buttons of the native dialog cannot be pressed from the control API).

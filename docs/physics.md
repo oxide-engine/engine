@@ -1,79 +1,79 @@
-# Fisica
+# Physics
 
-La fisica di Oxide sta nel crate `crates/oxide_physics`. Il motore sotto è
-**Rapier** (`bevy_rapier3d` 0.37, `rapier3d` 0.36), scelto con il benchmark
-qui sotto. Il gioco non usa tipi di Rapier. Usa i componenti, la `SystemParam`
-e il character controller di `oxide_physics`. Così il motore si può cambiare
-senza toccare i giochi né le scene salvate.
+Oxide's physics lives in the `crates/oxide_physics` crate. The engine underneath is
+**Rapier** (`bevy_rapier3d` 0.37, `rapier3d` 0.36), chosen with the benchmark
+below. The game does not use Rapier types. It uses the components, the `SystemParam`
+and the character controller of `oxide_physics`. This way the engine can be swapped
+without touching the games or the saved scenes.
 
-`OxidePlugins` aggiunge `OxidePhysicsPlugin` da solo grazie alla feature
-`physics` di `oxide_runtime`, attiva di default. Un gioco senza fisica la
-spegne con `default-features = false`.
+`OxidePlugins` adds `OxidePhysicsPlugin` on its own through the `physics` feature
+of `oxide_runtime`, which is on by default. A game without physics turns it
+off with `default-features = false`.
 
-## La scelta: Rapier o Avian
+## The choice: Rapier or Avian
 
-Su crates.io, a dicembre 2026, entrambi supportano Bevy 0.20:
+On crates.io, in December 2026, both support Bevy 0.20:
 
-| crate | versione | Bevy |
+| crate | version | Bevy |
 |---|---|---|
 | `avian3d` | 0.8.0 (20/10/2026) | `^0.20` |
-| `bevy_rapier3d` | 0.37.0 (10/10/2026) | `^0.20` (con `rapier3d` 0.36.1) |
+| `bevy_rapier3d` | 0.37.0 (10/10/2026) | `^0.20` (with `rapier3d` 0.36.1) |
 
-Si è misurato con le feature parallele attive:
+The measurements were taken with the parallel features on:
 
-- Rapier: `parallel` e `simd8`. `simd-stable` non esiste più dalla 0.2x di
-  Rapier: lo sostituisce `simd8`.
-- Avian: `parallel`, che attiva `bevy/multi_threaded` e `parry3d/parallel`.
+- Rapier: `parallel` and `simd8`. `simd-stable` no longer exists since Rapier
+  0.2x: `simd8` replaces it.
+- Avian: `parallel`, which turns on `bevy/multi_threaded` and `parry3d/parallel`.
 
-### Il benchmark
+### The benchmark
 
-Il codice sta in `crates/oxide_physics/examples/` (`bench_rapier.rs`,
-`bench_avian.rs` e la parte comune in `bench_common/`). I due binari
-costruiscono le stesse scene con le stesse posizioni. Per ripetere tutto:
+The code is in `crates/oxide_physics/examples/` (`bench_rapier.rs`,
+`bench_avian.rs` and the shared part in `bench_common/`). The two binaries
+build the same scenes with the same positions. To repeat everything:
 
 ```powershell
 pwsh crates/oxide_physics/bench.ps1 -Threads "1,4,16,32"
 ```
 
-Oppure una misura sola:
+Or a single measurement:
 
 ```powershell
 cargo run --release -p oxide_physics --example bench_rapier -- --scene pile --threads 4
 ```
 
-Come funziona:
+How it works:
 
-- **App**: `MinimalPlugins` senza finestra. Il tempo avanza di 1/60 s a ogni
-  `update` e la fisica gira nello schedule fisso, quindi un `update` è un
-  passo. Prima della misura ci sono 30 passi di riscaldamento.
-- **Scena `pile`**: 4000 corpi dinamici (metà box, metà sfere) cadono in una
-  vasca e si impilano, per 600 passi (10 s simulati). Si misura tutta la
-  storia: caduta, urti, pila che si assesta.
-- **Scena `queries`**: 20 000 collider statici (box e sfere) in una griglia 3D.
-  A ogni passo ci sono 10 000 raycast, 2000 shape cast (sfera) e 2000 query di
-  overlap (box). Le query sono divise in blocchi sul `ComputeTaskPool` con
-  `par_chunk_map`, come può fare un gioco con `PhysicsQuery`. Entrambi i
-  motori trovano gli stessi 14 819 contatti: le scene sono identiche.
-- **Thread**: il pool di calcolo di Bevy riceve esattamente N thread, e anche
-  il pool globale di rayon (lo usano Rapier e parry). Attenzione:
-  `TaskPoolOptions::with_num_threads(n)` divide n fra i pool IO, async e
-  compute, quindi non va bene per questa misura.
-- **Core usati**: il tempo di CPU del processo diviso il tempo di parete. Dice
-  quanti core hanno lavorato davvero. I thread di rayon girano a vuoto per un
-  attimo prima di dormire, quindi il valore è un po' ottimista.
-- **Ripetizioni**: ogni combinazione gira 2 volte e si tiene la più veloce,
-  perché il rumore della macchina può solo rallentare. Lo script aspetta che
-  non ci siano compilazioni in corso.
+- **App**: `MinimalPlugins` with no window. Time advances by 1/60 s on every
+  `update` and physics runs in the fixed schedule, so one `update` is one
+  step. Before the measurement there are 30 warm-up steps.
+- **`pile` scene**: 4000 dynamic bodies (half boxes, half spheres) fall into a
+  tub and pile up, for 600 steps (10 s simulated). The whole history is
+  measured: fall, impacts, the pile settling.
+- **`queries` scene**: 20,000 static colliders (boxes and spheres) in a 3D grid.
+  On every step there are 10,000 raycasts, 2000 shape casts (sphere) and 2000
+  overlap queries (box). The queries are split into chunks on the `ComputeTaskPool` with
+  `par_chunk_map`, as a game can do with `PhysicsQuery`. Both
+  engines find the same 14,819 contacts: the scenes are identical.
+- **Threads**: Bevy's compute pool gets exactly N threads, and so does
+  the global rayon pool (used by Rapier and parry). Note:
+  `TaskPoolOptions::with_num_threads(n)` splits n between the IO, async and
+  compute pools, so it does not suit this measurement.
+- **Cores used**: the process CPU time divided by the wall time. It tells
+  how many cores really worked. The rayon threads spin for
+  a moment before sleeping, so the value is a bit optimistic.
+- **Repetitions**: each combination runs 2 times and the fastest is kept,
+  because machine noise can only slow things down. The script waits until
+  no compilations are running.
 
-Macchina: AMD Ryzen 9 5950X (16 core, 32 thread), Windows 11, Rust 1.100.1,
-profilo `release`.
+Machine: AMD Ryzen 9 5950X (16 cores, 32 threads), Windows 11, Rust 1.100.1,
+`release` profile.
 
-### Risultati
+### Results
 
-`ms/passo` è la media su tutti i passi. `passi/s` è 1000 / media, cioè gli
-"FPS" di una app che facesse solo fisica.
+`ms/step` is the average over all steps. `steps/s` is 1000 / average, that is the
+"FPS" of an app that did only physics.
 
-| motore | scena | corpi | thread | ms/passo (media) | mediana | p95 | passi/s | query ms | core usati | note |
+| engine | scene | bodies | threads | ms/step (mean) | median | p95 | steps/s | query ms | cores used | notes |
 |---|---|---|---|---|---|---|---|---|---|---|
 | avian | pile | 4000 | 1 | 44.656 | 45.154 | 56.983 | 22 | - | 0.97 | substeps 6 |
 | avian | pile | 4000 | 4 | 26.655 | 27.040 | 34.944 | 38 | - | 2.19 | substeps 6 |
@@ -92,70 +92,70 @@ profilo `release`.
 | rapier | queries | 20000 | 16 | 6.216 | 6.227 | 7.031 | 161 | 1.979 | 4.77 | solver iterations 4 |
 | rapier | queries | 20000 | 32 | 5.968 | 5.930 | 6.653 | 168 | 1.695 | 4.65 | solver iterations 4 |
 
-Prova di parità (`bench.ps1 -Engines avian -Scenes pile -Extra "--substeps 4"`): i default dei due motori sono diversi (Avian 6 sottopassi,
-Rapier 4 iterazioni del solver). Con Avian a 4 sottopassi (`--substeps 4`) la
-scena `pile` fa 46,8 ms a 1 thread e 22,8 ms a 16 thread. Non cambia niente: il
-tempo di Avian non sta nel solver.
+Parity check (`bench.ps1 -Engines avian -Scenes pile -Extra "--substeps 4"`): the defaults of the two engines are different (Avian 6 substeps,
+Rapier 4 solver iterations). With Avian at 4 substeps (`--substeps 4`) the
+`pile` scene takes 46.8 ms at 1 thread and 22.8 ms at 16 threads. Nothing changes: Avian's
+time is not in the solver.
 
-### Lettura dei numeri
+### Reading the numbers
 
-- **Simulazione (pile)**: vince Rapier, di molto. È 1,9 volte più veloce a un
-  thread e 3,3 volte a 16. Soprattutto scala: arriva a ~9 core utili, mentre
-  Avian si ferma a ~3,5 e da 16 a 32 thread non guadagna più niente. Il p95 di
-  Rapier a 16 thread (10 ms) sta sotto la media di Avian a qualunque numero di
-  thread.
-- **Query (queries)**: le query in sé costano uguale (22,1 contro 23,5 ms a un
-  thread, 1,5 contro 1,7 ms a 32) e scalano uguale. Avian vince sul passo
-  della scena: con 20 000 collider statici fermi, bevy_rapier spende 3-4 ms a
-  passo a sincronizzare le entità (propagazione dei transform e controlli dei
-  cambiamenti su tutte), Avian circa 1 ms.
-- **SMT**: con Rapier 32 thread fanno peggio di 16 (7,4 contro 6,5 ms) e
-  bruciano il doppio della CPU. Per questo `oxide_physics` dà al pool di rayon
-  un thread per core fisico (vedi sotto).
+- **Simulation (pile)**: Rapier wins by a wide margin. It is 1.9 times faster at one
+  thread and 3.3 times at 16. Above all it scales: it reaches ~9 useful cores, while
+  Avian stops at ~3.5 and gains nothing from 16 to 32 threads. Rapier's p95
+  at 16 threads (10 ms) is below Avian's average at any number of
+  threads.
+- **Queries (queries)**: the queries themselves cost the same (22.1 against 23.5 ms at one
+  thread, 1.5 against 1.7 ms at 32) and scale the same. Avian wins on the step time
+  of the scene: with 20,000 resting static colliders, bevy_rapier spends 3-4 ms per
+  step synchronizing the entities (transform propagation and change checks
+  on all of them), Avian about 1 ms.
+- **SMT**: with Rapier 32 threads do worse than 16 (7.4 against 6.5 ms) and
+  burn twice the CPU. That is why `oxide_physics` gives the rayon pool
+  one thread per physical core (see below).
 
-### La scelta: Rapier
+### The choice: Rapier
 
-In un gioco il costo che fa saltare il frame è la simulazione: corpi che
-cadono, si urtano, si impilano. Lì Rapier è 2-3 volte più veloce ed è l'unico
-dei due che usa davvero una CPU da 16 core. Sulle query i due sono alla pari.
-Lo svantaggio di Rapier è un costo fisso per collider statico nella
-sincronizzazione ECS: circa 0,2 µs ciascuno a passo, cioè 3-4 ms con 20 000
-collider separati. Pesa solo nei livelli fatti di decine di migliaia di
-collider statici separati. Per la geometria di un livello conviene comunque un
-collider trimesh unico (`Collider::TrimeshFromMesh`), e allora il costo
-sparisce. Contro Avian restano due cose: l'integrazione con l'ECS è meno
-naturale e i tipi sono di un crate esterno. `oxide_physics` copre entrambe.
+In a game the cost that breaks the frame is the simulation: bodies
+falling, colliding, piling up. There Rapier is 2-3 times faster and is the only
+one of the two that really uses a 16-core CPU. On queries the two are equal.
+Rapier's drawback is a fixed cost per static collider in the ECS
+synchronization: about 0.2 µs each per step, that is 3-4 ms with 20,000
+separate colliders. It matters only in levels made of tens of thousands of
+separate static colliders. For level geometry a single trimesh collider
+(`Collider::TrimeshFromMesh`) is the better choice anyway, and then the cost
+disappears. Against Avian two things remain: the integration with the ECS is less
+natural and the types come from an external crate. `oxide_physics` covers both.
 
 ## Multithreading
 
-- **Rapier**: con la feature `parallel` il solver e la fase di collisione
-  girano sul pool globale di rayon. `OxidePhysicsPlugin` lo configura con un
-  thread per core fisico, stimato come metà dei processori logici dalle 8
-  unità in su: 16 thread sul 5950X, la misura migliore. `RAYON_NUM_THREADS`
-  sceglie a mano. `simd8` usa i vettori SIMD larghi nel solver.
-- **Bevy**: `oxide_runtime` imposta `TaskPoolPlugin` con
-  `oxide_physics::task_pool_options()`. IO e async compute prendono al più 2
-  thread ciascuno, invece dei 4 di default, e il resto va al pool di calcolo.
-  È quello che eseguono i sistemi in parallelo, i `par_iter` e le query
-  divise con `par_chunk_map`. Sul 5950X sono 28 thread invece di 24. Con meno
-  di 8 processori logici resta la ripartizione di Bevy.
-- **Verifica**: la colonna "core usati" sopra. Con Rapier a 16 thread lavorano
-  ~9 core; le query parallele su `PhysicsQuery` ne usano ~5-8.
+- **Rapier**: with the `parallel` feature the solver and the collision phase
+  run on the global rayon pool. `OxidePhysicsPlugin` configures it with one
+  thread per physical core, estimated as half the logical processors from 8
+  units up: 16 threads on the 5950X, the best measurement. `RAYON_NUM_THREADS`
+  sets it by hand. `simd8` uses the wide SIMD vectors in the solver.
+- **Bevy**: `oxide_runtime` sets `TaskPoolPlugin` with
+  `oxide_physics::task_pool_options()`. IO and async compute take at most 2
+  threads each, instead of the default 4, and the rest goes to the compute pool.
+  That is the pool that runs systems in parallel, `par_iter`s and the queries
+  split with `par_chunk_map`. On the 5950X that is 28 threads instead of 24. With fewer
+  than 8 logical processors Bevy's own split stays.
+- **Check**: the "cores used" column above. With Rapier at 16 threads ~9 cores
+  work; the parallel queries on `PhysicsQuery` use ~5-8.
 
-## API in breve
+## API in brief
 
 ```rust
 use bevy::prelude::*;
-use oxide_runtime::physics::*; // oppure oxide_physics::*
+use oxide_runtime::physics::*; // or oxide_physics::*
 
 fn setup(mut commands: Commands) {
-    // Statico: pavimenti, muri.
+    // Static: floors, walls.
     commands.spawn((
         RigidBody::Static,
         Collider::Cuboid { size: Vec3::new(20.0, 0.2, 20.0) },
         Transform::from_xyz(0.0, -0.1, 0.0),
     ));
-    // Dinamico, con massa, materiale e velocità leggibile/scrivibile.
+    // Dynamic, with mass, material and readable/writable velocity.
     commands.spawn((
         RigidBody::Dynamic,
         Collider::Sphere { radius: 0.4 },
@@ -165,7 +165,7 @@ fn setup(mut commands: Commands) {
         Velocity::default(),
         Transform::from_xyz(0.0, 3.0, 0.0),
     ));
-    // Sensore: non blocca, manda TriggerEntered/TriggerExited.
+    // Sensor: does not block, sends TriggerEntered/TriggerExited.
     commands.spawn((
         RigidBody::Static,
         Collider::Cuboid { size: Vec3::splat(2.0) },
@@ -176,145 +176,145 @@ fn setup(mut commands: Commands) {
 }
 ```
 
-### Componenti
+### Components
 
-I componenti sono `Reflect`: compaiono nell'inspector e si salvano nelle scene.
+The components are `Reflect`: they show up in the inspector and are saved in scenes.
 
-| componente | cosa fa |
+| component | what it does |
 |---|---|
-| `RigidBody` | `Dynamic`, `Static` o `Kinematic`. Un corpo cinematico si muove con il `Transform`. |
-| `Collider` | `Cuboid { size }`, `Sphere { radius }`, `Capsule { radius, height }`, `Cylinder { radius, height }` (asse Y, misure complete), `ConvexFromMesh` e `TrimeshFromMesh` (dalla `Mesh3d` dell'entità). La scala del `Transform` si applica. |
+| `RigidBody` | `Dynamic`, `Static` or `Kinematic`. A kinematic body moves with the `Transform`. |
+| `Collider` | `Cuboid { size }`, `Sphere { radius }`, `Capsule { radius, height }`, `Cylinder { radius, height }` (Y axis, full measures), `ConvexFromMesh` and `TrimeshFromMesh` (from the entity's `Mesh3d`). The `Transform` scale applies. |
 | `PhysicsMaterial` | `friction`, `restitution`. |
-| `Mass(kg)` | Massa del collider. Senza, la massa viene dal volume. |
+| `Mass(kg)` | Mass of the collider. Without it, the mass comes from the volume. |
 | `Damping` | `linear`, `angular`, `gravity_scale`. |
-| `Sensor` | Trigger: non blocca. Gli eventi arrivano come messaggi `TriggerEntered { sensor, other }` e `TriggerExited`. |
-| `CollisionLayers` | `memberships` e `filters` a 32 bit. Due collider si toccano se ciascuno appartiene a un layer filtrato dall'altro. |
-| `Velocity` | `linear`, `angular`. Riporta la velocità dopo ogni passo; scritta dal gioco vale dal passo dopo. |
+| `Sensor` | Trigger: does not block. Events arrive as `TriggerEntered { sensor, other }` and `TriggerExited` messages. |
+| `CollisionLayers` | 32-bit `memberships` and `filters`. Two colliders touch if each belongs to a layer that the other filters in. |
+| `Velocity` | `linear`, `angular`. Reports the velocity after every step; when the game writes it, it takes effect from the next step. |
 
-Il passo di fisica è il set `PhysicsSystems` in `FixedUpdate`. Il gameplay a
-passo fisso che muove corpi va `.before(PhysicsSystems)`, chi legge i risultati
-`.after(PhysicsSystems)`. Le impostazioni globali stanno nella risorsa
-`PhysicsSettings`: `gravity`, `solver_iterations`, `debug_draw`.
+The physics step is the `PhysicsSystems` set in `FixedUpdate`. Fixed-step
+gameplay that moves bodies goes `.before(PhysicsSystems)`, and whatever reads the results goes
+`.after(PhysicsSystems)`. The global settings are in the
+`PhysicsSettings` resource: `gravity`, `solver_iterations`, `debug_draw`.
 
-### Interrogazioni
+### Queries
 
-`PhysicsQuery` è una `SystemParam` di sola lettura e si può usare da più
-thread:
+`PhysicsQuery` is a read-only `SystemParam` and can be used from several
+threads:
 
 ```rust
 fn aim(query: PhysicsQuery, player: Single<(Entity, &Transform), With<Player>>) {
     let (me, at) = *player;
     let filter = QueryFilter::excluding([me]);
     if let Some(hit) = query.raycast(at.translation, at.forward(), 50.0, &filter) {
-        info!("colpito {:?} a {} m", hit.entity, hit.distance);
+        info!("hit {:?} at {} m", hit.entity, hit.distance);
     }
     let _ = query.shape_cast(&Collider::Sphere { radius: 0.3 }, at.translation, Quat::IDENTITY, Dir3::NEG_Y, 2.0, &filter);
     let _ = query.overlap(&Collider::Sphere { radius: 3.0 }, at.translation, Quat::IDENTITY, &filter);
 }
 ```
 
-Metodi: `raycast`, `raycast_all`, `shape_cast`, `overlap` e `point`.
-`QueryFilter` ha `layers`, `exclude` ed `exclude_sensors`.
+Methods: `raycast`, `raycast_all`, `shape_cast`, `overlap` and `point`.
+`QueryFilter` has `layers`, `exclude` and `exclude_sensors`.
 
 ### Character controller
 
 ```rust
 commands.spawn((
     CharacterController { max_slope_degrees: 45.0, step_height: 0.3, ..default() },
-    Collider::Capsule { radius: 0.4, height: 1.8 }, // facoltativo: è il default
+    Collider::Capsule { radius: 0.4, height: 1.8 }, // optional: it is the default
     Transform::from_xyz(0.0, 0.9, 0.0),
 ));
 
 fn drive(mut q: Query<(&mut CharacterInput, &CharacterState)>) {
     for (mut input, state) in &mut q {
-        input.velocity = Vec3::new(3.0, 0.0, 0.0); // orizzontale, m/s
+        input.velocity = Vec3::new(3.0, 0.0, 0.0); // horizontal, m/s
         if state.grounded { input.jump_speed = 6.0; }
     }
 }
 ```
 
-È un controller cinematico (move-and-slide). Sale le pendenze fino a
-`max_slope_degrees` e oltre scivola. Sale i gradini fino a `step_height`.
-Resta agganciato al suolo in discesa entro `snap_distance`. Applica gravità
-e salto. Spinge i corpi dinamici con una "massa" `push_mass` (80 kg di
-default). `CharacterState` dice se è a terra, la normale del suolo e la
-velocità effettiva. Sotto c'è il `KinematicCharacterController` di Rapier.
-I personaggi non sono interpolati: con l'interpolazione attiva nell'app
-completa (dopo `App::finish`) il controller perdeva circa il 40% dello
-spostamento (6 m/s diventavano ~3,7). Trovato e misurato dal gameplay
-framework; la causa esatta fra bevy_rapier e l'interpolazione resta da capire.
+It is a kinematic controller (move-and-slide). It climbs slopes up to
+`max_slope_degrees` and slides down steeper ones. It climbs steps up to `step_height`.
+It stays snapped to the ground going downhill within `snap_distance`. It applies gravity
+and jumping. It pushes dynamic bodies with a "mass" `push_mass` (80 kg by
+default). `CharacterState` reports whether it is grounded, the ground normal and the
+effective velocity. Underneath is Rapier's `KinematicCharacterController`.
+Characters are not interpolated: with interpolation on in the
+full app (after `App::finish`) the controller lost about 40% of the
+movement (6 m/s became ~3.7). Found and measured by the gameplay
+framework; the exact cause between bevy_rapier and interpolation is still to be understood.
 
-### Passo fisso e interpolazione
+### Fixed step and interpolation
 
-La fisica gira nel `FixedUpdate` di Bevy, 64 Hz di default. Il passo di Rapier
-segue `Time<Fixed>` anche se il gioco lo cambia. I corpi dinamici e cinematici
-hanno l'interpolazione di `bevy_transform_interpolation` fra gli ultimi due
-passi, quindi il rendering a frequenza libera è fluido. Un `Transform`
-cambiato in `Update` è un teletrasporto: non viene interpolato. Vale anche per
-i personaggi: il controller riparte dalla posizione nuova invece di riportarli
-dov'erano (nuova partita, rinascita, caricamento di un salvataggio).
+Physics runs in Bevy's `FixedUpdate`, 64 Hz by default. Rapier's step
+follows `Time<Fixed>` even if the game changes it. Dynamic and kinematic bodies
+have the `bevy_transform_interpolation` interpolation between the last two
+steps, so rendering at a free frame rate is smooth. A `Transform`
+changed in `Update` is a teleport: it is not interpolated. This holds for
+characters too: the controller restarts from the new position instead of bringing them back to
+where they were (new game, respawn, loading a save).
 
-Attenzione nei test: `App::update` da solo non chiama `App::finish`, e
-l'interpolazione si completa lì. Per riprodurre il gioco vero, chiamare
-`app.finish(); app.cleanup();` prima del primo `update`.
+Watch out in tests: `App::update` alone does not call `App::finish`, and
+interpolation completes there. To reproduce the real game, call
+`app.finish(); app.cleanup();` before the first `update`.
 
-### Scene e hot-restart
+### Scenes and hot-restart
 
-Si salvano solo i nostri componenti. I componenti interni del motore (type path
+Only our components are saved. The engine's internal components (type paths
 in `oxide_physics::ENGINE_TYPE_PREFIXES`: `bevy_rapier3d::`, `rapier3d::`,
-`parry3d::`, `bevy_transform_interpolation::`) restano fuori dalle scene e
-dallo snapshot dell'hot-restart, perché si ricostruiscono dai nostri.
+`parry3d::`, `bevy_transform_interpolation::`) stay out of scenes and
+out of the hot-restart snapshot, because they are rebuilt from ours.
 
 ## Editor
 
-- **Pausa**: l'editor ferma il tempo virtuale (`oxide.simulation.set`), quindi
-  `FixedUpdate` e la fisica non girano. È ferma anche all'avvio nell'editor,
-  finché non si preme Play.
-- **Debug draw**: disegna nel viewport i contorni dei collider (con i gizmo di
-  Bevy). Metodo BRP:
+- **Pause**: the editor stops virtual time (`oxide.simulation.set`), so
+  `FixedUpdate` and physics do not run. Physics is also stopped at startup in the editor,
+  until you press Play.
+- **Debug draw**: draws the collider outlines in the viewport (with Bevy's
+  gizmos). BRP method:
 
-  | metodo | parametri | risposta |
+  | method | parameters | response |
   |---|---|---|
-  | `oxide.physics.debug_draw` | `{"enabled": bool}`, oppure nessun parametro per invertirlo | `{"enabled": bool}`, lo stato attuale |
+  | `oxide.physics.debug_draw` | `{"enabled": bool}`, or no parameter to toggle it | `{"enabled": bool}`, the current state |
 
-  La costante è `oxide_protocol::methods::PHYSICS_DEBUG_DRAW` e i parametri
-  sono in `oxide_protocol::PhysicsDebugDraw`. In un gioco senza fisica il
-  metodo non esiste: BRP risponde "method not found". Il pulsante e il comando
-  di controllo nell'editor li aggiunge la sessione dell'editor. Intanto si
-  chiama così:
+  The constant is `oxide_protocol::methods::PHYSICS_DEBUG_DRAW` and the parameters
+  are in `oxide_protocol::PhysicsDebugDraw`. In a game without physics the
+  method does not exist: BRP answers "method not found". The button and the control
+  command in the editor are added by the editor session. Meanwhile it is
+  called like this:
 
   ```powershell
   oxide editor game.brp '{"method": "oxide.physics.debug_draw", "params": {"enabled": true}}'
   ```
 
-  Passa per il metodo di controllo `game.brp`, la chiamata BRP grezza al
-  gioco.
+  It goes through the `game.brp` control method, the raw BRP call to the
+  game.
 
-  Limite noto: Rapier crea i suoi collider nel primo passo fisso. Un gioco
-  avviato dall'editor parte in pausa, quindi fino al primo Play il debug draw
-  non ha niente da disegnare. Dopo, anche in pausa, mostra lo stato
-  dell'ultimo passo.
-- **Inspector**: tutti i componenti sopra, più `PhysicsSettings` (risorsa) e lo
-  stato del character controller. Si vedono anche i componenti di Rapier: sono
-  dettagli interni, da non modificare.
+  Known limit: Rapier creates its colliders in the first fixed step. A game
+  started from the editor starts paused, so until the first Play the debug draw
+  has nothing to draw. After that, even when paused, it shows the state of the
+  last step.
+- **Inspector**: all the components above, plus `PhysicsSettings` (resource) and the
+  character controller state. Rapier's components are also visible: they are
+  internal details, not to be edited.
 
-## Prova: `games/gameplay_demo`
+## Test: `games/gameplay_demo`
 
-Nel gioco demo il personaggio usa `CharacterController`. Pavimento, muri,
-pilastri, un gradino da 25 cm e una rampa da 15° sono collider statici. Tre
-casse e una palla sono dinamiche: si spingono camminandoci contro e tornano al
-loro posto a ogni nuova partita (`Pushable`). I nemici seguono ancora le loro
-regole semplici. I test del gioco girano con la fisica vera (`MinimalPlugins`
-più `OxidePhysicsPlugin`) e coprono anche il gradino e la spinta di una cassa.
+In the demo game the character uses `CharacterController`. Floor, walls,
+pillars, a 25 cm step and a 15° ramp are static colliders. Three
+crates and a ball are dynamic: they are pushed by walking into them and return to
+their place on every new game (`Pushable`). Enemies still follow their simple
+rules. The game's tests run with the real physics (`MinimalPlugins`
+plus `OxidePhysicsPlugin`) and also cover the step and pushing a crate.
 
-Verifica nell'editor (porta di controllo propria, `oxide editor launch --game
+Check in the editor (own control port, `oxide editor launch --game
 target/debug/gameplay_demo.exe`):
 
-- `entity.components` su "Crate 1" mostra i nostri `RigidBody`, `Collider`,
-  `Mass` e `PhysicsMaterial` accanto ai componenti tradotti di Rapier. In
-  pausa `ReadMassProperties` resta a zero: nessun passo di fisica.
-- `oxide.physics.debug_draw` risponde `{"enabled": true}`. Dopo Play i
-  contorni dei collider compaiono nel viewport (`editor.screenshot
+- `entity.components` on "Crate 1" shows our `RigidBody`, `Collider`,
+  `Mass` and `PhysicsMaterial` next to the translated Rapier components. When
+  paused `ReadMassProperties` stays at zero: no physics step.
+- `oxide.physics.debug_draw` answers `{"enabled": true}`. After Play the collider
+  outlines appear in the viewport (`editor.screenshot
   window=viewport`).
-- Con `ScriptedInput` il personaggio cammina verso la cassa e la spinge da
-  (2, 2) a (2,9, 3,0), restando a terra (y = 0,51, cioè l'offset di 1 cm).
+- With `ScriptedInput` the character walks toward the crate and pushes it from
+  (2, 2) to (2.9, 3.0), staying on the ground (y = 0.51, that is the 1 cm offset).

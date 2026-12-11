@@ -1,158 +1,159 @@
 # Profiler
 
-Oxide misura il gioco a tre livelli:
+Oxide measures the game at three levels:
 
-1. il **pannello Profiler** dell'editor, sempre acceso quando il gioco gira
-   nell'editor;
-2. l'**overlay delle statistiche** nel viewport (come `stat unit` e
-   `stat gpu` di Unreal);
-3. **Tracy**, per vedere ogni sistema e ogni fase del frame su una linea del
-   tempo.
+1. the editor's **Profiler panel**, always on while the game runs in the
+   editor;
+2. the **statistics overlay** in the viewport (like Unreal's `stat unit` and
+   `stat gpu`);
+3. **Tracy**, to see every system and every frame phase on a timeline.
 
-I primi due non chiedono nulla al gioco: li fanno `oxide_runtime::profiler`
-(CPU, storia, cattura, overlay) e `oxide_render::profiler` (GPU, fasi del
-render, VRAM). Tracy richiede di ricompilare il gioco.
+The first two ask nothing of the game: they are provided by
+`oxide_runtime::profiler` (CPU, history, capture, overlay) and
+`oxide_render::profiler` (GPU, render phases, VRAM). Tracy requires
+recompiling the game.
 
-## Pannello Profiler
+## Profiler panel
 
-Si apre dal menu Window, dalla voce *Open Profiler* del menu **Stats** nella
-toolbar del viewport o con `oxide editor panel.show panel=profiler`. Nel
-layout predefinito è una scheda accanto al Content Browser.
+Open it from the Window menu, from the *Open Profiler* entry of the **Stats**
+menu in the viewport toolbar, or with `oxide editor panel.show panel=profiler`.
+In the default layout it is a tab next to the Content Browser.
 
-Il pannello legge il gioco quattro volte al secondo, e solo mentre è visibile.
+The panel reads the game four times a second, and only while it is visible.
 
-- **FPS e frame**: media sull'ultimo mezzo secondo (30 frame). Il grafico
-  mostra gli ultimi frame:
-  - una barra per frame, verde fino a 16,7 ms, gialla fino a 33,3, rossa oltre;
-  - segno azzurro: CPU del gioco;
-  - segno arancio: GPU.
-- **CPU · game thread**: il tempo di ogni schedule del mondo principale
+- **FPS and frame**: average over the last half second (30 frames). The graph
+  shows the last frames:
+  - one bar per frame, green up to 16.7 ms, yellow up to 33.3, red beyond;
+  - light blue mark: game CPU;
+  - orange mark: GPU.
+- **CPU · game thread**: the time of each schedule of the main world
   (`First`, `PreUpdate`, `StateTransition`, `RunFixedMainLoop`, `Update`,
-  `SpawnScene`, `PostUpdate`, `Last`), con media e massimo. Il frame meno la
-  somma delle schedule è l'attesa (vsync, presentazione, extract del render).
-- **CPU · render world**: le fasi del mondo di render, che gira in parallelo
-  al gioco su un altro thread:
-  - comandi di extract e viste;
+  `SpawnScene`, `PostUpdate`, `Last`), with average and maximum. The frame
+  minus the sum of the schedules is the wait (vsync, presentation, render
+  extract).
+- **CPU · render world**: the phases of the render world, which runs in
+  parallel with the game on another thread:
+  - extract commands and views;
   - queue;
   - prepare;
-  - render graph (registrazione e invio dei comandi);
+  - render graph (recording and submitting commands);
   - cleanup.
-- **GPU · passes**: ogni passata con il suo tempo sulla GPU (timestamp query)
-  e quello per registrarla sulla CPU, dalla più costosa.
-  - Le passate di Bevy (ombre, opache, deferred, trasparenti,
-    post-processing) sono già misurate.
-  - Facet aggiunge `facet` (culling, raster, resolve, HZB) e `facet_shadows`.
-  - Patina aggiunge `patina_radiance_cache`, `patina_final_gather`,
-    `patina_reflections` e `patina_translucency_volume`.
-  - VFX aggiunge `vfx_simulate`, `vfx_sort` (solo emitter Alpha) e `vfx_draw`.
-  - Senza timestamp query sulla GPU resta solo il tempo di CPU.
+- **GPU · passes**: each pass with its time on the GPU (timestamp query)
+  and the time to record it on the CPU, most expensive first.
+  - Bevy's passes (shadows, opaque, deferred, transparent,
+    post-processing) are already measured.
+  - Facet adds `facet` (culling, raster, resolve, HZB) and `facet_shadows`.
+  - Patina adds `patina_radiance_cache`, `patina_final_gather`,
+    `patina_reflections` and `patina_translucency_volume`.
+  - VFX adds `vfx_simulate`, `vfx_sort` (Alpha emitters only) and `vfx_draw`.
+  - Without timestamp queries on the GPU, only the CPU time remains.
 - **Memory**:
-  - RAM del processo (working set e privata);
-  - VRAM allocata e riservata secondo l'allocatore di wgpu, divisa per gruppo
-    in base all'etichetta delle allocazioni (Facet, Patina, VFX, mesh, ombre,
-    texture e target, buffer);
-  - texture caricate e la loro stima in byte.
+  - process RAM (working set and private);
+  - VRAM allocated and reserved according to the wgpu allocator, split by group
+    based on the allocation label (Facet, Patina, VFX, meshes, shadows,
+    textures and targets, buffers);
+  - loaded textures and their size estimate in bytes.
 
-  Se il backend non riporta le allocazioni, la VRAM è "non disponibile".
+  If the backend does not report allocations, VRAM is "not available".
 - **Counts**:
-  - entità;
-  - mesh;
-  - mesh Facet e cluster disegnati da Facet nell'ultimo frame letto;
-  - luci (e quante con ombre);
-  - effetti di particelle;
-  - camere del gioco.
+  - entities;
+  - meshes;
+  - Facet meshes and clusters drawn by Facet in the last frame read;
+  - lights (and how many with shadows);
+  - particle effects;
+  - game cameras.
 
-Comandi in alto:
+Commands at the top:
 
-- **Pause / Resume** ferma l'aggiornamento: grafico e tabelle restano fermi per
-  leggerli con calma.
-- **Capture N frames** (120, 300 o 1000) registra i prossimi N frame, ognuno con
-  tutti i tempi per schedule, fase e passata. Alla fine il pannello scrive
-  media e frame peggiore.
-- **Export CSV** scrive la cattura in `Saved/Profiling/capture-<data>.csv` del
-  progetto: una riga per frame, una colonna per tempo in millisecondi
-  (`frame_ms`, `game_cpu_ms`, `render_cpu_ms`, `gpu_ms`, poi `cpu:<schedule>` e
-  `gpu:<passata>`). Il percorso finisce nell'Output Log.
-- **Viewport stats Off / Unit / GPU**: l'overlay nel viewport.
+- **Pause / Resume** stops the updates: graph and tables stay still so you can
+  read them at leisure.
+- **Capture N frames** (120, 300 or 1000) records the next N frames, each with
+  all the times per schedule, phase and pass. At the end the panel writes the
+  average and the worst frame.
+- **Export CSV** writes the capture to `Saved/Profiling/capture-<date>.csv` of
+  the project: one row per frame, one column per time in milliseconds
+  (`frame_ms`, `game_cpu_ms`, `render_cpu_ms`, `gpu_ms`, then `cpu:<schedule>` and
+  `gpu:<pass>`). The path ends up in the Output Log.
+- **Viewport stats Off / Unit / GPU**: the overlay in the viewport.
 
-Se il gioco è lento a rispondere, il pannello tiene l'ultimo stato e mostra
-"Waiting for the game…". Un gioco compilato prima del profiler lo dice: basta
-ricompilarlo (Restart).
+If the game is slow to respond, the panel keeps the last state and shows
+"Waiting for the game…". A game compiled before the profiler says so: just
+recompile it (Restart).
 
-## Overlay nel viewport
+## Overlay in the viewport
 
-Il menu **Stats** nella toolbar del viewport, i bottoni del pannello o
+The **Stats** menu in the viewport toolbar, the panel buttons, or
 `oxide editor profiler.overlay mode=unit|gpu|off`.
 
-- **Unit**: frame (con FPS), CPU del gioco, CPU del render, GPU.
-- **GPU**: le 14 passate più costose.
+- **Unit**: frame (with FPS), game CPU, render CPU, GPU.
+- **GPU**: the 14 most expensive passes.
 
-L'overlay è un nodo di `bevy_ui` in alto a destra, aggiornato quattro volte al
-secondo. Non entra nella scena salvata e non compare nell'Outliner.
+The overlay is a `bevy_ui` node at the top right, updated four times a
+second. It does not enter the saved scene and does not appear in the Outliner.
 
-Fuori dall'editor: `--oxide-stat unit` (o `gpu`) all'avvio del gioco.
+Outside the editor: `--oxide-stat unit` (or `gpu`) when starting the game.
 
-## Fuori dall'editor
+## Outside the editor
 
-Il profiler si accende da solo quando il gioco gira nell'editor. Un gioco
-lanciato da solo lo accende con:
+The profiler turns itself on when the game runs in the editor. A game
+launched on its own turns it on with:
 
-- `--oxide-profiler`: tempi, storia e cattura via BRP, senza overlay;
-- `--oxide-stat unit|gpu`: anche l'overlay;
-- `--oxide-timing`: anche i diagnostici nel log, una volta al secondo (era
-  l'opzione di Patina, ora vale per tutte le passate).
+- `--oxide-profiler`: times, history and capture via BRP, without the overlay;
+- `--oxide-stat unit|gpu`: also the overlay;
+- `--oxide-timing`: also the diagnostics in the log, once a second (it was
+  Patina's option, now it applies to all passes).
 
 ## Control API
 
-| Metodo | Parametri | Cosa fa |
+| Method | Parameters | What it does |
 |---|---|---|
-| `profiler.snapshot` | | Tempi, memoria e conteggi (`ProfilerSnapshot`) |
-| `profiler.history` | `since`? | I frame dopo `since` (fino a 1200) |
-| `profiler.capture` | `frames`, `path`? | Cattura N frame, aspetta, scrive il CSV (senza `path` in `Saved/Profiling`) e risponde con medie e colonne |
+| `profiler.snapshot` | | Times, memory and counts (`ProfilerSnapshot`) |
+| `profiler.history` | `since`? | The frames after `since` (up to 1200) |
+| `profiler.capture` | `frames`, `path`? | Captures N frames, waits, writes the CSV (without `path`, in `Saved/Profiling`) and replies with averages and columns |
 | `profiler.overlay` | `mode` | `off`, `unit`, `gpu` |
-| `game.tracy` | `enabled`? | Tracy acceso o spento (ricompila e riavvia il gioco) |
+| `game.tracy` | `enabled`? | Tracy on or off (rebuilds and restarts the game) |
 
 ```powershell
 oxide editor profiler.capture frames=300 --port 17801
 ```
 
-Lato gioco gli stessi dati passano per BRP (`oxide.profiler.snapshot`,
-`.history`, `.capture`, `.capture_result`, `.overlay`): i tipi stanno in
+On the game side the same data goes through BRP (`oxide.profiler.snapshot`,
+`.history`, `.capture`, `.capture_result`, `.overlay`): the types live in
 `oxide_protocol::profiler`.
 
 ## Tracy
 
-[Tracy](https://github.com/wolfpld/tracy) mostra ogni sistema di Bevy, ogni
-fase del render e i tempi dei frame su una linea del tempo, con le
-statistiche per zona.
+[Tracy](https://github.com/wolfpld/tracy) shows every Bevy system, every
+render phase and the frame times on a timeline, with per-zone
+statistics.
 
-1. Accendilo:
+1. Turn it on:
    - in **Editor Preferences › Game › Enable Tracy**;
-   - oppure con `oxide editor game.tracy enabled=true`.
+   - or with `oxide editor game.tracy enabled=true`.
 
-   L'editor ricompila il gioco con la feature `oxide_runtime/tracy` (cioè
-   `bevy/trace_tracy`) e lo riavvia; l'Output Log dice quando Tracy è attivo. La prima volta ricompila tutto Bevy con il
-   tracing, come una configurazione nuova: circa 10 minuti e 25 GB nella
-   build-dir.
-2. Scarica il **profiler Tracy** per Windows dalle release di GitHub. La
-   versione deve essere quella del client che Bevy usa: si legge in
-   `tracy/common/TracyVersion.hpp` nel crate `tracy-client-sys` indicato da
-   `Cargo.lock`. Il protocollo
-   cambia fra versioni minori: con la versione sbagliata Tracy rifiuta la
-   connessione.
-3. Avvia `tracy-profiler.exe` e premi **Connect** su `127.0.0.1`. Il gioco
-   trasmette dall'avvio. Il primo client che si collega riceve anche i
-   dati dei secondi precedenti.
+   The editor rebuilds the game with the `oxide_runtime/tracy` feature (that is,
+   `bevy/trace_tracy`) and restarts it; the Output Log says when Tracy is active. The first time it recompiles all of Bevy with
+   tracing, like a new configuration: about 10 minutes and 25 GB in the
+   build dir.
+2. Download the **Tracy profiler** for Windows from the GitHub releases. The
+   version must be the one of the client that Bevy uses: you can read it in
+   `tracy/common/TracyVersion.hpp` in the `tracy-client-sys` crate named by
+   `Cargo.lock`. The protocol
+   changes between minor versions: with the wrong version Tracy refuses the
+   connection.
+3. Start `tracy-profiler.exe` and press **Connect** on `127.0.0.1`. The game
+   streams from startup. The first client that connects also receives the
+   data of the previous seconds.
 
-Un gioco fuori dall'editor si compila con Tracy così:
+A game outside the editor is built with Tracy like this:
 
 ```powershell
 cargo run -p gameplay_demo --profile development --features oxide_runtime/tracy
 ```
 
-Note:
+Notes:
 
-- Tracy aggiunge una zona per ogni sistema: il frame costa un po' di più.
-  Per le misure assolute usa il pannello senza Tracy.
-- Con Tracy il client tiene i dati in memoria finché nessuno si collega.
-- `trace_tracy_memory` (allocazioni) non è attiva: rallenta molto.
+- Tracy adds a zone for every system: the frame costs a little more.
+  For absolute measurements use the panel without Tracy.
+- With Tracy the client keeps the data in memory until someone connects.
+- `trace_tracy_memory` (allocations) is not enabled: it slows things down a lot.

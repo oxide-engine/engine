@@ -1,104 +1,104 @@
 # Audio
 
-L'audio di Oxide sta nel crate `oxide_audio`, esportato da `oxide_runtime` come
-`oxide_runtime::audio` dietro la feature `audio` (attiva di default, come
-`physics` e `gameplay`). Sotto c'è [kira](https://docs.rs/kira) 0.12, usato
-direttamente.
+Oxide's audio lives in the `oxide_audio` crate, exported by `oxide_runtime` as
+`oxide_runtime::audio` behind the `audio` feature (on by default, like
+`physics` and `gameplay`). Underneath is [kira](https://docs.rs/kira) 0.12, used
+directly.
 
-## La scelta del backend
+## The choice of backend
 
-Candidati, tutti compatibili con Bevy 0.20:
+Candidates, all compatible with Bevy 0.20:
 
-| | Audio di Bevy 0.20 (rodio 0.22) | bevy_kira_audio 0.27 (kira 0.12) | kira 0.12 diretto |
+| | Bevy 0.20 audio (rodio 0.22) | bevy_kira_audio 0.27 (kira 0.12) | kira 0.12 direct |
 |---|---|---|---|
-| Spaziale | listener con due "orecchie" (`SpatialListener`), volume per distanza con la formula fissa di rodio, scala globale | calcolato in un sistema ECS: volume e panning di ogni istanza da una curva di smorzamento | tracce spaziali nel thread audio: distanza minima e massima, curva di attenuazione, panning per orecchio, posizioni interpolate dentro al blocco audio |
-| Mixer, bus | no: solo `GlobalVolume` e volume per sink | canali: risorse tipizzate (un tipo Rust per canale), quindi decisi a compile time | sotto-tracce annidabili, create e distrutte a runtime, con volume, pausa e invii |
-| Effetti | no | sì, sui canali | filtro (passa-basso/alto/banda), riverbero, delay, compressore, EQ, distorsione; effetti propri col trait `Effect` |
-| Doppler | no | no | no, ma la velocità di riproduzione si cambia con un tween: lo si calcola noi |
-| Streaming | no (si decodifica tutto) | sì | sì, decodifica in un thread di kira |
-| Dove gira il lavoro | thread di rodio; posizioni aggiornate dall'ECS | thread di kira; volume/panning spaziale dall'ECS ogni frame | thread di kira; dall'ECS solo posizioni |
+| Spatial | listener with two "ears" (`SpatialListener`), volume by distance with rodio's fixed formula, global scale | computed in an ECS system: volume and panning of each instance from an attenuation curve | spatial tracks in the audio thread: minimum and maximum distance, attenuation curve, panning per ear, positions interpolated inside the audio block |
+| Mixer, buses | no: only `GlobalVolume` and volume per sink | channels: typed resources (one Rust type per channel), so decided at compile time | nestable sub-tracks, created and destroyed at runtime, with volume, pause and sends |
+| Effects | no | yes, on channels | filter (low-pass/high-pass/band), reverb, delay, compressor, EQ, distortion; custom effects with the `Effect` trait |
+| Doppler | no | no | no, but the playback speed is changed with a tween: we compute it ourselves |
+| Streaming | no (everything is decoded) | yes | yes, decoded in a kira thread |
+| Where the work runs | rodio thread; positions updated from the ECS | kira thread; spatial volume/panning from the ECS every frame | kira thread; only positions from the ECS |
 
-Scelto **kira diretto**:
+**Direct kira** was chosen:
 
-- È l'unico che ha mixer a bus *definiti a runtime* ed effetti. I bus del
-  progetto stanno in un file che l'editor modifica: con i canali tipizzati di
-  bevy_kira_audio un bus nuovo richiederebbe un tipo Rust nuovo e una
-  ricompilazione.
-- La spazializzazione di kira lavora per campione nel thread audio, con la
-  posizione interpolata dentro il blocco. Quella di bevy_kira_audio aggiorna
-  volume e panning una volta per frame dall'ECS: costa lavoro al frame e, a
-  frame rate bassi, si sente a scalini.
-- I componenti devono essere nostri comunque (`Reflect`, salvati nelle scene,
-  modificabili dall'inspector, leggibili via BRP). bevy_kira_audio sarebbe uno
-  strato in mezzo da tradurre, con la sua API da seguire a ogni versione;
-  kira non dipende da Bevy, quindi un aggiornamento di Bevy non lo tocca.
-- L'audio di Bevy non ha bus né effetti: per Master/Music/SFX con
-  riverbero e filtri andrebbe riscritto quasi tutto.
+- It is the only one with a mixer of buses *defined at runtime* and effects. The
+  project's buses live in a file that the editor modifies: with bevy_kira_audio's
+  typed channels a new bus would need a new Rust type and a
+  recompile.
+- Kira's spatialization works per sample in the audio thread, with the
+  position interpolated inside the block. bevy_kira_audio's updates
+  volume and panning once per frame from the ECS: it costs work per frame and, at
+  low frame rates, you hear it in steps.
+- The components must be ours anyway (`Reflect`, saved in scenes,
+  editable from the inspector, readable via BRP). bevy_kira_audio would be a
+  layer in between to translate, with its API to follow at every version;
+  kira does not depend on Bevy, so a Bevy update does not touch it.
+- Bevy's audio has no buses or effects: for Master/Music/SFX with
+  reverb and filters almost everything would have to be rewritten.
 
-Con la feature `audio`, `OxidePlugins` disabilita l'`AudioPlugin` di Bevy:
-due uscite aperte sulla scheda audio e due loader per gli stessi file non
-servono.
+With the `audio` feature, `OxidePlugins` disables Bevy's `AudioPlugin`:
+two open outputs on the sound card and two loaders for the same files are not
+needed.
 
-## Cosa c'è
+## What is there
 
-- **[`AudioEmitter`]** (componente, salvato nella scena, modificabile
-  nell'inspector): clip del Content, bus, volume (dB), pitch, loop, autoplay,
-  spaziale sì/no, distanza minima e massima, curva (`Linear`, `Gentle`,
-  `Steep`, `Constant`), panning, doppler. Lo stato di riproduzione è in
-  `EmitterPlayback` (aggiunto da solo): `play()`, `stop()`, `playing`,
+- **[`AudioEmitter`]** (component, saved in the scene, editable
+  in the inspector): clip from the Content, bus, volume (dB), pitch, loop, autoplay,
+  spatial yes/no, minimum and maximum distance, curve (`Linear`, `Gentle`,
+  `Steep`, `Constant`), panning, doppler. The playback state is in
+  `EmitterPlayback` (added on its own): `play()`, `stop()`, `playing`,
   `distance`, `doppler`, `error`.
-- **`AudioListener`**: chi ascolta. Senza, la camera 3D attiva del gioco con
-  l'ordine più alto. Nell'editor, fuori dal Play, la camera dell'editor.
-- **`PlaySound`** (messaggio): un colpo singolo senza entità (passi, spari),
-  spaziale se ha una posizione. La voce sparisce quando finisce.
-- **`AudioMixer`** (risorsa): la configurazione dei bus. `edit`,
-  `set_volume`, `set_muted`; `dirty` se ci sono modifiche non salvate.
+- **`AudioListener`**: whoever listens. Without one, the game's active 3D camera with
+  the highest order. In the editor, outside Play, the editor's camera.
+- **`PlaySound`** (message): a single shot with no entity (footsteps, gunshots),
+  spatial if it has a position. The voice goes away when it ends.
+- **`AudioMixer`** (resource): the bus configuration. `edit`,
+  `set_volume`, `set_muted`; `dirty` if there are unsaved changes.
 - **`AudioClip`** (asset): `.ogg`, `.wav`, `.flac`, `.mp3`.
 
-### Audio spaziale
+### Spatial audio
 
-Ogni emitter spaziale suona su una traccia spaziale di kira figlia del suo
-bus. Kira, nel thread audio:
+Every spatial emitter plays on a kira spatial track that is a child of its
+bus. Kira, in the audio thread:
 
-- attenua il volume fra `min_distance` e `max_distance`, in decibel, con la
-  curva scelta;
-- distribuisce il segnale fra le orecchie secondo la direzione (`panning`:
-  0 mono, 1 tutto da un lato).
+- attenuates the volume between `min_distance` and `max_distance`, in decibels, with the
+  chosen curve;
+- distributes the signal between the ears according to direction (`panning`:
+  0 mono, 1 all on one side).
 
-Il listener segue posizione e rotazione della camera (davanti è -Z, come in
-Bevy). Ogni frame si aggiornano, in parallelo:
+The listener follows the camera's position and rotation (forward is -Z, as in
+Bevy). Every frame, in parallel, these are updated:
 
-- le posizioni (con un tween lungo quanto il frame, niente scalini);
-- il doppler: rapporto di velocità `(c + v_listener) / (c - v_sorgente)`
-  lungo la congiungente, con `c` = 343 m/s, limitato fra 0,5 e 2;
-- volume e pitch se cambiati.
+- the positions (with a tween as long as the frame, no steps);
+- the doppler: speed ratio `(c + v_listener) / (c - v_source)`
+  along the line joining them, with `c` = 343 m/s, clamped between 0.5 and 2;
+- volume and pitch if changed.
 
-### Bus e mixer
+### Buses and mixer
 
-Bus predefiniti: `Master` (radice), `Music`, `SFX`, `UI`, `Voice`. Il
-progetto può aggiungerne altri (per esempio `Footsteps` sotto `SFX`).
+Predefined buses: `Master` (root), `Music`, `SFX`, `UI`, `Voice`. The
+project can add more (for example `Footsteps` under `SFX`).
 
-Ogni bus ha:
+Each bus has:
 
 - volume in dB;
 - mute;
-- solo: se almeno un bus è in solo, suonano solo quelli in solo, i loro figli
-  e gli antenati che li portano a Master;
-- `pause_with_game`: le voci si fermano quando il tempo virtuale è in pausa.
-  Di default è attivo su `SFX` e `Voice`, spento su `Music`, `UI` e `Master`;
-- fino a 8 effetti in catena: `low_pass`, `high_pass`, `reverb`.
+- solo: if at least one bus is soloed, only the soloed ones play, their children
+  and the ancestors that lead them to Master;
+- `pause_with_game`: voices stop when virtual time is paused.
+  By default it is on for `SFX` and `Voice`, off for `Music`, `UI` and `Master`;
+- up to 8 effects in a chain: `low_pass`, `high_pass`, `reverb`.
 
-Ogni bus è una sotto-traccia di kira. In coda agli effetti ci sono il fader
-(volume e mute) e il misuratore, quindi il VU è *dopo* il fader. Il
-misuratore è un effetto nostro: scrive picco e valore efficace per canale in
-atomici, con un rilascio di circa 300 ms, e il gioco li legge senza lock.
+Each bus is a kira sub-track. At the end of the effects come the fader
+(volume and mute) and the meter, so the VU is *after* the fader. The
+meter is an effect of ours: it writes peak and RMS value per channel into
+atomics, with a release of about 300 ms, and the game reads them without locks.
 
-Volume, mute, solo e parametri degli effetti cambiano al volo, con tween di
-50 ms. Se cambia la forma del mixer (bus aggiunti o tolti, genitori, tipo o
-numero di effetti), le tracce si ricostruiscono e gli emitter che suonavano
-ripartono da soli.
+Volume, mute, solo and effect parameters change on the fly, with a 50 ms
+tween. If the shape of the mixer changes (buses added or removed, parents, type or
+number of effects), the tracks are rebuilt and the emitters that were playing
+restart on their own.
 
-Il mixer si salva in `Content/audio/main.oxmixer` (RON, `AssetKind::AudioMixer`):
+The mixer is saved in `Content/audio/main.oxmixer` (RON, `AssetKind::AudioMixer`):
 
 ```ron
 MixerConfig(
@@ -110,20 +110,20 @@ MixerConfig(
 )
 ```
 
-All'avvio il gioco lo carica come asset, se il progetto ce l'ha; altrimenti
-usa i bus predefiniti. Quando l'editor lo reimporta, il gioco lo ricarica a
-caldo. `oxide.audio.save_mixer` lo scrive dal gioco nel Content, come il bake
-delle reflection probe.
+At startup the game loads it as an asset, if the project has one; otherwise it
+uses the predefined buses. When the editor reimports it, the game reloads it
+live. `oxide.audio.save_mixer` writes it from the game into the Content, like the bake
+of reflection probes.
 
-### Clip e import
+### Clips and import
 
-`AssetKind::Audio` (`.ogg`, `.wav`, `.flac`, `.mp3`): l'import copia il file
-così com'è. Il loader gira nei thread degli asset di Bevy:
+`AssetKind::Audio` (`.ogg`, `.wav`, `.flac`, `.mp3`): the import copies the file
+as it is. The loader runs in Bevy's asset threads:
 
-- le clip fino a 1 MiB (compresse) si decodificano subito, una volta sola:
-  suonarle costa solo copiare un `Arc`;
-- quelle più grandi (musica) restano compresse in memoria e si decodificano in
-  streaming nel thread di kira mentre suonano.
+- clips up to 1 MiB (compressed) are decoded immediately, only once:
+  playing them costs only copying an `Arc`;
+- larger ones (music) stay compressed in memory and are decoded by
+  streaming in the kira thread while they play.
 
 Every track is also analysed at import (crate `oxide_beat`, about a second
 per track): tempo, beat grid, downbeats, energy and sections go into
@@ -132,51 +132,51 @@ See `docs/live.md`, "Track analysis".
 
 ### Multithreading
 
-| lavoro | dove |
+| work | where |
 |---|---|
-| missaggio, effetti, spazializzazione, VU | thread audio di kira (WASAPI tramite cpal) |
-| decodifica delle clip brevi | thread degli asset di Bevy |
-| decodifica in streaming | thread di decodifica di kira |
-| posizioni, doppler, volume, pitch degli emitter | `par_iter_mut` sul pool di calcolo |
-| avvio e arresto delle voci | sistema seriale, solo quando qualcosa cambia |
+| mixing, effects, spatialization, VU | kira's audio thread (WASAPI through cpal) |
+| decoding of short clips | Bevy's asset threads |
+| streaming decode | kira's decoding thread |
+| positions, doppler, volume, pitch of emitters | `par_iter_mut` on the compute pool |
+| starting and stopping voices | serial system, only when something changes |
 
-Dal frame del gioco all'audio passano solo comandi su code senza lock.
+From the game frame to the audio only commands pass, on lock-free queues.
 
-### Senza scheda audio
+### Without a sound card
 
-Se non c'è un dispositivo di uscita (server, macchine virtuali, CI), o con
-`OXIDE_AUDIO=silent`, si usa il backend finto di kira, fatto avanzare a ogni
-frame col tempo reale. Mixer, VU, fine delle voci e stato via BRP funzionano
-uguale, solo che non si sente niente. I test girano così.
+If there is no output device (servers, virtual machines, CI), or with
+`OXIDE_AUDIO=silent`, kira's fake backend is used, advanced on every
+frame with real time. Mixer, VU, end of voices and state via BRP work
+the same, you just hear nothing. The tests run this way.
 
-### Nell'editor
+### In the editor
 
-- Fuori dal Play gli emitter con autoplay non partono, come in Unreal. Le
-  anteprime e i Play espliciti suonano.
-- La pausa dei bus (`pause_with_game`) vale solo durante il Play.
-- Gli emitter spaziali selezionati mostrano due sfere: il raggio del volume
-  pieno e quello del silenzio.
+- Outside Play, emitters with autoplay do not start, as in Unreal. Previews
+  and explicit Plays do play.
+- Bus pausing (`pause_with_game`) applies only during Play.
+- Selected spatial emitters show two spheres: the radius of full volume
+  and that of silence.
 
-## Uso
+## Usage
 
 ```rust
 use oxide_runtime::audio::prelude::*;
 
-// Musica
+// Music
 commands.spawn(AudioEmitter::music("audio/music.ogg"));
 
-// Un suono nel mondo
+// A sound in the world
 commands.spawn((
     Transform::from_xyz(3.0, 0.0, -2.0),
     AudioEmitter { looping: true, max_distance: 15.0, ..AudioEmitter::new("audio/fire.ogg") },
 ));
 
-// Un colpo singolo
+// A single shot
 fn shoot(mut sounds: MessageWriter<PlaySound>, server: Res<AssetServer>) {
     sounds.write(PlaySound::new(server.load("audio/shot.wav"), "SFX").at(Vec3::new(1.0, 0.0, 0.0)));
 }
 
-// Opzioni del gioco
+// Game options
 fn options(mut mixer: ResMut<AudioMixer>) {
     mixer.set_volume("Music", -12.0);
 }
@@ -184,33 +184,33 @@ fn options(mut mixer: ResMut<AudioMixer>) {
 
 ## Editor
 
-- **Audio Mixer** (pannello, scheda accanto al Content Browser): un canale per
-  bus con fader (-60…+12 dB), VU stereo (barra = RMS, tacca = picco, verde,
-  giallo sopra -12 dB, rosso sopra -3 dB), M (mute), S (solo), ⏸ (pausa col
-  gioco), voci attive. Un click sceglie il bus: sotto compaiono i suoi effetti
-  (aggiungi, togli, slider dei parametri). Ancora sotto, gli emitter della
-  scena con ▶/■, clip, bus, distanza dal listener e rapporto del doppler.
-  "+ Bus" aggiunge un bus sotto quello scelto, "Save Mixer" scrive il file
-  (il pallino indica modifiche non salvate), "Stop Previews" ferma le
-  anteprime. Lo stato si rilegge dieci volte al secondo.
-- **Content Browser**: filtro "Audio"; i suoni hanno un pulsante ▶/■ sul
-  riquadro e si ascoltano anche col doppio click. L'anteprima la suona
-  l'editor stesso con kira, leggendo il file sorgente: non serve il gioco. Un
-  suono trascinato nel viewport diventa un Audio Emitter con quella clip; il
-  doppio click su un `.oxmixer` apre l'Audio Mixer.
-- **Add › Audio Emitter** (menu, palette, `entity.create` con
-  `audio_emitter`): un emitter spaziale senza clip, da scegliere
-  nell'inspector.
-- **Gizmo**: gli emitter spaziali selezionati mostrano il raggio del volume
-  pieno e quello del silenzio.
+- **Audio Mixer** (panel, tab next to the Content Browser): one channel per
+  bus with a fader (-60…+12 dB), stereo VU (bar = RMS, tick = peak, green,
+  yellow above -12 dB, red above -3 dB), M (mute), S (solo), ⏸ (pause with the
+  game), active voices. A click picks the bus: its effects appear below
+  (add, remove, parameter sliders). Further below, the scene's emitters
+  with ▶/■, clip, bus, distance from the listener and doppler ratio.
+  "+ Bus" adds a bus under the selected one, "Save Mixer" writes the file
+  (the dot shows unsaved changes), "Stop Previews" stops the
+  previews. The state is re-read ten times a second.
+- **Content Browser**: "Audio" filter; sounds have a ▶/■ button on the
+  tile and can also be heard with a double click. The preview is played by
+  the editor itself with kira, reading the source file: the game is not needed. A
+  sound dragged into the viewport becomes an Audio Emitter with that clip; a
+  double click on an `.oxmixer` opens the Audio Mixer.
+- **Add › Audio Emitter** (menu, palette, `entity.create` with
+  `audio_emitter`): a spatial emitter without a clip, to be picked
+  in the inspector.
+- **Gizmo**: selected spatial emitters show the radius of full volume
+  and that of silence.
 
-### Control API (versione 7)
+### Control API (version 7)
 
 `audio.state`, `audio.set_bus`, `audio.add_bus`, `audio.remove_bus`,
-`audio.set_effects`, `audio.save_mixer`, `audio.emitter` e `audio.play`
-passano al gioco i metodi BRP qui sotto. `audio.stop` ferma le clip suonate
-dal gioco e l'anteprima dell'editor. `audio.preview { "path" }` suona un suono
-del Content nell'editor; con `{ "stop": true }` lo ferma.
+`audio.set_effects`, `audio.save_mixer`, `audio.emitter` and `audio.play`
+pass the BRP methods below on to the game. `audio.stop` stops the clips played
+by the game and the editor's preview. `audio.preview { "path" }` plays a sound
+from the Content in the editor; with `{ "stop": true }` it stops it.
 
 ```powershell
 oxide editor audio.state --port 17803
@@ -220,15 +220,15 @@ oxide editor audio.preview path=audio/step.wav --port 17803
 
 ## BRP (`oxide.audio.*`)
 
-Nomi e parametri sono in `oxide_protocol::audio`.
+Names and parameters are in `oxide_protocol::audio`.
 
-| metodo | parametri | risposta |
+| method | parameters | response |
 |---|---|---|
-| `oxide.audio.state` | — | `AudioState`: backend, frequenza, listener, bus con picco/RMS in dBFS e voci, emitter (posizione, distanza, doppler, errore), voci totali, pausa |
-| `oxide.audio.set_bus` | `{ bus, volume_db?, muted?, solo?, pause_with_game?, parent? }` | il bus |
-| `oxide.audio.add_bus` | `{ name, parent? }` | il bus |
-| `oxide.audio.remove_bus` | `{ bus }` | `{ removed: [...] }` (solo bus custom, con i figli) |
-| `oxide.audio.set_effects` | `{ bus, effects: [BusEffect] }` | il bus |
+| `oxide.audio.state` | — | `AudioState`: backend, sample rate, listener, buses with peak/RMS in dBFS and voices, emitters (position, distance, doppler, error), total voices, pause |
+| `oxide.audio.set_bus` | `{ bus, volume_db?, muted?, solo?, pause_with_game?, parent? }` | the bus |
+| `oxide.audio.add_bus` | `{ name, parent? }` | the bus |
+| `oxide.audio.remove_bus` | `{ bus }` | `{ removed: [...] }` (custom buses only, with their children) |
+| `oxide.audio.set_effects` | `{ bus, effects: [BusEffect] }` | the bus |
 | `oxide.audio.save_mixer` | `{ path? }` | `{ path, file }` |
 | `oxide.audio.emitter` | `{ entity, action: "play" \| "stop" }` | — |
 | `oxide.audio.play` | `{ clip, bus?, position?, volume_db?, looping? }` | `{ voice }` |

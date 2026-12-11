@@ -1,9 +1,9 @@
-# Gameplay in Rust: progetto, hot-restart, hotpatching
+# Gameplay in Rust: project, hot-restart, hotpatching
 
-Un gioco Oxide è un crate Cargo con un binario che dipende da `oxide_runtime`.
-Chi lo sviluppa scrive componenti e sistemi Bevy in Rust; l'orchestratore
-(`oxide_devloop`) lo ricompila e lo riavvia a ogni salvataggio senza perdere lo
-stato della scena.
+An Oxide game is a Cargo crate with a binary that depends on `oxide_runtime`.
+Whoever develops it writes Bevy components and systems in Rust; the orchestrator
+(`oxide_devloop`) rebuilds it and restarts it on every save without losing the
+scene state.
 
 ## Creating a game: project templates
 
@@ -81,21 +81,21 @@ for the `bevy` crate among the game's direct dependencies. A test of
 `oxide_devloop` checks that `template::BEVY_VERSION` matches
 `[workspace.dependencies]`.
 
-### Build condivisa tra i progetti
+### Build shared between projects
 
-Quando l'editor o `oxide-dev` compilano un gioco che sta fuori dal workspace
-dell'engine, usano la `build-dir` dell'engine (letta con `cargo metadata`) al
-posto di quella del progetto. Stessi profili e stesso `Cargo.lock` vogliono dire
-stesse unità di compilazione: Bevy e le altre dipendenze già compilate per
-l'editor si riusano, e la prima build di un progetto nuovo compila solo il gioco.
-L'eseguibile finisce comunque nel `target/` del progetto.
+When the editor or `oxide-dev` builds a game that lives outside the engine's
+workspace, they use the engine's `build-dir` (read with `cargo metadata`)
+instead of the project's. The same profiles and the same `Cargo.lock` mean the
+same compilation units: Bevy and the other dependencies already compiled for
+the editor are reused, and the first build of a new project compiles only the game.
+The executable still ends up in the project's `target/`.
 
-- `OXIDE_GAMES_BUILD_DIR` sceglie un'altra cartella condivisa.
-- Se `CARGO_BUILD_BUILD_DIR` è già impostata, vince lei.
-- I giochi in `games/*` sono nel workspace dell'engine e non cambiano.
-- Due build nello stesso momento si aspettano a vicenda (lock di cargo).
+- `OXIDE_GAMES_BUILD_DIR` picks another shared folder.
+- If `CARGO_BUILD_BUILD_DIR` is already set, it wins.
+- Games in `games/*` are in the engine's workspace and do not change.
+- Two builds at the same time wait for each other (cargo lock).
 
-## Convenzione per i componenti
+## Component convention
 
 ```rust
 #[derive(Component, Reflect, Default)]
@@ -105,88 +105,88 @@ pub struct Rotator {
 }
 ```
 
-- `Reflect` + `#[reflect(Component)]`: il tipo entra nel type registry da solo
-  (feature `reflect_auto_register` di Bevy, attiva di default), compare in
-  `registry.schema` via BRP, e quindi nell'inspector dell'editor; si legge e si
-  modifica con `world.get_components` e `world.mutate_components`.
-- `#[reflect(Default)]` (facoltativo) permette all'editor di aggiungere il
-  componente a un'entità.
-- Un `Name` sull'entità le dà un'identità stabile per l'hot-restart.
+- `Reflect` + `#[reflect(Component)]`: the type enters the type registry on its own
+  (Bevy's `reflect_auto_register` feature, on by default), shows up in
+  `registry.schema` via BRP, and so in the editor's inspector; it is read and
+  modified with `world.get_components` and `world.mutate_components`.
+- `#[reflect(Default)]` (optional) lets the editor add the
+  component to an entity.
+- A `Name` on the entity gives it a stable identity for the hot-restart.
 
-## Hot-restart (livello 1, funziona sempre)
+## Hot-restart (level 1, always works)
 
-Ciclo di `oxide-dev run` (libreria: `oxide_devloop::DevSession::cycle`):
+Cycle of `oxide-dev run` (library: `oxide_devloop::DevSession::cycle`):
 
-1. a ogni salvataggio in `src/`, `Cargo.toml` o `build.rs` parte
-   `cargo build --message-format=json`. **Il gioco vecchio resta attivo durante
-   la build**: si esegue sempre una copia dell'eseguibile
-   (`target/oxide-dev/run/<nome>-<ms>.exe`), perché su Windows un `.exe` in
-   esecuzione non si può sovrascrivere;
-2. se la build fallisce, la diagnostica arriva strutturata (vedi sotto) e il
-   gioco vecchio continua a girare;
-3. se riesce: `oxide.snapshot` via BRP, salvato in `target/oxide-dev/snapshot.json`;
-4. il processo vecchio viene terminato e il nuovo avviato con
+1. on every save in `src/`, `Cargo.toml` or `build.rs`,
+   `cargo build --message-format=json` starts. **The old game stays active during
+   the build**: a copy of the executable is always the one that runs
+   (`target/oxide-dev/run/<name>-<ms>.exe`), because on Windows a running `.exe`
+   cannot be overwritten;
+2. if the build fails, the diagnostics arrive structured (see below) and the
+   old game keeps running;
+3. if it succeeds: `oxide.snapshot` via BRP, saved in `target/oxide-dev/snapshot.json`;
+4. the old process is terminated and the new one started with
    `OXIDE_RESTORE_SNAPSHOT=<file>`;
-5. il runtime riapplica lo snapshot in `PostStartup`, cioè dopo che i sistemi
-   `Startup` del codice nuovo hanno creato il mondo e prima del primo frame:
-   nessun salto visibile;
-6. il gioco è "attivo" quando risponde a `oxide.hello`; l'orchestratore legge
-   l'esito con `oxide.restore.report`.
+5. the runtime reapplies the snapshot in `PostStartup`, that is after the new
+   code's `Startup` systems have created the world and before the first frame:
+   no visible jump;
+6. the game is "active" when it answers `oxide.hello`; the orchestrator reads
+   the outcome with `oxide.restore.report`.
 
-### Cosa si preserva
+### What is preserved
 
-- Le entità con un `Name`. L'identità è (nome, ordine tra omonimi in ordine di
-  creazione).
-- Di quelle entità, i componenti reflect serializzabili di gameplay: tutti i
-  tipi del gioco (type path fuori da `bevy*`, `oxide_*`, `core`, `alloc`, `std`),
-  più `Transform` e `Visibility`.
-- Le risorse reflect serializzabili del gioco.
-- Il criterio si cambia con la risorsa `HotRestartPolicy`
+- Entities with a `Name`. The identity is (name, order among namesakes in
+  creation order).
+- Of those entities, the serializable reflect gameplay components: all the
+  game's types (type path outside `bevy*`, `oxide_*`, `core`, `alloc`, `std`),
+  plus `Transform` and `Visibility`.
+- The game's serializable reflect resources.
+- The criterion is changed with the `HotRestartPolicy` resource
   (`include::<T>()`, `exclude::<T>()`).
 
-### Cosa non si preserva
+### What is not preserved
 
-- Componenti e risorse senza `Reflect`, o con campi non serializzabili (vengono
-  saltati con un warning).
-- Gli asset caricati o creati a runtime (mesh, materiali, texture, audio): li
-  ricrea il codice. Gli `Handle` non sono serializzabili.
-- Lo stato interno dell'engine: finestra (anche la posizione, in modalità
-  finestra libera), camera, rendering, input, tempo.
-- Entità spawnate a runtime senza `Name`, ed entità che il codice nuovo non crea
-  più (elencate in `RestoreReport::missing_entities`).
-- I riferimenti a `Entity` dentro i componenti: gli id cambiano tra processi.
-- Le risorse che il codice nuovo non inizializza più.
+- Components and resources without `Reflect`, or with non-serializable fields (they are
+  skipped with a warning).
+- Assets loaded or created at runtime (meshes, materials, textures, audio): the code
+  recreates them. `Handle`s are not serializable.
+- The engine's internal state: window (including its position, in free
+  window mode), camera, rendering, input, time.
+- Entities spawned at runtime without a `Name`, and entities that the new code no longer
+  creates (listed in `RestoreReport::missing_entities`).
+- `Entity` references inside components: ids change between processes.
+- Resources that the new code no longer initializes.
 
-Un valore impostato dal codice allo spawn (per esempio `Rotator { speed: 1.0 }`
-in `Startup`) viene sovrascritto da quello dello snapshot: lo stato vince sul
-codice. Per vedere un nuovo valore iniziale si cambia il sistema, si esclude il
-tipo dalla policy o si lancia `oxide-dev run --no-restore`.
+A value set by the code at spawn (for example `Rotator { speed: 1.0 }`
+in `Startup`) is overwritten by the one from the snapshot: state wins over
+code. To see a new initial value, change the system, exclude the
+type from the policy or run `oxide-dev run --no-restore`.
 
-## Diagnostica strutturata
+## Structured diagnostics
 
-`oxide_devloop::Diagnostic` (serializzabile): `level` (`error`, `warning`,
-`note`, `help`, `ice`), `message`, `code` (`E0308`), `location` (file assoluto,
-riga, colonna, fine, etichetta dello span primario), `children` (note e
-suggerimenti), `rendered` (il testo di rustc), `package`. Il terminale la stampa
-come `file:riga:colonna: error[E0308]: messaggio`; `oxide-dev build --json`
-emette un oggetto JSON per riga.
+`oxide_devloop::Diagnostic` (serializable): `level` (`error`, `warning`,
+`note`, `help`, `ice`), `message`, `code` (`E0308`), `location` (absolute file,
+line, column, end, label of the primary span), `children` (notes and
+suggestions), `rendered` (rustc's text), `package`. The terminal prints it
+as `file:line:column: error[E0308]: message`; `oxide-dev build --json`
+emits one JSON object per line.
 
-## Hotpatching (livello 2)
+## Hotpatching (level 2)
 
-Bevy 0.20.1 ha la feature `hotpatching` (`bevy_app/hotpatching` +
-`bevy_ecs/hotpatching`) che usa `subsecond`/`dioxus-devtools` 0.7: con la
-feature attiva `DefaultPlugins` aggiunge `HotPatchPlugin`, ogni sistema e
-observer passa per `subsecond::HotFn`, e quando arriva una patch il codice nuovo
-dei sistemi gira al frame successivo senza riavvio e senza perdere nulla.
+Bevy 0.20.1 has the `hotpatching` feature (`bevy_app/hotpatching` +
+`bevy_ecs/hotpatching`) that uses `subsecond`/`dioxus-devtools` 0.7: with the
+feature on, `DefaultPlugins` adds `HotPatchPlugin`, every system and
+observer goes through `subsecond::HotFn`, and when a patch arrives the systems'
+new code runs on the next frame with no restart and without losing anything.
 
-OxideEngine la espone come feature: `oxide_runtime/hotpatching`, inoltrata dal
-template come feature `hotpatching` del gioco.
+OxideEngine exposes it as a feature: `oxide_runtime/hotpatching`, forwarded by the
+template as the game's `hotpatching` feature.
 
-### Stato su Windows (verificato il 2026-12-01)
+### Status on Windows (verified on 2026-12-01)
 
-**Non funziona oggi con il nostro setup.** Prova fatta con `dioxus-cli` 0.7.11
-(la serie compatibile con `dioxus-devtools`/`subsecond` 0.7 usata da Bevy
-0.20.1), Rust 1.100.1, sul gioco del template:
+**It does not work today with our setup.** Test done with `dioxus-cli` 0.7.11
+(the series compatible with the `dioxus-devtools`/`subsecond` 0.7 used by Bevy
+0.20.1), Rust 1.100.1, on the template's game:
 
 ```powershell
 dx serve --hot-patch --features hotpatching
@@ -196,87 +196,87 @@ dx serve --hot-patch --features hotpatching
 dx build --fat-binary --features hotpatching
 ```
 
-Entrambi falliscono con `ERROR Build failed: Missing rustc capture`. Causa:
-dx cattura gli argomenti di rustc del crate del gioco facendo da
-`RUSTC_WORKSPACE_WRAPPER`, e li cerca in `argv`. Con Cargo 1.100 e il layout
-per-crate della build-dir, la riga di comando di rustc per un gioco Bevy ha
-circa 420 `-L dependency=...\build\<crate>\<hash>\out` (60-64 kB): oltre il
-limite di 32 K caratteri di Windows, quindi cargo la passa come `@argfile`.
-Il wrapper di dx 0.7.11 non espande `@argfile`, non trova `--crate-name` e non
-salva nulla. Verificato con un wrapper di prova: argv = `[wrapper, rustc,
-@C:\...\cargo-argfile.XXXX]`. Succede sia con la build-dir su un altro disco
-sia con build-dir = target-dir.
+Both fail with `ERROR Build failed: Missing rustc capture`. Cause:
+dx captures the rustc arguments of the game crate by acting as
+`RUSTC_WORKSPACE_WRAPPER`, and looks for them in `argv`. With Cargo 1.100 and the
+per-crate layout of the build-dir, the rustc command line for a Bevy game has
+about 420 `-L dependency=...\build\<crate>\<hash>\out` (60-64 kB): over the
+Windows limit of 32 K characters, so cargo passes it as an `@argfile`.
+dx 0.7.11's wrapper does not expand `@argfile`, does not find `--crate-name` and does not
+save anything. Verified with a test wrapper: argv = `[wrapper, rustc,
+@C:\...\cargo-argfile.XXXX]`. It happens both with the build-dir on another disk
+and with build-dir = target-dir.
 
-Cosa servirebbe, in ordine di costo:
+What would be needed, in order of cost:
 
-1. **Correggere dx**: far espandere al wrapper (`rustcwrapper.rs`, `run_rustc`)
-   gli argomenti `@file` prima di cercare `--crate-name`. Sono poche righe; si
-   può proporre upstream o installare una build di `dioxus-cli` con la patch.
-2. Poi, per l'editor, non usare `dx serve`: lancia lui il processo e non ci
-   lascerebbe gestire l'HWND padre, il Job Object, la porta BRP e la copia
-   dell'eseguibile. La strada pulita è guidare dx dall'orchestratore:
-   - avvio: `dx build --fat-binary --json-output` (artefatti e argomenti di link);
-   - nel runtime, dietro `hotpatching`: un metodo BRP `oxide.hotpatch.info`
-     che restituisce `subsecond::aslr_reference()` e il pid, e un metodo
-     `oxide.hotpatch.apply` che riceve la `JumpTable` e chiama
-     `subsecond::apply_patch`. Il `HotPatchPlugin` di Bevy invoca già gli handler
-     e marca `HotPatchChanges`;
-   - a ogni salvataggio: `dx tools hotpatch --aslr-reference <addr>` con gli
-     artefatti in stdin, poi `oxide.hotpatch.apply`. Se il cambiamento non è
-     patchabile (vedi sotto) o la patch fallisce, si ricade sull'hot-restart.
-3. Limiti di subsecond da tenere presenti anche quando funzionerà: si patcha
-   solo il crate "tip" (il gioco, non `oxide_runtime` né altre dipendenze); i
-   cambi di layout di componenti e risorse, nuovi tipi registrati, `Startup` e
-   la costruzione dell'`App` richiedono comunque un riavvio. L'hot-restart resta
-   il livello che funziona sempre.
+1. **Fix dx**: make the wrapper (`rustcwrapper.rs`, `run_rustc`) expand
+   the `@file` arguments before looking for `--crate-name`. It is a few lines; it
+   can be proposed upstream or a build of `dioxus-cli` with the patch can be installed.
+2. Then, for the editor, do not use `dx serve`: it launches the process itself and would not
+   let us manage the parent HWND, the Job Object, the BRP port and the copy
+   of the executable. The clean way is to drive dx from the orchestrator:
+   - start: `dx build --fat-binary --json-output` (artifacts and link arguments);
+   - in the runtime, behind `hotpatching`: a BRP method `oxide.hotpatch.info`
+     that returns `subsecond::aslr_reference()` and the pid, and a method
+     `oxide.hotpatch.apply` that receives the `JumpTable` and calls
+     `subsecond::apply_patch`. Bevy's `HotPatchPlugin` already invokes the handlers
+     and marks `HotPatchChanges`;
+   - on every save: `dx tools hotpatch --aslr-reference <addr>` with the
+     artifacts on stdin, then `oxide.hotpatch.apply`. If the change is not
+     patchable (see below) or the patch fails, fall back to the hot-restart.
+3. Limits of subsecond to keep in mind even when it works: only the "tip"
+   crate is patched (the game, not `oxide_runtime` or other dependencies);
+   layout changes of components and resources, newly registered types, `Startup` and
+   the construction of the `App` still require a restart. The hot-restart remains
+   the level that always works.
 
-Oggi la feature `hotpatching` compila e viene inoltrata a Bevy (il gioco con
-`--features hotpatching` gira normalmente), ma senza dx funzionante non applica
-patch.
+Today the `hotpatching` feature compiles and is forwarded to Bevy (the game with
+`--features hotpatching` runs normally), but without a working dx it does not apply
+patches.
 
-## Tempi misurati
+## Measured times
 
-Gioco dal template (`Rotator` su un cubo), Ryzen 9 5950X, Windows 11, build
-incrementale dopo la modifica di una riga in `src/rotator.rs`, con altre build
-pesanti in corso sulla stessa macchina (carico CPU 60-90%):
+Game from the template (`Rotator` on a cube), Ryzen 9 5950X, Windows 11,
+incremental build after changing one line in `src/rotator.rs`, with other
+heavy builds running on the same machine (CPU load 60-90%):
 
-| Fase | Tempo |
+| Phase | Time |
 |---|---|
-| Build incrementale (`cargo build`) | 21-46 s |
-| Snapshot via BRP (7 entità, 1,4 kB) | 8-74 ms |
-| Riavvio fino alla prima risposta BRP, stato già ripristinato | 2,5-5,2 s |
-| **Dal salvataggio al gioco di nuovo attivo** | **24-55 s** |
-| Prima build a freddo (Bevy compreso) | 558 s |
+| Incremental build (`cargo build`) | 21-46 s |
+| Snapshot via BRP (7 entities, 1.4 kB) | 8-74 ms |
+| Restart up to the first BRP response, state already restored | 2.5-5.2 s |
+| **From save to the game active again** | **24-55 s** |
+| First cold build (Bevy included) | 558 s |
 
-Quasi tutto il ciclo è la compilazione del crate del gioco: monomorfizzazione
-e codegen dei generici di Bevy usati dai sistemi. Il link pesa poco: con
-`/DEBUG:NONE` la build scende solo da ~23 a ~18 s. Leve possibili, da misurare
-su una macchina scarica: `bevy/dynamic_linking`, `rust-lld`, debuginfo ridotta
-per le dipendenze (`[profile.dev.package."*"] debug = "line-tables-only"`, oggi
-il PDB del gioco pesa 1,3 GB), backend Cranelift per il crate del gioco.
+Almost the whole cycle is compiling the game crate: monomorphization
+and codegen of the Bevy generics used by the systems. Linking weighs little: with
+`/DEBUG:NONE` the build drops only from ~23 to ~18 s. Possible levers, to be measured
+on an idle machine: `bevy/dynamic_linking`, `rust-lld`, reduced debuginfo
+for dependencies (`[profile.dev.package."*"] debug = "line-tables-only"`, today
+the game's PDB weighs 1.3 GB), Cranelift backend for the game crate.
 
-## Cosa serve all'editor
+## What the editor needs
 
-`oxide_devloop` è pensato per essere usato dall'editor così com'è:
+`oxide_devloop` is meant to be used by the editor as it is:
 
-- `Project::open(dir, target_dir)` e `DevSession::new(project, options, sink)`
-  con `SessionOptions { parent_hwnd: Some(hwnd), capture_output: true, .. }`:
-  il gioco nasce già agganciato al viewport e i suoi log arrivano come
+- `Project::open(dir, target_dir)` and `DevSession::new(project, options, sink)`
+  with `SessionOptions { parent_hwnd: Some(hwnd), capture_output: true, .. }`:
+  the game is born already attached to the viewport and its logs arrive as
   `DevEvent::GameLog`.
-- `DevSession::cycle()` è bloccante: va chiamato da un thread di background
-  (come il client BRP dell'editor). Gli eventi (`DevEvent`) arrivano dal sink,
-  anche da altri thread: l'editor li inoltra alla UI.
-- Dopo ogni riavvio **la porta BRP cambia** (`DevEvent::GameStarted { brp_port }`,
-  `DevSession::game_port()`): l'editor deve ricreare il suo `BrpClient`,
-  rimandare i bounds del viewport (`oxide.viewport.set_bounds`) e ricaricare
-  l'outliner. L'HWND della nuova finestra di gioco cambia anche lui.
-- La console cliccabile usa `DevEvent::Build(BuildEvent::Diagnostic(d))`:
-  `d.location` ha file assoluto, riga e colonna (1-based).
-- Il watcher (`watch::SourceWatcher`) è separato dalla sessione: l'editor può
-  usarlo, oppure far partire `cycle()` da un comando "Ricompila".
-- Lo spawn del processo e il Job Object sono duplicati rispetto a
-  `oxide_editor/src/game_process.rs`: al merge conviene che l'editor usi
-  `oxide_devloop::process::GameProcess` (che in più copia l'eseguibile, così la
-  build non è bloccata dal gioco in esecuzione).
-- La CLI (`oxide_cli` della Fase 2) può esporre `oxide dev` delegando a
-  `DevSession`, come fa `oxide-dev` (`oxide new` usa già `template::create_project`).
+- `DevSession::cycle()` is blocking: it must be called from a background thread
+  (like the editor's BRP client). The events (`DevEvent`) arrive from the sink,
+  also from other threads: the editor forwards them to the UI.
+- After every restart **the BRP port changes** (`DevEvent::GameStarted { brp_port }`,
+  `DevSession::game_port()`): the editor must recreate its `BrpClient`,
+  resend the viewport bounds (`oxide.viewport.set_bounds`) and reload
+  the outliner. The new game window's HWND changes too.
+- The clickable console uses `DevEvent::Build(BuildEvent::Diagnostic(d))`:
+  `d.location` has an absolute file, line and column (1-based).
+- The watcher (`watch::SourceWatcher`) is separate from the session: the editor can
+  use it, or start `cycle()` from a "Recompile" command.
+- The process spawn and the Job Object are duplicated with respect to
+  `oxide_editor/src/game_process.rs`: at merge time the editor should use
+  `oxide_devloop::process::GameProcess` (which also copies the executable, so the
+  build is not blocked by the running game).
+- The CLI (Phase 2's `oxide_cli`) can expose `oxide dev` by delegating to
+  `DevSession`, as `oxide-dev` does (`oxide new` already uses `template::create_project`).

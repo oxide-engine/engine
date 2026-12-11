@@ -1,224 +1,224 @@
-# Rendering: impostazioni, effetti, cielo, ora del giorno, nebbia, decal, probe, materiali
+# Rendering: settings, effects, sky, time of day, fog, decals, probes, materials
 
-Il resto del renderer di Oxide oltre a Facet (geometria) e Patina (illuminazione globale): post-processing, cielo, nebbia. Tutto passa da componenti di dati salvati nella scena e modificabili dall'editor; il codice è in `crates/oxide_render/src/settings.rs`.
+The rest of Oxide's renderer beyond Facet (geometry) and Patina (global illumination): post-processing, sky, fog. Everything goes through data components saved in the scene and editable from the editor; the code is in `crates/oxide_render/src/settings.rs`.
 
-## Impostazioni di rendering (`RenderSettings`)
+## Rendering settings (`RenderSettings`)
 
-Un componente con tutte le impostazioni di una vista:
-- **su una camera** vale per quella camera;
-- **su un'entità senza camera** (di solito "Render Settings") vale per tutte le camere 3D che non hanno le loro, come un volume di post-processing globale di Unreal;
-- senza nessuna delle due, le camere restano come le ha create il gioco.
+A component with all the settings of a view:
+- **on a camera** it applies to that camera;
+- **on an entity without a camera** (usually "Render Settings") it applies to all 3D cameras that do not have their own, like Unreal's global post-process volume;
+- with neither, the cameras stay as the game created them.
 
-La camera dell'editor segue le impostazioni della camera del gioco (o le globali): il viewport mostra quello che vedrà il gioco.
+The editor camera follows the settings of the game camera (or the global ones): the viewport shows what the game will show.
 
-| Gruppo | Campi | Diventa in Bevy |
+| Group | Fields | Becomes in Bevy |
 |---|---|---|
 | `tonemapping` | `TonyMcMapface` (default), `AgX`, `AcesFitted`, `BlenderFilmic`, … | `Tonemapping` |
-| `exposure` | `mode` `Manual`/`Auto`, `ev100`, intervallo e velocità dell'automatica | `Exposure`, `AutoExposure` |
+| `exposure` | `mode` `Manual`/`Auto`, `ev100`, range and speed of the automatic one | `Exposure`, `AutoExposure` |
 | `bloom` | `enabled`, `intensity`, `low_frequency_boost`, `threshold`, `threshold_softness`, `mode` | `Bloom` |
 | `ambient_occlusion` | `enabled`, `quality`, `radius`, `thickness` | `ScreenSpaceAmbientOcclusion` |
 | `anti_aliasing` | `None`, `Fxaa`, `Smaa` (default), `Taa` | `Fxaa`, `Smaa`, `TemporalAntiAliasing` |
-| `color_grading` | esposizione, temperatura, tinta, hue, saturazione; saturazione, contrasto, gamma, gain e lift per ombre, toni medi e luci | `ColorGrading` |
-| `sky` | `mode` `None`/`Atmosphere`, colore del suolo, disco del sole, luce ambiente dal cielo | `Atmosphere`, `AtmosphereSettings`, `AtmosphereEnvironmentMapLight`, `SunDisk` |
-| `fog` | `enabled`, colore, colore verso il sole, `falloff` `Linear`/`Exponential`/`ExponentialSquared`/`Atmospheric`, `start`, `end`, `density`, `visibility` | `DistanceFog` |
-| `volumetric_fog` | `enabled`, luce ambiente, passi, jitter | `VolumetricFog` sulla camera, `VolumetricLight` sul sole |
-| `clouds` | `enabled`, `coverage`, `density`, `bottom_altitude`, `thickness`, colore, `sun_intensity`, `multiple_scattering`, `shadow_strength`, `ambient_color`, `ambient_intensity`, vento, `shape_size`, `detail_size`, `detail_strength`, `distance`, `steps` | pass di Oxide (`clouds.rs`); `VolumetricFog` sulla camera per la profondità |
-| `height_fog` | `enabled`, `density`, `base_height`, `falloff`, colore, luce del cielo (colore e lux), `sun_intensity`, `local_lights_intensity`, `anisotropy`, `steps` | pass di Oxide (`height_fog.rs`); `VolumetricFog` sulla camera per la profondità |
+| `color_grading` | exposure, temperature, tint, hue, saturation; saturation, contrast, gamma, gain and lift for shadows, midtones and highlights | `ColorGrading` |
+| `sky` | `mode` `None`/`Atmosphere`, ground color, sun disk, ambient light from the sky | `Atmosphere`, `AtmosphereSettings`, `AtmosphereEnvironmentMapLight`, `SunDisk` |
+| `fog` | `enabled`, color, color toward the sun, `falloff` `Linear`/`Exponential`/`ExponentialSquared`/`Atmospheric`, `start`, `end`, `density`, `visibility` | `DistanceFog` |
+| `volumetric_fog` | `enabled`, ambient light, steps, jitter | `VolumetricFog` on the camera, `VolumetricLight` on the sun |
+| `clouds` | `enabled`, `coverage`, `density`, `bottom_altitude`, `thickness`, color, `sun_intensity`, `multiple_scattering`, `shadow_strength`, `ambient_color`, `ambient_intensity`, wind, `shape_size`, `detail_size`, `detail_strength`, `distance`, `steps` | Oxide pass (`clouds.rs`); `VolumetricFog` on the camera for depth |
+| `height_fog` | `enabled`, `density`, `base_height`, `falloff`, color, sky light (color and lux), `sun_intensity`, `local_lights_intensity`, `anisotropy`, `steps` | Oxide pass (`height_fog.rs`); `VolumetricFog` on the camera for depth |
 | `depth_of_field` | `enabled`, `style` `Gaussian`/`Bokeh`, `focal_distance` (m), `aperture_f_stops`, `sensor_height_mm`, `max_blur` (px), `max_depth` (m) | `DepthOfField` |
-| `motion_blur` | `enabled`, `shutter_angle` (0,5 = 180°), `samples` per lato | `MotionBlur` (aggiunge il prepass dei motion vector) |
-| `chromatic_aberration` | `enabled`, `intensity` (frazione dello schermo), `max_samples` | `ChromaticAberration` |
+| `motion_blur` | `enabled`, `shutter_angle` (0.5 = 180°), `samples` per side | `MotionBlur` (adds the motion vector prepass) |
+| `chromatic_aberration` | `enabled`, `intensity` (fraction of the screen), `max_samples` | `ChromaticAberration` |
 | `vignette` | `enabled`, `intensity`, `radius`, `smoothness`, `roundness`, `center`, `edge_compensation`, `color` | `Vignette` |
-| `lens_distortion` | `enabled`, `intensity` (+ barile, − cuscinetto), `scale`, `multiplier`, `center`, `edge_curvature` | `LensDistortion` |
-| `film_grain` | `enabled`, `intensity`, `size` (px), `highlights` (quanta grana resta nelle luci) | pass di Oxide (`film_grain.rs`), dopo tonemapping e antialiasing |
-| `lens_flare` | `enabled`, `intensity`, `glare` e `glare_size` (abbagliamento a raggi attorno al sole), `ghosts` e `ghost_count` (riflessi delle lenti, fino a 8), `halo`, `tint` | pass di Oxide (`lens_flare.rs`), in HDR dopo il bloom: la forza la dà la luminosità della scena attorno al sole sullo schermo, quindi un sole coperto da un muro o dalle nuvole non fa flare; spento nelle viste Unlit e Wireframe |
-| `screen_space_reflections` | `enabled`, `thickness`, `steps`, `refine_steps`, `max_roughness` (riflesso pieno sotto), `fade_roughness` (niente oltre) | `ScreenSpaceReflections`, solo sulle camere deferred |
-| `contact_shadows` | `enabled`, `length`, `thickness`, `steps` | `ContactShadows`, per le luci con `contact_shadows_enabled` |
+| `lens_distortion` | `enabled`, `intensity` (+ barrel, − pincushion), `scale`, `multiplier`, `center`, `edge_curvature` | `LensDistortion` |
+| `film_grain` | `enabled`, `intensity`, `size` (px), `highlights` (how much grain stays in the highlights) | Oxide pass (`film_grain.rs`), after tonemapping and antialiasing |
+| `lens_flare` | `enabled`, `intensity`, `glare` and `glare_size` (ray glare around the sun), `ghosts` and `ghost_count` (lens reflections, up to 8), `halo`, `tint` | Oxide pass (`lens_flare.rs`), in HDR after bloom: the strength comes from the brightness of the scene around the sun on screen, so a sun covered by a wall or by clouds produces no flare; off in the Unlit and Wireframe views |
+| `screen_space_reflections` | `enabled`, `thickness`, `steps`, `refine_steps`, `max_roughness` (full reflection below), `fade_roughness` (none beyond) | `ScreenSpaceReflections`, only on deferred cameras |
+| `contact_shadows` | `enabled`, `length`, `thickness`, `steps` | `ContactShadows`, for lights with `contact_shadows_enabled` |
 
-Note:
-- Bloom, esposizione automatica e cielo fisico accendono l'HDR della camera; SSAO e TAA spengono l'MSAA (le camere deferred lo sono già).
-- TAA usa i motion vector, anche quelli scritti da Facet.
-- `ColorGrading` di Bevy non si può salvare (contiene un `Range`): `color_grading` ne è una copia con gli stessi campi. La temperatura è molto sensibile: ±0,1 è già un viraggio evidente.
-- Tutto funziona con il percorso deferred, Facet e Patina.
-- Gli effetti di lente e di schermo (`settings/post.rs`) sono spenti di default e le scene salvate prima li caricano spenti. I riflessi in screen space vogliono il G-buffer: sulle camere forward non si accendono (aggiungerli farebbe passare la camera al prepass deferred). Le contact shadows valgono solo per le luci che le chiedono (`contact_shadows_enabled`, nel pannello Lights).
-- La vista dell'editor in Unlit e Wireframe spegne nebbie ed effetti di lente; con qualità degli effetti più bassa riduce i passi di height fog, SSR e motion blur, e in Low spegne SSR e contact shadows.
-- **Scalabilità del gioco** (console variables `r.*`, `crates/oxide_render/src/scalability.rs`): limiti che valgono per tutte le camere e non cambiano mai l'aspetto scelto nella scena, solo il tetto del costo. A default non tolgono niente. Con i limiti della vista dell'editor vale sempre il più basso. Elenco e uso in [console-variables.md](console-variables.md).
-  - Nuvole: `r.clouds.max_steps` (passi), `r.clouds.shadows` (0 = niente ombre a terra, il pass non gira).
-  - Nebbia d'altezza: `r.height_fog.max_steps`.
-  - Riflessi in screen space: `r.ssr.enabled`.
+Notes:
+- Bloom, automatic exposure and physical sky turn on the camera's HDR; SSAO and TAA turn off MSAA (deferred cameras already are).
+- TAA uses the motion vectors, including those written by Facet.
+- Bevy's `ColorGrading` cannot be saved (it contains a `Range`): `color_grading` is a copy of it with the same fields. Temperature is very sensitive: ±0.1 is already an obvious shift.
+- Everything works with the deferred path, Facet and Patina.
+- Lens and screen effects (`settings/post.rs`) are off by default and scenes saved before them load with them off. Screen-space reflections need the G-buffer: they do not turn on for forward cameras (adding them would move the camera to the deferred prepass). Contact shadows apply only to lights that ask for them (`contact_shadows_enabled`, in the Lights panel).
+- The editor view in Unlit and Wireframe turns off fogs and lens effects; with lower effects quality it reduces the steps of height fog, SSR and motion blur, and in Low it turns off SSR and contact shadows.
+- **Game scalability** (console variables `r.*`, `crates/oxide_render/src/scalability.rs`): limits that apply to all cameras and never change the look chosen in the scene, only the cost ceiling. By default they remove nothing. With the editor view's limits, the lowest always applies. List and usage in [console-variables.md](console-variables.md).
+  - Clouds: `r.clouds.max_steps` (steps), `r.clouds.shadows` (0 = no ground shadows, the pass does not run).
+  - Height fog: `r.height_fog.max_steps`.
+  - Screen-space reflections: `r.ssr.enabled`.
   - Contact shadows: `r.contact_shadows.enabled`.
-  - Motion blur: `r.motion_blur.max_samples` (0 lo spegne).
+  - Motion blur: `r.motion_blur.max_samples` (0 turns it off).
   - SSAO: `r.ssao.max_quality` (`Low`, `Medium`, `High`, `Ultra`).
-  - Ombre: `r.shadows.directional_map_size`, `r.shadows.point_map_size` (potenze di due; fanno da base anche ai livelli Medium e Low della vista dell'editor).
+  - Shadows: `r.shadows.directional_map_size`, `r.shadows.point_map_size` (powers of two; they are also the base of the Medium and Low levels of the editor view).
   - GI: `r.patina.*`.
 
-### Cielo fisico
+### Physical sky
 
-Con `sky.mode = Atmosphere`:
-- il renderer crea un'entità interna "Atmosphere" (il pianeta, centro a −6360 km su Y, suolo a y = 0), nascosta all'editor e non salvata;
-- il sole è la `DirectionalLight` più intensa della scena: riceve il disco (`SunDisk`) e, con la nebbia volumetrica, la `VolumetricLight`; se la luce cambia, il disco passa alla nuova;
-- `environment_lighting` genera dalla atmosfera la luce ambiente e i riflessi.
+With `sky.mode = Atmosphere`:
+- the renderer creates an internal "Atmosphere" entity (the planet, center at −6360 km on Y, ground at y = 0), hidden from the editor and not saved;
+- the sun is the most intense `DirectionalLight` in the scene: it receives the disk (`SunDisk`) and, with volumetric fog, the `VolumetricLight`; if the light changes, the disk moves to the new one;
+- `environment_lighting` generates ambient light and reflections from the atmosphere.
 
-Il cielo è fisico: con il sole in lux realistici (100 000 lux) serve un'esposizione da esterno (`ev100` ≈ 14–15) o quella automatica. Per ora solo l'atmosfera terrestre: quella marziana di Bevy vuole una texture di fase della polvere.
+The sky is physical: with the sun in realistic lux (100,000 lux) it needs an outdoor exposure (`ev100` ≈ 14–15) or the automatic one. For now only Earth's atmosphere: Bevy's Martian one needs a dust phase texture.
 
-### Nebbia volumetrica
+### Volumetric fog
 
-La nebbia volumetrica sta dentro le entità con `FogVolume` (componente di Bevy, salvato nella scena): la scatola è il `Transform` dell'entità (scala = dimensioni). `volumetric_fog.enabled` la accende sulla camera e dà la `VolumetricLight` al sole; una `VolumetricLight` messa dal gioco resta sua.
+Volumetric fog lives inside entities with `FogVolume` (a Bevy component, saved in the scene): the box is the entity's `Transform` (scale = size). `volumetric_fog.enabled` turns it on for the camera and gives the `VolumetricLight` to the sun; a `VolumetricLight` set by the game stays the game's.
 
-### Nebbia d'altezza
+### Height fog
 
-![Nebbia d'altezza controluce su FacetTest: le ombre del fogliame sulle scogliere e delle piante diventano raggi](rendering/nebbia-altezza.png)
+![Backlit height fog on FacetTest: the shadows of the foliage on the cliffs and of the plants turn into rays](rendering/nebbia-altezza.png)
 
-`height_fog` è l'Exponential Height Fog di Unreal con la Volumetric Fog accesa: una nebbia ovunque, densa in basso e sempre più rada salendo, illuminata dal sole con le sue ombre. Fra alberi o colonne il sole disegna i raggi di luce. Non servono scatole.
+`height_fog` is Unreal's Exponential Height Fog with Volumetric Fog on: a fog everywhere, dense low and ever thinner going up, lit by the sun with its shadows. Between trees or columns the sun draws light rays. No boxes are needed.
 
-- **Forma**: la densità a quota y è `density · exp(−falloff · (y − base_height))`. Sotto `base_height` cresce, al più di 8 volte. Con `falloff` 0,2 la densità si dimezza ogni 3,5 m; con 0,02 ogni 35 m.
-- **Luce**: il sole (la prima `DirectionalLight`) con le cascate delle sue ombre, la fase di Henyey-Greenstein (`anisotropy`: 0 uniforme, verso 1 un alone attorno al sole) e l'attenuazione della nebbia fra il punto e il sole. Le luci puntiformi e spot entrano anche loro, con le loro ombre e la stessa fase: si leggono dai cluster di Bevy, quindi ogni punto guarda solo le luci vicine. `local_lights_intensity` le moltiplica (0 le toglie dalla nebbia). Il cielo è una luce uniforme di `ambient_intensity` lux, del colore `ambient_color`. `color` è quanto la nebbia diffonde.
-- **Come si disegna**: un pass a schermo intero dopo la luce e prima del post-processing (`crates/oxide_render/src/height_fog.rs`). Ogni pixel segue il suo raggio fino alla superficie, o sul cielo finché esce dalla nebbia (oltre la quota a cui la densità è sotto e⁻¹⁶ di quella di base; un raggio orizzontale o verso il basso non ne esce mai, e all'orizzonte la nebbia copre tutto). Non c'è una distanza oltre cui la nebbia finisce: come l'Exponential Height Fog di Unreal, il terreno lontano e l'orizzonte sfumano senza bordo, anche visti dall'alto. Il raggio ha due parti:
-  - la marcia, `steps` tratti fino a dove finiscono le cascate delle ombre del sole (`maximum_distance` della `CascadeShadowConfig`, fra 128 m e 2 km; 256 m senza un sole con le ombre): tre quarti nei primi 64 m, più fitti vicino alla camera, il resto fino in fondo. Qui stanno i coni delle spot, i raggi fra le ombre e le luci puntiformi. Il punto di partenza ha un rumore per pixel che cambia a ogni frame: con TAA sparisce, con SMAA resta una grana fine;
-  - la coda, sei tratti che crescono in progressione geometrica da lì alla fine del raggio, senza le luci puntiformi e spot.
+- **Shape**: the density at height y is `density · exp(−falloff · (y − base_height))`. Below `base_height` it grows, by at most 8 times. With `falloff` 0.2 the density halves every 3.5 m; with 0.02 every 35 m.
+- **Light**: the sun (the first `DirectionalLight`) with the cascades of its shadows, the Henyey-Greenstein phase (`anisotropy`: 0 uniform, toward 1 a halo around the sun) and the attenuation of the fog between the point and the sun. Point and spot lights enter too, with their shadows and the same phase: they are read from Bevy's clusters, so every point sees only the nearby lights. `local_lights_intensity` multiplies them (0 removes them from the fog). The sky is a uniform light of `ambient_intensity` lux, of color `ambient_color`. `color` is how much the fog scatters.
+- **How it is drawn**: a full-screen pass after the lighting and before post-processing (`crates/oxide_render/src/height_fog.rs`). Each pixel follows its ray to the surface, or on the sky until it leaves the fog (beyond the height at which the density is below e⁻¹⁶ of the base one; a horizontal or downward ray never leaves it, and at the horizon the fog covers everything). There is no distance beyond which the fog ends: like Unreal's Exponential Height Fog, distant terrain and the horizon fade without an edge, even seen from above. The ray has two parts:
+  - the march, `steps` segments up to where the sun's shadow cascades end (`maximum_distance` of the `CascadeShadowConfig`, between 128 m and 2 km; 256 m without a sun with shadows): three quarters in the first 64 m, denser near the camera, the rest to the end. Here live the spot cones, the rays between the shadows and the point lights. The starting point has per-pixel noise that changes every frame: with TAA it disappears, with SMAA a fine grain remains;
+  - the tail, six segments growing in geometric progression from there to the end of the ray, without point and spot lights.
 
-  Lo spessore ottico di ogni tratto è l'integrale esatto della densità, in forma chiusa (anche sotto la base, dove la crescita è limitata), quindi anche i tratti di chilometri sono giusti. La luce di un tratto si prende alla quota dove la densità vale la sua media, cioè dove sta la nebbia del tratto: guardando giù dall'alto, lo strato sul terreno prende la luce del sole che arriva fin lì.
-- **Altro**: pensata per il percorso deferred, Facet e Patina, con o senza MSAA (provata dal vivo con Facet, il deferred e Patina su FacetTest e PatinaTest; con MSAA non ancora). La camera prende la `VolumetricFog` di Bevy, che rende leggibile la profondità; le scatole di `FogVolume` si vedono solo con `volumetric_fog.enabled`. Le impostazioni si risolvono per camera (proprie o globali) nell'estrazione: nessun componente in più sulle camere del gioco.
-- **Costo**: circa 0,3 ms con 32 tratti in un viewport di 1330×610 (RTX 4080, FacetTest: 147 → 142 FPS). La coda fino alla superficie non costa di più: in `terrain_demo --bench` con la nebbia accesa (2000×1125, 32 tratti, RTX 4080, tre giri per versione) il pass vale 1,6–1,8 ms con la vecchia nebbia che finiva a 800 m e 1,3–2,0 ms con quella nuova, dentro il rumore delle frequenze della GPU; il frame resta fra 11,6 e 13,9 ms in entrambi i casi. Lo span `height_fog` del profiler misura il pass.
-- **Limiti**: solo il primo sole; la luce delle luci puntiformi e spot non si attenua nella nebbia fra la luce e il punto (va bene finché la nebbia è leggera attorno alla luce); la luce del cielo non tiene conto dell'occlusione.
+  The optical thickness of each segment is the exact integral of the density, in closed form (also below the base, where growth is limited), so even segments kilometers long are right. The light of a segment is taken at the height where the density equals its mean, that is where the segment's fog sits: looking down from above, the layer on the ground gets the sunlight that arrives there.
+- **Other**: designed for the deferred path, Facet and Patina, with or without MSAA (tried live with Facet, deferred and Patina on FacetTest and PatinaTest; with MSAA not yet). The camera gets Bevy's `VolumetricFog`, which makes depth readable; the `FogVolume` boxes show only with `volumetric_fog.enabled`. Settings are resolved per camera (own or global) at extraction: no extra component on the game's cameras.
+- **Cost**: about 0.3 ms with 32 segments in a 1330×610 viewport (RTX 4080, FacetTest: 147 → 142 FPS). The tail to the surface costs no more: in `terrain_demo --bench` with the fog on (2000×1125, 32 segments, RTX 4080, three runs per version) the pass is worth 1.6–1.8 ms with the old fog that ended at 800 m and 1.3–2.0 ms with the new one, within the noise of GPU frequencies; the frame stays between 11.6 and 13.9 ms in both cases. The profiler's `height_fog` span measures the pass.
+- **Limits**: only the first sun; the light of point and spot lights does not attenuate in the fog between the light and the point (fine as long as the fog is light around the light); sky light does not account for occlusion.
 
-### Nuvole volumetriche
+### Volumetric clouds
 
-`clouds` sono le Volumetric Clouds di Unreal (`crates/oxide_render/src/clouds.rs`, `clouds.wesl`, rumore in `clouds_noise.rs`): uno strato fra `bottom_altitude` e `bottom_altitude + thickness`, sulle sfere concentriche alla Terra dell'atmosfera, quindi all'orizzonte scende come il cielo vero.
-- **Forma**: una texture 3D 128³ che si ripete, generata sulla CPU in un thread la prima volta che una scena accende le nuvole (meno di un secondo); finché non c'è non si disegnano. Il canale della forma (Perlin-Worley eroso dal Worley) è equalizzato, quindi `coverage` è davvero la frazione di cielo nuvoloso (0,35 = cumuli sparsi). Una fetta larga dello stesso rumore fa da mappa del tempo, come in Ultra Dynamic Sky: dove è più nuvoloso i cumuli salgono fino in cima allo strato, altrove restano bassi e piatti, e la base cambia quota da nuvola a nuvola. `shape_size`, `detail_size`, `detail_strength` (i dettagli si vedono solo nella metà più vicina di `distance`); il vento (`wind_direction`, `wind_speed`) le sposta.
-- **Luce**: il primo sole, passato per la trasmittanza dell'atmosfera di Bevy (le nuvole si scaldano al tramonto e si spengono sotto l'orizzonte), con l'ombra delle nuvole stesse (sei campioni verso il sole). Diffusione singola con la fase a due lobi (l'alone attorno al sole e i bordi dorati controsole), diffusione multipla come luce quasi uniforme che penetra di più (`multiple_scattering`: 0 le fa scure dentro). Il cielo è una luce del colore `ambient_color` per `ambient_intensity` in frazione del sole, più chiara in cima. Lontano (`distance`) sfumano nel cielo.
-- **Come si disegna**: pass a schermo intero dopo la luce e prima della nebbia d'altezza, in una texture propria, sopra il cielo e la geometria più lontana delle nuvole. Nel vuoto il raggio fa passi doppi e guarda solo la forma; quando entra in una nuvola torna indietro di un passo e prosegue fitto con i dettagli. `steps` campioni al più, con un punto di partenza diverso a ogni frame.
-- **Accumulo temporale**: il frame nuovo si mescola con la storia (90%) riproiettata per direzione (le nuvole sono a chilometri: conta dove guardava la camera, non dove stava), stretta fra minimo e massimo dei vicini nel frame nuovo perché non restino scie. I bordi sono lisci anche con SMAA o senza antialiasing (`cloud_resolve.wesl`).
-- **Ombre a terra**: ogni frame una mappa d'ombra 512² di 20 km di lato attorno alla camera, vista dal sole con la stessa densità delle nuvole (`clouds.wesl::shadow_map`). Dopo la luce deferred (e il GI di Patina) un pass ricalcola dal G-buffer la luce del primo sole, con le sue ombre, come fa Bevy, e ne toglie la parte che le nuvole fermano: è la "light function" di Unreal (`cloud_shadows.wesl`). `shadow_strength` la regola (0 = niente ombre). Anche la nebbia d'altezza legge la stessa mappa: il sole che la illumina cala sotto le nuvole, e fra una nuvola e l'altra si vedono i raggi. Solo sulle camere deferred; le mesh forward non le prendono (vedi la roadmap). Il GI di Patina non legge la mappa: il sole che illumina le card cala della parte media coperta (`CloudsSettings::average_sun_transmittance`).
-- **Probe**: il bake delle reflection probe vede il cielo fisico, la nebbia d'altezza e le nuvole delle impostazioni globali (camere `SceneCapture`), senza post-processing e senza ombre delle nuvole (il bake è forward).
-- **Stato**: provate su FacetTest con il cielo fisico, di giorno e al tramonto, verso il sole e di spalle, con le ombre su un piano di 8 km e la camera che gira (niente scie), e con il bake di una probe (`docs/rendering/nuvole-giorno-tramonto.jpg`, `docs/rendering/nuvole-ombre-a-terra.jpg`). Costo: dentro il rumore della misura in un viewport di 1390×615 (RTX 4080, 7,0–7,3 ms a frame con e senza nuvole e ombre).
+`clouds` are Unreal's Volumetric Clouds (`crates/oxide_render/src/clouds.rs`, `clouds.wesl`, noise in `clouds_noise.rs`): a layer between `bottom_altitude` and `bottom_altitude + thickness`, on spheres concentric to the atmosphere's Earth, so at the horizon it drops like the real sky.
+- **Shape**: a tiling 128³ 3D texture, generated on the CPU in a thread the first time a scene turns clouds on (under a second); until it exists they are not drawn. The shape channel (Perlin-Worley eroded by Worley) is equalized, so `coverage` really is the fraction of cloudy sky (0.35 = scattered cumulus). A wide slice of the same noise acts as a weather map, as in Ultra Dynamic Sky: where it is cloudier the cumulus rises to the top of the layer, elsewhere it stays low and flat, and the base changes height from cloud to cloud. `shape_size`, `detail_size`, `detail_strength` (details show only in the nearer half of `distance`); the wind (`wind_direction`, `wind_speed`) moves them.
+- **Light**: the first sun, passed through the transmittance of Bevy's atmosphere (clouds warm up at sunset and go out below the horizon), with the shadow of the clouds themselves (six samples toward the sun). Single scattering with the two-lobe phase (the halo around the sun and the golden edges against the sun), multiple scattering as a nearly uniform light that penetrates deeper (`multiple_scattering`: 0 makes them dark inside). The sky is a light of color `ambient_color` times `ambient_intensity` as a fraction of the sun, brighter at the top. Far away (`distance`) they fade into the sky.
+- **How it is drawn**: a full-screen pass after the lighting and before height fog, in its own texture, above the sky and the geometry farther than the clouds. In empty space the ray takes double steps and looks only at the shape; when it enters a cloud it steps back one step and goes on densely with the details. At most `steps` samples, with a different starting point every frame.
+- **Temporal accumulation**: the new frame is blended with the history (90%) reprojected by direction (clouds are kilometers away: what matters is where the camera looked, not where it stood), clamped between the minimum and maximum of the neighbors in the new frame so that no trails remain. Edges are smooth even with SMAA or without antialiasing (`cloud_resolve.wesl`).
+- **Ground shadows**: every frame a 512² shadow map, 20 km on a side, around the camera, seen from the sun with the same density as the clouds (`clouds.wesl::shadow_map`). After the deferred light (and Patina's GI) a pass recomputes from the G-buffer the light of the first sun, with its shadows, as Bevy does, and removes the part the clouds block: it is Unreal's "light function" (`cloud_shadows.wesl`). `shadow_strength` controls it (0 = no shadows). Height fog also reads the same map: the sun that lights it drops under the clouds, and between one cloud and another the rays show. Only on deferred cameras; forward meshes do not get them (see the roadmap). Patina's GI does not read the map: the sun that lights the cards drops by the average covered part (`CloudsSettings::average_sun_transmittance`).
+- **Probes**: the reflection probe bake sees the physical sky, the height fog and the clouds of the global settings (`SceneCapture` cameras), without post-processing and without cloud shadows (the bake is forward).
+- **Status**: tried on FacetTest with the physical sky, by day and at sunset, toward the sun and with the back to it, with shadows on an 8 km plane and the camera turning (no trails), and with a probe bake (`docs/rendering/nuvole-giorno-tramonto.jpg`, `docs/rendering/nuvole-ombre-a-terra.jpg`). Cost: within the measurement noise in a 1390×615 viewport (RTX 4080, 7.0–7.3 ms per frame with and without clouds and shadows).
 
-![Nuvole lisce con l'accumulo e le loro ombre sul terreno](rendering/nuvole-ombre-a-terra.jpg)
+![Smooth clouds with accumulation and their shadows on the terrain](rendering/nuvole-ombre-a-terra.jpg)
 
-![Nuvole di giorno e al tramonto verso il sole](rendering/nuvole-giorno-tramonto.jpg)
+![Clouds by day and at sunset toward the sun](rendering/nuvole-giorno-tramonto.jpg)
 
-## Cielo del livello (`Sky`)
+## Level sky (`Sky`)
 
-L'entità **Sky** (menu *Add → Sky*, `entity.create kind=sky`) è l'attore di Ultra Dynamic Sky: ora del giorno e meteo in un posto solo (`crates/oxide_render/src/sky.rs`). Uno per livello; se ce ne sono di più vale il primo. Se la scena non ha una `DirectionalLight`, *Add → Sky* crea anche il "Sun".
+The **Sky** entity (menu *Add → Sky*, `entity.create kind=sky`) is Ultra Dynamic Sky's actor: time of day and weather in one place (`crates/oxide_render/src/sky.rs`). One per level; if there are more, the first applies. If the scene has no `DirectionalLight`, *Add → Sky* also creates the "Sun".
 
-- **Sole**: dall'ora (`time_of_day`, 0–24), dal giorno dell'anno (`day_of_year`) e dalla latitudine (`latitude`, le Canarie di default) si calcola dove sta il sole, con declinazione e angolo orario. La `DirectionalLight` più intensa si gira lì: `sun_illuminance` lux di giorno, sfuma a zero sotto l'orizzonte. `north` ruota il percorso del sole attorno al livello (0 = il nord verso −Z, il sole sorge a +X).
-- **Tempo che scorre**: con `day_length_minutes` > 0 l'ora avanza col tempo del gioco (un giorno intero in quei minuti reali). Fuori da Play il gioco è in pausa e l'ora resta ferma.
-- **Meteo**: `weather` sceglie un preset (Clear, Partly Cloudy, Cloudy, Overcast, Foggy) che decide la copertura delle nuvole e la nebbia d'altezza in più. Cambiando preset si passa dall'uno all'altro in `weather_transition` secondi (subito se il gioco è in pausa).
-- **Strato sopra le Render Settings**: il cielo non scrive nelle `RenderSettings` della scena. Ne calcola uno strato (`SkyLayer`) che si applica alle impostazioni risolte di ogni camera, delle probe e di Patina: cielo fisico acceso, nuvole accese con la copertura del meteo, densità della nebbia d'altezza aumentata. Forma e colori delle nuvole, esposizione e post-processing restano quelli delle Render Settings. Togliere la Sky riporta la scena com'era.
+- **Sun**: from the time (`time_of_day`, 0–24), the day of the year (`day_of_year`) and the latitude (`latitude`, the Canary Islands by default) the position of the sun is computed, with declination and hour angle. The most intense `DirectionalLight` turns there: `sun_illuminance` lux by day, fading to zero below the horizon. `north` rotates the sun's path around the level (0 = north toward −Z, the sun rises at +X).
+- **Time passing**: with `day_length_minutes` > 0 the time advances with game time (a whole day in that many real minutes). Outside Play the game is paused and the time stays still.
+- **Weather**: `weather` picks a preset (Clear, Partly Cloudy, Cloudy, Overcast, Foggy) that decides the cloud coverage and the extra height fog. When the preset changes, it moves from one to the other in `weather_transition` seconds (immediately if the game is paused).
+- **Layer above the Render Settings**: the sky does not write into the scene's `RenderSettings`. It computes a layer (`SkyLayer`) that is applied to the resolved settings of each camera, of the probes and of Patina: physical sky on, clouds on with the weather's coverage, height fog density increased. Shape and colors of the clouds, exposure and post-processing stay those of the Render Settings. Removing the Sky returns the scene to how it was.
 
-## Decal (`Decal`)
+## Decals (`Decal`)
 
-Componente su un'entità dedicata (`crates/oxide_render/src/decals.rs`):
+A component on a dedicated entity (`crates/oxide_render/src/decals.rs`):
 - `kind`:
-  - `Forward` (default): un quad nel piano XZ dell'entità (1×1 m, scalato dal `Transform`) che proietta lungo Y. Si disegna dopo la luce sopra la profondità della scena, quindi vale anche sui pixel di Facet e con Patina. `depth_fade` è la distanza dal piano oltre la quale la superficie non lo prende più; il default è 0,5 m, contro gli 8 di Bevy, che lasciano il quad visibile anche nel vuoto.
-  - `Clustered`: un cubo 1×1×1 che proietta lungo −Z, applicato nel materiale delle mesh di Bevy (forward e deferred). **Non arriva sui pixel di Facet**, che scrive il G-buffer da sé.
-- `image`: percorso di una texture del Content (`decals/crepa.png` carica `decals/crepa.ktx2`, l'importata); vuota = solo colore. La texture deve essere importata, quindi usata da un materiale o non saltata dall'import.
-- `color` moltiplica l'immagine; l'alpha regola l'opacità.
+  - `Forward` (default): a quad in the entity's XZ plane (1×1 m, scaled by the `Transform`) that projects along Y. It is drawn after the lighting over the scene depth, so it applies also to Facet pixels and with Patina. `depth_fade` is the distance from the plane beyond which the surface no longer takes it; the default is 0.5 m, against Bevy's 8, which leaves the quad visible even in empty space.
+  - `Clustered`: a 1×1×1 cube that projects along −Z, applied in the material of Bevy's meshes (forward and deferred). **It does not reach Facet pixels**, which writes the G-buffer itself.
+- `image`: path of a Content texture (`decals/crepa.png` loads `decals/crepa.ktx2`, the imported one); empty = color only. The texture must be imported, so used by a material or not skipped by the import.
+- `color` multiplies the image; alpha controls the opacity.
 
-## Reflection probe (`ReflectionProbe`)
+## Reflection probes (`ReflectionProbe`)
 
-Un volume (cubo 1×1×1 scalato dal `Transform`): le superfici dentro prendono riflessi e luce ambiente dalla sua cubemap, filtrata sulla GPU da Bevy (`GeneratedEnvironmentMapLight`). Campi: `cubemap` (percorso `.ktx2` nel Content), `intensity` (cd/m²), `bake_resolution`.
+A volume (1×1×1 cube scaled by the `Transform`): the surfaces inside take reflections and ambient light from its cubemap, filtered on the GPU by Bevy (`GeneratedEnvironmentMapLight`). Fields: `cubemap` (`.ktx2` path in Content), `intensity` (cd/m²), `bake_resolution`.
 
 **Bake** (`oxide.render.bake_probe {entity}`):
-1. Sei camere HDR a 90° nella posizione della probe, senza tonemapping né impostazioni di rendering, rendono la scena per 30 frame, il tempo che Facet carichi le pagine e Patina aggiorni la luce.
-2. Le immagini si leggono dalla GPU e si riproiettano in una cubemap RGBA16F. Ogni texel prende la direzione della tabella delle facce e la porta nel mondo come la campiona Bevy (Z negata, poi rotazione della probe).
-3. La cubemap si salva come KTX2 non compresso in `Content/probes/<nome>.ktx2` e la probe la usa subito dalla memoria.
-4. Dopo l'import (i `.ktx2` del Content si copiano così come sono) la probe la carica dal file.
+1. Six 90° HDR cameras at the probe's position, without tonemapping or rendering settings, render the scene for 30 frames, the time for Facet to load pages and for Patina to update the light.
+2. The images are read back from the GPU and reprojected into an RGBA16F cubemap. Each texel takes the direction from the face table and brings it into the world as Bevy samples it (Z negated, then the probe's rotation).
+3. The cubemap is saved as uncompressed KTX2 in `Content/probes/<name>.ktx2` and the probe uses it immediately from memory.
+4. After the import (the Content `.ktx2` files are copied as they are) the probe loads it from the file.
 
-`oxide.render.state` riporta l'ultimo bake (finito, errore).
+`oxide.render.state` reports the last bake (finished, error).
 
-I gizmo e la griglia dell'editor stanno sul render layer 31 (`oxide_remote::editor::EDITOR_RENDER_LAYER`), visto solo dalla camera dell'editor: il bake (e le camere del gioco) non li vedono. Limiti: niente parallasse né fusione fra probe oltre a ciò che fa Bevy.
+The editor's gizmos and grid live on render layer 31 (`oxide_remote::editor::EDITOR_RENDER_LAYER`), seen only by the editor camera: the bake (and the game cameras) do not see them. Limits: no parallax and no blending between probes beyond what Bevy does.
 
-## Materiali custom (`ShaderMaterial`)
+## Custom materials (`ShaderMaterial`)
 
-Per i materiali disegnati come grafo di nodi (`.oxmat`, con parametri, istanze e anteprima nell'editor) vedi [material-graph.md](material-graph.md). `ShaderMaterial` resta per chi vuole scrivere lo shader a mano.
+For materials drawn as a node graph (`.oxmat`, with parameters, instances and preview in the editor) see [material-graph.md](material-graph.md). `ShaderMaterial` remains for those who want to write the shader by hand.
 
-Uno shader WESL o WGSL del Content che estende `StandardMaterial` (`crates/oxide_render/src/materials.rs`).
+A WESL or WGSL shader from Content that extends `StandardMaterial` (`crates/oxide_render/src/materials.rs`).
 
-- Il componente `ShaderMaterial` va su un'entità con `Mesh3d`. Contiene:
-  - `shader`: percorso nel Content, per esempio `shaders/pulse.wesl`;
-  - i parametri del materiale di base: colore, texture, metallic, roughness, emissive;
-  - quattro `Vec4` liberi (`params0..3`) e una `texture` per lo shader.
-- Diventa un `ExtendedMaterial<StandardMaterial, OxideShader>` al posto del `MeshMaterial3d<StandardMaterial>`. Tolto il componente, la mesh torna a uno `StandardMaterial` con gli stessi parametri di base.
-- Lo shader sostituisce il fragment di `StandardMaterial` nella passata forward e nel G-buffer deferred. I prepass di sola profondità, normali e ombre restano quelli di base. Va scritto come il `pbr.wesl` di Bevy:
+- The `ShaderMaterial` component goes on an entity with `Mesh3d`. It contains:
+  - `shader`: path in Content, for example `shaders/pulse.wesl`;
+  - the base material parameters: color, texture, metallic, roughness, emissive;
+  - four free `Vec4` (`params0..3`) and a `texture` for the shader.
+- It becomes an `ExtendedMaterial<StandardMaterial, OxideShader>` in place of the `MeshMaterial3d<StandardMaterial>`. When the component is removed, the mesh goes back to a `StandardMaterial` with the same base parameters.
+- The shader replaces the `StandardMaterial` fragment in the forward pass and in the deferred G-buffer. The depth-only, normal and shadow prepasses stay the base ones. It must be written like Bevy's `pbr.wesl`:
   1. `pbr_input_from_standard_material`;
-  2. le modifiche;
-  3. `deferred_output` nel ramo `@if(PREPASS_PIPELINE)`, altrimenti `apply_pbr_lighting` e `main_pass_post_lighting_processing`.
-- I dati arrivano dalla libreria `oxide_render::shaders::material`: `oxide_material.params0..3`, `oxide_texture`, `oxide_sampler` e `time()`. `time()` serve perché nel prepass `mesh_view_bindings::globals` non esiste: lì `globals` sta in un altro binding.
-- Lo shader si sceglie a runtime: la chiave della pipeline porta un indice in un registro degli shader, perché Bevy vuole una chiave `Copy`. Finché il file non è caricato si vede il materiale di base. Se non si carica, non compila o importa un modulo che non esiste (Bevy in quel caso ritenta per sempre senza errori e la mesh sparisce), la mesh prende un materiale d'errore magenta e l'errore va nell'Output Log; salvando di nuovo lo shader si riprova.
-- **Hot reload**: i `.wesl` e `.wgsl` del Content sono asset di tipo `Shader`, copiati all'import (filtro "Shaders" nel Content Browser). Salvando il file con l'editor aperto, il watcher reimporta, il gioco ricarica l'asset e Bevy ricompila le pipeline.
-- Facet usa solo `StandardMaterial`: su una mesh di Facet il componente lascia il materiale di base (avviso nel log).
+  2. the changes;
+  3. `deferred_output` in the `@if(PREPASS_PIPELINE)` branch, otherwise `apply_pbr_lighting` and `main_pass_post_lighting_processing`.
+- The data comes from the `oxide_render::shaders::material` library: `oxide_material.params0..3`, `oxide_texture`, `oxide_sampler` and `time()`. `time()` is needed because in the prepass `mesh_view_bindings::globals` does not exist: there `globals` sits in another binding.
+- The shader is chosen at runtime: the pipeline key carries an index into a shader registry, because Bevy wants a `Copy` key. Until the file is loaded the base material shows. If it does not load, does not compile or imports a module that does not exist (Bevy then retries forever without errors and the mesh disappears), the mesh gets a magenta error material and the error goes to the Output Log; saving the shader again retries.
+- **Hot reload**: the Content `.wesl` and `.wgsl` files are `Shader` assets, copied at import ("Shaders" filter in the Content Browser). When the file is saved with the editor open, the watcher reimports, the game reloads the asset and Bevy recompiles the pipelines.
+- Facet uses only `StandardMaterial`: on a Facet mesh the component leaves the base material (warning in the log).
 
 The Third Person template (`oxide new --template third_person`) has the example `Content/shaders/pulse.wesl` (glowing stripes going up), used by the Cube of its level.
 
-## Come una camera mostra la scena (`ViewStyle`)
+## How a camera shows the scene (`ViewStyle`)
 
-`oxide_render::view_style::ViewStyle` è un componente della camera: `Lit`, `Unlit`, `Wireframe`. Vale solo per lei. I
-bottoni del viewport lo mettono sulla camera dell'editor; un'altra vista (per esempio l'anteprima dei materiali) ha il suo:
+`oxide_render::view_style::ViewStyle` is a camera component: `Lit`, `Unlit`, `Wireframe`. It applies only to that camera. The
+viewport buttons set it on the editor camera; another view (for example the material preview) has its own:
 
 ```rust
 commands.entity(preview_camera).insert(ViewStyle::Unlit);
 ```
 
-- Unlit mostra colore base più emissione, letti dal G-buffer: i materiali trasparenti restano illuminati.
-- Wireframe mostra i triangoli di tutto, Facet compreso.
-- I visualizer (`ActiveVisualization`) saltano le camere con `RenderInternal`, quindi le anteprime.
+- Unlit shows base color plus emission, read from the G-buffer: transparent materials stay lit.
+- Wireframe shows the triangles of everything, Facet included.
+- The visualizers (`ActiveVisualization`) skip cameras with `RenderInternal`, so the previews.
 
-`view_resolution::ViewResolution(0.5)` disegna la camera in meno pixel e ingrandisce l'immagine; picking e gizmo non cambiano.
-`settings::ViewAntiAliasing` le dà un antialiasing suo. Li usa il menu della qualità del viewport (`viewport.quality`).
+`view_resolution::ViewResolution(0.5)` draws the camera in fewer pixels and enlarges the image; picking and gizmos do not change.
+`settings::ViewAntiAliasing` gives it its own antialiasing. The viewport quality menu (`viewport.quality`) uses them.
 
-## Nell'editor
+## In the editor
 
-**Pannello Render Settings** (scheda accanto a Details):
-- in alto si sceglie dove: *Scene* (l'entità "Render Settings" senza camera, per tutte le camere) o una camera del gioco (● = ha impostazioni sue);
-- *+ Create Scene Settings* / *+ Override on This Camera* creano il componente;
-- il corpo è l'inspector del componente `RenderSettings`: stesso editor di campi del Details, con annulla, salvato con la scena. I gruppi (Bloom, Height Fog, Depth Of Field…) sono categorie che si aprono e chiudono come in Unreal: nei componenti con almeno sei gruppi partono chiuse, e un punto blu accanto al nome dice che il gruppo è acceso (`enabled`). Con una ricerca le categorie si aprono da sole (`docs/rendering/editor-categorie.png`);
-- in fondo: *+ Fog Volume*, *+ Reflection Probe*, *+ Decal*, e l'elenco delle probe con *Bake*.
+**Render Settings panel** (tab next to Details):
+- at the top you choose where: *Scene* (the "Render Settings" entity without a camera, for all cameras) or a game camera (● = has its own settings);
+- *+ Create Scene Settings* / *+ Override on This Camera* create the component;
+- the body is the `RenderSettings` component inspector: the same field editor as Details, with undo, saved with the scene. The groups (Bloom, Height Fog, Depth Of Field…) are categories that open and close as in Unreal: in components with at least six groups they start closed, and a blue dot next to the name says the group is on (`enabled`). With a search the categories open on their own (`docs/rendering/editor-categorie.png`);
+- at the bottom: *+ Fog Volume*, *+ Reflection Probe*, *+ Decal*, and the list of probes with *Bake*.
 
-**Pannello Lights**: tutte le luci (tipo, intensità in lux o lumen, colore, ombre, quale fa da sole del cielo); cliccando una luce la si seleziona e se ne modificano qui sotto `DirectionalLight`/`PointLight`/`SpotLight` e le cascate. *+ Directional*, *+ Point*, *+ Spot* le aggiungono.
+**Lights panel**: all the lights (type, intensity in lux or lumen, color, shadows, which one is the sky's sun); clicking a light selects it and below it you edit its `DirectionalLight`/`PointLight`/`SpotLight` and the cascades. *+ Directional*, *+ Point*, *+ Spot* add them.
 
-Entrambi leggono `oxide.render.state` a intervalli. L'inspector "fissato" è il `DetailsPanel` in modalità `pinned`: un'entità e un filtro di componenti, letti da sé via BRP.
+Both read `oxide.render.state` at intervals. The "pinned" inspector is the `DetailsPanel` in `pinned` mode: one entity and a component filter, read by itself via BRP.
 
-Menu **Add** e `entity.create`: anche `sky`, `render_settings`, `fog_volume`, `reflection_probe`, `decal`.
+**Add** menu and `entity.create`: also `sky`, `render_settings`, `fog_volume`, `reflection_probe`, `decal`.
 
-**Control API** (versione 5):
+**Control API** (version 5):
 
-| Metodo | Parametri | Risposta |
+| Method | Parameters | Response |
 |---|---|---|
-| `render.state` | — | camere, impostazioni globali, luci, probe, decal, volumi di nebbia, ultimo bake |
-| `render.ensure_settings` | `{ "camera"?: id }` | `{ "entity" }`: crea l'entità della scena o il componente sulla camera se mancano |
+| `render.state` | — | cameras, global settings, lights, probes, decals, fog volumes, last bake |
+| `render.ensure_settings` | `{ "camera"?: id }` | `{ "entity" }`: creates the scene entity or the component on the camera if missing |
 | `render.bake_probe` | `{ "entity": id }` | `{ "cubemap", "file" }` |
-| `lights.list` | — | le luci |
+| `lights.list` | — | the lights |
 | `panel.show` | `"render_settings"`, `"lights"` | |
 
-I valori si cambiano con `entity.set_field` (es. `component=oxide_render::settings::RenderSettings path=.bloom.enabled value=true`).
+Values are changed with `entity.set_field` (e.g. `component=oxide_render::settings::RenderSettings path=.bloom.enabled value=true`).
 
-## Verifiche
+## Checks
 
-Nell'editor (porta 17821, control API: `component.add`, `entity.set_field`, `editor.screenshot`):
+In the editor (port 17821, control API: `component.add`, `entity.set_field`, `editor.screenshot`):
 
-| Prova | Risultato |
+| Test | Result |
 |---|---|
-| Sandbox, cielo fisico | cielo e foschia all'orizzonte (`docs/rendering/sandbox-cielo.png`) |
-| Sandbox, bloom + SSAO + TAA, color grading, nebbia esponenziale, esposizione automatica | ognuno cambia l'immagine come atteso |
-| Sandbox, `FogVolume` 12×4×12 m + nebbia volumetrica | nebbia nella scatola, sole con `VolumetricLight` (`docs/rendering/sandbox-nebbia-volumetrica.png`) |
-| FacetTest (Facet, deferred), `height_fog` accesa dall'editor (`entity.set_field`), sole basso davanti alla camera | la nebbia cala con la quota; controluce le ombre di scogliere e piante tagliano la nebbia in raggi (`docs/rendering/nebbia-altezza.png`); spenta e riaccesa senza errori |
-| FacetTest (Facet, deferred): profondità di campo (f/1.4 a 6 m), aberrazione cromatica, vignettatura, grana della pellicola | la scogliera vicina e le piante lontane sfocate, frange colorate sui bordi, grana più forte nel cielo scuro (`docs/rendering/effetti-lente.png`) |
-| FacetTest: lastra metallica (roughness 0,05) con un cubo sopra, `screen_space_reflections` | il cubo si specchia netto nella lastra (`docs/rendering/riflessi-ssr.png`); le foglie sottili del cespuglio solo a punti, come capita agli SSR |
-| FacetTest: `contact_shadows` con il sole che le chiede | ombre fini nelle fessure della scogliera di Facet |
-| FacetTest: distorsione 0,4 con scala 1; 0,2 con scala 1,1 | a barile; con scala 1 i bordi si stirano, con 1,1 no (da qui il default) |
-| FacetTest: motion blur, camera dell'editor spostata a ogni frame | le piante si allungano in orizzontale; spento, tornano nette |
-| FacetTest di notte (sole a 3 lux, `ev100` 6), `height_fog` densa, una luce puntiforme e una spot con ombre puntata in basso | alone attorno alla luce puntiforme; il cono della spot nella nebbia con le piante in controluce, continuo anche contro il cielo (`docs/rendering/nebbia-luci-locali.png`); con `local_lights_intensity` 0 spariscono. Costo sotto il rumore della misura (116–119 FPS con le luci, 113–115 senza, CPU occupata da altre sessioni) |
-| Scena salvata e ricaricata | impostazioni e scatola di nebbia tornano; il pianeta interno non si salva |
-| Sponza (Facet + Patina, gioco in release), impostazioni globali | post-processing, nebbia e cielo senza errori (`docs/rendering/sponza-impostazioni.png`) |
-| Sandbox: forward decal di solo colore; probe con bake | il decal sul pavimento; dopo il bake la luce ambiente del cubo cambia (`docs/rendering/sandbox-decal-probe.png`) |
-| FacetTest (Megascans): bake di una probe da 256² | KTX2 da 3 MiB in `Content/probes`; facce continue lungo i bordi, cielo in alto e suolo in basso (`docs/rendering/probe-cubemap.png`); dopo l'import e il ricaricamento della scena Bevy genera la mappa filtrata dal file |
-| Sponza: forward decal con una texture del Content | sul pavimento |
-| `facet_demo --facet-deferred --decal` | il decal sulla sfera di Facet, tagliato dove non c'è superficie (`docs/rendering/decal-su-facet.png`) |
-| Progetto nuovo dal template (`oxide new`), aperto nell'editor | il cubo con le strisce dello shader del Content, in deferred; salvando `pulse.wesl` con le strisce rosse cambia subito, senza riavviare il gioco (`docs/rendering/materiale-custom-hot-reload.png`) |
-| Pannelli nell'editor (sandbox): `render.ensure_settings`, cielo e bloom via `entity.set_field`, `panel.show`, selezione del sole, `entity.create` di nebbia/probe/decal, scena salvata | il pannello mostra e modifica le impostazioni della scena, Lights elenca e modifica il sole; tutto finisce nella scena (`docs/rendering/editor-render-settings.png`, `docs/rendering/editor-lights.png`); FPS uguali con o senza i pannelli in vista (~145) |
+| Sandbox, physical sky | sky and haze at the horizon (`docs/rendering/sandbox-cielo.png`) |
+| Sandbox, bloom + SSAO + TAA, color grading, exponential fog, automatic exposure | each changes the image as expected |
+| Sandbox, 12×4×12 m `FogVolume` + volumetric fog | fog in the box, sun with `VolumetricLight` (`docs/rendering/sandbox-nebbia-volumetrica.png`) |
+| FacetTest (Facet, deferred), `height_fog` turned on from the editor (`entity.set_field`), low sun in front of the camera | the fog thins with height; backlit, the shadows of cliffs and plants cut the fog into rays (`docs/rendering/nebbia-altezza.png`); turned off and on again without errors |
+| FacetTest (Facet, deferred): depth of field (f/1.4 at 6 m), chromatic aberration, vignette, film grain | the near cliff and the far plants blurred, colored fringes on the edges, stronger grain in the dark sky (`docs/rendering/effetti-lente.png`) |
+| FacetTest: metal slab (roughness 0.05) with a cube on top, `screen_space_reflections` | the cube mirrors sharply in the slab (`docs/rendering/riflessi-ssr.png`); the thin leaves of the bush only as dots, as happens with SSR |
+| FacetTest: `contact_shadows` with the sun asking for them | fine shadows in the crevices of the Facet cliff |
+| FacetTest: distortion 0.4 with scale 1; 0.2 with scale 1.1 | barrel; with scale 1 the edges stretch, with 1.1 they do not (hence the default) |
+| FacetTest: motion blur, editor camera moved every frame | the plants stretch horizontally; off, they return sharp |
+| FacetTest at night (sun at 3 lux, `ev100` 6), dense `height_fog`, a point light and a spot with shadows pointing down | halo around the point light; the spot's cone in the fog with the plants backlit, continuous even against the sky (`docs/rendering/nebbia-luci-locali.png`); with `local_lights_intensity` 0 they disappear. Cost under the measurement noise (116–119 FPS with the lights, 113–115 without, CPU busy with other sessions) |
+| Scene saved and reloaded | settings and fog box come back; the internal planet is not saved |
+| Sponza (Facet + Patina, game in release), global settings | post-processing, fog and sky without errors (`docs/rendering/sponza-impostazioni.png`) |
+| Sandbox: color-only forward decal; probe with bake | the decal on the floor; after the bake the cube's ambient light changes (`docs/rendering/sandbox-decal-probe.png`) |
+| FacetTest (Megascans): bake of a 256² probe | 3 MiB KTX2 in `Content/probes`; continuous faces along the edges, sky at the top and ground at the bottom (`docs/rendering/probe-cubemap.png`); after the import and the scene reload Bevy generates the filtered map from the file |
+| Sponza: forward decal with a Content texture | on the floor |
+| `facet_demo --facet-deferred --decal` | the decal on the Facet sphere, cut where there is no surface (`docs/rendering/decal-su-facet.png`) |
+| New project from the template (`oxide new`), opened in the editor | the cube with the Content shader's stripes, in deferred; saving `pulse.wesl` with red stripes changes it at once, without restarting the game (`docs/rendering/materiale-custom-hot-reload.png`) |
+| Editor panels (sandbox): `render.ensure_settings`, sky and bloom via `entity.set_field`, `panel.show`, sun selection, `entity.create` of fog/probe/decal, saved scene | the panel shows and edits the scene's settings, Lights lists and edits the sun; everything ends up in the scene (`docs/rendering/editor-render-settings.png`, `docs/rendering/editor-lights.png`); same FPS with or without the panels in view (~145) |
 
-Nota: un primo tentativo mandava in panico Bevy (`atmosphere/environment.rs`): la sonda d'ambiente dell'atmosfera era sulla camera prima che il pianeta fosse estratto. Ora il pianeta si crea prima e i componenti dell'atmosfera vanno sulla camera dal frame dopo.
+Note: a first attempt made Bevy panic (`atmosphere/environment.rs`): the atmosphere's environment probe was on the camera before the planet had been extracted. Now the planet is created first and the atmosphere components go on the camera from the next frame.
 
-## Misure da rifare a macchina scarica
+## Measurements to redo on an idle machine
 
-Le prove sono state fatte con la CPU al 50–60% per altre sessioni: gli FPS valgono solo come confronti nello stesso momento. Da misurare: costo di bloom, SSAO, TAA, esposizione automatica, cielo fisico con la mappa d'ambiente, nebbia volumetrica, del bake delle probe e dei materiali custom.
+The tests were done with the CPU at 50–60% from other sessions: the FPS are valid only as comparisons within the same moment. To measure: cost of bloom, SSAO, TAA, automatic exposure, physical sky with the environment map, volumetric fog, of the probe bake and of custom materials.

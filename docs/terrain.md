@@ -1,157 +1,157 @@
-# Terreno e foliage
+# Terrain and foliage
 
-Il terreno di Oxide sta nel crate `crates/oxide_terrain`. `OxidePlugins` lo
-aggiunge da solo con la feature `terrain` di `oxide_runtime`, attiva di default;
-dal gioco si raggiunge come `oxide_runtime::terrain`.
+Oxide's terrain lives in the `crates/oxide_terrain` crate. `OxidePlugins` adds it
+on its own with the `terrain` feature of `oxide_runtime`, on by default;
+from the game it is reached as `oxide_runtime::terrain`.
 
 ```rust
 commands.spawn(Terrain::new("terrains/valley.oxterrain"));
 ```
 
-L'esempio è `games/terrain_demo`: una valle di 512 m con prato, sentiero,
-rocce, erba e pini, da percorrere a piedi. La crea `tools/valley.py` attraverso
-l'editor aperto sulla demo, con le stesse chiamate che farebbe un utente
-(heightmap importata, layer dipinti per pendenza e quota con `terrain.scatter` e
-`terrain.stroke`, piante che crescono sul prato).
+The example is `games/terrain_demo`: a 512 m valley with meadow, path,
+rocks, grass and pines, to be walked on foot. It is created by `tools/valley.py` through
+the editor opened on the demo, with the same calls a user would make
+(imported heightmap, layers painted by slope and height with `terrain.scatter` and
+`terrain.stroke`, plants that grow on the meadow).
 
-![La valle nell'editor](terrain/valle_editor.jpg)
+![The valley in the editor](terrain/valle_editor.jpg)
 
-## Stato (5 dicembre 2026)
+## Status (5 December 2026)
 
-Provato dal vivo, nell'editor con il gioco in profilo `dev`:
+Tried live, in the editor with the game in the `dev` profile:
 
-- creare un terreno dal pannello, da `terrain.create` e da **Add › Terrain**
-  (comando `add.terrain`) in un livello nuovo; importare una heightmap R16
-  (`terrain.create` con `heightmap`, la valle);
-- Raise e Paint col mouse (4 dicembre); Lower, Smooth, Flatten, Noise e Ramp con
-  `terrain.stroke`, che usa lo stesso codice del pennello; annulla e ripeti su
-  tutti e sette;
-- layer con un materiale a grafo (`stone.oxmat`) e con un'istanza
-  (`stone_mossy.oxmatinst`), e layer con texture proprie (la valle);
-- salvare il livello, chiudere l'editor e riaprire: terreno, layer e piante tornano;
-- vegetazione: 217 000 piante nel progetto di prova, viste anche a camera bassa
-  con l'orizzonte; `foliage.paint` dall'API;
-- Play: un cubo cade e si ferma sul terreno alla quota giusta (21,81 m su terreno
-  a 21,30); il giocatore della demo atterra sul fondovalle; la navmesh si genera
-  sul terreno e lascia fuori i pendii ripidi;
-- Frame Selected (F) inquadra tutto il terreno; luce indiretta di Patina sulla
-  valle (il terreno entra nel global SDF).
-- avvio normale (splash, Project Browser, apertura di Terrain Demo): l'editor
-  compila il gioco in Development e mostra la valle;
-- `cargo test --workspace`: 450 test, tutti verdi.
+- creating a terrain from the panel, from `terrain.create` and from **Add › Terrain**
+  (command `add.terrain`) in a new level; importing an R16 heightmap
+  (`terrain.create` with `heightmap`, the valley);
+- Raise and Paint with the mouse (4 December); Lower, Smooth, Flatten, Noise and Ramp with
+  `terrain.stroke`, which uses the same code as the brush; undo and redo on
+  all seven;
+- layers with a graph material (`stone.oxmat`) and with an instance
+  (`stone_mossy.oxmatinst`), and layers with their own textures (the valley);
+- saving the level, closing the editor and reopening: terrain, layers and plants come back;
+- vegetation: 217,000 plants in the test project, also seen with a low camera
+  with the horizon; `foliage.paint` from the API;
+- Play: a cube falls and stops on the terrain at the right height (21.81 m on terrain
+  at 21.30); the demo's player lands in the valley floor; the navmesh is generated
+  on the terrain and leaves out the steep slopes;
+- Frame Selected (F) frames the whole terrain; Patina indirect light on the
+  valley (the terrain enters the global SDF).
+- normal start (splash, Project Browser, opening Terrain Demo): the editor
+  compiles the game in Development and shows the valley;
+- `cargo test --workspace`: 450 tests, all green.
 
-Misure in Development, valle della demo, 1600×900, RTX 4080, `terrain_demo --bench`
-(giro dall'alto, circa 61 000 piante visibili):
+Measurements in Development, demo valley, 1600×900, RTX 4080, `terrain_demo --bench`
+(flight from above, about 61,000 visible plants):
 
-| | frame medio | p99 |
+| | average frame | p99 |
 |---|---|---|
-| senza Patina (`--no-patina`) | 6,94 ms (limite dei 144 Hz: il vsync non si è spento) | 8,37 ms |
-| con Patina | 8,87 ms | 12,91 ms |
+| without Patina (`--no-patina`) | 6.94 ms (the 144 Hz limit: vsync did not turn off) | 8.37 ms |
+| with Patina | 8.87 ms | 12.91 ms |
 
-GPU delle passate con timer, con Patina: Facet 0,43 ms, ombre di Facet 0,27 ms,
-Patina 0,68 ms in tutto (final gather 0,32, radiance cache 0,18, luce della
-surface cache 0,09). Patina aggiunge al frame al più 1,9 ms: dentro i 4 ms
-dell'obiettivo. Le passate di Patina senza timer non sono nella somma.
+GPU of the timed passes, with Patina: Facet 0.43 ms, Facet shadows 0.27 ms,
+Patina 0.68 ms in total (final gather 0.32, radiance cache 0.18, surface
+cache light 0.09). Patina adds at most 1.9 ms to the frame: within the 4 ms
+target. Patina's untimed passes are not in the sum.
 
-Immagini in [`terrain/`](terrain/): [il prato della valle](terrain/valle_prato.jpg),
-[con e senza Patina](terrain/valle_con_e_senza_patina.jpg) (sopra con),
-[vegetazione a camera bassa](terrain/vegetazione_camera_bassa.jpg),
-[pennelli](terrain/pennelli.jpg), [layer con un materiale a grafo](terrain/layer_materiale_a_grafo.jpg).
+Images in [`terrain/`](terrain/): [the valley meadow](terrain/valle_prato.jpg),
+[with and without Patina](terrain/valle_con_e_senza_patina.jpg) (with on top),
+[vegetation with a low camera](terrain/vegetazione_camera_bassa.jpg),
+[brushes](terrain/pennelli.jpg), [layer with a graph material](terrain/layer_materiale_a_grafo.jpg).
 
-**Non provato:**
-- gli altri pennelli e la vegetazione **col mouse**: il PC era sulla schermata
-  di blocco e l'input non arrivava alle finestre;
-- il pulsante "Import Heightmap…" del pannello (apre un dialogo di file); il
-  menu Add cliccato col mouse (provato il comando che il menu esegue);
-- il gioco pacchettizzato con un terreno.
+**Not tried:**
+- the other brushes and the vegetation **with the mouse**: the PC was on the lock
+  screen and input did not reach the windows;
+- the panel's "Import Heightmap…" button (opens a file dialog); the
+  Add menu clicked with the mouse (the command the menu runs was tried);
+- the packaged game with a terrain.
 
-**Difetti e limiti noti:**
-- nell'editor, con la luce di default del sandbox e 217 000 piante, le ombre di
-  Facet costano 8–20 ms di GPU, e 3,3 ms anche senza nessuna pianta che fa ombra
-  (4 cascate, una traversata completa per cascata); nella demo, con le cascate
-  fino a 200 m, 0,27 ms;
-- l'annulla di una modifica al terreno non sopravvive al riavvio dell'editor o
-  del gioco; riordinare i layer non sposta i pesi già dipinti;
-- Patina non libera i dati delle mesh sostituite: una lunga sessione di
-  scultura con la luce indiretta accesa usa sempre più memoria;
-- Patina legge con `mesh.attribute()` ogni `Mesh3d` e va in panic su una mesh
-  che esiste solo nel render world: il terreno lo evita, il difetto resta in
+**Known defects and limits:**
+- in the editor, with the sandbox's default light and 217,000 plants, Facet's
+  shadows cost 8–20 ms of GPU, and 3.3 ms even with no plant casting a shadow
+  (4 cascades, one full traversal per cascade); in the demo, with cascades
+  up to 200 m, 0.27 ms;
+- the undo of a terrain edit does not survive an editor or game restart;
+  reordering layers does not move the weights already painted;
+- Patina does not free the data of replaced meshes: a long sculpting
+  session with indirect light on uses more and more memory;
+- Patina reads every `Mesh3d` with `mesh.attribute()` and panics on a mesh
+  that exists only in the render world: the terrain avoids it, the defect remains in
   `patina/sdf.rs`, `hardware_rt.rs`, `reference.rs`;
-- il vento è fermo mentre si modifica; il terreno non si modifica durante il Play;
-- cambiare Height Range stira le colline (come la scala Z di Unreal): lo dice
-  il tooltip.
+- the wind is still while editing; the terrain is not edited during Play;
+- changing Height Range stretches the hills (like Unreal's Z scale): the
+  tooltip says so.
 
-## Nell'editor
+## In the editor
 
-1. **Add › Terrain** mette un terreno nel livello e apre il pannello **Landscape**
-   (anche con Maiusc+2, o aprendo un terreno dal Content Browser).
-2. **Sculpt**: Raise, Lower, Smooth, Flatten, Noise, Ramp. Si trascina col tasto
-   sinistro sul terreno; il cerchio mostra raggio e sfumatura. Mentre il mouse
-   è sui valori del pennello (Size, Strength…) il cerchio si vede al centro del
-   viewport, così si regola guardandolo (`preview_at_center` di `oxide.terrain.tool`).
-   Dentro il cerchio un riempimento dice la forza: quasi trasparente con forza 0,
-   più coprente con forza 1 (mai pieno, per leggere le linee), e nella sfumatura
-   cala verso il bordo.
-3. **Paint**: i layer di materiale, fino a 8. Ogni layer ha un materiale scelto
-   col selettore degli asset (anche a grafo, `.oxmat` e `.oxmatinst`) oppure
-   texture proprie.
-4. **Foliage**: i tipi di pianta, il pennello che le mette e che le toglie.
-5. **Manage**: dimensioni, quote, import di una heightmap.
+1. **Add › Terrain** puts a terrain in the level and opens the **Landscape** panel
+   (also with Shift+2, or by opening a terrain from the Content Browser).
+2. **Sculpt**: Raise, Lower, Smooth, Flatten, Noise, Ramp. Drag with the left
+   button on the terrain; the circle shows radius and falloff. While the mouse
+   is over the brush values (Size, Strength…) the circle shows at the center of the
+   viewport, so you can adjust while looking at it (`preview_at_center` of `oxide.terrain.tool`).
+   Inside the circle a fill shows the strength: almost transparent with strength 0,
+   more opaque with strength 1 (never solid, so the lines can be read), and in the falloff it
+   fades toward the edge.
+3. **Paint**: the material layers, up to 8. Each layer has a material picked
+   with the asset picker (also graph, `.oxmat` and `.oxmatinst`) or its own
+   textures.
+4. **Foliage**: the plant types, the brush that places and removes them.
+5. **Manage**: size, heights, importing a heightmap.
 
-| tasto | cosa fa |
+| key | what it does |
 |---|---|
-| `[` `]` | raggio del pennello |
-| Maiusc | inverte (Raise/Lower), toglie (layer e piante) |
-| Esc | lascia lo strumento |
-| Ctrl+Z, Ctrl+Y | annulla e ripete una pennellata |
+| `[` `]` | brush radius |
+| Shift | inverts (Raise/Lower), removes (layers and plants) |
+| Esc | leaves the tool |
+| Ctrl+Z, Ctrl+Y | undo and redo a stroke |
 
-Ogni pennellata è un passo della storia dell'editor. Il terreno si salva con il
-livello. Durante il Play non si modifica.
+Every stroke is a step of the editor's history. The terrain is saved with the
+level. During Play it cannot be edited.
 
-## File
+## Files
 
-| file | contenuto |
+| file | contents |
 |---|---|
-| `nome.oxterrain` | RON: dimensioni, quote, layer, tipi di pianta (`TerrainDef` in `oxide_protocol::terrain`) |
-| `nome.oxterraindata` | binario: altezze a 16 bit, pesi dei layer, piante dipinte |
+| `name.oxterrain` | RON: size, heights, layers, plant types (`TerrainDef` in `oxide_protocol::terrain`) |
+| `name.oxterraindata` | binary: 16-bit heights, layer weights, painted plants |
 
-Il secondo è il compagno del primo: il Content Browser li sposta, duplica e
-cancella insieme, e il packaging li prende entrambi.
+The second is the companion of the first: the Content Browser moves, duplicates and
+deletes them together, and packaging takes both.
 
-Heightmap: PNG a 8 o 16 bit, R16 e RAW a 16 bit. L'immagine si ricampiona sulla
-griglia del terreno.
+Heightmap: 8- or 16-bit PNG, R16 and 16-bit RAW. The image is resampled onto the
+terrain grid.
 
-## Come funziona
+## How it works
 
-- **Dati**: una griglia di campioni a 16 bit, divisa in chunk da 64 quadrati, al
-  massimo 64 × 64 chunk. Le modifiche danno il rettangolo toccato, e tutto il
-  resto (texture, collider, piante) aggiorna solo quello.
-- **Disegno**: ogni chunk è una griglia condivisa, una per livello di dettaglio.
-  Il vertex shader legge le quote da una texture. Il livello si sceglie dall'errore
-  in pixel (`Terrain::lod_error`); i bordi seguono il vicino più rado, quindi non
-  ci sono crepe. Il materiale è un `ExtendedMaterial` di `StandardMaterial`:
-  deferred, ombre e motion vector sono quelli di Bevy.
-- **Layer**: due texture di pesi. Al più 32 texture diverse per terreno. I
-  materiali a grafo diventano funzioni dentro lo shader del terreno.
-- **Collisioni**: un heightfield per chunk. Al caricamento si preparano su tutti i
-  thread; durante una modifica si rifanno in un thread di lavoro. La navmesh li
-  segue come ogni altro collider.
-- **Foliage**: le piante dipinte si salvano; quelle che crescono da sole su un
-  layer si calcolano vicino alla camera, sempre uguali. Le disegna Facet come
-  istanze in blocco (`facet/bulk.rs`): nessuna entità per pianta.
-- **Luce indiretta** (`gi.rs`): Patina ricava la scena da mesh normali, quindi
-  ogni blocco di 4 × 4 chunk ha una mesh rada con lo stesso materiale, su un layer
-  che le camere non disegnano. Si rifà 3 secondi dopo l'ultima modifica. La mesh è
-  in unità da 32 m (l'entità ha scala 32): Patina decide voxel e card nelle unità
-  della mesh, e in metri un blocco riempirebbe l'atlas dei distance field e
-  chiederebbe migliaia di card.
-- **Navmesh nel viewport**: i quadrilateri disegnati restano entro 15 cm dalle
-  superfici; la navmesh vera è per celle, non per quadrilateri.
+- **Data**: a grid of 16-bit samples, divided into chunks of 64 squares, at
+  most 64 × 64 chunks. Edits yield the touched rectangle, and everything
+  else (texture, collider, plants) updates only that.
+- **Drawing**: each chunk is a shared grid, one per level of detail.
+  The vertex shader reads the heights from a texture. The level is chosen from the error
+  in pixels (`Terrain::lod_error`); edges follow the coarser neighbor, so there
+  are no cracks. The material is an `ExtendedMaterial` of `StandardMaterial`:
+  deferred, shadows and motion vectors are Bevy's.
+- **Layers**: two weight textures. At most 32 different textures per terrain. Graph
+  materials become functions inside the terrain shader.
+- **Collisions**: one heightfield per chunk. At load they are prepared on all
+  threads; during an edit they are redone on a worker thread. The navmesh
+  follows them like any other collider.
+- **Foliage**: painted plants are saved; those that grow on their own on a
+  layer are computed near the camera, always the same. Facet draws them as
+  bulk instances (`facet/bulk.rs`): no entity per plant.
+- **Indirect light** (`gi.rs`): Patina derives the scene from normal meshes,
+  so every block of 4 × 4 chunks has a sparse mesh with the same material, on a layer
+  that the cameras do not draw. It is redone 3 seconds after the last edit. The mesh is
+  in units of 32 m (the entity has scale 32): Patina decides voxels and cards in the
+  mesh's units, and in meters a block would fill the distance field atlas and
+  ask for thousands of cards.
+- **Navmesh in the viewport**: the quads drawn stay within 15 cm of the
+  surfaces; the real navmesh is made of cells, not quads.
 
-## Interrogare il terreno
+## Querying the terrain
 
-`TerrainQuery` è un parametro dei sistemi, in coordinate del mondo: serve al
-gameplay e alla generazione procedurale.
+`TerrainQuery` is a system parameter, in world coordinates: it serves
+gameplay and procedural generation.
 
 ```rust
 fn place_camps(ground: TerrainQuery) {
@@ -160,32 +160,32 @@ fn place_camps(ground: TerrainQuery) {
 }
 ```
 
-| funzione | risponde |
+| function | answers |
 |---|---|
-| `point(p)` | quota, normale, pendenza e layer sulla verticale di `p` |
-| `distance(p)` | metri sopra il terreno, in verticale; negativi sotto |
-| `layer(p, nome)` | quanto c'è di un layer |
-| `area(centro, raggio)` | quote e pendenze minime, medie e massime, layer |
-| `raycast(raggio, max)` | il primo punto colpito |
-| `scatter(richiesta)` | punti a distanza minima, filtrati per pendenza, quota e layer |
+| `point(p)` | height, normal, slope and layer on the vertical of `p` |
+| `distance(p)` | meters above the terrain, vertically; negative below |
+| `layer(p, name)` | how much there is of a layer |
+| `area(center, radius)` | minimum, average and maximum heights and slopes, layers |
+| `raycast(ray, max)` | the first point hit |
+| `scatter(request)` | points at a minimum distance, filtered by slope, height and layer |
 
-I punti di `scatter` dipendono solo dal seme e dal posto: zone vicine combaciano,
-quindi si può generare un pezzo di mondo alla volta.
+The points from `scatter` depend only on the seed and the place: nearby zones match,
+so a piece of the world can be generated at a time.
 
-## Control API e CLI
+## Control API and CLI
 
-Le stesse operazioni del pannello, con la stessa storia dell'annulla. I parametri
-li elenca `oxide editor help`.
+The same operations as the panel, with the same undo history. The parameters
+are listed by `oxide editor help`.
 
-| metodo | |
+| method | |
 |---|---|
-| `terrain.list`, `terrain.sample` | i terreni del livello; quota, normale, pendenza e layer in un punto, o sotto un'entità |
-| `terrain.area`, `terrain.scatter` | com'è una zona; punti distribuiti con filtri |
-| `terrain.create`, `terrain.set`, `terrain.import_heightmap` | terreno nuovo, dimensioni e quote, altezze da un'immagine |
-| `terrain.layer` | cambia, aggiunge o toglie un layer |
-| `terrain.tool` | lo strumento del mouse |
-| `terrain.stroke`, `foliage.paint` | una pennellata lungo dei punti |
-| `foliage.set` | cambia, aggiunge o toglie un tipo di pianta |
+| `terrain.list`, `terrain.sample` | the level's terrains; height, normal, slope and layer at a point, or under an entity |
+| `terrain.area`, `terrain.scatter` | what a zone is like; points distributed with filters |
+| `terrain.create`, `terrain.set`, `terrain.import_heightmap` | new terrain, size and heights, heights from an image |
+| `terrain.layer` | changes, adds or removes a layer |
+| `terrain.tool` | the mouse tool |
+| `terrain.stroke`, `foliage.paint` | a stroke along some points |
+| `foliage.set` | changes, adds or removes a plant type |
 
 ```powershell
 oxide editor terrain.create size=512

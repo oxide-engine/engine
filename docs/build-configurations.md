@@ -1,53 +1,53 @@
-# Configurazioni di build del gioco
+# Game build configurations
 
-Come in Unreal, l'editor compila il gioco in una di tre configurazioni:
+As in Unreal, the editor builds the game in one of three configurations:
 
-| Configurazione | Profilo cargo | Quando |
+| Configuration | Cargo profile | When |
 |---|---|---|
-| Debug | `dev` | il nostro codice a opt-level 1, tutte le verifiche (debug-assertions, overflow): per inseguire un bug |
-| **Development** (predefinita) | `development` | ottimizzata (opt-level 2 per i crate del workspace, 3 per le dipendenze e `oxide_render`), build incrementale, solo le tabelle delle righe come debug, niente debug-assertions: il gioco gira a velocità vera nel viewport e si ricompila ancora in fretta |
-| Release | `release` | il gioco com'è in distribuzione (il packaging usa `dist`, vedi Cargo.toml) |
+| Debug | `dev` | our code at opt-level 1, all checks (debug-assertions, overflow): for chasing a bug |
+| **Development** (default) | `development` | optimized (opt-level 2 for the workspace crates, 3 for the dependencies and `oxide_render`), incremental build, only line tables as debug info, no debug-assertions: the game runs at real speed in the viewport and still recompiles quickly |
+| Release | `release` | the game as shipped (packaging uses `dist`, see Cargo.toml) |
 
-Si sceglie in **Editor Preferences › Game › Game build configuration** o dalla CLI
-(`oxide editor game.build_config config=development`); cambiarla ricompila e
-riavvia il gioco. Un progetto può fissarla nel suo file `.oxideprj`:
+You choose it in **Editor Preferences › Game › Game build configuration** or from the CLI
+(`oxide editor game.build_config config=development`); changing it rebuilds and
+restarts the game. A project can pin it in its `.oxideprj` file:
 
 ```toml
 [game]
 profile = "development"   # debug | development | release
 ```
 
-La configurazione usata si legge nell'Output Log ("Building the game
-(Development)…") e con `oxide editor game.build_config`. Con `--game <exe>` la
-decide chi ha compilato l'eseguibile.
+The configuration in use shows in the Output Log ("Building the game
+(Development)…") and with `oxide editor game.build_config`. With `--game <exe>` it is
+decided by whoever built the executable.
 
-Il profilo `development` sta nel `Cargo.toml` dell'engine e in quello del
-template dei progetti. Un progetto creato prima non lo ha: l'editor lo compila in
-Debug e lo scrive nell'Output Log (basta copiare il blocco `[profile.development]`
-dal template).
+The `development` profile lives in the engine's `Cargo.toml` and in the project
+template's. A project created earlier does not have it: the editor builds it in
+Debug and says so in the Output Log (just copy the `[profile.development]` block
+from the template).
 
-Ogni profilo è una cartella di build a parte (`target/development`, più la sua
-parte nella build-dir su S:): la prima build Development ricompila Bevy da zero
-(circa 10 minuti, circa 25 GB).
+Each profile is a separate build folder (`target/development`, plus its
+share of the build dir on S:): the first Development build recompiles Bevy from scratch
+(about 10 minutes, about 25 GB).
 
-## Misure: Sponza
+## Measurements: Sponza
 
-2 dicembre 2026, RTX 4080 + Ryzen 9 5950X, `sponza --bench` (misura i primi
-secondi dopo il caricamento di ogni variante) e, nell'editor, `viewport.stats`
-ogni 3 s per 18 s. Sulla macchina giravano altre compilazioni: le misure
-cambiano parecchio fra un giro e l'altro, il confronto vale fra configurazioni
-misurate una dopo l'altra.
+2 December 2026, RTX 4080 + Ryzen 9 5950X, `sponza --bench` (measures the first
+seconds after loading of each variant) and, in the editor, `viewport.stats`
+every 3 s for 18 s. Other builds were running on the machine: the measurements
+vary a lot from run to run, so the comparison holds between configurations
+measured one after the other.
 
-| | Sponza | con le tende | 10k candele |
+| | Sponza | with curtains | 10k candles |
 |---|---|---|---|
-| Debug, fuori dall'editor | 7–19 FPS | 6–18 FPS | 5–14 FPS |
+| Debug, outside the editor | 7–19 FPS | 6–18 FPS | 5–14 FPS |
 | Debug, `--oxide-forward` | 12 FPS | 13 FPS | 11 FPS |
-| **Development**, fuori dall'editor | **48–57 FPS** | **49–56 FPS** | **46–50 FPS** |
-| Debug, nell'editor | 19–22 FPS | | |
-| **Development**, nell'editor | **31–69 FPS** | | |
+| **Development**, outside the editor | **48–57 FPS** | **49–56 FPS** | **46–50 FPS** |
+| Debug, in the editor | 19–22 FPS | | |
+| **Development**, in the editor | **31–69 FPS** | | |
 
-- Development è circa 3 volte più veloce di Debug, e nell'editor va come fuori:
-  l'editor (finestra riagganciata, polling del BRP, gizmo) non costa frame che si vedano.
-- Il rendering forward non è più veloce del deferred.
-- Release fuori dall'editor non è stata misurata: la sua build (altri ~25 GB su
-  S:) non ci stava.
+- Development is about 3 times faster than Debug, and in the editor it runs as fast as outside:
+  the editor (reparented window, BRP polling, gizmos) does not cost visible frames.
+- Forward rendering is not faster than deferred.
+- Release outside the editor was not measured: its build (another ~25 GB on
+  S:) did not fit.
