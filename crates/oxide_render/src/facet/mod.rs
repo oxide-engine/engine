@@ -38,4 +38,4 @@ pub use bulk::{BulkInstance, FacetInstances};
 #[cfg(feature = "bevy")]
 pub use plugin::{FacetDebugView, FacetPlugin, FacetStats, FacetSupport};
 #[cfg(feature = "bevy")]
-pub use render::FacetCounters;
+pub use render::{FacetCounters, FacetShadowCounters};

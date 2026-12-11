@@ -1,16 +1,20 @@
-//! Megascans con Facet: tutti i glTF del progetto di prova in fila, più copie
-//! della scansione più densa. Le primitive con `.facet` accanto le disegna
-//! Facet (sostituzione automatica), il resto è Bevy.
+//! Megascans with Facet: every glTF of the test project in a row, plus copies
+//! of the densest scan. Primitives with a `.facet` next to them are drawn by
+//! Facet (automatic replacement), the rest by Bevy.
 //!
 //! ```powershell
 //! cargo run -p oxide_runtime --example facet_megascans --release -- --oxide-project N:/OxideProjects/FacetTest --facet-deferred
 //! ```
 //!
-//! Opzioni di Facet utili: `--facet-view clusters|lod_level|pages|...`,
+//! Useful Facet options: `--facet-view clusters|lod_level|pages|...`,
 //! `--facet-stats`, `--facet-off`, `--facet-screenshot <png>`.
 //!
-//! `--dolly`: la camera parte lontana e si avvicina alla scogliera di un passo
-//! fisso per frame (per misurare lo streaming con e senza `--facet-no-prefetch`).
+//! `--dolly`: the camera starts far away and moves towards the cliff by a fixed
+//! step per frame (to measure streaming with and without `--facet-no-prefetch`).
+//!
+//! Shadow checks: `--far` puts the camera high and back, so the rows fall in
+//! the far shadow cascades; `--point-light` adds a point light with shadows
+//! among the rows (cube-face shadow views).
 
 use bevy::gltf::GltfLoaderSettings;
 use bevy::prelude::*;
@@ -42,7 +46,15 @@ fn dolly(mut camera: Query<&mut Transform, With<Camera3d>>, mut frame: Local<u32
     }
 }
 
-fn setup(mut commands: Commands, asset_server: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
+fn setup(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut window: Single<&mut Window, With<bevy::window::PrimaryWindow>>,
+) {
+    // Without vsync the GPU stays at full clocks: pass timings are comparable.
+    window.present_mode = bevy::window::PresentMode::AutoNoVsync;
     for (i, path) in ASSETS.iter().enumerate() {
         let scene: Handle<WorldAsset> = asset_server
             .load_builder()
@@ -65,10 +77,16 @@ fn setup(mut commands: Commands, asset_server: Res<AssetServer>, mut meshes: Res
         DirectionalLight { illuminance: 30_000.0, shadow_maps_enabled: true, ..default() },
         Transform::from_xyz(4.0, 10.0, 6.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
-    commands.spawn((
-        Camera3d::default(),
-        Msaa::Off,
-        bevy::camera::Hdr,
-        Transform::from_xyz(0.0, 3.5, 8.0).looking_at(Vec3::new(0.0, 0.5, -8.0), Vec3::Y),
-    ));
+    if std::env::args().any(|a| a == "--point-light") {
+        commands.spawn((
+            PointLight { intensity: 4_000_000.0, range: 40.0, shadow_maps_enabled: true, ..default() },
+            Transform::from_xyz(-3.0, 4.0, -9.0),
+        ));
+    }
+    let camera = if std::env::args().any(|a| a == "--far") {
+        Transform::from_xyz(2.0, 9.0, 26.0).looking_at(Vec3::new(-2.0, 0.0, -20.0), Vec3::Y)
+    } else {
+        Transform::from_xyz(0.0, 3.5, 8.0).looking_at(Vec3::new(0.0, 0.5, -8.0), Vec3::Y)
+    };
+    commands.spawn((Camera3d::default(), Msaa::Off, bevy::camera::Hdr, camera));
 }
