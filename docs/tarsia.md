@@ -1,37 +1,37 @@
-# Tarsia: linguaggio di gameplay (`.ox`)
+# Tarsia: gameplay language (`.ox`)
 
-Stato: **Nucleo VM/Compiler, Multi-file, `system` Regista/Batch, `@cvar` su `TarsiaRegistry`, Binding nativi (`NavAgent`/`Physics`), `#[tarsia_fn]`, Colonne ECS dinamiche, AI di `gameplay_demo` in `.ox` (rimossi `hunter.bt.ron` e `guard.fsm.ron`), Packing `.ox` → `tarsia.oxbc` in `oxide_import`/`oxide package` e CLI completati su `dev`**. Prossimi passi: pannello Details UI sugli override `.ox` (lato `oxide_editor`), runtime dei grafi Live (`patch`/`signal`/`bind` dopo avvio modulo Live), debugger task sospesi, eventuale backend Cranelift e **(più avanti) integrazione VS Code / LSP esterno**.
+Status: **VM/Compiler core, multi-file, Director/Batch `system`, `@cvar` on `TarsiaRegistry`, native bindings (`NavAgent`/`Physics`), `#[tarsia_fn]`, dynamic ECS columns, `gameplay_demo` AI in `.ox` (`hunter.bt.ron` and `guard.fsm.ron` removed), `.ox` → `tarsia.oxbc` packing in `oxide_import`/`oxide package` and CLI completed on `dev`**. Next steps: Details UI panel for `.ox` overrides (on the `oxide_editor` side), runtime of Live graphs (`patch`/`signal`/`bind` after the Live module starts), suspended-task debugger, a possible Cranelift backend and **(later) VS Code integration / external LSP**.
 
-Tarsia è il linguaggio di programmazione per il gameplay di OxideEngine, accanto a [Facet](facet.md) e [Patina](patina-plan.md). I file sorgente usano l'estensione `.ox`; il bytecode compilato negli archivi `.oxpak` usa `.oxbc`.
+Tarsia is the programming language for OxideEngine gameplay, next to [Facet](facet.md) and [Patina](patina-plan.md). Source files use the `.ox` extension; the compiled bytecode in `.oxpak` archives uses `.oxbc`.
 
-## Perché
+## Why
 
-Oggi il gameplay si scrive in Rust ([gameplay.md](gameplay.md)) più file separati `.bt.ron` e `.fsm.ron` ([gameplay-framework.md](gameplay-framework.md)). Dal salvataggio al gioco di nuovo attivo passano **24–55 secondi** di compilazione, e un singolo nemico come il cacciatore della demo ([hunter.rs](../games/gameplay_demo/src/hunter.rs)) è diviso fra struct Rust, stringhe nel `Blackboard` e albero RON.
+Today gameplay is written in Rust ([gameplay.md](gameplay.md)) plus separate `.bt.ron` and `.fsm.ron` files ([gameplay-framework.md](gameplay-framework.md)). From saving to the game being active again, **24–55 seconds** of compilation go by, and a single enemy like the demo's hunter ([hunter.rs](../games/gameplay_demo/src/hunter.rs)) is split between a Rust struct, strings in the `Blackboard` and a RON tree.
 
-Tarsia risolve insieme cinque problemi:
+Tarsia solves five problems together:
 
-1. **Meno di un secondo dal salvataggio all'effetto**, senza riavviare il processo e senza perdere lo stato della partita.
-2. **Tempo, stati e reattività nel linguaggio**: script, macchine a stati e behavior tree diventano un solo modello mentale; spariscono `.bt.ron`, `.fsm.ron` e `Blackboard` a stringhe, mentre l'editor disegna comunque il grafo leggendo l'AST e lo stato live.
-3. **Multithreading e determinismo per costruzione**: chi scrive non vede lock, mutex né ordine dei sistemi; la simulazione gira su tick fisso ed è riproducibile a parità di input.
-4. **Zero garbage collector e zero allocazioni heap per i task**: lo stato asincrono di ogni entità vive piatto nella sua colonna ECS, pronto per salvataggi istantanei e **Time-Travel debug** nell'editor.
-5. **Isolamento fin dal giorno uno**: la VM è capability-based e con budget d'istruzioni per tick, pronta sia per agenti AI via CLI/BRP sia per mod dei giocatori.
+1. **Less than a second from save to effect**, without restarting the process and without losing the game state.
+2. **Time, states and reactivity in the language**: scripts, state machines and behavior trees become a single mental model. `.bt.ron`, `.fsm.ron` and the string-based `Blackboard` disappear, while the editor still draws the graph by reading the AST and the live state.
+3. **Multithreading and determinism by construction**: the author sees no locks, mutexes or system ordering. The simulation runs on a fixed tick and is reproducible given the same input.
+4. **Zero garbage collector and zero heap allocations for tasks**: the async state of each entity lives flat in its ECS column, ready for instant saves and **Time-Travel debug** in the editor.
+5. **Isolation from day one**: the VM is capability-based and has an instruction budget per tick, ready for both AI agents via CLI/BRP and player mods.
 
-Tarsia non sostituisce Rust: fisica, rendering, audio, navmesh e sistemi da decine di migliaia di entità pesanti restano in Rust; i due mondi si chiamano a vicenda.
+Tarsia does not replace Rust: physics, rendering, audio, navmesh and heavy systems with tens of thousands of entities stay in Rust. The two worlds call each other.
 
 ---
 
-## Panoramica del linguaggio
+## Language overview
 
-### 1. Componenti, stati e condizioni continue
+### 1. Components, states and continuous conditions
 
-Un `component` definisce insieme i dati (esposti in Details e salvati nei livelli) e il comportamento nel tempo di un'entità. I blocchi usano le graffe `{}` senza punto e virgola obbligatorio.
+A `component` defines both the data (shown in Details and saved in levels) and the behavior over time of an entity. Blocks use braces `{}` with no mandatory semicolon.
 
-Il cacciatore della demo (175 righe di Rust + `hunter.bt.ron` + `Blackboard`) diventa:
+The demo's hunter (175 lines of Rust + `hunter.bt.ron` + `Blackboard`) becomes:
 
 ```rust
 // Content/scripts/hunter.ox
 component Hunter requires NavAgent {
-    /// Distanza massima a cui vede il giocatore.
+    /// Maximum distance at which it sees the player.
     @range(0.0..50.0) @unit("m")
     sight: float = 7.0
     chase_speed: float = 3.3
@@ -96,22 +96,22 @@ component Hunter requires NavAgent {
 }
 ```
 
-Costrutti temporali e di stato:
+Time and state constructs:
 
-| Costrutto | Semantica |
+| Construct | Semantics |
 |---|---|
-| `initial state Nome` / `state Nome(params)` | Stati mutua-esclusivi del componente o del sistema; l'editor li disegna come grafo e mostra quello attivo |
-| `become AltroStato(...)` | Salto divergente (non ritorna mai alla riga successiva): annulla i task attivi dello stato corrente, esegue i suoi `defer` in ordine inverso ed entra nel nuovo stato |
-| `when condizione { ... }` | Guardia continua rivalutata a ogni tick fisso prima di avanzare il corpo dello stato; appena vera scatta il blocco (tipicamente un `become`) |
-| `sustained condizione { ... }` | Esegue il corpo finché `condizione` resta vera a ogni tick; appena diventa falsa interrompe il corpo, esegue eventuali `defer` interni e prosegue alla riga successiva |
-| `wait 1.5s`, `wait tick`, `wait until cond`, `wait forever` | Sospende il task corrente sul tempo virtuale di gioco (fermo in pausa) |
-| `race { ... }` | Avvia tutti i rami insieme; termina appena il primo finisce e annulla gli altri |
-| `sync { ... }` | Avvia tutti i rami insieme; termina quando tutti hanno finito |
-| `defer { ... }` | Garantito in uscita dal blocco sia per completamento normale sia per cancellazione/`become`/morte dell'entità |
+| `initial state Name` / `state Name(params)` | Mutually exclusive states of the component or system. The editor draws them as a graph and shows the active one |
+| `become OtherState(...)` | Divergent jump (never returns to the next line): cancels the active tasks of the current state, runs its `defer` blocks in reverse order and enters the new state |
+| `when condition { ... }` | Continuous guard re-evaluated at every fixed tick before the state body advances. As soon as it is true, the block fires (typically a `become`) |
+| `sustained condition { ... }` | Runs the body as long as `condition` stays true at every tick. As soon as it becomes false, it interrupts the body, runs any inner `defer` and continues at the next line |
+| `wait 1.5s`, `wait tick`, `wait until cond`, `wait forever` | Suspends the current task on virtual game time (stopped while paused) |
+| `race { ... }` | Starts all branches together. Ends as soon as the first one finishes and cancels the others |
+| `sync { ... }` | Starts all branches together. Ends when all have finished |
+| `defer { ... }` | Guaranteed on leaving the block, both for normal completion and for cancellation/`become`/entity death |
 
-### 2. Eventi (`send`), richieste (`ask`) e interfacce
+### 2. Events (`send`), requests (`ask`) and interfaces
 
-Niente ereditarietà OOP (`extends`). Il polimorfismo tra entità diverse passa per `requires` e per `interface` leggere che raggruppano `event` (fire-and-forget) e `request` (con risposta):
+There is no OOP inheritance (`extends`). Polymorphism between different entities goes through `requires` and light `interface`s that group `event`s (fire-and-forget) and `request`s (with a reply):
 
 ```rust
 // Content/scripts/collectable.ox
@@ -134,23 +134,23 @@ component Coin implements Collectable {
 }
 ```
 
-Dentro un task o un handler di `Player`:
+Inside a `Player` task or handler:
 
 ```rust
 on CollisionStarted(other) {
-    // Se due giocatori toccano la stessa moneta nello stesso tick, 'ask' sospende
-    // di 1 fase e fa decidere a 'Coin' un solo vincitore in ordine deterministico.
+    // If two players touch the same coin in the same tick, 'ask' suspends
+    // for 1 phase and lets 'Coin' decide a single winner in deterministic order.
     if let gained = ask Claim(self) from other, gained > 0 {
         score += gained
     }
 }
 ```
 
-### 3. Sistemi (`system`): Registi di livello e Batch ECS
+### 3. Systems (`system`): level Directors and ECS Batches
 
-Un `system` non è attaccato a un'entità: vive a livello di mondo/scena (visibile nelle *World Settings* dell'editor e serializzato nei salvataggi come risorsa), evitando entità vuote fittizie tipo `_GameManager`. Copre due ruoli:
+A `system` is not attached to an entity: it lives at world/scene level (visible in the editor's *World Settings* and serialized in saves as a resource), which avoids fake empty entities like `_GameManager`. It covers two roles:
 
-#### Sistema Regista (regole di partita e flussi globali nel tempo)
+#### Director system (match rules and global flows over time)
 
 ```rust
 // Content/scripts/waves.ox
@@ -190,7 +190,7 @@ system WaveDirector {
 }
 ```
 
-#### Sistema Batch (iterazione parallela sulle colonne ECS)
+#### Batch system (parallel iteration over ECS columns)
 
 ```rust
 // Content/scripts/hazards.ox
@@ -201,12 +201,12 @@ component LavaZone { dps: float = 25.0, radius: float = 4.0 }
 
 system WorldHazards {
     on tick(dt: Duration) {
-        // Muta solo l'entità corrente -> compilato in par_iter_mut su tutti i core
+        // Mutates only the current entity -> compiled to par_iter_mut on all cores
         for e in entities with mut Transform, Spinner {
             e.Transform.rotate_y(e.Spinner.speed * dt.seconds())
         }
 
-        // Clausola 'within' -> abbassata automaticamente a query sul BVH spaziale
+        // 'within' clause -> automatically lowered to a query on the spatial BVH
         for lava in entities with Transform, LavaZone {
             for target in entities with Damageable within lava.LavaZone.radius of lava.Transform.position {
                 send Damage(lava.LavaZone.dps * dt.seconds(), by: lava) to target
@@ -216,36 +216,36 @@ system WorldHazards {
 }
 ```
 
-### 4. Le quattro forme intelligenti di `for`
+### 4. The four smart forms of `for`
 
-Non esiste una keyword separata `foreach`: `for` copre quattro casi ottimizzati dal compilatore:
+There is no separate `foreach` keyword: `for` covers four cases optimized by the compiler:
 
-1. **Collezioni e adattatori inline con `else`:**
-   `for x in list { ... } else { ... }` supporta catene senza allocazioni (`.enumerate()`, `.cycled()`, `.take(n)`, `.shuffled()`, `.filter(...)`). Il ramo `else` gira solo se la sequenza era vuota.
-2. **Query ECS tipizzate e spaziali:**
-   `for e in entities with mut A, B without C within r of pos { ... }` raffina il tipo di `e` a `entity<A, B>` (accesso diretto alle colonne contigue senza `?`), usa il BVH per `within` (evitando scansioni $O(N \times M)$) e parallelizza in automatico nei `system` quando le scritture sono locali a `e`. Quando non serve l'ID dell'entità si può destrutturare per tipo: `for (mut tf: Transform, spin: Spinner) in entities { ... }`.
-3. **Interpolazione nel tempo (`over`):**
+1. **Collections and inline adapters with `else`:**
+   `for x in list { ... } else { ... }` supports chains without allocations (`.enumerate()`, `.cycled()`, `.take(n)`, `.shuffled()`, `.filter(...)`). The `else` branch runs only if the sequence was empty.
+2. **Typed and spatial ECS queries:**
+   `for e in entities with mut A, B without C within r of pos { ... }` refines the type of `e` to `entity<A, B>` (direct access to contiguous columns without `?`), uses the BVH for `within` (avoiding $O(N \times M)$ scans) and parallelizes automatically in `system`s when writes are local to `e`. When the entity ID is not needed, you can destructure by type: `for (mut tf: Transform, spin: Spinner) in entities { ... }`.
+3. **Interpolation over time (`over`):**
    ```rust
    for t in over(1.2s, ease: cubic_in_out) {
        Transform.position = lerp(closed_pos, open_pos, t)
    }
    ```
-   Sospende di un tick a ogni passo e garantisce `t == 1.0` esatto all'ultimo giro.
-4. **Concorrenza strutturata sulle collezioni (`sync for` / `race for`):**
+   It suspends for one tick at each step and guarantees exactly `t == 1.0` on the last turn.
+4. **Structured concurrency on collections (`sync for` / `race for`):**
    ```rust
    sync for door in arena_doors (max: 8) {
        open_heavy_door(door)
    }
    ```
-   `sync for` avvia tutti gli elementi insieme e attende l'ultimo; `race for` attende il primo e annulla gli altri. Il limite costante `max: N` mantiene la memoria del task piatta e senza heap.
+   `sync for` starts all elements together and waits for the last one; `race for` waits for the first and cancels the others. The constant limit `max: N` keeps task memory flat and heap-free.
 
-### 5. Moduli, funzioni condivise e `task ... requires`
+### 5. Modules, shared functions and `task ... requires`
 
-Ogni file `.ox` sotto `Content/scripts/` è un modulo (es. `Content/scripts/ai/vision.ox` → `ai.vision`). Tutto è privato al file salvo `pub`; si importa con `use`. Ci sono tre livelli di riuso:
+Every `.ox` file under `Content/scripts/` is a module (e.g. `Content/scripts/ai/vision.ox` → `ai.vision`). Everything is private to the file unless `pub`; you import with `use`. There are three levels of reuse:
 
-1. **Funzioni pure (`pub fn`):** matematica e logica sui soli argomenti; le `fn` sincrone possono essere ricorsive.
-2. **Funzioni con lettura implicita del mondo (`pub fn`):** possono leggere componenti in snapshot e risorse di query (`Physics.raycast_any(...)`, `target.Transform?.position`) senza passare handle del mondo tra i parametri. Il compilatore deduce l'insieme di componenti letti e lo propaga ai sistemi chiamanti.
-3. **Funzioni e task contestuali (`pub fn` / `pub task ... requires ...`):** agiscono su `self` richiedendo uno o più componenti:
+1. **Pure functions (`pub fn`):** math and logic on their arguments only. Synchronous `fn`s can be recursive.
+2. **Functions with implicit world reads (`pub fn`):** they can read components in a snapshot and query resources (`Physics.raycast_any(...)`, `target.Transform?.position`) without passing world handles among the parameters. The compiler infers the set of components read and propagates it to the calling systems.
+3. **Contextual functions and tasks (`pub fn` / `pub task ... requires ...`):** they act on `self`, requiring one or more components:
    ```rust
    // Content/scripts/ai/patrol.ox
    pub task follow_waypoints(points: [vec3], speed: float, pause: Duration)
@@ -259,11 +259,11 @@ Ogni file `.ox` sotto `Content/scripts/` è un modulo (es. `Content/scripts/ai/v
        }
    }
    ```
-   Qualsiasi `component` che dichiari `requires NavAgent` può chiamare `follow_waypoints(...)`; il compilatore verifica il vincolo a compile-time e incorpora lo stato del task direttamente nella struct piatta del componente chiamante.
+   Any `component` that declares `requires NavAgent` can call `follow_waypoints(...)`. The compiler checks the constraint at compile time and embeds the task state directly in the flat struct of the calling component.
 
-### 6. Creazione di entità (`spawn`)
+### 6. Entity creation (`spawn`)
 
-Si può istanziare sia un Prefab dell'editor con override tipizzati, sia un insieme di componenti al volo verificando i `requires` a compile-time:
+You can instantiate either an editor Prefab with typed overrides, or a set of components on the fly, with `requires` checked at compile time:
 
 ```rust
 let rocket = spawn RocketPrefab {
@@ -279,106 +279,106 @@ let spark = spawn {
 
 ---
 
-## Tipi e memoria
+## Types and memory
 
-- **Scalari e matematici:** `bool`, `int` (64 bit), `float` (32 bit, allineato a Bevy/`glam`), `string`, `vec2`, `vec3`, `vec4`, `quat`, `color`.
-- **Unità dedicate:** `Duration` (`1.5s`, `200ms`, `tick`) e `Angle` (`90deg`, `0.5rad`). Distanze e velocità restano `float` / `vec3` compatibili 1:1 con `glam`, con `@unit("m")` / `@range(...)` come metadati per l'Inspector.
-- **Riferimenti ECS e asset:** `entity`, `entity<A, B>` (raffinato), `asset<T>`, `prefab<T>`.
-- **Assenza di `null`:** `T?` rappresenta un valore opzionale (`none` quando assente). Si estrae con `if let x = expr`, `let x = expr else { return }`, `expr?` o `expr ?? default`.
-- **Composti per valore (zero GC):** `struct`, `enum` con dati, liste `[T]` e mappe `{K: V}` hanno **semantica di valore**: assegnarli non crea mai alias mutabili condivisi. Internamente liste, mappe e stringhe usano *small-buffer optimization* + *Copy-on-Write* (`Arc`), quindi copiarle costa $O(1)$ e non possono mai formare cicli (gli `entity` sono ID numerici con generazione, non puntatori).
-- **Task non ricorsivi:** i `task` asincroni non possono chiamare sé stessi né formare cicli di chiamate asincrone (verificato sul grafo delle chiamate dal compilatore). Di conseguenza la dimensione massima dello stack asincrono di ogni `component` e `system` è una **costante nota a compile-time**: zero allocazioni sullo heap durante il gameplay.
+- **Scalars and math:** `bool`, `int` (64 bit), `float` (32 bit, aligned with Bevy/`glam`), `string`, `vec2`, `vec3`, `vec4`, `quat`, `color`.
+- **Dedicated units:** `Duration` (`1.5s`, `200ms`, `tick`) and `Angle` (`90deg`, `0.5rad`). Distances and speeds stay `float` / `vec3`, 1:1 compatible with `glam`, with `@unit("m")` / `@range(...)` as metadata for the Inspector.
+- **ECS and asset references:** `entity`, `entity<A, B>` (refined), `asset<T>`, `prefab<T>`.
+- **No `null`:** `T?` represents an optional value (`none` when absent). You extract it with `if let x = expr`, `let x = expr else { return }`, `expr?` or `expr ?? default`.
+- **Value composites (zero GC):** `struct`, `enum` with data, lists `[T]` and maps `{K: V}` have **value semantics**: assigning them never creates shared mutable aliases. Internally, lists, maps and strings use *small-buffer optimization* + *Copy-on-Write* (`Arc`), so copying them costs $O(1)$ and they can never form cycles (`entity` values are numeric IDs with a generation, not pointers).
+- **Non-recursive tasks:** async `task`s cannot call themselves or form async call cycles (checked by the compiler on the call graph). As a result, the maximum async stack size of each `component` and `system` is a **constant known at compile time**: zero heap allocations during gameplay.
 
 ---
 
-## Modello d'esecuzione e aggancio a Bevy
+## Execution model and Bevy hookup
 
-### Orologio fisso e isolamento per fase
+### Fixed clock and per-phase isolation
 
-Tutto il codice Tarsia gira di default in `FixedUpdate` (es. 60 Hz) dentro `GameplaySystems`, con **input bufferizzato** dal motore (`just_pressed` non va mai perso tra un frame di rendering e un passo fisso). Per il solo smoothing visivo o di camera esiste `on frame(alpha: float)` in `Update`, che può mutare solo componenti marcati visuali/locali.
+All Tarsia code runs by default in `FixedUpdate` (e.g. 60 Hz) inside `GameplaySystems`, with **input buffered** by the engine (`just_pressed` is never lost between a rendering frame and a fixed step). For visual or camera smoothing only, `on frame(alpha: float)` exists in `Update`, and it can mutate only components marked visual/local.
 
-Ogni passo fisso è diviso in fasi deterministiche:
+Each fixed step is divided into deterministic phases:
 
-1. **Avanzamento stati e task (parallelo):**
-   - un componente scrive **subito** solo i propri campi e i componenti `requires` della propria entità (se non letti da altri nello stesso gruppo; altrimenti le colonne lette da fuori espongono lo snapshot d'inizio fase);
-   - tutte le letture su altre entità vedono lo **snapshot coerente d'inizio fase**;
-   - `send`, `ask`, `spawn` e `despawn` scrivono in code thread-local senza contesa, timbrate con `(mittente, numero_progressivo)`.
-2. **Consegna deterministica:**
-   - le code thread-local vengono fuse e ordinate per `(mittente, numero_progressivo)`: l'esito è identico con 1 o 32 thread;
-   - si applicano `spawn`/`despawn`, si eseguono gli handler `on Evento` e `on Request -> R`, e si depositano le risposte nei frame sospesi su `ask`, pronti per il tick successivo.
+1. **State and task advance (parallel):**
+   - a component writes **immediately** only its own fields and the `requires` components of its own entity (if not read by others in the same group; otherwise the columns read from outside expose the snapshot from the start of the phase);
+   - all reads on other entities see the **consistent snapshot from the start of the phase**;
+   - `send`, `ask`, `spawn` and `despawn` write to thread-local queues without contention, stamped with `(sender, sequence_number)`.
+2. **Deterministic delivery:**
+   - the thread-local queues are merged and sorted by `(sender, sequence_number)`: the outcome is identical with 1 or 32 threads;
+   - `spawn`/`despawn` are applied, `on Event` and `on Request -> R` handlers run, and replies are deposited in the frames suspended on `ask`, ready for the next tick.
 
-### Integrazione con Bevy 0.20.1
+### Integration with Bevy 0.20.1
 
-| Esigenza | Meccanismo in Bevy 0.20.1 |
+| Need | Mechanism in Bevy 0.20.1 |
 |---|---|
-| Componenti definiti da `.ox` a runtime | `ComponentDescriptor::new_with_layout` (campi dati + struct piatta di stato task) |
-| Sistemi con accessi calcolati dal compilatore `.ox` | `QueryParamBuilder`, `DynParamBuilder`, `build_any_system` |
-| Lettura/scrittura colonne per `ComponentId` | `FilteredEntityMut` / puntatori di colonna tipizzati dal descrittore `.ox` |
-| Sostituzione dei sistemi in hot-reload | `Schedule::remove_systems_in_set` |
-| Componenti Rust visibili a `.ox` | Automatico per ogni componente registrato con `Reflect` |
-| Funzioni Rust esposte a `.ox` | Macro `#[tarsia_fn]`: i parametri ECS (`&PhysicsQuery`, `&CurrentNavMesh`) vengono iniettati dal motore e contati negli accessi del sistema |
+| Components defined by `.ox` at runtime | `ComponentDescriptor::new_with_layout` (data fields + flat task-state struct) |
+| Systems with accesses computed by the `.ox` compiler | `QueryParamBuilder`, `DynParamBuilder`, `build_any_system` |
+| Reading/writing columns by `ComponentId` | `FilteredEntityMut` / column pointers typed by the `.ox` descriptor |
+| Replacing systems on hot reload | `Schedule::remove_systems_in_set` |
+| Rust components visible to `.ox` | Automatic for every component registered with `Reflect` |
+| Rust functions exposed to `.ox` | `#[tarsia_fn]` macro: ECS parameters (`&PhysicsQuery`, `&CurrentNavMesh`) are injected by the engine and counted in the system's accesses |
 
-Poiché i componenti creati con `ComponentDescriptor::new_with_layout` non hanno un `TypeId` Rust, `oxide_tarsia` mantiene un **`TarsiaRegistry`** parallelo al `TypeRegistry` di `bevy_reflect`: salvataggi JSON, snapshot di hot-restart, serializzazione livelli `.scn.ron` e metodi BRP per l'editor interrogano entrambi i registri in modo trasparente.
+Because components created with `ComponentDescriptor::new_with_layout` have no Rust `TypeId`, `oxide_tarsia` keeps a **`TarsiaRegistry`** parallel to the `TypeRegistry` of `bevy_reflect`: JSON saves, hot-restart snapshots, `.scn.ron` level serialization and BRP methods for the editor query both registries transparently.
 
-### Bytecode prima, Cranelift poi
+### Bytecode first, Cranelift later
 
-| Backend | Salvataggio → effetto | Velocità stimata | Quando |
+| Backend | Save → effect | Estimated speed | When |
 |---|---|---|---|
-| VM a registri su bytecode tipizzato (`.oxbc`) | pochi ms | 15–40× più lenta di Rust nativo | Fase 1 |
-| Cranelift JIT (in dev) / AOT (in `oxide-package`) | decine di ms | 1,5–3× più lenta di Rust nativo | Fase 4 (se le misure lo richiedono) |
+| Register VM on typed bytecode (`.oxbc`) | a few ms | 15–40× slower than native Rust | Phase 1 |
+| Cranelift JIT (in dev) / AOT (in `oxide-package`) | tens of ms | 1.5–3× slower than native Rust | Phase 4 (if measurements require it) |
 
-Il bytecode `.oxbc` è già tipizzato e pensato per essere abbassato 1:1 all'IR di Cranelift senza riscrivere il front-end.
+The `.oxbc` bytecode is already typed and designed to be lowered 1:1 to Cranelift's IR without rewriting the front end.
 
 ---
 
-## Ricarica a caldo, Time-Travel e Sandbox
+## Hot reload, Time-Travel and Sandbox
 
-### Ricarica a caldo (< 1 s)
+### Hot reload (< 1 s)
 
-Al salvataggio di un `.ox`, l'editor (o `oxide-dev`) ricompila i moduli toccati e invia il delta via BRP:
+When an `.ox` is saved, the editor (or `oxide-dev`) recompiles the touched modules and sends the delta via BRP:
 
-- **Errore di compilazione:** diagnostica cliccabile nell'Output Log; il gioco continua a girare col codice precedente.
-- **Campi del componente:** i campi con stesso nome e tipo mantengono il valore; `int` ↔ `float` si convertono; i campi nuovi prendono il default; i rimossi vengono scartati migrando la colonna in blocco.
-- **Stati e task in corso:** ogni punto di sospensione (`wait`, `ask`, `over`) ha un ID strutturale stabile nello `state`. Se la firma dello stato attivo e i tipi delle variabili vive in quel `wait` combaciano, il task riprende da lì col codice nuovo; altrimenti la VM esegue i blocchi `defer` dello stato corrente e **riavvia pulito solo quello `state`** (senza azzerare i campi del componente), segnalandolo nell'Output Log.
+- **Compilation error:** a clickable diagnostic in the Output Log; the game keeps running with the previous code.
+- **Component fields:** fields with the same name and type keep their value; `int` ↔ `float` convert; new fields take the default; removed ones are discarded by migrating the column in bulk.
+- **Running states and tasks:** every suspension point (`wait`, `ask`, `over`) has a stable structural ID in the `state`. If the signature of the active state and the types of the variables alive at that `wait` match, the task resumes from there with the new code. Otherwise the VM runs the `defer` blocks of the current state and **restarts cleanly only that `state`** (without resetting the component's fields), noting it in the Output Log.
 
-### Time-Travel debug nell'editor
+### Time-Travel debug in the editor
 
-Poiché lo stato dei componenti `.ox` (inclusi i frame asincroni sospesi) è una sequenza piatta di byte priva di puntatori heap esterni, in modalità sviluppo il runtime può mantenere un **ring-buffer** degli ultimi $N$ tick fissi (es. 600 tick = 10 secondi a 60 Hz, pochi megabyte per centinaia di entità). Mettendo in pausa nell'editor, uno slider permette di scorrere indietro tick per tick vedendo nel viewport e nel grafo di Tarsia quale `state`, quale riga e quali valori di variabili hanno portato a una transizione.
+Because the state of `.ox` components (including suspended async frames) is a flat sequence of bytes with no external heap pointers, in development mode the runtime can keep a **ring buffer** of the last $N$ fixed ticks (e.g. 600 ticks = 10 seconds at 60 Hz, a few megabytes for hundreds of entities). When you pause in the editor, a slider lets you scroll back tick by tick, seeing in the viewport and in the Tarsia graph which `state`, which line and which variable values led to a transition.
 
-### Isolamento e Mod
+### Isolation and Mods
 
-- Ogni invocazione di tick per entità ha un **contatore di istruzioni** massimo configurabile: un `loop {}` senza `wait` interrompe solo il componente colpevole riportando file e riga, senza bloccare il gioco né l'editor.
-- La VM non espone syscall, filesystem, rete né puntatori raw: uno script può fare solo ciò che gli concedono le funzioni registrate nel suo profilo di capability (gioco base vs mod di terze parti).
+- Each per-entity tick invocation has a maximum **instruction counter**, configurable: a `loop {}` without `wait` interrupts only the guilty component, reporting file and line, without blocking the game or the editor.
+- The VM exposes no syscalls, filesystem, network or raw pointers: a script can only do what the functions registered in its capability profile grant it (base game vs third-party mod).
 
 ---
 
-## Architettura dei crate e strumenti
+## Crate architecture and tools
 
-In accordo con le regole del workspace (`oxide_editor` non linka mai Bevy; vedi `Cargo.toml`), il crate `crates/oxide_tarsia` segue la stessa divisione di `oxide_render`:
+In line with the workspace rules (`oxide_editor` never links Bevy; see `Cargo.toml`), the crate `crates/oxide_tarsia` follows the same split as `oxide_render`:
 
-| Modulo / Feature | Dipende da Bevy | Contenuto | Chi lo usa |
+| Module / Feature | Depends on Bevy | Contents | Who uses it |
 |---|---|---|---|
-| `oxide_tarsia` (`default-features = false`) | **no** | Lexer, parser, AST, type-checker, inferenza accessi, compilatore `.oxbc`, estrattore del grafo stati, VM pura, Language Server (LSP) | `oxide_editor`, `oxide_cli`, `oxide_import`, `oxide_build` |
-| `oxide_tarsia` (`features = ["bevy"]`) | **sì** | `TarsiaPlugin`, `TarsiaRegistry`, costruttore dinamico dei sistemi e colonne ECS, code `send`/`ask`, hot-reload, ring-buffer Time-Travel, handler BRP | `oxide_runtime` |
+| `oxide_tarsia` (`default-features = false`) | **no** | Lexer, parser, AST, type checker, access inference, `.oxbc` compiler, state graph extractor, pure VM, Language Server (LSP) | `oxide_editor`, `oxide_cli`, `oxide_import`, `oxide_build` |
+| `oxide_tarsia` (`features = ["bevy"]`) | **yes** | `TarsiaPlugin`, `TarsiaRegistry`, dynamic builder of systems and ECS columns, `send`/`ask` queues, hot reload, Time-Travel ring buffer, BRP handlers | `oxide_runtime` |
 
-### Editor, CLI e BRP
+### Editor, CLI and BRP
 
-- **Content Browser & Inspector:** creazione asset `.ox`; i componenti e i `system` compaiono in *Add Component* e *World Settings* con slider, unità (`@unit`) e tooltip dai doc-comment `///`.
-- **Pannello Tarsia Graph:** disegna in automatico gli `state`, le guardie `when` e i blocchi `sustained` del file `.ox` selezionato, evidenziando dal vivo lo stato attivo e il tempo rimanente nei `wait` dell'entità ispezionata (sostituendo i vecchi pannelli BT/FSM quando la migrazione è completa).
-- **LSP integrato:** diagnostica mentre si scrive, completamento di componenti/campi/eventi (anche quelli Rust `Reflect`), go-to-definition, rename.
-- **CLI e BRP per agenti:**
-  - `oxide tarsia check [--json]` — compila e valida tutti gli `.ox` del progetto in pochi millisecondi;
+- **Content Browser & Inspector:** creation of `.ox` assets. Components and `system`s appear in *Add Component* and *World Settings* with sliders, units (`@unit`) and tooltips from `///` doc comments.
+- **Tarsia Graph panel:** automatically draws the `state`s, `when` guards and `sustained` blocks of the selected `.ox` file, highlighting live the active state and the time remaining in the `wait`s of the inspected entity (replacing the old BT/FSM panels when the migration is complete).
+- **Integrated LSP:** diagnostics while you type, completion of components/fields/events (including Rust `Reflect` ones), go-to-definition, rename.
+- **CLI and BRP for agents:**
+  - `oxide tarsia check [--json]` — compiles and validates all the project's `.ox` files in a few milliseconds;
   - `oxide.tarsia.reload`, `oxide.tarsia.inspect`, `oxide.tarsia.rewind` via BRP.
-- **Profiler:** tempo CPU per componente e per `system` `.ox`.
+- **Profiler:** CPU time per component and per `.ox` `system`.
 
 ---
 
-## Fasi
+## Phases
 
-Ogni fase ha un criterio misurabile per passare alla successiva:
+Each phase has a measurable criterion to move on to the next:
 
-| Fase | Contenuto | Stato / Criterio |
+| Phase | Contents | Status / Criterion |
 |---|---|---|
-| **1. Nucleo e prova di velocità** | `oxide_tarsia` core (parser, tipi, compilatore `.oxbc` binario `to_oxbc_bytes`/`from_oxbc_bytes`, VM a registri con budget istruzioni) + aggancio Bevy (`TarsiaScript`, `Transform`, snapshot isolati, ricarica a caldo) | **Superato su benchmark locale**: `bench_tarsia --release` registra `compile+check` in **317 us** (budget target < 200 ms) e **1.000 entità attive in 0.798 ms/tick** (media su 100 tick, target < 1 ms/tick) |
-| **2. Tempo, stati e framework** | **Implementati**: `state`/`become`/`when`/`sustained`, `task`/`wait`/`race`/`sync`/`defer`, `over`, `fn`/`task` calls, `if let`/`let ... else`/`?`/`??`, `for` spaziali (`within`), `send`/`ask`/`spawn`/`despawn` deterministici, `TarsiaProject` multi-file con `use`, esecuzione `system` (Regista/Batch + Time-Travel), `TarsiaRegistry`, colonne ECS dinamiche (`ComponentDescriptor::new_with_layout`) + `TarsiaScript.overrides` salvabili nelle scene, binding runtime `NavAgent` (`move_to`/`follow`) e `Physics.raycast_any`, macro `#[tarsia_fn]` (`oxide_tarsia_macros`), integrazione `oxide_cvar` completa (`tarsia.*`, `cvar.get*` con esclusione `DEV` e `@cvar(...)` bidirezionale su `TarsiaRegistry`), anteprima sintassi Live (`patch`/`signal`/`bind`/`@node`) e **AI di `gameplay_demo` riscritta in [`hunter.ox`](../games/gameplay_demo/Content/ai/hunter.ox) e [`guard.ox`](../games/gameplay_demo/Content/ai/guard.ox)** (rimossi sia `hunter.bt.ron` sia `guard.fsm.ron`). **Da completare**: UI Details dedicata per gli override `.ox` (lato editor), esecuzione runtime dei grafi Live (`docs/live.md`), eventuale spostamento di monete/regole di `gameplay_demo` | 8/8 test core (`tarsia_core.rs`) + 7/7 test Bevy (`tarsia_bevy.rs`) + 15/15 test `gameplay_demo` verdi |
-| **3. Strumenti e Time-Travel** | **Implementati**: analisi IDE/LSP nell'editor interno (con go-to-definition cross-file `tarsia://asset/...`), pannello grafo live degli stati, ring-buffer Time-Travel (`rewind` via `oxide.tarsia.rewind` e pulsante `Rewind -1s`), `oxide.tarsia.inspect`, `oxide.tarsia.set_field`, CLI `oxide tarsia check\|graph\|pack`. **Da fare più avanti**: integrazione VS Code / binario LSP esterno, pannello debugger task sospesi | Testato end-to-end su CLI (`check`, `graph`, `pack`) e suite `oxide_tarsia` |
-| **4. Package e codice nativo** | **Implementati**: packing `.ox` → `.oxbc` via `oxide tarsia pack` **e** compilazione automatica `.ox` → `tarsia.oxbc` dentro `oxide_import` / `OxpakPackager` (`oxide package`) senza includere sorgenti `.ox` in `dist`, con caricamento runtime da `.oxpak`. **Da completare**: eventuale backend Cranelift JIT/AOT se richiesto da scene dense | 9/9 test `oxide_import` verdi (incluso `packager_compila_ox_in_oxbc_senza_sorgenti`) |
+| **1. Core and speed test** | `oxide_tarsia` core (parser, types, `.oxbc` compiler with binary `to_oxbc_bytes`/`from_oxbc_bytes`, register VM with instruction budget) + Bevy hookup (`TarsiaScript`, `Transform`, isolated snapshots, hot reload) | **Passed on a local benchmark**: `bench_tarsia --release` records `compile+check` in **317 us** (target budget < 200 ms) and **1,000 active entities in 0.798 ms/tick** (average over 100 ticks, target < 1 ms/tick) |
+| **2. Time, states and framework** | **Implemented**: `state`/`become`/`when`/`sustained`, `task`/`wait`/`race`/`sync`/`defer`, `over`, `fn`/`task` calls, `if let`/`let ... else`/`?`/`??`, spatial `for` (`within`), deterministic `send`/`ask`/`spawn`/`despawn`, multi-file `TarsiaProject` with `use`, `system` execution (Director/Batch + Time-Travel), `TarsiaRegistry`, dynamic ECS columns (`ComponentDescriptor::new_with_layout`) + `TarsiaScript.overrides` saveable in scenes, runtime bindings `NavAgent` (`move_to`/`follow`) and `Physics.raycast_any`, `#[tarsia_fn]` macro (`oxide_tarsia_macros`), full `oxide_cvar` integration (`tarsia.*`, `cvar.get*` with `DEV` exclusion and bidirectional `@cvar(...)` on `TarsiaRegistry`), Live syntax preview (`patch`/`signal`/`bind`/`@node`) and the **`gameplay_demo` AI rewritten in [`hunter.ox`](../games/gameplay_demo/Content/ai/hunter.ox) and [`guard.ox`](../games/gameplay_demo/Content/ai/guard.ox)** (both `hunter.bt.ron` and `guard.fsm.ron` removed). **To complete**: dedicated Details UI for `.ox` overrides (editor side), runtime execution of Live graphs (`docs/live.md`), a possible move of coins/rules of `gameplay_demo` | 8/8 core tests (`tarsia_core.rs`) + 7/7 Bevy tests (`tarsia_bevy.rs`) + 15/15 `gameplay_demo` tests green |
+| **3. Tools and Time-Travel** | **Implemented**: IDE/LSP analysis in the internal editor (with cross-file go-to-definition `tarsia://asset/...`), live state graph panel, Time-Travel ring buffer (`rewind` via `oxide.tarsia.rewind` and the `Rewind -1s` button), `oxide.tarsia.inspect`, `oxide.tarsia.set_field`, CLI `oxide tarsia check\|graph\|pack`. **To do later**: VS Code integration / external LSP binary, suspended-task debugger panel | Tested end-to-end on the CLI (`check`, `graph`, `pack`) and the `oxide_tarsia` suite |
+| **4. Package and native code** | **Implemented**: `.ox` → `.oxbc` packing via `oxide tarsia pack` **and** automatic `.ox` → `tarsia.oxbc` compilation inside `oxide_import` / `OxpakPackager` (`oxide package`), without including `.ox` sources in `dist`, with runtime loading from `.oxpak`. **To complete**: a possible Cranelift JIT/AOT backend if dense scenes require it | 9/9 `oxide_import` tests green (including `packager_compila_ox_in_oxbc_senza_sorgenti`) |

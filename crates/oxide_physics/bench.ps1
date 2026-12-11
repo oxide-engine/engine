@@ -37,7 +37,7 @@ try {
     cargo build --release -p oxide_physics --features bench-avian --examples
     if ($LASTEXITCODE -ne 0) { throw "build fallita" }
     $target = (cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).target_directory
-    "| motore | scena | corpi | thread | ms/passo (media) | mediana | p95 | passi/s | query ms | core usati | note |"
+    "| engine | scene | bodies | threads | ms/step (mean) | median | p95 | steps/s | query ms | cores used | notes |"
     "|---|---|---|---|---|---|---|---|---|---|---|"
     foreach ($scene in $Scenes) {
         foreach ($engine in $Engines) {
