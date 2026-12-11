@@ -3,7 +3,8 @@
 .SYNOPSIS
 Publishes a release staged by stage.ps1 on gitlab.altercode.dev: uploads the
 files to the generic package registry, creates the tag and the release with its
-notes, then rebuilds the documentation site so its Download page shows it.
+notes, then rebuilds the presentation site (oxideengine.com), whose download card serves
+the latest installer.
 
 .DESCRIPTION
 Needs glab, logged in to gitlab.altercode.dev with write access to the project.
@@ -22,13 +23,14 @@ param(
     [Parameter(Mandatory)][string]$Release,
     [string]$WorkRoot = 'S:/oxide-release',
     [string]$Project = 'altercode/oxideengine',
-    [string]$DocsProject = 'altercode/oxideengine-docs',
+    # The presentation site: its pipeline copies the latest setup (web-site/scripts/fetch-release.sh).
+    [string]$SiteProject = 'altercode/oxideengine-site',
     # A few words of our own, put above the list of changes.
     [string]$Notes = '',
     # Print what would happen, change nothing on the server.
     [switch]$DryRun,
-    # Do not start the pipeline of the documentation site.
-    [switch]$SkipDocs
+    # Do not start the pipeline of the presentation site.
+    [switch]$SkipSite
 )
 
 $ErrorActionPreference = 'Stop'
@@ -115,14 +117,14 @@ if ($DryRun) {
         --notes-file $notesFile --assets-links $linksJson
 }
 
-# --- Documentation site ----------------------------------------------------------
-if (-not $SkipDocs) {
-    Step 'Documentation site'
+# --- Presentation site ----------------------------------------------------------
+if (-not $SkipSite) {
+    Step 'Presentation site'
     if ($DryRun) {
-        Write-Host "would run the pipeline of $DocsProject on its default branch"
+        Write-Host "would run the pipeline of $SiteProject on its default branch"
     } else {
-        $docs = Api "projects/$(Encode $DocsProject)" | ConvertFrom-Json
-        $pipeline = Api '--method', 'POST', "projects/$($docs.id)/pipeline", '-f', "ref=$($docs.default_branch)" | ConvertFrom-Json
+        $site = Api "projects/$(Encode $SiteProject)" | ConvertFrom-Json
+        $pipeline = Api '--method', 'POST', "projects/$($site.id)/pipeline", '-f', "ref=$($site.default_branch)" | ConvertFrom-Json
         Write-Host "pipeline $($pipeline.web_url)"
     }
 }

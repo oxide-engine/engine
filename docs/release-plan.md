@@ -18,34 +18,20 @@ rimandata).
   `tools/installer/oxide.iss`. La cartella delle build scelta nel setup finisce in
   `Engine\.cargo\config.toml` (`[build] build-dir`), che l'editor legge con `cargo metadata`.
 - **Pubblicazione**: `tools/release/publish.ps1` carica i file nel Package Registry, crea tag e release
-  con `glab`, poi rilancia la pipeline del sito.
-- **Sito**: la sezione Download legge l'ultima release quando il sito viene generato
-  (`scripts/fetch-release.mjs`, con il job token del progetto del sito, autorizzato in quello
-  dell'engine) e serve setup e zip dal sito stesso, perché le release dell'engine sono private.
-- **Dove stanno i download** (decisione dell'utente, riportata l'11 dicembre da un'altra sessione):
-  - su **GitLab Pages**, non su Cloudflare R2 (lo spazio gratuito di R2 su quell'account è già finito);
-  - si tiene online **un solo installer, l'ultimo**;
-  - la pagina di download sarà il nuovo **sito di presentazione su oxideengine.com** (un progetto GitLab
-    Pages a parte, in preparazione in un'altra sessione); la documentazione passa a **oxideengine.org**.
-    La sezione Download preparata nel sito della documentazione (commit `dcb3cd7` in `web-docs`, non
-    spinto) va quindi spostata nel progetto di oxideengine.com quando l'utente lo dirà. Quel sito è
-    `altercode/oxideengine-site` (id 50, submodule `web-site/`): file statici in `public/`, nessuna
-    build. La sua scheda di download (`public/main.js`) legge `/download/release.json` nella forma
-    `{ "version", "build", "file", "size", "date" }` (vedi `web-site/README.md`) e punta a
-    `/download/<file>`: la sua CI dovrà scaricare l'ultimo setup in `public/download/` e scrivere quel
-    JSON.
-  - limiti dell'istanza già alzati dall'utente: `max_pages_size` e `max_artifacts_size` a 2048 MB;
-    gitlab.altercode.dev non passa da Cloudflare e nginx ha `client_max_body_size 0`, quindi gli upload
-    non hanno altri tetti.
-
-Tre lavori collegati:
-
-1. **CI** su gitlab.altercode.dev: compila l'engine per Windows, lancia i test, produce gli artefatti.
-2. **Release** 0.1.* piccole e frequenti, con bump della patch.
-3. **Installer** per Windows: editor, CLI, sorgenti dell'engine per i giochi, template, dipendenze.
-
-In fondo: le [decisioni da prendere](#decisioni-da-prendere) e
-[cosa serve dall'utente](#cosa-serve-dallutente).
+  con `glab`, poi rilancia la pipeline del sito di presentazione.
+- **Download** (decisioni dell'utente dell'11 dicembre): su **GitLab Pages** (non Cloudflare R2, lo
+  spazio gratuito è finito), **un solo installer online, l'ultimo**, scaricabile da
+  **oxideengine.com** (`altercode/oxideengine-site`, submodule `web-site/`). La sua CI
+  (`scripts/fetch-release.sh`) legge l'ultima release dell'engine con il job token del progetto del sito
+  e mette in `public/download/` il setup e `release.json`
+  (`{ "version", "build", "file", "size", "date" }`), che la scheda di download di `public/main.js`
+  mostra. Le release dell'engine sono private e il sito pubblico: per questo il setup passa dal sito.
+  Il progetto dell'engine deve autorizzare `altercode/oxideengine-site` in Settings > CI/CD > Job token
+  permissions.
+- **Documentazione** (oxideengine.org): un bottone **Download** nell'header, su ogni pagina, e un
+  rimando nella pagina Installation, entrambi verso `https://oxideengine.com/#download`.
+- Limiti dell'istanza già alzati dall'utente: `max_pages_size` e `max_artifacts_size` a 2048 MB;
+  gitlab.altercode.dev non passa da Cloudflare e nginx ha `client_max_body_size 0`.
 
 ---
 
