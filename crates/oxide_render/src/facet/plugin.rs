@@ -165,6 +165,18 @@ impl Plugin for FacetPlugin {
                 arg_value("--facet-pool-mib").and_then(|v| v.parse().ok()).unwrap_or(256),
             ))
             .init_resource::<render::FacetCounters>()
+            .init_resource::<render::FacetShadowCounters>()
+            .insert_resource(render::ShadowOptions {
+                camera_lod: std::env::args().any(|a| a == "--facet-shadow-camera-lod"),
+                raster: match arg_value("--facet-shadow-raster").as_deref() {
+                    Some("auto") => 0,
+                    Some("sw") => 1,
+                    _ => 2,
+                },
+                texel_error: arg_value("--facet-shadow-texel-error")
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(render::DEFAULT_SHADOW_TEXEL_ERROR),
+            })
             .insert_resource(LogCounters(std::env::args().any(|a| a == "--facet-stats")))
             .insert_resource(render::CpuCut(std::env::args().any(|a| a == "--facet-cpu-cut")))
             .insert_resource(render::NoOcclusion(std::env::args().any(|a| a == "--facet-no-occlusion")))
@@ -209,6 +221,10 @@ impl Plugin for FacetPlugin {
                     // Ombre: nelle shadow map dopo quelle di Bevy, prima delle luci.
                     render::shadow_pass
                         .after(bevy::pbr::per_view_shadow_pass::<{ bevy::pbr::EARLY_SHADOW_PASS }>)
+                        .before(Core3dSystems::MainPass),
+                    // Point and spot lights: their shadow views are root views.
+                    render::shared_shadow_pass
+                        .after(bevy::pbr::shared_shadow_pass::<{ bevy::pbr::EARLY_SHADOW_PASS }>)
                         .before(Core3dSystems::MainPass),
                     // Viste deferred: G-buffer nel prepass, prima della luce.
                     render::main_pass::<true>.after(late_deferred_prepass).in_set(Core3dSystems::Prepass),
