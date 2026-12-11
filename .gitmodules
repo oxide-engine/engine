@@ -2,3 +2,7 @@
 	path = web-docs
 	url = ../oxideengine-docs.git
 	update = none
+[submodule "web-site"]
+	path = web-site
+	url = ../oxideengine-site.git
+	update = none
