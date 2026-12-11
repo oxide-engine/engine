@@ -28,7 +28,12 @@ rimandata).
   - la pagina di download sarà il nuovo **sito di presentazione su oxideengine.com** (un progetto GitLab
     Pages a parte, in preparazione in un'altra sessione); la documentazione passa a **oxideengine.org**.
     La sezione Download preparata nel sito della documentazione (commit `dcb3cd7` in `web-docs`, non
-    spinto) va quindi spostata nel progetto di oxideengine.com quando l'utente lo dirà.
+    spinto) va quindi spostata nel progetto di oxideengine.com quando l'utente lo dirà. Quel sito è
+    `altercode/oxideengine-site` (id 50, submodule `web-site/`): file statici in `public/`, nessuna
+    build. La sua scheda di download (`public/main.js`) legge `/download/release.json` nella forma
+    `{ "version", "build", "file", "size", "date" }` (vedi `web-site/README.md`) e punta a
+    `/download/<file>`: la sua CI dovrà scaricare l'ultimo setup in `public/download/` e scrivere quel
+    JSON.
   - limiti dell'istanza già alzati dall'utente: `max_pages_size` e `max_artifacts_size` a 2048 MB;
     gitlab.altercode.dev non passa da Cloudflare e nginx ha `client_max_body_size 0`, quindi gli upload
     non hanno altri tetti.
