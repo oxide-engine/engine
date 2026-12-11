@@ -19,9 +19,19 @@ rimandata).
   `Engine\.cargo\config.toml` (`[build] build-dir`), che l'editor legge con `cargo metadata`.
 - **Pubblicazione**: `tools/release/publish.ps1` carica i file nel Package Registry, crea tag e release
   con `glab`, poi rilancia la pipeline del sito.
-- **Sito**: la sezione Download della pagina Installation legge l'ultima release quando il sito viene
-  generato (`web-docs/scripts/fetch-release.mjs`, con il job token del progetto del sito, autorizzato in
-  quello dell'engine) e serve setup e zip dal sito stesso, perché le release dell'engine sono private.
+- **Sito**: la sezione Download legge l'ultima release quando il sito viene generato
+  (`scripts/fetch-release.mjs`, con il job token del progetto del sito, autorizzato in quello
+  dell'engine) e serve setup e zip dal sito stesso, perché le release dell'engine sono private.
+- **Dove stanno i download** (decisione dell'utente, riportata l'11 dicembre da un'altra sessione):
+  - su **GitLab Pages**, non su Cloudflare R2 (lo spazio gratuito di R2 su quell'account è già finito);
+  - si tiene online **un solo installer, l'ultimo**;
+  - la pagina di download sarà il nuovo **sito di presentazione su oxideengine.com** (un progetto GitLab
+    Pages a parte, in preparazione in un'altra sessione); la documentazione passa a **oxideengine.org**.
+    La sezione Download preparata nel sito della documentazione (commit `dcb3cd7` in `web-docs`, non
+    spinto) va quindi spostata nel progetto di oxideengine.com quando l'utente lo dirà.
+  - limiti dell'istanza già alzati dall'utente: `max_pages_size` e `max_artifacts_size` a 2048 MB;
+    gitlab.altercode.dev non passa da Cloudflare e nginx ha `client_max_body_size 0`, quindi gli upload
+    non hanno altri tetti.
 
 Tre lavori collegati:
 
