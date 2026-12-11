@@ -1260,9 +1260,9 @@ fields and mesh surfaces under load.
 
 ### Known limits
 
-- Collisions use the depth of the first view that sees the emitter: what
-  that camera does not see does not collide, and with MSAA collisions are
-  off. In the editor the viewport is that view.
+- Collisions use the depth of the biggest view that sees the emitter and
+  has a depth prepass without MSAA: what that camera does not see does not
+  collide. In the editor the viewport is that view. See `docs/vfx.md`.
 - One Vector Field and one Mesh Surface per effect.
 - Ribbons join particles in birth order; bursts are not split into strands.
 - Changing the stack compiles a shader (a few hundred ms in debug builds):

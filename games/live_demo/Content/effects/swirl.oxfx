@@ -1,0 +1,21 @@
+// A column of motes that swirls up, driven by a vector field
+// (`fields/swirl.fga`: around the Y axis, towards a ring of 0.8 m, rising).
+(
+    capacity: 4096,
+    modules: [
+        SpawnRate(rate: 600.0),
+        Lifetime(seconds: (3.0, 5.0)),
+        Shape(shape: Disc, radius: 1.2),
+        VectorField(field: "fields/swirl.fga", strength: 1.0, tightness: 0.6),
+        Turbulence(strength: 0.4, frequency: 1.5),
+        ColorOverLife(
+            start: LinearRgba(red: 0.3, green: 0.8, blue: 1.0, alpha: 0.0),
+            middle: LinearRgba(red: 0.4, green: 0.5, blue: 1.0, alpha: 1.0),
+            end: LinearRgba(red: 0.9, green: 0.3, blue: 1.0, alpha: 0.0),
+            middle_time: 0.3,
+            intensity: 6.0,
+        ),
+        SizeOverLife(start: 0.04, end: 0.02, random: 0.3),
+        Sprite(soft_distance: 0.1),
+    ],
+)

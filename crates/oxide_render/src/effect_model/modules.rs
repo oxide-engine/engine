@@ -259,9 +259,20 @@ choice!(
     ParticleBlend {
         /// Adds light: fire, sparks, magic (the order does not matter).
         Additive => "Glow",
-        /// Covers what is behind: smoke, dust (not sorted by depth).
+        /// Covers what is behind: smoke, dust (sorted back to front).
         Alpha => "Solid",
     } default Additive
+);
+
+choice!(
+    /// Whether the lights of the scene light the particles.
+    ParticleLighting {
+        /// The colour of the effect as it is: glows, fire, magic (costs nothing).
+        Unlit => "Unlit",
+        /// The sun with its shadows, the point and spot lights and the sky
+        /// light the colour of the effect: smoke, dust, clouds.
+        Lit => "Lit",
+    } default Unlit
 );
 
 fn is_true(on: &bool) -> bool {
@@ -477,6 +488,8 @@ module!(
         stretch: f32 = 0.0; "Stretch", "", number((0., 2.), 2.), Some(0.), None, "Lengthens particles along their motion, like sparks. 0: never";
         blend: ParticleBlend = ParticleBlend::Additive; "Blend", "", Widget::Choice(ParticleBlend::CHOICES), None, None, "Glow adds light to what is behind: fire, sparks, magic. Solid covers it: smoke, dust";
         soft_distance: f32 = 0.3; "Soft Edges", "m", number((0., 5.), 2.), Some(0.), None, "Fades particles near surfaces, so they don't show a hard cut. 0: off";
+        lighting: ParticleLighting = ParticleLighting::Unlit; "Lighting", "", Widget::Choice(ParticleLighting::CHOICES), None, None, "Unlit shows the color as it is: fire, sparks, magic. Lit takes the light of the sun, the lamps and the sky: smoke, dust";
+        wrap: f32 = 0.5; "Light Wrap", "", number((0., 1.), 1.), Some(0.), Some(1.), "How far the light wraps around the particles. 0: only the side facing the light, like a ball. 1: evenly, like thin smoke";
     }
 );
 
@@ -488,6 +501,8 @@ module!(
         width: f32 = 1.0; "Width", "×", number((0., 4.), 2.), Some(0.), None, "Width of the ribbon, times the size of the particles";
         blend: ParticleBlend = ParticleBlend::Additive; "Blend", "", Widget::Choice(ParticleBlend::CHOICES), None, None, "Glow adds light to what is behind. Solid covers it";
         soft_distance: f32 = 0.3; "Soft Edges", "m", number((0., 5.), 2.), Some(0.), None, "Fades the ribbon near surfaces. 0: off";
+        lighting: ParticleLighting = ParticleLighting::Unlit; "Lighting", "", Widget::Choice(ParticleLighting::CHOICES), None, None, "Unlit shows the color as it is. Lit takes the light of the sun, the lamps and the sky";
+        wrap: f32 = 0.5; "Light Wrap", "", number((0., 1.), 1.), Some(0.), Some(1.), "How far the light wraps around the ribbon. 0: only the side facing the light. 1: evenly";
     }
 );
 
