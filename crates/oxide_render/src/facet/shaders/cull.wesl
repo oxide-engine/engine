@@ -75,10 +75,16 @@ struct Occlusion {
     /// (servirebbero con la camera più vicina) chiedono le loro pagine con
     /// priorità negativa. 0 = spento.
     prefetch_threshold: f32,
-    _pad1: u32,
-    /// Da dove si sceglie il LOD: posizione della camera e scala (per le ombre
-    /// è la camera principale, non la luce).
+    /// 1: the error is the smaller of the one projected from `lod_camera` and
+    /// the one projected from `camera` (shadow views, see `projected`).
+    lod_with_camera: u32,
+    /// Where the LOD is chosen from: position and scale (`0.5 · P[1][1] ·
+    /// height`, negative for an orthographic view). A shadow view uses its
+    /// own light view, so a cascade with big texels takes coarser clusters.
     lod_camera: vec4<f32>,
+    /// The main camera, position and scale like `lod_camera`. Bulk instances
+    /// disappear beyond their draw distance from it, in its shadows too.
+    camera: vec4<f32>,
 }
 
 struct Immediates {
@@ -135,6 +141,8 @@ const ARGS_SOFTWARE: u32 = 140u;
 const ARGS_POST_INSTANCES: u32 = 144u;
 const ARGS_POST_SLOTS: u32 = 148u;
 const ARGS_POST_CLUSTERS: u32 = 152u;
+/// Triangles of the clusters chosen in this pass (statistics only).
+const ARGS_TRIANGLES: u32 = 156u;
 
 // Capacità: devono coincidere con quelle in `render.rs`.
 const NODE_CAPACITY: u32 = 1048576u;
@@ -154,22 +162,35 @@ const HALF_CAPACITY: u32 = 1048576u;
 /// Sotto questo raggio proiettato (pixel) un cluster va al raster software.
 const SOFTWARE_RADIUS: f32 = 32.0;
 
-fn lod_scale() -> f32 {
-    return occlusion.lod_camera.w;
+/// Error `err` on `sphere` (local space of `instance`) projected in pixels
+/// from `eye` (world position and LOD scale, see `Occlusion.lod_camera`).
+fn projected_from(err: f32, sphere: vec4<f32>, instance: Instance, eye: vec4<f32>) -> f32 {
+    // Orthographic view (negative scale): the pixels per unit do not depend on
+    // the distance, but on the instance's scale (the error is in local units).
+    if eye.w < 0.0 {
+        let m = instance.world_from_local;
+        let scale = max(length(m[0].xyz), max(length(m[1].xyz), length(m[2].xyz)));
+        return err * scale * -eye.w;
+    }
+    // In local space: with a uniform scale distances and errors scale together.
+    let local_eye = (instance.local_from_world * vec4(eye.xyz, 1.0)).xyz;
+    let distance = length(sphere.xyz - local_eye) - sphere.w;
+    return err * eye.w / max(distance, 1e-3);
 }
 
-/// Errore proiettato in pixel di `err` sulla sfera (spazio locale).
-fn projected(err: f32, sphere: vec4<f32>, camera: vec3<f32>) -> f32 {
+/// Projected error in pixels of `err` on `sphere` (local space). In a shadow
+/// view the smaller of two: in texels of the shadow map (what it can hold)
+/// and in pixels of the main camera (what can be seen of it). Both grow with
+/// the error, so the smaller does too and the cut stays a single one.
+fn projected(err: f32, sphere: vec4<f32>, instance: Instance) -> f32 {
     if err == 0.0 {
         return 0.0;
     }
-    // Camera ortografica (scala negativa): i pixel per unità non dipendono
-    // dalla distanza.
-    if lod_scale() < 0.0 {
-        return err * -lod_scale();
+    let error = projected_from(err, sphere, instance, occlusion.lod_camera);
+    if occlusion.lod_with_camera == 0u {
+        return error;
     }
-    let distance = length(sphere.xyz - camera) - sphere.w;
-    return err * lod_scale() / max(distance, 1e-3);
+    return min(error, projected_from(err, sphere, instance, occlusion.camera));
 }
 
 /// Box locale contro i piani del frustum (in mondo). Il piano lontano si
@@ -263,10 +284,6 @@ fn occluded(aabb_min: vec3<f32>, aabb_max: vec3<f32>, world_from_local: mat4x4<f
     return nearest < farthest;
 }
 
-fn local_camera(instance: Instance) -> vec3<f32> {
-    return (instance.local_from_world * vec4(occlusion.lod_camera.xyz, 1.0)).xyz;
-}
-
 fn group_available(mesh: MeshInfo, group: u32) -> bool {
     if group == NONE {
         return true;
@@ -313,7 +330,7 @@ fn wanted(instance: Instance) -> bool {
         return false;
     }
     return instance.draw_distance <= 0.0
-        || distance(instance.world_from_local[3].xyz, occlusion.lod_camera.xyz) <= instance.draw_distance;
+        || distance(instance.world_from_local[3].xyz, occlusion.camera.xyz) <= instance.draw_distance;
 }
 
 @compute @workgroup_size(64, 1, 1)
@@ -372,7 +389,7 @@ fn visit_slot(tagged_instance: u32, global_slot: u32, level: u32, test_lod_and_f
     let mesh = meshes[instance.mesh];
     var error = 0.0;
     if test_lod_and_frustum {
-        error = projected(slot.max_parent_error, slot.parent_sphere, local_camera(instance));
+        error = projected(slot.max_parent_error, slot.parent_sphere, instance);
         if error <= 1.0 {
             // Fuori dal taglio: si scende ancora solo per il prefetch.
             if error <= occlusion.prefetch_threshold || occlusion.prefetch_threshold <= 0.0 {
@@ -415,7 +432,7 @@ fn visit_slot(tagged_instance: u32, global_slot: u32, level: u32, test_lod_and_f
         let index = atomicAdd(&requests[0], 1u);
         if index < REQUEST_CAPACITY {
             if !test_lod_and_frustum {
-                error = projected(slot.max_parent_error, slot.parent_sphere, local_camera(instance));
+                error = projected(slot.max_parent_error, slot.parent_sphere, instance);
             }
             let priority = select(min(error, 1e30), min(error, 1.0) - 1.0, prefetch);
             atomicStore(&requests[1u + index * 3u], instance.mesh);
@@ -504,7 +521,8 @@ fn use_software(aabb_min: vec3<f32>, aabb_max: vec3<f32>, instance: Instance) ->
     return pixels < SOFTWARE_RADIUS;
 }
 
-fn emit_visible(item: vec4<u32>, aabb_min: vec3<f32>, aabb_max: vec3<f32>, instance: Instance) {
+fn emit_visible(item: vec4<u32>, c: u32, aabb_min: vec3<f32>, aabb_max: vec3<f32>, instance: Instance) {
+    atomicAdd(&args[ARGS_TRIANGLES], (pages[c] >> 8u) & 255u);
     if use_software(aabb_min, aabb_max, instance) {
         let index = atomicAdd(&args[ARGS_SOFTWARE + 3u], 1u) + first_args[ARGS_SOFTWARE + 3u];
         if index >= HALF_CAPACITY {
@@ -548,7 +566,6 @@ fn cull_cluster(thread: u32) {
     let c = page + PAGE_HEADER_WORDS + cluster * CLUSTER_HEADER_WORDS;
     let instance = instances[leaf.x];
     let mesh = meshes[instance.mesh];
-    let camera = local_camera(instance);
 
     // Il test di `residency::draws`.
     let group = pages[c + 19u];
@@ -556,13 +573,13 @@ fn cull_cluster(thread: u32) {
         return;
     }
     let parent_sphere = vec4(bitcast<f32>(pages[c + 12u]), bitcast<f32>(pages[c + 13u]), bitcast<f32>(pages[c + 14u]), bitcast<f32>(pages[c + 15u]));
-    if projected(bitcast<f32>(pages[c + 17u]), parent_sphere, camera) <= 1.0 {
+    if projected(bitcast<f32>(pages[c + 17u]), parent_sphere, instance) <= 1.0 {
         return;
     }
     let generating = pages[c + 18u];
     let streaming_leaf = generating != NONE && !group_available(mesh, generating);
     let lod_sphere = vec4(bitcast<f32>(pages[c + 8u]), bitcast<f32>(pages[c + 9u]), bitcast<f32>(pages[c + 10u]), bitcast<f32>(pages[c + 11u]));
-    if !streaming_leaf && projected(bitcast<f32>(pages[c + 16u]), lod_sphere, camera) > 1.0 {
+    if !streaming_leaf && projected(bitcast<f32>(pages[c + 16u]), lod_sphere, instance) > 1.0 {
         return;
     }
     let aabb = cluster_aabb(c);
@@ -579,7 +596,7 @@ fn cull_cluster(thread: u32) {
         }
         return;
     }
-    emit_visible(item, aabb[0], aabb[1], instance);
+    emit_visible(item, c, aabb[0], aabb[1], instance);
 }
 
 /// Passata 2: i cluster nascosti nella passata 1, ritestati sulla piramide attuale.
@@ -595,7 +612,7 @@ fn cull_post_clusters(@builtin(global_invocation_id) id: vec3<u32>) {
     if instance_occluded(aabb[0], aabb[1], instance) {
         return;
     }
-    emit_visible(item, aabb[0], aabb[1], instance);
+    emit_visible(item, c, aabb[0], aabb[1], instance);
 }
 
 /// Dopo il culling di una passata: conteggi limitati alla capacità e
