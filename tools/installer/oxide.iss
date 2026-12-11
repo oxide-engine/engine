@@ -84,7 +84,12 @@ Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdir
 Source: "prepare-build-cache.cmd"; DestDir: "{app}\bin"; Flags: ignoreversion
 
 [INI]
-Filename: "{app}\Documentation.url"; Section: "InternetShortcut"; Key: "URL"; String: "https://oxideengine.org"
+Filename: "{app}\Documentation.url"; Section: "InternetShortcut"; Key: "URL"; String: "https://oxideengine.org"; Flags: uninsdeletesection
+
+[UninstallDelete]
+; Written by the code below (the build folder setting), not by [Files]: the uninstaller would leave them.
+Type: filesandordirs; Name: "{app}\Engine\.cargo"
+Type: files; Name: "{app}\Documentation.url"
 
 [Icons]
 Name: "{autoprograms}\OxideEngine"; Filename: "{app}\bin\oxide_editor.exe"
