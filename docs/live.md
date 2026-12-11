@@ -1,113 +1,113 @@
-# Live: visual, musica e palco
+# Live: visuals, music and stage
 
-Stato: **fasi 1–6 fatte** (2026-12-08/09). Fase 1 (vedi
-[Decisioni della fase 1](#decisioni-della-fase-1)): analisi audio, clock,
-musica del gioco, `level.open`, MIDI/OSC con MIDI learn, patch Tarsia
-eseguite, pannello Live e valori dal vivo nei Details. Fase 2: grafo delle
-patch come vista del testo, patch per livello, destinazioni `Bus` e materiali
-per GUID. Fase 3: palco virtuale (fixture DMX con Art-Net/sACN, proiettori,
-schermi, laser simulati con sicurezza). Fase 4: uscite, warp e blend, Spout,
-modalità spettacolo, registrazione. Fase 5: line-in e MIDI clock. Fase 6:
-particelle a moduli e Gaussian splatting. Demo in `games/live_demo`. Resta la
-fase 7 (hardware vero).
+Status: **phases 1–6 done** (2026-12-08/09). Phase 1 (see
+[Phase 1 decisions](#phase-1-decisions)): audio analysis, clock,
+game music, `level.open`, MIDI/OSC with MIDI learn, running Tarsia
+patches, Live panel and live values in the Details. Phase 2: patch graph as a
+view of the text, patches per level, `Bus` destinations and materials
+by GUID. Phase 3: virtual stage (DMX fixtures with Art-Net/sACN, projectors,
+screens, simulated lasers with safety). Phase 4: outputs, warp and blend, Spout,
+show mode, recording. Phase 5: line-in and MIDI clock. Phase 6:
+modular particles and Gaussian splatting. Demo in `games/live_demo`. Phase 7
+(real hardware) remains.
 
-## Che cos'è
+## What it is
 
-Il modulo Live porta in OxideEngine ciò che serve per visual dal vivo,
-installazioni e spettacoli: scene 3D che reagiscono alla musica e a controller
-esterni, e un palco virtuale dove luci, laser e proiezioni si compongono e si
-provano prima di avere l'hardware.
+The Live module brings to OxideEngine what is needed for live visuals,
+installations and shows: 3D scenes that react to music and to external
+controllers, and a virtual stage where lights, lasers and projections are
+composed and rehearsed before the hardware is there.
 
-È **un modulo dell'engine, non un fork né un prodotto a parte**: stesso
-editor, stesso renderer (Facet, Patina, nebbia, nuvole, particelle), stesso
-audio, stessa control API. Quello che migliora per i giochi migliora per gli
-spettacoli e viceversa. Chi fa solo giochi non lo paga: sta dietro una feature
-`live` e si attiva da un template di progetto.
+It is **a module of the engine, not a fork or a separate product**: same
+editor, same renderer (Facet, Patina, fog, clouds, particles), same
+audio, same control API. What improves for games improves for shows
+and vice versa. Anyone who only makes games does not pay for it: it sits behind a
+`live` feature and is enabled from a project template.
 
-## Decisioni
+## Decisions
 
-Prese con l'utente il 2026-12-06.
+Taken with the user on 2026-12-06.
 
-- **Modulo, non fork.** Un fork si staccherebbe al primo aggiornamento di Bevy.
-- **Un engine con un modulo Live**, non due facce. Al massimo un preset di
-  layout dell'editor per chi fa visual.
-- **Le patch sono Tarsia, il grafo è una vista.** Il file è codice
-  `.ox`; l'editor ne disegna e ne modifica il sottoinsieme dichiarativo come
-  grafo a nodi. Niente formato a parte.
-- **Nodi solo per i segnali, mai per la logica.** Il grafo mostra e modifica
-  espressioni, segnali e mappature. `if`, `become`, `wait`, stati e
-  funzioni si scrivono a testo. Resta valida la regola "niente visual
-  scripting per il gameplay": il confine sta nel linguaggio, non in una
-  promessa.
-- **Il palco virtuale è un pilastro**, alla pari dei segnali: tutto ciò che
-  esce verso hardware (luci, laser, proiettori) si simula nell'editor fin
-  dall'inizio. L'uscita verso l'hardware vero arriva quando c'è chi la prova.
-- **Primo tester esterno**: un artista visual, dopo le prove dell'utente.
-- **Licenza**: non ancora decisa. Vincolo intanto: preferire dipendenze
-  ridistribuibili (MIT/Apache/BSD); le proprietarie (SDK NDI) restano
-  facoltative, dietro una feature.
+- **A module, not a fork.** A fork would drift away at the first Bevy update.
+- **One engine with a Live module**, not two faces. At most an editor
+  layout preset for people who make visuals.
+- **Patches are Tarsia, the graph is a view.** The file is `.ox`
+  code; the editor draws and edits its declarative subset as a node
+  graph. No separate format.
+- **Nodes only for signals, never for logic.** The graph shows and edits
+  expressions, signals and mappings. `if`, `become`, `wait`, states and
+  functions are written as text. The rule "no visual
+  scripting for gameplay" still holds: the boundary lives in the language, not in a
+  promise.
+- **The virtual stage is a pillar**, on par with signals: everything that
+  goes out to hardware (lights, lasers, projectors) is simulated in the editor
+  from the start. Output to real hardware arrives when someone can test it.
+- **First external tester**: a visual artist, after the user's own tests.
+- **License**: not decided yet. Constraint for now: prefer redistributable
+  dependencies (MIT/Apache/BSD); proprietary ones (NDI SDK) stay
+  optional, behind a feature.
 
-## I quattro pezzi
+## The four pieces
 
 ```
- ingressi                  segnali (Tarsia)              destinazioni
+ inputs                    signals (Tarsia)              destinations
  ─────────                 ────────────────              ────────────
- audio dei bus / line-in ─┐                           ┌─ campi dei componenti
- clock, transport, Link  ─┼─► signal ... = ...  ──────┼─ parametri dei materiali
- MIDI, OSC               ─┤   bind X <- segnale       ├─ campi delle particelle
- tastiera, mouse, gamepad┘                            └─ cvar, bus audio
+ bus audio / line-in     ─┐                           ┌─ component fields
+ clock, transport, Link  ─┼─► signal ... = ...  ──────┼─ material parameters
+ MIDI, OSC               ─┤   bind X <- signal        ├─ particle fields
+ keyboard, mouse, gamepad┘                            └─ cvars, audio buses
                                                             │
-                                   palco virtuale ◄─────────┤ fixture DMX, laser, proiettori
+                                   virtual stage ◄──────────┤ DMX fixtures, lasers, projectors
                                                             │
-                                   uscite ◄─────────────────┘ schermi, Spout/NDI, Art-Net, DAC laser
+                                   outputs ◄────────────────┘ screens, Spout/NDI, Art-Net, laser DACs
 ```
 
-### 1. Ingressi
+### 1. Inputs
 
-**Analisi audio.** Un effetto di kira (trait `Effect`) messo su un bus del
-mixer, o sull'ingresso dal vivo, calcola nel thread audio:
+**Audio analysis.** A kira effect (`Effect` trait) placed on a mixer bus,
+or on the live input, computes on the audio thread:
 
-- livello RMS e di picco;
-- bande (FFT, con bande configurabili: basse, medie, alte o N bande
-  logaritmiche);
-- colpi (onset) per banda;
-- facoltativo: stima del tempo (BPM) dai colpi.
+- RMS and peak level;
+- bands (FFT, with configurable bands: low, mid, high or N
+  logarithmic bands);
+- hits (onsets) per band;
+- optional: tempo estimate (BPM) from the hits.
 
-I valori escono a frequenza di controllo (una volta per frame) in un buffer
-senza lock letto dal gioco. Serve anche ai giochi: musica che guida
-l'ambiente, UI che pulsa.
+The values come out at control rate (once per frame) in a lock-free
+buffer read by the game. It serves games too: music that drives the
+environment, UI that pulses.
 
-**Ingresso dal vivo.** kira non registra: per line-in e microfono serve un
-flusso di ingresso con `cpal`, che alimenta una traccia del mixer (per
-ascoltarla) e l'analisi.
+**Live input.** kira does not record: line-in and microphone need an input
+stream with `cpal`, which feeds a mixer track (to listen to it) and the
+analysis.
 
-**Clock e transport.** Un orologio musicale nel processo del gioco: BPM,
-battute, tempo in battiti, fase, play/stop. Sorgenti:
+**Clock and transport.** A musical clock in the game process: BPM,
+bars, time in beats, phase, play/stop. Sources:
 
-- interna (BPM impostato o stimato);
-- MIDI clock in ingresso;
-- Ableton Link (`rusty_link`): **rimandato**, Link è GPL o con licenza
-  commerciale; si decide con la licenza dell'engine.
+- internal (set or estimated BPM);
+- incoming MIDI clock;
+- Ableton Link (`rusty_link`): **postponed**, Link is GPL or under a
+  commercial license; it will be decided together with the engine's license.
 
-La quantizzazione ("al prossimo battito", "alla prossima battuta") si fa sul
-clock. Il clock deve essere preciso al campione per sincronizzare l'audio
-dell'engine; i segnali visivi lo leggono a frequenza di controllo.
+Quantization ("at the next beat", "at the next bar") is done on the
+clock. The clock must be sample-accurate to synchronize the engine's
+audio; visual signals read it at control rate.
 
-**Controller.** MIDI (`midir`) e OSC (`rosc`, UDP) in ingresso, con
-**MIDI learn**: si tocca una manopola e il binding si crea da solo. Mappatura
-di note, CC, pitch bend; indirizzi OSC con pattern.
+**Controllers.** MIDI (`midir`) and OSC (`rosc`, UDP) in, with
+**MIDI learn**: you touch a knob and the binding creates itself. Mapping
+of notes, CC, pitch bend; OSC addresses with patterns.
 
-### 2. Segnali (Tarsia)
+### 2. Signals (Tarsia)
 
-Una patch è codice Tarsia dichiarativo. La sintassi c'è già in Tarsia
-([tarsia.md](tarsia.md), commit `2fcb3ea`): il parser riconosce `patch`,
-`signal`, `bind` e `<-`, e un test (`multi_file_use_and_live_patch_check_cleanly`
-in `crates/oxide_tarsia/tests/tarsia_core.rs`) controlla una patch come questa:
+A patch is declarative Tarsia code. The syntax already exists in Tarsia
+([tarsia.md](tarsia.md), commit `2fcb3ea`): the parser recognizes `patch`,
+`signal`, `bind` and `<-`, and a test (`multi_file_use_and_live_patch_check_cleanly`
+in `crates/oxide_tarsia/tests/tarsia_core.rs`) checks a patch like this:
 
 ```rust
 // Content/live/club.ox
 patch Club {
-    /// Cassa: banda bassa, attacco rapido e rilascio lento.
+    /// Kick: low band, fast attack and slow release.
     @node(10, 20)
     signal kick = audio.bus("Music").band(Low).follow(attack: 5ms, release: 120ms)
     signal swell = lfo(sine, period: 4 beats).range(0.2, 1.0)
@@ -120,274 +120,274 @@ patch Club {
 }
 ```
 
-Regole:
+Rules:
 
-- `signal` dà un nome a un'espressione pura del tempo e degli ingressi.
-- `bind destinazione <- espressione` collega un segnale a un campo.
-- Le espressioni sono pure: operatori, funzioni di libreria (mappature, curve,
-  filtri, smoothing, quantizzazione, generatori), nessun effetto collaterale.
-- Una patch vive **a livello di mondo**, come un `system` di Tarsia (il
-  checker la registra fra i sistemi): niente entità fittizie, si vede nelle
-  World Settings, le destinazioni si indicano per nome. Può essere del
-  livello o del gioco (vedi [Tra un livello e l'altro](#tra-un-livello-e-laltro)). Il ricaricamento a
-  caldo è quello di Tarsia: sotto il secondo, senza perdere lo stato.
-- Lo stato dei filtri (smoothing, follower) vive con quello del sistema,
-  quindi è salvabile e ripetibile come il resto di Tarsia.
-- Le funzioni della libreria si scrivono in Rust con `#[tarsia_fn]`
-  (`oxide_tarsia_macros`), come i binding di `NavAgent` e `Physics`.
+- `signal` gives a name to an expression that is pure in time and inputs.
+- `bind destination <- expression` connects a signal to a field.
+- Expressions are pure: operators, library functions (mappings, curves,
+  filters, smoothing, quantization, generators), no side effects.
+- A patch lives **at world level**, like a Tarsia `system` (the
+  checker registers it among the systems): no dummy entities, it shows up in the
+  World Settings, destinations are indicated by name. It can belong to the
+  level or to the game (see [Between levels](#between-levels)). Hot reload
+  is Tarsia's: under a second, without losing state.
+- The state of filters (smoothing, followers) lives with the system's,
+  so it is saveable and repeatable like the rest of Tarsia.
+- Library functions are written in Rust with `#[tarsia_fn]`
+  (`oxide_tarsia_macros`), like the `NavAgent` and `Physics` bindings.
 
-**Cosa c'è e cosa manca in Tarsia** (verificato il 2026-12-08):
+**What exists and what is missing in Tarsia** (verified on 2026-12-08):
 
-| | Stato |
+| | Status |
 |---|---|
-| `patch`, `signal` (con tipo facoltativo), `bind destinazione <- espressione`, attributo `@node(x, y)` | parser e AST fatti |
-| Tipi: un `signal` diventa un campo della patch, leggibile dai `bind` | fatto |
-| `audio`, `midi`, `osc`, `clock`, `music`, `level`, `lfo`, `Light("...")`, `Entity("...")`, `Material("...")`, `Cvar("...")` | nello schema (fase 1) |
-| Purezza di `signal` e `bind` (niente `wait`, `send`, `spawn`, chiamate a task) | controllata (fase 1): errori T0280–T0282 |
-| Cosa può stare in una patch | oggi qualsiasi membro (anche stati e task): la logica dentro una patch è ammessa, ma il grafo la mostra come blocco chiuso |
-| Compilazione ed esecuzione | fatte (fase 1): segnali e bind a ogni frame (`oxide_tarsia::live`, `oxide_live`), stati e handler al tick fisso |
+| `patch`, `signal` (with optional type), `bind destination <- expression`, `@node(x, y)` attribute | parser and AST done |
+| Types: a `signal` becomes a field of the patch, readable by the `bind`s | done |
+| `audio`, `midi`, `osc`, `clock`, `music`, `level`, `lfo`, `Light("...")`, `Entity("...")`, `Material("...")`, `Cvar("...")` | in the schema (phase 1) |
+| Purity of `signal` and `bind` (no `wait`, `send`, `spawn`, task calls) | checked (phase 1): errors T0280–T0282 |
+| What can be in a patch | today any member (even states and tasks): logic inside a patch is allowed, but the graph shows it as a closed block |
+| Compilation and execution | done (phase 1): signals and binds every frame (`oxide_tarsia::live`, `oxide_live`), states and handlers at the fixed tick |
 
-Libreria minima di partenza:
+Minimal starting library:
 
-| Famiglia | Funzioni |
+| Family | Functions |
 |---|---|
-| Generatori | `lfo(shape, period)` (sine, triangle, saw, square, random), `noise`, `ramp`, `const` |
-| Tempo | `clock.beats()`, `clock.bar()`, `clock.phase(division)`, `time()` |
-| Struttura del brano | `track.section()`, `track.is(Drop)`, `track.progress()`, `track.beats_to_drop()`, `track.drop_ramp(beats)`, `track.on_drop()`, `track.on_section()`, `track.energy()` |
-| Mappature | `range`, `clamp`, `curve(asset)`, `remap`, `quantize(step)`, `invert` |
-| Filtri | `smooth(time)`, `follow(attack, release)`, `slew(rate)`, `hold`, `sample_and_hold(trigger)` |
-| Eventi | `onset()`, `pulse(length)`, `toggle`, `counter`, `on_beat(division)` |
-| Combinazioni | `mix(a, b, t)`, `max`, `min`, `select(index, ...)` |
-| Ingressi | `audio.*`, `midi.*`, `osc.*`, `input.*` |
+| Generators | `lfo(shape, period)` (sine, triangle, saw, square, random), `noise`, `ramp`, `const` |
+| Time | `clock.beats()`, `clock.bar()`, `clock.phase(division)`, `time()` |
+| Track structure | `track.section()`, `track.is(Drop)`, `track.progress()`, `track.beats_to_drop()`, `track.drop_ramp(beats)`, `track.on_drop()`, `track.on_section()`, `track.energy()` |
+| Mappings | `range`, `clamp`, `curve(asset)`, `remap`, `quantize(step)`, `invert` |
+| Filters | `smooth(time)`, `follow(attack, release)`, `slew(rate)`, `hold`, `sample_and_hold(trigger)` |
+| Events | `onset()`, `pulse(length)`, `toggle`, `counter`, `on_beat(division)` |
+| Combinations | `mix(a, b, t)`, `max`, `min`, `select(index, ...)` |
+| Inputs | `audio.*`, `midi.*`, `osc.*`, `input.*` |
 
-**Logica vera** (cambiare scena al ritornello, sequenze di cue) si scrive in
-Tarsia normale, con stati, `when` e `wait`. Il grafo la mostra come un blocco
-chiuso, non come nodi.
+**Real logic** (changing scene at the chorus, cue sequences) is written in
+normal Tarsia, with states, `when` and `wait`. The graph shows it as a closed
+block, not as nodes.
 
-### Il grafo come vista
+### The graph as a view
 
-- L'editor apre un `.ox` che contiene una `patch` e ne disegna i `signal` e i
-  `bind` come nodi e fili. Modificare il grafo riscrive il testo e
-  viceversa.
-- Funziona solo sul sottoinsieme dichiarativo: se una patch contiene altro,
-  quella parte appare come un nodo di codice chiuso, modificabile solo a
-  testo.
-- La posizione dei nodi sta nell'attributo `@node(x, y)`, già nel
-  linguaggio. Nodi senza posizione si dispongono da soli; spostare un nodo
-  riscrive solo il suo attributo.
-- Tarsia ha già un pannello che disegna dal vivo il grafo degli stati e il
-  comando `oxide tarsia graph` (anche `--json`): il grafo delle patch segue
-  la stessa strada, partendo dall'analisi in `crates/oxide_tarsia/src/ide.rs`.
-- Commenti e formattazione si conservano: la riscrittura tocca solo le
-  espressioni cambiate (modifiche sull'AST con gli span, non ristampa del
-  file intero).
-- Sui fili e sui nodi si vedono i valori dal vivo (oscilloscopio piccolo).
-- La CLI e l'AI lavorano sul testo e non devono sapere niente dei nodi.
+- The editor opens a `.ox` that contains a `patch` and draws its `signal`s and
+  `bind`s as nodes and wires. Editing the graph rewrites the text and
+  vice versa.
+- It works only on the declarative subset: if a patch contains anything else,
+  that part appears as a closed code node, editable only as
+  text.
+- The position of nodes lives in the `@node(x, y)` attribute, already in the
+  language. Nodes without a position lay themselves out; moving a node
+  rewrites only its attribute.
+- Tarsia already has a panel that draws the state graph live and the
+  `oxide tarsia graph` command (also `--json`): the patch graph follows
+  the same path, starting from the analysis in `crates/oxide_tarsia/src/ide.rs`.
+- Comments and formatting are preserved: the rewrite touches only the
+  changed expressions (edits on the AST with spans, not a reprint of the
+  whole file).
+- Live values show on wires and nodes (a small oscilloscope).
+- The CLI and the AI work on the text and need to know nothing about nodes.
 
-Il widget a nodi è quello del grafo dei materiali
-(`crates/oxide_editor/src/material/canvas.rs`), che oggi dipende dai tipi del
-materiale: va estratto in un componente generico (nodi, pin tipati, fili,
-ricerca, commenti, zoom) usato sia dai materiali sia dalle patch.
+The node widget is the one from the material graph
+(`crates/oxide_editor/src/material/canvas.rs`), which today depends on the
+material types: it must be extracted into a generic component (nodes, typed pins, wires,
+search, comments, zoom) used by both materials and patches.
 
-### 3. Destinazioni
+### 3. Destinations
 
-Un binding scrive in un campo indicato da un **percorso con tipo e range**,
-lo stesso per tutto:
+A binding writes to a field indicated by a **path with type and range**,
+the same for everything:
 
-- campi dei componenti `Reflect` (già modificabili per percorso via BRP,
+- `Reflect` component fields (already editable by path via BRP,
   `entity.set_field`);
-- parametri dei materiali a grafo e delle loro istanze;
-- campi delle particelle, per singola istanza (non per file `.oxfx`);
-- campi dei componenti scritti in Tarsia: non sono tipi Rust, stanno nel
-  `TarsiaRegistry` (colonne ECS dinamiche), già modificabili via
+- parameters of graph materials and their instances;
+- particle fields, per single instance (not per `.oxfx` file);
+- fields of components written in Tarsia: they are not Rust types, they live in the
+  `TarsiaRegistry` (dynamic ECS columns), already editable via
   `oxide.tarsia.set_field`;
-- cvar ([console-variables.md](console-variables.md), crate `oxide_cvar`):
-  Tarsia le legge già (`cvar.get*`) e le collega ai campi con `@cvar(...)`;
-- volume, invii e parametri degli effetti dei bus audio.
+- cvars ([console-variables.md](console-variables.md), crate `oxide_cvar`):
+  Tarsia already reads them (`cvar.get*`) and connects them to fields with `@cvar(...)`;
+- volume, sends and effect parameters of audio buses.
 
-Le scritture dei binding non sono modifiche alla scena: non sporcano il
-livello, non entrano nell'undo e si fermano quando la patch si disattiva (il
-campo torna al valore salvato). Nell'inspector un campo guidato da un segnale
-si vede (icona e valore dal vivo).
+Binding writes are not scene edits: they do not dirty the
+level, do not enter the undo and stop when the patch is deactivated (the
+field returns to the saved value). In the inspector a field driven by a signal
+is visible (icon and live value).
 
-### 4. Palco virtuale
+### 4. Virtual stage
 
-Il palco è una scena normale con entità dedicate. Ogni dispositivo ha un
-gemello virtuale che si vede nel viewport e un'uscita facoltativa verso
-l'hardware. Le due cose ricevono gli stessi dati.
+The stage is a normal scene with dedicated entities. Each device has a
+virtual twin that shows in the viewport and an optional output to the
+hardware. Both receive the same data.
 
-**Fixture luci (DMX).**
+**Light fixtures (DMX).**
 
-- Un `Fixture` è un'entità con luce spot (o wash, o barra LED), un profilo
-  di canali (dimmer, pan, tilt, colore RGB/CMY, gobo, zoom, strobo) e un
-  indirizzo (universo, canale).
-- Riceve Art-Net/sACN (UDP) da una console esterna, oppure è guidato dai
-  binding della patch. In uscita manda Art-Net/sACN.
-- Il fascio si vede grazie alla nebbia d'altezza e volumetrica, già con
-  ombre per luci puntiformi e spot.
-- Profili: un formato nostro semplice, poi importazione di GDTF (standard
-  aperto) se serve.
-- Si prova tutto su un PC: console software gratuita (es. QLC+) che manda al
-  gioco, o il gioco che manda a un monitor DMX.
+- A `Fixture` is an entity with a spot light (or wash, or LED bar), a channel
+  profile (dimmer, pan, tilt, RGB/CMY color, gobo, zoom, strobe) and an
+  address (universe, channel).
+- It receives Art-Net/sACN (UDP) from an external console, or is driven by the
+  patch bindings. On output it sends Art-Net/sACN.
+- The beam is visible thanks to the height and volumetric fog, already with
+  shadows for point and spot lights.
+- Profiles: a simple format of our own, then GDTF import (open
+  standard) if needed.
+- Everything can be tested on one PC: a free software console (e.g. QLC+) that sends to the
+  game, or the game sending to a DMX monitor.
 
-**Laser.**
+**Lasers.**
 
-- Un `LaserProjector` riceve fotogrammi di punti (posizione, colore,
-  blanking): da un file ILDA, da Tarsia (forme, testo, tracciati di mesh) o
-  da una sorgente in rete.
-- Nel palco disegna i fasci come linee volumetriche nella nebbia e i
-  punti dove colpiscono le superfici.
-- La simulazione tiene conto della velocità dei galvo (punti al secondo,
-  angolo massimo) per avvisare quando un disegno non è riproducibile.
-- L'uscita verso le schede DAC (Ether Dream, Helios) arriva dopo, con
-  l'hardware per provarla.
+- A `LaserProjector` receives frames of points (position, color,
+  blanking): from an ILDA file, from Tarsia (shapes, text, mesh paths) or
+  from a network source.
+- On the stage it draws the beams as volumetric lines in the fog and the
+  points where they hit surfaces.
+- The simulation accounts for the speed of the galvos (points per second,
+  maximum angle) to warn when a drawing cannot be reproduced.
+- Output to DAC boards (Ether Dream, Helios) comes later, with the
+  hardware to test it.
 
-**Sicurezza dei laser**, da progettare prima di qualsiasi uscita reale:
+**Laser safety**, to be designed before any real output:
 
-- zone vietate nello spazio di proiezione (il pubblico, le teste), che il
-  software taglia comunque;
-- limite di potenza per zona e per uscita;
-- blanking garantito quando il disegno si ferma o rallenta (un punto fermo
-  concentra tutta la potenza);
-- arresto immediato da tasto e da control API;
-- un "armato/disarmato" esplicito: all'avvio le uscite laser sono sempre
-  disarmate.
+- forbidden zones in the projection space (the audience, heads), which the software
+  cuts regardless;
+- power limit per zone and per output;
+- guaranteed blanking when the drawing stops or slows down (a still point
+  concentrates all the power);
+- immediate stop from a key and from the control API;
+- an explicit "armed/disarmed": at startup laser outputs are always
+  disarmed.
 
-**Proiettori e schermi.**
+**Projectors and screens.**
 
-- Un `Projector` virtuale proietta una texture (una camera dell'engine, un
-  video, un ingresso Spout/NDI) sulle mesh del palco, con la sua posizione,
-  il suo cono e la sua luminosità. Serve a preparare il projection mapping
-  fuori dalla sala.
-- Uno `Screen` è una superficie che mostra una texture (LED wall, monitor).
+- A virtual `Projector` projects a texture (an engine camera, a
+  video, a Spout/NDI input) onto the stage meshes, with its position,
+  its cone and its brightness. It serves to prepare projection mapping
+  outside the venue.
+- A `Screen` is a surface that shows a texture (LED wall, monitor).
 
-### Uscite e modalità spettacolo
+### Outputs and show mode
 
-- **Più uscite**: una finestra per monitor (proiettori, LED wall), ognuna
-  con una camera o una parte di un'immagine più grande.
-- **Warp e blend**: correzione a griglia o a quattro angoli per uscita, e
-  sfumatura dei bordi quando più proiettori si sovrappongono.
-- **Spout** (Windows, libero) in uscita e in ingresso, per scambiare
-  texture con altri programmi sulla stessa macchina senza copie dalla GPU.
-- **NDI** dopo e facoltativo (SDK proprietario, feature a parte).
-- **Modalità spettacolo**: il gioco gira a schermo intero sulle uscite,
-  l'editor resta su un altro monitor (o è chiuso) e si controlla da patch,
-  controller e control API. È già possibile perché editor e gioco sono
-  processi separati.
-- **Registrazione**: le uscite si possono registrare su file (anteprime per
-  candidature e portfolio).
+- **Multiple outputs**: one window per monitor (projectors, LED walls), each
+  with a camera or a part of a larger image.
+- **Warp and blend**: grid or four-corner correction per output, and
+  edge feathering when several projectors overlap.
+- **Spout** (Windows, free) in and out, to exchange
+  textures with other programs on the same machine without GPU copies.
+- **NDI** later and optional (proprietary SDK, separate feature).
+- **Show mode**: the game runs full screen on the outputs, the
+  editor stays on another monitor (or is closed) and is controlled from patches,
+  controllers and the control API. It is already possible because editor and game are
+  separate processes.
+- **Recording**: outputs can be recorded to file (previews for
+  applications and portfolios).
 
-## Particelle e splatting
+## Particles and splatting
 
-Due lavori grossi, da mettere in fila col rendering.
+Two big jobs, to be lined up with the rendering.
 
-- **Particelle a moduli.** Oggi un `.oxfx` ha campi fissi. Il passo dopo è
-  una pila di moduli (spawn, forze, attrattori, collisioni con la
-  profondità, campi di vettori, emissione dalla superficie di una mesh,
-  ribbon) con codegen WESL come per i materiali. I moduli si scelgono e si
-  ordinano in un pannello; i parametri sono destinazioni dei binding. Un
-  grafo per le particelle solo se la pila non basta, e comunque come vista,
-  non come linguaggio a parte.
-- **Gaussian splatting.** Import di file `.ply`/`.spz`, ordinamento sulla
-  GPU, composizione con la profondità di Bevy e di Facet, luce di Patina
-  facoltativa. Parametri (dimensione, opacità, deformazioni) modulabili.
-  `bevy_gaussian_splatting` è il punto di partenza da valutare, come è stato
-  fatto con `bevy_hanabi` per le particelle.
+- **Modular particles.** Today an `.oxfx` has fixed fields. The next step is
+  a stack of modules (spawn, forces, attractors, depth collisions,
+  vector fields, emission from a mesh surface,
+  ribbons) with WESL codegen as for materials. Modules are chosen and
+  ordered in a panel; the parameters are binding destinations. A
+  graph for particles only if the stack is not enough, and still as a view,
+  not as a separate language.
+- **Gaussian splatting.** Import of `.ply`/`.spz` files, sorting on the
+  GPU, composition with Bevy's and Facet's depth, optional Patina light.
+  Parameters (size, opacity, deformations) can be modulated.
+  `bevy_gaussian_splatting` is the starting point to evaluate, as was
+  done with `bevy_hanabi` for particles.
 
-## Cosa chiedere ai lavori in coda
+## What to ask of queued work
 
-Il modulo Live ha priorità bassa, ma questi lavori già previsti devono
-lasciare la porta aperta:
+The Live module has low priority, but these already planned jobs must
+leave the door open:
 
-| Lavoro | Cosa serve al Live |
+| Job | What Live needs |
 |---|---|
-| Console variables | fatte (`oxide_cvar`, collegate a Tarsia). Resta un indirizzamento unico (percorso, tipo, range) valido per cvar, componenti Rust, componenti Tarsia e parametri dei materiali |
-| Grafo dei materiali | estrarre il canvas a nodi in un componente generico; parametri modificabili dal vivo per istanza |
-| Particelle | campi guidabili per singola istanza, senza riscrivere il `.oxfx` |
-| Audio | effetto analizzatore sui bus (livello, bande, colpi) |
-| Rendering | più finestre e più camere di uscita; un target condivisibile (Spout) previsto nella pipeline |
-| Tarsia | sintassi fatta. Restano: namespace `audio`/`midi`/`osc`/`clock` e costruttori delle destinazioni nello schema, controllo di purezza di `signal`/`bind`, compilazione ed esecuzione delle patch, scelta tick fisso o frame |
-| Control API | comandi per patch, clock e palco, così l'AI li pilota come il resto |
+| Console variables | done (`oxide_cvar`, connected to Tarsia). A single addressing scheme (path, type, range) valid for cvars, Rust components, Tarsia components and material parameters remains |
+| Material graph | extract the node canvas into a generic component; parameters editable live per instance |
+| Particles | fields drivable per single instance, without rewriting the `.oxfx` |
+| Audio | analyzer effect on buses (level, bands, hits) |
+| Rendering | more windows and more output cameras; a shareable target (Spout) planned in the pipeline |
+| Tarsia | syntax done. Remaining: `audio`/`midi`/`osc`/`clock` namespaces and destination constructors in the schema, purity check of `signal`/`bind`, compilation and execution of patches, choice of fixed tick or frame |
+| Control API | commands for patches, clock and stage, so the AI drives them like the rest |
 
-## Fasi
+## Phases
 
-1. **Segnali e binding**: analisi audio sui bus, clock interno, MIDI e OSC
-   in ingresso con MIDI learn; in Tarsia schema dei namespace, purezza ed
-   esecuzione delle patch (senza grafo); valori dal vivo nell'inspector.
-   Basta per una prima demo audio-reattiva.
-2. **Grafo delle patch**: canvas generico, vista modificabile delle patch,
-   oscilloscopi sui fili; patch scelte per livello, bus audio come
-   destinazioni, nomi nel MIDI learn. Fatta: «Phase 2 decisions».
-3. **Palco virtuale**: fixture DMX con Art-Net/sACN in ingresso e in uscita,
-   proiettori e schermi virtuali, laser simulati (senza uscita reale).
-   Fatta il 2026-12-08, vedi "Phase 3 decisions".
-4. **Uscite**: più finestre, warp e blend, Spout, modalità spettacolo,
-   registrazione. Fatta il 2026-12-08, vedi "Phase 4 decisions".
-5. **Ingressi in più**: line-in, MIDI clock (Ableton Link dopo la licenza).
-   Fatta il 2026-12-08: line-in e microfono sul bus "Line In", MIDI clock
-   in ingresso completo e in uscita, vedi "Phase 5 decisions".
-6. **Particelle a moduli** e **Gaussian splatting**. Fatta il 2026-12-09, vedi
-   "Phase 6 decisions: modular particles" e "Phase 6 decisions: Gaussian
+1. **Signals and bindings**: audio analysis on buses, internal clock, MIDI and OSC
+   in with MIDI learn; in Tarsia the namespace schema, purity and
+   execution of patches (without a graph); live values in the inspector.
+   Enough for a first audio-reactive demo.
+2. **Patch graph**: generic canvas, editable view of patches,
+   oscilloscopes on wires; patches chosen per level, audio buses as
+   destinations, names in MIDI learn. Done: "Phase 2 decisions".
+3. **Virtual stage**: DMX fixtures with Art-Net/sACN in and out,
+   virtual projectors and screens, simulated lasers (without real output).
+   Done on 2026-12-08, see "Phase 3 decisions".
+4. **Outputs**: multiple windows, warp and blend, Spout, show mode,
+   recording. Done on 2026-12-08, see "Phase 4 decisions".
+5. **More inputs**: line-in, MIDI clock (Ableton Link after the license).
+   Done on 2026-12-08: line-in and microphone on the "Line In" bus, MIDI clock
+   in complete and out, see "Phase 5 decisions".
+6. **Modular particles** and **Gaussian splatting**. Done on 2026-12-09, see
+   "Phase 6 decisions: modular particles" and "Phase 6 decisions: Gaussian
    splatting".
-7. **Hardware vero**: DAC laser con la sicurezza completa, NDI, quando c'è
-   chi li prova.
+7. **Real hardware**: laser DACs with full safety, NDI, when someone can
+   test them.
 
-## Tra un livello e l'altro
+## Between levels
 
-Un set dal vivo cambia scena senza fermare la musica, e un gioco cambia
-livello con la colonna sonora che continua. Oggi l'engine non ha un cambio
-di livello a runtime (solo l'apertura dall'editor), e i `system` di Tarsia
-vivono in `TarsiaRuntime`, una risorsa unica del gioco, anche se
-[tarsia.md](tarsia.md) li descrive come "del livello". Va deciso adesso,
-prima che le patch girino. Proposta:
+A live set changes scene without stopping the music, and a game changes
+level with the soundtrack continuing. Today the engine has no level change
+at runtime (only opening from the editor), and Tarsia `system`s
+live in `TarsiaRuntime`, a single resource of the game, even though
+[tarsia.md](tarsia.md) describes them as "of the level". It must be decided now,
+before patches run. Proposal:
 
-- **Due portate**, come livello e partita in Unreal:
-  - **livello** (predefinita): la patch è salvata nel livello, parte quando
-    il livello si carica e si ferma quando si scarica;
-  - **gioco**: la patch è del progetto (dichiarata con un attributo, per
-    esempio `@persistent`, o elencata nelle impostazioni del progetto),
-    parte all'avvio e sopravvive ai cambi di livello.
-- **Clock, transport e analisi audio sono sempre del gioco**: se il tempo
-  ripartisse a ogni livello, la sincronizzazione al battito si romperebbe.
-- **La musica non sta su un'entità del livello.** Un `AudioEmitter` muore
-  col suo livello; per la musica serve un lettore del gioco (risorsa, non
-  entità) sul bus Music, che le patch e i livelli comandano
-  (`music.play`, `music.crossfade`, `music.queue` alla prossima battuta).
-- **Le destinazioni si risolvono di nuovo a ogni livello.** Una patch del
-  gioco che pilota `Light("Stage Wash")` trova la luce con quel nome (o
-  quel GUID) nel livello nuovo; se non c'è, quel `bind` resta fermo senza
-  errori e l'editor lo mostra spento. Così una patch è un "set" che si
-  porta da una scena all'altra.
-- **Cambio di livello quantizzato**: `level.open("club_2", at: next_bar)`,
-  con dissolvenza facoltativa delle uscite, per cambiare scena a tempo.
-- Lo stato dei filtri di una patch del gioco non si azzera al cambio di
-  livello; quello di una patch del livello sì.
+- **Two scopes**, like level and game in Unreal:
+  - **level** (default): the patch is saved in the level, starts when
+    the level loads and stops when it unloads;
+  - **game**: the patch belongs to the project (declared with an attribute, for
+    example `@persistent`, or listed in the project settings),
+    starts at launch and survives level changes.
+- **Clock, transport and audio analysis always belong to the game**: if time
+  restarted at every level, beat synchronization would break.
+- **Music does not live on a level entity.** An `AudioEmitter` dies
+  with its level; for music we need a game player (a resource, not an
+  entity) on the Music bus, which patches and levels command
+  (`music.play`, `music.crossfade`, `music.queue` at the next beat).
+- **Destinations are resolved again at every level.** A game patch
+  that drives `Light("Stage Wash")` finds the light with that name (or
+  that GUID) in the new level; if it is not there, that `bind` stays idle with
+  no errors and the editor shows it as off. So a patch is a "set" that
+  can be carried from one scene to another.
+- **Quantized level change**: `level.open("club_2", at: next_bar)`,
+  with optional fade of the outputs, to change scene in time.
+- The filter state of a game patch is not reset on level
+  change; that of a level patch is.
 
-Il cambio di livello a runtime serve anche ai giochi: va progettato nel
-runtime (`oxide_runtime`) per tutti, non solo per il Live.
+Level change at runtime is also needed by games: it must be designed in the
+runtime (`oxide_runtime`) for everyone, not only for Live.
 
-## Decisioni sui segnali
+## Decisions on signals
 
-Prese con l'utente il 2026-12-08.
+Taken with the user on 2026-12-08.
 
-- **Frame per i valori, tick per la logica.** `signal` e `bind` si valutano
-  a ogni frame (un tick più lento del frame fa scalini sulla luce), con lo
-  stato dei filtri fuori dal Time-Travel; stati, `when` e `wait` dentro una
-  patch girano al tick fisso come il resto di Tarsia.
-- **Destinazioni stabili**: si scrivono per nome ma dietro c'è un GUID,
-  come per gli asset, così non si rompono se un'entità cambia nome. Servono
-  forme stabili anche per materiali, cvar e bus audio.
+- **Frame for values, tick for logic.** `signal` and `bind` are evaluated
+  every frame (a tick slower than the frame makes steps on the light), with
+  the filter state outside Time-Travel; states, `when` and `wait` inside a
+  patch run at the fixed tick like the rest of Tarsia.
+- **Stable destinations**: they are written by name but a GUID sits behind,
+  as for assets, so they do not break if an entity is renamed. Stable
+  forms are needed for materials, cvars and audio buses too.
 
-- **Portata "gioco" con un attributo**: `@persistent patch Club { … }`.
-  L'editor mostra un'icona sulle patch persistenti.
-- **Cambio di livello a runtime, versione minima, dentro il lavoro Live**:
-  `level.open` da Rust, Tarsia e control API; le patch del livello si
-  fermano, quelle `@persistent`, il clock e la musica continuano.
-  Transizioni elaborate e streaming dei livelli dopo.
-- **Ableton Link rimandato** finché non c'è la licenza dell'engine: subito
-  clock interno e MIDI clock.
+- **"Game" scope with an attribute**: `@persistent patch Club { … }`.
+  The editor shows an icon on persistent patches.
+- **Level change at runtime, minimal version, inside the Live work**:
+  `level.open` from Rust, Tarsia and the control API; level patches
+  stop, `@persistent` ones, the clock and the music continue.
+  Elaborate transitions and level streaming later.
+- **Ableton Link postponed** until the engine's license is settled: for now
+  internal clock and MIDI clock.
 
-## Decisioni della fase 1
+## Phase 1 decisions
 
 Phase 1 was implemented on 2026-12-08 (branch `live-engine`). These are the
 detailed decisions taken while building it; they can be revisited.
@@ -1435,15 +1435,15 @@ In `games/live_demo`, `levels/night_away.scn.ron` and
 "Dance the Night Away II" by JMHBM (Beat Mekanik) and "Electro Prologue" by
 tcarisland, both CC BY 4.0 (`Content/audio/*.LICENSE.md`).
 
-## Da decidere
+## To decide
 
-- Licenza dell'engine (e quindi Ableton Link).
-- Template di progetto "Live" (palco di esempio, una patch, un brano di
-  prova) e preset di layout dell'editor.
+- Engine license (and therefore Ableton Link).
+- "Live" project template (example stage, a patch, a test
+  track) and editor layout presets.
 
-## Fuori dallo scopo
+## Out of scope
 
-- Nodi per la logica (if, cicli, stati): restano testo Tarsia.
-- Un sequencer o una DAW dentro l'engine: il clock si sincronizza con quelli
-  esterni.
-- Controllo di macchine di scena (motori, effetti pirotecnici).
+- Nodes for logic (if, loops, states): they stay Tarsia text.
+- A sequencer or a DAW inside the engine: the clock syncs with external
+  ones.
+- Control of stage machinery (motors, pyrotechnic effects).

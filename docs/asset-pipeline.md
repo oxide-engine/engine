@@ -1,40 +1,40 @@
-# Progetto e pipeline degli asset
+# Project and asset pipeline
 
-Stato: decisioni della Fase 2. Il prototipo implementa i punti 1–6 e l'archivio del punto 7 (senza compressione per voce); i punti 8–9 sono il piano.
+Status: decisions of Phase 2. The prototype implements points 1–6 and the archive of point 7 (without per-entry compression); points 8–9 are the plan.
 
-## 1. Progetto
+## 1. Project
 
 ```text
-MioGioco/
-  <Nome>.oxideprj   configurazione (TOML), in git; doppio clic lo apre nell'editor
-  Content/          sorgenti + .oxassets (GUID e impostazioni), in git
-  Source/           crate Rust del gioco (Fase 3)
-  .oxide/           cache locale, mai in git
-    index.db        indice degli asset (SQLite, rigenerabile)
-    imported/       blob processati + manifest.json
-  Build/            output di `oxide package`
+MyGame/
+  <Name>.oxideprj   configuration (TOML), in git; double-click opens it in the editor
+  Content/          sources + .oxassets (GUIDs and settings), in git
+  Source/           Rust crate of the game (Phase 3)
+  .oxide/           local cache, never in git
+    index.db        asset index (SQLite, regenerable)
+    imported/       processed blobs + manifest.json
+  Build/            output of `oxide package`
 ```
 
 ```toml
 [project]
 name = "Sponza"
-format = 1                    # versione del formato del file di progetto
+format = 1                    # version of the project file format
 
 [content]
 dir = "Content"
 
 [import]
-max_texture_size = 2048       # le sorgenti restano a piena risoluzione
+max_texture_size = 2048       # sources stay at full resolution
 
 [package]
 roots = ["main_sponza/NewSponza_Main_glTF_003.gltf"]
 output = "Build"
 
 [game]
-start_level = "levels/main.scn.ron"   # il livello con cui parte il gioco fuori dall'editor
+start_level = "levels/main.scn.ron"   # the level the game starts with outside the editor
 ```
 
-TOML perché è quello di Cargo: chi scrive il gameplay in Rust lo conosce già. Il file ha il nome del progetto e l'estensione `.oxideprj`, come il `.uproject` di Unreal: con un doppio clic Windows lo apre nell'editor (`oxide_editor.exe --project "<file>"`) e lo mostra con l'icona dei progetti (`docs/brand/gen_project_icon.py`). L'editor si registra per l'utente (`HKCU\Software\Classes`) al primo avvio, se nessun altro editor è registrato; Editor Preferences → Startup → *Project files* dice quale editor li apre e può prenderne il posto (`crates/oxide_editor/src/file_association.rs`). Windows 11 non lascia a un programma la scelta definitiva per un tipo di file: al primo doppio clic su un `.oxideprj` mostra la scelta dell'app, e basta scegliere **OxideEngine Editor** con **Sempre** (il nome e l'icona vengono da `HKCU\Software\Classes\Applications\oxide_editor.exe`). `oxide new` crea anche il `.gitignore` per `.oxide/` e `Build/`.
+TOML because it is Cargo's format: whoever writes gameplay in Rust already knows it. The file has the name of the project and the extension `.oxideprj`, like Unreal's `.uproject`. With a double-click, Windows opens it in the editor (`oxide_editor.exe --project "<file>"`) and shows it with the project icon (`docs/brand/gen_project_icon.py`). The editor registers itself for the user (`HKCU\Software\Classes`) on first start, if no other editor is registered. Editor Preferences → Startup → *Project files* says which editor opens them and can take its place (`crates/oxide_editor/src/file_association.rs`). Windows 11 does not let a program make the final choice for a file type: on the first double-click on an `.oxideprj` it shows the app choice, and you just pick **OxideEngine Editor** with **Always** (the name and icon come from `HKCU\Software\Classes\Applications\oxide_editor.exe`). `oxide new` also creates the `.gitignore` for `.oxide/` and `Build/`.
 
 ## 2. Asset identity, metadata and the index
 
@@ -96,113 +96,113 @@ import and packaging have it; the game never links it.
 Things that belong to one user (favourites, recent assets, saved filters)
 go in the user's settings, never in the registry.
 
-## 3. Pipeline di import
+## 3. Import pipeline
 
 ```text
-Content/ (sorgente)  ──scan──▶  index.db (GUID, hash, dipendenze, ricerca)
-                     ──import─▶ .oxide/imported/<chiave>.<ext> + manifest.json
+Content/ (source)  ──scan──▶  index.db (GUID, hash, dependencies, search)
+                   ──import─▶ .oxide/imported/<key>.<ext> + manifest.json
 ```
 
-| Sorgente | Processato |
+| Source | Processed |
 |---|---|
-| glTF + `.bin` | glTF con URI immagini riscritti in `.ktx2`, luci a intensità 0 rimosse, `range` calcolato per le luci che non lo hanno; `.bin` identico |
-| GLB | copiato così com'è (buffer e immagini incorporati: niente BCn per le texture interne, niente geometria virtuale) |
-| `.oxanim` | copiato così com'è; dipende dai glTF che nomina (vedi [animation.md](animation.md)) |
-| PNG / JPEG | KTX2, BC7 (colore/dati) o BC5 (normal), mip completi, supercompressione zstd |
-| HDR / EXR | copiato (BC6H e cubemap: da fare) |
-| FBX, USD | non supportati: si convertono a glTF fuori dall'engine (Blender) finché non serve davvero |
+| glTF + `.bin` | glTF with image URIs rewritten to `.ktx2`, lights with intensity 0 removed, `range` computed for lights that lack it; `.bin` identical |
+| GLB | copied as it is (embedded buffers and images: no BCn for internal textures, no virtual geometry) |
+| `.oxanim` | copied as it is; depends on the glTFs it names (see [animation.md](animation.md)) |
+| PNG / JPEG | KTX2, BC7 (color/data) or BC5 (normal), full mips, zstd supercompression |
+| HDR / EXR | copied (BC6H and cubemap: to do) |
+| FBX, USD | not supported: convert them to glTF outside the engine (Blender) until it is really needed |
 
-- La **chiave della cache** è l'hash di (hash sorgente, impostazioni effettive, versione dell'importer). Rinominare una sorgente non ricompila nulla; cambiare un'impostazione rifà solo gli asset toccati; cambiare `TEXTURE_PIPELINE_VERSION` rifà le texture. Il blob di un glTF è indirizzato dal JSON prodotto, quindi non ha bisogno di versione.
-- **Luci senza `range`**: il glTF lo permette e Bevy usa 20 m. L'import scrive la distanza a cui l'illuminamento scende sotto 0,1 lux (`√(I/0,1)` con I in candele), così il clustering può scartarle.
-- **Budget di luci puntiformi** (`[import] max_point_lights`, default 256 per glTF): oltre il budget l'import le accorpa in una griglia (cella da 0,5 m che raddoppia finché si sta nel budget). Ogni cella diventa una luce nel baricentro pesato, con intensità sommata e colore medio; i nodi rimasti vuoti escono dalla gerarchia, così non diventano entità.
-- Il **ruolo di una texture** si deduce dai materiali glTF che la usano (base color → sRGB, alpha se il materiale è MASK/BLEND; normal → BC5; metallic-roughness/occlusion → lineare). Il registro degli asset può forzarlo.
-- Si processano solo le texture **referenziate**: in Sponza 80 su 147, le altre sono mappe separate che il glTF non usa.
-- Il **percorso logico** del processato è quello della sorgente (le texture cambiano estensione in `.ktx2`). Il gioco carica `main_sponza/NewSponza_Main_glTF_003.gltf#Scene0` e il manifest dice in quale blob si trova.
-- L'import gira in parallelo (rayon) dentro `oxide_import`, che non linka Bevy. Lo usano sia la CLI sia l'editor.
+- The **cache key** is the hash of (source hash, effective settings, importer version). Renaming a source rebuilds nothing. Changing a setting redoes only the assets it touches. Changing `TEXTURE_PIPELINE_VERSION` redoes the textures. The blob of a glTF is addressed by the JSON produced, so it needs no version.
+- **Lights without `range`**: glTF allows it and Bevy uses 20 m. The import writes the distance at which illuminance falls below 0.1 lux (`√(I/0.1)` with I in candelas), so the clustering can discard them.
+- **Point light budget** (`[import] max_point_lights`, default 256 per glTF): above the budget, the import merges them into a grid (a 0.5 m cell that doubles until it fits the budget). Each cell becomes one light at the weighted centroid, with summed intensity and average color. Nodes left empty drop out of the hierarchy, so they do not become entities.
+- The **role of a texture** is inferred from the glTF materials that use it (base color → sRGB, alpha if the material is MASK/BLEND; normal → BC5; metallic-roughness/occlusion → linear). The asset registry can force it.
+- Only **referenced** textures are processed: in Sponza 80 out of 147. The others are separate maps that the glTF does not use.
+- The **logical path** of the processed asset is that of the source (textures change their extension to `.ktx2`). The game loads `main_sponza/NewSponza_Main_glTF_003.gltf#Scene0`, and the manifest says in which blob it is.
+- The import runs in parallel (rayon) inside `oxide_import`, which does not link Bevy. Both the CLI and the editor use it.
 
-## 4. Rapporto con l'AssetProcessor di Bevy 0.20
+## 4. Relationship with Bevy 0.20's AssetProcessor
 
-**Non usiamo l'`AssetProcessor` di Bevy come motore della pipeline. Usiamo i suoi pezzi.**
+**We do not use Bevy's `AssetProcessor` as the engine of the pipeline. We use its parts.**
 
-Perché no:
-1. L'`AssetProcessor` gira dentro una `App` Bevy. Editor e CLI non linkano Bevy.
-2. Identità per percorso: rinominare un file lo fa rielaborare e rompe i riferimenti. Noi abbiamo il GUID.
-3. Processa ogni PNG da solo. Che sia una normal map lo sa solo il loader glTF, a tempo di caricamento (`is_srgb` passato via `load_builder().with_settings`). Con l'`AssetProcessor` le normal map verrebbero compresse come sRGB, a meno di scrivere a mano un `.meta` RON per ogni immagine.
-4. L'output mantiene `foo.png` con dentro un KTX2 e un `.meta` che lo reindirizza. Il packaging avrebbe comunque bisogno di un suo indice.
+Why not:
+1. The `AssetProcessor` runs inside a Bevy `App`. The editor and the CLI do not link Bevy.
+2. Identity by path: renaming a file makes it be processed again and breaks references. We have the GUID.
+3. It processes each PNG on its own. Only the glTF loader knows that a PNG is a normal map, at load time (`is_srgb` passed through `load_builder().with_settings`). With the `AssetProcessor`, normal maps would be compressed as sRGB, unless you write a `.meta` RON by hand for each image.
+4. The output keeps `foo.png` with a KTX2 inside and a `.meta` that redirects to it. Packaging would still need an index of its own.
 
-Cosa riusiamo:
-- **Loader**: glTF e KTX2+zstd di Bevy leggono i nostri processati senza codice nostro (feature `3d` di Bevy: `ktx2` e `zstd_rust` sono già dentro).
-- **`AssetSource`/`AssetReader`**: `oxide_runtime::assets::ProjectAssetsPlugin` registra un lettore che risolve i percorsi logici con il manifest. Lo stesso lettore leggerà il pacchetto.
-- **`ctt`**: è il compressore del `CompressedImageSaver` di Bevy 0.20, alla stessa versione (0.5), con le stesse scelte (BC7/BC5, mip Lanczos3 e Triangle per le normal, KTX2 zstd).
-- **Meshlet**: `MeshletMesh::from_mesh` e il formato `.meshlet_mesh` di `bevy_pbr` (vedi punto 9).
+What we reuse:
+- **Loaders**: Bevy's glTF and KTX2+zstd loaders read our processed files without any code of ours (Bevy's `3d` feature: `ktx2` and `zstd_rust` are already included).
+- **`AssetSource`/`AssetReader`**: `oxide_runtime::assets::ProjectAssetsPlugin` registers a reader that resolves logical paths with the manifest. The same reader will read the package.
+- **`ctt`**: it is the compressor of Bevy 0.20's `CompressedImageSaver`, at the same version (0.5), with the same choices (BC7/BC5, Lanczos3 mips and Triangle for normals, KTX2 zstd).
+- **Meshlets**: `MeshletMesh::from_mesh` and the `.meshlet_mesh` format of `bevy_pbr` (see point 9).
 
-Se un passo di import richiede Bevy, lo esegue un processo worker che linka il runtime (`oxide_runtime`, binario `oxide_worker`): job JSON su stdin, risultati su stdout. Resta valida la regola che editor e CLI non linkano Bevy.
+If an import step needs Bevy, a worker process that links the runtime runs it (`oxide_runtime`, binary `oxide_worker`): JSON jobs on stdin, results on stdout. The rule that the editor and the CLI do not link Bevy still holds.
 
-## 5. Compressione texture
+## 5. Texture compression
 
-- Desktop Windows: **BC7** per colore e dati (sRGB per il colore), **BC5** per le normal (Z ricostruita nello shader: `StandardMaterial` attiva `TWO_COMPONENT_NORMAL_MAP` da solo con un formato a 2 canali), **BC6H** per HDR (da fare). Niente Basis/UASTC: serve solo dove i formati GPU variano, e noi siamo solo Windows.
-- Contenitore **KTX2 con zstd**, mip completi generati all'import. Il loader KTX2 di Bevy carica direttamente; nessun transcoding a runtime.
-- `max_texture_size` nel progetto e `max_size` per texture. Per Sponza 2048: 80 texture 4K passano da ~1,7 GB di VRAM (BC7 4K con mip) a ~0,45 GB.
-- Qualità `basic` di ctt di default; `oxide import --quality slow` per le build finali.
+- Windows desktop: **BC7** for color and data (sRGB for color), **BC5** for normals (Z rebuilt in the shader: `StandardMaterial` turns on `TWO_COMPONENT_NORMAL_MAP` by itself with a 2-channel format), **BC6H** for HDR (to do). No Basis/UASTC: it is needed only where GPU formats vary, and we are Windows only.
+- **KTX2 container with zstd**, full mips generated at import. Bevy's KTX2 loader loads it directly; no transcoding at runtime.
+- `max_texture_size` in the project and `max_size` per texture. For Sponza at 2048: 80 4K textures go from ~1.7 GB of VRAM (4K BC7 with mips) to ~0.45 GB.
+- ctt quality `basic` by default; `oxide import --quality slow` for final builds.
 
-## 6. Grafo delle dipendenze
+## 6. Dependency graph
 
-Nel database ogni record ha `dependencies: [GUID]`, risolte alla scansione: per i glTF buffer e immagini esterni; per le macchine a stati i glTF che nominano; per livelli, terreni, materiali, effetti e documenti della UI gli asset che nominano fra virgolette. Da qui:
-- **Packaging**: `closure(roots)` = radici in `[package] roots` più tutto ciò da cui dipendono. In Sponza il glTF principale porta con sé 73 asset; le 67 texture inutilizzate restano fuori.
-- **Hot reload**: `dependents(guid)` dice quali processati rifare quando cambia una sorgente (cambia un PNG → si rifà solo il suo KTX2; cambia il ruolo nel glTF → si rifanno le texture coinvolte). Il manifest nuovo elenca i percorsi logici cambiati e il gioco chiama `AssetServer::reload` su quelli.
-- Riferimenti mancanti: restano nel record (`missing`) e l'import li segnala.
+In the database each record has `dependencies: [GUID]`, resolved at scan time. For glTFs: external buffers and images. For state machines: the glTFs they name. For levels, terrains, materials, effects and UI documents: the assets they name between quotes. From this:
+- **Packaging**: `closure(roots)` = the roots in `[package] roots` plus everything they depend on. In Sponza the main glTF brings 73 assets with it; the 67 unused textures stay out.
+- **Hot reload**: `dependents(guid)` says which processed assets to redo when a source changes (a PNG changes → only its KTX2 is redone; the role changes in the glTF → the textures involved are redone). The new manifest lists the logical paths that changed, and the game calls `AssetServer::reload` on them.
+- Missing references: they stay in the record (`missing`) and the import reports them.
 
 ### Reference Viewer
 
-Il grafo si vede nell'editor, come il Reference Viewer di Unreal (`crates/oxide_editor/src/references.rs` per l'indice, `panels/reference_viewer.rs` per il pannello):
+The graph is shown in the editor, like Unreal's Reference Viewer (`crates/oxide_editor/src/references.rs` for the index, `panels/reference_viewer.rs` for the panel):
 
-![Reference Viewer su un materiale: a sinistra chi lo usa, a destra le texture che usa](asset-pipeline/reference-viewer.png)
+![Reference Viewer on a material: on the left what uses it, on the right the textures it uses](asset-pipeline/reference-viewer.png)
 
-- **Si apre** dal Content Browser (destro su un asset, *Show References*), dall'Outliner (destro su un'entità, *Show References*: i suoi asset), da *Edit → Show References* (Alt+Shift+R: l'asset scelto nel Content Browser, altrimenti l'entità selezionata) e da *Window → Reference Viewer*.
-- **Direzione**: il nodo scelto sta al centro; a sinistra chi lo usa, a destra quello che usa. Le frecce vanno sempre da chi usa a chi è usato. *Referencers* e *Dependencies* dicono quanti passi mostrare per lato; oltre 40 nodi per colonna gli altri si contano ("+N more").
-- **Nodi**: oltre agli asset ci sono le entità del livello aperto (chieste al gioco con `oxide.level.assets`: modelli, materiali, effetti e lo script di un `TarsiaScript`), il codice del gioco (i `.rs` che nominano l'asset fra virgolette, anche in `include_str!("../Content/…")`) e le impostazioni del progetto (il livello di partenza). *Level* e *Code* li nascondono. Fra gli asset contano anche i `use` degli script Tarsia.
-- **Mouse**: clic seleziona e illumina le frecce del nodo; doppio clic lo porta al centro (Indietro e Avanti nella barra); destro: *Show References*, *Open*, *Show in Content Browser*, *Select in Outliner*. Trascinare sposta la vista, la rotella la ingrandisce.
-- L'indice si calcola in background all'apertura, quando cambia il database e con il pulsante di aggiornamento.
-- **Control API** (versione 26): `references.show { path | entity, referencers?, dependencies?, level?, code? }` e `references.state` (nodi con colonna e riga, frecce, se sta ancora cercando).
+- **Opens** from the Content Browser (right-click an asset, *Show References*), from the Outliner (right-click an entity, *Show References*: its assets), from *Edit → Show References* (Alt+Shift+R: the asset selected in the Content Browser, otherwise the selected entity) and from *Window → Reference Viewer*.
+- **Direction**: the chosen node is in the center. On the left is what uses it, on the right what it uses. Arrows always go from the user to the used. *Referencers* and *Dependencies* say how many steps to show per side. Beyond 40 nodes per column the others are counted ("+N more").
+- **Nodes**: besides assets there are the entities of the open level (asked from the game with `oxide.level.assets`: models, materials, effects and the script of a `TarsiaScript`), the game code (the `.rs` files that name the asset between quotes, also in `include_str!("../Content/…")`) and the project settings (the start level). *Level* and *Code* hide them. Among assets, the `use` statements of Tarsia scripts count too.
+- **Mouse**: click selects and highlights the node's arrows. Double-click brings it to the center (Back and Forward in the bar). Right-click: *Show References*, *Open*, *Show in Content Browser*, *Select in Outliner*. Dragging pans the view, the wheel zooms.
+- The index is computed in the background on open, when the database changes, and with the refresh button.
+- **Control API** (version 26): `references.show { path | entity, referencers?, dependencies?, level?, code? }` and `references.state` (nodes with column and row, arrows, whether it is still searching).
 
-## 7. Pacchetto del gioco distribuito (Fase 4)
+## 7. Shipped game package (Phase 4)
 
-**Un archivio unico `<gioco>.oxpak` accanto all'eseguibile.** Archivi aggiuntivi solo per patch e DLC, montati in ordine: l'ultimo vince.
+**A single archive `<game>.oxpak` next to the executable.** Extra archives only for patches and DLC, mounted in order: the last one wins.
 
 ```text
-header   magic "OXPK", versione, offset e dimensione del TOC
-blob...  ognuno allineato a 4 KiB
-TOC      manifest: percorso logico → (offset, dimensione, compressione, hash)
+header   magic "OXPK", version, offset and size of the TOC
+blob...  each aligned to 4 KiB
+TOC      manifest: logical path → (offset, size, compression, hash)
 ```
 
-- Accesso diretto: il file è mappato in memoria, il TOC sta in coda e si legge all'avvio. Allineamento a 4 KiB per letture non bufferizzate e, più avanti, DirectStorage.
-- Compressione per voce: KTX2 è già zstd e si salva così com'è; glTF e `.bin` in **frame zstd da 256 KiB** con tabella dei frame, così una lettura parziale (streaming dei meshlet) decomprime solo i frame che servono.
-- Il TOC è lo stesso `Manifest` di oggi con `blob` sostituito da un intervallo: il lettore del runtime cambia backend, non interfaccia.
-- Archivio separato dall'eseguibile (non appeso all'`.exe`): si firma l'eseguibile una volta e si patchano i dati da soli.
+- Direct access: the file is memory-mapped, the TOC is at the end and is read at startup. 4 KiB alignment is for unbuffered reads and, later, DirectStorage.
+- Per-entry compression: KTX2 is already zstd and is stored as it is. glTF and `.bin` go in **256 KiB zstd frames** with a frame table, so a partial read (meshlet streaming) decompresses only the frames it needs.
+- The TOC is the same `Manifest` as today, with `blob` replaced by a range: the runtime reader changes backend, not interface.
+- The archive is separate from the executable (not appended to the `.exe`): you sign the executable once and patch the data alone.
 
-**Implementato.**
-- Formato: `oxide_project::pack` (`write_pack`, `PackReader`), usato sia da chi scrive sia dal runtime. Il TOC è JSON; le voci sono salvate senza compressione aggiuntiva (i KTX2 sono già zstd; i frame zstd per glTF e `.bin` arrivano con lo streaming).
-- Divisione dei crate: `oxide_import` produce processati e manifest; `oxide_build` (Fase 4) compila il gioco e chiede gli asset al trait `AssetPackager`. Lo implementa `oxide_import::OxpakPackager`, così `oxide_build` non conosce il database:
-  1. trova il progetto risalendo dalla cartella del gioco (`Source/<gioco>/`) fino al file `.oxideprj`;
-  2. fa scan e import, così il manifest è aggiornato;
-  3. prende `AssetDatabase::closure` delle radici di `[package] roots`, più il livello iniziale, e tiene le voci del manifest la cui `source` sta nella chiusura;
-  4. scrive `<eseguibile>.oxpak` nella cartella di distribuzione, con il livello iniziale nel TOC.
-- **Livello iniziale** (`[game] start_level`): il gioco che gira da solo (distribuito, o lanciato fuori dall'editor) lo carica in `PostStartup` al posto di ciò che il suo codice ha creato in `Startup`, come succede aprendolo nell'editor. Dentro l'editor i livelli li apre l'editor. Il primo livello salvato nel Content diventa quello iniziale; si cambia dal Content Browser (click destro su un livello, **Set as Start Level**) o con `project.start_level`. Il riquadro del livello iniziale ha il segno di avvio; rinominarlo o eliminarlo aggiorna il file di progetto. Senza livello iniziale il packaging lo segnala. All'apertura del progetto, senza un livello recente, l'editor apre quello iniziale.
-- Runtime: `ProjectAssetsPlugin::from_env` usa, nell'ordine, `--oxide-pack <file>`, `--oxide-project`, `OXIDE_PROJECT`, poi `<eseguibile>.oxpak` accanto all'exe. Il gioco distribuito quindi non ha bisogno di argomenti.
-- CLI: `oxide pack` scrive solo l'archivio in `Build/`; `oxide package` fa il packaging completo della Fase 4 con questo packager.
-- Editor: **File › Package Project…** mostra il passo e il tempo che manca. La stima parte dalla durata dell'ultimo pacchetto dello stesso progetto e configurazione (`.oxide/package-times.json`), ridotta alla parte che resta, e passa man mano a come sta andando quello in corso: con la compilazione già in cache si accorcia appena si arriva in fondo.
+**Implemented.**
+- Format: `oxide_project::pack` (`write_pack`, `PackReader`), used both by the writer and by the runtime. The TOC is JSON. Entries are stored without extra compression (KTX2 files are already zstd; the zstd frames for glTF and `.bin` come with streaming).
+- Crate split: `oxide_import` produces processed assets and the manifest; `oxide_build` (Phase 4) builds the game and asks for assets from the `AssetPackager` trait. `oxide_import::OxpakPackager` implements it, so `oxide_build` does not know the database:
+  1. finds the project by walking up from the game folder (`Source/<game>/`) to the `.oxideprj` file;
+  2. scans and imports, so the manifest is up to date;
+  3. takes `AssetDatabase::closure` of the roots of `[package] roots`, plus the start level, and keeps the manifest entries whose `source` is in the closure;
+  4. writes `<executable>.oxpak` in the distribution folder, with the start level in the TOC.
+- **Start level** (`[game] start_level`): a game running on its own (shipped, or launched outside the editor) loads it in `PostStartup`, in place of what its code created in `Startup`, as happens when you open it in the editor. Inside the editor, the editor opens levels. The first level saved in Content becomes the start level. You change it from the Content Browser (right-click a level, **Set as Start Level**) or with `project.start_level`. The tile of the start level has a start mark. Renaming or deleting it updates the project file. Without a start level, packaging reports it. When the project opens, with no recent level, the editor opens the start level.
+- Runtime: `ProjectAssetsPlugin::from_env` uses, in order, `--oxide-pack <file>`, `--oxide-project`, `OXIDE_PROJECT`, then `<executable>.oxpak` next to the exe. So the shipped game needs no arguments.
+- CLI: `oxide pack` writes only the archive in `Build/`; `oxide package` does the full Phase 4 packaging with this packager.
+- Editor: **File › Package Project…** shows the step and the time left. The estimate starts from the duration of the last package of the same project and configuration (`.oxide/package-times.json`), reduced to the part that remains, and gradually shifts to how the current one is going: with the build already cached, it shortens as soon as you reach the end.
 
-Sponza con le sole radici sala principale e tende: 84 voci, 549 MiB, scritto in 1,2 s; 70 asset esclusi (candele e texture non usate). Caricamento dall'archivio ≈ 1,0 s, uguale alla cartella dei processati. Il gioco `games/sponza` ha come radici tutte e tre le varianti.
+Sponza with only the main hall and curtains as roots: 84 entries, 549 MiB, written in 1.2 s; 70 assets excluded (candles and unused textures). Loading from the archive ≈ 1.0 s, the same as the folder of processed assets. The game `games/sponza` has all three variants as roots.
 
-## 8. L'editor e il database
+## 8. The editor and the database
 
-L'editor è basato sul progetto, come Unreal. All'avvio mostra il **Project Browser**: progetti recenti (salvati nelle preferenze), **Open Project…** (si sceglie un `.oxideprj` o la sua cartella) e **New Project** (the same as `oxide new`: the template's cards with their preview, Blank selected, then name, location and Create Project; the game crate plus `<Name>.oxideprj` and `Content/` with the template's level, see [gameplay.md](gameplay.md)). Con `--project <cartella>` la finestra si salta; la CLI e gli agenti usano `oxide editor launch --project <cartella>` o i metodi `project.open`, `project.templates`, `project.browser` e `project.new`.
+The editor is project-based, like Unreal. At startup it shows the **Project Browser**: recent projects (saved in the preferences), **Open Project…** (you pick an `.oxideprj` or its folder) and **New Project** (the same as `oxide new`: the template's cards with their preview, Blank selected, then name, location and Create Project; the game crate plus `<Name>.oxideprj` and `Content/` with the template's level, see [gameplay.md](gameplay.md)). With `--project <folder>` the window is skipped. The CLI and agents use `oxide editor launch --project <folder>` or the methods `project.open`, `project.templates`, `project.browser` and `project.new`.
 
-Aperto un progetto, l'editor compila il crate del gioco con `oxide_devloop` (cargo con diagnostica nell'Output Log) e lo lancia con `OXIDE_PROJECT=<cartella>`. Il crate è quello indicato in `[game] dir`, oppure la radice del progetto se ha un `Cargo.toml`, oppure l'unico crate in `Source/`. `OxidePlugins` vede `OXIDE_PROJECT` (o `--oxide-project`, `--oxide-pack`, l'archivio accanto all'eseguibile) e aggiunge da solo `ProjectAssetsPlugin`. Un gioco che carica da `assets/` e non riceve un progetto resta com'era. **Build › Compile** ricompila: il livello aperto resta utilizzabile e passa al codice nuovo solo se la compilazione riesce, con la scena com'era. **Build › Reload Level** riparte senza ricompilare.
+Once a project is open, the editor builds the game crate with `oxide_devloop` (cargo with diagnostics in the Output Log) and launches it with `OXIDE_PROJECT=<folder>`. The crate is the one named in `[game] dir`, or the project root if it has a `Cargo.toml`, or the only crate in `Source/`. `OxidePlugins` sees `OXIDE_PROJECT` (or `--oxide-project`, `--oxide-pack`, the archive next to the executable) and adds `ProjectAssetsPlugin` by itself. A game that loads from `assets/` and receives no project stays as it was. **Build › Compile** rebuilds: the open level stays usable and moves to the new code only if the build succeeds, with the scene as it was. **Build › Reload Level** restarts without rebuilding.
 
-L'editor linka `oxide_project` e `oxide_import` (nessuno dei due dipende da Bevy) e non chiede nulla al gioco per sapere che asset ci sono:
+The editor links `oxide_project` and `oxide_import` (neither depends on Bevy) and asks the game nothing to know which assets exist:
 
-- **Scansione e import** girano su un thread di lavoro all'apertura del progetto, da **⟳ Import**, da **File › Import All Assets** e a ogni modifica in `Content/`. Un watcher (`notify`) aspetta 400 ms di calma prima di partire. Le richieste che arrivano durante un import si accodano in una sola.
+- **Scan and import** run on a worker thread when the project opens, from **⟳ Import**, from **File › Import All Assets**, and on every change in `Content/`. A watcher (`notify`) waits for 400 ms of calm before starting. Requests that arrive during an import are queued into one.
 - **Content Browser** (dockable panel, under the viewport):
   - the folder tree of `Content` and the assets, as thumbnails or as a list;
   - a search that, with some text, also looks in subfolders;
@@ -210,105 +210,105 @@ L'editor linka `oxide_project` e `oxide_import` (nessuno dei due dipende da Bevy
   - the thumbnail size: the slider at the bottom right, or Ctrl+mouse wheel over the assets, in steps from 48 to 224 px; below the smallest tiles comes the list view (name, type, folder in search results, size on disk). The size is a preference (`content_thumbnail_size`), and `content.view` reads and sets it.
 - **Thumbnails** (Content Browser, asset picker and tooltips): 256 px PNGs in `.oxide/thumbnails/`, made without stopping the UI and kept from one session to the next:
   - textures: 2 to 4 editor worker threads; the name is the source's hash (with the size), so a changed source gets a new one and GPUI's image cache never shows the old one;
-  - materiali, istanze, effetti e glTF li disegna il gioco (`oxide.thumbnail.render`, vedi sotto); il nome è l'hash dell'asset, delle sue impostazioni d'import e di tutto ciò che usa (texture, funzioni, il materiale padre), così cambiare una texture rifà le miniature dei materiali che la usano;
-  - gli effetti hanno anche un'animazione di due secondi (24 fotogrammi in `<miniatura>.png.frames/`): parte quando il mouse è sul riquadro, nel Content Browser e nel picker, e si ferma quando esce;
-  - funzioni di materiale, buffer, suoni e documenti hanno un'icona per tipo;
-  - senza gioco collegato le miniature disegnate dal gioco aspettano, e arrivano appena il gioco è pronto.
-- **Studio delle miniature** (`oxide_runtime::thumbnails`): l'editor manda una coda di lavori (chiave, tipo, asset, file da scrivere) e la ripete a intervalli finché non sono finiti; il gioco ne fa sei alla volta, ognuno in uno studio suo (render layer proprio, lontano dalla scena, smontato a lavoro finito; le due luci sono una coppia sola per tutti gli studi, perché Bevy illumina con dieci luci direzionali al massimo; i modelli entrano senza le luci che portano con sé, perché Bevy conta ogni luce puntiforme nel clustering della vista del livello, qualunque sia il suo render layer), e scrive i PNG su un thread a parte, solo nella cartella `thumbnails`:
-  - **materiale**: una sfera con il materiale, la luce e la mappa d'ambiente dell'anteprima del Material Editor; un materiale con errori mostra il materiale d'errore;
-  - **glTF**: la prima scena, inquadrata per intero di tre quarti (anche le parti in Facet);
-  - **effetto**: un orologio suo fermo finché texture e shader sono pronti, poi l'effetto a regime (un effetto continuo parte già pieno, una raffica dall'inizio), poi 24 fotogrammi a 1/12 di secondo; la miniatura ferma è il fotogramma più pieno;
-  - si rende al doppio della risoluzione e si riduce (bordi morbidi senza MSAA); un'immagine si prende quando c'è qualcosa oltre lo sfondo ed è uguale alla precedente (shader, texture e geometria arrivati), o dopo otto tentativi; un lavoro che non finisce in 40 secondi fallisce e non si richiede fino al prossimo cambiamento dell'asset.
-- **Visualizzatore dei glTF**: il documento di un glTF senza animazioni (doppio click nel Content Browser) mostra il modello da solo, reso dal gioco in uno studio suo (`oxide.model.preview`, immagine in memoria condivisa come l'anteprima degli effetti). Trascinare col sinistro gira intorno al modello, col destro, col centrale o con Shift lo sposta, la rotella avvicina, un doppio click o **Reset View** torna alla vista intera; **Floor** mostra il pavimento sotto il modello, con le ombre. In basso: dimensioni in metri, mesh, triangoli e materiali. Dopo un reimport il modello si ricarica. I glTF con animazioni si aprono nell'editor delle animazioni, che ha la sua anteprima.
-- **Provato dal vivo** (copia di MaterialTest, editor pilotato dalla control API): miniature di quattro materiali e istanze (cristallo, fogliame con la maschera, lava, lava blu), dei tre effetti (24 fotogrammi diversi fra loro) e dei due glTF; il documento del glTF con modello, pavimento, ombra e numeri; l'istanza di materiale con l'anteprima e la miniatura del padre nel picker. **Non provati**: l'animazione al passaggio del mouse e il picker aperto (la control API non muove il mouse).
-- **Import Settings** (pannello agganciabile, accanto a Details) mostra le impostazioni dell'asset selezionato:
-  - per una texture: ruolo (Auto, cioè quello dedotto dai materiali, poi Color/BC7 sRGB, Color+Alpha, Normal/BC5, Linear/BC7) e lato massimo;
-  - per un glTF: accorpamento delle luci puntiformi (sì/no) e il loro budget, con il risultato dell'ultimo import;
-  - per il progetto (`[import]` del file di progetto): qualità BCn, lato massimo, budget delle luci.
+  - materials, instances, effects and glTFs are drawn by the game (`oxide.thumbnail.render`, see below). The name is the hash of the asset, its import settings and everything it uses (textures, functions, the parent material), so changing a texture redoes the thumbnails of the materials that use it;
+  - effects also have a two-second animation (24 frames in `<thumbnail>.png.frames/`): it plays when the mouse is over the tile, in the Content Browser and in the picker, and stops when it leaves;
+  - material functions, buffers, sounds and documents have an icon per type;
+  - without a connected game, the thumbnails drawn by the game wait, and arrive as soon as the game is ready.
+- **Thumbnail studio** (`oxide_runtime::thumbnails`): the editor sends a queue of jobs (key, type, asset, file to write) and repeats it at intervals until they are done. The game does six at a time, each in a studio of its own (its own render layer, far from the scene, torn down when the job ends). The two lights are a single pair for all studios, because Bevy lights with ten directional lights at most. Models enter without the lights they carry, because Bevy counts every point light in the clustering of the level view, whatever its render layer. The game writes the PNGs on a separate thread, only in the `thumbnails` folder:
+  - **material**: a sphere with the material, the light and the environment map of the Material Editor preview. A material with errors shows the error material;
+  - **glTF**: the first scene, framed whole from three quarters (parts in Facet too);
+  - **effect**: its own clock, stopped until textures and shaders are ready, then the effect at steady state (a continuous effect starts already full, a burst from the start), then 24 frames at 1/12 of a second. The still thumbnail is the fullest frame;
+  - rendering is at double resolution and then reduced (soft edges without MSAA). An image is taken when there is something beyond the background and it equals the previous one (shaders, textures and geometry have arrived), or after eight attempts. A job that does not finish in 40 seconds fails and is not requested again until the asset changes.
+- **glTF viewer**: the document of a glTF without animations (double-click in the Content Browser) shows the model alone, rendered by the game in a studio of its own (`oxide.model.preview`, image in shared memory like the effect preview). Dragging with the left button orbits around the model. Dragging with the right button, the middle button or Shift pans it. The wheel moves closer. A double-click or **Reset View** goes back to the full view. **Floor** shows the floor under the model, with shadows. At the bottom: size in meters, meshes, triangles and materials. After a reimport the model reloads. glTFs with animations open in the animation editor, which has its own preview.
+- **Tested live** (copy of MaterialTest, editor driven by the control API): thumbnails of four materials and instances (crystal, foliage with the mask, lava, blue lava), of the three effects (24 frames, all different from each other) and of the two glTFs; the glTF document with model, floor, shadow and numbers; the material instance with the preview and the parent's thumbnail in the picker. **Not tested**: the animation on mouse hover and the open picker (the control API does not move the mouse).
+- **Import Settings** (dockable panel, next to Details) shows the settings of the selected asset:
+  - for a texture: role (Auto, that is, the one inferred from materials, then Color/BC7 sRGB, Color+Alpha, Normal/BC5, Linear/BC7) and maximum side;
+  - for a glTF: merging of point lights (yes/no) and their budget, with the result of the last import;
+  - for the project (`[import]` of the project file): BCn quality, maximum side, light budget.
 
-  Le impostazioni dell'asset vanno nella sua riga di `Content/.oxassets` (`texture`, `gltf`). Ogni modifica reimporta, e **Reimport** rifà i processati di quell'asset anche se la cache è valida (cancella i suoi blob prima dell'import).
-- **Hot reload**: dopo ogni import l'editor confronta il manifest con quello di prima (`oxide_import::import::changed_paths`). Se un processato è cambiato manda al gioco `oxide.asset.reload` con i percorsi logici. Il gioco rilegge `manifest.json`, chiama `AssetServer::reload` per quelli che aveva caricato, e Bevy rigenera le istanze delle scene modificate. L'Output Log segna il file cambiato su disco, l'import e gli asset ricaricati.
-- **Asset nella scena**: un glTF trascinato dal Content Browser nel viewport diventa un'entità con `AssetInstance { path }`, un componente di soli dati come `Shape` (`oxide.asset.spawn`):
-  - l'istanza va dove il raggio dalla camera dell'editor tocca la scena, o sul piano a quota 0;
-  - un sistema le aggiunge il `WorldAssetRoot` della prima scena del glTF;
-  - i nodi creati dalla scena sono marcati `AssetPart`: l'Outliner non li mostra, le scene non li salvano e un click su uno di loro seleziona l'istanza;
-  - per questo l'istanza si salva nelle scene, si copia, si duplica, torna con Stop dopo il Play e si annulla come ogni altra entità (lo spawn registra un `Spawned` con il gruppo serializzato).
+  The asset's settings go in its row of `Content/.oxassets` (`texture`, `gltf`). Every change reimports, and **Reimport** redoes the processed files of that asset even if the cache is valid (it deletes its blobs before the import).
+- **Hot reload**: after each import, the editor compares the manifest with the previous one (`oxide_import::import::changed_paths`). If a processed file changed, it sends the game `oxide.asset.reload` with the logical paths. The game rereads `manifest.json`, calls `AssetServer::reload` for those it had loaded, and Bevy regenerates the instances of the changed scenes. The Output Log notes the file changed on disk, the import and the reloaded assets.
+- **Assets in the scene**: a glTF dragged from the Content Browser into the viewport becomes an entity with `AssetInstance { path }`, a data-only component like `Shape` (`oxide.asset.spawn`):
+  - the instance goes where the ray from the editor camera hits the scene, or on the plane at height 0;
+  - a system adds the `WorldAssetRoot` of the first scene of the glTF to it;
+  - the nodes created by the scene are marked `AssetPart`: the Outliner does not show them, scenes do not save them, and a click on one of them selects the instance;
+  - because of this, the instance is saved in scenes, copied, duplicated, comes back with Stop after Play, and is undone like any other entity (the spawn records a `Spawned` with the serialized group).
 
-Il gioco non è mai il proprietario del database: legge solo il manifest. La CLI espone lo stesso database con `oxide assets --json` e `oxide deps <percorso>`, la control API dell'editor con `content.list`, `content.search`, `content.find`, `content.info`, `content.settings`, `content.import`, `content.reimport` e `content.spawn`.
+The game is never the owner of the database: it only reads the manifest. The CLI exposes the same database with `oxide assets --json` and `oxide deps <path>`, the editor control API with `content.list`, `content.search`, `content.find`, `content.info`, `content.settings`, `content.import`, `content.reimport` and `content.spawn`.
 
-## 9. Geometria virtualizzata (Facet)
+## 9. Virtualized geometry (Facet)
 
-Un **passo di import per glTF**, attivato nel registro degli asset con `"gltf":{"virtual_geometry":true}` (Import Settings o `content.settings`). Non serve un worker Bevy: il builder (`oxide_render::facet::core`) non dipende da Bevy e gira dentro `oxide_import`.
+**One import step per glTF**, turned on in the asset registry with `"gltf":{"virtual_geometry":true}` (Import Settings or `content.settings`). No Bevy worker is needed: the builder (`oxide_render::facet::core`) does not depend on Bevy and runs inside `oxide_import`.
 
-1. Si leggono le primitive triangolari dal glTF e dai suoi `.bin`: `POSITION`, `NORMAL`, `TEXCOORD_0`, `COLOR_0` e indici. Senza normali se ne calcolano di lisce. Le primitive con materiali `BLEND` restano mesh normali, salvo `[gltf] alpha_blend_as_mask = true` (fogliame Fab, ritagliato ma marcato `BLEND`): allora entrano come alpha mask. `ignore_vertex_colors = true` scarta `COLOR_0` (lo stesso fogliame lo usa per dati dello shader di Unreal).
-2. Per ogni primitiva si costruiscono il DAG di cluster, la gerarchia e le pagine, su una griglia di posizioni unica per progetto (`[import] facet_position_precision`), così mesh adiacenti non hanno crepe.
-3. Escono due blob, indirizzati per (sorgente, buffer, precisione, versione della pipeline):
-   - `<glTF>.facet`: gerarchia, tabelle e pagine radice, caricato dall'`AssetServer`;
-   - `<glTF>.facet_pages`: pagine di streaming.
-4. Il runtime sa dal manifest quali glTF hanno Facet. Le loro primitive le disegna Facet al posto della mesh normale, con lo stesso materiale.
+1. The triangle primitives are read from the glTF and its `.bin` files: `POSITION`, `NORMAL`, `TEXCOORD_0`, `COLOR_0` and indices. Without normals, smooth ones are computed. Primitives with `BLEND` materials stay normal meshes, unless `[gltf] alpha_blend_as_mask = true` (Fab foliage, cut out but marked `BLEND`): then they enter as alpha mask. `ignore_vertex_colors = true` discards `COLOR_0` (the same foliage uses it for Unreal shader data).
+2. For each primitive, the cluster DAG, the hierarchy and the pages are built, on a single position grid per project (`[import] facet_position_precision`), so adjacent meshes have no cracks.
+3. Two blobs come out, addressed by (source, buffer, precision, pipeline version):
+   - `<glTF>.facet`: hierarchy, tables and root pages, loaded by the `AssetServer`;
+   - `<glTF>.facet_pages`: streaming pages.
+4. The runtime knows from the manifest which glTFs have Facet. Facet draws their primitives in place of the normal mesh, with the same material.
 
-Le candele di Sponza: 19,5 M triangoli convertiti in 30 s, `.facet` 5,6 MiB + `.facet_pages` 502 MiB. Dettagli, opzioni e verifiche in [facet.md](facet.md).
+The Sponza candles: 19.5 M triangles converted in 30 s, `.facet` 5.6 MiB + `.facet_pages` 502 MiB. Details, options and checks are in [facet.md](facet.md).
 
-Le pagine di streaming si leggono a intervalli dal blob o dalla voce dell'`.oxpak` (`PackReader::read_range`), su thread di I/O e con prefetch; i frame zstd indipendenti nel pacchetto restano il piano per comprimerle.
+Streaming pages are read in ranges from the blob or from the `.oxpak` entry (`PackReader::read_range`), on I/O threads and with prefetch. Independent zstd frames in the package remain the plan to compress them.
 
-## Caso di prova: Intel New Sponza
+## Test case: Intel New Sponza
 
-Sorgenti: glTF di `main_sponza`, `pkg_a_curtains`, `pkg_d_10k_candles` (Y-up, metri, generati da Babylon per 3ds Max e da Blender).
+Sources: glTFs of `main_sponza`, `pkg_a_curtains`, `pkg_d_10k_candles` (Y-up, meters, generated by Babylon for 3ds Max and by Blender).
 
-| Aspetto | Stato | Decisione |
+| Aspect | State | Decision |
 |---|---|---|
-| Assi e scala | glTF Y-up, metri (atrio ~36×36 m) | niente da fare |
-| Normali e tangenti | presenti su tutte le 405 primitive | niente da fare |
-| Texture | 72 + 8 PNG 4096², ORM già impacchettate (`Roughness…Metalness`: G roughness, B metallic) | KTX2 BC7/BC5 a 2048 nell'import |
-| Alpha | nessuna foglia; un decal BLEND; le tende sono opache | ruolo ColorAlpha solo per MASK/BLEND |
-| Vetri | `glass` e `lamp_glass` esportati opachi e neri: trasmissione persa | override di materiale (da fare), non Blender |
-| Luci | 24 luci con intensità 0 (unità perse dall'esportatore) | rimosse all'import; la luce la mette la scena |
-| `COLOR_0` | su 59 primitive, sempre bianco: 16 B/vertice inutili | da togliere all'import (da fare) |
-| Draw call | 405 primitive, ogni mesh usata una volta | accettabile; batching non necessario ora |
-| Candele | una sola mesh da 19,5 M triangoli in 3 primitive (~1 950 per candela) + 10 000 luci puntiformi da 1 cd senza `range` | geometria non istanziata; luci accorpate all'import (sotto) |
+| Axes and scale | glTF Y-up, meters (atrium ~36×36 m) | nothing to do |
+| Normals and tangents | present on all 405 primitives | nothing to do |
+| Textures | 72 + 8 4096² PNGs, ORM already packed (`Roughness…Metalness`: G roughness, B metallic) | KTX2 BC7/BC5 at 2048 in the import |
+| Alpha | no foliage; one BLEND decal; curtains are opaque | ColorAlpha role only for MASK/BLEND |
+| Glass | `glass` and `lamp_glass` exported opaque and black: transmission lost | material override (to do), not Blender |
+| Lights | 24 lights with intensity 0 (units lost by the exporter) | removed at import; the scene supplies the light |
+| `COLOR_0` | on 59 primitives, always white: 16 B/vertex wasted | to be removed at import (to do) |
+| Draw calls | 405 primitives, each mesh used once | acceptable; batching not needed now |
+| Candles | a single 19.5 M triangle mesh in 3 primitives (~1,950 per candle) + 10,000 point lights of 1 cd without `range` | geometry not instanced; lights merged at import (below) |
 
-**Blender non serve.** Per main e tende tutti i problemi trovati si risolvono nella pipeline, che vale per ogni asset futuro.
+**Blender is not needed.** For main and curtains, all the problems found are solved in the pipeline, which holds for every future asset.
 
-**Le candele, misurate.** Con le 10 000 luci originali: 5 FPS con il range di default di Bevy (20 m), 7–9 FPS con il range calcolato. Ci sono comunque centinaia di luci per cluster.
+**The candles, measured.** With the original 10,000 lights: 5 FPS with Bevy's default range (20 m), 7–9 FPS with the computed range. There are still hundreds of lights per cluster.
 
-- **Luci: accorpate nella pipeline.** Con il budget di 256 l'import le riduce a 75, con celle da 4 m: la variante con le candele passa a ~75 FPS. L'energia luminosa resta la stessa e nello stesso posto; si perde il tremolio delle singole fiammelle, che a 1 cd l'una con l'esposizione da luce solare non si vede. Per una scena da notte la strada giusta resta campionare le fiammelle emissive (Solari/ReSTIR, Fase 5).
-- **Geometria: non istanziata.** Le draw call sono già 3, il minimo possibile: istanziare non le ridurrebbe e lascerebbe identico il costo per vertice. Risparmierebbe solo memoria (618 MiB di buffer) e richiederebbe di spezzare la mesh fusa riconoscendo le parti uguali. Senza luci, le candele fanno ~109 FPS contro ~220 di Sponza base: il costo sono i 19,5 M triangoli di oggetti piccoli, cioè serve LOD. Quello arriva con i meshlet (§9), che fanno anche da istanziazione.
+- **Lights: merged in the pipeline.** With a budget of 256 the import reduces them to 75, with 4 m cells: the variant with the candles goes to ~75 FPS. The luminous energy stays the same and in the same place. What is lost is the flicker of individual flames, which at 1 cd each with sunlight exposure cannot be seen. For a night scene, the right way remains sampling the emissive flames (Solari/ReSTIR, Phase 5).
+- **Geometry: not instanced.** Draw calls are already 3, the minimum possible: instancing would not reduce them and would leave the per-vertex cost identical. It would save only memory (618 MiB of buffers) and would require splitting the fused mesh by recognizing identical parts. Without lights, the candles run at ~109 FPS against ~220 for base Sponza: the cost is the 19.5 M triangles of small objects, that is, LOD is needed. That comes with meshlets (§9), which also act as instancing.
 
-### Il gioco Sponza
+### The Sponza game
 
-`games/sponza` carica le tre varianti dallo stesso progetto e le cambia a runtime: tasti 1/2/3, oppure la risorsa riflessa `sponza::ActiveVariant` via BRP (dall'editor con `oxide editor game.brp method=world.mutate_resources …`). Una parte si carica la prima volta che serve e poi resta in memoria: tornare a una variante già vista è solo un cambio di visibilità. Lo stesso eseguibile trova gli asset con `--oxide-project`, `OXIDE_PROJECT` (anche fissato alla compilazione, per quando lo lancia l'editor) o `OxideSponza.oxpak` accanto a sé.
+`games/sponza` loads the three variants from the same project and switches them at runtime: keys 1/2/3, or the reflected resource `sponza::ActiveVariant` via BRP (from the editor with `oxide editor game.brp method=world.mutate_resources …`). A part is loaded the first time it is needed and then stays in memory: going back to a variant already seen is only a visibility change. The same executable finds the assets with `--oxide-project`, `OXIDE_PROJECT` (also fixed at build time, for when the editor launches it) or `OxideSponza.oxpak` next to itself.
 
-Misure (`sponza.exe --bench`, release, 1600×900, senza vsync; macchina condivisa con altre build, ripetute due volte):
+Measurements (`sponza.exe --bench`, release, 1600×900, no vsync; machine shared with other builds, repeated twice):
 
-| Variante | Caricamento la prima volta | FPS medi | p99 |
+| Variant | First load | Average FPS | p99 |
 |---|---|---|---|
-| 1 Sponza | 0,85–1,65 s | 210–240 (114–118 con 13 build in parallelo) | 4,9–6,2 ms |
-| 2 + tende (sopra la 1 già caricata) | 0,18–0,39 s | 214–223 | 5,5–5,9 ms |
-| 3 + candele (sopra la 1 già caricata) | 1,1–2,7 s | 74–77 | 17,6 ms |
-| di nuovo 1 (parti già in memoria) | 0,00 s | 198–202 | 5,9–6,2 ms |
+| 1 Sponza | 0.85–1.65 s | 210–240 (114–118 with 13 builds in parallel) | 4.9–6.2 ms |
+| 2 + curtains (on top of 1, already loaded) | 0.18–0.39 s | 214–223 | 5.5–5.9 ms |
+| 3 + candles (on top of 1, already loaded) | 1.1–2.7 s | 74–77 | 17.6 ms |
+| 1 again (parts already in memory) | 0.00 s | 198–202 | 5.9–6.2 ms |
 
-Distribuzione: `oxide package --project N:\OxideProjects\Sponza --game games/sponza --no-zip` produce `OxideSponza.exe` (63,7 MiB) e `OxideSponza.oxpak` (86 voci, 1,17 GiB, tutte e tre le varianti; 68 asset esclusi) in 5,5 min di build `dist`. Spostata in una cartella temporanea e lanciata senza argomenti, carica dall'archivio con gli stessi tempi: 0,8 s la variante 1, 0,2 s le tende, 1,0–1,3 s le candele; 200–208 FPS la variante 1. In una prima passata le varianti 1 e 2 erano fisse a 60 FPS: un limite esterno alla finestra, sparito ripetendo la misura.
+Distribution: `oxide package --project N:\OxideProjects\Sponza --game games/sponza --no-zip` produces `OxideSponza.exe` (63.7 MiB) and `OxideSponza.oxpak` (86 entries, 1.17 GiB, all three variants; 68 assets excluded) in 5.5 min of `dist` build. Moved to a temporary folder and launched without arguments, it loads from the archive with the same times: 0.8 s for variant 1, 0.2 s for the curtains, 1.0–1.3 s for the candles; 200–208 FPS for variant 1. In a first pass, variants 1 and 2 were stuck at 60 FPS: a limit external to the window, which disappeared when the measurement was repeated.
 
-Dopo essere passati dalle candele la variante 1 perde ~10–15% anche se le candele sono nascoste. Le luci nascoste non entrano nel clustering di Bevy, quindi resta da capire cosa costi: memoria residente o preparazione delle mesh nascoste. È da indagare.
+After visiting the candles, variant 1 loses ~10–15% even if the candles are hidden. Hidden lights do not enter Bevy's clustering, so what it costs remains to be understood: resident memory or preparation of the hidden meshes. This needs investigation.
 
-### Numeri misurati
+### Measured numbers
 
-Ryzen 9 5950X, RTX 4080, Vulkan, build release, finestra 1600×900, senza vsync.
+Ryzen 9 5950X, RTX 4080, Vulkan, release build, 1600×900 window, no vsync.
 
-| Misura | Valore |
+| Measure | Value |
 |---|---|
-| Prima scansione (154 file, 3,6 GB di hash BLAKE3) | 1,7 s |
-| Scansione successiva (niente cambiato) | 0,1 s |
-| Import completo: 80 texture 4K → KTX2 2048 BC7/BC5 con mip, 3 glTF, buffer | 9,4–9,8 s |
-| Import con cache valida | 0,1 s |
-| Texture processate (80) | 345 MiB su disco, contro 2,1 GiB di PNG sorgente |
-| Processati totali (con i `.bin`, di cui 618 MiB delle candele) | 1,19 GiB |
-| Caricamento Sponza dalla richiesta, processato | 1,3–1,5 s |
-| Caricamento Sponza dalla richiesta, PNG sorgente (`--raw`) | 9,9–10,2 s |
-| Avvio del renderer (Vulkan) prima delle richieste | ~2–3 s |
-| FPS Sponza (3,7 M triangoli, 405 primitive, sole con ombre a cascata, SMAA) | 120–125 |
-| FPS Sponza + tende | 111 |
-| FPS Sponza + tende + candele, senza luci glTF (≈25 M triangoli) | 98 |
-| FPS Sponza + tende + candele con le 10 000 luci | 5 (range 20 m) / 7–9 (range calcolato) |
+| First scan (154 files, 3.6 GB of BLAKE3 hash) | 1.7 s |
+| Next scan (nothing changed) | 0.1 s |
+| Full import: 80 4K textures → KTX2 2048 BC7/BC5 with mips, 3 glTFs, buffers | 9.4–9.8 s |
+| Import with a valid cache | 0.1 s |
+| Processed textures (80) | 345 MiB on disk, against 2.1 GiB of source PNGs |
+| Total processed files (with the `.bin` files, 618 MiB of which are the candles) | 1.19 GiB |
+| Sponza load from the request, processed | 1.3–1.5 s |
+| Sponza load from the request, source PNGs (`--raw`) | 9.9–10.2 s |
+| Renderer start (Vulkan) before the requests | ~2–3 s |
+| Sponza FPS (3.7 M triangles, 405 primitives, sun with cascaded shadows, SMAA) | 120–125 |
+| Sponza + curtains FPS | 111 |
+| Sponza + curtains + candles FPS, without glTF lights (≈25 M triangles) | 98 |
+| Sponza + curtains + candles FPS with the 10,000 lights | 5 (range 20 m) / 7–9 (computed range) |
 
-Gli FPS di Sponza processata e non processata sono uguali (~120): a questa risoluzione il collo di bottiglia non è la banda delle texture. La differenza dei processati sta nel caricamento (7× più veloce) e nella VRAM (texture BC7 a 2048 con mip ≈ 0,45 GB, contro ≈ 5 GB per gli stessi PNG 4K caricati da Bevy in RGBA8, per di più senza mip).
+The FPS of processed and unprocessed Sponza are the same (~120): at this resolution the bottleneck is not texture bandwidth. The difference of the processed assets is in loading (7× faster) and in VRAM (BC7 textures at 2048 with mips ≈ 0.45 GB, against ≈ 5 GB for the same 4K PNGs loaded by Bevy as RGBA8, and without mips on top).

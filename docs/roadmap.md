@@ -1,14 +1,14 @@
-# Da fare
+# To do
 
-Cose decise o segnalate, non ancora cominciate.
+Things decided or reported, not yet started.
 
 ## Rendering
 
-- Facet non disegna i materiali trasparenti (a grafo e `StandardMaterial` `BLEND`): restano mesh normali, per scelta (motivi e strada eventuale in `docs/facet.md`, «Trasparenze»). I Masked e quelli con World Position Offset passano sempre dal raster hardware (manca un raster software per grafo); per il LOD dei cluster spostati conta la mesh ferma.
+- Facet does not draw transparent materials (graph materials and `StandardMaterial` `BLEND`): they stay normal meshes, by choice (reasons and a possible path in `docs/facet.md`, "Transparency"). Masked materials and those with World Position Offset always go through the hardware raster (there is no software raster for graphs); for the LOD of displaced clusters, the undisplaced mesh counts.
 
-- Nuvole volumetriche: le ombre a terra valgono solo sulle camere deferred (le mesh forward e il bake delle probe non le prendono); nel GI di Patina sono una media, non una mappa. Per le mesh forward la strada è il `DirectionalLightTexture` di Bevy (un "cookie" sul sole, valido per tutti i materiali), ma richiede le feature `pbr_light_textures` e i clustered decal (ricompilazione di Bevy per tutti, binding array sulla GPU) e una scala sul transform del sole che va provata con le cascate delle ombre: rimandato al prossimo aggiornamento di Bevy. Le texture di Ultra Dynamic Sky (il volume delle formazioni, il profilo per quota) sono compresse con Oodle nei `.uasset`: per usarle vanno esportate da Unreal aprendo SurviveCanarias.
-- Tooltip sopra il viewport: ora coprono il gioco (`ui::tooltip` con `occlude`, e i pulsanti di gpui-component della barra del viewport hanno il tooltip su un contenitore), ma non è provato col mouse. I tooltip interni di altri componenti di gpui-component (fuori da quella barra) restano sotto.
+- Volumetric clouds: ground shadows apply only to deferred cameras (forward meshes and the probe bake do not receive them); in Patina's GI they are an average, not a map. For forward meshes the way forward is Bevy's `DirectionalLightTexture` (a "cookie" on the sun, valid for all materials), but it requires the `pbr_light_textures` feature and clustered decals (recompiling Bevy for everyone, binding arrays on the GPU) and a scale on the sun's transform that needs testing with the shadow cascades: postponed to the next Bevy update. The Ultra Dynamic Sky textures (the formation volume, the altitude profile) are compressed with Oodle in the `.uasset` files: to use them they must be exported from Unreal by opening SurviveCanarias.
+- Tooltips over the viewport: they now cover the game (`ui::tooltip` with `occlude`, and the gpui-component buttons of the viewport bar have the tooltip on a container), but this is not tested with the mouse. The internal tooltips of other gpui-component components (outside that bar) stay underneath.
 
-## Altro
+## Other
 
-- Il codice Rust del gioco si ricompila e riparte, ma non si aggiorna a caldo.
+- The game's Rust code recompiles and restarts, but it does not hot-update.

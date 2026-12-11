@@ -1,188 +1,188 @@
-# Console variables: piano
+# Console variables: plan
 
-Stato: piano concluso, fasi 1–6 fatte (2026-12-07); uso e API in
+Status: plan complete, phases 1–6 done (2026-12-07); usage and API in
 [console-variables.md](console-variables.md).
 
-## Cosa sono e cosa non sono
+## What they are and what they are not
 
-Una console variable (cvar) è un valore del **motore o della macchina** con un
-nome stabile (`r.patina.trace_distance_scale`), leggibile e modificabile da
-riga di comando, da file, dalla control API e da una console nell'editor.
+A console variable (cvar) is a value of the **engine or the machine** with a
+stable name (`r.patina.trace_distance_scale`), readable and editable from the
+command line, from files, from the control API and from a console in the editor.
 
-Non diventano cvar:
+These do not become cvars:
 
-- `RenderSettings` e gli altri componenti della scena: sono contenuto, decisi
-  dall'artista, salvati nel livello;
-- le preferenze dell'editor (tema, lingua, layout): restano in
+- `RenderSettings` and the other scene components: they are content, decided
+  by the artist, saved in the level;
+- editor preferences (theme, language, layout): they stay in
   `preferences.rs`;
-- le impostazioni di import degli asset.
+- asset import settings.
 
-Diventano cvar: budget e qualità di Facet e Patina, interruttori di debug,
-formati interni, risoluzione interna, backend audio, tutto ciò che oggi sta in
-variabili d'ambiente (`PATINA_MESHES`, `OXIDE_AUDIO`) o richiede di
-ricompilare.
+These become cvars: Facet and Patina budgets and quality, debug switches,
+internal formats, internal resolution, audio backend, everything that today lives in
+environment variables (`PATINA_MESHES`, `OXIDE_AUDIO`) or requires
+recompiling.
 
-## Architettura
+## Architecture
 
-### Dove vivono
+### Where they live
 
-Le cvar vivono nel **processo del gioco** (Bevy), dove stanno i sistemi che le
-leggono. L'editor non ne tiene una copia: le chiede al gioco via BRP, come fa
-già per i componenti.
+Cvars live in the **game process** (Bevy), where the systems that read them
+live. The editor keeps no copy: it asks the game for them via BRP, as it already
+does for components.
 
-Nuovo crate piccolo `crates/oxide_cvar` (dipende solo da `bevy_ecs`,
-`bevy_reflect`, `bevy_app`), così `oxide_render`, `oxide_audio`,
-`oxide_physics` possono registrare le proprie senza dipendere da
+A new small crate `crates/oxide_cvar` (depends only on `bevy_ecs`,
+`bevy_reflect`, `bevy_app`), so `oxide_render`, `oxide_audio`,
+`oxide_physics` can register their own without depending on
 `oxide_runtime`.
 
-### Dichiarazione: risorse riflesse
+### Declaration: reflected resources
 
-Niente macro nuove né variabili globali: una cvar è un **campo di una
-`Resource` riflessa**, registrata con un prefisso.
+No new macros and no global variables: a cvar is a **field of a reflected
+`Resource`**, registered with a prefix.
 
 ```rust
-// oxide_render/src/patina/settings.rs (esiste già con Reflect)
+// oxide_render/src/patina/settings.rs (already exists with Reflect)
 app.register_cvars::<PatinaSettings>("r.patina");
 // → r.patina.trace_distance_scale, r.patina.radiance_cache, …
 ```
 
-- Il nome è `prefisso.campo` in snake_case; le struct annidate aggiungono un
-  livello (`r.patina.quality.probes`).
-- La descrizione è un attributo esplicito, in inglese come la UI:
-  `#[reflect(@CvarHelp("…"))]`. Niente commenti `///`: la feature
-  `reflect_documentation` ricompilerebbe tutto Bevy in ogni build-dir (deciso
-  il 2026-12-07; si può ripensare al prossimo aggiornamento di Bevy).
-- Le opzioni per campo sono attributi personalizzati di reflect:
-  - `#[reflect(@CvarRange(0.0..=4.0))]` limiti, con clamp e avviso;
-  - `#[reflect(@CvarFlags::DEV)]` solo sviluppo: rifiutata nel gioco
-    pacchettizzato (configurazione `shipping`);
-  - `#[reflect(@CvarFlags::READ_ONLY)]` solo lettura (statistiche, capacità
-    della GPU);
-  - `#[reflect(@CvarFlags::RESTART)]` letta solo all'avvio: si può impostare,
-    ma vale al prossimo avvio (e l'editor lo dice);
-  - `#[reflect(@CvarFlags::GAMEPLAY)]` tocca la simulazione: dopo l'avvio un
-    cambio vale dall'inizio del prossimo tick fisso;
-  - `#[reflect(@CvarSkip)]` esclude un campo.
-- I valori si scrivono attraverso `ReflectResource`: cambia la risorsa, scatta
-  il change detection, `ExtractResource` la porta nel render world. I sistemi
-  esistenti non cambiano.
+- The name is `prefix.field` in snake_case; nested structs add a
+  level (`r.patina.quality.probes`).
+- The description is an explicit attribute, in English like the UI:
+  `#[reflect(@CvarHelp("…"))]`. No `///` comments: the
+  `reflect_documentation` feature would recompile all of Bevy in every build dir (decided
+  on 2026-12-07; it can be reconsidered at the next Bevy update).
+- Per-field options are custom reflect attributes:
+  - `#[reflect(@CvarRange(0.0..=4.0))]` limits, with clamp and warning;
+  - `#[reflect(@CvarFlags::DEV)]` development only: rejected in the packaged
+    game (`shipping` configuration);
+  - `#[reflect(@CvarFlags::READ_ONLY)]` read-only (statistics, GPU
+    capabilities);
+  - `#[reflect(@CvarFlags::RESTART)]` read only at startup: it can be set,
+    but applies at the next start (and the editor says so);
+  - `#[reflect(@CvarFlags::GAMEPLAY)]` touches the simulation: after startup a
+    change applies from the start of the next fixed tick;
+  - `#[reflect(@CvarSkip)]` excludes a field.
+- Values are written through `ReflectResource`: the resource changes, change
+  detection fires, `ExtractResource` carries it to the render world. Existing
+  systems do not change.
 
-### Valori e priorità (chi vince)
+### Values and priority (who wins)
 
-Ogni cvar ricorda **da dove viene** il suo valore, come il "set by" di Unreal.
-Una sorgente non può scavalcare una di priorità più alta.
+Each cvar remembers **where** its value comes from, like Unreal's "set by".
+A source cannot override one of higher priority.
 
-| Priorità | Sorgente | Dove |
+| Priority | Source | Where |
 |---|---|---|
-| 1 (bassa) | default | `Default` della risorsa |
-| 2 | progetto | sezione `[cvars]` del file di progetto (`.oxideprj`) |
-| 3 | scalabilità | preset dei gruppi di qualità (fase 5) |
-| 4 | utente | `Saved/cvars.toml`, locale alla macchina, escluso da git (`.gitignore` di `oxide new`) |
-| 5 | riga di comando | `--set r.patina.radiance_cache=0` (anche ripetuto) |
-| 6 (alta) | runtime | console, control API, BRP |
+| 1 (low) | default | the resource's `Default` |
+| 2 | project | `[cvars]` section of the project file (`.oxideprj`) |
+| 3 | scalability | quality group presets (phase 5) |
+| 4 | user | `Saved/cvars.toml`, local to the machine, excluded from git (`.gitignore` of `oxide new`) |
+| 5 | command line | `--set r.patina.radiance_cache=0` (also repeated) |
+| 6 (high) | runtime | console, control API, BRP |
 
-`cvar.reset` riporta una variabile al valore della sorgente sotto quella
-runtime.
+`cvar.reset` returns a variable to the value of the source below the runtime
+one.
 
-### Conversione dei valori
+### Value conversion
 
-Da testo a valore via reflect, con gli stessi tipi di oggi: `bool`
-(`0/1/true/false/on/off`), interi, float, enum per nome della variante (senza
-distinzione di maiuscole), `String`. Un valore non valido non cambia nulla e
-restituisce un errore che elenca i valori ammessi.
+From text to value via reflect, with the same types as today: `bool`
+(`0/1/true/false/on/off`), integers, floats, enums by variant name (case-insensitive),
+`String`. An invalid value changes nothing and
+returns an error that lists the allowed values.
 
-## Interfacce
+## Interfaces
 
-1. **BRP nel gioco**: `oxide/cvar.list` (con filtro per prefisso, valore,
-   default, sorgente, descrizione, flag), `oxide/cvar.get`, `oxide/cvar.set`,
+1. **BRP in the game**: `oxide/cvar.list` (with prefix filter, value,
+   default, source, description, flags), `oxide/cvar.get`, `oxide/cvar.set`,
    `oxide/cvar.reset`.
-2. **Control API dell'editor**: `cvar.list`, `cvar.get`, `cvar.set`,
-   `cvar.reset`, che inoltrano al gioco. Dalla CLI funziona subito con la
-   forma esistente:
+2. **Editor control API**: `cvar.list`, `cvar.get`, `cvar.set`,
+   `cvar.reset`, which forward to the game. From the CLI it works right away with the existing
+   form:
    `oxide editor cvar.set name=r.patina.radiance_cache value=0`.
-   Si alza `CONTROL_VERSION` e si aggiorna `editor.help`.
-3. **Avvio del gioco**: `LaunchArgs` impara `--set nome=valore`. Le variabili
-   impostate a runtime dall'editor sopravvivono a `game.restart` e al hot
-   restart: l'editor le ripassa all'avvio come riga di comando.
-4. **Console nell'editor** (UI in inglese con i18n): riga di comando in fondo
-   al drawer dell'Output Log, autocompletamento sui nomi, descrizione e
-   valore corrente nel suggerimento, cronologia, `?` dopo un nome per l'aiuto.
-   Un pannello "Console Variables" con ricerca, valori modificati evidenziati e
-   reset, per chi non vuole scrivere.
+   `CONTROL_VERSION` goes up and `editor.help` is updated.
+3. **Game startup**: `LaunchArgs` learns `--set name=value`. Variables
+   set at runtime by the editor survive `game.restart` and hot
+   restart: the editor passes them again at startup as a command line.
+4. **Console in the editor** (English UI with i18n): command line at the bottom
+   of the Output Log drawer, autocompletion on names, description and
+   current value in the suggestion, history, `?` after a name for help.
+   A "Console Variables" panel with search, modified values highlighted and
+   reset, for those who do not want to type.
 
-## Cosa si migra
+## What gets migrated
 
-- `PatinaSettings` e `PatinaQuality` → `r.patina.*` (i commenti citano già i
-  nomi Unreal corrispondenti, `gi.TraceDistanceScale` ecc.: restano nella
-  descrizione).
-- Budget e streaming di Facet → `r.facet.*`.
-- `PATINA_MESHES` → `r.patina.debug_meshes` (flag `DEV`).
-- `OXIDE_AUDIO` → `audio.backend` (flag `RESTART`).
-- Risoluzione interna di `view_resolution` → `r.screen_percentage`.
-- Le variabili d'ambiente restano lette per un po' come sorgente "riga di
-  comando", con un avviso nel log.
+- `PatinaSettings` and `PatinaQuality` → `r.patina.*` (the comments already cite the
+  matching Unreal names, `gi.TraceDistanceScale` etc.: they stay in the
+  description).
+- Facet budgets and streaming → `r.facet.*`.
+- `PATINA_MESHES` → `r.patina.debug_meshes` (`DEV` flag).
+- `OXIDE_AUDIO` → `audio.backend` (`RESTART` flag).
+- Internal resolution of `view_resolution` → `r.screen_percentage`.
+- Environment variables are still read for a while as a "command
+  line" source, with a warning in the log.
 
-## Fasi
+## Phases
 
-Ogni fase si chiude con build e test verdi; i sistemi Bevy nuovi hanno il loro
-test di `initialize`.
+Each phase ends with a green build and tests; new Bevy systems have their
+`initialize` test.
 
-1. **Nucleo** (`oxide_cvar`): registro, `register_cvars`, attributi,
-   conversione dei valori, sorgenti e priorità. Test unitari su nomi,
-   conversioni, clamp, priorità, reset.
-2. **Interfacce**: metodi BRP, metodi della control API, `--set` in
-   `LaunchArgs`, `[cvars]` nel file di progetto, `Saved/cvars.toml`. Prova dal vivo
-   con la CLI su un editor con porta propria.
-3. **Migrazione**: Patina, Facet, audio, risoluzione interna, variabili
-   d'ambiente. Documentazione in `docs/console-variables.md` con la lista
-   generata da `cvar.list`.
-4. **Console nell'editor**: riga nell'Output Log e pannello Console Variables.
-   Prova con splash e Project Browser.
-5. **Scalabilità**: gruppi `sg.shadows`, `sg.effects`, `sg.volumetrics`,
-   `sg.gi` e `sg.overall` con livelli Low/Medium/High/Epic che impostano le
-   `r.*` con priorità "scalabilità"; Epic sono i default. Fuori da `sg.gi`:
+1. **Core** (`oxide_cvar`): registry, `register_cvars`, attributes,
+   value conversion, sources and priorities. Unit tests on names,
+   conversions, clamp, priorities, reset.
+2. **Interfaces**: BRP methods, control API methods, `--set` in
+   `LaunchArgs`, `[cvars]` in the project file, `Saved/cvars.toml`. Live test
+   with the CLI on an editor with its own port.
+3. **Migration**: Patina, Facet, audio, internal resolution, environment
+   variables. Documentation in `docs/console-variables.md` with the list
+   generated by `cvar.list`.
+4. **Console in the editor**: line in the Output Log and Console Variables panel.
+   Test with splash and Project Browser.
+5. **Scalability**: groups `sg.shadows`, `sg.effects`, `sg.volumetrics`,
+   `sg.gi` and `sg.overall` with Low/Medium/High/Epic levels that set the
+   `r.*` with "scalability" priority; Epic is the defaults. Outside `sg.gi`:
    `r.patina.radiance_cache`, `lighting_data_format`,
-   `cached_lighting_pre_exposure_ev`, `hardware_ray_tracing` (non sono livelli
-   di qualità). Nel pannello, gruppo Scalability in cima.
-6. **Comandi**: registro separato in `oxide_cvar` (`add_console_command`,
-   `register_command`, `run_console_line`), stessa riga di console con
-   completamento misto e `help`; nel gioco `stat fps|unit|gpu|none`,
+   `cached_lighting_pre_exposure_ev`, `hardware_ray_tracing` (they are not quality
+   levels). In the panel, Scalability group at the top.
+6. **Commands**: separate registry in `oxide_cvar` (`add_console_command`,
+   `register_command`, `run_console_line`), same console line with
+   mixed completion and `help`; in the game `stat fps|unit|gpu|none`,
    `screenshot`, `cvars`, `quit`; BRP `oxide.command.run`/`list`, control API
-   `console.run`. `recompile_shaders` resta da fare quando servirà.
+   `console.run`. `recompile_shaders` is still to be done when it is needed.
 
-## Nomi
+## Names
 
-Prefissi alla Unreal, tutto minuscolo con i punti e i campi in snake_case:
-`r.` rendering, `p.` fisica, `a.` audio, `ui.` interfaccia, `tarsia.`
-linguaggio, `sg.` gruppi di qualità.
+Unreal-style prefixes, all lowercase with dots and fields in snake_case:
+`r.` rendering, `p.` physics, `a.` audio, `ui.` interface, `tarsia.`
+language, `sg.` quality groups.
 
 ## Tarsia
 
-- I `system` di Tarsia (World Settings) sono contenuto della scena, come
-  `RenderSettings`: non diventano console variables.
-- Il registro lavora con `CvarAccess` (leggi/scrivi per nome da testo), non
-  solo con la reflection di Rust: il `TarsiaRegistry`, i cui tipi non hanno
-  `TypeId`, potrà fornire la sua implementazione (per esempio con
-  `@cvar("game.waves.rest_time")` nei `.ox`).
-- Le variabili che toccano il gameplay hanno `GAMEPLAY`: valgono dall'inizio
-  del prossimo tick fisso e vanno registrate nel ring-buffer del Time-Travel.
-- Capability: gli script del gioco base leggono le console variables con una
-  `#[tarsia_fn]`; le mod al massimo una lista consentita (`sg.*`). Le `DEV`
-  restano escluse dagli script.
-- Candidate: `tarsia.instruction_budget`, `tarsia.time_travel`,
-  `tarsia.time_travel_ticks`. Decide chi sviluppa Tarsia.
+- Tarsia `system`s (World Settings) are scene content, like
+  `RenderSettings`: they do not become console variables.
+- The registry works with `CvarAccess` (read/write by name from text), not
+  only with Rust reflection: the `TarsiaRegistry`, whose types have no
+  `TypeId`, will be able to provide its own implementation (for example with
+  `@cvar("game.waves.rest_time")` in `.ox` files).
+- Variables that touch gameplay have `GAMEPLAY`: they apply from the start
+  of the next fixed tick and must be recorded in the Time-Travel ring buffer.
+- Capability: scripts of the base game read console variables with a
+  `#[tarsia_fn]`; mods get at most an allowed list (`sg.*`). `DEV` variables
+  stay excluded from scripts.
+- Candidates: `tarsia.instruction_budget`, `tarsia.time_travel`,
+  `tarsia.time_travel_ticks`. Whoever develops Tarsia decides.
 
-## Prima delle `r.*` vere
+## Before the real `r.*`
 
-Va deciso con la sessione che coordina il rendering se le `RenderSettings`
-(componente per scena o camera) diventano console variables o restano
-componenti con le console variables come override globale. Proposta: console
-variables per qualità e scalabilità (passi, risoluzioni, debug), `RenderSettings`
-per l'aspetto della scena.
+It must be decided with the session that coordinates rendering whether the `RenderSettings`
+(per-scene or per-camera component) become console variables or stay
+components with console variables as a global override. Proposal: console
+variables for quality and scalability (steps, resolutions, debug), `RenderSettings`
+for the look of the scene.
 
-## Decisioni (prima domande aperte)
+## Decisions (formerly open questions)
 
-- **Variabili `DEV` nel gioco pacchettizzato**: rifiutate nelle build
-  Shipping, permesse nelle Development. Nessuna opzione di avvio.
-- **Comandi** (`stat fps`, `recompile_shaders`, `screenshot`): stessa console,
-  registro separato; fatto nella fase 6.
+- **`DEV` variables in the packaged game**: rejected in Shipping
+  builds, allowed in Development. No startup option.
+- **Commands** (`stat fps`, `recompile_shaders`, `screenshot`): same console,
+  separate registry; done in phase 6.

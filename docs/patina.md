@@ -1,785 +1,784 @@
 # Patina
 
-Patina è l'illuminazione globale dinamica di Oxide. Il piano è in
-[patina-plan.md](patina-plan.md), la specifica in `C:\Users\paolo\realtime-gi-spec`.
-Questa nota registra lo stato di ogni fase: cosa c'è, come è stato verificato,
-le scelte fatte e le differenze dalla specifica.
+Patina is Oxide's dynamic global illumination. The plan is in
+[patina-plan.md](patina-plan.md), the specification in `C:\Users\paolo\realtime-gi-spec`.
+This note records the status of each phase: what exists, how it was verified,
+the choices made and the differences from the specification.
 
-## Stato finale
+## Final status
 
-Tutte le fasi del piano sono fatte, alcune semplificate. Le differenze dalla
-specifica sono nella sezione di ogni fase.
+All the phases of the plan are done, some simplified. The differences from the
+specification are in each phase's section.
 
-| Fase | Stato |
+| Phase | Status |
 |---|---|
-| F0 Fondamenta | fatta |
-| F1 Distance field | fatta |
-| F2 Scena proxy e surface cache | fatta (Sponza coperta al 98,8%) |
-| F3 Luce della surface cache | fatta, semplificata |
-| F4 Final gather e composite | fatta, semplificata |
-| F5 Radiance cache | fatta |
-| F6 Riflessioni | parziale |
-| F7 Ray tracing hardware | fatta |
-| F8 Scalabilità, irradiance field, volume per la nebbia | fatta, semplificata |
+| F0 Foundations | done |
+| F1 Distance field | done |
+| F2 Proxy scene and surface cache | done (Sponza 98.8% covered) |
+| F3 Surface cache lighting | done, simplified |
+| F4 Final gather and composite | done, simplified |
+| F5 Radiance cache | done |
+| F6 Reflections | partial |
+| F7 Hardware ray tracing | done |
+| F8 Scalability, irradiance field, fog volume | done, simplified |
 
-Flag per le prove, validi per ogni gioco con Patina:
-- `--oxide-view <id>` e `--oxide-screenshot <png>`;
+Flags for testing, valid for every game with Patina:
+- `--oxide-view <id>` and `--oxide-screenshot <png>`;
 - `--oxide-timing`;
 - `--oxide-patina-quality low|medium|high|epic`;
 - `--oxide-patina-hardware-rt`;
 - `--oxide-patina-no-radiance-cache`.
 
-### Cosa manca
+### What is missing
 
-- **World cache** (cap. 06 §3): spenta di default nella specifica, non
-  implementata. Il visualizer `world_cache` non è registrato.
-- **Ombre della surface cache con le ray query**: le passate di lighting della
-  cache tracciano ancora contro le distance field, anche in modalità hardware.
-- **Hit lighting**: nessuna valutazione di materiali e luci agli hit; la luce
-  viene sempre dalla surface cache. wgpu non ha pipeline di ray generation; il
-  ripiego sarebbe la valutazione bindless dei materiali di Solari in compute.
-- **Traslucidi di Bevy che leggono il volume**: il volume di F8 illumina solo
-  la nebbia volumetrica. I materiali traslucidi restano con la luce ambiente di
-  Bevy finché non si tocca il loro shader.
-- Dalle singole fasi:
-  - screen trace sul depth buffer, importance sampling, SH L2 e AO a corto
-    raggio (F4);
-  - riflessioni che leggono la radiance cache e denoiser completo (F6);
-  - probe adattivi e supersampling della cache (F5);
-  - rilocazione e test di occlusione dei probe dell'irradiance field (F8).
-- Provato senza ray query (simulato sulla RTX 4080, vedi F7).
+- **World cache** (ch. 06 §3): off by default in the specification, not
+  implemented. The `world_cache` visualizer is not registered.
+- **Surface cache shadows with ray queries**: the cache's lighting passes
+  still trace against the distance fields, even in hardware mode.
+- **Hit lighting**: no evaluation of materials and lights at hits; the light
+  always comes from the surface cache. wgpu has no ray generation pipeline; the
+  fallback would be Solari's bindless material evaluation in compute.
+- **Bevy translucents that read the volume**: the F8 volume lights only
+  the volumetric fog. Translucent materials keep Bevy's ambient light
+  until their shader is touched.
+- From the individual phases:
+  - screen trace on the depth buffer, importance sampling, SH L2 and short-range
+    AO (F4);
+  - reflections that read the radiance cache and a full denoiser (F6);
+  - adaptive probes and cache supersampling (F5);
+  - relocation and occlusion test of the irradiance field probes (F8).
+- Tested without ray queries (simulated on the RTX 4080, see F7).
 
-### Ombre quasi nere su Sponza (corretto)
+### Nearly black shadows on Sponza (fixed)
 
-Le zone in ombra ricevevano un terzo della luce giusta, misurata col path
-tracer di Solari. Le cause, dalla più grave:
+Areas in shadow received a third of the right light, measured with Solari's path
+tracer. The causes, from the most serious:
 
-| Causa | Correzione |
+| Cause | Fix |
 |---|---|
-| I decal trasparenti coprono quasi tutte le pareti; non scrivono il G-buffer, quindi la loro card è vuota e i raggi tornavano neri | I materiali traslucidi non entrano in distance field, card e copie RT |
-| Gli hit del global SDF guardavano 24 oggetti per cella: il 55% tornava nero | Tutta la cella (128), con uno scarto a sfera e l'uscita al primo campione pieno |
-| Il limite alle lucciole era fisso nelle unità della cache e tagliava del 90% il rimbalzo di una parete al sole | 40 volte il bianco della camera, mai meno di una superficie bianca in pieno sole |
-| Una card per lato non basta a una mesh larga 30 m | Le mesh oltre 6 m si dividono in pezzi da 4 m, con card e distance field propri |
-| Dietro un foglio aperto il distance field aveva un guscio fantasma di 4 voxel | Negativo solo se il punto è davvero racchiuso; il foglio è una lastra di un voxel |
-| Due pareti a meno di un voxel si coprono a vicenda | Se l'oggetto colpito non ha il campione si cercano i vicini |
-| I raggi degli screen probe non erano equi-area | Mappa equi-area |
+| Transparent decals cover almost all the walls; they do not write the G-buffer, so their card is empty and rays came back black | Translucent materials do not enter distance fields, cards and RT copies |
+| Global SDF hits looked at 24 objects per cell: 55% came back black | The whole cell (128), with a sphere reject and exit at the first full sample |
+| The firefly limit was fixed in cache units and cut 90% of the bounce of a wall in the sun | 40 times the camera's white, never less than a white surface in full sun |
+| One card per side is not enough for a mesh 30 m wide | Meshes over 6 m are split into 4 m pieces, with their own cards and distance field |
+| Behind an open sheet the distance field had a ghost shell of 4 voxels | Negative only if the point is really enclosed; the sheet is a one-voxel slab |
+| Two walls less than a voxel apart cover each other | If the hit object has no sample, the neighbors are searched |
+| The screen probe rays were not equal-area | Equal-area map |
 
-| Sponza, 1600×900, release | Prima | Dopo |
+| Sponza, 1600×900, release | Before | After |
 |---|---|---|
-| Copertura della surface cache, variante 1 / 2 / 3 | 11,5 / 30,6 / 11,5% | 98,8 / 98,7 / 98,8% |
-| Ombre, media lineare (riferimento 0,0183) | 0,0089 (*) | 0,0193 |
-| Irradianza indiretta, luminanza media della vista | 34,6 | 73,2 |
-| GPU di Patina, variante 1 / 2 / 3 (Development: 1,8 / 1,8 / 1,8) | 1,3 ms (**) | 1,9 / 1,7 / 1,8 ms |
-| Frame con Patina, variante 1 | 14–16 ms | 6,9 ms (limite dei 144 Hz) |
+| Surface cache coverage, variant 1 / 2 / 3 | 11.5 / 30.6 / 11.5% | 98.8 / 98.7 / 98.8% |
+| Shadows, linear mean (reference 0.0183) | 0.0089 (*) | 0.0193 |
+| Indirect irradiance, mean luminance of the view | 34.6 | 73.2 |
+| Patina GPU, variant 1 / 2 / 3 (Development: 1.8 / 1.8 / 1.8) | 1.3 ms (**) | 1.9 / 1.7 / 1.8 ms |
+| Frame with Patina, variant 1 | 14–16 ms | 6.9 ms (144 Hz limit) |
 
-(*) Con i traslucidi già esclusi: all'inizio era più basso ancora.
-(**) Solo gather, radiance cache e riflessioni: le altre passate non avevano un
-timer. Le mediane di due giri differiscono di 0,1 ms al massimo. Low 0,8 ms,
-Medium 1,5 ms, Epic 1,75 ms, con ray tracing hardware 1,5 ms.
+(*) With translucents already excluded: at the start it was even lower.
+(**) Only gather, radiance cache and reflections: the other passes had no
+timer. The medians of two runs differ by 0.1 ms at most. Low 0.8 ms,
+Medium 1.5 ms, Epic 1.75 ms, with hardware ray tracing 1.5 ms.
 
-Zone ancora sotto il riferimento: la volta e la parete di sinistra (0,5–0,6).
+Areas still under the reference: the vault and the left wall (0.5–0.6).
 
-Immagini in [`patina/`](patina/): [prima](patina/sponza_lit_prima.jpg),
-[dopo](patina/sponza_lit_dopo.jpg),
-[path tracer](patina/sponza_riferimento_path_tracer.jpg) e
-[Patina con le stesse luci](patina/sponza_patina_senza_cielo.jpg), overview
-[prima](patina/sponza_overview_prima.jpg) e [dopo](patina/sponza_overview_dopo.jpg).
+Images in [`patina/`](patina/): [before](patina/sponza_lit_prima.jpg),
+[after](patina/sponza_lit_dopo.jpg),
+[path tracer](patina/sponza_riferimento_path_tracer.jpg) and
+[Patina with the same lights](patina/sponza_patina_senza_cielo.jpg), overview
+[before](patina/sponza_overview_prima.jpg) and [after](patina/sponza_overview_dopo.jpg).
 
-**Confronto col path tracer** (serve una GPU con ray query):
-`--oxide-pathtrace-reference --oxide-no-ambient` contro `--oxide-no-ambient`, a
-camera ferma e con `--oxide-screenshot-delay 100`. Il path tracer non conosce la
-luce ambiente e le luci puntiformi.
+**Comparison with the path tracer** (needs a GPU with ray queries):
+`--oxide-pathtrace-reference --oxide-no-ambient` against `--oxide-no-ambient`, with
+the camera still and with `--oxide-screenshot-delay 100`. The path tracer does not know
+ambient light and point lights.
 
-Strade provate e lasciate, perché i numeri non si muovevano: più card per mesh
-con una griglia di card (copertura dall'11,5 al 7,9%), più frame di attesa
-prima della cattura, normali girate per mesh con i triangoli rovesciati.
+Routes tried and left, because the numbers did not move: more cards per mesh
+with a card grid (coverage from 11.5 to 7.9%), more waiting frames
+before the capture, normals flipped per mesh with inverted triangles.
 
-**Costo CPU.** Il cull grid si costruisce in parallelo per slice (da 4,5 a 1 ms);
-una ricattura non rifà la tabella delle card. Le ricatture periodiche costano
-una vista intera: subito per le card del primo giro e per quelle col materiale
-modificato, le altre una ogni 8 frame. Nei primi secondi dopo il caricamento,
-mentre si catturano le card, il frame resta più lungo.
+**CPU cost.** The cull grid is built in parallel per slice (from 4.5 to 1 ms);
+a recapture does not rebuild the card table. Periodic recaptures cost
+a whole view: immediately for the cards of the first round and for those with a
+modified material, the others one every 8 frames. In the first seconds after loading,
+while the cards are being captured, the frame stays longer.
 
-**Buio all'apertura.** La luce indiretta manca finché le card non sono catturate,
-e su Sponza ci volevano 22–28 s. Ora le camere di cattura sono 16 invece di 4
-quando la coda è lunga, e si parte dalle card grandi e vicine: 10–12 s in tutto,
-e il grosso della luce subito.
+**Dark at opening.** Indirect light is missing until the cards are captured,
+and on Sponza it took 22–28 s. Now there are 16 capture cameras instead of 4
+when the queue is long, and it starts from the large and near cards: 10–12 s in all,
+and most of the light at once.
 
-| Luminanza media della vista Lit (a regime 41,2) | Prima | Dopo |
+| Mean luminance of the Lit view (at steady state 41.2) | Before | After |
 |---|---|---|
-| 4 s dopo l'avvio | 11,5 | 29–31 |
-| 8 s dopo l'avvio | 21,6 | 40 |
+| 4 s after start | 11.5 | 29–31 |
+| 8 s after start | 21.6 | 40 |
 
-A regime restano 144 FPS (variante 1) e 114 FPS (candele). Provato e lasciato:
-togliere a Bevy le cascate d'ombra delle camere di cattura, i tempi non cambiano.
+At steady state it stays at 144 FPS (variant 1) and 114 FPS (candles). Tried and left:
+removing Bevy's shadow cascades from the capture cameras, the times do not change.
 
-**Progetto da template: ombre quasi nere con il cielo fisico.** Non era Patina:
-succedeva anche con la GI spenta. Bevy prende le tabelle del cielo per la luce
-ambientale dalla prima camera che ha l'atmosfera; mentre si modifica, quella del
-gioco è spenta, le sue tabelle non si calcolano mai e l'ambiente restava nero per
-tutte. Ora l'atmosfera va solo sulle camere accese
+**Project from the template: nearly black shadows with the physical sky.** It was not Patina:
+it also happened with GI off. Bevy takes the sky tables for ambient
+light from the first camera that has the atmosphere; while editing, the game's is
+off, its tables are never computed and the environment stayed black for
+all. Now the atmosphere goes only on the cameras that are on
 ([`settings.rs`](../crates/oxide_render/src/settings.rs)).
 
-| Colore di un'ombra a terra (sRGB), cielo Atmosphere | Prima | Dopo |
+| Color of a ground shadow (sRGB), Atmosphere sky | Before | After |
 |---|---|---|
-| GI spenta | 34 / 30 / 25 | 60 / 67 / 77 |
+| GI off | 34 / 30 / 25 | 60 / 67 / 77 |
 | Patina | 48 / 40 / 34 | 65 / 70 / 79 |
 
-Il valore resta lo stesso dopo cambi di cielo, GI e bloom, Play, Eject e Stop.
-[Immagine](patina/template_dopo.jpg). Limite: la luce del cielo fisico la aggiunge
-Bevy senza occlusione, quindi Patina non la traccia e gli interni possono
-sembrare piatti e azzurri.
+The value stays the same after changes of sky, GI and bloom, Play, Eject and Stop.
+[Image](patina/template_dopo.jpg). Limit: the physical sky light is added by
+Bevy without occlusion, so Patina does not trace it and interiors can
+look flat and blue.
 
-## Uso
+## Usage
 
 ```rust
 commands.spawn((Camera3d::default(), oxide_runtime::renderer::patina::Patina::default()));
 ```
 
-- Il componente `Patina` richiede `Hdr`, `DepthPrepass`, `DeferredPrepass` e
-  `MotionVectorPrepass`. Con `oxide_render` tutti i materiali opachi sono
-  deferred e ogni camera 3D riceve il prepass deferred e `Msaa::Off`.
-  `--oxide-forward` torna al forward, per confronto.
-- La camera dell'editor riceve lo stesso `Patina` della camera del gioco.
-- Impostazioni globali: la risorsa riflessa `PatinaSettings`. Per camera: i
-  campi di `Patina`. Si cambiano dall'editor o via BRP.
+- The `Patina` component requires `Hdr`, `DepthPrepass`, `DeferredPrepass` and
+  `MotionVectorPrepass`. With `oxide_render` all opaque materials are
+  deferred and every 3D camera receives the deferred prepass and `Msaa::Off`.
+  `--oxide-forward` goes back to forward, for comparison.
+- The editor camera receives the same `Patina` as the game camera.
+- Global settings: the reflected resource `PatinaSettings`. Per camera: the
+  fields of `Patina`. They are changed from the editor or via BRP.
 
-## Visualizer
+## Visualizers
 
-Menu "Visualize" nel toolbar del viewport, oppure:
+"Visualize" menu in the viewport toolbar, or:
 
 ```powershell
-oxide editor viewport.view_modes --port <porta>
+oxide editor viewport.view_modes --port <port>
 ```
 
 ```powershell
-oxide editor viewport.view_mode mode=patina.global_sdf --port <porta>
+oxide editor viewport.view_mode mode=patina.global_sdf --port <port>
 ```
 
-Senza editor: `--oxide-view <id>`, e `--oxide-screenshot <file.png>`
-(`--oxide-screenshot-delay <s>`, `--oxide-exit-after-screenshot`) per gli
-screenshot automatici.
+Without the editor: `--oxide-view <id>`, and `--oxide-screenshot <file.png>`
+(`--oxide-screenshot-delay <s>`, `--oxide-exit-after-screenshot`) for automatic
+screenshots.
 
-| Id | Fase | Mostra |
+| Id | Phase | Shows |
 |---|---|---|
-| `patina.overview` | F0–F4 | Griglia 3×2: immagine finale, indiretta diffusa, screen probe, global SDF, card, scena di Patina |
-| `patina.gbuffer.*` | F0 | Un canale del G-buffer: `base_color`, `normal`, `roughness`, `metallic`, `emissive`, `depth` |
-| `patina.mesh_sdf` | F1 | Raggi della camera contro i soli distance field delle mesh, colore per oggetto |
-| `patina.global_sdf` | F1 | Raggi della camera contro le clipmap del global SDF, colore per clipmap |
-| `patina.sdf_cull_grid` | F1 | Oggetti per froxel del cull grid alla profondità visibile (heatmap 0–32) |
-| `patina.card_placement` | F2 | Le card che contengono il punto visibile, colore per direzione, bordi in bianco |
-| `patina.surface_cache.albedo` / `.normal` / `.emissive` / `.depth` | F2 | La scena proxy (raggi contro le mesh SDF) ombreggiata da un canale della surface cache |
-| `patina.surface_cache.coverage` | F2 | Giallo: oggetto senza card; rosa: card presenti ma nessun campione valido (R09-33) |
-| `patina.surface_cache.resolution` | F2 | Texel della card dominante, da 8 (blu) a 128 (rosso) |
-| `patina.surface_cache.direct` / `.indirect` / `.final` | F3 | Luce diretta, radiosity e luce finale della cache sulla scena proxy |
-| `patina.indirect_diffuse` | F4 | Irradianza indiretta del final gather, prima dell'albedo |
-| `patina.screen_probes` | F4 | Posizioni dei probe: verdi i validi, rossi i non validi |
-| `patina.screen_probe_radiance` | F4 | La radianza tracciata 8×8 di ogni probe, come atlas |
-| `patina.radiance_cache` | F5 | Probe della radiance cache come sfere con la loro radianza filtrata; scena colorata per clipmap |
-| `patina.radiance_cache.atlas` | F5 | L'atlas finale dei probe con il bordo; rosso scuro: allocati ma mai tracciati |
-| `patina.translucency_volume` | F8 | La radianza media del froxel alla profondità visibile, con la griglia dei froxel |
-| `patina.rt_compare` | F7 | Indiretta diffusa: metà sinistra tracciata con le distance field, metà destra con le ray query hardware |
-| `patina.reflections` | F6 | Riflessioni tracciate, prima della BRDF speculare |
-| `patina.reflection_rays` | F6 | Verde: pixel con raggi di riflessione; blu: speculare ruvida dal gather |
-| `patina.compare` | F4 | Split screen: a sinistra senza la luce indiretta di Patina, a destra con |
-| `patina.scene` | F3 | La scena come la vedono i raggi della GI: luce finale della cache sulle mesh SDF |
-| `patina.surface_cache.atlas` | F2 | L'atlas fisico: a sinistra l'albedo, a destra la profondità salvata, griglia delle pagine |
+| `patina.overview` | F0–F4 | 3×2 grid: final image, diffuse indirect, screen probes, global SDF, cards, Patina scene |
+| `patina.gbuffer.*` | F0 | One G-buffer channel: `base_color`, `normal`, `roughness`, `metallic`, `emissive`, `depth` |
+| `patina.mesh_sdf` | F1 | Camera rays against the meshes' distance fields only, color per object |
+| `patina.global_sdf` | F1 | Camera rays against the global SDF clipmaps, color per clipmap |
+| `patina.sdf_cull_grid` | F1 | Objects per cull grid froxel at the visible depth (heatmap 0–32) |
+| `patina.card_placement` | F2 | The cards that contain the visible point, color per direction, edges in white |
+| `patina.surface_cache.albedo` / `.normal` / `.emissive` / `.depth` | F2 | The proxy scene (rays against the SDF meshes) shaded by one surface cache channel |
+| `patina.surface_cache.coverage` | F2 | Yellow: object without a card; pink: cards present but no valid sample (R09-33) |
+| `patina.surface_cache.resolution` | F2 | Texels of the dominant card, from 8 (blue) to 128 (red) |
+| `patina.surface_cache.direct` / `.indirect` / `.final` | F3 | Direct light, radiosity and final light of the cache on the proxy scene |
+| `patina.indirect_diffuse` | F4 | Indirect irradiance of the final gather, before the albedo |
+| `patina.screen_probes` | F4 | Probe positions: green the valid ones, red the invalid |
+| `patina.screen_probe_radiance` | F4 | The traced 8×8 radiance of each probe, as an atlas |
+| `patina.radiance_cache` | F5 | Radiance cache probes as spheres with their filtered radiance; scene colored by clipmap |
+| `patina.radiance_cache.atlas` | F5 | The final probe atlas with the border; dark red: allocated but never traced |
+| `patina.translucency_volume` | F8 | The mean radiance of the froxel at the visible depth, with the froxel grid |
+| `patina.rt_compare` | F7 | Diffuse indirect: left half traced with the distance fields, right half with hardware ray queries |
+| `patina.reflections` | F6 | Traced reflections, before the specular BRDF |
+| `patina.reflection_rays` | F6 | Green: pixels with reflection rays; blue: rough specular from the gather |
+| `patina.compare` | F4 | Split screen: left without Patina's indirect light, right with it |
+| `patina.scene` | F3 | The scene as the GI rays see it: final light of the cache on the SDF meshes |
+| `patina.surface_cache.atlas` | F2 | The physical atlas: albedo on the left, saved depth on the right, page grid |
 
-I modi del G-buffer funzionano su ogni camera deferred; gli altri solo sulle
-camere con `Patina` (l'etichetta lo dice se manca). L'editor mette `Patina`
-sulla sua camera. Il pass gira prima di quello della UI, così le etichette
-restano sopra.
+The G-buffer modes work on every deferred camera; the others only on
+cameras with `Patina` (the label says so if it is missing). The editor puts `Patina`
+on its camera. The pass runs before the UI one, so the labels
+stay on top.
 
-Gli id sono nell'enum `oxide_protocol::visualization::Visualization`. Il gioco
-dichiara quelli che sa disegnare (`oxide.view.modes`) e l'editor costruisce il
-menu da quell'elenco.
+The ids are in the enum `oxide_protocol::visualization::Visualization`. The game
+declares the ones it can draw (`oxide.view.modes`) and the editor builds the
+menu from that list.
 
-## Banchi di prova
+## Test benches
 
-- `games/sponza` (progetto `N:\OxideProjects\Sponza`): Patina è sulla camera;
-  `--no-patina` la toglie.
-- `games/patina_test` (progetto `N:\OxideProjects\PatinaTest`): Cornell box,
-  corridoio, pannello emissivo e 9 Megascans copiati da `A:\FabLibraryCache`
-  (scogliere, rocce, container, vegetazione). `--bench` fa un giro di camera
-  fisso; `--camera x,y,z,tx,ty,tz` sceglie l'inquadratura.
+- `games/sponza` (project `N:\OxideProjects\Sponza`): Patina is on the camera;
+  `--no-patina` removes it.
+- `games/patina_test` (project `N:\OxideProjects\PatinaTest`): Cornell box,
+  corridor, emissive panel and 9 Megascans copied from `A:\FabLibraryCache`
+  (cliffs, rocks, container, vegetation). `--bench` does a fixed camera
+  loop; `--camera x,y,z,tx,ty,tz` chooses the framing.
 
-## F0 — Fondamenta (fatta)
+## F0 — Foundations (done)
 
-Cosa c'è:
+What exists:
 - **Crate `oxide_render`**:
-  - feature `bevy` (default); il workspace lo dichiara con
-    `default-features = false`, così `oxide_import` e la CLI possono usare i
-    nuclei senza Bevy;
-  - `patina::core` (senza Bevy): unità e costanti.
-- **Visualizer**:
-  - `visualize` è l'infrastruttura comune con Facet: registro dei modi e modo
-    attivo;
-  - `ViewMode::Visualize` nel protocollo (`PROTOCOL_VERSION` 5);
-  - menu "Visualize" dell'editor;
-  - `viewport.view_mode`/`viewport.view_modes` nella control API (`CONTROL_VERSION` 4).
-- **Patina**: componente `Patina`, `PatinaSettings`, pre-esposizione fissa
+  - feature `bevy` (default); the workspace declares it with
+    `default-features = false`, so `oxide_import` and the CLI can use the
+    cores without Bevy;
+  - `patina::core` (without Bevy): units and constants.
+- **Visualizers**:
+  - `visualize` is the infrastructure shared with Facet: mode registry and
+    active mode;
+  - `ViewMode::Visualize` in the protocol (`PROTOCOL_VERSION` 5);
+  - the editor's "Visualize" menu;
+  - `viewport.view_mode`/`viewport.view_modes` in the control API (`CONTROL_VERSION` 4).
+- **Patina**: `Patina` component, `PatinaSettings`, fixed pre-exposure
   `2^-4` (R01-08).
-- **Passata dei visualizer**: dopo il post-processing e prima dell'upscaling, così
-  i colori di debug non passano dal tonemapping.
+- **Visualizer pass**: after post-processing and before upscaling, so
+  the debug colors do not go through tonemapping.
 
-Verifica (2 dicembre 2026, RTX 4080, 1600×900, release):
-- Screenshot di `patina.overview` su Sponza: i sei riquadri sono corretti.
-- Sponza `--bench`, in ms medi per le varianti 1 / 2 / 3. La macchina compilava
-  per altre sessioni, quindi i numeri sono rumorosi:
+Verification (2 December 2026, RTX 4080, 1600×900, release):
+- Screenshot of `patina.overview` on Sponza: the six panels are correct.
+- Sponza `--bench`, in mean ms for variants 1 / 2 / 3. The machine was compiling
+  for other sessions, so the numbers are noisy:
 
-  | Configurazione | Var. 1 | Var. 2 | Var. 3 |
+  | Configuration | Var. 1 | Var. 2 | Var. 3 |
   |---|---|---|---|
-  | Forward (`--no-patina --oxide-forward`) | 8,96 | 9,50 | 13,11 |
-  | Deferred (`--no-patina`) | 8,82 | 9,48 | 10,99 |
-  | Patina | 9,01 | 9,45 | 11,04 |
+  | Forward (`--no-patina --oxide-forward`) | 8.96 | 9.50 | 13.11 |
+  | Deferred (`--no-patina`) | 8.82 | 9.48 | 10.99 |
+  | Patina | 9.01 | 9.45 | 11.04 |
 
-  Deferred e Patina vuota costano quanto il forward. Le candele vanno meglio in
-  deferred: lo shading avviene una volta per pixel.
-- Editor (porta di controllo propria) sul progetto PatinaTest:
-  - `viewport.view_modes` elenca i 10 modi;
-  - `viewport.view_mode mode=patina.global_sdf` cambia il viewport, e il
-    pulsante del toolbar mostra "Global SDF ▾".
+  Deferred and empty Patina cost the same as forward. The candles do better in
+  deferred: shading happens once per pixel.
+- Editor (own control port) on the PatinaTest project:
+  - `viewport.view_modes` lists the 10 modes;
+  - `viewport.view_mode mode=patina.global_sdf` changes the viewport, and the
+    toolbar button shows "Global SDF ▾".
 
-Scelte e problemi:
-- Rendering deferred per tutte le camere: è la condizione per leggere il
-  G-buffer (R01-02). Con `--oxide-forward` si torna al forward.
-- **Problema trovato e corretto**: la camera dell'editor riceveva il prepass
-  deferred con MSAA 4× ancora attivo, e il gioco si chiudeva per un errore di
-  validazione wgpu. Ora `Msaa::Off` arriva insieme al prepass.
-- **Limite noto**: l'etichetta UI con il nome del visualizer appare quando il
-  gioco gira da solo, ma non sopra la camera dell'editor. Nell'editor il nome è
-  sul pulsante del menu.
+Choices and problems:
+- Deferred rendering for all cameras: it is the condition for reading the
+  G-buffer (R01-02). With `--oxide-forward` it goes back to forward.
+- **Problem found and fixed**: the editor camera received the deferred prepass
+  with 4× MSAA still active, and the game closed on a wgpu validation
+  error. Now `Msaa::Off` arrives together with the prepass.
+- **Known limit**: the UI label with the visualizer's name appears when the
+  game runs alone, but not over the editor camera. In the editor the name is
+  on the menu button.
 
-## F1 — Distance field (fatta)
+## F1 — Distance field (done)
 
-Cosa c'è:
-- **`patina::core::bvh`**: BVH di triangoli per le query di punto più vicino.
-- **`patina::core::mesh_sdf`**: bake in formato a brick come nella specifica
+What exists:
+- **`patina::core::bvh`**: triangle BVH for closest-point queries.
+- **`patina::core::mesh_sdf`**: bake in brick format as in the specification
   (§3.1):
-  - brick 8³ da 8 bit, 7³ unici;
-  - banda di 4 voxel, i brick fuori banda non si salvano;
-  - indirezione piatta a 32 bit;
-  - fino a 128 voxel per asse, 10 voxel/m di densità;
-  - test contro il SDF analitico di un cubo.
-- **`patina::sdf`**: bake in background (`AsyncComputeTaskPool`, rayon dentro)
-  alla prima apparizione di una mesh con almeno una camera Patina. Cache su disco
-  in `%LOCALAPPDATA%\OxideEngine\patina-cache`, con chiave FNV del contenuto.
+  - 8³ bricks of 8 bits, 7³ unique;
+  - 4-voxel band, bricks outside the band are not saved;
+  - flat 32-bit indirection;
+  - up to 128 voxels per axis, density of 10 voxels/m;
+  - test against the analytic SDF of a cube.
+- **`patina::sdf`**: background bake (`AsyncComputeTaskPool`, rayon inside)
+  the first time a mesh appears with at least one Patina camera. Disk cache
+  in `%LOCALAPPDATA%\OxideEngine\patina-cache`, with an FNV key of the content.
 - **`patina::sdf_gpu`**:
-  - atlas 3D R8 di 512×512×256 texel (131 072 brick);
-  - buffer di asset, indirezione e oggetti;
-  - **global SDF**: 4 clipmap da 192³ (R16F), half-extent 25/50/100/200 m,
-    composte sulla GPU dalle mesh SDF;
-  - **cull grid** per vista: tile di 64 px e 22 slice logaritmiche fino a 40 m
+  - 3D R8 atlas of 512×512×256 texels (131,072 bricks);
+  - asset, indirection and object buffers;
+  - **global SDF**: 4 clipmaps of 192³ (R16F), half-extent 25/50/100/200 m,
+    composed on the GPU from the SDF meshes;
+  - per-view **cull grid**: 64 px tiles and 22 logarithmic slices up to 40 m
     (R05-04).
-- **Shader** `sdf_scene.wesl`: campionamento, sphere tracing delle mesh SDF
-  (64 passi, R05-06) e del global SDF (256 passi per clipmap, R05-10).
+- **Shader** `sdf_scene.wesl`: sampling, sphere tracing of the SDF meshes
+  (64 steps, R05-06) and of the global SDF (256 steps per clipmap, R05-10).
 
-Verifica:
-- `cargo test -p oxide_render --no-default-features`: BVH contro forza bruta,
-  SDF del cubo, serializzazione, limiti di risoluzione.
-- Screenshot dei tre visualizer su `patina_test` e su Sponza: forme corrette.
-  Il dettaglio delle mesh grandi di Sponza (fino a 36 m) è limitato da
-  128 voxel per asse.
-- Primo bake di Sponza (342 mesh): meno di 60 s in background. Dalla cache il
-  caricamento è subito. Cache: 465 file, ~50 MB tra i due progetti.
-- `patina_test --bench`: 5,25 ms senza Patina, 5,47 ms con. Il costo è la
-  ricomposizione delle clipmap mentre la camera gira.
+Verification:
+- `cargo test -p oxide_render --no-default-features`: BVH against brute force,
+  cube SDF, serialization, resolution limits.
+- Screenshots of the three visualizers on `patina_test` and on Sponza: correct shapes.
+  The detail of Sponza's large meshes (up to 36 m) is limited by
+  128 voxels per axis.
+- First bake of Sponza (342 meshes): under 60 s in the background. From the cache
+  loading is immediate. Cache: 465 files, ~50 MB across the two projects.
+- `patina_test --bench`: 5.25 ms without Patina, 5.47 ms with. The cost is the
+  recomposition of the clipmaps while the camera moves.
 
-Differenze dalla specifica (da rivedere quando servono):
-- **Un solo mip per mesh SDF**, il più dettagliato, l'unico che la specifica
-  traccia. I mip grossolani per lo streaming verranno con Facet.
-- **Segno** dalla normale del triangolo più vicino (pseudo-normale su
-  spigoli/vertici), non dal conteggio di raggi sulle facce posteriori. Le mesh
-  aperte e la vegetazione hanno segni rumorosi: si vede sulle piante dei
-  Megascans.
-- **Bake al primo uso**, non all'import: l'import non espone ancora l'identità
-  delle mesh nel glTF processato.
-- **Clipmap del global SDF dense, non a pagine**, ricomposte per intero:
-  - quando la camera esce di 1/8 dell'estensione dal centro, o quando cambia
-    un oggetto che la tocca (vecchi e nuovi bound);
-  - una clipmap alla volta, in 8 fette lungo Z (una per frame); mentre si
-    compone la clipmap non si traccia e i raggi passano alla successiva;
-  - niente coverage né object grid: arriveranno con la surface cache (F2), che
-    ne ha bisogno per l'ombreggiatura degli hit.
-- **Cull grid costruito sulla CPU** proiettando le sfere degli oggetti, senza il
-  test con la gerarchia di profondità (R05-05 SHOULD).
-- **Griglia degli oggetti delle clipmap** sulla CPU, con il campionamento del
-  SDF della mesh al centro della cella: un oggetto entra solo se la sua
-  superficie è entro mezza diagonale della cella più la banda.
-- **Oggetti in movimento**: una trasformazione che cambia ricompone le clipmap
-  che toccano il vecchio o il nuovo bound. La specifica separa cache statiche e mobili; da fare se un gioco
-  con molta fisica lo richiede.
+Differences from the specification (to review when needed):
+- **A single mip per SDF mesh**, the most detailed, the only one the specification
+  traces. The coarse mips for streaming will come with Facet.
+- **Sign** from the normal of the closest triangle (pseudo-normal on
+  edges/vertices), not from counting rays on back faces. Open meshes
+  and vegetation have noisy signs: it shows on the Megascans plants.
+- **Bake at first use**, not at import: the import does not yet expose the identity
+  of the meshes in the processed glTF.
+- **Global SDF clipmaps dense, not paged**, recomposed in full:
+  - when the camera moves out by 1/8 of the extent from the center, or when an
+    object that touches it changes (old and new bounds);
+  - one clipmap at a time, in 8 slices along Z (one per frame); while the
+    clipmap is being composed it is not traced and rays move on to the next;
+  - no coverage or object grid: they will arrive with the surface cache (F2), which
+    needs them for shading the hits.
+- **Cull grid built on the CPU** by projecting the objects' spheres, without the
+  test against the depth hierarchy (R05-05 SHOULD).
+- **Clipmap object grid** on the CPU, sampling the mesh's
+  SDF at the cell center: an object enters only if its
+  surface is within half a cell diagonal plus the band.
+- **Moving objects**: a changed transform recomposes the clipmaps
+  that touch the old or the new bound. The specification separates static and movable caches; to do if a game
+  with lots of physics needs it.
 
-### Sponza nell'editor (correzione)
+### Sponza in the editor (fix)
 
-Sponza aperta nell'editor scendeva a 2 FPS (frame da 500+ ms, fino al timeout
-del BRP). Causa: ogni frame tutte le clipmap risultavano da ricomporre:
-- l'ordine delle istanze cambiava tra un frame e l'altro (query ECS);
-- ogni bake finito invalidava tutta la scena;
-- una clipmap da 192³ con centinaia di oggetti per cella costava centinaia di
+Sponza opened in the editor dropped to 2 FPS (500+ ms frames, up to the BRP
+timeout). Cause: every frame all the clipmaps came out as needing recomposition:
+- the order of the instances changed from one frame to the next (ECS query);
+- every finished bake invalidated the whole scene;
+- a 192³ clipmap with hundreds of objects per cell cost hundreds of
   ms.
 
-Correzioni: istanze ordinate per entità, invalidazione solo delle clipmap
-toccate, composizione in 8 fette, griglia potata con il SDF. Verifica
-nell'editor (porta propria, Sponza): 70–90 FPS stabili per 2 minuti, 25 FPS
-con la Overview (6 visualizer per frame). L'errore di validazione sulla
-swapchain (`imageFormat-01778`, STORAGE) non si riproduce su questo branch.
+Fixes: instances sorted by entity, invalidation only of the touched clipmaps,
+composition in 8 slices, grid pruned with the SDF. Verification
+in the editor (own port, Sponza): stable 70–90 FPS for 2 minutes, 25 FPS
+with the Overview (6 visualizers per frame). The validation error on the
+swapchain (`imageFormat-01778`, STORAGE) does not reproduce on this branch.
 
-### Sponza nell'editor con il gioco in debug (correzione)
+### Sponza in the editor with the game in debug (fix)
 
-L'editor compila il gioco in debug: Sponza si bloccava per minuti (un thread al
-100%, editor e BRP fermi). Due cause:
-- **Upload dei brick delle mesh SDF**: un `write_texture` per brick (512 byte),
-  decine di migliaia nello stesso frame quando la libreria arriva dalla cache su
-  disco. Con il validation layer di Vulkan delle build debug il frame durava
-  minuti. Ora i brick consecutivi della stessa riga dell'atlas vanno in una sola
-  copia, e al massimo 65 536 brick per frame.
-- **Clipmap vuote ma valide**: la composizione avanzava di una fetta anche
-  quando il dispatch non partiva (pipeline o bind group non ancora pronti
-  all'avvio). Le clipmap risultavano valide ma vuote, e l'indiretta restava nera
-  per sempre (succedeva a volte anche in release nell'editor). Ora la fetta avanza
-  solo dopo il dispatch. Per lo stesso motivo la radiance cache riparte da zero
-  se l'update di un frame non parte.
+The editor compiles the game in debug: Sponza froze for minutes (one thread at
+100%, editor and BRP stopped). Two causes:
+- **Upload of the SDF mesh bricks**: one `write_texture` per brick (512 bytes),
+  tens of thousands in the same frame when the library comes from the disk
+  cache. With the Vulkan validation layer of debug builds the frame lasted
+  minutes. Now consecutive bricks of the same atlas row go in a single
+  copy, and at most 65,536 bricks per frame.
+- **Empty but valid clipmaps**: the composition advanced by one slice even
+  when the dispatch did not start (pipeline or bind group not yet ready
+  at startup). The clipmaps came out valid but empty, and the indirect light stayed black
+  forever (it sometimes happened in release in the editor too). Now the slice advances
+  only after the dispatch. For the same reason the radiance cache restarts from zero
+  if a frame's update does not start.
 
-Verifica: Sponza debug nell'editor (porta propria), 24–26 FPS, global SDF
-composto, indiretta e visualizer corretti. Il primo frame dell'upload dura
-0,3 s in debug.
+Verification: Sponza debug in the editor (own port), 24–26 FPS, global SDF
+composed, indirect light and visualizers correct. The first upload frame lasts
+0.3 s in debug.
 
-## F2 — Scena proxy e surface cache (fatta, con limiti)
+## F2 — Proxy scene and surface cache (done, with limits)
 
-Cosa c'è:
-- **`patina::core::cards`**: generazione delle card del cap. 02, tutti e quattro i passi:
-  - griglia da 10 cm, al massimo 64 voxel per lato (32 sopra i 100 000 triangoli);
-  - surfel con 32 raggi per colonna che attraversano tutte le intersezioni, e
-    test emisferico dei surfel interni;
-  - cluster esterni e interni greedy;
-  - al massimo 12 card;
-  - solo card esterne per i materiali a doppia faccia.
-  - Test: un box chiuso dà le 6 card esterne, una stanza anche le interne.
-- **`patina::core::atlas`**: allocatore a pagine da 128 con sub-allocazione per
-  classe di dimensione, e risoluzione voluta della card (R03-07).
-- **`patina::surface_cache`** (mondo principale): stato delle card per entità,
-  risoluzione per distanza, allocazione, richieste in ordine di distanza,
-  4 camere di cattura, ricattura periodica della card più vecchia (R03-20).
-- **`patina::surface_cache_gpu`**: atlas da 2048² (albedo RGBA8, normale RGBA8,
-  emissivo RGBA16F, profondità R32F) e copia del G-buffer della camera di
-  cattura nel rettangolo della card.
-- **Campionamento** `sample_surface_cache` (R03-21): card scelte con la normale,
-  quattro texel bilineari pesati dalla coerenza di profondità.
-- Bake di SDF e card su un **pool di thread proprio** (metà dei core), le mesh
-  piccole per prime. Cache su disco anche per le card (`.pcard`).
+What exists:
+- **`patina::core::cards`**: card generation of ch. 02, all four steps:
+  - 10 cm grid, at most 64 voxels per side (32 above 100,000 triangles);
+  - surfels with 32 rays per column that cross all intersections, and
+    hemispheric test of the interior surfels;
+  - greedy exterior and interior clusters;
+  - at most 12 cards;
+  - only exterior cards for double-sided materials.
+  - Test: a closed box gives the 6 exterior cards, a room also the interior ones.
+- **`patina::core::atlas`**: allocator with 128 pages and sub-allocation by
+  size class, and the card's desired resolution (R03-07).
+- **`patina::surface_cache`** (main world): per-entity card state,
+  resolution by distance, allocation, requests in distance order,
+  4 capture cameras, periodic recapture of the oldest card (R03-20).
+- **`patina::surface_cache_gpu`**: 2048² atlas (albedo RGBA8, normal RGBA8,
+  emissive RGBA16F, depth R32F) and copy of the capture camera's G-buffer
+  into the card's rectangle.
+- **Sampling** `sample_surface_cache` (R03-21): cards chosen by the normal,
+  four bilinear texels weighted by depth coherence.
+- SDF and card bake on a **thread pool of its own** (half of the cores), small
+  meshes first. Disk cache also for the cards (`.pcard`).
 
-**Come si cattura una card.** Una camera Bevy ortografica lungo l'asse della card,
-con prepass deferred, disegna solo l'entità della card: questa riceve per qualche
-frame un `RenderLayers` in più, quello della camera. Le luci restano sul layer 0,
-quindi le camere di cattura non calcolano ombre. Il G-buffer della camera si copia
-nell'atlas. Così la cattura usa i materiali di Bevy (texture, emissivo,
-normal map) senza shader propri, e funzionerà anche con Facet, che rispetta i
-`RenderLayers` per vista.
+**How a card is captured.** An orthographic Bevy camera along the card's axis,
+with a deferred prepass, draws only the card's entity: it receives for a few
+frames an extra `RenderLayers`, the camera's. Lights stay on layer 0,
+so the capture cameras do not compute shadows. The camera's G-buffer is copied
+into the atlas. This way the capture uses Bevy's materials (textures, emissive,
+normal maps) without shaders of its own, and it will also work with Facet, which respects
+`RenderLayers` per view.
 
-Problemi trovati e risolti strada facendo:
-- **Screenshot di Bevy bloccati.** I bake giravano sull'`AsyncComputeTaskPool`,
-  dove Bevy completa anche la lettura degli screenshot; ora hanno un pool
-  proprio.
-- **Più card della stessa entità nello stesso frame** si sovrascrivevano il
-  layer di render; ora i layer si decidono una volta per frame, a partire dal
-  layer originale.
-- **Asse x della card**: deve essere `y × z` per coincidere con la "destra" della
-  camera di cattura, altrimenti l'immagine viene specchiata.
-- **Le prime catture uscivano vuote**: la vista di cattura disegna dopo un paio
-  di frame (pipeline e fasi di render di Bevy). Ogni cattura ora aspetta 2 frame,
-  e la ricattura periodica ripara le altre.
-- **Hit delle mesh SDF grosse fuori dal box sottile delle card**: il bias del
-  campionamento ora è almeno un voxel della mesh.
+Problems found and solved along the way:
+- **Bevy screenshots blocked.** The bakes ran on the `AsyncComputeTaskPool`,
+  where Bevy also completes screenshot readback; now they have a pool
+  of their own.
+- **Several cards of the same entity in the same frame** overwrote each other's
+  render layer; now the layers are decided once per frame, starting from the
+  original layer.
+- **Card x axis**: it must be `y × z` to match the "right" of the
+  capture camera, otherwise the image is mirrored.
+- **The first captures came out empty**: the capture view draws after a couple
+  of frames (Bevy pipelines and render phases). Every capture now waits 2 frames,
+  and the periodic recapture repairs the others.
+- **Hits of large SDF meshes outside the cards' thin box**: the sampling
+  bias is now at least one voxel of the mesh.
 
-Verifica (screenshot su `patina_test`, camera `-1,4,10 → -6,1.5,-4`):
-- `surface_cache.albedo`: scogliere, container, terreno, pareti della Cornell box
-  (rosso, bianco, verde) e scatole interne sono campionati correttamente dalla
-  cache. Restano rosa alcune parti della palma: la vegetazione a doppia faccia ha
-  solo card esterne, come nella specifica.
-- `surface_cache.atlas`: pagine con albedo e profondità coerenti.
-- `overview` con i sei riquadri; `card_placement` con le card delle Cornell.
-- Test del nucleo: 12, tutti passano.
-- Sponza: 1860 card, 1319 catturate dopo 4 minuti (primo bake compreso), 85
-  pagine su 256. La **copertura è scarsa**, vedi i limiti sotto.
-- Costo: non misurabile in modo affidabile stanotte. Lo stesso bench varia da 7
-  a 19 ms tra due esecuzioni, perché la macchina compila per altre sessioni.
-  Servono i timestamp GPU per passata, da aggiungere.
+Verification (screenshots on `patina_test`, camera `-1,4,10 → -6,1.5,-4`):
+- `surface_cache.albedo`: cliffs, container, ground, Cornell box walls
+  (red, white, green) and inner boxes are sampled correctly from the
+  cache. Some parts of the palm stay pink: double-sided vegetation has
+  only exterior cards, as in the specification.
+- `surface_cache.atlas`: pages with coherent albedo and depth.
+- `overview` with the six panels; `card_placement` with the Cornell cards.
+- Core tests: 12, all pass.
+- Sponza: 1860 cards, 1319 captured after 4 minutes (first bake included), 85
+  pages out of 256. The **coverage is poor**, see the limits below.
+- Cost: not reliably measurable tonight. The same bench varies from 7
+  to 19 ms between two runs, because the machine is compiling for other sessions.
+  Per-pass GPU timestamps are needed, to be added.
 
-Differenze e limiti (da rivedere):
-- **Card al massimo di 128 texel** (una pagina), senza livelli oltre, page table
-  virtuale né pagine ad alta risoluzione da feedback (R03-05/06, R03-12…14). Le
-  mesh grandi hanno poco dettaglio nella cache.
-- **Mesh accorpate** (Sponza: colonne e pareti in poche mesh): 12 card per mesh
-  non vedono le superfici interne. Lumen ha lo stesso problema e lo risolve
-  dividendo le mesh; per noi lo risolverà Facet, con istanze separate, o un
-  passo d'import che divide le mesh grandi.
-- **Niente resample** del lighting tra risoluzioni (R03-18/19): arriverà con F3.
-- **Soglia di visibilità delle card a 4 texel**: la specifica non dà il default.
-- Tempo di bake delle card: da secondi a minuti per le mesh da 100 000+ triangoli
-  al primo avvio; poi dalla cache.
+Differences and limits (to review):
+- **Cards of at most 128 texels** (one page), without levels beyond, virtual
+  page table or high-resolution pages from feedback (R03-05/06, R03-12…14). Large
+  meshes have little detail in the cache.
+- **Merged meshes** (Sponza: columns and walls in a few meshes): 12 cards per mesh
+  do not see the interior surfaces. Lumen has the same problem and solves it
+  by splitting the meshes; for us Facet will solve it, with separate instances, or an
+  import step that splits large meshes.
+- **No resample** of the lighting between resolutions (R03-18/19): it will come with F3.
+- **Card visibility threshold at 4 texels**: the specification gives no default.
+- Card bake time: from seconds to minutes for meshes of 100,000+ triangles
+  at first start; then from the cache.
 
-## F3 — Luce della surface cache (fatta, semplificata)
+## F3 — Surface cache lighting (done, simplified)
 
-Cosa c'è (`patina::lighting`, shader `lighting.wesl`):
-- **Atlas di luce** accanto a quelli dei materiali:
-  - diretta: irradianza, RGBA16F;
-  - indiretta: irradianza in rgb9e5 dentro un R32Uint, che si può leggere e
-    scrivere nella stessa passata per l'accumulo;
-  - finale: radianza, RGBA16F;
-  - tutti con la pre-esposizione fissa `2^-4` (R04-01).
-- **Luce diretta** per texel (R04-08…12):
-  - luci direzionali, puntiformi e spot di Bevy, con le unità di Bevy (lux;
-    lumen → candela) e la finestra del raggio d'azione;
-  - ombre tracciate sul global SDF, origine spostata lungo normale e luce come
-    R04-12, bias di un voxel della clipmap più fine. Nessuna shadow map
+What exists (`patina::lighting`, shader `lighting.wesl`):
+- **Light atlas** next to the material ones:
+  - direct: irradiance, RGBA16F;
+  - indirect: irradiance in rgb9e5 inside an R32Uint, which can be read and
+    written in the same pass for accumulation;
+  - final: radiance, RGBA16F;
+  - all with the fixed pre-exposure `2^-4` (R04-01).
+- **Direct light** per texel (R04-08…12):
+  - Bevy's directional, point and spot lights, with Bevy's units (lux;
+    lumen → candela) and the range window;
+  - shadows traced on the global SDF, origin offset along normal and light as
+    R04-12, bias of one voxel of the finest clipmap. No shadow maps
     (R04-11).
 - **Radiosity** (R04-15…20):
-  - un probe per blocco 4×4 texel, 16 raggi con distribuzione a coseno (uno
-    per texel del blocco);
-  - hit ombreggiati con la luce finale della cache del frame prima;
-  - mancati: cielo, cioè `GlobalAmbientLight` come radianza;
-  - limite d'intensità dei raggi;
-  - accumulo temporale `1/(1+n)` con n ≤ 4 per tile.
-- **Composizione** `(diretta + indiretta) · albedo/π + emissivo`, albedo
-  limitato a 0,99, valori finiti (R04-21).
-- **Hit del global SDF → surface cache.** La griglia di oggetti 16³ costruita per
-  comporre ogni clipmap ora resta sulla GPU. A un hit si campionano gli oggetti
-  della cella entro due voxel (come l'object grid della specifica, §5.5).
-- **Lavoro ammortizzato**: 2048 tile (1/32 dell'atlas) per frame, a rotazione
-  sulle tile delle card catturate. Rimbalzi multipli dal feedback della luce
-  finale (R04-23).
+  - one probe per 4×4 texel block, 16 rays with cosine distribution (one
+    per texel of the block);
+  - hits shaded with the previous frame's final cache light;
+  - misses: sky, that is `GlobalAmbientLight` as radiance;
+  - ray intensity limit;
+  - temporal accumulation `1/(1+n)` with n ≤ 4 per tile.
+- **Composition** `(direct + indirect) · albedo/π + emissive`, albedo
+  limited to 0.99, finite values (R04-21).
+- **Global SDF hit → surface cache.** The 16³ object grid built to
+  compose each clipmap now stays on the GPU. At a hit the objects of the
+  cell within two voxels are sampled (like the specification's object grid, §5.5).
+- **Amortized work**: 2048 tiles (1/32 of the atlas) per frame, in rotation
+  over the tiles of the captured cards. Multiple bounces from the feedback of the final
+  light (R04-23).
 
-Verifica (screenshot su `patina_test`):
-- `surface_cache.direct`: ombre della Cornell box e del container sul terreno, la
-  luce puntiforme dentro la Cornell, la scogliera illuminata dal sole.
-- `surface_cache.indirect`: verde della parete destra sul terreno fuori dalla
-  box, rosso all'interno, rimbalzo arancione della scogliera.
-- `scene`: la scena proxy illuminata, come la vedono i raggi.
+Verification (screenshots on `patina_test`):
+- `surface_cache.direct`: shadows of the Cornell box and of the container on the ground, the
+  point light inside the Cornell, the cliff lit by the sun.
+- `surface_cache.indirect`: green of the right wall on the ground outside the
+  box, red inside, orange bounce from the cliff.
+- `scene`: the lit proxy scene, as the rays see it.
 
-Differenze dalla specifica e limiti:
-- **Un solo budget e rotazione semplice** invece dell'istogramma di priorità a 16
-  bucket e dei due budget separati (R04-02…05).
-- **Probe senza SH** (R04-19): ogni texel prende l'irradianza media del suo
-  blocco 4×4, quindi si vedono blocchi; niente filtro spaziale tra probe
+Differences from the specification and limits:
+- **A single budget and simple rotation** instead of the 16-bucket priority
+  histogram and the two separate budgets (R04-02…05).
+- **Probes without SH** (R04-19): each texel takes the mean irradiance of its
+  4×4 block, so blocks are visible; no spatial filter between probes
   (R04-18).
-- **Ombre sul global SDF** (voxel da 26 cm): sulle superfici molto irregolari
-  (scogliere) restano macchie a blocchi di auto-ombra. Le mesh SDF darebbero ombre
-  più precise vicino alle superfici.
-- **Niente tile shadow mask** né ottimizzazioni 2×2 (R04-10, R04-13); niente
-  light function, IES né rect light.
-- **Niente dithering** delle scritture a bassa precisione (R04-22).
-- **Niente resample** della luce quando una card cambia risoluzione (R04-24):
-  la card riparte da zero.
+- **Shadows on the global SDF** (26 cm voxels): on very irregular surfaces
+  (cliffs) patches of blocky self-shadowing remain. The SDF meshes would give more precise shadows
+  near surfaces.
+- **No tile shadow mask** or 2×2 optimizations (R04-10, R04-13); no
+  light function, IES or rect light.
+- **No dithering** of low-precision writes (R04-22).
+- **No resample** of the light when a card changes resolution (R04-24):
+  the card restarts from zero.
 
-## F4 — Final gather e composite (fatta, semplificata)
+## F4 — Final gather and composite (done, simplified)
 
-Cosa c'è (`patina::gather`, shader `gather.wesl` e `composite.wesl`):
-- **Probe**:
-  - uno per tile di 16×16 pixel, con un jitter comune che cambia ogni frame
-    su 8 posizioni (R07-01);
-  - posizione e normale dal G-buffer;
-  - niente probe adattivi (R07-02/03).
-- **Raggi**:
-  - 8×8 per probe su un ottaedro equi-area, con jitter per probe e frame;
-  - le direzioni sotto la superficie si riflettono nell'emisfero;
-  - catena di trace (R07-07): mesh SDF del froxel del probe (cull grid di F1)
-    fino a 1,8 m, poi global SDF fino a 100 m, poi cielo;
-  - radianza dagli hit con la luce finale della surface cache (F3);
-  - limite d'intensità dei raggi.
-- **SH L1 per probe** (R07-11, che chiede L2), interpolazione per pixel dei 4
-  probe vicini con peso bilineare × peso di piano `exp2(-10000 (d/z)²)` (R07-04)
-  e ripiego senza peso di piano.
-- **Accumulo temporale** con i motion vector del prepass e rifiuto della storia
-  quando la profondità cambia di più del 10% (R07-16), peso 0,1 del frame nuovo.
-- **Composite** dopo il deferred lighting di Bevy e prima della passata opaca:
-  somma additiva `irradianza × colore diffuso / π`, riportata dalla
-  pre-esposizione fissa all'esposizione della vista; niente sui materiali unlit
+What exists (`patina::gather`, shaders `gather.wesl` and `composite.wesl`):
+- **Probes**:
+  - one per 16×16 pixel tile, with a common jitter that changes every frame
+    over 8 positions (R07-01);
+  - position and normal from the G-buffer;
+  - no adaptive probes (R07-02/03).
+- **Rays**:
+  - 8×8 per probe on an equal-area octahedron, with per-probe and per-frame jitter;
+  - directions below the surface are reflected into the hemisphere;
+  - trace chain (R07-07): SDF meshes of the probe's froxel (F1 cull grid)
+    up to 1.8 m, then global SDF up to 100 m, then sky;
+  - radiance from the hits with the surface cache's final light (F3);
+  - ray intensity limit.
+- **SH L1 per probe** (R07-11, which asks for L2), per-pixel interpolation of the 4
+  nearby probes with bilinear weight × plane weight `exp2(-10000 (d/z)²)` (R07-04)
+  and fallback without plane weight.
+- **Temporal accumulation** with the prepass motion vectors and history rejection
+  when the depth changes by more than 10% (R07-16), weight 0.1 for the new frame.
+- **Composite** after Bevy's deferred lighting and before the opaque pass:
+  additive sum `irradiance × diffuse color / π`, brought back from the
+  fixed pre-exposure to the view's exposure; nothing on unlit materials
   (R01-23).
-- Le camere Patina ricevono `AmbientLight { brightness: 0 }`: la luce
-  ambiente costante di Bevy si toglie, la sostituisce il gather (il cielo entra
-  dai raggi).
-- `--oxide-timing` (qualsiasi gioco con Patina) scrive i tempi GPU delle passate nel log.
+- Patina cameras receive `AmbientLight { brightness: 0 }`: Bevy's constant
+  ambient light is removed, the gather replaces it (the sky enters
+  from the rays).
+- `--oxide-timing` (any game with Patina) writes the passes' GPU times to the log.
 
-Verifica su `patina_test`:
-- `compare` e Lit contro `--no-patina`: con Patina le facce in ombra delle scatole
-  della Cornell prendono il verde e il rosso delle pareti e la luce segue
-  l'occlusione. Senza, l'ambiente costante di Bevy dà un grigio uniforme.
-- `indirect_diffuse`: irradianza liscia con il colore delle pareti sulle scatole.
-- GPU: final gather 0,15 ms a 1600×900 (RTX 4080, `--oxide-timing`). Non misurate le
-  passate della surface cache e del global SDF: girano con encoder propri fuori
-  dal grafo di Bevy.
+Verification on `patina_test`:
+- `compare` and Lit against `--no-patina`: with Patina the shadowed faces of the Cornell
+  boxes take the green and red of the walls and the light follows
+  occlusion. Without it, Bevy's constant ambient gives a uniform gray.
+- `indirect_diffuse`: smooth irradiance with the color of the walls on the boxes.
+- GPU: final gather 0.15 ms at 1600×900 (RTX 4080, `--oxide-timing`). The
+  surface cache and global SDF passes were not measured: they run with their own encoders outside
+  Bevy's graph.
 
-Differenze e limiti:
-- **Niente screen trace** sul depth buffer (R07-07, primo stadio): i dettagli
-  sotto la risoluzione delle mesh SDF non fanno ombra.
-- **Niente importance sampling** (R07-06), filtro spaziale tra probe (R07-10),
-  speculare ruvida (R07-14) né AO a corto raggio (F4 del piano, R09-01…10).
-- **SH L1 invece di L2.**
-- Con il sole molto forte di `patina_test` la differenza nelle ombre profonde è
-  piccola.
+Differences and limits:
+- **No screen trace** on the depth buffer (R07-07, first stage): details
+  below the resolution of the SDF meshes cast no shadow.
+- **No importance sampling** (R07-06), spatial filter between probes (R07-10),
+  rough specular (R07-14) or short-range AO (F4 of the plan, R09-01…10).
+- **SH L1 instead of L2.**
+- With the very strong sun of `patina_test` the difference in deep shadows is
+  small.
 
-## F5 — Radiance cache (fatta)
+## F5 — Radiance cache (done)
 
-Cosa c'è (`radiance_cache.rs`, `radiance_cache*.wesl`), istanza opaca degli
-screen probe (cap. 06 §2):
-- **Clipmap di probe**: 4 livelli da 48³ celle attorno alla camera, la prima
-  con half-extent di 25 m (celle da 1,04 / 2,08 / 4,17 / 8,33 m). Ogni livello
-  si aggancia alla sua cella, quindi i probe stanno sui multipli della cella e
-  quelli dei livelli diversi coincidono.
-- **Indirezione** di 4 × 48³ parole, ricostruita a ogni frame: si svuota, gli
-  screen probe marcano gli otto probe che l'interpolazione leggerà (dissolvenza
-  di una cella al bordo, dither 0), i probe del frame prima sopravvivono se sono
-  ancora nella clipmap e marcati da meno di 8 frame, gli altri tornano nella
+What exists (`radiance_cache.rs`, `radiance_cache*.wesl`), an opaque instance of the
+screen probes (ch. 06 §2):
+- **Probe clipmap**: 4 levels of 48³ cells around the camera, the first
+  with a half-extent of 25 m (cells of 1.04 / 2.08 / 4.17 / 8.33 m). Each level
+  snaps to its cell, so the probes sit on multiples of the cell and
+  those of different levels coincide.
+- **Indirection** of 4 × 48³ words, rebuilt every frame: it is cleared, the
+  screen probes mark the eight probes that interpolation will read (fade
+  of one cell at the border, dither 0), the previous frame's probes survive if they are
+  still in the clipmap and marked less than 8 frames ago, the others go back to the
   free list.
-- **Allocazione** dalla free list o dall'allocatore, fino a 8192 probe; oltre,
-  il probe si perde come nella specifica.
-- **Priorità**: istogramma di 16 bucket. I probe nuovi (bucket 0) si tracciano
-  sempre; poi conta l'età della luce rispetto all'ultimo uso, divisa per
-  livello + 1. Budget di 256 probe per frame × velocità di aggiornamento,
-  massimo 1024.
-- **Trace**: 16×16 raggi per probe sull'ottaedro equi-area, senza jitter, da
-  `TMin = √3 · cella` fino alla distanza massima, contro il global SDF con la
-  luce della surface cache; cielo sui mancati.
-- **Filtro spaziale** con i sei vicini della stessa clipmap: peso d'angolo
-  (soglia 0,2 rad, la distanza del vicino limitata alla nostra) e test di
-  visibilità nei due sensi a 2 · TMin. **Accumulo temporale** con peso 0,25,
-  azzerato per i probe nuovi.
-- **Atlas finale** 2304×1152 RGBA16F, 18×18 texel per probe con il bordo
-  ottaedrico, filtrabile.
-- **Lookup** nel final gather: il raggio si ferma a `TMin + √3 · cella`
-  (3,6 m nella prima clipmap); se non ha colpito nulla legge gli otto probe
-  con pesi trilineari e correzione di parallasse su una sfera di 1,5 · TMin.
-  Se nessun probe ha ancora dati, il raggio continua fino in fondo.
-- **Reset** (R06-16): primo frame, cambio della pre-esposizione, alla
-  riaccensione, e a ogni cambio globale della luce. Contano numero e colore
-  delle luci, direzione delle direzionali e cielo, non la posizione delle luci
-  locali. Il frame del reset ritraccia fino a 1024 probe.
-- `PatinaSettings::radiance_cache` (default acceso), oppure
-  `--oxide-patina-no-radiance-cache` per i confronti.
+- **Allocation** from the free list or from the allocator, up to 8192 probes; beyond that,
+  the probe is lost as in the specification.
+- **Priority**: 16-bucket histogram. New probes (bucket 0) are always traced;
+  then what counts is the age of the light since the last use, divided by
+  level + 1. Budget of 256 probes per frame × update rate,
+  at most 1024.
+- **Trace**: 16×16 rays per probe on the equal-area octahedron, without jitter, from
+  `TMin = √3 · cell` to the maximum distance, against the global SDF with the
+  surface cache light; sky on misses.
+- **Spatial filter** with the six neighbors of the same clipmap: angle weight
+  (threshold 0.2 rad, the neighbor's distance limited to ours) and
+  two-way visibility test at 2 · TMin. **Temporal accumulation** with weight 0.25,
+  zeroed for new probes.
+- **Final atlas** 2304×1152 RGBA16F, 18×18 texels per probe with the octahedral
+  border, filterable.
+- **Lookup** in the final gather: the ray stops at `TMin + √3 · cell`
+  (3.6 m in the first clipmap); if it hit nothing it reads the eight probes
+  with trilinear weights and parallax correction on a sphere of 1.5 · TMin.
+  If no probe has data yet, the ray goes on to the end.
+- **Reset** (R06-16): first frame, pre-exposure change, on
+  re-enabling, and at every global light change. What counts is the number
+  and color of the lights, direction of the directionals and sky, not the position of local
+  lights. The reset frame retraces up to 1024 probes.
+- `PatinaSettings::radiance_cache` (default on), or
+  `--oxide-patina-no-radiance-cache` for comparisons.
 
-Verifica:
+Verification:
 - `cargo test -p oxide_render`:
-  - probe sui multipli della cella, coincidenti tra livelli;
-  - clipmap ferme finché la camera resta nella cella;
-  - la firma della luce cambia con colore, sole, cielo e numero di luci, non
-    con una luce locale che si muove.
-- Visualizer `radiance_cache` (sfere dei probe) e `radiance_cache.atlas`, su
-  `patina_test`, Sponza e nell'editor: probe allocati attorno alle superfici
-  visibili, circa un terzo dell'atlas usato.
+  - probes on multiples of the cell, coinciding across levels;
+  - clipmaps still while the camera stays in the cell;
+  - the light signature changes with color, sun, sky and number of lights, not
+    with a moving local light.
+- Visualizers `radiance_cache` (probe spheres) and `radiance_cache.atlas`, on
+  `patina_test`, Sponza and in the editor: probes allocated around the visible
+  surfaces, about a third of the atlas used.
 - Sponza, 1600×900, RTX 4080, `--oxide-timing`:
 
-  | | final gather | radiance cache | totale |
+  | | final gather | radiance cache | total |
   |---|---|---|---|
-  | senza cache | 1,25 ms | — | 1,25 ms |
-  | con cache | 0,91 ms | 0,31 ms | 1,22 ms |
+  | without cache | 1.25 ms | — | 1.25 ms |
+  | with cache | 0.91 ms | 0.31 ms | 1.22 ms |
 
-  I raggi lunghi del gather costano un quarto in meno e la cache li ripaga.
-  `indirect_diffuse` con la cache è più pulita negli spazi grandi (loggiato
-  superiore, pavimento). Il rumore ad alta frequenza scende dell'8%.
-- Editor con Sponza: 75–85 FPS con la cache accesa.
+  The gather's long rays cost a quarter less and the cache pays them back.
+  `indirect_diffuse` with the cache is cleaner in large spaces (upper
+  loggia, floor). High-frequency noise drops by 8%.
+- Editor with Sponza: 75–85 FPS with the cache on.
 
-Differenze e limiti:
-- **Probe da 16×16 raggi** invece di 32×32 e un solo mip: un atlas a 32 con
-  8192 probe sarebbe 4× più grande e il trace 4× più caro.
-- **Costo uniforme**: niente probe a metà o doppia risoluzione per distanza
-  (§2.3.4) né "force downsample".
-- **Niente correzione `T²/…`** dell'intensità nella parallasse.
-- **Niente probe adattivi**, cielo a parte (sky visibility) né istanze per
-  la traslucenza e l'irradiance field.
-- **Le riflessioni non leggono ancora la cache**: tracciano fino in fondo.
-- La cache è per vista: due camere Patina hanno due cache.
+Differences and limits:
+- **Probes of 16×16 rays** instead of 32×32 and a single mip: a 32 atlas with
+  8192 probes would be 4× larger and the trace 4× more expensive.
+- **Uniform cost**: no half or double resolution probes by distance
+  (§2.3.4) and no "force downsample".
+- **No `T²/…` correction** of the intensity in the parallax.
+- **No adaptive probes**, sky aside (sky visibility), and no instances for
+  translucency and the irradiance field.
+- **Reflections do not read the cache yet**: they trace to the end.
+- The cache is per view: two Patina cameras have two caches.
 
-## F7 — Ray tracing hardware (fatta)
+## F7 — Hardware ray tracing (done)
 
-Cosa c'è (`hardware_rt.rs`, `hardware_rt.wesl`):
-- **Scena di Solari**: `bevy_solari::scene::RaytracingScenePlugin` (BLAS, TLAS,
-  buffer bindless), feature `bevy_solari` di Bevy in `oxide_render`. La
-  `SolariLightingPlugin` non c'è: la luce resta quella di Patina.
-- **Copie RT delle mesh**: Solari vuole esattamente posizione, normale, UV e
-  tangente con indici a 32 bit. Per ogni entità visibile con `Mesh3d` e
-  `StandardMaterial` Patina crea un figlio interno (`PatinaInternal`, nascosto
-  nell'editor) con `RaytracingMesh3d`:
-  - la copia ha le posizioni vere; normali, UV e tangenti sono di riempimento;
-  - c'è un solo materiale neutro;
-  - fino a 4 milioni di vertici convertiti per frame, una copia per mesh
-    sorgente.
-  Solari non guarda la visibilità: il figlio perde la `RaytracingMesh3d` quando
-  l'entità si nasconde (varianti di Sponza).
-- **Ray query** nel final gather, nelle riflessioni e nel trace dei probe della
-  radiance cache, al posto di mesh SDF e global SDF:
-  - normale geometrica dal triangolo colpito, nessun culling;
-  - luce dalla surface cache con gli oggetti della cella della clipmap più fine
-    (come gli hit del global SDF).
-- **Varianti delle pipeline** con `HARDWARE_RT`: il modulo `hardware_rt.wesl` si
-  importa solo con `@if(HARDWARE_RT)`, quindi senza RT gli shader non contengono
-  né ray query né binding array.
-- **Una decisione per tutta la vista** (R01-04): `PatinaSettings::hardware_ray_tracing`
-  (spento di default, `--oxide-patina-hardware-rt`). Serve anche che la GPU abbia
-  le feature di Solari, che tutte le mesh visibili abbiano la copia, e che TLAS
-  e pipeline siano pronte nel frame. Altrimenti si usano le distance field.
-- `HardwareRtStatus` (main world → render world): supportato, richiesto, mesh
-  pronte, mesh in attesa.
+What exists (`hardware_rt.rs`, `hardware_rt.wesl`):
+- **Solari scene**: `bevy_solari::scene::RaytracingScenePlugin` (BLAS, TLAS,
+  bindless buffers), feature `bevy_solari` of Bevy in `oxide_render`. The
+  `SolariLightingPlugin` is not there: the light stays Patina's.
+- **RT copies of the meshes**: Solari wants exactly position, normal, UV and
+  tangent with 32-bit indices. For each visible entity with `Mesh3d` and
+  `StandardMaterial` Patina creates an internal child (`PatinaInternal`, hidden
+  in the editor) with `RaytracingMesh3d`:
+  - the copy has the real positions; normals, UVs and tangents are filler;
+  - there is a single neutral material;
+  - up to 4 million vertices converted per frame, one copy per source
+    mesh.
+  Solari does not look at visibility: the child loses its `RaytracingMesh3d` when
+  the entity hides (Sponza variants).
+- **Ray queries** in the final gather, in the reflections and in the radiance cache
+  probe trace, in place of SDF meshes and global SDF:
+  - geometric normal from the hit triangle, no culling;
+  - light from the surface cache with the objects of the finest clipmap's cell
+    (like the global SDF hits).
+- **Pipeline variants** with `HARDWARE_RT`: the `hardware_rt.wesl` module is
+  imported only with `@if(HARDWARE_RT)`, so without RT the shaders contain
+  neither ray queries nor binding arrays.
+- **One decision for the whole view** (R01-04): `PatinaSettings::hardware_ray_tracing`
+  (off by default, `--oxide-patina-hardware-rt`). It also requires that the GPU has
+  Solari's features, that all visible meshes have the copy, and that the TLAS
+  and pipelines are ready in the frame. Otherwise the distance fields are used.
+- `HardwareRtStatus` (main world → render world): supported, requested, meshes
+  ready, meshes waiting.
 
-Verifica (RTX 4080, 1600×900):
+Verification (RTX 4080, 1600×900):
 - `cargo test -p oxide_render`:
-  - la decisione: GPU senza feature o mesh in preparazione → distance field;
-    `rt_compare` → metà destra;
-  - la copia soddisfa la verifica di compatibilità di Solari (indici U16 → U32,
-    attributi in ordine), le linee si scartano.
-- `rt_compare` su `patina_test`, su Sponza e nell'editor (porta propria): le due
-  metà sono coerenti.
-- Su Sponza l'immagine RT è più pulita: niente macchie scure alla base delle
-  colonne e sotto il loggiato. Le distance field delle mesh grandi (voxel fino a
-  0,67 m) occludono troppo vicino al pavimento. Luminanza media dell'indiretta
-  35 con SDF, 45 con RT.
+  - the decision: GPU without the feature or meshes in preparation → distance field;
+    `rt_compare` → right half;
+  - the copy satisfies Solari's compatibility check (U16 → U32 indices,
+    attributes in order), lines are discarded.
+- `rt_compare` on `patina_test`, on Sponza and in the editor (own port): the two
+  halves are consistent.
+- On Sponza the RT image is cleaner: no dark patches at the base of the
+  columns and under the loggia. The large meshes' distance fields (voxels up to
+  0.67 m) occlude too close to the floor. Mean luminance of the indirect light
+  35 with SDF, 45 with RT.
 - Sponza `--bench --oxide-timing`:
 
-  | | gather | radiance cache | riflessioni | frame (var. 1 / 2 / 3) |
+  | | gather | radiance cache | reflections | frame (var. 1 / 2 / 3) |
   |---|---|---|---|---|
-  | distance field | 0,90 ms | 0,31 ms | 0,13 ms | 16,6 / 16,1 / 18,4 ms |
-  | ray tracing | 0,60–0,72 ms | 0,33–0,41 ms | 0,11–0,13 ms | 16,7 / 16,4 / 20,1 ms |
+  | distance field | 0.90 ms | 0.31 ms | 0.13 ms | 16.6 / 16.1 / 18.4 ms |
+  | ray tracing | 0.60–0.72 ms | 0.33–0.41 ms | 0.11–0.13 ms | 16.7 / 16.4 / 20.1 ms |
 
-  Le passate di Patina costano meno con le ray query. Nella variante 3 il frame
-  costa 1,7 ms in più per la TLAS di 10 000 candele.
+  Patina's passes cost less with ray queries. In variant 3 the frame
+  costs 1.7 ms more for the TLAS of 10,000 candles.
 
-Problemi incontrati:
-- Con le copie RT sulle entità stesse, quindi con i loro materiali, la
-  variante 3 di Sponza si bloccava: CPU e GPU ferme, nessun frame. Le 10 000
-  fiamme emissive diventano luci di Solari. Con i figli e il materiale neutro il
-  blocco sparisce. La causa esatta dentro Solari non è isolata.
+Problems encountered:
+- With the RT copies on the entities themselves, so with their materials,
+  variant 3 of Sponza froze: CPU and GPU stopped, no frames. The 10,000
+  emissive flames become Solari lights. With the children and the neutral material the
+  freeze disappears. The exact cause inside Solari is not isolated.
 
-Differenze e limiti:
-- **Niente hit lighting** né valutazione dei materiali agli hit: la luce viene
-  dalla surface cache, quindi dove le card mancano (Sponza) gli hit sono neri
-  come con le distance field.
-- **World cache** (spenta di default nella specifica) non implementata; il
-  visualizer `world_cache` non è registrato.
-- **Ombre della surface cache** ancora con le distance field: le passate di
-  lighting girano in encoder propri fuori dal grafo.
-- **Far field** (§2.3.9) e trace delle istanze lontane non separati: la TLAS è
-  una sola.
-- Le copie RT duplicano i vertici in memoria GPU (48 byte per vertice, con
-  normali, UV e tangenti di riempimento); non misurato.
-- **Senza ray query** il plugin di Solari non si carica (avviso nel log), le
-  varianti `HARDWARE_RT` non si creano e Patina resta sulle distance field,
-  anche con `hardware_ray_tracing` acceso o in Epic; `rt_compare` scrive
-  "hardware RT not supported by this GPU" nell'etichetta. Per provarlo su una
-  GPU che le ha: `OXIDE_DISABLE_RAY_QUERY=1` nell'ambiente del gioco (o
-  dell'editor, che lo passa al gioco) crea il device senza la feature.
-  Provato su PatinaTest (RTX 4080 senza ray query, gioco Development): Cornell
-  box con i rimbalzi colorati, riflessi sulla sfera e sulla lastra, 137 FPS
-  nel viewport; in Epic con `hardware_ray_tracing` acceso nessun errore
+Differences and limits:
+- **No hit lighting** or material evaluation at hits: the light comes
+  from the surface cache, so where cards are missing (Sponza) hits are black
+  as with the distance fields.
+- **World cache** (off by default in the specification) not implemented; the
+  `world_cache` visualizer is not registered.
+- **Surface cache shadows** still with the distance fields: the lighting
+  passes run in their own encoders outside the graph.
+- **Far field** (§2.3.9) and trace of distant instances not separated: the TLAS is
+  a single one.
+- The RT copies duplicate the vertices in GPU memory (48 bytes per vertex, with
+  filler normals, UVs and tangents); not measured.
+- **Without ray queries** Solari's plugin does not load (warning in the log), the
+  `HARDWARE_RT` variants are not created and Patina stays on the distance fields,
+  even with `hardware_ray_tracing` on or in Epic; `rt_compare` writes
+  "hardware RT not supported by this GPU" in the label. To test it on a
+  GPU that has them: `OXIDE_DISABLE_RAY_QUERY=1` in the environment of the game (or
+  of the editor, which passes it to the game) creates the device without the feature.
+  Tested on PatinaTest (RTX 4080 without ray queries, Development game): Cornell
+  box with colored bounces, reflections on the sphere and on the slab, 137 FPS
+  in the viewport; in Epic with `hardware_ray_tracing` on no errors
   (`docs/patina/senza_ray_query.jpg`).
 
-## F8 — Rifiniture (fatta, semplificata)
+## F8 — Polish (done, simplified)
 
-### Livelli di scalabilità (R01-29)
+### Scalability levels (R01-29)
 
-`Patina::quality` (`PatinaQuality`), per camera, e il gruppo
-`global_illumination` delle `RenderSettings`:
+`Patina::quality` (`PatinaQuality`), per camera, and the
+`global_illumination` group of the `RenderSettings`:
 - `mode`:
-  - `Game` (default): lascia Patina come l'ha messa il gioco, ma ne imposta la
-    qualità;
-  - `Off`: toglie Patina dalla camera, e resta la luce di Bevy;
-  - `Patina`: la mette, con la qualità scelta.
+  - `Game` (default): leaves Patina as the game set it, but sets its
+    quality;
+  - `Off`: removes Patina from the camera, and Bevy's light remains;
+  - `Patina`: puts it on, with the chosen quality.
 - `quality`:
 
-  | Livello | Cosa fa | Patina su Sponza (ms GPU) |
+  | Level | What it does | Patina on Sponza (GPU ms) |
   |---|---|---|
-  | Low | gather a irradiance field, luce della cache a metà velocità | 0,47 |
-  | Medium | screen probe senza mesh SDF, niente raggi di riflessione | 1,09 |
-  | High (default) | screen probe con mesh SDF e riflessioni | 1,34 |
-  | Epic | come High, più ray tracing hardware se c'è e il doppio dei probe della radiance cache | 1,08 (con RT) |
+  | Low | irradiance field gather, cache light at half speed | 0.47 |
+  | Medium | screen probes without SDF meshes, no reflection rays | 1.09 |
+  | High (default) | screen probes with SDF meshes and reflections | 1.34 |
+  | Epic | like High, plus hardware ray tracing if available and double the radiance cache probes | 1.08 (with RT) |
 
-- `--oxide-patina-quality low|medium|high|epic` per le prove.
-- Senza mesh SDF il global SDF parte a due voxel della clipmap più fine:
-  partendo da zero colpiva la superficie stessa e Medium usciva quasi nero.
-- La luce della surface cache è una sola per tutte le viste: rallenta solo se
-  tutte le camere Patina sono Low.
+- `--oxide-patina-quality low|medium|high|epic` for testing.
+- Without SDF meshes the global SDF starts two voxels of the finest clipmap away:
+  starting from zero it hit the surface itself and Medium came out nearly black.
+- The surface cache light is shared by all views: it slows down only if
+  all Patina cameras are Low.
 
-### Gather a irradiance field (R09-18…21)
+### Irradiance field gather (R09-18…21)
 
-La qualità Low usa la radiance cache della vista come irradiance field:
+The Low quality uses the view's radiance cache as an irradiance field:
 - TMin 0;
-- dopo il filtro, ogni probe tracciato salva SH L1 dell'irradianza e una
-  validità: non è valido con più di un quarto dei raggi che colpiscono entro il
-  5% di cella, cioè probe dentro la geometria;
-- per pixel, gli otto probe attorno con pesi trilineari × peso di faccia
-  posteriore (wrap al quadrato), poi lo stesso accumulo temporale del gather;
-- niente raggi per screen probe: gli screen probe servono solo a marcare.
+- after the filter, each traced probe saves L1 SH of the irradiance and a
+  validity: it is not valid with more than a quarter of the rays hitting within
+  5% of a cell, that is probes inside geometry;
+- per pixel, the eight surrounding probes with trilinear weights × back-face
+  weight (squared wrap), then the same temporal accumulation as the gather;
+- no rays per screen probe: the screen probes serve only to mark.
 
-Differenze: niente rilocazione dei probe né test di occlusione (varianza delle
-distanze); le zone sotto i portici prendono meno luce che con gli screen probe.
+Differences: no probe relocation or occlusion test (distance variance);
+areas under porticoes get less light than with the screen probes.
 
-### Volume per traslucidi e nebbia (cap. 09 §4)
+### Volume for translucents and fog (ch. 09 §4)
 
 `translucency_volume.rs`:
-- **Froxel**: 32 px, 26 slice esponenziali (`log2(d + 1) · 4`) fino a 80 m.
-- **Raggi**: 9 per froxel, sull'ottaedro 3×3 con jitter di posizione (Halton)
-  e di direzione. Global SDF fino alla consegna, poi radiance cache opaca (solo
-  se gli otto probe ci sono quasi tutti: i froxel non marcano), poi il resto
-  del raggio o il cielo.
-- **Contenuto**: radianza media e banda 1 della luminanza, accumulo temporale
-  0,9 riproiettato.
-- **Quando gira**: solo sulle camere con `VolumetricFog` di Bevy e almeno un
-  `FogVolume`, o con il visualizer `patina.translucency_volume`. Costo
-  0,52 ms su `patina_test`.
-- **Consumatore**: un pass additivo dopo la nebbia volumetrica di Bevy. Lungo il
-  raggio del pixel, slice per slice, lo scattering dei `FogVolume` (densità ×
-  scattering × colore, fase isotropa) diffonde la radianza del froxel, con
-  l'estinzione per tratto.
-- `patina_test --fog`: una scatola di nebbia sopra la scena, con la
-  `VolumetricLight` sul sole.
+- **Froxels**: 32 px, 26 exponential slices (`log2(d + 1) · 4`) up to 80 m.
+- **Rays**: 9 per froxel, on the 3×3 octahedron with position (Halton)
+  and direction jitter. Global SDF up to handoff, then opaque radiance cache (only
+  if the eight probes are nearly all there: froxels do not mark), then the rest
+  of the ray or the sky.
+- **Content**: mean radiance and luminance band 1, temporal accumulation
+  0.9 reprojected.
+- **When it runs**: only on cameras with Bevy's `VolumetricFog` and at least one
+  `FogVolume`, or with the `patina.translucency_volume` visualizer. Cost
+  0.52 ms on `patina_test`.
+- **Consumer**: an additive pass after Bevy's volumetric fog. Along the
+  pixel's ray, slice by slice, the scattering of the `FogVolume`s (density ×
+  scattering × color, isotropic phase) diffuses the froxel's radiance, with
+  extinction per segment.
+- `patina_test --fog`: a fog box above the scene, with the
+  `VolumetricLight` on the sun.
 
-Differenze:
-- **I materiali traslucidi di Bevy non leggono il volume**: servirebbe toccare i
-  loro shader. Restano con la luce ambiente di Bevy.
-- Nessun filtro spaziale, nessuna radiance cache dedicata (§4.5), fase
-  isotropa invece di Henyey-Greenstein.
+Differences:
+- **Bevy's translucent materials do not read the volume**: their shaders would
+  have to be touched. They keep Bevy's ambient light.
+- No spatial filter, no dedicated radiance cache (§4.5), isotropic
+  phase instead of Henyey-Greenstein.
 
-## F6 — Riflessioni (parziale)
+## F6 — Reflections (partial)
 
-Cosa c'è (`reflections.wesl`, nel sistema del gather):
-- **Raggi dedicati** sui pixel con roughness sotto 0,4
+What exists (`reflections.wesl`, in the gather system):
+- **Dedicated rays** on pixels with roughness below 0.4
   (`gi.Reflections.MaxRoughnessToTrace`):
-  - uno per blocco 2×2, con il pixel tracciato che ruota ogni frame (R08-05);
-  - direzione da un campione GGX della normale, specchio esatto sotto 0,001
+  - one per 2×2 block, with the traced pixel rotating every frame (R08-05);
+  - direction from a GGX sample of the normal, exact mirror below 0.001
     (R08-06);
-  - catena mesh SDF → global SDF → cielo con la luce della surface cache;
-  - limite d'intensità.
-- **Ricostruzione** a piena risoluzione dai raggi validi vicini e accumulo
-  temporale con riproiezione (peso 0,25).
-- **Composite speculare.** Le riflessioni sotto la roughness massima e la
-  speculare ruvida sopra, approssimata con l'irradianza / π, si mescolano con
-  la dissolvenza di 0,1 (R08-01). Il risultato si moltiplica per la BRDF
-  ambientale approssimata di Karis, con F0 dalla reflectance e dal metallic
-  del G-buffer (R08-23).
-- `patina_test` ha ora un pavimento lucido e una sfera cromata.
+  - chain SDF meshes → global SDF → sky with the surface cache light;
+  - intensity limit.
+- **Reconstruction** at full resolution from the nearby valid rays and temporal
+  accumulation with reprojection (weight 0.25).
+- **Specular composite.** Reflections below the maximum roughness and the
+  rough specular above, approximated with irradiance / π, are blended with
+  a fade of 0.1 (R08-01). The result is multiplied by Karis's approximate
+  environment BRDF, with F0 from the G-buffer's reflectance and metallic
+  (R08-23).
+- `patina_test` now has a glossy floor and a chrome sphere.
 
-Verifica:
-- La sfera cromata riflette terreno, cielo e i bordi rosso/verde della Cornell.
-  Senza Patina, e senza environment map, sarebbe nera fuori dai riflessi
-  delle luci.
-- `compare`: a sinistra le facce in ombra delle scatole sono nere, a destra
-  hanno la luce indiretta.
+Verification:
+- The chrome sphere reflects ground, sky and the Cornell's red/green edges.
+  Without Patina, and without an environment map, it would be black outside the
+  light reflections.
+- `compare`: on the left the shadowed faces of the boxes are black, on the right
+  they have the indirect light.
 
-- Il pavimento lucido riflette la parete rossa, le scatole e il verde della
-  Cornell box, anche nell'immagine Lit.
+- The glossy floor reflects the red wall, the boxes and the green of the
+  Cornell box, also in the Lit image.
 
-**Problema trovato e risolto.** Il pavimento all'inizio rifletteva solo la luce
-del terreno. Il terreno di 80 m ha una mesh SDF grossolana (voxel 0,67 m) e i
-raggi, partiti 5 cm sopra, lo "colpivano" subito con il bias costante. Ora
-l'espansione della superficie cresce con la distanza dall'origine (R05-06),
-come chiede la specifica. Questo toglie le auto-intersezioni anche ai probe
-del gather.
+**Problem found and solved.** The floor at first reflected only the ground's light.
+The 80 m ground has a coarse SDF mesh (0.67 m voxel) and the
+rays, starting 5 cm above, "hit" it immediately with the constant bias. Now the
+surface expansion grows with the distance from the origin (R05-06),
+as the specification asks. This also removes self-intersections from the gather's
+probes.
 
-Differenze dalla specifica:
-- niente resolve con i pesi BRDF dei vicini (R08-17);
-- niente denoiser spaziale né clamp di vicinato in YCoCg (R08-19…22);
-- niente riflessioni dell'acqua né dei traslucidi (R08-03);
-- niente hit lighting (R08-13).
+Differences from the specification:
+- no resolve with the neighbors' BRDF weights (R08-17);
+- no spatial denoiser or neighborhood clamp in YCoCg (R08-19…22);
+- no reflections of water or translucents (R08-03);
+- no hit lighting (R08-13).
 
-Problemi a parte, non di Patina:
-- Nei Megascans l'import non produce le texture `_H` (altezza) che il glTF
-  referenzia: "Path not found …_4K_H.ktx2".
+Separate problems, not Patina's:
+- In the Megascans the import does not produce the `_H` (height) textures that the glTF
+  references: "Path not found …_4K_H.ktx2".
