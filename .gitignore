@@ -3,6 +3,6 @@
 .vs/
 .idea/
 /scenes/
-.claude/worktrees/
+.claude/
 # Saved/ of the games: recordings, screenshots, profiles, local cvars.
 games/*/Saved/
