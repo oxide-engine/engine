@@ -151,34 +151,178 @@ pub fn joint_count(doc: &Value) -> u32 {
     doc["skins"].as_array().and_then(|s| s.first()).and_then(|s| s["joints"].as_array()).map_or(0, |j| j.len() as u32)
 }
 
-/// Ruolo di ogni immagine dedotto dai materiali che la usano.
+/// Role of every image, from the materials that use it.
 ///
-/// Se un'immagine serve a più ruoli vince quello più esigente: una normal map
-/// usata anche come colore resta normal map, un colore con alpha resta con alpha.
+/// When an image serves several roles the most demanding one wins: a normal map
+/// also used as a colour stays a normal map, a colour with alpha keeps its alpha.
+/// Textures of material extensions (clearcoat, sheen, specular, transmission…)
+/// count too: a normal map by name, a colour when the name says so, data otherwise.
 pub fn image_roles(doc: &Value) -> BTreeMap<usize, TextureRole> {
     let mut roles = BTreeMap::new();
     let textures = doc["textures"].as_array().cloned().unwrap_or_default();
-    let image_of = |info: &Value| -> Option<usize> {
-        let texture = info["index"].as_u64()? as usize;
-        textures.get(texture)?["source"].as_u64().map(|i| i as usize)
-    };
-    let mut assign = |image: Option<usize>, role: TextureRole| {
-        if let Some(image) = image {
-            let entry = roles.entry(image).or_insert(role);
-            *entry = stronger(*entry, role);
-        }
-    };
-    for material in doc["materials"].as_array().into_iter().flatten() {
+    let mut materials = doc["materials"].as_array().cloned().unwrap_or_default();
+    for material in &mut materials {
         let blends = matches!(material["alphaMode"].as_str(), Some("MASK" | "BLEND"));
-        let pbr = &material["pbrMetallicRoughness"];
-        let color = if blends { TextureRole::ColorAlpha } else { TextureRole::Color };
-        assign(image_of(&pbr["baseColorTexture"]), color);
-        assign(image_of(&material["emissiveTexture"]), TextureRole::Color);
-        assign(image_of(&pbr["metallicRoughnessTexture"]), TextureRole::Linear);
-        assign(image_of(&material["occlusionTexture"]), TextureRole::Linear);
-        assign(image_of(&material["normalTexture"]), TextureRole::Normal);
+        visit_texture_infos(material, &mut |slot, info| {
+            let role = slot_role(slot, blends);
+            let Some(texture) = info["index"].as_u64().and_then(|t| textures.get(t as usize)) else { return };
+            for image in texture_images(texture) {
+                let entry = roles.entry(image).or_insert(role);
+                *entry = stronger(*entry, role);
+            }
+        });
     }
     roles
+}
+
+/// Removes the textures no material uses, then the images no remaining texture
+/// uses, and renumbers the references. Loaders read every texture of a glTF, so
+/// an image the import did not convert (a height map nobody samples, say) would
+/// otherwise be looked for at load time. Returns how many images were removed.
+pub fn prune_unused_textures(doc: &mut Value) -> usize {
+    let texture_count = doc["textures"].as_array().map_or(0, Vec::len);
+    let image_count = doc["images"].as_array().map_or(0, Vec::len);
+    if texture_count == 0 && image_count == 0 {
+        return 0;
+    }
+
+    // Textures: the ones a material points at, in their order.
+    let mut used_textures = vec![false; texture_count];
+    if let Some(materials) = doc.get_mut("materials").and_then(Value::as_array_mut) {
+        for material in materials.iter_mut() {
+            visit_texture_infos(material, &mut |_, info| {
+                if let Some(t) = info["index"].as_u64().map(|t| t as usize).filter(|t| *t < texture_count) {
+                    used_textures[t] = true;
+                }
+            });
+        }
+    }
+    let texture_map = renumber(&used_textures);
+    if let Some(materials) = doc.get_mut("materials").and_then(Value::as_array_mut) {
+        for material in materials.iter_mut() {
+            visit_texture_infos(material, &mut |_, info| {
+                if let Some(new) = info["index"].as_u64().and_then(|t| texture_map.get(t as usize).copied().flatten()) {
+                    info["index"] = Value::from(new);
+                }
+            });
+        }
+    }
+    if let Some(textures) = doc.get_mut("textures").and_then(Value::as_array_mut) {
+        let mut i = 0;
+        textures.retain(|_| {
+            i += 1;
+            used_textures[i - 1]
+        });
+    }
+
+    // Images: the ones a remaining texture uses.
+    let mut used_images = vec![false; image_count];
+    for texture in doc["textures"].as_array().into_iter().flatten() {
+        for image in texture_images(texture) {
+            if image < image_count {
+                used_images[image] = true;
+            }
+        }
+    }
+    let image_map = renumber(&used_images);
+    if let Some(textures) = doc.get_mut("textures").and_then(Value::as_array_mut) {
+        for texture in textures.iter_mut() {
+            for_each_image_source(texture, &mut |source| {
+                if let Some(new) = source.as_u64().and_then(|i| image_map.get(i as usize).copied().flatten()) {
+                    *source = Value::from(new);
+                }
+            });
+        }
+    }
+    let removed = used_images.iter().filter(|used| !**used).count();
+    if removed > 0
+        && let Some(images) = doc.get_mut("images").and_then(Value::as_array_mut)
+    {
+        let mut i = 0;
+        images.retain(|_| {
+            i += 1;
+            used_images[i - 1]
+        });
+    }
+    removed
+}
+
+/// New index of every kept element (`None` for the removed ones).
+fn renumber(used: &[bool]) -> Vec<Option<usize>> {
+    let mut next = 0;
+    used.iter()
+        .map(|&keep| {
+            keep.then(|| {
+                next += 1;
+                next - 1
+            })
+        })
+        .collect()
+}
+
+/// Calls `f` with the slot name and the `textureInfo` object of every texture a
+/// material references: the core slots and any `{"index": …}` object inside its
+/// extensions.
+fn visit_texture_infos(material: &mut Value, f: &mut dyn FnMut(&str, &mut Value)) {
+    for slot in ["normalTexture", "occlusionTexture", "emissiveTexture"] {
+        if let Some(info) = material.get_mut(slot).filter(|i| i.get("index").is_some()) {
+            f(slot, info);
+        }
+    }
+    if let Some(pbr) = material.get_mut("pbrMetallicRoughness") {
+        for slot in ["baseColorTexture", "metallicRoughnessTexture"] {
+            if let Some(info) = pbr.get_mut(slot).filter(|i| i.get("index").is_some()) {
+                f(slot, info);
+            }
+        }
+    }
+    fn walk(value: &mut Value, f: &mut dyn FnMut(&str, &mut Value)) {
+        let Some(object) = value.as_object_mut() else { return };
+        for (key, child) in object.iter_mut() {
+            if child.get("index").is_some_and(Value::is_u64) {
+                f(key, child);
+            } else if child.is_object() {
+                walk(child, f);
+            }
+        }
+    }
+    if let Some(extensions) = material.get_mut("extensions") {
+        walk(extensions, f);
+    }
+}
+
+/// Role of a texture slot. `blends`: the material is MASK or BLEND, so its base
+/// colour keeps the alpha.
+fn slot_role(slot: &str, blends: bool) -> TextureRole {
+    match slot {
+        "baseColorTexture" | "diffuseTexture" if blends => TextureRole::ColorAlpha,
+        "baseColorTexture" | "diffuseTexture" | "emissiveTexture" => TextureRole::Color,
+        slot if slot.contains("Normal") || slot == "normalTexture" => TextureRole::Normal,
+        slot if slot.contains("ColorTexture") || slot == "specularGlossinessTexture" => TextureRole::Color,
+        _ => TextureRole::Linear,
+    }
+}
+
+/// The images a texture reads: `source` and the `source` of its extensions
+/// (`KHR_texture_basisu`, `EXT_texture_webp`…).
+fn texture_images(texture: &Value) -> Vec<usize> {
+    let mut texture = texture.clone();
+    let mut images = Vec::new();
+    for_each_image_source(&mut texture, &mut |source| images.extend(source.as_u64().map(|i| i as usize)));
+    images
+}
+
+fn for_each_image_source(texture: &mut Value, f: &mut dyn FnMut(&mut Value)) {
+    if let Some(source) = texture.get_mut("source") {
+        f(source);
+    }
+    if let Some(extensions) = texture.get_mut("extensions").and_then(Value::as_object_mut) {
+        for extension in extensions.values_mut() {
+            if let Some(source) = extension.get_mut("source") {
+                f(source);
+            }
+        }
+    }
 }
 
 /// Il ruolo più esigente fra due. Precedenza: Normal > ColorAlpha > Color > Linear.
@@ -225,6 +369,57 @@ mod tests {
         assert_eq!(roles[&2], TextureRole::Linear);
         assert_eq!(roles[&3], TextureRole::ColorAlpha);
         assert_eq!(external_refs(&doc).len(), 4);
+    }
+
+    #[test]
+    fn roles_of_extension_textures() {
+        let doc: Value = serde_json::from_str(
+            r#"{
+              "images": [{"uri":"cc.png"},{"uri":"ccn.png"},{"uri":"sheen.png"}],
+              "textures": [{"source":0},{"source":1},{"extensions":{"EXT_texture_webp":{"source":2}}}],
+              "materials": [{"extensions":{
+                "KHR_materials_clearcoat":{"clearcoatTexture":{"index":0},"clearcoatNormalTexture":{"index":1}},
+                "KHR_materials_sheen":{"sheenColorTexture":{"index":2}}
+              }}]
+            }"#,
+        )
+        .unwrap();
+        let roles = image_roles(&doc);
+        assert_eq!(roles[&0], TextureRole::Linear);
+        assert_eq!(roles[&1], TextureRole::Normal);
+        assert_eq!(roles[&2], TextureRole::Color);
+    }
+
+    #[test]
+    fn unused_textures_and_images_are_pruned() {
+        // Image 1 (a height map) has a texture no material uses; image 3 has none.
+        let mut doc: Value = serde_json::from_str(
+            r#"{
+              "images": [{"uri":"n.png"},{"uri":"h.png"},{"uri":"b.png"},{"uri":"x.png"},{"uri":"cc.png"}],
+              "textures": [{"source":0},{"source":1},{"source":2},{"source":4}],
+              "materials": [
+                {"normalTexture":{"index":0},"pbrMetallicRoughness":{"baseColorTexture":{"index":2}}},
+                {"extensions":{"KHR_materials_clearcoat":{"clearcoatTexture":{"index":3}}}}
+              ]
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(prune_unused_textures(&mut doc), 2);
+        let uris: Vec<&str> = doc["images"].as_array().unwrap().iter().map(|i| i["uri"].as_str().unwrap()).collect();
+        assert_eq!(uris, ["n.png", "b.png", "cc.png"]);
+        assert_eq!(doc["textures"], serde_json::json!([{"source":0},{"source":1},{"source":2}]));
+        assert_eq!(doc["materials"][0]["normalTexture"]["index"], 0);
+        assert_eq!(doc["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]["index"], 1);
+        assert_eq!(doc["materials"][1]["extensions"]["KHR_materials_clearcoat"]["clearcoatTexture"]["index"], 2);
+        let roles = image_roles(&doc);
+        assert_eq!(roles.keys().copied().collect::<Vec<_>>(), [0, 1, 2]);
+    }
+
+    #[test]
+    fn pruning_a_document_without_textures_changes_nothing() {
+        let mut doc: Value = serde_json::from_str(r#"{"asset": {"version": "2.0"}}"#).unwrap();
+        assert_eq!(prune_unused_textures(&mut doc), 0);
+        assert_eq!(doc, serde_json::json!({"asset": {"version": "2.0"}}));
     }
 
     #[test]
