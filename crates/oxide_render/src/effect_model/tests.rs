@@ -8,6 +8,10 @@ const FILES: &[(&str, &str)] = &[
     ("template sparks", include_str!("../../../../templates/third_person/Content/effects/sparks.oxfx")),
     ("new effect", include_str!("../../../oxide_editor/assets/new/effect.oxfx")),
     ("live_demo sparks", include_str!("../../../../games/live_demo/Content/effects/sparks.oxfx")),
+    ("live_demo burst", include_str!("../../../../games/live_demo/Content/effects/burst.oxfx")),
+    ("live_demo riser", include_str!("../../../../games/live_demo/Content/effects/riser.oxfx")),
+    ("live_demo swirl", include_str!("../../../../games/live_demo/Content/effects/swirl.oxfx")),
+    ("live_demo surface", include_str!("../../../../games/live_demo/Content/effects/surface.oxfx")),
 ];
 
 #[test]
@@ -194,11 +198,20 @@ struct View {
     mip_bias: f32,
     frame_count: u32,
 };
+@group(0) @binding(0) var<uniform> view: View;
+";
+
+/// Stands in for `LIT_LIBRARY`, which needs Bevy's light bindings.
+const LIGHT: &str = "
+fn particle_light(world: vec3<f32>, normal: vec3<f32>, wrap: f32) -> vec3<f32> {
+    return vec3(view.exposure) * (normal * 0.5 + 0.5) * wrap;
+}
 ";
 
 /// The WGSL must pass the parser and the validator of naga (the one of wgpu).
 fn naga_check(name: &str, def: &EffectDef) {
-    let source = format!("{VIEW}{}", codegen::body(def));
+    let light = if codegen::lit(def) { LIGHT } else { "" };
+    let source = format!("{VIEW}{}{light}", codegen::body(def));
     let numbered = || source.lines().enumerate().map(|(i, line)| format!("{:4} {line}\n", i + 1)).collect::<String>();
     let module = match naga::front::wgsl::parse_str(&source) {
         Ok(module) => module,
@@ -229,6 +242,14 @@ fn every_module_compiles_alone_and_all_together() {
         all.add_module(info.key, Some(all.modules.len()));
     }
     naga_check("all twice", &all);
+    // Lit renderers: a sprite and a ribbon.
+    let mut lit = all.clone();
+    for path in ["sprite.lighting", "ribbon_2.lighting"] {
+        assert!(lit.set(path, &Value::Text("Lit".into())), "{path}");
+    }
+    assert!(codegen::lit(&lit) && !codegen::lit(&all));
+    assert_ne!(StackKey::of(&lit), StackKey::of(&all));
+    naga_check("all twice, lit", &lit);
     for (name, text) in FILES {
         naga_check(name, &EffectDef::from_ron(text).unwrap());
     }
@@ -267,4 +288,63 @@ fn stages_have_keys_and_every_kind_a_unique_key() {
     for info in MODULE_KINDS {
         assert_eq!(Module::new(info.key).unwrap().info().key, info.key);
     }
+}
+
+/// The light library with stand-ins for what it imports from Bevy (the same
+/// names and types as `bevy_pbr` 0.20), through naga.
+#[test]
+fn the_light_library_compiles() {
+    const BEVY: &str = "
+struct DirectionalLight {
+    color: vec4<f32>,
+    direction_to_light: vec3<f32>,
+    flags: u32,
+    shadow_depth_bias: f32,
+    num_cascades: u32,
+    depth_texture_base_index: u32,
+}
+struct Lights {
+    directional_lights: array<DirectionalLight, 10>,
+    ambient_color: vec4<f32>,
+    n_directional_lights: u32,
+}
+struct ClusteredLight {
+    light_custom_data: vec4<f32>,
+    color_inverse_square_range: vec4<f32>,
+    position_radius: vec4<f32>,
+    flags: u32,
+}
+struct ClusteredLights {
+    data: array<ClusteredLight>,
+}
+struct ClusterableObjectIndexRanges {
+    first_point_light_index_offset: u32,
+    first_spot_light_index_offset: u32,
+    first_rect_light_index_offset: u32,
+}
+@group(0) @binding(1) var<uniform> lights: Lights;
+@group(0) @binding(8) var<storage> clustered_lights: ClusteredLights;
+const DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT: u32 = 1u;
+const POINT_LIGHT_FLAGS_SPOT_LIGHT_Y_NEGATIVE: u32 = 2u;
+fn get_cascade_index(light_id: u32, view_z: f32) -> u32 { return light_id + u32(view_z); }
+fn world_to_directional_light_local(light_id: u32, cascade: u32, p: vec4<f32>) -> vec4<f32> { return p; }
+fn sample_shadow_map_hardware(light_local: vec2<f32>, depth: f32, array_index: i32) -> f32 { return depth; }
+fn clustering_view_fragment_cluster_index(frag: vec2<f32>, view_z: f32, ortho: bool) -> u32 { return u32(frag.x + view_z); }
+fn clustering_unpack_clusterable_object_index_ranges(cluster: u32) -> ClusterableObjectIndexRanges {
+    return ClusterableObjectIndexRanges(cluster, cluster, cluster);
+}
+fn clustering_get_clusterable_object_id(index: u32) -> u32 { return index; }
+fn getDistanceAttenuation(distance_square: f32, inverse_range_squared: f32) -> f32 { return 1.0 / distance_square; }
+";
+    let mut def = EffectDef::default();
+    assert!(def.set("sprite.lighting", &Value::Text("lit".into())));
+    let source = format!("{VIEW}{BEVY}{}{}", codegen::body(&def), codegen::LIT_LIBRARY.replace("clustering::", "clustering_"));
+    let module = naga::front::wgsl::parse_str(&source).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
+    naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
+        .validate(&module)
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    // The real shader imports Bevy's bindings instead of declaring `view`.
+    let wesl = codegen::wesl(&def);
+    assert!(wesl.contains("mesh_view_bindings::{view, lights, clustered_lights}") && !wesl.contains("var<uniform> view"));
+    assert!(codegen::wesl(&EffectDef::default()).contains("var<uniform> view: View"));
 }
