@@ -189,7 +189,9 @@ impl Render for SplashView {
             window.request_animation_frame();
         }
 
-        let version = if cfg!(debug_assertions) {
+        let version = if let Some(build) = crate::help::build_number() {
+            trf("Version {version} (build {build})", &[("version", &env!("CARGO_PKG_VERSION")), ("build", &build)])
+        } else if cfg!(debug_assertions) {
             trf("Version {version} (Debug)", &[("version", &env!("CARGO_PKG_VERSION"))])
         } else {
             trf("Version {version}", &[("version", &env!("CARGO_PKG_VERSION"))])
