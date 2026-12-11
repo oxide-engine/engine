@@ -1,8 +1,84 @@
-# OxideEngine
+<p align="center">
+  <a href="https://oxideengine.com">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/brand/wordmark/oxide-horizontal-orange-light.svg">
+      <img src="docs/brand/wordmark/oxide-horizontal-orange.svg" alt="OxideEngine" width="460">
+    </picture>
+  </a>
+</p>
 
-Game engine in Rust: runtime su [Bevy](https://bevy.org) 0.20, editor su GPUI (`gpui-pre` 0.3.15, la revisione usata da `gpui-component` 0.12). Solo Windows.
+<p align="center">
+  <b>A game engine in Rust with a full visual editor.</b><br>
+  Runtime built on <a href="https://bevy.org">Bevy</a>, native editor built on GPUI. Windows only, in development.
+</p>
 
-## Avvio
+<p align="center">
+  <a href="https://oxideengine.com">Website</a> ·
+  <a href="https://oxideengine.org">Documentation</a> ·
+  <a href="https://oxideengine.com/#download">Download</a> ·
+  <a href="https://github.com/oxide-engine/engine/issues">Issues</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a>
+</p>
+
+<p align="center">
+  <a href="#license"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-DB4316" alt="License: MIT OR Apache-2.0"></a>
+  <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-1A1715?logo=windows" alt="Platform: Windows 10 and 11">
+  <img src="https://img.shields.io/badge/rust-1.100.1-1A1715?logo=rust" alt="Rust 1.100.1">
+  <a href="https://bevy.org"><img src="https://img.shields.io/badge/bevy-0.20-1A1715" alt="Bevy 0.20"></a>
+  <a href="https://github.com/oxide-engine/engine/commits/dev"><img src="https://img.shields.io/github/last-commit/oxide-engine/engine/dev?color=DB4316" alt="Last commit"></a>
+  <a href="https://github.com/oxide-engine/engine/issues"><img src="https://img.shields.io/github/issues/oxide-engine/engine?color=DB4316" alt="Open issues"></a>
+  <a href="https://github.com/oxide-engine/engine/stargazers"><img src="https://img.shields.io/github/stars/oxide-engine/engine?color=DB4316" alt="GitHub stars"></a>
+</p>
+
+<p align="center">
+  <img src="games/live_demo/screenshot.png" alt="The OxideEngine editor playing the Live demo level: viewport, Outliner, Details and Content Browser" width="900">
+</p>
+
+OxideEngine pairs a Bevy runtime with an editor laid out like Unreal Engine: dockable panels, a level that is always there, Play-In-Editor, asset editors that open as documents. The editor and the game are separate processes, so a crash in game code never takes the editor down, and everything the editor does with the mouse can also be done from the command line.
+
+> [!NOTE]
+> OxideEngine is at version 0.1.0 and changes every day. File formats, the editor protocol and the APIs change without migration paths. It runs on Windows 10 and 11 only.
+
+## What is in it
+
+| Area | What you get | Read more |
+|---|---|---|
+| **Editor** | Viewport with gizmos and snapping, Outliner, Details generated from reflection, Content Browser, Output Log, Play-In-Editor, undo for everything, command palette, customizable shortcuts | [docs/editor.md](docs/editor.md) |
+| **Facet** | Virtual geometry: meshes of any density split into clusters with automatic level of detail, at a cost that follows the pixels on screen | [docs/facet.md](docs/facet.md) |
+| **Patina** | Dynamic global illumination, with a path for GPUs without ray tracing | [docs/patina.md](docs/patina.md) |
+| **Rendering** | Post-processing, sky and time of day, fog, decals, probes, GPU particles, Gaussian splatting | [docs/rendering.md](docs/rendering.md), [docs/vfx.md](docs/vfx.md), [docs/splatting.md](docs/splatting.md) |
+| **Material graph** | Node-based materials, reusable functions and instances, compiled to WESL and hot reloaded | [docs/material-graph.md](docs/material-graph.md) |
+| **Tarsia** | A gameplay language (`.ox`) with its own compiler and VM, next to plain Rust | [docs/tarsia.md](docs/tarsia.md) |
+| **Gameplay** | Remappable input actions, game states, physics and character controller, animation with state machines and IK, game UI, audio | [docs/gameplay-framework.md](docs/gameplay-framework.md), [docs/physics.md](docs/physics.md), [docs/animation.md](docs/animation.md), [docs/ui.md](docs/ui.md), [docs/audio.md](docs/audio.md) |
+| **Terrain** | Terrain and foliage | [docs/terrain.md](docs/terrain.md) |
+| **Live** | Visuals for music and stage: audio analysis and beat grids, MIDI and OSC, DMX, lasers, outputs | [docs/live.md](docs/live.md) |
+| **Asset pipeline** | Asset database with GUIDs and dependencies, KTX2 textures, glTF import, hot reload, `.oxpak` archives | [docs/asset-pipeline.md](docs/asset-pipeline.md) |
+| **Tooling** | The `oxide` command, Windows packaging, profiler, console variables | [docs/profiler.md](docs/profiler.md), [docs/console-variables.md](docs/console-variables.md) |
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/material-graph/editor-lava.png" alt="The material graph editor with a lava material"></td>
+    <td width="50%"><img src="docs/patina/sponza_lit_dopo.jpg" alt="Sponza lit by the sun and the sky with Patina"></td>
+  </tr>
+  <tr>
+    <td align="center">The material graph editor</td>
+    <td align="center">Sponza, lit by Patina</td>
+  </tr>
+</table>
+
+## Getting started
+
+### Install a build
+
+The installer is on [oxideengine.com](https://oxideengine.com/#download). It needs 64-bit Windows 10 or 11 and a DirectX 12 GPU. Projects are Rust crates that the editor compiles for you, so the installer also sets up Rust and the MSVC build tools.
+
+### Build from source
+
+You need [rustup](https://rustup.rs) and the Visual Studio Build Tools with the "Desktop development with C++" workload. The toolchain version is pinned in [`rust-toolchain.toml`](rust-toolchain.toml) and rustup installs it on the first build.
+
+```powershell
+git clone https://github.com/oxide-engine/engine.git
+```
 
 ```powershell
 cargo build --workspace
@@ -12,135 +88,76 @@ cargo build --workspace
 .\target\debug\oxide_editor.exe
 ```
 
-L'editor si apre sul **Project Browser** (progetti recenti, Open Project, New Project). Scelto un progetto, compare la splash con l'avanzamento (compilazione del gioco, import degli asset, avvio) e poi l'editor con il gioco nel pannello viewport. Si può saltare il browser:
+The first build compiles Bevy and takes a while. The editor opens on the **Project Browser**: recent projects, Open Project and New Project with the templates as cards. After you pick a project, a splash shows the progress (compiling the game, importing assets, starting) and then the editor opens with the level in the viewport.
+
+Linking with Bevy's debug information is slow. If a link takes minutes, set `$env:_LINK_ = '-DEBUG:NONE'` before building.
+
+### Create a project
+
+From the Project Browser, or from the command line:
 
 ```powershell
-.\target\debug\oxide_editor.exe --project N:\OxideProjects\Sponza
+cargo run --release -p oxide_cli -- new C:\OxideProjects\MyGame --template third_person
 ```
 
-Con `--game <exe>` (o l'eseguibile come primo argomento) l'editor lancia quel gioco senza compilare, come prima; insieme a `--project` usa quell'eseguibile per il progetto. La splash si disattiva in Edit › Editor Preferences › Startup oppure, per un solo avvio, con `--nosplash` (anche `oxide editor launch --nosplash`). Logo, icone e animazioni del marchio sono in [`docs/brand`](docs/brand/README.md). Il gioco parte anche da solo, in una finestra normale:
+`oxide new` creates the game crate from a template, plus `<Name>.oxideprj` and a `Content/` folder with the template's level. The templates are `blank` (the default), `first_person`, `third_person`, `landscape` and `live`; `oxide templates` lists them. To open the project directly:
 
 ```powershell
-.\target\debug\sandbox.exe
+.\target\debug\oxide_editor.exe --project C:\OxideProjects\MyGame
 ```
 
-## Packaging
+A game also runs on its own, in a normal window. The repository has a test game and several demos under [`games/`](games):
+
+```powershell
+cargo run -p sandbox
+```
+
+### Package a game
 
 ```powershell
 cargo run -p oxide_build --bin oxide-package -- sandbox
 ```
 
-Produce in `target\package\` la cartella di distribuzione (eseguibile senza console, `assets\`, `THIRD_PARTY_LICENSES.txt`), il suo zip, i `.pdb` per i crash report e `package-report.json`. I metadati (nome, editore, icona) si leggono da `oxide-package.toml` nella cartella del gioco. Serve il Windows SDK per `rc.exe`. Il gioco impacchettato scrive il log in `%LOCALAPPDATA%\<titolo>\logs\`.
+This writes to `target\package\` the distribution folder (an executable without a console, `assets\`, `THIRD_PARTY_LICENSES.txt`), its zip, the `.pdb` files for crash reports and `package-report.json`. Name, publisher and icon come from `oxide-package.toml` in the game's folder. Packaging needs the Windows SDK for `rc.exe`. In the editor the same thing is **File › Package Project**.
 
-## Struttura
+## The command line
 
-| Crate | Ruolo |
+Everything the editor does is also a command, which makes the editor scriptable and lets AI agents drive it:
+
+```powershell
+oxide editor command.list
+```
+
+`oxide editor <method> …` talks to a running editor and prints JSON: open a level, select and edit entities, press Play, take a screenshot of the UI. The same `oxide` command works on projects without the editor: `new`, `templates`, `scan`, `import`, `assets`, `deps`, `pack`, `package`, `material` and `tarsia`. See [Editor control](https://oxideengine.org/automation/editor-control) in the documentation.
+
+## How it is built
+
+The editor and the game are **separate processes**. The editor starts the game and hands it its window handle and a port; the game makes its window a child of the editor's viewport, and the two talk over the Bevy Remote Protocol on `127.0.0.1`. The game lives in a Windows Job Object, so it ends with the editor. When game code crashes, the game restarts on its own with the level as it was, unsaved changes, selection and undo history included. While your code compiles you keep working on the previous build.
+
+| Crate | Role |
 |---|---|
-| `oxide_protocol` | Messaggi e argomenti di avvio condivisi da editor e gioco. Non dipende né da Bevy né da GPUI. |
-| `oxide_runtime` | `OxidePlugins`: ciò che un gioco aggiunge alla sua `App`. Scene (`scene`) e primitive serializzabili (`Shape`, `BaseColor`). |
-| `oxide_physics` | Fisica (Rapier sotto, nascosto): `RigidBody`, `Collider`, materiali, sensori, layer, `PhysicsQuery` per raycast/shape cast/overlap, `CharacterController` cinematico, debug draw (`oxide.physics.debug_draw`). Vedi [docs/physics.md](docs/physics.md). |
-| `oxide_remote` | Lato Bevy del collegamento: Bevy Remote Protocol, metodi `oxide.*`, aggancio della finestra al viewport, strumenti dell'editor nel mondo di gioco (camera, picking, gizmo). |
-| `oxide_editor` | L'editor GPUI, con il dock di `gpui-component`. |
-| `oxide_project` | Formato del progetto (`<Nome>.oxideprj`, TOML), database degli asset con GUID e dipendenze, manifest dei processati. Né Bevy né GPUI. |
-| `oxide_import` | Import degli asset (texture in KTX2 BCn con `ctt`, glTF riscritti verso i KTX2). Niente Bevy. Il packaging sta in `oxide_build` (Fase 4). |
-| `oxide_cli` | Il comando `oxide`: `new`, `scan`, `import`, `assets`, `deps`, `pack`, `package`. |
-| `oxide_build` | Packaging Windows (`package`) e binario `oxide-package`. Non dipende da Bevy. |
-| `sandbox` | Gioco di prova. |
-| `games/sponza` | Intel New Sponza in tre varianti (tasti 1/2/3): base, tende, 10k candele. Asset da un progetto Oxide esterno al repo (vedi `docs/asset-pipeline.md`). |
-| `oxide_devloop` | Ciclo di sviluppo dei giochi: build, diagnostica strutturata, hot-restart; binario `oxide-dev`. Non dipende da Bevy. Vedi [docs/gameplay.md](docs/gameplay.md). |
-| `templates/<id>` | Project templates, read from disk when a project is created: `blank` (the default), `first_person`, `third_person`, `landscape`, `live`. Adding a template is adding a folder. See [docs/gameplay.md](docs/gameplay.md). |
+| `oxide_editor` | The editor (GPUI). Never links Bevy. |
+| `oxide_runtime` | `OxidePlugins`: what a game adds to its Bevy `App`. Scenes (`.scn.ron`) and assets at runtime. |
+| `oxide_remote` | The game's side of the editor link: Bevy Remote Protocol, `oxide.*` methods, editor tools inside the game world (camera, picking, gizmos). |
+| `oxide_protocol` | The contract between editor and game, and the types of the editor control API. |
+| `oxide_render` | The renderer: Facet, Patina, material graph, effects. |
+| `oxide_physics`, `oxide_gameplay`, `oxide_audio`, `oxide_ui`, `oxide_animation`, `oxide_terrain`, `oxide_cvar` | Engine subsystems, each behind a feature of `oxide_runtime`. |
+| `oxide_tarsia`, `oxide_tarsia_macros` | The Tarsia language: compiler, VM, `#[tarsia_fn]`. |
+| `oxide_live` | The Live module, behind the `live` feature of `oxide_runtime`. |
+| `oxide_project`, `oxide_import`, `oxide_beat` | Project format and asset database, asset import, offline analysis of music tracks. No Bevy. |
+| `oxide_devloop`, `oxide_build`, `oxide_cli` | Game builds with structured diagnostics and hot restart, Windows packaging, the `oxide` command. No Bevy. |
+| `sandbox`, `games/*` | Test and demo games: `live_demo`, `gameplay_demo`, `terrain_demo`, `sponza`, `facet_test`, `patina_test`. |
+| `templates/<id>` | Project templates, read from disk when a project is created. Adding a template is adding a folder. |
 
-Editor e gioco sono processi separati. L'editor passa al gioco il proprio HWND e una porta (`--oxide-parent-hwnd`, `--oxide-brp-port`). Il gioco rende la sua finestra figlia di quella dell'editor. L'editor poi comunica via BRP su `127.0.0.1` per posizione e visibilità del viewport e per leggere e modificare il mondo. Il gioco sta in un Job Object di Windows, quindi termina con l'editor anche se questo crasha. Il suo stdout e stderr finiscono nell'Output Log.
+## Documentation
 
-## L'editor
+The documentation site is [oxideengine.org](https://oxideengine.org). The design documents of each subsystem live in [`docs/`](docs), and what is decided but not started yet is in [docs/roadmap.md](docs/roadmap.md). Some design documents are still written in Italian and are being translated; the code, the editor and the documentation site are in English.
 
-Il layout è a schede agganciabili, come in Unreal Engine:
+Logo, icons and motion assets are in [`docs/brand`](docs/brand/README.md).
 
-- si trascina una scheda per riordinarla, spostarla in un altro gruppo o su un bordo (nuovo split);
-- trascinata fuori dalla finestra diventa una finestra flottante; trascinata sopra un'altra finestra dell'editor ci si riaggancia (al centro come scheda, sui bordi come split);
-- il layout di tutte le finestre si salva in `%APPDATA%\OxideEngine\editor_layout.json` (o nella cartella di `OXIDE_EDITOR_CONFIG_DIR`, utile per gli editor di prova) e si ripristina all'avvio; **Window › Reset Layout** torna a quello predefinito, e il menu Window riapre i pannelli chiusi.
+## Contributing
 
-Pannelli:
-
-- **Viewport**: Play-In-Editor, modalità del gizmo, snap, modi di vista, statistiche, riavvio del gioco (con un progetto, ricompila);
-- **Outliner**: gerarchia `ChildOf`, ricerca, trascinamento per cambiare genitore, rinomina;
-- **Details**: inspector generato dallo schema di reflection, Add/Remove Component;
-- **Output Log**;
-- **Content Browser**: cartelle di `Content`, griglia con miniature, ricerca e filtro per tipo; un glTF trascinato nel viewport entra nella scena, con annulla;
-  con un testo o un filtro per tipo la vista mostra i risultati di tutte le sottocartelle, con una barra "Filtering: … · N of M · Clear". Click singolo seleziona (un suono parte in anteprima), doppio click apre l'asset in un **documento**; una scena (`.scn.ron` nel Content) con il doppio click si apre nel livello, con conferma se ci sono modifiche non salvate;
-- **Import Settings**: compressione delle texture, clustering delle luci dei glTF, impostazioni del progetto, Reimport.
-
-Una modifica in `Content/` reimporta da sola e il gioco ricarica gli asset cambiati (hot reload), segnalato nell'Output Log. I dettagli sono in [docs/asset-pipeline.md](docs/asset-pipeline.md#8-leditor-e-il-database).
-
-L'interfaccia è in inglese, con supporto per altre lingue (`crates/oxide_editor/src/i18n.rs`: il testo inglese è la chiave, una lingua è una tabella JSON di traduzioni). Per ora non ci sono traduzioni. Il font è Roboto 3 (SIL OFL 1.1, in `crates/oxide_editor/assets/fonts`), incorporato nell'eseguibile. **Edit › Editor Preferences…** imposta dimensione del font (11–18 px), lingua e antialiasing del testo (scala di grigi, ClearType o quello di sistema), salvati in `%APPDATA%\OxideEngine\editor_settings.json`.
-
-Il pulsante **Output Log** in fondo alla barra di stato apre il log come cassetto che sale dal basso, come il drawer della console di Unreal. Si chiude con un altro click, con Esc o cliccando fuori, e l'altezza si cambia trascinandone il bordo superiore. Il doppio click stacca il log in una finestra. Se l'Output Log è già nel layout, il pulsante lo porta in primo piano; "Dock in Layout" lo rimette sotto il viewport. Un pallino segnala avvisi o errori non ancora visti. Il cassetto scorre sopra il viewport: il gioco tiene la sua dimensione e viene solo ritagliato (`SetWindowRgn`) dove c'è il cassetto. In alto a sinistra si sceglie il log da guardare, **Editor** o **Package**: il secondo ha tutto l'output di File › Package Project, con una riga evidente all'inizio e una alla fine. Aprendo un progetto, il log dell'editor mette una riga di separazione con il suo nome.
-
-**Avvisi**: gli esiti che non si vedrebbero altrove (salvataggio, compilazione o import non riusciti, il packaging) compaiono in basso a destra, anche sopra il gioco. Si chiudono con la ✕ e restano nella **campanellina** accanto a Output Log, dove si ritrova anche un'attività ancora in corso. Dal codice: `Toast::error(titolo).text(…).show_log().show(cx)` (`crates/oxide_editor/src/toasts.rs`); dalla CLI `toast.list`, `toast.show`, `toast.dismiss` e `toast.action`.
-
-Nel viewport, come in Unreal: click per selezionare (Ctrl+click aggiunge o toglie), tasto destro tenuto + WASD/Q/E per volare (rotellina per la velocità, Shift per correre), W/E/R per spostare, ruotare, scalare col gizmo (anche con il focus su Outliner o Details, ma non mentre si scrive in un campo), che agisce su tutte le entità selezionate. La barra del viewport accende lo snap di spostamento, rotazione e scala (la freccia cambia passo) e passa fra Lit, Unlit e Wireframe; a destra mostra FPS, tempo di frame ed entità. La griglia è disegnata dal gioco, solo nell'editor. Un click nel viewport gli dà il focus della tastiera (la finestra del gioco è di un altro processo). I menu dell'editor si aprono sopra il gioco, che resta visibile attorno (la sua finestra viene ritagliata dove c'è il menu); si nasconde solo con la palette dei comandi o trascinando un pannello.
-
-Il menu **Help** ha "Keyboard Shortcuts" (F1: tutte le scorciatoie in vigore, per area, lette dalla stessa tabella che si personalizza nelle preferenze) e "About OxideEngine" (marchio, versione, versioni di Bevy e GPUI, crediti).
-
-**Documenti**, come in Unreal: la riga sotto i menu ha una scheda per la scena (il level editor) e una per ogni documento aperto. Un editor di asset (doppio click nel Content Browser) ha il suo dock, Preview e Details, con il layout ricordato per tipo di asset. Uno strumento (Output Log, Content Browser, Audio Mixer…) diventa un documento trascinando la sua scheda sulla barra o con "Open as Document" dal menu della scheda; chiudendolo torna nel dock della scena. Le schede si riordinano trascinandole, ⧉ le stacca in una finestra propria (che ha "Attach to Editor" per riagganciarle) e ✕ le chiude. Il gioco resta nel documento della scena: passando a un altro documento si nasconde. Dalla CLI: `document.list`, `document.open`, `document.close`, `document.focus`, `document.detach`, `document.attach`, `document.move`.
-
-In Details i campi numerici si trascinano come in Unreal: click, tieni premuto e muovi a destra o a sinistra (Shift passo fine, Ctrl grosso), una sola voce di annulla per trascinamento; un click senza trascinare apre la modifica testuale. L'Outliner ha le linee guida dell'albero e un'icona per tipo di entità; le icone dell'editor sono in `crates/oxide_editor/assets/icons` (registro in `src/icons.rs`) e si rigenerano con VectorCraft da `docs/brand/icons/build.ps1`. 
-
-Il livello c'è sempre. Il gioco vive in un processo suo, ma chi usa l'editor non lo deve sapere: se si chiude per un errore riparte da solo con la scena com'era (modifiche non salvate, selezione e annulla compresi); mentre il codice compila si continua a lavorare, e un errore di compilazione lascia il livello di prima. Dopo tre errori in novanta secondi ci si ferma e si mostra il motivo. Una copia della scena sta in `.oxide/recovery/`: se a chiudersi male è l'editor, alla riapertura la propone.
-
-**Play-In-Editor**: Play salva la scena in memoria e fa partire la simulazione; il viewport prende un bordo verde e il badge PLAYING. Pause ferma e riprende, Stop rimette la scena com'era prima di Play. Durante il Play si vede il gioco dalle sue camere, senza gizmo né selezione nel viewport.
-
-Editing, tutto annullabile:
-
-- **Add** (menu in alto e tasto destro nell'Outliner): entità vuota, cubo, sfera, piano, cilindro, capsula, luce direzionale, puntiforme e spot, camera; nascono davanti alla camera dell'editor;
-- **Duplicate** (Ctrl+D), **Delete** (Canc), **Copy/Paste** (Ctrl+C/V), con tutta la gerarchia;
-- nell'Outliner Ctrl+click e Shift+click per la selezione multipla, F2 o doppio click per rinominare, trascinare un'entità su un'altra per cambiarle il genitore (sullo spazio vuoto torna alla radice);
-- **+ Add Component** in Details cerca fra i tipi dello schema che hanno un valore di default; la ✕ su un componente lo toglie.
-
-**Ctrl+P** apre la palette dei comandi. Le scorciatoie si cambiano in **Edit › Editor Preferences… › Keyboard Shortcuts** e si salvano nelle impostazioni. Quelle predefinite sono:
-- Ctrl+Z/Ctrl+Y annullano e ripetono;
-- Ctrl+S salva la scena, Ctrl+O la apre, Ctrl+N ne crea una nuova;
-- F inquadra la selezione;
-- Alt+P avvia il Play, Shift+Esc lo ferma;
-- Alt+4/3/2 scelgono Lit, Unlit e Wireframe;
-- Ctrl+Spazio apre l'Output Log.
-
-Ogni azione è disponibile anche da `oxide editor` (`oxide editor command.list` le elenca).
-
-Le scene sono file `.scn.ron` (un `DynamicWorld` di Bevy). Solo il modulo `oxide_runtime::scene` conosce il formato.
-
-GPUI su Windows non sa disegnare sopra una finestra nativa: la finestra di gioco viene ritagliata dove l'editor disegna qualcosa sopra il viewport (menu, sottomenu, avvisi). Nessuno deve dichiararlo: a ogni disegno si guarda dove il viewport non è in cima, quindi basta che l'elemento usi `occlude()` (`workspace/overlays.rs`). Si nasconde del tutto solo con la palette dei comandi o trascinando un pannello.
-
-## Asset
-
-Il design è in [docs/asset-pipeline.md](docs/asset-pipeline.md). In breve:
-
-```powershell
-cargo run --release -p oxide_cli -- new N:\OxideProjects\Prova
-```
-
-`oxide new` creates the game crate from a project template plus `<Name>.oxideprj` and `Content/` with the template's level (`--template blank|first_person|third_person|landscape|live`, Blank by default; `oxide templates` lists them; `--no-game` makes only the asset project). The editor's Project Browser offers the same templates as cards.
-
-```powershell
-cargo run --release -p oxide_cli -- import --project N:\OxideProjects\Prova
-```
-
-Le sorgenti vanno in `Content/`; `oxide import` scrive i processati in `.oxide/imported/`, `oxide pack` l'archivio `.oxpak` con le sole radici di `[package] roots` e le loro dipendenze, `oxide package` il gioco distribuito completo (eseguibile e archivio). `OxidePlugins` aggiunge da solo `oxide_runtime::assets::ProjectAssetsPlugin` quando il progetto è indicato (`OXIDE_PROJECT`, che l'editor imposta, `--oxide-project`, `--oxide-pack` o l'archivio accanto all'eseguibile); un gioco può anche aggiungerlo a mano prima di `AssetPlugin`, come fa `games/sponza`.
-
-## Materiali a grafo
-
-I materiali si disegnano come grafi di nodi (`.oxmat`), con funzioni riusabili (`.oxmatfn`) e istanze (`.oxmatinst`): **Create** nel Content Browser, doppio click per aprire l'editor a nodi, trascinamento sul viewport o sulla riga Material del Details per assegnarli. Il gioco compila il grafo in uno shader WESL agganciato alle passate di `StandardMaterial` (deferred, ombre, Patina) e lo ricarica a caldo. Dettagli, libreria dei nodi, control API e CLI (`oxide material …`) in [docs/material-graph.md](docs/material-graph.md).
-
-## Prossimi passi
-
-Le cose decise e non ancora cominciate sono in [docs/roadmap.md](docs/roadmap.md); la specifica di Tarsia, il linguaggio di gameplay (`.ox`), è in [docs/tarsia.md](docs/tarsia.md).
-
-## Regole
-
-- Bevy si dichiara solo in `[workspace.dependencies]` e lo usano solo `oxide_runtime`, `oxide_remote`, `oxide_physics` e (in futuro) `oxide_render`. L'editor non linka mai Bevy.
-- GPUI lo usa solo `oxide_editor`, alla versione esatta richiesta da `gpui-component`.
-- Una modifica incompatibile ai messaggi incrementa `PROTOCOL_VERSION`. Editor e gioco con versioni diverse si rifiutano di lavorare insieme.
-- Il toolchain Rust è fissato in `rust-toolchain.toml`. `gpui-pre` 0.3.15 richiede almeno la 1.100.
+Bug reports, ideas and questions are welcome as [issues on GitHub](https://github.com/oxide-engine/engine/issues). [CONTRIBUTING.md](CONTRIBUTING.md) explains what to put in a report, how to send a change and the few rules of the codebase.
 
 ## License
 
