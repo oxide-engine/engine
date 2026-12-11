@@ -37,6 +37,7 @@ mod folders;
 mod help;
 mod i18n;
 mod icons;
+mod live_motion;
 mod log;
 mod effect;
 mod material;

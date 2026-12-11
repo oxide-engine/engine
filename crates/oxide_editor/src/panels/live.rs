@@ -35,7 +35,9 @@ use oxide_protocol::stage::{self as stage, DmxMonitor, DmxOutput, StageState};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
-const REFRESH: Duration = Duration::from_millis(66);
+/// After a failed reading, before the next one. While the game answers the
+/// panel reads it back to back (`crate::live_motion`).
+const RETRY: Duration = Duration::from_millis(500);
 /// How long a hit stays lit in the panel.
 const FLASH: Duration = Duration::from_millis(150);
 
@@ -46,7 +48,11 @@ pub struct LivePanel {
     without_live: bool,
     in_flight: bool,
     stale: bool,
-    last: Option<Instant>,
+    /// When the last reading failed: the next waits [`RETRY`].
+    failed: Option<Instant>,
+    /// When `state` was read in the game, for the clock and music between
+    /// readings.
+    sampled: Option<Instant>,
     generation: Option<u64>,
     /// When each bus last had a hit.
     flashes: Vec<(String, Instant)>,
@@ -74,7 +80,8 @@ impl LivePanel {
             without_live: false,
             in_flight: false,
             stale: false,
-            last: None,
+            failed: None,
+            sampled: None,
             generation: None,
             flashes: Vec::new(),
             learn_name: 1,
@@ -156,7 +163,7 @@ impl LivePanel {
             return;
         }
         Session::global(cx).update(cx, |session, cx| session.set_level_patches(list, cx));
-        self.last = None;
+        self.failed = None;
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -169,28 +176,38 @@ impl LivePanel {
             self.dmx = None;
             self.without_live = false;
         }
-        if self.in_flight || self.last.is_some_and(|t| t.elapsed() < REFRESH) {
+        // Back to back while the panel is drawn: each reading asks for the
+        // next one when it arrives (`cx.notify` below, then `render`).
+        if self.in_flight || self.failed.is_some_and(|t| t.elapsed() < RETRY) {
             return;
         }
         let Some(client) = session.client() else { return };
         let without_live = self.without_live;
         let monitor = self.monitor;
         self.in_flight = true;
-        self.last = Some(Instant::now());
+        let asked = Instant::now();
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
                 .spawn(async move {
+                    // The requests of one reading go together, so the game
+                    // answers them in the same frame.
+                    let call = |method: &'static str, params: Option<Value>| {
+                        let client = client.clone();
+                        std::thread::spawn(move || client.call(method, params))
+                    };
+                    let join = |handle: std::thread::JoinHandle<anyhow::Result<Value>>| handle.join().unwrap_or_else(|_| Err(anyhow::anyhow!("the request panicked")));
                     if !without_live {
-                        match client.call(protocol::methods::STATE, None) {
+                        let state = call(protocol::methods::STATE, None);
+                        // The stage is optional (a game built before it).
+                        let stage = call(stage::methods::STATE, None);
+                        let dmx = monitor.map(|(universe, _)| call(stage::methods::DMX, Some(json!({ "universe": universe }))));
+                        let (state, stage, dmx) = (join(state), join(stage), dmx.map(join));
+                        match state {
                             Ok(value) => {
                                 let state = serde_json::from_value::<LiveState>(value)?;
-                                // The stage is optional (a game built before it).
-                                let stage = client.call(stage::methods::STATE, None).ok().and_then(|v| serde_json::from_value::<StageState>(v).ok());
-                                let dmx = match monitor {
-                                    Some((universe, _)) => client.call(stage::methods::DMX, Some(json!({ "universe": universe }))).ok().and_then(|v| serde_json::from_value::<DmxMonitor>(v).ok()),
-                                    None => None,
-                                };
+                                let stage = stage.ok().and_then(|v| serde_json::from_value::<StageState>(v).ok());
+                                let dmx = dmx.and_then(Result::ok).and_then(|v| serde_json::from_value::<DmxMonitor>(v).ok());
                                 return Ok((state, false, stage, dmx));
                             }
                             Err(err) if !format!("{err:#}").contains("not found") && !format!("{err:#}").contains("Method") => return Err(err),
@@ -198,9 +215,10 @@ impl LivePanel {
                         }
                     }
                     // Without the Live module: the parts that live in the audio.
-                    let analysis: AnalysisState = serde_json::from_value(client.call(protocol::methods::ANALYSIS, None)?)?;
-                    let clock: ClockState = serde_json::from_value(client.call(protocol::methods::CLOCK, None)?)?;
-                    let music: MusicState = serde_json::from_value(client.call(protocol::methods::MUSIC, None)?)?;
+                    let (analysis, clock, music) = (call(protocol::methods::ANALYSIS, None), call(protocol::methods::CLOCK, None), call(protocol::methods::MUSIC, None));
+                    let analysis: AnalysisState = serde_json::from_value(join(analysis)?)?;
+                    let clock: ClockState = serde_json::from_value(join(clock)?)?;
+                    let music: MusicState = serde_json::from_value(join(music)?)?;
                     Ok::<_, anyhow::Error>((LiveState { analysis, clock, music, ..Default::default() }, true, None, None))
                 })
                 .await;
@@ -208,6 +226,11 @@ impl LivePanel {
                 this.in_flight = false;
                 match result {
                     Ok((state, without_live, stage, dmx)) => {
+                        // The game read its state about halfway through the
+                        // round trip.
+                        let now = Instant::now();
+                        this.sampled = Some(now - (now - asked) / 2);
+                        this.failed = None;
                         this.stage = stage;
                         this.dmx = dmx;
                         let now = Instant::now();
@@ -223,16 +246,17 @@ impl LivePanel {
                     Err(err) => {
                         this.stale = this.state.is_some();
                         this.error = Some(format!("{err:#}"));
+                        this.failed = Some(Instant::now());
+                        cx.spawn(async move |this, cx| {
+                            cx.background_executor().timer(RETRY).await;
+                            this.update(cx, |_, cx| cx.notify()).ok();
+                        })
+                        .detach();
                     }
                 }
                 cx.notify();
             })
             .ok();
-        })
-        .detach();
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(REFRESH).await;
-            this.update(cx, |_, cx| cx.notify()).ok();
         })
         .detach();
     }
@@ -246,7 +270,7 @@ impl LivePanel {
                 if let Err(err) = result {
                     Session::global(cx).update(cx, |session, _| session.log_editor(crate::log::Level::Warn, format!("{err:#}")));
                 }
-                this.last = None;
+                this.failed = None;
                 cx.notify();
             })
             .ok();
@@ -273,7 +297,7 @@ impl LivePanel {
                     Ok(_) => crate::control_live::line_in_remember(&remembered, true, cx),
                     Err(err) => Session::global(cx).update(cx, |session, _| session.log_editor(crate::log::Level::Warn, format!("{err:#}"))),
                 }
-                this.last = None;
+                this.failed = None;
                 cx.notify();
             })
             .ok();
@@ -285,7 +309,7 @@ impl LivePanel {
     /// this machine.
     fn set_clock_out(&mut self, port: String, cx: &mut Context<Self>) {
         crate::cvars::CvarState::set("live.midi_clock_out".into(), port, true, cx);
-        self.last = None;
+        self.failed = None;
         cx.notify();
     }
 
@@ -348,7 +372,22 @@ impl Render for LivePanel {
         self.refresh(cx);
         self.ensure_learn_input(window, cx);
         let connected = Session::global(cx).read(cx).client().is_some();
-        let state = self.state.clone();
+        // Between two readings the clock and the music move on, drawn at the
+        // rate of the screen.
+        let ahead = crate::live_motion::ahead(self.sampled);
+        let state = self.state.clone().map(|mut state| {
+            state.clock = crate::live_motion::advance_clock(&state.clock, ahead);
+            for track in state.music.current.iter_mut().chain(state.music.queued.iter_mut()) {
+                track.position = crate::live_motion::advance_track(track, ahead);
+            }
+            state
+        });
+        // The readings redraw the panel at the game's rate; while something
+        // moves with time, also at every frame of the screen.
+        let moving = state.as_ref().is_some_and(|s| s.clock.playing || s.music.current.as_ref().is_some_and(|t| !t.pending));
+        if connected && moving {
+            window.request_animation_frame();
+        }
 
         let mut toolbar = div().flex().flex_wrap().items_center().gap_1().px_2().py_1();
         let clock = state.as_ref().map(|s| s.clock.clone()).unwrap_or_default();
@@ -589,7 +628,7 @@ impl LivePanel {
             if chosen {
                 row = row.child(ui::tool_button("live-level-all", tr("All"), false, cx.listener(|this, _, _, cx| {
                     Session::global(cx).update(cx, |session, cx| session.set_level_patches(Vec::new(), cx));
-                    this.last = None;
+                    this.failed = None;
                 })).tooltip(ui::tooltip(tr("Run every level patch in this level"))));
             }
             body = body.child(row);
@@ -1087,7 +1126,7 @@ impl LivePanel {
             pick = pick.child(ui::tool_button(SharedString::from(format!("live-dmx-u{universe}-{out}")), label, on, cx.listener(move |this, _, _, cx| {
                 this.monitor = if on { None } else { Some((universe, out)) };
                 this.dmx = None;
-                this.last = None;
+                this.failed = None;
                 cx.notify();
             })));
         }

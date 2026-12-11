@@ -566,11 +566,19 @@ detailed decisions taken while building it; they can be revisited.
   dots, tap, start/stop, follow the music, ±1 BPM; level, bands and hit of
   every bus, spectrum of the Music bus, estimated tempo; music; patches with
   every signal and bind (value, swatch for colours, destination state,
-  on/off); controllers, named controls, MIDI learn, last messages. Polls
-  `oxide.live.state` at ~15 Hz while visible; without the `live` feature it
-  shows analysis, clock and music only.
+  on/off); controllers, named controls, MIDI learn, last messages. While
+  visible it reads `oxide.live.state` (with the stage and the DMX monitor,
+  asked together so the game answers them in the same frame) back to back:
+  one reading per game frame at best, ~90 a second in the editor's Play. In
+  between, the clock, the beat meter and the music position move on by the
+  time passed (at most 0.25 s ahead, `live_motion.rs`), drawn at every frame
+  of the screen; the Track Timeline does the same for its playhead. Each
+  frame of the editor window costs GPUI about 8 ms of CPU, so a visible Live
+  panel or Track Timeline with the music running keeps about one core busy.
+  Without the `live` feature it shows analysis, clock and music only.
 - **Details**: a "Live Bindings" box on an entity driven by a patch, with
-  the field, the value of this frame and the patch (green dot = writing).
+  the field, the value of this frame and the patch (green dot = writing),
+  read back to back like the Live panel.
 
 ### Level change
 

@@ -31,7 +31,10 @@ use crate::ui;
 
 /// Columns of the waveform, whatever the zoom.
 const WAVEFORM_COLUMNS: usize = 4096;
-const MUSIC_REFRESH: Duration = Duration::from_millis(100);
+/// How often the music is read while none plays. While a track plays the
+/// panel reads it back to back and moves the playhead at every frame of the
+/// screen (`crate::live_motion`).
+const MUSIC_REFRESH: Duration = Duration::from_millis(250);
 const ZOOMS: [f32; 5] = [1., 2., 4., 8., 16.];
 /// Height of the section lane above the waveform.
 const LANE: f32 = 20.;
@@ -84,6 +87,8 @@ pub struct TrackTimelinePanel {
     music: Option<MusicState>,
     music_in_flight: bool,
     music_last: Option<Instant>,
+    /// When `music` was read in the game.
+    music_sampled: Option<Instant>,
     /// The last track the game started: the panel shows it once, then the
     /// user's choice stays until the music changes track.
     followed: Option<String>,
@@ -112,6 +117,7 @@ impl TrackTimelinePanel {
             music: None,
             music_in_flight: false,
             music_last: None,
+            music_sampled: None,
             followed: None,
             zoom: 0,
             timeline: Rc::new(Cell::new(None)),
@@ -242,7 +248,8 @@ impl TrackTimelinePanel {
 
     /// The music of the game, for the playhead.
     fn refresh_music(&mut self, cx: &mut Context<Self>) {
-        if self.music_in_flight || self.music_last.is_some_and(|t| t.elapsed() < MUSIC_REFRESH) {
+        let playing = self.music.as_ref().is_some_and(|m| m.current.is_some());
+        if self.music_in_flight || (!playing && self.music_last.is_some_and(|t| t.elapsed() < MUSIC_REFRESH)) {
             return;
         }
         let Some(client) = Session::global(cx).read(cx).client() else {
@@ -250,7 +257,8 @@ impl TrackTimelinePanel {
             return;
         };
         self.music_in_flight = true;
-        self.music_last = Some(Instant::now());
+        let asked = Instant::now();
+        self.music_last = Some(asked);
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -259,6 +267,8 @@ impl TrackTimelinePanel {
             this.update(cx, |this, cx| {
                 this.music_in_flight = false;
                 if let Ok(music) = result {
+                    let now = Instant::now();
+                    this.music_sampled = Some(now - (now - asked) / 2);
                     let playing = music.current.as_ref().map(|track| track.path.clone());
                     if playing.is_some() && playing != this.followed && this.drag.is_none() {
                         this.followed.clone_from(&playing);
@@ -267,17 +277,24 @@ impl TrackTimelinePanel {
                         }
                     }
                     this.music = Some(music);
+                } else {
+                    // Not playing any more as far as the panel knows: the
+                    // next reading waits its turn.
+                    this.music = None;
                 }
                 cx.notify();
             })
             .ok();
         })
         .detach();
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(MUSIC_REFRESH).await;
-            this.update(cx, |_, cx| cx.notify()).ok();
-        })
-        .detach();
+        // While a track plays, the reply redraws the panel, which asks again.
+        if !playing {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(MUSIC_REFRESH).await;
+                this.update(cx, |_, cx| cx.notify()).ok();
+            })
+            .detach();
+        }
     }
 
     /// Seconds at a window x, on the painted timeline.
@@ -501,7 +518,7 @@ fn clock(seconds: f64) -> String {
 }
 
 impl Render for TrackTimelinePanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh_music(cx);
         let tracks = Self::tracks(cx);
         // Without a choice: the track the game plays, else the first one.
@@ -514,7 +531,16 @@ impl Render for TrackTimelinePanel {
                 self.loaded = None;
             }
         }
-        let playing = self.music.as_ref().and_then(|m| m.current.as_ref()).filter(|c| Some(&c.path) == self.selected.as_ref()).map(|c| c.position);
+        let ahead = crate::live_motion::ahead(self.music_sampled);
+        let playing = self
+            .music
+            .as_ref()
+            .and_then(|m| m.current.as_ref())
+            .filter(|c| Some(&c.path) == self.selected.as_ref())
+            .map(|c| crate::live_motion::advance_track(c, ahead));
+        if playing.is_some() {
+            window.request_animation_frame();
+        }
 
         // The toolbar: tracks, tempo, actions, zoom.
         let mut picker = div().flex().flex_wrap().gap_1();
