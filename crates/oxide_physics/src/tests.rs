@@ -275,3 +275,74 @@ fn heightfields_match_their_samples() {
     steps(&mut app, 120);
     assert!(app.world().get::<Transform>(ball).unwrap().translation.y > 0.0, "la palla non attraversa il terreno");
 }
+
+/// Walks a capsule character (the Third Person template's player) towards -Z
+/// into `obstacle` until it stops, then jumps at 6 m/s, holding the move
+/// towards the obstacle if `hold_move`. Returns how high the feet got.
+fn jump_height_against(obstacle: impl Bundle, hold_move: bool) -> f32 {
+    let mut app = app();
+    floor(&mut app);
+    app.world_mut().spawn(obstacle);
+    let character = app
+        .world_mut()
+        .spawn((CharacterController::default(), Collider::Capsule { radius: 0.35, height: 1.8 }, Transform::from_xyz(0.0, 0.9, 6.0)))
+        .id();
+    steps(&mut app, 10);
+    app.world_mut().get_mut::<CharacterInput>(character).unwrap().velocity = Vec3::new(0.0, 0.0, -2.0);
+    steps(&mut app, 150);
+    let pressed = app.world().get::<Transform>(character).unwrap().translation;
+    assert!(pressed.z > 2.0 && pressed.z < 3.5, "stopped by the obstacle: {pressed}");
+    assert!(app.world().get::<CharacterState>(character).unwrap().grounded);
+    let start = pressed.y;
+    {
+        let mut input = app.world_mut().get_mut::<CharacterInput>(character).unwrap();
+        input.jump_speed = 6.0;
+        if !hold_move {
+            input.velocity = Vec3::ZERO;
+        }
+    }
+    let mut top = start;
+    let mut grounded_in_the_air = Vec::new();
+    for step in 0..90 {
+        app.update();
+        let y = app.world().get::<Transform>(character).unwrap().translation.y;
+        top = top.max(y);
+        if !hold_move && y > start + 0.05 && app.world().get::<CharacterState>(character).unwrap().grounded {
+            grounded_in_the_air.push((step, y - start));
+        }
+    }
+    assert!(grounded_in_the_air.is_empty(), "grounded in mid-air (step, height): {grounded_in_the_air:?}, top {}", top - start);
+    let end = app.world().get::<Transform>(character).unwrap().translation.y;
+    // Pushing into a sphere, the character may land on top of it.
+    if !hold_move {
+        assert!((end - start).abs() < 0.05, "back on the floor after the jump: {start} -> {end}");
+    }
+    top - start
+}
+
+fn crystal_sphere() -> impl Bundle {
+    (RigidBody::Static, Collider::Sphere { radius: 0.45 }, Transform::from_xyz(0.0, 0.45, 2.3))
+}
+
+fn box_wall() -> impl Bundle {
+    (RigidBody::Static, Collider::Cuboid { size: Vec3::new(4.0, 3.0, 0.5) }, Transform::from_xyz(0.0, 1.5, 2.3))
+}
+
+/// Coming down, the character must not stop on the sphere's steep flank.
+#[test]
+fn character_jumps_while_touching_a_sphere() {
+    let height = jump_height_against(crystal_sphere(), false);
+    assert!(height > 0.5, "jump next to a sphere: {height}");
+}
+
+#[test]
+fn character_jumps_while_touching_a_wall() {
+    let height = jump_height_against(box_wall(), false);
+    assert!(height > 0.5, "jump next to a wall: {height}");
+}
+
+#[test]
+fn character_jumps_while_pushing_into_a_wall() {
+    let height = jump_height_against(box_wall(), true);
+    assert!(height > 0.5, "jump pushing into a wall: {height}");
+}
