@@ -1,5 +1,5 @@
 // Back-to-front order of the particles of one emitter for one view: a
-// counting sort on a 14-bit key of the log of the depth (`vfx/render.rs`).
+// counting sort on a 12-bit key of the log of the depth (`vfx/render.rs`).
 //
 // 1. `clear`: zeroes the histogram.
 // 2. `keys`: the key of every living particle (dead ones get none), counted
@@ -8,7 +8,7 @@
 //    number of instances of the indirect draw.
 // 4. `scatter`: every living particle takes the next place of its key.
 //
-// Particles with the same key (within about 0.1 % of each other's depth) keep
+// Particles with the same key (within about 0.3 % of each other's depth) keep
 // no particular order.
 
 import bevy_render::view::View;
@@ -25,10 +25,10 @@ struct Particle {
     seed: f32,
 }
 
-const KEYS: u32 = 16384u;
-/// Keys cover 2^-4 m (6 cm) to 2^20 m of depth: 24 octaves.
-const LOG_NEAR: f32 = -4.0;
-const OCTAVES: f32 = 24.0;
+const KEYS: u32 = 4096u;
+/// Keys cover 2^-3 m (12 cm) to 2^13 m (8 km) of depth: 16 octaves.
+const LOG_NEAR: f32 = -3.0;
+const OCTAVES: f32 = 16.0;
 const NO_KEY: u32 = 0xffffffffu;
 /// `args` is the indirect draw: vertices (6), instances, first vertex, first
 /// instance.
