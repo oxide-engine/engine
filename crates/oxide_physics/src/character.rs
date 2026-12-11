@@ -12,6 +12,9 @@
 
 use crate::components::{Collider, RigidBody};
 use bevy::prelude::*;
+use bevy::shape::Aabb3d;
+use bevy_rapier3d::parry::bounding_volume::BoundingVolume;
+use bevy_rapier3d::parry::query::{ContactManifold, DefaultQueryDispatcher, PersistentQueryDispatcher};
 use bevy_rapier3d::prelude as rp;
 
 /// Parametri del controller. Richiede un corpo cinematico e un collider
@@ -184,6 +187,11 @@ fn request_movement(
             vertical = 0.0;
         }
         input.jump_speed = 0.0;
+        // Snapping to the ground keeps a walking character on slopes and steps
+        // going down. In the air it would pull a falling (or jumping)
+        // character onto whatever it brushes past.
+        engine.snap_to_ground = (state.grounded && controller.snap_distance > 0.0)
+            .then_some(rp::CharacterLength::Absolute(controller.snap_distance));
         // La gravità agisce solo in aria. A terra non si chiede di scendere:
         // il controller di Rapier, con uno spostamento verso il basso dentro il
         // suo margine (`offset`), a volte lo accetta e il personaggio affonda
@@ -198,14 +206,63 @@ fn request_movement(
     }
 }
 
+/// How close (m) a walkable surface must be to count as ground: Rapier's own
+/// prediction for an absolute `offset` of 0.01 (`offset + 0.05`).
+const GROUND_PREDICTION: f32 = 0.06;
+
+/// The most upright walkable surface the character's collider touches (or
+/// nearly touches), if any.
+///
+/// Rapier's `grounded` counts any contact whose normal points even slightly
+/// upwards (up to 89.94° from vertical): the side of a sphere or of a capsule
+/// next to the character, or a steep slope. Coming down from a jump next to
+/// a rock, the character stopped on the rock's steep flank, in mid-air and
+/// "grounded", for good; rising next to it, the jump ended after one step.
+fn walkable_ground(
+    context: &rp::RapierContext,
+    character: Entity,
+    collider: &bevy_rapier3d::rapier::geometry::Collider,
+    engine: &rp::KinematicCharacterController,
+    walkable: f32,
+) -> Option<Vec3> {
+    let pose = *collider.position();
+    let aabb = collider.compute_aabb().loosened(GROUND_PREDICTION);
+    let filter = rp::QueryFilter {
+        flags: engine.filter_flags,
+        groups: engine.filter_groups,
+        exclude_collider: Some(character),
+        ..default()
+    };
+    let mut manifolds: Vec<ContactManifold<(), ()>> = Vec::new();
+    let mut best: Option<Vec3> = None;
+    context.intersect_aabb_conservative(Aabb3d::new((aabb.mins + aabb.maxs) * 0.5, aabb.half_extents()), filter, |_, other| {
+        manifolds.clear();
+        let pose12 = pose.inv_mul(other.position());
+        let _ = DefaultQueryDispatcher.contact_manifolds(&pose12, collider.shape(), other.shape(), GROUND_PREDICTION, &mut manifolds, &mut None);
+        for manifold in &manifolds {
+            let normal = -(pose.rotation * manifold.local_n1);
+            let touching = manifold.points.iter().any(|p| p.dist <= GROUND_PREDICTION);
+            if touching && normal.y >= walkable && best.is_none_or(|b| normal.y > b.y) {
+                best = Some(normal);
+            }
+        }
+        true
+    });
+    best
+}
+
 /// Dopo il passo: a terra o no, velocità effettiva, normale del suolo.
 fn read_results(
     time: Res<Time>,
+    context: rp::ReadRapierContext,
     mut characters: Query<(
+        Entity,
         &CharacterController,
         &mut CharacterState,
+        &rp::KinematicCharacterController,
         &rp::KinematicCharacterControllerOutput,
         &Transform,
+        Option<&rp::RapierColliderHandle>,
         Option<&mut CharacterSync>,
     )>,
 ) {
@@ -213,26 +270,24 @@ fn read_results(
     if dt <= 0.0 {
         return;
     }
-    for (controller, mut state, output, transform, sync) in &mut characters {
+    let Ok(context) = context.single() else {
+        return;
+    };
+    for (entity, controller, mut state, engine, output, transform, handle, sync) in &mut characters {
         if let Some(mut sync) = sync {
             sync.written = Some(transform.translation);
         }
         let walkable = controller.max_slope_degrees.clamp(0.0, 89.0).to_radians().cos();
         let moved = output.effective_translation / dt;
-        // Going up because it asked to (a jump) the character is in the air,
-        // whatever Rapier says: touching the side of a rock or a box while
-        // rising reads as grounded there, and would end the jump in the first
-        // frame. Walking up a slope asks for no vertical movement, so it is
-        // not affected.
-        let rising = output.desired_translation.y > 0.0 && output.effective_translation.y > 1e-4;
-        state.grounded = output.grounded && !rising;
-        state.ground_normal = output
-            .collisions
-            .iter()
-            .filter_map(|c| c.hit.details.map(|d| d.normal1))
-            .filter(|n| n.y >= walkable)
-            .max_by(|a, b| a.y.total_cmp(&b.y))
-            .unwrap_or(Vec3::Y);
+        // A character on its way up (a jump) is not on the ground, even if
+        // the floor is still within reach.
+        let rising = state.velocity.y > 0.0;
+        let ground = handle
+            .and_then(|h| context.colliders.colliders.get(h.0))
+            .filter(|_| !rising)
+            .and_then(|collider| walkable_ground(&context, entity, collider, engine, walkable));
+        state.grounded = ground.is_some();
+        state.ground_normal = ground.unwrap_or(Vec3::Y);
         // Pavimenti e soffitti fermano la velocità verticale.
         let vertical = if state.grounded {
             0.0
