@@ -1,0 +1,117 @@
+# The editor
+
+How the OxideEngine editor is laid out and how you work in it. Unreal Engine is the reference for layout, commands and shortcuts.
+
+## Starting it
+
+```powershell
+.\target\debug\oxide_editor.exe
+```
+
+The editor opens on the **Project Browser** (recent projects, Open Project, New Project). After you pick a project a splash shows the progress (compiling the game, importing assets, starting), then the editor opens with the level in the viewport. To skip the browser:
+
+```powershell
+.\target\debug\oxide_editor.exe --project C:\OxideProjects\MyGame
+```
+
+With `--game <exe>` (or the executable as the first argument) the editor starts that game without compiling; together with `--project` it uses that executable for the project. The splash is turned off in **Edit › Editor Preferences › Startup** or, for one start, with `--nosplash` (also `oxide editor launch --nosplash`).
+
+## Layout
+
+The layout is made of dockable tabs:
+
+- drag a tab to reorder it, to move it to another group or to an edge (a new split);
+- dragged out of the window it becomes a floating window; dragged over another editor window it docks again (in the centre as a tab, on the edges as a split);
+- the layout of all windows is saved in `%APPDATA%\OxideEngine\editor_layout.json` (or in the folder of `OXIDE_EDITOR_CONFIG_DIR`, useful for test editors) and restored at start; **Window › Reset Layout** goes back to the default one, and the Window menu reopens closed panels.
+
+## Panels
+
+- **Viewport**: Play-In-Editor, gizmo modes, snapping, view modes, statistics, restart of the game (with a project, it recompiles).
+- **Outliner**: the `ChildOf` hierarchy, search, drag to change parent, rename.
+- **Details**: an inspector generated from the reflection schema, Add and Remove Component.
+- **Output Log**.
+- **Content Browser**: the folders of `Content`, a grid with thumbnails, search and a filter by type. A glTF dragged into the viewport enters the scene, with undo. With a text or a type filter the view shows the results of all subfolders, with a bar "Filtering: … · N of M · Clear". A single click selects (a sound plays as a preview), a double click opens the asset in a **document**; a scene (`.scn.ron` in Content) opens in the level on double click, with a confirmation if there are unsaved changes.
+- **Import Settings**: texture compression, clustering of glTF lights, project settings, Reimport.
+
+A change in `Content/` reimports on its own and the game reloads the changed assets (hot reload), reported in the Output Log. Details are in [asset-pipeline.md](asset-pipeline.md).
+
+## The viewport
+
+- Click to select; Ctrl+click adds or removes.
+- Hold the right mouse button and use WASD and Q/E to fly; the wheel changes the speed, Shift runs.
+- W, E and R move, rotate and scale with the gizmo, which acts on all selected entities. They also work with the focus on the Outliner or Details, but not while you type in a field.
+- The viewport bar turns on snapping for translation, rotation and scale (the arrow changes the step) and switches between Lit, Unlit and Wireframe; on the right it shows FPS, frame time and entity count.
+- The grid is drawn by the game, only in the editor.
+- A click in the viewport gives it the keyboard focus.
+
+The editor's menus open over the game, which stays visible around them. The game is hidden completely only by the command palette or while you drag a panel.
+
+## The level is always there
+
+The game lives in a process of its own, but you do not need to know: if it closes because of an error it restarts on its own with the scene as it was (unsaved changes, selection and undo included). While the code compiles you keep working, and a compile error leaves the previous level in place. After three errors in ninety seconds the editor stops retrying and shows the reason. A copy of the scene is kept in `.oxide/recovery/`: if the editor itself closes badly, it offers that copy when you reopen the project.
+
+## Play-In-Editor
+
+Play saves the scene in memory and starts the simulation; the viewport gets a green border and the PLAYING badge. Pause stops and resumes, Stop puts the scene back as it was before Play. During Play you see the game from its own cameras, without gizmos or selection in the viewport.
+
+## Editing
+
+Everything can be undone:
+
+- **Add** (the menu at the top, and right click in the Outliner): empty entity, cube, sphere, plane, cylinder, capsule, directional, point and spot light, camera. They appear in front of the editor camera.
+- **Duplicate** (Ctrl+D), **Delete** (Del), **Copy/Paste** (Ctrl+C/V), with the whole hierarchy.
+- In the Outliner, Ctrl+click and Shift+click select several entities, F2 or double click renames, dragging an entity onto another changes its parent (onto the empty space, it goes back to the root).
+- **+ Add Component** in Details searches the types of the schema that have a default value; the ✕ on a component removes it.
+- Numeric fields in Details are dragged: click, hold and move right or left (Shift for a fine step, Ctrl for a coarse one), with a single undo entry per drag. A click without dragging opens text editing.
+
+Scenes are `.scn.ron` files (a Bevy `DynamicWorld`). Only the module `oxide_runtime::scene` knows the format.
+
+## Documents
+
+The row under the menus has a tab for the scene (the level editor) and one for each open document. An asset editor (double click in the Content Browser) has its own dock, Preview and Details, with the layout remembered per asset type. A tool (Output Log, Content Browser, Audio Mixer…) becomes a document when you drag its tab onto the bar or choose "Open as Document" from the tab's menu; when closed it goes back to the scene's dock. Tabs are reordered by dragging, ⧉ detaches one into its own window (which has "Attach to Editor" to dock it again) and ✕ closes it. The game stays in the scene's document: switching to another document hides it.
+
+From the command line: `document.list`, `document.open`, `document.close`, `document.focus`, `document.detach`, `document.attach`, `document.move`.
+
+## Output Log
+
+The **Output Log** button at the end of the status bar opens the log as a drawer that slides up from the bottom. It closes with another click, with Esc or by clicking outside, and its height changes by dragging its top edge. A double click detaches the log into a window. If the Output Log is already in the layout, the button brings it to the front; "Dock in Layout" puts it back under the viewport. A dot marks warnings or errors not seen yet.
+
+At the top left you choose the log to look at, **Editor** or **Package**: the second has all the output of File › Package Project, with a clear line at the beginning and one at the end. When a project opens, the editor log writes a separator line with its name.
+
+## Notifications
+
+Outcomes you would not see elsewhere (a failed save, build or import, packaging) appear at the bottom right, also over the game. They close with the ✕ and stay in the **bell** next to Output Log, where you also find an activity still in progress.
+
+From code: `Toast::error(title).text(…).show_log().show(cx)` (`crates/oxide_editor/src/toasts.rs`). From the command line: `toast.list`, `toast.show`, `toast.dismiss` and `toast.action`.
+
+## Shortcuts and commands
+
+**Ctrl+P** opens the command palette. Shortcuts are changed in **Edit › Editor Preferences… › Keyboard Shortcuts** and saved in the settings. The defaults:
+
+| Shortcut | Action |
+|---|---|
+| Ctrl+Z, Ctrl+Y | Undo, redo |
+| Ctrl+S, Ctrl+O, Ctrl+N | Save, open, new scene |
+| F | Frame the selection |
+| Alt+P, Shift+Esc | Start Play, stop it |
+| Alt+4, Alt+3, Alt+2 | Lit, Unlit, Wireframe |
+| Ctrl+Space | Open the Output Log |
+| F1 | Keyboard Shortcuts |
+
+The **Help** menu has "Keyboard Shortcuts" (all the shortcuts in force, by area, read from the same table you customize in the preferences) and "About OxideEngine" (brand, version, the versions of Bevy and GPUI, credits).
+
+Every action is also available from `oxide editor`; `oxide editor command.list` lists them.
+
+## Preferences and language
+
+The interface is in English, with support for other languages (`crates/oxide_editor/src/i18n.rs`: the English text is the key, a language is a JSON table of translations). There are no translations yet. The font is Roboto 3 (SIL OFL 1.1, in `crates/oxide_editor/assets/fonts`), embedded in the executable.
+
+**Edit › Editor Preferences…** sets the font size (11–18 px), the language and the text antialiasing (greyscale, ClearType or the system one), saved in `%APPDATA%\OxideEngine\editor_settings.json`.
+
+## For contributors: drawing over the viewport
+
+The game window is a native window of another process, and GPUI on Windows cannot draw over a native window. So the game window is clipped (`SetWindowRgn`) wherever the editor draws something over the viewport: menus, submenus, notifications, the Output Log drawer. The game keeps its size and is only cut out.
+
+Nothing has to declare this by hand: at every paint the editor looks at where the viewport is not on top. It is enough for the element to call `occlude()` (`workspace/overlays.rs`).
+
+The Outliner has tree guide lines and an icon per entity type. The editor's icons are in `crates/oxide_editor/assets/icons` (registry in `src/icons.rs`) and are regenerated from `docs/brand/icons/build.ps1`.
