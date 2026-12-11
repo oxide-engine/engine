@@ -53,7 +53,7 @@ use crate::patina::Patina;
 
 const PARTICLE_BYTES: u64 = 48;
 /// Keys of the depth sort (`KEYS` in `sort.wesl`).
-const SORT_KEYS: u64 = 16384;
+const SORT_KEYS: u64 = 4096;
 
 pub(super) fn build(app: &mut App) {
     embedded_asset!(app, "count.wesl");

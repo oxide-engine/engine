@@ -157,14 +157,19 @@ fn setup(
     ));
 }
 
-fn screenshot_and_exit(mut commands: Commands, mut frame: Local<u32>, mut exit: MessageWriter<AppExit>) {
+/// `--screenshot <file>`: saves the window after 5 seconds, then quits.
+fn screenshot_and_exit(mut commands: Commands, time: Res<Time>, mut taken: Local<Option<f32>>, mut exit: MessageWriter<AppExit>) {
     let Some(path) = std::env::args().skip_while(|a| a != "--screenshot").nth(1) else { return };
-    *frame += 1;
-    if *frame == 150 {
-        commands.spawn(Screenshot::primary_window()).observe(save_to_disk(path));
-    }
-    if *frame == 170 {
-        exit.write(AppExit::Success);
+    let now = time.elapsed_secs();
+    match *taken {
+        None if now >= 5.0 => {
+            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(path));
+            *taken = Some(now);
+        }
+        Some(at) if now >= at + 0.5 => {
+            exit.write(AppExit::Success);
+        }
+        _ => {}
     }
 }
 
