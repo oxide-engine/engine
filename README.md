@@ -141,3 +141,14 @@ Le cose decise e non ancora cominciate sono in [docs/roadmap.md](docs/roadmap.md
 - GPUI lo usa solo `oxide_editor`, alla versione esatta richiesta da `gpui-component`.
 - Una modifica incompatibile ai messaggi incrementa `PROTOCOL_VERSION`. Editor e gioco con versioni diverse si rifiutano di lavorare insieme.
 - Il toolchain Rust è fissato in `rust-toolchain.toml`. `gpui-pre` 0.3.15 richiede almeno la 1.100.
+
+## License
+
+OxideEngine is licensed under either of
+
+- the MIT license ([LICENSE-MIT](LICENSE-MIT)), or
+- the Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE)),
+
+at your option. Games made with OxideEngine belong to their authors: the license of the engine places no condition on them beyond keeping the notices of the engine and of its dependencies, which `oxide-package` writes to `THIRD_PARTY_LICENSES.txt`.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in OxideEngine by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
