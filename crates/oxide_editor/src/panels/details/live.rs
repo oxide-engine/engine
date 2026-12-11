@@ -2,8 +2,8 @@
 //! patch drives, with the value of this frame (`docs/live.md`: "a field
 //! driven by a signal shows it, with an icon and the live value").
 //!
-//! The rows come from the game (`oxide.live.entity`), read a few times a
-//! second while the entity is shown and has bindings.
+//! The rows come from the game (`oxide.live.entity`), read back to back, at
+//! the game's rate, while the entity is shown and has bindings.
 
 use super::DetailsPanel;
 use crate::i18n::{tr, trf};
@@ -14,8 +14,9 @@ use oxide_protocol::live::{EntityBinding, EntityBindings, methods};
 use serde_json::json;
 use std::time::{Duration, Instant};
 
-/// While the entity has bindings.
-const FAST: Duration = Duration::from_millis(150);
+/// While the entity has bindings: the next reading leaves as soon as the
+/// last one arrives.
+const FAST: Duration = Duration::ZERO;
 /// To notice bindings that appear (a patch saved, Play started).
 const SLOW: Duration = Duration::from_millis(1000);
 
@@ -76,11 +77,15 @@ impl LiveBindings {
             .ok();
         })
         .detach();
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(every).await;
-            this.update(cx, |_, cx| cx.notify()).ok();
-        })
-        .detach();
+        // The reply redraws the panel, which asks again; the slow pace needs
+        // a timer.
+        if !every.is_zero() {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(every).await;
+                this.update(cx, |_, cx| cx.notify()).ok();
+            })
+            .detach();
+        }
     }
 
     /// The section, if a patch drives the entity.
