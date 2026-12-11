@@ -44,7 +44,7 @@ Il pannello legge il gioco quattro volte al secondo, e solo mentre è visibile.
   - Facet aggiunge `facet` (culling, raster, resolve, HZB) e `facet_shadows`.
   - Patina aggiunge `patina_radiance_cache`, `patina_final_gather`,
     `patina_reflections` e `patina_translucency_volume`.
-  - VFX aggiunge `vfx_simulate` e `vfx_draw`.
+  - VFX aggiunge `vfx_simulate`, `vfx_sort` (solo emitter Alpha) e `vfx_draw`.
   - Senza timestamp query sulla GPU resta solo il tempo di CPU.
 - **Memory**:
   - RAM del processo (working set e privata);

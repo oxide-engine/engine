@@ -13,8 +13,12 @@
 //! after it, like collisions), the functions of colour and size along the
 //! life (the Render modules), and a vertex and fragment entry point for each
 //! module that draws (`vertex_0`, `fragment_0` for the first one…).
+//!
+//! A renderer set to `Lit` is part of the stack (`sprite:lit`): only its
+//! shader imports Bevy's lights and shadows and reads the view's light
+//! bindings, so unlit effects pay nothing for lighting.
 
-use super::{EffectDef, Module, ParticleBlend, Slot};
+use super::{EffectDef, Module, ParticleBlend, ParticleLighting, Slot};
 use std::fmt::Write as _;
 
 /// What decides the shader: the kinds of the modules that are on, in order.
@@ -23,7 +27,15 @@ pub struct StackKey(pub Vec<&'static str>);
 
 impl StackKey {
     pub fn of(def: &EffectDef) -> Self {
-        Self(def.active().map(|m| m.info().key).collect())
+        Self(
+            def.active()
+                .map(|m| match m {
+                    Module::Sprite(s) if s.lighting == ParticleLighting::Lit => "sprite:lit",
+                    Module::Ribbon(r) if r.lighting == ParticleLighting::Lit => "ribbon:lit",
+                    m => m.info().key,
+                })
+                .collect(),
+        )
     }
 
     /// A short stable number for the cache of shaders and the file name.
@@ -47,6 +59,8 @@ pub struct Renderer {
     pub module: usize,
     pub ribbon: bool,
     pub blend: ParticleBlend,
+    /// Takes the lights of the scene (the shader reads the view's lights).
+    pub lit: bool,
     /// Content path of the texture (empty: none).
     pub texture: String,
 }
@@ -58,8 +72,20 @@ pub fn renderers(def: &EffectDef) -> Vec<Renderer> {
         .enumerate()
         .filter(|(_, m)| m.enabled())
         .filter_map(|(module, m)| match m {
-            Module::Sprite(s) => Some(Renderer { module, ribbon: false, blend: s.blend, texture: s.texture.trim().to_owned() }),
-            Module::Ribbon(r) => Some(Renderer { module, ribbon: true, blend: r.blend, texture: r.texture.trim().to_owned() }),
+            Module::Sprite(s) => Some(Renderer {
+                module,
+                ribbon: false,
+                blend: s.blend,
+                lit: s.lighting == ParticleLighting::Lit,
+                texture: s.texture.trim().to_owned(),
+            }),
+            Module::Ribbon(r) => Some(Renderer {
+                module,
+                ribbon: true,
+                blend: r.blend,
+                lit: r.lighting == ParticleLighting::Lit,
+                texture: r.texture.trim().to_owned(),
+            }),
             _ => None,
         })
         .collect()
@@ -105,12 +131,23 @@ pub fn pack(def: &EffectDef) -> Vec<[f32; 4]> {
 /// `vfx::render`).
 pub const HEADER_BYTES: usize = 64 + 64 + 16 * 4;
 
-/// The shader of a stack, with its imports (what Bevy compiles).
-pub fn wesl(def: &EffectDef) -> String {
-    format!("import bevy_render::view::View;\n\n{}", body(def))
+/// Whether a renderer of the stack is lit: its shader needs the view's lights
+/// (Bevy's mesh view bindings in group 0).
+pub fn lit(def: &EffectDef) -> bool {
+    renderers(def).iter().any(|r| r.lit)
 }
 
-/// The shader without imports: `View` must come from outside.
+/// The shader of a stack, with its imports (what Bevy compiles).
+pub fn wesl(def: &EffectDef) -> String {
+    if lit(def) {
+        format!("{LIT_IMPORTS}\n{}{LIT_LIBRARY}", body(def))
+    } else {
+        format!("import bevy_render::view::View;\n\n@group(0) @binding(0) var<uniform> view: View;\n{}", body(def))
+    }
+}
+
+/// The shader without imports and without `view`, which come from outside
+/// (with a lit renderer also `particle_light`, see [`LIT_LIBRARY`]).
 pub fn body(def: &EffectDef) -> String {
     let (offsets, slots) = offsets(def);
     let slots = slots.max(1);
@@ -242,10 +279,11 @@ pub fn body(def: &EffectDef) -> String {
                 size += &tag;
                 let _ = writeln!(size, "    size = mix({0}.x, {1}.x, t) * max(1.0 + (fract(p.seed * 7919.0) * 2.0 - 1.0) * {2}.x, 0.0);", p(0), p(1), p(2));
             }
-            Module::Sprite(_) => {
+            Module::Sprite(s) => {
+                let light = lighting(s.lighting, &p(8));
                 let _ = writeln!(
                     entries,
-                    "\n// {title} ({index})\n@vertex\nfn vertex_{r}(@builtin(instance_index) index: u32, @builtin(vertex_index) vertex: u32) -> VertexOutput {{\n    return sprite_vertex(particles_read[index], vertex, {stretch}.x, {cols}.x, {rows}.x, {fps}.x);\n}}\n\n@fragment\nfn fragment_{r}(in: VertexOutput) -> @location(0) vec4<f32> {{\n    return sprite_fragment(in, {texture}.x > 0.5, {cols}.x, {rows}.x, {soft}.x);\n}}",
+                    "\n// {title} ({index})\n@vertex\nfn vertex_{r}(@builtin(instance_index) instance: u32, @builtin(vertex_index) vertex: u32) -> VertexOutput {{\n    return sprite_vertex(particles_read[particle_index(instance)], vertex, {stretch}.x, {cols}.x, {rows}.x, {fps}.x);\n}}\n\n@fragment\nfn fragment_{r}(in: VertexOutput) -> @location(0) vec4<f32> {{\n    let color = sprite_fragment(in, {texture}.x > 0.5, {cols}.x, {rows}.x, {soft}.x);\n{light}    return color;\n}}",
                     title = module.info().title,
                     r = renderer,
                     texture = p(0),
@@ -257,10 +295,11 @@ pub fn body(def: &EffectDef) -> String {
                 );
                 renderer += 1;
             }
-            Module::Ribbon(_) => {
+            Module::Ribbon(ribbon) => {
+                let light = lighting(ribbon.lighting, &p(5));
                 let _ = writeln!(
                     entries,
-                    "\n// {title} ({index})\n@vertex\nfn vertex_{r}(@builtin(instance_index) index: u32, @builtin(vertex_index) vertex: u32) -> VertexOutput {{\n    return ribbon_vertex(index, vertex, {width}.x);\n}}\n\n@fragment\nfn fragment_{r}(in: VertexOutput) -> @location(0) vec4<f32> {{\n    return ribbon_fragment(in, {texture}.x > 0.5, {soft}.x);\n}}",
+                    "\n// {title} ({index})\n@vertex\nfn vertex_{r}(@builtin(instance_index) instance: u32, @builtin(vertex_index) vertex: u32) -> VertexOutput {{\n    return ribbon_vertex(particle_index(instance), vertex, {width}.x);\n}}\n\n@fragment\nfn fragment_{r}(in: VertexOutput) -> @location(0) vec4<f32> {{\n    let color = ribbon_fragment(in, {texture}.x > 0.5, {soft}.x);\n{light}    return color;\n}}",
                     title = module.info().title,
                     r = renderer,
                     texture = p(0),
@@ -345,6 +384,18 @@ fn particle_size(p: Particle, t: f32) -> f32 {{
     out
 }
 
+/// The code that lights a fragment of a renderer (nothing when unlit): the
+/// colour is premultiplied, so the light multiplies it as it is. `wrap` is
+/// the slot of its Light Wrap.
+fn lighting(lighting: ParticleLighting, wrap: &str) -> String {
+    match lighting {
+        ParticleLighting::Unlit => String::new(),
+        ParticleLighting::Lit => format!(
+            "    if color.a > 1e-3 {{\n        return vec4(color.rgb * particle_light(in.world, safe_normalize(in.normal), saturate({wrap}.x)), color.a);\n    }}\n"
+        ),
+    }
+}
+
 /// What every stack shares: the particle, the bindings, randomness, noise,
 /// shapes, collisions and the two ways of drawing.
 const LIBRARY: &str = r#"
@@ -377,10 +428,12 @@ struct Emitter {
 
 const TAU: f32 = 6.2831853;
 
-@group(0) @binding(0) var<uniform> view: View;
+// `view` (group 0, binding 0) comes from outside: a uniform of its own, or
+// Bevy's mesh view bindings for a lit stack.
+
 /// Depth of the prepass (Bevy and Facet): soft particles and collisions. A
 /// 1×1 texture at 0 (infinitely far) when the view has none.
-@group(0) @binding(1) var scene_depth: texture_depth_2d;
+@group(2) @binding(0) var scene_depth: texture_depth_2d;
 
 @group(1) @binding(0) var<uniform> emitter: Emitter;
 @group(1) @binding(1) var<storage, read_write> particles: array<Particle>;
@@ -392,6 +445,9 @@ const TAU: f32 = 6.2831853;
 @group(1) @binding(7) var field_sampler: sampler;
 /// Three `vec4` per triangle; `w` of the first is the share of the area up to it.
 @group(1) @binding(8) var<storage, read> mesh_triangles: array<vec4<f32>>;
+/// The particles back to front for this view (`vfx/sort.wesl`), when
+/// `immediates.sorted` is 1.
+@group(1) @binding(5) var<storage, read> order: array<u32>;
 
 // ---------------------------------------------------------------------------
 // Randomness.
@@ -627,10 +683,23 @@ fn collide(p: ptr<function, Particle>, bounce: f32, friction: f32, radius: f32, 
 struct Immediates {
     /// 1 when `scene_depth` is the depth of the prepass of the view.
     soft: u32,
-    _pad: u32,
+    /// 1 when the particles are drawn in the order of `order` (back to front).
+    sorted: u32,
+    _pad0: u32,
+    _pad1: u32,
+    /// Light of the sky for lit particles (the ambient of Patina's views), linear.
+    sky: vec4<f32>,
 }
 
 var<immediate> immediates: Immediates;
+
+/// The particle drawn by an instance: in buffer order, or back to front.
+fn particle_index(instance: u32) -> u32 {
+    if immediates.sorted == 1u {
+        return order[instance];
+    }
+    return instance;
+}
 
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
@@ -639,6 +708,9 @@ struct VertexOutput {
     /// Linear depth of the particle (meters from the camera).
     @location(2) view_depth: f32,
     @location(3) @interpolate(flat) frame: u32,
+    /// Where the fragment is and which way it faces (lit renderers).
+    @location(4) world: vec3<f32>,
+    @location(5) normal: vec3<f32>,
 }
 
 fn alive(p: Particle) -> bool {
@@ -697,6 +769,10 @@ fn sprite_vertex(p: Particle, vertex: u32, stretch: f32, columns: f32, rows: f32
         axis_y = up * c - right * s;
     }
     let world = p.position + axis_x * corner.x * extent.x + axis_y * corner.y * extent.y;
+    // Lit like the near half of a ball: facing the camera in the middle,
+    // turning away towards the edges (so the sun lights one side).
+    out.world = world;
+    out.normal = safe_normalize(view.world_position - p.position) + (axis_x * corner.x + axis_y * corner.y) * 1.6;
     out.position = view.clip_from_world * vec4(world, 1.0);
     out.uv = vec2(corner.x + 0.5, 0.5 - corner.y);
     out.color = particle_color(p, t);
@@ -774,6 +850,8 @@ fn ribbon_vertex(index: u32, vertex: u32, width: f32) -> VertexOutput {
     let across = safe_normalize(cross(tangent, view.world_position - me.position));
     let world = me.position + across * side * size * 0.5;
     var out: VertexOutput;
+    out.world = world;
+    out.normal = safe_normalize(view.world_position - me.position) + across * side * 0.8;
     out.position = view.clip_from_world * vec4(world, 1.0);
     out.uv = vec2(t, side * 0.5 + 0.5);
     out.color = particle_color(me, t);
@@ -792,5 +870,92 @@ fn ribbon_fragment(in: VertexOutput, textured: bool, soft: f32) -> vec4<f32> {
         color.a *= clamp(1.0 - d * d, 0.0, 1.0);
     }
     return finish(in, color, soft);
+}
+"#;
+
+/// What a lit stack imports from Bevy: the view's lights and shadows.
+const LIT_IMPORTS: &str = "import bevy_pbr::render::mesh_view_bindings::{view, lights, clustered_lights};
+import bevy_pbr::render::mesh_view_types::{DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT, POINT_LIGHT_FLAGS_SPOT_LIGHT_Y_NEGATIVE};
+import bevy_pbr::render::shadow_sampling::sample_shadow_map_hardware;
+import bevy_pbr::render::shadows::{get_cascade_index, world_to_directional_light_local};
+import bevy_pbr::render::clustered_forward as clustering;
+import bevy_pbr::render::pbr_lighting::getDistanceAttenuation;
+";
+
+/// The light reaching a particle, per fragment: the directional lights with
+/// their cascaded shadows, the point and spot lights of the cluster (no
+/// shadows), the ambient of the view and the sky. Diffuse with a wrap, so
+/// smoke lit from one side is soft and not a hard ball.
+pub const LIT_LIBRARY: &str = r#"
+// ---------------------------------------------------------------------------
+// Light (lit renderers only).
+
+const PARTICLE_INV_PI: f32 = 0.31830988;
+
+/// How much of a light coming from `l` reaches a side facing `n`.
+fn wrapped(n: vec3<f32>, l: vec3<f32>, wrap: f32) -> f32 {
+    return saturate((dot(n, l) + wrap) / (1.0 + wrap));
+}
+
+/// How much of the sun `index` reaches a point: 1 outside its cascades.
+fn sun_visibility(index: u32, world: vec3<f32>, view_z: f32) -> f32 {
+    let light = &lights.directional_lights[index];
+    if ((*light).flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) == 0u {
+        return 1.0;
+    }
+    let cascade = get_cascade_index(index, view_z);
+    if cascade >= (*light).num_cascades {
+        return 1.0;
+    }
+    let offset = (*light).shadow_depth_bias * (*light).direction_to_light.xyz;
+    let local = world_to_directional_light_local(index, cascade, vec4(world + offset, 1.0));
+    if local.w == 0.0 {
+        return 1.0;
+    }
+    return sample_shadow_map_hardware(local.xy, local.z, i32((*light).depth_texture_base_index + cascade));
+}
+
+/// The light that reaches a point facing `normal`, exposed for the view: the
+/// colour of the particle multiplies it, as the albedo of a surface.
+fn particle_light(world: vec3<f32>, normal: vec3<f32>, wrap: f32) -> vec3<f32> {
+    let view_z = (view.view_from_world * vec4(world, 1.0)).z;
+    var total = lights.ambient_color.rgb + immediates.sky.rgb;
+    for (var i = 0u; i < lights.n_directional_lights; i++) {
+        let light = &lights.directional_lights[i];
+        let amount = wrapped(normal, (*light).direction_to_light.xyz, wrap);
+        if amount > 0.0 {
+            total += (*light).color.rgb * (amount * sun_visibility(i, world, view_z) * PARTICLE_INV_PI);
+        }
+    }
+    // Point and spot lights: those of the cluster the vertex falls in.
+    let clip = view.clip_from_world * vec4(world, 1.0);
+    if clip.w > 0.0 {
+        let ndc = clamp(clip.xy / clip.w, vec2(-0.999), vec2(0.999));
+        let frag = view.viewport.xy + (ndc * vec2(0.5, -0.5) + 0.5) * view.viewport.zw;
+        let is_orthographic = view.clip_from_view[3].w == 1.0;
+        let cluster = clustering::view_fragment_cluster_index(frag, view_z, is_orthographic);
+        let ranges = clustering::unpack_clusterable_object_index_ranges(cluster);
+        for (var i = ranges.first_point_light_index_offset; i < ranges.first_rect_light_index_offset; i += 1u) {
+            let light = &clustered_lights.data[clustering::get_clusterable_object_id(i)];
+            let to_light = (*light).position_radius.xyz - world;
+            let distance_square = dot(to_light, to_light);
+            var attenuation = getDistanceAttenuation(distance_square, (*light).color_inverse_square_range.w);
+            if attenuation <= 0.0 {
+                continue;
+            }
+            let l = to_light * inverseSqrt(max(distance_square, 1e-8));
+            if i >= ranges.first_spot_light_index_offset {
+                var spot_dir = vec3((*light).light_custom_data.x, 0.0, (*light).light_custom_data.y);
+                spot_dir.y = sqrt(max(0.0, 1.0 - spot_dir.x * spot_dir.x - spot_dir.z * spot_dir.z));
+                if ((*light).flags & POINT_LIGHT_FLAGS_SPOT_LIGHT_Y_NEGATIVE) != 0u {
+                    spot_dir.y = -spot_dir.y;
+                }
+                let cone = saturate(dot(-spot_dir, l) * (*light).light_custom_data.z + (*light).light_custom_data.w);
+                attenuation *= cone * cone;
+            }
+            total += (*light).color_inverse_square_range.rgb * (attenuation * wrapped(normal, l, wrap) * PARTICLE_INV_PI);
+        }
+    }
+    return total * view.exposure;
 }
 "#;
