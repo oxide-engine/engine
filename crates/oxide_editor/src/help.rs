@@ -187,8 +187,19 @@ pub fn open_about(cx: &mut App) {
     }
 }
 
-/// "Version 0.1.0 (Debug)" o "(Release)", come nella splash.
+/// The build number of a released editor (`YYYYMMDDHH`), set through the
+/// `OXIDE_BUILD` environment variable by `tools/release/stage.ps1`. `None` for
+/// builds made while developing.
+pub fn build_number() -> Option<&'static str> {
+    option_env!("OXIDE_BUILD").filter(|build| !build.is_empty())
+}
+
+/// "Version 0.1.0 (build 2026121115)" for a release, otherwise
+/// "Version 0.1.0 (Debug)" or "(Release)", as on the splash screen.
 pub fn version_label() -> String {
+    if let Some(build) = build_number() {
+        return trf("Version {version} (build {build})", &[("version", &env!("CARGO_PKG_VERSION")), ("build", &build)]);
+    }
     let build = if cfg!(debug_assertions) { "Debug" } else { "Release" };
     trf("Version {version} ({build})", &[("version", &env!("CARGO_PKG_VERSION")), ("build", &build)])
 }

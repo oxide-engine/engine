@@ -95,7 +95,11 @@ fn run() -> anyhow::Result<()> {
     let args = Args::parse(raw);
     match command.as_str() {
         "help" | "--help" | "-h" | "/?" => println!("{}", include_str!("usage.txt")),
-        "version" | "--version" | "-V" => println!("oxide {}", env!("CARGO_PKG_VERSION")),
+        // A release carries its build number (`OXIDE_BUILD`, set by tools/release/stage.ps1).
+        "version" | "--version" | "-V" => match option_env!("OXIDE_BUILD").filter(|build| !build.is_empty()) {
+            Some(build) => println!("oxide {} (build {build})", env!("CARGO_PKG_VERSION")),
+            None => println!("oxide {}", env!("CARGO_PKG_VERSION")),
+        },
         // `oxide package --help`: l'aiuto, invece di far partire il comando.
         _ if args.flag("help") => println!("{}", include_str!("usage.txt")),
         "new" => {
