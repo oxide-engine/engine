@@ -1,0 +1,21 @@
+// Sparks born on the surface of the mesh of the entity the effect is on (or
+// of its parent): put it on a shape, or under one in the Outliner.
+(
+    capacity: 4096,
+    modules: [
+        SpawnRate(rate: 400.0),
+        Lifetime(seconds: (0.8, 1.6)),
+        MeshSurface(offset: 0.02),
+        Velocity(speed: (0.2, 0.6), mode: Outward, spread: 15.0),
+        Gravity(acceleration: (0.0, 0.6, 0.0)),
+        Drag(amount: 1.0),
+        ColorOverLife(
+            start: LinearRgba(red: 1.0, green: 0.7, blue: 0.3, alpha: 1.0),
+            middle: LinearRgba(red: 1.0, green: 0.35, blue: 0.1, alpha: 1.0),
+            end: LinearRgba(red: 0.5, green: 0.1, blue: 0.6, alpha: 0.0),
+            intensity: 8.0,
+        ),
+        SizeOverLife(start: 0.03, end: 0.01, random: 0.3),
+        Sprite(soft_distance: 0.05),
+    ],
+)
