@@ -1,7 +1,27 @@
 # Piano: CI, release e installer di OxideEngine
 
-Stato: **piano da approvare**, niente è stato creato su GitLab (né pipeline, né runner,
-né tag, né release). Scritto il 2026-12-07 sul branch `dev`.
+Stato: scritto il 2026-12-07 sul branch `dev`. **Il 2026-12-11 l'utente ha scelto una strada più
+semplice**, descritta subito sotto; il resto del documento resta come riferimento (la CI dell'engine è
+rimandata).
+
+## Decisioni del 2026-12-11: release a mano, senza CI
+
+- **Niente CI dell'engine** per ora: le release le fa Claude a mano su questa macchina, con la skill
+  personale `oxide-release` (`~/.claude/skills/oxide-release`).
+- **Versione**: `0.1.0` dal `Cargo.toml` più un numero di build `AAAAMMGGHH` passato alla compilazione
+  (`OXIDE_BUILD`): l'editor mostra "Version 0.1.0 (build 2026121115)", `oxide --version` lo stesso.
+  Tag `v0.1.0-build.2026121115`.
+- **Build** da un worktree pulito di un commit di `dev` (`S:/oxide-release/src`), mai dalla cartella
+  condivisa: `tools/release/stage.ps1` (build `dist`, cartella `bin\` + `Engine\`, prova dei template
+  contro l'engine preparato, zip, simboli, setup).
+- **Installer**: setup.exe con **Inno Setup** (non MSI), già dalla prima release:
+  `tools/installer/oxide.iss`. La cartella delle build scelta nel setup finisce in
+  `Engine\.cargo\config.toml` (`[build] build-dir`), che l'editor legge con `cargo metadata`.
+- **Pubblicazione**: `tools/release/publish.ps1` carica i file nel Package Registry, crea tag e release
+  con `glab`, poi rilancia la pipeline del sito.
+- **Sito**: la sezione Download della pagina Installation legge l'ultima release quando il sito viene
+  generato (`web-docs/scripts/fetch-release.mjs`, con il job token del progetto del sito, autorizzato in
+  quello dell'engine) e serve setup e zip dal sito stesso, perché le release dell'engine sono private.
 
 Tre lavori collegati:
 
