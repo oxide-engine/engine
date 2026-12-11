@@ -34,6 +34,16 @@ scene depth, and fits the rest of the renderer with no translation layer.
   `effects/fire.oxfx` (additive fire with a light), `effects/smoke.oxfx`
   (translucent smoke with soft particles) and `effects/sparks.oxfx`
   (stretched sparks in bursts, with gravity).
+- **The Live template** (`games/live_demo`, `oxide new --template live`) has,
+  besides the club effects, `effects/swirl.oxfx` (motes carried up in a
+  spiral by the vector field `fields/swirl.fga`) and `effects/surface.oxfx`
+  (sparks born on the surface of the mesh the effect is on, or of its
+  parent: put it on a shape or under one in the Outliner).
+- **Lit particles**: *Lighting* on a Sprite or a Ribbon, *Unlit* (the
+  default: the colour as it is, for what glows) or *Lit* (the scene lights
+  the colour, for smoke and dust); *Light Wrap* softens the side away from
+  the light. From the CLI:
+  `oxide editor effect.set path=effects/smoke.oxfx field=sprite.lighting value=Lit`.
 
 ## The file: an emitter and a stack of modules
 
@@ -73,7 +83,7 @@ written linear).
 | **Emitter** (CPU, every frame) | `SpawnRate` (`rate`), `SpawnBurst` (`count`, `interval`: 0 = once at the start) |
 | **Particle Spawn** (GPU, at birth) | `Lifetime`, `Shape` (`Point`, `Sphere`, `Hemisphere` ("Dome"), `Disc`, `Box`, `Ring`; `radius`, `size`, `axis`, `surface`), `MeshSurface` (`mesh`, `offset`), `Velocity` (`speed`, `mode`: `Direction` or `Outward` ("From Shape"), `direction`, `spread`), `Rotation` (`spin`, `random_start`) |
 | **Particle Update** (GPU, every frame) | `Gravity`, `Drag`, `Turbulence` (`strength`, `frequency`, `speed`), `Attractor` (`position`, `strength`, `radius`, `kill_radius`), `Vortex` (`center`, `axis`, `strength`, `pull`), `VectorField` (`field`, `strength`, `tightness`, `scale`, `tile`), `Collision` (`bounce`, `friction`, `radius`, `thickness`, `kill`) |
-| **Render** | `ColorOverLife` (`start`, `middle`, `end`, `middle_time`, `intensity`), `SizeOverLife` (`start`, `end`, `random`), `Sprite` (`texture`, `columns`, `rows`, `fps`, `stretch`, `blend`, `soft_distance`), `Ribbon` (`texture`, `width`, `blend`, `soft_distance`), `Light` (`intensity`, `color`, `range`, `flicker`, `shadows`) |
+| **Render** | `ColorOverLife` (`start`, `middle`, `end`, `middle_time`, `intensity`), `SizeOverLife` (`start`, `end`, `random`), `Sprite` (`texture`, `columns`, `rows`, `fps`, `stretch`, `blend`, `soft_distance`, `lighting`, `wrap`), `Ribbon` (`texture`, `width`, `blend`, `soft_distance`, `lighting`, `wrap`), `Light` (`intensity`, `color`, `range`, `flicker`, `shadows`) |
 
 Each kind is a row of a table (`effect_model/modules.rs`): its parameters
 with label, unit, tooltip, widget and limits serve the game, the editor, the
@@ -104,7 +114,19 @@ module id alone means its first parameter (`spawn_rate` is
   the buffer), wide as their size times `width`: a trail, or a band with a
   high spawn rate.
 - **Renderers**: every Sprite and Ribbon draws the same particles, each with
-  its blend; none draws nothing (a Light alone is possible).
+  its blend; none draws nothing (a Light alone is possible). `blend: Alpha`
+  ("Solid") sorts the particles back to front; `Additive` ("Glow") needs no
+  order.
+- **Lighting** (`lighting: Unlit | Lit`, `wrap` 0–1): a lit renderer
+  multiplies the colour of the particle, as an albedo, by the light that
+  reaches it: the directional lights with their cascaded shadows, the point
+  and spot lights of the scene (without their shadows), Bevy's ambient light
+  of the view and, in views with Patina, the sky (`GlobalAmbientLight`). The
+  light is computed per pixel, with the normal of the near half of a ball
+  (facing the camera in the middle, turning away at the edges), so the sun
+  lights one side of a puff of smoke; `wrap` lets the light reach around it
+  (0: like a ball, 1: even, like thin smoke). `intensity` of Color over Life
+  is then a multiplier of the albedo.
 
 ## Live changes, files and shaders
 
@@ -115,7 +137,9 @@ module id alone means its first parameter (`spawn_rate` is
   `fragment_0`…). Values are not in the shader: every parameter is a
   `vec4` slot of the uniform `emitter.modules` (`codegen::pack`).
   Changing a value rewrites the uniform; adding, removing, moving or
-  switching a module makes another shader. Shaders stay cached by stack
+  switching a module makes another shader, and so does *Lighting*: a lit
+  renderer is part of the stack (`sprite:lit`), so unlit effects carry no
+  lighting code at all. Shaders stay cached by stack
   (`vfx::EffectShaders`), so going back costs nothing, and while a new one
   compiles the effect keeps playing with the old shader and the old values.
 - **Edits and files.** A change from the editor to an effect from a file is
@@ -138,13 +162,24 @@ module id alone means its first parameter (`spawn_rate` is
   cells of the ring. With a `capacity` below the particles alive at steady
   state the oldest are replaced early: the editor says so, and a test checks
   the files of the repository.
-- **Simulation.** One compute dispatch per emitter, once per frame, in the
-  first 3D view that sees the emitter (render layers), with that view's
-  depth for collisions.
-- **Drawing.** After the transparent pass of each 3D view, one draw of
-  `capacity` instances per renderer (dead particles collapse), over the
-  lighting in the HDR target, with the depth test of the scene and without
-  writing it.
+- **Simulation.** One compute dispatch per emitter, once per frame, in one
+  of the 3D views that see the emitter (render layers): the biggest one with
+  a depth prepass and without MSAA (in the editor the viewport, not a probe
+  bake or a small output), otherwise the first one; collisions use that
+  view's depth.
+- **Sorting.** An emitter with an `Alpha` renderer is sorted back to front
+  in every view that draws it (`vfx/sort.wesl`): a counting sort on the GPU
+  with a 12-bit key of the log of the depth (12 cm to 8 km, steps of about
+  0.3 % of the depth), four dispatches (clear, keys, offsets, scatter), then
+  an indirect draw of the living particles only. Each view sorts again, so
+  every camera sees the right order. Emitters are drawn far to near, by the
+  distance of their origin. `OXIDE_VFX_SORT=0` turns sorting off, to compare.
+- **Drawing.** After the transparent pass of each 3D view, one draw per
+  renderer: `capacity` instances (dead particles collapse), or the living
+  ones in order when sorted; over the lighting in the HDR target, with the
+  depth test of the scene and without writing it. A lit renderer draws with
+  Bevy's mesh view bind group (lights, shadow maps, clusters) in group 0;
+  its shader (and only its) imports Bevy's lighting code.
 - **Soft particles.** In views with a depth prepass (all the deferred ones)
   a particle fades within `soft_distance` of the surface behind it. With
   MSAA soft particles and collisions are off.
@@ -235,13 +270,20 @@ file), *Save as Asset* (inline).
 
 ## Limits
 
-- `Alpha` particles are not sorted by depth: with many overlaps of the same
-  emitter the order can show. `Additive` ones do not have the problem.
-- Particles are not lit: colour and intensity are those of the effect.
-- Collisions see only what the camera sees, in the first view that sees the
-  emitter: a particle behind a wall the camera cannot see goes through it,
-  and the depth of the view lags one frame behind the particles. Off with
-  MSAA.
+- Sorting is per emitter: particles of two emitters that cross are not
+  interleaved (the emitters are ordered by the distance of their origin).
+  Particles within about 0.3 % of each other's depth keep no particular
+  order. Each sorted emitter costs about 0.02 ms per view even with few
+  particles (see Measures).
+- Lit particles take no shadows from point and spot lights, no light from
+  Patina's radiance cache (the sky stands in for the indirect light, also
+  indoors) and do not cast shadows. The light is computed for every pixel
+  of every layer of particles: big lit particles that overlap a lot cost
+  more than unlit ones (see Measures).
+- Collisions see only what one camera sees (the biggest view with a depth
+  prepass that sees the emitter): a particle behind a wall that camera
+  cannot see goes through it, and the depth lags one frame behind the
+  particles. Off with MSAA.
 - One vector field and one mesh surface per effect (the first module that is
   on); the Mesh Surface of a skinned mesh uses the rest pose.
 - Ribbons join particles in birth order: with bursts, the ends of two bursts
@@ -255,4 +297,38 @@ file), *Save as Asset* (inline).
 
 ## Measures
 
-See "Measures" in `docs/live.md`, "Phase 6 decisions: modular particles".
+GPU time of the particle passes (`vfx_simulate`, `vfx_sort`, `vfx_draw`),
+release build of
+`cargo run -p oxide_render --release --example vfx_demo -- --measure [flags]`
+(1280×720, deferred, RTX 4080, average of frames 300–900, three runs each).
+`--stress --count n` keeps about n particles alive (n/2 a second, sphere,
+turbulence, gravity, drag); `--alpha` draws them with `Alpha` blending
+(sorted), `--lit` makes the `Alpha` sprites lit; `OXIDE_VFX_SORT=0` turns
+sorting off. The earlier measures (generated shader against the fixed one)
+are in `docs/live.md`, "Phase 6 decisions: modular particles".
+
+| Scene | Simulate | Sort | Draw |
+|---|---|---|---|
+| Template campfire (smoke `Alpha`, sorted) | 0.014 ms | 0.024 ms | 0.034 ms |
+| Campfire, lit smoke | 0.015 ms | 0.024 ms | 0.056 ms |
+| 10 000 `Alpha`, sorted | 0.013 ms | 0.028 ms | 0.010 ms |
+| 10 000 `Alpha`, not sorted | 0.014 ms | — | 0.013 ms |
+| 10 000 `Alpha`, sorted and lit | 0.014 ms | 0.028 ms | 0.013 ms |
+| 100 000 `Alpha`, sorted | 0.042 ms | 0.073 ms | 0.076 ms |
+| 100 000 `Alpha`, not sorted | 0.043 ms | — | 0.076 ms |
+| 100 000 `Alpha`, sorted and lit | 0.042 ms | 0.073 ms | 0.081 ms |
+| 100 000 additive (unlit, not sorted) | 0.047 ms | — | 0.081 ms |
+
+- **Sorting** costs about 0.02 ms per sorted emitter and view whatever the
+  count (clearing and scanning the 4096 keys in one workgroup), plus the
+  keys and the scatter: 0.073 ms at 100 000 particles. With 16 384 keys the
+  fixed part was 0.05 ms. The indirect draw of the living particles only
+  pays some of it back (0.010 against 0.013 ms at 10 000). Unlit and additive
+  emitters do not sort and cost what they did.
+- **Lighting** is per pixel: it costs with the area the particles cover, not
+  with their number. The campfire's big smoke puffs go from 0.034 to
+  0.056 ms (one sun with shadows, the fire's point light); the small stress
+  particles add 0.003–0.005 ms. An unlit renderer compiles the same shader
+  as before and costs the same.
+- The campfire with lit smoke: `docs/rendering/vfx-demo.png` is the unlit
+  one; `vfx_demo --lit --screenshot <file>` gives the lit one.
