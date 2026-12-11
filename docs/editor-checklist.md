@@ -117,7 +117,6 @@ Esito: ✅ funziona, 🔧 era rotto ed è corretto, ⚠️ funziona con un limit
 
 ## Limiti noti
 
-- **I livelli salvati nell'editor non entrano nel gioco distribuito**: il gioco parte dalla scena creata dal suo codice. Manca la scelta della scena iniziale del progetto.
 - **Non spiegato**: una volta su tre, con modifiche non salvate e l'avviso "Recover" in vista, il clic su un altro progetto nel Project Browser non ha mostrato la domanda di salvataggio, e da lì la finestra del browser non rispondeva più. Riprovato con la versione nuova, con clic simulati, per otto volte: non è più successo, ma la causa non è nota. Da ora la domanda si apre sul Project Browser e non sull'editor dietro, ce n'è una sola alla volta, e un errore nell'aprirla finisce nell'Output Log.
 - Un glTF animato creato dal codice del gioco si salva come riferimento al file, e al caricamento torna intero. Se gli è stato attaccato qualcosa (una spada alla mano) si salvano i pezzi, e allora torna fermo.
 - Due entità nello stesso punto sfarfallano: non è un difetto dell'editor.
