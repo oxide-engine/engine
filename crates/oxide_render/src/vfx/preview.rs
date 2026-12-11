@@ -39,6 +39,8 @@ const SETTLE_FRAMES: u32 = 30;
 /// Un effetto finito aspetta un attimo prima di ricominciare.
 const LOOP_GAP: f32 = 0.35;
 const BACKGROUND: Color = Color::srgb(0.045, 0.047, 0.055);
+/// The studio's light, for lit particles.
+const PREVIEW_SUN_LUX: f32 = 2000.0;
 const FLOOR_SIZE: f32 = 60.0;
 
 /// Che cosa mostrare e da dove.
@@ -233,6 +235,15 @@ fn drive(
                     ChildOf(root),
                 ))
                 .id();
+            // A key light for lit particles (on the studio's layer only).
+            commands.spawn((
+                Name::new("Preview Light"),
+                RenderInternal,
+                DirectionalLight { illuminance: PREVIEW_SUN_LUX, shadow_maps_enabled: false, ..default() },
+                Transform::default().looking_to(Vec3::new(-0.6, -0.7, -0.4), Vec3::Y),
+                layer.clone(),
+                ChildOf(root),
+            ));
             let image = images.add(target_image(view.size));
             let camera = commands
                 .spawn((

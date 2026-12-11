@@ -516,9 +516,10 @@ pub mod methods {
     /// modifiche non salvate e anteprima (lo riportano anche gli altri `effect.*`).
     pub const EFFECT_STATE: &str = "effect.state";
     /// `{ "path", "field", "value" }`: changes a parameter, `<module id>.<param>`
-    /// (`gravity.acceleration`, `spawn_rate.rate`, `attractor_2.strength`), a
-    /// module id alone for its first parameter, or `capacity`; with undo, seen
-    /// at once in the preview.
+    /// (`gravity.acceleration`, `spawn_rate.rate`, `attractor_2.strength`,
+    /// `sprite.lighting` = `"Lit"` for particles lit by the scene), a module id
+    /// alone for its first parameter, or `capacity`; with undo, seen at once in
+    /// the preview.
     pub const EFFECT_SET: &str = "effect.set";
     /// No parameters: every kind of module, by stage, with its parameters.
     pub const EFFECT_MODULES: &str = "effect.modules";

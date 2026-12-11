@@ -4,7 +4,7 @@
 //! with names, units and limits, are the tables of
 //! `oxide_render::effect_model::modules`.
 
-use oxide_render::effect_model::{Module, ShapeKind, VelocityMode};
+use oxide_render::effect_model::{Module, ParticleLighting, ShapeKind, VelocityMode};
 
 /// Whether a parameter matters with the other values of its module.
 pub fn shown(module: &Module, param: &str) -> bool {
@@ -20,8 +20,10 @@ pub fn shown(module: &Module, param: &str) -> bool {
         Module::Sprite(s) => match param {
             "columns" | "rows" => !s.texture.trim().is_empty() || s.columns * s.rows > 1,
             "fps" => s.columns * s.rows > 1,
+            "wrap" => s.lighting == ParticleLighting::Lit,
             _ => true,
         },
+        Module::Ribbon(r) => param != "wrap" || r.lighting == ParticleLighting::Lit,
         Module::VectorField(v) => param == "field" || !v.field.trim().is_empty(),
         _ => true,
     }
@@ -46,7 +48,8 @@ mod tests {
         for (key, names) in [
             ("shape", &["radius", "size", "axis", "surface"][..]),
             ("velocity", &["direction"]),
-            ("sprite", &["columns", "rows", "fps", "texture"]),
+            ("sprite", &["columns", "rows", "fps", "texture", "wrap", "lighting"]),
+            ("ribbon", &["wrap", "lighting"]),
             ("vector_field", &["field"]),
             ("color", &["start", "middle", "end", "middle_time"]),
         ] {
@@ -65,5 +68,14 @@ mod tests {
         shape.shape = ShapeKind::Box;
         let module = Module::Shape(shape);
         assert!(shown(&module, "size") && !shown(&module, "radius") && shown(&module, "surface"));
+    }
+
+    #[test]
+    fn light_wrap_only_when_lit() {
+        use oxide_render::effect_model::Sprite;
+        let mut sprite = Sprite::default();
+        assert!(!shown(&Module::Sprite(sprite.clone()), "wrap") && shown(&Module::Sprite(sprite.clone()), "lighting"));
+        sprite.lighting = ParticleLighting::Lit;
+        assert!(shown(&Module::Sprite(sprite), "wrap"));
     }
 }
