@@ -37,7 +37,7 @@ Codice in `crates/oxide_render/src/facet`:
 
 Materiali:
 - opachi e `MASK` (alpha mask, anche nelle ombre) sono di Facet;
-- `BLEND` resta una mesh normale, e l'import lo segnala, a meno di `alpha_blend_as_mask = true`: allora la primitiva entra in Facet e si disegna come alpha mask a 0,5. Facet non disegna trasparenze;
+- `BLEND` resta una mesh normale, e l'import lo segnala, a meno di `alpha_blend_as_mask = true`: allora la primitiva entra in Facet e si disegna come alpha mask a 0,5. Facet non disegna trasparenze (perché: «Trasparenze» più sotto);
 - i colori per vertice (`COLOR_0`) moltiplicano il colore base, come in Bevy; se sono tutti bianchi non si salvano; `ignore_vertex_colors = true` li scarta (vale per le primitive di Facet, non per le mesh normali con `--facet-off`);
 - i materiali a grafo opachi e Masked, anche con World Position Offset, sono di Facet; i trasparenti restano mesh normali (dettagli in `docs/material-graph.md`, «Facet»);
 - senza `NORMAL` l'import calcola normali lisce pesate per area. Bevy le farebbe piatte duplicando i vertici, ma per Facet ogni lato diventerebbe una cucitura e la semplificazione si bloccherebbe.
@@ -77,7 +77,7 @@ Materiali:
    Viste forward: ombreggiatura provvisoria.
 5. Piramide per il frame dopo. Lettura dei contatori e delle richieste di streaming, senza bloccare.
 
-Ombre: per ogni vista luce, culling con il frustum della luce e il LOD della camera, poi raster di sola profondità nella shadow map (con il test dell'alpha mask e i gruppi dei materiali Masked a grafo).
+Ombre: ogni vista luce (cascata direzionale, faccia del cubo di una luce puntiforme, spot) sceglie il suo taglio. L'errore si proietta due volte: con la proiezione della vista luce, in texel della sua shadow map (per una cascata ortografica la scala è `0,5 · P[1][1] · lato`, texel per metro, uguale in tutta la cascata; per le luci prospettiche quella di una camera con la loro apertura), e con la camera principale, in pixel; vale il minore dei due. Così una cascata lontana, con texel grandi, prende cluster grossolani anche per gli oggetti vicini alla camera, e nessuna vista luce va più fine di quanto serva alla camera (le cascate vicine hanno più texel per metro dei pixel dello schermo: con il solo errore in texel le ombre costavano 15 volte i triangoli di prima). Il minimo di due errori monotoni è monotono: il taglio resta unico. La soglia in texel è mezzo texel (`--facet-shadow-texel-error`): con un texel intero le ombre del fogliame nella seconda cascata si assottigliavano. Errore sotto il normal bias delle ombre di Bevy (1,8 texel di default): niente acne in più. Culling con i lati del frustum della luce (senza il piano vicino: chi sta dietro proietta comunque), nessuna occlusione. Raster hardware di sola profondità nella shadow map, con il test dell'alpha mask e i gruppi dei materiali Masked a grafo. Con `--facet-shadow-raster auto` i cluster piccoli (raggio sotto 32 texel, tutti davanti al piano vicino) vanno invece al raster software, che scrive la profondità con `atomicMax` in una texture R32 grande come la shadow map più grande; una passata a schermo intero la copia nella shadow map (test GreaterEqual, profondità limitata a [0, 1] come quella non ritagliata delle cascate) e azzera la texture per la vista luce successiva. Misurato, è più lento del solo hardware (Sponza 2,28 contro 2,15 ms, Megascans da lontano 1,30 contro 1,18 ms: la copia a schermo intero costa più di quanto risparmia), quindi non è il default; stessa immagine (0,008% dei pixel oltre 8). Le cascate sono viste della camera (`ViewLightEntities`); le facce delle luci puntiformi e le spot sono viste radice condivise dalle camere, e Facet ci disegna le istanze della prima camera con il suo LOD (`shared_shadow_pass`). Le viste luce chiedono le pagine di streaming che servono al loro taglio (senza prefetch); la distanza di scomparsa delle istanze in blocco resta quella dalla camera.
 
 Streaming:
 - Pool di slot da 128 KiB.
@@ -100,6 +100,9 @@ Streaming:
 | `--facet-cpu-cut` | taglio scelto dalla CPU invece che dalla GPU |
 | `--facet-raster sw\|hw` | solo raster software o solo hardware |
 | `--facet-no-occlusion` | occlusione spenta |
+| `--facet-shadow-camera-lod` | ombre con il LOD della camera principale invece di quello della vista luce (com'era prima), per confrontare |
+| `--facet-shadow-raster auto\|sw\|hw` | ombre: raster software per i cluster piccoli, solo software (dove possibile), solo hardware (default) |
+| `--facet-shadow-texel-error <n>` | errore massimo delle ombre in texel della shadow map (default 0,5) |
 | `--facet-no-prefetch` | prefetch delle pagine spento |
 | `--facet-sync-streaming` | letture delle pagine nel thread del render (confronto) |
 | `--facet-screenshot <png>` | salva la finestra dopo `--facet-screenshot-delay` s (default 10) ed esce |
@@ -144,6 +147,22 @@ Streaming:
 | Streaming asincrono, Sponza candele | frame peggiore dello streaming durante il caricamento: 124 ms sincrono, 3 ms con i thread di I/O; immagine finale uguale (0,03% di pixel) |
 | Prefetch, Sponza candele | 603 pagine residenti contro 476 senza; stessa immagine |
 | Prefetch, Megascans con camera in avvicinamento (`facet_megascans --dolly`) | pagine mancate 181 contro 498 senza (−64%); immagine finale identica |
+| Ombre con il LOD della vista luce, Megascans vicino (`facet_megascans --facet-deferred`, contro `--facet-shadow-camera-lod`) | 4 cascate: 3,49 M triangoli contro 4,12 M (−15%; la terza e la quarta 1,02 e 0,73 M contro 1,17 e 1,17 M); 0,056% dei pixel con differenza oltre 8 (fra due esecuzioni uguali 0,011%); tempo GPU delle ombre 1,94 contro 2,09 ms in un giro, nel rumore della macchina carica (in altri giri 1,4–2,0 contro 1,3–2,2 ms) |
+| Stesso confronto, Megascans da lontano (`--far`) | 2,54 M triangoli contro 2,71 M; 0,008% dei pixel oltre 8; con il raster software per i cluster piccoli 1,28 e 1,33 ms, solo hardware 1,18 e 1,19 ms, prima 1,18 e 1,23 ms |
+| Stesso confronto, Sponza candele (`sponza --variant 3 --no-patina`, due giri alternati) | 4 cascate: 1,92 M triangoli contro 4,26 M (−55%); 2,14 e 2,17 ms contro 2,80 e 2,81 ms di GPU per le ombre di Facet (−23%; con il raster software 2,31 e 2,28 ms); 0,019% dei pixel oltre 8, fra due esecuzioni uguali 0,015% |
+| Soglia delle ombre a un texel (`--facet-shadow-texel-error 1`) | 2,87 M triangoli, ma le ombre delle palme nella seconda cascata si assottigliano (0,56% dei pixel oltre 8): default a mezzo texel |
+| Luce puntiforme (`facet_megascans --point-light`) | prima Facet non disegnava nelle shadow map delle luci puntiformi e spot (nessuna ombra delle rocce); ora 6 facce, 1,18 M triangoli in tutto, ombra della roccia come con `--facet-off` (anche nel forward); la diagnostica `render/facet_shadows_shared` registra una faccia per frame, 0,16–0,48 ms |
+
+## Trasparenze
+
+I materiali `BLEND` restano mesh normali di Bevy: deciso il 2026-12-11 dopo aver letto il renderer. Non è un «non ancora», è un «non conviene così com'è»:
+
+- **Facet non ha un'ombreggiatura forward.** I suoi materiali scrivono il G-buffer (impacchettato a mano in `material_fragment`) e la luce la fa la passata deferred di Bevy; le viste forward hanno solo un'ombreggiatura provvisoria. Un trasparente si illumina nel suo draw, con luci, ombre, probe e nebbia: servirebbe una seconda copia del fragment di `StandardMaterial` sul layout di vista delle mesh di Bevy, con le sue decine di shader def per vista, da tenere allineata a ogni aggiornamento di Bevy. Il vetro con `specular_transmission` va poi in un'altra fase ancora (`Transmissive3d`).
+- **L'ordine dei cluster cambierebbe a ogni frame.** Bevy ordina le mesh trasparenti dalla più lontana e dentro una mesh disegna i triangoli nell'ordine degli indici: sbagliato da certe angolazioni, ma stabile. Il culling di Facet scrive i cluster con contatori atomici, in un ordine diverso a ogni frame: dove una pianta o un vetro si sovrappone a sé stesso i pixel lampeggerebbero. Servirebbe un ordinamento dei cluster per istanza sulla GPU, a ogni frame, prima del raster.
+- **Il guadagno è piccolo.** Le geometrie davvero trasparenti (vetri, liquidi, effetti) hanno pochi triangoli; i grandi asset Fab marcati `BLEND` sono fogliame ritagliato, che `alpha_blend_as_mask` porta già in Facet con LOD, streaming e ombre. Anche Nanite in Unreal non disegna i materiali traslucidi.
+- TAA e Patina non sarebbero il problema: i trasparenti di Bevy non scrivono motion vector né G-buffer, e Patina non li illumina (il suo volume dei traslucidi lo legge solo la nebbia); Facet farebbe lo stesso.
+
+Se servisse davvero (un asset trasparente denso, per esempio un lampadario di vetro scansionato), la strada pulita è: culling e LOD come per le ombre, con l'occlusione solo contro la piramide degli opachi; i cluster raggruppati per istanza come fa `bins.wesl` per i materiali; un fragment forward costruito sulla pipeline che dà `MeshPipeline::specialize` di Bevy, per averne le shader def; un elemento `Transparent3d` per istanza con la sua distanza, come Bevy; e i cluster dell'istanza ordinati prima del raster.
 
 ## Stato
 
@@ -151,11 +170,11 @@ Fatto: core della spec (§3–9), materiali nel G-buffer deferred (anche quelli 
 
 ## Limiti e prossimi passi
 
-- Materiali: niente trasparenze (`BLEND` resta una mesh normale o diventa alpha mask). Dei materiali a grafo gli opachi e i Masked, anche con World Position Offset; Masked e World Position Offset vanno sempre al raster hardware, e il culling allarga i cluster spostati di Max WPO Displacement. Il `COLOR_0` del fogliame Fab sono dati dello shader di Unreal (vento, maschere; media ≈ 0,3, alpha fino a 0), non una tinta: senza `ignore_vertex_colors` Facet lo moltiplica come Bevy e le foglie escono scure e bucate. Al più 256 texture con alpha mask distinte per frame; le altre usano solo l'alpha del colore base.
+- Materiali: niente trasparenze (`BLEND` resta una mesh normale o diventa alpha mask; vedi «Trasparenze»). Dei materiali a grafo gli opachi e i Masked, anche con World Position Offset; Masked e World Position Offset vanno sempre al raster hardware, e il culling allarga i cluster spostati di Max WPO Displacement. Il `COLOR_0` del fogliame Fab sono dati dello shader di Unreal (vento, maschere; media ≈ 0,3, alpha fino a 0), non una tinta: senza `ignore_vertex_colors` Facet lo moltiplica come Bevy e le foglie escono scure e bucate. Al più 256 texture con alpha mask distinte per frame; le altre usano solo l'alpha del colore base.
 - Motion vector e normal prepass solo nel percorso deferred: nel forward provvisorio Facet non scrive il prepass. Con TAA il culling usa la vista senza jitter e il raster quella con jitter: una differenza di frazioni di pixel, che con la piramide di profondità potrebbe dare rari errori di occlusione sui bordi (non visti nelle prove, non misurati).
 - Il modo di confronto `--facet-raster sw` scarta i triangoli più larghi di 128 px (un piano piatto semplificato ne ha): in automatico quei cluster vanno all'hardware.
 - Streaming: le pagine si leggono a intervalli da disco o `.oxpak` (lettore del runtime, `FacetPageSource`) su thread di I/O; le scritture nel pool (`write_buffer`) restano nel thread del render, al più 128 per frame. Le mesh originali delle primitive sostituite vengono liberate: su Sponza con le candele Facet usa 1,6 GB di working set contro 2,0 delle mesh normali.
-- Ombre: LOD della camera principale, nessuna occlusione, solo raster hardware.
+- Ombre: nessuna occlusione (la piramide andrebbe costruita per ogni vista luce, e le shadow map di Bevy si ripuliscono a ogni frame: non c'è una profondità del frame prima da riusare). Le viste delle luci puntiformi e spot usano le istanze e il LOD della prima camera con Facet: con più camere, un oggetto fuori da quella e dentro un'altra non proietta l'ombra di quella luce.
 
 ## Misure da rifare a macchina scarica
 

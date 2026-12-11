@@ -55,7 +55,9 @@ struct Immediates {
 @group(0) @binding(7) var visbuffer_write: texture_storage_2d<r64uint, write>;
 /// Argomenti del culling (in sola lettura): quanti cluster al raster software.
 @group(0) @binding(16) var<storage, read> args: array<u32>;
-/// Overdraw: scritture per pixel, solo con la vista relativa.
+/// Overdraw: scritture per pixel, solo con la vista relativa. In the software
+/// raster of a shadow map (`immediates.b == RASTER_SHADOW_DEPTH`) it holds the
+/// depth instead (bits of a float, reverse-Z: `atomicMax` keeps the nearest).
 @group(0) @binding(17) var overdraw_atomic: texture_storage_2d<r32uint, atomic>;
 @group(0) @binding(18) var overdraw_read: texture_storage_2d<r32uint, read>;
 @group(0) @binding(19) var overdraw_write: texture_storage_2d<r32uint, write>;
@@ -283,7 +285,17 @@ fn shadow_fragment(in: RasterOutput) {
     }
 }
 
+/// `immediates.b` of the software raster in a shadow map: depth only, into
+/// `overdraw_atomic`, then `resolve_shadow` copies it into the shadow map.
+const RASTER_SHADOW_DEPTH: u32 = 2u;
+
 fn write_pixel(pixel: vec2<u32>, z: f32, packed_ids: u32) {
+    if immediates.b == RASTER_SHADOW_DEPTH {
+        // Clamped like the hardware raster of the cascades (unclipped depth):
+        // casters behind the light's near plane flatten onto it.
+        textureAtomicMax(overdraw_atomic, pixel, bitcast<u32>(clamp(z, 0.0, 1.0)));
+        return;
+    }
     textureAtomicMax(visbuffer_atomic, pixel, (u64(bitcast<u32>(z)) << 32u) | u64(packed_ids));
     if immediates.b == 1u {
         textureAtomicAdd(overdraw_atomic, pixel, 1u);
@@ -433,6 +445,24 @@ fn raster_software(
             }
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Shadow maps: the depth written by the software raster of one light view
+// goes into its shadow map (depth test GreaterEqual, after the hardware
+// raster), and the texture is cleared for the next light view on the way.
+
+@group(0) @binding(35) var shadow_depth: texture_storage_2d<r32uint, read_write>;
+
+@fragment
+fn resolve_shadow(in: FullscreenVertexOutput) -> @builtin(frag_depth) f32 {
+    let pixel = vec2<u32>(in.position.xy);
+    let bits = textureLoad(shadow_depth, pixel).r;
+    if bits == 0u {
+        discard;
+    }
+    textureStore(shadow_depth, pixel, vec4(0u));
+    return bitcast<f32>(bits);
 }
 
 // ---------------------------------------------------------------------------
