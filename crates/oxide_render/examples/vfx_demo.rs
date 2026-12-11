@@ -6,10 +6,16 @@
 //! cargo run -p oxide_render --release --example vfx_demo -- --screenshot vfx.png
 //! ```
 //!
-//! `--measure` prints the GPU time of the simulation and of the drawing of
-//! the particles (average of 600 frames after a warm up) and exits;
-//! `--stress` replaces the campfire with 100 000 additive particles with
-//! turbulence, gravity and drag.
+//! `--measure` prints the GPU time of the simulation, the sorting and the
+//! drawing of the particles (average of 600 frames after a warm up) and
+//! exits; `--stress` replaces the campfire with 100 000 additive particles
+//! with turbulence, gravity and drag (`--count <n>` for another number).
+//! `--alpha` draws the stress particles with `Alpha` blending (sorted back
+//! to front), `--lit` lights them (and the smoke of the campfire) with the
+//! sun and the sky. `--order` shows big, nearly opaque particles flying
+//! towards the camera, red when young and blue when old: sorted, the old
+//! (near) ones cover the young ones; with `OXIDE_VFX_SORT=0` the order of
+//! the buffer shows.
 
 use std::sync::Arc;
 
@@ -18,6 +24,7 @@ use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use oxide_render::facet::core::{dag, encode, hierarchy, testmesh};
 use oxide_render::facet::{FacetAsset, FacetMesh3d};
+use oxide_render::material_graph::core::Value;
 use oxide_render::vfx::{EffectDef, ParticleEffect};
 
 fn main() {
@@ -40,6 +47,10 @@ fn flag(name: &str) -> bool {
     std::env::args().any(|a| a == name)
 }
 
+fn value(name: &str) -> Option<String> {
+    std::env::args().skip_while(|a| a != name).nth(1)
+}
+
 /// 100 000 particles alive: 50 000 a second for two seconds.
 const STRESS: &str = r#"(
     capacity: 100000,
@@ -57,8 +68,49 @@ const STRESS: &str = r#"(
     ],
 )"#;
 
+/// Puffs that fly towards the camera: the near ones are the old ones.
+const ORDER: &str = r#"(
+    capacity: 512,
+    modules: [
+        SpawnRate(rate: 60.0),
+        Lifetime(seconds: (4.0, 4.0)),
+        Shape(shape: Box, size: (2.5, 1.2, 0.2)),
+        Velocity(speed: (1.5, 1.5), direction: (0.0, 0.0, 1.0), spread: 0.0),
+        ColorOverLife(
+            start: LinearRgba(red: 1.0, green: 0.1, blue: 0.05, alpha: 0.95),
+            middle: LinearRgba(red: 0.9, green: 0.85, blue: 0.1, alpha: 0.95),
+            end: LinearRgba(red: 0.05, green: 0.2, blue: 1.0, alpha: 0.95),
+        ),
+        SizeOverLife(start: 0.5, end: 0.5, random: 0.0),
+        Sprite(blend: Alpha, soft_distance: 0.0),
+    ],
+)"#;
+
 fn effect(text: &str) -> ParticleEffect {
-    ParticleEffect { definition: EffectDef::from_ron(text).unwrap(), ..default() }
+    let mut definition = EffectDef::from_ron(text).unwrap();
+    // Smoke takes the light; fire and sparks glow.
+    if flag("--lit") && definition.get("sprite.blend") == Some(Value::Text("Alpha".into())) {
+        definition.set("sprite.lighting", &Value::Text("Lit".into()));
+    }
+    ParticleEffect { definition, ..default() }
+}
+
+fn stress() -> ParticleEffect {
+    let mut stress = effect(STRESS);
+    let count: u32 = value("--count").and_then(|n| n.parse().ok()).unwrap_or(100_000);
+    let def = &mut stress.definition;
+    def.capacity = count;
+    def.set("spawn_rate", &Value::Float(count as f32 / 2.0));
+    if flag("--lit") {
+        def.set("sprite.lighting", &Value::Text("Lit".into()));
+    }
+    if flag("--alpha") {
+        def.set("sprite.blend", &Value::Text("Alpha".into()));
+        def.set("color.intensity", &Value::Float(1.0));
+        def.set("color.start", &Value::Color([0.8, 0.8, 0.85, 0.6]));
+        def.set("color.middle", &Value::Color([0.6, 0.6, 0.65, 0.5]));
+    }
+    stress
 }
 
 fn setup(
@@ -86,8 +138,10 @@ fn setup(
         DirectionalLight { illuminance: 1500.0, shadow_maps_enabled: true, ..default() },
         Transform::from_xyz(-3.0, 6.0, 2.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
-    if flag("--stress") {
-        commands.spawn((effect(STRESS), Transform::from_xyz(0.0, 1.0, 0.0)));
+    if flag("--order") {
+        commands.spawn((effect(ORDER), Transform::from_xyz(0.0, 1.2, -4.0)));
+    } else if flag("--stress") {
+        commands.spawn((stress(), Transform::from_xyz(0.0, 1.0, 0.0)));
     } else {
         commands.spawn((effect(include_str!("../../../templates/third_person/Content/effects/fire.oxfx")), Transform::from_xyz(0.0, 0.05, 0.0)));
         commands.spawn((effect(include_str!("../../../templates/third_person/Content/effects/smoke.oxfx")), Transform::from_xyz(0.0, 1.0, 0.0)));
