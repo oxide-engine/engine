@@ -177,9 +177,12 @@ pub fn open_about(cx: &mut App) {
     {
         return;
     }
-    let opened = cx.open_window(window_options(tr("About OxideEngine"), 640., 520., cx), |window, cx| {
+    let opened = cx.open_window(window_options(tr("About OxideEngine"), 640., 560., cx), |window, cx| {
         let wordmark = Arc::new(Image::from_bytes(ImageFormat::Png, include_bytes!("../assets/brand/wordmark.png").to_vec()));
-        let view = cx.new(|_| AboutView { wordmark });
+        let view = cx.new(|cx| {
+            cx.observe(&crate::updates::Updates::global(cx), |_, _, cx| cx.notify()).detach();
+            AboutView { wordmark }
+        });
         cx.new(|cx| Root::new(view, window, cx))
     });
     if let Ok(handle) = opened {
@@ -213,6 +216,21 @@ const CREDITS: &[(&str, &str, &str)] = &[
     ("Roboto", "Apache-2.0", "https://fonts.google.com/specimen/Roboto"),
     ("Lato", "SIL Open Font License", "https://www.latofonts.com"),
 ];
+
+/// What is known about new versions, with the button for the next step.
+fn update_row(cx: &App) -> impl IntoElement {
+    let state = &crate::updates::Updates::global(cx).read(cx).state;
+    div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .text_xs()
+        .text_color(rgb(ui::TEXT_DIM))
+        .children(crate::updates::status_text(state).map(|text| div().child(text)))
+        .children(crate::updates::status_action(state).map(|(label, run)| {
+            ui::icon_button("about-update", "update", Some(label), false, move |_, _, cx| run(cx))
+        }))
+}
 
 struct AboutView {
     wordmark: Arc<Image>,
@@ -266,6 +284,7 @@ impl Render for AboutView {
                     .pt_6()
                     .child(img(self.wordmark.clone()).w(px(360.)).h(px(72.)).object_fit(ObjectFit::Contain))
                     .child(div().text_sm().text_color(rgb(0x8a817a)).child(version_label()))
+                    .child(update_row(cx))
                     .child(
                         div().flex().gap_4().text_xs().text_color(rgb(ui::TEXT_DIM)).children(
                             versions.iter().map(|(name, version)| div().child(format!("{name} {version}"))),

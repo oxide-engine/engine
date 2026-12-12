@@ -45,6 +45,16 @@ pub mod methods {
     pub const SCREENSHOT: &str = "editor.screenshot";
     /// Chiude l'editor salvando il layout.
     pub const QUIT: &str = "editor.quit";
+    /// The version of the editor, the latest one found and the download in
+    /// progress: `state` is `idle`, `checking`, `up_to_date`, `available`,
+    /// `downloading`, `ready` or `failed`.
+    pub const UPDATE_STATUS: &str = "update.status";
+    /// Looks for a new version, as Help > Check for Updates: the answer is in
+    /// `update.status`.
+    pub const UPDATE_CHECK: &str = "update.check";
+    /// Downloads the version found, closes the editors, installs it and opens
+    /// the editor again. Unsaved changes are asked about, as in the menu.
+    pub const UPDATE_INSTALL: &str = "update.install";
 
     /// `{ "panel": "viewport" | "outliner" | "details" | "output_log" |
     ///   "content_browser" | "import_settings" | "render_settings" | "lights" |
@@ -811,6 +821,9 @@ pub mod methods {
         (WINDOWS, "{}"),
         (SCREENSHOT, r#"{ "path"?: string, "window"?: "main" | <id> | <panel> }"#),
         (QUIT, "{}"),
+        (UPDATE_STATUS, "{}"),
+        (UPDATE_CHECK, "{}"),
+        (UPDATE_INSTALL, "{}"),
         (LIVE_STATE, "{}"),
         (TRACK_ANALYSIS, r#"{ "path": <track>, "waveform"?: columns }"#),
         (TRACK_ANALYZE, r#"{ "path": <track> }"#),

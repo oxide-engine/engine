@@ -33,6 +33,7 @@ actions!(
         ReleaseMouse,
         OpenPreferences,
         ShowShortcuts,
+        CheckForUpdates,
         ShowAbout,
         Quit,
         Duplicate,
@@ -141,6 +142,7 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("edit.select_none", "Select None", "Edit", None, SelectNone),
     command!("edit.preferences", "Editor Preferences…", "Edit", None, OpenPreferences),
     command!("help.shortcuts", "Keyboard Shortcuts", "Help", Some("f1"), ShowShortcuts),
+    command!("help.check_updates", "Check for Updates", "Help", None, CheckForUpdates),
     command!("help.about", "About OxideEngine", "Help", None, ShowAbout),
     command!("add.empty", "Add Empty Actor", "Add", None, AddEmpty),
     command!("add.cube", "Add Cube", "Add", None, AddCube),
@@ -392,6 +394,7 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &PackageProject, cx| crate::packaging::open(cx));
     cx.on_action(|_: &OpenPreferences, cx| crate::preferences::open(cx));
     cx.on_action(|_: &ShowShortcuts, cx| crate::help::open_shortcuts(cx));
+    cx.on_action(|_: &CheckForUpdates, cx| crate::updates::check(true, cx));
     cx.on_action(|_: &ShowAbout, cx| crate::help::open_about(cx));
     cx.on_action(|_: &SaveScene, cx| save_scene(|_| {}, cx));
     cx.on_action(|_: &SaveSceneAs, cx| save_scene_as(|_| {}, cx));
