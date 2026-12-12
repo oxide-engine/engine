@@ -231,21 +231,21 @@ fn sample(In(params): In<Option<Value>>, ground: TerrainQuery, entities: Query<&
             let entity = Entity::try_from_bits(bits).and_then(|entity| entities.get(entity).ok());
             (entity.ok_or_else(|| invalid_params("there is no such entity"))?.translation(), true)
         }
-        None => (Vec3::new(request.x, request.y.unwrap_or(0.0), request.z), request.y.is_some()),
+        None => (Vec3::new(request.x, request.y, request.z.unwrap_or(0.0)), request.z.is_some()),
     };
     let Some(point) = ground.point(at) else { return reply(TerrainSample::default()) };
     reply(TerrainSample {
-        height: Some(point.position.y),
+        height: Some(point.position.z),
         normal: Some(point.normal.to_array()),
         slope: Some(point.slope()),
-        distance: distant.then_some(at.y - point.position.y),
+        distance: distant.then_some(at.z - point.position.z),
         layers: point.layers.to_vec(),
     })
 }
 
 fn area(In(params): In<Option<Value>>, ground: TerrainQuery) -> BrpResult {
     let request: AreaTerrain = parse_params(params)?;
-    reply(ground.area(Vec2::new(request.x, request.z), request.radius))
+    reply(ground.area(Vec2::new(request.x, request.y), request.radius))
 }
 
 fn scatter(In(params): In<Option<Value>>, ground: TerrainQuery) -> BrpResult {

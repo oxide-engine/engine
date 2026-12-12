@@ -149,7 +149,10 @@ mod tests {
 
     const GLTF: &str = r#"{
       "asset": {"version": "2.0"},
-      "buffers": [{"uri": "scena.bin", "byteLength": 4}],
+      "buffers": [{"uri": "scena.bin", "byteLength": 12}],
+      "bufferViews": [{"buffer": 0, "byteLength": 12}],
+      "accessors": [{"bufferView": 0, "componentType": 5126, "count": 1, "type": "VEC3"}],
+      "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "mode": 0}]}],
       "images": [{"uri": "colore.png"}],
       "textures": [{"source": 0}],
       "materials": [{"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}]
@@ -172,7 +175,8 @@ mod tests {
         project.save().unwrap();
         let content = project.content_dir();
         std::fs::write(content.join("scena.gltf"), GLTF).unwrap();
-        std::fs::write(content.join("scena.bin"), [1u8, 2, 3, 4]).unwrap();
+        let point = |v: [f32; 3]| -> Vec<u8> { v.iter().flat_map(|v| v.to_le_bytes()).collect() };
+        std::fs::write(content.join("scena.bin"), point([1.0, 2.0, 3.0])).unwrap();
         std::fs::write(content.join("colore.png"), png([255, 0, 0, 255])).unwrap();
         // Usata da nessuno: resta fuori dal pacchetto.
         std::fs::write(content.join("orfana.png"), png([0, 255, 0, 255])).unwrap();
@@ -195,10 +199,11 @@ mod tests {
         let pack = PackReader::open(&pack_path).unwrap();
         let mut paths: Vec<_> = pack.index().entries.keys().cloned().collect();
         paths.sort();
-        assert_eq!(paths, ["colore.ktx2", "scena.bin", "scena.gltf"]);
+        assert_eq!(paths, ["colore.ktx2", "scena.gltf", "scena.gltf.buffer.bin"]);
         let gltf = pack.read(pack.get("scena.gltf").unwrap()).unwrap();
         assert!(String::from_utf8(gltf).unwrap().contains("colore.ktx2"));
-        assert_eq!(pack.read(pack.get("scena.bin").unwrap()).unwrap(), [1, 2, 3, 4]);
+        // In the engine's axes: the +Z of glTF is the front, its +X the left.
+        assert_eq!(pack.read(pack.get("scena.gltf.buffer.bin").unwrap()).unwrap(), point([3.0, -1.0, 2.0]));
         std::fs::remove_dir_all(&root).unwrap();
     }
 

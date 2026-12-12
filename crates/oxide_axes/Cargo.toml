@@ -1,0 +1,10 @@
+[package]
+name = "oxide_axes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The same glam as Bevy 0.20.
+glam = "0.33"

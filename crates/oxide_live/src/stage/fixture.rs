@@ -21,6 +21,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::light::{NotShadowCaster, NotShadowReceiver, VolumetricLight};
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
+use oxide_render::axes::{DOWN, FORWARD, MeshFromYUpShape};
 
 use super::dmx::Dmx;
 use super::profiles::{self, Attributes, FixtureKind, FixtureProfile};
@@ -168,6 +169,7 @@ pub struct MeshSet {
     /// Beam cones: index 0 is the open beam, then one per gobo.
     pub beams: Vec<Handle<Mesh>>,
     pub box_body: Handle<Mesh>,
+    /// Faces +X: width along Y, height along Z.
     pub quad: Handle<Mesh>,
 }
 
@@ -177,15 +179,15 @@ impl StageMeshes {
     pub fn get(&mut self, meshes: &mut Assets<Mesh>) -> MeshSet {
         self.handles
             .get_or_insert_with(|| MeshSet {
-                base: meshes.add(Cuboid::new(0.42, 0.14, 0.32)),
+                base: meshes.add(Cuboid::new(0.32, 0.42, 0.14)),
                 yoke: meshes.add(yoke_mesh()),
-                head: meshes.add(Cylinder::new(0.13, 0.34)),
-                lens: meshes.add(Cylinder::new(0.105, 0.012)),
-                can: meshes.add(Cylinder::new(0.12, 0.3)),
-                cell: meshes.add(Cuboid::new(0.085, 0.04, 0.085)),
+                head: meshes.add(Cylinder::new(0.13, 0.34).z_up()),
+                lens: meshes.add(Cylinder::new(0.105, 0.012).z_up()),
+                can: meshes.add(Cylinder::new(0.12, 0.3).z_up()),
+                cell: meshes.add(Cuboid::new(0.085, 0.085, 0.04)),
                 beams: (0..GOBO_MESHES).map(|gobo| meshes.add(beam_mesh(gobo))).collect(),
                 box_body: meshes.add(Cuboid::new(1.0, 1.0, 1.0)),
-                quad: meshes.add(Rectangle::new(1.0, 1.0)),
+                quad: meshes.add(Rectangle::new(1.0, 1.0).z_up()),
             })
             .clone()
     }
@@ -193,15 +195,15 @@ impl StageMeshes {
 
 /// A U-shaped yoke: a bar and two arms, hanging from the base.
 fn yoke_mesh() -> Mesh {
-    let mut mesh = Mesh::from(Cuboid::new(0.36, 0.04, 0.1));
-    for x in [-0.18, 0.18] {
-        let arm = Mesh::from(Cuboid::new(0.035, 0.3, 0.1)).translated_by(Vec3::new(x, -0.15, 0.0));
+    let mut mesh = Mesh::from(Cuboid::new(0.1, 0.36, 0.04));
+    for y in [-0.18, 0.18] {
+        let arm = Mesh::from(Cuboid::new(0.1, 0.035, 0.3)).translated_by(Vec3::new(0.0, y, -0.15));
         let _ = mesh.merge(&arm);
     }
     mesh
 }
 
-/// A beam cone along -Y, apex at the origin, length 1 and radius 1 at the
+/// A beam cone along -Z, apex at the origin, length 1 and radius 1 at the
 /// end: an outer soft cone and an inner brighter one. Vertex colours fade
 /// with the distance. `gobo > 0` breaks the beam into several shafts.
 pub fn beam_mesh(gobo: u8) -> Mesh {
@@ -220,8 +222,8 @@ pub fn beam_mesh(gobo: u8) -> Mesh {
             for s in 0..=SEGMENTS {
                 let a = s as f32 / SEGMENTS as f32 * std::f32::consts::TAU;
                 let offset = center + Vec2::from_angle(a) * radius;
-                positions.push([offset.x * t, -t, offset.y * t]);
-                normals.push([a.cos(), 0.0, a.sin()]);
+                positions.push([offset.x * t, offset.y * t, -t]);
+                normals.push([a.cos(), a.sin(), 0.0]);
                 colors.push([fade, fade, fade, fade]);
             }
         }
@@ -440,18 +442,18 @@ pub fn spawn_rigs(
                 commands.spawn((
                     Mesh3d(set.box_body.clone()),
                     MeshMaterial3d(body.clone()),
-                    Transform::from_xyz(0.0, 0.03, 0.0).with_scale(Vec3::new(count as f32 * pitch + 0.04, 0.05, 0.11)),
+                    Transform::from_xyz(0.0, 0.0, 0.03).with_scale(Vec3::new(0.11, count as f32 * pitch + 0.04, 0.05)),
                     part(entity),
                     ChildOf(head),
                 ));
                 for i in 0..count {
-                    let x = (i as f32 - (count as f32 - 1.0) * 0.5) * pitch;
+                    let y = (i as f32 - (count as f32 - 1.0) * 0.5) * pitch;
                     let material = materials.add(lens_material());
-                    let cell = commands.spawn((Mesh3d(set.cell.clone()), MeshMaterial3d(material.clone()), Transform::from_xyz(x, -0.005, 0.0), part(entity), ChildOf(head))).id();
+                    let cell = commands.spawn((Mesh3d(set.cell.clone()), MeshMaterial3d(material.clone()), Transform::from_xyz(0.0, y, -0.005), part(entity), ChildOf(head))).id();
                     lens.push((cell, material));
                     let beam_material = materials.add(beam_material());
                     let beam = commands
-                        .spawn((Mesh3d(set.beams[0].clone()), MeshMaterial3d(beam_material.clone()), Transform::from_xyz(x, -0.03, 0.0), NotShadowCaster, NotShadowReceiver, part(entity), ChildOf(head)))
+                        .spawn((Mesh3d(set.beams[0].clone()), MeshMaterial3d(beam_material.clone()), Transform::from_xyz(0.0, y, -0.03), NotShadowCaster, NotShadowReceiver, part(entity), ChildOf(head)))
                         .id();
                     beams.push((beam, beam_material));
                 }
@@ -459,22 +461,22 @@ pub fn spawn_rigs(
             kind => {
                 let moving = kind != FixtureKind::Dimmer && profiles.find(&fixture.profile).is_some_and(|p| p.has("pan") || p.has("tilt"));
                 if moving {
-                    commands.spawn((Mesh3d(set.base.clone()), MeshMaterial3d(body.clone()), Transform::from_xyz(0.0, 0.07, 0.0), part(entity), ChildOf(root)));
+                    commands.spawn((Mesh3d(set.base.clone()), MeshMaterial3d(body.clone()), Transform::from_xyz(0.0, 0.0, 0.07), part(entity), ChildOf(root)));
                 }
                 yoke = commands.spawn((Transform::default(), Visibility::default(), part(entity), ChildOf(root))).id();
                 if moving {
                     commands.spawn((Mesh3d(set.yoke.clone()), MeshMaterial3d(body.clone()), Transform::default(), part(entity), ChildOf(yoke)));
                 }
-                let head_y = if moving { -0.24 } else { -0.15 };
-                head = commands.spawn((Transform::from_xyz(0.0, head_y, 0.0), Visibility::default(), part(entity), ChildOf(yoke))).id();
+                let head_z = if moving { -0.24 } else { -0.15 };
+                head = commands.spawn((Transform::from_xyz(0.0, 0.0, head_z), Visibility::default(), part(entity), ChildOf(yoke))).id();
                 let mesh = if moving { set.head.clone() } else { set.can.clone() };
                 commands.spawn((Mesh3d(mesh), MeshMaterial3d(body.clone()), Transform::default(), part(entity), ChildOf(head)));
                 let material = materials.add(lens_material());
-                let lens_entity = commands.spawn((Mesh3d(set.lens.clone()), MeshMaterial3d(material.clone()), Transform::from_xyz(0.0, -0.17, 0.0), part(entity), ChildOf(head))).id();
+                let lens_entity = commands.spawn((Mesh3d(set.lens.clone()), MeshMaterial3d(material.clone()), Transform::from_xyz(0.0, 0.0, -0.17), part(entity), ChildOf(head))).id();
                 lens.push((lens_entity, material));
                 let beam_material = materials.add(beam_material());
                 let beam = commands
-                    .spawn((Mesh3d(set.beams[0].clone()), MeshMaterial3d(beam_material.clone()), Transform::from_xyz(0.0, -0.18, 0.0), NotShadowCaster, NotShadowReceiver, part(entity), ChildOf(head)))
+                    .spawn((Mesh3d(set.beams[0].clone()), MeshMaterial3d(beam_material.clone()), Transform::from_xyz(0.0, 0.0, -0.18), NotShadowCaster, NotShadowReceiver, part(entity), ChildOf(head)))
                     .id();
                 beams.push((beam, beam_material));
             }
@@ -482,7 +484,7 @@ pub fn spawn_rigs(
         let light = commands
             .spawn((
                 SpotLight { intensity: 0.0, range: fixture.range, shadow_maps_enabled: false, ..default() },
-                Transform::from_xyz(0.0, -0.18, 0.0).looking_to(Vec3::NEG_Y, Vec3::Z),
+                Transform::from_xyz(0.0, 0.0, -0.18).looking_to(DOWN, FORWARD),
                 part(entity),
                 ChildOf(head),
             ))
@@ -509,13 +511,15 @@ pub fn apply_fixtures(
     for (fixture, live, mut rig) in &mut fixtures {
         let a = &live.attributes;
         if let Ok(mut yoke) = transforms.get_mut(rig.yoke) {
-            let rotation = Quat::from_rotation_y(live.pan.to_radians());
+            // Positive pan turns to the left seen from above, as the consoles
+            // expect; positive tilt lifts the beam to the front (+X).
+            let rotation = Quat::from_rotation_z(-live.pan.to_radians());
             if yoke.rotation != rotation {
                 yoke.rotation = rotation;
             }
         }
         if let Ok(mut head) = transforms.get_mut(rig.head) {
-            let rotation = Quat::from_rotation_x(live.tilt.to_radians());
+            let rotation = Quat::from_rotation_y(-live.tilt.to_radians());
             if head.rotation != rotation {
                 head.rotation = rotation;
             }
@@ -567,7 +571,7 @@ pub fn apply_fixtures(
                 material.base_color = Color::linear_rgb(color[0] * strength, color[1] * strength, color[2] * strength);
             }
             if let Ok(mut transform) = transforms.get_mut(*beam) {
-                let scale = Vec3::new(radius, length, radius);
+                let scale = Vec3::new(radius, radius, length);
                 if transform.scale != scale {
                     transform.scale = scale;
                 }

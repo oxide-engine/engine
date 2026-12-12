@@ -171,22 +171,23 @@ pub fn draw(
     }
 }
 
-/// La griglia sul piano XZ, solo nell'editor (non durante il Play). Con lo
-/// snap della traslazione attivo le celle hanno quel passo.
+/// The grid on the ground (XY), only in the editor and not during Play. With
+/// the translation snap on, the cells have that step.
 pub fn draw_grid(state: Res<EditorState>, mut gizmos: Gizmos<GridGizmos>) {
     if state.viewing_game() || !state.show.grid {
         return;
     }
     let spacing = state.snap.translate.filter(|step| *step >= 0.05).unwrap_or(1.0);
     let cells = UVec2::splat(GRID_HALF_CELLS * 2);
-    let flat = Isometry3d::from_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2));
     gizmos
-        .grid(flat, cells, Vec2::splat(spacing), Color::srgba(0.6, 0.6, 0.65, 0.25))
+        .grid(Isometry3d::IDENTITY, cells, Vec2::splat(spacing), Color::srgba(0.6, 0.6, 0.65, 0.25))
         .outer_edges();
-    // Gli assi X e Z del mondo, colorati come nel gizmo.
+    // The X and Y axes of the world, in the colors of the gizmo.
     let extent = GRID_HALF_CELLS as f32 * spacing;
-    gizmos.line(Vec3::new(-extent, 0.001, 0.0), Vec3::new(extent, 0.001, 0.0), AXIS_COLORS[0].with_alpha(0.6));
-    gizmos.line(Vec3::new(0.0, 0.001, -extent), Vec3::new(0.0, 0.001, extent), AXIS_COLORS[2].with_alpha(0.6));
+    for (axis, color) in [(oxide_axes::FORWARD, AXIS_COLORS[0]), (oxide_axes::RIGHT, AXIS_COLORS[1])] {
+        let lift = oxide_axes::UP * 0.001;
+        gizmos.line(lift - axis * extent, lift + axis * extent, color.with_alpha(0.6));
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -412,9 +413,10 @@ fn apply_drag(
             let Some(angle) = screen_angle(&frame, cursor, camera, camera_transform) else {
                 return transform;
             };
-            // A schermo la y cresce verso il basso, quindi il verso dipende da
-            // come l'asse è orientato rispetto alla camera.
-            let facing = direction.dot(camera_transform.forward().as_vec3()).signum();
+            // On screen y grows downwards and the picture is mirrored
+            // (`oxide_render::axes`): the turn depends on both and on which side
+            // of the axis the camera sees.
+            let facing = direction.dot(camera_transform.forward().as_vec3()).signum() * camera.clip_from_view().x_axis.x.signum();
             let delta = (angle - active.start_param) * facing;
             let delta = snap_to(delta.to_degrees(), snap.rotate).to_radians();
             let turn = Quat::from_axis_angle(direction, delta);

@@ -13,6 +13,7 @@ use bevy::ecs::entity::EntityHashSet;
 use bevy::prelude::*;
 use bevy::reflect::serde::TypedReflectSerializer;
 use bevy::remote::BrpResult;
+use oxide_axes::{DOWN, FORWARD, LOOK_FORWARD, UP};
 use oxide_protocol::editing::{
     ComponentRef, CreateEntity, EntityId, EntityKind, EntityList, Reparent, RootInfo, SerializedEntities,
     SpawnEntities, SpawnedEntities, methods,
@@ -92,7 +93,7 @@ pub fn create(world: &mut World, kind: EntityKind, parent: Option<Entity>) -> En
         EntityKind::DirectionalLight => {
             entity.insert((
                 DirectionalLight::default(),
-                Transform::from_translation(transform.translation).looking_to(Vec3::new(-0.4, -1.0, -0.6), Vec3::Y),
+                Transform::from_translation(transform.translation).looking_to(Vec3::new(0.6, -0.4, -1.0), UP),
             ));
         }
         EntityKind::PointLight => {
@@ -101,11 +102,11 @@ pub fn create(world: &mut World, kind: EntityKind, parent: Option<Entity>) -> En
         EntityKind::SpotLight => {
             entity.insert((
                 SpotLight::default(),
-                Transform::from_translation(transform.translation).looking_to(Vec3::NEG_Y, Vec3::Z),
+                Transform::from_translation(transform.translation).looking_to(DOWN, FORWARD),
             ));
         }
         EntityKind::Camera => {
-            entity.insert(Camera3d::default());
+            entity.insert((Camera3d::default(), transform.with_rotation(LOOK_FORWARD)));
         }
         // Le entità del renderer: il loro aspetto lo danno i componenti di
         // `oxide_render` (senza la feature `render` restano vuote).
@@ -128,15 +129,15 @@ pub fn create(world: &mut World, kind: EntityKind, parent: Option<Entity>) -> En
             }
         }
         EntityKind::FogVolume => {
-            entity.insert((bevy::light::FogVolume::default(), transform.with_scale(Vec3::new(20.0, 6.0, 20.0))));
+            entity.insert((bevy::light::FogVolume::default(), transform.with_scale(Vec3::new(20.0, 20.0, 6.0))));
         }
         EntityKind::ReflectionProbe => {
             #[cfg(feature = "render")]
-            entity.insert((oxide_render::probes::ReflectionProbe::default(), transform.with_scale(Vec3::new(20.0, 10.0, 20.0))));
+            entity.insert((oxide_render::probes::ReflectionProbe::default(), transform.with_scale(Vec3::new(20.0, 20.0, 10.0))));
         }
         EntityKind::Decal => {
             #[cfg(feature = "render")]
-            entity.insert((oxide_render::decals::Decal::default(), transform.with_scale(Vec3::new(2.0, 1.0, 2.0))));
+            entity.insert((oxide_render::decals::Decal::default(), transform.with_scale(Vec3::new(2.0, 2.0, 1.0))));
         }
         // Senza clip: si sceglie nell'inspector (o si trascina un suono dal
         // Content Browser, che crea l'emitter già con la clip).
@@ -170,23 +171,24 @@ pub fn create(world: &mut World, kind: EntityKind, parent: Option<Entity>) -> En
                 Err(err) => error!("terrain: {err}"),
             }
         }
-        // Stage devices (Live module): they look along their -Z, except
-        // fixtures, which hang and shine down.
+        // Stage devices (Live module): they look along their -Z, like cameras.
+        // Fixtures hang, so with no rotation they shine down.
         EntityKind::Fixture => {
             #[cfg(feature = "live")]
             entity.insert(oxide_live::stage::Fixture::default());
         }
         EntityKind::Projector => {
             #[cfg(feature = "live")]
-            entity.insert(oxide_live::stage::Projector::default());
+            entity.insert((oxide_live::stage::Projector::default(), transform.with_rotation(LOOK_FORWARD)));
         }
         EntityKind::Screen => {
+            // Towards who looks along X.
             #[cfg(feature = "live")]
-            entity.insert(oxide_live::stage::Screen::default());
+            entity.insert((oxide_live::stage::Screen::default(), transform.with_rotation(Quat::from_rotation_z(std::f32::consts::PI))));
         }
         EntityKind::Laser => {
             #[cfg(feature = "live")]
-            entity.insert(oxide_live::stage::LaserProjector::default());
+            entity.insert((oxide_live::stage::LaserProjector::default(), transform.with_rotation(LOOK_FORWARD)));
         }
         // A box the size of an audience block, to scale.
         EntityKind::LaserZone => {
@@ -194,7 +196,7 @@ pub fn create(world: &mut World, kind: EntityKind, parent: Option<Entity>) -> En
             {
                 entity.insert(oxide_live::stage::LaserZone::default());
                 if let Some(mut transform) = entity.get_mut::<Transform>() {
-                    transform.scale = Vec3::new(6.0, 2.5, 4.0);
+                    transform.scale = Vec3::new(4.0, 6.0, 2.5);
                 }
             }
         }

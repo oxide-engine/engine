@@ -27,6 +27,7 @@ use bevy::render::render_resource::{
 };
 use bevy::render::renderer::{RenderContext, RenderDevice, ViewQuery};
 use bevy::render::{Render, RenderApp, RenderSystems};
+use oxide_render::axes::*;
 use oxide_render::facet::core::{dag, encode, hierarchy, testmesh};
 use oxide_render::facet::{FacetAsset, FacetMesh3d, FacetPlugin};
 
@@ -43,6 +44,7 @@ fn main() {
             primary_window: Some(Window { resolution: (WIDTH, HEIGHT).into(), ..default() }),
             ..default()
         }),
+        AxesPlugin,
         FacetPlugin,
     ))
     .add_systems(Startup, setup)
@@ -80,21 +82,21 @@ fn setup(
     commands.spawn((
         FacetMesh3d { asset: sphere.clone(), mesh: 0 },
         MeshMaterial3d(material.clone()),
-        Transform::from_xyz(-1.6, 0.0, 0.0),
+        Transform::from_xyz(0.0, -1.6, 0.0),
         Rise,
     ));
     commands.spawn((
         Mesh3d(meshes.add(Sphere::new(1.0).mesh().ico(6).unwrap())),
         MeshMaterial3d(material.clone()),
-        Transform::from_xyz(1.6, 0.0, 0.0),
+        Transform::from_xyz(0.0, 1.6, 0.0),
         Rise,
     ));
     commands.spawn((
         FacetMesh3d { asset: sphere, mesh: 0 },
         MeshMaterial3d(material),
-        Transform::from_xyz(0.0, 2.2, 0.0).with_scale(Vec3::splat(0.4)),
+        Transform::from_xyz(0.0, 0.0, 2.2).with_scale(Vec3::splat(0.4)),
     ));
-    commands.spawn((DirectionalLight { illuminance: 8000.0, ..default() }, Transform::from_xyz(3.0, 8.0, 6.0).looking_at(Vec3::ZERO, Vec3::Y)));
+    commands.spawn((DirectionalLight { illuminance: 8000.0, ..default() }, Transform::from_xyz(-6.0, 3.0, 8.0).looking_at(Vec3::ZERO, UP)));
     commands.spawn((
         Camera3d::default(),
         Msaa::Off,
@@ -102,14 +104,14 @@ fn setup(
         DeferredPrepass,
         NormalPrepass,
         MotionVectorPrepass,
-        Transform::from_xyz(0.0, 0.8, 6.0).looking_at(Vec3::new(0.0, 0.8, 0.0), Vec3::Y),
+        Transform::from_xyz(-6.0, 0.0, 0.8).looking_at(Vec3::new(0.0, 0.0, 0.8), UP),
     ));
 }
 
 /// Salita per frame (non per tempo): il motion vector atteso non dipende dal frame rate.
 fn rise(mut q: Query<&mut Transform, With<Rise>>) {
     for mut t in &mut q {
-        t.translation.y += STEP;
+        t.translation.z += STEP;
     }
 }
 

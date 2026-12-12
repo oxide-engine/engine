@@ -7,7 +7,7 @@
         Lifetime(seconds: (0.8, 1.6)),
         MeshSurface(offset: 0.02),
         Velocity(speed: (0.2, 0.6), mode: Outward, spread: 15.0),
-        Gravity(acceleration: (0.0, 0.6, 0.0)),
+        Gravity(acceleration: (0.0, 0.0, 0.6)),
         Drag(amount: 1.0),
         ColorOverLife(
             start: LinearRgba(red: 1.0, green: 0.7, blue: 0.3, alpha: 1.0),

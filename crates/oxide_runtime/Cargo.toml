@@ -48,6 +48,7 @@ tracy = ["bevy/trace_tracy"]
 [dependencies]
 oxide_render = { workspace = true, optional = true, features = ["bevy"] }
 bevy = { workspace = true, features = ["bevy_remote"] }
+oxide_axes.workspace = true
 oxide_protocol.workspace = true
 oxide_remote.workspace = true
 serde.workspace = true

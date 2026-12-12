@@ -30,7 +30,7 @@ struct Clouds {
     layer: vec4<f32>,
     // 1 / grandezza delle forme, 1 / grandezza dei dettagli, forza dei dettagli, campioni
     shape: vec4<f32>,
-    // vento x, vento z (m/s), intensità del sole, diffusione multipla
+    // wind along x and y (m/s), sun intensity, multiple scattering
     lighting: vec4<f32>,
     // colore del cielo per la sua intensità (in frazione del sole)
     ambient: vec4<f32>,
@@ -48,7 +48,7 @@ struct Clouds {
 @group(1) @binding(2) var noise: texture_3d<f32>;
 @group(1) @binding(3) var noise_sampler: sampler;
 
-/// Il raggio della Terra dell'atmosfera di Bevy: centro a (0, −R, 0).
+/// The Earth radius of Bevy's atmosphere: its centre is at (0, 0, −R).
 const EARTH_RADIUS: f32 = 6360000.0;
 const FRAC_1_4_PI: f32 = 0.07957747154594767;
 const FRAC_1_PI: f32 = 0.3183098861837907;
@@ -64,8 +64,8 @@ fn remap(v: f32, lo: f32, hi: f32, new_lo: f32, new_hi: f32) -> f32 {
 /// Le due intersezioni (ordinate) del raggio con la sfera a quota `h`, o
 /// (-1, -1). Calcolate senza R², che in f32 perderebbe i metri.
 fn ray_shell(o: vec3<f32>, d: vec3<f32>, h: f32) -> vec2<f32> {
-    let b = dot(o, d) + EARTH_RADIUS * d.y;
-    let c = dot(o, o) + 2.0 * EARTH_RADIUS * (o.y - h) - h * h;
+    let b = dot(o, d) + EARTH_RADIUS * d.z;
+    let c = dot(o, o) + 2.0 * EARTH_RADIUS * (o.z - h) - h * h;
     let disc = b * b - c;
     if disc < 0.0 {
         return vec2(-1.0);
@@ -83,8 +83,8 @@ fn ray_shell(o: vec3<f32>, d: vec3<f32>, h: f32) -> vec2<f32> {
 
 /// Quota sopra la superficie della Terra.
 fn altitude(p: vec3<f32>) -> f32 {
-    let r = length(vec3(p.x, p.y + EARTH_RADIUS, p.z));
-    return (dot(p, p) + 2.0 * EARTH_RADIUS * p.y) / (r + EARTH_RADIUS);
+    let r = length(vec3(p.x, p.y, p.z + EARTH_RADIUS));
+    return (dot(p, p) + 2.0 * EARTH_RADIUS * p.z) / (r + EARTH_RADIUS);
 }
 
 /// Densità in [0, 1] a `p`, con `h` la quota relativa nello strato; `detail`
@@ -93,10 +93,12 @@ fn density(p: vec3<f32>, h: f32, detail: f32) -> f32 {
     if h <= 0.0 || h >= 1.0 {
         return 0.0;
     }
-    let wind = vec3(clouds.lighting.x, 0.0, clouds.lighting.y) * globals.time;
+    // The noise is read where the wind brought it from, so the clouds go
+    // where the wind blows.
+    let wind = vec3(-clouds.lighting.xy, 0.0) * globals.time;
     let q = p + wind;
-    // La copertura cambia da zona a zona: una fetta del rumore a scala larga.
-    let map = textureSampleLevel(noise, noise_sampler, vec3(q.x, 0.0, q.z) * clouds.shape.x * 0.25 + vec3(0.0, 0.5, 0.0), 0.0);
+    // The coverage changes from place to place: a large slice of the noise.
+    let map = textureSampleLevel(noise, noise_sampler, vec3(q.xy, 0.0) * clouds.shape.x * 0.25 + vec3(0.0, 0.0, 0.5), 0.0);
     let weather = map.r;
     let coverage = saturate(clouds.layer.z * mix(0.5, 1.5, weather));
     // Tipo di nuvola: dove la zona è più nuvolosa i cumuli salgono fino in
@@ -159,28 +161,28 @@ fn phase(cos_theta: f32, scale: f32) -> f32 {
     return mix(henyey_greenstein(cos_theta, 0.8 * scale), henyey_greenstein(cos_theta, -0.3 * scale), 0.3);
 }
 
-/// Il centro (x, z) della mappa d'ombra: la camera, a passi di un texel
-/// perché l'ombra non tremi quando la camera si muove.
+/// The centre (x, y) of the shadow map: the camera, in steps of one texel so
+/// the shadow does not shimmer when the camera moves.
 fn shadow_map_center() -> vec2<f32> {
     let texel = clouds.shadow.x / SHADOW_MAP_SIZE;
-    return floor(view.world_position.xz / texel) * texel;
+    return floor(view.world_position.xy / texel) * texel;
 }
 
-/// La mappa d'ombra delle nuvole: un quadrato attorno alla camera sul piano
-/// y = 0; ogni texel dice quanta luce del sole attraversa lo strato lungo il
-/// raggio che parte da lì verso il sole. Si legge proiettando un punto lungo
-/// il sole sullo stesso piano (`cloud_shadows.wesl`).
+/// The shadow map of the clouds: a square around the camera on the z = 0
+/// plane; every texel says how much sunlight crosses the layer along the ray
+/// that goes from there to the sun. It is read by carrying a point along the
+/// sun onto the same plane (`cloud_shadows.wesl`).
 @fragment
 fn shadow_map(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     if lights.n_directional_lights == 0u {
         return vec4(1.0);
     }
     let l = lights.directional_lights[0].direction_to_light.xyz;
-    if l.y <= 0.01 {
+    if l.z <= 0.01 {
         return vec4(1.0);
     }
     let q = shadow_map_center() + (in.uv - 0.5) * clouds.shadow.x;
-    let o = vec3(q.x, 0.0, q.y);
+    let o = vec3(q, 0.0);
     let t0 = max(ray_shell(o, l, clouds.layer.x).y, 0.0);
     let t1 = ray_shell(o, l, clouds.layer.x + clouds.layer.y).y;
     if t1 <= t0 {
@@ -237,7 +239,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 
     let has_sun = lights.n_directional_lights > 0u;
     var sun_color = vec3(0.0);
-    var sun_direction = vec3(0.0, 1.0, 0.0);
+    var sun_direction = vec3(0.0, 0.0, 1.0);
     // Il cielo come radianza uniforme: una frazione dell'illuminamento del sole / π.
     var sky = vec3(0.0);
     if has_sun {

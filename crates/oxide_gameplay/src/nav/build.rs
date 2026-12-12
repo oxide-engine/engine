@@ -43,7 +43,7 @@ pub enum NavShape {
     Sphere { center: Vec3, radius: f32 },
     /// Segmento `a`-`b` con raggio.
     Capsule { a: Vec3, b: Vec3, radius: f32 },
-    /// Cilindro con asse Y locale.
+    /// A cylinder along its local Z.
     Cylinder { center: Vec3, rotation: Quat, half_height: f32, radius: f32 },
     /// Triangoli (mesh), nello spazio del mondo.
     Triangles(Vec<[Vec3; 3]>),
@@ -58,13 +58,13 @@ impl NavShape {
     /// Un campo di altezze nel mondo. `None` se è inclinato: la verticale non
     /// lo incontrerebbe in un punto solo.
     pub fn heightfield(field: Arc<Heightfield>, world_from_local: Affine3A) -> Option<Self> {
-        let up = world_from_local.transform_vector3(Vec3::Y);
-        if up.xz().length() > 1e-3 * up.length() || up.y <= 0.0 {
+        let up = world_from_local.transform_vector3(Vec3::Z);
+        if up.xy().length() > 1e-3 * up.length() || up.z <= 0.0 {
             return None;
         }
         let (low, high) = field.heights.iter().fold((f32::MAX, f32::MIN), |(a, b), &h| (a.min(h), b.max(h)));
         let half = field.extent * 0.5;
-        let corners = [Vec3::new(-half.x, low, -half.y), Vec3::new(half.x, high, half.y)];
+        let corners = [Vec3::new(-half.x, -half.y, low), Vec3::new(half.x, half.y, high)];
         let points = (0..8).map(|i| {
             let pick = |axis: usize| corners[(i >> axis) & 1][axis];
             world_from_local.transform_point3(Vec3::new(pick(0), pick(1), pick(2)))
@@ -123,7 +123,7 @@ impl NavShape {
             NavShape::Sphere { center, radius } => (*center - Vec3::splat(*radius), *center + Vec3::splat(*radius)),
             NavShape::Capsule { a, b, radius } => (a.min(*b) - Vec3::splat(*radius), a.max(*b) + Vec3::splat(*radius)),
             NavShape::Cylinder { center, rotation, half_height, radius } => {
-                let axis = *rotation * Vec3::Y * *half_height;
+                let axis = *rotation * Vec3::Z * *half_height;
                 let r = Vec3::splat(*radius);
                 ((*center - axis).min(*center + axis) - r, (*center - axis).max(*center + axis) + r)
             }
@@ -146,7 +146,7 @@ impl NavShape {
             }
             NavShape::Cylinder { center, rotation, half_height, radius } => {
                 let local = rotation.inverse() * (p - *center);
-                let d = Vec2::new(Vec2::new(local.x, local.z).length() - radius, local.y.abs() - half_height);
+                let d = Vec2::new(local.xy().length() - radius, local.z.abs() - half_height);
                 d.max_element().min(0.0) + d.max(Vec2::ZERO).length()
             }
             _ => f32::MAX,
@@ -193,21 +193,21 @@ impl Buckets {
         let cells = |lo: Vec2, hi: Vec2| {
             let at = |v: f32, origin: f32, count: usize| (((v - origin) / size).floor().max(0.0) as usize).min(count - 1);
             let (x0, x1) = (at(lo.x, origin.x, width), at(hi.x, origin.x, width));
-            let (z0, z1) = (at(lo.y, origin.y, height), at(hi.y, origin.y, height));
-            (z0..=z1).flat_map(move |z| (x0..=x1).map(move |x| z * width + x))
+            let (y0, y1) = (at(lo.y, origin.y, height), at(hi.y, origin.y, height));
+            (y0..=y1).flat_map(move |y| (x0..=x1).map(move |x| y * width + x))
         };
         for (s, shape) in geometry.shapes.iter().enumerate() {
             if let NavShape::Triangles(list) = shape {
                 for (t, tri) in list.iter().enumerate() {
-                    let lo = tri.iter().fold(Vec2::splat(f32::MAX), |a, p| a.min(p.xz()));
-                    let hi = tri.iter().fold(Vec2::splat(f32::MIN), |a, p| a.max(p.xz()));
+                    let lo = tri.iter().fold(Vec2::splat(f32::MAX), |a, p| a.min(p.xy()));
+                    let hi = tri.iter().fold(Vec2::splat(f32::MIN), |a, p| a.max(p.xy()));
                     for bucket in cells(lo, hi) {
                         triangles[bucket].push((s as u32, t as u32));
                     }
                 }
             } else {
                 let (lo, hi) = shape.aabb();
-                for bucket in cells(lo.xz(), hi.xz()) {
+                for bucket in cells(lo.xy(), hi.xy()) {
                     shapes[bucket].push(s as u32);
                 }
             }
@@ -217,22 +217,22 @@ impl Buckets {
 
     fn at(&self, p: Vec2) -> Option<usize> {
         let x = ((p.x - self.origin.x) / self.size).floor();
-        let z = ((p.y - self.origin.y) / self.size).floor();
-        let inside = x >= 0.0 && z >= 0.0 && (x as usize) < self.width && (z as usize) < self.height;
-        inside.then(|| z as usize * self.width + x as usize)
+        let y = ((p.y - self.origin.y) / self.size).floor();
+        let inside = x >= 0.0 && y >= 0.0 && (x as usize) < self.width && (y as usize) < self.height;
+        inside.then(|| y as usize * self.width + x as usize)
     }
 }
 
-/// Gli span di una forma lungo la verticale per `(x, z)`.
-fn shape_spans(shape: &NavShape, x: f32, z: f32, y_range: (f32, f32), out: &mut Vec<Span>) {
+/// The spans of a shape along the vertical through `(x, y)`.
+fn shape_spans(shape: &NavShape, x: f32, y: f32, z_range: (f32, f32), out: &mut Vec<Span>) {
     match shape {
         NavShape::Box { center, rotation, half } => {
             // Retta verticale nello spazio locale della scatola: metodo delle lastre.
             let inv = rotation.inverse();
-            let origin = inv * (Vec3::new(x, 0.0, z) - *center);
-            let dir = inv * Vec3::Y;
+            let origin = inv * (Vec3::new(x, y, 0.0) - *center);
+            let dir = inv * Vec3::Z;
             let (mut t0, mut t1) = (f32::MIN, f32::MAX);
-            let mut exit_axis = 1;
+            let mut exit_axis = 2;
             let mut exit_sign = 1.0;
             for axis in 0..3 {
                 let (o, d, h) = (origin[axis], dir[axis], half[axis]);
@@ -259,11 +259,11 @@ fn shape_spans(shape: &NavShape, x: f32, z: f32, y_range: (f32, f32), out: &mut 
             }
         }
         NavShape::Sphere { center, radius } => {
-            let d2 = (x - center.x).powi(2) + (z - center.z).powi(2);
+            let d2 = (x - center.x).powi(2) + (y - center.y).powi(2);
             if d2 < radius * radius {
                 let h = (radius * radius - d2).sqrt();
-                let normal = Vec3::new(x - center.x, h, z - center.z).normalize();
-                out.push(Span { bottom: center.y - h, top: center.y + h, normal });
+                let normal = Vec3::new(x - center.x, y - center.y, h).normalize();
+                out.push(Span { bottom: center.z - h, top: center.z + h, normal });
             }
         }
         NavShape::Capsule { .. } | NavShape::Cylinder { .. } => {
@@ -271,11 +271,11 @@ fn shape_spans(shape: &NavShape, x: f32, z: f32, y_range: (f32, f32), out: &mut 
             // convessa, quindi ha un solo minimo. Si cerca il minimo (ternaria)
             // e poi i due zeri (bisezione).
             let (lo, hi) = shape.aabb();
-            if x < lo.x || x > hi.x || z < lo.z || z > hi.z {
+            if x < lo.x || x > hi.x || y < lo.y || y > hi.y {
                 return;
             }
-            let f = |y: f32| shape.sdf(Vec3::new(x, y, z));
-            let (mut a, mut b) = (lo.y.max(y_range.0), hi.y.min(y_range.1));
+            let f = |z: f32| shape.sdf(Vec3::new(x, y, z));
+            let (mut a, mut b) = (lo.z.max(z_range.0), hi.z.min(z_range.1));
             if a > b {
                 return;
             }
@@ -284,8 +284,8 @@ fn shape_spans(shape: &NavShape, x: f32, z: f32, y_range: (f32, f32), out: &mut 
                 let m2 = b - (b - a) / 3.0;
                 if f(m1) < f(m2) { b = m2 } else { a = m1 }
             }
-            let ymin = (a + b) / 2.0;
-            if f(ymin) > 0.0 {
+            let zmin = (a + b) / 2.0;
+            if f(zmin) > 0.0 {
                 return;
             }
             let root = |mut inside: f32, mut outside: f32| {
@@ -295,24 +295,24 @@ fn shape_spans(shape: &NavShape, x: f32, z: f32, y_range: (f32, f32), out: &mut 
                 }
                 inside
             };
-            let top = root(ymin, hi.y + 1e-3);
-            let bottom = root(ymin, lo.y - 1e-3);
+            let top = root(zmin, hi.z + 1e-3);
+            let bottom = root(zmin, lo.z - 1e-3);
             let e = 1e-3;
-            let p = Vec3::new(x, top, z);
+            let p = Vec3::new(x, y, top);
             let grad = Vec3::new(
                 shape.sdf(p + Vec3::X * e) - shape.sdf(p - Vec3::X * e),
                 shape.sdf(p + Vec3::Y * e) - shape.sdf(p - Vec3::Y * e),
                 shape.sdf(p + Vec3::Z * e) - shape.sdf(p - Vec3::Z * e),
             );
-            out.push(Span { bottom, top, normal: grad.normalize_or(Vec3::Y) });
+            out.push(Span { bottom, top, normal: grad.normalize_or(Vec3::Z) });
         }
         NavShape::Heightfield { field, world_from_local, local_from_world, aabb } => {
-            let local = local_from_world.transform_point3(Vec3::new(x, 0.0, z));
-            if let Some((height, normal)) = field.sample(local.xz()) {
-                let top = world_from_local.transform_point3(Vec3::new(local.x, height, local.z)).y;
+            let local = local_from_world.transform_point3(Vec3::new(x, y, 0.0));
+            if let Some((height, normal)) = field.sample(local.xy()) {
+                let top = world_from_local.transform_point3(Vec3::new(local.x, local.y, height)).z;
                 // La normale si trasforma con l'inversa trasposta.
                 let normal = local_from_world.matrix3.transpose() * Vec3A::from(normal);
-                out.push(Span { bottom: aabb.0.y - 1.0, top, normal: Vec3::from(normal).normalize_or(Vec3::Y) });
+                out.push(Span { bottom: aabb.0.z - 1.0, top, normal: Vec3::from(normal).normalize_or(Vec3::Z) });
             }
         }
         NavShape::Triangles(_) => {}
@@ -322,7 +322,7 @@ fn shape_spans(shape: &NavShape, x: f32, z: f32, y_range: (f32, f32), out: &mut 
 /// Intersezione della verticale per `p` con un triangolo: (altezza, normale).
 fn triangle_hit(tri: &[Vec3; 3], p: Vec2) -> Option<(f32, Vec3)> {
     let [a, b, c] = *tri;
-    let (a2, b2, c2) = (a.xz(), b.xz(), c.xz());
+    let (a2, b2, c2) = (a.xy(), b.xy(), c.xy());
     let denom = (b2 - a2).perp_dot(c2 - a2);
     if denom.abs() < 1e-9 {
         return None; // triangolo verticale
@@ -332,9 +332,9 @@ fn triangle_hit(tri: &[Vec3; 3], p: Vec2) -> Option<(f32, Vec3)> {
     if u < -1e-5 || v < -1e-5 || u + v > 1.0 + 1e-5 {
         return None;
     }
-    let y = a.y + u * (b.y - a.y) + v * (c.y - a.y);
-    let normal = (b - a).cross(c - a).normalize_or(Vec3::Y);
-    Some((y, normal))
+    let z = a.z + u * (b.z - a.z) + v * (c.z - a.z);
+    let normal = (b - a).cross(c - a).normalize_or(Vec3::Z);
+    Some((z, normal))
 }
 
 /// La griglia della navmesh: origine e dimensioni in celle.
@@ -382,9 +382,9 @@ pub fn build_cached(geometry: &NavGeometry, settings: &NavMeshSettings, cache: &
     } else {
         (settings.bounds_min, settings.bounds_max)
     };
-    let origin = lo.xz();
+    let origin = lo.xy();
     let wanted = settings.cell_size.max(0.02);
-    let extent = (hi.xz() - lo.xz()).max(Vec2::splat(wanted));
+    let extent = (hi.xy() - lo.xy()).max(Vec2::splat(wanted));
     let cell = wanted.max((extent.x * extent.y / MAX_COLUMNS).sqrt());
     let grid = Grid {
         origin,
@@ -392,7 +392,7 @@ pub fn build_cached(geometry: &NavGeometry, settings: &NavMeshSettings, cache: &
         depth: (extent.y / cell).ceil() as usize,
         cell,
     };
-    let y_range = (lo.y - 1.0, hi.y + settings.agent_height + 1.0);
+    let z_range = (lo.z - 1.0, hi.z + settings.agent_height + 1.0);
     let buckets = Buckets::new(geometry, origin, extent, cell * 8.0);
     let max_slope_cos = settings.max_slope_degrees.to_radians().cos();
 
@@ -416,13 +416,13 @@ pub fn build_cached(geometry: &NavGeometry, settings: &NavMeshSettings, cache: &
     let results: Vec<Vec<(Row, usize)>> = rows.par_chunk_map(pool, chunk, |_, rows| {
         let mut spans = Vec::new();
         rows.iter()
-            .map(|&z| {
-                let center = |x: usize| grid.origin + (Vec2::new(x as f32, z as f32) + 0.5) * cell;
+            .map(|&y| {
+                let center = |x: usize| grid.origin + (Vec2::new(x as f32, y as f32) + 0.5) * cell;
                 // Le colonne da rifare in questa riga.
                 let mut again = vec![!reuse; grid.width];
-                let pz = center(0).y;
+                let py = center(0).y;
                 for (lo, hi) in &dirty {
-                    if pz < lo.z - cell || pz > hi.z + cell {
+                    if py < lo.y - cell || py > hi.y + cell {
                         continue;
                     }
                     let x0 = ((lo.x - grid.origin.x) / cell - 1.0).max(0.0) as usize;
@@ -431,17 +431,17 @@ pub fn build_cached(geometry: &NavGeometry, settings: &NavMeshSettings, cache: &
                 }
                 let redone = again.iter().filter(|a| **a).count();
                 if redone == 0 {
-                    return (old[z].clone(), 0);
+                    return (old[y].clone(), 0);
                 }
                 let mut row = Row { counts: Vec::with_capacity(grid.width), heights: Vec::with_capacity(grid.width) };
                 let mut from = 0;
                 for (x, again) in again.into_iter().enumerate() {
                     let start = row.heights.len();
-                    let kept = if reuse { old[z].counts[x] as usize } else { 0 };
+                    let kept = if reuse { old[y].counts[x] as usize } else { 0 };
                     if again {
-                        column_surfaces(geometry, &buckets, center(x), y_range, settings, max_slope_cos, &mut spans, &mut row.heights);
+                        column_surfaces(geometry, &buckets, center(x), z_range, settings, max_slope_cos, &mut spans, &mut row.heights);
                     } else {
-                        row.heights.extend_from_slice(&old[z].heights[from..from + kept]);
+                        row.heights.extend_from_slice(&old[y].heights[from..from + kept]);
                     }
                     from += kept;
                     row.counts.push((row.heights.len() - start) as u8);
@@ -497,7 +497,7 @@ fn column_surfaces(
     geometry: &NavGeometry,
     buckets: &Buckets,
     p: Vec2,
-    y_range: (f32, f32),
+    z_range: (f32, f32),
     settings: &NavMeshSettings,
     max_slope_cos: f32,
     spans: &mut Vec<Span>,
@@ -506,13 +506,13 @@ fn column_surfaces(
     spans.clear();
     let Some(bucket) = buckets.at(p) else { return };
     for &shape in &buckets.shapes[bucket] {
-        shape_spans(&geometry.shapes[shape as usize], p.x, p.y, y_range, spans);
+        shape_spans(&geometry.shapes[shape as usize], p.x, p.y, z_range, spans);
     }
     for &(s, t) in &buckets.triangles[bucket] {
         let NavShape::Triangles(triangles) = &geometry.shapes[s as usize] else { continue };
-        if let Some((y, normal)) = triangle_hit(&triangles[t as usize], p) {
+        if let Some((z, normal)) = triangle_hit(&triangles[t as usize], p) {
             // Un triangolo è una superficie sottile: lo span ha lo spessore di una cella.
-            spans.push(Span { bottom: y - settings.cell_size, top: y, normal });
+            spans.push(Span { bottom: z - settings.cell_size, top: z, normal });
         }
     }
     if spans.is_empty() {
@@ -535,13 +535,13 @@ fn column_surfaces(
     }
     for (i, span) in merged.iter().enumerate() {
         let ceiling = merged.get(i + 1).map_or(f32::MAX, |next| next.bottom);
-        if span.normal.y >= max_slope_cos && ceiling - span.top >= settings.agent_height && surfaces.len() - start < 255 {
+        if span.normal.z >= max_slope_cos && ceiling - span.top >= settings.agent_height && surfaces.len() - start < 255 {
             surfaces.push(span.top);
         }
     }
 }
 
-/// Le 4 direzioni dei collegamenti: +x, +z, -x, -z.
+/// The 4 directions of the links: +x, +y, -x, -y.
 pub(super) const DIRS: [(i32, i32); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
 
 fn compute_links(mesh: &NavMesh, pool: &ComputeTaskPool) -> Vec<[u32; 4]> {
@@ -557,17 +557,17 @@ fn compute_links(mesh: &NavMesh, pool: &ComputeTaskPool) -> Vec<[u32; 4]> {
             nodes
                 .iter()
                 .map(|&node| {
-                    let (x, z) = mesh.node_column(node);
+                    let (x, y) = mesh.node_column(node);
                     let h = mesh.heights[node as usize];
                     let mut links = [NO_LINK; 4];
-                    for (d, (dx, dz)) in DIRS.iter().enumerate() {
-                        let (nx, nz) = (x as i32 + dx, z as i32 + dz);
-                        if nx < 0 || nz < 0 || nx as usize >= grid.width || nz as usize >= grid.depth {
+                    for (d, (dx, dy)) in DIRS.iter().enumerate() {
+                        let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                        if nx < 0 || ny < 0 || nx as usize >= grid.width || ny as usize >= grid.depth {
                             continue;
                         }
                         // La superficie vicina con il dislivello minore, se entro il gradino.
                         links[d] = mesh
-                            .column_nodes(nx as usize, nz as usize)
+                            .column_nodes(nx as usize, ny as usize)
                             .filter(|&n| (mesh.heights[n as usize] - h).abs() <= step)
                             .min_by(|&a, &b| (mesh.heights[a as usize] - h).abs().total_cmp(&(mesh.heights[b as usize] - h).abs()))
                             .unwrap_or(NO_LINK);
@@ -672,19 +672,19 @@ fn regions(mesh: &NavMesh) -> Vec<u32> {
     region
 }
 
-/// Quadrilateri per il debug draw: strisce lungo x di nodi collegati, poi
-/// fuse lungo z quando coprono le stesse colonne alla stessa altezza.
-/// Quanto un quadrilatero del debug draw può staccarsi dalle superfici che
-/// copre, in metri.
+/// How far a quadrilateral of the debug draw can be from the surfaces it
+/// covers, in metres.
 const POLYGON_TOLERANCE: f32 = 0.15;
 
+/// Quadrilaterals for the debug draw: strips along x of linked nodes, then
+/// merged along y when they cover the same columns at the same height.
 fn polygons(mesh: &NavMesh) -> Vec<NavPolygon> {
     let Some(grid) = mesh.grid else { return Vec::new() };
     // (x0, x1, h0, h1) per riga.
     let mut strips: Vec<Vec<(usize, usize, u32, u32)>> = vec![Vec::new(); grid.depth];
-    for z in 0..grid.depth {
+    for y in 0..grid.depth {
         for x in 0..grid.width {
-            for node in mesh.column_nodes(x, z) {
+            for node in mesh.column_nodes(x, y) {
                 if mesh.is_removed(node) {
                     continue;
                 }
@@ -707,7 +707,7 @@ fn polygons(mesh: &NavMesh) -> Vec<NavPolygon> {
                     let rise = mesh.heights[next as usize] - mesh.heights[start as usize];
                     let (lo, hi) = (low.max((rise - POLYGON_TOLERANCE) / run), high.min((rise + POLYGON_TOLERANCE) / run));
                     if lo > hi {
-                        strips[z].push((x0, x1, start, end));
+                        strips[y].push((x0, x1, start, end));
                         (start, x0, low, high) = (next, x1 + 1, f32::MIN, f32::MAX);
                     } else {
                         (low, high) = (lo, hi);
@@ -715,21 +715,21 @@ fn polygons(mesh: &NavMesh) -> Vec<NavPolygon> {
                     end = next;
                     x1 += 1;
                 }
-                strips[z].push((x0, x1, start, end));
+                strips[y].push((x0, x1, start, end));
             }
         }
     }
     let height = |node: u32| mesh.heights[node as usize];
     let mut out = Vec::new();
     let mut open: Vec<Open> = Vec::new();
-    for z in 0..=grid.depth {
-        let row = strips.get(z).cloned().unwrap_or_default();
+    for y in 0..=grid.depth {
+        let row = strips.get(y).cloned().unwrap_or_default();
         let mut still_open = Vec::new();
         let mut used = vec![false; row.len()];
         for mut item in open.drain(..) {
             // La striscia sotto continua il quadrilatero se ha gli stessi capi
             // e le loro quote restano vicine alla retta che parte dalla prima.
-            let run = (z - item.z0) as f32;
+            let run = (y - item.y0) as f32;
             let corridor = |side: &[f32; 2], from: u32, to: u32| {
                 let rise = height(to) - height(from);
                 [side[0].max((rise - POLYGON_TOLERANCE) / run), side[1].min((rise + POLYGON_TOLERANCE) / run)]
@@ -747,13 +747,13 @@ fn polygons(mesh: &NavMesh) -> Vec<NavPolygon> {
                     (item.last_a, item.last_b, item.left, item.right) = (ra, rb, left, right);
                     still_open.push(item);
                 }
-                None => out.push(quad(&grid, &item, z - 1, [height(item.a), height(item.b), height(item.last_b), height(item.last_a)])),
+                None => out.push(quad(&grid, &item, y - 1, [height(item.a), height(item.b), height(item.last_b), height(item.last_a)])),
             }
         }
         for (i, (x0, x1, a, b)) in row.into_iter().enumerate() {
             if !used[i] {
                 let any = [f32::MIN, f32::MAX];
-                still_open.push(Open { x0, x1, z0: z, a, b, last_a: a, last_b: b, left: any, right: any });
+                still_open.push(Open { x0, x1, y0: y, a, b, last_a: a, last_b: b, left: any, right: any });
             }
         }
         open = still_open;
@@ -761,31 +761,31 @@ fn polygons(mesh: &NavMesh) -> Vec<NavPolygon> {
     out
 }
 
-/// Un quadrilatero del debug draw che cresce lungo z.
+/// A quadrilateral of the debug draw that grows along y.
 struct Open {
     x0: usize,
     x1: usize,
-    z0: usize,
+    y0: usize,
     /// Nodi ai capi della prima striscia e dell'ultima.
     a: u32,
     b: u32,
     last_a: u32,
     last_b: u32,
-    /// Pendenze lungo z ancora possibili per i due capi.
+    /// Slopes along y still possible for the two ends.
     left: [f32; 2],
     right: [f32; 2],
 }
 
-/// Angoli in ordine: (x0, z0), (x1, z0), (x1, z1), (x0, z1).
-fn quad(grid: &Grid, open: &Open, z1: usize, heights: [f32; 4]) -> NavPolygon {
-    let lo = grid.origin + Vec2::new(open.x0 as f32, open.z0 as f32) * grid.cell;
-    let hi = grid.origin + Vec2::new(open.x1 as f32 + 1.0, z1 as f32 + 1.0) * grid.cell;
+/// Corners in order: (x0, y0), (x1, y0), (x1, y1), (x0, y1).
+fn quad(grid: &Grid, open: &Open, y1: usize, heights: [f32; 4]) -> NavPolygon {
+    let lo = grid.origin + Vec2::new(open.x0 as f32, open.y0 as f32) * grid.cell;
+    let hi = grid.origin + Vec2::new(open.x1 as f32 + 1.0, y1 as f32 + 1.0) * grid.cell;
     NavPolygon {
         corners: [
-            Vec3::new(lo.x, heights[0], lo.y),
-            Vec3::new(hi.x, heights[1], lo.y),
-            Vec3::new(hi.x, heights[2], hi.y),
-            Vec3::new(lo.x, heights[3], hi.y),
+            Vec3::new(lo.x, lo.y, heights[0]),
+            Vec3::new(hi.x, lo.y, heights[1]),
+            Vec3::new(hi.x, hi.y, heights[2]),
+            Vec3::new(lo.x, hi.y, heights[3]),
         ],
     }
 }
@@ -805,7 +805,7 @@ mod tests {
     fn a_changed_chunk_recomputes_only_its_columns() {
         ComputeTaskPool::get_or_init(Default::default);
         let settings = NavMeshSettings::default();
-        let wall = NavShape::Box { center: Vec3::new(4.0, 1.0, 0.0), rotation: Quat::IDENTITY, half: Vec3::new(0.2, 2.0, 5.0) };
+        let wall = NavShape::Box { center: Vec3::new(4.0, 0.0, 1.0), rotation: Quat::IDENTITY, half: Vec3::new(0.2, 5.0, 2.0) };
         let first = NavGeometry { shapes: vec![chunk(0.0, 0.4), chunk(16.0, 0.4), chunk(32.0, 0.4), wall.clone()] };
         let mut cache = NavCache::default();
         let mesh = build_cached(&first, &settings, &mut cache);
@@ -821,7 +821,7 @@ mod tests {
     #[test]
     fn polygons_follow_the_hills() {
         ComputeTaskPool::get_or_init(Default::default);
-        // Onde lungo x e lungo z: una striscia diritta per riga le taglierebbe.
+        // Waves along x and along y: one straight strip per row would cut them.
         let n = 65;
         let heights = (0..n * n).map(|i| ((i % n) as f32 * 0.15).sin() * 1.5 + ((i / n) as f32 * 0.1).cos()).collect();
         let field = Arc::new(Heightfield { samples: UVec2::splat(n as u32), heights, extent: Vec2::splat(64.0) });
@@ -833,8 +833,8 @@ mod tests {
             let [a, b, c, d] = polygon.corners;
             // I punti a metà dei lati: il debug draw disegna solo i bordi.
             for p in [(a + b) / 2.0, (b + c) / 2.0, (c + d) / 2.0, (d + a) / 2.0] {
-                let Some((ground, _)) = field.sample(p.xz()) else { continue };
-                worst = worst.max((p.y - ground).abs());
+                let Some((ground, _)) = field.sample(p.xy()) else { continue };
+                worst = worst.max((p.z - ground).abs());
             }
         }
         // Tolleranza più mezza cella di pendenza: i capi stanno al centro delle celle.

@@ -4,6 +4,7 @@
 use crate::*;
 use bevy::ecs::system::RunSystemOnce;
 use bevy::time::TimeUpdateStrategy;
+use oxide_axes::{FORWARD, RIGHT, UP};
 use std::time::Duration;
 
 fn app() -> App {
@@ -20,8 +21,8 @@ fn floor(app: &mut App) -> Entity {
     app.world_mut()
         .spawn((
             RigidBody::Static,
-            Collider::Cuboid { size: Vec3::new(40.0, 1.0, 40.0) },
-            Transform::from_xyz(0.0, -0.5, 0.0),
+            Collider::Cuboid { size: Vec3::new(40.0, 40.0, 1.0) },
+            Transform::from_xyz(0.0, 0.0, -0.5),
         ))
         .id()
 }
@@ -38,26 +39,26 @@ fn dynamic_body_falls_and_rests_on_static_floor() {
     floor(&mut app);
     let ball = app
         .world_mut()
-        .spawn((RigidBody::Dynamic, Collider::Sphere { radius: 0.5 }, Velocity::default(), Transform::from_xyz(0.0, 5.0, 0.0)))
+        .spawn((RigidBody::Dynamic, Collider::Sphere { radius: 0.5 }, Velocity::default(), Transform::from_xyz(0.0, 0.0, 5.0)))
         .id();
     steps(&mut app, 30);
-    let falling = app.world().get::<Velocity>(ball).unwrap().linear.y;
-    assert!(falling < -1.0, "la velocità riportata deve vedere la caduta: {falling}");
+    let falling = app.world().get::<Velocity>(ball).unwrap().linear.z;
+    assert!(falling < -1.0, "the reported velocity sees the fall: {falling}");
     steps(&mut app, 240);
-    let y = app.world().get::<Transform>(ball).unwrap().translation.y;
-    assert!((y - 0.5).abs() < 0.05, "a riposo sul pavimento: {y}");
+    let at = app.world().get::<Transform>(ball).unwrap().translation;
+    assert!(at.distance(Vec3::new(0.0, 0.0, 0.5)) < 0.05, "at rest on the floor: {at}");
 }
 
 #[test]
 fn paused_virtual_time_stops_the_simulation() {
     let mut app = app();
-    let body = app.world_mut().spawn((RigidBody::Dynamic, Collider::Sphere { radius: 0.5 }, Transform::from_xyz(0.0, 5.0, 0.0))).id();
+    let body = app.world_mut().spawn((RigidBody::Dynamic, Collider::Sphere { radius: 0.5 }, Transform::from_xyz(0.0, 0.0, 5.0))).id();
     app.world_mut().resource_mut::<Time<Virtual>>().pause();
     steps(&mut app, 60);
-    assert_eq!(app.world().get::<Transform>(body).unwrap().translation.y, 5.0);
+    assert_eq!(app.world().get::<Transform>(body).unwrap().translation.z, 5.0);
     app.world_mut().resource_mut::<Time<Virtual>>().unpause();
     steps(&mut app, 30);
-    assert!(app.world().get::<Transform>(body).unwrap().translation.y < 5.0);
+    assert!(app.world().get::<Transform>(body).unwrap().translation.z < 5.0);
 }
 
 #[test]
@@ -136,7 +137,7 @@ fn sensor_reports_enter_and_exit() {
         .id();
     let body = app
         .world_mut()
-        .spawn((RigidBody::Dynamic, Collider::Sphere { radius: 0.25 }, Transform::from_xyz(0.0, 3.0, 0.0)))
+        .spawn((RigidBody::Dynamic, Collider::Sphere { radius: 0.25 }, Transform::from_xyz(0.0, 0.0, 3.0)))
         .id();
 
     #[derive(Resource, Default)]
@@ -162,16 +163,16 @@ fn sensor_reports_enter_and_exit() {
 fn character_walks_up_slopes_but_not_walls_and_falls_off_ledges() {
     let mut app = app();
     floor(&mut app);
-    // Rampa da 20° verso +X, poi un muro a 60°.
+    // A 20° ramp towards +X, then a 60° wall.
     let ramp_angle = 20f32.to_radians();
     app.world_mut().spawn((
         RigidBody::Static,
-        Collider::Cuboid { size: Vec3::new(6.0, 0.2, 4.0) },
-        Transform::from_xyz(4.0, 3.0 * ramp_angle.sin() - 0.1, 0.0).with_rotation(Quat::from_rotation_z(ramp_angle)),
+        Collider::Cuboid { size: Vec3::new(6.0, 4.0, 0.2) },
+        Transform::from_xyz(4.0, 0.0, 3.0 * ramp_angle.sin() - 0.1).with_rotation(Quat::from_rotation_y(-ramp_angle)),
     ));
     let character = app
         .world_mut()
-        .spawn((CharacterController::default(), Collider::Capsule { radius: 0.4, height: 1.8 }, Transform::from_xyz(0.0, 0.9, 0.0)))
+        .spawn((CharacterController::default(), Collider::Capsule { radius: 0.4, height: 1.8 }, Transform::from_xyz(0.0, 0.0, 0.9)))
         .id();
     steps(&mut app, 10);
     assert!(app.world().get::<CharacterState>(character).unwrap().grounded);
@@ -180,23 +181,23 @@ fn character_walks_up_slopes_but_not_walls_and_falls_off_ledges() {
     steps(&mut app, 60);
     let on_ramp = app.world().get::<Transform>(character).unwrap().translation;
     let state = *app.world().get::<CharacterState>(character).unwrap();
-    assert!(on_ramp.x > 2.0 && on_ramp.y > 1.2, "sale la rampa: {on_ramp}");
-    assert!(state.grounded && state.ground_normal.y < 0.99, "{state:?}");
+    assert!(on_ramp.x > 2.0 && on_ramp.z > 1.2, "climbs the ramp: {on_ramp}");
+    assert!(state.grounded && state.ground_normal.z < 0.99 && state.ground_normal.x < -0.3, "{state:?}");
 
-    // Oltre la cima la rampa finisce: si cade fino al pavimento.
+    // Past the top the ramp ends: down to the floor.
     steps(&mut app, 180);
     let after = app.world().get::<Transform>(character).unwrap().translation;
-    assert!(after.x > 7.5 && (after.y - 0.9).abs() < 0.05, "ricaduto sul pavimento: {after}");
+    assert!(after.x > 7.5 && (after.z - 0.9).abs() < 0.05, "back on the floor: {after}");
 
-    // Un muro ripido blocca.
+    // A steep wall blocks.
     app.world_mut().spawn((
         RigidBody::Static,
         Collider::Cuboid { size: Vec3::new(0.2, 6.0, 6.0) },
-        Transform::from_xyz(14.0, 1.0, 0.0).with_rotation(Quat::from_rotation_z(-30f32.to_radians())),
+        Transform::from_xyz(14.0, 0.0, 1.0).with_rotation(Quat::from_rotation_y(30f32.to_radians())),
     ));
     steps(&mut app, 180);
     let blocked = app.world().get::<Transform>(character).unwrap().translation;
-    assert!(blocked.x < 14.0 && blocked.y < 1.2, "il muro a 60° non si sale: {blocked}");
+    assert!(blocked.x < 14.0 && blocked.z < 1.2, "a 60° wall cannot be climbed: {blocked}");
 }
 
 /// Pressed against a rock smaller than itself (a sphere resting on the
@@ -206,10 +207,10 @@ fn character_walks_up_slopes_but_not_walls_and_falls_off_ledges() {
 fn character_jumps_while_pressed_against_a_sphere() {
     let mut app = app();
     floor(&mut app);
-    app.world_mut().spawn((RigidBody::Static, Collider::Sphere { radius: 0.45 }, Transform::from_xyz(1.5, 0.45, 0.0)));
+    app.world_mut().spawn((RigidBody::Static, Collider::Sphere { radius: 0.45 }, Transform::from_xyz(1.5, 0.0, 0.45)));
     let character = app
         .world_mut()
-        .spawn((CharacterController::default(), Collider::Capsule { radius: 0.35, height: 1.8 }, Transform::from_xyz(0.0, 0.9, 0.0)))
+        .spawn((CharacterController::default(), Collider::Capsule { radius: 0.35, height: 1.8 }, Transform::from_xyz(0.0, 0.0, 0.9)))
         .id();
     steps(&mut app, 10);
     app.world_mut().get_mut::<CharacterInput>(character).unwrap().velocity = Vec3::new(3.0, 0.0, 0.0);
@@ -219,15 +220,15 @@ fn character_jumps_while_pressed_against_a_sphere() {
     assert!(pressed.x > 0.5 && pressed.x < 1.5, "stopped by the rock: {pressed}");
     assert!(state.grounded, "still on the floor while pushing: {state:?}");
 
-    let start = pressed.y;
+    let start = pressed.z;
     let mut top = start;
     for frame in 0..40 {
         // The game asks for the jump every frame the key is down.
         app.world_mut().get_mut::<CharacterInput>(character).unwrap().jump_speed = if frame == 0 { 6.0 } else { 0.0 };
         app.world_mut().get_mut::<CharacterInput>(character).unwrap().velocity = Vec3::new(3.0, 0.0, 0.0);
         steps(&mut app, 1);
-        let y = app.world().get::<Transform>(character).unwrap().translation.y;
-        top = top.max(y);
+        let height = app.world().get::<Transform>(character).unwrap().translation.z;
+        top = top.max(height);
     }
     assert!(top - start > 0.6, "the jump goes up: {start} -> {top}");
 }
@@ -247,22 +248,22 @@ fn debug_draw_method_toggles_the_setting() {
 #[test]
 fn heightfields_match_their_samples() {
     let mut app = app();
-    // Un pendio lungo X più un'onda lungo Z: scambiare gli assi o la diagonale si vede.
+    // A slope along X plus a wave along Y: swapping the axes or the diagonal shows.
     let samples = UVec2::new(9, 5);
-    let heights: Vec<f32> = (0..5).flat_map(|z| (0..9).map(move |x| x as f32 * 0.5 + (z as f32 * 1.7).sin() + ((x * z) % 3) as f32 * 0.3)).collect();
+    let heights: Vec<f32> = (0..5).flat_map(|y| (0..9).map(move |x| x as f32 * 0.5 + (y as f32 * 1.7).sin() + ((x * y) % 3) as f32 * 0.3)).collect();
     let collider = HeightfieldCollider::new(Heightfield { samples, heights, extent: Vec2::new(16.0, 8.0) });
     let field = collider.field.clone();
     let owner = app.world_mut().spawn_empty().id();
-    app.world_mut().spawn((collider, ColliderOf(owner), Transform::from_xyz(3.0, 1.0, -2.0)));
+    app.world_mut().spawn((collider, ColliderOf(owner), Transform::from_xyz(3.0, -2.0, 1.0)));
     steps(&mut app, 3);
     app.world_mut()
         .run_system_once(move |query: PhysicsQuery| {
             for i in 0..100 {
                 let local = Vec2::new((i as f32 * 1.37) % 15.8 - 7.9, (i as f32 * 0.71) % 7.8 - 3.9);
                 let (height, normal) = field.sample(local).unwrap();
-                let origin = Vec3::new(local.x + 3.0, 50.0, local.y - 2.0);
-                let hit = query.raycast(origin, Dir3::NEG_Y, 100.0, &QueryFilter::default()).unwrap();
-                assert!((hit.point.y - height - 1.0).abs() < 0.01, "{local}: {} {}", hit.point.y, height + 1.0);
+                let origin = Vec3::new(local.x + 3.0, local.y - 2.0, 50.0);
+                let hit = query.raycast(origin, Dir3::NEG_Z, 100.0, &QueryFilter::default()).unwrap();
+                assert!((hit.point.z - height - 1.0).abs() < 0.01, "{local}: {} {}", hit.point.z, height + 1.0);
                 assert!(hit.normal.distance(normal) < 0.01, "{} {normal}", hit.normal);
                 assert_eq!(hit.entity, owner);
             }
@@ -270,13 +271,13 @@ fn heightfields_match_their_samples() {
         .unwrap();
     let ball = app
         .world_mut()
-        .spawn((RigidBody::Dynamic, Collider::Sphere { radius: 0.3 }, Transform::from_xyz(3.0, 8.0, -2.0)))
+        .spawn((RigidBody::Dynamic, Collider::Sphere { radius: 0.3 }, Transform::from_xyz(3.0, -2.0, 8.0)))
         .id();
     steps(&mut app, 120);
-    assert!(app.world().get::<Transform>(ball).unwrap().translation.y > 0.0, "la palla non attraversa il terreno");
+    assert!(app.world().get::<Transform>(ball).unwrap().translation.z > 0.0, "the ball does not fall through the terrain");
 }
 
-/// Walks a capsule character (the Third Person template's player) towards -Z
+/// Walks a capsule character (the Third Person template's player) forward (+X)
 /// into `obstacle` until it stops, then jumps at 6 m/s, holding the move
 /// towards the obstacle if `hold_move`. Returns how high the feet got.
 fn jump_height_against(obstacle: impl Bundle, hold_move: bool) -> f32 {
@@ -285,15 +286,15 @@ fn jump_height_against(obstacle: impl Bundle, hold_move: bool) -> f32 {
     app.world_mut().spawn(obstacle);
     let character = app
         .world_mut()
-        .spawn((CharacterController::default(), Collider::Capsule { radius: 0.35, height: 1.8 }, Transform::from_xyz(0.0, 0.9, 6.0)))
+        .spawn((CharacterController::default(), Collider::Capsule { radius: 0.35, height: 1.8 }, Transform::from_xyz(-6.0, 0.0, 0.9)))
         .id();
     steps(&mut app, 10);
-    app.world_mut().get_mut::<CharacterInput>(character).unwrap().velocity = Vec3::new(0.0, 0.0, -2.0);
+    app.world_mut().get_mut::<CharacterInput>(character).unwrap().velocity = FORWARD * 2.0;
     steps(&mut app, 150);
     let pressed = app.world().get::<Transform>(character).unwrap().translation;
-    assert!(pressed.z > 2.0 && pressed.z < 3.5, "stopped by the obstacle: {pressed}");
+    assert!(pressed.x < -2.0 && pressed.x > -3.5, "stopped by the obstacle: {pressed}");
     assert!(app.world().get::<CharacterState>(character).unwrap().grounded);
-    let start = pressed.y;
+    let start = pressed.z;
     {
         let mut input = app.world_mut().get_mut::<CharacterInput>(character).unwrap();
         input.jump_speed = 6.0;
@@ -305,14 +306,14 @@ fn jump_height_against(obstacle: impl Bundle, hold_move: bool) -> f32 {
     let mut grounded_in_the_air = Vec::new();
     for step in 0..90 {
         app.update();
-        let y = app.world().get::<Transform>(character).unwrap().translation.y;
-        top = top.max(y);
-        if !hold_move && y > start + 0.05 && app.world().get::<CharacterState>(character).unwrap().grounded {
-            grounded_in_the_air.push((step, y - start));
+        let height = app.world().get::<Transform>(character).unwrap().translation.z;
+        top = top.max(height);
+        if !hold_move && height > start + 0.05 && app.world().get::<CharacterState>(character).unwrap().grounded {
+            grounded_in_the_air.push((step, height - start));
         }
     }
     assert!(grounded_in_the_air.is_empty(), "grounded in mid-air (step, height): {grounded_in_the_air:?}, top {}", top - start);
-    let end = app.world().get::<Transform>(character).unwrap().translation.y;
+    let end = app.world().get::<Transform>(character).unwrap().translation.z;
     // Pushing into a sphere, the character may land on top of it.
     if !hold_move {
         assert!((end - start).abs() < 0.05, "back on the floor after the jump: {start} -> {end}");
@@ -321,11 +322,11 @@ fn jump_height_against(obstacle: impl Bundle, hold_move: bool) -> f32 {
 }
 
 fn crystal_sphere() -> impl Bundle {
-    (RigidBody::Static, Collider::Sphere { radius: 0.45 }, Transform::from_xyz(0.0, 0.45, 2.3))
+    (RigidBody::Static, Collider::Sphere { radius: 0.45 }, Transform::from_xyz(-2.3, 0.0, 0.45))
 }
 
 fn box_wall() -> impl Bundle {
-    (RigidBody::Static, Collider::Cuboid { size: Vec3::new(4.0, 3.0, 0.5) }, Transform::from_xyz(0.0, 1.5, 2.3))
+    (RigidBody::Static, Collider::Cuboid { size: Vec3::new(0.5, 4.0, 3.0) }, Transform::from_xyz(-2.3, 0.0, 1.5))
 }
 
 /// Coming down, the character must not stop on the sphere's steep flank.
@@ -345,4 +346,94 @@ fn character_jumps_while_touching_a_wall() {
 fn character_jumps_while_pushing_into_a_wall() {
     let height = jump_height_against(box_wall(), true);
     assert!(height > 0.5, "jump pushing into a wall: {height}");
+}
+
+/// Capsules, cylinders and their scale stand along Z, for rays, overlaps and
+/// the simulation.
+#[test]
+fn capsules_and_cylinders_stand() {
+    let mut app = app();
+    floor(&mut app);
+    // Stretched only upwards and only towards the right.
+    let cylinder = Collider::Cylinder { radius: 0.5, height: 2.0 };
+    for (collider, at) in [
+        (Collider::Capsule { radius: 0.5, height: 4.0 }, Transform::from_xyz(0.0, 0.0, 2.0)),
+        (Collider::Cylinder { radius: 0.5, height: 4.0 }, Transform::from_xyz(5.0, 0.0, 2.0)),
+        (cylinder, Transform::from_xyz(10.0, 0.0, 3.0).with_scale(Vec3::new(1.0, 1.0, 3.0))),
+        (cylinder, Transform::from_xyz(15.0, 0.0, 1.0).with_scale(Vec3::new(1.0, 4.0, 1.0))),
+    ] {
+        app.world_mut().spawn((RigidBody::Static, collider, at));
+    }
+    // It falls standing and stays so.
+    let barrel = app.world_mut().spawn((RigidBody::Dynamic, cylinder, Transform::from_xyz(-5.0, 0.0, 1.5))).id();
+    steps(&mut app, 120);
+    app.world_mut()
+        .run_system_once(|query: PhysicsQuery| {
+            let filter = QueryFilter::default();
+            // (x, half width towards the right, height)
+            for (x, half_width, top) in [(0.0, 0.5, 4.0), (5.0, 0.5, 4.0), (10.0, 0.5, 6.0), (15.0, 2.0, 2.0)] {
+                let down = query.raycast(Vec3::new(x, 0.0, 20.0), Dir3::NEG_Z, 50.0, &filter).unwrap();
+                assert!((down.point.z - top).abs() < 0.02 && down.normal.abs_diff_eq(UP, 0.01), "{x}: {down:?}");
+                let side = query.raycast(Vec3::new(x, 10.0, top / 2.0), Dir3::NEG_Y, 50.0, &filter).unwrap();
+                assert!((side.point.y - half_width).abs() < 0.02 && side.normal.abs_diff_eq(RIGHT, 0.05), "{x}: {side:?}");
+            }
+            let shape = Collider::Cylinder { radius: 0.25, height: 3.0 };
+            let cast = query.shape_cast(&shape, Vec3::new(5.0, 0.0, 10.0), Quat::IDENTITY, Dir3::NEG_Z, 50.0, &filter).unwrap();
+            assert!((cast.distance - 4.5).abs() < 0.02 && cast.normal.abs_diff_eq(UP, 0.01), "{cast:?}");
+            assert_eq!(query.overlap(&shape, Vec3::new(5.0, 0.0, 5.0), Quat::IDENTITY, &filter).len(), 1);
+            assert!(query.overlap(&shape, Vec3::new(5.0, 1.0, 2.0), Quat::IDENTITY, &filter).is_empty());
+        })
+        .unwrap();
+    let barrel = *app.world().get::<Transform>(barrel).unwrap();
+    assert!((barrel.translation.z - 1.0).abs() < 0.02 && (barrel.rotation * UP).z > 0.999, "{barrel:?}");
+}
+
+/// A character shaped like a cylinder stands on the floor, walks to the right
+/// and steps onto a low platform, itself a cylinder.
+#[test]
+fn a_character_with_a_cylinder_walks() {
+    let mut app = app();
+    floor(&mut app);
+    app.world_mut().spawn((RigidBody::Static, Collider::Cylinder { radius: 2.0, height: 0.4 }, Transform::from_xyz(0.0, 5.0, 0.0)));
+    let character = app
+        .world_mut()
+        .spawn((CharacterController::default(), Collider::Cylinder { radius: 0.4, height: 1.8 }, Transform::from_xyz(0.0, 0.0, 1.2)))
+        .id();
+    steps(&mut app, 30);
+    let state = *app.world().get::<CharacterState>(character).unwrap();
+    assert!(state.grounded && state.ground_normal.abs_diff_eq(UP, 0.01), "{state:?}");
+    app.world_mut().get_mut::<CharacterInput>(character).unwrap().velocity = RIGHT * 3.0;
+    steps(&mut app, 100);
+    let at = app.world().get::<Transform>(character).unwrap().translation;
+    assert!((at.y - 5.0).abs() < 0.3 && at.x.abs() < 0.05 && (at.z - 1.1).abs() < 0.05, "{at}");
+    assert!(app.world().get::<CharacterState>(character).unwrap().grounded);
+}
+
+/// A character falls along -Z and stops standing on a height field, also when
+/// the field changes later.
+#[test]
+fn a_character_stands_on_a_heightfield() {
+    let mut app = app();
+    let slope = |rise: f32| {
+        let samples = UVec2::new(9, 5);
+        let heights = (0..5).flat_map(|_| (0..9).map(move |x| x as f32 * rise)).collect();
+        HeightfieldCollider::new(Heightfield { samples, heights, extent: Vec2::new(16.0, 8.0) })
+    };
+    let ground = app.world_mut().spawn((slope(0.0), Transform::default())).id();
+    let character = app
+        .world_mut()
+        .spawn((CharacterController::default(), Collider::Capsule { radius: 0.4, height: 1.8 }, Transform::from_xyz(2.0, 3.0, 3.0)))
+        .id();
+    steps(&mut app, 120);
+    let at = app.world().get::<Transform>(character).unwrap().translation;
+    assert!(at.abs_diff_eq(Vec3::new(2.0, 3.0, 0.9), 0.05), "{at}");
+    // It rises forward: the normal leans back.
+    app.world_mut().entity_mut(character).insert(Transform::from_xyz(2.0, 3.0, 6.0));
+    app.world_mut().entity_mut(ground).insert(slope(0.5));
+    steps(&mut app, 120);
+    let at = app.world().get::<Transform>(character).unwrap().translation;
+    let state = *app.world().get::<CharacterState>(character).unwrap();
+    assert!((at.z - 0.9 - 2.5).abs() < 0.2, "{at}");
+    assert!(state.grounded && state.ground_normal.abs_diff_eq(Vec3::new(-0.25, 0.0, 1.0).normalize(), 0.02), "{state:?}");
+    assert_eq!(app.world().get::<Children>(ground).unwrap().len(), 1, "one shape, updated in place");
 }

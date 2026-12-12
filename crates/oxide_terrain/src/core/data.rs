@@ -17,9 +17,10 @@ pub const BASE_WEIGHTS: Weights = [255, 0, 0, 0, 0, 0, 0, 0];
 /// così seguono le modifiche.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PaintedPlant {
-    /// Posizione nel piano del terreno, in metri dal suo centro.
+    /// Position on the ground (X and Y of the terrain), in metres from its centre.
     pub position: Vec2,
     pub scale: f32,
+    /// Turn around Z, in radians; positive is to the right.
     pub yaw: f32,
 }
 
@@ -113,7 +114,7 @@ impl TerrainData {
         let top = s(cell.x, cell.y).lerp(s(cell.x + 1, cell.y), f.x);
         let bottom = s(cell.x, cell.y + 1).lerp(s(cell.x + 1, cell.y + 1), f.x);
         let slope = top.lerp(bottom, f.y);
-        Some(Vec3::new(-slope.x, 1.0, -slope.y).normalize())
+        Some(normal_of(slope))
     }
 
     /// Il peso (0–1) di un layer in un punto della griglia.
@@ -125,7 +126,7 @@ impl TerrainData {
         Some(top * (1.0 - f.y) + bottom * f.y)
     }
 
-    /// Pendenza lungo X e Z (metri su metri) su un campione.
+    /// Slope along X and Y (metres over metres) at a sample.
     pub fn slope(&self, scale: &Scale, x: u32, y: u32) -> Vec2 {
         let last = self.size - UVec2::ONE;
         let (x0, x1) = (x.saturating_sub(1), (x + 1).min(last.x));
@@ -281,6 +282,11 @@ impl TerrainData {
     }
 }
 
+/// The normal of a surface that rises by `slope` along X and Y.
+pub fn normal_of(slope: Vec2) -> Vec3 {
+    Vec3::new(-slope.x, -slope.y, 1.0).normalize()
+}
+
 struct Reader<'a>(&'a [u8]);
 
 impl<'a> Reader<'a> {
@@ -342,6 +348,48 @@ pub(crate) mod tests {
         assert!(h.abs() < 0.01, "{h}");
         assert!(data.height_at(&scale, Vec2::new(-0.1, 0.0)).is_none());
         assert!(data.height_at(&scale, (data.size - UVec2::ONE).as_vec2()).is_some());
+    }
+
+    /// A slope that rises towards +X (forward) leans back, one that rises
+    /// towards +Y (right) leans left; columns go along X, rows along Y.
+    #[test]
+    fn normals_point_up_and_away_from_the_rise() {
+        let def = TerrainDef { chunks: [1, 1], ..Default::default() };
+        let scale = Scale::new(&def);
+        for axis in [0, 1] {
+            let mut data = TerrainData::flat(&def);
+            for y in 0..data.size.y {
+                for x in 0..data.size.x {
+                    let i = data.index(x, y);
+                    let along = scale.to_local(Vec2::new(x as f32, y as f32))[axis];
+                    data.heights[i] = scale.value(along * 0.5).round() as u16;
+                }
+            }
+            let mut at = Vec2::new(3.0, 5.0);
+            at[axis] = 10.0;
+            let grid = scale.to_grid(at);
+            assert!((data.height_at(&scale, grid).unwrap() - 5.0).abs() < 0.05);
+            let normal = data.normal_at(&scale, grid).unwrap();
+            let mut expected = Vec3::Z;
+            expected[axis] = -0.5;
+            assert!(normal.abs_diff_eq(expected.normalize(), 0.01), "{axis}: {normal}");
+        }
+    }
+
+    /// The valley of the demo and of the Landscape template: the same file, with
+    /// the bottom along X (forward) and the mountains on both sides.
+    #[test]
+    fn the_valley_of_the_demo_runs_forward() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+        let read = |folder: &str| std::fs::read(format!("{root}/{folder}/Content/terrains/valley.oxterraindata")).unwrap();
+        let bytes = read("games/terrain_demo");
+        assert_eq!(bytes, read("templates/landscape"));
+        let data = TerrainData::decode(&bytes).unwrap();
+        let row = |y: u32| (0..data.size.x).map(|x| data.heights[data.index(x, y)] as f32).sum::<f32>() / data.size.x as f32;
+        let column = |x: u32| (0..data.size.y).map(|y| data.heights[data.index(x, y)] as f32).sum::<f32>() / data.size.y as f32;
+        let last = data.size - UVec2::ONE;
+        assert!(row(last.y / 2) + 2000.0 < row(0).min(row(last.y)), "{} {} {}", row(0), row(last.y / 2), row(last.y));
+        assert!((column(0) - column(last.x / 2)).abs() < 2000.0, "{} {}", column(0), column(last.x / 2));
     }
 
     #[test]

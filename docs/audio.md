@@ -65,8 +65,8 @@ bus. Kira, in the audio thread:
 - distributes the signal between the ears according to direction (`panning`:
   0 mono, 1 all on one side).
 
-The listener follows the camera's position and rotation (forward is -Z, as in
-Bevy). Every frame, in parallel, these are updated:
+The listener follows the camera's position and rotation (a camera looks along its
+-Z, see [axes.md](axes.md)). Every frame, in parallel, these are updated:
 
 - the positions (with a tween as long as the frame, no steps);
 - the doppler: speed ratio `(c + v_listener) / (c - v_source)`
@@ -167,7 +167,7 @@ commands.spawn(AudioEmitter::music("audio/music.ogg"));
 
 // A sound in the world
 commands.spawn((
-    Transform::from_xyz(3.0, 0.0, -2.0),
+    Transform::from_xyz(2.0, 3.0, 0.0),
     AudioEmitter { looping: true, max_distance: 15.0, ..AudioEmitter::new("audio/fire.ogg") },
 ));
 

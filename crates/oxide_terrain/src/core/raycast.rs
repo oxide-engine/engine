@@ -1,15 +1,16 @@
 //! Raggio contro il terreno: quadrato per quadrato lungo il raggio.
 
 use super::data::{Scale, TerrainData};
-use bevy::math::{IVec2, UVec2, Vec2, Vec3};
+use bevy::math::{IVec2, UVec2, Vec3};
+use oxide_axes::ground;
 
 /// Il primo punto in cui il raggio tocca il terreno, da sopra o da sotto:
 /// distanza in multipli di `direction` (che può avere qualsiasi lunghezza).
 /// Origine e direzione sono nello spazio locale del terreno.
 pub fn raycast(data: &TerrainData, scale: &Scale, origin: Vec3, direction: Vec3, max: f32) -> Option<f32> {
     let last = (data.size - UVec2::ONE).as_vec2();
-    let grid = scale.to_grid(Vec2::new(origin.x, origin.z));
-    let dir = Vec2::new(direction.x, direction.z) / scale.spacing;
+    let grid = scale.to_grid(ground(origin));
+    let dir = ground(direction) / scale.spacing;
 
     // Dove il raggio entra ed esce dalla griglia, visto dall'alto.
     let (mut start, mut end) = (0f32, max);
@@ -65,13 +66,13 @@ fn cell_hit(data: &TerrainData, scale: &Scale, cell: UVec2, origin: Vec3, direct
     let h = [i, i + 1, i + w, i + w + 1].map(|i| scale.height(data.heights[i]));
     let (low, high) = (h.iter().copied().fold(f32::MAX, f32::min), h.iter().copied().fold(f32::MIN, f32::max));
     // `t1` può essere infinito (raggio verticale): anche la quota lo è, e va bene.
-    let (y0, y1) = (origin.y + direction.y * t0, origin.y + direction.y * t1);
+    let (z0, z1) = (origin.z + direction.z * t0, origin.z + direction.z * t1);
     let slack = 1e-3 * scale.spacing;
-    if y0.min(y1) > high + slack || y0.max(y1) < low - slack {
+    if z0.min(z1) > high + slack || z0.max(z1) < low - slack {
         return None;
     }
     let corner = scale.to_local(cell.as_vec2());
-    let p = |x: f32, z: f32, h: f32| Vec3::new(corner.x + x * scale.spacing, h, corner.y + z * scale.spacing);
+    let p = |x: f32, y: f32, h: f32| Vec3::new(corner.x + x * scale.spacing, corner.y + y * scale.spacing, h);
     let [a, b, c, d] = [p(0.0, 0.0, h[0]), p(1.0, 0.0, h[1]), p(0.0, 1.0, h[2]), p(1.0, 1.0, h[3])];
     match (triangle(origin, direction, a, c, b), triangle(origin, direction, c, d, b)) {
         (Some(a), Some(b)) => Some(a.min(b)),
@@ -104,6 +105,7 @@ fn triangle(origin: Vec3, direction: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Option<
 mod tests {
     use super::super::data::tests::hills;
     use super::*;
+    use bevy::math::Vec2;
 
     #[test]
     fn vertical_rays_find_the_height() {
@@ -112,7 +114,7 @@ mod tests {
         for i in 0..200 {
             let local = Vec2::new((i as f32 * 7.31) % 127.0 - 63.5, (i as f32 * 3.77) % 127.0 - 63.5);
             let h = data.height_at(&scale, scale.to_grid(local)).unwrap();
-            let t = raycast(&data, &scale, Vec3::new(local.x, 200.0, local.y), Vec3::NEG_Y, 1e4).unwrap();
+            let t = raycast(&data, &scale, Vec3::new(local.x, local.y, 200.0), Vec3::NEG_Z, 1e4).unwrap();
             assert!((200.0 - t - h).abs() < 0.01, "{local}: {} {h}", 200.0 - t);
         }
     }
@@ -124,13 +126,13 @@ mod tests {
         let mut hits = 0;
         for i in 0..300 {
             let angle = i as f32 * 0.37;
-            let origin = Vec3::new(angle.cos() * 40.0, 60.0, angle.sin() * 40.0);
-            let target = Vec3::new((i % 17) as f32 * 5.0 - 40.0, 0.0, (i % 13) as f32 * 5.0 - 30.0);
+            let origin = Vec3::new(angle.cos() * 40.0, angle.sin() * 40.0, 60.0);
+            let target = Vec3::new((i % 17) as f32 * 5.0 - 40.0, (i % 13) as f32 * 5.0 - 30.0, 0.0);
             let direction = (target - origin).normalize();
             // Riferimento: passi piccoli finché si scende sotto il terreno.
             let below = |t: f32| {
                 let p = origin + direction * t;
-                data.height_at(&scale, scale.to_grid(Vec2::new(p.x, p.z))).is_some_and(|h| p.y < h)
+                data.height_at(&scale, scale.to_grid(ground(p))).is_some_and(|h| p.z < h)
             };
             let slow = (0..20_000).map(|i| i as f32 * 0.02).find(|&t| below(t));
             let fast = raycast(&data, &scale, origin, direction, 1e4);
@@ -150,8 +152,8 @@ mod tests {
     fn misses() {
         let (def, data) = hills([1, 1]);
         let scale = Scale::new(&def);
-        assert!(raycast(&data, &scale, Vec3::new(0.0, 200.0, 0.0), Vec3::Y, 1e4).is_none());
-        assert!(raycast(&data, &scale, Vec3::new(500.0, 200.0, 0.0), Vec3::NEG_Y, 1e4).is_none());
-        assert!(raycast(&data, &scale, Vec3::new(0.0, 200.0, 0.0), Vec3::NEG_Y, 10.0).is_none());
+        assert!(raycast(&data, &scale, Vec3::new(0.0, 0.0, 200.0), Vec3::Z, 1e4).is_none());
+        assert!(raycast(&data, &scale, Vec3::new(500.0, 0.0, 200.0), Vec3::NEG_Z, 1e4).is_none());
+        assert!(raycast(&data, &scale, Vec3::new(0.0, 0.0, 200.0), Vec3::NEG_Z, 10.0).is_none());
     }
 }

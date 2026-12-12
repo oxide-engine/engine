@@ -6,7 +6,7 @@
 //!    catene di lunghezza diversa (5 vertebre contro 3) si accoppiano in
 //!    proporzione.
 //! 2. **Orientamento**: dalle pose di riposo si ricavano gli assi del corpo
-//!    (su, sinistra, avanti) dei due scheletri e la rotazione che porta l'uno
+//!    (avanti, destra, su) dei due scheletri e la rotazione che porta l'uno
 //!    sull'altro; per ogni osso degli arti, la rotazione che allinea la sua
 //!    direzione di riposo (A-pose contro T-pose).
 //! 3. **Pose**: a ogni campione (30 al secondo) la rotazione globale di un osso
@@ -195,20 +195,20 @@ pub fn pair_bones(source: &Humanoid, target: &Humanoid) -> Vec<(usize, usize)> {
     pairs
 }
 
-/// Assi del corpo nella posa di riposo: (sinistra, su, avanti), come colonne.
+/// Axes of the body in the rest pose: (front, right, up), as columns.
 fn body_basis(skeleton: &Skeleton, human: &Humanoid, globals: &[Transform]) -> Option<Mat3> {
     let pos = |b: usize| globals[b].translation;
     let hips = pos(human.hips?);
     let top = human.head.or(human.neck.last().copied()).or(human.spine.last().copied())?;
     let up = (pos(top) - hips).normalize_or_zero();
-    let left = match (human.limb(Role::UpperLeg(Side::Left)), human.limb(Role::UpperLeg(Side::Right))) {
-        (Some(l), Some(r)) => pos(l) - pos(r),
-        _ => pos(human.limb(Role::UpperArm(Side::Left))?) - pos(human.limb(Role::UpperArm(Side::Right))?),
+    let right = match (human.limb(Role::UpperLeg(Side::Left)), human.limb(Role::UpperLeg(Side::Right))) {
+        (Some(l), Some(r)) => pos(r) - pos(l),
+        _ => pos(human.limb(Role::UpperArm(Side::Right))?) - pos(human.limb(Role::UpperArm(Side::Left))?),
     };
     let _ = skeleton;
-    let fwd = left.cross(up).normalize_or_zero();
-    let left = up.cross(fwd).normalize_or_zero();
-    (up != Vec3::ZERO && fwd != Vec3::ZERO).then(|| Mat3::from_cols(left, up, fwd))
+    let front = right.cross(up).normalize_or_zero();
+    let right = up.cross(front).normalize_or_zero();
+    (up != Vec3::ZERO && front != Vec3::ZERO).then(|| Mat3::from_cols(front, right, up))
 }
 
 /// Il primo figlio con un ruolo, per la direzione di un osso.
@@ -282,19 +282,19 @@ impl Retargeter {
             .collect();
         let (source_hips, target_hips) = (hs.hips.unwrap(), ht.hips.unwrap());
         let height = |rest: &[Transform], hips: usize, feet: [Option<usize>; 2]| {
-            let ground = feet.iter().flatten().map(|&f| rest[f].translation).fold(None, |m: Option<f32>, p| Some(m.map_or(p.y, |m| m.min(p.y))));
-            rest[hips].translation.y - ground.unwrap_or(0.0)
+            let ground = feet.iter().flatten().map(|&f| rest[f].translation).fold(None, |m: Option<f32>, p| Some(m.map_or(p.z, |m| m.min(p.z))));
+            rest[hips].translation.z - ground.unwrap_or(0.0)
         };
         // Altezza del bacino sopra i piedi, misurata lungo l'asse "su" di ciascuno.
         let hs_h = {
-            let up = bs.y_axis;
+            let up = bs.z_axis;
             let hips = source_rest[source_hips].translation.dot(up);
             let feet = [hs.limb(Role::Foot(Side::Left)), hs.limb(Role::Foot(Side::Right))];
             let ground = feet.iter().flatten().map(|&f| source_rest[f].translation.dot(up)).fold(f32::MAX, f32::min);
             if ground == f32::MAX { height(&source_rest, source_hips, [None, None]) } else { hips - ground }
         };
         let ht_h = {
-            let up = bt.y_axis;
+            let up = bt.z_axis;
             let hips = target_rest[target_hips].translation.dot(up);
             let feet = [ht.limb(Role::Foot(Side::Left)), ht.limb(Role::Foot(Side::Right))];
             let ground = feet.iter().flatten().map(|&f| target_rest[f].translation.dot(up)).fold(f32::MAX, f32::min);
@@ -354,7 +354,7 @@ impl Retargeter {
                 }
                 if Some(i) == self.target_root {
                     // La parte orizzontale dello spostamento del bacino va qui.
-                    let horizontal = Vec3::new(hips_world.x - target_hips_rest.x, 0.0, hips_world.z - target_hips_rest.z);
+                    let horizontal = (hips_world - target_hips_rest).with_z(0.0);
                     root_offset = horizontal;
                     let parent_inv = parent.compute_affine().inverse();
                     let world = self.target_rest[i].translation + horizontal;
@@ -431,20 +431,20 @@ mod tests {
             list.len() - 1
         };
         let root = add(format!("{prefix}root"), None, Vec3::ZERO, Quat::IDENTITY);
-        let hips = add("pelvis".into(), Some(root), Vec3::new(0.0, 1.0, 0.0), Quat::IDENTITY);
+        let hips = add("pelvis".into(), Some(root), Vec3::new(0.0, 0.0, 1.0), Quat::IDENTITY);
         let mut top = hips;
         for i in 0..spine {
-            top = add(format!("spine_0{}", i + 1), Some(top), Vec3::new(0.0, 0.5 / spine as f32, 0.0), Quat::IDENTITY);
+            top = add(format!("spine_0{}", i + 1), Some(top), Vec3::new(0.0, 0.0, 0.5 / spine as f32), Quat::IDENTITY);
         }
-        add("head".into(), Some(top), Vec3::new(0.0, 0.2, 0.0), Quat::IDENTITY);
-        for (side, x) in [("l", 1.0f32), ("r", -1.0)] {
-            let dir = Vec3::new(x * arm_down.cos(), -arm_down.sin(), 0.0);
-            let up = add(format!("upperarm_{side}"), Some(top), Vec3::new(0.2 * x, 0.0, 0.0), Quat::IDENTITY);
+        add("head".into(), Some(top), Vec3::new(0.0, 0.0, 0.2), Quat::IDENTITY);
+        for (side, y) in [("l", -1.0f32), ("r", 1.0)] {
+            let dir = Vec3::new(0.0, y * arm_down.cos(), -arm_down.sin());
+            let up = add(format!("upperarm_{side}"), Some(top), Vec3::new(0.0, 0.2 * y, 0.0), Quat::IDENTITY);
             let low = add(format!("lowerarm_{side}"), Some(up), dir * 0.3, Quat::IDENTITY);
             add(format!("hand_{side}"), Some(low), dir * 0.3, Quat::IDENTITY);
-            let thigh = add(format!("thigh_{side}"), Some(hips), Vec3::new(0.1 * x, 0.0, 0.0), Quat::IDENTITY);
-            let calf = add(format!("calf_{side}"), Some(thigh), Vec3::new(0.0, -0.45, 0.0), Quat::IDENTITY);
-            add(format!("foot_{side}"), Some(calf), Vec3::new(0.0, -0.45, 0.0), Quat::IDENTITY);
+            let thigh = add(format!("thigh_{side}"), Some(hips), Vec3::new(0.0, 0.1 * y, 0.0), Quat::IDENTITY);
+            let calf = add(format!("calf_{side}"), Some(thigh), Vec3::new(0.0, 0.0, -0.45), Quat::IDENTITY);
+            add(format!("foot_{side}"), Some(calf), Vec3::new(0.0, 0.0, -0.45), Quat::IDENTITY);
         }
         Skeleton::from_bones(list)
     }
@@ -456,16 +456,16 @@ mod tests {
         let source = rig("s_", 4, 1.5, std::f32::consts::FRAC_PI_4);
         let target = rig("t_", 2, 1.0, 0.0);
         let fields = TransformFields::default();
-        // La sorgente alza il braccio sinistro in verticale: rotazione di 135°
-        // intorno a Z del braccio (da 45° sotto l'orizzontale a verticale).
+        // The source lifts the left arm (towards -Y) until it is vertical: 135°
+        // around X, from 45° below the horizon.
         let up_l = source.index("upperarm_l").unwrap();
         let mut clip = AnimationClip::default();
-        let lift = Quat::from_rotation_z(std::f32::consts::FRAC_PI_4 * 3.0);
+        let lift = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_4 * 3.0);
         clip.add_variable_curve_to_target(source.bones[up_l].target, fields.rotation_curve(vec![(0.0, lift), (1.0, lift)]).unwrap());
         let hips = source.index("pelvis").unwrap();
         clip.add_variable_curve_to_target(
             source.bones[hips].target,
-            fields.translation_curve(vec![(0.0, Vec3::new(0.0, 1.5, 0.0)), (1.0, Vec3::new(0.0, 1.5, 3.0))]).unwrap(),
+            fields.translation_curve(vec![(0.0, Vec3::new(0.0, 0.0, 1.5)), (1.0, Vec3::new(3.0, 0.0, 1.5))]).unwrap(),
         );
         let r = Retargeter::new(&source, &target, target.index("t_root")).unwrap();
         let out = r.retarget(&fields, &source, &target, &clip, 30.0);
@@ -481,12 +481,12 @@ mod tests {
         let up = target.index("upperarm_l").unwrap();
         let low = target.index("lowerarm_l").unwrap();
         let dir = (g[low].translation - g[up].translation).normalize();
-        assert!(dir.dot(Vec3::Y) > 0.99, "il braccio deve puntare in alto: {dir}");
+        assert!(dir.dot(Vec3::Z) > 0.99, "il braccio deve puntare in alto: {dir}");
         // Bacino: avanti di 3 m nella sorgente (alta 1,5) = 2 m nel bersaglio,
         // spostati sulla radice; a metà clip 1 m.
         let root = target.index("t_root").unwrap();
         let hips_t = target.index("pelvis").unwrap();
-        assert!((g[root].translation.z - 1.0).abs() < 1e-3, "{}", g[root].translation);
-        assert!((g[hips_t].translation - Vec3::new(0.0, 1.0, 1.0)).length() < 1e-3, "{}", g[hips_t].translation);
+        assert!((g[root].translation.x - 1.0).abs() < 1e-3, "{}", g[root].translation);
+        assert!((g[hips_t].translation - Vec3::new(1.0, 0.0, 1.0)).length() < 1e-3, "{}", g[hips_t].translation);
     }
 }

@@ -47,12 +47,12 @@ pub fn cube_sphere(n: u32, center: Vec3, radius: f32, bumps: f32) -> SourceMesh 
     mesh
 }
 
-/// Molte piccole sfere separate, come le candele di Sponza.
+/// Many small spheres apart from each other on the ground, as the candles of Sponza.
 pub fn islands(count: u32, n: u32) -> SourceMesh {
     let mut mesh = SourceMesh::default();
     let side = (count as f32).sqrt().ceil() as u32;
     for k in 0..count {
-        let center = Vec3::new((k % side) as f32 * 3.0, 0.0, (k / side) as f32 * 3.0);
+        let center = Vec3::new((k / side) as f32 * 3.0, (k % side) as f32 * 3.0, 0.0);
         let part = cube_sphere(n, center, 1.0, 0.1);
         let base = mesh.positions.len() as u32;
         mesh.positions.extend(part.positions);

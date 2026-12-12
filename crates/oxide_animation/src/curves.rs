@@ -6,6 +6,7 @@ use bevy::animation::animation_curves::{AnimatableCurve, AnimatedField};
 use bevy::animation::{AnimationClip, AnimationTargetId, VariableCurve};
 use bevy::curve::UnevenSampleAutoCurve;
 use bevy::prelude::*;
+use oxide_axes::ground;
 
 type Field<T> = AnimatedField<Transform, T, fn(&mut Transform) -> &mut T>;
 
@@ -112,7 +113,7 @@ pub struct RootTrack {
     pub fps: f32,
     /// Posizione nello spazio del genitore dell'osso.
     pub translation: Vec<Vec3>,
-    /// Rotazione intorno a Y rispetto al riposo (radianti, srotolata).
+    /// Rotation around Z from the rest pose (radians, unrolled).
     pub yaw: Vec<f32>,
 }
 
@@ -169,32 +170,32 @@ impl RootTrack {
             d += (end - start) * wraps as f32;
             dy += (ye - ys) * wraps as f32;
         }
-        (Vec3::new(d.x, 0.0, d.z), dy)
+        (d.with_z(0.0), dy)
     }
 
     /// Distanza orizzontale percorsa in un ciclo.
     pub fn distance(&self) -> f32 {
         let (Some(a), Some(b)) = (self.translation.first(), self.translation.last()) else { return 0.0 };
-        Vec2::new(b.x - a.x, b.z - a.z).length()
+        ground(*b - *a).length()
     }
 }
 
-/// L'angolo intorno a Y di una rotazione (la sua parte "yaw" con la
-/// decomposizione swing-twist).
+/// The angle of a rotation around Z (its "yaw", from the swing-twist
+/// decomposition).
 pub fn yaw_of(q: Quat) -> f32 {
-    let twist = Quat::from_xyzw(0.0, q.y, 0.0, q.w);
+    let twist = Quat::from_xyzw(0.0, 0.0, q.z, q.w);
     if twist.length_squared() < 1e-12 {
         return 0.0;
     }
     let twist = twist.normalize();
-    2.0 * twist.y.atan2(twist.w)
+    2.0 * twist.z.atan2(twist.w)
 }
 
-/// Toglie da `q` la rotazione intorno a Y rispetto a `rest` (la lascia solo
-/// inclinata come nella clip).
+/// Removes from `q` the rotation around Z from `rest` (it only stays tilted
+/// as in the clip).
 pub fn strip_yaw(q: Quat, rest: Quat) -> Quat {
     let yaw = yaw_of(q * rest.inverse());
-    (Quat::from_rotation_y(-yaw) * q).normalize()
+    (Quat::from_rotation_z(-yaw) * q).normalize()
 }
 
 #[cfg(test)]
@@ -206,24 +207,24 @@ mod tests {
         let fields = TransformFields::default();
         let target = AnimationTargetId::from_name(&Name::new("root"));
         let mut clip = AnimationClip::default();
-        clip.add_variable_curve_to_target(target, fields.translation_curve(vec![(0.0, Vec3::ZERO), (1.0, Vec3::new(0.0, 0.0, 2.0))]).unwrap());
+        clip.add_variable_curve_to_target(target, fields.translation_curve(vec![(0.0, Vec3::ZERO), (1.0, Vec3::new(2.0, 0.0, 0.5))]).unwrap());
         clip.add_variable_curve_to_target(
             target,
-            fields.rotation_curve(vec![(0.0, Quat::IDENTITY), (1.0, Quat::from_rotation_y(1.0))]).unwrap(),
+            fields.rotation_curve(vec![(0.0, Quat::IDENTITY), (1.0, Quat::from_rotation_z(1.0))]).unwrap(),
         );
         let track = RootTrack::build(&fields, &clip, target, Transform::default(), 60.0).unwrap();
         assert!((track.distance() - 2.0).abs() < 1e-4);
         let (d, yaw) = track.delta(0.25, 0.75, 0);
-        assert!((d.z - 1.0).abs() < 1e-3 && (yaw - 0.5).abs() < 1e-3, "{d} {yaw}");
+        assert!((d.x - 1.0).abs() < 1e-3 && d.z == 0.0 && (yaw - 0.5).abs() < 1e-3, "{d} {yaw}");
         // Da 0,9 a 0,1 passando dalla fine: 0,2 di ciclo.
         let (d, _) = track.delta(0.9, 0.1, 1);
-        assert!((d.z - 0.4).abs() < 1e-3, "{d}");
+        assert!((d.x - 0.4).abs() < 1e-3, "{d}");
     }
 
     #[test]
     fn yaw_e_strip() {
-        let rest = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
-        let q = Quat::from_rotation_y(0.7) * rest;
+        let rest = Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2);
+        let q = Quat::from_rotation_z(0.7) * rest;
         assert!((yaw_of(q * rest.inverse()) - 0.7).abs() < 1e-5);
         assert!(strip_yaw(q, rest).angle_between(rest) < 1e-4);
     }

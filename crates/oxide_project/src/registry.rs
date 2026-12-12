@@ -266,7 +266,7 @@ impl SplatSettings {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SplatAxes {
-    /// +Y up, as the engine.
+    /// +Y up, +Z front, as in glTF.
     YUp,
     /// +Y down, +Z forward (COLMAP): turned 180° around X on import.
     YDown,

@@ -8,6 +8,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::math::Affine3A;
 use bevy::prelude::*;
 use bevy::tasks::ComputeTaskPool;
+use oxide_axes::{UP, ground, over_ground};
 use oxide_protocol::terrain::{MAX_LAYERS, TerrainArea, TerrainScatter};
 
 /// Posti provati da una distribuzione, al massimo: oltre, i punti si diradano.
@@ -40,7 +41,7 @@ pub struct TerrainPoint {
 impl TerrainPoint {
     /// Pendenza in gradi: 0 in piano, 90 su una parete.
     pub fn slope(&self) -> f32 {
-        self.normal.y.clamp(-1.0, 1.0).acos().to_degrees()
+        self.normal.z.clamp(-1.0, 1.0).acos().to_degrees()
     }
 }
 
@@ -54,16 +55,16 @@ struct Ground<'a> {
 
 impl Ground<'_> {
     fn point(&self, at: Vec2) -> Option<TerrainPoint> {
-        let local = self.local.transform_point3(Vec3::new(at.x, 0.0, at.y)).xz();
+        let local = ground(self.local.transform_point3(over_ground(at, 0.0)));
         let height = self.state.height_at(local)?;
         let normal = self.state.normal_at(local)?;
         let grid = self.state.scale().to_grid(local);
         let count = self.state.def().layers.len();
         Some(TerrainPoint {
             terrain: self.entity,
-            position: self.world.transform_point3(Vec3::new(local.x, height, local.y)),
+            position: self.world.transform_point3(over_ground(local, height)),
             // Le normali seguono la scala al contrario.
-            normal: self.local.matrix3.transpose().mul_vec3(normal).normalize_or(Vec3::Y),
+            normal: self.local.matrix3.transpose().mul_vec3(normal).normalize_or(UP),
             layers: std::array::from_fn(|i| if i < count { self.state.data().weight_at(grid, i).unwrap_or(0.0) } else { 0.0 }),
         })
     }
@@ -72,7 +73,7 @@ impl Ground<'_> {
 /// Dove due terreni si sovrappongono vale il più alto.
 fn top(grounds: &[Ground], at: Vec2) -> Option<(TerrainPoint, usize)> {
     let points = grounds.iter().enumerate().filter_map(|(i, ground)| Some((ground.point(at)?, i)));
-    points.max_by(|(a, _), (b, _)| a.position.y.total_cmp(&b.position.y))
+    points.max_by(|(a, _), (b, _)| a.position.z.total_cmp(&b.position.z))
 }
 
 impl TerrainQuery<'_, '_> {
@@ -87,21 +88,21 @@ impl TerrainQuery<'_, '_> {
     /// `None` fuori dai terreni.
     pub fn point(&self, position: Vec3) -> Option<TerrainPoint> {
         self.grounds()
-            .filter_map(|ground| ground.point(position.xz()))
-            .min_by(|a, b| (a.position.y - position.y).abs().total_cmp(&(b.position.y - position.y).abs()))
+            .filter_map(|terrain| terrain.point(ground(position)))
+            .min_by(|a, b| (a.position.z - position.z).abs().total_cmp(&(b.position.z - position.z).abs()))
     }
 
     /// Metri fra `position` e il terreno, in verticale. Sotto terra è negativa.
     pub fn distance(&self, position: Vec3) -> Option<f32> {
-        self.point(position).map(|point| position.y - point.position.y)
+        self.point(position).map(|point| position.z - point.position.z)
     }
 
     /// Il primo punto colpito da un raggio, entro `max` metri.
     pub fn raycast(&self, ray: Ray3d, max: f32) -> Option<TerrainPoint> {
-        let hits = self.grounds().filter_map(|ground| {
-            let (origin, direction) = (ground.local.transform_point3(ray.origin), ground.local.transform_vector3(*ray.direction));
-            let distance = ground.state.raycast(origin, direction, max)?;
-            Some((distance, ground.point(ray.get_point(distance).xz())?))
+        let hits = self.grounds().filter_map(|terrain| {
+            let (origin, direction) = (terrain.local.transform_point3(ray.origin), terrain.local.transform_vector3(*ray.direction));
+            let distance = terrain.state.raycast(origin, direction, max)?;
+            Some((distance, terrain.point(ground(ray.get_point(distance)))?))
         });
         hits.min_by(|(a, _), (b, _)| a.total_cmp(b)).map(|(_, point)| point)
     }
@@ -127,9 +128,9 @@ impl TerrainQuery<'_, '_> {
             }
             let Some((point, ground)) = top(&grounds, center + offset * radius.max(0.0)) else { continue };
             count += 1.0;
-            area.min_height = area.min_height.min(point.position.y);
-            area.max_height = area.max_height.max(point.position.y);
-            area.mean_height += point.position.y;
+            area.min_height = area.min_height.min(point.position.z);
+            area.max_height = area.max_height.max(point.position.z);
+            area.mean_height += point.position.z;
             area.mean_slope += point.slope();
             area.max_slope = area.max_slope.max(point.slope());
             for (layer, weight) in grounds[ground].state.def().layers.iter().zip(point.layers) {
@@ -168,7 +169,7 @@ impl TerrainQuery<'_, '_> {
             }
             let (point, ground) = top(&grounds, place)?;
             let grows = request.layer.is_empty() || layer[ground].is_some_and(|i| point.layers[i] >= request.layer_threshold);
-            (grows && within(point.slope(), request.slope) && within(point.position.y, request.altitude)).then_some(point)
+            (grows && within(point.slope(), request.slope) && within(point.position.z, request.altitude)).then_some(point)
         };
         let (first, last) = (low.div_euclid(IVec2::splat(TILE)), high.div_euclid(IVec2::splat(TILE)));
         let tiles: Vec<IVec2> = (first.y..=last.y).flat_map(|y| (first.x..=last.x).map(move |x| IVec2::new(x, y))).collect();
@@ -241,20 +242,24 @@ mod tests {
         world.init_resource::<Terrains>();
         let (def, data) = hills([4, 4]);
         world.resource_mut::<Terrains>().insert("t.oxterrain", def, Some(data));
-        world.spawn((Terrain::new("t.oxterrain"), GlobalTransform::from_xyz(100.0, 50.0, 0.0)));
+        world.spawn((Terrain::new("t.oxterrain"), GlobalTransform::from_xyz(100.0, 0.0, 50.0)));
         world
+    }
+
+    fn on_map(point: &TerrainPoint) -> Vec2 {
+        ground(point.position)
     }
 
     #[test]
     fn distance_and_slope_are_in_world_space() {
         world()
             .run_system_once(|ground: TerrainQuery| {
-                let point = ground.point(Vec3::new(110.0, 0.0, 5.0)).unwrap();
-                assert!((ground.distance(point.position + Vec3::Y * 3.0).unwrap() - 3.0).abs() < 1e-3);
+                let point = ground.point(Vec3::new(110.0, 5.0, 0.0)).unwrap();
+                assert!((ground.distance(point.position + UP * 3.0).unwrap() - 3.0).abs() < 1e-3);
                 assert!((0.0..80.0).contains(&point.slope()));
                 assert_eq!(ground.layer(point.position, "Grass"), Some(1.0));
                 assert!(ground.point(Vec3::new(-100.0, 0.0, 0.0)).is_none());
-                let ray = Ray3d::new(point.position + Vec3::Y * 40.0, Dir3::NEG_Y);
+                let ray = Ray3d::new(point.position + UP * 40.0, Dir3::NEG_Z);
                 assert!(ground.raycast(ray, 100.0).unwrap().position.distance(point.position) < 0.01);
                 let area = ground.area(Vec2::new(100.0, 0.0), 40.0).unwrap();
                 assert!(area.min_height < area.mean_height && area.mean_height < area.max_height && area.mean_slope < area.max_slope);
@@ -270,13 +275,13 @@ mod tests {
                 let points = ground.scatter(&request);
                 assert!(points.len() > 600, "{}", points.len());
                 for (i, a) in points.iter().enumerate() {
-                    assert!(points[..i].iter().all(|b| a.position.xz().distance(b.position.xz()) >= 2.999));
+                    assert!(points[..i].iter().all(|b| on_map(a).distance(on_map(b)) >= 2.999));
                 }
                 let flat = ground.scatter(&TerrainScatter { slope: [0.0, 45.0], ..request.clone() });
                 assert_eq!(flat, points.iter().copied().filter(|p| p.slope() <= 45.0).collect::<Vec<_>>());
                 // Una zona spostata ritrova gli stessi punti dove si sovrappone.
                 let moved = ground.scatter(&TerrainScatter { center: [120.0, 0.0], ..request.clone() });
-                let shared = |p: &&TerrainPoint| p.position.xz().distance(Vec2::new(120.0, 0.0)) < 59.9;
+                let shared = |p: &&TerrainPoint| on_map(p).distance(Vec2::new(120.0, 0.0)) < 59.9;
                 assert!(points.iter().filter(shared).all(|p| moved.contains(p)));
             })
             .unwrap();

@@ -110,7 +110,7 @@ fn prepare_hunter_tarsia(
                     Collider::Cuboid { size } => size * 0.5 * scale.abs(),
                     Collider::Sphere { radius } => Vec3::splat(radius) * scale.abs(),
                     Collider::Capsule { radius, height } | Collider::Cylinder { radius, height } => {
-                        Vec3::new(radius, height * 0.5, radius) * scale.abs()
+                        Vec3::new(radius, radius, height * 0.5) * scale.abs()
                     }
                     Collider::ConvexFromMesh | Collider::TrimeshFromMesh => return None,
                 };
@@ -296,9 +296,9 @@ mod tests {
     fn hunter_walks_around_a_wall_to_its_waypoint() {
         let mut app = app();
         // Muro fra il cacciatore e il suo punto di pattuglia.
-        spawn_box(&mut app, Vec3::new(0.0, 1.0, -6.0), Vec3::new(8.0, 2.0, 0.5));
-        let home = Vec3::new(0.0, 0.45, -9.0);
-        let waypoint = Vec3::new(0.0, 0.0, -3.0);
+        spawn_box(&mut app, Vec3::new(6.0, 0.0, 1.0), Vec3::new(0.5, 8.0, 2.0));
+        let home = Vec3::new(9.0, 0.0, 0.45);
+        let waypoint = Vec3::new(3.0, 0.0, 0.0);
         // Vista zero: qui conta solo la pattuglia.
         app.world_mut().spawn(hunter_bundle(Hunter {
             home,
@@ -318,11 +318,11 @@ mod tests {
                 .unwrap();
             longest = longest.max(path.points.len());
             let at = hunter_position(&mut app);
-            // Distanza dal muro (x in [-4, 4], z in [-6.25, -5.75]): almeno quasi il raggio.
+            // Distance from the wall (y in [-4, 4], x in [5.75, 6.25]): almost the radius at least.
             let outside =
-                Vec2::new((at.x.abs() - 4.0).max(0.0), ((at.z + 6.0).abs() - 0.25).max(0.0)).length();
+                Vec2::new((at.y.abs() - 4.0).max(0.0), ((at.x - 6.0).abs() - 0.25).max(0.0)).length();
             assert!(outside > 0.3, "dentro il muro: {at}");
-            if Vec2::new(at.x - waypoint.x, at.z - waypoint.z).length() < 0.6 {
+            if (at - waypoint).truncate().length() < 0.6 {
                 reached = true;
                 break;
             }
@@ -334,12 +334,12 @@ mod tests {
     #[test]
     fn hunter_sees_chases_and_catches_the_player() {
         let mut app = app();
-        let home = Vec3::new(5.0, 0.45, 0.0);
+        let home = Vec3::new(0.0, 5.0, 0.45);
         let hunter_e = app
             .world_mut()
             .spawn(hunter_bundle(Hunter {
                 home,
-                waypoints: vec![Vec3::new(9.0, 0.0, 9.0)],
+                waypoints: vec![Vec3::new(-9.0, 9.0, 0.0)],
                 ..default()
             }))
             .id();
@@ -366,9 +366,9 @@ mod tests {
     #[test]
     fn a_pillar_hides_the_player() {
         let mut app = app();
-        spawn_box(&mut app, Vec3::new(2.5, 1.0, 0.0), Vec3::new(1.0, 2.0, 1.0));
+        spawn_box(&mut app, Vec3::new(0.0, 2.5, 1.0), Vec3::new(1.0, 1.0, 2.0));
         app.world_mut().spawn(hunter_bundle(Hunter {
-            home: Vec3::new(5.0, 0.45, 0.0),
+            home: Vec3::new(0.0, 5.0, 0.45),
             ..default()
         }));
         run(&mut app, 3, Vec2::ZERO);

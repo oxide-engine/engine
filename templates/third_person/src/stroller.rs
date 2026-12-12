@@ -8,6 +8,7 @@
 
 use bevy::prelude::*;
 use oxide_runtime::animation::prelude::*;
+use oxide_runtime::axes::{facing, ground};
 
 /// Walks in a circle changing pace: walks, jogs, stops to wave.
 #[derive(Component, Reflect, Debug, Clone)]
@@ -49,12 +50,11 @@ fn stroll(time: Res<Time>, mut query: Query<(&mut Stroller, &mut Transform, &mut
         let speed = current + (wanted - current).clamp(-3.0 * dt, 3.0 * dt);
         animator.set_float("speed", speed);
         animator.set_bool("wave", wanted == 0.0);
-        // Along the circle, facing where it goes (the glTF faces +Z).
-        let angle = (transform.translation - stroller.center).xz();
+        // Along the circle, facing where it goes.
+        let angle = ground(transform.translation - stroller.center);
         let angle = angle.y.atan2(angle.x) + speed * dt / stroller.radius.max(0.1);
-        transform.translation = stroller.center + Vec3::new(angle.cos(), 0.0, angle.sin()) * stroller.radius;
-        let tangent = Vec3::new(-angle.sin(), 0.0, angle.cos());
-        transform.rotation = Quat::from_rotation_arc(Vec3::Z, tangent);
+        transform.translation = stroller.center + Vec3::new(angle.cos(), angle.sin(), 0.0) * stroller.radius;
+        transform.rotation = facing(Vec3::new(-angle.sin(), angle.cos(), 0.0));
     }
 }
 

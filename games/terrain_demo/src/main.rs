@@ -8,9 +8,10 @@ use bevy::window::PresentMode;
 use oxide_runtime::OxidePlugins;
 use oxide_runtime::renderer::patina::Patina;
 use oxide_runtime::physics::{CharacterController, CharacterInput, CharacterState, Collider};
+use oxide_runtime::axes::{LOOK_FORWARD, UP, angles_of, look_angles, look_right};
 use oxide_runtime::terrain::Terrain;
 
-const EYES: Vec3 = Vec3::new(0.0, 0.7, 0.0);
+const EYES: Vec3 = Vec3::new(0.0, 0.0, 0.7);
 
 fn main() -> AppExit {
     let bench = std::env::args().any(|a| a == "--bench");
@@ -42,16 +43,16 @@ fn setup(mut commands: Commands, mut window: Single<&mut Window>, bench: Res<Ben
         Name::new("Sun"),
         DirectionalLight { illuminance: 12_000.0, shadow_maps_enabled: true, ..default() },
         CascadeShadowConfigBuilder { maximum_distance: 200.0, ..default() }.build(),
-        Transform::from_xyz(3.0, 4.0, 2.0).looking_at(Vec3::ZERO, Vec3::Y),
+        Transform::from_xyz(-2.0, 3.0, 4.0).looking_at(Vec3::ZERO, UP),
     ));
     commands.spawn((
         Name::new("Player"),
         Player,
         CharacterController::default(),
         Collider::Capsule { radius: 0.4, height: 1.8 },
-        Transform::from_xyz(0.0, 30.0, 0.0),
+        Transform::from_xyz(0.0, 0.0, 30.0),
     ));
-    let camera = commands.spawn((Name::new("Camera"), Eyes, Camera3d::default(), bevy::camera::Hdr, Msaa::Off, Transform::from_xyz(0.0, 30.0, 0.0))).id();
+    let camera = commands.spawn((Name::new("Camera"), Eyes, Camera3d::default(), bevy::camera::Hdr, Msaa::Off, Transform::from_xyz(0.0, 0.0, 30.0).with_rotation(LOOK_FORWARD))).id();
     // Luce indiretta di Patina; `--no-patina` per confrontare.
     if !std::env::args().any(|a| a == "--no-patina") {
         commands.entity(camera).insert(Patina::default());
@@ -64,8 +65,8 @@ fn walk(
     mut player: Single<(&mut CharacterInput, &CharacterState), With<Player>>,
 ) {
     let axis = |plus, minus| keys.pressed(plus) as i32 as f32 - keys.pressed(minus) as i32 as f32;
-    let wish = camera.forward().with_y(0.0).normalize_or_zero() * axis(KeyCode::KeyW, KeyCode::KeyS)
-        + camera.right() * axis(KeyCode::KeyD, KeyCode::KeyA);
+    let wish = camera.forward().with_z(0.0).normalize_or_zero() * axis(KeyCode::KeyW, KeyCode::KeyS)
+        + look_right(camera.rotation) * axis(KeyCode::KeyD, KeyCode::KeyA);
     let speed = if keys.pressed(KeyCode::ShiftLeft) { 12.0 } else { 5.0 };
     let (input, state) = &mut *player;
     input.velocity = wish.normalize_or_zero() * speed;
@@ -86,9 +87,9 @@ fn follow(
     }
     camera.translation = player.translation + EYES;
     if buttons.pressed(MouseButton::Right) {
-        let (yaw, pitch, _) = camera.rotation.to_euler(EulerRot::YXZ);
+        let (yaw, pitch) = angles_of(camera.rotation);
         let pitch = (pitch - motion.delta.y * 0.003).clamp(-1.5, 1.5);
-        camera.rotation = Quat::from_euler(EulerRot::YXZ, yaw - motion.delta.x * 0.003, pitch, 0.0);
+        camera.rotation = look_angles(yaw + motion.delta.x * 0.003, pitch);
     }
 }
 
@@ -114,7 +115,7 @@ fn run_bench(
     bench.elapsed += time.delta_secs();
     let angle = (bench.elapsed - WARMUP).max(0.0) / MEASURE * std::f32::consts::TAU;
     let (sin, cos) = angle.sin_cos();
-    **camera = Transform::from_xyz(cos * 120.0, 45.0, sin * 120.0).looking_at(Vec3::new(0.0, 5.0, 0.0), Vec3::Y);
+    **camera = Transform::from_xyz(-sin * 120.0, cos * 120.0, 45.0).looking_at(UP * 5.0, UP);
     if bench.elapsed > WARMUP {
         bench.frames.push(time.delta_secs() * 1000.0);
     }

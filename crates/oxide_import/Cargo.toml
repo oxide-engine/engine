@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+oxide_axes.workspace = true
 oxide_project = { workspace = true, features = ["index"] }
 oxide_build.workspace = true
 oxide_protocol.workspace = true
@@ -19,3 +20,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 rayon = "1"
 blake3 = "1"
 oxide_render.workspace = true
+
+[dev-dependencies]
+# The loader the game uses: the converted files have to pass its checks.
+gltf = { version = "1.4", default-features = false, features = ["extensions", "names"] }

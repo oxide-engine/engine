@@ -520,7 +520,7 @@ pub struct CloudsSettings {
     #[reflect(default = "sky_blue")]
     pub ambient_color: Color,
     pub ambient_intensity: f32,
-    /// Direzione del vento sul piano (X, Z) e velocità in m/s.
+    /// Where the wind blows on the ground (X forward, Y right) and its speed in m/s.
     pub wind_direction: Vec2,
     pub wind_speed: f32,
     /// Grandezza delle forme grandi, in metri (quanto è largo un motivo del rumore).
@@ -981,10 +981,9 @@ fn apply_to_scene(
                     }
                 }
                 None => {
-                    // Il centro del pianeta sotto l'origine, alla quota del suolo
-                    // (y = 0). Bevy lo farebbe da solo col `GlobalTransform` di
-                    // default, ma la propagazione del `Transform` lo annullerebbe.
-                    let center = Transform::from_xyz(0.0, -wanted.inner_radius, 0.0);
+                    // The centre of the planet is under the origin, so that the
+                    // ground is at z = 0 (Bevy's default puts it along -Y).
+                    let center = Transform::from_translation(crate::axes::DOWN * wanted.inner_radius);
                     commands.spawn((Name::new("Atmosphere"), RenderInternal, wanted, center));
                 }
             }

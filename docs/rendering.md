@@ -54,7 +54,7 @@ Notes:
 ### Physical sky
 
 With `sky.mode = Atmosphere`:
-- the renderer creates an internal "Atmosphere" entity (the planet, center at −6360 km on Y, ground at y = 0), hidden from the editor and not saved;
+- the renderer creates an internal "Atmosphere" entity (the planet, center at −6360 km on Z, ground at z = 0), hidden from the editor and not saved;
 - the sun is the most intense `DirectionalLight` in the scene: it receives the disk (`SunDisk`) and, with volumetric fog, the `VolumetricLight`; if the light changes, the disk moves to the new one;
 - `environment_lighting` generates ambient light and reflections from the atmosphere.
 
@@ -70,7 +70,7 @@ Volumetric fog lives inside entities with `FogVolume` (a Bevy component, saved i
 
 `height_fog` is Unreal's Exponential Height Fog with Volumetric Fog on: a fog everywhere, dense low and ever thinner going up, lit by the sun with its shadows. Between trees or columns the sun draws light rays. No boxes are needed.
 
-- **Shape**: the density at height y is `density · exp(−falloff · (y − base_height))`. Below `base_height` it grows, by at most 8 times. With `falloff` 0.2 the density halves every 3.5 m; with 0.02 every 35 m.
+- **Shape**: the density at height z is `density · exp(−falloff · (z − base_height))`. Below `base_height` it grows, by at most 8 times. With `falloff` 0.2 the density halves every 3.5 m; with 0.02 every 35 m.
 - **Light**: the sun (the first `DirectionalLight`) with the cascades of its shadows, the Henyey-Greenstein phase (`anisotropy`: 0 uniform, toward 1 a halo around the sun) and the attenuation of the fog between the point and the sun. Point and spot lights enter too, with their shadows and the same phase: they are read from Bevy's clusters, so every point sees only the nearby lights. `local_lights_intensity` multiplies them (0 removes them from the fog). The sky is a uniform light of `ambient_intensity` lux, of color `ambient_color`. `color` is how much the fog scatters.
 - **How it is drawn**: a full-screen pass after the lighting and before post-processing (`crates/oxide_render/src/height_fog.rs`). Each pixel follows its ray to the surface, or on the sky until it leaves the fog (beyond the height at which the density is below e⁻¹⁶ of the base one; a horizontal or downward ray never leaves it, and at the horizon the fog covers everything). There is no distance beyond which the fog ends: like Unreal's Exponential Height Fog, distant terrain and the horizon fade without an edge, even seen from above. The ray has two parts:
   - the march, `steps` segments up to where the sun's shadow cascades end (`maximum_distance` of the `CascadeShadowConfig`, between 128 m and 2 km; 256 m without a sun with shadows): three quarters in the first 64 m, denser near the camera, the rest to the end. Here live the spot cones, the rays between the shadows and the point lights. The starting point has per-pixel noise that changes every frame: with TAA it disappears, with SMAA a fine grain remains;
@@ -100,7 +100,7 @@ Volumetric fog lives inside entities with `FogVolume` (a Bevy component, saved i
 
 The **Sky** entity (menu *Add → Sky*, `entity.create kind=sky`) is Ultra Dynamic Sky's actor: time of day and weather in one place (`crates/oxide_render/src/sky.rs`). One per level; if there are more, the first applies. If the scene has no `DirectionalLight`, *Add → Sky* also creates the "Sun".
 
-- **Sun**: from the time (`time_of_day`, 0–24), the day of the year (`day_of_year`) and the latitude (`latitude`, the Canary Islands by default) the position of the sun is computed, with declination and hour angle. The most intense `DirectionalLight` turns there: `sun_illuminance` lux by day, fading to zero below the horizon. `north` rotates the sun's path around the level (0 = north toward −Z, the sun rises at +X).
+- **Sun**: from the time (`time_of_day`, 0–24), the day of the year (`day_of_year`) and the latitude (`latitude`, the Canary Islands by default) the position of the sun is computed, with declination and hour angle. The most intense `DirectionalLight` turns there: `sun_illuminance` lux by day, fading to zero below the horizon. `north` rotates the sun's path around the level (0 = north toward +X, the sun rises at +Y).
 - **Time passing**: with `day_length_minutes` > 0 the time advances with game time (a whole day in that many real minutes). Outside Play the game is paused and the time stays still.
 - **Weather**: `weather` picks a preset (Clear, Partly Cloudy, Cloudy, Overcast, Foggy) that decides the cloud coverage and the extra height fog. When the preset changes, it moves from one to the other in `weather_transition` seconds (immediately if the game is paused).
 - **Layer above the Render Settings**: the sky does not write into the scene's `RenderSettings`. It computes a layer (`SkyLayer`) that is applied to the resolved settings of each camera, of the probes and of Patina: physical sky on, clouds on with the weather's coverage, height fog density increased. Shape and colors of the clouds, exposure and post-processing stay those of the Render Settings. Removing the Sky returns the scene to how it was.
@@ -109,7 +109,7 @@ The **Sky** entity (menu *Add → Sky*, `entity.create kind=sky`) is Ultra Dynam
 
 A component on a dedicated entity (`crates/oxide_render/src/decals.rs`):
 - `kind`:
-  - `Forward` (default): a quad in the entity's XZ plane (1×1 m, scaled by the `Transform`) that projects along Y. It is drawn after the lighting over the scene depth, so it applies also to Facet pixels and with Patina. `depth_fade` is the distance from the plane beyond which the surface no longer takes it; the default is 0.5 m, against Bevy's 8, which leaves the quad visible even in empty space.
+  - `Forward` (default): a quad in the entity's XY plane (1×1 m, scaled by the `Transform`) that projects along local −Z; the top of the picture is local +X, its right +Y. It is drawn after the lighting over the scene depth, so it applies also to Facet pixels and with Patina. `depth_fade` is the distance from the plane beyond which the surface no longer takes it; the default is 0.5 m, against Bevy's 8, which leaves the quad visible even in empty space.
   - `Clustered`: a 1×1×1 cube that projects along −Z, applied in the material of Bevy's meshes (forward and deferred). **It does not reach Facet pixels**, which writes the G-buffer itself.
 - `image`: path of a Content texture (`decals/crepa.png` loads `decals/crepa.ktx2`, the imported one); empty = color only. The texture must be imported, so used by a material or not skipped by the import.
 - `color` multiplies the image; alpha controls the opacity.
@@ -120,7 +120,7 @@ A volume (1×1×1 cube scaled by the `Transform`): the surfaces inside take refl
 
 **Bake** (`oxide.render.bake_probe {entity}`):
 1. Six 90° HDR cameras at the probe's position, without tonemapping or rendering settings, render the scene for 30 frames, the time for Facet to load pages and for Patina to update the light.
-2. The images are read back from the GPU and reprojected into an RGBA16F cubemap. Each texel takes the direction from the face table and brings it into the world as Bevy samples it (Z negated, then the probe's rotation).
+2. The images are read back from the GPU and reprojected into an RGBA16F cubemap. Each texel takes the direction from the face table and brings it into the world as the engine samples it (`axes::cube_direction`, then the probe's rotation).
 3. The cubemap is saved as uncompressed KTX2 in `Content/probes/<name>.ktx2` and the probe uses it immediately from memory.
 4. After the import (the Content `.ktx2` files are copied as they are) the probe loads it from the file.
 

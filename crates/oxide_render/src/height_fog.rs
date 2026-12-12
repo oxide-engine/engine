@@ -1,7 +1,7 @@
 //! Volumetric height fog, like Unreal's Exponential Height Fog with Volumetric
 //! Fog on.
 //!
-//! The density falls with height: `density * exp(-falloff * (y - base_height))`
+//! The density falls with height: `density * exp(-falloff * (z - base_height))`
 //! (below the base it grows, up to [`MAX_GROWTH`] times). A fullscreen pass,
 //! after lighting and before post-processing, follows each pixel's ray all the
 //! way to the surface, or out of the fog on the sky, so distant terrain and

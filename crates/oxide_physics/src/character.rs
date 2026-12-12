@@ -7,7 +7,7 @@
 //! character controller di Rapier; gravità e salto li gestisce questo modulo.
 //!
 //! ```ignore
-//! commands.spawn((CharacterController::default(), Transform::from_xyz(0.0, 1.0, 0.0)));
+//! commands.spawn((CharacterController::default(), Transform::from_xyz(0.0, 0.0, 1.0)));
 //! ```
 
 use crate::components::{Collider, RigidBody};
@@ -16,6 +16,7 @@ use bevy::shape::Aabb3d;
 use bevy_rapier3d::parry::bounding_volume::BoundingVolume;
 use bevy_rapier3d::parry::query::{ContactManifold, DefaultQueryDispatcher, PersistentQueryDispatcher};
 use bevy_rapier3d::prelude as rp;
+use oxide_axes::{UP, ground, over_ground};
 
 /// Parametri del controller. Richiede un corpo cinematico e un collider
 /// (una capsula, se non ce n'è già uno).
@@ -33,7 +34,7 @@ pub struct CharacterController {
     pub max_slope_degrees: f32,
     /// Altezza massima di un gradino che si sale senza saltare (0 = nessuno).
     pub step_height: f32,
-    /// Accelerazione di gravità verso il basso (m/s²).
+    /// Acceleration of gravity, downwards along Z (m/s²).
     pub gravity: f32,
     /// Distanza entro cui il personaggio resta incollato al suolo quando
     /// scende pendenze e gradini (0 = mai).
@@ -53,10 +54,10 @@ impl Default for CharacterController {
 #[derive(Component, Reflect, Clone, Copy, Debug, Default, PartialEq)]
 #[reflect(Component, Default)]
 pub struct CharacterInput {
-    /// Velocità orizzontale voluta nello spazio del mondo (m/s); la Y è ignorata.
+    /// Wanted velocity on the ground (X and Y of the world, m/s); Z is ignored.
     pub velocity: Vec3,
-    /// Se maggiore di zero e il personaggio è a terra, salta con questa
-    /// velocità verticale. Consumato dal passo successivo.
+    /// If greater than zero and the character is on the ground, it jumps with
+    /// this speed along Z. The next step consumes it.
     pub jump_speed: f32,
 }
 
@@ -65,7 +66,7 @@ pub struct CharacterInput {
 #[reflect(Component, Default)]
 pub struct CharacterState {
     pub grounded: bool,
-    /// Normale del suolo sotto i piedi (Y se in aria o se non nota).
+    /// Normal of the ground under the feet (Z in the air or when unknown).
     pub ground_normal: Vec3,
     /// Velocità effettiva dell'ultimo passo.
     pub velocity: Vec3,
@@ -73,7 +74,7 @@ pub struct CharacterState {
 
 impl Default for CharacterState {
     fn default() -> Self {
-        Self { grounded: false, ground_normal: Vec3::Y, velocity: Vec3::ZERO }
+        Self { grounded: false, ground_normal: UP, velocity: Vec3::ZERO }
     }
 }
 
@@ -99,7 +100,7 @@ fn configure_controllers(
     for (entity, controller, existing) in &controllers {
         let slope = controller.max_slope_degrees.clamp(0.0, 89.0).to_radians();
         let mut engine = existing.cloned().unwrap_or_default();
-        engine.up = Vec3::Y;
+        engine.up = UP;
         engine.offset = rp::CharacterLength::Absolute(0.01);
         engine.slide = true;
         engine.max_slope_climb_angle = slope;
@@ -179,7 +180,7 @@ fn request_movement(
         return;
     }
     for (controller, mut input, mut state, mut engine) in &mut characters {
-        let mut vertical = state.velocity.y;
+        let mut vertical = state.velocity.z;
         if state.grounded && input.jump_speed > 0.0 {
             vertical = input.jump_speed;
             state.grounded = false;
@@ -200,9 +201,8 @@ fn request_movement(
         if !state.grounded {
             vertical -= controller.gravity * dt;
         }
-        state.velocity.y = vertical;
-        let horizontal = Vec3::new(input.velocity.x, 0.0, input.velocity.z);
-        engine.translation = Some((horizontal + Vec3::Y * vertical) * dt);
+        state.velocity.z = vertical;
+        engine.translation = Some(over_ground(ground(input.velocity), vertical) * dt);
     }
 }
 
@@ -242,7 +242,7 @@ fn walkable_ground(
         for manifold in &manifolds {
             let normal = -(pose.rotation * manifold.local_n1);
             let touching = manifold.points.iter().any(|p| p.dist <= GROUND_PREDICTION);
-            if touching && normal.y >= walkable && best.is_none_or(|b| normal.y > b.y) {
+            if touching && normal.z >= walkable && best.is_none_or(|b| normal.z > b.z) {
                 best = Some(normal);
             }
         }
@@ -281,21 +281,21 @@ fn read_results(
         let moved = output.effective_translation / dt;
         // A character on its way up (a jump) is not on the ground, even if
         // the floor is still within reach.
-        let rising = state.velocity.y > 0.0;
-        let ground = handle
+        let rising = state.velocity.z > 0.0;
+        let floor = handle
             .and_then(|h| context.colliders.colliders.get(h.0))
             .filter(|_| !rising)
             .and_then(|collider| walkable_ground(&context, entity, collider, engine, walkable));
-        state.grounded = ground.is_some();
-        state.ground_normal = ground.unwrap_or(Vec3::Y);
-        // Pavimenti e soffitti fermano la velocità verticale.
+        state.grounded = floor.is_some();
+        state.ground_normal = floor.unwrap_or(UP);
+        // Floors and ceilings stop the vertical speed.
         let vertical = if state.grounded {
             0.0
-        } else if output.effective_translation.y.abs() < output.desired_translation.y.abs() - 1e-4 {
-            moved.y
+        } else if output.effective_translation.z.abs() < output.desired_translation.z.abs() - 1e-4 {
+            moved.z
         } else {
-            state.velocity.y
+            state.velocity.z
         };
-        state.velocity = Vec3::new(moved.x, vertical, moved.z);
+        state.velocity = over_ground(ground(moved), vertical);
     }
 }

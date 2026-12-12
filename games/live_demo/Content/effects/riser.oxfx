@@ -4,10 +4,10 @@
     capacity: 8192,
     modules: [
         SpawnRate(rate: 0.0),
-        Shape(shape: Box, size: (12.0, 0.2, 5.0)),
+        Shape(shape: Box, size: (5.0, 12.0, 0.2)),
         Lifetime(seconds: (2.0, 4.0)),
         Velocity(speed: (1.5, 3.5), spread: 8.0),
-        Gravity(acceleration: (0.0, 0.6, 0.0)),
+        Gravity(acceleration: (0.0, 0.0, 0.6)),
         Turbulence(strength: 0.8),
         ColorOverLife(
             start: LinearRgba(red: 1.0, green: 0.9, blue: 0.7, alpha: 1.0),

@@ -989,14 +989,14 @@ impl<'a> HostBridge for BevyHostBridge<'a> {
             "cos" => Value::Float(args.first().map(|v| v.as_f32().cos()).unwrap_or(0.0)),
             "sqrt" => Value::Float(args.first().map(|v| v.as_f32().sqrt()).unwrap_or(0.0)),
             "abs" => Value::Float(args.first().map(|v| v.as_f32().abs()).unwrap_or(0.0)),
-            "Transform.rotate_y" => {
+            "Transform.rotate_z" => {
                 let ang = args.first().map(|v| v.as_f32()).unwrap_or(0.0);
                 let q = Quat::from_xyzw(
                     self.self_rot[0],
                     self.self_rot[1],
                     self.self_rot[2],
                     self.self_rot[3],
-                ) * Quat::from_rotation_y(ang);
+                ) * Quat::from_rotation_z(ang);
                 self.self_rot = q.to_array();
                 self.self_dirty_transform = true;
                 Value::Void

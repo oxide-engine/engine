@@ -741,7 +741,7 @@ impl LandscapePanel {
     }
 
     fn manage(&mut self, def: &TerrainDef, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let [width, depth] = def.extent();
+        let [x, y] = def.extent();
         let spacing = def.spacing;
         let chunk = CHUNK_QUADS as f32 * spacing;
         let count = move |meters: f32| ((meters / chunk).round() as u32).clamp(1, MAX_CHUNKS);
@@ -752,8 +752,8 @@ impl LandscapePanel {
             no_bar: true,
             ..Default::default()
         };
-        let x = self.number("t-width", width, options, move |def, v| def.chunks[0] = count(v), window, cx);
-        let z = self.number("t-depth", depth, options, move |def, v| def.chunks[1] = count(v), window, cx);
+        let x = self.number("t-width", x, options, move |def, v| def.chunks[0] = count(v), window, cx);
+        let y = self.number("t-depth", y, options, move |def, v| def.chunks[1] = count(v), window, cx);
         let options = NumberOptions::range(0.1, 20.).slider(0.1, 20., 2.);
         let detail = self.number("t-spacing", spacing, options, |def, v| def.spacing = v, window, cx);
         let low = self.number("t-low", def.min_height, NumberOptions::default(), |def, v| def.min_height = v, window, cx);
@@ -762,7 +762,7 @@ impl LandscapePanel {
             .flex()
             .flex_col()
             .child(title(tr("Terrain")))
-            .child(row("t-size", "Size", "Width and depth, in meters", pair(x, z)))
+            .child(row("t-size", "Size", "Length along X (forward) and Y (right), in meters", pair(x, y)))
             .child(row("t-detail", "Point Distance", "Meters between two points of the ground: more makes the whole terrain wider and less detailed", detail))
             .child(row("t-heights", "Height Range", "Lowest and highest point the ground can reach, in meters: changing them stretches the hills", pair(low, high)))
             .child(div().flex().p_2().child(heightmap_button("t-import", tr("Import Heightmap…"), cx)))

@@ -40,7 +40,7 @@ fn add_health_bars(mut commands: Commands, guards: Query<Entity, Added<Health>>)
     for guard in &guards {
         commands.entity(guard).with_child((
             UiRoot::new(ENEMY_BAR).with_layer(layers::WORLD),
-            UiWorldAnchor { offset: Vec3::Y * 0.9, max_distance: 30.0, reference_distance: 14.0, ..default() },
+            UiWorldAnchor { offset: Vec3::Z * 0.9, max_distance: 30.0, reference_distance: 14.0, ..default() },
         ));
     }
 }

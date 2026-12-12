@@ -10,7 +10,8 @@
 //! Options: `--screenshot <png>` saves a frame and quits; `--measure <WxH>`
 //! orbits for a few seconds at that size and prints the average GPU time of
 //! `splat_project`, `splat_sort` and `splat_draw`; `--distance <radii>` (2.2)
-//! moves the camera nearer or farther; `--axes y_up|y_down`,
+//! moves the camera nearer or farther; `--angle <degrees>` (29) turns it around
+//! the cloud, 0 = in front of it (+X), positive towards the right of who looks at it; `--axes y_up|y_down`,
 //! `--sh <0..3>`; `--explode <m>`, `--noise <m>`, `--twist <rad/m>`,
 //! `--dissolve <0..1>`, `--lighting <0..1>`, `--size <x>` set the component.
 
@@ -22,6 +23,7 @@ use bevy::prelude::*;
 use bevy::render::diagnostic::RenderDiagnosticsPlugin;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use bevy::window::WindowResolution;
+use oxide_render::axes::*;
 use oxide_render::facet::core::{dag, encode, hierarchy, testmesh};
 use oxide_render::facet::{FacetAsset, FacetMesh3d};
 use oxide_render::splat::core::{ConvertOptions, SourceAxes, convert, default_axes};
@@ -37,6 +39,8 @@ struct Options {
     measure: Option<(u32, u32)>,
     /// Camera distance, in radii of the bulk.
     distance: f32,
+    /// Where the camera stands around the cloud, in radians.
+    angle: f32,
     splat: GaussianSplat,
 }
 
@@ -98,7 +102,7 @@ fn main() {
         (w.parse().unwrap(), h.parse().unwrap())
     });
     let (width, height) = measure.unwrap_or((1280, 720));
-    let options = Options { screenshot: value("--screenshot"), measure, distance: number("--distance").unwrap_or(2.2), splat };
+    let options = Options { screenshot: value("--screenshot"), measure, distance: number("--distance").unwrap_or(2.2), angle: number("--angle").map_or(0.5, f32::to_radians), splat };
 
     App::new()
         .add_plugins((
@@ -144,9 +148,9 @@ fn setup(
     ));
     commands.spawn((
         DirectionalLight { illuminance: 3000.0, ..default() },
-        Transform::from_xyz(-3.0, 6.0, 2.0).looking_at(Vec3::ZERO, Vec3::Y),
+        Transform::from_xyz(2.0, 3.0, 6.0).looking_at(Vec3::ZERO, UP),
     ));
-    let mut camera = commands.spawn((DemoCamera, Camera3d::default(), Msaa::Off, Transform::from_xyz(0.0, 1.0, 5.0).looking_at(Vec3::ZERO, Vec3::Y)));
+    let mut camera = commands.spawn((DemoCamera, Camera3d::default(), Msaa::Off, Transform::from_xyz(5.0, 0.0, 1.0).looking_at(Vec3::ZERO, UP)));
     // Lit splats read Patina's radiance cache.
     if options.splat.lighting > 0.0 {
         camera.insert(oxide_render::patina::Patina::default());
@@ -182,11 +186,12 @@ fn frame_cloud(
     let frames = run.framed.as_mut().unwrap();
     *frames += 1;
     // The measure turns around the cloud; the screenshot is still.
-    let angle = if options.measure.is_some() { time.elapsed_secs() * 0.6 } else { 0.5 };
+    let angle = if options.measure.is_some() { time.elapsed_secs() * 0.6 } else { options.angle };
     let distance = run.radius * options.distance;
     if let Ok(mut camera) = camera.single_mut() {
-        let eye = run.center + Vec3::new(angle.sin() * distance, run.radius * 0.5, angle.cos() * distance);
-        *camera = Transform::from_translation(eye).looking_at(run.center, Vec3::Y);
+        // In front of the cloud (+X), a little to the right of who looks at it.
+        let eye = run.center + Vec3::new(angle.cos() * distance, -angle.sin() * distance, run.radius * 0.5);
+        *camera = Transform::from_translation(eye).looking_at(run.center, UP);
     }
 }
 

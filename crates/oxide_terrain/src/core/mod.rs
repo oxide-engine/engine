@@ -1,10 +1,11 @@
 //! Il terreno senza Bevy: dati, formato su disco, LOD, raycast, pennelli,
 //! import delle heightmap. Tutto si prova senza finestra né GPU.
 //!
-//! Convenzioni: la griglia è centrata sull'entità, la colonna `x` cresce lungo
-//! +X e la riga `y` lungo +Z. Ogni quadrato è diviso dalla diagonale che va da
-//! `(x, z+1)` a `(x+1, z)`: è quella dell'heightfield di Rapier, così ciò che
-//! si vede, ciò che si tocca e ciò che si clicca coincidono.
+//! Conventions: the grid is centred on the entity, column `x` grows along +X
+//! (forward) and row `y` along +Y (right), as Unreal reads a heightmap; heights
+//! go along Z. Every square is split by the diagonal from `(x, y+1)` to
+//! `(x+1, y)`: it is the one of Rapier's heightfield, so what is drawn, what is
+//! touched and what is clicked are the same surface.
 
 pub mod brush;
 pub mod data;

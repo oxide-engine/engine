@@ -13,6 +13,7 @@
 
 use bevy::core_pipeline::prepass::{DeferredPrepass, DepthPrepass};
 use bevy::prelude::*;
+use oxide_runtime::axes::UP;
 use oxide_runtime::instances::AssetInstance;
 use oxide_runtime::{BaseColor, OxidePlugins, Shape};
 
@@ -37,13 +38,13 @@ fn setup(mut commands: Commands) {
     for (i, path) in MEGASCANS.iter().enumerate() {
         let name = path.split('/').nth(1).unwrap_or(path);
         let row = commands
-            .spawn((Name::new(name.to_owned()), Transform::from_xyz(i as f32 * 4.0 - 10.0, 0.0, 0.0), Visibility::default()))
+            .spawn((Name::new(name.to_owned()), Transform::from_xyz(0.0, -(i as f32 * 4.0 - 10.0), 0.0), Visibility::default()))
             .id();
         for k in 0..COPIES {
             commands.spawn((
                 Name::new(format!("{name} #{k}")),
                 AssetInstance { path: (*path).to_owned() },
-                Transform::from_xyz(0.0, 0.0, -(k as f32) * 6.0),
+                Transform::from_xyz(-(k as f32) * 6.0, 0.0, 0.0),
                 ChildOf(row),
             ));
         }
@@ -57,7 +58,7 @@ fn setup(mut commands: Commands) {
     commands.spawn((
         Name::new("Sun"),
         DirectionalLight { illuminance: 30_000.0, shadow_maps_enabled: true, ..default() },
-        Transform::from_xyz(4.0, 10.0, 6.0).looking_at(Vec3::ZERO, Vec3::Y),
+        Transform::from_xyz(6.0, -4.0, 10.0).looking_at(Vec3::ZERO, UP),
     ));
     // Deferred: Facet scrive nel G-buffer e la luce la fa Bevy (come Patina).
     commands.spawn((
@@ -67,6 +68,6 @@ fn setup(mut commands: Commands) {
         bevy::camera::Hdr,
         DepthPrepass,
         DeferredPrepass,
-        Transform::from_xyz(0.0, 3.5, 8.0).looking_at(Vec3::new(0.0, 0.5, -8.0), Vec3::Y),
+        Transform::from_xyz(8.0, 0.0, 3.5).looking_at(Vec3::new(-8.0, 0.0, 0.5), UP),
     ));
 }

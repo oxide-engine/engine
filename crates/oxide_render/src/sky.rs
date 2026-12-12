@@ -1,11 +1,12 @@
 //! Il cielo come entità del livello ([`Sky`]), come l'attore di Ultra Dynamic
 //! Sky in Unreal: ora del giorno e meteo in un posto solo.
 //!
-//! - **Sole**: dall'ora, dal giorno dell'anno e dalla latitudine si calcola
-//!   dove sta il sole (declinazione e angolo orario, come un'effemeride
-//!   semplice); il sole della scena (la `DirectionalLight` più intensa) si
-//!   gira lì, con `sun_illuminance` di giorno e spento sotto l'orizzonte.
-//!   `north` ruota il percorso del sole attorno al livello.
+//! - **Sun**: the hour, the day of the year and the latitude give where the sun
+//!   is (declination and hour angle, a simple ephemeris); the sun of the scene
+//!   (the brightest `DirectionalLight`) turns there, with `sun_illuminance` by
+//!   day and off below the horizon. North is +X (forward), east +Y (right):
+//!   `north` turns the path of the sun around the level, positive from +X
+//!   towards +Y.
 //! - **Tempo**: con `day_length_minutes` > 0 l'ora avanza col tempo del gioco
 //!   (fermo quando il gioco è in pausa, quindi anche nell'editor fuori da Play).
 //! - **Meteo**: un preset ([`Weather`]) decide copertura delle nuvole e nebbia
@@ -25,6 +26,7 @@ use std::borrow::Cow;
 use bevy::light::DirectionalLight;
 use bevy::prelude::*;
 
+use crate::axes::{FORWARD, RIGHT, UP, look};
 use crate::settings::{ExposureMode, RenderInternal, RenderSettings, SkyMode};
 
 /// Il cielo del livello: ora del giorno, posizione del sole e meteo. Uno per
@@ -41,7 +43,8 @@ pub struct Sky {
     pub latitude: f32,
     /// Giorno dell'anno, da 1 a 365: d'estate il sole sale di più.
     pub day_of_year: f32,
-    /// Dove sta il nord, in gradi attorno all'asse verticale (0 = verso −Z).
+    /// Where north is, in degrees around the vertical axis: 0 = +X (forward),
+    /// 90 = +Y (right).
     pub north: f32,
     /// Luce del sole alto nel cielo, in lux.
     pub sun_illuminance: f32,
@@ -184,8 +187,8 @@ pub fn layered<'a>(base: Option<&'a RenderSettings>, layer: &SkyLayer) -> Option
     Some(Cow::Owned(s))
 }
 
-/// Verso il sole, nel mondo: `+Y` in alto, il nord verso `−Z` ruotato di
-/// `north` gradi, l'est a destra del nord.
+/// Towards the sun, in the world: +Z up, north along +X turned by `north`
+/// degrees, east on its right (+Y).
 pub fn sun_direction(sky: &Sky) -> Vec3 {
     let latitude = sky.latitude.clamp(-90.0, 90.0).to_radians();
     // Declinazione del sole: −23,44° al solstizio d'inverno (21 dicembre).
@@ -194,18 +197,18 @@ pub fn sun_direction(sky: &Sky) -> Vec3 {
     let hour_angle = ((sky.time_of_day.rem_euclid(24.0) - 12.0) * 15.0).to_radians();
     let sin_elevation = latitude.sin() * declination.sin() + latitude.cos() * declination.cos() * hour_angle.cos();
     let elevation = sin_elevation.clamp(-1.0, 1.0).asin();
-    // Azimut dal nord verso est.
+    // The azimuth, from north towards east.
     let azimuth = (-hour_angle.sin()).atan2(declination.tan() * latitude.cos() - latitude.sin() * hour_angle.cos());
-    let rotation = Quat::from_rotation_y(-sky.north.to_radians());
-    let north = rotation * Vec3::NEG_Z;
-    let east = rotation * Vec3::X;
-    (north * elevation.cos() * azimuth.cos() + east * elevation.cos() * azimuth.sin() + Vec3::Y * elevation.sin()).normalize()
+    let rotation = Quat::from_rotation_z(sky.north.to_radians());
+    let north = rotation * FORWARD;
+    let east = rotation * RIGHT;
+    (north * elevation.cos() * azimuth.cos() + east * elevation.cos() * azimuth.sin() + UP * elevation.sin()).normalize()
 }
 
 /// Quanto del sole resta acceso: pieno sopra l'orizzonte, spento poco sotto
 /// (l'atmosfera già lo arrossa e lo scurisce al tramonto).
 pub fn sun_visibility(direction: Vec3) -> f32 {
-    let t = ((direction.y + 0.02) / 0.06).clamp(0.0, 1.0);
+    let t = ((direction.z + 0.02) / 0.06).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 
@@ -214,7 +217,7 @@ pub fn sun_visibility(direction: Vec3) -> f32 {
 /// fonda; un sole più debole o le nuvole aprono un po'.
 pub fn daylight_ev100(direction: Vec3, sun_illuminance: f32, cloud_coverage: f32) -> f32 {
     const CURVE: [(f32, f32); 5] = [(-12.0, 5.0), (-6.0, 8.0), (0.0, 11.0), (15.0, 14.0), (35.0, 14.5)];
-    let elevation = direction.y.clamp(-1.0, 1.0).asin().to_degrees();
+    let elevation = direction.z.clamp(-1.0, 1.0).asin().to_degrees();
     let mut ev = CURVE[0].1;
     for pair in CURVE.windows(2) {
         let ((a, ev_a), (b, ev_b)) = (pair[0], pair[1]);
@@ -298,9 +301,8 @@ pub(crate) fn update_sky(
     }
     let Some(entity) = *sun else { return };
     let Ok((_, mut light, mut transform)) = lights.get_mut(entity) else { return };
-    // La luce guarda dal sole verso il basso.
-    let up = if direction.y.abs() > 0.999 { Vec3::Z } else { Vec3::Y };
-    let rotation = Transform::IDENTITY.looking_to(-direction, up).rotation;
+    // The light looks away from the sun, downwards.
+    let rotation = look(-direction);
     if transform.rotation.angle_between(rotation) > 1e-5 {
         transform.rotation = rotation;
     }
@@ -313,36 +315,37 @@ pub(crate) fn update_sky(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::axes::DOWN;
 
     #[test]
-    fn a_mezzogiorno_d_estate_alle_canarie_il_sole_e_alto_a_sud() {
+    fn at_noon_in_summer_in_the_canaries_the_sun_is_high_in_the_south() {
         let sky = Sky { time_of_day: 12.0, day_of_year: 172.0, latitude: 28.0, ..default() };
         let d = sun_direction(&sky);
-        // 90° − 28° + 23,44° ≈ 85° di altezza, verso sud (+Z).
-        assert!((d.y.asin().to_degrees() - 85.4).abs() < 0.5, "{d}");
-        assert!(d.z >= -1e-3, "{d}");
+        // 90° − 28° + 23.44° ≈ 85° high, towards the south (−X).
+        assert!((d.z.asin().to_degrees() - 85.4).abs() < 0.5, "{d}");
+        assert!(d.x <= 1e-3, "{d}");
     }
 
     #[test]
-    fn il_sole_sorge_a_est_e_tramonta_a_ovest() {
+    fn the_sun_rises_in_the_east_and_sets_in_the_west() {
         let morning = sun_direction(&Sky { time_of_day: 7.0, ..default() });
         let evening = sun_direction(&Sky { time_of_day: 17.0, ..default() });
-        assert!(morning.x > 0.5 && evening.x < -0.5, "{morning} {evening}");
+        assert!(morning.y > 0.5 && evening.y < -0.5, "{morning} {evening}");
         let night = sun_direction(&Sky { time_of_day: 0.0, ..default() });
-        assert!(night.y < 0.0);
+        assert!(night.z < 0.0);
         assert_eq!(sun_visibility(night), 0.0);
-        assert_eq!(sun_visibility(Vec3::Y), 1.0);
+        assert_eq!(sun_visibility(UP), 1.0);
     }
 
     #[test]
-    fn il_nord_ruota_il_percorso() {
+    fn north_turns_the_path_of_the_sun() {
         let sky = Sky { time_of_day: 7.0, ..default() };
         let turned = Sky { north: 90.0, ..sky.clone() };
         let a = sun_direction(&sky);
         let b = sun_direction(&turned);
-        assert!((a.y - b.y).abs() < 1e-5);
-        assert!((Vec2::new(a.x, a.z).length() - Vec2::new(b.x, b.z).length()).abs() < 1e-4);
-        assert!(a.distance(b) > 0.1);
+        assert!((a.z - b.z).abs() < 1e-5);
+        // North on the right: what rose on the right now rises behind.
+        assert!(b.distance(Vec3::new(-a.y, a.x, a.z)) < 1e-4, "{a} {b}");
     }
 
     #[test]
@@ -370,12 +373,12 @@ mod tests {
 
     #[test]
     fn l_esposizione_segue_il_sole() {
-        let noon = daylight_ev100(Vec3::Y, 100_000.0, 0.0);
+        let noon = daylight_ev100(UP, 100_000.0, 0.0);
         let sunset = daylight_ev100(Vec3::new(1.0, 0.0, 0.0), 100_000.0, 0.0);
-        let night = daylight_ev100(-Vec3::Y, 100_000.0, 0.0);
+        let night = daylight_ev100(DOWN, 100_000.0, 0.0);
         assert!((noon - 14.5).abs() < 1e-4 && (sunset - 11.0).abs() < 1e-4 && (night - 5.0).abs() < 1e-4);
-        assert!(daylight_ev100(Vec3::Y, 50_000.0, 0.0) < noon);
-        assert!(daylight_ev100(Vec3::Y, 100_000.0, 1.0) < noon);
+        assert!(daylight_ev100(UP, 50_000.0, 0.0) < noon);
+        assert!(daylight_ev100(UP, 100_000.0, 1.0) < noon);
     }
 
     #[test]

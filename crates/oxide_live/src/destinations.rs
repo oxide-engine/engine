@@ -603,8 +603,9 @@ pub fn write_value(field: &mut dyn PartialReflect, value: Sig) -> Result<(), Str
         let [r, g, b, a] = rgba(value);
         *v = LinearRgba::new(r, g, b, a);
     } else if let Some(v) = field.try_downcast_mut::<Quat>() {
-        // A vector is Euler angles in radians (Y, X, Z); a number turns around Y.
-        *v = if value.n >= 3 { Quat::from_euler(EulerRot::YXZ, value.v[1], value.v[0], value.v[2]) } else { Quat::from_rotation_y(x) };
+        // A vector is roll, pitch and yaw in radians (around X, Y and Z); a
+        // number is the yaw.
+        *v = if value.n >= 3 { Quat::from_euler(oxide_render::axes::EULER, value.v[2], value.v[1], value.v[0]) } else { Quat::from_rotation_z(x) };
     } else {
         return Err(format!("cannot write a number into `{}`", field.reflect_type_path()));
     }

@@ -187,12 +187,12 @@ pub fn layers(layer: usize) -> RenderLayers {
 /// `layers` (one studio, or several sharing them: Bevy lights at most ten
 /// directional lights).
 pub fn spawn_lights(commands: &mut Commands, parent: Entity, layers: RenderLayers, shadows: bool) -> [Entity; 2] {
-    [("Key", 6000.0, Vec3::new(-0.6, -0.8, -0.5), shadows), ("Fill", 1500.0, Vec3::new(0.8, -0.2, 0.3), false)].map(|(name, illuminance, direction, shadows)| {
+    [("Key", 6000.0, Vec3::new(-0.5, 0.6, -0.8), shadows), ("Fill", 1500.0, Vec3::new(0.3, -0.8, -0.2), false)].map(|(name, illuminance, direction, shadows)| {
         commands
             .spawn((
                 Name::new(format!("Studio {name} Light")),
                 DirectionalLight { illuminance, shadow_maps_enabled: shadows, ..default() },
-                Transform::default().looking_to(direction, Vec3::Y),
+                Transform::default().looking_to(direction, oxide_axes::UP),
                 layers.clone(),
                 RenderInternal,
                 EditorOnly,
@@ -202,11 +202,13 @@ pub fn spawn_lights(commands: &mut Commands, parent: Entity, layers: RenderLayer
     })
 }
 
-/// La posizione di una camera che guarda `target` da `distance`, girata di
-/// `yaw` gradi intorno all'asse verticale e alzata di `pitch` gradi.
+/// The place of a camera that looks at `target` from `distance`: with no angles
+/// it sees the front of a model, `yaw` degrees move it to its right around the
+/// vertical axis and `pitch` degrees raise it.
 pub fn orbit(target: Vec3, yaw: f32, pitch: f32, distance: f32) -> Transform {
-    let rotation = Quat::from_euler(EulerRot::YXZ, yaw.to_radians(), -pitch.clamp(-89.0, 89.0).to_radians(), 0.0);
-    Transform::from_translation(target + rotation * Vec3::Z * distance).looking_at(target, Vec3::Y)
+    let (yaw, pitch) = (yaw.to_radians(), pitch.clamp(-89.0, 89.0).to_radians());
+    let away = Vec3::new(yaw.cos() * pitch.cos(), -yaw.sin() * pitch.cos(), pitch.sin());
+    Transform::from_translation(target + away * distance).looking_at(target, oxide_axes::UP)
 }
 
 /// La distanza a cui una sfera di raggio `radius` riempie (quasi) un campo
@@ -246,7 +248,7 @@ mod tests {
     fn the_orbit_looks_at_the_target() {
         let eye = orbit(Vec3::new(1.0, 2.0, 3.0), 35.0, 20.0, 5.0);
         assert!((eye.translation.distance(Vec3::new(1.0, 2.0, 3.0)) - 5.0).abs() < 1e-4);
-        assert!(eye.translation.y > 2.0);
+        assert!(eye.translation.z > 3.0 && eye.translation.x > 1.0 && eye.translation.y < 2.0);
         let forward = eye.forward();
         assert!((forward.dot((Vec3::new(1.0, 2.0, 3.0) - eye.translation).normalize()) - 1.0).abs() < 1e-4);
     }

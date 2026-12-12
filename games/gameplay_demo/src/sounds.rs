@@ -66,7 +66,7 @@ fn footsteps(
         }
         *left = !*left;
         let pitch = if *left { 0.94 } else { 1.06 };
-        sounds.write(PlaySound::new(clips.step.clone(), "Footsteps").at(notify.position - Vec3::Y * 0.5).pitch(pitch));
+        sounds.write(PlaySound::new(clips.step.clone(), "Footsteps").at(notify.position - Vec3::Z * 0.5).pitch(pitch));
     }
 }
 

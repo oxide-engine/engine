@@ -80,9 +80,9 @@ fn ids_count_modules_of_the_same_kind() {
     }
     assert_eq!(def.module_ids(), ["gravity", "drag", "gravity_2", "gravity_3"]);
     assert_eq!(def.find("Gravity_3"), Some(3));
-    assert!(def.set("gravity_2.acceleration", &Value::Vec3([0.0, 1.0, 0.0])));
-    assert_eq!(def.get("gravity_2.acceleration"), Some(Value::Vec3([0.0, 1.0, 0.0])));
-    assert_eq!(def.get("gravity.acceleration"), Some(Value::Vec3([0.0, -9.81, 0.0])));
+    assert!(def.set("gravity_2.acceleration", &Value::Vec3([0.0, 0.0, 1.0])));
+    assert_eq!(def.get("gravity_2.acceleration"), Some(Value::Vec3([0.0, 0.0, 1.0])));
+    assert_eq!(def.get("gravity.acceleration"), Some(Value::Vec3([0.0, 0.0, -9.81])));
     // A module alone is its first parameter.
     assert_eq!(def.resolve("drag"), Some("drag.amount".into()));
     assert_eq!(def.resolve("capacity"), Some("capacity".into()));
@@ -101,8 +101,8 @@ fn limits_and_live_numbers() {
     assert_eq!(def.spawn_rate(), 300.0);
     def.set_numbers("velocity.speed", [3.0, 0.0, 0.0, 0.0], 1).unwrap();
     assert_eq!(def.get("velocity.speed"), Some(Value::Vec2([3.0, 3.0])));
-    def.set_numbers("gravity.acceleration", [0.0, -2.0, 0.0, 0.0], 3).unwrap();
-    assert_eq!(def.get("gravity.acceleration"), Some(Value::Vec3([0.0, -2.0, 0.0])));
+    def.set_numbers("gravity.acceleration", [0.0, 0.0, -2.0, 0.0], 3).unwrap();
+    assert_eq!(def.get("gravity.acceleration"), Some(Value::Vec3([0.0, 0.0, -2.0])));
     def.set_numbers("color.start", [1.0, 0.5, 0.25, 1.0], 3).unwrap();
     assert_eq!(def.get("color.start"), Some(Value::Color([1.0, 0.5, 0.25, 1.0])));
     def.set_numbers("shape.shape", [1.2, 0.0, 0.0, 0.0], 1).unwrap();
@@ -259,7 +259,7 @@ fn every_module_compiles_alone_and_all_together() {
 fn bounds_follow_the_motion() {
     let mut def = EffectDef::from_ron("(modules: [Lifetime(seconds: (1.0, 1.0)), Velocity(speed: (2.0, 2.0), spread: 0.0)])").unwrap();
     let (center, _) = def.bounds();
-    assert!((center[1] - 1.0).abs() < 0.05, "{center:?}");
+    assert!((center[2] - 1.0).abs() < 0.05, "{center:?}");
     let up = def.bounds().1;
     def.set("velocity.speed", &Value::Vec2([8.0, 8.0]));
     assert!(def.bounds().1 > up * 2.0);
