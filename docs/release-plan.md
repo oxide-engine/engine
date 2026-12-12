@@ -23,7 +23,7 @@ described right below; the rest of the document stays as a reference (the engine
   **oxideengine.com** (`altercode/oxideengine-site`, submodule `web-site/`). Its CI
   (`scripts/fetch-release.sh`) reads the latest engine release with the site project's job token
   and puts the setup and `release.json` in `public/download/`
-  (`{ "version", "build", "file", "size", "date" }`), which the download card of `public/main.js`
+  (`{ "version", "build", "file", "size", "sha256", "date" }`), which the download card of `public/main.js`
   shows. The engine releases are private and the site is public: this is why the setup goes through the
   site. The engine project must authorize `altercode/oxideengine-site` in Settings > CI/CD > Job token
   permissions.
@@ -393,8 +393,15 @@ and Tarsia scripts) would let people who do not write code skip installing Rust 
   the changed engine crates are rebuilt, not Bevy (if `Cargo.lock` does not change).
 - The `.oxideprj` records the engine version; the editor warns when it opens a project saved by a
   newer version.
-- Next phase: **update check in the editor** (Releases API, "0.1.N is available").
-  It requires releases to be downloadable without login (see decisions) or a token.
+- **Update from the editor** (2026-12-12, `crates/oxide_editor/src/updates.rs`): the editor reads
+  `https://oxideengine.com/download/release.json` when it opens and every hour, and compares the build
+  number with its own. "Update Now" (toast, *Help › Check for Updates*, About; `update.*` in the control
+  API) downloads the setup, checks its SHA-256, asks the other editors of the same installation to close
+  (a named event: each one asks about its unsaved changes), then starts the setup with
+  `/SILENT /NOCANCEL /NORESTART /RELAUNCH=1 /WAITPID=<editor> /PROJECT=<project>`: it waits for the
+  editor to exit, replaces the installation and opens the new editor on the same project. Portable copies
+  and source builds are only pointed to the download page. `OXIDE_UPDATE_URL` points the editor to
+  another `release.json`, to try an update before publishing it.
 - Side-by-side versions (like the Unreal launcher) only when there are projects pinned to one
   version: this is the natural job of a future launcher.
 
@@ -448,7 +455,7 @@ your PC" ("More info" → "Run anyway"), and Defender may be more suspicious of 
 | **2. Staging and zip** | `tools/release/stage.ps1`: `dist` build, `bin/ Engine/ Templates/` folder, reduced manifest, test "a project from the template compiles against `Engine\`", portable zip, symbols zip | 0, 1 | artifact downloadable from the `package` job |
 | **3. Installer** | `tools/installer/oxide.iss`: pages, dependencies, association, PATH, update, uninstall; test on a clean machine/VM without Rust or Visual Studio | 2 | `OxideEngine-0.1.N-setup.exe` |
 | **4. Release** | manual `release` job: version from the tag, upload to the Package Registry, release with notes and links | 3, decisions D4–D6 | first release `v0.1.1` |
-| 5. After | update check in the editor, signing, precompiled player, launcher/side-by-side versions, shared cache (`sccache`) | — | — |
+| 5. After | signing, precompiled player, launcher/side-by-side versions, shared cache (`sccache`) | — | — |
 
 Work estimate: phase 0 half a day; phase 1 half a day plus the first build; phase 2 half a
 day; phase 3 one day (including tests on a clean machine); phase 4 half a day.

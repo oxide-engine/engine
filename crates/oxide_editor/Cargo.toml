@@ -36,6 +36,7 @@ serde_json.workspace = true
 ron = "0.12"
 anyhow.workspace = true
 ureq.workspace = true
+sha2 = "0.10"
 raw-window-handle = "0.6"
 tiny_http = "0.12"
 png = "0.17"
@@ -44,6 +45,7 @@ windows = { workspace = true, features = [
     "Win32_Graphics_Gdi",
     "Win32_Security",
     "Win32_Storage_Xps",
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_JobObjects",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",

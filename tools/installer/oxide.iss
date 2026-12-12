@@ -122,6 +122,8 @@ Root: HKCU; Subkey: "Software\Classes\Applications\oxide_editor.exe\shell\open\c
 [Run]
 Filename: "{app}\bin\prepare-build-cache.cmd"; Parameters: """{code:GetBuildDir}"""; Description: "Prepare the build cache now (compiles the engine's dependencies once: about 10 minutes and 25 GB)"; Flags: postinstall unchecked shellexec skipifsilent; Check: ToolsReady
 Filename: "{app}\bin\oxide_editor.exe"; Description: "Launch OxideEngine"; Flags: postinstall nowait skipifsilent
+; An update started by the editor (crates/oxide_editor/src/updates.rs) opens it again, on the same project.
+Filename: "{app}\bin\oxide_editor.exe"; Parameters: "{code:RelaunchParameters}"; Flags: nowait skipifnotsilent; Check: Relaunch
 
 [Code]
 const
@@ -141,6 +143,12 @@ var
 
 function GetDriveType(lpRootPathName: String): Cardinal;
   external 'GetDriveTypeW@kernel32.dll stdcall';
+function OpenProcess(dwDesiredAccess: Cardinal; bInheritHandle: BOOL; dwProcessId: Cardinal): THandle;
+  external 'OpenProcess@kernel32.dll stdcall';
+function WaitForSingleObject(hHandle: THandle; dwMilliseconds: Cardinal): Cardinal;
+  external 'WaitForSingleObject@kernel32.dll stdcall';
+function CloseHandle(hObject: THandle): BOOL;
+  external 'CloseHandle@kernel32.dll stdcall';
 function SetEnvironmentVariable(lpName, lpValue: String): Boolean;
   external 'SetEnvironmentVariableW@kernel32.dll stdcall';
 
@@ -277,11 +285,37 @@ end;
 
 { ---- Wizard ------------------------------------------------------------------ }
 
+function Relaunch: Boolean;
+begin
+  Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
+end;
+
+function RelaunchParameters(Param: String): String;
+begin
+  Result := ExpandConstant('{param:PROJECT|}');
+  if Result <> '' then
+    Result := '--project "' + Result + '"';
+end;
+
+{ The editor that started this update is closing: its files are free when it has gone. }
+procedure WaitForEditor;
+var
+  Process: THandle;
+begin
+  Process := OpenProcess($00100000 { SYNCHRONIZE }, False, StrToIntDef(ExpandConstant('{param:WAITPID|0}'), 0));
+  if Process <> 0 then
+  begin
+    WaitForSingleObject(Process, 60000);
+    CloseHandle(Process);
+  end;
+end;
+
 function InitializeSetup: Boolean;
 var
   Installed: String;
 begin
   Result := True;
+  WaitForEditor;
   if RegQueryStringValue(HKCU, 'Software\OxideEngine\Install', 'Build', Installed)
       and (Length(Installed) = Length('{#BuildNumber}')) and (CompareStr(Installed, '{#BuildNumber}') > 0) then
   begin
@@ -359,6 +393,9 @@ var
   Free: Integer;
 begin
   Result := True;
+  { An update keeps the choices of the first installation. }
+  if WizardSilent then
+    Exit;
   if CurPageID = BuildDirPage.ID then
   begin
     Free := FreeGiB(BuildDirPage.Values[0]);
