@@ -4,6 +4,7 @@ use super::brush::{Brush, hash};
 use super::data::{PaintedPlant, Plants, Scale, TerrainData};
 use super::journal::{Dirty, Edit, PlantEdit};
 use bevy::math::{Affine3A, IVec2, Quat, Vec2, Vec3};
+use oxide_axes::{UP, over_ground};
 use oxide_protocol::terrain::{FoliageType, TerrainDef};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -30,7 +31,7 @@ fn bits(p: Vec2) -> (u32, u32) {
 pub fn allowed(data: &TerrainData, scale: &Scale, kind: &FoliageType, local: Vec2) -> bool {
     let grid = scale.to_grid(local);
     let (Some(height), Some(normal)) = (data.height_at(scale, grid), data.normal_at(scale, grid)) else { return false };
-    let slope = normal.y.clamp(-1.0, 1.0).acos().to_degrees();
+    let slope = normal.z.clamp(-1.0, 1.0).acos().to_degrees();
     let within = |v: f32, range: [f32; 2]| v >= range[0] - 1e-3 && v <= range[1] + 1e-3;
     within(slope, kind.slope) && within(height, kind.altitude)
 }
@@ -82,9 +83,9 @@ pub fn grow_distance(kind: &FoliageType) -> f32 {
 pub fn transform(data: &TerrainData, scale: &Scale, kind: &FoliageType, plant: &PaintedPlant, reach: f32) -> Option<(Affine3A, f32)> {
     let grid = scale.to_grid(plant.position);
     let height = data.height_at(scale, grid)?;
-    let up = Vec3::Y.lerp(data.normal_at(scale, grid)?, kind.align.clamp(0.0, 1.0)).normalize_or(Vec3::Y);
-    let rotation = Quat::from_rotation_arc(Vec3::Y, up) * Quat::from_rotation_y(plant.yaw);
-    let position = Vec3::new(plant.position.x, height, plant.position.y) + up * kind.offset * plant.scale;
+    let up = UP.lerp(data.normal_at(scale, grid)?, kind.align.clamp(0.0, 1.0)).normalize_or(UP);
+    let rotation = Quat::from_rotation_arc(UP, up) * Quat::from_rotation_z(plant.yaw);
+    let position = over_ground(plant.position, height) + up * kind.offset * plant.scale;
     let (x, y) = bits(plant.position);
     let distance = if reach > 0.0 { reach * (0.7 + 0.3 * unit(x, y)) } else { 0.0 };
     Some((Affine3A::from_scale_rotation_translation(Vec3::splat(plant.scale), rotation, position), distance))
@@ -235,6 +236,17 @@ mod tests {
         assert_ne!(plants, grow(&data, &scale, &def, 0, IVec2::new(1, 0)));
         // Fuori dal terreno niente.
         assert!(grow(&data, &scale, &def, 0, IVec2::splat(40)).is_empty());
+    }
+
+    /// A plant stands on the ground with its top towards +Z; a positive yaw
+    /// turns its front (+X) to the right (+Y).
+    #[test]
+    fn plants_stand_on_the_ground() {
+        let (def, data) = flat();
+        let plant = PaintedPlant { position: Vec2::new(4.0, -7.0), scale: 2.0, yaw: std::f32::consts::FRAC_PI_2 };
+        let (at, _) = transform(&data, &Scale::new(&def), &def.foliage[0], &plant, 0.0).unwrap();
+        assert!(at.transform_point3(Vec3::Z).abs_diff_eq(Vec3::new(4.0, -7.0, 2.0), 0.02));
+        assert!(at.transform_vector3(Vec3::X).abs_diff_eq(Vec3::Y * 2.0, 1e-4));
     }
 
     #[test]

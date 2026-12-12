@@ -32,18 +32,18 @@ impl Rng {
 fn level(size: f32, boxes: usize) -> NavGeometry {
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
     let mut shapes = vec![NavShape::Box {
-        center: Vec3::new(0.0, -0.1, 0.0),
+        center: Vec3::new(0.0, 0.0, -0.1),
         rotation: Quat::IDENTITY,
-        half: Vec3::new(size / 2.0, 0.1, size / 2.0),
+        half: Vec3::new(size / 2.0, size / 2.0, 0.1),
     }];
     for i in 0..boxes {
         let at = Vec2::new(rng.next() - 0.5, rng.next() - 0.5) * (size - 4.0);
-        let half = Vec3::new(0.3 + rng.next() * 1.5, 0.1 + rng.next() * 1.5, 0.3 + rng.next() * 1.5);
-        let rotation = Quat::from_rotation_y(rng.next() * std::f32::consts::TAU);
+        let half = Vec3::new(0.3 + rng.next() * 1.5, 0.3 + rng.next() * 1.5, 0.1 + rng.next() * 1.5);
+        let rotation = Quat::from_rotation_z(rng.next() * std::f32::consts::TAU);
         shapes.push(if i % 10 == 0 {
-            NavShape::Cylinder { center: Vec3::new(at.x, half.y, at.y), rotation: Quat::IDENTITY, half_height: half.y, radius: half.x }
+            NavShape::Cylinder { center: at.extend(half.z), rotation: Quat::IDENTITY, half_height: half.z, radius: half.x }
         } else {
-            NavShape::Box { center: Vec3::new(at.x, half.y, at.y), rotation, half }
+            NavShape::Box { center: at.extend(half.z), rotation, half }
         });
     }
     NavGeometry { shapes }
@@ -72,8 +72,8 @@ fn main() {
         let mut rng = Rng(42);
         let queries: Vec<(Vec3, Vec3)> = (0..1000)
             .map(|_| {
-                let a = Vec3::new(rng.next() - 0.5, 0.0, rng.next() - 0.5) * (size - 4.0);
-                let b = Vec3::new(rng.next() - 0.5, 0.0, rng.next() - 0.5) * (size - 4.0);
+                let a = Vec3::new(rng.next() - 0.5, rng.next() - 0.5, 0.0) * (size - 4.0);
+                let b = Vec3::new(rng.next() - 0.5, rng.next() - 0.5, 0.0) * (size - 4.0);
                 (a, b)
             })
             .collect();

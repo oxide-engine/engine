@@ -21,6 +21,7 @@ use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, ComputeTaskPool, Task, block_on, futures_lite::future};
 use bevy::world_serialization::{WorldAssetRoot, WorldInstanceReady};
+use oxide_axes::ground;
 use oxide_remote::EditorOnly;
 use oxide_render::facet::core::{dag, encode, hierarchy};
 use oxide_render::facet::{BulkInstance, FacetAsset, FacetInstances, FacetMesh3d, FacetSources};
@@ -358,7 +359,7 @@ fn update_cells(
             continue;
         }
         let eye = at.affine().inverse().transform_point3(camera);
-        let eye = Vec2::new(eye.x, eye.z);
+        let eye = ground(eye);
         let distance = |cell: IVec2| {
             let min = cell.as_vec2() * CELL;
             eye.distance(eye.clamp(min, min + CELL))

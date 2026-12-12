@@ -6,19 +6,20 @@ use bevy::light::CascadeShadowConfigBuilder;
 use bevy::prelude::*;
 use bevy::window::{PresentMode, PrimaryWindow};
 use oxide_runtime::OxidePlugins;
+use oxide_runtime::axes::{DOWN, MeshFromYUp, MeshFromYUpShape, UP, angles_of, look_angles, look_right};
 use oxide_runtime::renderer::patina::Patina;
 
 /// I Megascans del progetto di prova: percorso logico, posizione, rotazione (gradi).
 const MEGASCANS: &[(&str, Vec3, f32)] = &[
-    ("Megascans/cliff_layered_xl_02/uk5oded_tier_1.gltf", Vec3::new(-22.0, 0.0, -18.0), 20.0),
-    ("Megascans/spire_large_05/ulbwebv_tier_1.gltf", Vec3::new(18.0, 0.0, -20.0), 0.0),
-    ("Megascans/cluster_rock_medium_05/uldubik_tier_1.gltf", Vec3::new(9.0, 0.0, 6.0), 45.0),
-    ("Megascans/huge_icelandic_lava_cliff/siEoZ_tier_1.gltf", Vec3::new(-28.0, 0.0, 14.0), 90.0),
-    ("Megascans/container/SM_xi4deiysc_tier_1.gltf", Vec3::new(6.0, 0.0, -6.0), 15.0),
-    ("Megascans/desert_cotton/standard/xeogciyqx_tier_1_nonUE.gltf", Vec3::new(3.0, 0.0, 3.0), 0.0),
-    ("Megascans/cotton_grass/standard/wlykecdia_tier_1_nonUE.gltf", Vec3::new(1.5, 0.0, 4.0), 30.0),
-    ("Megascans/aloe_vera/standard/ve4tbbrha_tier_1_nonUE.gltf", Vec3::new(4.5, 0.0, 1.5), 60.0),
-    ("Megascans/alexandra_palm/standard/ukgkcilia_tier_1_nonUE.gltf", Vec3::new(-4.0, 0.0, 6.0), 0.0),
+    ("Megascans/cliff_layered_xl_02/uk5oded_tier_1.gltf", Vec3::new(-18.0, 22.0, 0.0), -20.0),
+    ("Megascans/spire_large_05/ulbwebv_tier_1.gltf", Vec3::new(-20.0, -18.0, 0.0), 0.0),
+    ("Megascans/cluster_rock_medium_05/uldubik_tier_1.gltf", Vec3::new(6.0, -9.0, 0.0), -45.0),
+    ("Megascans/huge_icelandic_lava_cliff/siEoZ_tier_1.gltf", Vec3::new(14.0, 28.0, 0.0), -90.0),
+    ("Megascans/container/SM_xi4deiysc_tier_1.gltf", Vec3::new(-6.0, -6.0, 0.0), -15.0),
+    ("Megascans/desert_cotton/standard/xeogciyqx_tier_1_nonUE.gltf", Vec3::new(3.0, -3.0, 0.0), 0.0),
+    ("Megascans/cotton_grass/standard/wlykecdia_tier_1_nonUE.gltf", Vec3::new(4.0, -1.5, 0.0), -30.0),
+    ("Megascans/aloe_vera/standard/ve4tbbrha_tier_1_nonUE.gltf", Vec3::new(1.5, -4.5, 0.0), -60.0),
+    ("Megascans/alexandra_palm/standard/ukgkcilia_tier_1_nonUE.gltf", Vec3::new(6.0, 4.0, 0.0), 0.0),
 ];
 
 fn main() -> AppExit {
@@ -45,7 +46,7 @@ fn camera_from_args() -> Option<Transform> {
     let args: Vec<String> = std::env::args().collect();
     let value = args.iter().position(|a| a == "--camera").and_then(|i| args.get(i + 1))?;
     let v: Vec<f32> = value.split(',').filter_map(|s| s.trim().parse().ok()).collect();
-    (v.len() == 6).then(|| Transform::from_xyz(v[0], v[1], v[2]).looking_at(Vec3::new(v[3], v[4], v[5]), Vec3::Y))
+    (v.len() == 6).then(|| Transform::from_xyz(v[0], v[1], v[2]).looking_at(Vec3::new(v[3], v[4], v[5]), UP))
 }
 
 fn setup(
@@ -71,20 +72,20 @@ fn setup(
 
     commands.spawn((
         Name::new("Ground"),
-        Mesh3d(meshes.add(Plane3d::default().mesh().size(80.0, 80.0))),
+        Mesh3d(meshes.add(Plane3d::default().mesh().size(80.0, 80.0).z_up())),
         MeshMaterial3d(ground),
     ));
 
-    // Cornell box: 4 m di lato, aperta verso +Z.
-    let origin = Vec3::new(-8.0, 0.0, -4.0);
+    // Cornell box: 4 m di lato, aperta verso +X.
+    let origin = Vec3::new(-4.0, 8.0, 0.0);
     let boxes = [
-        ("Cornell Floor", Vec3::new(4.0, 0.1, 4.0), Vec3::new(0.0, 0.05, 0.0), &white),
-        ("Cornell Ceiling", Vec3::new(4.0, 0.1, 4.0), Vec3::new(0.0, 4.05, 0.0), &white),
-        ("Cornell Back", Vec3::new(4.0, 4.0, 0.1), Vec3::new(0.0, 2.05, -2.0), &white),
-        ("Cornell Left", Vec3::new(0.1, 4.0, 4.0), Vec3::new(-2.0, 2.05, 0.0), &red),
-        ("Cornell Right", Vec3::new(0.1, 4.0, 4.0), Vec3::new(2.0, 2.05, 0.0), &green),
-        ("Cornell Tall Box", Vec3::new(1.2, 2.4, 1.2), Vec3::new(-0.7, 1.3, -0.6), &white),
-        ("Cornell Short Box", Vec3::new(1.2, 1.2, 1.2), Vec3::new(0.8, 0.7, 0.6), &white),
+        ("Cornell Floor", Vec3::new(4.0, 4.0, 0.1), Vec3::new(0.0, 0.0, 0.05), &white),
+        ("Cornell Ceiling", Vec3::new(4.0, 4.0, 0.1), Vec3::new(0.0, 0.0, 4.05), &white),
+        ("Cornell Back", Vec3::new(0.1, 4.0, 4.0), Vec3::new(-2.0, 0.0, 2.05), &white),
+        ("Cornell Left", Vec3::new(4.0, 0.1, 4.0), Vec3::new(0.0, 2.0, 2.05), &red),
+        ("Cornell Right", Vec3::new(4.0, 0.1, 4.0), Vec3::new(0.0, -2.0, 2.05), &green),
+        ("Cornell Tall Box", Vec3::new(1.2, 1.2, 2.4), Vec3::new(-0.6, 0.7, 1.3), &white),
+        ("Cornell Short Box", Vec3::new(1.2, 1.2, 1.2), Vec3::new(0.6, -0.8, 0.7), &white),
     ];
     for (name, size, at, material) in boxes {
         commands.spawn((
@@ -96,22 +97,22 @@ fn setup(
     }
     commands.spawn((
         Name::new("Cornell Light"),
-        Mesh3d(meshes.add(Cuboid::new(1.0, 0.02, 1.0))),
+        Mesh3d(meshes.add(Cuboid::new(1.0, 1.0, 0.02))),
         MeshMaterial3d(emissive.clone()),
-        Transform::from_translation(origin + Vec3::new(0.0, 3.99, 0.0)),
+        Transform::from_translation(origin + Vec3::new(0.0, 0.0, 3.99)),
     ));
     commands.spawn((
         Name::new("Cornell Point Light"),
         PointLight { intensity: 400_000.0, shadow_maps_enabled: true, range: 12.0, ..default() },
-        Transform::from_translation(origin + Vec3::new(0.0, 3.7, 0.0)),
+        Transform::from_translation(origin + Vec3::new(0.0, 0.0, 3.7)),
     ));
 
     // Corridoio: il sole entra solo dalle aperture, il resto è rimbalzo.
-    let corridor = Vec3::new(8.0, 0.0, 10.0);
+    let corridor = Vec3::new(10.0, -8.0, 0.0);
     for (name, size, at) in [
-        ("Corridor Left", Vec3::new(0.2, 3.0, 12.0), Vec3::new(-1.6, 1.5, 0.0)),
-        ("Corridor Right", Vec3::new(0.2, 3.0, 12.0), Vec3::new(1.6, 1.5, 0.0)),
-        ("Corridor Roof", Vec3::new(3.4, 0.2, 9.0), Vec3::new(0.0, 3.1, 1.5)),
+        ("Corridor Left", Vec3::new(12.0, 0.2, 3.0), Vec3::new(0.0, 1.6, 1.5)),
+        ("Corridor Right", Vec3::new(12.0, 0.2, 3.0), Vec3::new(0.0, -1.6, 1.5)),
+        ("Corridor Roof", Vec3::new(9.0, 3.4, 0.2), Vec3::new(1.5, 0.0, 3.1)),
     ] {
         commands.spawn((
             Name::new(name),
@@ -125,40 +126,40 @@ fn setup(
     // box e una sfera cromata.
     commands.spawn((
         Name::new("Glossy Floor"),
-        Mesh3d(meshes.add(Cuboid::new(6.0, 0.02, 4.0))),
+        Mesh3d(meshes.add(Cuboid::new(4.0, 6.0, 0.02))),
         MeshMaterial3d(materials.add(StandardMaterial {
             base_color: Color::srgb(0.12, 0.12, 0.13),
             perceptual_roughness: 0.08,
             reflectance: 0.6,
             ..default()
         })),
-        Transform::from_xyz(-8.0, 0.01, 1.5),
+        Transform::from_xyz(1.5, 8.0, 0.01),
     ));
     commands.spawn((
         Name::new("Chrome Sphere"),
-        Mesh3d(meshes.add(Sphere::new(0.8).mesh().uv(48, 24))),
+        Mesh3d(meshes.add(Sphere::new(0.8).mesh().uv(48, 24).from_y_up())),
         MeshMaterial3d(materials.add(StandardMaterial {
             base_color: Color::srgb(0.95, 0.95, 0.95),
             metallic: 1.0,
             perceptual_roughness: 0.12,
             ..default()
         })),
-        Transform::from_xyz(-4.5, 0.8, 1.0),
+        Transform::from_xyz(1.0, 4.5, 0.8),
     ));
 
     // Pannello emissivo isolato: deve illuminare il terreno intorno.
     commands.spawn((
         Name::new("Emissive Panel"),
-        Mesh3d(meshes.add(Cuboid::new(2.0, 1.2, 0.1))),
+        Mesh3d(meshes.add(Cuboid::new(0.1, 2.0, 1.2))),
         MeshMaterial3d(emissive),
-        Transform::from_xyz(-2.0, 0.8, 10.0).with_rotation(Quat::from_rotation_y(0.4)),
+        Transform::from_xyz(10.0, 2.0, 0.8).with_rotation(Quat::from_rotation_z(-0.4)),
     ));
 
     for (path, at, degrees) in MEGASCANS {
         commands.spawn((
             Name::new(path.rsplit('/').next().unwrap_or(path).to_owned()),
             WorldAssetRoot(asset_server.load(GltfAssetLabel::Scene(0).from_asset(*path))),
-            Transform::from_translation(*at).with_rotation(Quat::from_rotation_y(degrees.to_radians())),
+            Transform::from_translation(*at).with_rotation(Quat::from_rotation_z(degrees.to_radians())),
         ));
     }
 
@@ -166,7 +167,7 @@ fn setup(
         .spawn((
             Name::new("Sun"),
             DirectionalLight { illuminance: 20_000.0, shadow_maps_enabled: true, ..default() },
-            Transform::from_xyz(10.0, 18.0, 6.0).looking_at(Vec3::ZERO, Vec3::Y),
+            Transform::from_xyz(6.0, -10.0, 18.0).looking_at(Vec3::ZERO, UP),
             CascadeShadowConfigBuilder { maximum_distance: 80.0, ..default() }.build(),
         ))
         .id();
@@ -175,8 +176,8 @@ fn setup(
     }
 
     let transform = camera_from_args()
-        .unwrap_or_else(|| Transform::from_xyz(-2.0, 2.5, 9.0).looking_at(Vec3::new(-6.0, 1.5, -4.0), Vec3::Y));
-    let (yaw, pitch, _) = transform.rotation.to_euler(EulerRot::YXZ);
+        .unwrap_or_else(|| Transform::from_xyz(9.0, 2.0, 2.5).looking_at(Vec3::new(-4.0, 6.0, 1.5), UP));
+    let (yaw, pitch) = angles_of(transform.rotation);
     let camera = commands
         .spawn((Name::new("Camera"), Camera3d::default(), bevy::camera::Hdr, Msaa::Off, transform, FlyCamera { yaw, pitch }))
         .id();
@@ -190,7 +191,7 @@ fn setup(
         commands.spawn((
             Name::new("Fog"),
             bevy::light::FogVolume { density_factor: 0.08, ..default() },
-            Transform::from_xyz(-4.0, 3.0, 0.0).with_scale(Vec3::new(30.0, 6.0, 30.0)),
+            Transform::from_xyz(0.0, 4.0, 3.0).with_scale(Vec3::new(30.0, 30.0, 6.0)),
         ));
     }
 }
@@ -208,18 +209,19 @@ fn fly_camera(
     }
     let (mut transform, mut fly) = camera.into_inner();
     if buttons.pressed(MouseButton::Right) {
-        fly.yaw -= motion.delta.x * 0.003;
+        fly.yaw += motion.delta.x * 0.003;
         fly.pitch = (fly.pitch - motion.delta.y * 0.003).clamp(-1.5, 1.5);
-        transform.rotation = Quat::from_euler(EulerRot::YXZ, fly.yaw, fly.pitch, 0.0);
+        transform.rotation = look_angles(fly.yaw, fly.pitch);
     }
+    let right = look_right(transform.rotation);
     let mut direction = Vec3::ZERO;
     for (key, dir) in [
         (KeyCode::KeyW, transform.forward().as_vec3()),
         (KeyCode::KeyS, transform.back().as_vec3()),
-        (KeyCode::KeyA, transform.left().as_vec3()),
-        (KeyCode::KeyD, transform.right().as_vec3()),
-        (KeyCode::KeyE, Vec3::Y),
-        (KeyCode::KeyQ, Vec3::NEG_Y),
+        (KeyCode::KeyA, -right),
+        (KeyCode::KeyD, right),
+        (KeyCode::KeyE, UP),
+        (KeyCode::KeyQ, DOWN),
     ] {
         if keys.pressed(key) {
             direction += dir;
@@ -253,8 +255,8 @@ fn run_bench(
     bench.elapsed += time.delta_secs();
     let t = (bench.elapsed - BENCH_WARMUP).max(0.0) / BENCH_MEASURE;
     let angle = t * std::f32::consts::TAU;
-    let position = Vec3::new(angle.cos() * 14.0, 4.0, angle.sin() * 14.0);
-    **camera = Transform::from_translation(position).looking_at(Vec3::new(0.0, 1.0, 0.0), Vec3::Y);
+    let position = Vec3::new(angle.sin() * 14.0, -angle.cos() * 14.0, 4.0);
+    **camera = Transform::from_translation(position).looking_at(Vec3::new(0.0, 0.0, 1.0), UP);
     if bench.elapsed > BENCH_WARMUP {
         bench.frames.push(time.delta_secs());
     }

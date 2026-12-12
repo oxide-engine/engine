@@ -29,6 +29,7 @@ use bevy::render::texture::GpuImage;
 use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy::tasks::ComputeTaskPool;
 use half::f16;
+use oxide_axes::over_ground;
 use oxide_protocol::terrain::{CHUNK_QUADS, MAX_LAYERS};
 use oxide_remote::EditorOnly;
 use oxide_render::material_graph::{GraphParams, LayerMaterial, LayerMaterials, LayerState};
@@ -669,13 +670,13 @@ fn graph_surface(layer: u32, axis: u32, p: Projection, position: vec3<f32>, norm
     var in: OxIn;
     in.world_position = position;
     in.world_normal = normal;
-    // La bitangente va verso l'alto dell'immagine.
-    if axis == 1u {
-        in.world_tangent = vec4<f32>(1.0, 0.0, 0.0, 1.0);
+    // The bitangent, cross(normal, tangent) * w, goes towards the top of the picture.
+    if axis == 2u {
+        in.world_tangent = vec4<f32>(0.0, 1.0, 0.0, -1.0);
     } else if axis == 0u {
-        in.world_tangent = vec4<f32>(0.0, 0.0, 1.0, select(1.0, -1.0, normal.x > 0.0));
+        in.world_tangent = vec4<f32>(0.0, 1.0, 0.0, select(-1.0, 1.0, normal.x > 0.0));
     } else {
-        in.world_tangent = vec4<f32>(1.0, 0.0, 0.0, select(-1.0, 1.0, normal.z > 0.0));
+        in.world_tangent = vec4<f32>(1.0, 0.0, 0.0, select(1.0, -1.0, normal.y > 0.0));
     }
     in.uv0 = p.uv;
     in.uv1 = p.uv;
@@ -692,7 +693,11 @@ fn graph_surface(layer: u32, axis: u32, p: Projection, position: vec3<f32>, norm
     in.world_from_local = mat4x4<f32>(
         vec4<f32>(1.0, 0.0, 0.0, 0.0), vec4<f32>(0.0, 1.0, 0.0, 0.0), vec4<f32>(0.0, 0.0, 1.0, 0.0), vec4<f32>(0.0, 0.0, 0.0, 1.0),
     );
-    in.view_from_world = view.view_from_world;
+    // X to the right of the picture also in a mirrored view, as the View space of
+    // the material graphs wants it.
+    let side = vec4<f32>(sign(view.clip_from_view[0][0]), 1.0, 1.0, 1.0);
+    let v = view.view_from_world;
+    in.view_from_world = mat4x4<f32>(v[0] * side, v[1] * side, v[2] * side, v[3] * side);
     var s: OxSurface;
     switch layer {
 CASES
@@ -827,7 +832,7 @@ fn update_chunks(
             let scale = state.scale();
             let low = scale.to_local((chunk * CHUNK_QUADS).as_vec2());
             let high = scale.to_local(((chunk + UVec2::ONE) * CHUNK_QUADS).as_vec2());
-            (info, Vec3::new(low.x, info.min, low.y), Vec3::new(high.x, info.max, high.y))
+            (info, over_ground(low, info.min), over_ground(high, info.max))
         };
         let coords = (0..grid.y).flat_map(|y| (0..grid.x).map(move |x| UVec2::new(x, y)));
         let lods: Vec<u8> = coords

@@ -44,8 +44,9 @@ enum Slot {
     /// Il nome dell'entità (componente `Name`, sostituito per intero).
     Name,
     VectorAxis(usize, Vec<f64>),
-    /// Un angolo euleriano (gradi) di una rotazione: si riscrive il quaternione.
-    Euler(usize, [f64; 3]),
+    /// One angle (degrees) of a rotation: the quaternion is rewritten. `true` for
+    /// entities that look along their -Z (see [`reflect::quat_to_euler_deg`]).
+    Euler(usize, [f64; 3], bool),
     ColorChannel(String),
     /// Un parametro numerico di un `Animator`: si riscrive l'elenco.
     AnimParam(String),
@@ -78,6 +79,8 @@ pub struct DetailsPanel {
     /// un'altra finestra si ricreano lì.
     inputs_window: Option<WindowId>,
     collapsed: HashSet<String>,
+    /// The entity looks along its own -Z (cameras, lights, stage devices).
+    looker: bool,
     entity: Option<u64>,
     /// Il popup "Add Component" aperto, con la sua casella di ricerca.
     add_popup: Option<(Entity<InputState>, Subscription)>,
@@ -144,6 +147,7 @@ impl DetailsPanel {
             bindings: HashMap::new(),
             inputs_window: None,
             collapsed: HashSet::new(),
+            looker: false,
             entity: None,
             add_popup: None,
             pinned: None,
@@ -477,12 +481,13 @@ impl DetailsPanel {
                 row.into_any_element()
             }
             FieldKind::Rotation(quat) => {
-                let euler = reflect::quat_to_euler_deg(*quat);
+                let looker = self.looker && component == brp::TRANSFORM;
+                let euler = reflect::quat_to_euler_deg(*quat, looker);
                 let mut row = div().flex().flex_wrap().gap_1().flex_1();
                 for (axis, value) in euler.iter().enumerate() {
                     let input = self.input(
                         &key(&format!("e{axis}")),
-                        binding(Slot::Euler(axis, euler), format_angle(*value)),
+                        binding(Slot::Euler(axis, euler, looker), format_angle(*value)),
                         window,
                         cx,
                     );
@@ -676,6 +681,10 @@ const DERIVED: &[&str] = &[
     "bevy_pbr::prepass::PreviousGlobalTransform",
 ];
 
+/// The components of what looks along its own -Z, like Bevy's cameras. Their
+/// angles in Details start from the view along X.
+const LOOKERS: &[&str] = &["Camera", "Camera3d", "DirectionalLight", "SpotLight", "RectLight", "Projector", "LaserProjector"];
+
 fn short(type_path: &str) -> &str {
     // `bevy_transform::components::transform::Transform` → `Transform`;
     // i parametri generici restano interi.
@@ -703,10 +712,10 @@ fn number_value(binding: &Binding, v: f64) -> Option<Value> {
             values[*axis] = v;
             Some(json!(values))
         }
-        Slot::Euler(axis, euler) => {
+        Slot::Euler(axis, euler, looker) => {
             let mut euler = *euler;
             euler[*axis] = v;
-            Some(json!(reflect::euler_deg_to_quat(euler)))
+            Some(json!(reflect::euler_deg_to_quat(euler, *looker)))
         }
         Slot::ColorChannel(channel) => reflect::color_with_channel(&binding.raw, channel, v),
         Slot::AnimParam(name) => Some(animator::with_param(&binding.raw, name, Some(json!({ "Float": v })))),
@@ -929,6 +938,7 @@ impl Render for DetailsPanel {
                 // proprietà avanzate di Unreal.
                 let (derived, values): (Vec<_>, Vec<_>) = values.into_iter().partition(|(name, _)| DERIVED.contains(&name.as_str()));
                 let mut shown = 0;
+                self.looker = values.iter().any(|(name, _)| LOOKERS.contains(&short(name)));
                 for (component, value) in values {
                     if let Some(section) = self.render_component(entity, &component, &value, &schema, &query, window, cx) {
                         body = body.child(section);
@@ -1408,7 +1418,7 @@ mod tests {
         assert!((scrub_step(&Slot::Float(None), 0.3) - 0.01).abs() < 1e-9);
         assert!((scrub_step(&Slot::Float(None), 42.0) - 0.1).abs() < 1e-9);
         assert!((scrub_step(&Slot::Float(None), -250.0) - 1.0).abs() < 1e-9);
-        assert_eq!(scrub_step(&Slot::Euler(0, [0.0; 3]), 90.0), 0.5);
+        assert_eq!(scrub_step(&Slot::Euler(0, [0.0; 3], false), 90.0), 0.5);
     }
 
     #[test]
@@ -1425,7 +1435,7 @@ mod tests {
         assert!(matches!(hint(".Perspective.fov"), Hint::Radians(_)));
         assert!(matches!(hint(".perceptual_roughness"), Hint::Range((0., 1.))));
         assert!(matches!(hint(".intensity"), Hint::None));
-        assert_eq!(gauge(&Slot::Euler(0, [0.; 3])), Gauge::Angle);
+        assert_eq!(gauge(&Slot::Euler(0, [0.; 3], false)), Gauge::Angle);
         let radians = Binding { entity: 0, component: String::new(), path: String::new(), label: String::new(), raw: json!(0), slot: Slot::Radians(None), text: String::new() };
         assert_eq!(number_value(&radians, 180.), Some(json!(std::f64::consts::PI)));
     }

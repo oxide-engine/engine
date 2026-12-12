@@ -33,7 +33,7 @@ patch Club {
     bind Light("Wash").intensity <- swell * (150000.0 + mids * 900000.0)
     bind ParticleEffect("Sparks").spawn_rate <- 15.0 + hit * 700.0 + highs * 150.0
     bind RenderSettings.height_fog.density <- 0.015 + mids * 0.05
-    bind Entity("Orbit").Transform.rotation <- vec3(0.0, clock.beats() * 0.3927, 0.0)
+    bind Entity("Orbit").Transform.rotation <- vec3(0.0, 0.0, clock.beats() * -0.3927)
 
     /// Logic runs at the fixed tick, like the rest of Tarsia: the knob sets
     /// the gain when it is moved away from zero.
@@ -48,22 +48,22 @@ patch Club {
 /// its level patches in the Live panel (saved with the level): the second
 /// club leaves this one out, so its bars stay still.
 patch Spectrum {
-    bind Entity("Band 0").Transform.scale <- vec3(1.0, 0.1 + audio.spectrum("Music", 0) * 5.0, 1.0)
-    bind Entity("Band 1").Transform.scale <- vec3(1.0, 0.1 + audio.spectrum("Music", 1) * 5.0, 1.0)
-    bind Entity("Band 2").Transform.scale <- vec3(1.0, 0.1 + audio.spectrum("Music", 2) * 5.0, 1.0)
-    bind Entity("Band 3").Transform.scale <- vec3(1.0, 0.1 + audio.spectrum("Music", 3) * 5.0, 1.0)
-    bind Entity("Band 4").Transform.scale <- vec3(1.0, 0.1 + audio.spectrum("Music", 4) * 5.0, 1.0)
-    bind Entity("Band 5").Transform.scale <- vec3(1.0, 0.1 + audio.spectrum("Music", 5) * 5.0, 1.0)
-    bind Entity("Band 6").Transform.scale <- vec3(1.0, 0.1 + audio.spectrum("Music", 6) * 5.0, 1.0)
-    bind Entity("Band 7").Transform.scale <- vec3(1.0, 0.1 + audio.spectrum("Music", 7) * 5.0, 1.0)
-    bind Entity("Band 8").Transform.scale <- vec3(1.0, 0.1 + audio.spectrum("Music", 8) * 5.0, 1.0)
-    bind Entity("Band 9").Transform.scale <- vec3(1.0, 0.1 + audio.spectrum("Music", 9) * 5.0, 1.0)
-    bind Entity("Band 10").Transform.scale <- vec3(1.0, 0.1 + audio.spectrum("Music", 10) * 5.0, 1.0)
-    bind Entity("Band 11").Transform.scale <- vec3(1.0, 0.1 + audio.spectrum("Music", 11) * 5.0, 1.0)
-    bind Entity("Band 12").Transform.scale <- vec3(1.0, 0.1 + audio.spectrum("Music", 12) * 5.0, 1.0)
-    bind Entity("Band 13").Transform.scale <- vec3(1.0, 0.1 + audio.spectrum("Music", 13) * 5.0, 1.0)
-    bind Entity("Band 14").Transform.scale <- vec3(1.0, 0.1 + audio.spectrum("Music", 14) * 5.0, 1.0)
-    bind Entity("Band 15").Transform.scale <- vec3(1.0, 0.1 + audio.spectrum("Music", 15) * 5.0, 1.0)
+    bind Entity("Band 0").Transform.scale <- vec3(1.0, 1.0, 0.1 + audio.spectrum("Music", 0) * 5.0)
+    bind Entity("Band 1").Transform.scale <- vec3(1.0, 1.0, 0.1 + audio.spectrum("Music", 1) * 5.0)
+    bind Entity("Band 2").Transform.scale <- vec3(1.0, 1.0, 0.1 + audio.spectrum("Music", 2) * 5.0)
+    bind Entity("Band 3").Transform.scale <- vec3(1.0, 1.0, 0.1 + audio.spectrum("Music", 3) * 5.0)
+    bind Entity("Band 4").Transform.scale <- vec3(1.0, 1.0, 0.1 + audio.spectrum("Music", 4) * 5.0)
+    bind Entity("Band 5").Transform.scale <- vec3(1.0, 1.0, 0.1 + audio.spectrum("Music", 5) * 5.0)
+    bind Entity("Band 6").Transform.scale <- vec3(1.0, 1.0, 0.1 + audio.spectrum("Music", 6) * 5.0)
+    bind Entity("Band 7").Transform.scale <- vec3(1.0, 1.0, 0.1 + audio.spectrum("Music", 7) * 5.0)
+    bind Entity("Band 8").Transform.scale <- vec3(1.0, 1.0, 0.1 + audio.spectrum("Music", 8) * 5.0)
+    bind Entity("Band 9").Transform.scale <- vec3(1.0, 1.0, 0.1 + audio.spectrum("Music", 9) * 5.0)
+    bind Entity("Band 10").Transform.scale <- vec3(1.0, 1.0, 0.1 + audio.spectrum("Music", 10) * 5.0)
+    bind Entity("Band 11").Transform.scale <- vec3(1.0, 1.0, 0.1 + audio.spectrum("Music", 11) * 5.0)
+    bind Entity("Band 12").Transform.scale <- vec3(1.0, 1.0, 0.1 + audio.spectrum("Music", 12) * 5.0)
+    bind Entity("Band 13").Transform.scale <- vec3(1.0, 1.0, 0.1 + audio.spectrum("Music", 13) * 5.0)
+    bind Entity("Band 14").Transform.scale <- vec3(1.0, 1.0, 0.1 + audio.spectrum("Music", 14) * 5.0)
+    bind Entity("Band 15").Transform.scale <- vec3(1.0, 1.0, 0.1 + audio.spectrum("Music", 15) * 5.0)
 
     bind Entity("Band 0").material.emissive <- hsv(0.550, 0.8, 1.0) * audio.spectrum("Music", 0) * 3.0
     bind Entity("Band 1").material.emissive <- hsv(0.575, 0.8, 1.0) * audio.spectrum("Music", 1) * 3.0

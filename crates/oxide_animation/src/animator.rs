@@ -143,8 +143,8 @@ pub struct AnimatorRuntime {
     pub player: Option<Entity>,
     /// Entità di ogni osso dello scheletro del modello (indici di `Skeleton`).
     pub bones: Vec<Option<Entity>>,
-    /// Root motion dell'ultimo aggiornamento, nello spazio del genitore
-    /// dell'osso radice: spostamento orizzontale e rotazione intorno a Y.
+    /// Root motion of the last update, in the space of the parent of the root
+    /// bone: movement on the ground (X and Y) and rotation around Z.
     pub root_delta: (Vec3, f32),
     /// Quanto le clip con root motion pesano nel primo layer (0–1).
     pub root_weight: f32,
@@ -419,15 +419,15 @@ pub(crate) fn drive_players(mut players: Query<(&mut AnimationPlayer, &DrivenBy)
     });
 }
 
-/// Toglie dalla posa dell'osso radice lo spostamento orizzontale e la
-/// rotazione intorno a Y (vanno all'entità, o si buttano). In parallelo.
+/// Removes from the pose of the root bone the movement on the ground and the
+/// rotation around Z (they go to the entity, or nowhere). In parallel.
 pub(crate) fn strip_root_motion(mut bones: Query<(&mut Transform, &RootMotionBone)>, runtimes: Query<&AnimatorRuntime>) {
     bones.par_iter_mut().for_each(|(mut transform, bone)| {
         if runtimes.get(bone.animator).is_err() {
             return;
         }
         let t = transform.translation;
-        let stripped = Vec3::new(bone.rest.translation.x, t.y, bone.rest.translation.z);
+        let stripped = bone.rest.translation.with_z(t.z);
         let rotation = crate::curves::strip_yaw(transform.rotation, bone.rest.rotation);
         if transform.translation != stripped || transform.rotation != rotation {
             transform.translation = stripped;
@@ -459,7 +459,7 @@ pub(crate) fn apply_root_motion(
         let (scale, rotation, _) = frame.to_scale_rotation_translation();
         let (delta, yaw) = runtime.root_delta;
         let world = rotation * (delta * scale);
-        let world = Vec3::new(world.x, 0.0, world.z);
+        let world = world.with_z(0.0);
         let velocity = world / runtime.dt;
         runtime.root_velocity = velocity;
         // L'entità che si muove: il primo character controller da qui in su.
@@ -470,13 +470,13 @@ pub(crate) fn apply_root_motion(
             while let Some(e) = cursor {
                 if let Ok(mut input) = inputs.get_mut(e) {
                     let w = runtime.root_weight;
-                    let wanted = Vec3::new(input.velocity.x, 0.0, input.velocity.z);
+                    let wanted = input.velocity.with_z(0.0);
                     let mixed = wanted * (1.0 - w) + velocity;
-                    input.velocity = Vec3::new(mixed.x, input.velocity.y, mixed.z);
+                    input.velocity = mixed.with_z(input.velocity.z);
                     if yaw != 0.0
                         && let Ok(mut t) = transforms.get_mut(e)
                     {
-                        t.rotate_y(yaw);
+                        t.rotate_z(yaw);
                     }
                     moved = true;
                     break;
@@ -491,7 +491,7 @@ pub(crate) fn apply_root_motion(
         if let Ok(mut t) = transforms.get_mut(entity) {
             t.translation += world;
             if yaw != 0.0 {
-                t.rotate_y(yaw);
+                t.rotate_z(yaw);
             }
         }
     }

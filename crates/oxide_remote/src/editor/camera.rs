@@ -1,15 +1,18 @@
-//! Camera dell'editor a volo libero, in stile Unreal: tasto destro tenuto
-//! premuto per guardarsi intorno, WASD per muoversi, Q/E per scendere e
-//! salire, rotellina (col destro premuto) per cambiare velocità.
+//! The editor's free-flying camera, as in Unreal: hold the right button to
+//! look around, WASD to move, Q/E to go down and up, the wheel (with the
+//! right button down) to change speed.
 
 use super::EditorOnly;
 use super::play_view::EditorInput;
 use bevy::prelude::*;
+use oxide_axes::{UP, angles_of, look_angles, look_right};
 use oxide_protocol::editing::CameraSpeed;
 
 #[derive(Component)]
 pub struct EditorCamera {
+    /// Around the vertical axis: 0 along X, positive to the right.
     yaw: f32,
+    /// Positive upwards.
     pitch: f32,
     speed: f32,
     /// La rotellina ha cambiato la velocità e l'editor non l'ha ancora letta.
@@ -24,9 +27,9 @@ impl EditorCamera {
 
     /// Mette la camera in `place`, senza rollio.
     pub fn look_from(&mut self, transform: &mut Transform, place: Transform) {
-        (self.yaw, self.pitch, _) = place.rotation.to_euler(EulerRot::YXZ);
+        (self.yaw, self.pitch) = angles_of(place.rotation);
         transform.translation = place.translation;
-        transform.rotation = Quat::from_euler(EulerRot::YXZ, self.yaw, self.pitch, 0.0);
+        transform.rotation = look_angles(self.yaw, self.pitch);
     }
 }
 
@@ -128,8 +131,8 @@ pub fn spawn_editor_camera(
         .filter(|(_, target)| !matches!(target, Some(bevy::camera::RenderTarget::Image(_))))
         .map(|(transform, _)| *transform)
         .next()
-        .unwrap_or_else(|| Transform::from_xyz(-4.0, 3.0, 6.0).looking_at(Vec3::ZERO, Vec3::Y));
-    let (yaw, pitch, _) = start.rotation.to_euler(EulerRot::YXZ);
+        .unwrap_or_else(|| Transform::from_xyz(-6.0, -4.0, 3.0).looking_at(Vec3::ZERO, UP));
+    let (yaw, pitch) = angles_of(start.rotation);
     commands.spawn((
         Name::new("Editor Camera"),
         EditorOnly,
@@ -324,9 +327,9 @@ pub fn fly(
         Some(cursor) => cursor.movement(),
         None => flight.mouse.pick([*motion, cursor_delta], time.delta_secs()),
     };
-    camera.yaw -= delta.x * LOOK_SENSITIVITY;
+    camera.yaw += delta.x * LOOK_SENSITIVITY;
     camera.pitch = (camera.pitch - delta.y * LOOK_SENSITIVITY).clamp(-1.54, 1.54);
-    transform.rotation = Quat::from_euler(EulerRot::YXZ, camera.yaw, camera.pitch, 0.0);
+    transform.rotation = look_angles(camera.yaw, camera.pitch);
 
     if scroll.y != 0.0 {
         camera.speed = CameraSpeed::clamp(camera.speed * 1.2_f32.powf(scroll.y.signum()));
@@ -336,14 +339,14 @@ pub fn fly(
     let held = |key: KeyCode| flight.held(keys.pressed(key), physical::key_down(key));
     let mut direction = Vec3::ZERO;
     let forward = transform.forward().as_vec3();
-    let right = transform.right().as_vec3();
+    let right = look_right(transform.rotation);
     for (key, axis) in [
         (KeyCode::KeyW, forward),
         (KeyCode::KeyS, -forward),
         (KeyCode::KeyD, right),
         (KeyCode::KeyA, -right),
-        (KeyCode::KeyE, Vec3::Y),
-        (KeyCode::KeyQ, -Vec3::Y),
+        (KeyCode::KeyE, UP),
+        (KeyCode::KeyQ, -UP),
     ] {
         if held(key) {
             direction += axis;

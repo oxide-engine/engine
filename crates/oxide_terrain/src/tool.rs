@@ -14,6 +14,7 @@ use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
+use oxide_axes::{UP, ground, over_ground};
 use oxide_protocol::terrain::{FoliageType, TerrainEdit, Tool, ToolBrush};
 use oxide_remote::EditorOnly;
 use oxide_remote::editor::{EDITOR_RENDER_LAYER, EditorCamera, EditorInput, EditorState, EditorGizmos, SurfaceRaycasts};
@@ -122,27 +123,27 @@ fn apply(state: &mut TerrainState, work: &mut Work, brush: &ToolBrush, erase: bo
     let foliage: Vec<FoliageType> =
         state.def().foliage.iter().filter(|kind| brush.foliage.is_empty() || brush.foliage.contains(&kind.name)).cloned().collect();
     // Un movimento veloce non deve lasciare macchie staccate.
-    let steps = ((from.xz().distance(to.xz()) / (shape.radius * 0.25)).ceil() as u32).clamp(1, 256);
+    let steps = ((ground(from).distance(ground(to)) / (shape.radius * 0.25)).ceil() as u32).clamp(1, 256);
     match work {
         Work::Surface(stroke) => {
             let dab = match brush.tool {
                 Tool::Raise => Dab::Sculpt { sign: if erase { -1.0 } else { 1.0 } },
                 Tool::Lower => Dab::Sculpt { sign: if erase { 1.0 } else { -1.0 } },
                 Tool::Smooth => Dab::Smooth,
-                Tool::Flatten => Dab::Flatten { height: start.y },
+                Tool::Flatten => Dab::Flatten { height: start.z },
                 Tool::Noise => Dab::Noise { size: brush.noise_size.max(0.5) },
                 Tool::Paint if brush.layer < layers => Dab::Paint { layer: brush.layer, erase },
                 _ => return,
             };
             for i in 1..=steps {
-                let center = from.xz().lerp(to.xz(), i as f32 / steps as f32);
+                let center = ground(from).lerp(ground(to), i as f32 / steps as f32);
                 state.edit(|data, scale| stroke.dab(data, scale, center, &shape, dab, dt / steps as f32));
             }
         }
         Work::Plants(stroke) => {
             let kinds: Vec<&FoliageType> = foliage.iter().collect();
             for i in 1..=steps {
-                let center = from.xz().lerp(to.xz(), i as f32 / steps as f32);
+                let center = ground(from).lerp(ground(to), i as f32 / steps as f32);
                 state.edit(|data, scale| stroke.dab(data, scale, &kinds, center, &shape, erase, dt / steps as f32));
             }
         }
@@ -154,12 +155,12 @@ fn ramp(state: &mut TerrainState, stroke: &mut Stroke, brush: &ToolBrush, from: 
     state.edit(|data, scale| stroke.ramp(data, scale, from, to, &shape));
 }
 
-/// Una pennellata fatta da un programma: passa per i punti (x, z nel mondo).
+/// Una pennellata fatta da un programma: passa per i punti (x, y nel mondo).
 pub fn stroke(state: &mut TerrainState, at: &GlobalTransform, brush: &ToolBrush, points: &[[f32; 2]], seconds: f32) -> Option<TerrainEdit> {
     let inverse = at.affine().inverse();
     let place = |state: &TerrainState, p: &[f32; 2]| {
-        let local = inverse.transform_point3(Vec3::new(p[0], 0.0, p[1]));
-        Vec3::new(local.x, state.height_at(local.xz()).unwrap_or(0.0), local.z)
+        let local = ground(inverse.transform_point3(Vec3::new(p[0], p[1], 0.0)));
+        over_ground(local, state.height_at(local).unwrap_or(0.0))
     };
     let start = place(state, points.first()?);
     let mut work = Work::new(brush.tool);
@@ -335,15 +336,15 @@ fn fill_mesh() -> Mesh {
     let ring = |r: u32, s: u32| 1 + (r - 1) * SEGMENTS + s % SEGMENTS;
     let mut indices = Vec::new();
     for s in 0..SEGMENTS {
-        indices.extend([0, ring(1, s + 1), ring(1, s)]);
+        indices.extend([0, ring(1, s), ring(1, s + 1)]);
         for r in 1..FILL_RINGS {
             let (a, b, c, d) = (ring(r, s), ring(r, s + 1), ring(r + 1, s), ring(r + 1, s + 1));
-            indices.extend([a, b, c, b, d, c]);
+            indices.extend([a, c, b, b, c, d]);
         }
     }
     Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0f32; 3]; count])
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0f32, 1.0, 0.0]; count])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![UP.to_array(); count])
         .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1.0f32; 4]; count])
         .with_inserted_indices(Indices::U32(indices))
 }
@@ -396,11 +397,11 @@ fn preview(
     };
     let on_ground = |local: Vec2| {
         let height = state.height_at(local)?;
-        Some(at.transform_point(Vec3::new(local.x, height + 0.05, local.y)))
+        Some(at.transform_point(over_ground(local, height + 0.05)))
     };
     let mut circle = |radius: f32, color: Color| {
         let points: Vec<Option<Vec3>> = (0..=SEGMENTS)
-            .map(|i| on_ground(point.xz() + Vec2::from_angle(i as f32 / SEGMENTS as f32 * std::f32::consts::TAU) * radius))
+            .map(|i| on_ground(ground(point) + Vec2::from_angle(i as f32 / SEGMENTS as f32 * std::f32::consts::TAU) * radius))
             .collect();
         for pair in points.windows(2) {
             if let [Some(a), Some(b)] = pair {
@@ -451,16 +452,16 @@ fn preview(
             // Fuori dal terreno il disco non si vede.
             let (height, alpha) = match state.height_at(local) {
                 Some(height) => (height, fill_alpha(brush.strength, brush.falloff, t)),
-                None => (point.y, 0.0),
+                None => (point.z, 0.0),
             };
-            positions.push(at.transform_point(Vec3::new(local.x, height + 0.04, local.y)).to_array());
+            positions.push(at.transform_point(over_ground(local, height + 0.04)).to_array());
             colors.push([rgb.red, rgb.green, rgb.blue, alpha]);
         };
-        vertex(point.xz(), 0.0);
+        vertex(ground(point), 0.0);
         for r in 1..=FILL_RINGS {
             let t = r as f32 / FILL_RINGS as f32;
             for s in 0..SEGMENTS {
-                vertex(point.xz() + Vec2::from_angle(s as f32 / SEGMENTS as f32 * std::f32::consts::TAU) * brush.radius * t, t);
+                vertex(ground(point) + Vec2::from_angle(s as f32 / SEGMENTS as f32 * std::f32::consts::TAU) * brush.radius * t, t);
             }
         }
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
@@ -468,9 +469,9 @@ fn preview(
     }
     // La rampa: da dove parte a dove arriva, larga come il pennello.
     if let Some(active) = tool.active.as_ref().filter(|_| brush.tool == Tool::Ramp) {
-        let side = (point.xz() - active.start.xz()).normalize_or_zero().perp() * brush.radius;
+        let side = ground(point - active.start).normalize_or_zero().perp() * brush.radius;
         for offset in [Vec2::ZERO, side, -side] {
-            let end = |p: Vec3| at.transform_point(Vec3::new(p.x + offset.x, p.y + 0.1, p.z + offset.y));
+            let end = |p: Vec3| at.transform_point(p + over_ground(offset, 0.1));
             gizmos.line(end(active.start), end(point), color);
         }
     }

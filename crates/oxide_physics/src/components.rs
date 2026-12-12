@@ -9,6 +9,8 @@ use crate::character::CharacterController;
 use bevy::prelude::*;
 use bevy_rapier3d::prelude as rp;
 use bevy_transform_interpolation::prelude::{TransformInterpolation, TranslationInterpolation};
+use oxide_axes::{over_ground, y_up};
+use std::f32::consts::TAU;
 
 /// Come si muove un corpo.
 #[derive(Component, Reflect, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -29,18 +31,25 @@ pub enum RigidBody {
 #[derive(Component, Reflect, Clone, Copy, Debug, PartialEq)]
 #[reflect(Component, Default)]
 pub enum Collider {
-    /// Scatola: dimensioni complete sui tre assi.
+    /// Box: full sizes forward (X), right (Y) and up (Z).
     Cuboid { size: Vec3 },
     Sphere { radius: f32 },
-    /// Capsula verticale (asse Y): `height` è l'altezza totale, calotte comprese.
+    /// Standing capsule (along Z): `height` is the total height, caps included.
     Capsule { radius: f32, height: f32 },
-    /// Cilindro verticale (asse Y).
+    /// Standing cylinder (along Z).
     Cylinder { radius: f32, height: f32 },
     /// Inviluppo convesso della `Mesh3d` dell'entità. Buono per oggetti dinamici.
     ConvexFromMesh,
     /// I triangoli della `Mesh3d` dell'entità. Solo per corpi statici o cinematici.
     TrimeshFromMesh,
 }
+
+/// Turns the shapes of Rapier that stand along Y: their Y goes up (Z), their Z
+/// forward (X) and their X right (Y). Being a cycle of the axes it mirrors nothing.
+pub(crate) const STAND: Quat = Quat::from_xyzw(0.5, 0.5, 0.5, 0.5);
+
+/// Sides of the prism that stands for the cylinder of a character.
+const CHARACTER_SIDES: u32 = 32;
 
 impl Default for Collider {
     fn default() -> Self {
@@ -49,13 +58,25 @@ impl Default for Collider {
 }
 
 impl Collider {
-    /// La forma del motore, se si può costruire senza mesh.
-    pub(crate) fn to_engine(self) -> Option<rp::Collider> {
+    /// The shape of the physics engine, if it can be built without a mesh.
+    ///
+    /// Rapier's cylinder stands along Y: it goes in a compound that turns it.
+    /// The character controller of Rapier reads the normals of a compound
+    /// without turning them (a character would never be on the ground), so a
+    /// `character` gets a prism with many sides instead.
+    pub(crate) fn to_engine(self, character: bool) -> Option<rp::Collider> {
         Some(match self {
             Collider::Cuboid { size } => rp::Collider::cuboid(size.x / 2.0, size.y / 2.0, size.z / 2.0),
             Collider::Sphere { radius } => rp::Collider::ball(radius),
-            Collider::Capsule { radius, height } => rp::Collider::capsule_y((height / 2.0 - radius).max(0.0), radius),
-            Collider::Cylinder { radius, height } => rp::Collider::cylinder(height / 2.0, radius),
+            Collider::Capsule { radius, height } => rp::Collider::capsule_z((height / 2.0 - radius).max(0.0), radius),
+            Collider::Cylinder { radius, height } if character => {
+                let rim = (0..CHARACTER_SIDES).map(|i| Vec2::from_angle(i as f32 / CHARACTER_SIDES as f32 * TAU) * radius);
+                let points: Vec<Vec3> = rim.flat_map(|p| [over_ground(p, height / 2.0), over_ground(p, -height / 2.0)]).collect();
+                rp::Collider::convex_hull(&points)?
+            }
+            Collider::Cylinder { radius, height } => {
+                rp::Collider::compound(vec![(Vec3::ZERO, STAND, rp::Collider::cylinder(height / 2.0, radius))])
+            }
             Collider::ConvexFromMesh | Collider::TrimeshFromMesh => return None,
         })
     }
@@ -198,7 +219,7 @@ pub(crate) fn plugin(app: &mut App) {
             PreUpdate,
             (
                 sync_bodies,
-                sync_colliders,
+                (sync_colliders, scale_cylinders).chain(),
                 crate::heightfield::sync_heightfields,
                 sync_materials,
                 sync_mass,
@@ -241,14 +262,37 @@ fn sync_bodies(mut commands: Commands, bodies: Query<(Entity, &RigidBody, Has<Ch
     }
 }
 
-fn sync_colliders(mut commands: Commands, colliders: Query<(Entity, &Collider), Changed<Collider>>) {
-    for (entity, collider) in &colliders {
+type ColliderChanged = Or<(Changed<Collider>, Added<CharacterController>)>;
+
+fn sync_colliders(mut commands: Commands, colliders: Query<(Entity, &Collider, Has<CharacterController>), ColliderChanged>) {
+    for (entity, collider, character) in &colliders {
         let mut entity = commands.entity(entity);
-        if let Some(shape) = collider.to_engine() {
+        if let Some(shape) = collider.to_engine(character) {
             entity.remove::<rp::AsyncCollider>().insert(shape);
         } else if let Some(from_mesh) = collider.from_mesh() {
             // Rapier costruisce il collider quando la `Mesh3d` è pronta.
             entity.remove::<rp::Collider>().insert(from_mesh);
+        }
+    }
+}
+
+/// `bevy_rapier` scales the parts of a compound as if they were not turned: the
+/// cylinders get the scale of their entity already along their own axes.
+fn scale_cylinders(
+    mut commands: Commands,
+    colliders: Query<
+        (Entity, &Collider, &GlobalTransform, Option<&rp::ColliderScale>, Has<CharacterController>),
+        Or<(ColliderChanged, Changed<GlobalTransform>)>,
+    >,
+) {
+    for (entity, collider, transform, current, character) in &colliders {
+        if matches!(collider, Collider::Cylinder { .. }) && !character {
+            let scale = y_up::size_back(transform.scale());
+            if !matches!(current, Some(rp::ColliderScale::Absolute(current)) if current.abs_diff_eq(scale, 1e-4)) {
+                commands.entity(entity).insert(rp::ColliderScale::Absolute(scale));
+            }
+        } else if current.is_some() {
+            commands.entity(entity).remove::<rp::ColliderScale>();
         }
     }
 }
@@ -321,7 +365,7 @@ fn cleanup_removed(
     }
     for e in colliders.read() {
         with(e, &|c| {
-            c.try_remove::<(rp::Collider, rp::AsyncCollider)>();
+            c.try_remove::<(rp::Collider, rp::AsyncCollider, rp::ColliderScale)>();
         });
     }
     for e in materials.read() {
@@ -395,5 +439,17 @@ fn trigger_messages(
                 exited.write(TriggerExited { sensor, other });
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn systems_have_no_access_conflicts() {
+        IntoSystem::into_system(sync_colliders).initialize(&mut World::new());
+        IntoSystem::into_system(scale_cylinders).initialize(&mut World::new());
+        IntoSystem::into_system(crate::heightfield::sync_heightfields).initialize(&mut World::new());
     }
 }

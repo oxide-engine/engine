@@ -218,10 +218,11 @@ fn project(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_in
     }
     var twist = mat3x3<f32>(vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, 1.0));
     if cloud.twist.x != 0.0 {
-        let angle = cloud.twist.x * (p.y - center.y);
+        // Around Z, the up axis.
+        let angle = cloud.twist.x * (p.z - center.z);
         let c = cos(angle);
         let sn = sin(angle);
-        twist = mat3x3<f32>(vec3(c, 0.0, -sn), vec3(0.0, 1.0, 0.0), vec3(sn, 0.0, c));
+        twist = mat3x3<f32>(vec3(c, sn, 0.0), vec3(-sn, c, 0.0), vec3(0.0, 0.0, 1.0));
         p = center + twist * (p - center);
     }
     if cloud.deform.x != 0.0 {
@@ -256,7 +257,8 @@ fn project(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_in
     } else {
         let d = -t.z;
         // Clamped as in the reference, so splats at the border do not explode.
-        let lim = 1.3 / vec2(view.clip_from_view[0][0], view.clip_from_view[1][1]);
+        // The x scale is negative in mirrored views (`axes.rs`).
+        let lim = 1.3 / vec2(abs(view.clip_from_view[0][0]), view.clip_from_view[1][1]);
         let txy = clamp(t.xy / d, -lim, lim) * d;
         jacobian = mat3x3<f32>(vec3(fx / d, 0.0, 0.0), vec3(0.0, fy / d, 0.0), vec3(fx * txy.x / (d * d), fy * txy.y / (d * d), 0.0));
     }

@@ -43,8 +43,10 @@ fn oxmat_mat3(m: mat4x4<f32>) -> mat3x3<f32> {
     return mat3x3<f32>(m[0].xyz, m[1].xyz, m[2].xyz);
 }"#,
     },
-    // Base tangente nel fragment: la tangente del vertice se c'è, altrimenti
-    // dalle derivate di posizione e UV (mesh senza tangenti).
+    // Tangent basis in the fragment: the tangent of the vertex when there is
+    // one, otherwise from the derivatives of position and UVs. T goes with U
+    // and B against V, as Bevy's tangents do. The two axes of the screen are a
+    // left-handed pair in a mirrored view (`axes.rs`): `side` takes it into account.
     Helper {
         name: "tbn_fs",
         deps: &[],
@@ -59,16 +61,18 @@ fn oxmat_tbn(in: OxIn) -> mat3x3<f32> {
     let dp1perp = cross(n, dp1);
     let t_d = dp2perp * duv1.x + dp1perp * duv2.x;
     let b_d = dp2perp * duv1.y + dp1perp * duv2.y;
-    let inv = inverseSqrt(max(max(dot(t_d, t_d), dot(b_d, b_d)), 1e-20));
+    let side = select(-1.0, 1.0, dot(dp1, dp2perp) >= 0.0);
+    let inv = side * inverseSqrt(max(max(dot(t_d, t_d), dot(b_d, b_d)), 1e-20));
     let t_v = normalize(in.world_tangent.xyz - n * dot(n, in.world_tangent.xyz) + vec3<f32>(1e-12, 0.0, 0.0));
     let b_v = cross(n, t_v) * in.world_tangent.w;
     let has_tangent = dot(in.world_tangent.xyz, in.world_tangent.xyz) > 1e-8;
     let t = select(t_d * inv, t_v, has_tangent);
-    let b = select(b_d * inv, b_v, has_tangent);
+    let b = select(-b_d * inv, b_v, has_tangent);
     return mat3x3<f32>(t, b, n);
 }"#,
     },
-    // Nel vertex non ci sono derivate: tangente del vertice o una base qualunque.
+    // There are no derivatives in the vertex stage: the tangent of the vertex,
+    // or one along the ground with B pointing up (`right = up × forward`).
     Helper {
         name: "tbn_vs",
         deps: &[],
@@ -76,10 +80,10 @@ fn oxmat_tbn(in: OxIn) -> mat3x3<f32> {
 fn oxmat_tbn(in: OxIn) -> mat3x3<f32> {
     let n = in.world_normal;
     let has_tangent = dot(in.world_tangent.xyz, in.world_tangent.xyz) > 1e-8;
-    let up = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(n.y) > 0.99);
-    let raw = select(cross(up, n), in.world_tangent.xyz, has_tangent);
+    let up = select(vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(1.0, 0.0, 0.0), abs(n.z) > 0.99);
+    let raw = select(cross(n, up), in.world_tangent.xyz, has_tangent);
     let t = normalize(raw - n * dot(n, raw) + vec3<f32>(1e-12, 0.0, 0.0));
-    let w = select(1.0, in.world_tangent.w, has_tangent);
+    let w = select(-1.0, in.world_tangent.w, has_tangent);
     return mat3x3<f32>(t, cross(n, t) * w, n);
 }"#,
     },
@@ -107,6 +111,8 @@ fn oxmat_blend_normals(a: vec3<f32>, b: vec3<f32>) -> vec3<f32> {
         name: "triplanar",
         deps: &[],
         source: r#"
+// On the walls the picture stands upright (V goes down, against Z); on the
+// ground its top is towards +X and its right towards +Y.
 fn oxmat_triplanar_weights(normal: vec3<f32>, sharpness: f32) -> vec3<f32> {
     let w = pow(abs(normal), vec3<f32>(max(sharpness, 0.01)));
     return w / max(w.x + w.y + w.z, 1e-5);
@@ -114,9 +120,9 @@ fn oxmat_triplanar_weights(normal: vec3<f32>, sharpness: f32) -> vec3<f32> {
 
 fn oxmat_triplanar(t: texture_2d<f32>, s: sampler, position: vec3<f32>, normal: vec3<f32>, sharpness: f32) -> vec4<f32> {
     let w = oxmat_triplanar_weights(normal, sharpness);
-    let x = textureSample(t, s, position.zy);
-    let y = textureSample(t, s, position.xz);
-    let z = textureSample(t, s, position.xy);
+    let x = textureSample(t, s, vec2<f32>(position.y, -position.z));
+    let y = textureSample(t, s, vec2<f32>(position.x, -position.z));
+    let z = textureSample(t, s, vec2<f32>(position.y, -position.x));
     return x * w.x + y * w.y + z * w.z;
 }"#,
     },
@@ -124,16 +130,17 @@ fn oxmat_triplanar(t: texture_2d<f32>, s: sampler, position: vec3<f32>, normal: 
         name: "triplanar_normal",
         deps: &["triplanar", "unpack_normal"],
         source: r#"
-// Normal map triplanare (fusione whiteout per asse); il risultato è in spazio mondo.
+// Triplanar normal map (whiteout blending per axis), in world space. Same
+// projections as `oxmat_triplanar`: X of the map goes with U, Y against V.
 fn oxmat_triplanar_normal(t: texture_2d<f32>, s: sampler, position: vec3<f32>, normal: vec3<f32>, sharpness: f32, strength: f32) -> vec3<f32> {
     let w = oxmat_triplanar_weights(normal, sharpness);
-    var nx = oxmat_unpack_normal(textureSample(t, s, position.zy), strength);
-    var ny = oxmat_unpack_normal(textureSample(t, s, position.xz), strength);
-    var nz = oxmat_unpack_normal(textureSample(t, s, position.xy), strength);
-    nx = vec3<f32>(nx.xy + normal.zy, abs(nx.z) * normal.x);
+    var nx = oxmat_unpack_normal(textureSample(t, s, vec2<f32>(position.y, -position.z)), strength);
+    var ny = oxmat_unpack_normal(textureSample(t, s, vec2<f32>(position.x, -position.z)), strength);
+    var nz = oxmat_unpack_normal(textureSample(t, s, vec2<f32>(position.y, -position.x)), strength);
+    nx = vec3<f32>(nx.xy + normal.yz, abs(nx.z) * normal.x);
     ny = vec3<f32>(ny.xy + normal.xz, abs(ny.z) * normal.y);
-    nz = vec3<f32>(nz.xy + normal.xy, abs(nz.z) * normal.z);
-    return normalize(nx.zyx * w.x + ny.xzy * w.y + nz.xyz * w.z);
+    nz = vec3<f32>(nz.xy + normal.yx, abs(nz.z) * normal.z);
+    return normalize(nx.zxy * w.x + ny.xzy * w.y + nz.yxz * w.z);
 }"#,
     },
     Helper {

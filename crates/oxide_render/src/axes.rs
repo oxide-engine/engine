@@ -1,0 +1,436 @@
+//! The axes of the world on screen: X forward, Y right, Z up (`oxide_axes`,
+//! docs/axes.md).
+//!
+//! Bevy's math is right-handed and the world is left-handed: the two meet in
+//! the cameras. [`AxesPlugin`] mirrors the picture of every [`Camera3d`]: the
+//! matrix that goes from the view to the screen gets its x flipped, right after
+//! Bevy computes it. Everything that goes through that matrix follows by itself:
+//! `world_to_viewport` and `viewport_to_world`, picking, motion vectors, the
+//! light clusters, the passes that rebuild a position from the depth.
+//!
+//! A mirrored view sees the triangles wound the other way round.
+//! `Camera::invert_culling` makes Bevy's materials cull the right side (Bevy
+//! forgets it in the prepass and in the deferred pass: [`invert_prepass_culling`]);
+//! a material with its own pipeline calls [`cull_mode_for`]. Some of Bevy's
+//! shaders take a view that is not mirrored, or a world with Y up, for granted:
+//! [`PATCHES`] corrects them when they load.
+//!
+//! **Cubemaps** (skyboxes, environment maps, reflection probes) are the usual
+//! ones, authored with Y up and +Z in front: [`cube_direction`] says which texel
+//! a direction of the world reads. The middle of the +Z face is in front (+X),
+//! +X is on the right (+Y), +Y at the top (+Z). Whoever fills a cubemap goes back
+//! with [`cube_direction_back`].
+//!
+//! A camera that renders for a computation and not for a person (the faces of a
+//! cubemap, the cards of Patina) keeps Bevy's picture with [`Unmirrored`].
+
+use bevy::asset::AssetEventSystems;
+use bevy::camera::CameraUpdateSystems;
+use bevy::mesh::{MeshVertexAttribute, VertexAttributeValues};
+use bevy::pbr::{MeshPipelineKey, ViewKeyPrepassCache, check_prepass_views_need_specialization};
+use bevy::platform::collections::HashSet;
+use bevy::prelude::*;
+use bevy::render::camera::{DirtySpecializations, camera_system};
+use bevy::render::render_resource::Face;
+use bevy::render::view::{ExtractedView, RetainedViewEntity};
+use bevy::render::{Render, RenderApp, RenderSystems};
+use bevy::shader::Source;
+
+pub use oxide_axes::*;
+
+/// A 3D camera that keeps Bevy's right-handed picture.
+#[derive(Component, Clone, Copy, Default, Debug, Reflect)]
+#[reflect(Component, Default)]
+pub struct Unmirrored;
+
+pub struct AxesPlugin;
+
+impl Plugin for AxesPlugin {
+    fn build(&self, app: &mut App) {
+        app.register_type::<Unmirrored>()
+            .add_systems(PostStartup, mirror_cameras.after(camera_system).in_set(CameraUpdateSystems))
+            .add_systems(PostUpdate, (mirror_cameras.after(camera_system).in_set(CameraUpdateSystems), patch_shaders.after(AssetEventSystems)));
+        if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
+            render_app.init_resource::<InvertedPrepasses>().add_systems(
+                Render,
+                (restore_prepass_keys.before(check_prepass_views_need_specialization), invert_prepass_culling.after(check_prepass_views_need_specialization))
+                    .in_set(RenderSystems::PrepareAssets)
+                    .run_if(resource_exists::<ViewKeyPrepassCache>),
+            );
+        }
+    }
+}
+
+/// The views whose prepass culls the other side.
+#[derive(Resource, Default)]
+struct InvertedPrepasses(HashSet<RetainedViewEntity>);
+
+/// Before Bevy compares the keys of the prepasses with its own, without
+/// `INVERT_CULLING`: a difference would specialize every mesh again, each frame.
+fn restore_prepass_keys(mut keys: ResMut<ViewKeyPrepassCache>, inverted: Res<InvertedPrepasses>) {
+    for view in &inverted.0 {
+        if let Some(key) = keys.get_mut(view) {
+            key.remove(MeshPipelineKey::INVERT_CULLING);
+        }
+    }
+}
+
+/// Bevy gives `INVERT_CULLING` to the main pass only: in the prepass, the
+/// deferred one included, a mirrored view would keep the back of the meshes.
+fn invert_prepass_culling(
+    views: Query<&ExtractedView>,
+    mut keys: ResMut<ViewKeyPrepassCache>,
+    mut inverted: ResMut<InvertedPrepasses>,
+    mut dirty: ResMut<DirtySpecializations>,
+) {
+    let mut now = HashSet::default();
+    for view in &views {
+        if view.invert_culling
+            && let Some(key) = keys.get_mut(&view.retained_view_entity)
+        {
+            key.insert(MeshPipelineKey::INVERT_CULLING);
+            now.insert(view.retained_view_entity);
+        }
+    }
+    dirty.views.extend(now.symmetric_difference(&inverted.0).copied());
+    inverted.0 = now;
+}
+
+/// Mirrors the projection of the cameras. `camera_system` writes a fresh matrix
+/// only when something changes, so this looks at the sign before flipping it.
+fn mirror_cameras(mut cameras: Query<(&mut Camera, Has<Unmirrored>), With<Camera3d>>) {
+    for (mut camera, unmirrored) in &mut cameras {
+        let mirrored = !unmirrored;
+        let x = camera.computed.clip_from_view.x_axis.x;
+        if x != 0.0 && (x < 0.0) != mirrored {
+            let clip_from_view = mirror(camera.computed.clip_from_view);
+            camera.computed.clip_from_view = clip_from_view;
+        }
+        if camera.invert_culling != mirrored {
+            camera.invert_culling = mirrored;
+        }
+    }
+}
+
+/// The same projection with left and right exchanged.
+pub fn mirror(clip_from_view: Mat4) -> Mat4 {
+    Mat4::from_scale(Vec3::new(-1.0, 1.0, 1.0)) * clip_from_view
+}
+
+/// The side to cull in a pipeline of ours: the back for a normal view (a shadow
+/// map), the front for a mirrored one.
+pub fn cull_mode_for(key: MeshPipelineKey, side: Option<Face>) -> Option<Face> {
+    if !key.contains(MeshPipelineKey::INVERT_CULLING) {
+        return side;
+    }
+    side.map(|side| match side {
+        Face::Front => Face::Back,
+        Face::Back => Face::Front,
+    })
+}
+
+/// The direction that samples a cubemap (right, up, forward) for a direction of
+/// the world. The patched shaders of Bevy do the same with `.yzx`.
+pub fn cube_direction(world: Vec3) -> Vec3 {
+    world.yzx()
+}
+
+/// The direction of the world a texel of a cubemap shows.
+pub fn cube_direction_back(cube: Vec3) -> Vec3 {
+    cube.zxy()
+}
+
+/// A correction to a shader of Bevy: the file (the end of its path), what to
+/// look for and what to write instead.
+struct Patch {
+    file: &'static str,
+    edits: &'static [(&'static str, &'static str)],
+}
+
+/// Exact texts of Bevy 0.20.1 (the version is pinned): a text that is not there
+/// any more is an error in the log, and the test below fails.
+const PATCHES: &[Patch] = &[
+    // Double-sided materials turn the normal of the side they see from behind:
+    // in a mirrored view `front_facing` says the opposite.
+    Patch {
+        file: "bevy_pbr/render/pbr_functions.wesl",
+        edits: &[("return is_front == positive_determinant;", "let mirrored = view_bindings::view.clip_from_view[0][0] < 0.0;\n    return (is_front != mirrored) == positive_determinant;")],
+    },
+    // Ambient occlusion walks on the screen along directions of the view.
+    Patch {
+        file: "bevy_pbr/ssao/ssao.wesl",
+        edits: &[
+            ("safe_radius * view.clip_from_view[0][0])", "safe_radius * abs(view.clip_from_view[0][0]))"),
+            ("vec2<f32>(omega.x, -omega.y) * sample_scale", "vec2<f32>(omega.x * sign(view.clip_from_view[0][0]), -omega.y) * sample_scale"),
+        ],
+    },
+    // Cubemaps: Bevy reads them with `(x, y, -z)`, here the world has X forward,
+    // Y right and Z up ([`cube_direction`]). Whoever writes one for them (the sky
+    // of the atmosphere) goes the other way.
+    Patch { file: "bevy_core_pipeline/skybox/skybox.wesl", edits: &[("ray_direction * vec3(1.0, 1.0, -1.0)", "ray_direction.yzx")] },
+    Patch {
+        file: "bevy_pbr/light_probe/environment_map.wesl",
+        edits: &[
+            ("    sample_dir.z = -sample_dir.z;\n    return sample_dir;", "    return sample_dir.yzx;"),
+            ("irradiance_sample_dir.z = -irradiance_sample_dir.z;", "irradiance_sample_dir = irradiance_sample_dir.yzx;"),
+            ("radiance_sample_dir.z = -radiance_sample_dir.z;", "radiance_sample_dir = radiance_sample_dir.yzx;"),
+        ],
+    },
+    Patch { file: "bevy_pbr/atmosphere/environment.wesl", edits: &[("ray_dir_ws.z = -ray_dir_ws.z;", "ray_dir_ws = ray_dir_ws.zxy;")] },
+    // The axes of the sky around a camera. Bevy takes its horizontal ones from
+    // the world's Z, with a fallback only exactly at the pole of the planet: a few
+    // metres from there (always, with Z up) what is left of Z is rounding noise,
+    // and the sky tilts. Here they come from Y; up (the second column) is right.
+    Patch {
+        file: "bevy_pbr/atmosphere/functions.wesl",
+        edits: &[
+            (
+                "/// Converts a direction in world space to atmosphere space\n",
+                "fn sky_axes() -> mat3x3<f32> {\n    let up = atmosphere_transforms.world_from_atmosphere[1].xyz;\n    let back = vec3(0.0, -1.0, 0.0) + up * up.y;\n    return mat3x3(cross(up, back), up, back);\n}\n\n/// Converts a direction in world space to atmosphere space\n",
+            ),
+            ("let dir_as = atmosphere_transforms.atmosphere_from_world * vec4(dir_ws, 0.0);\n    return dir_as.xyz;", "return dir_ws * sky_axes();"),
+            ("let dir_ws = atmosphere_transforms.world_from_atmosphere * vec4(dir_as, 0.0);\n    return dir_ws.xyz;", "return sky_axes() * dir_as;"),
+        ],
+    },
+    // Decals ([`crate::decals`]): the top of the picture is the local +X, its
+    // right the local +Y. Bevy's parallax of the forward ones divides the
+    // tangents by a scale that is only right without a rotation.
+    Patch { file: "bevy_pbr/decal/clustered.wesl", edits: &[("decal_space_vector.xy * vec2(1.0, -1.0)", "vec2(decal_space_vector.y, -decal_space_vector.x)")] },
+    Patch {
+        file: "bevy_pbr/decal/forward.wesl",
+        edits: &[
+            (
+                "let scale = (world_from_local * vec4(1.0, 1.0, 1.0, 0.0)).xyz;",
+                "let picture_size = vec2(length(world_from_local[1].xyz), length(world_from_local[0].xyz));",
+            ),
+            ("let scaled_tangent = vec4(in.world_tangent.xyz / scale, in.world_tangent.w);", ""),
+            ("calculate_tbn_mikktspace(in.world_normal, scaled_tangent)", "calculate_tbn_mikktspace(in.world_normal, in.world_tangent)"),
+            ("let T = TBN[0];", "let T = TBN[0] / picture_size.x;"),
+            ("let B = TBN[1];", "let B = TBN[1] / picture_size.y;"),
+        ],
+    },
+    // The pictures that lights project (`SpotLightTexture`,
+    // `DirectionalLightTexture`): the local +X of a light is their left.
+    Patch {
+        file: "bevy_pbr/render/pbr_lighting.wesl",
+        edits: &[
+            ("(local_position.z * (*light).spot_light_tan_angle)) * vec2(-0.5, 0.5) + 0.5", "(local_position.z * (*light).spot_light_tan_angle)) * vec2(0.5, 0.5) + 0.5"),
+            ("local_position.xy * vec2(-0.5, 0.5) + 0.5", "local_position.xy * vec2(-0.5, -0.5) + 0.5"),
+        ],
+    },
+];
+
+/// Applies the edits of a patch, or says which text is missing.
+fn apply(patch: &Patch, source: &str) -> Result<String, &'static str> {
+    let mut text = source.to_owned();
+    for &(find, replace) in patch.edits {
+        if text.matches(find).count() != 1 {
+            return Err(find);
+        }
+        text = text.replacen(find, replace, 1);
+    }
+    Ok(text)
+}
+
+/// Corrects Bevy's shaders in the frame they load, before the renderer sees them.
+fn patch_shaders(mut events: MessageReader<AssetEvent<Shader>>, mut shaders: ResMut<Assets<Shader>>, mut done: Local<Vec<AssetId<Shader>>>) {
+    for event in events.read() {
+        let AssetEvent::Added { id } = event else { continue };
+        let Some(shader) = shaders.get(*id) else { continue };
+        let Some(patch) = PATCHES.iter().find(|patch| shader.path.ends_with(patch.file)) else { continue };
+        if done.contains(id) {
+            continue;
+        }
+        let (Source::Wesl(source) | Source::Wgsl(source)) = &shader.source else { continue };
+        match apply(patch, source) {
+            Ok(text) => {
+                done.push(*id);
+                if let Some(mut shader) = shaders.get_mut(*id) {
+                    shader.source = Source::Wesl(text.into());
+                }
+            }
+            Err(missing) => error!("{}: the correction for the mirrored view does not apply, {missing:?} not found", patch.file),
+        }
+    }
+}
+
+/// Meshes authored with Y up, as the ones Bevy generates.
+pub trait MeshFromYUp {
+    /// The same mesh in the engine's axes: the +Y of the source is up, its +Z
+    /// the front. Sizes change places with it: [`y_up::size_back`] gives the
+    /// size to ask Bevy for.
+    fn from_y_up(self) -> Mesh;
+}
+
+impl MeshFromYUp for Mesh {
+    fn from_y_up(mut self) -> Mesh {
+        let vectors = |mesh: &mut Mesh, attribute: MeshVertexAttribute| {
+            if let Some(VertexAttributeValues::Float32x3(values)) = mesh.attribute_mut(attribute) {
+                for value in values {
+                    *value = y_up::point(Vec3::from_array(*value)).to_array();
+                }
+            }
+        };
+        vectors(&mut self, Mesh::ATTRIBUTE_POSITION);
+        vectors(&mut self, Mesh::ATTRIBUTE_NORMAL);
+        if let Some(VertexAttributeValues::Float32x4(values)) = self.attribute_mut(Mesh::ATTRIBUTE_TANGENT) {
+            for value in values {
+                let [x, y, z, w] = *value;
+                *value = y_up::point(Vec3::new(x, y, z)).extend(-w).to_array();
+            }
+        }
+        if let Err(error) = self.invert_winding() {
+            warn!("mesh with Y up: {error}");
+        }
+        self
+    }
+}
+
+impl<T: Into<Mesh>> MeshFromYUpShape for T {}
+
+/// The same, straight from a shape: `Cylinder::new(0.5, 2.0).z_up()`.
+pub trait MeshFromYUpShape: Into<Mesh> {
+    fn z_up(self) -> Mesh {
+        self.into().from_y_up()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::camera::{CameraProjection, PerspectiveProjection};
+
+    fn app() -> App {
+        let mut app = App::new();
+        app.add_systems(Update, mirror_cameras);
+        app
+    }
+
+    fn camera(at: Transform) -> (Camera, GlobalTransform) {
+        let projection = PerspectiveProjection { aspect_ratio: 1.0, ..default() };
+        let mut camera = Camera::default();
+        camera.computed.clip_from_view = projection.get_clip_from_view();
+        (camera, at.into())
+    }
+
+    /// Where a point ends up on the screen, from -1 to 1 (x right, y up).
+    fn on_screen(camera: &Camera, at: &GlobalTransform, point: Vec3) -> Vec3 {
+        camera.world_to_ndc(at, point).unwrap()
+    }
+
+    #[test]
+    fn the_systems_have_no_conflicts() {
+        IntoSystem::into_system(mirror_cameras).initialize(&mut World::new());
+        IntoSystem::into_system(patch_shaders).initialize(&mut World::new());
+        IntoSystem::into_system(restore_prepass_keys).initialize(&mut World::new());
+        IntoSystem::into_system(invert_prepass_culling).initialize(&mut World::new());
+    }
+
+    /// The key of the prepass of a mirrored view inverts the culling, the one of
+    /// another view does not, and the meshes are specialized again only once.
+    #[test]
+    fn the_prepass_of_a_mirrored_view_inverts_the_culling() {
+        let mut app = App::new();
+        app.init_resource::<ViewKeyPrepassCache>()
+            .init_resource::<InvertedPrepasses>()
+            .init_resource::<DirtySpecializations>()
+            .add_systems(Update, (restore_prepass_keys, check_prepass_views_need_specialization, invert_prepass_culling).chain());
+        let views = [true, false].map(|invert_culling| {
+            let entity = app.world_mut().spawn_empty().id();
+            let retained_view_entity = RetainedViewEntity::new(entity.into(), None, 0);
+            app.world_mut().entity_mut(entity).insert((
+                Msaa::Off,
+                ExtractedView {
+                    retained_view_entity,
+                    clip_from_view: Mat4::IDENTITY,
+                    world_from_view: GlobalTransform::IDENTITY,
+                    clip_from_world: None,
+                    target_format: bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+                    viewport: UVec4::ZERO,
+                    color_grading: default(),
+                    invert_culling,
+                },
+            ));
+            retained_view_entity
+        });
+        for frame in 0..3 {
+            app.world_mut().resource_mut::<DirtySpecializations>().views.clear();
+            app.update();
+            let inverted = views.map(|view| app.world().resource::<ViewKeyPrepassCache>()[&view].contains(MeshPipelineKey::INVERT_CULLING));
+            assert_eq!(inverted, [true, false]);
+            assert_eq!(app.world().resource::<DirtySpecializations>().views.is_empty(), frame > 0);
+        }
+    }
+
+    #[test]
+    fn y_is_on_the_right_of_the_screen_and_z_at_the_top() {
+        let mut app = app();
+        let entity = app.world_mut().spawn((Camera3d::default(), camera(Transform::from_rotation(LOOK_FORWARD)))).id();
+        // Twice: the flip must not undo itself.
+        app.update();
+        app.update();
+        let (camera, at) = app.world_mut().query::<(&Camera, &GlobalTransform)>().get(app.world(), entity).unwrap();
+        assert!(camera.invert_culling);
+        assert!(on_screen(camera, at, FORWARD * 10.0 + RIGHT).x > 0.01);
+        assert!(on_screen(camera, at, FORWARD * 10.0 + UP).y > 0.01);
+        // And back: the ray of a point on the right goes right.
+        let far = camera.ndc_to_world(at, Vec3::new(0.5, 0.0, 0.5)).unwrap();
+        assert!(far.y > 0.0 && far.x > 0.0, "{far}");
+    }
+
+    #[test]
+    fn a_camera_can_keep_bevys_picture() {
+        let mut app = app();
+        let entity = app.world_mut().spawn((Camera3d::default(), camera(Transform::IDENTITY))).id();
+        app.update();
+        app.world_mut().entity_mut(entity).insert(Unmirrored);
+        app.update();
+        let camera = app.world().get::<Camera>(entity).unwrap();
+        assert!(!camera.invert_culling && camera.computed.clip_from_view.x_axis.x > 0.0);
+    }
+
+    /// A cubemap is upright and reads from left to right, with its front ahead.
+    #[test]
+    fn cubemaps_look_forward() {
+        assert_eq!(cube_direction(FORWARD), Vec3::Z);
+        assert_eq!(cube_direction(RIGHT), Vec3::X);
+        assert_eq!(cube_direction(UP), Vec3::Y);
+        let v = Vec3::new(1.0, 2.0, 3.0);
+        assert_eq!(cube_direction_back(cube_direction(v)), v);
+        assert_eq!(cube_direction_back(Vec3::NEG_X), LEFT);
+    }
+
+    /// The faces of the generated meshes look outwards and the cylinder stands.
+    #[test]
+    fn generated_meshes_are_converted() {
+        let size = Vec3::new(1.0, 2.0, 4.0);
+        for (mesh, half) in [(Cuboid::from_size(y_up::size_back(size)).z_up(), size / 2.0), (Cylinder::new(0.5, 4.0).z_up(), Vec3::new(0.5, 0.5, 2.0))] {
+            let Some(VertexAttributeValues::Float32x3(positions)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { panic!() };
+            let Some(VertexAttributeValues::Float32x3(normals)) = mesh.attribute(Mesh::ATTRIBUTE_NORMAL) else { panic!() };
+            let top = positions.iter().fold(Vec3::ZERO, |top, p| top.max(Vec3::from_array(*p)));
+            assert!(top.abs_diff_eq(half, 0.02), "{top} {half}");
+            let indices: Vec<usize> = mesh.indices().unwrap().iter().collect();
+            for t in indices.chunks_exact(3) {
+                let [a, b, c] = [t[0], t[1], t[2]].map(|i| Vec3::from_array(positions[i]));
+                let face = (b - a).cross(c - a);
+                assert!(face.dot(Vec3::from_array(normals[t[0]])) >= 0.0);
+            }
+        }
+    }
+
+    /// The texts the corrections look for are in the shaders of this Bevy.
+    #[test]
+    fn the_corrections_apply_to_bevys_shaders() {
+        let home = std::env::var("CARGO_HOME").map(std::path::PathBuf::from).unwrap_or_else(|_| std::path::PathBuf::from(std::env::var("USERPROFILE").unwrap()).join(".cargo"));
+        let sources = std::fs::read_dir(home.join("registry/src")).unwrap();
+        let registry = sources.flatten().map(|entry| entry.path()).find(|path| path.join("bevy_pbr-0.20.1").is_dir()).expect("the sources of bevy_pbr 0.20.1");
+        for patch in PATCHES {
+            let (name, path) = patch.file.split_once('/').unwrap();
+            let file = registry.join(format!("{name}-0.20.1/src")).join(path);
+            let text = std::fs::read_to_string(&file).unwrap();
+            if let Err(missing) = apply(patch, &text) {
+                panic!("{}: {missing:?}", patch.file);
+            }
+        }
+    }
+}

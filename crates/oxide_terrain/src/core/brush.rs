@@ -7,7 +7,8 @@
 use super::Rect;
 use super::data::{Scale, TerrainData, Weights};
 use super::journal::{Dirty, Edit, TILE, Tile, read_tile, tile_rect};
-use bevy::math::{IVec2, UVec2, Vec2};
+use bevy::math::{IVec2, UVec2, Vec2, Vec3};
+use oxide_axes::ground;
 use oxide_protocol::terrain::MAX_LAYERS;
 use std::collections::HashMap;
 
@@ -120,10 +121,10 @@ impl Stroke {
         }
     }
 
-    /// Una rampa dritta tra due punti (metri locali: x, quota, z), larga
-    /// quanto il pennello.
-    pub fn ramp(&mut self, data: &mut TerrainData, scale: &Scale, from: bevy::math::Vec3, to: bevy::math::Vec3, brush: &Brush) -> Dirty {
-        let (a, b) = (Vec2::new(from.x, from.z), Vec2::new(to.x, to.z));
+    /// A straight ramp between two points (in the space of the terrain, heights
+    /// on Z), as wide as the brush.
+    pub fn ramp(&mut self, data: &mut TerrainData, scale: &Scale, from: Vec3, to: Vec3, brush: &Brush) -> Dirty {
+        let (a, b) = (ground(from), ground(to));
         let reach = Vec2::splat(brush.radius);
         let low = scale.to_grid(a.min(b) - reach).floor().as_ivec2();
         let high = scale.to_grid(a.max(b) + reach).ceil().as_ivec2();
@@ -137,7 +138,7 @@ impl Stroke {
             let t = ((at - a).dot(b - a) / length).clamp(0.0, 1.0);
             let w = brush.weight(at.distance(a.lerp(b, t)));
             let value = old.get(p);
-            value + (scale.value(from.y + (to.y - from.y) * t) - value) * w
+            value + (scale.value(from.z + (to.z - from.z) * t) - value) * w
         });
         Dirty { heights: Some(rect), ..Default::default() }
     }
@@ -324,13 +325,12 @@ mod tests {
     use super::super::data::tests::hills;
     use super::super::journal::Content;
     use super::*;
-    use bevy::math::Vec3;
     use std::sync::Arc;
 
     const BRUSH: Brush = Brush { radius: 10.0, strength: 0.5, falloff: 0.5 };
 
-    fn height(data: &TerrainData, scale: &Scale, x: f32, z: f32) -> f32 {
-        data.height_at(scale, scale.to_grid(Vec2::new(x, z))).unwrap()
+    fn height(data: &TerrainData, scale: &Scale, x: f32, y: f32) -> f32 {
+        data.height_at(scale, scale.to_grid(Vec2::new(x, y))).unwrap()
     }
 
     #[test]
@@ -378,7 +378,7 @@ mod tests {
 
         let mut ramp = data.clone();
         let mut stroke = Stroke::default();
-        stroke.ramp(&mut ramp, &scale, Vec3::new(-30.0, 0.0, 0.0), Vec3::new(30.0, 60.0, 0.0), &BRUSH);
+        stroke.ramp(&mut ramp, &scale, Vec3::new(-30.0, 0.0, 0.0), Vec3::new(30.0, 0.0, 60.0), &BRUSH);
         assert!((height(&ramp, &scale, 0.0, 0.0) - 30.0).abs() < 0.1);
         assert!((height(&ramp, &scale, 15.0, 2.0) - 45.0).abs() < 0.1);
     }

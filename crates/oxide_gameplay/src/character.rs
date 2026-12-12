@@ -22,6 +22,7 @@
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use oxide_physics::{CharacterController, CharacterInput, CharacterState, Collider};
+use oxide_axes::{UP, angles_of, facing, ground, look_angles, look_direction, look_right, over_ground};
 use oxide_remote::editor::EditorState;
 
 use crate::flow::{GameState, GameplaySystems};
@@ -32,7 +33,7 @@ pub const CONTEXT: &str = "character";
 
 /// The actions the controllers read, with their default bindings.
 pub mod actions {
-    /// 2D: WASD, left stick (y is forward).
+    /// 2D: WASD, left stick (x is right, y is forward).
     pub const MOVE: &str = "character.move";
     /// 2D: the mouse, in pixels (y is up).
     pub const LOOK: &str = "character.look";
@@ -117,7 +118,8 @@ pub struct ThirdPersonCamera {
     pub max_distance: f32,
     /// The point it looks at, above the centre of the player, in m.
     pub target_height: f32,
-    /// Around the player, in degrees (0: looking towards -Z).
+    /// Around the player, in degrees (0: looking towards +X, positive: to the
+    /// right).
     pub yaw_degrees: f32,
     /// Up and down, in degrees (negative: from above).
     pub pitch_degrees: f32,
@@ -203,9 +205,9 @@ fn activate_context(
 /// (length ≤ 1), and whether run is held.
 fn wish_direction(input: &ActionState, view: &Transform) -> (Vec3, bool) {
     let axis = input.axis2d(actions::MOVE).clamp_length_max(1.0);
-    let forward = view.forward().with_y(0.0).normalize_or_zero();
-    let right = view.right().with_y(0.0).normalize_or_zero();
-    (forward * axis.y + right * axis.x, input.pressed(actions::RUN))
+    let forward = ground(look_direction(view.rotation)).normalize_or_zero();
+    let right = ground(look_right(view.rotation)).normalize_or_zero();
+    (over_ground(forward * axis.y + right * axis.x, 0.0), input.pressed(actions::RUN))
 }
 
 fn first_person_look(input: Res<ActionState>, freed: Res<FreedCursor>, mut cameras: Query<(&FirstPersonCamera, &mut Transform)>) {
@@ -214,11 +216,11 @@ fn first_person_look(input: Res<ActionState>, freed: Res<FreedCursor>, mut camer
         return;
     }
     for (camera, mut transform) in &mut cameras {
-        let (yaw, pitch, _) = transform.rotation.to_euler(EulerRot::YXZ);
+        let (yaw, pitch) = angles_of(transform.rotation);
         let limit = camera.max_pitch_degrees.clamp(0.0, 89.0).to_radians();
-        let yaw = yaw - look.x * camera.sensitivity;
+        let yaw = yaw + look.x * camera.sensitivity;
         let pitch = (pitch + look.y * camera.sensitivity).clamp(-limit, limit);
-        transform.rotation = Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0);
+        transform.rotation = look_angles(yaw, pitch);
     }
 }
 
@@ -244,7 +246,7 @@ fn first_person_follow(
 ) {
     let Some((controller, player)) = players.iter().next() else { return };
     for mut camera in &mut cameras {
-        camera.translation = player.translation + Vec3::Y * controller.eye_height;
+        camera.translation = player.translation + UP * controller.eye_height;
     }
 }
 
@@ -257,7 +259,7 @@ fn third_person_orbit(input: Res<ActionState>, freed: Res<FreedCursor>, mut came
     for mut camera in &mut cameras {
         if look != Vec2::ZERO {
             let degrees_per_pixel = camera.sensitivity.to_degrees();
-            camera.yaw_degrees = (camera.yaw_degrees - look.x * degrees_per_pixel).rem_euclid(360.0);
+            camera.yaw_degrees = (camera.yaw_degrees + look.x * degrees_per_pixel).rem_euclid(360.0);
             let (low, high) = (camera.min_pitch_degrees.max(-89.0), camera.max_pitch_degrees.min(89.0));
             camera.pitch_degrees = (camera.pitch_degrees + look.y * degrees_per_pixel).clamp(low.min(high), high);
         }
@@ -283,11 +285,10 @@ fn third_person_move(
         if state.grounded && input.just_pressed(actions::JUMP) && controller.jump_speed > 0.0 {
             character.jump_speed = controller.jump_speed;
         }
-        // Face where it walks: -Z forward, like the cameras.
+        // Its front (+X) goes where it walks.
         if wish.length_squared() > 1e-4 {
-            let target = Transform::IDENTITY.looking_to(wish, Vec3::Y).rotation;
             let t = 1.0 - (-controller.turn_rate.max(0.0) * time.delta_secs()).exp();
-            transform.rotation = transform.rotation.slerp(target, t);
+            transform.rotation = transform.rotation.slerp(facing(wish), t);
         }
     }
 }
@@ -298,9 +299,9 @@ fn third_person_follow(
 ) {
     let Some(player) = players.iter().next() else { return };
     for (camera, mut transform) in &mut cameras {
-        let target = player.translation + Vec3::Y * camera.target_height;
-        let rotation = Quat::from_euler(EulerRot::YXZ, camera.yaw_degrees.to_radians(), camera.pitch_degrees.to_radians(), 0.0);
-        transform.translation = target + rotation * Vec3::Z * camera.distance;
+        let target = player.translation + UP * camera.target_height;
+        let rotation = look_angles(camera.yaw_degrees.to_radians(), camera.pitch_degrees.to_radians());
+        transform.translation = target - look_direction(rotation) * camera.distance;
         transform.rotation = rotation;
     }
 }
@@ -348,6 +349,7 @@ fn capture_cursor(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oxide_axes::{FORWARD, RIGHT, front, look};
 
     fn initializes<M>(system: impl IntoSystem<(), (), M>) {
         IntoSystem::into_system(system).initialize(&mut World::new());
@@ -385,8 +387,7 @@ mod tests {
             .world_mut()
             .spawn((FirstPersonController::default(), CharacterInput::default(), CharacterState { grounded: true, ..default() }, Transform::from_xyz(1.0, 2.0, 3.0)))
             .id();
-        // Looking along +X.
-        let camera = app.world_mut().spawn((FirstPersonCamera::default(), Transform::default().looking_to(Vec3::X, Vec3::Y))).id();
+        let camera = app.world_mut().spawn((FirstPersonCamera::default(), Transform::from_rotation(look(RIGHT)))).id();
         app.update();
         assert!(app.world().resource::<InputMap>().is_context_active(CONTEXT));
         // As `oxide.input.inject` does: forward held, a tap of jump.
@@ -395,10 +396,10 @@ mod tests {
         injected.tap(actions::JUMP);
         app.update();
         let input = *app.world().get::<CharacterInput>(player).unwrap();
-        assert!((input.velocity - Vec3::X * 5.0).length() < 1e-4, "{input:?}");
+        assert!((input.velocity - RIGHT * 5.0).length() < 1e-4, "{input:?}");
         assert_eq!(input.jump_speed, 6.0);
         let eyes = app.world().get::<Transform>(camera).unwrap().translation;
-        assert!((eyes - Vec3::new(1.0, 2.7, 3.0)).length() < 1e-4, "{eyes}");
+        assert!((eyes - Vec3::new(1.0, 2.0, 3.7)).length() < 1e-4, "{eyes}");
     }
 
     #[test]
@@ -419,9 +420,48 @@ mod tests {
         app.update();
         app.update();
         let transform = *app.world().get::<Transform>(camera).unwrap();
-        // Yaw 0: behind the player on +Z, looking towards -Z.
-        assert!((transform.translation - Vec3::new(0.0, 0.5, 4.0)).length() < 1e-4, "{transform:?}");
-        assert!(transform.forward().dot(Vec3::NEG_Z) > 0.999);
+        // Yaw 0: behind the player on -X, looking towards +X.
+        assert!((transform.translation - Vec3::new(-4.0, 0.0, 0.5)).length() < 1e-4, "{transform:?}");
+        assert!(look_direction(transform.rotation).dot(FORWARD) > 0.999);
+    }
+
+    /// The mouse to the right and upwards turns the view right and up.
+    #[test]
+    fn the_mouse_turns_right_and_up() {
+        let mut app = app();
+        app.world_mut().spawn((FirstPersonController::default(), CharacterInput::default(), CharacterState::default(), Transform::default()));
+        let eyes = app.world_mut().spawn((FirstPersonCamera::default(), Transform::from_rotation(look(FORWARD)))).id();
+        let orbit = app.world_mut().spawn((ThirdPersonCamera { pitch_degrees: 0.0, ..default() }, Transform::default())).id();
+        app.update();
+        app.world_mut().resource_mut::<crate::input::InjectedInput>().hold(actions::LOOK, Vec2::new(50.0, 20.0));
+        app.update();
+        let view = app.world().get::<Transform>(eyes).unwrap().rotation;
+        let direction = look_direction(view);
+        assert!(direction.y > 0.05 && direction.z > 0.02 && direction.x > 0.9, "{direction}");
+        assert!((view * Vec3::Y).z > 0.9 && look_right(view).z.abs() < 1e-5, "the horizon stays level: {view}");
+        let orbit = app.world().get::<ThirdPersonCamera>(orbit).unwrap();
+        assert!(orbit.yaw_degrees > 0.0 && orbit.yaw_degrees < 90.0 && orbit.pitch_degrees > 0.0, "{orbit:?}");
+    }
+
+    #[test]
+    fn a_third_person_player_walks_right_and_turns_there() {
+        let mut app = app();
+        let player = app
+            .world_mut()
+            .spawn((ThirdPersonController { turn_rate: 1000.0, ..default() }, CharacterInput::default(), CharacterState::default(), Transform::default()))
+            .id();
+        app.world_mut().spawn((ThirdPersonCamera::default(), Transform::default()));
+        app.update();
+        app.update();
+        app.world_mut().resource_mut::<crate::input::InjectedInput>().hold(actions::MOVE, Vec2::X);
+        for _ in 0..3 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            app.update();
+        }
+        let velocity = app.world().get::<CharacterInput>(player).unwrap().velocity;
+        assert!((velocity - RIGHT * 2.0).length() < 1e-4, "{velocity}");
+        let body = app.world().get::<Transform>(player).unwrap().rotation;
+        assert!(front(body).dot(RIGHT) > 0.99 && (body * UP).dot(UP) > 0.999, "{body}");
     }
 
     #[test]

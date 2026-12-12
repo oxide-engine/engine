@@ -75,7 +75,7 @@ pub struct UiWorldAnchor {
 
 impl Default for UiWorldAnchor {
     fn default() -> Self {
-        Self { offset: Vec3::Y * 2.0, max_distance: 40.0, scale_with_distance: true, reference_distance: 8.0 }
+        Self { offset: Vec3::Z * 2.0, max_distance: 40.0, scale_with_distance: true, reference_distance: 8.0 }
     }
 }
 

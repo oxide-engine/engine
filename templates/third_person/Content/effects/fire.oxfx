@@ -7,7 +7,7 @@
         Shape(shape: Disc, radius: 0.18),
         Velocity(speed: (0.6, 1.4), spread: 12.0),
         Rotation(spin: (-90.0, 90.0)),
-        Gravity(acceleration: (0.0, 1.2, 0.0)),
+        Gravity(acceleration: (0.0, 0.0, 1.2)),
         Drag(amount: 0.8),
         Turbulence(strength: 1.2),
         ColorOverLife(

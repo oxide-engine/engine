@@ -13,6 +13,9 @@
 //! nuclei CPU (`facet::core`, `patina::core`, `material_graph::core`, `effect_model`): li usano l'import degli asset,
 //! la CLI e l'editor.
 
+/// The axes of the world: cameras, generated meshes, conversions.
+#[cfg(feature = "bevy")]
+pub mod axes;
 pub mod effect_model;
 pub mod facet;
 pub mod material_graph;
@@ -78,6 +81,7 @@ mod plugin {
     impl Plugin for OxideRenderPlugin {
         fn build(&self, app: &mut App) {
             app.add_plugins((
+                crate::axes::AxesPlugin,
                 crate::visualize::VisualizePlugin,
                 (crate::view_style::ViewStylePlugin, crate::view_resolution::ViewResolutionPlugin),
                 (crate::settings::RenderSettingsPlugin, crate::height_fog::HeightFogPlugin, crate::film_grain::FilmGrainPlugin, crate::clouds::CloudsPlugin),

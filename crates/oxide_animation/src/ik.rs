@@ -11,6 +11,7 @@
 use crate::animator::AnimatorRuntime;
 use bevy::ecs::entity::Entity;
 use bevy::prelude::*;
+use oxide_axes::{BACK, FORWARD};
 
 /// Catene a due ossa (braccio, gamba) che raggiungono un punto.
 #[derive(Component, Reflect, Clone, Debug, Default)]
@@ -29,8 +30,9 @@ pub struct IkChain {
     /// Bersaglio: un'entità, oppure `point` nel mondo.
     pub target: Option<Entity>,
     pub point: Vec3,
-    /// Verso dove si piega il giunto di mezzo (punto nel mondo, relativo alla
-    /// radice della catena se `pole_local`).
+    /// Where the middle joint bends to: a point in the world, or with
+    /// `pole_local` from the root of the chain in the space of the animated
+    /// entity: backwards (-X) for an elbow, forwards (+X) for a knee.
     pub pole: Vec3,
     pub pole_local: bool,
     /// 0 = animazione, 1 = tutto IK.
@@ -49,7 +51,7 @@ impl Default for IkChain {
             tip: String::new(),
             target: None,
             point: Vec3::ZERO,
-            pole: Vec3::new(0.0, 0.0, 1.0),
+            pole: BACK,
             pole_local: true,
             weight: 1.0,
             keep_tip_rotation: false,
@@ -74,7 +76,8 @@ pub struct LookAt {
     pub weight: f32,
     /// Angolo massimo rispetto alla direzione del corpo (gradi).
     pub max_angle: f32,
-    /// Davanti del personaggio nello spazio dell'entità animata.
+    /// The front of the character in the space of the animated entity (+X for
+    /// a model as it is imported).
     pub forward: Vec3,
     /// Secondi per seguire un cambio di bersaglio o di peso.
     pub smoothing: f32,
@@ -94,7 +97,7 @@ impl Default for LookAt {
             bones: Vec::new(),
             weight: 1.0,
             max_angle: 75.0,
-            forward: Vec3::NEG_Z,
+            forward: FORWARD,
             smoothing: 0.25,
             current: None,
             current_weight: 0.0,
@@ -221,7 +224,7 @@ pub(crate) fn solve_ik(
                 None => goal,
             };
             look.current = Some(smoothed);
-            let forward = (body.rotation * look.forward).normalize_or(Vec3::NEG_Z);
+            let forward = (body.rotation * look.forward).normalize_or(FORWARD);
             let wanted = (smoothed - head_global.translation).normalize_or(forward);
             // Limite d'angolo rispetto al davanti del corpo.
             let max = look.max_angle.to_radians();
@@ -252,22 +255,22 @@ mod tests {
 
     #[test]
     fn due_ossa_raggiungono_il_bersaglio() {
-        let a = Vec3::new(0.0, 1.0, 0.0);
-        let b = Vec3::new(0.0, 0.55, 0.0);
-        let c = Vec3::new(0.0, 0.1, 0.0);
-        let target = Vec3::new(0.2, 0.3, 0.3);
-        let pole = Vec3::new(0.0, 0.55, 1.0);
+        let a = Vec3::new(0.0, 0.0, 1.0);
+        let b = Vec3::new(0.0, 0.0, 0.55);
+        let c = Vec3::new(0.0, 0.0, 0.1);
+        let target = Vec3::new(0.3, 0.2, 0.3);
+        let pole = Vec3::new(1.0, 0.0, 0.55);
         let (r_root, r_mid) = solve_two_bone(a, b, c, target, pole);
         let nb = a + r_root * (b - a);
         let nc = nb + r_mid * (r_root * (c - b));
         assert!((nc - target).length() < 1e-3, "{nc} != {target}");
         assert!(((nb - a).length() - 0.45).abs() < 1e-4 && ((nc - nb).length() - 0.45).abs() < 1e-4, "lunghezze conservate");
-        assert!(nb.z > 0.0, "il ginocchio va verso il polo: {nb}");
+        assert!(nb.x > 0.0, "il ginocchio va verso il polo: {nb}");
         // Bersaglio troppo lontano: la catena si stende verso di lui.
-        let far = Vec3::new(0.0, 1.0, 5.0);
+        let far = Vec3::new(5.0, 0.0, 1.0);
         let (r_root, r_mid) = solve_two_bone(a, b, c, far, pole);
         let nb = a + r_root * (b - a);
         let nc = nb + r_mid * (r_root * (c - b));
-        assert!((nc - a).normalize().dot(Vec3::Z) > 0.999 && (nc - a).length() > 0.89, "{nc}");
+        assert!((nc - a).normalize().dot(FORWARD) > 0.999 && (nc - a).length() > 0.89, "{nc}");
     }
 }

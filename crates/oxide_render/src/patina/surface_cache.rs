@@ -164,7 +164,8 @@ fn spawn_capture_cameras(mut commands: Commands, mut images: ResMut<Assets<Image
             Name::new(format!("Patina Card Capture {index}")),
             PatinaInternal,
             CardCaptureCamera { index, job: None },
-            Camera3d::default(),
+            // The x axis of a card is the right of Bevy's picture (`cards.rs`).
+            (Camera3d::default(), crate::axes::Unmirrored),
             Camera {
                 is_active: false,
                 order: -100 - index as isize,

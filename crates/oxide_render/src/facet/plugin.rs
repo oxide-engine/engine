@@ -138,7 +138,8 @@ impl Plugin for FacetPlugin {
             .register_type::<FacetDebugView>()
             .init_resource::<FacetDebugView>()
             .init_resource::<PendingReplacements>()
-            .add_systems(Update, (replace_gltf_meshes, render::depth_texture_binding, follow_visualization));
+            .add_observer(render::depth_texture_binding)
+            .add_systems(Update, (replace_gltf_meshes, follow_visualization));
         register_visualizations(app);
         if std::env::args().any(|a| a == "--facet-deferred") {
             app.add_systems(Update, deferred_cameras);

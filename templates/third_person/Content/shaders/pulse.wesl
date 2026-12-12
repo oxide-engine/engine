@@ -29,7 +29,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var pbr_input = pbr_input_from_standard_material(in, is_front);
 
     let p = oxide_material.params0;
-    let stripe = smoothstep(0.6, 1.0, sin(in.world_position.y * p.y - time() * p.x));
+    let stripe = smoothstep(0.6, 1.0, sin(in.world_position.z * p.y - time() * p.x));
     let color = oxide_material.params1;
     pbr_input.material.base_color = mix(pbr_input.material.base_color, color, stripe);
     pbr_input.material.emissive = vec4(color.rgb * stripe * p.z, 1.0);

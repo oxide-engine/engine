@@ -33,7 +33,7 @@ use std::time::{Duration, Instant};
 const FIRST_LAYER: usize = 56;
 /// Studi aperti insieme, al massimo.
 const MAX_VIEWERS: usize = 4;
-const ORIGIN: Vec3 = Vec3::new(0.0, -8000.0, 0.0);
+const ORIGIN: Vec3 = Vec3::new(0.0, 0.0, -8000.0);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_FPS: f32 = 60.0;
 /// Frame ridisegnati dopo un cambiamento.
@@ -219,7 +219,7 @@ fn drive(
                     Name::new("Model Preview Floor"),
                     Mesh3d(floor.0.clone()),
                     MeshMaterial3d(floor.1.clone()),
-                    Transform::from_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
+                    Transform::default(),
                     Visibility::Hidden,
                     NoWireframe,
                     render_layers.clone(),
@@ -275,8 +275,7 @@ fn drive(
                             viewer.settle = LOADED_FRAMES;
                             if let Ok((mut transform, mut visibility)) = floors.get_mut(studio.floor) {
                                 let center = info.center() - origin;
-                                *transform = Transform::from_translation(Vec3::new(center.x, info.min.y - origin.y, center.z))
-                                    .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2))
+                                *transform = Transform::from_translation(Vec3::new(center.x, center.y, info.min.z - origin.z))
                                     .with_scale(Vec3::splat(info.radius() * 4.0));
                                 *visibility = Visibility::Inherited;
                             }

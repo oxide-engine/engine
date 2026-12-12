@@ -197,14 +197,14 @@ impl WorldSchema {
                 },
             ],
             methods: vec![FnSchema {
-                name: "rotate_y".into(),
+                name: "rotate_z".into(),
                 params: vec![FnParamSchema {
                     name: "angle".into(),
                     ty: Type::Float,
                 }],
                 ret: Type::Void,
                 is_task: false,
-                doc: Some("Ruota attorno all'asse Y di `angle` radianti.".into()),
+                doc: Some("Turns around the vertical axis (Z) by `angle` radians: positive to the right.".into()),
                 rust_source: None,
             }],
             rust_source: None,

@@ -173,7 +173,7 @@ impl Compiled {
              fn oxmat_check_fragment(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {{\n\
              \x20   var in: OxIn;\n\
              \x20   in.frag_coord = position;\n\
-             \x20   in.world_normal = vec3<f32>(0.0, 1.0, 0.0);\n\
+             \x20   in.world_normal = vec3<f32>(0.0, 0.0, 1.0);\n\
              \x20   let surface = oxmat_surface(in);\n\
              \x20   return vec4<f32>(surface.base_color + surface.emissive + surface.normal, surface.opacity * oxmat_opacity(in));\n\
              }}\n\n\
@@ -181,7 +181,7 @@ impl Compiled {
              fn oxmat_check_vertex(@location(0) position: vec3<f32>) -> @builtin(position) vec4<f32> {{\n\
              \x20   var in: OxIn;\n\
              \x20   in.world_position = position;\n\
-             \x20   in.world_normal = vec3<f32>(0.0, 1.0, 0.0);\n\
+             \x20   in.world_normal = vec3<f32>(0.0, 0.0, 1.0);\n\
              \x20   return vec4<f32>(position + oxmat_wpo(in), 1.0);\n\
              }}\n",
             self.body.replace("@group(OXMAT_GROUP)", "@group(3)")

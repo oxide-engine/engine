@@ -95,7 +95,8 @@ module id alone means its first parameter (`spawn_rate` is
 
 - **Positions** of the Spawn modules (shape, mesh, attractor and vortex
   centres, the box of a vector field) are in the space of the effect; the
-  velocity and the forces are in the world.
+  velocity and the forces are in the world (X forward, Y right, Z up, in
+  metres: gravity is `(0, 0, -9.81)`).
 - **Mesh Surface**: `mesh` names a model of the Content (`props/rock.glb`,
   its first mesh, or `rock.glb#Mesh2/Primitive0`); empty, the mesh of the
   effect's own entity or of its parent, where it is. Triangles are chosen by
@@ -104,7 +105,9 @@ module id alone means its first parameter (`spawn_rate` is
   and other tools: grid size, box, one vector per cell; at most 256 cells per
   side), an asset of kind *Vector Field*, copied at import. `tightness` 0 adds
   the field as a force, 1 makes it the velocity; `tile` repeats it outside
-  its box, otherwise it does nothing there.
+  its box, otherwise it does nothing there. The numbers of the file are used as
+  they are, in the axes of the engine and in metres; a file in centimetres takes
+  `scale` 0.01.
 - **Collision** bounces particles off the surface the camera sees in front
   of them, from the depth of the prepass (Bevy and Facet) and its normal:
   `radius` keeps them off the surface, `thickness` is how far behind the

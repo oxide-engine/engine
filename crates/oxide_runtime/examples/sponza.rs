@@ -19,6 +19,7 @@ use bevy::light::CascadeShadowConfigBuilder;
 use bevy::prelude::*;
 use bevy::window::{PresentMode, PrimaryWindow};
 use oxide_runtime::OxidePlugins;
+use oxide_runtime::axes::UP;
 use oxide_runtime::assets::{ProjectAssetsPlugin, use_project_assets};
 
 const MAIN: &str = "main_sponza/NewSponza_Main_glTF_003.gltf";
@@ -135,7 +136,7 @@ fn setup(
             shadow_maps_enabled: true,
             ..default()
         },
-        Transform::from_xyz(2.0, 20.0, 4.0).looking_at(Vec3::new(-1.0, 0.0, -1.5), Vec3::Y),
+        Transform::from_xyz(4.0, -2.0, 20.0).looking_at(Vec3::new(-1.5, 1.0, 0.0), UP),
         CascadeShadowConfigBuilder { maximum_distance: 60.0, ..default() }.build(),
     ));
     commands.spawn((
@@ -144,7 +145,7 @@ fn setup(
         bevy::camera::Hdr,
         Msaa::Off,
         bevy::anti_alias::smaa::Smaa::default(),
-        Transform::from_xyz(-11.0, 1.7, 0.4).looking_at(Vec3::new(8.0, 4.5, -0.3), Vec3::Y),
+        Transform::from_xyz(0.4, 11.0, 1.7).looking_at(Vec3::new(-0.3, -8.0, 4.5), UP),
     ));
 }
 

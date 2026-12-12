@@ -15,8 +15,8 @@ component Hunter requires NavAgent {
     private last_seen: vec3? = none
 
     fn can_see(target: entity) -> bool {
-        let eye = Transform.position + vec3(0.0, 0.3, 0.0)
-        let goal = target.Transform.position + vec3(0.0, 0.3, 0.0)
+        let eye = Transform.position + vec3(0.0, 0.0, 0.3)
+        let goal = target.Transform.position + vec3(0.0, 0.0, 0.3)
         let ok = distance(eye, goal) <= sight
             && !Physics.raycast_any(eye, goal, ignore: [self, target])
         player_visible = ok

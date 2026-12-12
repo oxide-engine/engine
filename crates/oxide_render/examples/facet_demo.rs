@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+use oxide_render::axes::*;
 use oxide_render::facet::core::{dag, encode, hierarchy, testmesh};
 use oxide_render::facet::{FacetAsset, FacetMesh3d, FacetPlugin};
 
@@ -18,7 +19,7 @@ fn main() {
         .add_plugins((DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window { resolution: (1280, 720).into(), ..default() }),
             ..default()
-        }), FacetPlugin, oxide_render::decals::DecalPlugin))
+        }), AxesPlugin, FacetPlugin, oxide_render::decals::DecalPlugin))
         .add_systems(Startup, setup)
         .add_systems(Update, (spin, screenshot_and_exit))
         .run();
@@ -54,56 +55,57 @@ fn setup(
     });
     let stone = materials.add(StandardMaterial { base_color: Color::srgb(0.55, 0.6, 0.75), perceptual_roughness: 0.8, ..default() });
     let gold_sphere = commands
-        .spawn((FacetMesh3d { asset: sphere.clone(), mesh: 0 }, MeshMaterial3d(gold), Transform::from_xyz(0.0, 1.0, 0.0), Spin))
+        .spawn((FacetMesh3d { asset: sphere.clone(), mesh: 0 }, MeshMaterial3d(gold), Transform::from_xyz(0.0, 0.0, 1.0), Spin))
         .id();
     // `--layer-test`: la sfera d'oro su un altro layer, la camera non la deve vedere.
     if std::env::args().any(|a| a == "--layer-test") {
         commands.entity(gold_sphere).insert(bevy::camera::visibility::RenderLayers::layer(1));
     }
     for i in 0..6 {
-        let x = -7.5 + i as f32 * 3.0;
+        let y = -7.5 + i as f32 * 3.0;
         commands.spawn((
             FacetMesh3d { asset: sphere.clone(), mesh: 0 },
             MeshMaterial3d(stone.clone()),
-            Transform::from_xyz(x, 0.6, -6.0).with_scale(Vec3::splat(0.6)),
+            Transform::from_xyz(6.0, y, 0.6).with_scale(Vec3::splat(0.6)),
         ));
     }
     commands.spawn((
         FacetMesh3d { asset: islands, mesh: 0 },
-        Transform::from_xyz(-30.0, 0.3, -10.0).with_scale(Vec3::splat(0.25)),
+        Transform::from_xyz(10.0, -30.0, 0.3).with_scale(Vec3::splat(0.25)),
     ));
     // Dietro un muro (mesh normale): l'occlusione le deve scartare senza cambiare l'immagine.
     for i in 0..12 {
-        let x = -11.0 + i as f32 * 2.0;
+        let y = -11.0 + i as f32 * 2.0;
         commands.spawn((
             FacetMesh3d { asset: sphere.clone(), mesh: 0 },
-            Transform::from_xyz(x, 0.8, -14.0).with_scale(Vec3::splat(0.7)),
+            Transform::from_xyz(14.0, y, 0.8).with_scale(Vec3::splat(0.7)),
         ));
     }
     commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(16.0, 3.5, 0.4))),
+        Mesh3d(meshes.add(Cuboid::new(0.4, 16.0, 3.5))),
         MeshMaterial3d(materials.add(Color::srgb(0.5, 0.45, 0.4))),
-        Transform::from_xyz(-2.0, 1.75, -10.0),
+        Transform::from_xyz(10.0, -2.0, 1.75),
     ));
-    // Mesh normali che attraversano la sfera: le intersezioni devono essere nette.
+    // Plain meshes that cross the sphere: the intersections must be sharp. The
+    // red bar goes from left to right, longer on the right.
     commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(3.0, 0.3, 0.3))),
+        Mesh3d(meshes.add(Cuboid::new(0.3, 3.4, 0.3))),
         MeshMaterial3d(materials.add(Color::srgb(0.8, 0.2, 0.1))),
-        Transform::from_xyz(0.0, 1.0, 0.0),
+        Transform::from_xyz(0.0, 0.2, 1.0),
     ));
     commands.spawn((
-        Mesh3d(meshes.add(Plane3d::default().mesh().size(80.0, 80.0))),
+        Mesh3d(meshes.add(Plane3d::default().mesh().size(80.0, 80.0).z_up())),
         MeshMaterial3d(materials.add(Color::srgb(0.3, 0.35, 0.3))),
     ));
-    commands.spawn((DirectionalLight { illuminance: 8000.0, shadow_maps_enabled: true, ..default() }, Transform::from_xyz(3.0, 8.0, 2.0).looking_at(Vec3::ZERO, Vec3::Y)));
+    commands.spawn((DirectionalLight { illuminance: 8000.0, shadow_maps_enabled: true, ..default() }, Transform::from_xyz(-2.0, 3.0, 8.0).looking_at(Vec3::ZERO, UP)));
     let camera = commands
-        .spawn((Camera3d::default(), Msaa::Off, Transform::from_xyz(2.5, 2.4, 4.5).looking_at(Vec3::new(0.0, 0.8, -1.0), Vec3::Y)))
+        .spawn((Camera3d::default(), Msaa::Off, Transform::from_xyz(-4.5, 2.5, 2.4).looking_at(Vec3::new(1.0, 0.0, 0.8), UP)))
         .id();
     // `--decal`: una forward decal sulla sfera d'oro (Facet) e sul pavimento.
     if std::env::args().any(|a| a == "--decal") {
         commands.spawn((
             oxide_render::decals::Decal { color: Color::srgba(0.1, 0.9, 0.3, 0.9), ..default() },
-            Transform::from_xyz(0.0, 1.6, 0.6).with_scale(Vec3::new(1.6, 2.0, 1.6)),
+            Transform::from_xyz(-0.6, 0.0, 1.6).with_scale(Vec3::new(1.6, 1.6, 2.0)),
         ));
     }
     // `--taa`: TAA di Bevy, che legge i motion vector (con `--facet-deferred`
@@ -125,7 +127,7 @@ fn spin(time: Res<Time>, mut q: Query<&mut Transform, With<Spin>>) {
         return;
     }
     for mut t in &mut q {
-        t.rotate_y(time.delta_secs() * 0.3);
+        t.rotate_z(time.delta_secs() * 0.3);
     }
 }
 

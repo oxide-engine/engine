@@ -11,15 +11,15 @@ commands.spawn((
     Name::new("Player"),
     CharacterController::default(),
     Animator::new("characters/mannequin/mannequin.oxanim"),
-    Transform::from_xyz(0.0, 0.9, 0.0),
+    Transform::from_xyz(0.0, 0.0, 0.9),
 )).with_children(|p| {
     // The glTF model (any child with Bevy's AnimationPlayer).
-    p.spawn((AssetInstance { path: "characters/mannequin/UAL1_Standard_RM.glb".into() }, Transform::from_xyz(0.0, -0.9, 0.0)));
+    p.spawn((AssetInstance { path: "characters/mannequin/UAL1_Standard_RM.glb".into() }, Transform::from_xyz(0.0, 0.0, -0.9)));
 });
 
 fn drive(mut q: Query<(&mut Animator, &CharacterState)>) {
     for (mut animator, state) in &mut q {
-        animator.set_float("speed", state.velocity.xz().length());
+        animator.set_float("speed", state.velocity.xy().length());
         animator.set_bool("grounded", state.grounded);
     }
 }
@@ -65,8 +65,9 @@ Conversions:
   sampling forced to 30 fps, skeleton only). The armature has scale 0.01
   (Unreal centimeters): the retarget works in global coordinates, so the
   scale does not matter.
-- UAL: no conversion, the glb files are ready. The mannequin faces +Z
-  (glTF convention), is in T-pose, about 1.8 m tall. The root motion is on the
+- UAL: no conversion, the glb files are ready. In the source the mannequin faces
+  +Z (glTF convention); the import turns it to +X, the front of every body in
+  the engine ([axes.md](axes.md)). It is in T-pose, about 1.8 m tall. The root motion is on the
   `root` bone, a child of the `Armature` node.
 
 Where they are:
@@ -209,7 +210,7 @@ animator.trigger("jump");
   `AnimationPlayer` that Bevy puts on the armature root) can be that entity
   itself or a descendant. The graph is compiled once and shared.
 - **Root motion.** The `root_bone` loses the horizontal displacement and the
-  rotation around Y in the pose (always: clips stay in place). Clips with
+  rotation around Z in the pose (always: clips stay in place). Clips with
   `root_motion: true` in the first layer give a displacement (from the bone
   track sampled at 60 Hz, with the full turns of loops) that, with
   `RootMotionMode::Apply`, goes:

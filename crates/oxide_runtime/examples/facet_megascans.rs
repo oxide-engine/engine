@@ -19,6 +19,7 @@
 use bevy::gltf::GltfLoaderSettings;
 use bevy::prelude::*;
 use oxide_runtime::OxidePlugins;
+use oxide_runtime::axes::{MeshFromYUpShape, UP};
 
 const ASSETS: [&str; 6] = [
     "megascans/huge_icelandic_lava_cliff_sieoz/siEoZ_tier_1.gltf",
@@ -41,8 +42,8 @@ fn dolly(mut camera: Query<&mut Transform, With<Camera3d>>, mut frame: Local<u32
     let t = (*frame as f32 / 600.0).min(1.0);
     *frame += 1;
     for mut transform in &mut camera {
-        let eye = Vec3::new(-6.0, 3.0, 40.0).lerp(Vec3::new(-8.0, 1.8, 4.0), t);
-        *transform = Transform::from_translation(eye).looking_at(Vec3::new(-10.0, 1.0, -6.0), Vec3::Y);
+        let eye = Vec3::new(40.0, 6.0, 3.0).lerp(Vec3::new(4.0, 8.0, 1.8), t);
+        *transform = Transform::from_translation(eye).looking_at(Vec3::new(-6.0, 10.0, 1.0), UP);
     }
 }
 
@@ -65,28 +66,28 @@ fn setup(
             commands.spawn((
                 Name::new(format!("{path} #{k}")),
                 WorldAssetRoot(scene.clone()),
-                Transform::from_xyz(i as f32 * 4.0 - 10.0, 0.0, -(k as f32) * 6.0),
+                Transform::from_xyz(-(k as f32) * 6.0, -(i as f32 * 4.0 - 10.0), 0.0),
             ));
         }
     }
     commands.spawn((
-        Mesh3d(meshes.add(Plane3d::default().mesh().size(200.0, 200.0))),
+        Mesh3d(meshes.add(Plane3d::default().mesh().size(200.0, 200.0).z_up())),
         MeshMaterial3d(materials.add(Color::srgb(0.32, 0.30, 0.27))),
     ));
     commands.spawn((
         DirectionalLight { illuminance: 30_000.0, shadow_maps_enabled: true, ..default() },
-        Transform::from_xyz(4.0, 10.0, 6.0).looking_at(Vec3::ZERO, Vec3::Y),
+        Transform::from_xyz(6.0, -4.0, 10.0).looking_at(Vec3::ZERO, UP),
     ));
     if std::env::args().any(|a| a == "--point-light") {
         commands.spawn((
             PointLight { intensity: 4_000_000.0, range: 40.0, shadow_maps_enabled: true, ..default() },
-            Transform::from_xyz(-3.0, 4.0, -9.0),
+            Transform::from_xyz(-9.0, 3.0, 4.0),
         ));
     }
     let camera = if std::env::args().any(|a| a == "--far") {
-        Transform::from_xyz(2.0, 9.0, 26.0).looking_at(Vec3::new(-2.0, 0.0, -20.0), Vec3::Y)
+        Transform::from_xyz(26.0, -2.0, 9.0).looking_at(Vec3::new(-20.0, 2.0, 0.0), UP)
     } else {
-        Transform::from_xyz(0.0, 3.5, 8.0).looking_at(Vec3::new(0.0, 0.5, -8.0), Vec3::Y)
+        Transform::from_xyz(8.0, 0.0, 3.5).looking_at(Vec3::new(-8.0, 0.0, 0.5), UP)
     };
     commands.spawn((Camera3d::default(), Msaa::Off, bevy::camera::Hdr, camera));
 }

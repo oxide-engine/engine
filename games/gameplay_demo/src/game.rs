@@ -21,6 +21,7 @@
 use bevy::prelude::*;
 use oxide_runtime::gameplay::prelude::*;
 use oxide_runtime::physics::{CharacterController, CharacterInput, CharacterState, Collider, Velocity};
+use oxide_runtime::axes::{FORWARD, RIGHT, facing, ground, over_ground};
 use oxide_runtime::tarsia_lang::bevy_runtime::{TarsiaPlugin, TarsiaRuntime, TarsiaScript};
 use oxide_runtime::tarsia_lang::vm::Value;
 
@@ -60,7 +61,7 @@ impl Default for Player {
 }
 
 /// Dove nasce il giocatore.
-pub const PLAYER_SPAWN: Vec3 = Vec3::new(0.0, 0.5, 0.0);
+pub const PLAYER_SPAWN: Vec3 = Vec3::new(0.0, 0.0, 0.5);
 
 /// Una moneta da raccogliere.
 #[derive(Component, Reflect, Debug, Clone, Default)]
@@ -84,7 +85,7 @@ pub struct Enemy {
     pub radius: f32,
     /// Centro della pattuglia e punto di partenza.
     pub home: Vec3,
-    /// Direzione della pattuglia (sul piano XZ).
+    /// Direction of the patrol (on the ground).
     pub patrol_axis: Vec3,
     /// Metà della lunghezza della pattuglia.
     pub patrol_extent: f32,
@@ -100,7 +101,7 @@ impl Default for Enemy {
             sight: 3.5,
             radius: 0.55,
             home: Vec3::ZERO,
-            patrol_axis: Vec3::X,
+            patrol_axis: RIGHT,
             patrol_extent: 4.0,
             patrol_time: 0.0,
         }
@@ -112,7 +113,7 @@ impl Default for Enemy {
 #[derive(Component, Reflect, Debug, Clone)]
 #[reflect(Component, Default)]
 pub struct Obstacle {
-    /// Metà delle dimensioni sul piano XZ.
+    /// Half of the size on the ground (X and Y).
     pub half_extents: Vec2,
 }
 
@@ -156,7 +157,8 @@ pub struct Score {
 /// test), la consumano le regole.
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
 pub struct PlayerIntent {
-    /// Direzione sul piano: x verso destra, y in avanti (verso -Z). Lunghezza ≤ 1.
+    /// Direction as on a stick: x to the right (+Y of the world), y forward
+    /// (+X). Length ≤ 1.
     pub movement: Vec2,
     pub jump: bool,
     /// Usa l'oggetto vicino (il santuario).
@@ -245,14 +247,14 @@ fn move_player(
     let movement = if alive { intent.movement.clamp_length_max(1.0) } else { Vec2::ZERO };
     for (mut player, mut input, state, mut transform) in &mut players {
         player.invulnerable_secs = (player.invulnerable_secs - time.delta_secs()).max(0.0);
-        let direction = Vec3::new(movement.x, 0.0, -movement.y);
+        let direction = FORWARD * movement.y + RIGHT * movement.x;
         input.velocity = direction * player.speed;
         if alive && intent.jump && state.grounded {
             input.jump_speed = player.jump_speed;
         }
         if direction != Vec3::ZERO {
-            // Guarda nella direzione in cui si muove.
-            transform.rotation = Transform::IDENTITY.looking_to(direction, Vec3::Y).rotation;
+            // Faces the direction it moves in.
+            transform.rotation = facing(direction);
         }
     }
 }
@@ -310,7 +312,7 @@ fn move_enemies(
             }
         };
         let next = resolve_collisions(next, enemy.radius, &obstacles);
-        transform.translation = Vec3::new(next.x, transform.translation.y, next.y);
+        transform.translation = over_ground(next, transform.translation.z);
     }
 }
 
@@ -389,7 +391,7 @@ pub(crate) fn check_defeat(
     let here = planar(player_transform.translation);
     let by_guard = enemies.iter().any(|(enemy, t, stunned)| {
         // Sopra la testa della guardia non si viene presi: è il salto che la stordisce.
-        let above = player_transform.translation.y > t.translation.y + enemy.radius * 0.9;
+        let above = player_transform.translation.z > t.translation.z + enemy.radius * 0.9;
         !crate::combat::is_stunned(stunned) && !above && here.distance(planar(t.translation)) < player.radius + enemy.radius
     });
     let by_hunter = hunters.iter().any(|t| here.distance(planar(t.translation)) < player.radius + HUNTER_RADIUS);
@@ -462,13 +464,13 @@ fn grant_invulnerability(mut players: Query<&mut Player>, matches: Res<MatchStat
 
 fn spin(time: Res<Time>, mut spinners: Query<(&Spinner, &mut Transform)>) {
     for (spinner, mut transform) in &mut spinners {
-        transform.rotate_y(spinner.speed * time.delta_secs());
+        transform.rotate_z(spinner.speed * time.delta_secs());
     }
 }
 
-/// La posizione sul piano XZ.
+/// The position on the ground.
 pub fn planar(v: Vec3) -> Vec2 {
-    Vec2::new(v.x, v.z)
+    ground(v)
 }
 
 /// Tiene un cerchio dentro l'arena e fuori dagli ostacoli.
@@ -530,12 +532,15 @@ pub(crate) mod tests {
         app.add_plugins(MinimalPlugins)
             .add_plugins((TransformPlugin, OxidePhysicsPlugin, OxideGameplayPlugin, GameRulesPlugin))
             .add_plugins(crate::hunter::plugin)
+            // Without `InputPlugin`: the gameplay framework reads them to free the mouse.
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
             .insert_resource(TimeUpdateStrategy::ManualDuration(FRAME));
         // Come `App::run`: alcuni plugin (l'interpolazione della fisica) si
         // completano qui.
         app.finish();
         app.cleanup();
-        spawn_box(&mut app, Vec3::new(0.0, -0.1, 0.0), Vec3::new(30.0, 0.2, 30.0));
+        spawn_box(&mut app, Vec3::new(0.0, 0.0, -0.1), Vec3::new(30.0, 30.0, 0.2));
         app.world_mut().spawn((PlayerStart::default(), Transform::from_translation(PLAYER_SPAWN)));
         app.world_mut().spawn(player_bundle(Player::default()));
         app.update(); // il primo frame ha delta zero
@@ -585,41 +590,43 @@ pub(crate) mod tests {
     #[test]
     fn player_moves_and_jumps() {
         let mut app = app();
-        run(&mut app, 50, Vec2::new(1.0, 0.0)); // 1 s verso destra
+        run(&mut app, 50, Vec2::new(1.0, 0.0)); // 1 s to the right = +Y
         let position = player_position(&mut app);
-        assert!((position.x - 6.0).abs() < 0.2, "{position}");
-        run(&mut app, 50, Vec2::new(0.0, 1.0)); // 1 s in avanti = -Z
-        assert!(player_position(&mut app).z < -5.5);
+        assert!((position.y - 6.0).abs() < 0.2 && position.x.abs() < 0.1, "{position}");
+        run(&mut app, 50, Vec2::new(0.0, 1.0)); // 1 s forward = +X
+        assert!(player_position(&mut app).x > 5.5);
+        let rotation = app.world_mut().query_filtered::<&Transform, With<Player>>().single(app.world()).unwrap().rotation;
+        assert!((rotation * FORWARD).abs_diff_eq(FORWARD, 1e-3), "faces where it goes");
 
         app.world_mut().resource_mut::<PlayerIntent>().jump = true;
         run(&mut app, 10, Vec2::ZERO);
         app.world_mut().resource_mut::<PlayerIntent>().jump = false;
-        assert!(player_position(&mut app).y > 0.9, "salta: {}", player_position(&mut app));
+        assert!(player_position(&mut app).z > 0.9, "salta: {}", player_position(&mut app));
         run(&mut app, 60, Vec2::ZERO);
-        assert!((player_position(&mut app).y - 0.5).abs() < 0.05, "ricade");
+        assert!((player_position(&mut app).z - 0.5).abs() < 0.05, "ricade");
     }
 
     #[test]
     fn arena_and_obstacles_block_the_player() {
         let mut app = app();
-        let obstacle = spawn_box(&mut app, Vec3::new(3.0, 1.0, 0.0), Vec3::new(2.0, 2.0, 2.0));
+        let obstacle = spawn_box(&mut app, Vec3::new(0.0, 3.0, 1.0), Vec3::new(2.0, 2.0, 2.0));
         app.world_mut().entity_mut(obstacle).insert(Obstacle { half_extents: Vec2::splat(1.0) });
         run(&mut app, 100, Vec2::new(1.0, 0.0));
-        let x = player_position(&mut app).x;
+        let x = player_position(&mut app).y;
         assert!(x <= 2.0 - capsule_radius() + 1e-3 && x > 1.4, "l'ostacolo deve fermarlo: {x}");
 
         let mut app = self::app();
-        spawn_box(&mut app, Vec3::new(-ARENA_HALF - 0.25, 0.3, 0.0), Vec3::new(0.5, 0.6, 2.0 * ARENA_HALF));
+        spawn_box(&mut app, Vec3::new(0.0, -ARENA_HALF - 0.25, 0.3), Vec3::new(2.0 * ARENA_HALF, 0.5, 0.6));
         run(&mut app, 300, Vec2::new(-1.0, 0.0));
-        let x = player_position(&mut app).x;
+        let x = player_position(&mut app).y;
         assert!((x + (ARENA_HALF - capsule_radius())).abs() < 0.05, "il bordo dell'arena deve fermarlo: {x}");
     }
 
     #[test]
     fn collecting_every_coin_wins_and_a_new_match_resets() {
         let mut app = app();
-        let near = spawn_coin(&mut app, Vec3::new(2.0, 0.5, 0.0));
-        spawn_coin(&mut app, Vec3::new(4.0, 0.5, 0.0));
+        let near = spawn_coin(&mut app, Vec3::new(0.0, 2.0, 0.5));
+        spawn_coin(&mut app, Vec3::new(0.0, 4.0, 0.5));
         run(&mut app, 25, Vec2::X);
         assert_eq!(*app.world().resource::<Score>(), Score { collected: 1, total: 2 });
         assert_eq!(app.world().resource::<MatchState>().score, 1);
@@ -649,7 +656,7 @@ pub(crate) mod tests {
     #[test]
     fn guard_state_machine_chases_catches_and_costs_a_life() {
         let mut app = app();
-        let home = Vec3::new(3.0, 0.5, 0.0);
+        let home = Vec3::new(0.0, 3.0, 0.5);
         let guard = spawn_guard(&mut app, home);
         run(&mut app, 3, Vec2::ZERO);
         assert_eq!(
@@ -684,7 +691,7 @@ pub(crate) mod tests {
     #[test]
     fn guard_returns_to_patrol_after_losing_the_player() {
         let mut app = app();
-        let guard = spawn_guard(&mut app, Vec3::new(3.0, 0.5, 0.0));
+        let guard = spawn_guard(&mut app, Vec3::new(0.0, 3.0, 0.5));
         run(&mut app, 3, Vec2::ZERO);
         assert_eq!(guard_state_of(app.world().resource::<TarsiaRuntime>(), guard), "Chase");
         // Il giocatore scappa lontano: dopo 1 s la guardia torna alla pattuglia.
@@ -699,13 +706,13 @@ pub(crate) mod tests {
     fn player_stays_on_the_floor_and_climbs_a_step() {
         let mut app = app();
         // Un gradino di 20 cm (sotto i 30 cm del controller) a 2 m.
-        spawn_box(&mut app, Vec3::new(4.0, 0.1, 0.0), Vec3::new(4.0, 0.2, 4.0));
+        spawn_box(&mut app, Vec3::new(0.0, 4.0, 0.1), Vec3::new(4.0, 4.0, 0.2));
         run(&mut app, 20, Vec2::ZERO);
         let rest = player_position(&mut app);
-        assert!((rest.y - 0.5).abs() < 0.03, "in piedi sul pavimento: {rest}");
+        assert!((rest.z - 0.5).abs() < 0.03, "in piedi sul pavimento: {rest}");
         run(&mut app, 35, Vec2::X); // ~4 m: a metà del gradino
         let on_step = player_position(&mut app);
-        assert!(on_step.x > 3.0 && (on_step.y - 0.7).abs() < 0.05, "sul gradino: {on_step}");
+        assert!(on_step.y > 3.0 && (on_step.z - 0.7).abs() < 0.05, "sul gradino: {on_step}");
         let state = app.world_mut().query::<&CharacterState>().single(app.world()).unwrap();
         assert!(state.grounded);
     }
@@ -713,7 +720,7 @@ pub(crate) mod tests {
     #[test]
     fn player_pushes_a_crate() {
         let mut app = app();
-        let start = Vec3::new(2.0, 0.45, 0.0);
+        let start = Vec3::new(0.0, 2.0, 0.45);
         let crate_entity = app
             .world_mut()
             .spawn((
@@ -725,19 +732,19 @@ pub(crate) mod tests {
             .id();
         run(&mut app, 100, Vec2::X);
         let moved = app.world().get::<Transform>(crate_entity).unwrap().translation;
-        assert!(moved.x > start.x + 2.0, "la cassa deve essere spinta: {moved}");
-        assert!(player_position(&mut app).x > 2.5);
+        assert!(moved.y > start.y + 2.0, "la cassa deve essere spinta: {moved}");
+        assert!(player_position(&mut app).y > 2.5);
     }
 
     #[test]
     fn enemy_out_of_sight_patrols() {
-        let enemy = Enemy { home: Vec3::new(0.0, 0.5, 0.0), patrol_extent: 2.0, patrol_speed: 1.0, ..default() };
+        let enemy = Enemy { home: Vec3::new(0.0, 0.0, 0.5), patrol_extent: 2.0, patrol_speed: 1.0, ..default() };
         let at = |t: f32| patrol_point(&Enemy { patrol_time: t, ..enemy.clone() });
-        assert_eq!(at(0.0), Vec2::new(-2.0, 0.0));
+        assert_eq!(at(0.0), Vec2::new(0.0, -2.0));
         assert_eq!(at(2.0), Vec2::new(0.0, 0.0));
-        assert_eq!(at(4.0), Vec2::new(2.0, 0.0));
+        assert_eq!(at(4.0), Vec2::new(0.0, 2.0));
         assert_eq!(at(6.0), Vec2::new(0.0, 0.0));
-        assert_eq!(at(8.0), Vec2::new(-2.0, 0.0));
+        assert_eq!(at(8.0), Vec2::new(0.0, -2.0));
     }
 
     #[test]

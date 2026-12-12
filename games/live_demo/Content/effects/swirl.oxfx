@@ -1,5 +1,5 @@
 // A column of motes that swirls up, driven by a vector field
-// (`fields/swirl.fga`: around the Y axis, towards a ring of 0.8 m, rising).
+// (`fields/swirl.fga`: around the Z axis, towards a ring of 0.8 m, rising).
 (
     capacity: 4096,
     modules: [

@@ -80,7 +80,9 @@ fn load_textures(
 // Vector fields.
 
 /// A grid of velocities (`.fga`, the text format of Houdini and other
-/// tools): a 3D texture and the box it covers in the space of the effect.
+/// tools): a 3D texture and the box it covers in the space of the effect. The
+/// numbers are taken as they are: X forward, Y right, Z up, as Unreal writes
+/// them, in metres (`scale: 0.01` in the module for a file in centimetres).
 #[derive(Asset, TypePath, Clone, Debug)]
 pub struct VectorField {
     pub texture: Handle<Image>,

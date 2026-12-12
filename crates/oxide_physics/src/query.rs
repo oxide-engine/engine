@@ -139,7 +139,7 @@ impl PhysicsQuery<'_, '_> {
         max_distance: f32,
         filter: &QueryFilter,
     ) -> Option<ShapeHit> {
-        let shape = shape.to_engine()?;
+        let shape = shape.to_engine(false)?;
         let context = self.context.single().ok()?;
         let options = rp::ShapeCastOptions {
             max_time_of_impact: max_distance,
@@ -155,7 +155,7 @@ impl PhysicsQuery<'_, '_> {
 
     /// I collider che si sovrappongono a `shape` posta in `position`.
     pub fn overlap(&self, shape: &Collider, position: Vec3, rotation: Quat, filter: &QueryFilter) -> Vec<Entity> {
-        let (Some(shape), Ok(context)) = (shape.to_engine(), self.context.single()) else {
+        let (Some(shape), Ok(context)) = (shape.to_engine(false), self.context.single()) else {
             return Vec::new();
         };
         let mut found = Vec::new();

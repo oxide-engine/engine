@@ -7,7 +7,7 @@
         Shape(shape: Sphere, radius: 0.2),
         Velocity(speed: (0.2, 0.5), mode: Outward, spread: 0.0),
         Rotation(spin: (-20.0, 20.0)),
-        Gravity(acceleration: (0.25, 0.6, 0.0)),
+        Gravity(acceleration: (0.0, 0.25, 0.6)),
         Drag(amount: 0.3),
         Turbulence(strength: 0.4),
         ColorOverLife(

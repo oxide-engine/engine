@@ -98,7 +98,7 @@ fn run(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                 if foliage {
                     brush.tool = Tool::Foliage;
                 }
-                let points = serde_json::from_value(params.get("points").cloned().context("`points`: [[x, z], …]")?)?;
+                let points = serde_json::from_value(params.get("points").cloned().context("`points`: [[x, y], …]")?)?;
                 let seconds = number(&params, "seconds")?.unwrap_or(0.5);
                 client.edit_terrain(terrain::methods::STROKE, serde_json::to_value(StrokeTerrain { asset: info.asset, brush, points, seconds })?)
             })
