@@ -199,6 +199,9 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
     if let Some(result) = crate::toasts::control(method, &params, cx) {
         return result.map(Step::Done);
     }
+    if let Some(result) = crate::updates::control(method, cx) {
+        return result.map(Step::Done);
+    }
     if let Some(step) = crate::control_assets::dispatch(method, &params, cx) {
         return step;
     }

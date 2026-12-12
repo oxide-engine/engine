@@ -202,6 +202,16 @@ impl Render for PreferencesView {
             ));
         }
 
+        let mut check_updates = div().flex().gap_1();
+        for (label, value) in [("On", true), ("Off", false)] {
+            check_updates = check_updates.child(ui::tool_button(
+                SharedString::from(format!("check-updates-{label}")),
+                tr(label),
+                current.check_updates == value,
+                move |_, _, cx| settings::update(cx, |settings| settings.check_updates = value),
+            ));
+        }
+
         let mut wrap_tabs = div().flex().gap_1();
         for (label, value) in [("On", true), ("Off", false)] {
             wrap_tabs = wrap_tabs.child(ui::tool_button(
@@ -293,6 +303,12 @@ impl Render for PreferencesView {
                         tr("Show splash screen"),
                         None,
                         splash.into_any_element(),
+                    ))
+                    .child(div().h_1())
+                    .child(row(
+                        tr("Check for updates"),
+                        Some(tr("Looks for a new version when the editor opens and then every hour").to_string()),
+                        check_updates.into_any_element(),
                     ))
                     .child(div().h_1())
                     .child({

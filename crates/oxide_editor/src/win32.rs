@@ -273,3 +273,100 @@ pub fn local_timestamp() -> String {
     let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
     format!("{:04}{:02}{:02}-{:02}{:02}{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
 }
+
+/// The other editors running from the same executable: an update replaces it,
+/// so they have to close. They are asked through a named event, not killed:
+/// each one can still ask about its unsaved changes.
+pub struct AppInstances(windows::Win32::Foundation::HANDLE);
+
+static ASKING_OTHERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+impl AppInstances {
+    /// `None` when the event cannot be created.
+    pub fn listen() -> Option<Self> {
+        use windows::Win32::System::Threading::CreateEventW;
+        use windows::core::HSTRING;
+        // One event for each installation: editors built from the sources, or
+        // installed elsewhere, are not involved.
+        let exe = std::env::current_exe().ok()?.to_string_lossy().to_lowercase();
+        let name = HSTRING::from(format!("Local\\OxideEngine-close-{}", blake3::hash(exe.as_bytes()).to_hex()));
+        // SAFETY: plain call; the handle is closed on drop.
+        unsafe { CreateEventW(None, true, false, &name) }.ok().map(Self)
+    }
+
+    /// Another editor asked this one to close.
+    pub fn close_requested(&self) -> bool {
+        use windows::Win32::Foundation::WAIT_OBJECT_0;
+        use windows::Win32::System::Threading::WaitForSingleObject;
+        // SAFETY: the handle is valid until drop.
+        let signaled = unsafe { WaitForSingleObject(self.0, 0) } == WAIT_OBJECT_0;
+        signaled && !ASKING_OTHERS.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Asks the others to close. Blocks for a moment: the event stays on long
+    /// enough for all of them to see it.
+    pub fn close_others() {
+        use windows::Win32::System::Threading::{ResetEvent, SetEvent};
+        let Some(instances) = Self::listen() else { return };
+        ASKING_OTHERS.store(true, std::sync::atomic::Ordering::Relaxed);
+        // SAFETY: the handle is valid until drop.
+        unsafe {
+            let _ = SetEvent(instances.0);
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            let _ = ResetEvent(instances.0);
+        }
+        ASKING_OTHERS.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// How many other processes run this executable.
+    pub fn others() -> usize {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+        };
+        let Ok(exe) = std::env::current_exe() else { return 0 };
+        let Some(name) = exe.file_name().map(|name| name.to_string_lossy().to_lowercase()) else { return 0 };
+        let path = exe.to_string_lossy().to_lowercase();
+        let mut count = 0;
+        // SAFETY: the entry is initialized with its size; the snapshot is closed here.
+        unsafe {
+            let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return 0 };
+            let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+            let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
+            while more {
+                let length = entry.szExeFile.iter().position(|c| *c == 0).unwrap_or(entry.szExeFile.len());
+                if entry.th32ProcessID != std::process::id()
+                    && String::from_utf16_lossy(&entry.szExeFile[..length]).to_lowercase() == name
+                    && process_path(entry.th32ProcessID).is_some_and(|other| other.to_lowercase() == path)
+                {
+                    count += 1;
+                }
+                more = Process32NextW(snapshot, &mut entry).is_ok();
+            }
+            let _ = CloseHandle(snapshot);
+        }
+        count
+    }
+}
+
+impl Drop for AppInstances {
+    fn drop(&mut self) {
+        // SAFETY: the handle is ours and not used any more.
+        let _ = unsafe { windows::Win32::Foundation::CloseHandle(self.0) };
+    }
+}
+
+fn process_path(pid: u32) -> Option<String> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
+    let mut buffer = [0u16; 1024];
+    let mut length = buffer.len() as u32;
+    // SAFETY: the buffer and its length match; the handle is closed here.
+    let found = unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let found = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, windows::core::PWSTR(buffer.as_mut_ptr()), &mut length);
+        let _ = CloseHandle(process);
+        found
+    };
+    found.ok().map(|()| String::from_utf16_lossy(&buffer[..length as usize]))
+}

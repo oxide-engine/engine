@@ -98,7 +98,7 @@ From code: `Toast::error(title).text(…).show_log().show(cx)` (`crates/oxide_ed
 | Ctrl+Space | Open the Output Log |
 | F1 | Keyboard Shortcuts |
 
-The **Help** menu has "Keyboard Shortcuts" (all the shortcuts in force, by area, read from the same table you customize in the preferences) and "About OxideEngine" (brand, version, the versions of Bevy and GPUI, credits).
+The **Help** menu has "Keyboard Shortcuts" (all the shortcuts in force, by area, read from the same table you customize in the preferences), "Check for Updates" (see `docs/release-plan.md`, 3.5) and "About OxideEngine" (brand, version, updates, the versions of Bevy and GPUI, credits).
 
 Every action is also available from `oxide editor`; `oxide editor command.list` lists them.
 

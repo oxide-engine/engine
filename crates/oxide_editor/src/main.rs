@@ -65,6 +65,7 @@ mod number_box;
 mod ui;
 mod ui_editor;
 mod undo;
+mod updates;
 mod viewport;
 mod waveform;
 mod win32;
@@ -107,6 +108,8 @@ fn main() {
         // Controllo esterno per CLI e agenti AI (`oxide editor …`): attivo
         // anche mentre si sceglie il progetto.
         control::start(cx);
+        // New versions: now, and every hour.
+        updates::init(cx);
         // Doppio clic sui `.oxideprj`: l'editor si registra se serve.
         std::thread::spawn(file_association::register_at_startup);
 

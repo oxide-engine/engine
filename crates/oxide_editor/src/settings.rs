@@ -108,6 +108,8 @@ pub struct Settings {
     pub animation_panel_added: bool,
     /// La splash all'avvio. `--nosplash` la salta per un solo avvio.
     pub show_splash: bool,
+    /// Look for a new version when the editor opens and then every hour.
+    pub check_updates: bool,
     /// Il layout del dock dei documenti degli asset, per tipo (`texture`,
     /// `gltf`…), come lo salva `gpui-component`.
     pub document_layouts: std::collections::BTreeMap<String, serde_json::Value>,
@@ -157,6 +159,7 @@ impl Settings {
         self.text_antialiasing = default.text_antialiasing;
         self.keybindings = default.keybindings;
         self.show_splash = default.show_splash;
+        self.check_updates = default.check_updates;
         self.game_build = default.game_build;
         self.game_tracy = default.game_tracy;
         self.wrap_tabs = default.wrap_tabs;
@@ -179,6 +182,7 @@ impl Default for Settings {
             particles_panel_added: false,
             animation_panel_added: false,
             show_splash: true,
+            check_updates: true,
             document_layouts: Default::default(),
             game_build: oxide_project::BuildConfiguration::default(),
             material_node_previews: false,
