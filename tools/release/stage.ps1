@@ -47,6 +47,9 @@ param(
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 
+# Windows' own tar: the one of Git Bash, first in PATH when started from there, does not take drive letters.
+Set-Alias tar "$env:SystemRoot/System32/tar.exe"
+
 function Step([string]$text) { Write-Host "`n== $text" -ForegroundColor Cyan }
 
 if ($Build -notmatch '^\d{10}$') { throw "the build number must be YYYYMMDDHH, not '$Build'" }
