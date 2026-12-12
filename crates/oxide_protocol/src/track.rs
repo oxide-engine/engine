@@ -289,6 +289,43 @@ impl TrackAnalysis {
         energy[i] + (energy[j] - energy[i]) * t.clamp(0.0, 1.0)
     }
 
+    /// The analysis of the part between `start` and `end` seconds, for a track
+    /// cut in the waveform editor: the grid starts at the cut, bars and
+    /// sections are counted from the first downbeat that is left. The
+    /// corrections by hand become part of it.
+    pub fn trimmed(&self, start: f64, end: f64) -> Self {
+        let grid = self.grid();
+        let beat = grid.seconds_per_beat();
+        let per_bar = i64::from(grid.beats_per_bar.max(1));
+        let duration = (end - start).max(0.0);
+        let first = grid.first_beat - start;
+        // The grid starts from a hair before the cut.
+        let dropped = ((-0.015 - first) / beat).ceil().max(0.0) as i64;
+        let downbeat = (i64::from(grid.downbeat) - dropped).rem_euclid(per_bar);
+        let bars = ((dropped + downbeat - i64::from(grid.downbeat)) / per_bar).max(0) as u32;
+        let new = BeatGrid { first_beat: first + dropped as f64 * beat, downbeat: downbeat as u32, ..grid };
+        let mut sections: Vec<Section> = Vec::new();
+        for section in self.sections() {
+            let section = Section { bar: section.bar.saturating_sub(bars), ..section };
+            if section.bar == 0 {
+                // Of those before the cut only the last one is still heard.
+                sections.clear();
+            }
+            if section.bar == 0 || new.bar_time(f64::from(section.bar)) < duration {
+                sections.push(section);
+            }
+        }
+        let beats = (((duration - new.first_beat) / beat).ceil().max(0.0)) as usize;
+        let energy = (0..beats).map(|i| self.energy_at(start + new.first_beat + i as f64 * beat)).collect();
+        Self {
+            version: self.version,
+            source_hash: self.source_hash.clone(),
+            duration,
+            detected: Detected { grid: new, energy, sections, ..self.detected },
+            manual: Manual::default(),
+        }
+    }
+
     /// Where a time falls in the structure.
     pub fn position(&self, seconds: f64) -> TrackPosition {
         let grid = self.grid();
@@ -533,6 +570,27 @@ mod tests {
         assert_eq!(p.section, 0);
         // In the drop: no later drop.
         assert!(a.position(40.0).seconds_to_drop.is_none());
+    }
+
+    #[test]
+    fn a_trimmed_track_keeps_its_bars_where_they_sound() {
+        let a = sample();
+        // Two seconds in: beat 4 of the grid (2.25 s) is the first one left.
+        let cut = a.trimmed(2.0, 50.0);
+        let grid = cut.grid();
+        assert!((grid.first_beat - 0.25).abs() < 1e-9 && grid.downbeat == 1, "{grid:?}");
+        for seconds in [2.5, 17.75, 24.9, 40.0] {
+            let (before, after) = (a.position(seconds), cut.position(seconds - 2.0));
+            assert_eq!(before.kind, after.kind, "{seconds}");
+            assert_eq!(before.beats.rem_euclid(4.0), after.beats.rem_euclid(4.0), "{seconds}");
+        }
+        // The cut is in the middle of the build: it is the first section now.
+        let cut = a.trimmed(20.0, 40.0);
+        assert_eq!(cut.sections().iter().map(|s| s.kind).collect::<Vec<_>>(), [SectionKind::Build, SectionKind::Drop]);
+        assert_eq!(cut.duration, 20.0);
+        // The drop is cut away.
+        assert_eq!(a.trimmed(0.0, 20.0).sections().len(), 2);
+        assert_eq!(a.trimmed(0.0, 60.0).grid(), a.grid());
     }
 
     #[test]

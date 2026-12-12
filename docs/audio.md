@@ -54,6 +54,8 @@ needed.
 - **`AudioMixer`** (resource): the bus configuration. `edit`,
   `set_volume`, `set_muted`; `dirty` if there are unsaved changes.
 - **`AudioClip`** (asset): `.ogg`, `.wav`, `.flac`, `.mp3`.
+- **`AudioMarker`** (message): an emitter has reached a marker of its clip
+  (see "Waveform editor").
 
 ### Spatial audio
 
@@ -130,6 +132,55 @@ per track): tempo, beat grid, downbeats, energy and sections go into
 `<track>.oxbeat` next to it, which the clip loader reads with the track.
 See `docs/live.md`, "Track analysis".
 
+### Waveform editor
+
+The edits of a clip (trim, fades, normalisation, markers, loop regions) live in
+`<clip>.oxwave` next to it (RON, `oxide_protocol::wave::WaveEdit`). The clip
+itself is never changed. The file appears at the first save and goes away when
+the edits are the ones the clip already carries; it is renamed, copied and
+deleted with the clip. Times are in seconds of the original file.
+
+What the import does with it (`crates/oxide_import/src/sound.rs`):
+
+- when the edits change the sound (trim, fades, normalisation), the game gets a
+  16-bit WAV made from the clip, under the same path. Its name is a hash of the
+  clip and of those edits: moving a marker does not make it again. A long `.ogg`
+  that is edited takes more space in the package, because it becomes a WAV;
+- markers and loop regions are written with their times counted from the cut;
+  what the trim removes is dropped;
+- the analysis of a trimmed track starts at the cut too: grid, bars and
+  sections stay where they sound.
+
+Without an `.oxwave`, the markers and loops written inside a `.wav` (`cue `,
+`LIST adtl` and `smpl` chunks, as other audio programs write them) are used.
+
+In the game:
+
+- an `AudioEmitter` with `looping`, `PlaySound { looping: true, .. }` and looping
+  music repeat the region chosen in the editor (`play_loop`): the part before it
+  plays once, as an intro. Without one, the whole clip repeats;
+- an emitter that goes past a marker sends `AudioMarker { entity, clip, name }`,
+  again at every turn of a loop. `AudioClip::markers()` lists them.
+
+```rust
+fn footsteps(mut markers: MessageReader<AudioMarker>) {
+    for marker in markers.read().filter(|marker| marker.name == "step") {
+        info!("{} at a step", marker.entity);
+    }
+}
+```
+
+The calculations are in the crate `oxide_wave` (no Bevy, no audio output),
+shared by the import and the editor: the sound heard in the editor is the one
+the game gets.
+
+- Fade curves: linear, exponential (slow at the quiet end), logarithmic (fast at
+  the quiet end), sigmoid. The gain at the two ends is always 0 and 1.
+- Normalisation: peak and RMS in dB, or integrated loudness in LUFS (ITU-R
+  BS.1770-4 with both gates). The gain never goes above `max_gain`, and it stops
+  when the highest sample is 0.1 dB below full scale.
+- Zero crossings are those of the mix of the two channels.
+
 ### Multithreading
 
 | work | where |
@@ -194,10 +245,22 @@ fn options(mut mixer: ResMut<AudioMixer>) {
   (the dot shows unsaved changes), "Stop Previews" stops the
   previews. The state is re-read ten times a second.
 - **Content Browser**: "Audio" filter; sounds have a ▶/■ button on the
-  tile and can also be heard with a double click. The preview is played by
-  the editor itself with kira, reading the source file: the game is not needed. A
+  tile; a double click opens the waveform editor. The preview, with the edits
+  of the clip, is played by the editor itself with kira: the game is not needed. A
   sound dragged into the viewport becomes an Audio Emitter with that clip; a
   double click on an `.oxmixer` opens the Audio Mixer.
+- **Waveform editor** (double click on a sound): the waveform of each channel,
+  with the ruler in seconds or frames. The wheel zooms, the right button
+  pans, the strip below shows the whole clip. Orange handles trim, yellow ones set the
+  fades, markers are on the ruler (double click to add one) and loop regions
+  right below it. Cuts snap to the zero crossings. The panel on the right has the
+  numbers, the fade curves, the normalisation and the measures before and after
+  the edits: LUFS, loudest 400 ms, sample peak, RMS, clipped samples, DC offset,
+  zero crossings. Space plays the edited sound from the cursor, M adds a
+  marker, L a loop region from the selection, T trims to the selection, `[` and
+  `]` trim at the cursor, F fits the view. "Export WAV…" writes a new file, mono
+  or stereo, 16 or 24 bit or 32 bit float, with markers, loops and title;
+  "Reimport From…" puts another file in the place of the clip and keeps the edits.
 - **Add › Audio Emitter** (menu, palette, `entity.create` with
   `audio_emitter`): a spatial emitter without a clip, to be picked
   in the inspector.
@@ -211,6 +274,15 @@ fn options(mut mixer: ResMut<AudioMixer>) {
 pass the BRP methods below on to the game. `audio.stop` stops the clips played
 by the game and the editor's preview. `audio.preview { "path" }` plays a sound
 from the Content in the editor; with `{ "stop": true }` it stops it.
+
+`wave.show`, `wave.edit`, `wave.play`, `wave.export`, `wave.reimport` and
+`wave.list` drive the waveform editor (parameters in `oxide editor help`):
+
+```powershell
+oxide editor wave.edit path=audio/hit.wav trim_start=0.12 'fade_out={"seconds":0.4,"curve":"sigmoid"}' 'normalize={"mode":"lufs","target":-16}' --port 17803
+oxide editor wave.edit path=audio/hit.wav 'add_loop=[0.5,1.8]' name=body play_loop=body --port 17803
+oxide editor wave.export path=audio/hit.wav to=audio/hit_short.wav channels=1 --port 17803
+```
 
 ```powershell
 oxide editor audio.state --port 17803

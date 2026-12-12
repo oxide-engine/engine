@@ -60,15 +60,16 @@ pub enum AssetKind {
     Script,
 }
 
-/// The file that goes with an asset, if its kind has one: the data of a
+/// The files that go with an asset, if its kind has any: the data of a
 /// terrain (`.oxterraindata`), the analysis of a music track (`.oxbeat`,
-/// `oxide_protocol::track::analysis_path`). It moves, is copied and is
-/// deleted with it.
-pub fn companion(path: &str) -> Option<String> {
-    match AssetKind::from_path(path)? {
-        AssetKind::Terrain => Some(format!("{path}data")),
-        AssetKind::Audio => Some(format!("{path}.oxbeat")),
-        _ => None,
+/// `oxide_protocol::track::analysis_path`) and the edits of a clip
+/// (`.oxwave`, `oxide_protocol::wave::edit_path`). They move, are copied and
+/// are deleted with it.
+pub fn companions(path: &str) -> Vec<String> {
+    match AssetKind::from_path(path) {
+        Some(AssetKind::Terrain) => vec![format!("{path}data")],
+        Some(AssetKind::Audio) => vec![format!("{path}.oxbeat"), format!("{path}.oxwave")],
+        _ => Vec::new(),
     }
 }
 

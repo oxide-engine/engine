@@ -317,32 +317,18 @@ pub fn import(
                 | AssetKind::Terrain
         )
     }) {
+        if record.kind == AssetKind::Audio {
+            crate::sound::import_clip(&content, &imported, record, options.force, &mut manifest, &mut report)?;
+            continue;
+        }
         let entry = copy_blob(&content, &imported, record, options.force, &mut report)?;
         manifest.entries.insert(record.path.clone(), entry);
-        // A track gets its analysis (`<track>.oxbeat`, next to it in the
-        // Content): new, changed or forced tracks are analysed again, the
-        // corrections by hand stay.
-        if record.kind == AssetKind::Audio {
-            let started = Instant::now();
-            match oxide_beat::refresh(&content.join(&record.path), options.force) {
-                Ok(refresh) if refresh.analysed => {
-                    report.tracks_analysed += 1;
-                    report.track_time += started.elapsed();
-                }
-                Ok(_) => {}
-                Err(error) => report.warnings.push(format!("{}: track analysis: {error:#}", record.path)),
+        // The data of a terrain: same asset, another file.
+        for path in oxide_project::companions(&record.path) {
+            if let Ok(bytes) = std::fs::read(content.join(&path)) {
+                let entry = write_blob(&imported, record.guid, &path, &bytes, options.force)?;
+                manifest.entries.insert(path, entry);
             }
-        }
-        // The data of a terrain, the analysis of a track: same asset, another file.
-        if let Some(path) = oxide_project::companion(&record.path).filter(|path| content.join(path).is_file()) {
-            let bytes = std::fs::read(content.join(&path))?;
-            let extension = path.rsplit_once('.').map_or("bin", |(_, extension)| extension);
-            let blob = format!("{}.{}", &blake3::hash(&bytes).to_hex()[..32], extension);
-            let out = imported.join(&blob);
-            if options.force || !out.is_file() {
-                write_atomic(&out, &bytes)?;
-            }
-            manifest.entries.insert(path, ManifestEntry { source: record.guid, blob, size: bytes.len() as u64 });
         }
     }
 
@@ -356,6 +342,17 @@ pub fn import(
     manifest.write(&imported.join(MANIFEST_FILE))?;
     report.total_time = start.elapsed();
     Ok(report)
+}
+
+/// Writes the bytes of a logical path under the name of their hash.
+pub(crate) fn write_blob(imported: &Path, source: AssetGuid, path: &str, bytes: &[u8], force: bool) -> anyhow::Result<ManifestEntry> {
+    let extension = path.rsplit_once('.').map_or("bin", |(_, extension)| extension);
+    let blob = format!("{}.{}", &blake3::hash(bytes).to_hex()[..32], extension);
+    let out = imported.join(&blob);
+    if force || !out.is_file() {
+        write_atomic(&out, bytes)?;
+    }
+    Ok(ManifestEntry { source, blob, size: bytes.len() as u64 })
 }
 
 /// Il ruolo delle texture usate da effetti, materiali, funzioni e istanze a grafo:
@@ -565,7 +562,7 @@ fn with_extension(path: &str, ext: &str) -> String {
     }
 }
 
-fn copy_blob(
+pub(crate) fn copy_blob(
     content: &Path,
     imported: &Path,
     record: &AssetRecord,
@@ -807,7 +804,8 @@ mod tests {
 
     #[test]
     fn track_analysis_is_the_companion_of_a_track() {
-        assert_eq!(oxide_project::companion("audio/a.ogg"), Some(oxide_protocol::track::analysis_path("audio/a.ogg")));
+        let files = [oxide_protocol::track::analysis_path("audio/a.ogg"), oxide_protocol::wave::edit_path("audio/a.ogg")];
+        assert_eq!(oxide_project::companions("audio/a.ogg"), files);
     }
 
     #[test]

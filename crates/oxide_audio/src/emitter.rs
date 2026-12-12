@@ -195,6 +195,8 @@ pub(crate) struct VoiceSlot {
     pub(crate) autoplayed: bool,
     /// Un Play chiesto prima che la clip fosse pronta.
     pending_play: bool,
+    /// Where the voice was when its markers were last looked at.
+    markers_at: f64,
 }
 
 /// Comando a un emitter.
@@ -202,6 +204,47 @@ pub(crate) struct VoiceSlot {
 pub struct AudioEmitterCommand {
     pub entity: Entity,
     pub play: bool,
+}
+
+/// An emitter has reached a marker of its clip (waveform editor): a step, a
+/// hit, a word. Sent once for every time the sound goes past it.
+#[derive(Message, Clone, Debug, PartialEq)]
+pub struct AudioMarker {
+    pub entity: Entity,
+    /// Content path of the clip.
+    pub clip: String,
+    /// Name of the marker.
+    pub name: String,
+}
+
+/// The markers between two positions of a voice; `looped` is the part that
+/// repeats, for when the sound went back.
+fn markers_passed<'a>(clip: &'a AudioClip, from: f64, to: f64, looped: (f64, f64)) -> impl Iterator<Item = &'a str> {
+    let wrapped = to < from;
+    let in_order = move |at: f64| if wrapped { at > from && at < looped.1 } else { at > from && at <= to };
+    let again = move |at: f64| wrapped && at >= looped.0 && at <= to;
+    let of = move |test: Box<dyn Fn(f64) -> bool>| clip.markers().iter().filter(move |marker| test(marker.at)).map(|marker| marker.name.as_str());
+    of(Box::new(in_order)).chain(of(Box::new(again)))
+}
+
+pub(crate) fn report_markers(
+    clips: Res<Assets<AudioClip>>,
+    mut emitters: Query<(Entity, &AudioEmitter, &mut EmitterPlayback)>,
+    mut messages: MessageWriter<AudioMarker>,
+) {
+    for (entity, emitter, mut playback) in &mut emitters {
+        if !playback.playing {
+            continue;
+        }
+        let slot = playback.bypass_change_detection().voice.get();
+        let (Some(voice), Some(clip)) = (&slot.voice, slot.clip.as_ref().and_then(|handle| clips.get(handle))) else { continue };
+        if clip.markers().is_empty() {
+            continue;
+        }
+        let now = voice.position();
+        let from = std::mem::replace(&mut slot.markers_at, now);
+        messages.write_batch(markers_passed(clip, from, now, clip.loop_range()).map(|name| AudioMarker { entity, clip: emitter.clip.clone(), name: name.to_owned() }));
+    }
 }
 
 /// Suona una clip una volta (o in loop finché non si ferma il bus): passi,
@@ -320,7 +363,7 @@ pub(crate) fn start_voice(
         ClipData::Static(data) => {
             let mut settings = StaticSoundSettings::new().volume(volume).playback_rate(rate);
             if spec.looping {
-                settings = settings.loop_region(..);
+                settings = settings.loop_region(clip.looped());
             }
             let data = data.with_settings(settings);
             Voice::Static(match &mut track {
@@ -332,7 +375,7 @@ pub(crate) fn start_voice(
         ClipData::Streaming(bytes) => {
             let mut settings = StreamingSoundSettings::new().volume(volume).playback_rate(rate);
             if spec.looping {
-                settings = settings.loop_region(..);
+                settings = settings.loop_region(clip.looped());
             }
             let data = StreamingSoundData::from_cursor(Cursor::new(bytes.clone())).map_err(|err| err.to_string())?.with_settings(settings);
             Voice::Streaming(match &mut track {
@@ -468,6 +511,8 @@ pub(crate) fn drive_voice(
                     slot.applied_volume = emitter.volume_db;
                     slot.applied_rate = f64::from(emitter.pitch.max(0.01));
                     slot.last_position = Some(position);
+                    // A marker at the very start counts too.
+                    slot.markers_at = -1.0;
                     playback.error = None;
                 }
                 Err(err) => playback.error = Some(err),
@@ -539,6 +584,26 @@ mod tests {
         assert!(Falloff::Gentle.gain_db(11.0, 1.0, 21.0) > -30.0);
         assert!(Falloff::Steep.gain_db(11.0, 1.0, 21.0) < -30.0);
         assert_eq!(Falloff::Constant.gain_db(100.0, 1.0, 21.0), 0.0);
+    }
+
+    #[test]
+    fn report_markers_has_valid_access() {
+        let mut world = World::new();
+        IntoSystem::into_system(report_markers).initialize(&mut world);
+    }
+
+    #[test]
+    fn markers_are_passed_once_and_again_at_every_turn() {
+        use oxide_protocol::wave::{Cues, Marker};
+        let mut clip = AudioClip::from_frames(48_000, vec![kira::Frame::ZERO; 48_000]);
+        let markers = [("start", 0.0), ("a", 0.2), ("b", 0.5), ("c", 0.9)].map(|(name, at)| Marker { name: name.into(), at });
+        clip.cues = Some(std::sync::Arc::new(Cues { markers: markers.into(), play_loop: Some((0.1, 0.8)), ..Default::default() }));
+        let passed = |from, to| markers_passed(&clip, from, to, (0.1, 0.8)).collect::<Vec<_>>();
+        assert_eq!(passed(-1.0, 0.0), ["start"]);
+        assert_eq!(passed(0.0, 0.2), ["a"]);
+        assert!(passed(0.2, 0.4).is_empty());
+        // From 0.4 to the end of the region and back to 0.25.
+        assert_eq!(passed(0.4, 0.25), ["b", "a"]);
     }
 
     #[test]

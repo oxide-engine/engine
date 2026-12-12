@@ -36,7 +36,7 @@ thread_local! {
 
 /// `true` se l'asset ha modifiche non salvate.
 pub fn is_dirty(path: &str) -> bool {
-    DRAFTS.with(|drafts| drafts.borrow().contains_key(path)) || crate::material::is_dirty(path) || crate::strings::is_dirty(path)
+    DRAFTS.with(|drafts| drafts.borrow().contains_key(path)) || crate::material::is_dirty(path) || crate::strings::is_dirty(path) || crate::waveform::is_dirty(path)
 }
 
 /// Scrive la bozza nel file dell'asset (il Content la reimporta e il gioco
@@ -48,6 +48,9 @@ pub fn save_draft(path: &str, cx: &mut App) -> anyhow::Result<()> {
     }
     if crate::strings::editor_for(path).is_some() {
         return crate::strings::save(path, cx);
+    }
+    if crate::waveform::editor_for(path).is_some() {
+        return crate::waveform::save(path, cx);
     }
     let Some(text) = DRAFTS.with(|drafts| drafts.borrow().get(path).cloned()) else { return Ok(()) };
     let file = ProjectState::global(cx)
@@ -121,6 +124,10 @@ pub fn register(cx: &mut App) {
         let path = BUILDING.with(|building| building.borrow().clone()).unwrap_or_default();
         panel_handle(cx.new(|cx| crate::strings::StringsPanel::new(path, cx)))
     });
+    register_panel(cx, crate::waveform::PANEL_NAME, |_, _, cx| {
+        let path = BUILDING.with(|building| building.borrow().clone()).unwrap_or_default();
+        panel_handle(cx.new(|cx| crate::waveform::WaveformPanel::new(path, cx)))
+    });
     register_panel(cx, crate::tarsia_editor::PANEL_NAME, |_, _, cx| {
         let path = BUILDING.with(|building| building.borrow().clone()).unwrap_or_default();
         panel_handle(cx.new(|cx| crate::tarsia_editor::TarsiaEditorPanel::new(path, cx)))
@@ -148,6 +155,13 @@ pub fn fill_area(area: &Entity<DockArea>, path: &str, kind: AssetKind, window: &
     // Gli effetti di particelle: un solo pannello, l'editor con l'anteprima.
     if kind == AssetKind::Effect {
         let editor = panel_handle(cx.new(|cx| crate::effect::EffectPanel::new(path.to_owned(), cx)));
+        let layout = DockLayout::tabs().panel_view(editor, cx);
+        area.update(cx, |area, cx| area.set_center(layout, window, cx));
+        return;
+    }
+    // Audio clips: the waveform editor.
+    if kind == AssetKind::Audio {
+        let editor = panel_handle(cx.new(|cx| crate::waveform::WaveformPanel::new(path.to_owned(), cx)));
         let layout = DockLayout::tabs().panel_view(editor, cx);
         area.update(cx, |area, cx| area.set_center(layout, window, cx));
         return;
@@ -494,30 +508,8 @@ fn preview<T: 'static>(path: &str, cx: &mut Context<T>) -> AnyElement {
         | AssetKind::Script => source_view(&source),
         AssetKind::Font => message(tr("Font used by the game UI: themes and styles refer to it by path.")),
         AssetKind::MaterialFunction => source_view(&source),
-        AssetKind::Audio => {
-            let playing = crate::audio_preview::now_playing().is_some_and(|now| now.path == record.path);
-            if playing {
-                // Ridisegna quando l'anteprima finisce da sola.
-                cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
-                    this.update(cx, |_, cx| cx.notify()).ok();
-                })
-                .detach();
-            }
-            let path = record.path.clone();
-            div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap_3()
-                .child(div().text_size(px(72.)).text_color(rgb(super::content_browser::kind_color(AssetKind::Audio))).child("♪"))
-                .child(ui::icon_button("asset-preview-play", if playing { "stop" } else { "play" }, Some(if playing { tr("Stop") } else { tr("Play") }), playing, move |_, _, _| {
-                    crate::audio_preview::toggle(&path, source.clone());
-                }))
-                .into_any_element()
-        }
+        // The waveform editor has its own document.
+        AssetKind::Audio => message(tr("Preview not available yet.")),
         AssetKind::Buffer => message(tr("Binary data used by a glTF scene.")),
     }
 }

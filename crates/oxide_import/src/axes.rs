@@ -724,7 +724,7 @@ mod tests {
         // glTF's lights look along -Z: this one is turned to look down.
         let down = Quat::from_rotation_x(-90f32.to_radians());
         let mut source = Source::new();
-        source.doc["extensions"] = json!({ "KHR_lights_punctual": { "lights": [{ "type": "spot" }, { "type": "point" }] } });
+        source.doc["extensions"] = json!({ "KHR_lights_punctual": { "lights": [{ "type": "spot", "spot": {} }, { "type": "point" }] } });
         source.doc["cameras"] = json!([{ "type": "perspective", "perspective": { "yfov": 1.0, "znear": 0.1 } }]);
         source.doc["nodes"] = json!([
             { "name": "Lamp", "rotation": down.to_array(), "extensions": { "KHR_lights_punctual": { "light": 0 } } },

@@ -51,7 +51,7 @@ pub use line_in::{LINE_IN_BUS, LineIn, LineInSettings};
 pub use music::{LevelMusic, MusicPlayer};
 pub use structure::{MusicStructure, TrackAnalysisAsset};
 pub use clip::{AudioClip, AudioClipLoader};
-pub use emitter::{AudioEmitter, AudioEmitterCommand, AudioListener, EmitterPlayback, Falloff, PlaySound};
+pub use emitter::{AudioEmitter, AudioEmitterCommand, AudioListener, AudioMarker, EmitterPlayback, Falloff, PlaySound};
 pub use mixer::{AudioContent, AudioMixer, MixerAsset};
 pub use oxide_protocol::audio::{BusConfig, BusEffect, MixerConfig};
 
@@ -111,6 +111,7 @@ impl Plugin for OxideAudioPlugin {
             .init_resource::<LineIn>()
             .register_cvars::<LineInSettings>("a.line_in")
             .add_message::<AudioEmitterCommand>()
+            .add_message::<AudioMarker>()
             .add_message::<PlaySound>()
             .insert_resource(AudioEngine::new(if self.silent { Manager::silent() } else { Manager::new() }))
             .configure_sets(PostUpdate, AudioSystems.after(TransformSystems::Propagate))
@@ -126,6 +127,7 @@ impl Plugin for OxideAudioPlugin {
                     update_listener,
                     drive_emitters,
                     update_emitters,
+                    emitter::report_markers,
                     play_sounds,
                     music::drive_music,
                 )

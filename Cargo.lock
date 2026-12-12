@@ -8188,6 +8188,7 @@ name = "oxide_editor"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "blake3",
  "gpui-base",
  "gpui-component",
  "gpui-kit-assets",
@@ -8206,6 +8207,7 @@ dependencies = [
  "oxide_protocol",
  "oxide_render",
  "oxide_tarsia",
+ "oxide_wave",
  "png 0.17.16",
  "raw-window-handle",
  "ron",
@@ -8247,6 +8249,7 @@ dependencies = [
  "oxide_protocol",
  "oxide_render",
  "oxide_tarsia",
+ "oxide_wave",
  "rayon",
  "serde",
  "serde_json",
@@ -8418,6 +8421,16 @@ dependencies = [
  "ron",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "oxide_wave"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "kira",
+ "oxide_protocol",
+ "serde",
 ]
 
 [[package]]

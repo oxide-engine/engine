@@ -57,6 +57,8 @@ struct Track {
     handle: Handle<AudioClip>,
     voice: Option<Voice>,
     duration: f64,
+    /// The seconds that repeat when it loops ([`AudioClip::loop_range`]).
+    looped: (f64, f64),
     /// Beat of the clock where the track's first downbeat falls (its first
     /// sample without an analysis).
     start_beats: f64,
@@ -82,6 +84,7 @@ impl Track {
             request,
             voice: None,
             duration: 0.0,
+            looped: (0.0, 0.0),
             start_beats: 0.0,
             analysis: None,
             analysis_handle: None,
@@ -205,9 +208,9 @@ impl MusicPlayer {
             Some(grid) => {
                 let per_second = grid.bpm / 60.0;
                 // Loops so far; each one starts on a new bar.
-                let loops = if track.duration > 0.0 { ((track.played - track.last_position) / track.duration).round().max(0.0) } else { 0.0 };
-                let bar = f64::from(grid.beats_per_bar.max(1));
-                let loop_beats = ((track.duration * per_second) / bar).ceil() * bar;
+                let turn = track.looped.1 - track.looped.0;
+                let loops = if turn > 0.0 { ((track.played - track.last_position) / turn).round().max(0.0) } else { 0.0 };
+                let loop_beats = loop_beats(turn * per_second, f64::from(grid.beats_per_bar.max(1)));
                 let beats = track.start_beats + loops * loop_beats + (track.last_position + since - grid.first_downbeat()) * per_second;
                 Some((beats, grid.bpm))
             }
@@ -314,6 +317,7 @@ pub(crate) fn drive_music(
                             }
                             track.voice = Some(voice);
                             track.duration = clip.duration.as_secs_f64();
+                            track.looped = clip.loop_range();
                             track.generation = generation;
                             track.sampled_at = now;
                         }
@@ -346,7 +350,8 @@ pub(crate) fn drive_music(
                     if !voice.is_alive() {
                         return Some(0.0);
                     }
-                    Some((current.duration - voice.position()).max(0.0))
+                    let end = if current.request.looping { current.looped.1 } else { current.duration };
+                    Some((end - voice.position()).max(0.0))
                 });
                 let wait = match queued.request.at {
                     Quantize::Now => 0.0,
@@ -375,6 +380,7 @@ pub(crate) fn drive_music(
                         Ok(voice) => {
                             queued.voice = Some(voice);
                             queued.duration = clip.duration.as_secs_f64();
+                            queued.looped = clip.loop_range();
                             queued.generation = generation;
                             queued.scheduled_at = Some(now + wait);
                             queued.sampled_at = now + wait;
@@ -429,8 +435,8 @@ pub(crate) fn drive_music(
             let position = voice.position();
             let mut delta = position - track.last_position;
             if delta < 0.0 {
-                // Looped back to the start.
-                delta += track.duration;
+                // Looped back.
+                delta += track.looped.1 - track.looped.0;
             }
             if voice.is_alive() {
                 track.played += delta.max(0.0);
@@ -507,6 +513,12 @@ pub(crate) fn play_level_music(
     player.play(MusicPlay { path: music.track.clone(), fade: music.fade, looping: music.looping, volume_db: music.volume_db, ..default() });
 }
 
+/// Beats the clock gains at every turn of a loop of `beats`: a loop that is
+/// not made of whole bars starts again on a new one.
+fn loop_beats(beats: f64, bar: f64) -> f64 {
+    (beats / bar - 0.02).ceil().max(0.0) * bar
+}
+
 fn start(
     clip: &AudioClip,
     bus: Option<&mut kira::track::TrackHandle>,
@@ -521,7 +533,7 @@ fn start(
         ClipData::Static(data) => {
             let mut settings = StaticSoundSettings::new().volume(volume).start_time(start_time).start_position(position).fade_in_tween(fade);
             if request.looping {
-                settings = settings.loop_region(..);
+                settings = settings.loop_region(clip.looped());
             }
             Voice::Static(bus.play(data.with_settings(settings)).map_err(|err| err.to_string())?)
         }
@@ -529,7 +541,7 @@ fn start(
             let mut settings =
                 StreamingSoundSettings::new().volume(volume).start_time(start_time).start_position(position).fade_in_tween(fade);
             if request.looping {
-                settings = settings.loop_region(..);
+                settings = settings.loop_region(clip.looped());
             }
             let data = StreamingSoundData::from_cursor(Cursor::new(bytes.clone())).map_err(|err| err.to_string())?.with_settings(settings);
             Voice::Streaming(bus.play(data).map_err(|err| err.to_string())?)
@@ -541,6 +553,15 @@ fn start(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_loop_keeps_the_bars() {
+        assert_eq!(loop_beats(32.0, 4.0), 32.0);
+        // Rounding in the seconds of the region does not add a bar.
+        assert_eq!(loop_beats(32.00001, 4.0), 32.0);
+        assert_eq!(loop_beats(31.99999, 4.0), 32.0);
+        assert_eq!(loop_beats(33.0, 4.0), 36.0);
+    }
 
     #[test]
     fn play_level_music_has_valid_access() {

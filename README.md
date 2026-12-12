@@ -144,7 +144,7 @@ The editor and the game are **separate processes**. The editor starts the game a
 | `oxide_physics`, `oxide_gameplay`, `oxide_audio`, `oxide_ui`, `oxide_animation`, `oxide_terrain`, `oxide_cvar` | Engine subsystems, each behind a feature of `oxide_runtime`. |
 | `oxide_tarsia`, `oxide_tarsia_macros` | The Tarsia language: compiler, VM, `#[tarsia_fn]`. |
 | `oxide_live` | The Live module, behind the `live` feature of `oxide_runtime`. |
-| `oxide_project`, `oxide_import`, `oxide_beat` | Project format and asset database, asset import, offline analysis of music tracks. No Bevy. |
+| `oxide_project`, `oxide_import`, `oxide_beat`, `oxide_wave` | Project format and asset database, asset import, offline analysis of music tracks, edits and measures of audio clips. No Bevy. |
 | `oxide_devloop`, `oxide_build`, `oxide_cli` | Game builds with structured diagnostics and hot restart, Windows packaging, the `oxide` command. No Bevy. |
 | `sandbox`, `games/*` | Test and demo games: `live_demo`, `gameplay_demo`, `terrain_demo`, `sponza`, `facet_test`, `patina_test`. |
 | `templates/<id>` | Project templates, read from disk when a project is created. Adding a template is adding a folder. |

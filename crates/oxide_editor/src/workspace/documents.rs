@@ -384,6 +384,7 @@ impl Workspace {
                 crate::material::closed(path, cx);
                 crate::effect::closed(path);
                 crate::strings::closed(path);
+                crate::waveform::closed(path, cx);
                 asset_document::remember_layout(&doc.area, *kind, cx);
                 if *kind == oxide_project::AssetKind::Ui {
                     crate::ui_editor::UiEditorState::close(path, cx);

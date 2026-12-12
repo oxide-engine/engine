@@ -16,6 +16,8 @@ oxide_project = { workspace = true, features = ["index"] }
 oxide_import.workspace = true
 # The offline analysis of music tracks (Track Timeline, track.* of the control API).
 oxide_beat.workspace = true
+oxide_wave.workspace = true
+blake3 = "1"
 # File › Package Project….
 oxide_build.workspace = true
 # Il nucleo dei materiali a grafo (senza Bevy): modello, validazione, libreria dei nodi.
