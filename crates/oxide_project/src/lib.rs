@@ -31,7 +31,7 @@ pub mod registry;
 #[cfg(feature = "index")]
 pub use db::{AssetDatabase, AssetRecord, ScanReport, SearchHit};
 pub use guid::AssetGuid;
-pub use kind::{AssetKind, companion};
+pub use kind::{AssetKind, companions};
 pub use manifest::{Manifest, ManifestEntry};
 pub use registry::{AssetMeta, AssetRegistry, GltfSettings, SplatAxes, SplatSettings, TextureRole, TextureSettings};
 pub use project::{BuildConfiguration, Project, ProjectConfig};

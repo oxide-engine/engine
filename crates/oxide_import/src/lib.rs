@@ -9,6 +9,7 @@ pub mod facet;
 pub mod import;
 pub mod lights;
 pub mod package;
+mod sound;
 pub mod splat;
 
 pub use import::{ImportOptions, ImportReport, import};

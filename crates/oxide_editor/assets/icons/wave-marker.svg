@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>wave-marker</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M12 7 C12 5.343 13.343 4 15 4 C16.306 4 17.417 4.835 17.829 6 L48 6 C51 6 52.5 9 50.5 11.5 L43 20 L50.5 28.5 C52.5 31 51 34 48 34 L18 34 L18 57 C18 58.657 16.657 60 15 60 C13.343 60 12 58.657 12 57 Z" fill="#ffffff"/>
+  </g>
+</svg>

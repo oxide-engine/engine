@@ -1,9 +1,9 @@
-//! Anteprima dei suoni del Content Browser, suonata dall'editor stesso (anche
-//! senza un gioco collegato).
+//! Preview of the sounds of the Content Browser and of the waveform editor,
+//! played by the editor itself (also without a game).
 //!
-//! Un thread dedicato possiede il manager di kira e decodifica il file
-//! sorgente del Content: il thread dell'interfaccia manda solo comandi e legge
-//! cosa sta suonando.
+//! A thread of its own has the manager of kira and decodes the source file of
+//! the Content: the thread of the interface only sends commands and reads what
+//! is playing.
 
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -11,16 +11,18 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use kira::sound::PlaybackState;
-use kira::sound::static_sound::{StaticSoundData, StaticSoundHandle};
+use kira::sound::static_sound::{StaticSoundData, StaticSoundHandle, StaticSoundSettings};
 use kira::sound::streaming::{StreamingSoundData, StreamingSoundHandle};
 use kira::sound::FromFileError;
-use kira::{AudioManager, AudioManagerSettings, DefaultBackend, Tween};
+use kira::{AudioManager, AudioManagerSettings, DefaultBackend, Frame, Tween};
 
-/// Oltre questa dimensione il file si suona in streaming (come nel gioco).
+/// Above this size the file is streamed (as in the game).
 const STREAM_ABOVE_BYTES: u64 = 1 << 20;
 
 enum Command {
     Play { logical: String, file: PathBuf },
+    /// Samples made by the waveform editor: from `at` seconds, repeating `region`.
+    PlaySamples { logical: String, sound: oxide_wave::Sound, at: f64, region: Option<(f64, f64)> },
     Stop,
 }
 
@@ -37,6 +39,8 @@ pub struct NowPlaying {
 struct Shared {
     playing: Option<NowPlaying>,
     error: Option<String>,
+    /// Where the sound is, in seconds, when it was last read.
+    position: Option<(f64, Instant)>,
 }
 
 struct Preview {
@@ -63,6 +67,25 @@ pub fn play(logical: &str, file: PathBuf) {
     // Subito "in riproduzione" per l'interfaccia; il thread lo corregge se fallisce.
     preview().shared.lock().unwrap().playing = Some(NowPlaying { path: logical.to_owned(), duration: None, started: Instant::now() });
     let _ = preview().commands.lock().unwrap().send(Command::Play { logical: logical.to_owned(), file });
+}
+
+/// Plays samples under the name of a clip, stopping the previous preview.
+pub fn play_samples(logical: &str, sound: oxide_wave::Sound, at: f64, region: Option<(f64, f64)>) {
+    let duration = Some(Duration::from_secs_f64(sound.duration()));
+    {
+        let mut shared = preview().shared.lock().unwrap();
+        shared.playing = Some(NowPlaying { path: logical.to_owned(), duration, started: Instant::now() });
+        shared.position = None;
+    }
+    let _ = preview().commands.lock().unwrap().send(Command::PlaySamples { logical: logical.to_owned(), sound, at, region });
+}
+
+/// Where the sound that plays is, in seconds.
+pub fn position() -> Option<f64> {
+    let shared = preview().shared.lock().unwrap();
+    shared.playing.as_ref()?;
+    // The thread reads it a few times a second: in between it goes on.
+    shared.position.map(|(seconds, read)| seconds + read.elapsed().as_secs_f64().min(0.1))
 }
 
 pub fn stop() {
@@ -101,6 +124,13 @@ impl Voice {
         }
     }
 
+    fn position(&self) -> f64 {
+        match self {
+            Self::Static(h) => h.position(),
+            Self::Streaming(h) => h.position(),
+        }
+    }
+
     fn stop(&mut self) {
         let tween = Tween { duration: Duration::from_millis(40), ..Default::default() };
         match self {
@@ -110,11 +140,53 @@ impl Voice {
     }
 }
 
+type Started = Result<(Voice, Duration), String>;
+
+/// Starts what a command asks for; the name is the one of the clip.
+fn start(manager: &mut AudioManager<DefaultBackend>, command: Command) -> (String, Started) {
+    let play_static = |manager: &mut AudioManager<DefaultBackend>, data: StaticSoundData| -> Started {
+        let duration = data.duration();
+        manager.play(data).map(|handle| (Voice::Static(handle), duration)).map_err(|error| error.to_string())
+    };
+    match command {
+        Command::Play { logical, file } => {
+            // With the edits of the waveform editor, as the game plays it.
+            let edit = oxide_wave::sidecar::read(&file).ok().flatten().filter(|edit| edit.changes_sound());
+            if let Some(edit) = edit
+                && let Ok(bytes) = std::fs::read(&file)
+                && let Ok(sound) = oxide_wave::Sound::decode(&bytes)
+            {
+                return start(manager, Command::PlaySamples { logical, sound: oxide_wave::render(&sound, &edit), at: 0.0, region: None });
+            }
+            let size = std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
+            let started = if size > STREAM_ABOVE_BYTES {
+                StreamingSoundData::from_file(&file).map_err(|error| error.to_string()).and_then(|data| {
+                    let duration = data.duration();
+                    manager.play(data).map(|handle| (Voice::Streaming(handle), duration)).map_err(|error| error.to_string())
+                })
+            } else {
+                StaticSoundData::from_file(&file).map_err(|error| error.to_string()).and_then(|data| play_static(manager, data))
+            };
+            (logical, started)
+        }
+        Command::PlaySamples { logical, sound, at, region } => {
+            let frames: Vec<Frame> = sound.frames.iter().map(|[left, right]| Frame::new(*left, *right)).collect();
+            let mut settings = StaticSoundSettings::new().start_position(at);
+            if let Some((from, to)) = region {
+                settings = settings.loop_region(from..to);
+            }
+            let data = StaticSoundData { sample_rate: sound.sample_rate, frames: frames.into(), settings, slice: None };
+            (logical, play_static(manager, data))
+        }
+        Command::Stop => unreachable!("handled by the caller"),
+    }
+}
+
 fn run(commands: Receiver<Command>, shared: Arc<Mutex<Shared>>) {
     let mut manager: Option<AudioManager<DefaultBackend>> = None;
     let mut voice: Option<Voice> = None;
     loop {
-        let command = match commands.recv_timeout(Duration::from_millis(100)) {
+        let command = match commands.recv_timeout(Duration::from_millis(if voice.is_some() { 15 } else { 100 })) {
             Ok(command) => Some(command),
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
@@ -127,7 +199,7 @@ fn run(commands: Receiver<Command>, shared: Arc<Mutex<Shared>>) {
                 voice = None;
                 shared.lock().unwrap().playing = None;
             }
-            Some(Command::Play { logical, file }) => {
+            Some(play) => {
                 if let Some(old) = &mut voice {
                     old.stop();
                 }
@@ -143,20 +215,9 @@ fn run(commands: Receiver<Command>, shared: Arc<Mutex<Shared>>) {
                         }
                     }
                 }
-                let manager = manager.as_mut().expect("creato sopra");
-                let size = std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
-                let started = if size > STREAM_ABOVE_BYTES {
-                    StreamingSoundData::from_file(&file).map_err(|e| e.to_string()).and_then(|data| {
-                        let duration = data.duration();
-                        manager.play(data).map(|h| (Voice::Streaming(h), duration)).map_err(|e| e.to_string())
-                    })
-                } else {
-                    StaticSoundData::from_file(&file).map_err(|e| e.to_string()).and_then(|data| {
-                        let duration = data.duration();
-                        manager.play(data).map(|h| (Voice::Static(h), duration)).map_err(|e| e.to_string())
-                    })
-                };
+                let (logical, started) = start(manager.as_mut().expect("made above"), play);
                 let mut shared = shared.lock().unwrap();
+                shared.position = None;
                 match started {
                     Ok((handle, duration)) => {
                         voice = Some(handle);
@@ -171,10 +232,15 @@ fn run(commands: Receiver<Command>, shared: Arc<Mutex<Shared>>) {
             }
             None => {}
         }
-        // Finito da solo.
-        if voice.as_ref().is_some_and(|v| v.state() == PlaybackState::Stopped) {
-            voice = None;
-            shared.lock().unwrap().playing = None;
+        match &voice {
+            // It ended by itself.
+            Some(playing) if playing.state() == PlaybackState::Stopped => {
+                voice = None;
+                let mut shared = shared.lock().unwrap();
+                (shared.playing, shared.position) = (None, None);
+            }
+            Some(playing) => shared.lock().unwrap().position = Some((playing.position(), Instant::now())),
+            None => {}
         }
     }
 }

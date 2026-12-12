@@ -219,7 +219,7 @@ pub fn duplicate(path: &str, cx: &mut App) -> Result<String> {
     let name = material::unique_name(&dir, stem, extension);
     let copy = dir.join(&name);
     std::fs::copy(&source, &copy)?;
-    if let Some((from, to)) = companions(&source, &copy) {
+    for (from, to) in companions(&source, &copy) {
         std::fs::copy(from, to)?;
     }
     // Another asset: same import settings, its own GUID.
@@ -233,11 +233,11 @@ pub fn duplicate(path: &str, cx: &mut App) -> Result<String> {
     Ok(path)
 }
 
-/// I dati che accompagnano un asset, dove sono e dove andrebbero con l'altro nome.
-fn companions(from: &Path, to: &Path) -> Option<(PathBuf, PathBuf)> {
-    let data = |path: &Path| oxide_project::companion(&path.to_string_lossy()).map(PathBuf::from);
-    let (from, to) = (data(from)?, data(to)?);
-    from.is_file().then_some((from, to))
+/// The files that go with an asset: where they are and where they would be
+/// under the other name.
+fn companions(from: &Path, to: &Path) -> Vec<(PathBuf, PathBuf)> {
+    let data = |path: &Path| oxide_project::companions(&path.to_string_lossy()).into_iter().map(PathBuf::from);
+    data(from).zip(data(to)).filter(|(from, _)| from.is_file()).collect()
 }
 
 /// Un'istanza accanto al suo materiale, con il nome del materiale.
@@ -359,7 +359,7 @@ pub fn delete(path: &str, cx: &mut App) -> Result<()> {
     // Prima la scheda: il suo testo non deve poter riscrivere il file.
     crate::panels::asset_document::discard_draft(path);
     Workspace::global(cx).update(cx, |workspace, cx| workspace.close_asset_document(path, cx));
-    let data = oxide_project::companion(&source.to_string_lossy()).map(PathBuf::from);
+    let data = oxide_project::companions(&source.to_string_lossy()).into_iter().map(PathBuf::from);
     let files: Vec<PathBuf> = [source].into_iter().chain(data).filter(|file| file.exists()).collect();
     let path = path.to_owned();
     let level = Session::global(cx).read(cx).scene_path.clone().filter(|level| files.first() == Some(level));
@@ -417,7 +417,7 @@ pub fn rename(path: &str, name: &str, cx: &mut App) -> Result<String> {
     }
     Workspace::global(cx).update(cx, |workspace, cx| workspace.close_asset_document(path, cx));
     std::fs::rename(&from, &to)?;
-    if let Some((from, to)) = companions(&from, &to) {
+    for (from, to) in companions(&from, &to) {
         std::fs::rename(from, to)?;
     }
     // Same asset under a new name: it keeps its GUID and settings.
