@@ -29,6 +29,7 @@ mod control_effect;
 mod control_material;
 mod control_terrain;
 mod control_ui;
+mod control_wave;
 mod create_asset;
 mod cvars;
 mod game_process;
@@ -65,6 +66,7 @@ mod ui;
 mod ui_editor;
 mod undo;
 mod viewport;
+mod waveform;
 mod win32;
 mod workspace;
 

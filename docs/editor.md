@@ -30,7 +30,7 @@ The layout is made of dockable tabs:
 - **Outliner**: the `ChildOf` hierarchy, search, drag to change parent, rename.
 - **Details**: an inspector generated from the reflection schema, Add and Remove Component.
 - **Output Log**.
-- **Content Browser**: the folders of `Content`, a grid with thumbnails, search and a filter by type. A glTF dragged into the viewport enters the scene, with undo. With a text or a type filter the view shows the results of all subfolders, with a bar "Filtering: … · N of M · Clear". A single click selects (a sound plays as a preview), a double click opens the asset in a **document**; a scene (`.scn.ron` in Content) opens in the level on double click, with a confirmation if there are unsaved changes.
+- **Content Browser**: the folders of `Content`, a grid with thumbnails, search and a filter by type. A glTF dragged into the viewport enters the scene, with undo. With a text or a type filter the view shows the results of all subfolders, with a bar "Filtering: … · N of M · Clear". A single click selects (a sound plays as a preview), a double click opens the asset in a **document** (a sound opens in the waveform editor, see [audio.md](audio.md)); a scene (`.scn.ron` in Content) opens in the level on double click, with a confirmation if there are unsaved changes.
 - **Import Settings**: texture compression, clustering of glTF lights, project settings, Reimport.
 
 A change in `Content/` reimports on its own and the game reloads the changed assets (hot reload), reported in the Output Log. Details are in [asset-pipeline.md](asset-pipeline.md).

@@ -242,6 +242,33 @@ pub mod methods {
     /// (tempo, first beat, downbeat, sections: move, set, remove, reset),
     /// saved in the `manual` block of `<track>.oxbeat`, then reimports.
     pub const TRACK_EDIT: &str = "track.edit";
+    /// `{}`: the clips open in the waveform editor and whether they have
+    /// unsaved edits.
+    pub const WAVE_LIST: &str = "wave.list";
+    /// `{ "path": <clip>, "waveform"?: columns, "view"?: [start, end],
+    /// "selection"?: [start, end] | null, "units"?: "seconds" | "frames" }`:
+    /// opens the waveform editor on a clip and answers with its edits
+    /// (`oxide_protocol::wave::WaveEdit`), the measures before and after them
+    /// (LUFS, sample peak, RMS, clipping…), the markers and loops the game
+    /// sees, and with `waveform` the low, high and RMS of each column of each
+    /// channel.
+    pub const WAVE_SHOW: &str = "wave.show";
+    /// Edits a clip: any field of `WaveEdit` (times in seconds of the source
+    /// file), one marker or loop region at a time, undo, redo, reset. Saved in
+    /// `<clip>.oxwave` and reimported, unless `save` is false. The clip itself
+    /// never changes.
+    pub const WAVE_EDIT: &str = "wave.edit";
+    /// `{ "path": <clip>, "from"?: s, "loop"?: bool, "stop"?: bool }`: plays
+    /// the edited clip in the editor.
+    pub const WAVE_PLAY: &str = "wave.play";
+    /// `{ "path": <clip>, "to"?: file, "channels"?: 1 | 2, "format"?:
+    /// "pcm16" | "pcm24" | "float32", "metadata"?: bool }`: writes the edited
+    /// clip in a new WAV file (next to the clip if `to` is a name), with
+    /// markers, loops and title.
+    pub const WAVE_EXPORT: &str = "wave.export";
+    /// `{ "path": <clip>, "from"?: file }`: reads the clip again, or puts
+    /// another file in its place. The edits stay.
+    pub const WAVE_REIMPORT: &str = "wave.reimport";
     /// `{}`: levels, bands, spectrum, onsets of every bus and the estimated tempo.
     pub const LIVE_ANALYSIS: &str = "live.analysis";
     /// `{ "bpm"?, "beats_per_bar"?, "playing"?, "beats"?, "source"?: "internal" |
@@ -788,6 +815,12 @@ pub mod methods {
         (TRACK_ANALYSIS, r#"{ "path": <track>, "waveform"?: columns }"#),
         (TRACK_ANALYZE, r#"{ "path": <track> }"#),
         (TRACK_EDIT, r#"{ "path": <track>, "bpm"?, "first_beat"?: s, "downbeat"?: beat, "move_bar"?, "to_bar"?, "bar"?, "kind"?: "Intro" | "Build" | "Drop" | "Break" | "Outro", "remove_bar"?, "reset"?: bool }"#),
+        (WAVE_LIST, "{}"),
+        (WAVE_SHOW, r#"{ "path": <clip>, "waveform"?: columns, "view"?: [start, end], "selection"?: [start, end] | null, "units"?: "seconds" | "frames" }"#),
+        (WAVE_EDIT, r#"{ "path": <clip>, "trim_start"?: s, "trim_end"?: s | null, "fade_in"? / "fade_out"?: { "seconds"?, "curve"?: "linear" | "exponential" | "logarithmic" | "sigmoid" }, "normalize"?: { "mode"?: "peak" | "rms" | "lufs", "target"?: dB, "max_gain"?: dB } | null, "add_marker"?: s, "add_loop"?: [start, end], "name"?: of the new one, "remove_marker"? / "remove_loop"?: name, "play_loop"?: name | null, "markers"?: [{ "name", "at" }], "loops"?: [{ "name", "start", "end" }], "undo"? / "redo"? / "reset"?: true, "save"?: bool }"#),
+        (WAVE_PLAY, r#"{ "path": <clip>, "from"?: s, "loop"?: bool, "stop"?: bool }"#),
+        (WAVE_EXPORT, r#"{ "path": <clip>, "to"?: Content path or full path, "channels"?: 1 | 2, "format"?: "pcm16" | "pcm24" | "float32", "metadata"?: bool }"#),
+        (WAVE_REIMPORT, r#"{ "path": <clip>, "from"?: file }"#),
         (LIVE_ANALYSIS, "{}"),
         (LIVE_CLOCK, r#"{ "bpm"?, "beats_per_bar"?, "playing"?: bool, "beats"?, "source"?: "internal" | "music" | "analysis" | "midi_clock", "follow_analysis"?: bool, "tempo_bus"?: bus | "" }"#),
         (LIVE_CLOCK_TAP, "{}"),

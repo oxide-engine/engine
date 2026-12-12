@@ -45,6 +45,12 @@ const ICONS: &[(&str, &[u8])] = &[
     ("content-tiles", include_bytes!("../assets/icons/content-tiles.svg")),
     ("live", include_bytes!("../assets/icons/live.svg")),
     ("track-timeline", include_bytes!("../assets/icons/track-timeline.svg")),
+    // The waveform editor (icons-wave.ps1).
+    ("waveform", include_bytes!("../assets/icons/waveform.svg")),
+    ("wave-trim", include_bytes!("../assets/icons/wave-trim.svg")),
+    ("wave-marker", include_bytes!("../assets/icons/wave-marker.svg")),
+    ("wave-loop-region", include_bytes!("../assets/icons/wave-loop-region.svg")),
+    ("wave-zero", include_bytes!("../assets/icons/wave-zero.svg")),
     // Live outputs (icons-outputs.ps1).
     ("outputs", include_bytes!("../assets/icons/outputs.svg")),
     ("show-mode", include_bytes!("../assets/icons/show-mode.svg")),

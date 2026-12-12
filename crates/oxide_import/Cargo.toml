@@ -12,6 +12,7 @@ oxide_build.workspace = true
 oxide_protocol.workspace = true
 oxide_tarsia.workspace = true
 oxide_beat.workspace = true
+oxide_wave.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -23,4 +24,4 @@ oxide_render.workspace = true
 
 [dev-dependencies]
 # The loader the game uses: the converted files have to pass its checks.
-gltf = { version = "1.4", default-features = false, features = ["extensions", "names"] }
+gltf = { version = "1.4", default-features = false, features = ["KHR_lights_punctual", "extensions", "names"] }

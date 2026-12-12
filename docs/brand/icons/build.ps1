@@ -200,6 +200,8 @@ $icons += $SplatIcons
 $icons += $TemplateIcons
 . "$here\icons-track.ps1"
 $icons += $TrackIcons
+. "$here\icons-wave.ps1"
+$icons += $WaveIcons
 # Con -Only si rigenerano solo le icone indicate.
 if ($Only) { $icons = $icons | Where-Object { $Only -contains $_ } }
 foreach ($name in $icons) {

@@ -12,9 +12,10 @@ use std::time::Duration;
 use bevy::asset::io::Reader;
 use bevy::asset::{AssetLoader, LoadContext};
 use bevy::prelude::*;
-use kira::sound::FromFileError;
+use kira::sound::{EndPosition, FromFileError, Region};
 use kira::sound::static_sound::StaticSoundData;
 use kira::sound::streaming::StreamingSoundData;
+use oxide_protocol::wave::{Cues, Marker, WaveEdit};
 
 /// Oltre questa dimensione (compressa) la clip suona in streaming.
 pub const STREAM_ABOVE_BYTES: usize = 1 << 20;
@@ -31,6 +32,9 @@ pub struct AudioClip {
     /// The offline analysis of the track (`<clip>.oxbeat`, written by the
     /// import), read with the clip; `None` for clips without one.
     pub analysis: Option<Arc<oxide_protocol::track::TrackAnalysis>>,
+    /// Markers and loop regions of the waveform editor (`<clip>.oxwave`), in
+    /// seconds from the start of the clip.
+    pub cues: Option<Arc<Cues>>,
 }
 
 #[derive(Clone)]
@@ -44,15 +48,38 @@ impl AudioClip {
         matches!(self.data, ClipData::Streaming(_))
     }
 
+    /// The markers of the clip, in order of time.
+    pub fn markers(&self) -> &[Marker] {
+        self.cues.as_ref().map_or(&[], |cues| &cues.markers)
+    }
+
+    /// The seconds a looping sound repeats: the region chosen in the waveform
+    /// editor, else the whole clip.
+    pub fn loop_range(&self) -> (f64, f64) {
+        self.play_loop().unwrap_or((0.0, self.duration.as_secs_f64()))
+    }
+
+    fn play_loop(&self) -> Option<(f64, f64)> {
+        self.cues.as_ref()?.play_loop
+    }
+
+    /// [`Self::loop_range`] for kira; a whole clip ends at its last sample.
+    pub(crate) fn looped(&self) -> Region {
+        match self.play_loop() {
+            Some((start, end)) => Region { start: start.into(), end: EndPosition::Custom(end.into()) },
+            None => Region { start: 0.0.into(), end: EndPosition::EndOfAudio },
+        }
+    }
+
     /// Decodifica una clip da memoria (lo stesso lavoro del loader).
     pub fn from_bytes(bytes: Vec<u8>) -> Result<Self, FromFileError> {
         let bytes: Arc<[u8]> = bytes.into();
         if bytes.len() > STREAM_ABOVE_BYTES {
             let probe = StreamingSoundData::from_cursor(Cursor::new(bytes.clone()))?;
-            Ok(Self { duration: probe.duration(), sample_rate: 0, channels: 2, data: ClipData::Streaming(bytes), analysis: None })
+            Ok(Self { duration: probe.duration(), sample_rate: 0, channels: 2, data: ClipData::Streaming(bytes), analysis: None, cues: None })
         } else {
             let data = StaticSoundData::from_cursor(Cursor::new(bytes))?;
-            Ok(Self { duration: data.duration(), sample_rate: data.sample_rate, channels: 2, data: ClipData::Static(data), analysis: None })
+            Ok(Self { duration: data.duration(), sample_rate: data.sample_rate, channels: 2, data: ClipData::Static(data), analysis: None, cues: None })
         }
     }
 
@@ -64,7 +91,7 @@ impl AudioClip {
             settings: Default::default(),
             slice: None,
         };
-        Self { duration: data.duration(), sample_rate, channels: 2, data: ClipData::Static(data), analysis: None }
+        Self { duration: data.duration(), sample_rate, channels: 2, data: ClipData::Static(data), analysis: None, cues: None }
     }
 }
 
@@ -96,6 +123,14 @@ impl AssetLoader for AudioClipLoader {
         if let Ok(bytes) = context.read_asset_bytes(path.clone()).await {
             match std::str::from_utf8(&bytes).map_err(|e| e.to_string()).and_then(oxide_protocol::track::TrackAnalysis::from_ron) {
                 Ok(analysis) => clip.analysis = Some(Arc::new(analysis)),
+                Err(err) => warn!("{path}: {err}"),
+            }
+        }
+        // Markers and loop regions, if the clip has any.
+        let path = oxide_protocol::wave::edit_path(&context.path().path().to_string_lossy().replace('\\', "/"));
+        if let Ok(bytes) = context.read_asset_bytes(path.clone()).await {
+            match std::str::from_utf8(&bytes).map_err(|e| e.to_string()).and_then(WaveEdit::from_ron) {
+                Ok(edit) => clip.cues = Some(Arc::new(edit.cues(clip.duration.as_secs_f64()))),
                 Err(err) => warn!("{path}: {err}"),
             }
         }
