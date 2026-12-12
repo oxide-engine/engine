@@ -21,6 +21,7 @@
 use crate::animator::AnimatorRuntime;
 use crate::ik::{global_of, solve_two_bone};
 use bevy::prelude::*;
+use oxide_axes::{FORWARD, UP};
 use oxide_physics::{CharacterState, PhysicsQuery, QueryFilter};
 
 /// I piedi del personaggio sul suolo della fisica.
@@ -42,8 +43,9 @@ pub struct FootIk {
     pub max_foot_raise: f32,
     /// Angolo massimo del piede rispetto al piano (gradi).
     pub max_foot_angle: f32,
-    /// Davanti del personaggio nello spazio dell'entità animata: le
-    /// ginocchia si piegano da questa parte se la posa è a gamba tesa.
+    /// The front of the character in the space of the animated entity (+X for
+    /// a model as it is imported): the knees bend this way when the leg of the
+    /// pose is straight.
     pub forward: Vec3,
     /// Secondi per seguire un cambio di suolo o di peso.
     pub smoothing: f32,
@@ -67,7 +69,7 @@ pub struct FootIkLeg {
 #[derive(Clone, Debug, Default)]
 pub struct FootIkState {
     pub weight: f32,
-    /// Spostamento del bacino lungo Y (metri, ≤ 0).
+    /// Movement of the pelvis along Z (metres, ≤ 0).
     pub pelvis: f32,
     /// Per gamba: dislivello del suolo e normale.
     pub feet: Vec<(f32, Vec3)>,
@@ -87,7 +89,7 @@ impl Default for FootIk {
             max_pelvis_drop: 0.45,
             max_foot_raise: 0.5,
             max_foot_angle: 30.0,
-            forward: Vec3::NEG_Z,
+            forward: FORWARD,
             smoothing: 0.08,
             weight: 1.0,
             ground_layers: None,
@@ -121,8 +123,8 @@ pub struct Ground {
 /// bacino. Un piede senza suolo sotto resta com'è; nessun piede sale più di
 /// `max_raise`. Il bacino scende del dislivello più basso (mai sale: sui
 /// gradini in salita lo alza già il character controller).
-pub fn plan(ground_y: f32, feet: &[Option<Ground>], max_drop: f32, max_raise: f32) -> (f32, Vec<f32>) {
-    let deltas: Vec<f32> = feet.iter().map(|g| g.map_or(0.0, |g| (g.height - ground_y).clamp(-max_drop, max_raise))).collect();
+pub fn plan(floor: f32, feet: &[Option<Ground>], max_drop: f32, max_raise: f32) -> (f32, Vec<f32>) {
+    let deltas: Vec<f32> = feet.iter().map(|g| g.map_or(0.0, |g| (g.height - floor).clamp(-max_drop, max_raise))).collect();
     let lowest = deltas.iter().copied().fold(0.0f32, f32::min);
     (lowest.max(-max_drop), deltas)
 }
@@ -130,13 +132,13 @@ pub fn plan(ground_y: f32, feet: &[Option<Ground>], max_drop: f32, max_raise: f3
 /// La rotazione nel mondo che allinea il piede alla normale del suolo, entro
 /// `max_angle` gradi.
 pub fn tilt(normal: Vec3, max_angle: f32) -> Quat {
-    let normal = normal.normalize_or(Vec3::Y);
-    if normal.y <= 0.0 {
+    let normal = normal.normalize_or(UP);
+    if normal.z <= 0.0 {
         return Quat::IDENTITY;
     }
-    let angle = Vec3::Y.angle_between(normal);
+    let angle = UP.angle_between(normal);
     let max = max_angle.max(0.0).to_radians();
-    let full = Quat::from_rotation_arc(Vec3::Y, normal);
+    let full = Quat::from_rotation_arc(UP, normal);
     if angle > max && angle > 1e-6 { Quat::IDENTITY.slerp(full, max / angle) } else { full }
 }
 
@@ -145,7 +147,7 @@ pub fn tilt(normal: Vec3, max_angle: f32) -> Quat {
 pub fn knee_pole(hip: Vec3, knee: Vec3, foot: Vec3, forward: Vec3) -> Vec3 {
     let length = (knee - hip).length() + (foot - knee).length();
     let bent = knee - (hip + foot) * 0.5;
-    let toward = (bent + forward.normalize_or(Vec3::NEG_Z) * 0.05 * length).normalize_or(forward);
+    let toward = (bent + forward.normalize_or(FORWARD) * 0.05 * length).normalize_or(forward);
     knee + toward * length
 }
 
@@ -186,10 +188,10 @@ pub(crate) fn solve_foot_ik(
         let k = if ik.smoothing > 0.0 { (dt / ik.smoothing).min(1.0) } else { 1.0 };
         let wanted = if ik.enabled && grounded(entity, &states, &parents) != Some(false) { ik.weight.clamp(0.0, 1.0) } else { 0.0 };
         ik.state.weight += (wanted - ik.state.weight) * k;
-        ik.state.feet.resize(ik.legs.len(), (0.0, Vec3::Y));
+        ik.state.feet.resize(ik.legs.len(), (0.0, UP));
         if ik.state.weight <= 1e-3 {
             ik.state.pelvis = 0.0;
-            ik.state.feet.iter_mut().for_each(|f| *f = (0.0, Vec3::Y));
+            ik.state.feet.iter_mut().for_each(|f| *f = (0.0, UP));
             return;
         }
 
@@ -197,7 +199,7 @@ pub(crate) fn solve_foot_ik(
         let Some(root) = compiled.skeleton.bones.iter().position(|b| b.parent.is_none()) else { return };
         let frame = runtime.bones[root].and_then(|r| parents.get(r).ok()).map(ChildOf::parent).or(runtime.player);
         let Some(frame) = frame.and_then(|f| global(f)) else { return };
-        let ground_y = frame.translation.y;
+        let floor = frame.translation.z;
         let body = global(entity).unwrap_or_default();
         let forward = body.rotation * ik.forward;
 
@@ -216,29 +218,29 @@ pub(crate) fn solve_foot_ik(
             .map(|leg| {
                 let (_, _, foot) = (*leg)?;
                 let at = global(foot)?.translation;
-                let origin = Vec3::new(at.x, at.y.max(ground_y) + ik.ray_above, at.z);
-                let reach = origin.y - ground_y + ik.ray_below;
-                let hit = physics.raycast(origin, Dir3::NEG_Y, reach, &filter)?;
+                let origin = at.with_z(at.z.max(floor) + ik.ray_above);
+                let reach = origin.z - floor + ik.ray_below;
+                let hit = physics.raycast(origin, Dir3::NEG_Z, reach, &filter)?;
                 // Partito dentro un collider: il suolo è più alto del raggio.
-                (hit.distance > 0.0).then_some(Ground { height: hit.point.y, normal: hit.normal })
+                (hit.distance > 0.0).then_some(Ground { height: hit.point.z, normal: hit.normal })
             })
             .collect();
-        let (pelvis, deltas) = plan(ground_y, &grounds, ik.max_pelvis_drop, ik.max_foot_raise);
+        let (pelvis, deltas) = plan(floor, &grounds, ik.max_pelvis_drop, ik.max_foot_raise);
         ik.state.pelvis += (pelvis - ik.state.pelvis) * k;
         for (i, delta) in deltas.iter().enumerate() {
-            let normal = grounds[i].map_or(Vec3::Y, |g| g.normal);
+            let normal = grounds[i].map_or(UP, |g| g.normal);
             let (d, n) = &mut ik.state.feet[i];
             *d += (delta - *d) * k;
-            *n = n.lerp(normal, k).normalize_or(Vec3::Y);
+            *n = n.lerp(normal, k).normalize_or(UP);
         }
         let weight = ik.state.weight;
 
-        // Il bacino scende lungo Y del mondo.
+        // The pelvis goes down along Z of the world.
         if let Some(p) = bone(&ik.pelvis)
             && let Some(parent) = parents.get(p).ok().and_then(|c| global(c.parent()))
             && let Some(mut t) = get(p)
         {
-            let world = Vec3::Y * ik.state.pelvis * weight;
+            let world = UP * ik.state.pelvis * weight;
             t.translation += (parent.rotation.inverse() * world) / parent.scale.max(Vec3::splat(1e-6));
         }
 
@@ -248,8 +250,8 @@ pub(crate) fn solve_foot_ik(
             let (Some(ga), Some(gb), Some(gc)) = (global(ra), global(rb), global(rc)) else { continue };
             let (delta, normal) = ik.state.feet[i];
             // Dopo la discesa del bacino il piede animato è sceso con lui.
-            let animated = gc.translation - Vec3::Y * ik.state.pelvis * weight;
-            let target = animated + Vec3::Y * delta * weight;
+            let animated = gc.translation - UP * ik.state.pelvis * weight;
+            let target = animated + UP * delta * weight;
             let pole = knee_pole(ga.translation, gb.translation, gc.translation, forward);
             let (r_root, r_mid) = solve_two_bone(ga.translation, gb.translation, gc.translation, target, pole);
             let parent_a = ga.rotation * get(ra).map(|t| t.rotation).unwrap_or_default().inverse();
@@ -275,16 +277,16 @@ mod tests {
 
     #[test]
     fn su_un_piano_non_cambia_niente() {
-        let flat = Some(Ground { height: 0.0, normal: Vec3::Y });
+        let flat = Some(Ground { height: 0.0, normal: UP });
         assert_eq!(plan(0.0, &[flat, flat], 0.45, 0.5), (0.0, vec![0.0, 0.0]));
-        assert_eq!(tilt(Vec3::Y, 30.0), Quat::IDENTITY);
+        assert_eq!(tilt(UP, 30.0), Quat::IDENTITY);
     }
 
     #[test]
     fn sul_gradino_il_bacino_scende_per_il_piede_di_sotto() {
         // Il personaggio sta sul gradino (piano a 0,25), un piede è giù.
-        let up = Some(Ground { height: 0.25, normal: Vec3::Y });
-        let down = Some(Ground { height: 0.0, normal: Vec3::Y });
+        let up = Some(Ground { height: 0.25, normal: UP });
+        let down = Some(Ground { height: 0.0, normal: UP });
         let (pelvis, deltas) = plan(0.25, &[up, down], 0.45, 0.5);
         assert!((pelvis + 0.25).abs() < 1e-6 && deltas[0] == 0.0 && (deltas[1] + 0.25).abs() < 1e-6);
         // Troppo in basso: il bacino si ferma, il piede no oltre il limite.
@@ -297,29 +299,29 @@ mod tests {
 
     #[test]
     fn il_piede_segue_il_pendio_fino_al_limite() {
-        let slope = Vec3::new(-15f32.to_radians().sin(), 15f32.to_radians().cos(), 0.0);
+        let slope = Vec3::new(-15f32.to_radians().sin(), 0.0, 15f32.to_radians().cos());
         let q = tilt(slope, 30.0);
-        assert!((q * Vec3::Y - slope).length() < 1e-5);
-        let steep = Vec3::new(-60f32.to_radians().sin(), 60f32.to_radians().cos(), 0.0);
+        assert!((q * UP - slope).length() < 1e-5);
+        let steep = Vec3::new(-60f32.to_radians().sin(), 0.0, 60f32.to_radians().cos());
         let q = tilt(steep, 30.0);
-        assert!(((q * Vec3::Y).angle_between(Vec3::Y).to_degrees() - 30.0).abs() < 1e-3);
+        assert!(((q * UP).angle_between(UP).to_degrees() - 30.0).abs() < 1e-3);
         // Un soffitto non gira il piede.
-        assert_eq!(tilt(Vec3::NEG_Y, 30.0), Quat::IDENTITY);
+        assert_eq!(tilt(-UP, 30.0), Quat::IDENTITY);
     }
 
     #[test]
     fn il_ginocchio_si_piega_davanti_anche_a_gamba_tesa() {
-        let (hip, knee, foot) = (Vec3::new(0.0, 0.9, 0.0), Vec3::new(0.0, 0.5, 0.0), Vec3::new(0.0, 0.1, 0.0));
-        let pole = knee_pole(hip, knee, foot, Vec3::NEG_Z);
-        assert!(pole.z < -0.5, "{pole}");
+        let (hip, knee, foot) = (UP * 0.9, UP * 0.5, UP * 0.1);
+        let pole = knee_pole(hip, knee, foot, FORWARD);
+        assert!(pole.x > 0.5, "{pole}");
         // Ginocchio già piegato all'indietro (posa strana): il polo lo segue.
-        let back = knee_pole(hip, Vec3::new(0.0, 0.5, 0.2), foot, Vec3::NEG_Z);
-        assert!(back.z > 0.0, "{back}");
+        let back = knee_pole(hip, Vec3::new(-0.2, 0.0, 0.5), foot, FORWARD);
+        assert!(back.x < 0.0, "{back}");
         // Il solver porta il piede sul bersaglio più in alto con il ginocchio davanti.
-        let target = foot + Vec3::Y * 0.25;
+        let target = foot + UP * 0.25;
         let (r_root, r_mid) = solve_two_bone(hip, knee, foot, target, pole);
         let nb = hip + r_root * (knee - hip);
         let nc = nb + r_mid * (r_root * (foot - knee));
-        assert!((nc - target).length() < 1e-3 && nb.z < 0.0, "{nb} {nc}");
+        assert!((nc - target).length() < 1e-3 && nb.x > 0.0 && nc.z > foot.z, "{nb} {nc}");
     }
 }

@@ -167,8 +167,8 @@ pub fn pile_bodies(bodies: usize) -> Vec<BodySpawn> {
             let layer = i / per_layer;
             let in_layer = i % per_layer;
             let x = -half + (in_layer % per_side) as f32 * 0.9 + rng.next() * 0.1;
-            let z = -half + (in_layer / per_side) as f32 * 0.9 + rng.next() * 0.1;
-            let y = 1.0 + layer as f32 * 0.9;
+            let y = -half + (in_layer / per_side) as f32 * 0.9 + rng.next() * 0.1;
+            let z = 1.0 + layer as f32 * 0.9;
             BodySpawn { position: Vec3::new(x, y, z), is_box: i % 2 == 0, size: 0.35 }
         })
         .collect()
@@ -179,11 +179,11 @@ pub fn pile_walls(bodies: usize) -> Vec<(Vec3, Vec3)> {
     let h = pile_half_extent(bodies);
     let height = 40.0;
     vec![
-        (Vec3::new(0.0, -0.5, 0.0), Vec3::new(h + 1.0, 0.5, h + 1.0)),
-        (Vec3::new(h + 0.5, height / 2.0, 0.0), Vec3::new(0.5, height / 2.0, h + 1.0)),
-        (Vec3::new(-h - 0.5, height / 2.0, 0.0), Vec3::new(0.5, height / 2.0, h + 1.0)),
-        (Vec3::new(0.0, height / 2.0, h + 0.5), Vec3::new(h + 1.0, height / 2.0, 0.5)),
-        (Vec3::new(0.0, height / 2.0, -h - 0.5), Vec3::new(h + 1.0, height / 2.0, 0.5)),
+        (Vec3::new(0.0, 0.0, -0.5), Vec3::new(h + 1.0, h + 1.0, 0.5)),
+        (Vec3::new(h + 0.5, 0.0, height / 2.0), Vec3::new(0.5, h + 1.0, height / 2.0)),
+        (Vec3::new(-h - 0.5, 0.0, height / 2.0), Vec3::new(0.5, h + 1.0, height / 2.0)),
+        (Vec3::new(0.0, h + 0.5, height / 2.0), Vec3::new(h + 1.0, 0.5, height / 2.0)),
+        (Vec3::new(0.0, -h - 0.5, height / 2.0), Vec3::new(h + 1.0, 0.5, height / 2.0)),
     ]
 }
 

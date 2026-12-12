@@ -75,7 +75,7 @@ fn oxmat_facet_offset(instance: Instance, page: u32, c: u32, corner: u32, local:
     }
     let m = instance.world_from_local;
     let n = normalize((m * vec4(decode_normal(page, c, corner), 0.0)).xyz);
-    // Facet non ha tangenti per vertice: una qualunque, perpendicolare alla normale.
+    // Facet has no tangents per vertex: any one, at right angles to the normal.
     let side = select(vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), abs(n.x) > 0.9);
     let tangent = normalize(cross(side, n));
     let uv = decode_uv(page, c, corner);
@@ -95,7 +95,7 @@ fn oxmat_facet_offset(instance: Instance, page: u32, c: u32, corner: u32, local:
     o.screen_uv = clip.xy / clip.w * vec2(0.5, -0.5) + 0.5;
     o.camera_position = view.world_position;
     o.view_dir = normalize(view.world_position - world);
-    o.view_from_world = view.view_from_world;
+    o.view_from_world = oxmat_view_from_world();
     o.pixel_depth = -(view.view_from_world * vec4(world, 1.0)).z;
     o.scene_depth = o.pixel_depth;
     o.world_from_local = m;
@@ -136,8 +136,8 @@ fn oxmat_facet_shade(packed: u32, position: vec4<f32>) -> GBuffer {
     let local = l0 * b.x + l1 * b.y + l2 * b.z;
     let world = p0 * b.x + p1 * b.y + p2 * b.z;
 
-    // Normale come `material_fragment`: girata verso la camera sul retro, in
-    // su per le foglie al vento.
+    // Normal as in `material_fragment`: towards the camera on the back, up for
+    // the leaves in the wind.
     let n_local = decode_normal(page, c, tri.x) * b.x + decode_normal(page, c, tri.y) * b.y
         + decode_normal(page, c, tri.z) * b.z;
     var n = normalize((m * vec4(n_local, 0.0)).xyz);
@@ -145,10 +145,11 @@ fn oxmat_facet_shade(packed: u32, position: vec4<f32>) -> GBuffer {
         n = -n;
     }
     if (instance.flags & 0xffffu) != 0u {
-        n.y = abs(n.y);
+        n.z = abs(n.z);
     }
-    // Facet non ha tangenti per vertice: quella del triangolo, dalle UV, con il
-    // segno che fa di `cross(n, t) * w` la direzione di V (come mikktspace).
+    // Facet has no tangents per vertex: the one of the triangle, from the UVs,
+    // with the sign that makes `cross(n, t) * w` go against V (as Bevy's
+    // tangents: the green of a normal map points to the top of the picture).
     var tangent = vec4(0.0);
     let e1 = p1 - p0;
     let e2 = p2 - p0;
@@ -160,7 +161,7 @@ fn oxmat_facet_shade(packed: u32, position: vec4<f32>) -> GBuffer {
         let bt = (e2 * duv1.x - e1 * duv2.x) / r;
         let ortho = t - n * dot(n, t);
         if dot(ortho, ortho) > 1e-20 {
-            tangent = vec4(normalize(ortho), select(-1.0, 1.0, dot(cross(n, ortho), bt) >= 0.0));
+            tangent = vec4(normalize(ortho), select(-1.0, 1.0, dot(cross(n, ortho), bt) <= 0.0));
         }
     }
     var color = vec4(1.0);
@@ -185,7 +186,7 @@ fn oxmat_facet_shade(packed: u32, position: vec4<f32>) -> GBuffer {
     } else {
         o.view_dir = normalize(view.world_position - world);
     }
-    o.view_from_world = view.view_from_world;
+    o.view_from_world = oxmat_view_from_world();
     o.pixel_depth = -(view.view_from_world * vec4(world, 1.0)).z;
     o.scene_depth = o.pixel_depth;
     o.world_from_local = m;
@@ -267,8 +268,9 @@ fn graph_raster_vertex(@builtin(instance_index) instance_index: u32, @builtin(ve
     return out;
 }
 
-/// `OxIn` nel raster, dagli attributi interpolati; la tangente dalle derivate
-/// a schermo di posizione e UV.
+/// `OxIn` in the raster, from the interpolated attributes; the tangent comes
+/// from the screen derivatives of position and UVs. The cameras mirror the
+/// picture (`axes.rs`): there `front_facing` says the opposite.
 fn oxmat_facet_raster_inputs(in: OxFacetRaster, front: bool) -> OxIn {
     let dp1 = dpdx(in.world);
     let dp2 = dpdy(in.world);
@@ -277,18 +279,21 @@ fn oxmat_facet_raster_inputs(in: OxFacetRaster, front: bool) -> OxIn {
     let instance = instances[in.instance];
     let m = instance.world_from_local;
     var n = normalize(in.normal);
-    if !front {
+    let mirrored = view.clip_from_view[0][0] < 0.0;
+    if front == mirrored {
         n = -n;
     }
     if (instance.flags & 0xffffu) != 0u {
-        n.y = abs(n.y);
+        n.z = abs(n.z);
     }
     var tangent = vec4(0.0);
-    let t = cross(n, dp1) * duv2.x + cross(dp2, n) * duv1.x;
-    let bt = cross(n, dp1) * duv2.y + cross(dp2, n) * duv1.y;
+    let dp2perp = cross(dp2, n);
+    let side = select(-1.0, 1.0, dot(dp1, dp2perp) >= 0.0);
+    let t = side * (cross(n, dp1) * duv2.x + dp2perp * duv1.x);
+    let bt = side * (cross(n, dp1) * duv2.y + dp2perp * duv1.y);
     let ortho = t - n * dot(n, t);
     if dot(ortho, ortho) > 1e-20 {
-        tangent = vec4(normalize(ortho), select(-1.0, 1.0, dot(cross(n, ortho), bt) >= 0.0));
+        tangent = vec4(normalize(ortho), select(-1.0, 1.0, dot(cross(n, ortho), bt) <= 0.0));
     }
     var o: OxIn;
     o.world_position = in.world;
@@ -305,7 +310,7 @@ fn oxmat_facet_raster_inputs(in: OxFacetRaster, front: bool) -> OxIn {
     } else {
         o.view_dir = normalize(view.world_position - in.world);
     }
-    o.view_from_world = view.view_from_world;
+    o.view_from_world = oxmat_view_from_world();
     o.pixel_depth = -(view.view_from_world * vec4(in.world, 1.0)).z;
     o.scene_depth = o.pixel_depth;
     o.world_from_local = m;
@@ -396,6 +401,7 @@ pub fn module(compiled: &Compiled) -> String {
     out.push_str(&body);
     out.push_str(&format!("\n/// Soglia di Opacity Mask del grafo.\nconst OXMAT_FACET_CUTOFF: f32 = {:?};\n", cutoff(compiled)));
     out.push_str(&format!("/// Il grafo sposta i vertici.\nconst OXMAT_FACET_WPO: bool = {};\n", compiled.uses_wpo));
+    out.push_str(crate::material_graph::core::wesl::VIEW_FROM_WORLD);
     out.push_str(FRAGMENT);
     out
 }

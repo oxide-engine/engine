@@ -35,7 +35,7 @@ pub fn data_path(path: &str) -> String {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct TerrainDef {
-    /// Chunk lungo X e Z; ognuno ha [`CHUNK_QUADS`] quadrati per lato.
+    /// Chunks along X and Y; each has [`CHUNK_QUADS`] squares per side.
     pub chunks: [u32; 2],
     /// Metri tra un campione e l'altro.
     pub spacing: f32,
@@ -82,7 +82,7 @@ impl TerrainDef {
         [self.chunks[0] * CHUNK_QUADS + 1, self.chunks[1] * CHUNK_QUADS + 1]
     }
 
-    /// Lato del terreno in metri.
+    /// Sides of the terrain along X and Y, in metres.
     pub fn extent(&self) -> [f32; 2] {
         [(self.chunks[0] * CHUNK_QUADS) as f32 * self.spacing, (self.chunks[1] * CHUNK_QUADS) as f32 * self.spacing]
     }
@@ -421,7 +421,7 @@ pub struct StrokeTerrain {
     #[serde(default)]
     pub asset: String,
     pub brush: ToolBrush,
-    /// Punti del mondo (x, z) per cui passa il pennello.
+    /// Points of the world (x, y) the brush goes through.
     pub points: Vec<[f32; 2]>,
     /// Secondi passati su ogni punto.
     #[serde(default = "stroke_seconds")]
@@ -442,20 +442,20 @@ pub struct ImportHeightmap {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
 #[serde(default)]
 pub struct SampleTerrain {
-    /// Punto del mondo.
+    /// Point of the world.
     pub x: f32,
-    pub z: f32,
-    /// Con la quota si ha anche la distanza dal terreno.
-    pub y: Option<f32>,
+    pub y: f32,
+    /// With the height, the answer has the distance from the terrain too.
+    pub z: Option<f32>,
     /// Il punto è quello di un'entità.
     pub entity: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 pub struct AreaTerrain {
-    /// Centro, nel mondo.
+    /// Centre, in the world.
     pub x: f32,
-    pub z: f32,
+    pub y: f32,
     /// In metri.
     pub radius: f32,
 }
@@ -476,7 +476,7 @@ pub struct TerrainArea {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct TerrainScatter {
-    /// Centro (x, z) nel mondo.
+    /// Centre (x, y) in the world.
     pub center: [f32; 2],
     pub radius: f32,
     /// Distanza minima fra due punti, in metri.

@@ -82,7 +82,7 @@ mod plugin {
         }
     }
 
-    /// Deformations of a [`GaussianSplat`], in the entity's local space.
+    /// Deformations of a [`GaussianSplat`], in the entity's local space (Z up).
     #[derive(Reflect, Clone, PartialEq, Debug)]
     #[reflect(Default, Clone, PartialEq)]
     pub struct SplatDeform {
@@ -94,7 +94,8 @@ mod plugin {
         pub noise_speed: f32,
         /// Pushes every splat away from the centre of the cloud, in metres.
         pub explode: f32,
-        /// Turns the cloud around its local Y axis, in radians per metre of height.
+        /// Turns the cloud around its local Z axis, in radians per metre of
+        /// height (positive: X towards Y, clockwise from above).
         pub twist: f32,
         /// Hides a random share of the splats (0–1).
         pub dissolve: f32,

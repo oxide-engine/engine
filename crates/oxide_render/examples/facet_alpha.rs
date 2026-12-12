@@ -20,6 +20,7 @@ use bevy::mesh::{Indices, VertexAttributeValues};
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+use oxide_render::axes::*;
 use oxide_render::facet::core::{dag, encode, hierarchy};
 use oxide_render::facet::{FacetAsset, FacetMesh3d, FacetPlugin};
 
@@ -30,6 +31,7 @@ fn main() {
                 primary_window: Some(Window { resolution: (1280, 720).into(), ..default() }),
                 ..default()
             }),
+            AxesPlugin,
             FacetPlugin,
         ))
         .add_systems(Startup, setup)
@@ -37,18 +39,18 @@ fn main() {
         .run();
 }
 
-/// Pannello suddiviso con un gradiente di colori per vertice (rosso → blu
-/// lungo x, alpha 1).
+/// A subdivided panel that faces +X, with a gradient of vertex colors (red on
+/// the left of who looks at it, blue on the right; alpha 1).
 fn panel() -> Mesh {
-    let mut mesh = Plane3d::new(Vec3::Z, Vec2::splat(1.0)).mesh().subdivisions(47).build();
+    let mut mesh = Plane3d::new(Vec3::Z, Vec2::splat(1.0)).mesh().subdivisions(47).z_up();
     let Some(VertexAttributeValues::Float32x3(positions)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else {
         unreachable!()
     };
     let colors: Vec<[f32; 4]> = positions
         .iter()
         .map(|p| {
-            let t = (p[0] + 1.0) * 0.5;
-            [1.0 - t * 0.8, 0.4 + 0.4 * (p[1] * 3.0).sin().abs(), 0.2 + t * 0.8, 1.0]
+            let t = (1.0 - p[1]) * 0.5;
+            [1.0 - t * 0.8, 0.4 + 0.4 * (p[2] * 3.0).sin().abs(), 0.2 + t * 0.8, 1.0]
         })
         .collect();
     mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
@@ -138,31 +140,33 @@ fn setup(
             commands.spawn((FacetMesh3d { asset: facet.clone(), mesh: 0 }, MeshMaterial3d(material.clone()), transform));
         }
     };
-    // Vicino: raster hardware. Lontano, piccoli: raster software.
-    spawn(Transform::from_xyz(-0.6, 1.2, 0.0).with_rotation(Quat::from_rotation_y(0.5)));
+    // Near, turned to the right: hardware raster. Far and small, turned to the
+    // left: software raster.
+    let towards_camera = |yaw: f32| Quat::from_rotation_z(yaw) * facing(BACK);
+    spawn(Transform::from_xyz(0.0, -0.6, 1.2).with_rotation(towards_camera(-0.5)));
     for i in 0..8 {
         for j in 0..4 {
             spawn(
-                Transform::from_xyz(1.0 + i as f32 * 0.45, 0.3 + j as f32 * 0.45, -6.0)
+                Transform::from_xyz(6.0, 1.0 + i as f32 * 0.45, 0.3 + j as f32 * 0.45)
                     .with_scale(Vec3::splat(0.2))
-                    .with_rotation(Quat::from_rotation_y(-0.4)),
+                    .with_rotation(towards_camera(0.4)),
             );
         }
     }
     commands.spawn((
-        Mesh3d(meshes.add(Plane3d::default().mesh().size(40.0, 40.0))),
+        Mesh3d(meshes.add(Plane3d::default().mesh().size(40.0, 40.0).z_up())),
         MeshMaterial3d(materials.add(Color::srgb(0.55, 0.55, 0.5))),
     ));
     commands.spawn((
         DirectionalLight { illuminance: 9000.0, shadow_maps_enabled: true, ..default() },
-        Transform::from_xyz(2.0, 6.0, 4.0).looking_at(Vec3::ZERO, Vec3::Y),
+        Transform::from_xyz(-4.0, 2.0, 6.0).looking_at(Vec3::ZERO, UP),
     ));
     commands.spawn((
         Camera3d::default(),
         Msaa::Off,
         DepthPrepass,
         DeferredPrepass,
-        Transform::from_xyz(0.5, 1.6, 4.0).looking_at(Vec3::new(0.6, 0.9, -1.0), Vec3::Y),
+        Transform::from_xyz(-4.0, 0.5, 1.6).looking_at(Vec3::new(1.0, 0.6, 0.9), UP),
     ));
 }
 

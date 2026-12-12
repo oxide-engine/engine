@@ -418,10 +418,11 @@ fn load_ilda<'a>(content: &StageContent, relative: &str, cache: &'a mut Option<I
     }
 }
 
-/// The direction of a point of the scan field, in the laser's space.
+/// The direction of a point of the scan field, in the laser's space: it looks
+/// along -Z like a camera, with its right along -X.
 pub fn field_direction(x: f32, y: f32, scan_angle: f32) -> Vec3 {
     let half = (scan_angle.clamp(1.0, 120.0) * 0.5).to_radians();
-    Vec3::new((x * half).tan(), (y * half).tan(), -1.0).normalize()
+    Vec3::new(-(x * half).tan(), (y * half).tan(), -1.0).normalize()
 }
 
 /// `Update`: casts the beams against the stage and applies the zones.
@@ -525,7 +526,7 @@ pub fn draw_lasers(
             let body = materials.add(StandardMaterial { base_color: Color::srgb(0.07, 0.07, 0.08), perceptual_roughness: 0.4, metallic: 0.4, ..default() });
             commands.spawn((Mesh3d(set.box_body.clone()), MeshMaterial3d(body), Transform::from_xyz(0.0, 0.0, 0.14).with_scale(Vec3::new(0.26, 0.14, 0.3)), part(entity), ChildOf(root)));
             let aperture = materials.add(StandardMaterial { base_color: Color::BLACK, ..default() });
-            commands.spawn((Mesh3d(set.quad.clone()), MeshMaterial3d(aperture.clone()), Transform::from_xyz(0.0, 0.0, -0.011).with_rotation(Quat::from_rotation_y(std::f32::consts::PI)).with_scale(Vec3::new(0.08, 0.04, 1.0)), part(entity), ChildOf(root)));
+            commands.spawn((Mesh3d(set.quad.clone()), MeshMaterial3d(aperture.clone()), Transform::from_xyz(0.0, 0.0, -0.011).with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2)).with_scale(Vec3::new(1.0, 0.04, 0.08)), part(entity), ChildOf(root)));
             let mesh = meshes.add(empty_mesh());
             let material = materials.add(StandardMaterial { base_color: Color::WHITE, unlit: true, alpha_mode: AlphaMode::Add, double_sided: true, cull_mode: None, fog_enabled: true, ..default() });
             let beams = commands
@@ -556,7 +557,7 @@ pub fn draw_lasers(
         }
         let Ok(global) = helper.compute_global_transform(entity) else { continue };
         let local_from_world = global.affine().inverse();
-        let eye = eye.unwrap_or(runtime.origin + Vec3::Y * 2.0);
+        let eye = eye.unwrap_or(runtime.origin + Vec3::Z * 2.0);
         // Unlit and additive, outside the camera's exposure: 1 is display
         // white, so a beam at 3 blooms without washing the frame out.
         let strength = laser.beam.max(0.0) * haze * 3.0;
@@ -724,5 +725,6 @@ mod tests {
         let edge = field_direction(1.0, 0.0, 40.0);
         assert!((edge.angle_between(Vec3::NEG_Z).to_degrees() - 20.0).abs() < 0.01);
         assert!(field_direction(0.0, 1.0, 40.0).y > 0.0);
+        assert!(edge.dot(oxide_render::axes::look_right(Quat::IDENTITY)) > 0.0);
     }
 }

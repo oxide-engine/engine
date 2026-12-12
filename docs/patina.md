@@ -384,7 +384,8 @@ Problems found and solved along the way:
   render layer; now the layers are decided once per frame, starting from the
   original layer.
 - **Card x axis**: it must be `y × z` to match the "right" of the
-  capture camera, otherwise the image is mirrored.
+  capture camera, otherwise the image is mirrored. The card cameras are
+  `axes::Unmirrored`, unlike the others.
 - **The first captures came out empty**: the capture view draws after a couple
   of frames (Bevy pipelines and render phases). Every capture now waits 2 frames,
   and the periodic recapture repairs the others.

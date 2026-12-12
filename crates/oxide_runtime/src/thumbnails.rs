@@ -52,7 +52,7 @@ const SLOTS: usize = 6;
 /// viewers (`model_preview`, 56–59).
 const FIRST_LAYER: usize = 60;
 /// Lontano dalla scena (e dagli altri studi).
-const ORIGIN: Vec3 = Vec3::new(0.0, -7000.0, 0.0);
+const ORIGIN: Vec3 = Vec3::new(0.0, 0.0, -7000.0);
 /// Si rende a questa scala e si riduce.
 const SUPERSAMPLE: u32 = 2;
 const BACKGROUND: Color = Color::srgb(0.085, 0.088, 0.098);
@@ -246,7 +246,7 @@ fn prepare(mut studio: ResMut<ThumbnailStudio>, mut images: ResMut<Assets<Image>
         return;
     }
     studio.environment = Some(images.add(environment_cubemap()));
-    let mesh = Sphere::new(0.5).mesh().uv(64, 32);
+    let mesh = oxide_render::axes::MeshFromYUp::from_y_up(Sphere::new(0.5).mesh().uv(64, 32));
     studio.sphere = Some(meshes.add(mesh.clone().with_generated_tangents().unwrap_or(mesh)));
 }
 

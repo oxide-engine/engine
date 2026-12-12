@@ -28,6 +28,7 @@ use bevy_rapier3d::prelude as rp;
 use bevy_transform_interpolation::prelude::TransformInterpolationPlugin;
 use bevy::remote::BrpResult;
 use bevy::tasks::available_parallelism;
+use oxide_axes::DOWN;
 use oxide_protocol::{PhysicsDebugDraw, methods};
 use oxide_remote::{OxideRemotePlugin, internal_error, parse_params};
 use serde_json::Value;
@@ -54,7 +55,7 @@ pub struct OxidePhysicsPlugin;
 #[derive(Resource, Reflect, Clone, Debug, PartialEq)]
 #[reflect(Resource, Default)]
 pub struct PhysicsSettings {
-    /// Accelerazione di gravità (m/s²).
+    /// Acceleration of gravity (m/s²): downwards is -Z.
     pub gravity: Vec3,
     /// Iterazioni (sotto-passi) del solver per ogni passo fisso: più sono,
     /// più le pile sono stabili e più costa.
@@ -65,7 +66,7 @@ pub struct PhysicsSettings {
 
 impl Default for PhysicsSettings {
     fn default() -> Self {
-        Self { gravity: Vec3::new(0.0, -9.81, 0.0), solver_iterations: 4, debug_draw: false }
+        Self { gravity: DOWN * 9.81, solver_iterations: 4, debug_draw: false }
     }
 }
 

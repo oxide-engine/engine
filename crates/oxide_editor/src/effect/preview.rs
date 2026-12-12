@@ -98,8 +98,9 @@ impl Preview {
     /// Sposta il punto guardato seguendo il mouse.
     pub fn pan(&mut self, dx: f32, dy: f32) {
         let (yaw, pitch) = (self.yaw.to_radians(), self.pitch.to_radians());
-        let right = [yaw.cos(), 0., -yaw.sin()];
-        let up = [-yaw.sin() * pitch.sin(), pitch.cos(), -yaw.cos() * pitch.sin()];
+        // The camera sits at (cos yaw, -sin yaw) around the point (`studio::orbit`).
+        let right = [-yaw.sin(), -yaw.cos(), 0.];
+        let up = [-yaw.cos() * pitch.sin(), yaw.sin() * pitch.sin(), pitch.cos()];
         // 40 gradi di campo su tutta l'altezza dell'immagine.
         let scale = 0.73 * self.distance / (self.size[1].max(200) as f32);
         for axis in 0..3 {
@@ -266,10 +267,10 @@ mod tests {
         assert!(preview.distance > near * 5.);
         preview.orbit(800., 900.);
         assert!((0.0..360.).contains(&preview.yaw) && preview.pitch == 85.);
-        // Dall'orizzonte, trascinare in giù alza il punto guardato.
+        // From the horizon, dragging down raises the point looked at.
         (preview.yaw, preview.pitch) = (0., 0.);
         let before = preview.target;
         preview.pan(0., 10.);
-        assert!(preview.target[1] > before[1] && preview.target[0] == before[0]);
+        assert!(preview.target[2] > before[2] && preview.target[1] == before[1]);
     }
 }

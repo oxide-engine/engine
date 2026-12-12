@@ -345,7 +345,10 @@ pub(crate) fn start_voice(
     Ok((voice, track))
 }
 
+/// A point of the world for kira, whose space is right-handed: in the engine's
+/// numbers left and right would change places (`oxide_axes`).
 pub(crate) fn mint(v: Vec3) -> mint::Vector3<f32> {
+    let v = oxide_axes::y_up::point_back(v);
     mint::Vector3 { x: v.x, y: v.y, z: v.z }
 }
 

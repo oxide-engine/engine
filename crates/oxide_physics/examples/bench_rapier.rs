@@ -19,6 +19,12 @@ fn main() {
     let mut app = headless_app(args.threads);
     app.add_plugins(RapierPhysicsPlugin::<NoUserData>::default().in_fixed_schedule())
         .insert_resource(TimestepMode::Fixed { dt: DT, substeps: 1 });
+    // The context of the physics is born in `PreStartup`.
+    app.add_systems(Startup, |mut configurations: Query<&mut RapierConfiguration>| {
+        for mut configuration in &mut configurations {
+            configuration.gravity = oxide_axes::DOWN * 9.81;
+        }
+    });
     let world = app.world_mut();
     match args.scene {
         SceneKind::Pile => {

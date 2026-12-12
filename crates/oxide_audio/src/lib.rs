@@ -227,14 +227,14 @@ fn update_listener(
     mut engine: ResMut<AudioEngine>,
     mut state: ResMut<ListenerState>,
     time: Res<Time<Real>>,
-    explicit: Query<(Entity, &GlobalTransform), With<AudioListener>>,
+    explicit: Query<(Entity, &GlobalTransform, Has<Camera3d>), With<AudioListener>>,
     cameras: Query<(Entity, &Camera, &GlobalTransform, Has<EditorOnly>), With<Camera3d>>,
     editor: Option<Res<EditorState>>,
 ) {
     let editing = edit_mode(&editor);
     // Staccati dalla camera del gioco (F8) si ascolta ancora da lì, anche se è spenta.
     let ejected = editor.as_ref().is_some_and(|editor| editor.playing && editor.ejected);
-    let chosen = explicit.iter().next().or_else(|| {
+    let chosen = explicit.iter().next().map(|(entity, transform, camera)| (entity, *transform, camera)).or_else(|| {
         // La camera attiva del gioco con l'ordine più alto; nell'editor fuori
         // dal Play si ascolta dalla camera dell'editor.
         let mut candidates: Vec<_> = cameras
@@ -244,10 +244,10 @@ fn update_listener(
         candidates.sort_by_key(|(_, camera, _, _)| std::cmp::Reverse(camera.order));
         candidates
             .first()
-            .map(|(entity, _, transform, _)| (*entity, *transform))
-            .or_else(|| cameras.iter().find(|(_, camera, _, _)| camera.is_active).map(|(e, _, t, _)| (e, t)))
+            .map(|(entity, _, transform, _)| (*entity, **transform, true))
+            .or_else(|| cameras.iter().find(|(_, camera, _, _)| camera.is_active).map(|(e, _, t, _)| (e, *t, true)))
     });
-    let Some((entity, transform)) = chosen else { return };
+    let Some((entity, transform, camera)) = chosen else { return };
     let position = transform.translation();
     let dt = time.delta_secs();
     state.velocity = if state.entity == Some(entity) && dt > 0.0 { (position - state.position) / dt } else { Vec3::ZERO };
@@ -256,9 +256,16 @@ fn update_listener(
     if let Some(listener) = &mut engine.inner.get().listener {
         let tween = Tween { duration: std::time::Duration::from_secs_f32(dt.clamp(0.0, 0.1)), ..Default::default() };
         listener.set_position(emitter::mint(position), tween);
-        let rotation = transform.rotation();
+        let rotation = ears(transform.rotation(), camera);
         listener.set_orientation(mint::Quaternion { v: mint::Vector3 { x: rotation.x, y: rotation.y, z: rotation.z }, s: rotation.w }, tween);
     }
+}
+
+/// The orientation of the listener in kira's space (right ear along +X, see
+/// `emitter::mint`). A camera looks along its -Z, any other entity along its +X.
+fn ears(rotation: Quat, camera: bool) -> Quat {
+    let look = if camera { rotation } else { rotation * oxide_axes::LOOK_FORWARD };
+    oxide_axes::y_up::rotation_back(look * oxide_axes::y_up::LOOK.inverse())
 }
 
 fn listener_frame(engine: &mut EngineInner, state: &ListenerState) -> Option<ListenerFrame> {
@@ -388,5 +395,21 @@ fn draw_selected_emitters(
         let color = if playback.playing { Color::srgb(0.35, 0.85, 1.0) } else { Color::srgb(0.25, 0.6, 0.9) };
         gizmos.sphere(Isometry3d::from_translation(center), emitter.min_distance.max(0.01), color);
         gizmos.sphere(Isometry3d::from_translation(center), emitter.max_distance.max(0.02), color.with_alpha(0.45));
+    }
+}
+
+#[cfg(test)]
+mod axes_tests {
+    use super::*;
+
+    /// What is on the right of the listener reaches the right ear.
+    #[test]
+    fn right_is_right() {
+        for yaw in [0.0f32, 0.7, -2.0] {
+            for (rotation, camera) in [(oxide_axes::look_angles(yaw, 0.3), true), (Quat::from_rotation_z(yaw), false)] {
+                let right = oxide_axes::y_up::point_back(Quat::from_rotation_z(yaw) * oxide_axes::RIGHT);
+                assert!((ears(rotation, camera) * Vec3::X).abs_diff_eq(right, 1e-5), "{yaw} {camera}");
+            }
+        }
     }
 }

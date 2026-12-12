@@ -7,7 +7,7 @@
         Shape(shape: Sphere, radius: 0.4, surface: true),
         Lifetime(seconds: (0.8, 2.0)),
         Velocity(speed: (6.0, 14.0), mode: Outward),
-        Gravity(acceleration: (0.0, -4.0, 0.0)),
+        Gravity(acceleration: (0.0, 0.0, -4.0)),
         Drag(amount: 0.9),
         ColorOverLife(
             start: LinearRgba(red: 1.0, green: 1.0, blue: 0.9, alpha: 1.0),

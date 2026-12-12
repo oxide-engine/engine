@@ -219,8 +219,9 @@ fn wind_time() -> f32 {
     return instances[0].world_from_local[0].x;
 }
 
-/// Un punto della mesh nel mondo, piegato dal vento se l'istanza lo vuole. Si
-/// piega di più ciò che sta più in alto; piante vicine non vanno a tempo.
+/// A point of the mesh in the world (Z up), bent by the wind when the instance
+/// asks for it. What is higher bends more; plants close to each other do not
+/// move in time.
 fn place(instance: Instance, local: vec3<f32>, time: f32) -> vec3<f32> {
     var world = (instance.world_from_local * vec4(local, 1.0)).xyz;
     let wind = f32(instance.flags & 0xffffu) / 1024.0;
@@ -228,13 +229,13 @@ fn place(instance: Instance, local: vec3<f32>, time: f32) -> vec3<f32> {
         return world;
     }
     let origin = instance.world_from_local[3].xyz;
-    let height = max(world.y - origin.y, 0.0);
-    let phase = dot(origin.xz, vec2(0.11, 0.17));
+    let height = max(world.z - origin.z, 0.0);
+    let phase = dot(origin.xy, vec2(0.17, 0.11));
     let gust = 0.6 + 0.4 * sin(time * 0.7 + phase);
     let sway = sin(time * 2.1 + phase * 5.0) + 0.4 * sin(time * 4.7 + phase * 11.0 + dot(local, vec3(1.7, 0.9, 1.3)));
     let bend = wind * 0.12 * height * height / (1.0 + height) * (gust + 0.35 * sway * gust);
-    world += vec3(0.86, 0.0, 0.5) * bend;
-    world.y -= min(bend * bend / max(2.0 * height, 0.01), height * 0.5);
+    world += vec3(0.5, 0.86, 0.0) * bend;
+    world.z -= min(bend * bend / max(2.0 * height, 0.01), height * 0.5);
     return world;
 }
 
@@ -635,7 +636,7 @@ fn resolve(in: FullscreenVertexOutput) -> ResolveOutput {
         if dot(n, view.world_position - p) < 0.0 {
             n = -n;
         }
-        let light = normalize(vec3(0.35, 1.0, 0.25));
+        let light = normalize(vec3(-0.25, 0.35, 1.0));
         let lambert = max(dot(n, light), 0.0);
         color = vec3(0.72, 0.70, 0.66) * (0.18 + 0.82 * lambert);
     }
@@ -845,10 +846,10 @@ fn material_fragment(in: MaterialVertexOutput) -> GBuffer {
     if dot(cross(p1 - p0, p2 - p0), view.world_position - world) < 0.0 {
         n = -n;
     }
-    // Le foglie al vento prendono luce dall'alto da tutte e due le facce: con la
-    // normale girata in giù metà dei fili d'erba sarebbe nera.
+    // Leaves in the wind take light from above on both faces: with the normal
+    // turned down half of the blades of grass would be black.
     if (instance.flags & 0xffffu) != 0u {
-        n.y = abs(n.y);
+        n.z = abs(n.z);
     }
     if (material.flags & MATERIAL_NORMAL_TEXTURE) != 0u {
         let e1 = p1 - p0;
@@ -858,7 +859,9 @@ fn material_fragment(in: MaterialVertexOutput) -> GBuffer {
         let r = duv1.x * duv2.y - duv2.x * duv1.y;
         if abs(r) > 1e-12 {
             var t = (e1 * duv2.y - e2 * duv1.y) / r;
-            var bt = (e2 * duv1.x - e1 * duv2.x) / r;
+            // Against V, as Bevy's tangents: the green of a normal map points
+            // to the top of the picture.
+            var bt = (e1 * duv2.x - e2 * duv1.x) / r;
             t = normalize(t - n * dot(n, t));
             bt = normalize(bt - n * dot(n, bt) - t * dot(t, bt));
             var tn = textureSampleGrad(normal_texture, material_sampler, uv, ddx, ddy).rgb * 2.0 - 1.0;

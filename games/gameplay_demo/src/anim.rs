@@ -16,6 +16,7 @@ use oxide_runtime::animation::prelude::*;
 use oxide_runtime::gameplay::prelude::*;
 use oxide_runtime::instances::AssetInstance;
 use oxide_runtime::physics::{CharacterInput, CharacterState};
+use oxide_runtime::axes::{UP, ground};
 
 use crate::game::{Enemy, GameSet, Player};
 use crate::hunter::Hunter;
@@ -40,7 +41,7 @@ pub fn player_animation() -> impl Bundle {
         LookAt {
             enabled: false,
             bones: vec![("spine_03".into(), 0.2), ("neck_01".into(), 0.3), ("Head".into(), 0.5)],
-            target_offset: Vec3::Y * 0.2,
+            target_offset: UP * 0.2,
             max_angle: 75.0,
             ..default()
         },
@@ -50,13 +51,13 @@ pub fn player_animation() -> impl Bundle {
     )
 }
 
-/// Il modello, figlio della capsula: piedi alla base della capsula, girato
-/// verso -Z (il glTF guarda +Z).
+/// The model, child of the capsule: its feet at the bottom of the capsule.
+/// Like the capsule, it faces +X.
 pub fn player_model() -> impl Bundle {
     (
         Name::new("Player Model"),
         AssetInstance { path: MODEL.into() },
-        Transform::from_xyz(0.0, -0.5, 0.0).with_rotation(Quat::from_rotation_y(std::f32::consts::PI)).with_scale(Vec3::splat(MODEL_SCALE)),
+        Transform::from_xyz(0.0, 0.0, -0.5).with_scale(Vec3::splat(MODEL_SCALE)),
         Visibility::default(),
     )
 }
@@ -70,7 +71,7 @@ fn drive_animation(
 ) {
     let died = flow.read().any(|m| matches!(m, GameFlow::PlayerDied));
     for (state, input, mut animator) in &mut players {
-        let speed = Vec2::new(state.velocity.x, state.velocity.z).length();
+        let speed = ground(state.velocity).length();
         animator.set_float("speed", speed);
         animator.set_float("rate", (speed / SPRINT).max(1.0));
         animator.set_bool("grounded", state.grounded);

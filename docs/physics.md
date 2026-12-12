@@ -152,8 +152,8 @@ fn setup(mut commands: Commands) {
     // Static: floors, walls.
     commands.spawn((
         RigidBody::Static,
-        Collider::Cuboid { size: Vec3::new(20.0, 0.2, 20.0) },
-        Transform::from_xyz(0.0, -0.1, 0.0),
+        Collider::Cuboid { size: Vec3::new(20.0, 20.0, 0.2) },
+        Transform::from_xyz(0.0, 0.0, -0.1),
     ));
     // Dynamic, with mass, material and readable/writable velocity.
     commands.spawn((
@@ -163,7 +163,7 @@ fn setup(mut commands: Commands) {
         PhysicsMaterial { friction: 0.4, restitution: 0.4 },
         Damping { linear: 0.1, angular: 0.1, gravity_scale: 1.0 },
         Velocity::default(),
-        Transform::from_xyz(0.0, 3.0, 0.0),
+        Transform::from_xyz(0.0, 0.0, 3.0),
     ));
     // Sensor: does not block, sends TriggerEntered/TriggerExited.
     commands.spawn((
@@ -183,7 +183,7 @@ The components are `Reflect`: they show up in the inspector and are saved in sce
 | component | what it does |
 |---|---|
 | `RigidBody` | `Dynamic`, `Static` or `Kinematic`. A kinematic body moves with the `Transform`. |
-| `Collider` | `Cuboid { size }`, `Sphere { radius }`, `Capsule { radius, height }`, `Cylinder { radius, height }` (Y axis, full measures), `ConvexFromMesh` and `TrimeshFromMesh` (from the entity's `Mesh3d`). The `Transform` scale applies. |
+| `Collider` | `Cuboid { size }`, `Sphere { radius }`, `Capsule { radius, height }`, `Cylinder { radius, height }` (Z axis, full measures), `ConvexFromMesh` and `TrimeshFromMesh` (from the entity's `Mesh3d`). The `Transform` scale applies. |
 | `PhysicsMaterial` | `friction`, `restitution`. |
 | `Mass(kg)` | Mass of the collider. Without it, the mass comes from the volume. |
 | `Damping` | `linear`, `angular`, `gravity_scale`. |
@@ -222,7 +222,7 @@ Methods: `raycast`, `raycast_all`, `shape_cast`, `overlap` and `point`.
 commands.spawn((
     CharacterController { max_slope_degrees: 45.0, step_height: 0.3, ..default() },
     Collider::Capsule { radius: 0.4, height: 1.8 }, // optional: it is the default
-    Transform::from_xyz(0.0, 0.9, 0.0),
+    Transform::from_xyz(0.0, 0.0, 0.9),
 ));
 
 fn drive(mut q: Query<(&mut CharacterInput, &CharacterState)>) {

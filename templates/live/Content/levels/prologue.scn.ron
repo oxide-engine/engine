@@ -59,8 +59,8 @@
         "bevy_ecs::name::Name": "Prologue Camera",
         "bevy_render::view::Msaa": Off,
         "bevy_transform::components::transform::Transform": (
-          translation: (0.0, 3.2, 11.0),
-          rotation: (-0.07215803, -0.0, -0.0, 0.9973933),
+          translation: (-11.0, 0.0, 3.2),
+          rotation: (0.462618, -0.462618, -0.534776, 0.534776),
           scale: (1.0, 1.0, 1.0),
         ),
         "oxide_live::destinations::LiveGuid": ("00099a1c0000004518efd26e6b05bd9c"),
@@ -218,7 +218,7 @@
               alpha: 1.0,
             )),
             ambient_intensity: 0.12,
-            wind_direction: (1.0, 0.0),
+            wind_direction: (0.0, 1.0),
             wind_speed: 10.0,
             shape_size: 8000.0,
             detail_size: 600.0,
@@ -315,9 +315,9 @@
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Back Wall",
         "bevy_transform::components::transform::Transform": (
-          translation: (0.0, 4.0, -8.0),
+          translation: (8.0, 0.0, 4.0),
           rotation: (0.0, 0.0, 0.0, 1.0),
-          scale: (18.0, 8.0, 0.3),
+          scale: (0.3, 18.0, 8.0),
         ),
         "oxide_runtime::primitives::BaseColor": (Srgba((
           red: 0.18,
@@ -336,8 +336,8 @@
         "bevy_ecs::hierarchy::ChildOf": (8589933485),
         "bevy_ecs::name::Name": "Shard 4",
         "bevy_transform::components::transform::Transform": (
-          translation: (-1.5, -0.0, 2.5981),
-          rotation: (0.0, -0.866025, 0.0, 0.5),
+          translation: (-2.5981, -1.5, 0.0),
+          rotation: (0.0, 0.0, 0.866025, 0.5),
           scale: (1.0, 1.0, 1.0),
         ),
         "oxide_live::destinations::LiveGuid": ("00099a1c0000005118efd26e6b0684d4"),
@@ -348,7 +348,7 @@
           alpha: 1.0,
         ))),
         "oxide_runtime::primitives::Shape": Cuboid(
-          size: (0.25, 1.1, 0.25),
+          size: (0.25, 0.25, 1.1),
         ),
       },
     ),
@@ -357,9 +357,9 @@
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Truss",
         "bevy_transform::components::transform::Transform": (
-          translation: (0.0, 6.2, -2.0),
+          translation: (2.0, 0.0, 6.2),
           rotation: (0.0, 0.0, 0.0, 1.0),
-          scale: (14.0, 0.25, 0.25),
+          scale: (0.25, 14.0, 0.25),
         ),
         "oxide_runtime::primitives::BaseColor": (Srgba((
           red: 0.05,
@@ -378,8 +378,8 @@
         "bevy_ecs::hierarchy::ChildOf": (8589933485),
         "bevy_ecs::name::Name": "Shard 3",
         "bevy_transform::components::transform::Transform": (
-          translation: (0.0, -0.3, 3.0),
-          rotation: (0.0, -0.707107, 0.0, 0.707107),
+          translation: (-3.0, 0.0, -0.3),
+          rotation: (0.0, 0.0, 0.707107, 0.707107),
           scale: (1.0, 1.0, 1.0),
         ),
         "oxide_live::destinations::LiveGuid": ("00099a1c0000005018efd26e6b067b10"),
@@ -390,7 +390,7 @@
           alpha: 1.0,
         ))),
         "oxide_runtime::primitives::Shape": Cuboid(
-          size: (0.25, 1.1, 0.25),
+          size: (0.25, 0.25, 1.1),
         ),
       },
     ),
@@ -399,9 +399,9 @@
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Audience Zone",
         "bevy_transform::components::transform::Transform": (
-          translation: (0.0, 1.4, 6.0),
+          translation: (-6.0, 0.0, 1.4),
           rotation: (0.0, 0.0, 0.0, 1.0),
-          scale: (20.0, 2.8, 10.0),
+          scale: (10.0, 20.0, 2.8),
         ),
         "oxide_live::stage::laser::LaserZone": (
           kind: Forbidden,
@@ -415,8 +415,8 @@
         "bevy_ecs::hierarchy::ChildOf": (8589933485),
         "bevy_ecs::name::Name": "Shard 2",
         "bevy_transform::components::transform::Transform": (
-          translation: (1.5, 0.0, 2.5981),
-          rotation: (0.0, -0.5, 0.0, 0.866025),
+          translation: (-2.5981, 1.5, 0.0),
+          rotation: (0.0, 0.0, 0.5, 0.866025),
           scale: (1.0, 1.0, 1.0),
         ),
         "oxide_live::destinations::LiveGuid": ("00099a1c0000004f18efd26e6b0670e8"),
@@ -427,7 +427,7 @@
           alpha: 1.0,
         ))),
         "oxide_runtime::primitives::Shape": Cuboid(
-          size: (0.25, 1.1, 0.25),
+          size: (0.25, 0.25, 1.1),
         ),
       },
     ),
@@ -437,8 +437,8 @@
         "bevy_ecs::hierarchy::ChildOf": (8589933485),
         "bevy_ecs::name::Name": "Shard 1",
         "bevy_transform::components::transform::Transform": (
-          translation: (2.5981, 0.3, 1.5),
-          rotation: (0.0, -0.258819, 0.0, 0.965926),
+          translation: (-1.5, 2.5981, 0.3),
+          rotation: (0.0, 0.0, 0.258819, 0.965926),
           scale: (1.0, 1.0, 1.0),
         ),
         "oxide_live::destinations::LiveGuid": ("00099a1c0000004e18efd26e6b066850"),
@@ -449,7 +449,7 @@
           alpha: 1.0,
         ))),
         "oxide_runtime::primitives::Shape": Cuboid(
-          size: (0.25, 1.1, 0.25),
+          size: (0.25, 0.25, 1.1),
         ),
       },
     ),
@@ -459,8 +459,8 @@
         "bevy_ecs::hierarchy::ChildOf": (8589933485),
         "bevy_ecs::name::Name": "Shard 0",
         "bevy_transform::components::transform::Transform": (
-          translation: (3.0, 0.0, 0.0),
-          rotation: (0.0, -0.0, 0.0, 1.0),
+          translation: (0.0, 3.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
         "oxide_live::destinations::LiveGuid": ("00099a1c0000004d18efd26e6b065b08"),
@@ -471,7 +471,7 @@
           alpha: 1.0,
         ))),
         "oxide_runtime::primitives::Shape": Cuboid(
-          size: (0.25, 1.1, 0.25),
+          size: (0.25, 0.25, 1.1),
         ),
       },
     ),
@@ -494,7 +494,7 @@
         ]),
         "bevy_ecs::name::Name": "Ring",
         "bevy_transform::components::transform::Transform": (
-          translation: (0.0, 2.6, -3.0),
+          translation: (3.0, 0.0, 2.6),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
@@ -507,8 +507,8 @@
         "bevy_ecs::hierarchy::ChildOf": (8589933485),
         "bevy_ecs::name::Name": "Shard 5",
         "bevy_transform::components::transform::Transform": (
-          translation: (-2.5981, 0.3, 1.5),
-          rotation: (0.0, -0.965926, 0.0, 0.258819),
+          translation: (-1.5, -2.5981, 0.3),
+          rotation: (0.0, 0.0, 0.965926, 0.258819),
           scale: (1.0, 1.0, 1.0),
         ),
         "oxide_live::destinations::LiveGuid": ("00099a1c0000005218efd26e6b068e98"),
@@ -519,7 +519,7 @@
           alpha: 1.0,
         ))),
         "oxide_runtime::primitives::Shape": Cuboid(
-          size: (0.25, 1.1, 0.25),
+          size: (0.25, 0.25, 1.1),
         ),
       },
     ),
@@ -528,7 +528,7 @@
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Beam 2",
         "bevy_transform::components::transform::Transform": (
-          translation: (-1.7, 5.9, -2.0),
+          translation: (2.0, -1.7, 5.9),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
@@ -564,8 +564,8 @@
         "bevy_ecs::hierarchy::ChildOf": (8589933485),
         "bevy_ecs::name::Name": "Shard 6",
         "bevy_transform::components::transform::Transform": (
-          translation: (-3.0, 0.0, 0.0),
-          rotation: (0.0, -1.0, 0.0, 0.0),
+          translation: (0.0, -3.0, 0.0),
+          rotation: (0.0, 0.0, 1.0, 0.0),
           scale: (1.0, 1.0, 1.0),
         ),
         "oxide_live::destinations::LiveGuid": ("00099a1c0000005318efd26e6b0695a0"),
@@ -576,7 +576,7 @@
           alpha: 1.0,
         ))),
         "oxide_runtime::primitives::Shape": Cuboid(
-          size: (0.25, 1.1, 0.25),
+          size: (0.25, 0.25, 1.1),
         ),
       },
     ),
@@ -585,7 +585,7 @@
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Beam 1",
         "bevy_transform::components::transform::Transform": (
-          translation: (-5.0, 5.9, -2.0),
+          translation: (2.0, -5.0, 5.9),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
@@ -621,8 +621,8 @@
         "bevy_ecs::hierarchy::ChildOf": (8589933485),
         "bevy_ecs::name::Name": "Shard 7",
         "bevy_transform::components::transform::Transform": (
-          translation: (-2.5981, -0.3, -1.5),
-          rotation: (0.0, -0.965926, 0.0, -0.258819),
+          translation: (1.5, -2.5981, -0.3),
+          rotation: (0.0, 0.0, -0.965926, 0.258819),
           scale: (1.0, 1.0, 1.0),
         ),
         "oxide_live::destinations::LiveGuid": ("00099a1c0000005418efd26e6b069c44"),
@@ -633,7 +633,7 @@
           alpha: 1.0,
         ))),
         "oxide_runtime::primitives::Shape": Cuboid(
-          size: (0.25, 1.1, 0.25),
+          size: (0.25, 0.25, 1.1),
         ),
       },
     ),
@@ -643,8 +643,8 @@
         "bevy_ecs::hierarchy::ChildOf": (8589933485),
         "bevy_ecs::name::Name": "Shard 11",
         "bevy_transform::components::transform::Transform": (
-          translation: (2.5981, -0.3, -1.5),
-          rotation: (0.0, -0.258819, 0.0, -0.965926),
+          translation: (1.5, 2.5981, -0.3),
+          rotation: (0.0, 0.0, -0.258819, 0.965926),
           scale: (1.0, 1.0, 1.0),
         ),
         "oxide_live::destinations::LiveGuid": ("00099a1c0000005818efd26e6b06b738"),
@@ -655,7 +655,7 @@
           alpha: 1.0,
         ))),
         "oxide_runtime::primitives::Shape": Cuboid(
-          size: (0.25, 1.1, 0.25),
+          size: (0.25, 0.25, 1.1),
         ),
       },
     ),
@@ -665,8 +665,8 @@
         "bevy_ecs::hierarchy::ChildOf": (8589933485),
         "bevy_ecs::name::Name": "Shard 10",
         "bevy_transform::components::transform::Transform": (
-          translation: (1.5, 0.0, -2.5981),
-          rotation: (0.0, -0.5, 0.0, -0.866025),
+          translation: (2.5981, 1.5, 0.0),
+          rotation: (0.0, 0.0, -0.5, 0.866025),
           scale: (1.0, 1.0, 1.0),
         ),
         "oxide_live::destinations::LiveGuid": ("00099a1c0000005718efd26e6b06b15c"),
@@ -677,7 +677,7 @@
           alpha: 1.0,
         ))),
         "oxide_runtime::primitives::Shape": Cuboid(
-          size: (0.25, 1.1, 0.25),
+          size: (0.25, 0.25, 1.1),
         ),
       },
     ),
@@ -687,8 +687,8 @@
         "bevy_ecs::hierarchy::ChildOf": (8589933485),
         "bevy_ecs::name::Name": "Shard 9",
         "bevy_transform::components::transform::Transform": (
-          translation: (-0.0, 0.3, -3.0),
-          rotation: (0.0, -0.707107, 0.0, -0.707107),
+          translation: (3.0, 0.0, 0.3),
+          rotation: (0.0, 0.0, -0.707107, 0.707107),
           scale: (1.0, 1.0, 1.0),
         ),
         "oxide_live::destinations::LiveGuid": ("00099a1c0000005618efd26e6b06aab8"),
@@ -699,7 +699,7 @@
           alpha: 1.0,
         ))),
         "oxide_runtime::primitives::Shape": Cuboid(
-          size: (0.25, 1.1, 0.25),
+          size: (0.25, 0.25, 1.1),
         ),
       },
     ),
@@ -709,8 +709,8 @@
         "bevy_ecs::hierarchy::ChildOf": (8589933485),
         "bevy_ecs::name::Name": "Shard 8",
         "bevy_transform::components::transform::Transform": (
-          translation: (-1.5, -0.0, -2.5981),
-          rotation: (0.0, -0.866025, 0.0, -0.5),
+          translation: (2.5981, -1.5, 0.0),
+          rotation: (0.0, 0.0, -0.866025, 0.5),
           scale: (1.0, 1.0, 1.0),
         ),
         "oxide_live::destinations::LiveGuid": ("00099a1c0000005518efd26e6b06a4dc"),
@@ -721,7 +721,7 @@
           alpha: 1.0,
         ))),
         "oxide_runtime::primitives::Shape": Cuboid(
-          size: (0.25, 1.1, 0.25),
+          size: (0.25, 0.25, 1.1),
         ),
       },
     ),
@@ -730,7 +730,7 @@
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Beam 3",
         "bevy_transform::components::transform::Transform": (
-          translation: (1.7, 5.9, -2.0),
+          translation: (2.0, 1.7, 5.9),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
@@ -765,7 +765,7 @@
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Beam 4",
         "bevy_transform::components::transform::Transform": (
-          translation: (5.0, 5.9, -2.0),
+          translation: (2.0, 5.0, 5.9),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
@@ -800,8 +800,8 @@
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Pulse Bar",
         "bevy_transform::components::transform::Transform": (
-          translation: (0.0, 0.65, -6.8),
-          rotation: (1.0, 0.0, 0.0, 6.123234e-17),
+          translation: (6.8, 0.0, 0.65),
+          rotation: (0.0, -1.0, 0.0, 0.0),
           scale: (1.0, 1.0, 1.0),
         ),
         "oxide_live::destinations::LiveGuid": ("00099a1c0000004a18efd26e6b062908"),
@@ -852,7 +852,7 @@
           shadow_map_near_z: 0.1,
         ),
         "bevy_transform::components::transform::Transform": (
-          translation: (0.0, 2.6, -1.0),
+          translation: (1.0, 0.0, 2.6),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
@@ -864,8 +864,8 @@
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Prologue Laser",
         "bevy_transform::components::transform::Transform": (
-          translation: (0.0, 2.4, -6.0),
-          rotation: (3.204653e-18, 0.9986295, -0.052335955, 6.114842e-17),
+          translation: (6.0, 0.0, 2.4),
+          rotation: (0.525483, 0.525483, 0.473147, 0.473147),
           scale: (1.0, 1.0, 1.0),
         ),
         "oxide_live::destinations::LiveGuid": ("00099a1c0000004b18efd26e6b06345c"),
@@ -901,7 +901,7 @@
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Embers",
         "bevy_transform::components::transform::Transform": (
-          translation: (0.0, 0.1, -1.0),
+          translation: (1.0, 0.0, 0.1),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
@@ -920,8 +920,8 @@
                 enabled: true,
                 shape: Box,
                 radius: 0.1,
-                size: (12.0, 0.2, 5.0),
-                axis: (0.0, 1.0, 0.0),
+                size: (5.0, 12.0, 0.2),
+                axis: (0.0, 0.0, 1.0),
                 surface: false,
               )),
               Lifetime((
@@ -932,12 +932,12 @@
                 enabled: true,
                 speed: (1.5, 3.5),
                 mode: Direction,
-                direction: (0.0, 1.0, 0.0),
+                direction: (0.0, 0.0, 1.0),
                 spread: 8.0,
               )),
               Gravity((
                 enabled: true,
-                acceleration: (0.0, 0.6, 0.0),
+                acceleration: (0.0, 0.0, 0.6),
               )),
               Turbulence((
                 enabled: true,
@@ -979,7 +979,7 @@
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Shatter",
         "bevy_transform::components::transform::Transform": (
-          translation: (0.0, 2.6, -3.0),
+          translation: (3.0, 0.0, 2.6),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
@@ -999,7 +999,7 @@
                 shape: Sphere,
                 radius: 0.4,
                 size: (1.0, 1.0, 1.0),
-                axis: (0.0, 1.0, 0.0),
+                axis: (0.0, 0.0, 1.0),
                 surface: true,
               )),
               Lifetime((
@@ -1010,12 +1010,12 @@
                 enabled: true,
                 speed: (6.0, 14.0),
                 mode: Outward,
-                direction: (0.0, 1.0, 0.0),
+                direction: (0.0, 0.0, 1.0),
                 spread: 20.0,
               )),
               Gravity((
                 enabled: true,
-                acceleration: (0.0, -4.0, 0.0),
+                acceleration: (0.0, 0.0, -4.0),
               )),
               Drag((
                 enabled: true,

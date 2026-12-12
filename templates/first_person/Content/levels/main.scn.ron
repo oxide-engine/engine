@@ -18,8 +18,8 @@
         "bevy_ecs::name::Name": "Camera",
         "bevy_render::view::Msaa": Off,
         "bevy_transform::components::transform::Transform": (
-          translation: (0.0, 1.6, 8.0),
-          rotation: (-0.07437623, -0.0, -0.0, 0.9972303),
+          translation: (-8.0, 0.0, 1.6),
+          rotation: (0.461427, -0.461427, -0.535803, 0.535803),
           scale: (1.0, 1.0, 1.0),
         ),
         "oxide_gameplay::character::FirstPersonCamera": (
@@ -33,7 +33,7 @@
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Player",
         "bevy_transform::components::transform::Transform": (
-          translation: (0.0, 0.9, 8.0),
+          translation: (-8.0, 0.0, 0.9),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
@@ -56,7 +56,7 @@
         ),
         "oxide_physics::character::CharacterState": (
           grounded: false,
-          ground_normal: (0.0, 1.0, 0.0),
+          ground_normal: (0.0, 0.0, 1.0),
           velocity: (0.0, 0.0, 0.0),
         ),
         "oxide_physics::components::Collider": Capsule(
@@ -71,8 +71,8 @@
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Crate",
         "bevy_transform::components::transform::Transform": (
-          translation: (1.5, 0.5, -2.0),
-          rotation: (0.0, 0.19866933, 0.0, 0.9800666),
+          translation: (2.0, 1.5, 0.5),
+          rotation: (0.0, 0.0, -0.198669, 0.980067),
           scale: (1.0, 1.0, 1.0),
         ),
         "oxide_physics::components::Collider": Cuboid(
@@ -95,9 +95,9 @@
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Pillar 2",
         "bevy_transform::components::transform::Transform": (
-          translation: (8.0, 1.5, -8.0),
+          translation: (8.0, 8.0, 1.5),
           rotation: (0.0, 0.0, 0.0, 1.0),
-          scale: (1.0, 3.0, 1.0),
+          scale: (1.0, 1.0, 3.0),
         ),
         "oxide_physics::components::Collider": Cuboid(
           size: (1.0, 1.0, 1.0),
@@ -119,9 +119,9 @@
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Pillar 1",
         "bevy_transform::components::transform::Transform": (
-          translation: (-8.0, 1.5, -8.0),
+          translation: (8.0, -8.0, 1.5),
           rotation: (0.0, 0.0, 0.0, 1.0),
-          scale: (1.0, 3.0, 1.0),
+          scale: (1.0, 1.0, 3.0),
         ),
         "oxide_physics::components::Collider": Cuboid(
           size: (1.0, 1.0, 1.0),
@@ -143,9 +143,9 @@
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Wall",
         "bevy_transform::components::transform::Transform": (
-          translation: (0.0, 0.5, -7.0),
+          translation: (7.0, 0.0, 0.5),
           rotation: (0.0, 0.0, 0.0, 1.0),
-          scale: (6.0, 1.0, 0.5),
+          scale: (0.5, 6.0, 1.0),
         ),
         "oxide_physics::components::Collider": Cuboid(
           size: (1.0, 1.0, 1.0),
@@ -167,9 +167,9 @@
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Platform",
         "bevy_transform::components::transform::Transform": (
-          translation: (4.0, 1.0, -4.0),
+          translation: (4.0, 4.0, 1.0),
           rotation: (0.0, 0.0, 0.0, 1.0),
-          scale: (3.0, 2.0, 3.0),
+          scale: (3.0, 3.0, 2.0),
         ),
         "oxide_physics::components::Collider": Cuboid(
           size: (1.0, 1.0, 1.0),
@@ -191,9 +191,9 @@
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Ramp",
         "bevy_transform::components::transform::Transform": (
-          translation: (4.0, 1.0, 0.5),
-          rotation: (0.17364818, 0.0, 0.0, 0.9848077),
-          scale: (3.0, 0.3, 6.0),
+          translation: (-0.5, 4.0, 1.0),
+          rotation: (0.0, -0.173648, 0.0, 0.984808),
+          scale: (6.0, 3.0, 0.3),
         ),
         "oxide_physics::components::Collider": Cuboid(
           size: (1.0, 1.0, 1.0),
@@ -215,9 +215,9 @@
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Step 3",
         "bevy_transform::components::transform::Transform": (
-          translation: (-4.0, 1.125, -3.0),
+          translation: (3.0, -4.0, 1.125),
           rotation: (0.0, 0.0, 0.0, 1.0),
-          scale: (2.0, 2.25, 2.0),
+          scale: (2.0, 2.0, 2.25),
         ),
         "oxide_physics::components::Collider": Cuboid(
           size: (1.0, 1.0, 1.0),
@@ -239,9 +239,9 @@
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Step 2",
         "bevy_transform::components::transform::Transform": (
-          translation: (-4.0, 0.75, -0.5),
+          translation: (0.5, -4.0, 0.75),
           rotation: (0.0, 0.0, 0.0, 1.0),
-          scale: (2.0, 1.5, 2.0),
+          scale: (2.0, 2.0, 1.5),
         ),
         "oxide_physics::components::Collider": Cuboid(
           size: (1.0, 1.0, 1.0),
@@ -263,9 +263,9 @@
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Step 1",
         "bevy_transform::components::transform::Transform": (
-          translation: (-4.0, 0.375, 2.0),
+          translation: (-2.0, -4.0, 0.375),
           rotation: (0.0, 0.0, 0.0, 1.0),
-          scale: (2.0, 0.75, 2.0),
+          scale: (2.0, 2.0, 0.75),
         ),
         "oxide_physics::components::Collider": Cuboid(
           size: (1.0, 1.0, 1.0),
@@ -287,9 +287,9 @@
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Floor",
         "bevy_transform::components::transform::Transform": (
-          translation: (0.0, -0.1, 0.0),
+          translation: (0.0, 0.0, -0.1),
           rotation: (0.0, 0.0, 0.0, 1.0),
-          scale: (40.0, 0.2, 40.0),
+          scale: (40.0, 40.0, 0.2),
         ),
         "oxide_physics::components::Collider": Cuboid(
           size: (1.0, 1.0, 1.0),
@@ -358,7 +358,7 @@
         ),
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 0.0, 0.0),
-          rotation: (-0.37630463, -0.5894823, -0.35883826, 0.6181752),
+          rotation: (0.236257, -0.005613, -0.02308, 0.9714),
           scale: (1.0, 1.0, 1.0),
         ),
       },

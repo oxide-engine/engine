@@ -12,6 +12,7 @@ physics = ["dep:oxide_physics"]
 
 [dependencies]
 bevy = { workspace = true, features = ["bevy_remote"] }
+oxide_axes.workspace = true
 oxide_protocol.workspace = true
 oxide_remote.workspace = true
 oxide_physics = { workspace = true, optional = true }

@@ -27,6 +27,7 @@ use bevy::light::CascadeShadowConfigBuilder;
 use bevy::prelude::*;
 use bevy::window::{PresentMode, PrimaryWindow};
 use oxide_runtime::OxidePlugins;
+use oxide_runtime::axes::{DOWN, UP, angles_of, look_angles, look_right};
 use oxide_runtime::assets::{ProjectAssetsPlugin, use_project_assets};
 
 const MAIN: &str = "main_sponza/NewSponza_Main_glTF_003.gltf";
@@ -123,11 +124,11 @@ fn setup(mut commands: Commands, mut window: Single<&mut Window, With<PrimaryWin
     commands.spawn((
         Name::new("Sun"),
         DirectionalLight { illuminance: 40_000.0, shadow_maps_enabled: true, ..default() },
-        Transform::from_xyz(2.0, 20.0, 4.0).looking_at(Vec3::new(-1.0, 0.0, -1.5), Vec3::Y),
+        Transform::from_xyz(4.0, -2.0, 20.0).looking_at(Vec3::new(-1.5, 1.0, 0.0), UP),
         CascadeShadowConfigBuilder { maximum_distance: 60.0, ..default() }.build(),
     ));
-    let transform = Transform::from_xyz(-11.0, 1.7, 0.4).looking_at(Vec3::new(8.0, 4.5, -0.3), Vec3::Y);
-    let (yaw, pitch, _) = transform.rotation.to_euler(EulerRot::YXZ);
+    let transform = Transform::from_xyz(0.4, 11.0, 1.7).looking_at(Vec3::new(-0.3, -8.0, 4.5), UP);
+    let (yaw, pitch) = angles_of(transform.rotation);
     let camera = commands.spawn((
         Name::new("Camera"),
         Camera3d::default(),
@@ -271,18 +272,19 @@ fn fly_camera(
 ) {
     let (mut transform, mut fly) = camera.into_inner();
     if buttons.pressed(MouseButton::Right) {
-        fly.yaw -= motion.delta.x * 0.003;
+        fly.yaw += motion.delta.x * 0.003;
         fly.pitch = (fly.pitch - motion.delta.y * 0.003).clamp(-1.5, 1.5);
-        transform.rotation = Quat::from_euler(EulerRot::YXZ, fly.yaw, fly.pitch, 0.0);
+        transform.rotation = look_angles(fly.yaw, fly.pitch);
     }
+    let right = look_right(transform.rotation);
     let mut direction = Vec3::ZERO;
     for (key, dir) in [
         (KeyCode::KeyW, transform.forward().as_vec3()),
         (KeyCode::KeyS, transform.back().as_vec3()),
-        (KeyCode::KeyA, transform.left().as_vec3()),
-        (KeyCode::KeyD, transform.right().as_vec3()),
-        (KeyCode::KeyE, Vec3::Y),
-        (KeyCode::KeyQ, Vec3::NEG_Y),
+        (KeyCode::KeyA, -right),
+        (KeyCode::KeyD, right),
+        (KeyCode::KeyE, UP),
+        (KeyCode::KeyQ, DOWN),
     ] {
         if keys.pressed(key) {
             direction += dir;

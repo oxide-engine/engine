@@ -12,6 +12,7 @@ use bevy::ecs::entity::EntityHashMap;
 use bevy::platform::collections::HashSet;
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, ComputeTaskPool, Task, block_on, futures_lite::future};
+use oxide_axes::over_ground;
 use oxide_physics::{ColliderOf, Heightfield, HeightfieldCollider};
 use oxide_protocol::terrain::CHUNK_QUADS;
 use oxide_remote::EditorOnly;
@@ -63,7 +64,7 @@ fn build_all(state: &TerrainState) -> Vec<HeightfieldCollider> {
 /// Dove sta il collider di un chunk: il motore lo vuole centrato.
 fn place(terrain: &GlobalTransform, scale: &Scale, chunk: UVec2) -> Transform {
     let center = scale.to_local((chunk.as_vec2() + 0.5) * CHUNK_QUADS as f32);
-    (*terrain * Transform::from_xyz(center.x, 0.0, center.y)).compute_transform()
+    (*terrain * Transform::from_translation(over_ground(center, 0.0))).compute_transform()
 }
 
 pub(crate) fn update_colliders(
@@ -126,5 +127,54 @@ pub(crate) fn update_colliders(
                 fields.into_iter().map(|(chunk, field)| (chunk, HeightfieldCollider::new(field))).collect()
             }));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::data::tests::hills;
+    use crate::query::TerrainQuery;
+    use bevy::ecs::system::RunSystemOnce;
+    use oxide_axes::{DOWN, UP};
+    use oxide_physics::{OxidePhysicsPlugin, PhysicsQuery, QueryFilter};
+
+    #[test]
+    fn systems_have_no_access_conflicts() {
+        IntoSystem::into_system(update_colliders).initialize(&mut World::new());
+    }
+
+    /// What one touches is what one asks about: on every chunk, also of a
+    /// terrain that is moved and turned, the colliders and the query give the
+    /// same height and (but for the facets) the same normal.
+    #[test]
+    fn colliders_match_the_query() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, TransformPlugin, OxidePhysicsPlugin))
+            .init_resource::<Terrains>()
+            .init_resource::<TerrainColliders>()
+            .add_systems(PostUpdate, update_colliders.after(TransformSystems::Propagate));
+        // More columns than rows: swapping the two would show.
+        let (def, data) = hills([3, 2]);
+        app.world_mut().resource_mut::<Terrains>().insert("t.oxterrain", def, Some(data));
+        let at = Transform::from_xyz(30.0, -20.0, 5.0).with_rotation(Quat::from_rotation_z(0.4));
+        let terrain = app.world_mut().spawn((Terrain::new("t.oxterrain"), at)).id();
+        for _ in 0..4 {
+            app.update();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        app.world_mut()
+            .run_system_once(move |physics: PhysicsQuery, ground: TerrainQuery| {
+                for i in 0..300 {
+                    let local = Vec3::new((i as f32 * 7.31) % 190.0 - 95.0, (i as f32 * 3.77) % 126.0 - 63.0, 0.0);
+                    let above = at.transform_point(local) + UP * 200.0;
+                    let point = ground.point(above).unwrap();
+                    let hit = physics.raycast(above, Dir3::new(DOWN).unwrap(), 400.0, &QueryFilter::default()).expect("a chunk everywhere");
+                    assert!(hit.point.distance(point.position) < 0.02, "{local}: {} {}", hit.point, point.position);
+                    assert!(hit.normal.dot(point.normal) > 0.98 && point.normal.z > 0.0, "{local}: {} {}", hit.normal, point.normal);
+                    assert_eq!(hit.entity, terrain);
+                }
+            })
+            .unwrap();
     }
 }

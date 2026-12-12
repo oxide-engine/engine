@@ -45,8 +45,8 @@
           shadow_normal_bias: 1.8,
         ),
         "bevy_transform::components::transform::Transform": (
-          translation: (3.0, 6.0, 4.0),
-          rotation: (-0.40238908, 0.2863725, 0.1341297, 0.8591175),
+          translation: (-4.0, 3.0, 6.0),
+          rotation: (0.152243, -0.304486, -0.841004, 0.420502),
           scale: (1.0, 1.0, 1.0),
         ),
       },
@@ -56,8 +56,8 @@
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Flowers",
         "bevy_transform::components::transform::Transform": (
-          translation: (0.0, 1.2, 0.0),
-          rotation: (0.0, 0.0, 0.0, 1.0),
+          translation: (0.0, 0.0, 1.2),
+          rotation: (0.0, 0.0, 1.0, 0.0),
           scale: (2.0, 2.0, 2.0),
         ),
         "oxide_live::destinations::LiveGuid": ("000835c80000001e18efa67dca27cd78"),
@@ -102,8 +102,8 @@
         "bevy_ecs::name::Name": "Camera",
         "bevy_render::view::Msaa": Off,
         "bevy_transform::components::transform::Transform": (
-          translation: (0.0, 2.0, 8.0),
-          rotation: (-0.12218326, -0.0, -0.0, 0.9925075),
+          translation: (-8.0, 0.0, 2.0),
+          rotation: (0.435162, -0.435162, -0.557345, 0.557345),
           scale: (1.0, 1.0, 1.0),
         ),
       },

@@ -187,7 +187,7 @@
         ),
         to: (
             node: 5,
-            pin: "z",
+            pin: "y",
         ),
     ), (
         from: (
@@ -241,7 +241,7 @@
         ),
         to: (
             node: 9,
-            pin: "z",
+            pin: "y",
         ),
     ), (
         from: (

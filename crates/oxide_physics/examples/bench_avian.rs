@@ -19,6 +19,7 @@ fn main() {
     let mut app = headless_app(args.threads);
     // Senza l'interpolazione: qui conta solo il passo.
     app.add_plugins(PhysicsPlugins::default().build().disable::<PhysicsInterpolationPlugin>());
+    app.insert_resource(Gravity(oxide_axes::DOWN * 9.81));
     if let Some(substeps) = args.substeps {
         app.insert_resource(SubstepCount(substeps));
     }

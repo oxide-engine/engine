@@ -297,9 +297,9 @@ fn drop_point(
     if let Some((_, hit)) = ray_cast.cast_ray(ray, &settings).first() {
         return (hit.point, Some((ray, hit.distance)));
     }
-    // Niente sotto il cursore: il piano a quota 0, se il raggio scende.
-    if ray.direction.y < -1e-4 {
-        let distance = -ray.origin.y / ray.direction.y;
+    // Nothing under the cursor: the ground at height 0, if the ray goes down.
+    if ray.direction.z < -1e-4 {
+        let distance = -ray.origin.z / ray.direction.z;
         if distance > 0.0 && distance < 500.0 {
             return (ray.get_point(distance), Some((ray, f32::INFINITY)));
         }

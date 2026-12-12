@@ -438,39 +438,39 @@ pub fn color_preview(variant: &str, channels: &[(String, f64)]) -> Option<[f32; 
     }
 }
 
-/// Quaternione `[x, y, z, w]` → angoli di Eulero in gradi, ordine XYZ
-/// (lo stesso di `EulerRot::XYZ` di glam: prima X, poi Y, poi Z).
-pub fn quat_to_euler_deg(q: [f64; 4]) -> [f64; 3] {
-    let [x, y, z, w] = normalize(q);
-    // Elementi della matrice di rotazione che servono.
-    let m00 = 1.0 - 2.0 * (y * y + z * z);
-    let m01 = 2.0 * (x * y - w * z);
-    let m02 = 2.0 * (x * z + w * y);
-    let m12 = 2.0 * (y * z - w * x);
-    let m22 = 1.0 - 2.0 * (x * x + y * y);
-    let m21 = 2.0 * (y * z + w * x);
-    let m11 = 1.0 - 2.0 * (x * x + z * z);
-    let b = m02.clamp(-1.0, 1.0).asin();
-    let (a, c) = if m02.abs() < 0.999_999 {
-        ((-m12).atan2(m22), (-m01).atan2(m00))
+/// The rotation of a camera or light that looks along X, the front of every
+/// other entity, with Z up (`oxide_axes::LOOK_FORWARD`).
+const LOOK_FORWARD: [f64; 4] = [0.5, -0.5, -0.5, 0.5];
+
+/// Quaternion `[x, y, z, w]` → angles in degrees: roll around X, pitch around Y
+/// and yaw around Z, applied in this order (glam's `EulerRot::ZYX`). With
+/// `looker` (cameras, lights, stage devices, which look along their own -Z) the
+/// angles start from the view along X, so zero is "forward" for them too.
+pub fn quat_to_euler_deg(q: [f64; 4], looker: bool) -> [f64; 3] {
+    let mut q = normalize(q);
+    if looker {
+        let [x, y, z, w] = LOOK_FORWARD;
+        q = normalize(mul(q, [-x, -y, -z, w]));
+    }
+    let [x, y, z, w] = q;
+    let sin_pitch = 2.0 * (w * y - x * z);
+    let pitch = sin_pitch.clamp(-1.0, 1.0).asin();
+    let (roll, yaw) = if sin_pitch.abs() < 0.999_999 {
+        ((2.0 * (y * z + w * x)).atan2(1.0 - 2.0 * (x * x + y * y)), (2.0 * (x * y + w * z)).atan2(1.0 - 2.0 * (y * y + z * z)))
     } else {
-        // Blocco cardanico: X e Z ruotano attorno allo stesso asse.
-        (m21.atan2(m11), 0.0)
+        // Gimbal lock: roll and yaw turn around the same axis.
+        (0.0, (2.0 * (w * z - x * y)).atan2(1.0 - 2.0 * (x * x + z * z)))
     };
-    [a.to_degrees(), b.to_degrees(), c.to_degrees()]
+    // No "-0" in the fields.
+    [roll, pitch, yaw].map(|angle| angle.to_degrees() + 0.0)
 }
 
-/// Inverso di [`quat_to_euler_deg`].
-pub fn euler_deg_to_quat(euler: [f64; 3]) -> [f64; 4] {
-    let half = |deg: f64| deg.to_radians() * 0.5;
-    let (sa, ca) = half(euler[0]).sin_cos();
-    let (sb, cb) = half(euler[1]).sin_cos();
-    let (sc, cc) = half(euler[2]).sin_cos();
-    // qx * qy * qz
-    let qx = [sa, 0.0, 0.0, ca];
-    let qy = [0.0, sb, 0.0, cb];
-    let qz = [0.0, 0.0, sc, cc];
-    normalize(mul(mul(qx, qy), qz))
+/// Inverse of [`quat_to_euler_deg`].
+pub fn euler_deg_to_quat(euler: [f64; 3], looker: bool) -> [f64; 4] {
+    let half = |deg: f64| (deg.to_radians() * 0.5).sin_cos();
+    let ((sx, cx), (sy, cy), (sz, cz)) = (half(euler[0]), half(euler[1]), half(euler[2]));
+    let q = mul(mul([0.0, 0.0, sz, cz], [0.0, sy, 0.0, cy]), [sx, 0.0, 0.0, cx]);
+    normalize(if looker { mul(q, LOOK_FORWARD) } else { q })
 }
 
 fn mul(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
@@ -619,24 +619,32 @@ mod tests {
 
     #[test]
     fn euler_round_trip() {
-        for euler in [[0.0, 0.0, 0.0], [30.0, 0.0, 0.0], [10.0, 20.0, 30.0], [-45.0, 60.0, 170.0], [0.0, 89.0, 0.0]] {
-            let back = quat_to_euler_deg(euler_deg_to_quat(euler));
-            for axis in 0..3 {
-                assert!((back[axis] - euler[axis]).abs() < 1e-6, "{euler:?} → {back:?}");
+        for euler in [[0.0, 0.0, 0.0], [30.0, 0.0, 0.0], [10.0, 20.0, 30.0], [170.0, 60.0, -45.0], [0.0, 89.0, 0.0], [0.0, 90.0, 25.0], [0.0, -90.0, -140.0]] {
+            for looker in [false, true] {
+                let back = quat_to_euler_deg(euler_deg_to_quat(euler, looker), looker);
+                for axis in 0..3 {
+                    assert!((back[axis] - euler[axis]).abs() < 1e-4, "{euler:?} → {back:?}");
+                }
             }
         }
     }
 
     #[test]
-    fn euler_matches_axis_rotations() {
-        // 90° attorno a Y: quaternione (0, sin 45°, 0, cos 45°).
+    fn angles_are_the_ones_of_the_engine() {
+        // 90° around Z: forward becomes right.
         let half = std::f64::consts::FRAC_PI_4;
-        let q = [0.0, half.sin(), 0.0, half.cos()];
-        let euler = quat_to_euler_deg(q);
-        assert!((euler[1] - 90.0).abs() < 1e-6 || (euler[0].abs() + euler[2].abs()) < 1e-6);
-        let back = euler_deg_to_quat([0.0, 90.0, 0.0]);
-        for i in 0..4 {
-            assert!((back[i] - q[i]).abs() < 1e-9);
+        let q = euler_deg_to_quat([0.0, 0.0, 90.0], false);
+        for (value, expected) in q.iter().zip([0.0, 0.0, half.sin(), half.cos()]) {
+            assert!((value - expected).abs() < 1e-9);
         }
+        // Same order as `oxide_axes::EULER`.
+        let expected = oxide_axes::glam::DQuat::from_euler(oxide_axes::EULER, 0.5, -0.3, 0.2);
+        let q = euler_deg_to_quat([0.2f64, -0.3, 0.5].map(f64::to_degrees), false);
+        assert!(oxide_axes::glam::DQuat::from_array(q).abs_diff_eq(expected, 1e-9));
+        // A camera that looks forward has no angles.
+        let angles = quat_to_euler_deg(oxide_axes::LOOK_FORWARD.to_array().map(f64::from), true);
+        assert!(angles.iter().all(|angle| angle.abs() < 1e-4), "{angles:?}");
+        let turned = quat_to_euler_deg(oxide_axes::look_angles(0.5, 0.0).to_array().map(f64::from), true);
+        assert!((turned[2] - 0.5f64.to_degrees()).abs() < 1e-3, "{turned:?}");
     }
 }

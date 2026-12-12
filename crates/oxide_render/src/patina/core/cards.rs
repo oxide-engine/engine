@@ -50,9 +50,10 @@ fn unit(axis: usize) -> Vec3 {
     v
 }
 
-/// Assi (x, y, normale uscente) di una direzione. y è l'asse positivo Z, Z o Y
-/// (per le direzioni X, Y, Z); x = y × z, così la terna è destrorsa e x coincide
-/// con la "destra" della camera di cattura che guarda lungo −z con y in alto.
+/// Axes (x, y, outgoing normal) of a direction. y is the positive axis Z, Z or Y
+/// (for the directions X, Y, Z); x = y × z, the right of the capture camera that
+/// looks along −z with y up: it carries `Unmirrored`, so its right is Bevy's
+/// `forward × up` and not the engine's `up × forward`.
 pub fn direction_axes(direction: u8) -> [Vec3; 3] {
     let axis = (direction / 2) as usize;
     let sign = if direction % 2 == 1 { 1.0 } else { -1.0 };

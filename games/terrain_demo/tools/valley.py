@@ -47,16 +47,22 @@ def noise(size, cells, seed, octaves=5, gain=0.5):
     return out / total
 
 
+def turned(values):
+    """The valley was born with its length along the rows: this lays it along X."""
+    return np.rot90(values, -1)
+
+
 def heights():
-    """Un fondovalle che serpeggia fra due catene, con un prato al centro."""
+    """The bottom of a valley that winds along X between two ranges, with a meadow
+    in the middle. Columns go along X (forward), rows along Y (right)."""
     axis = np.linspace(-1, 1, SIDE)
-    x, z = np.meshgrid(axis, axis)
-    middle = 0.22 * np.sin(z * 3.0) + 0.06 * np.sin(z * 8.0 + 1.0)
-    away = np.abs(x - middle)
+    x, y = np.meshgrid(axis, axis)
+    middle = -0.22 * np.sin(x * 3.0) - 0.06 * np.sin(x * 8.0 - 1.0)
+    away = np.abs(y - middle)
     rise = np.clip((away - 0.18) / 0.75, 0, 1)
     rise = rise * rise * (3 - 2 * rise)
-    ridges = 1 - np.abs(noise(SIDE, 4, 7, 6))
-    hills = noise(SIDE, 3, 11, 5)
+    ridges = 1 - np.abs(turned(noise(SIDE, 4, 7, 6)))
+    hills = turned(noise(SIDE, 3, 11, 5))
     height = rise * (45 + 70 * ridges**3) + hills * (2.5 + 14 * rise)
     # Il letto del torrente.
     height -= 2.5 * np.exp(-((away / 0.018) ** 2))
@@ -90,7 +96,7 @@ def editor(method, **params):
 def paint(layer, radius, spacing, strength=0.6, **where):
     """Dipinge un layer nei punti che rispondono alle condizioni."""
     points = editor("terrain.scatter", center=[0, 0], radius=370, spacing=spacing, seed=3, **where)
-    spots = [[p["position"][0], p["position"][2]] for p in points]
+    spots = [[p["position"][0], p["position"][1]] for p in points]
     print(f"{layer}: {len(spots)} pennellate")
     for i in range(0, len(spots), 200):
         editor("terrain.stroke", terrain=ASSET, tool="paint", layer=layer, radius=radius, strength=strength, falloff=0.7,

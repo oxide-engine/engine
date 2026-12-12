@@ -71,6 +71,17 @@ fn oxmat_time() -> f32 {
 
 "#;
 
+/// `view.view_from_world` with X to the right of the picture also in the views
+/// the engine mirrors (`axes.rs`): the View space of the nodes.
+pub const VIEW_FROM_WORLD: &str = r#"
+fn oxmat_view_from_world() -> mat4x4<f32> {
+    let side = sign(view.clip_from_view[0][0]);
+    let m = view.view_from_world;
+    let x = vec4<f32>(side, 1.0, 1.0, 1.0);
+    return mat4x4<f32>(m[0] * x, m[1] * x, m[2] * x, m[3] * x);
+}
+"#;
+
 const FRAGMENT: &str = r#"
 // I dati della superficie dal vertice interpolato. `world_normal` è la
 // normale geometrica già girata per le facce posteriori.
@@ -94,7 +105,7 @@ fn oxmat_inputs(in: VertexOutput, world_normal: vec3<f32>) -> OxIn {
     o.screen_uv = (in.position.xy - view.viewport.xy) / view.viewport.zw;
     o.camera_position = view.world_position;
     o.view_dir = pbr_functions::calculate_view(in.world_position, view.clip_from_view[3].w == 1.0);
-    o.view_from_world = view.view_from_world;
+    o.view_from_world = oxmat_view_from_world();
     o.pixel_depth = -(view.view_from_world * vec4<f32>(in.world_position.xyz, 1.0)).z;
     o.scene_depth = o.pixel_depth;
 @if(DEPTH_PREPASS && !PREPASS_PIPELINE)
@@ -168,7 +179,7 @@ fn oxmat_prepass_normal(in: VertexOutput, is_front: bool) -> vec3<f32> {
 
 @if(PREPASS_PIPELINE && !DEFERRED_PREPASS && PREPASS_FRAGMENT && !NORMAL_PREPASS_OR_DEFERRED_PREPASS)
 fn oxmat_prepass_normal(in: VertexOutput, is_front: bool) -> vec3<f32> {
-    return vec3<f32>(0.0, 1.0, 0.0);
+    return vec3<f32>(0.0, 0.0, 1.0);
 }
 
 // Prepass di normali e motion vector (camere forward con i prepass accesi).
@@ -195,7 +206,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 @if(PREPASS_PIPELINE && !DEFERRED_PREPASS && !PREPASS_FRAGMENT)
 @fragment
 fn fragment(in: VertexOutput) {
-    let oxin = oxmat_inputs(in, vec3<f32>(0.0, 1.0, 0.0));
+    let oxin = oxmat_inputs(in, vec3<f32>(0.0, 0.0, 1.0));
     pbr_prepass_functions::prepass_alpha_discard(
         pbr_bindings::material.flags,
         pbr_bindings::material.alpha_cutoff,
@@ -227,7 +238,7 @@ fn oxmat_vertex_inputs(
     o.screen_uv = vec2<f32>(0.0);
     o.camera_position = view.world_position;
     o.view_dir = normalize(view.world_position - world_position.xyz);
-    o.view_from_world = view.view_from_world;
+    o.view_from_world = oxmat_view_from_world();
     o.pixel_depth = -(view.view_from_world * vec4<f32>(world_position.xyz, 1.0)).z;
     o.scene_depth = o.pixel_depth;
     o.world_from_local = world_from_local;
@@ -274,7 +285,7 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
 @else
     var world_from_local = mesh_world_from_local;
 
-    var world_normal = vec3<f32>(0.0, 1.0, 0.0);
+    var world_normal = vec3<f32>(0.0, 0.0, 1.0);
     var world_tangent = vec4<f32>(0.0);
     var uv0 = vec2<f32>(0.0);
     var uv1 = vec2<f32>(0.0);
@@ -352,12 +363,13 @@ pub fn module(body: &str, settings: &MaterialSettings, uses_wpo: bool) -> String
         BlendMode::Masked => "surface.opacity_mask",
         BlendMode::Opaque | BlendMode::Translucent | BlendMode::Additive => "saturate(surface.opacity)",
     };
-    let mut module = String::with_capacity(body.len() + IMPORTS.len() + PRELUDE.len() + FRAGMENT.len() + VERTEX_IMPORTS.len() + VERTEX.len());
+    let mut module = String::with_capacity(body.len() + IMPORTS.len() + PRELUDE.len() + VIEW_FROM_WORLD.len() + FRAGMENT.len() + VERTEX_IMPORTS.len() + VERTEX.len());
     module.push_str(IMPORTS);
     if uses_wpo {
         module.push_str(VERTEX_IMPORTS);
     }
     module.push_str(PRELUDE);
+    module.push_str(VIEW_FROM_WORLD);
     module.push_str(&body.replace("@group(OXMAT_GROUP)", "@group(constants::MATERIAL_BIND_GROUP)"));
     module.push_str(&FRAGMENT.replace("OXMAT_ALPHA", alpha));
     // Il vertex del grafo c'è solo con World Position Offset: senza, resta quello di Bevy.

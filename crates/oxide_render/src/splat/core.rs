@@ -3,9 +3,9 @@
 //!
 //! A splat is a 3D Gaussian: centre, scale (standard deviation per local axis),
 //! rotation, base colour, opacity and optional spherical harmonics (degree 1–3)
-//! for the view-dependent part of the colour. Everything here is in the
-//! engine's axes (+Y up, right-handed); [`SourceAxes::YDown`] converts the
-//! usual 3DGS training output (COLMAP: +Y down, +Z forward).
+//! for the view-dependent part of the colour. The readers leave a cloud in the
+//! axes of its file; [`SplatCloud::to_engine`] brings it to the engine's
+//! (X forward, Y right, Z up), and an `.oxsplat` is always in those.
 //!
 //! `.oxsplat` (little endian):
 //!
@@ -27,13 +27,15 @@
 
 use std::io::Read;
 
+use glam::{Mat3, Quat, Vec3, Vec4};
 use half::f16;
+use oxide_axes::y_up;
 
 /// Magic bytes of an `.oxsplat` file.
 pub const MAGIC: &[u8; 8] = b"OXSPLAT\0";
 /// Version of the `.oxsplat` layout. Changing it re-imports every splat
 /// (the importer version follows it).
-pub const FORMAT_VERSION: u32 = 1;
+pub const FORMAT_VERSION: u32 = 2;
 /// Header size in bytes.
 pub const HEADER_BYTES: usize = 80;
 /// Bytes of a [`GpuSplat`].
@@ -59,13 +61,73 @@ pub fn sh_words(degree: u32) -> usize {
     (sh_coefficients(degree) * 3).div_ceil(2)
 }
 
-/// Axis convention of a source file.
+/// Axis convention of a source file (both are right-handed).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SourceAxes {
-    /// Already +Y up (`.spz`, files exported for engines).
+    /// +Y up and the front towards +Z, as glTF (`.spz`, files exported for engines).
     YUp,
-    /// 3DGS training output (COLMAP): +Y down, +Z forward. Rotated 180° around X.
+    /// 3DGS training output (COLMAP): +Y down, +Z away from the first camera.
     YDown,
+}
+
+/// Where the axes of a source go in the engine: the columns of a reflection.
+fn engine_from(source: SourceAxes) -> Mat3 {
+    // COLMAP's axes are 180° around X from +Y up.
+    let y_up_from_source = match source {
+        SourceAxes::YUp => Mat3::IDENTITY,
+        SourceAxes::YDown => Mat3::from_diagonal(Vec3::new(1.0, -1.0, -1.0)),
+    };
+    y_up::MATRIX * y_up_from_source
+}
+
+/// The real spherical harmonics of bands 1–3 in the direction `d`, in the order
+/// and with the signs of the reference 3DGS (`sh_color` in `splat.wesl`).
+fn sh_basis(d: Vec3) -> [f32; 15] {
+    let (x, y, z) = (d.x, d.y, d.z);
+    let (xx, yy, zz) = (x * x, y * y, z * z);
+    [
+        -0.488_602_5 * y,
+        0.488_602_5 * z,
+        -0.488_602_5 * x,
+        1.092_548_4 * x * y,
+        -1.092_548_4 * y * z,
+        0.315_391_6 * (2.0 * zz - xx - yy),
+        -1.092_548_4 * x * z,
+        0.546_274_2 * (xx - yy),
+        -0.590_043_6 * y * (3.0 * xx - yy),
+        2.890_611_4 * x * y * z,
+        -0.457_045_8 * y * (4.0 * zz - xx - yy),
+        0.373_176_3 * z * (2.0 * zz - 3.0 * xx - 3.0 * yy),
+        -0.457_045_8 * x * (4.0 * zz - xx - yy),
+        1.445_305_7 * z * (xx - yy),
+        -0.590_043_6 * x * (xx - 3.0 * yy),
+    ]
+}
+
+/// The matrix that turns the SH coefficients of bands 1–3 when the directions
+/// go through `m` (a rotation or a reflection): `new[j] = Σ out[j][i] · old[i]`.
+/// The products of two functions of band 3 are polynomials of degree 6: the 26
+/// points of Lebedev's rule (degree 7) integrate them exactly.
+fn sh_transform(m: Mat3) -> [[f32; 15]; 15] {
+    let mut out = [[0.0; 15]; 15];
+    let back = m.transpose();
+    for (x, y, z) in (-1..=1).flat_map(|x| (-1..=1).flat_map(move |y| (-1..=1).map(move |z| (x, y, z)))) {
+        let weight = match (x * x + y * y + z * z) as u32 {
+            0 => continue,
+            1 => 1.0 / 21.0,
+            2 => 4.0 / 105.0,
+            _ => 9.0 / 280.0,
+        };
+        let d = Vec3::new(x as f32, y as f32, z as f32).normalize();
+        let (new, old) = (sh_basis(d), sh_basis(back * d));
+        for j in 0..15 {
+            for i in 0..15 {
+                out[j][i] += 4.0 * std::f32::consts::PI * weight * new[j] * old[i];
+            }
+        }
+    }
+    // The zeros of the exact matrix, without the noise of the sums.
+    out.map(|row| row.map(|v| if v.abs() < 1e-4 { 0.0 } else { v }))
 }
 
 /// One splat, decoded.
@@ -155,27 +217,31 @@ impl SplatCloud {
         self.sh_degree = degree;
     }
 
-    /// Rotates the cloud 180° around X: (x, y, z) → (x, −y, −z). Turns
-    /// COLMAP's +Y down into +Y up. Rotations and SH coefficients follow.
-    pub fn flip_y_down(&mut self) {
+    /// Brings the cloud from the axes of its source to the engine's. It is a
+    /// reflection: a Gaussian has no side, so rotation and scale follow with
+    /// `M R S Rᵀ Mᵀ` and the SH coefficients with [`sh_transform`].
+    pub fn to_engine(&mut self, source: SourceAxes) {
         for s in &mut self.splats {
-            s.position[1] = -s.position[1];
-            s.position[2] = -s.position[2];
-            // q' = qx · q · qx⁻¹ with qx = (1, 0, 0, 0): x and w stay.
-            s.rotation[1] = -s.rotation[1];
-            s.rotation[2] = -s.rotation[2];
+            let [mut position, mut rotation] = [Vec3::from(s.position).extend(0.0), Vec4::from(s.rotation)];
+            if source == SourceAxes::YDown {
+                // 180° around X: x and w of the quaternion stay.
+                position = position * Vec4::new(1.0, -1.0, -1.0, 0.0);
+                rotation = rotation * Vec4::new(1.0, -1.0, -1.0, 1.0);
+            }
+            s.position = y_up::point(position.truncate()).to_array();
+            s.rotation = y_up::rotation(Quat::from_vec4(rotation)).to_array();
+            s.scale = y_up::size(Vec3::from(s.scale)).to_array();
         }
-        // SH basis functions odd in y or z change sign (bands 1–3, in the
-        // order of the reference 3DGS evaluation).
-        const SIGNS: [f32; 15] = [-1.0, -1.0, 1.0, -1.0, 1.0, 1.0, -1.0, 1.0, -1.0, 1.0, -1.0, -1.0, 1.0, -1.0, 1.0];
         let coefficients = sh_coefficients(self.sh_degree);
         if coefficients == 0 {
             return;
         }
+        let matrix = sh_transform(engine_from(source));
         for chunk in self.sh.chunks_exact_mut(coefficients * 3) {
-            for (c, sign) in SIGNS.iter().take(coefficients).enumerate() {
+            let old: [f32; 45] = std::array::from_fn(|i| chunk.get(i).copied().unwrap_or(0.0));
+            for j in 0..coefficients {
                 for channel in 0..3 {
-                    chunk[c * 3 + channel] *= sign;
+                    chunk[j * 3 + channel] = (0..coefficients).map(|i| matrix[j][i] * old[i * 3 + channel]).sum();
                 }
             }
         }
@@ -802,9 +868,7 @@ pub struct ConvertOptions {
 /// Source bytes to `.oxsplat`: decode, axes, SH bands, Morton order.
 pub fn convert(extension: &str, bytes: &[u8], options: ConvertOptions) -> Result<(Vec<u8>, SplatCloud), SplatError> {
     let mut cloud = read_source(extension, bytes)?;
-    if options.axes == SourceAxes::YDown {
-        cloud.flip_y_down();
-    }
+    cloud.to_engine(options.axes);
     cloud.limit_sh_degree(options.max_sh_degree);
     // Splats that would never show (NaN, zero opacity) are dropped.
     let keep: Vec<bool> = cloud
@@ -1007,7 +1071,7 @@ mod tests {
     }
 
     #[test]
-    fn oxsplat_round_trip_and_flip() {
+    fn oxsplat_round_trip() {
         let mut cloud = sample(50, 2);
         cloud.sort_morton();
         let bytes = write_oxsplat(&cloud);
@@ -1023,18 +1087,51 @@ mod tests {
         }
         assert!(read.sh.iter().zip(&cloud.sh).all(|(a, b)| (a - b).abs() < 1e-3));
 
-        let mut flipped = cloud.clone();
-        flipped.flip_y_down();
-        let (s, f) = (&cloud.splats[3], &flipped.splats[3]);
-        assert_eq!(f.position, [s.position[0], -s.position[1], -s.position[2]]);
-        flipped.flip_y_down();
-        assert_eq!(flipped, cloud);
 
         let mut limited = cloud.clone();
         limited.limit_sh_degree(1);
         assert_eq!(limited.sh.len(), 50 * 9);
         assert_eq!(limited.sh[9..18], cloud.sh[24..33]);
         assert!(read_oxsplat_header(b"OXSPLAT\0").is_err());
+    }
+
+    /// Covariance of a splat: `R S² Rᵀ`.
+    fn covariance(s: &Splat) -> Mat3 {
+        let r = Mat3::from_quat(Quat::from_array(s.rotation));
+        let scale = Vec3::from(s.scale);
+        r * Mat3::from_diagonal(scale * scale) * r.transpose()
+    }
+
+    fn sh_value(sh: &[f32], d: Vec3) -> f32 {
+        sh_basis(d).iter().zip(sh.chunks_exact(3)).map(|(b, c)| b * c[0]).sum()
+    }
+
+    #[test]
+    fn sources_end_in_the_engine_axes() {
+        // What is up, in front (towards who looks at the capture) and on the
+        // left of that person, in the two conventions.
+        let cases = [(SourceAxes::YUp, Vec3::Y, Vec3::Z, Vec3::X), (SourceAxes::YDown, Vec3::NEG_Y, Vec3::NEG_Z, Vec3::X)];
+        for (source, up, front, right_of_picture) in cases {
+            let m = engine_from(source);
+            assert_eq!(m * up, oxide_axes::UP, "{source:?}");
+            assert_eq!(m * front, oxide_axes::FORWARD, "{source:?}");
+            // Who looks at the front sees the engine's left on the right.
+            assert_eq!(m * right_of_picture, oxide_axes::LEFT, "{source:?}");
+
+            let cloud = sample(12, 3);
+            let mut engine = cloud.clone();
+            engine.to_engine(source);
+            for (i, (old, new)) in cloud.splats.iter().zip(&engine.splats).enumerate() {
+                assert!((m * Vec3::from(old.position)).abs_diff_eq(Vec3::from(new.position), 1e-5));
+                let expected = m * covariance(old) * m.transpose();
+                assert!(expected.abs_diff_eq(covariance(new), 1e-6), "{source:?} {i}: {expected} {}", covariance(new));
+                let (a, b) = (&cloud.sh[i * 45..][..45], &engine.sh[i * 45..][..45]);
+                for d in [Vec3::new(0.3, 0.8, -0.5), Vec3::new(-0.9, 0.1, 0.4), Vec3::new(0.2, -0.6, 0.7)].map(Vec3::normalize) {
+                    let (old, new) = (sh_value(a, d), sh_value(b, m * d));
+                    assert!((old - new).abs() < 1e-3, "{source:?} {i}: {old} {new}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -1045,9 +1142,9 @@ mod tests {
         let (bytes, converted) = convert("ply", &ply, ConvertOptions { axes: SourceAxes::YDown, max_sh_degree: 3 }).expect("convert");
         assert_eq!(converted.len(), 9);
         assert_eq!(read_oxsplat_header(&bytes).expect("header").count, 9);
-        // +Y up after the flip: the bounds follow.
+        // Z up, against the source's Y: the bounds follow.
         let (min, max) = converted.bounds();
         let (smin, smax) = cloud.bounds();
-        assert!(close(min[1], -smax[1], 1e-5) && close(max[1], -smin[1], 1e-5));
+        assert!(close(min[2], -smax[1], 1e-5) && close(max[2], -smin[1], 1e-5));
     }
 }

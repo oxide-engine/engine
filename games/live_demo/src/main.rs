@@ -23,6 +23,7 @@ use oxide_runtime::audio::{MusicClock, MusicPlayer};
 use oxide_runtime::live::LivePatches;
 use oxide_runtime::renderer::settings::RenderSettings;
 use oxide_runtime::renderer::vfx::ParticleEffect;
+use oxide_runtime::axes::UP;
 use oxide_runtime::{BaseColor, EditorState, OxidePlugins, Shape};
 use oxide_runtime::audio::music::{LevelMusic, MusicPlay, Quantize};
 
@@ -108,7 +109,7 @@ fn spawn_stage(mut commands: Commands) {
     commands.spawn((
         Name::new("Camera"),
         Camera3d::default(),
-        Transform::from_xyz(0.0, 3.2, 11.0).looking_at(Vec3::new(0.0, 1.6, 0.0), Vec3::Y),
+        Transform::from_xyz(-11.0, 0.0, 3.2).looking_at(Vec3::new(0.0, 0.0, 1.6), UP),
     ));
 
     commands.spawn((
@@ -123,12 +124,12 @@ fn spawn_stage(mut commands: Commands) {
         Name::new("Core"),
         Shape::Sphere { radius: 1.0 },
         BaseColor(Color::srgb(0.05, 0.05, 0.05)),
-        Transform::from_xyz(0.0, 1.8, 0.0),
+        Transform::from_xyz(0.0, 0.0, 1.8),
     ));
 
     // Satellites turning once every four bars (the patch drives `Orbit`).
     commands
-        .spawn((Name::new("Orbit"), Transform::from_xyz(0.0, 1.8, 0.0), Visibility::default()))
+        .spawn((Name::new("Orbit"), Transform::from_xyz(0.0, 0.0, 1.8), Visibility::default()))
         .with_children(|orbit| {
             for i in 0..8 {
                 let angle = i as f32 / 8.0 * std::f32::consts::TAU;
@@ -137,7 +138,7 @@ fn spawn_stage(mut commands: Commands) {
                     Name::new(format!("Satellite {i}")),
                     Shape::Sphere { radius: 0.22 },
                     BaseColor(Color::hsl(hue, 0.7, 0.55)),
-                    Transform::from_xyz(angle.cos() * 3.2, (angle * 2.0).sin() * 0.4, angle.sin() * 3.2),
+                    Transform::from_xyz(-angle.sin() * 3.2, angle.cos() * 3.2, (angle * 2.0).sin() * 0.4),
                 ));
             }
         });
@@ -148,9 +149,9 @@ fn spawn_stage(mut commands: Commands) {
         let hue = 200.0 + i as f32 / BANDS as f32 * 140.0;
         commands.spawn((
             Name::new(format!("Band {i}")),
-            Shape::Cuboid { size: Vec3::new(0.5, 1.0, 0.5) },
+            Shape::Cuboid { size: Vec3::new(0.5, 0.5, 1.0) },
             BaseColor(Color::hsl(hue % 360.0, 0.8, 0.5)),
-            Transform::from_xyz(x, 0.5, -6.0),
+            Transform::from_xyz(6.0, x, 0.5),
         ));
     }
 
@@ -158,7 +159,7 @@ fn spawn_stage(mut commands: Commands) {
     commands.spawn((
         Name::new("Kick Light"),
         PointLight { color: Color::srgb(1.0, 0.55, 0.25), intensity: 200_000.0, range: 25.0, shadow_maps_enabled: true, ..default() },
-        Transform::from_xyz(0.0, 5.0, 1.5),
+        Transform::from_xyz(-1.5, 0.0, 5.0),
     ));
     commands.spawn((
         Name::new("Wash"),
@@ -171,14 +172,14 @@ fn spawn_stage(mut commands: Commands) {
             shadow_maps_enabled: true,
             ..default()
         },
-        Transform::from_xyz(-6.0, 8.0, 6.0).looking_at(Vec3::new(0.0, 1.0, 0.0), Vec3::Y),
+        Transform::from_xyz(-6.0, -6.0, 8.0).looking_at(Vec3::new(0.0, 0.0, 1.0), UP),
     ));
 
     // Sparks from the floor under the core: the patch opens them on the hits.
     commands.spawn((
         Name::new("Sparks"),
         ParticleEffect { effect: "effects/sparks.oxfx".into(), ..default() },
-        Transform::from_xyz(0.0, 0.05, 0.0),
+        Transform::from_xyz(0.0, 0.0, 0.05),
     ));
 }
 

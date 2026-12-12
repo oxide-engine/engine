@@ -1783,10 +1783,11 @@ fn build_hzb(
     }
 }
 
-/// La piramide di profondità legge la depth della camera: serve che sia
-/// anche una texture campionabile.
-pub(crate) fn depth_texture_binding(mut cameras: Query<&mut Camera3d, Added<Camera3d>>) {
-    for mut camera in &mut cameras {
+/// The depth pyramid reads the depth of the camera: it must be a texture that
+/// shaders can read too. An observer, so it holds from the first frame of a
+/// camera born in any schedule (those of a probe bake are born in `PostUpdate`).
+pub(crate) fn depth_texture_binding(insert: On<Insert<Camera3d>>, mut cameras: Query<&mut Camera3d>) {
+    if let Ok(mut camera) = cameras.get_mut(insert.entity) {
         let usages = TextureUsages::from(camera.depth_texture_usages) | TextureUsages::TEXTURE_BINDING;
         camera.depth_texture_usages = usages.into();
     }

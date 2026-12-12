@@ -55,6 +55,11 @@ pub use hot_restart::{HotRestartPlugin, HotRestartPolicy};
 pub use oxide_physics as physics;
 #[cfg(feature = "render")]
 pub use oxide_render as renderer;
+/// The axes of the world: X forward, Y right, Z up (docs/axes.md).
+#[cfg(feature = "render")]
+pub use oxide_render::axes;
+#[cfg(not(feature = "render"))]
+pub use oxide_axes as axes;
 #[cfg(feature = "gameplay")]
 pub use oxide_gameplay as gameplay;
 #[cfg(feature = "audio")]

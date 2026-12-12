@@ -257,6 +257,7 @@ impl EffectDef {
     /// extreme paths, without turbulence and attractors.
     pub fn bounds(&self) -> ([f32; 3], f32) {
         use glam::Vec3;
+        use oxide_axes::UP;
         let shape = self.active().find_map(|m| if let Module::Shape(s) = m { Some(s.clone()) } else { None });
         let velocity = self.active().find_map(|m| if let Module::Velocity(v) = m { Some(v.clone()) } else { None });
         let gravity: Vec3 = self.active().filter_map(|m| if let Module::Gravity(g) = m { Some(Vec3::from(g.acceleration)) } else { None }).sum();
@@ -271,11 +272,11 @@ impl EffectDef {
         let (axis, angle, speeds) = match &velocity {
             Some(v) => {
                 let outward = v.mode == VelocityMode::Outward;
-                let axis = if outward { Vec3::Y } else { Vec3::from(v.direction).try_normalize().unwrap_or(Vec3::Y) };
+                let axis = if outward { UP } else { Vec3::from(v.direction).try_normalize().unwrap_or(UP) };
                 let angle = if outward { std::f32::consts::PI } else { v.spread.clamp(0.0, 180.0).to_radians() };
                 (axis, angle, v.speed)
             }
-            None => (Vec3::Y, 0.0, [0.0, 0.0]),
+            None => (UP, 0.0, [0.0, 0.0]),
         };
         let side = axis.any_orthonormal_vector();
         let other = axis.cross(side);
@@ -298,8 +299,8 @@ impl EffectDef {
                     velocity = (velocity + gravity * step) * (1.0 - drag * step).max(0.0);
                     position += velocity * step;
                     // What rose and falls back ends under the floor: not framed.
-                    rose |= position.y > 0.05;
-                    if rose && position.y < 0.0 {
+                    rose |= position.z > 0.05;
+                    if rose && position.z < 0.0 {
                         break;
                     }
                     (low, high) = (low.min(position), high.max(position));

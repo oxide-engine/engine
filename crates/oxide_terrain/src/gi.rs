@@ -5,7 +5,7 @@
 //! materiale, su un layer che nessuna camera di gioco disegna.
 
 use crate::core::Scale;
-use crate::core::data::TerrainData;
+use crate::core::data::{TerrainData, normal_of};
 use crate::render::TerrainGpus;
 use crate::store::{Terrain, Terrains, normalize};
 use bevy::asset::RenderAssetUsages;
@@ -16,6 +16,7 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::platform::collections::HashSet;
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
+use oxide_axes::over_ground;
 use oxide_protocol::terrain::CHUNK_QUADS;
 use oxide_remote::EditorOnly;
 use oxide_render::patina::Patina;
@@ -72,8 +73,8 @@ fn block_mesh(data: &TerrainData, scale: &Scale, block: UVec2) -> Mesh {
                 (height(b.x, cell.y) - height(a.x, cell.y)) / ((b.x - a.x) as f32 * scale.spacing),
                 (height(cell.x, b.y) - height(cell.x, a.y)) / ((b.y - a.y) as f32 * scale.spacing),
             );
-            positions.push((Vec3::new(plane.x, height(cell.x, cell.y), plane.y) / UNIT).to_array());
-            normals.push(Vec3::new(-slope.x, 1.0, -slope.y).normalize().to_array());
+            positions.push((over_ground(plane, height(cell.x, cell.y)) / UNIT).to_array());
+            normals.push(normal_of(slope).to_array());
             uvs.push(((cell.as_vec2() + 0.5) / size).to_array());
         }
     }
@@ -82,7 +83,7 @@ fn block_mesh(data: &TerrainData, scale: &Scale, block: UVec2) -> Mesh {
         for i in 0..count.x - 1 {
             let a = j * count.x + i;
             let c = a + count.x;
-            indices.extend([a, c, a + 1, a + 1, c, c + 1]);
+            indices.extend([a, a + 1, c, a + 1, c + 1, c]);
         }
     }
     Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
@@ -195,6 +196,6 @@ mod tests {
         assert_eq!(positions.len() as u32, (CHUNK_QUADS / STEP + 1) * (BLOCK * CHUNK_QUADS / STEP + 1));
         let Some(Indices::U32(indices)) = mesh.indices() else { panic!() };
         let [a, b, c] = [0, 1, 2].map(|i| Vec3::from(positions[indices[i] as usize]));
-        assert!((b - a).cross(c - a).y > 0.0);
+        assert!((b - a).cross(c - a).z > 0.0);
     }
 }

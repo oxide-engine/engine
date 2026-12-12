@@ -5,11 +5,12 @@
 //! ```
 
 use bevy::prelude::*;
+use oxide_render::axes::*;
 use oxide_render::facet::FacetPlugin;
 
 fn main() {
     App::new()
-        .add_plugins((DefaultPlugins, FacetPlugin))
+        .add_plugins((DefaultPlugins, AxesPlugin, FacetPlugin))
         .add_systems(Update, exit_after_frames)
         .run();
 }

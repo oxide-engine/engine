@@ -490,10 +490,10 @@ static LIBRARY: LazyLock<Vec<NodeDef>> = LazyLock::new(|| {
             .o("uv", V2, "")
             .custom(emit_tex_coord)
             .kw("uv texcoord"),
-        node("world_position", "World Position", "Coordinates", "The position of the surface in the world.").o("out", V3, "in.world_position").kw("absolute"),
+        node("world_position", "World Position", "Coordinates", "The position of the surface in the world, in meters: X forward, Y right, Z up.").o("out", V3, "in.world_position").kw("absolute"),
         node("object_position", "Object Position", "Coordinates", "The origin of the mesh in the world.").o("out", V3, "in.object_position").kw("pivot actor"),
-        node("local_position", "Local Position", "Coordinates", "The position of the surface in the space of the mesh.").o("out", V3, "in.local_position").kw("object space"),
-        node("view_position", "View Position", "Coordinates", "The position of the surface in the space of the camera.")
+        node("local_position", "Local Position", "Coordinates", "The position of the surface in the space of the mesh: X forward, Y right, Z up.").o("out", V3, "in.local_position").kw("object space"),
+        node("view_position", "View Position", "Coordinates", "The position of the surface in the space of the camera: X right, Y up, -Z in front.")
             .o("out", V3, "(in.view_from_world * vec4<f32>(in.world_position, 1.0)).xyz")
             .kw("camera space"),
         node("camera_position", "Camera Position", "Coordinates", "The position of the camera in the world.").o("out", V3, "in.camera_position").kw("eye"),
@@ -552,7 +552,7 @@ static LIBRARY: LazyLock<Vec<NodeDef>> = LazyLock::new(|| {
             .o("normal", V3, "")
             .custom(emit_normal_map)
             .kw("bump"),
-        node("triplanar", "Triplanar", "Texture", "Projects a texture along the three world axes: no UVs needed.")
+        node("triplanar", "Triplanar", "Texture", "Projects a texture along the three world axes: no UVs needed. On walls the picture stands upright.")
             .p("texture", "Texture", Value::Texture(String::new()))
             .i("texture", TEX, PinDefault::Optional)
             .i("position", V3, PinDefault::WorldPosition)
@@ -677,7 +677,7 @@ static LIBRARY: LazyLock<Vec<NodeDef>> = LazyLock::new(|| {
             .i("frequency", F, f(1.0))
             .i("mask", F, f(1.0))
             .i("time", F, PinDefault::Time)
-            .o("offset", V3, "({direction} * (sin(dot({position}, vec3<f32>(1.0, 0.3, 0.7)) * {frequency} + {time} * {speed}) * {strength} * {mask}))")
+            .o("offset", V3, "({direction} * (sin(dot({position}, vec3<f32>(1.0, 0.7, 0.3)) * {frequency} + {time} * {speed}) * {strength} * {mask}))")
             .kw("foliage sway wpo"),
     ]
 });

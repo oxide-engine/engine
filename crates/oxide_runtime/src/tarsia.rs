@@ -86,7 +86,7 @@ fn prepare_runtime_hooks(
                     oxide_physics::components::Collider::Sphere { radius } => Vec3::splat(radius) * scale.abs(),
                     oxide_physics::components::Collider::Capsule { radius, height }
                     | oxide_physics::components::Collider::Cylinder { radius, height } => {
-                        Vec3::new(radius, height * 0.5, radius) * scale.abs()
+                        Vec3::new(radius, radius, height * 0.5) * scale.abs()
                     }
                     oxide_physics::components::Collider::ConvexFromMesh
                     | oxide_physics::components::Collider::TrimeshFromMesh => return None,

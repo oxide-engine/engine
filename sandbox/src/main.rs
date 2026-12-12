@@ -1,6 +1,7 @@
 //! Gioco di prova: un cubo che ruota. Serve a esercitare editor e runtime.
 
 use bevy::prelude::*;
+use oxide_runtime::axes::UP;
 use oxide_runtime::{BaseColor, OxidePlugins, Shape};
 
 /// Rotazione continua attorno a Y, in radianti al secondo.
@@ -23,13 +24,13 @@ fn setup(mut commands: Commands) {
             Spin(0.8),
             Shape::Cuboid { size: Vec3::ONE },
             BaseColor(Color::srgb(0.9, 0.45, 0.2)),
-            Transform::from_xyz(0.0, 0.5, 0.0),
+            Transform::from_xyz(0.0, 0.0, 0.5),
         ))
         .with_child((
             Name::new("Antenna"),
             Shape::Sphere { radius: 0.15 },
             BaseColor(Color::srgb(0.3, 0.8, 1.0)),
-            Transform::from_xyz(0.0, 0.75, 0.0),
+            Transform::from_xyz(0.0, 0.0, 0.75),
         ));
     commands.spawn((
         Name::new("Ground"),
@@ -43,17 +44,17 @@ fn setup(mut commands: Commands) {
             shadow_maps_enabled: true,
             ..default()
         },
-        Transform::from_xyz(3.0, 6.0, 4.0).looking_at(Vec3::ZERO, Vec3::Y),
+        Transform::from_xyz(-4.0, 3.0, 6.0).looking_at(Vec3::ZERO, UP),
     ));
     commands.spawn((
         Name::new("Camera"),
         Camera3d::default(),
-        Transform::from_xyz(-3.0, 3.0, 6.0).looking_at(Vec3::new(0.0, 0.5, 0.0), Vec3::Y),
+        Transform::from_xyz(-6.0, -3.0, 3.0).looking_at(Vec3::new(0.0, 0.0, 0.5), UP),
     ));
 }
 
 fn spin(time: Res<Time>, mut query: Query<(&mut Transform, &Spin)>) {
     for (mut transform, spin) in &mut query {
-        transform.rotate_y(spin.0 * time.delta_secs());
+        transform.rotate_z(spin.0 * time.delta_secs());
     }
 }

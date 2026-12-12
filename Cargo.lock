@@ -8087,6 +8087,7 @@ name = "oxide_animation"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "oxide_axes",
  "oxide_physics",
  "oxide_protocol",
  "oxide_remote",
@@ -8103,12 +8104,20 @@ dependencies = [
  "bevy",
  "kira",
  "mint",
+ "oxide_axes",
  "oxide_cvar",
  "oxide_protocol",
  "oxide_remote",
  "ron",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "oxide_axes"
+version = "0.1.0"
+dependencies = [
+ "glam 0.33.12",
 ]
 
 [[package]]
@@ -8188,6 +8197,7 @@ dependencies = [
  "kira",
  "lsp-types",
  "notify",
+ "oxide_axes",
  "oxide_beat",
  "oxide_build",
  "oxide_devloop",
@@ -8212,6 +8222,7 @@ name = "oxide_gameplay"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "oxide_axes",
  "oxide_physics",
  "oxide_protocol",
  "oxide_remote",
@@ -8227,7 +8238,9 @@ dependencies = [
  "anyhow",
  "blake3",
  "ctt",
+ "gltf",
  "image",
+ "oxide_axes",
  "oxide_beat",
  "oxide_build",
  "oxide_project",
@@ -8267,6 +8280,7 @@ dependencies = [
  "bevy",
  "bevy_rapier3d",
  "bevy_transform_interpolation",
+ "oxide_axes",
  "oxide_protocol",
  "oxide_remote",
  "rayon",
@@ -8302,6 +8316,7 @@ name = "oxide_remote"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "oxide_axes",
  "oxide_protocol",
  "raw-window-handle",
  "serde",
@@ -8321,6 +8336,7 @@ dependencies = [
  "ktx2",
  "meshopt",
  "naga",
+ "oxide_axes",
  "oxide_cvar",
  "oxide_protocol",
  "rayon",
@@ -8337,6 +8353,7 @@ dependencies = [
  "bevy",
  "oxide_animation",
  "oxide_audio",
+ "oxide_axes",
  "oxide_cvar",
  "oxide_gameplay",
  "oxide_live",
@@ -8379,6 +8396,7 @@ dependencies = [
  "bevy",
  "half",
  "image",
+ "oxide_axes",
  "oxide_physics",
  "oxide_protocol",
  "oxide_remote",

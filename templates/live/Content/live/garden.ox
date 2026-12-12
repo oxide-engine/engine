@@ -24,5 +24,5 @@ patch Garden {
     bind Entity("Flowers").GaussianSplat.intensity <- 0.9 + mids * 0.8 + hit * 0.6
     bind Entity("Flowers").GaussianSplat.tint <- mix(rgb(1.0, 1.0, 1.0), hsv(hue, 0.6, 1.0), 0.35)
     // A slow turn, one revolution every 32 beats.
-    bind Entity("Flowers").Transform.rotation <- vec3(0.0, clock.beats() * 0.19635, 0.0)
+    bind Entity("Flowers").Transform.rotation <- vec3(0.0, 0.0, 3.14159 - clock.beats() * 0.19635)
 }

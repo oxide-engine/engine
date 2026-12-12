@@ -19,15 +19,17 @@ use bevy::prelude::*;
 use bevy::render::gpu_readback::{Readback, ReadbackComplete};
 use bevy::render::render_resource::{TextureFormat, TextureUsages};
 use bevy::world_serialization::{WorldAssetRoot, WorldInstanceReady};
+use oxide_axes::{UP, look_angles, look_direction};
 use oxide_protocol::animation::PreviewShow;
 use oxide_protocol::shared_image::SharedImageWriter;
 use oxide_remote::{AssetPart, EditorOnly};
+use std::f32::consts::PI;
 use std::time::{Duration, Instant};
 
 /// Il render layer dello studio.
 pub const PREVIEW_LAYER: usize = 29;
-/// Lontano dalla scena: niente ombre o luce del livello.
-const STUDIO_ORIGIN: Vec3 = Vec3::new(0.0, -5000.0, 0.0);
+/// Far below the scene: no shadows or light of the level.
+const STUDIO_ORIGIN: Vec3 = Vec3::new(0.0, 0.0, -5000.0);
 /// Immagini al secondo inviate all'editor, al massimo.
 const MAX_FPS: f64 = 30.0;
 /// Dopo quanto tempo senza richieste lo studio smette di rendere.
@@ -51,7 +53,8 @@ pub struct AnimPreview {
     pub camera: Option<Entity>,
     pub image: Handle<Image>,
     pub size: UVec2,
-    /// Gradi intorno al personaggio, gradi sull'orizzonte, metri.
+    /// Degrees around the character (0: in front of it; positive: the camera
+    /// moves to its own right), degrees above the horizon, metres.
     pub orbit: Vec3,
     pub in_place: bool,
     pub clip: Option<String>,
@@ -157,7 +160,7 @@ pub fn open(world: &mut World, key: String, model_path: String, size: UVec2) {
     let scene = world.resource::<AssetServer>().load(GltfAssetLabel::Scene(0).from_asset(model_path.clone()));
     let layer = RenderLayers::layer(PREVIEW_LAYER);
     let (ground_mesh, ground_material) = {
-        let mesh = world.resource_mut::<Assets<Mesh>>().add(Plane3d::default().mesh().size(8.0, 8.0));
+        let mesh = world.resource_mut::<Assets<Mesh>>().add(Plane3d::new(UP, Vec2::splat(4.0)));
         let material = world.resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial {
             base_color: Color::srgb(0.32, 0.33, 0.35),
             perceptual_roughness: 0.9,
@@ -182,7 +185,8 @@ pub fn open(world: &mut World, key: String, model_path: String, size: UVec2) {
     world.spawn((
         Name::new("Preview Key Light"),
         DirectionalLight { illuminance: 9000.0, shadow_maps_enabled: true, ..default() },
-        Transform::from_rotation(Quat::from_euler(EulerRot::YXZ, 0.6, -0.9, 0.0)),
+        // From above, in front of the character and to its left.
+        Transform::from_rotation(look_angles(PI - 0.6, -0.9)),
         layer.clone(),
         EditorOnly,
         ChildOf(root),
@@ -190,7 +194,7 @@ pub fn open(world: &mut World, key: String, model_path: String, size: UVec2) {
     world.spawn((
         Name::new("Preview Fill Light"),
         PointLight { intensity: 250_000.0, range: 20.0, shadow_maps_enabled: false, ..default() },
-        Transform::from_xyz(-2.5, 2.5, 2.5),
+        Transform::from_xyz(2.5, 2.5, 2.5),
         layer.clone(),
         EditorOnly,
         ChildOf(root),
@@ -305,14 +309,19 @@ fn show_mesh(preview: Res<AnimPreview>, mut meshes: Query<(&AssetPart, &mut Visi
     }
 }
 
+/// Where the camera stands for an orbit (see [`AnimPreview::orbit`]).
+fn orbit_transform(orbit: Vec3) -> Transform {
+    let [yaw, pitch, distance] = orbit.to_array();
+    let focus = UP * 0.95;
+    let from_focus = look_direction(look_angles(-yaw.to_radians(), pitch.to_radians()));
+    Transform::from_translation(focus + from_focus * distance.max(0.5)).looking_at(focus, UP)
+}
+
 /// La camera gira intorno al personaggio (che resta sul posto).
 fn frame_camera(preview: Res<AnimPreview>, mut cameras: Query<&mut Transform, With<AnimPreviewCamera>>) {
     let Some(camera) = preview.camera else { return };
     let Ok(mut transform) = cameras.get_mut(camera) else { return };
-    let [yaw, pitch, distance] = preview.orbit.to_array();
-    let focus = Vec3::new(0.0, 0.95, 0.0);
-    let dir = Quat::from_euler(EulerRot::YXZ, yaw.to_radians(), -pitch.to_radians(), 0.0) * Vec3::Z;
-    let wanted = Transform::from_translation(focus + dir * distance.max(0.5)).looking_at(focus, Vec3::Y);
+    let wanted = orbit_transform(preview.orbit);
     if *transform != wanted {
         *transform = wanted;
     }
@@ -341,5 +350,25 @@ fn follow_preview_settings(preview: Res<AnimPreview>, mut models: Query<(&mut An
                 runtime.machine.preview = Some((index, ClipCursor::default()));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oxide_axes::{LEFT, RIGHT, look_right};
+
+    /// The studio opens in front of the character (+X); a positive orbit
+    /// moves the camera to the right of its picture, which is the left side of
+    /// a character seen from the front.
+    #[test]
+    fn the_orbit_goes_around_the_front() {
+        let front = orbit_transform(Vec3::new(0.0, 0.0, 3.0));
+        assert!(front.translation.abs_diff_eq(Vec3::new(3.0, 0.0, 0.95), 1e-5), "{front:?}");
+        assert!(look_right(front.rotation).abs_diff_eq(LEFT, 1e-5));
+        let side = orbit_transform(Vec3::new(90.0, 0.0, 3.0));
+        assert!((side.translation - UP * 0.95).abs_diff_eq(LEFT * 3.0, 1e-5), "{side:?}");
+        assert!(look_direction(side.rotation).abs_diff_eq(RIGHT, 1e-5));
+        assert!(orbit_transform(Vec3::new(30.0, 8.0, 3.4)).translation.z > 0.95 + 0.4);
     }
 }

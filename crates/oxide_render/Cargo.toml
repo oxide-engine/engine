@@ -18,6 +18,8 @@ bevy = { workspace = true, optional = true, features = ["bevy_solari"] }
 oxide_protocol = { workspace = true, optional = true }
 # Le console variables `r.*` della scalabilità (`scalability.rs`).
 oxide_cvar = { workspace = true, optional = true }
+# The axes of the world and the conversions of what comes with Y up.
+oxide_axes = { workspace = true }
 # Stessa versione di glam usata da Bevy 0.20.
 glam = "0.33"
 bytemuck = { version = "1", features = ["derive", "extern_crate_alloc"] }
@@ -63,4 +65,8 @@ required-features = ["bevy"]
 
 [[example]]
 name = "facet_alpha"
+required-features = ["bevy"]
+
+[[example]]
+name = "axes_demo"
 required-features = ["bevy"]

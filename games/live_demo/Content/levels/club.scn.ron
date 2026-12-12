@@ -22,7 +22,7 @@
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Sparks",
         "bevy_transform::components::transform::Transform": (
-          translation: (0.0, 0.05, 0.0),
+          translation: (0.0, 0.0, 0.05),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
@@ -45,12 +45,12 @@
                 enabled: true,
                 speed: (3.0, 6.0),
                 mode: Direction,
-                direction: (0.0, 1.0, 0.0),
+                direction: (0.0, 0.0, 1.0),
                 spread: 40.0,
               )),
               Gravity((
                 enabled: true,
-                acceleration: (0.0, -9.81, 0.0),
+                acceleration: (0.0, 0.0, -9.81),
               )),
               Drag((
                 enabled: true,
@@ -109,8 +109,8 @@
           inner_angle: 0.35,
         ),
         "bevy_transform::components::transform::Transform": (
-          translation: (-6.0, 8.0, 6.0),
-          rotation: (-0.3123552, -0.36014855, -0.12938175, 0.86947554),
+          translation: (-6.0, -6.0, 8.0),
+          rotation: (0.393944, -0.163177, -0.34615, 0.83568),
           scale: (1.0, 1.0, 1.0),
         ),
         "oxide_live::destinations::LiveGuid": ("000766880000000318ef47670abc0be0"),
@@ -138,7 +138,7 @@
           shadow_map_near_z: 0.1,
         ),
         "bevy_transform::components::transform::Transform": (
-          translation: (0.0, 5.0, 1.5),
+          translation: (-1.5, 0.0, 5.0),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
@@ -150,7 +150,7 @@
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Band 15",
         "bevy_transform::components::transform::Transform": (
-          translation: (5.625, 0.5, -6.0),
+          translation: (6.0, 5.625, 0.5),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
@@ -162,7 +162,7 @@
           alpha: 1.0,
         ))),
         "oxide_runtime::primitives::Shape": Cuboid(
-          size: (0.5, 1.0, 0.5),
+          size: (0.5, 0.5, 1.0),
         ),
       },
     ),
@@ -171,7 +171,7 @@
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Band 14",
         "bevy_transform::components::transform::Transform": (
-          translation: (4.875, 0.5, -6.0),
+          translation: (6.0, 4.875, 0.5),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
@@ -183,7 +183,7 @@
           alpha: 1.0,
         ))),
         "oxide_runtime::primitives::Shape": Cuboid(
-          size: (0.5, 1.0, 0.5),
+          size: (0.5, 0.5, 1.0),
         ),
       },
     ),
@@ -192,7 +192,7 @@
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Band 13",
         "bevy_transform::components::transform::Transform": (
-          translation: (4.125, 0.5, -6.0),
+          translation: (6.0, 4.125, 0.5),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
@@ -204,7 +204,7 @@
           alpha: 1.0,
         ))),
         "oxide_runtime::primitives::Shape": Cuboid(
-          size: (0.5, 1.0, 0.5),
+          size: (0.5, 0.5, 1.0),
         ),
       },
     ),
@@ -213,7 +213,7 @@
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Band 12",
         "bevy_transform::components::transform::Transform": (
-          translation: (3.375, 0.5, -6.0),
+          translation: (6.0, 3.375, 0.5),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
@@ -225,7 +225,7 @@
           alpha: 1.0,
         ))),
         "oxide_runtime::primitives::Shape": Cuboid(
-          size: (0.5, 1.0, 0.5),
+          size: (0.5, 0.5, 1.0),
         ),
       },
     ),
@@ -234,7 +234,7 @@
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Band 11",
         "bevy_transform::components::transform::Transform": (
-          translation: (2.625, 0.5, -6.0),
+          translation: (6.0, 2.625, 0.5),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
@@ -246,7 +246,7 @@
           alpha: 1.0,
         ))),
         "oxide_runtime::primitives::Shape": Cuboid(
-          size: (0.5, 1.0, 0.5),
+          size: (0.5, 0.5, 1.0),
         ),
       },
     ),
@@ -255,7 +255,7 @@
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Band 10",
         "bevy_transform::components::transform::Transform": (
-          translation: (1.875, 0.5, -6.0),
+          translation: (6.0, 1.875, 0.5),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
@@ -267,7 +267,7 @@
           alpha: 1.0,
         ))),
         "oxide_runtime::primitives::Shape": Cuboid(
-          size: (0.5, 1.0, 0.5),
+          size: (0.5, 0.5, 1.0),
         ),
       },
     ),
@@ -276,7 +276,7 @@
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Band 9",
         "bevy_transform::components::transform::Transform": (
-          translation: (1.125, 0.5, -6.0),
+          translation: (6.0, 1.125, 0.5),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
@@ -288,7 +288,7 @@
           alpha: 1.0,
         ))),
         "oxide_runtime::primitives::Shape": Cuboid(
-          size: (0.5, 1.0, 0.5),
+          size: (0.5, 0.5, 1.0),
         ),
       },
     ),
@@ -297,7 +297,7 @@
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Band 8",
         "bevy_transform::components::transform::Transform": (
-          translation: (0.375, 0.5, -6.0),
+          translation: (6.0, 0.375, 0.5),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
@@ -309,7 +309,7 @@
           alpha: 1.0,
         ))),
         "oxide_runtime::primitives::Shape": Cuboid(
-          size: (0.5, 1.0, 0.5),
+          size: (0.5, 0.5, 1.0),
         ),
       },
     ),
@@ -318,7 +318,7 @@
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Band 7",
         "bevy_transform::components::transform::Transform": (
-          translation: (-0.375, 0.5, -6.0),
+          translation: (6.0, -0.375, 0.5),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
@@ -330,7 +330,7 @@
           alpha: 1.0,
         ))),
         "oxide_runtime::primitives::Shape": Cuboid(
-          size: (0.5, 1.0, 0.5),
+          size: (0.5, 0.5, 1.0),
         ),
       },
     ),
@@ -339,7 +339,7 @@
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Band 6",
         "bevy_transform::components::transform::Transform": (
-          translation: (-1.125, 0.5, -6.0),
+          translation: (6.0, -1.125, 0.5),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
@@ -351,7 +351,7 @@
           alpha: 1.0,
         ))),
         "oxide_runtime::primitives::Shape": Cuboid(
-          size: (0.5, 1.0, 0.5),
+          size: (0.5, 0.5, 1.0),
         ),
       },
     ),
@@ -360,7 +360,7 @@
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Band 5",
         "bevy_transform::components::transform::Transform": (
-          translation: (-1.875, 0.5, -6.0),
+          translation: (6.0, -1.875, 0.5),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
@@ -372,7 +372,7 @@
           alpha: 1.0,
         ))),
         "oxide_runtime::primitives::Shape": Cuboid(
-          size: (0.5, 1.0, 0.5),
+          size: (0.5, 0.5, 1.0),
         ),
       },
     ),
@@ -381,7 +381,7 @@
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Band 4",
         "bevy_transform::components::transform::Transform": (
-          translation: (-2.625, 0.5, -6.0),
+          translation: (6.0, -2.625, 0.5),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
@@ -393,7 +393,7 @@
           alpha: 1.0,
         ))),
         "oxide_runtime::primitives::Shape": Cuboid(
-          size: (0.5, 1.0, 0.5),
+          size: (0.5, 0.5, 1.0),
         ),
       },
     ),
@@ -402,7 +402,7 @@
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Band 3",
         "bevy_transform::components::transform::Transform": (
-          translation: (-3.375, 0.5, -6.0),
+          translation: (6.0, -3.375, 0.5),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
@@ -414,7 +414,7 @@
           alpha: 1.0,
         ))),
         "oxide_runtime::primitives::Shape": Cuboid(
-          size: (0.5, 1.0, 0.5),
+          size: (0.5, 0.5, 1.0),
         ),
       },
     ),
@@ -423,7 +423,7 @@
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Band 2",
         "bevy_transform::components::transform::Transform": (
-          translation: (-4.125, 0.5, -6.0),
+          translation: (6.0, -4.125, 0.5),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
@@ -435,7 +435,7 @@
           alpha: 1.0,
         ))),
         "oxide_runtime::primitives::Shape": Cuboid(
-          size: (0.5, 1.0, 0.5),
+          size: (0.5, 0.5, 1.0),
         ),
       },
     ),
@@ -444,7 +444,7 @@
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Band 1",
         "bevy_transform::components::transform::Transform": (
-          translation: (-4.875, 0.5, -6.0),
+          translation: (6.0, -4.875, 0.5),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
@@ -456,7 +456,7 @@
           alpha: 1.0,
         ))),
         "oxide_runtime::primitives::Shape": Cuboid(
-          size: (0.5, 1.0, 0.5),
+          size: (0.5, 0.5, 1.0),
         ),
       },
     ),
@@ -465,7 +465,7 @@
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Band 0",
         "bevy_transform::components::transform::Transform": (
-          translation: (-5.625, 0.5, -6.0),
+          translation: (6.0, -5.625, 0.5),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
@@ -477,7 +477,7 @@
           alpha: 1.0,
         ))),
         "oxide_runtime::primitives::Shape": Cuboid(
-          size: (0.5, 1.0, 0.5),
+          size: (0.5, 0.5, 1.0),
         ),
       },
     ),
@@ -487,7 +487,7 @@
         "bevy_ecs::hierarchy::ChildOf": (4294966459),
         "bevy_ecs::name::Name": "Satellite 7",
         "bevy_transform::components::transform::Transform": (
-          translation: (2.2627425, -0.4, -2.2627409),
+          translation: (2.262741, 2.262742, -0.4),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
@@ -509,7 +509,7 @@
         "bevy_ecs::hierarchy::ChildOf": (4294966459),
         "bevy_ecs::name::Name": "Satellite 6",
         "bevy_transform::components::transform::Transform": (
-          translation: (3.815962e-8, -9.539905e-9, -3.2),
+          translation: (3.2, 0.0, 0.0),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
@@ -531,7 +531,7 @@
         "bevy_ecs::hierarchy::ChildOf": (4294966459),
         "bevy_ecs::name::Name": "Satellite 5",
         "bevy_transform::components::transform::Transform": (
-          translation: (-2.2627413, 0.4, -2.262742),
+          translation: (2.262742, -2.262741, 0.4),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
@@ -553,7 +553,7 @@
         "bevy_ecs::hierarchy::ChildOf": (4294966459),
         "bevy_ecs::name::Name": "Satellite 4",
         "bevy_transform::components::transform::Transform": (
-          translation: (-3.2, 6.9938224e-8, -2.797529e-7),
+          translation: (0.0, -3.2, 0.0),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
@@ -575,7 +575,7 @@
         "bevy_ecs::hierarchy::ChildOf": (4294966459),
         "bevy_ecs::name::Name": "Satellite 3",
         "bevy_transform::components::transform::Transform": (
-          translation: (-2.2627418, -0.4, 2.2627418),
+          translation: (-2.262742, -2.262742, -0.4),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
@@ -597,7 +597,7 @@
         "bevy_ecs::hierarchy::ChildOf": (4294966459),
         "bevy_ecs::name::Name": "Satellite 2",
         "bevy_transform::components::transform::Transform": (
-          translation: (-1.3987645e-7, -3.4969112e-8, 3.2),
+          translation: (-3.2, 0.0, 0.0),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
@@ -619,7 +619,7 @@
         "bevy_ecs::hierarchy::ChildOf": (4294966459),
         "bevy_ecs::name::Name": "Satellite 1",
         "bevy_transform::components::transform::Transform": (
-          translation: (2.2627418, 0.4, 2.2627418),
+          translation: (-2.262742, 2.262742, 0.4),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
@@ -641,7 +641,7 @@
         "bevy_ecs::hierarchy::ChildOf": (4294966459),
         "bevy_ecs::name::Name": "Satellite 0",
         "bevy_transform::components::transform::Transform": (
-          translation: (3.2, 0.0, 0.0),
+          translation: (0.0, 3.2, 0.0),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
@@ -672,7 +672,7 @@
         ]),
         "bevy_ecs::name::Name": "Orbit",
         "bevy_transform::components::transform::Transform": (
-          translation: (0.0, 1.8, 0.0),
+          translation: (0.0, 0.0, 1.8),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
@@ -684,7 +684,7 @@
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Core",
         "bevy_transform::components::transform::Transform": (
-          translation: (0.0, 1.8, 0.0),
+          translation: (0.0, 0.0, 1.8),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
@@ -737,8 +737,8 @@
         "bevy_ecs::name::Name": "Camera",
         "bevy_render::view::Msaa": Off,
         "bevy_transform::components::transform::Transform": (
-          translation: (0.0, 3.2, 11.0),
-          rotation: (-0.07215803, -0.0, -0.0, 0.9973933),
+          translation: (-11.0, 0.0, 3.2),
+          rotation: (0.462618, -0.462618, -0.534776, 0.534776),
           scale: (1.0, 1.0, 1.0),
         ),
       },
@@ -895,7 +895,7 @@
               alpha: 1.0,
             )),
             ambient_intensity: 0.12,
-            wind_direction: (1.0, 0.0),
+            wind_direction: (0.0, 1.0),
             wind_speed: 10.0,
             shape_size: 8000.0,
             detail_size: 600.0,

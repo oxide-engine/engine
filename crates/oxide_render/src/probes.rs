@@ -10,6 +10,10 @@
 //! convergono) le immagini si leggono dalla GPU e si riproiettano in una
 //! cubemap RGBA16F, salvata come KTX2 nel Content e usata subito dalla probe.
 //! Il file si carica dal Content dopo l'import (`.ktx2` si copia com'è).
+//!
+//! The cubemap is a usual one (Y up, front +Z, see [`crate::axes`]): its front
+//! is the local +X of the probe, its top the local +Z. The six cameras keep
+//! Bevy's picture ([`Unmirrored`]) and [`project`] reads them with it.
 
 use std::path::PathBuf;
 
@@ -25,6 +29,7 @@ use bevy::render::render_resource::{
 };
 use bevy::render::view::Msaa;
 
+use crate::axes::{BACK, DOWN, FORWARD, LEFT, RIGHT, UP, Unmirrored, cube_direction_back};
 use crate::settings::{RenderInternal, SceneCapture};
 
 #[derive(Component, Reflect, Clone, PartialEq, Debug)]
@@ -101,9 +106,9 @@ impl Plugin for ProbePlugin {
     }
 }
 
-/// Direzioni delle sei camere (assi del mondo) con il loro "su".
-const CAMERA_AXES: [(Vec3, Vec3); 6] =
-    [(Vec3::X, Vec3::Y), (Vec3::NEG_X, Vec3::Y), (Vec3::Y, Vec3::NEG_Z), (Vec3::NEG_Y, Vec3::Z), (Vec3::Z, Vec3::Y), (Vec3::NEG_Z, Vec3::Y)];
+/// The directions of the six cameras (axes of the world) with the top of their
+/// pictures.
+const CAMERA_AXES: [(Vec3, Vec3); 6] = [(FORWARD, UP), (BACK, UP), (RIGHT, UP), (LEFT, UP), (UP, FORWARD), (DOWN, FORWARD)];
 
 fn start_bakes(
     mut commands: Commands,
@@ -136,7 +141,7 @@ fn start_bakes(
                     Name::new("Probe Bake Camera"),
                     RenderInternal,
                     SceneCapture,
-                    Camera3d::default(),
+                    (Camera3d::default(), Unmirrored),
                     Camera { order: -100, clear_color: ClearColorConfig::Default, ..default() },
                     RenderTarget::Image(ImageRenderTarget::from(handle.clone())),
                     Hdr,
@@ -248,10 +253,11 @@ fn collect_face(event: On<ReadbackComplete>, mut commands: Commands, faces: Quer
     commands.entity(event.entity).remove::<Readback>();
 }
 
-/// La cubemap (facce +X, −X, +Y, −Y, +Z, −Z, RGBA16F) dalle sei immagini
-/// delle camere. Ogni texel prende la direzione della tabella delle facce
-/// (spec Vulkan), la porta nel mondo come la campiona Bevy (Z negata, poi la
-/// rotazione della probe) e legge il pixel della camera di quell'asse.
+/// The cubemap (faces +X, −X, +Y, −Y, +Z, −Z, RGBA16F) from the six pictures of
+/// the cameras. Every texel takes its direction from the table of the faces
+/// (Vulkan's), carries it into the world the way the shaders read a cubemap
+/// ([`cube_direction_back`], then the rotation of the probe) and reads the pixel
+/// of the camera of that axis.
 pub fn assemble_cubemap(size: u32, rotation: Quat, faces: &[&[u8]]) -> Vec<u8> {
     let n = size as usize;
     let row = (n * 8).div_ceil(256) * 256;
@@ -269,7 +275,7 @@ pub fn assemble_cubemap(size: u32, rotation: Quat, faces: &[&[u8]]) -> Vec<u8> {
                     4 => Vec3::new(uc, -vc, 1.0),
                     _ => Vec3::new(-uc, -vc, -1.0),
                 };
-                let world = rotation * Vec3::new(d.x, d.y, -d.z);
+                let world = rotation * cube_direction_back(d);
                 let (camera, x, y) = project(world);
                 let px = (((x + 1.0) * 0.5 * n as f32) as usize).min(n - 1);
                 let py = (((1.0 - y) * 0.5 * n as f32) as usize).min(n - 1);
@@ -282,7 +288,8 @@ pub fn assemble_cubemap(size: u32, rotation: Quat, faces: &[&[u8]]) -> Vec<u8> {
     out
 }
 
-/// La camera che vede `d` (asse dominante) e le coordinate NDC del punto.
+/// The camera that sees `d` (its dominant axis) and the NDC of the point, in
+/// Bevy's picture: the right is `forward × up`.
 fn project(d: Vec3) -> (usize, f32, f32) {
     let a = d.abs();
     let camera = if a.x >= a.y && a.x >= a.z {
@@ -383,25 +390,46 @@ fn apply_probes(
 mod tests {
     use super::*;
 
-    /// Ogni faccia di prova ha il colore della sua camera: la cubemap
-    /// assemblata deve avere in ogni faccia i colori delle camere giuste.
+    /// Every test picture has the colour of its camera: the assembled cubemap
+    /// must show the right cameras on its faces.
     #[test]
-    fn facce_della_cubemap() {
+    fn faces_of_the_cubemap() {
         let n = 32usize;
         let row = (n * 8).div_ceil(256) * 256;
         let faces: Vec<Vec<u8>> = (0..6u8).map(|c| vec![c + 1; row * n]).collect();
         let refs: Vec<&[u8]> = faces.iter().map(|f| f.as_slice()).collect();
         let cube = assemble_cubemap(n as u32, Quat::IDENTITY, &refs);
-        // Centro della faccia +X della cubemap = direzione (1,0,0) nella
-        // cubemap = (1,0,0) nel mondo (Z negata non cambia X): camera +X.
         let center = |face: usize| cube[((face * n + n / 2) * n + n / 2) * 8];
-        assert_eq!(center(0), 1);
-        assert_eq!(center(1), 2);
-        assert_eq!(center(2), 3);
-        assert_eq!(center(3), 4);
-        // ±Z della cubemap sono ∓Z del mondo (le cubemap sono left-handed).
-        assert_eq!(center(4), 6);
-        assert_eq!(center(5), 5);
+        // +X of the cubemap is the right of the world (camera 2), +Y its top
+        // (camera 4), +Z its front (camera 0).
+        assert_eq!([0, 1, 2, 3, 4, 5].map(center), [3, 4, 5, 6, 1, 2]);
+        // With the probe turned right by 90° its front is the right of the world.
+        let turned = assemble_cubemap(n as u32, Quat::from_rotation_z(90f32.to_radians()), &refs);
+        assert_eq!(turned[((4 * n + n / 2) * n + n / 2) * 8], 3);
+    }
+
+    /// The front face reads from left to right and from top to bottom as a
+    /// person who looks forward sees it, whatever the camera that took it.
+    #[test]
+    fn the_faces_are_not_mirrored() {
+        use crate::axes::cube_direction;
+        // What a texel of the assembled cubemap reads: the NDC of Bevy's picture.
+        let read = |cube: Vec3| project(cube_direction_back(cube));
+        // A little to the right (+X of the cubemap) and up, looking forward: the
+        // unmirrored camera has the right of the world on the left of its picture.
+        let (camera, x, y) = read(Vec3::new(0.2, 0.1, 1.0));
+        assert_eq!(camera, 0);
+        assert!(x < 0.0 && y > 0.0);
+        // `project` agrees with a camera of Bevy aimed along the same axes.
+        for (index, (forward, up)) in CAMERA_AXES.into_iter().enumerate() {
+            let view = Transform::IDENTITY.looking_to(forward, up).rotation.inverse();
+            let world = (forward + forward.cross(up) * 0.3 + up * 0.2).normalize();
+            let (camera, x, y) = project(world);
+            let v = view * world;
+            assert_eq!(camera, index);
+            assert!((x - v.x / -v.z).abs() < 1e-4 && (y - v.y / -v.z).abs() < 1e-4);
+            assert!((cube_direction_back(cube_direction(world)) - world).length() < 1e-6);
+        }
     }
 
     #[test]

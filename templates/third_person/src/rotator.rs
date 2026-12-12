@@ -16,7 +16,8 @@
 
 use bevy::prelude::*;
 
-/// Spins the entity around the Y axis.
+/// Spins the entity around the vertical (the Z axis); a positive speed
+/// turns it to the right.
 #[derive(Component, Reflect, Debug, Clone)]
 #[reflect(Component, Default)]
 pub struct Rotator {
@@ -36,7 +37,7 @@ pub fn plugin(app: &mut App) {
 
 fn rotate(time: Res<Time>, mut query: Query<(&mut Transform, &Rotator)>) {
     for (mut transform, rotator) in &mut query {
-        transform.rotate_y(rotator.speed * time.delta_secs());
+        transform.rotate_z(rotator.speed * time.delta_secs());
     }
 }
 

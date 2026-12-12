@@ -100,7 +100,7 @@ fn stomp_guards(
             continue;
         }
         let close = planar(here).distance(planar(transform.translation)) < player.radius + enemy.radius;
-        let above = here.y > transform.translation.y + enemy.radius * 0.9;
+        let above = here.z > transform.translation.z + enemy.radius * 0.9;
         if !(close && above) {
             continue;
         }
@@ -216,7 +216,7 @@ mod tests {
     fn jumping_on_a_guard_stuns_it_and_knocks_it_out_at_zero() {
         let mut app = app();
         // Lontano dal punto in cui nasce il giocatore.
-        let home = Vec3::new(4.0, 0.55, 0.0);
+        let home = Vec3::new(0.0, 4.0, 0.55);
         let guard = app
             .world_mut()
             .spawn((Enemy { home, patrol_speed: 0.0, sight: 0.0, ..default() }, crate::game::guard_script(), Transform::from_translation(home)))
@@ -225,7 +225,7 @@ mod tests {
         assert_eq!(guard_health(&mut app, guard), (3.0, 0.0), "le guardie nascono con la salute piena");
         // Il giocatore sopra la guardia (come a metà di un salto).
         let player = app.world_mut().query_filtered::<Entity, With<Player>>().single(app.world()).unwrap();
-        app.world_mut().get_mut::<Transform>(player).unwrap().translation = Vec3::new(4.0, 1.4, 0.0);
+        app.world_mut().get_mut::<Transform>(player).unwrap().translation = Vec3::new(0.0, 4.0, 1.4);
         app.update();
         let (health, stun) = guard_health(&mut app, guard);
         assert_eq!(health, 2.0);
@@ -242,7 +242,7 @@ mod tests {
     #[test]
     fn the_shrine_shows_a_prompt_and_gives_back_a_life_once() {
         let mut app = app();
-        app.world_mut().spawn((Shrine::default(), Transform::from_xyz(1.0, 0.3, 0.0)));
+        app.world_mut().spawn((Shrine::default(), Transform::from_xyz(0.0, 1.0, 0.3)));
         app.world_mut().resource_mut::<MatchState>().lives_left = 2;
         run(&mut app, 2, Vec2::ZERO);
         assert_eq!(app.world().resource::<Hud>().prompt, "@prompt.shrine");

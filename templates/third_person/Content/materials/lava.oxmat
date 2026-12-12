@@ -174,7 +174,7 @@
         ),
         to: (
             node: 6,
-            pin: "z",
+            pin: "y",
         ),
     ), (
         from: (

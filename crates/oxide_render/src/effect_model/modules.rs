@@ -360,8 +360,8 @@ module!(
     Shape {
         shape: ShapeKind = ShapeKind::Point; "Shape", "", Widget::Choice(ShapeKind::CHOICES), None, None, "Where particles are born";
         radius: f32 = 0.1; "Radius", "m", number((0., 20.), 3.), Some(0.), None, "Size of the sphere, dome, disc or ring particles are born in";
-        size: [f32; 3] = [1.0; 3]; "Box Size", "m", Widget::Vector, Some(0.), None, "Width, height and depth of the box";
-        axis: [f32; 3] = [0.0, 1.0, 0.0]; "Axis", "", Widget::Vector, None, None, "Which way the dome, the disc and the ring face. Up is Y";
+        size: [f32; 3] = [1.0; 3]; "Box Size", "m", Widget::Vector, Some(0.), None, "Length, width and height of the box (X, Y and Z)";
+        axis: [f32; 3] = [0.0, 0.0, 1.0]; "Axis", "", Widget::Vector, None, None, "Which way the dome, the disc and the ring face. Up is Z";
         surface: bool = false; "Surface Only", "", Widget::Toggle, None, None, "Born on the surface (or the edge) instead of inside";
     }
 );
@@ -379,7 +379,7 @@ module!(
     Velocity {
         speed: [f32; 2] = [1.0, 2.0]; "Speed", "m/s", Widget::Range, None, None, "Speed at birth: each particle takes one between the two";
         mode: VelocityMode = VelocityMode::Direction; "Towards", "", Widget::Choice(VelocityMode::CHOICES), None, None, "A fixed direction, or away from the shape (out of a sphere, along the surface of a mesh)";
-        direction: [f32; 3] = [0.0, 1.0, 0.0]; "Direction", "", Widget::Vector, None, None, "Where particles go. Up is Y";
+        direction: [f32; 3] = [0.0, 0.0, 1.0]; "Direction", "", Widget::Vector, None, None, "Where particles go. Up is Z";
         spread: f32 = 20.0; "Spread", "°", number((0., 180.), 1.), Some(0.), Some(180.), "How much particles open up around the direction. 0 is a straight line, 180 is everywhere";
     }
 );
@@ -395,7 +395,7 @@ module!(
 module!(
     /// A constant push, like the weight of things.
     Gravity {
-        acceleration: [f32; 3] = [0.0, -9.81, 0.0]; "Acceleration", "m/s²", Widget::Vector, None, None, "Earth's gravity is -9.8 on Y; smoke rises with a positive Y";
+        acceleration: [f32; 3] = [0.0, 0.0, -9.81]; "Acceleration", "m/s²", Widget::Vector, None, None, "Earth's gravity is -9.8 on Z; smoke rises with a positive Z";
     }
 );
 
@@ -418,7 +418,7 @@ module!(
 module!(
     /// Pulls particles towards a point (or pushes them away).
     Attractor {
-        position: [f32; 3] = [0.0, 1.0, 0.0]; "Position", "m", Widget::Vector, None, None, "The point, in the space of the effect";
+        position: [f32; 3] = [0.0, 0.0, 1.0]; "Position", "m", Widget::Vector, None, None, "The point, in the space of the effect";
         strength: f32 = 5.0; "Strength", "m/s²", number((-50., 50.), 1.), None, None, "How hard it pulls. Negative pushes away";
         radius: f32 = 0.0; "Radius", "m", number((0., 50.), 2.), Some(0.), None, "Particles farther than this are not pulled. 0: everywhere, with the same strength";
         kill_radius: f32 = 0.0; "Absorb Within", "m", number((0., 5.), 2.), Some(0.), None, "Particles that come this close disappear. 0: never";
@@ -429,7 +429,7 @@ module!(
     /// Makes particles turn around an axis.
     Vortex {
         center: [f32; 3] = [0.0; 3]; "Center", "m", Widget::Vector, None, None, "A point of the axis, in the space of the effect";
-        axis: [f32; 3] = [0.0, 1.0, 0.0]; "Axis", "", Widget::Vector, None, None, "The axis particles turn around";
+        axis: [f32; 3] = [0.0, 0.0, 1.0]; "Axis", "", Widget::Vector, None, None, "The axis particles turn around";
         strength: f32 = 3.0; "Strength", "m/s²", number((-50., 50.), 1.), None, None, "How fast particles are pushed around. Negative turns the other way";
         pull: f32 = 0.0; "Pull", "m/s²", number((-20., 20.), 1.), None, None, "Pulls particles towards the axis. Negative pushes them out";
     }
@@ -437,12 +437,12 @@ module!(
 
 module!(
     /// Moves particles with a 3D grid of vectors (`.fga`, from Houdini,
-    /// EmberGen and similar tools).
+    /// EmberGen and similar tools), in the axes of the engine (Z up).
     VectorField {
         field: String = String::new(); "Field", "", Widget::Asset(AssetHint::VectorField), None, None, "A vector field file (.fga) of the Content";
         strength: f32 = 1.0; "Strength", "", number((0., 20.), 2.), None, None, "Multiplies the vectors of the field";
         tightness: f32 = 0.0; "Tightness", "", number((0., 1.), 1.), Some(0.), Some(1.), "0: the field pushes particles. 1: particles move exactly with the field";
-        scale: f32 = 1.0; "Scale", "", number((0.01, 20.), 2.), Some(0.001), None, "Size of the field in the space of the effect";
+        scale: f32 = 1.0; "Scale", "", number((0.01, 20.), 2.), Some(0.001), None, "Size of the field in the space of the effect, in meters: 0.01 for a file in centimeters";
         tile: bool = false; "Repeat", "", Widget::Toggle, None, None, "The field repeats outside its box. Off: it does nothing outside";
     }
 );

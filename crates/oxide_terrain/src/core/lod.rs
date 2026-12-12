@@ -84,7 +84,8 @@ pub fn distance(point: Vec3, min: Vec3, max: Vec3) -> f32 {
     point.distance(point.clamp(min, max))
 }
 
-/// La griglia `64 >> lod`, con coordinate 0–1 e i triangoli visti da sopra.
+/// The grid `64 >> lod`, with coordinates from 0 to 1 and triangles that face
+/// up (counter-clockwise by the numbers, from X to Y).
 pub fn grid(lod: usize) -> (Vec<[f32; 2]>, Vec<u16>) {
     let quads = CHUNK_QUADS >> lod;
     let n = quads + 1;
@@ -94,15 +95,15 @@ pub fn grid(lod: usize) -> (Vec<[f32; 2]>, Vec<u16>) {
         for x in 0..quads {
             let i = (y * n + x) as u16;
             let n = n as u16;
-            indices.extend([i, i + n, i + 1, i + n, i + n + 1, i + 1]);
+            indices.extend([i, i + 1, i + n, i + n, i + 1, i + n + 1]);
         }
     }
     (uvs, indices)
 }
 
-/// Il campione (in quadrati, 0–64) di un vertice del chunk, con i bordi
-/// agganciati ai vicini più grezzi. È la stessa regola dello shader.
-/// `neighbors`: livelli dei vicini a -X, +X, -Z, +Z.
+/// The sample (in squares, 0–64) of a vertex of the chunk, with the edges
+/// snapped to coarser neighbours. The shader has the same rule.
+/// `neighbors`: levels of the neighbours towards -X, +X, -Y, +Y.
 pub fn snap(mut p: UVec2, lod: u8, neighbors: [u8; 4]) -> UVec2 {
     let end = CHUNK_QUADS;
     // Verso l'angolo più vicino: così negli angoli i triangoli non si rovesciano.
@@ -151,6 +152,16 @@ mod tests {
         assert_eq!((lods[0], lods[4]), (0, 6));
     }
 
+    /// Seen from above: X and Y of the grid are X and Y of the world.
+    #[test]
+    fn the_grid_faces_up() {
+        let (uvs, indices) = grid(3);
+        for t in indices.chunks_exact(3) {
+            let [a, b, c] = [0, 1, 2].map(|i| Vec3::new(uvs[t[i] as usize][0], uvs[t[i] as usize][1], 0.0));
+            assert!((b - a).cross(c - a).z > 0.0);
+        }
+    }
+
     #[test]
     fn every_edge_matches_its_neighbor() {
         // Per ogni coppia di livelli i vertici sul bordo comune sono gli stessi:
@@ -178,7 +189,7 @@ mod tests {
                     .collect();
                 for t in indices.chunks_exact(3) {
                     let [a, b, c] = [0, 1, 2].map(|i| points[t[i] as usize]);
-                    assert!((b - a).perp_dot(c - a) <= 0, "lod {lod} vicini {n}: {a} {b} {c}");
+                    assert!((b - a).perp_dot(c - a) >= 0, "lod {lod} vicini {n}: {a} {b} {c}");
                 }
             }
         }

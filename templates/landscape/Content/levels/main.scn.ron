@@ -18,8 +18,8 @@
         "bevy_ecs::name::Name": "Camera",
         "bevy_render::view::Msaa": Off,
         "bevy_transform::components::transform::Transform": (
-          translation: (0.0, 30.7, 0.0),
-          rotation: (0.0, 0.0, 0.0, 1.0),
+          translation: (0.0, 0.0, 30.7),
+          rotation: (0.5, -0.5, -0.5, 0.5),
           scale: (1.0, 1.0, 1.0),
         ),
         "oxide_gameplay::character::FirstPersonCamera": (
@@ -33,7 +33,7 @@
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Player",
         "bevy_transform::components::transform::Transform": (
-          translation: (0.0, 30.0, 0.0),
+          translation: (0.0, 0.0, 30.0),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
@@ -56,7 +56,7 @@
         ),
         "oxide_physics::character::CharacterState": (
           grounded: false,
-          ground_normal: (0.0, 1.0, 0.0),
+          ground_normal: (0.0, 0.0, 1.0),
           velocity: (0.0, 0.0, 0.0),
         ),
         "oxide_physics::components::Collider": Capsule(
@@ -118,7 +118,7 @@
         ),
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 0.0, 0.0),
-          rotation: (-0.37630463, -0.5894823, -0.35883826, 0.6181752),
+          rotation: (0.236257, -0.005613, -0.02308, 0.9714),
           scale: (1.0, 1.0, 1.0),
         ),
       },

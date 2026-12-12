@@ -24,6 +24,7 @@ use std::sync::Arc;
 
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
+use oxide_axes::{UP, facing, ground, over_ground};
 use oxide_physics::{CharacterController, CharacterInput, Collider, HeightfieldCollider, RigidBody, Sensor};
 
 pub use build::{NavCache, NavGeometry, NavShape};
@@ -92,7 +93,7 @@ pub struct NavMesh {
     pub(crate) heights: Vec<f32>,
     /// Indice della colonna di ogni nodo.
     pub(crate) owners: Vec<u32>,
-    /// Vicini nelle 4 direzioni (+x, +z, -x, -z) o [`NO_LINK`].
+    /// Neighbours in the 4 directions (+x, +y, -x, -y) or [`NO_LINK`].
     pub(crate) links: Vec<[u32; 4]>,
     /// Nodi tolti dall'erosione.
     pub(crate) removed: Vec<bool>,
@@ -122,13 +123,13 @@ impl NavMesh {
         }
     }
 
-    pub(crate) fn column_nodes(&self, x: usize, z: usize) -> impl Iterator<Item = u32> + '_ {
+    pub(crate) fn column_nodes(&self, x: usize, y: usize) -> impl Iterator<Item = u32> + '_ {
         let grid = self.grid.expect("griglia presente");
-        let (start, count) = self.columns[z * grid.width + x];
+        let (start, count) = self.columns[y * grid.width + x];
         start..start + count as u32
     }
 
-    /// La colonna di un nodo, come (x, z).
+    /// The column of a node, as (x, y).
     pub(crate) fn node_column(&self, node: u32) -> (usize, usize) {
         let width = self.grid.expect("griglia presente").width;
         let index = self.owners[node as usize] as usize;
@@ -142,9 +143,9 @@ impl NavMesh {
     /// Centro della cella del nodo, all'altezza della superficie.
     pub fn node_position(&self, node: u32) -> Vec3 {
         let grid = self.grid.expect("griglia presente");
-        let (x, z) = self.node_column(node);
-        let at = grid.origin + (Vec2::new(x as f32, z as f32) + 0.5) * grid.cell;
-        Vec3::new(at.x, self.heights[node as usize], at.y)
+        let (x, y) = self.node_column(node);
+        let at = grid.origin + (Vec2::new(x as f32, y as f32) + 0.5) * grid.cell;
+        over_ground(at, self.heights[node as usize])
     }
 
     /// Nodi calpestabili dopo l'erosione.
@@ -161,7 +162,7 @@ impl NavMesh {
         self.nearest_node(p, 0.0).is_some()
     }
 
-    /// Dimensioni della griglia (celle in x e z) e lato della cella.
+    /// Size of the grid (cells along x and y) and side of a cell.
     pub fn grid_size(&self) -> Option<(usize, usize, f32)> {
         self.grid.map(|g| (g.width, g.depth, g.cell))
     }
@@ -209,7 +210,7 @@ pub struct NavAgent {
     pub arrive_distance: f32,
     /// Ogni quanto ricalcolare il percorso se la destinazione si sposta.
     pub repath_secs: f32,
-    /// Ruota l'entità nella direzione del movimento.
+    /// Turns the front of the entity (+X) towards where it goes.
     pub face_movement: bool,
     /// Senza character controller: altezza dell'origine dell'entità sopra la
     /// superficie (per esempio il raggio di una sfera).
@@ -307,18 +308,18 @@ pub fn gather_geometry(colliders: &StaticColliders, heightfields: &Heightfields,
         }
         let (scale, rotation, center) = global.to_scale_rotation_translation();
         let scale = scale.abs();
-        let radial = scale.x.max(scale.z);
+        let radial = scale.x.max(scale.y);
         let shape = match *collider {
             Collider::Cuboid { size } => NavShape::Box { center, rotation, half: size * scale / 2.0 },
             Collider::Sphere { radius } => NavShape::Sphere { center, radius: radius * scale.max_element() },
             Collider::Capsule { radius, height } => {
                 let r = radius * radial;
-                let half = (height * scale.y / 2.0 - r).max(0.0);
-                let axis = rotation * Vec3::Y * half;
+                let half = (height * scale.z / 2.0 - r).max(0.0);
+                let axis = rotation * UP * half;
                 NavShape::Capsule { a: center - axis, b: center + axis, radius: r }
             }
             Collider::Cylinder { radius, height } => {
-                NavShape::Cylinder { center, rotation, half_height: height * scale.y / 2.0, radius: radius * radial }
+                NavShape::Cylinder { center, rotation, half_height: height * scale.z / 2.0, radius: radius * radial }
             }
             Collider::ConvexFromMesh | Collider::TrimeshFromMesh => {
                 let Some(mesh) = mesh.zip(meshes).and_then(|(handle, meshes)| meshes.get(&handle.0)) else {
@@ -487,19 +488,19 @@ fn follow_paths(
         if path.status == NavPathStatus::Following && !path.points.is_empty() {
             let here = transform.translation;
             // Avanza ai punti già raggiunti (sul piano).
-            while path.next < path.points.len() - 1 && (path.points[path.next] - here).xz().length() < 0.15 {
+            while path.next < path.points.len() - 1 && ground(path.points[path.next] - here).length() < 0.15 {
                 path.next += 1;
             }
             let last = path.next == path.points.len() - 1;
             let target = path.points[path.next];
-            let to = (target - here).xz();
+            let to = ground(target - here);
             if last && to.length() <= agent.arrive_distance {
                 path.status = NavPathStatus::Arrived;
             } else {
                 // Rallenta in arrivo per non oltrepassare.
                 let speed = if last { agent.speed.min(to.length() / dt.max(1e-3)) } else { agent.speed };
                 let dir = to.normalize_or_zero();
-                velocity = Vec3::new(dir.x, 0.0, dir.y) * speed;
+                velocity = over_ground(dir, 0.0) * speed;
             }
             if input.is_none() && dt > 0.0 {
                 // Senza character controller: si sposta direttamente, seguendo
@@ -507,12 +508,11 @@ fn follow_paths(
                 let step = velocity * dt;
                 let progress = (step.length() / to.length().max(1e-3)).min(1.0);
                 transform.translation += step;
-                transform.translation.y += (target.y + agent.height_offset - here.y) * progress;
+                transform.translation.z += (target.z + agent.height_offset - here.z) * progress;
             }
         }
         if agent.face_movement && velocity.length_squared() > 1e-4 {
-            let look = Transform::IDENTITY.looking_to(Vec3::new(velocity.x, 0.0, velocity.z), Vec3::Y).rotation;
-            transform.rotation = transform.rotation.slerp(look, (dt * 12.0).min(1.0));
+            transform.rotation = transform.rotation.slerp(facing(velocity), (dt * 12.0).min(1.0));
         }
         if let Some(mut input) = input {
             if input.velocity != velocity {
@@ -534,7 +534,7 @@ fn debug_draw(
     if !settings.debug_draw {
         return;
     }
-    let lift = Vec3::Y * 0.04;
+    let lift = UP * 0.04;
     let color = Color::srgba(0.2, 0.8, 1.0, 0.8);
     for polygon in &mesh.polygons {
         let c = polygon.corners;
@@ -547,5 +547,44 @@ fn debug_draw(
         let mut points = vec![global.translation() + lift * 3.0];
         points.extend(path.points[path.next..].iter().map(|p| *p + lift * 3.0));
         gizmos.linestrip(points, Color::srgb(1.0, 0.85, 0.1));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+    use oxide_axes::front;
+    use std::time::Duration;
+
+    /// The mesh lies on X and Y around a standing cylinder, and an agent
+    /// without a character controller walks on it facing where it goes.
+    #[test]
+    fn an_agent_walks_around_a_standing_cylinder() {
+        bevy::tasks::ComputeTaskPool::get_or_init(Default::default);
+        let mut world = World::new();
+        world.spawn((Collider::Cuboid { size: Vec3::new(20.0, 20.0, 1.0) }, GlobalTransform::from_xyz(0.0, 0.0, -0.5)));
+        world.spawn((Collider::Cylinder { radius: 1.0, height: 3.0 }, GlobalTransform::from_xyz(0.0, 0.0, 1.5)));
+        let geometry = world
+            .run_system_once(|colliders: StaticColliders, terrain: Heightfields| gather_geometry(&colliders, &terrain, None))
+            .unwrap();
+        let mesh = build::build(&geometry, &NavMeshSettings::default());
+        assert!(!mesh.is_on_mesh(Vec3::new(0.0, 1.2, 0.0)) && mesh.is_on_mesh(Vec3::new(0.0, 1.8, 0.0)));
+
+        let goal = Vec3::new(0.0, 5.0, 0.0);
+        let points = mesh.find_path(Vec3::new(0.0, -5.0, 0.0), goal).expect("a path");
+        assert!(points.len() > 2 && points.iter().all(|p| p.z.abs() < 0.01 && p.truncate().length() > 1.2), "{points:?}");
+        let first = points[1] - points[0];
+        let mut time = Time::<()>::default();
+        time.advance_by(Duration::from_millis(100));
+        world.insert_resource(time);
+        let path = NavPath { points, next: 1, status: NavPathStatus::Following, goal, ..default() };
+        let agent = world.spawn((NavAgent { destination: Some(goal), height_offset: 0.5, ..default() }, path, Transform::from_xyz(0.0, -5.0, 0.5))).id();
+        for _ in 0..10 {
+            world.run_system_once(follow_paths).unwrap();
+        }
+        let at = *world.get::<Transform>(agent).unwrap();
+        assert!(front(at.rotation).dot(first.normalize()) > 0.99 && (at.rotation * UP).z > 0.999, "{at:?}");
+        assert!((at.translation.y + 5.0) > 2.0 && (at.translation.z - 0.5).abs() < 0.01, "{at:?}");
     }
 }

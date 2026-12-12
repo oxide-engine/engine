@@ -34,7 +34,7 @@ the comparison holds for 9.0.1.
 - **Import**: drop a `.ply` or `.spz` in `Content`. The import turns it into
   `<file>.oxsplat` (positions in float, rotation, scale and colour in half
   floats, spherical harmonics in bytes, Morton order). Import Settings, per
-  asset: the up axis of the source (Auto: Y down for `.ply`, the axes 3DGS
+  asset: the up axis of the source, converted to Z up (Auto: Y down for `.ply`, the axes 3DGS
   training writes; Y up for `.spz`) and how many bands of spherical
   harmonics to keep (all, 2, 1, colour only).
 - **In the level**: drag the asset into the viewport, *Add to Level* in the
@@ -62,7 +62,7 @@ the comparison holds for 9.0.1.
 | `sh_degree` | spherical harmonic bands used when drawing (0–3, up to what was imported) |
 | `deform.noise`, `noise_frequency`, `noise_speed` | moves the splats along a smooth animated field (metres) |
 | `deform.explode` | pushes the splats away from the centre (metres) |
-| `deform.twist` | turns the splats around the local Y axis, more the higher they are (radians per metre) |
+| `deform.twist` | turns the splats around the local Z axis, more the higher they are (radians per metre) |
 | `deform.dissolve` | 0–1: hides a stable random share of the splats |
 
 Every field is a bind destination: `bind Entity("Flowers").GaussianSplat.size

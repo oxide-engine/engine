@@ -17,7 +17,7 @@ pub fn plugin(app: &mut App) {
 
 fn animate(mut players: Query<(&CharacterState, &CharacterInput, &mut Animator), With<ThirdPersonController>>, mut jumping: Local<bool>) {
     for (state, input, mut animator) in &mut players {
-        let speed = state.velocity.with_y(0.0).length();
+        let speed = state.velocity.with_z(0.0).length();
         animator.set_float("speed", speed);
         animator.set_float("rate", (speed / SPRINT_SPEED).max(1.0));
         animator.set_bool("grounded", state.grounded);

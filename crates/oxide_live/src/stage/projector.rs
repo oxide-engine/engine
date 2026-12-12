@@ -25,6 +25,7 @@ use bevy::render::render_resource::{
 };
 use bevy::shader::ShaderRef;
 use bevy::transform::helper::TransformHelper;
+use oxide_render::axes::cull_mode_for;
 
 use super::fixture::StageMeshes;
 use crate::capture::{CameraCaptures, LevelCameras, find_camera};
@@ -92,7 +93,8 @@ impl Default for Projector {
     }
 }
 
-/// A surface that shows a texture (LED wall, monitor). It faces its +Z.
+/// A surface that shows a texture (LED wall, monitor). It faces its +X, like a
+/// body: width along Y, height along Z.
 #[derive(Component, Reflect, Clone, PartialEq, Debug)]
 #[reflect(Component, Default, Clone, PartialEq)]
 #[require(Transform, Visibility, SourceLive)]
@@ -177,11 +179,11 @@ impl Material for ProjectorMaterial {
         _pipeline: &MaterialPipeline,
         descriptor: &mut RenderPipelineDescriptor,
         _layout: &MeshVertexBufferLayoutRef,
-        _key: MaterialPipelineKey<Self>,
+        key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
         // Back faces only, whatever the depth: every pixel of the frustum's
         // footprint runs once, and the shader finds the surface itself.
-        descriptor.primitive.cull_mode = Some(Face::Front);
+        descriptor.primitive.cull_mode = cull_mode_for(key.mesh_key, Some(Face::Front));
         if let Some(depth) = descriptor.depth_stencil.as_mut() {
             depth.depth_compare = Some(CompareFunction::Always);
             depth.depth_write_enabled = Some(false);
@@ -417,7 +419,7 @@ pub fn spawn_rigs(
         commands.spawn((
             Mesh3d(set.lens.clone()),
             MeshMaterial3d(lens.clone()),
-            Transform::from_xyz(0.12, 0.0, -0.085).with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)).with_scale(Vec3::new(0.6, 1.0, 0.6)),
+            Transform::from_xyz(-0.12, 0.0, -0.085).with_scale(Vec3::new(0.6, 0.6, 1.0)),
             part(entity),
             ChildOf(root),
         ));
@@ -447,14 +449,23 @@ pub fn spawn_rigs(
         let frame_material = body(&mut materials);
         let size = screen.size.max(Vec2::splat(0.05));
         let frame = commands
-            .spawn((Mesh3d(set.box_body.clone()), MeshMaterial3d(frame_material), Transform::from_xyz(0.0, 0.0, -0.035).with_scale(Vec3::new(size.x + 0.06, size.y + 0.06, 0.06)), part(entity), ChildOf(root)))
+            .spawn((Mesh3d(set.box_body.clone()), MeshMaterial3d(frame_material), Transform::from_xyz(-0.035, 0.0, 0.0).with_scale(frame_scale(size)), part(entity), ChildOf(root)))
             .id();
         let material = materials.add(StandardMaterial { base_color: Color::BLACK, unlit: true, ..default() });
         let surface = commands
-            .spawn((Mesh3d(set.quad.clone()), MeshMaterial3d(material.clone()), Transform::from_scale(size.extend(1.0)), NotShadowCaster, part(entity), ChildOf(root)))
+            .spawn((Mesh3d(set.quad.clone()), MeshMaterial3d(material.clone()), Transform::from_scale(surface_scale(size)), NotShadowCaster, part(entity), ChildOf(root)))
             .id();
         commands.entity(entity).insert(ScreenRig { root, surface, frame, material });
     }
+}
+
+/// The scale of the quad of a screen, and of the frame behind it.
+fn surface_scale(size: Vec2) -> Vec3 {
+    Vec3::new(1.0, size.x, size.y)
+}
+
+fn frame_scale(size: Vec2) -> Vec3 {
+    Vec3::new(0.06, size.x + 0.06, size.y + 0.06)
 }
 
 fn linear(color: Color) -> Vec3 {
@@ -488,9 +499,10 @@ pub fn apply_projectors(
         let fov_y = 2.0 * ((fov.to_radians() * 0.5).tan() / aspect).atan();
         let view = global.to_matrix().inverse();
         // Reverse-Z infinite perspective, like Bevy's cameras (only x, y and
-        // w are used by the shader).
+        // w are used by the shader) and mirrored like them, so the picture
+        // lands the right way round.
         let f = 1.0 / (fov_y * 0.5).tan();
-        let projection = Mat4::from_cols(Vec4::new(f / aspect, 0.0, 0.0, 0.0), Vec4::new(0.0, f, 0.0, 0.0), Vec4::new(0.0, 0.0, 0.0, -1.0), Vec4::new(0.0, 0.0, 0.05, 0.0));
+        let projection = Mat4::from_cols(Vec4::new(-f / aspect, 0.0, 0.0, 0.0), Vec4::new(0.0, f, 0.0, 0.0), Vec4::new(0.0, 0.0, 0.0, -1.0), Vec4::new(0.0, 0.0, 0.05, 0.0));
         let clip_from_world = projection * view;
         let on = enabled && live.image.is_some() && brightness > 0.0;
         if let Some(mut material) = materials.get_mut(&rig.material) {
@@ -524,13 +536,13 @@ pub fn apply_screens(
         let tint = overrides.and_then(|o| o.rgb("color")).map(Vec3::from_array).unwrap_or_else(|| linear(screen.tint));
         let size = screen.size.max(Vec2::splat(0.05));
         if let Ok(mut surface) = transforms.get_mut(rig.surface) {
-            let scale = size.extend(1.0);
+            let scale = surface_scale(size);
             if surface.scale != scale {
                 surface.scale = scale;
             }
         }
         if let Ok(mut frame) = transforms.get_mut(rig.frame) {
-            let scale = Vec3::new(size.x + 0.06, size.y + 0.06, 0.06);
+            let scale = frame_scale(size);
             if frame.scale != scale {
                 frame.scale = scale;
             }

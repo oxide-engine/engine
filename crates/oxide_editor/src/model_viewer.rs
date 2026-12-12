@@ -122,8 +122,9 @@ impl ModelViewer {
     /// Sposta il punto guardato seguendo il mouse.
     pub fn pan_by(&mut self, dx: f32, dy: f32) {
         let (yaw, pitch) = (self.yaw.to_radians(), self.pitch.to_radians());
-        let right = [yaw.cos(), 0., -yaw.sin()];
-        let up = [-yaw.sin() * pitch.sin(), pitch.cos(), -yaw.cos() * pitch.sin()];
+        // The camera sits at (cos yaw, -sin yaw) around the point (`studio::orbit`).
+        let right = [-yaw.sin(), -yaw.cos(), 0.];
+        let up = [-yaw.cos() * pitch.sin(), yaw.sin() * pitch.sin(), pitch.cos()];
         // Raggi per pixel alla distanza della camera (vedi `studio::fit_distance` nel gioco).
         let half = (FOV * 0.5).to_radians();
         let scale = 2. * half.tan() * (1.04 / half.sin()) * self.zoom / (self.size[1].max(200) as f32);
@@ -442,10 +443,10 @@ mod tests {
         assert_eq!(viewer.pitch, 89.);
         viewer.zoom_by(3.);
         assert!(viewer.zoom < 1.);
-        // Dall'orizzonte, trascinare in giù alza il punto guardato.
+        // From the horizon, dragging down raises the point looked at.
         (viewer.yaw, viewer.pitch) = (0., 0.);
         viewer.pan_by(0., 10.);
-        assert!(viewer.pan[1] > 0. && viewer.pan[0] == 0.);
+        assert!(viewer.pan[2] > 0. && viewer.pan[1] == 0.);
         viewer.reset_view();
         assert_eq!((viewer.yaw, viewer.pitch, viewer.zoom, viewer.pan), (YAW, PITCH, 1., [0.; 3]));
     }

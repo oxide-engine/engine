@@ -127,7 +127,7 @@ pub fn lava() -> MaterialGraph {
     let time = b.node("time", -1300.0, 120.0);
     b.link(speed, "out", time, "scale");
     let drift = b.node("combine", -1300.0, 260.0);
-    b.link(time, "out", drift, "x").link(time, "out", drift, "z");
+    b.link(time, "out", drift, "x").link(time, "out", drift, "y");
     let moving = b.node("add", -1020.0, -20.0);
     b.link(position, "out", moving, "a").link(drift, "xyz", moving, "b");
     let noise = b.node("noise_fbm", -760.0, 0.0);
@@ -181,7 +181,7 @@ pub fn water() -> MaterialGraph {
     b.link(wave_speed, "out", time, "scale");
 
     let drift_a = b.node("combine", -1060.0, 220.0);
-    b.link(time, "out", drift_a, "x").link(time, "out", drift_a, "z");
+    b.link(time, "out", drift_a, "x").link(time, "out", drift_a, "y");
     let moving_a = b.node("add", -800.0, 80.0);
     b.link(position, "out", moving_a, "a").link(drift_a, "xyz", moving_a, "b");
     let noise_a = b.node("noise_gradient", -540.0, 80.0);
@@ -190,7 +190,7 @@ pub fn water() -> MaterialGraph {
     let reverse = b.node("negate", -1060.0, 460.0);
     b.link(time, "out", reverse, "value");
     let drift_b = b.node("combine", -800.0, 420.0);
-    b.link(reverse, "out", drift_b, "x").link(time, "out", drift_b, "z");
+    b.link(reverse, "out", drift_b, "x").link(time, "out", drift_b, "y");
     let moving_b = b.node("add", -540.0, 320.0);
     b.link(position, "out", moving_b, "a").link(drift_b, "xyz", moving_b, "b");
     let noise_b = b.node("noise_gradient", -280.0, 320.0);
@@ -283,7 +283,7 @@ pub fn foliage() -> MaterialGraph {
     let anchor = b.node("one_minus", -720.0, 600.0);
     b.link(split, "y", anchor, "value");
     let direction = b.node("vector3_parameter", -720.0, 760.0);
-    b.prop(direction, "name", text("Wind Direction")).prop(direction, "group", text("Wind")).prop(direction, "default", Value::Vec3([1.0, 0.0, 0.3]));
+    b.prop(direction, "name", text("Wind Direction")).prop(direction, "group", text("Wind")).prop(direction, "default", Value::Vec3([-0.3, 1.0, 0.0]));
     let wind_strength = b.scalar("Wind Strength", "Wind", 0.09, 1.0, -720.0, 920.0);
     let wind_speed = b.scalar("Wind Speed", "Wind", 1.8, 8.0, -720.0, 1080.0);
     let wind = b.node("simple_wind", -360.0, 700.0);

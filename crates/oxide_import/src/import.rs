@@ -141,9 +141,9 @@ pub fn import(
     for record in db.assets.values().filter(|r| r.kind == AssetKind::Gltf) {
         let bytes = std::fs::read(content.join(&record.path))?;
         if bytes.starts_with(b"glTF") {
-            // GLB: buffer e immagini stanno dentro il file, che si copia così
-            // com'è (personaggi animati, modelli scaricati). Le texture
-            // incorporate restano PNG/JPEG: niente BCn né mip finché non serve.
+            // GLB: buffers and images are inside the file (animated characters,
+            // downloaded models). The embedded textures stay PNG/JPEG: no BCn
+            // and no mips until they are needed.
             if record.gltf.as_ref().is_some_and(|g| g.virtual_geometry == Some(true)) {
                 report.warnings.push(format!("{}: virtual geometry is not available for GLB files yet (use .gltf + .bin)", record.path));
             }
@@ -255,24 +255,15 @@ pub fn import(
         {
             report.lights_merged.push((record.path.clone(), merge));
         }
-        let json = serde_json::to_vec(&doc)?;
-        let blob = format!("{}.gltf", cache_key(&[blake3::hash(&json).to_hex().as_str()]));
-        let out = imported.join(&blob);
-        if !out.is_file() {
-            write_atomic(&out, &json)?;
-        }
-        manifest.entries.insert(
-            record.path.clone(),
-            ManifestEntry { source: record.guid, blob, size: json.len() as u64 },
-        );
-        report.gltf_processed += 1;
-
-        for dep in record.dependencies.iter().filter_map(|guid| db.get(*guid)) {
-            if dep.kind == AssetKind::Buffer {
-                let entry = copy_blob(&content, &imported, dep, options.force, &mut report)?;
-                manifest.entries.insert(dep.path.clone(), entry);
+        let bin_path = buffer_path(&record.path);
+        let (doc, bin_blob) = match convert_gltf(&content, &imported, db, record, doc, &bin_path, options.force, &mut manifest, &mut report) {
+            Ok(converted) => converted,
+            Err(error) => {
+                report.warnings.push(format!("{}: {error:#}", record.path));
+                continue;
             }
-        }
+        };
+        report.gltf_processed += 1;
 
         if settings.virtual_geometry == Some(true) {
             let facet = crate::facet::ConvertOptions {
@@ -284,15 +275,22 @@ pub fn import(
                 blend_as_mask: settings.alpha_blend_as_mask == Some(true),
                 ignore_vertex_colors: settings.ignore_vertex_colors == Some(true),
             };
-            import_facet(project, db, record, &doc, facet, options, &mut manifest, &mut report)
+            import_facet(project, db, record, &doc, &bin_blob, facet, options, &mut manifest, &mut report)
                 .with_context(|| format!("Facet: {}", record.path))?;
         }
     }
 
-    for record in glbs {
-        let entry = copy_blob(&content, &imported, record, options.force, &mut report)?;
-        manifest.entries.insert(record.path.clone(), entry);
-        report.gltf_processed += 1;
+    // GLB: the same conversion, in one file.
+    let converted: Vec<(&AssetRecord, anyhow::Result<ManifestEntry>)> =
+        glbs.par_iter().map(|record| (*record, convert_glb(&content, &imported, record, options.force))).collect();
+    for (record, result) in converted {
+        match result {
+            Ok(entry) => {
+                manifest.entries.insert(record.path.clone(), entry);
+                report.gltf_processed += 1;
+            }
+            Err(error) => report.warnings.push(format!("{}: {error:#}", record.path)),
+        }
     }
 
     // 4. HDR: copiati. E così shader, effetti di particelle, suoni, mixer audio,
@@ -425,6 +423,7 @@ fn import_facet(
     db: &AssetDatabase,
     record: &AssetRecord,
     doc: &Value,
+    bin_blob: &Path,
     facet: crate::facet::ConvertOptions,
     options: &ImportOptions,
     manifest: &mut Manifest,
@@ -449,13 +448,10 @@ fn import_facet(
     let (meta_out, pages_out) = (imported.join(&meta_blob), imported.join(&pages_blob));
     if options.force || !meta_out.is_file() || !pages_out.is_file() {
         let start = Instant::now();
-        let content = project.content_dir();
+        // The converted glTF has one buffer, the one written next to it.
         let (file, stats) = crate::facet::convert(
             doc,
-            &|uri| {
-                let path = gltf::resolve_uri(&record.path, uri);
-                std::fs::read(content.join(&path)).with_context(|| format!("buffer {path}"))
-            },
+            &|_| std::fs::read(bin_blob).with_context(|| format!("buffer {}", bin_blob.display())),
             facet,
         )?;
         for skipped in &stats.skipped {
@@ -477,6 +473,78 @@ fn import_facet(
             .insert(format!("{}.{suffix}", record.path), ManifestEntry { source: record.guid, blob, size });
     }
     Ok(())
+}
+
+/// Where the game finds the buffer of a converted glTF.
+fn buffer_path(gltf: &str) -> String {
+    format!("{gltf}.buffer.bin")
+}
+
+/// The name of the buffer as the glTF, in the same folder, writes it.
+fn buffer_uri(path: &str) -> String {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.bytes().map(|byte| if byte.is_ascii_alphanumeric() || b"-_.".contains(&byte) { (byte as char).to_string() } else { format!("%{byte:02X}") }).collect()
+}
+
+/// Writes a rewritten glTF in the engine's axes ([`crate::axes`]): the document
+/// and one buffer. Returns the document and the file of the buffer.
+fn convert_gltf(
+    content: &Path,
+    imported: &Path,
+    db: &AssetDatabase,
+    record: &AssetRecord,
+    mut doc: Value,
+    bin_path: &str,
+    force: bool,
+    manifest: &mut Manifest,
+    report: &mut ImportReport,
+) -> anyhow::Result<(Value, std::path::PathBuf)> {
+    let source = serde_json::to_vec(&doc)?;
+    let mut parts = vec!["gltf".to_owned(), crate::axes::GLTF_PIPELINE_VERSION.to_string(), record.path.clone(), blake3::hash(&source).to_hex().to_string()];
+    let buffers = record.dependencies.iter().filter_map(|guid| db.get(*guid)).filter(|dep| dep.kind == AssetKind::Buffer);
+    parts.extend(buffers.map(|buffer| buffer.hash.clone()));
+    let key = cache_key(&parts.iter().map(String::as_str).collect::<Vec<_>>());
+    let (blob, bin_blob) = (format!("{key}.gltf"), format!("{key}.bin"));
+    let (out, bin_out) = (imported.join(&blob), imported.join(&bin_blob));
+    if force || !out.is_file() || !bin_out.is_file() {
+        let bin = crate::axes::convert(&mut doc, None, &|uri| {
+            let path = gltf::resolve_uri(&record.path, uri);
+            let bytes = std::fs::read(content.join(&path)).with_context(|| format!("buffer {path}"))?;
+            Ok(bytes)
+        })?;
+        if !bin.is_empty() {
+            doc["buffers"][0]["uri"] = Value::String(buffer_uri(bin_path));
+        }
+        report.source_bytes += bin.len() as u64;
+        // The buffer first: who finds the document finds the buffer too.
+        write_atomic(&bin_out, &bin)?;
+        write_atomic(&out, &serde_json::to_vec(&doc)?)?;
+    } else {
+        doc = serde_json::from_slice(&std::fs::read(&out)?)?;
+    }
+    for (path, blob) in [(record.path.clone(), blob), (bin_path.to_owned(), bin_blob)] {
+        let size = std::fs::metadata(imported.join(&blob))?.len();
+        if size == 0 {
+            continue;
+        }
+        manifest.entries.insert(path, ManifestEntry { source: record.guid, blob, size });
+    }
+    Ok((doc, bin_out))
+}
+
+/// Writes a GLB in the engine's axes.
+fn convert_glb(content: &Path, imported: &Path, record: &AssetRecord, force: bool) -> anyhow::Result<ManifestEntry> {
+    let key = cache_key(&["glb", &crate::axes::GLTF_PIPELINE_VERSION.to_string(), &record.hash]);
+    let blob = format!("{key}.glb");
+    let out = imported.join(&blob);
+    if force || !out.is_file() {
+        let bytes = std::fs::read(content.join(&record.path))?;
+        let mut doc = gltf::parse_document(&bytes)?;
+        let bin = crate::axes::convert(&mut doc, crate::axes::glb_bin(&bytes), &|uri| bail!("a GLB with the external buffer {uri}"))?;
+        write_atomic(&out, &crate::axes::write_glb(&doc, &bin)?)?;
+    }
+    let size = std::fs::metadata(&out)?.len();
+    Ok(ManifestEntry { source: record.guid, blob, size })
 }
 
 pub(crate) fn cache_key(parts: &[&str]) -> String {

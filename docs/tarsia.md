@@ -203,7 +203,7 @@ system WorldHazards {
     on tick(dt: Duration) {
         // Mutates only the current entity -> compiled to par_iter_mut on all cores
         for e in entities with mut Transform, Spinner {
-            e.Transform.rotate_y(e.Spinner.speed * dt.seconds())
+            e.Transform.rotate_z(e.Spinner.speed * dt.seconds())
         }
 
         // 'within' clause -> automatically lowered to a query on the spatial BVH

@@ -1,6 +1,6 @@
-//! Particelle: fuoco, fumo e scintille del template, accanto a una sfera di
-//! Facet (le soft particles e la profondità devono rispettarla), su una
-//! camera deferred.
+//! Particles: fire (in the middle), smoke above it and sparks (on the left) of
+//! the template, next to a Facet sphere on the right (soft particles and depth
+//! must respect it), on a deferred camera.
 //!
 //! ```powershell
 //! cargo run -p oxide_render --release --example vfx_demo -- --screenshot vfx.png
@@ -22,6 +22,7 @@ use std::sync::Arc;
 use bevy::core_pipeline::prepass::{DeferredPrepass, DepthPrepass};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+use oxide_render::axes::*;
 use oxide_render::facet::core::{dag, encode, hierarchy, testmesh};
 use oxide_render::facet::{FacetAsset, FacetMesh3d};
 use oxide_render::material_graph::core::Value;
@@ -34,6 +35,7 @@ fn main() {
                 primary_window: Some(Window { resolution: (1280, 720).into(), ..default() }),
                 ..default()
             }),
+            AxesPlugin,
             oxide_render::facet::FacetPlugin,
             oxide_render::vfx::VfxPlugin,
         ))
@@ -59,7 +61,7 @@ const STRESS: &str = r#"(
         Lifetime(seconds: (2.0, 2.0)),
         Shape(shape: Sphere, radius: 0.5),
         Velocity(speed: (1.0, 3.0), mode: Outward),
-        Gravity(acceleration: (0.0, -2.0, 0.0)),
+        Gravity(acceleration: (0.0, 0.0, -2.0)),
         Drag(amount: 0.5),
         Turbulence(strength: 2.0),
         ColorOverLife(intensity: 2.0),
@@ -74,8 +76,8 @@ const ORDER: &str = r#"(
     modules: [
         SpawnRate(rate: 60.0),
         Lifetime(seconds: (4.0, 4.0)),
-        Shape(shape: Box, size: (2.5, 1.2, 0.2)),
-        Velocity(speed: (1.5, 1.5), direction: (0.0, 0.0, 1.0), spread: 0.0),
+        Shape(shape: Box, size: (0.2, 2.5, 1.2)),
+        Velocity(speed: (1.5, 1.5), direction: (-1.0, 0.0, 0.0), spread: 0.0),
         ColorOverLife(
             start: LinearRgba(red: 1.0, green: 0.1, blue: 0.05, alpha: 0.95),
             middle: LinearRgba(red: 0.9, green: 0.85, blue: 0.1, alpha: 0.95),
@@ -128,24 +130,24 @@ fn setup(
     commands.spawn((
         FacetMesh3d { asset: facet, mesh: 0 },
         MeshMaterial3d(materials.add(StandardMaterial { base_color: Color::srgb(0.5, 0.5, 0.55), ..default() })),
-        Transform::from_xyz(1.2, 0.9, -0.6),
+        Transform::from_xyz(0.6, 1.2, 0.9),
     ));
     commands.spawn((
-        Mesh3d(meshes.add(Plane3d::default().mesh().size(30.0, 30.0))),
+        Mesh3d(meshes.add(Plane3d::default().mesh().size(30.0, 30.0).z_up())),
         MeshMaterial3d(materials.add(Color::srgb(0.25, 0.24, 0.22))),
     ));
     commands.spawn((
         DirectionalLight { illuminance: 1500.0, shadow_maps_enabled: true, ..default() },
-        Transform::from_xyz(-3.0, 6.0, 2.0).looking_at(Vec3::ZERO, Vec3::Y),
+        Transform::from_xyz(-2.0, -3.0, 6.0).looking_at(Vec3::ZERO, UP),
     ));
     if flag("--order") {
-        commands.spawn((effect(ORDER), Transform::from_xyz(0.0, 1.2, -4.0)));
+        commands.spawn((effect(ORDER), Transform::from_xyz(4.0, 0.0, 1.2)));
     } else if flag("--stress") {
-        commands.spawn((stress(), Transform::from_xyz(0.0, 1.0, 0.0)));
+        commands.spawn((stress(), Transform::from_xyz(0.0, 0.0, 1.0)));
     } else {
-        commands.spawn((effect(include_str!("../../../templates/third_person/Content/effects/fire.oxfx")), Transform::from_xyz(0.0, 0.05, 0.0)));
-        commands.spawn((effect(include_str!("../../../templates/third_person/Content/effects/smoke.oxfx")), Transform::from_xyz(0.0, 1.0, 0.0)));
-        commands.spawn((effect(include_str!("../../../templates/third_person/Content/effects/sparks.oxfx")), Transform::from_xyz(-1.8, 0.1, 0.3)));
+        commands.spawn((effect(include_str!("../../../templates/third_person/Content/effects/fire.oxfx")), Transform::from_xyz(0.0, 0.0, 0.05)));
+        commands.spawn((effect(include_str!("../../../templates/third_person/Content/effects/smoke.oxfx")), Transform::from_xyz(0.0, 0.0, 1.0)));
+        commands.spawn((effect(include_str!("../../../templates/third_person/Content/effects/sparks.oxfx")), Transform::from_xyz(-0.3, -1.8, 0.1)));
     }
     commands.spawn((
         Camera3d::default(),
@@ -153,7 +155,7 @@ fn setup(
         DepthPrepass,
         DeferredPrepass,
         bevy::camera::Hdr,
-        Transform::from_xyz(0.0, 1.6, 5.0).looking_at(Vec3::new(0.0, 1.0, 0.0), Vec3::Y),
+        Transform::from_xyz(-5.0, 0.0, 1.6).looking_at(Vec3::new(0.0, 0.0, 1.0), UP),
     ));
 }
 

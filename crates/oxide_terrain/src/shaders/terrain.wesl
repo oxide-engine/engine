@@ -60,7 +60,7 @@ struct TerrainUniform {
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> terrain: TerrainUniform;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var heights: texture_2d<u32>;
-// Pendenza lungo X e Z, in metri su metri.
+// Slope along X and Y, in metres over metres.
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var slopes: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(103) var data_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(104) var weights_a: texture_2d<f32>;
@@ -123,8 +123,8 @@ fn snap(value: u32, lod: u32, neighbor: u32) -> u32 {
     return select(value, ((value + up) >> neighbor) << neighbor, neighbor > lod);
 }
 
-// `tag`: chunk x e y (6 bit ciascuno), livello del chunk e dei vicini a -X,
-// +X, -Z, +Z (3 bit ciascuno).
+// `tag`: chunk x and y (6 bits each), level of the chunk and of the neighbours
+// towards -X, +X, -Y, +Y (3 bits each).
 fn grid_sample(uv: vec2<f32>, tag: u32) -> vec2<u32> {
     let chunk = vec2<u32>(tag & 63u, (tag >> 6u) & 63u);
     let lod = (tag >> 12u) & 7u;
@@ -156,7 +156,7 @@ fn vertex(in: TerrainVertex) -> VertexOutput {
     let cell = grid_sample(in.uv, mesh_functions::get_tag(in.instance_index));
     let height = terrain.min_height + f32(textureLoad(heights, cell, 0).r) * terrain.height_step;
     let plane = terrain.origin + vec2<f32>(cell) * terrain.spacing;
-    let local = vec4<f32>(plane.x, height, plane.y, 1.0);
+    let local = vec4<f32>(plane, height, 1.0);
 
     let world_from_local = mesh_functions::get_world_from_local(in.instance_index);
     out.world_position = mesh_functions::mesh_position_local_to_world(world_from_local, local);
@@ -168,7 +168,7 @@ fn vertex(in: TerrainVertex) -> VertexOutput {
 @if(VERTEX_UVS_A)
     out.uv = (vec2<f32>(cell) + 0.5) / vec2<f32>(terrain.size);
 @if(!PREPASS_PIPELINE || NORMAL_PREPASS_OR_DEFERRED_PREPASS)
-    out.world_normal = mesh_functions::mesh_normal_local_to_world(vec3<f32>(0.0, 1.0, 0.0), in.instance_index);
+    out.world_normal = mesh_functions::mesh_normal_local_to_world(vec3<f32>(0.0, 0.0, 1.0), in.instance_index);
 @if(PREPASS_PIPELINE && MOTION_VECTOR_PREPASS)
     out.previous_world_position = mesh_functions::mesh_position_local_to_world(
         mesh_functions::get_previous_world_from_local(in.instance_index),
@@ -248,22 +248,23 @@ fn graph_surface(layer: u32, axis: u32, p: Projection, position: vec3<f32>, norm
 }
 //graph>
 
-// Un layer visto da una proiezione, con la normale già nello spazio del mondo.
-// `axis`: 0 da destra, 1 dall'alto, 2 di fronte.
+// A layer seen by a projection, with the normal already in world space.
+// `axis`: the one it looks along, 0 X, 1 Y, 2 Z (from above). On the walls the
+// picture stands upright, on the ground its top is towards +X and its right
+// towards +Y: the same projections as the Triplanar node of the materials.
 fn project(layer: u32, axis: u32, position: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, normal: vec3<f32>, pixel: vec4<f32>) -> Surface {
     let data = terrain.layers[layer];
     let flags = u32(data.params.w);
     let scale = data.params.x;
     var p: Projection;
-    if axis == 1u {
-        p = Projection(position.xz * scale, dx.xz * scale, dy.xz * scale);
+    // V goes down the picture.
+    let up = vec2<f32>(scale, -scale);
+    if axis == 2u {
+        p = Projection(position.yx * up, dx.yx * up, dy.yx * up);
     } else if axis == 0u {
-        // Sulle pareti l'alto della texture sta in alto.
-        let up = vec2<f32>(scale, -scale);
-        p = Projection(position.zy * up, dx.zy * up, dy.zy * up);
+        p = Projection(position.yz * up, dx.yz * up, dy.yz * up);
     } else {
-        let up = vec2<f32>(scale, -scale);
-        p = Projection(position.xy * up, dx.xy * up, dy.xy * up);
+        p = Projection(position.xz * up, dx.xz * up, dy.xz * up);
     }
     if (flags & LAYER_GRAPH) != 0u {
         return graph_surface(layer, axis, p, position, normal, pixel);
@@ -287,15 +288,16 @@ fn project(layer: u32, axis: u32, position: vec3<f32>, dx: vec3<f32>, dy: vec3<f
     }
     out.normal = normal;
     if data.textures.y != NO_TEXTURE {
-        // Whiteout: i dettagli si sommano alla pendenza del terreno. Il verde
-        // della normal map punta verso l'alto dell'immagine, cioè contro la V.
+        // Whiteout: the details add up to the slope of the terrain. The red of
+        // the normal map goes with U, the green to the top of the picture,
+        // against V.
         let t = unpack_normal(sample_layer(data.textures.y, p), data.params.y);
-        if axis == 1u {
-            out.normal = normalize(vec3<f32>(normal.x + t.x * normal.y, normal.y * t.z, normal.z - t.y * normal.y));
+        if axis == 2u {
+            out.normal = normalize(vec3<f32>(normal.x + t.y * normal.z, normal.y + t.x * normal.z, normal.z * t.z));
         } else if axis == 0u {
-            out.normal = normalize(vec3<f32>(normal.x * t.z, normal.y + t.y * abs(normal.x), normal.z + t.x * abs(normal.x)));
+            out.normal = normalize(vec3<f32>(normal.x * t.z, normal.y + t.x * abs(normal.x), normal.z + t.y * abs(normal.x)));
         } else {
-            out.normal = normalize(vec3<f32>(normal.x + t.x * abs(normal.z), normal.y + t.y * abs(normal.z), normal.z * t.z));
+            out.normal = normalize(vec3<f32>(normal.x + t.x * abs(normal.y), normal.y * t.z, normal.z + t.y * abs(normal.y)));
         }
     }
     return out;
@@ -313,7 +315,7 @@ fn add(sum: ptr<function, Surface>, s: Surface, weight: f32) {
 // La normale del terreno dalla heightmap piena: non cambia con il livello di dettaglio.
 fn terrain_normal(uv: vec2<f32>, instance_index: u32) -> vec3<f32> {
     let slope = textureSample(slopes, data_sampler, uv).rg;
-    return normalize(mesh_functions::mesh_normal_local_to_world(vec3<f32>(-slope.x, 1.0, -slope.y), instance_index));
+    return normalize(mesh_functions::mesh_normal_local_to_world(vec3<f32>(-slope, 1.0), instance_index));
 }
 
 fn terrain_surface(uv: vec2<f32>, position: vec3<f32>, normal: vec3<f32>, pixel: vec4<f32>) -> Surface {
@@ -340,7 +342,7 @@ fn terrain_surface(uv: vec2<f32>, position: vec3<f32>, normal: vec3<f32>, pixel:
         }
         total += weight;
         if (u32(terrain.layers[layer].params.w) & LAYER_TRIPLANAR) == 0u {
-            add(&sum, project(layer, 1u, position, dx, dy, normal, pixel), weight);
+            add(&sum, project(layer, 2u, position, dx, dy, normal, pixel), weight);
             continue;
         }
         for (var axis = 0u; axis < 3u; axis++) {

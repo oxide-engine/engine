@@ -1,12 +1,15 @@
-//! Forme e colori descritti da dati, quindi serializzabili e modificabili
-//! dall'inspector.
+//! Shapes and colors described by data, so a level can save them and Details
+//! can edit them.
 //!
-//! Finché non esiste una pipeline di asset (Fase 2) una mesh creata a
-//! runtime ha un handle senza percorso, che una scena non può salvare. Questi
-//! componenti descrivono la forma e il colore; un sistema ne ricava `Mesh3d` e
-//! `MeshMaterial3d` ogni volta che cambiano.
+//! A mesh made at runtime has a handle without a path, which a level cannot
+//! save. These components describe the shape and the color; a system turns them
+//! into `Mesh3d` and `MeshMaterial3d` every time they change.
+//!
+//! Sizes are along the axes of the engine: cylinders and capsules stand along Z,
+//! planes lie on the ground (X by Y) and look up.
 
 use bevy::prelude::*;
+use oxide_axes::y_up;
 
 #[derive(Component, Reflect, Clone, Copy, Debug, PartialEq)]
 #[reflect(Component, Default)]
@@ -39,6 +42,13 @@ pub(crate) fn plugin(app: &mut App) {
     app.add_systems(PostUpdate, (build_meshes, build_materials));
 }
 
+/// Bevy builds its shapes with Y up. Without the renderer nobody looks at them.
+fn from_y_up(mesh: Mesh) -> Mesh {
+    #[cfg(feature = "render")]
+    let mesh = oxide_render::axes::MeshFromYUp::from_y_up(mesh);
+    mesh
+}
+
 fn build_meshes(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -46,11 +56,11 @@ fn build_meshes(
 ) {
     for (entity, shape) in &shapes {
         let mesh = match *shape {
-            Shape::Cuboid { size } => meshes.add(Cuboid::from_size(size)),
-            Shape::Plane { size } => meshes.add(Plane3d::default().mesh().size(size.x, size.y)),
-            Shape::Sphere { radius } => meshes.add(Sphere::new(radius).mesh().uv(32, 18)),
-            Shape::Cylinder { radius, height } => meshes.add(Cylinder::new(radius, height)),
-            Shape::Capsule { radius, length } => meshes.add(Capsule3d::new(radius, length)),
+            Shape::Cuboid { size } => meshes.add(from_y_up(Cuboid::from_size(y_up::size_back(size)).into())),
+            Shape::Plane { size } => meshes.add(from_y_up(Plane3d::default().mesh().size(size.y, size.x).into())),
+            Shape::Sphere { radius } => meshes.add(from_y_up(Sphere::new(radius).mesh().uv(32, 18))),
+            Shape::Cylinder { radius, height } => meshes.add(from_y_up(Cylinder::new(radius, height).into())),
+            Shape::Capsule { radius, length } => meshes.add(from_y_up(Capsule3d::new(radius, length).into())),
         };
         commands.entity(entity).insert(Mesh3d(mesh));
     }

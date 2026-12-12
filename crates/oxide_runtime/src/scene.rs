@@ -90,13 +90,13 @@ pub fn new_scene(world: &mut World) -> usize {
     let light = crate::editing::create(world, EntityKind::DirectionalLight, None);
     world.entity_mut(light).insert((
         DirectionalLight { shadow_maps_enabled: true, ..default() },
-        Transform::from_xyz(3.0, 6.0, 4.0).looking_at(Vec3::ZERO, Vec3::Y),
+        Transform::from_xyz(-4.0, 3.0, 6.0).looking_at(Vec3::ZERO, oxide_axes::UP),
     ));
     let camera = crate::editing::create(world, EntityKind::Camera, None);
-    world.entity_mut(camera).insert(Transform::from_xyz(0.0, 2.0, 8.0).looking_at(Vec3::ZERO, Vec3::Y));
-    // Si lavora attorno all'origine, anche se prima si guardava lontano.
+    world.entity_mut(camera).insert(Transform::from_xyz(-8.0, 0.0, 2.0).looking_at(Vec3::ZERO, oxide_axes::UP));
+    // Work happens around the origin, even if the view was far away.
     for (mut transform, mut camera) in world.query::<(&mut Transform, &mut EditorCamera)>().iter_mut(world) {
-        camera.look_from(&mut transform, Transform::from_xyz(-5.0, 4.0, 9.0).looking_at(Vec3::ZERO, Vec3::Y));
+        camera.look_from(&mut transform, Transform::from_xyz(-9.0, -5.0, 4.0).looking_at(Vec3::ZERO, oxide_axes::UP));
     }
     2
 }

@@ -6,6 +6,7 @@
 //! richieste per qualche secondo lo studio si smonta.
 
 use super::{EffectClock, EffectCounter, EffectDef, EffectPictures, ParticleEffect, RestartEffect};
+use crate::axes::{MeshFromYUpShape, UP, look, y_up};
 use crate::material_graph::preview::PreviewCamera;
 use crate::settings::RenderInternal;
 use bevy::asset::RenderAssetUsages;
@@ -63,9 +64,13 @@ pub struct PreviewView {
 }
 
 impl PreviewView {
+    /// Where the camera is: at yaw 0 in front of the effect (+X), as in the
+    /// preview of the materials.
     fn eye(&self) -> Transform {
-        let rotation = Quat::from_euler(EulerRot::YXZ, self.yaw.to_radians(), -self.pitch.clamp(-89.0, 89.0).to_radians(), 0.0);
-        Transform::from_translation(self.target + rotation * Vec3::Z * self.distance.clamp(0.05, 500.0)).looking_at(self.target, Vec3::Y)
+        let yaw = self.yaw.to_radians();
+        let pitch = self.pitch.clamp(-89.0, 89.0).to_radians();
+        let direction = y_up::point(Vec3::new(yaw.sin() * pitch.cos(), pitch.sin(), yaw.cos() * pitch.cos()));
+        Transform::from_translation(self.target + direction * self.distance.clamp(0.05, 500.0)).looking_at(self.target, UP)
     }
 }
 
@@ -189,7 +194,7 @@ fn drive(
                 uv_transform: Affine2::from_scale(Vec2::splat(FLOOR_SIZE)),
                 ..default()
             };
-            (meshes.add(Plane3d::default().mesh().size(FLOOR_SIZE, FLOOR_SIZE)), materials.add(material))
+            (meshes.add(Plane3d::default().mesh().size(FLOOR_SIZE, FLOOR_SIZE).z_up()), materials.add(material))
         })
         .clone();
     let graveyard = &mut previews.graveyard;
@@ -240,7 +245,8 @@ fn drive(
                 Name::new("Preview Light"),
                 RenderInternal,
                 DirectionalLight { illuminance: PREVIEW_SUN_LUX, shadow_maps_enabled: false, ..default() },
-                Transform::default().looking_to(Vec3::new(-0.6, -0.7, -0.4), Vec3::Y),
+                // From above, over the right shoulder of who looks at yaw 0.
+                Transform::from_rotation(look(y_up::point(Vec3::new(-0.6, -0.7, -0.4)))),
                 layer.clone(),
                 ChildOf(root),
             ));
@@ -467,7 +473,7 @@ mod tests {
             yaw: 0.0,
             pitch: 0.0,
             distance: 2.0,
-            target: Vec3::Y,
+            target: UP,
             paused: false,
             speed: f32::NAN,
             looping: true,
@@ -489,7 +495,7 @@ mod tests {
         assert_eq!(previews.previews["c"].layer, FIRST_LAYER);
         let view = &previews.previews["c"].view;
         assert_eq!((view.size, view.speed), (UVec2::new(640, 64), 1.0));
-        assert!((view.eye().translation - Vec3::new(0.0, 1.0, 2.0)).length() < 1e-4);
+        assert!((view.eye().translation - Vec3::new(2.0, 0.0, 1.0)).length() < 1e-4);
     }
 
     #[test]

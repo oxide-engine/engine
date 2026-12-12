@@ -257,7 +257,7 @@ Sources: glTFs of `main_sponza`, `pkg_a_curtains`, `pkg_d_10k_candles` (Y-up, me
 
 | Aspect | State | Decision |
 |---|---|---|
-| Axes and scale | glTF Y-up, meters (atrium ~36×36 m) | nothing to do |
+| Axes and scale | glTF Y-up, meters (atrium ~36×36 m) | the import converts every glTF to the axes of the engine (X forward, Y right, Z up, [axes.md](axes.md)) |
 | Normals and tangents | present on all 405 primitives | nothing to do |
 | Textures | 72 + 8 4096² PNGs, ORM already packed (`Roughness…Metalness`: G roughness, B metallic) | KTX2 BC7/BC5 at 2048 in the import |
 | Alpha | no foliage; one BLEND decal; curtains are opaque | ColorAlpha role only for MASK/BLEND |

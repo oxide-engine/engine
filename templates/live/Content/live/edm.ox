@@ -78,7 +78,7 @@ patch NightAway {
     bind Light("Floor Glow").intensity <- (0.15 + calm * 0.25 + drop * kick + boom * 3.0) * 150000.0
     bind RenderSettings.height_fog.color <- mix(hsv(hue, 0.45, 0.75), rgb(1.0, 1.0, 1.0) * 3.0, boom)
     // The camera moves in during the build-up and jumps back on the drop.
-    bind Entity("Night Camera").position <- vec3(0.0, 3.2 + tension * 1.0, 11.0 - tension * 4.0)
+    bind Entity("Night Camera").position <- vec3(tension * 4.0 - 11.0, 0.0, 3.2 + tension * 1.0)
 }
 
 /// "Electro Prologue" (`levels/prologue.scn.ron`): cold, a ring of shards
@@ -141,7 +141,7 @@ patch Prologue {
     bind Laser("Prologue Laser").color <- hsv(hue + 0.3, 1.0, 1.0)
 
     bind Entity("Ring").scale <- vec3(1.0, 1.0, 1.0) * ring
-    bind Entity("Ring").rotation <- vec3(track.beats() * 0.1 + tension * 6.0 + drop * track.beats() * 0.3, 0.0, 0.0)
+    bind Entity("Ring").rotation <- vec3(0.0, 0.0 - (track.beats() * 0.1 + tension * 6.0 + drop * track.beats() * 0.3), 0.0)
     bind Entity("Shard 0").material.emissive <- hsv(hue + 0.000, 0.8, 1.0) * glow
     bind Entity("Shard 1").material.emissive <- hsv(hue + 0.012, 0.8, 1.0) * glow
     bind Entity("Shard 2").material.emissive <- hsv(hue + 0.025, 0.8, 1.0) * glow
@@ -161,5 +161,5 @@ patch Prologue {
     bind Light("Core Glow").color <- hsv(hue, 0.7, 1.0)
     bind Light("Core Glow").intensity <- (0.15 + calm * 0.25 + drop * kick + boom * 3.0) * 120000.0
     bind RenderSettings.height_fog.color <- mix(hsv(hue, 0.5, 0.75), rgb(1.0, 1.0, 1.0) * 3.0, boom)
-    bind Entity("Prologue Camera").position <- vec3(0.0, 3.2 - tension * 0.6, 11.0 - tension * 4.5)
+    bind Entity("Prologue Camera").position <- vec3(tension * 4.5 - 11.0, 0.0, 3.2 - tension * 0.6)
 }

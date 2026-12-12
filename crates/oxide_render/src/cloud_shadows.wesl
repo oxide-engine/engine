@@ -29,13 +29,13 @@ const SHADOW_MAP_SIZE: f32 = 512.0;
 
 /// Quanta luce del sole passa le nuvole sopra `p` (1 fuori dalla mappa).
 fn cloud_transmittance(p: vec3<f32>, l: vec3<f32>) -> f32 {
-    if l.y <= 0.01 {
+    if l.z <= 0.01 {
         return 1.0;
     }
     let texel = clouds.shadow.x / SHADOW_MAP_SIZE;
-    let center = floor(view.world_position.xz / texel) * texel;
-    // Il punto portato lungo il sole sul piano y = 0 della mappa.
-    let q = p.xz - l.xz * (p.y / l.y);
+    let center = floor(view.world_position.xy / texel) * texel;
+    // The point carried along the sun onto the z = 0 plane of the map.
+    let q = p.xy - l.xy * (p.z / l.z);
     let uv = (q - center) / clouds.shadow.x + 0.5;
     let edge = min(min(uv.x, uv.y), min(1.0 - uv.x, 1.0 - uv.y));
     if edge <= 0.0 {

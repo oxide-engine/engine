@@ -10,6 +10,10 @@
 //!   il materiale "anteprima del nodo" (l'uscita del nodo come colore senza
 //!   luce), ripresa da una camera ortografica in un'unica immagine.
 //!
+//! The studio is laid out as a photographer would (right, up, towards the
+//! camera) and carried into the world with [`y_up::point`]: with no yaw the
+//! camera faces the front of the mesh (+X).
+//!
 //! Le immagini si leggono dalla GPU a ogni frame ([`PreviewFrame`], RGBA8
 //! sRGB) e l'editor le chiede via BRP (`oxide.material.preview`). Senza
 //! richieste per qualche secondo gli studi si smontano: a editor chiuso non
@@ -17,6 +21,7 @@
 
 use super::core::codegen::CELL_PARAM;
 use super::runtime::{GraphMaterial, GraphMaterials};
+use crate::axes::{MeshFromYUp, MeshFromYUpShape, UP, cube_direction_back, look, y_up};
 use crate::settings::RenderInternal;
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::RenderLayers;
@@ -78,7 +83,8 @@ pub struct PreviewRequest {
     pub mesh: PreviewMesh,
     /// Lato dell'immagine, in pixel.
     pub size: u32,
-    /// Orbita della camera: gradi intorno all'asse Y e sopra l'orizzonte.
+    /// Orbit of the camera, in degrees: around the vertical axis (0 in front of
+    /// the mesh, positive towards the right of the picture) and above the horizon.
     pub yaw: f32,
     pub pitch: f32,
     pub distance: f32,
@@ -93,12 +99,12 @@ pub struct PreviewRequest {
 }
 
 impl PreviewRequest {
-    /// Dove sta la camera dello studio.
+    /// Where the camera of the studio is.
     fn eye(&self) -> Transform {
         let yaw = self.yaw.to_radians();
         let pitch = self.pitch.clamp(-89.0, 89.0).to_radians();
-        let direction = Vec3::new(yaw.sin() * pitch.cos(), pitch.sin(), yaw.cos() * pitch.cos());
-        Transform::from_translation(direction * self.distance.clamp(0.8, 20.0)).looking_at(Vec3::ZERO, Vec3::Y)
+        let direction = y_up::point(Vec3::new(yaw.sin() * pitch.cos(), pitch.sin(), yaw.cos() * pitch.cos()));
+        Transform::from_translation(direction * self.distance.clamp(0.8, 20.0)).looking_at(Vec3::ZERO, UP)
     }
 }
 
@@ -296,7 +302,8 @@ fn update_preview(
             PreviewMesh::Cube => Cuboid::new(0.8, 0.8, 0.8).mesh().build(),
             PreviewMesh::Plane => Plane3d::new(Vec3::Y, Vec2::splat(0.6)).mesh().subdivisions(16).build(),
             PreviewMesh::Cylinder => Cylinder::new(0.4, 0.9).mesh().resolution(48).build(),
-        };
+        }
+        .from_y_up();
         let mesh = mesh.clone().with_generated_tangents().unwrap_or(mesh);
         let root = commands.spawn((Name::new("Material Preview"), RenderInternal, Transform::default(), Visibility::default())).id();
         let mesh = meshes.add(mesh);
@@ -329,12 +336,14 @@ fn update_preview(
             layer.clone(),
             ChildOf(camera),
         ));
+        // Where the lights go, in the frame of the studio: the key from the
+        // right, above and in front of the mesh.
         for (name, illuminance, direction) in [("Key", 6000.0, Vec3::new(-0.6, -0.8, -0.5)), ("Fill", 1500.0, Vec3::new(0.8, -0.2, 0.3))] {
             commands.spawn((
                 Name::new(format!("Material Preview {name} Light")),
                 RenderInternal,
                 DirectionalLight { illuminance, shadow_maps_enabled: false, ..default() },
-                Transform::default().looking_to(direction, Vec3::Y),
+                Transform::from_rotation(look(y_up::point(direction))),
                 layer.clone(),
                 ChildOf(root),
             ));
@@ -381,13 +390,13 @@ fn update_preview(
         let image = images.add(target_image(columns * cell_size, rows * cell_size));
         let layer = RenderLayers::layer(THUMBNAIL_LAYER);
         let root = commands.spawn((Name::new("Material Node Previews"), RenderInternal, Transform::default(), Visibility::default())).id();
-        let quad = meshes.add(Rectangle::new(1.0, 1.0));
+        let quad = meshes.add(Rectangle::new(1.0, 1.0).z_up());
         let mut cells = Vec::new();
         for index in 0..count {
             let column = (index as u32 % columns) as f32;
             let row = (index as u32 / columns) as f32;
-            // La cella (0, 0) è in alto a sinistra nell'immagine.
-            let position = Vec3::new(column - (columns as f32 - 1.0) * 0.5, (rows as f32 - 1.0) * 0.5 - row, 0.0);
+            // The cell (0, 0) is at the top left of the picture.
+            let position = y_up::point(Vec3::new(column - (columns as f32 - 1.0) * 0.5, (rows as f32 - 1.0) * 0.5 - row, 0.0));
             let mut material = GraphMaterial::new(request.thumbnails.clone());
             material.set(CELL_PARAM, Vec4::splat(index as f32));
             cells.push(
@@ -422,7 +431,7 @@ fn update_preview(
                 far: 20.0,
                 ..OrthographicProjection::default_3d()
             }),
-            Transform::from_xyz(0.0, 0.0, 5.0).looking_at(Vec3::ZERO, Vec3::Y),
+            Transform::from_xyz(5.0, 0.0, 0.0).looking_at(Vec3::ZERO, UP),
             layer.clone(),
             ChildOf(root),
         )).id();
@@ -553,8 +562,8 @@ fn collect_frame(
     *slot = Some(PreviewFrame { width: width as u32, height: height as u32, data, serial: preview.serial });
 }
 
-/// Una mappa d'ambiente a gradiente (cielo chiaro, orizzonte, suolo scuro):
-/// dà riflessi e luce diffusa all'anteprima senza un file.
+/// An environment map with a gradient (bright sky, horizon, dark ground): it
+/// gives the preview reflections and diffuse light without a file. Up is +Z.
 pub fn environment_cubemap() -> Image {
     const SIZE: usize = 32;
     let mut data = Vec::with_capacity(SIZE * SIZE * 6 * 8);
@@ -563,20 +572,21 @@ pub fn environment_cubemap() -> Image {
             for i in 0..SIZE {
                 let u = 2.0 * (i as f32 + 0.5) / SIZE as f32 - 1.0;
                 let v = 2.0 * (j as f32 + 0.5) / SIZE as f32 - 1.0;
-                let direction = match face {
+                let direction = cube_direction_back(match face {
                     0 => Vec3::new(1.0, -v, -u),
                     1 => Vec3::new(-1.0, -v, u),
                     2 => Vec3::new(u, 1.0, v),
                     3 => Vec3::new(u, -1.0, -v),
                     4 => Vec3::new(u, -v, 1.0),
                     _ => Vec3::new(-u, -v, -1.0),
-                }
+                })
                 .normalize();
-                let sky = Vec3::new(0.55, 0.7, 1.0).lerp(Vec3::new(1.0, 1.0, 1.0), (1.0 - direction.y).clamp(0.0, 1.0).powi(3));
+                let sky = Vec3::new(0.55, 0.7, 1.0).lerp(Vec3::new(1.0, 1.0, 1.0), (1.0 - direction.z).clamp(0.0, 1.0).powi(3));
                 let ground = Vec3::new(0.18, 0.16, 0.14);
-                let blend = (direction.y * 6.0 + 0.5).clamp(0.0, 1.0);
-                // Una "finestra" luminosa in alto: dà un riflesso leggibile ai metalli.
-                let window = (direction.dot(Vec3::new(-0.5, 0.75, 0.45).normalize()) - 0.9).max(0.0) * 60.0;
+                let blend = (direction.z * 6.0 + 0.5).clamp(0.0, 1.0);
+                // A bright "window" high up, behind the mesh: metals get a
+                // reflection that reads.
+                let window = (direction.dot(Vec3::new(-0.45, 0.5, 0.75).normalize()) - 0.9).max(0.0) * 60.0;
                 let color = ground.lerp(sky, blend) + Vec3::splat(window);
                 for channel in [color.x, color.y, color.z, 1.0] {
                     data.extend_from_slice(&f32_to_f16(channel).to_le_bytes());
@@ -651,6 +661,28 @@ mod tests {
         assert_eq!(f32_to_f16(2.0), 0x4000);
         assert_eq!(f32_to_f16(-3.0), 0);
         assert_eq!(f32_to_f16(1.0e9), 0x7bff);
+    }
+
+    /// Yaw goes to the right of the picture, pitch up; the top stays up.
+    #[test]
+    fn the_orbit_starts_in_front_of_the_mesh() {
+        let request = |yaw: f32, pitch: f32| PreviewRequest {
+            material: String::new(),
+            mesh: PreviewMesh::Sphere,
+            size: 64,
+            yaw,
+            pitch,
+            distance: 3.0,
+            unlit: false,
+            thumbnails: String::new(),
+            thumbnail_count: 0,
+            thumbnail_size: 32,
+        };
+        let front = request(0.0, 0.0).eye();
+        assert!(front.translation.abs_diff_eq(crate::axes::FORWARD * 3.0, 1e-5));
+        let right = crate::axes::look_right(front.rotation);
+        assert!(request(30.0, 0.0).eye().translation.dot(right) > 0.0);
+        assert!(request(0.0, 30.0).eye().translation.z > 0.0);
     }
 
     #[test]

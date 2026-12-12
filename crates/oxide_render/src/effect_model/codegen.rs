@@ -328,7 +328,7 @@ fn spawn_particle(index: u32) -> Particle {{
     p.seed = rand(&state);
     // In the space of the effect.
     var position = vec3(0.0);
-    var normal = vec3(0.0, 1.0, 0.0);
+    var normal = vec3(0.0, 0.0, 1.0);
     // In the world.
     var velocity = vec3(0.0);
 {spawn}    p.position = (emitter.world_from_local * vec4(position, 1.0)).xyz;
@@ -466,7 +466,7 @@ fn rand(state: ptr<function, u32>) -> f32 {
 
 fn safe_normalize(v: vec3<f32>) -> vec3<f32> {
     let len = length(v);
-    return select(vec3(0.0, 1.0, 0.0), v / len, len > 1e-6);
+    return select(vec3(0.0, 0.0, 1.0), v / len, len > 1e-6);
 }
 
 fn rand_unit_vector(state: ptr<function, u32>) -> vec3<f32> {
@@ -733,6 +733,12 @@ fn gradient(start: vec4<f32>, middle: vec4<f32>, end: vec4<f32>, middle_time: f3
     return mix(middle, end, (t - m) / (1.0 - m));
 }
 
+/// The x axis of the view is the right of the picture (1) or, in the views the
+/// engine mirrors (`axes.rs`), its left (-1).
+fn picture_side() -> f32 {
+    return sign(view.clip_from_view[0][0]);
+}
+
 fn sprite_vertex(p: Particle, vertex: u32, stretch: f32, columns: f32, rows: f32, fps: f32) -> VertexOutput {
     if !alive(p) {
         return hidden();
@@ -744,7 +750,7 @@ fn sprite_vertex(p: Particle, vertex: u32, stretch: f32, columns: f32, rows: f32
     let corner = corners[vertex];
     let size = particle_size(p, t);
 
-    let right = normalize(view.world_from_view[0].xyz);
+    let right = normalize(view.world_from_view[0].xyz) * picture_side();
     let up = normalize(view.world_from_view[1].xyz);
     var axis_x = right;
     var axis_y = up;
@@ -753,11 +759,11 @@ fn sprite_vertex(p: Particle, vertex: u32, stretch: f32, columns: f32, rows: f32
     var stretched = false;
     if stretch > 0.0 && speed > 1e-4 {
         // Along the velocity seen by the camera (sparks).
-        let forward = normalize(view.world_from_view[2].xyz);
-        let along = p.velocity - forward * dot(p.velocity, forward);
+        let back = normalize(view.world_from_view[2].xyz);
+        let along = p.velocity - back * dot(p.velocity, back);
         if length(along) > 1e-4 {
             axis_y = normalize(along);
-            axis_x = normalize(cross(axis_y, forward));
+            axis_x = normalize(cross(axis_y, back)) * picture_side();
             extent.y = size * (1.0 + stretch * speed);
             stretched = true;
         }
@@ -847,7 +853,7 @@ fn ribbon_vertex(index: u32, vertex: u32, width: f32) -> VertexOutput {
     }
     let t = clamp(me.age / me.lifetime, 0.0, 1.0);
     let size = particle_size(me, t) * width;
-    let across = safe_normalize(cross(tangent, view.world_position - me.position));
+    let across = safe_normalize(cross(tangent, view.world_position - me.position)) * picture_side();
     let world = me.position + across * side * size * 0.5;
     var out: VertexOutput;
     out.world = world;

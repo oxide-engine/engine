@@ -13,8 +13,19 @@ use oxide_protocol::animation::*;
 use std::sync::Arc;
 use std::time::Duration;
 
-const BONES: [(&str, Option<usize>, [f32; 3]); 5] =
-    [("Armature", None, [0.0; 3]), ("root", Some(0), [0.0; 3]), ("hips", Some(1), [0.0, 1.0, 0.0]), ("spine", Some(2), [0.0, 0.3, 0.0]), ("Head", Some(3), [0.0, 0.5, 0.0])];
+const BONES: [(&str, Option<usize>, [f32; 3]); 11] = [
+    ("Armature", None, [0.0; 3]),
+    ("root", Some(0), [0.0; 3]),
+    ("hips", Some(1), [0.0, 0.0, 1.0]),
+    ("spine", Some(2), [0.0, 0.0, 0.3]),
+    ("Head", Some(3), [0.0, 0.0, 0.5]),
+    ("thigh_l", Some(2), [0.0, -0.15, 0.0]),
+    ("calf_l", Some(5), [0.0, 0.0, -0.45]),
+    ("foot_l", Some(6), [0.0, 0.0, -0.45]),
+    ("thigh_r", Some(2), [0.0, 0.15, 0.0]),
+    ("calf_r", Some(8), [0.0, 0.0, -0.45]),
+    ("foot_r", Some(9), [0.0, 0.0, -0.45]),
+];
 
 fn path_of(index: usize) -> Vec<Name> {
     let mut path = Vec::new();
@@ -71,10 +82,14 @@ fn clip(fields: &TransformFields, root_to: Vec3, spine: Quat, head: Option<Quat>
     let mut clip = AnimationClip::default();
     clip.add_variable_curve_to_target(target(1), fields.translation_curve(vec![(0.0, Vec3::ZERO), (1.0, root_to)]).unwrap());
     clip.add_variable_curve_to_target(target(1), fields.rotation_curve(vec![(0.0, Quat::IDENTITY), (1.0, Quat::IDENTITY)]).unwrap());
-    clip.add_variable_curve_to_target(target(2), fields.translation_curve(vec![(0.0, Vec3::Y), (1.0, Vec3::Y)]).unwrap());
+    clip.add_variable_curve_to_target(target(2), fields.translation_curve(vec![(0.0, Vec3::Z), (1.0, Vec3::Z)]).unwrap());
     clip.add_variable_curve_to_target(target(3), fields.rotation_curve(vec![(0.0, spine), (1.0, spine)]).unwrap());
     let head = head.unwrap_or(Quat::IDENTITY);
     clip.add_variable_curve_to_target(target(4), fields.rotation_curve(vec![(0.0, head), (1.0, head)]).unwrap());
+    // The legs too, as in real clips: the IK starts again from the pose of the clip every frame.
+    for bone in 5..BONES.len() {
+        clip.add_variable_curve_to_target(target(bone), fields.rotation_curve(vec![(0.0, Quat::IDENTITY), (1.0, Quat::IDENTITY)]).unwrap());
+    }
     clip
 }
 
@@ -113,9 +128,9 @@ fn app() -> (App, Entity, Vec<Entity>) {
     let clips: Vec<Handle<AnimationClip>> = {
         let mut clips = world.resource_mut::<Assets<AnimationClip>>();
         vec![
-            clips.add(clip(&fields, Vec3::ZERO, Quat::from_rotation_z(0.2), None)),
-            clips.add(clip(&fields, Vec3::new(0.0, 0.0, 1.0), Quat::from_rotation_z(-0.2), None)),
-            clips.add(clip(&fields, Vec3::ZERO, Quat::IDENTITY, Some(Quat::from_rotation_y(0.5)))),
+            clips.add(clip(&fields, Vec3::ZERO, Quat::from_rotation_x(0.2), None)),
+            clips.add(clip(&fields, Vec3::X, Quat::from_rotation_x(-0.2), None)),
+            clips.add(clip(&fields, Vec3::ZERO, Quat::IDENTITY, Some(Quat::from_rotation_z(0.5)))),
         ]
     };
     let gltf = Gltf {
@@ -174,7 +189,7 @@ fn blend_space_root_motion_maschere_ed_eventi() {
         app.update();
     }
     assert!(app.world().get::<AnimatorRuntime>(character).unwrap().compiled.is_some(), "collegato al grafo");
-    assert!(rotation(&app, bones[3]).angle_between(Quat::from_rotation_z(0.2)) < 1e-3, "idle sulla schiena: {:?}", rotation(&app, bones[3]));
+    assert!(rotation(&app, bones[3]).angle_between(Quat::from_rotation_x(0.2)) < 1e-3, "idle sulla schiena: {:?}", rotation(&app, bones[3]));
 
     // Cammina: la schiena segue la clip, l'osso radice resta fermo e l'entità
     // avanza con il root motion (1 m/s).
@@ -189,11 +204,11 @@ fn blend_space_root_motion_maschere_ed_eventi() {
         let mut reader = app.world_mut().resource_mut::<Messages<AnimNotify>>();
         steps += reader.drain().filter(|n| n.name == "step").count();
     }
-    assert!(rotation(&app, bones[3]).angle_between(Quat::from_rotation_z(-0.2)) < 1e-3);
+    assert!(rotation(&app, bones[3]).angle_between(Quat::from_rotation_x(-0.2)) < 1e-3);
     let root = app.world().get::<Transform>(bones[1]).unwrap().translation;
-    assert!(root.x.abs() < 1e-5 && root.z.abs() < 1e-5, "root motion tolto dalla posa: {root}");
+    assert!(root.length() < 1e-5, "root motion tolto dalla posa: {root}");
     let moved = app.world().get::<Transform>(character).unwrap().translation - start;
-    assert!((moved.z - 0.8).abs() < 0.06, "8 passi da 0,1 s a 1 m/s: {moved}");
+    assert!((moved.x - 0.8).abs() < 0.06 && moved.y.abs() < 1e-4 && moved.z.abs() < 1e-4, "8 passi da 0,1 s a 1 m/s: {moved}");
     assert_eq!(steps, 1, "un passo nel ciclo");
 
     // Il layer della testa: solo la testa cambia.
@@ -201,6 +216,29 @@ fn blend_space_root_motion_maschere_ed_eventi() {
     for _ in 0..2 {
         app.update();
     }
-    assert!(rotation(&app, bones[4]).angle_between(Quat::from_rotation_y(0.5)) < 1e-2, "testa: {:?}", rotation(&app, bones[4]));
-    assert!(rotation(&app, bones[3]).angle_between(Quat::from_rotation_z(-0.2)) < 1e-3, "schiena fuori dalla maschera");
+    assert!(rotation(&app, bones[4]).angle_between(Quat::from_rotation_z(0.5)) < 1e-2, "testa: {:?}", rotation(&app, bones[4]));
+    assert!(rotation(&app, bones[3]).angle_between(Quat::from_rotation_x(-0.2)) < 1e-3, "schiena fuori dalla maschera");
+}
+
+/// With a step under the left foot, that foot goes up along Z by the height of
+/// the step, the knee bends towards the front (+X) and the other leg stays.
+#[cfg(feature = "physics")]
+#[test]
+fn foot_ik_raises_the_foot_on_a_step() {
+    use crate::foot_ik::FootIk;
+    use oxide_physics::{Collider, OxidePhysicsPlugin, RigidBody};
+    let (mut app, character, bones) = app();
+    app.add_plugins(OxidePhysicsPlugin);
+    let world = app.world_mut();
+    world.entity_mut(character).insert(FootIk { pelvis: "hips".into(), ..default() });
+    world.spawn((RigidBody::Static, Collider::Cuboid { size: Vec3::new(10.0, 10.0, 1.0) }, Transform::from_xyz(0.0, 0.0, -0.5)));
+    world.spawn((RigidBody::Static, Collider::Cuboid { size: Vec3::new(0.4, 0.2, 0.2) }, Transform::from_xyz(0.0, -0.15, 0.1)));
+    for _ in 0..20 {
+        app.update();
+    }
+    let at = |bone: usize| app.world().get::<GlobalTransform>(bones[bone]).unwrap().translation();
+    let (knee, foot) = (at(6), at(7));
+    assert!(foot.abs_diff_eq(Vec3::new(0.0, -0.15, 0.3), 0.01), "left foot on the step: {foot}");
+    assert!(knee.x > 0.05, "the knee bends forward: {knee}");
+    assert!(at(10).abs_diff_eq(Vec3::new(0.0, 0.15, 0.1), 0.01), "right foot on the floor: {}", at(10));
 }

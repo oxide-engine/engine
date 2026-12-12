@@ -9,7 +9,9 @@ use bevy::camera::visibility::RenderLayers;
 use bevy::mesh::skinning::SkinnedMesh;
 use bevy::platform::collections::HashSet;
 use bevy::prelude::*;
+use oxide_axes::{UP, look_right};
 use oxide_remote::editor::EditorState;
+use std::f32::consts::PI;
 
 const BONE: Color = Color::srgb(0.45, 0.85, 1.0);
 const SELECTED: Color = Color::srgb(1.0, 0.55, 0.1);
@@ -107,7 +109,8 @@ fn draw_preview(
         let Some(at) = at.filter(|_| show.bone_names || selected) else { continue };
         let size = camera.translation().distance(at) * LABEL_SIZE;
         let local = camera.affine().inverse().transform_point3(at) / size;
-        let spot = Vec2::new(local.x, local.y);
+        // The local X of a camera is the left of the picture.
+        let spot = Vec2::new(-local.x, local.y);
         let width = bone.name.len() as f32 * 0.8;
         let free = taken.iter().all(|(other, w)| {
             (spot.y - other.y).abs() > 1.3 || spot.x > other.x + w || spot.x + width < other.x
@@ -116,7 +119,8 @@ fn draw_preview(
             continue;
         }
         taken.push((spot, width));
-        let place = Isometry3d::new(at + camera.right() * size, camera.rotation());
+        // The text runs along its X: turned around, to the right of the picture.
+        let place = Isometry3d::new(at + look_right(camera.rotation()) * size, camera.rotation() * Quat::from_rotation_y(PI));
         gizmos.text(place, &bone.name, size, Vec2::new(-0.5, 0.0), if selected { SELECTED } else { Color::WHITE });
     }
     if show.root_motion {
@@ -145,13 +149,13 @@ fn draw_root_path(gizmos: &mut Gizmos<PreviewBones>, runtime: &AnimatorRuntime, 
         .and_then(|parent| transforms.get(parent).ok())
         .unwrap_or(model);
     let (now, yaw) = track.at(time);
-    let heading = Quat::from_rotation_y(track.at(0.0).1 - yaw);
-    let origin = model.translation() + Vec3::Y * 0.01;
+    let heading = Quat::from_rotation_z(track.at(0.0).1 - yaw);
+    let origin = model.translation() + UP * 0.01;
     let points: Vec<Vec3> = (0..track.translation.len())
         .map(|i| {
             let step = track.translation[i] - now;
-            let moved = space.affine().transform_vector3(heading * Vec3::new(step.x, 0.0, step.z));
-            origin + Vec3::new(moved.x, 0.0, moved.z)
+            let moved = space.affine().transform_vector3(heading * step.with_z(0.0));
+            origin + moved.with_z(0.0)
         })
         .collect();
     let (Some(&first), Some(&last)) = (points.first(), points.last()) else { return };
