@@ -104,10 +104,13 @@ impl NewAsset {
     }
 
     /// `clips`: le animazioni del personaggio scelto, per una macchina a stati.
-    fn text(self, parent: Option<&str>, clips: &[String]) -> Result<String> {
+    fn text(self, name: &str, parent: Option<&str>, clips: &[String]) -> Result<String> {
         Ok(match self {
             Self::Level => include_str!("../assets/new/level.scn.ron").to_owned(),
-            Self::Script => "component NewBehavior {\n    /// Velocità di movimento.\n    @range(0.0..20.0) @unit(\"m/s\")\n    speed: float = 3.0\n\n    initial state Idle {\n        wait tick\n    }\n}\n".to_owned(),
+            Self::Script => format!(
+                "component {} {{\n    /// Movement speed.\n    @range(0.0..20.0) @unit(\"m/s\")\n    speed: float = 3.0\n\n    initial state Idle {{\n        wait tick\n    }}\n}}\n",
+                component_name(name)
+            ),
             Self::Material => material::new_asset_text(material::NewAsset::Material, None).context("no material")?,
             Self::MaterialFunction => material::new_asset_text(material::NewAsset::Function, None).context("no function")?,
             Self::MaterialInstance => {
@@ -124,6 +127,21 @@ impl NewAsset {
             Self::Locale => include_str!("../assets/new/language.oxloc").to_owned(),
         })
     }
+}
+
+/// The name of the component of a new script called `file`: the file name in
+/// PascalCase (`player_controller` → `PlayerController`), `NewBehavior` when
+/// nothing usable is left.
+pub fn component_name(file: &str) -> String {
+    let mut name = String::new();
+    for word in file.split(|c: char| !c.is_ascii_alphanumeric()).filter(|word| !word.is_empty()) {
+        let mut chars = word.chars();
+        if let Some(first) = chars.next() {
+            name.push(first.to_ascii_uppercase());
+            name.extend(chars);
+        }
+    }
+    if name.chars().next().is_none_or(|c| !c.is_ascii_alphabetic()) { "NewBehavior".to_owned() } else { name }
 }
 
 /// `level.scn.ron` → (`level`, `scn.ron`).
@@ -177,7 +195,7 @@ pub fn create(what: NewAsset, folder: &str, name: &str, parent: Option<&str>, cx
         (project.content_dir(), character.map(|record| record.animations.iter().map(|clip| clip.name.clone()).collect()).unwrap_or_default())
     };
     let clips: Vec<String> = clips;
-    let text = what.text(parent, &clips)?;
+    let text = what.text(name, parent, &clips)?;
     std::fs::create_dir_all(content.join(folder))?;
     std::fs::write(content.join(&path), text)?;
     ProjectState::global(cx).update(cx, |state, cx| {
@@ -532,6 +550,15 @@ mod tests {
     }
 
     #[test]
+    fn script_components_are_named_after_the_file() {
+        assert_eq!(component_name("Player"), "Player");
+        assert_eq!(component_name("player_controller"), "PlayerController");
+        assert_eq!(component_name("enemy ai 2"), "EnemyAi2");
+        assert_eq!(component_name("2fast"), "NewBehavior");
+        assert_eq!(component_name("NewScript"), "NewScript");
+    }
+
+    #[test]
     fn names() {
         assert!(check_name("Rock 2").is_ok());
         assert!(check_name("").is_err());
@@ -569,11 +596,15 @@ mod tests {
     #[test]
     fn new_assets_are_valid() {
         use oxide_protocol::animation::AnimGraphDef;
-        let def: AnimGraphDef = ron::from_str(&NewAsset::Animation.text(Some("hero.glb"), &["Idle".into(), "Run".into()]).unwrap()).unwrap();
+        let def: AnimGraphDef = ron::from_str(&NewAsset::Animation.text("Hero", Some("hero.glb"), &["Idle".into(), "Run".into()]).unwrap()).unwrap();
         assert_eq!(def.validate(), Vec::<String>::new());
         for what in NewAsset::ALL {
             assert_eq!(AssetKind::from_path(&format!("x.{}", what.extension())), Some(what.kind()));
-            assert!(!what.text(Some("a.oxmat"), &["Idle".into()]).unwrap().is_empty());
+            assert!(!what.text("Rock", Some("a.oxmat"), &["Idle".into()]).unwrap().is_empty());
+        }
+        let script = NewAsset::Script.text("player_controller", None, &[]).unwrap();
+        assert!(script.starts_with("component PlayerController {"), "{script}");
+        {
         }
     }
 }

@@ -5,15 +5,23 @@
 //!
 //! The values live in `TarsiaScript.overrides` (saved with the level); a row
 //! without an override shows the script's default. The fields come from the
-//! game (`oxide.tarsia.fields`), so the editor never parses `.ox` files.
+//! game (`oxide.tarsia.fields`). The script and component rows above them are
+//! an asset picker and a menu of the components the `.ox` file declares, read
+//! by the editor itself so they work before Play.
 
 use super::{Binding, DetailsPanel, Slot, format_float, row_button, writes};
 use crate::i18n::{tr, trf};
 use crate::reflect::Field;
 use crate::session::Session;
 use crate::ui;
-use gpui::{AnyElement, Context, SharedString, Window, div, prelude::*, px, rgb};
+use gpui::{AnyElement, App, Context, SharedString, Window, div, prelude::*, px, rgb};
+use gpui_component::{Disableable as _, Sizable as _};
+use gpui_component::button::Button;
+use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use serde_json::{Value, json};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::time::SystemTime;
 
 pub const TARSIA_SCRIPT: &str = crate::brp::TARSIA_SCRIPT;
 
@@ -67,6 +75,64 @@ pub fn fields(reply: &Value, overrides: &Value) -> Vec<ScriptField> {
         .collect()
 }
 
+/// The names of the `component`s a Tarsia source declares, in order.
+pub fn component_names(source: &str) -> Vec<String> {
+    use oxide_tarsia::span::FileId;
+    let lexed = oxide_tarsia::lexer::lex(FileId(0), source);
+    oxide_tarsia::parser::parse(FileId(0), &lexed)
+        .module
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            oxide_tarsia::ast::Item::Component(component) => Some(component.name.name.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+thread_local! {
+    /// The components of each script file, kept until the file changes.
+    static COMPONENTS: RefCell<HashMap<String, (Option<SystemTime>, Vec<String>)>> = RefCell::default();
+}
+
+/// The components of a script of the project; `None` if the file cannot be read.
+pub fn script_components(script: &str, cx: &App) -> Option<Vec<String>> {
+    let script = script.trim_start_matches(['/', '\\']);
+    if script.is_empty() {
+        return None;
+    }
+    let file = crate::project::ProjectState::global(cx).read(cx).current.as_ref()?.content_dir().join(script);
+    let modified = std::fs::metadata(&file).ok()?.modified().ok();
+    COMPONENTS.with(|cache| {
+        if let Some((when, names)) = cache.borrow().get(script)
+            && *when == modified
+        {
+            return Some(names.clone());
+        }
+        let names = component_names(&std::fs::read_to_string(&file).ok()?);
+        cache.borrow_mut().insert(script.to_owned(), (modified, names.clone()));
+        Some(names)
+    })
+}
+
+/// The component the game runs for `script` and `component`: the named one,
+/// or the first one of the script when the name is empty.
+pub fn effective_component<'a>(component: &'a str, names: &'a [String]) -> Option<&'a str> {
+    if component.is_empty() { names.first().map(String::as_str) } else { names.iter().find(|name| *name == component).map(String::as_str) }
+}
+
+/// The whole `TarsiaScript` value with a new script; the component follows
+/// when the new script does not declare it.
+pub fn with_script(raw: &Value, script: &str, names: &[String]) -> Value {
+    let mut value = raw.clone();
+    let component = raw.get("component").and_then(Value::as_str).unwrap_or_default();
+    value["script"] = json!(script);
+    if !names.iter().any(|name| name == component) {
+        value["component"] = json!(names.first().cloned().unwrap_or_default());
+    }
+    value
+}
+
 /// The override list with `name` set to `value`, or removed with `None`.
 pub fn with_override(raw: &Value, name: &str, value: Option<String>) -> Value {
     let mut list = raw.as_array().cloned().unwrap_or_default();
@@ -99,6 +165,69 @@ pub fn vector(text: &str) -> Option<[f64; 3]> {
 }
 
 impl DetailsPanel {
+    /// The script row: an asset picker. A new script also picks its first
+    /// component when the current one is not in it.
+    pub(super) fn script_asset(&mut self, entity: u64, whole: &Field, field: &Field, depth: usize, cx: &mut Context<Self>) -> AnyElement {
+        // The runtime also accepts "/Player.ox" or "\\Player.ox"; the asset database knows "Player.ox".
+        let script = whole.raw.get("script").and_then(Value::as_str).unwrap_or_default();
+        let current = script.trim_start_matches(['/', '\\']).replace('\\', "/");
+        let (panel, whole) = (cx.entity().downgrade(), whole.clone());
+        let pick = move |path: String, _: &mut Window, cx: &mut App| {
+            let names = script_components(&path, cx).unwrap_or_default();
+            let after = with_script(&whole.raw, &path, &names);
+            let named = Field { label: tr("Script").to_string(), ..whole.clone() };
+            let _ = panel.update(cx, |this, cx| this.write(entity, TARSIA_SCRIPT, &named, after, cx));
+        };
+        let picker = crate::asset_picker::field(format!("{entity}|{TARSIA_SCRIPT}|script"), &current, vec![oxide_project::AssetKind::Script], pick, cx);
+        ui::property_row(super::row_label(&field.label, depth), picker).into_any_element()
+    }
+
+    /// The component row: a menu of the components the script declares.
+    /// Empty and disabled without a script; red when the name is not in it.
+    pub(super) fn script_component(&mut self, entity: u64, whole: &Field, field: &Field, depth: usize, cx: &mut Context<Self>) -> AnyElement {
+        let script = whole.raw.get("script").and_then(Value::as_str).unwrap_or_default().to_owned();
+        let component = whole.raw.get("component").and_then(Value::as_str).unwrap_or_default().to_owned();
+        let names = script_components(&script, cx);
+        let id = SharedString::from(format!("{entity}|{TARSIA_SCRIPT}|component"));
+        let control: AnyElement = match &names {
+            None => crate::number_box::read_only(SharedString::default()),
+            Some(names) => {
+                let shown = effective_component(&component, names).map(str::to_owned);
+                let label = match &shown {
+                    Some(name) => name.clone(),
+                    None if component.is_empty() => tr("None").to_string(),
+                    None => component.clone(),
+                };
+                let (panel, whole, items, checked) = (cx.entity().downgrade(), whole.clone(), names.clone(), shown.clone());
+                let button = Button::new(id).label(SharedString::from(format!("{label} ▾"))).xsmall().disabled(names.is_empty()).dropdown_menu(move |mut menu, _, _| {
+                    for name in &items {
+                        let (panel, whole, name) = (panel.clone(), whole.clone(), name.clone());
+                        menu = menu.item(PopupMenuItem::new(SharedString::from(name.clone())).checked(checked.as_deref() == Some(name.as_str())).on_click(move |_, _, cx| {
+                            let mut after = whole.raw.clone();
+                            after["component"] = json!(name);
+                            let named = Field { label: tr("Component").to_string(), ..whole.clone() };
+                            let _ = panel.update(cx, |this, cx| this.write(entity, TARSIA_SCRIPT, &named, after, cx));
+                        }));
+                    }
+                    menu.scrollable(true)
+                });
+                let mut column = div().w_full().min_w_0().flex().flex_col().gap(px(2.)).py(px(2.)).child(div().flex().child(button));
+                if shown.is_none() && !component.is_empty() {
+                    let text = if names.is_empty() {
+                        trf("“{name}” is not in the script, which declares no component.", &[("name", &component)])
+                    } else {
+                        trf("“{name}” is not in the script. Choose one of: {names}.", &[("name", &component), ("names", &names.join(", "))])
+                    };
+                    column = column.child(div().w_full().text_xs().text_color(rgb(ui::ERROR)).child(text));
+                } else if names.is_empty() {
+                    column = column.child(div().w_full().text_xs().text_color(rgb(ui::ERROR)).child(tr("The script declares no component.")));
+                }
+                column.into_any_element()
+            }
+        };
+        ui::property_row(super::row_label(&field.label, depth), control).into_any_element()
+    }
+
     /// The "Script Settings" box. `field` is the `overrides` field of the
     /// component.
     pub(super) fn script_settings(&mut self, entity: u64, field: &Field, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -134,11 +263,14 @@ impl DetailsPanel {
             let text = if reply.is_none() {
                 tr("The settings appear when the game runs the script.")
             } else if component.is_none() {
-                tr("The script has no component with this name.")
+                tr("Choose a component of the script to see its settings.")
             } else {
                 tr("This script has no settings.")
             };
             column = column.child(div().px_2().py_1().text_xs().text_color(rgb(ui::TEXT_DIM)).child(text));
+        }
+        if !Session::global(cx).read(cx).playing {
+            column = column.child(div().px_2().py_1().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("The script runs when you press Play.")));
         }
         for row in rows {
             column = column.child(self.script_row(entity, field, row, window, cx));
@@ -250,6 +382,26 @@ mod tests {
         assert_eq!(set, json!([{ "name": "sight", "value": "9" }]));
         assert_eq!(with_override(&set, "sight", Some("3".into())), json!([{ "name": "sight", "value": "3" }]));
         assert_eq!(with_override(&set, "sight", None), json!([]));
+    }
+
+    #[test]
+    fn the_components_of_a_script() {
+        let source = "component Guard {\n    initial state Idle { wait tick }\n}\nsystem Waves {}\ncomponent Beacon {\n    initial state On { wait tick }\n}\n";
+        let names = component_names(source);
+        assert_eq!(names, ["Guard", "Beacon"]);
+        assert_eq!(effective_component("", &names), Some("Guard"));
+        assert_eq!(effective_component("Beacon", &names), Some("Beacon"));
+        assert_eq!(effective_component("Guardian", &names), None);
+    }
+
+    #[test]
+    fn a_new_script_keeps_the_component_only_if_it_declares_it() {
+        let raw = json!({ "script": "a.ox", "component": "Guard", "enabled": true, "overrides": [] });
+        let kept = with_script(&raw, "b.ox", &["Beacon".into(), "Guard".into()]);
+        assert_eq!((kept["script"].as_str(), kept["component"].as_str()), (Some("b.ox"), Some("Guard")));
+        let first = with_script(&raw, "c.ox", &["Beacon".into()]);
+        assert_eq!(first["component"].as_str(), Some("Beacon"));
+        assert_eq!(with_script(&raw, "d.ox", &[])["component"].as_str(), Some(""));
     }
 
     #[test]
