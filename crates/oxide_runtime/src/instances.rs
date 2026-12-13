@@ -320,6 +320,10 @@ fn reload_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult 
     };
     let server = world.resource::<AssetServer>().clone();
     let mut reloaded = Vec::new();
+    #[cfg(feature = "tarsia")]
+    if crate::tarsia::reload_changed_scripts(world, &request.paths) {
+        reloaded.push("tarsia.oxbc".to_owned());
+    }
     // Le istanze dei glTF cambiati si rigenerano da una versione nuova.
     let assets = world.get_resource::<ProjectAssets>().cloned();
     let mut stale = Vec::new();
@@ -360,7 +364,7 @@ fn reload_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult 
         }
     }
     for path in request.paths {
-        if reloaded.contains(&path) {
+        if reloaded.contains(&path) || path.ends_with(".oxbc") {
             continue;
         }
         // `reload` agisce solo su ciò che è caricato, anche se è rimasto vivo
