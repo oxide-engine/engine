@@ -50,6 +50,7 @@ pub fn kinds(component: &str, path: &str, value: &str, cx: &App) -> Option<Vec<A
         (true, "Terrain", ".asset") => &[AssetKind::Terrain],
         (true, "UiRoot", ".document") => &[AssetKind::Ui],
         (true, "GraphMaterial", ".material") => &[AssetKind::Material, AssetKind::MaterialInstance],
+        (true, "TarsiaScript", ".script") => &[AssetKind::Script],
         _ => &[],
     };
     if !known.is_empty() {
@@ -204,6 +205,8 @@ pub fn field(id: impl Into<SharedString>, current: &str, kinds: Vec<AssetKind>, 
         let (id, kinds, current, pick, bounds) = (id.clone(), kinds.clone(), current.to_owned(), pick.clone(), bounds.clone());
         move |window: &mut Window, cx: &mut App| AssetPicker::show(id.clone(), bounds.get(), kinds.clone(), current.clone(), pick.clone(), window, cx)
     };
+    let creatable = creatable(&kinds);
+    let new_pick = pick.clone();
     let dropped = (kinds, pick);
     let accepts = dropped.0.clone();
     div()
@@ -259,7 +262,24 @@ pub fn field(id: impl Into<SharedString>, current: &str, kinds: Vec<AssetKind>, 
                 }),
         )
         .when(found.is_some(), |this| this.child(show_button(SharedString::from(format!("asset-show|{id}")), current.to_owned())))
+        .when(!creatable.is_empty(), |this| {
+            let label = tr(kind_label(creatable[0].kind()));
+            let then: crate::create_asset::Then = new_pick;
+            this.child(small_button(SharedString::from(format!("asset-new|{id}")), "create", trf("Create a new {kind}", &[("kind", &label)]).into(), move |_, cx| {
+                crate::create_asset::open_to_pick(creatable.clone(), then.clone(), cx)
+            }))
+        })
         .into_any_element()
+}
+
+/// The new assets that fit a field taking these kinds, the ones made from
+/// another asset (an instance, a state machine) left out.
+fn creatable(kinds: &[AssetKind]) -> Vec<crate::asset_actions::NewAsset> {
+    use crate::asset_actions::NewAsset;
+    NewAsset::ALL
+        .into_iter()
+        .filter(|what| kinds.contains(&what.kind()) && !matches!(what, NewAsset::MaterialInstance | NewAsset::Animation))
+        .collect()
 }
 
 /// Un asset che si può solo guardare e ritrovare.

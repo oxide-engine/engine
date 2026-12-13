@@ -81,6 +81,7 @@ impl GameProcess {
         if options.capture_output {
             command.stdout(Stdio::piped()).stderr(Stdio::piped());
         }
+        crate::cargo::no_console_window(&mut command);
         let mut child = command
             .spawn()
             .with_context(|| format!("could not start {}", executable.display()))?;

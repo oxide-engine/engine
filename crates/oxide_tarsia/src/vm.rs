@@ -28,6 +28,52 @@ pub enum Value {
     Map(Vec<(String, Value)>),
 }
 
+/// The value as a script author reads it: what `log()` prints.
+impl std::fmt::Display for Value {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let number = |value: f32| {
+            let text = format!("{value:.4}");
+            let text = text.trim_end_matches('0').trim_end_matches('.');
+            if text.is_empty() || text == "-" { "0".to_owned() } else { text.to_owned() }
+        };
+        match self {
+            Self::Void | Self::None => f.write_str("none"),
+            Self::Bool(on) => write!(f, "{on}"),
+            Self::Int(value) => write!(f, "{value}"),
+            Self::Float(value) => f.write_str(&number(*value)),
+            Self::Duration(value) => write!(f, "{}s", number(*value)),
+            Self::Angle(value) => write!(f, "{}deg", number(value.to_degrees())),
+            Self::String(text) => f.write_str(text),
+            Self::Vec2([x, y]) => write!(f, "({}, {})", number(*x), number(*y)),
+            Self::Vec3([x, y, z]) => write!(f, "({}, {}, {})", number(*x), number(*y), number(*z)),
+            Self::Quat([x, y, z, w]) => write!(f, "quat({}, {}, {}, {})", number(*x), number(*y), number(*z), number(*w)),
+            Self::Color([r, g, b, a]) => write!(f, "color({}, {}, {}, {})", number(*r), number(*g), number(*b), number(*a)),
+            Self::Entity(bits) => write!(f, "entity {bits}"),
+            Self::List(items) => {
+                f.write_str("[")?;
+                for (index, item) in items.iter().enumerate() {
+                    if index > 0 {
+                        f.write_str(", ")?;
+                    }
+                    write!(f, "{item}")?;
+                }
+                f.write_str("]")
+            }
+            Self::Range { start, end, inclusive } => write!(f, "{start}{}{end}", if *inclusive { "..=" } else { ".." }),
+            Self::Map(entries) => {
+                f.write_str("{")?;
+                for (index, (key, value)) in entries.iter().enumerate() {
+                    if index > 0 {
+                        f.write_str(", ")?;
+                    }
+                    write!(f, "{key}: {value}")?;
+                }
+                f.write_str("}")
+            }
+        }
+    }
+}
+
 impl Value {
     pub fn as_bool(&self) -> bool {
         matches!(self, Self::Bool(true))

@@ -24,22 +24,97 @@ pub struct Project {
     pub build_dir: Option<PathBuf>,
 }
 
-/// `cargo` lanciato da `dir`: rustup e cargo scelgono il toolchain
-/// (`rust-toolchain.toml`) e la configurazione (`.cargo/config.toml`) dalla
-/// cartella di lavoro, non dal manifest. Quella dell'editor può essere qualunque.
+/// `cargo` started in `dir`: rustup and cargo pick the toolchain
+/// (`rust-toolchain.toml`) and the configuration (`.cargo/config.toml`) from
+/// the working folder, not from the manifest. The editor's own can be any.
+/// The folder of cargo goes first in the child's `PATH`, so cargo, rustc and
+/// the build scripts find each other even when this process was started
+/// with a `PATH` that lacks them.
 fn cargo_in(dir: &Path) -> Command {
-    let mut command = Command::new(cargo_program());
+    let program = cargo_program();
+    let mut command = Command::new(&program);
     command.current_dir(dir);
+    no_console_window(&mut command);
+    if let Some(bin) = program.parent().filter(|bin| !bin.as_os_str().is_empty()) {
+        let current = std::env::var_os("PATH").unwrap_or_default();
+        if !std::env::split_paths(&current).any(|entry| entry == bin) {
+            let paths = std::iter::once(bin.to_path_buf()).chain(std::env::split_paths(&current));
+            if let Ok(joined) = std::env::join_paths(paths) {
+                command.env("PATH", joined);
+            }
+        }
+    }
     command
 }
 
-/// The `cargo` to run. An editor opened by double-clicking a project file may
-/// not inherit a `PATH` that contains Cargo, so after `PATH` this looks where
-/// rustup installs it (`%CARGO_HOME%\bin`, then `%USERPROFILE%\.cargo\bin`).
+/// A console program started by a program without a console (the editor)
+/// would open a console window of its own: this keeps it hidden. From a
+/// terminal nothing changes, so the output still reaches it.
+pub fn no_console_window(command: &mut Command) {
+    use std::os::windows::process::CommandExt as _;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    // SAFETY: no arguments, reads the console of this process.
+    if unsafe { windows::Win32::System::Console::GetConsoleWindow() }.is_invalid() {
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+}
+
+/// The `cargo` to run. An editor opened by double-clicking a project file,
+/// or started again by the setup after an update, may not inherit a `PATH`
+/// that contains Cargo. So after `PATH` this looks where rustup installs it
+/// (`%CARGO_HOME%\bin`, then `%USERPROFILE%\.cargo\bin`), and then at the
+/// same variables as Windows keeps them for the user, in the registry.
 /// The rustup proxy is kept on purpose: it picks the toolchain from the
 /// game's `rust-toolchain.toml`.
 pub fn cargo_program() -> std::path::PathBuf {
-    find_cargo(std::env::var_os("PATH"), std::env::var_os("CARGO_HOME"), std::env::var_os("USERPROFILE"))
+    let found = find_cargo(std::env::var_os("PATH"), std::env::var_os("CARGO_HOME"), std::env::var_os("USERPROFILE"));
+    if found.is_absolute() {
+        return found;
+    }
+    let path = [registry::user("Path"), registry::machine("Path")].into_iter().flatten().reduce(|mut all, more| {
+        all.push(";");
+        all.push(more);
+        all
+    });
+    find_cargo(path, registry::user("CARGO_HOME"), registry::volatile("USERPROFILE"))
+}
+
+/// The environment Windows gives to new processes, read from the registry.
+mod registry {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::{OsStrExt as _, OsStringExt as _};
+    use windows::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
+    use windows::core::PCWSTR;
+
+    /// A variable of the user (`HKCU\Environment`), expanded.
+    pub fn user(name: &str) -> Option<OsString> {
+        read(HKEY_CURRENT_USER, "Environment", name)
+    }
+
+    /// A variable of the machine, expanded.
+    pub fn machine(name: &str) -> Option<OsString> {
+        read(HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment", name)
+    }
+
+    /// A variable of the logon session (`USERPROFILE`, `APPDATA`…).
+    pub fn volatile(name: &str) -> Option<OsString> {
+        read(HKEY_CURRENT_USER, "Volatile Environment", name)
+    }
+
+    fn read(root: HKEY, key: &str, name: &str) -> Option<OsString> {
+        let wide = |text: &str| std::ffi::OsStr::new(text).encode_wide().chain(Some(0)).collect::<Vec<u16>>();
+        let (key, name) = (wide(key), wide(name));
+        let mut bytes = 0u32;
+        // SAFETY: the strings end with a NUL and outlive the calls; the
+        // second call writes at most `bytes` bytes into `buffer`.
+        unsafe {
+            RegGetValueW(root, PCWSTR(key.as_ptr()), PCWSTR(name.as_ptr()), RRF_RT_REG_SZ, None, None, Some(&mut bytes)).ok().ok()?;
+            let mut buffer = vec![0u16; (bytes as usize).div_ceil(2)];
+            RegGetValueW(root, PCWSTR(key.as_ptr()), PCWSTR(name.as_ptr()), RRF_RT_REG_SZ, None, Some(buffer.as_mut_ptr().cast()), Some(&mut bytes)).ok().ok()?;
+            let length = buffer.iter().position(|unit| *unit == 0).unwrap_or(buffer.len());
+            Some(OsString::from_wide(&buffer[..length]))
+        }
+    }
 }
 
 fn find_cargo(path: Option<std::ffi::OsString>, cargo_home: Option<std::ffi::OsString>, profile: Option<std::ffi::OsString>) -> std::path::PathBuf {
@@ -60,25 +135,27 @@ pub const ENV_GAMES_BUILD_DIR: &str = "OXIDE_GAMES_BUILD_DIR";
 /// `cargo metadata`). Il template ha gli stessi profili e lo stesso `Cargo.lock`
 /// dell'engine, quindi le dipendenze già compilate per l'editor si riusano.
 fn shared_build_dir() -> Option<PathBuf> {
-    static SHARED: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
-    SHARED
-        .get_or_init(|| {
-            if let Some(dir) = std::env::var_os(ENV_GAMES_BUILD_DIR) {
-                return Some(PathBuf::from(dir));
-            }
-            let engine = crate::template::engine_root()?;
-            let output = cargo_in(&engine)
-                .args(["metadata", "--no-deps", "--format-version", "1", "--manifest-path"])
-                .arg(engine.join("Cargo.toml"))
-                .output()
-                .ok()?;
-            if !output.status.success() {
-                return None;
-            }
-            let metadata: Value = serde_json::from_slice(&output.stdout).ok()?;
-            metadata.get("build_directory").and_then(Value::as_str).map(PathBuf::from)
-        })
-        .clone()
+    // Kept once found; a failure (no cargo yet) is tried again next build.
+    static SHARED: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    if let Some(dir) = SHARED.get() {
+        return Some(dir.clone());
+    }
+    let dir = if let Some(dir) = std::env::var_os(ENV_GAMES_BUILD_DIR) {
+        PathBuf::from(dir)
+    } else {
+        let engine = crate::template::engine_root()?;
+        let output = cargo_in(&engine)
+            .args(["metadata", "--no-deps", "--format-version", "1", "--manifest-path"])
+            .arg(engine.join("Cargo.toml"))
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let metadata: Value = serde_json::from_slice(&output.stdout).ok()?;
+        PathBuf::from(metadata.get("build_directory").and_then(Value::as_str)?)
+    };
+    Some(SHARED.get_or_init(|| dir).clone())
 }
 
 impl Project {
@@ -92,7 +169,10 @@ impl Project {
             .args(["metadata", "--no-deps", "--format-version", "1", "--manifest-path"])
             .arg(&manifest)
             .output()
-            .context("could not run cargo metadata")?;
+            .map_err(|error| match error.kind() {
+                std::io::ErrorKind::NotFound => anyhow::anyhow!("Cargo was not found. Install Rust from https://rustup.rs, or run the OxideEngine setup again: it installs it."),
+                _ => anyhow::Error::new(error).context("could not run cargo metadata"),
+            })?;
         if !metadata.status.success() {
             // Senza console (editor) lo stderr ereditato andrebbe perso: lo riportiamo nell'errore.
             let stderr = String::from_utf8_lossy(&metadata.stderr);
@@ -355,6 +435,15 @@ mod meter_tests {
 #[cfg(test)]
 mod cargo_path_tests {
     use super::*;
+
+    #[test]
+    fn the_registry_has_the_machine_path_expanded() {
+        let path = registry::machine("Path").expect("Windows always has a machine Path");
+        let path = path.to_string_lossy().to_lowercase();
+        assert!(path.contains("system32") && !path.contains("%systemroot%"), "{path}");
+        assert!(registry::volatile("USERPROFILE").is_some());
+        assert!(registry::user("NoSuchVariableForOxideTests").is_none());
+    }
 
     #[test]
     fn cargo_is_found_outside_path() {
