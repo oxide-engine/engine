@@ -1,3 +1,5 @@
+// Installed editors open no console window; debug builds keep one for their output.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! Editor di Oxide. Non dipende da Bevy: parla con il processo di gioco
 //! attraverso `oxide_protocol` e il Bevy Remote Protocol.
 //!

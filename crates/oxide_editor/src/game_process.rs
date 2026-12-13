@@ -61,6 +61,7 @@ impl GameProcess {
             show: false,
         };
         let mut command = Command::new(executable);
+        oxide_devloop::cargo::no_console_window(&mut command);
         if let Some(project) = project {
             command.env("OXIDE_PROJECT", project);
         }
