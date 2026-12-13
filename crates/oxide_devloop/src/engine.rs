@@ -112,10 +112,10 @@ mod tests {
 
     #[test]
     fn retargets_the_manifest_keeping_the_rest() {
-        let text = "# commento\n[dependencies]\noxide_runtime = { path = \"N:/old/crates/oxide_runtime\" }\noxide_ui = { path = \"N:/old/crates/oxide_ui\" }\nbevy = \"=0.19.0\"\nrand = \"0.9\"\n";
+        let text = "# comment\n[dependencies]\noxide_runtime = { path = \"N:/old/crates/oxide_runtime\" }\noxide_ui = { path = \"N:/old/crates/oxide_ui\" }\nbevy = \"=0.19.0\"\nrand = \"0.9\"\n";
         let updated = retarget(text, "N:/new").unwrap();
         assert_eq!(runtime_path(&updated).as_deref(), Some("N:/new/crates/oxide_runtime"));
-        assert!(updated.contains("N:/new/crates/oxide_ui") && updated.contains("# commento") && updated.contains("rand = \"0.9\""));
+        assert!(updated.contains("N:/new/crates/oxide_ui") && updated.contains("# comment") && updated.contains("rand = \"0.9\""));
         assert!(updated.contains(&format!("bevy = \"{BEVY_VERSION}\"")), "{updated}");
         assert!(retarget("[dependencies]\noxide_runtime.workspace = true\n", "N:/new").is_none());
     }

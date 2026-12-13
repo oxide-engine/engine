@@ -27,7 +27,7 @@ pub fn tarsia_fn(attr: TokenStream, item: TokenStream) -> TokenStream {
     let Some(parsed) = parse_fn_sig(&tokens) else {
         return compile_error(
             Span::call_site(),
-            "#[tarsia_fn] può essere applicata solo a una `fn` con parametri semplici (es. `fn foo(x: f32) -> f32`)",
+            "#[tarsia_fn] can only be applied to a `fn` with simple parameters (e.g. `fn foo(x: f32) -> f32`)",
         );
     };
 
@@ -116,7 +116,7 @@ pub fn tarsia_fn(attr: TokenStream, item: TokenStream) -> TokenStream {
     if let Ok(extra) = TokenStream::from_str(&generated) {
         out.extend(extra);
     } else {
-        return compile_error(Span::call_site(), "Errore interno nella generazione di #[tarsia_fn]");
+        return compile_error(Span::call_site(), "internal error while generating #[tarsia_fn]");
     }
     out
 }

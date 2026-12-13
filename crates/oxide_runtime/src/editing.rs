@@ -423,9 +423,9 @@ mod tests {
         .unwrap();
         assert_eq!(spawned.all.len(), 2);
         let new_root = Entity::from_bits(spawned.roots[0].1);
-        assert!(world.get::<ChildOf>(new_root).is_none(), "senza genitore, come richiesto");
+        assert!(world.get::<ChildOf>(new_root).is_none(), "no parent, as requested");
         assert_eq!(world.get::<Transform>(new_root).unwrap().translation, Vec3::new(1.0, 0.0, 5.0));
-        let children = world.get::<Children>(new_root).expect("la gerarchia resta");
+        let children = world.get::<Children>(new_root).expect("the hierarchy stays");
         assert_eq!(children.len(), 1);
         assert_eq!(world.get::<Name>(children[0]).unwrap().as_str(), "Child");
     }

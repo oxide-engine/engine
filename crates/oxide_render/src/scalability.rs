@@ -300,7 +300,7 @@ mod tests {
 
         let clouds = scalability.clouds(&CloudsSettings { steps: 64, ..default() });
         assert_eq!(clouds.steps, 8);
-        assert_eq!(clouds.distance, CloudsSettings::default().distance, "0 non limita");
+        assert_eq!(clouds.distance, CloudsSettings::default().distance, "0 means no limit");
         scalability.clouds.max_distance = 15000.0;
         let clouds = scalability.clouds(&CloudsSettings { distance: 40000.0, ..default() });
         assert_eq!(clouds.distance, 15000.0);
@@ -341,7 +341,7 @@ mod tests {
             "r.ssao.max_quality",
             "r.patina.max_quality",
         ] {
-            assert!(names.contains(name), "{name} manca in {names}");
+            assert!(names.contains(name), "{name} missing from {names}");
         }
         app.update();
         assert_eq!(app.world().resource::<DirectionalLightShadowMap>().size, 2048);

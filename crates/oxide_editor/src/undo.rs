@@ -302,7 +302,7 @@ mod tests {
         let mut log = UndoLog::default();
         log.record(edit(1, json!(0), json!(5)));
         let command = log.begin_undo().unwrap();
-        assert!(log.begin_undo().is_none(), "uno alla volta");
+        assert!(log.begin_undo().is_none(), "one at a time");
         log.finish_undo(command);
         assert!(log.can_redo());
         let command = log.begin_redo().unwrap();

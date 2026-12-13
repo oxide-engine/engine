@@ -200,7 +200,7 @@ pub fn build(project: &Project, options: &BuildOptions, mut on_event: impl FnMut
 
     // stderr ha solo l'avanzamento in testo libero: lo si inoltra da un thread
     // a parte per non bloccare cargo se il buffer si riempie.
-    let stderr = child.stderr.take().expect("stderr è piped");
+    let stderr = child.stderr.take().expect("stderr is piped");
     let (progress_tx, progress_rx) = std::sync::mpsc::channel();
     let stderr_thread = std::thread::spawn(move || {
         let mut meter = Meter::default();
@@ -224,7 +224,7 @@ pub fn build(project: &Project, options: &BuildOptions, mut on_event: impl FnMut
     let mut executable = None;
     let mut success = false;
     let manifest = normalize(&project.manifest);
-    let stdout = child.stdout.take().expect("stdout è piped");
+    let stdout = child.stdout.take().expect("stdout is piped");
     for line in BufReader::new(stdout).lines() {
         let line = line?;
         for progress in progress_rx.try_iter() {

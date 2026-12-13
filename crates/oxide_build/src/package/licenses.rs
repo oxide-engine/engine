@@ -130,10 +130,10 @@ fn render(meta: &Metadata, root: &str, product: &str) -> anyhow::Result<(String,
         report.crates += 1;
         let license = match &pkg.license {
             Some(l) => l.clone(),
-            None if pkg.license_file.is_some() => "vedi testo".to_owned(),
+            None if pkg.license_file.is_some() => "see text".to_owned(),
             None => {
                 report.without_license.push(label.clone());
-                "NON INDICATA".to_owned()
+                "NOT STATED".to_owned()
             }
         };
         let entry = match &pkg.repository {
@@ -229,7 +229,7 @@ mod tests {
             license: Some("MIT".into()),
             license_file: None,
             repository: None,
-            manifest_path: PathBuf::from("Z:/non/esiste/Cargo.toml"),
+            manifest_path: PathBuf::from("Z:/does/not/exist/Cargo.toml"),
             source: source.map(Into::into),
             targets: vec![Target { kind: vec![kind.into()] }],
         }
@@ -261,8 +261,8 @@ mod tests {
                 ],
             },
         };
-        let (text, report) = render(&meta, "game", "Gioco").unwrap();
-        assert_eq!(report.crates, 1, "solo lib: niente proc-macro, syn, cc");
+        let (text, report) = render(&meta, "game", "Game").unwrap();
+        assert_eq!(report.crates, 1, "only lib: no proc-macro, syn, cc");
         assert_eq!(report.without_text, ["lib 1.0.0"]);
         assert!(text.contains("engine 1.0.0 (MIT)"));
         assert!(!text.contains("syn"));

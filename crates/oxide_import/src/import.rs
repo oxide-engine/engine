@@ -162,7 +162,7 @@ pub fn import(
             }
         }
         for missing in &record.missing {
-            report.warnings.push(format!("{}: riferimento mancante {missing}", record.path));
+            report.warnings.push(format!("{}: missing reference {missing}", record.path));
         }
         documents.push((record, doc));
     }
@@ -452,9 +452,9 @@ fn import_facet(
             facet,
         )?;
         for skipped in &stats.skipped {
-            report.warnings.push(format!("{}: Facet salta {skipped}", record.path));
+            report.warnings.push(format!("{}: Facet skips {skipped}", record.path));
         }
-        // Prima le pagine, poi il `.facet`: chi trova il `.facet` trova anche le pagine.
+        // Pages first, then the `.facet`: whoever finds the `.facet` also finds the pages.
         write_atomic(&pages_out, &file.streaming)?;
         write_atomic(&meta_out, &file.write_meta())?;
         report.facet_processed += 1;

@@ -1804,7 +1804,7 @@ mod tests {
         let text = function_preview_graph(&examples::rim_glow_function());
         let graph = MaterialGraph::from_ron(&text).unwrap();
         assert_eq!(graph.kind, GraphKind::Material);
-        let compiled = compile(&graph, &NoFunctions, &CompileOptions::default()).expect("compila");
+        let compiled = compile(&graph, &NoFunctions, &CompileOptions::default()).expect("compiles");
         assert_eq!(compiled.settings.shading, ShadingModel::Unlit);
         assert!(compiled.body.contains("oxmat_fresnel"));
     }

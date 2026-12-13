@@ -267,7 +267,7 @@ fn run_bench(
         sorted.sort_by(f32::total_cmp);
         let p99 = sorted[((sorted.len() as f32 * 0.99) as usize).min(sorted.len() - 1)];
         println!(
-            "[patina_test] {:.1} FPS medi, {:.2} ms medi, p99 {:.2} ms",
+            "[patina_test] {:.1} FPS mean, {:.2} ms mean, p99 {:.2} ms",
             frames.len() as f32 / total,
             total * 1000.0 / frames.len() as f32,
             p99 * 1000.0

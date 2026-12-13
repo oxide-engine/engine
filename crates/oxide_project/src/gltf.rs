@@ -342,10 +342,10 @@ mod tests {
 
     #[test]
     fn resolve_relativo() {
-        assert_eq!(resolve_uri("a/b/scena.gltf", "textures/x.png"), "a/b/textures/x.png");
-        assert_eq!(resolve_uri("a/b/scena.gltf", "./textures/x%20y.png"), "a/b/textures/x y.png");
-        assert_eq!(resolve_uri("a/b/scena.gltf", "../c.bin"), "a/c.bin");
-        assert_eq!(resolve_uri("scena.gltf", "c.bin"), "c.bin");
+        assert_eq!(resolve_uri("a/b/scene.gltf", "textures/x.png"), "a/b/textures/x.png");
+        assert_eq!(resolve_uri("a/b/scene.gltf", "./textures/x%20y.png"), "a/b/textures/x y.png");
+        assert_eq!(resolve_uri("a/b/scene.gltf", "../c.bin"), "a/c.bin");
+        assert_eq!(resolve_uri("scene.gltf", "c.bin"), "c.bin");
     }
 
     #[test]

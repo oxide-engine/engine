@@ -60,7 +60,7 @@ impl MaterialInstance {
 
     pub fn to_ron(&self) -> String {
         let config = ron::ser::PrettyConfig::new().struct_names(false).compact_arrays(true).new_line("\n".to_owned());
-        ron::ser::to_string_pretty(self, config).expect("un'istanza si serializza sempre")
+        ron::ser::to_string_pretty(self, config).expect("an instance always serializes")
     }
 }
 
@@ -75,7 +75,7 @@ pub fn resolve(path: &str, load: &dyn Fn(&str) -> Option<MaterialInstance>) -> R
     let mut chain = vec![normalize(path)];
     let mut overrides = BTreeMap::new();
     loop {
-        let current = chain.last().expect("mai vuota").clone();
+        let current = chain.last().expect("never empty").clone();
         if !is_instance_path(&current) {
             return Ok(ResolvedMaterial { graph: current, overrides, chain });
         }

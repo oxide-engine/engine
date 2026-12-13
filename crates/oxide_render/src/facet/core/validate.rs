@@ -10,39 +10,39 @@ use super::dag::{Dag, NO_GROUP, position_remap};
 pub fn check_invariants(dag: &Dag) -> Result<(), String> {
     for (g, group) in dag.groups.iter().enumerate() {
         if group.parents.is_empty() {
-            return Err(format!("gruppo {g} senza genitori"));
+            return Err(format!("group {g} without parents"));
         }
         for &c in &group.children {
             let child = &dag.clusters[c as usize];
             if child.group != g as u32 {
-                return Err(format!("cluster {c}: gruppo {} invece di {g}", child.group));
+                return Err(format!("cluster {c}: group {} instead of {g}", child.group));
             }
             if child.parent_error != group.error || child.parent_sphere != group.sphere {
-                return Err(format!("cluster {c}: errore o sfera del genitore diversi da quelli del gruppo {g}"));
+                return Err(format!("cluster {c}: parent error or sphere differs from group {g}"));
             }
             if group.error < child.lod_error {
-                return Err(format!("I1: gruppo {g} errore {} < errore del figlio {c} {}", group.error, child.lod_error));
+                return Err(format!("I1: group {g} error {} < error of child {c} {}", group.error, child.lod_error));
             }
             if !group.sphere.contains(&child.lod_sphere) {
-                return Err(format!("I1: la sfera del gruppo {g} non contiene quella del figlio {c}"));
+                return Err(format!("I1: the sphere of group {g} does not contain that of child {c}"));
             }
         }
         for &p in &group.parents {
             let parent = &dag.clusters[p as usize];
             if parent.lod_error != group.error || parent.lod_sphere != group.sphere {
-                return Err(format!("I2: genitore {p} con errore o sfera diversi dal gruppo {g}"));
+                return Err(format!("I2: parent {p} with error or sphere different from group {g}"));
             }
             if parent.generating_group != g as u32 {
-                return Err(format!("genitore {p}: gruppo generatore {} invece di {g}", parent.generating_group));
+                return Err(format!("parent {p}: generating group {} instead of {g}", parent.generating_group));
             }
         }
     }
     for (i, c) in dag.clusters.iter().enumerate() {
         if c.group == NO_GROUP && c.parent_error != f32::INFINITY {
-            return Err(format!("radice {i} con errore del genitore finito"));
+            return Err(format!("root {i} with a finite parent error"));
         }
         if c.triangle_count() == 0 || c.triangle_count() > super::dag::MAX_CLUSTER_TRIANGLES {
-            return Err(format!("cluster {i} con {} triangoli", c.triangle_count()));
+            return Err(format!("cluster {i} with {} triangles", c.triangle_count()));
         }
     }
     Ok(())
@@ -66,7 +66,7 @@ pub fn check_single_cut(dag: &Dag, view: &LodView) -> Result<(), String> {
             current = &dag.clusters[group.parents[0] as usize];
         }
         if drawn != 1 {
-            return Err(format!("foglia {leaf}: {drawn} cluster disegnati lungo la catena"));
+            return Err(format!("leaf {leaf}: {drawn} clusters drawn along the chain"));
         }
     }
     Ok(())

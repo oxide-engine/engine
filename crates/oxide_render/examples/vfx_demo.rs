@@ -125,7 +125,7 @@ fn setup(
     sphere.validate().unwrap();
     let d = dag::build(&sphere);
     let h = hierarchy::build(&d);
-    let e = encode::encode("sfera", &sphere, &d, &h, encode::effective_precision(&sphere, encode::DEFAULT_POSITION_PRECISION));
+    let e = encode::encode("sphere", &sphere, &d, &h, encode::effective_precision(&sphere, encode::DEFAULT_POSITION_PRECISION));
     let facet = facets.add(FacetAsset::in_memory(vec![Arc::new(e.mesh)], e.streaming));
     commands.spawn((
         FacetMesh3d { asset: facet, mesh: 0 },

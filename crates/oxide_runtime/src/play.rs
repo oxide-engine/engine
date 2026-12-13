@@ -329,8 +329,8 @@ mod tests {
         let p = world.entity(player);
         assert_eq!(p.get::<Transform>().unwrap().translation, Vec3::ZERO);
         assert_eq!(p.get::<Health>(), Some(&Health(100.0)));
-        assert!(p.get::<PowerUp>().is_none(), "il potenziamento preso giocando si toglie");
-        assert!(p.get::<RuntimeOnly>().is_some(), "lo stato interno resta");
+        assert!(p.get::<PowerUp>().is_none(), "the power-up picked up while playing is removed");
+        assert!(p.get::<RuntimeOnly>().is_some(), "the internal state stays");
         assert_eq!(p.get::<Children>().map(|c| c.to_vec()), Some(vec![child]));
         assert!(world.get_entity(bullet).is_err());
         let mut crates = world.query::<(&Name, &Health, &Transform)>();

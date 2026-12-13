@@ -536,7 +536,7 @@ mod tests {
     fn transform_has_vectors_and_rotation_in_order() {
         let value = json!({ "translation": [1.0, 2.0, 3.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0] });
         let field = build_field(&schema(), Some("T"), "Transform", "", &value);
-        let FieldKind::Group(children) = field.kind else { panic!("atteso un gruppo") };
+        let FieldKind::Group(children) = field.kind else { panic!("expected a group") };
         let labels: Vec<_> = children.iter().map(|c| (c.label.as_str(), c.path.as_str())).collect();
         assert_eq!(labels, [("translation", ".translation"), ("rotation", ".rotation"), ("scale", ".scale")]);
         assert_eq!(
@@ -571,7 +571,7 @@ mod tests {
         let field = build_field(&schema(), Some("BaseColor"), "BaseColor", "", &value);
         let FieldKind::Group(children) = field.kind else { panic!() };
         assert_eq!(children[0].path, ".0");
-        let FieldKind::Color { variant, channels } = &children[0].kind else { panic!("atteso un colore") };
+        let FieldKind::Color { variant, channels } = &children[0].kind else { panic!("expected a color") };
         assert_eq!(variant, "Srgba");
         assert_eq!(channels.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["red", "green", "blue", "alpha"]);
         let updated = color_with_channel(&children[0].raw, "green", 0.0).unwrap();

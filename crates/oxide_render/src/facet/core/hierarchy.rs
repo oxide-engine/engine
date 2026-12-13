@@ -96,7 +96,7 @@ impl Hierarchy {
     pub fn root_node(&self) -> u32 {
         match self.root.child {
             ChildRef::Node(n) => n,
-            _ => unreachable!("la radice è sempre un nodo"),
+            _ => unreachable!("the root is always a node"),
         }
     }
 

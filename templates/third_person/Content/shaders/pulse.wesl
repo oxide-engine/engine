@@ -1,14 +1,14 @@
-//! Esempio di materiale custom: strisce luminose che salgono sulla mesh.
+//! Example of a custom material: glowing stripes that rise along the mesh.
 //!
-//! Lo usa il cubo del gioco (`ShaderMaterial` in `src/main.rs`). Salvando
-//! questo file con l'editor aperto, il gioco lo ricarica subito (hot reload).
+//! The game's cube uses it (`ShaderMaterial` in `src/main.rs`). Save this
+//! file while the editor is open and the game reloads it at once (hot reload).
 //!
-//! I dati del componente arrivano in `oxide_material`:
-//! - `params0`: x velocità, y frequenza delle strisce, z intensità della luce;
-//! - `params1`: colore delle strisce.
+//! The component's data arrives in `oxide_material`:
+//! - `params0`: x speed, y stripe frequency, z light intensity;
+//! - `params1`: stripe colour.
 //!
-//! Lo stesso file serve al G-buffer deferred (`PREPASS_PIPELINE`) e alla
-//! passata forward: si modifica `pbr_input`, la luce la fa Bevy.
+//! The same file serves the deferred G-buffer (`PREPASS_PIPELINE`) and the
+//! forward pass: it changes `pbr_input`, Bevy does the lighting.
 
 import bevy_pbr::render::pbr_fragment::pbr_input_from_standard_material;
 import oxide_render::shaders::material::{oxide_material, time};

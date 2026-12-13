@@ -158,7 +158,7 @@ impl RadianceCachePipelines {
                 )),
             ));
         }
-        self.dummy.as_ref().expect("appena creato")
+        self.dummy.as_ref().expect("just created")
     }
 
     pub fn lookup_bind_group(&self, device: &RenderDevice, pipeline_cache: &PipelineCache, cache: &RadianceCache) -> BindGroup {
@@ -685,7 +685,7 @@ mod tests {
         for level in 0..CLIPMAPS {
             let center = probe_center(origin, level, Vec3::new(5.0, 7.0, 11.0));
             let cells = center / cell_size(level);
-            assert!((cells - cells.round()).abs().max_element() < 1e-3, "livello {level}: {cells}");
+            assert!((cells - cells.round()).abs().max_element() < 1e-3, "level {level}: {cells}");
         }
         // Un probe del livello 1 coincide con uno del livello 0.
         let coarse = probe_center(origin, 1, Vec3::new(20.0, 20.0, 20.0));

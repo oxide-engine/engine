@@ -523,7 +523,7 @@ pub(super) fn patina_gather(
         contents: bytemuck::bytes_of(&reflection_params),
         usage: BufferUsages::UNIFORM,
     });
-    let view_binding = view_uniforms.uniforms.binding().expect("controllato sopra");
+    let view_binding = view_uniforms.uniforms.binding().expect("checked above");
     let trace_group = device.create_bind_group(
         "patina_reflections_trace",
         &pipeline_cache.get_bind_group_layout(&pipelines.reflect_layouts[0]),

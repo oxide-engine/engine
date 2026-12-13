@@ -230,7 +230,7 @@ impl Streaming {
             for (p, entry) in mesh.data.pages.iter().enumerate() {
                 if entry.root == 1 {
                     // Le pagine radice sono nel `.facet`, in memoria: la lettura non fallisce.
-                    let words = mesh.asset.page_words(mesh.index, p as u32).expect("pagina radice");
+                    let words = mesh.asset.page_words(mesh.index, p as u32).expect("root page");
                     uploads.push((self.page_table[(mesh.page_table + p as u32) as usize], words));
                 }
             }
@@ -525,7 +525,7 @@ mod tests {
     fn memory(c: std::borrow::Cow<'_, [u32]>) -> &[u32] {
         match c {
             std::borrow::Cow::Borrowed(s) => s,
-            std::borrow::Cow::Owned(_) => unreachable!("pagine in memoria"),
+            std::borrow::Cow::Owned(_) => unreachable!("pages in memory"),
         }
     }
 
@@ -557,7 +557,7 @@ mod tests {
             s.update(&requests, &usage);
         }
         let (requests, _, clusters) = frame(&s, &asset, &view, 999);
-        assert_eq!(requests[0], 0, "lo streaming non converge");
+        assert_eq!(requests[0], 0, "streaming does not converge");
         let full =
             residency::select(&asset.meshes[0], |p| memory(asset.page_words(0, p).unwrap()), &vec![true; pages as usize], &view);
         assert_eq!(clusters, full.clusters);
@@ -569,7 +569,7 @@ mod tests {
         for m in &s.meshes {
             for (p, &resident) in m.resident.iter().enumerate() {
                 if resident {
-                    assert!(m.data.dependencies(p as u32).iter().all(|&d| m.resident[d as usize]), "figlio senza genitori");
+                    assert!(m.data.dependencies(p as u32).iter().all(|&d| m.resident[d as usize]), "child without parents");
                 }
             }
         }
@@ -594,7 +594,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         let (requests, _, clusters) = frame(&s, &asset, &view, 9999);
-        assert_eq!(requests[0], 0, "lo streaming su thread non converge");
+        assert_eq!(requests[0], 0, "threaded streaming does not converge");
         let full =
             residency::select(&asset.meshes[0], |p| memory(asset.page_words(0, p).unwrap()), &vec![true; pages as usize], &view);
         assert_eq!(clusters, full.clusters);
@@ -625,7 +625,7 @@ mod tests {
         // La stessa pagina chiesta davvero libera uno slot.
         let requests = [1, 0, page, 2.0f32.to_bits()];
         s.update(&requests, &usage);
-        assert!(s.stats.evicted >= 1, "una richiesta vera può liberare");
+        assert!(s.stats.evicted >= 1, "a real request can evict");
     }
 
     #[test]
@@ -646,7 +646,7 @@ mod tests {
                     .iter()
                     .map(|loc| encoded.locations.iter().position(|l| l == loc).unwrap() as u32)
                     .collect();
-                assert_eq!(validate::open_edges(&d, &mesh.positions, &ids), 0, "crepe con il pool pieno");
+                assert_eq!(validate::open_edges(&d, &mesh.positions, &ids), 0, "cracks with a full pool");
                 s.update(&requests, &usage);
                 assert!(s.stats.resident_slots <= 1);
             }

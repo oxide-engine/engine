@@ -219,29 +219,29 @@ impl TerrainData {
         out.extend(self.size.x.to_le_bytes());
         out.extend(self.size.y.to_le_bytes());
         out.extend((raw.len() as u64).to_le_bytes());
-        out.extend(zstd::bulk::compress(&raw, 3).expect("compressione in memoria"));
+        out.extend(zstd::bulk::compress(&raw, 3).expect("in-memory compression"));
         out
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self, String> {
         let mut head = Reader(bytes);
         if head.take(4)? != MAGIC {
-            return Err("non è un file di dati del terreno".into());
+            return Err("not a terrain data file".into());
         }
         let version = head.u32()?;
         if version != VERSION {
-            return Err(format!("versione {version} dei dati del terreno non supportata"));
+            return Err(format!("unsupported terrain data version {version}"));
         }
         let size = UVec2::new(head.u32()?, head.u32()?);
         let max = MAX_CHUNKS * CHUNK_QUADS + 1;
         if size.min_element() < CHUNK_QUADS + 1 || size.max_element() > max || (size - UVec2::ONE) % CHUNK_QUADS != UVec2::ZERO {
-            return Err(format!("dimensioni del terreno non valide: {}×{}", size.x, size.y));
+            return Err(format!("invalid terrain size: {}×{}", size.x, size.y));
         }
         let length = u64::from_le_bytes(head.take(8)?.try_into().unwrap()) as usize;
         // Le piante non hanno un tetto naturale: un limite largo evita solo
         // che un file rovinato chieda tutta la memoria.
         if length > 4 << 30 {
-            return Err("dati del terreno troppo grandi".into());
+            return Err("terrain data too large".into());
         }
         let raw = zstd::bulk::decompress(head.0, length).map_err(|e| e.to_string())?;
         let mut r = Reader(&raw);
@@ -267,7 +267,7 @@ impl TerrainData {
             let length = r.u32()? as usize;
             let name = String::from_utf8_lossy(r.take(length)?).into_owned();
             let count = r.u32()? as usize;
-            let bytes = r.take(count.checked_mul(16).ok_or("dati del terreno troncati")?)?;
+            let bytes = r.take(count.checked_mul(16).ok_or("truncated terrain data")?)?;
             let list = bytes
                 .chunks_exact(16)
                 .map(|b| {
@@ -291,7 +291,7 @@ struct Reader<'a>(&'a [u8]);
 
 impl<'a> Reader<'a> {
     fn take(&mut self, count: usize) -> Result<&'a [u8], String> {
-        let (out, rest) = self.0.split_at_checked(count).ok_or("dati del terreno troncati")?;
+        let (out, rest) = self.0.split_at_checked(count).ok_or("truncated terrain data")?;
         self.0 = rest;
         Ok(out)
     }
@@ -324,7 +324,7 @@ pub(crate) mod tests {
         data.weights[77] = [0, 100, 155, 0, 0, 0, 0, 0];
         data.heights[3] = 0;
         data.heights[4] = 65535;
-        data.plants.insert("Erba".into(), vec![PaintedPlant { position: Vec2::new(1.5, -3.0), scale: 0.7, yaw: 2.0 }]);
+        data.plants.insert("Grass".into(), vec![PaintedPlant { position: Vec2::new(1.5, -3.0), scale: 0.7, yaw: 2.0 }]);
         let bytes = data.encode();
         assert_eq!(TerrainData::decode(&bytes).unwrap(), data);
         assert!(bytes.len() < data.heights.len() * 4, "{}", bytes.len());
@@ -333,7 +333,7 @@ pub(crate) mod tests {
     #[test]
     fn broken_files_are_errors() {
         let bytes = hills([1, 1]).1.encode();
-        assert!(TerrainData::decode(b"ciao").is_err());
+        assert!(TerrainData::decode(b"oops").is_err());
         for cut in [5, 12, 23, 40, bytes.len() - 1] {
             assert!(TerrainData::decode(&bytes[..cut]).is_err(), "{cut}");
         }

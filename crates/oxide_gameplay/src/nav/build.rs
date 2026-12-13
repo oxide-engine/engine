@@ -545,9 +545,9 @@ fn column_surfaces(
 pub(super) const DIRS: [(i32, i32); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
 
 fn compute_links(mesh: &NavMesh, pool: &ComputeTaskPool) -> Vec<[u32; 4]> {
-    let grid = mesh.grid.expect("griglia presente");
-    // Su un pendio ammesso due celle vicine distano in altezza più di un gradino
-    // quando la cella è grande: il limite segue la pendenza.
+    let grid = mesh.grid.expect("grid present");
+    // On an allowed slope two neighbouring cells differ in height by more than a step
+    // when the cell is large: the limit follows the slope.
     let slope = grid.cell * mesh.settings.max_slope_degrees.clamp(0.0, 80.0).to_radians().tan();
     let step = mesh.settings.step_height.max(slope * 1.01);
     let nodes: Vec<u32> = (0..mesh.heights.len() as u32).collect();
@@ -588,7 +588,7 @@ fn erode(mesh: &mut NavMesh, radius: f32) {
     if radius <= 0.0 || count == 0 {
         return;
     }
-    let cell = mesh.grid.expect("griglia").cell;
+    let cell = mesh.grid.expect("grid").cell;
     #[derive(PartialEq, PartialOrd)]
     struct Item(f32, u32);
     impl Eq for Item {}
@@ -814,7 +814,7 @@ mod tests {
 
         let second = NavGeometry { shapes: vec![chunk(0.0, 0.4), chunk(16.0, 0.4), chunk(32.0, 0.1), wall] };
         let updated = build_cached(&second, &settings, &mut cache);
-        assert!(cache.recomputed < total / 2, "{} di {total}", cache.recomputed);
+        assert!(cache.recomputed < total / 2, "{} of {total}", cache.recomputed);
         let scratch = build(&second, &settings);
         assert_eq!((updated.heights, updated.columns, updated.links), (scratch.heights, scratch.columns, scratch.links));
     }
@@ -831,14 +831,14 @@ mod tests {
         let mut worst = 0.0f32;
         for polygon in &mesh.polygons {
             let [a, b, c, d] = polygon.corners;
-            // I punti a metà dei lati: il debug draw disegna solo i bordi.
+            // The midpoints of the edges: the debug draw only draws the borders.
             for p in [(a + b) / 2.0, (b + c) / 2.0, (c + d) / 2.0, (d + a) / 2.0] {
                 let Some((ground, _)) = field.sample(p.xy()) else { continue };
                 worst = worst.max((p.z - ground).abs());
             }
         }
-        // Tolleranza più mezza cella di pendenza: i capi stanno al centro delle celle.
-        assert!(worst < 0.4, "il disegno si stacca dal terreno di {worst} m");
-        assert!(mesh.polygons.len() < mesh.walkable_nodes() / 4, "{} poligoni", mesh.polygons.len());
+        // Tolerance plus half a cell of slope: the corners sit at the centre of the cells.
+        assert!(worst < 0.4, "the drawing lifts off the terrain by {worst} m");
+        assert!(mesh.polygons.len() < mesh.walkable_nodes() / 4, "{} polygons", mesh.polygons.len());
     }
 }

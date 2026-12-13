@@ -97,7 +97,7 @@ def paint(layer, radius, spacing, strength=0.6, **where):
     """Dipinge un layer nei punti che rispondono alle condizioni."""
     points = editor("terrain.scatter", center=[0, 0], radius=370, spacing=spacing, seed=3, **where)
     spots = [[p["position"][0], p["position"][1]] for p in points]
-    print(f"{layer}: {len(spots)} pennellate")
+    print(f"{layer}: {len(spots)} brush strokes")
     for i in range(0, len(spots), 200):
         editor("terrain.stroke", terrain=ASSET, tool="paint", layer=layer, radius=radius, strength=strength, falloff=0.7,
                points=spots[i : i + 200], seconds=0.15)

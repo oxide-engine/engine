@@ -419,7 +419,7 @@ pub fn generate(positions: &[Vec3], indices: &[u32], settings: &CardSettings) ->
             .filter_map(|(d, list)| list.last().map(|c| (d, c.weighted)))
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(d, _)| d)
-            .expect("ci sono cluster");
+            .expect("there are clusters");
         clusters[smallest].pop();
     }
 
@@ -550,7 +550,7 @@ mod tests {
     /// posizioni f32×3 e indici u32). Uso:
     /// `cargo test -p oxide_render --no-default-features --release --lib card_coverage -- --ignored --nocapture`
     #[test]
-    #[ignore = "serve un file di mesh"]
+    #[ignore = "needs a mesh file"]
     fn card_coverage_of_real_meshes() {
         use super::super::chunks;
         let bytes = std::fs::read(std::env::var("PATINA_MESHES").expect("PATINA_MESHES")).unwrap();
@@ -615,7 +615,7 @@ mod tests {
             .collect();
         let sum = rows.iter().fold([0.0f32; 4], |s, r| [0, 1, 2, 3].map(|k| s[k] + r.1[k]));
         println!(
-            "area {:.0} m², coperta {:.1}%, nessuna card rivolta {:.1}%, fuori dai box {:.1}%, card {}",
+            "area {:.0} m², covered {:.1}%, no card facing {:.1}%, outside the boxes {:.1}%, cards {}",
             sum[0],
             100.0 * sum[1] / sum[0],
             100.0 * sum[2] / sum[0],
@@ -625,7 +625,7 @@ mod tests {
         rows.sort_by(|a, b| (b.1[0] - b.1[1]).total_cmp(&(a.1[0] - a.1[1])));
         for (label, area, parts, cards) in rows.iter().take(14) {
             println!(
-                "{:>6.0} m² scoperti su {:>6.0} ({:>3.0}% coperto, rivolte {:>3.0}%, box {:>3.0}%), {parts} pezzi, {cards} card  {label}",
+                "{:>6.0} m² uncovered of {:>6.0} ({:>3.0}% covered, facing {:>3.0}%, box {:>3.0}%), {parts} parts, {cards} cards  {label}",
                 area[0] - area[1],
                 area[0],
                 100.0 * area[1] / area[0],
@@ -654,7 +654,7 @@ mod tests {
         cuboid([0.0, 1.0, -1.9], [1.8, 1.0, 0.1], &mut p, &mut i);
         cuboid([0.0, 1.0, 1.9], [1.8, 1.0, 0.1], &mut p, &mut i);
         let cards = generate(&p, &i, &CardSettings::default()).unwrap();
-        assert!(cards.len() > 6 && cards.len() <= DEFAULT_MAX_CARDS, "{} card", cards.len());
+        assert!(cards.len() > 6 && cards.len() <= DEFAULT_MAX_CARDS, "{} cards", cards.len());
         let two_sided = generate(&p, &i, &CardSettings { two_sided: true, ..Default::default() }).unwrap();
         assert!(two_sided.len() <= 6);
     }

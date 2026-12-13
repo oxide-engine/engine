@@ -153,7 +153,7 @@ impl DevSession {
             .and_then(|snapshot| {
                 let bytes = serde_json::to_vec(&snapshot)?;
                 let path = self.snapshot_path();
-                std::fs::create_dir_all(path.parent().expect("ha un genitore"))?;
+                std::fs::create_dir_all(path.parent().expect("has a parent"))?;
                 std::fs::write(&path, &bytes)?;
                 Ok((path, bytes.len()))
             });

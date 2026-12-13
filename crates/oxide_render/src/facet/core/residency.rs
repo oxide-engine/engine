@@ -31,7 +31,7 @@ pub fn available_groups(mesh: &MeshData, resident: &[bool]) -> Vec<bool> {
         let parents_ok = mesh.group_parent_groups[start as usize..(start + count) as usize]
             .iter()
             .all(|&pg| {
-                debug_assert!(pg as usize > g, "il gruppo di un genitore viene dopo");
+                debug_assert!(pg as usize > g, "a parent's group comes later");
                 available[pg as usize]
             });
         available[g] = pages_ok && parents_ok;

@@ -116,13 +116,13 @@ fn queries_hit_colliders_and_respect_filters() {
     };
     app.world_mut().run_system_once(ask).unwrap();
     let results = app.world().resource::<Results>();
-    let ray = results.ray.expect("il raggio colpisce il muro");
+    let ray = results.ray.expect("the ray hits the wall");
     assert_eq!(ray.entity, wall);
     assert!((ray.distance - 4.5).abs() < 1e-3, "{ray:?}");
     assert!((ray.normal - Vec3::NEG_X).length() < 1e-3);
-    assert!(results.ray_other_layer.is_none(), "layer diverso");
-    assert!(results.ray_excluded.is_none(), "entità esclusa");
-    let cast = results.cast.expect("la sfera tocca il muro");
+    assert!(results.ray_other_layer.is_none(), "different layer");
+    assert!(results.ray_excluded.is_none(), "excluded entity");
+    let cast = results.cast.expect("the sphere touches the wall");
     assert!((cast.distance - 4.0).abs() < 1e-2, "{cast:?}");
     assert_eq!(results.overlap, vec![wall]);
     assert!(results.overlap_far.is_empty());

@@ -23,8 +23,8 @@ struct Builder {
 impl Builder {
     fn material() -> Self {
         let mut graph = MaterialGraph::new_material();
-        let out = graph.output_node().expect("appena creato").id;
-        graph.node_mut(out).expect("c'è").pos = [0.0, 0.0];
+        let out = graph.output_node().expect("just created").id;
+        graph.node_mut(out).expect("present").pos = [0.0, 0.0];
         Self { graph }
     }
 
@@ -36,7 +36,7 @@ impl Builder {
     }
 
     fn out(&self) -> NodeId {
-        self.graph.output_node().expect("c'è Material Output").id
+        self.graph.output_node().expect("there is a Material Output").id
     }
 
     fn node(&mut self, kind: &str, x: f32, y: f32) -> NodeId {
@@ -161,7 +161,7 @@ pub fn lava() -> MaterialGraph {
     b.link(noise, "out", bump, "height").input(bump, "strength", Value::Float(0.12));
 
     let out_x = 560.0;
-    b.graph.node_mut(out).expect("c'è").pos = [out_x, -40.0];
+    b.graph.node_mut(out).expect("present").pos = [out_x, -40.0];
     b.link(rock, "out", out, "base_color").link(emissive, "out", out, "emissive").link(roughness, "out", out, "roughness").link(bump, "normal", out, "normal");
 
     b.comment("Flowing noise", [-1600.0, -140.0], [1040.0, 560.0], [0.25, 0.35, 0.55]);
@@ -220,7 +220,7 @@ pub fn water() -> MaterialGraph {
     let alpha = b.node("multiply", 740.0, -180.0);
     b.link(see_through, "out", alpha, "a").link(fade, "out", alpha, "b");
 
-    b.graph.node_mut(out).expect("c'è").pos = [1020.0, -200.0];
+    b.graph.node_mut(out).expect("present").pos = [1020.0, -200.0];
     b.link(color, "out", out, "base_color").link(alpha, "out", out, "opacity").link(bump, "normal", out, "normal");
     b.input(out, "roughness", Value::Float(0.06)).input(out, "specular", Value::Float(0.6));
 
@@ -293,7 +293,7 @@ pub fn foliage() -> MaterialGraph {
         .link(anchor, "out", wind, "mask")
         .link(wind, "offset", out, "world_position_offset");
 
-    b.graph.node_mut(out).expect("c'è").pos = [380.0, -40.0];
+    b.graph.node_mut(out).expect("present").pos = [380.0, -40.0];
     b.input(out, "roughness", Value::Float(0.6)).input(out, "specular", Value::Float(0.35));
 
     b.comment("Leaf shape (opacity mask)", [-1540.0, -180.0], [1820.0, 660.0], [0.25, 0.5, 0.2]);

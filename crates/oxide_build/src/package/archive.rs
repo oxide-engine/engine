@@ -57,22 +57,22 @@ mod tests {
     fn zip_con_cartella_radice() {
         let root = std::env::temp_dir().join(format!("oxide-zip-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let dir = root.join("Gioco-1.0.0-win64");
+        let dir = root.join("Game-1.0.0-win64");
         std::fs::create_dir_all(dir.join("assets")).unwrap();
-        std::fs::write(dir.join("Gioco.exe"), vec![7u8; 10_000]).unwrap();
-        std::fs::write(dir.join("assets/a.txt"), "ciao").unwrap();
+        std::fs::write(dir.join("Game.exe"), vec![7u8; 10_000]).unwrap();
+        std::fs::write(dir.join("assets/a.txt"), "text").unwrap();
         let zip_path = root.join("out.zip");
         let size = zip_dir(&dir, &zip_path, &Cancel::default()).unwrap();
-        assert!(size > 0 && size < 10_000, "comprime: {size}");
+        assert!(size > 0 && size < 10_000, "compresses: {size}");
 
         let mut archive = zip::ZipArchive::new(File::open(&zip_path).unwrap()).unwrap();
         let names: Vec<_> = archive.file_names().map(|n| n.unwrap().into_owned()).collect();
-        assert!(names.contains(&"Gioco-1.0.0-win64/Gioco.exe".to_owned()), "{names:?}");
-        assert!(names.contains(&"Gioco-1.0.0-win64/assets/a.txt".to_owned()));
+        assert!(names.contains(&"Game-1.0.0-win64/Game.exe".to_owned()), "{names:?}");
+        assert!(names.contains(&"Game-1.0.0-win64/assets/a.txt".to_owned()));
         let mut text = String::new();
-        std::io::Read::read_to_string(&mut archive.by_name("Gioco-1.0.0-win64/assets/a.txt").unwrap(), &mut text)
+        std::io::Read::read_to_string(&mut archive.by_name("Game-1.0.0-win64/assets/a.txt").unwrap(), &mut text)
             .unwrap();
-        assert_eq!(text, "ciao");
+        assert_eq!(text, "text");
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

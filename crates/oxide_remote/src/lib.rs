@@ -127,7 +127,7 @@ fn hello(In(_): In<Option<Value>>) -> BrpResult {
     Ok(serde_json::to_value(Hello {
         protocol_version: PROTOCOL_VERSION,
     })
-    .expect("Hello è sempre serializzabile"))
+    .expect("Hello always serializes"))
 }
 
 /// Legge i parametri di un metodo BRP.

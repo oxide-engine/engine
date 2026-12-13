@@ -53,7 +53,7 @@ pub fn apply(world: &mut World, request: UiPreview) {
     let root = match existing {
         Some(root) => {
             if world.get::<UiRoot>(root).is_some_and(|r| r.document != path) {
-                world.get_mut::<UiRoot>(root).expect("radice").document = path.clone();
+                world.get_mut::<UiRoot>(root).expect("root").document = path.clone();
             }
             root
         }
@@ -68,7 +68,7 @@ pub fn apply(world: &mut World, request: UiPreview) {
     };
     {
         let mut entity = world.entity_mut(root);
-        let mut state = entity.get_mut::<UiRootState>().expect("stato");
+        let mut state = entity.get_mut::<UiRootState>().expect("state");
         if let Some(document) = request.document {
             state.override_document = Some(document);
             state.dirty = true;

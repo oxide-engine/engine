@@ -1,9 +1,9 @@
-# Packaging con `oxide package` / `oxide-package`.
+# Packaging with `oxide package` / `oxide-package`.
 
 [product]
 name = "Gameplay Demo"
 publisher = "OxideEngine"
-description = "Piccolo gioco dimostrativo di OxideEngine"
+description = "Small demo game of OxideEngine"
 copyright = "© 2026 OxideEngine"
 icon = "packaging/icon.ico"
 

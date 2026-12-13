@@ -384,8 +384,8 @@ mod tests {
 
     #[test]
     fn stems_and_kinds() {
-        assert_eq!(file_stem("props/sedia.gltf"), "sedia");
-        assert_eq!(file_stem("scena.glb"), "scena");
+        assert_eq!(file_stem("props/chair.gltf"), "chair");
+        assert_eq!(file_stem("scene.glb"), "scene");
         assert!(is_instantiable("a/B.GLTF"));
         assert!(!is_instantiable("a/b.png"));
     }
@@ -397,12 +397,12 @@ mod tests {
         app.register_type::<AssetInstance>().register_type::<Name>().register_type::<AssetPart>();
         let world = app.world_mut();
         let root = world
-            .spawn((Name::new("Sedia"), Transform::default(), AssetInstance { path: "props/sedia.gltf".into() }))
+            .spawn((Name::new("Chair"), Transform::default(), AssetInstance { path: "props/chair.gltf".into() }))
             .id();
         world.spawn((Name::new("Mesh"), Transform::default(), ChildOf(root), AssetPart { instance: root }));
         let (text, saved) = crate::scene::serialize(world).unwrap();
         assert_eq!(saved.entities, 1, "{text}");
-        assert!(text.contains("props/sedia.gltf"));
+        assert!(text.contains("props/chair.gltf"));
         assert!(!text.contains("Children"), "{text}");
     }
 

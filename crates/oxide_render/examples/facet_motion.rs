@@ -77,7 +77,7 @@ fn setup(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     // Senza rumore: la stessa sfera della mesh di Bevy.
-    let sphere = facets.add(build(testmesh::cube_sphere(128, Vec3::ZERO, 1.0, 0.0), "sfera"));
+    let sphere = facets.add(build(testmesh::cube_sphere(128, Vec3::ZERO, 1.0, 0.0), "sphere"));
     let material = materials.add(StandardMaterial { base_color: Color::srgb(0.7, 0.7, 0.7), ..default() });
     commands.spawn((
         FacetMesh3d { asset: sphere.clone(), mesh: 0 },
@@ -150,7 +150,7 @@ fn capture(
     }
     let prepass = view.into_inner();
     let (Some(motion), Some(normal)) = (prepass.motion_vectors.as_ref(), prepass.normal.as_ref()) else {
-        panic!("la camera non ha le texture del prepass");
+        panic!("the camera has no prepass textures");
     };
     let size = prepass.size;
     let bytes = (size.width * size.height) as u64 * 32;
@@ -263,19 +263,19 @@ fn analyze(mut state: ResMut<Capture>, device: Res<RenderDevice>) {
             r.normal /= r.pixels as f32;
         }
     }
-    println!("pixel coperti {covered}, motion massimo fuori dalle mesh {uncovered_motion:e}");
-    for (name, r) in ["Facet in moto", "Bevy in moto", "Facet ferma"].iter().zip(&regions) {
+    println!("covered pixels {covered}, max motion outside the meshes {uncovered_motion:e}");
+    for (name, r) in ["Facet moving", "Bevy moving", "Facet still"].iter().zip(&regions) {
         println!(
-            "{name:>14}: {:>7} pixel, motion medio ({:+.6e}, {:+.6e}), massimo {:.6e}, normale media ({:+.4}, {:+.4}, {:+.4})",
+            "{name:>14}: {:>7} pixels, mean motion ({:+.6e}, {:+.6e}), max {:.6e}, mean normal ({:+.4}, {:+.4}, {:+.4})",
             r.pixels, r.motion.x, r.motion.y, r.max_motion, r.normal.x, r.normal.y, r.normal.z
         );
     }
     let (facet, bevy, still) = (&regions[0], &regions[1], &regions[2]);
     let dy = (facet.motion.y - bevy.motion.y).abs() / bevy.motion.y.abs().max(1e-9);
-    // Salgono e basta: il motion orizzontale atteso è zero per entrambe.
+    // They only rise: the expected horizontal motion is zero for both.
     let dx = (facet.motion.x - bevy.motion.x).abs();
-    println!("scarto: motion y {:.3}% (relativo), motion x {dx:.2e} (assoluto)", dy * 100.0);
+    println!("difference: motion y {:.3}% (relative), motion x {dx:.2e} (absolute)", dy * 100.0);
     let ok = facet.pixels > 1000 && bevy.pixels > 1000 && still.pixels > 100 && dy < 0.01 && dx < 1e-6 && still.max_motion < 1e-6;
-    println!("{}", if ok { "MOTION OK" } else { "MOTION FALLITO" });
+    println!("{}", if ok { "MOTION OK" } else { "MOTION FAILED" });
     std::process::exit(if ok { 0 } else { 1 });
 }

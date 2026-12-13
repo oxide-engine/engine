@@ -458,7 +458,7 @@ mod tests {
         assert_eq!(parse_command("r.ssr.enabled ?"), Some(Command::Help("r.ssr.enabled".into())));
         assert_eq!(parse_command("r.ssr.enabled 0"), Some(Command::Set("r.ssr.enabled".into(), "0".into())));
         assert_eq!(parse_command("r.ssr.enabled = 0"), Some(Command::Set("r.ssr.enabled".into(), "0".into())));
-        assert_eq!(parse_command("game.title  Il mio gioco "), Some(Command::Set("game.title".into(), "Il mio gioco".into())));
+        assert_eq!(parse_command("game.title  My game "), Some(Command::Set("game.title".into(), "My game".into())));
     }
 
     #[test]

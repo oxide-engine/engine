@@ -57,7 +57,7 @@ fn preview() -> &'static Preview {
         std::thread::Builder::new()
             .name("audio-preview".into())
             .spawn(move || run(receiver, thread_shared))
-            .expect("thread dell'anteprima audio");
+            .expect("audio preview thread");
         Preview { commands: Mutex::new(sender), shared }
     })
 }

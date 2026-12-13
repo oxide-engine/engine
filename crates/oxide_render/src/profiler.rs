@@ -265,7 +265,7 @@ fn collect_gpu_timings(store: Res<DiagnosticsStore>, mut timings: ResMut<GpuTimi
                 Some(i) => &mut list[i],
                 None => {
                     list.push(PassTiming { name: name.to_owned(), gpu_ms: None, cpu_ms: None });
-                    list.last_mut().expect("appena aggiunta")
+                    list.last_mut().expect("just added")
                 }
             };
             if gpu {

@@ -774,7 +774,7 @@ impl Session {
         // Un trascinamento su più entità si annulla in un passo solo.
         match edits.len() {
             0 => {}
-            1 => self.undo.record(edits.into_iter().next().expect("uno")),
+            1 => self.undo.record(edits.into_iter().next().expect("one")),
             _ => self.undo.record(Command::Batch {
                 label: tr("Gizmo transform").to_string(),
                 commands: edits,

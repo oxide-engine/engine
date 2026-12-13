@@ -195,7 +195,7 @@ mod tests {
             let p = [unit(hash(i * 3)), unit(hash(i * 3 + 1)), unit(hash(i * 3 + 2))];
             let t = texel(p);
             for c in 0..4 {
-                assert!((0.0..=1.0).contains(&t[c]), "canale {c}: {}", t[c]);
+                assert!((0.0..=1.0).contains(&t[c]), "channel {c}: {}", t[c]);
                 low[c] = low[c].min(t[c]);
                 high[c] = high[c].max(t[c]);
             }
@@ -203,7 +203,7 @@ mod tests {
         // La forma grezza (R) sta in un intervallo stretto: `generate` la equalizza.
         for c in 0..4 {
             let wanted = if c == 0 { 0.08 } else { 0.3 };
-            assert!(high[c] - low[c] > wanted, "il canale {c} è quasi costante: {}..{}", low[c], high[c]);
+            assert!(high[c] - low[c] > wanted, "channel {c} is almost constant: {}..{}", low[c], high[c]);
         }
     }
 
@@ -216,7 +216,7 @@ mod tests {
         for coverage in [0.2f32, 0.4, 0.6] {
             let threshold = ((1.0 - coverage) * 255.0) as u8;
             let above = data.chunks(4).filter(|t| t[0] > threshold).count() as f32 / count as f32;
-            assert!((above - coverage).abs() < 0.08, "copertura {coverage}: sopra {above}");
+            assert!((above - coverage).abs() < 0.08, "coverage {coverage}: above {above}");
         }
     }
 }

@@ -63,14 +63,14 @@ impl Args {
         };
         let raw: Vec<String> = std::env::args().skip(1).collect();
         let mut i = 0;
-        let value = |i: usize| raw.get(i + 1).cloned().unwrap_or_else(|| panic!("manca il valore di {}", raw[i]));
+        let value = |i: usize| raw.get(i + 1).cloned().unwrap_or_else(|| panic!("missing value for {}", raw[i]));
         while i < raw.len() {
             match raw[i].as_str() {
                 "--scene" => {
                     args.scene = match value(i).as_str() {
                         "pile" => SceneKind::Pile,
                         "queries" => SceneKind::Queries,
-                        other => panic!("scena sconosciuta: {other} (pile | queries)"),
+                        other => panic!("unknown scene: {other} (pile | queries)"),
                     }
                 }
                 "--threads" => {
@@ -84,13 +84,13 @@ impl Args {
                 "--shape-casts" => args.shape_casts = value(i).parse().expect("--shape-casts"),
                 "--overlaps" => args.overlaps = value(i).parse().expect("--overlaps"),
                 "--substeps" => args.substeps = Some(value(i).parse().expect("--substeps")),
-                other => panic!("argomento sconosciuto: {other}"),
+                other => panic!("unknown argument: {other}"),
             }
             i += 2;
         }
         assert!(
             (1..=4 * available_threads()).contains(&args.threads),
-            "--threads {} fuori scala (1..={})",
+            "--threads {} out of range (1..={})",
             args.threads,
             4 * available_threads()
         );
@@ -120,10 +120,10 @@ pub fn headless_app(threads: usize) -> App {
     rayon::ThreadPoolBuilder::new()
         .num_threads(threads)
         .build_global()
-        .expect("pool di rayon già configurato");
-    // `TaskPoolOptions::with_num_threads(n)` divide n fra i pool IO, async e
-    // compute: con 4 al compute ne andrebbero 2. Qui il compute (quello usato
-    // dalla fisica) riceve esattamente `threads` thread.
+        .expect("rayon pool already configured");
+    // `TaskPoolOptions::with_num_threads(n)` splits n between the IO, async and
+    // compute pools: with 4, compute would get 2. Here compute (the one used
+    // by physics) gets exactly `threads` threads.
     let mut options = TaskPoolOptions::default();
     options.min_total_threads = threads + 2;
     options.max_total_threads = threads + 2;
@@ -132,7 +132,7 @@ pub fn headless_app(threads: usize) -> App {
     let mut app = App::new();
     app.add_plugins(MinimalPlugins.set(TaskPoolPlugin { task_pool_options: options }))
     .add_plugins(TransformPlugin)
-    // Avian (collider dalle mesh) ascolta gli eventi degli asset `Mesh`.
+    // Avian (colliders from meshes) listens to the events of `Mesh` assets.
     .add_plugins(AssetPlugin::default())
     .init_asset::<Mesh>()
     .insert_resource(Time::<Fixed>::from_seconds(DT as f64))
