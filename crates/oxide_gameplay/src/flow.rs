@@ -262,7 +262,7 @@ fn handle_flow(
                 place_player(&mut commands, spawner.as_deref(), &starts, &mut pawn_transforms);
                 current = GameState::Playing;
                 next.set(current);
-                info!("flow: partita {index} ({})", mode.name);
+                info!("flow: match {index} ({})", mode.name);
                 commands.trigger(MatchStarted { match_index: index });
             }
             GameFlow::Pause | GameFlow::TogglePause if current == GameState::Playing => {
@@ -321,7 +321,7 @@ fn end_match(
     result: MatchResult,
     reason: String,
 ) {
-    info!("flow: partita finita, {result:?} ({reason})");
+    info!("flow: match over, {result:?} ({reason})");
     matches.result = Some(result);
     matches.reason = reason.clone();
     matches.respawn_in = None;
@@ -464,7 +464,7 @@ mod tests {
         for _ in 0..5 {
             app.update();
         }
-        assert_eq!(app.world().resource::<MatchState>().elapsed_secs, elapsed, "in pausa il tempo è fermo");
+        assert_eq!(app.world().resource::<MatchState>().elapsed_secs, elapsed, "time stands still while paused");
 
         send(&mut app, GameFlow::TogglePause);
         assert_eq!(state(&app), GameState::Playing);
@@ -492,7 +492,7 @@ mod tests {
         for _ in 0..4 {
             app.update();
         }
-        assert_eq!(heroes(&mut app), 1, "rinato dopo l'attesa");
+        assert_eq!(heroes(&mut app), 1, "respawned after the delay");
 
         send(&mut app, GameFlow::AddScore(2));
         assert_eq!(state(&app), GameState::Playing);
@@ -500,7 +500,7 @@ mod tests {
         assert_eq!(state(&app), GameState::MatchOver);
         assert_eq!(app.world().resource::<MatchState>().result, Some(MatchResult::Won));
 
-        // Ricominciare distrugge il personaggio vecchio e ne crea uno nuovo.
+        // Starting again despawns the old character and spawns a new one.
         send(&mut app, GameFlow::StartMatch);
         assert_eq!(heroes(&mut app), 1);
         assert_eq!(app.world().resource::<MatchState>().lives_left, 2);

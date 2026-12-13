@@ -93,7 +93,7 @@ impl Session {
                     commands.push(Command::Reparent { label: label.clone(), entities: changed, before, after: None });
                 }
                 commands.push(Command::Folder { label: label.clone(), moves, empty });
-                this.undo.record(if commands.len() == 1 { commands.pop().expect("uno") } else { Command::Batch { label, commands } });
+                this.undo.record(if commands.len() == 1 { commands.pop().expect("one") } else { Command::Batch { label, commands } });
                 this.refresh_entities(cx);
             },
         );

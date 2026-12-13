@@ -372,7 +372,7 @@ impl UiEditorState {
                 let (parent, index) = if container || selected.is_empty() {
                     (selected.clone(), None)
                 } else {
-                    let (last, parent) = selected.split_last().expect("non radice");
+                    let (last, parent) = selected.split_last().expect("not the root");
                     (parent.to_vec(), Some(last + 1))
                 };
                 doc.insert(&parent, index, Widget::new(kind)).map(Some)
@@ -495,5 +495,5 @@ pub fn new_document() -> UiDocument {
     ),
 )"#,
     )
-    .expect("documento valido")
+    .expect("valid document")
 }

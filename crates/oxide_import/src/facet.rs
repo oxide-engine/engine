@@ -125,12 +125,12 @@ impl Accessors<'_> {
         if mode != 4 {
             bail!("mode {mode} is not triangles");
         }
-        // Facet disegna materiali opachi e con alpha mask (il raster scarta i
-        // pixel sotto la soglia); la trasparenza resta una mesh normale.
+        // Facet draws opaque and alpha-masked materials (the raster discards the
+        // pixels below the threshold); transparency stays a normal mesh.
         if let Some(material) = primitive["material"].as_u64() {
             let alpha = self.doc["materials"][material as usize]["alphaMode"].as_str().unwrap_or("OPAQUE");
             if alpha == "BLEND" && !self.options.blend_as_mask {
-                bail!("materiale trasparente (alphaMode BLEND; vedi `alpha_blend_as_mask`)");
+                bail!("transparent material (alphaMode BLEND; see `alpha_blend_as_mask`)");
             }
         }
         let attributes = &primitive["attributes"];
@@ -187,7 +187,7 @@ impl Accessors<'_> {
         let component = a["componentType"].as_u64().context("accessor without componentType")?;
         let normalized = a["normalized"].as_bool().unwrap_or(false);
         let view = &self.doc["bufferViews"][a["bufferView"].as_u64().context("accessor without bufferView")? as usize];
-        let buffer = self.buffers.get(view["buffer"].as_u64().unwrap_or(0) as usize).context("buffer mancante")?;
+        let buffer = self.buffers.get(view["buffer"].as_u64().unwrap_or(0) as usize).context("missing buffer")?;
         let size = match component {
             FLOAT | UNSIGNED_INT => 4,
             UNSIGNED_SHORT => 2,
@@ -308,7 +308,7 @@ mod tests {
         assert_eq!(file.meshes.len(), 1);
         assert_eq!(file.meshes[0].name, "Mesh0/Primitive0");
         assert_eq!(stats.triangles, 6 * 16 * 16 * 2);
-        assert_eq!(stats.skipped.len(), 1, "la primitiva a linee va saltata");
+        assert_eq!(stats.skipped.len(), 1, "the line primitive must be skipped");
         let bytes = file.write_meta();
         let (meshes, streaming) = FacetFile::read_meta(&bytes).unwrap();
         assert_eq!(meshes, file.meshes);

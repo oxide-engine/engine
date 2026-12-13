@@ -139,8 +139,8 @@ impl UiDocument {
             Ok(path) => Ok(path),
             Err(err) => {
                 // Si rimette dov'era.
-                let (last, prefix) = path.split_last().expect("non radice");
-                self.widget_mut(prefix).expect("genitore").children.insert(*last, widget);
+                let (last, prefix) = path.split_last().expect("not the root");
+                self.widget_mut(prefix).expect("parent").children.insert(*last, widget);
                 Err(err)
             }
         }
@@ -190,7 +190,7 @@ impl UiDocument {
             if !current.get(part).is_some_and(serde_json::Value::is_object) {
                 current[part.as_str()] = serde_json::Value::Object(Default::default());
             }
-            current = current.get_mut(part).expect("appena messo");
+            current = current.get_mut(part).expect("just set");
         }
         let object = current.as_object_mut().ok_or_else(|| format!("{field}: not an object"))?;
         if value.is_null() {
@@ -1061,9 +1061,9 @@ mod tests {
         assert_eq!(doc.find("play"), Some(vec![2]));
         assert_eq!(doc.move_by(&[0], 2).unwrap(), vec![2]);
         assert_eq!(doc.find("hi"), Some(vec![2]));
-        assert_eq!(doc.move_to(&[2], &[4], 0).unwrap(), vec![3, 0], "dentro la lista, che scala di uno");
+        assert_eq!(doc.move_to(&[2], &[4], 0).unwrap(), vec![3, 0], "inside the list, which shifts by one");
         assert_eq!(doc.find("hi"), Some(vec![3, 0]));
-        assert!(doc.move_to(&[3], &[3, 0], 0).is_err(), "non dentro se stesso");
+        assert!(doc.move_to(&[3], &[3, 0], 0).is_err(), "not inside itself");
         assert_eq!(doc.remove(&[3, 0]).unwrap().id, "hi");
         assert!(doc.remove(&[]).is_err());
         // Campi.

@@ -174,13 +174,13 @@ fn hum() -> Vec<Frame> {
 
 fn main() {
     let dir: PathBuf = std::env::args().nth(1).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
-    std::fs::create_dir_all(&dir).expect("cartella di destinazione");
+    std::fs::create_dir_all(&dir).expect("output folder");
     for (name, frames) in
         [("music.wav", music()), ("step.wav", step()), ("coin.wav", coin()), ("hurt.wav", hurt()), ("alarm.wav", alarm()), ("hum.wav", hum())]
     {
         let bytes = encode_wav(RATE, &frames);
         let path = dir.join(name);
-        std::fs::write(&path, &bytes).expect("scrittura del suono");
+        std::fs::write(&path, &bytes).expect("write the sound");
         println!("{} ({:.1} s, {} KiB)", path.display(), frames.len() as f32 / RATE as f32, bytes.len() / 1024);
     }
 }

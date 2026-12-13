@@ -151,7 +151,7 @@ impl AudioMixerPanel {
             });
             self.faders.insert(key.to_owned(), Fader { state, _subscription: subscription, dragging: false, last_sent: None });
         }
-        let fader = self.faders.get(key).expect("creato sopra");
+        let fader = self.faders.get(key).expect("created above");
         // Il valore del gioco vince, tranne mentre lo si trascina.
         if !fader.dragging {
             let state = fader.state.clone();
@@ -536,7 +536,7 @@ impl Render for AudioMixerPanel {
             let parent = self.selected_bus.clone();
             let existing: Vec<String> = state.as_ref().map(|s| s.buses.iter().map(|b| b.config.name.clone()).collect()).unwrap_or_default();
             toolbar = toolbar.child(ui::tool_button("audio-add-bus", tr("+ Bus"), false, cx.listener(move |this, _, _, cx| {
-                let name = (1..).map(|n| format!("Bus {n}")).find(|n| !existing.contains(n)).expect("nome libero");
+                let name = (1..).map(|n| format!("Bus {n}")).find(|n| !existing.contains(n)).expect("a free name");
                 this.selected_bus = name.clone();
                 this.send(methods::ADD_BUS, json!({ "name": name, "parent": parent }), cx);
             })));

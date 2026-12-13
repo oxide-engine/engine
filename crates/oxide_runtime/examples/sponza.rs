@@ -43,7 +43,7 @@ struct Bench {
 
 fn main() -> AppExit {
     let assets = ProjectAssetsPlugin::from_env().unwrap_or_else(|error| {
-        eprintln!("progetto non trovato: {error:#}\nlancia prima `oxide import`");
+        eprintln!("project not found: {error:#}\nrun `oxide import` first");
         std::process::exit(1);
     });
     let args: Vec<String> = std::env::args().collect();
@@ -65,7 +65,7 @@ fn main() -> AppExit {
     let plugins = OxidePlugins::new("Oxide Sponza").build();
     let plugins = if flag("--raw") {
         // Loader di Bevy direttamente sulle sorgenti: PNG 4K senza mip.
-        let content = assets.content_dir().expect("--raw richiede un progetto, non un .oxpak");
+        let content = assets.content_dir().expect("--raw needs a project, not a .oxpak");
         let content = content.to_string_lossy().into_owned();
         use_project_assets(plugins, None).set(AssetPlugin { file_path: content, ..default() })
     } else {
@@ -154,14 +154,14 @@ fn track_loading(mut bench: ResMut<Bench>, asset_server: Res<AssetServer>) {
         return;
     }
     if bench.requested.elapsed().as_secs() > 120 {
-        eprintln!("[oxide] caricamento non completato dopo 120 s");
+        eprintln!("[oxide] loading not finished after 120 s");
         std::process::exit(2);
     }
     if bench.scenes.iter().all(|h| asset_server.is_loaded_with_dependencies(h)) {
         let seconds = bench.started.elapsed().as_secs_f32();
         bench.loaded_at = Some(seconds);
         println!(
-            "[oxide] scene caricate con tutte le dipendenze: {:.2} s dalla richiesta, {seconds:.2} s dall'avvio",
+            "[oxide] scenes loaded with all their dependencies: {:.2} s since the request, {seconds:.2} s since startup",
             bench.requested.elapsed().as_secs_f32()
         );
     }
@@ -179,7 +179,7 @@ fn measure_fps(mut bench: ResMut<Bench>, time: Res<Time>, mut exit: MessageWrite
         sorted.sort_by(f32::total_cmp);
         let p99 = sorted[(sorted.len() as f32 * 0.99) as usize - 1];
         println!(
-            "[oxide] {} frame in {total:.2} s: {:.1} FPS medi, {:.2} ms medi, p99 {:.2} ms",
+            "[oxide] {} frames in {total:.2} s: {:.1} FPS average, {:.2} ms average, p99 {:.2} ms",
             frames.len(),
             frames.len() as f32 / total,
             total * 1000.0 / frames.len() as f32,

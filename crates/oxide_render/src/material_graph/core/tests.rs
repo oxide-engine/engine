@@ -9,11 +9,11 @@ use std::collections::BTreeMap;
 fn naga_check(source: &str) {
     let module = match naga::front::wgsl::parse_str(source) {
         Ok(module) => module,
-        Err(error) => panic!("naga non legge il WGSL generato:\n{}\n{}", error.emit_to_string(source), numbered(source)),
+        Err(error) => panic!("naga cannot parse the generated WGSL:\n{}\n{}", error.emit_to_string(source), numbered(source)),
     };
     let mut validator = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all());
     if let Err(error) = validator.validate(&module) {
-        panic!("naga rifiuta il WGSL generato: {error:?}\n{}", numbered(source));
+        panic!("naga rejects the generated WGSL: {error:?}\n{}", numbered(source));
     }
 }
 
@@ -24,7 +24,7 @@ fn numbered(source: &str) -> String {
 fn compile_ok(graph: &MaterialGraph) -> Compiled {
     match compile(graph, &NoFunctions, &CompileOptions::default()) {
         Ok(compiled) => compiled,
-        Err(diagnostics) => panic!("il grafo non compila: {diagnostics:#?}"),
+        Err(diagnostics) => panic!("the graph does not compile: {diagnostics:#?}"),
     }
 }
 
@@ -38,7 +38,7 @@ fn errors(graph: &MaterialGraph) -> Vec<(Option<NodeId>, String)> {
 }
 
 fn output_id(graph: &MaterialGraph) -> NodeId {
-    graph.output_node().expect("c'è Material Output").id
+    graph.output_node().expect("there is a Material Output").id
 }
 
 // ----- tipi ------------------------------------------------------------------
@@ -131,25 +131,25 @@ fn ron_round_trip() {
     graph.settings.two_sided = true;
 
     let text = graph.to_ron();
-    let back = MaterialGraph::from_ron(&text).expect("si rilegge");
+    let back = MaterialGraph::from_ron(&text).expect("reads back");
     assert_eq!(back, graph);
     assert_eq!(back.version, FORMAT_VERSION);
-    assert!(text.contains("version: 1"), "la versione è nel file:\n{text}");
+    assert!(text.contains("version: 1"), "the version is in the file:\n{text}");
 }
 
 #[test]
 fn newer_format_is_refused() {
     let mut graph = MaterialGraph::new_material();
     graph.version = FORMAT_VERSION + 1;
-    let error = MaterialGraph::from_ron(&graph.to_ron()).expect_err("troppo nuovo");
+    let error = MaterialGraph::from_ron(&graph.to_ron()).expect_err("too new");
     assert!(matches!(error, FormatError::TooNew { found, supported } if found == FORMAT_VERSION + 1 && supported == FORMAT_VERSION));
-    assert!(matches!(MaterialGraph::from_ron("non è RON"), Err(FormatError::Parse(_))));
+    assert!(matches!(MaterialGraph::from_ron("this is not RON"), Err(FormatError::Parse(_))));
 }
 
 #[test]
 fn minimal_file_gets_defaults() {
     // Un file scritto a mano: solo versione e nodi.
-    let graph = MaterialGraph::from_ron(r#"(version: 1, nodes: [(id: 1, kind: "material_output")])"#).expect("valido");
+    let graph = MaterialGraph::from_ron(r#"(version: 1, nodes: [(id: 1, kind: "material_output")])"#).expect("valid");
     assert_eq!(graph.kind, GraphKind::Material);
     assert_eq!(graph.settings, MaterialSettings::default());
     assert!(errors(&graph).is_empty());
@@ -162,7 +162,7 @@ fn semantic_hash_ignores_layout() {
     a.link(constant, "out", output_id(&a), "roughness");
     let mut b = a.clone();
     b.node_mut(constant).unwrap().pos = [500.0, -200.0];
-    b.node_mut(constant).unwrap().note = "nota".into();
+    b.node_mut(constant).unwrap().note = "note".into();
     b.comments.push(Comment { id: NodeId(50), title: "x".into(), pos: [0.0; 2], size: [10.0; 2], color: [0.0; 3] });
     assert_eq!(a.semantic_hash(), b.semantic_hash());
     b.set_prop(constant, "value", Value::Float(0.7));
@@ -193,9 +193,9 @@ fn cycles_are_reported_on_every_node_of_the_loop() {
     graph.link(a, "out", output_id(&graph), "roughness");
     let errors = errors(&graph);
     for node in [a, b] {
-        assert!(errors.iter().any(|(n, m)| *n == Some(node) && m.contains("cycle")), "manca il ciclo su {node}: {errors:?}");
+        assert!(errors.iter().any(|(n, m)| *n == Some(node) && m.contains("cycle")), "no cycle reported on {node}: {errors:?}");
     }
-    assert!(!errors.iter().any(|(n, _)| *n == Some(free)), "il nodo fuori dal ciclo non ha errori: {errors:?}");
+    assert!(!errors.iter().any(|(n, _)| *n == Some(free)), "the node outside the cycle has no errors: {errors:?}");
     assert!(compile(&graph, &NoFunctions, &CompileOptions::default()).is_err());
 }
 
@@ -215,7 +215,7 @@ fn incompatible_types_are_reported_on_the_consumer() {
     graph.link(uv, "uv", out, "base_color");
     let errors_b = errors(&graph);
     assert!(errors_b.iter().any(|(n, m)| *n == Some(out) && m.contains("Vector 2") && m.contains("Append")), "{errors_b:?}");
-    let diagnostics = compile(&graph, &NoFunctions, &CompileOptions::default()).expect_err("non compila");
+    let diagnostics = compile(&graph, &NoFunctions, &CompileOptions::default()).expect_err("does not compile");
     assert_eq!(diagnostics[0].node, Some(out));
     assert_eq!(diagnostics[0].pin.as_deref(), Some("base_color"));
 }
@@ -338,7 +338,7 @@ fn swizzle_append_and_mask_check_their_components() {
 fn graph_with(kind: &str) -> (MaterialGraph, NodeId) {
     let mut graph = MaterialGraph::new_material();
     let node = graph.add_node(kind, [-200.0, 0.0]);
-    let def = nodes::find(kind).expect("nella libreria");
+    let def = nodes::find(kind).expect("in the library");
     for pin in &def.inputs {
         if pin.default != PinDefault::Required {
             continue;
@@ -368,7 +368,7 @@ fn every_node_generates_valid_wgsl() {
             checked += 1;
         }
     }
-    assert!(checked > 100, "uscite provate: {checked}");
+    assert!(checked > 100, "outputs tried: {checked}");
 }
 
 /// Due materiali nello stesso modulo, come layer del terreno.
@@ -446,7 +446,7 @@ fn every_vertex_capable_node_works_in_world_position_offset() {
                 Err(diagnostics) => panic!("{}.{}: {diagnostics:#?}", def.kind, output.name),
             };
             assert!(compiled.uses_wpo);
-            assert!(!compiled.body.contains("dpdx"), "{}: derivate nel vertex", def.kind);
+            assert!(!compiled.body.contains("dpdx"), "{}: derivatives in the vertex shader", def.kind);
             naga_check(&compiled.validation_wgsl());
         }
     }
@@ -497,15 +497,15 @@ fn static_switch_keeps_one_branch() {
     assert_eq!(off.static_switches.get("UseNoise"), Some(&false));
 
     let options = CompileOptions { static_overrides: BTreeMap::from([("UseNoise".to_owned(), true)]), ..Default::default() };
-    let on = compile(&graph, &NoFunctions, &options).expect("compila");
+    let on = compile(&graph, &NoFunctions, &options).expect("compiles");
     assert!(on.body.contains("oxmat_noise_gradient"));
-    assert!(on.params.is_empty(), "il ramo spento non lascia parametri");
-    assert_ne!(on.hash, off.hash, "varianti diverse, shader diversi");
+    assert!(on.params.is_empty(), "the disabled branch leaves no parameters");
+    assert_ne!(on.hash, off.hash, "different variants, different shaders");
     naga_check(&on.validation_wgsl());
     naga_check(&off.validation_wgsl());
 
     // Il parametro compare fra quelli del grafo come statico.
-    let parameter = graph.parameters().into_iter().find(|p| p.name == "UseNoise").expect("esposto");
+    let parameter = graph.parameters().into_iter().find(|p| p.name == "UseNoise").expect("exposed");
     assert!(parameter.is_static);
 }
 
@@ -548,7 +548,7 @@ fn shared_parameters_use_one_slot() {
     graph.link(texture_b, "rgb", out, "emissive");
     let compiled = compile_ok(&graph);
     assert_eq!(compiled.params.len(), 1);
-    assert_eq!(compiled.textures.len(), 1, "la stessa texture occupa uno slot solo");
+    assert_eq!(compiled.textures.len(), 1, "the same texture takes a single slot");
     assert_eq!(graph.parameters().len(), 1);
     naga_check(&compiled.validation_wgsl());
 }
@@ -571,7 +571,7 @@ fn too_many_textures_is_an_error_on_the_node() {
         last = sample;
     }
     graph.link(previous.unwrap(), "out", out, "base_color");
-    let diagnostics = compile(&graph, &NoFunctions, &CompileOptions::default()).expect_err("troppe texture");
+    let diagnostics = compile(&graph, &NoFunctions, &CompileOptions::default()).expect_err("too many textures");
     assert!(diagnostics.iter().any(|d| d.message.contains("Too many textures") && d.node.is_some()), "{diagnostics:?}");
     let _ = last;
 }
@@ -589,9 +589,9 @@ fn normal_and_masked_settings_reach_the_module() {
     let compiled = compile_ok(&graph);
     assert!(compiled.uses_normal);
     assert!(compiled.body.contains("oxmat_tbn(in)"));
-    assert!(compiled.wesl.contains("surface.opacity_mask"), "Masked usa la maschera come alpha");
+    assert!(compiled.wesl.contains("surface.opacity_mask"), "Masked uses the mask as alpha");
     assert!(compiled.wesl.contains("@group(constants::MATERIAL_BIND_GROUP)"));
-    assert!(!compiled.wesl.contains("@vertex"), "senza WPO il vertex resta quello di Bevy");
+    assert!(!compiled.wesl.contains("@vertex"), "without WPO the vertex shader stays Bevy's");
     // La funzione della sola opacità valuta la maschera, non la normal map.
     let opacity = compiled.body.split("fn oxmat_opacity").nth(1).unwrap().split("fn oxmat_wpo").next().unwrap();
     assert!(opacity.contains("oxmat_noise_voronoi"));
@@ -681,11 +681,11 @@ fn material_functions_are_inlined() {
     let validation = validate(&graph, &library);
     assert!(!validation.has_errors(), "{:?}", validation.diagnostics);
     assert_eq!(validation.pin_types.get(&(first, "Result".to_owned())), Some(&PinType::Vec3));
-    let compiled = compile(&graph, &library, &CompileOptions::default()).expect("compila");
+    let compiled = compile(&graph, &library, &CompileOptions::default()).expect("compiles");
     // Ogni chiamata ha i suoi `let`, con il prefisso del nodo che chiama.
     assert!(compiled.body.contains(&format!("nc{first}_")) && compiled.body.contains(&format!("nc{second}_")));
-    assert!(compiled.body.contains("oxmat.v[0].x"), "l'argomento collegato arriva alla funzione");
-    assert!(compiled.body.contains("vec3<f32>(1.0, 0.5, 0.25)"), "senza argomento vale il default della funzione");
+    assert!(compiled.body.contains("oxmat.v[0].x"), "the connected argument reaches the function");
+    assert!(compiled.body.contains("vec3<f32>(1.0, 0.5, 0.25)"), "without an argument the function's default applies");
     naga_check(&compiled.validation_wgsl());
 }
 
@@ -712,7 +712,7 @@ fn function_errors_are_blamed_on_the_call() {
         let call = graph.add_node(nodes::FUNCTION_CALL, [0.0, 0.0]);
         graph.set_prop(call, "function", Value::Text(path.into()));
         graph.link(call, "Result", output_id(&graph), "base_color");
-        let diagnostics = compile(&graph, &library, &CompileOptions::default()).expect_err("non compila");
+        let diagnostics = compile(&graph, &library, &CompileOptions::default()).expect_err("does not compile");
         assert!(diagnostics.iter().any(|d| d.node == Some(call) && d.message.contains(expected)), "{path}: {diagnostics:?}");
     }
 }
@@ -738,7 +738,7 @@ fn node_preview_shows_one_output_unlit() {
     graph.link(unrelated, "out", output_id(&graph), "roughness");
     graph.settings.blend = BlendMode::Translucent;
     let options = CompileOptions { previews: vec![PinRef::new(noise, "cell")], ..Default::default() };
-    let compiled = compile(&graph, &NoFunctions, &options).expect("compila");
+    let compiled = compile(&graph, &NoFunctions, &options).expect("compiles");
     assert_eq!(compiled.settings.shading, ShadingModel::Unlit);
     assert_eq!(compiled.settings.blend, BlendMode::Opaque);
     assert!(compiled.body.contains("oxmat_noise_voronoi") && !compiled.body.contains("oxmat_noise_fbm"));
@@ -758,7 +758,7 @@ fn instances_resolve_through_their_parents() {
 
     let files = BTreeMap::from([("materials/red.oxmatinst".to_owned(), base), ("materials/shiny.oxmatinst".to_owned(), child)]);
     let load = |path: &str| files.get(path).cloned();
-    let resolved = instance::resolve("materials\\shiny.oxmatinst", &load).expect("si risolve");
+    let resolved = instance::resolve("materials\\shiny.oxmatinst", &load).expect("resolves");
     assert_eq!(resolved.graph, "materials/stone.oxmat");
     assert_eq!(resolved.chain.len(), 3);
     // Il figlio vince sul genitore; ciò che non cambia arriva dal genitore.
@@ -813,8 +813,8 @@ fn instance_overrides_fill_the_uniform_and_the_textures() {
     ]);
     let values = instance::uniform_values(&compiled, &overrides);
     let slot = |name: &str| compiled.params.iter().find(|p| p.name == name).unwrap().slot;
-    assert_eq!(values[slot("Tint")], [1.0, 0.0, 0.0, 1.0], "vec3 → colore con alpha 1");
-    assert_eq!(values[slot("Roughness")][0], 0.4, "override del tipo sbagliato: resta il default");
+    assert_eq!(values[slot("Tint")], [1.0, 0.0, 0.0, 1.0], "vec3 → color with alpha 1");
+    assert_eq!(values[slot("Roughness")][0], 0.4, "override of the wrong type: the default stays");
     assert_eq!(instance::texture_paths(&compiled, &overrides)[0], "textures/b.png");
     assert_eq!(instance::texture_paths(&compiled, &BTreeMap::new())[0], "textures/a.png");
     assert_eq!(instance::static_overrides(&graph, &overrides), BTreeMap::from([("Metal".to_owned(), true)]));
@@ -827,34 +827,34 @@ fn instance_overrides_fill_the_uniform_and_the_textures() {
 fn library_is_consistent() {
     let mut kinds = std::collections::BTreeSet::new();
     for def in nodes::all() {
-        assert!(kinds.insert(def.kind), "tipo doppio: {}", def.kind);
-        assert!(nodes::CATEGORIES.contains(&def.category), "{}: categoria sconosciuta '{}'", def.kind, def.category);
-        assert!(!def.title.is_empty() && !def.description.is_empty(), "{}: titolo e descrizione", def.kind);
+        assert!(kinds.insert(def.kind), "duplicate kind: {}", def.kind);
+        assert!(nodes::CATEGORIES.contains(&def.category), "{}: unknown category '{}'", def.kind, def.category);
+        assert!(!def.title.is_empty() && !def.description.is_empty(), "{}: title and description", def.kind);
         let mut pins = std::collections::BTreeSet::new();
         for pin in &def.inputs {
-            assert!(pins.insert(&pin.name), "{}: ingresso doppio '{}'", def.kind, pin.name);
+            assert!(pins.insert(&pin.name), "{}: duplicate input '{}'", def.kind, pin.name);
         }
         let mut outs = std::collections::BTreeSet::new();
         for pin in &def.outputs {
-            assert!(outs.insert(&pin.name), "{}: uscita doppia '{}'", def.kind, pin.name);
+            assert!(outs.insert(&pin.name), "{}: duplicate output '{}'", def.kind, pin.name);
             // I nodi a modello hanno un'espressione per ogni uscita.
             if def.custom.is_none() && !matches!(def.kind, nodes::FUNCTION_INPUT | nodes::FUNCTION_CALL | nodes::FUNCTION_OUTPUT) {
-                assert!(!pin.expr.is_empty(), "{}.{}: manca l'espressione", def.kind, pin.name);
+                assert!(!pin.expr.is_empty(), "{}.{}: missing expression", def.kind, pin.name);
             }
         }
         for helper in def.helpers {
-            assert!(super::wgsl_lib::find(helper).is_some(), "{}: helper '{helper}' sconosciuto", def.kind);
+            assert!(super::wgsl_lib::find(helper).is_some(), "{}: unknown helper '{helper}'", def.kind);
         }
         if def.parameter.is_some() {
-            assert!(def.props.iter().any(|p| p.name == "name"), "{}: i parametri hanno un nome", def.kind);
+            assert!(def.props.iter().any(|p| p.name == "name"), "{}: parameters have a name", def.kind);
         }
     }
     for helper in super::wgsl_lib::HELPERS {
         for dep in helper.deps {
-            assert!(super::wgsl_lib::find(dep).is_some(), "{}: dipendenza '{dep}' sconosciuta", helper.name);
+            assert!(super::wgsl_lib::find(dep).is_some(), "{}: unknown dependency '{dep}'", helper.name);
         }
     }
-    assert!(nodes::all().len() >= 90, "nodi nella libreria: {}", nodes::all().len());
+    assert!(nodes::all().len() >= 90, "nodes in the library: {}", nodes::all().len());
     assert_eq!(nodes::label_of("world_position_offset"), "World Position Offset");
     assert_eq!(nodes::label_of("uv"), "UV");
 }
@@ -904,17 +904,17 @@ fn example_materials_compile_and_match_the_template() {
         // `oxide material examples templates/third_person/Content --force`).
         let on_disk = std::fs::read_to_string(template.join(&file.path)).unwrap_or_default().replace("\r\n", "\n");
         // git può convertire gli a capo: si confronta il contenuto.
-        assert_eq!(on_disk, file.text.replace("\r\n", "\n"), "{} non è aggiornato: rigenera gli esempi", file.path);
+        assert_eq!(on_disk, file.text.replace("\r\n", "\n"), "{} is out of date: regenerate the examples", file.path);
         if file.path.ends_with(".oxmatinst") {
-            let instance = MaterialInstance::from_ron(&file.text).expect("istanza valida");
-            let parent = function(&instance.parent).unwrap_or_else(|| panic!("{}: genitore mancante", file.path));
+            let instance = MaterialInstance::from_ron(&file.text).expect("valid instance");
+            let parent = function(&instance.parent).unwrap_or_else(|| panic!("{}: missing parent", file.path));
             let names: Vec<String> = parent.parameters().into_iter().map(|p| p.name).collect();
             for name in instance.overrides.keys() {
-                assert!(names.contains(name), "{}: il genitore non ha il parametro '{name}'", file.path);
+                assert!(names.contains(name), "{}: the parent has no parameter '{name}'", file.path);
             }
             continue;
         }
-        let graph = MaterialGraph::from_ron(&file.text).expect("grafo valido");
+        let graph = MaterialGraph::from_ron(&file.text).expect("valid graph");
         let validation = validate(&graph, &function);
         assert!(!validation.has_errors(), "{}: {:#?}", file.path, validation.diagnostics);
         if graph.kind == GraphKind::Material {
@@ -934,7 +934,7 @@ fn example_materials_compile_and_match_the_template() {
     assert!(foliage.uses_wpo && foliage.settings.two_sided && foliage.settings.blend == BlendMode::Masked);
     // Con lo switch acceso il fogliame legge l'alpha della texture.
     let options = CompileOptions { static_overrides: BTreeMap::from([("Use Texture".to_owned(), true)]), ..Default::default() };
-    let textured = compile(&examples::foliage(), &NoFunctions, &options).expect("compila");
+    let textured = compile(&examples::foliage(), &NoFunctions, &options).expect("compiles");
     assert_eq!(textured.textures.len(), 1);
     assert!(foliage.textures.is_empty());
 }
@@ -948,7 +948,7 @@ fn imports_come_before_every_declaration() {
         for line in compiled.wesl.lines() {
             let line = line.trim_start();
             if line.starts_with("import ") {
-                assert!(!seen_declaration, "import dopo una dichiarazione: {line}");
+                assert!(!seen_declaration, "import after a declaration: {line}");
             } else if ["fn ", "struct ", "var<", "@group", "const "].iter().any(|start| line.starts_with(start)) {
                 seen_declaration = true;
             }
@@ -968,10 +968,10 @@ fn live_values_change_the_uniform_and_not_the_shader() {
         graph.set_prop(constant, "value", Value::Vec3(color));
         graph.link(constant, "out", out, "base_color");
         graph.set_input(out, "roughness", Value::Float(roughness));
-        compile(&graph, &NoFunctions, &live).expect("compila")
+        compile(&graph, &NoFunctions, &live).expect("compiles")
     };
     let (a, b) = (build([1.0, 0.0, 0.0], 0.2), build([0.1, 0.6, 0.3], 0.9));
-    assert_eq!(a.hash, b.hash, "trascinando un valore lo shader non cambia");
+    assert_eq!(a.hash, b.hash, "dragging a value does not change the shader");
     assert_ne!(instance::uniform_values(&a, &BTreeMap::new()), instance::uniform_values(&b, &BTreeMap::new()));
     assert!(a.params.iter().all(|slot| slot.name.starts_with(super::codegen::INTERNAL_PREFIX)));
     naga_check(&a.validation_wgsl());
@@ -989,7 +989,7 @@ fn live_values_change_the_uniform_and_not_the_shader() {
         previous = add;
     }
     graph.link(previous, "out", output_id(&graph), "roughness");
-    let compiled = compile(&graph, &NoFunctions, &live).expect("compila");
+    let compiled = compile(&graph, &NoFunctions, &live).expect("compiles");
     assert!(compiled.params.len() <= super::codegen::MAX_PARAMS);
     naga_check(&compiled.validation_wgsl());
 }

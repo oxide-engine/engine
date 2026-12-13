@@ -1,11 +1,11 @@
-# Packaging con `oxide package --project <progetto Sponza> --game games/sponza`.
-# Gli asset li scrive l'asset database del progetto (archivio .oxpak), non la
-# cartella [build] assets.
+# Packaging with `oxide package --project <Sponza project> --game games/sponza`.
+# The assets are written by the project's asset database (.oxpak archive), not
+# by the [build] assets folder.
 
 [product]
 name = "Oxide Sponza"
 publisher = "OxideEngine"
-description = "Intel New Sponza con tre varianti: base, tende, 10k candele"
+description = "Intel New Sponza in three variants: base, curtains, 10k candles"
 copyright = "© 2026 OxideEngine"
 icon = "packaging/icon.ico"
 

@@ -229,7 +229,7 @@ impl Plugin for GameRulesPlugin {
 fn load_guard_script(mut runtime: ResMut<TarsiaRuntime>) {
     if !runtime.units.contains_key("Guard") {
         if let Err(errs) = runtime.reload_source(GUARD_SCRIPT_PATH, GUARD_OX) {
-            error!("Errore compilazione {GUARD_SCRIPT_PATH}: {}", errs.join("; "));
+            error!("compilation error in {GUARD_SCRIPT_PATH}: {}", errs.join("; "));
         }
     }
 }
@@ -439,7 +439,7 @@ fn reset_level(
         *visibility = Visibility::Inherited;
     }
     commands.trigger(crate::hunter::ResetHunters);
-    info!("nuova partita ({})", started.match_index);
+    info!("new match ({})", started.match_index);
 }
 
 /// Fuori dalla partita (pausa, fine) il personaggio non deve continuare con
@@ -601,9 +601,9 @@ pub(crate) mod tests {
         app.world_mut().resource_mut::<PlayerIntent>().jump = true;
         run(&mut app, 10, Vec2::ZERO);
         app.world_mut().resource_mut::<PlayerIntent>().jump = false;
-        assert!(player_position(&mut app).z > 0.9, "salta: {}", player_position(&mut app));
+        assert!(player_position(&mut app).z > 0.9, "jumps: {}", player_position(&mut app));
         run(&mut app, 60, Vec2::ZERO);
-        assert!((player_position(&mut app).z - 0.5).abs() < 0.05, "ricade");
+        assert!((player_position(&mut app).z - 0.5).abs() < 0.05, "lands again");
     }
 
     #[test]
@@ -613,13 +613,13 @@ pub(crate) mod tests {
         app.world_mut().entity_mut(obstacle).insert(Obstacle { half_extents: Vec2::splat(1.0) });
         run(&mut app, 100, Vec2::new(1.0, 0.0));
         let x = player_position(&mut app).y;
-        assert!(x <= 2.0 - capsule_radius() + 1e-3 && x > 1.4, "l'ostacolo deve fermarlo: {x}");
+        assert!(x <= 2.0 - capsule_radius() + 1e-3 && x > 1.4, "the obstacle must stop it: {x}");
 
         let mut app = self::app();
         spawn_box(&mut app, Vec3::new(0.0, -ARENA_HALF - 0.25, 0.3), Vec3::new(2.0 * ARENA_HALF, 0.5, 0.6));
         run(&mut app, 300, Vec2::new(-1.0, 0.0));
         let x = player_position(&mut app).y;
-        assert!((x + (ARENA_HALF - capsule_radius())).abs() < 0.05, "il bordo dell'arena deve fermarlo: {x}");
+        assert!((x + (ARENA_HALF - capsule_radius())).abs() < 0.05, "the edge of the arena must stop it: {x}");
     }
 
     #[test]
@@ -637,14 +637,14 @@ pub(crate) mod tests {
         assert_eq!(state(&app), GameState::MatchOver);
         assert_eq!(app.world().resource::<MatchState>().result, Some(MatchResult::Won));
 
-        // A partita finita le regole sono ferme: il personaggio si ferma.
+        // Once the match is over the rules stop: the character stops.
         run(&mut app, 10, Vec2::X);
         let stopped = player_position(&mut app);
         run(&mut app, 10, Vec2::X);
-        assert!(player_position(&mut app).distance(stopped) < 0.15, "fermo");
+        assert!(player_position(&mut app).distance(stopped) < 0.15, "stopped");
 
         app.world_mut().write_message(GameFlow::StartMatch);
-        // Qualche frame: il teletrasporto deve restare (la fisica non lo annulla).
+        // A few frames: the teleport must stick (physics does not undo it).
         run(&mut app, 10, Vec2::ZERO);
         assert_eq!(state(&app), GameState::Playing);
         assert_eq!(app.world().resource::<Score>().collected, 0);
@@ -662,26 +662,26 @@ pub(crate) mod tests {
         assert_eq!(
             guard_state_of(app.world().resource::<TarsiaRuntime>(), guard),
             "Chase",
-            "a 3 m lo vede"
+            "sees it at 3 m"
         );
         run(&mut app, 100, Vec2::ZERO);
-        assert_eq!(app.world().resource::<MatchState>().lives_left, 2, "una vita persa");
+        assert_eq!(app.world().resource::<MatchState>().lives_left, 2, "one life lost");
         assert_eq!(state(&app), GameState::Playing);
 
-        // Rinato sul punto di partenza e invulnerabile: la guardia non lo
-        // riprende subito anche se è lì.
+        // Respawned at the start point and invulnerable: the guard does not
+        // catch it again at once even though it is there.
         run(&mut app, 60, Vec2::ZERO);
         assert!(app.world().resource::<MatchState>().respawn_in.is_none());
         assert_eq!(app.world().resource::<MatchState>().lives_left, 2);
 
-        // Senza vite la partita è persa.
+        // With no lives left the match is lost.
         app.world_mut().resource_mut::<MatchState>().lives_left = 1;
         app.world_mut().query::<&mut Player>().single_mut(app.world_mut()).unwrap().invulnerable_secs = 0.0;
         run(&mut app, 100, Vec2::ZERO);
         assert_eq!(state(&app), GameState::MatchOver);
         assert_eq!(app.world().resource::<MatchState>().result, Some(MatchResult::Lost));
 
-        // Nuova partita: la guardia torna a casa e la macchina riparte.
+        // New match: the guard goes back home and the machine starts again.
         app.world_mut().write_message(GameFlow::StartMatch);
         run(&mut app, 2, Vec2::ZERO);
         let transform = app.world().get::<Transform>(guard).unwrap();
@@ -694,7 +694,7 @@ pub(crate) mod tests {
         let guard = spawn_guard(&mut app, Vec3::new(0.0, 3.0, 0.5));
         run(&mut app, 3, Vec2::ZERO);
         assert_eq!(guard_state_of(app.world().resource::<TarsiaRuntime>(), guard), "Chase");
-        // Il giocatore scappa lontano: dopo 1 s la guardia torna alla pattuglia.
+        // The player runs far away: after 1 s the guard goes back to patrolling.
         run(&mut app, 60, Vec2::new(-1.0, 0.0));
         let cur = guard_state_of(app.world().resource::<TarsiaRuntime>(), guard);
         assert!(matches!(cur, "Return" | "Patrol"), "{cur}");
@@ -705,14 +705,14 @@ pub(crate) mod tests {
     #[test]
     fn player_stays_on_the_floor_and_climbs_a_step() {
         let mut app = app();
-        // Un gradino di 20 cm (sotto i 30 cm del controller) a 2 m.
+        // A 20 cm step (below the 30 cm of the controller) at 2 m.
         spawn_box(&mut app, Vec3::new(0.0, 4.0, 0.1), Vec3::new(4.0, 4.0, 0.2));
         run(&mut app, 20, Vec2::ZERO);
         let rest = player_position(&mut app);
-        assert!((rest.z - 0.5).abs() < 0.03, "in piedi sul pavimento: {rest}");
-        run(&mut app, 35, Vec2::X); // ~4 m: a metà del gradino
+        assert!((rest.z - 0.5).abs() < 0.03, "standing on the floor: {rest}");
+        run(&mut app, 35, Vec2::X); // ~4 m: halfway along the step
         let on_step = player_position(&mut app);
-        assert!(on_step.y > 3.0 && (on_step.z - 0.7).abs() < 0.05, "sul gradino: {on_step}");
+        assert!(on_step.y > 3.0 && (on_step.z - 0.7).abs() < 0.05, "on the step: {on_step}");
         let state = app.world_mut().query::<&CharacterState>().single(app.world()).unwrap();
         assert!(state.grounded);
     }
@@ -732,7 +732,7 @@ pub(crate) mod tests {
             .id();
         run(&mut app, 100, Vec2::X);
         let moved = app.world().get::<Transform>(crate_entity).unwrap().translation;
-        assert!(moved.y > start.y + 2.0, "la cassa deve essere spinta: {moved}");
+        assert!(moved.y > start.y + 2.0, "the crate must be pushed: {moved}");
         assert!(player_position(&mut app).y > 2.5);
     }
 

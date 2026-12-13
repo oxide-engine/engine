@@ -69,7 +69,7 @@ impl ParamSliders {
             });
             owner.sliders().sliders.insert(name.to_owned(), ParamSlider { state, max, dragging: false, last_sent: None, _subscription: subscription });
         }
-        let slider = owner.sliders().sliders.get(name).expect("creato sopra");
+        let slider = owner.sliders().sliders.get(name).expect("created above");
         if !slider.dragging {
             let state = slider.state.clone();
             if (state.read(cx).value().start() - value).abs() > max / 400.0 {

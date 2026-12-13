@@ -262,7 +262,7 @@ mod tests {
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
         mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1.0f32; 4]; 3]);
         mesh.insert_indices(Indices::U16(vec![0, 1, 2]));
-        let copy = raytracing_copy(&mesh).expect("triangoli con posizioni");
+        let copy = raytracing_copy(&mesh).expect("triangles with positions");
         // La stessa verifica di `bevy_solari::scene::blas::is_mesh_raytracing_compatible`.
         let attributes: Vec<_> = copy.attributes().map(|(attribute, _)| (attribute.id, attribute.format)).collect();
         assert_eq!(

@@ -124,14 +124,14 @@ impl NavMesh {
     }
 
     pub(crate) fn column_nodes(&self, x: usize, y: usize) -> impl Iterator<Item = u32> + '_ {
-        let grid = self.grid.expect("griglia presente");
+        let grid = self.grid.expect("grid present");
         let (start, count) = self.columns[y * grid.width + x];
         start..start + count as u32
     }
 
     /// The column of a node, as (x, y).
     pub(crate) fn node_column(&self, node: u32) -> (usize, usize) {
-        let width = self.grid.expect("griglia presente").width;
+        let width = self.grid.expect("grid present").width;
         let index = self.owners[node as usize] as usize;
         (index % width, index / width)
     }
@@ -142,7 +142,7 @@ impl NavMesh {
 
     /// Centro della cella del nodo, all'altezza della superficie.
     pub fn node_position(&self, node: u32) -> Vec3 {
-        let grid = self.grid.expect("griglia presente");
+        let grid = self.grid.expect("grid present");
         let (x, y) = self.node_column(node);
         let at = grid.origin + (Vec2::new(x as f32, y as f32) + 0.5) * grid.cell;
         over_ground(at, self.heights[node as usize])

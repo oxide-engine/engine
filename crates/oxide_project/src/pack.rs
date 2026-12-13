@@ -180,10 +180,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let a = dir.join("a.bin");
         let b = dir.join("b.bin");
-        std::fs::write(&a, b"ciao").unwrap();
+        std::fs::write(&a, b"data").unwrap();
         std::fs::write(&b, vec![7u8; 5000]).unwrap();
         let (ga, gb) = (AssetGuid::new(), AssetGuid::new());
-        let out = dir.join("gioco.oxpak");
+        let out = dir.join("game.oxpak");
         let stats = write_pack(
             &out,
             [
@@ -204,9 +204,9 @@ mod tests {
         assert_eq!(ea.offset % PACK_ALIGN, 0);
         assert_eq!(eb.offset % PACK_ALIGN, 0);
         assert_eq!(ea.source, ga);
-        assert_eq!(pack.read(ea).unwrap(), b"ciao");
+        assert_eq!(pack.read(ea).unwrap(), b"data");
         assert_eq!(pack.read(eb).unwrap(), vec![7u8; 5000]);
-        assert!(pack.get("manca").is_none());
+        assert!(pack.get("missing").is_none());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

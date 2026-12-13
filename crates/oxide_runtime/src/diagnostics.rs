@@ -171,18 +171,18 @@ fn panic_report(
     let location = info
         .location()
         .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
-        .unwrap_or_else(|| "sconosciuta".to_owned());
+        .unwrap_or_else(|| "unknown".to_owned());
     let thread = std::thread::current();
     let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
 
     let mut out = String::new();
     let _ = writeln!(out, "=== Crash report of {title} ===");
-    let _ = writeln!(out, "Ora locale:  {}", local_timestamp());
-    let _ = writeln!(out, "Eseguibile:  {exe}");
-    let _ = writeln!(out, "Processo:    {}", std::process::id());
+    let _ = writeln!(out, "Local time:  {}", local_timestamp());
+    let _ = writeln!(out, "Executable:  {exe}");
+    let _ = writeln!(out, "Process:     {}", std::process::id());
     let _ = writeln!(out, "Thread:      {}", thread.name().unwrap_or("(unnamed)"));
-    let _ = writeln!(out, "Posizione:   {location}");
-    let _ = writeln!(out, "Messaggio:   {message}");
+    let _ = writeln!(out, "Location:    {location}");
+    let _ = writeln!(out, "Message:     {message}");
     let _ = writeln!(out);
     // Il .pdb non si distribuisce, quindi sul campo std non risolve i nomi.
     // Modulo e offset invece bastano per risolverli dopo, con il .pdb
@@ -193,7 +193,7 @@ fn panic_report(
     }
     let text = backtrace.to_string();
     if text.lines().any(|l| l.contains("::")) {
-        let _ = writeln!(out, "\nBacktrace simbolico:\n{text}");
+        let _ = writeln!(out, "\nSymbolic backtrace:\n{text}");
     }
     out
 }
@@ -264,7 +264,7 @@ impl Plugin for DebugPanicPlugin {
             app.add_systems(Update, |mut frames: Local<u32>| {
                 *frames += 1;
                 if *frames == 3 {
-                    panic!("panic di prova richiesto da OXIDE_DEBUG_PANIC");
+                    panic!("test panic requested by OXIDE_DEBUG_PANIC");
                 }
             });
         }
@@ -288,9 +288,9 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("oxide-log-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         drop(open_log(&dir).unwrap());
-        std::fs::write(dir.join(LOG_FILE), "primo").unwrap();
+        std::fs::write(dir.join(LOG_FILE), "first").unwrap();
         drop(open_log(&dir).unwrap());
-        assert_eq!(std::fs::read_to_string(dir.join(PREV_LOG_FILE)).unwrap(), "primo");
+        assert_eq!(std::fs::read_to_string(dir.join(PREV_LOG_FILE)).unwrap(), "first");
         assert_eq!(std::fs::read_to_string(dir.join(LOG_FILE)).unwrap(), "");
         std::fs::remove_dir_all(&dir).unwrap();
     }

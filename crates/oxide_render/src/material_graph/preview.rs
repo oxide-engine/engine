@@ -277,7 +277,7 @@ fn update_preview(
         }
         return;
     }
-    let request = preview.request.clone().expect("controllato sopra");
+    let request = preview.request.clone().expect("checked above");
 
     // ----- studio del materiale
     let size = request.size.clamp(64, 1024).next_multiple_of(64);

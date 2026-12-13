@@ -651,7 +651,7 @@ mod tests {
         doc.selection = BTreeSet::from([a, b, out]);
         let text = doc.copy_text().unwrap();
         let before = doc.graph.nodes.len();
-        assert_eq!(doc.paste_text(&text, Some([500., 500.])), 2, "Material Output non si copia");
+        assert_eq!(doc.paste_text(&text, Some([500., 500.])), 2, "Material Output is not copied");
         assert_eq!(doc.graph.nodes.len(), before + 2);
         let pasted: Vec<NodeId> = doc.selection.iter().copied().collect();
         // Il filo interno e quello che entra da fuori sono stati ricreati; quello verso l'uscita no.
@@ -669,7 +669,7 @@ mod tests {
         doc.select_all();
         let removed = doc.delete_selection();
         assert_eq!(removed, 3);
-        assert_eq!(doc.graph.nodes.len(), 1, "resta Material Output");
+        assert_eq!(doc.graph.nodes.len(), 1, "Material Output stays");
         assert!(doc.graph.links.is_empty());
     }
 
@@ -721,12 +721,12 @@ mod tests {
         let texture = doc.add_node("texture_parameter", [0., 0.]);
         let from_texture = doc.compatible_nodes(&PinRef::new(texture, "texture"), true);
         assert!(from_texture.iter().any(|(def, pin)| def.kind == "texture_sample" && pin == "texture"));
-        assert!(!from_texture.iter().any(|(def, _)| def.kind == "add"), "una texture non entra in Add");
+        assert!(!from_texture.iter().any(|(def, _)| def.kind == "add"), "a texture does not go into Add");
         let out = output(&doc);
         let into_normal = doc.compatible_nodes(&PinRef::new(out, "normal"), false);
         assert!(into_normal.iter().any(|(def, _)| def.kind == "normal_map"));
         assert!(!into_normal.iter().any(|(def, _)| def.kind == "texture_object"));
-        assert!(!into_normal.iter().any(|(def, _)| def.kind == "tex_coord"), "vec2 non entra in un vec3");
+        assert!(!into_normal.iter().any(|(def, _)| def.kind == "tex_coord"), "a vec2 does not go into a vec3");
     }
 
     #[test]

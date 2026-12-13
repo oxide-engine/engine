@@ -46,7 +46,7 @@ impl Manager {
             backend_settings: MockBackendSettings { sample_rate: SILENT_SAMPLE_RATE },
             ..Default::default()
         };
-        let mut manager = AudioManager::<MockBackend>::new(settings).expect("il backend finto non fallisce");
+        let mut manager = AudioManager::<MockBackend>::new(settings).expect("the mock backend does not fail");
         manager.backend_mut().on_start_processing();
         Self::Silent { manager, owed_frames: 0.0 }
     }

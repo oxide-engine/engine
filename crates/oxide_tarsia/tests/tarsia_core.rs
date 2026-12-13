@@ -146,7 +146,7 @@ fn ide_goto_definition_and_hover_work() {
             let target_txt = &HUNTER_SRC[span.start as usize..span.end as usize];
             assert_eq!(target_txt, "Chase");
         }
-        other => panic!("Atteso SameFile(Chase), trovato {other:?}"),
+        other => panic!("Expected SameFile(Chase), found {other:?}"),
     }
 
     let nav_call = HUNTER_SRC.find("NavAgent.move_to").unwrap() as u32 + "NavAgent.".len() as u32;
@@ -183,10 +183,10 @@ component Bad {
 "#;
     let analysis = IdeAnalysis::analyze(FileId(5), bad_src, &schema);
     let codes: Vec<_> = analysis.diagnostics.iter().map(|d| d.code).collect();
-    assert!(codes.contains(&"T0401"), "Manca insight loop senza wait: {codes:?}");
-    assert!(codes.contains(&"T0403"), "Manca insight stato irraggiungibile: {codes:?}");
-    assert!(codes.contains(&"T0250"), "Manca errore ricorsione task: {codes:?}");
-    assert!(codes.contains(&"T0213"), "Manca errore wait in fn: {codes:?}");
+    assert!(codes.contains(&"T0401"), "Missing insight for a loop without wait: {codes:?}");
+    assert!(codes.contains(&"T0403"), "Missing insight for an unreachable state: {codes:?}");
+    assert!(codes.contains(&"T0250"), "Missing error for task recursion: {codes:?}");
+    assert!(codes.contains(&"T0213"), "Missing error for wait in fn: {codes:?}");
 }
 
 #[test]
@@ -366,7 +366,7 @@ patch Club {
         .iter()
         .filter(|d| d.severity == Severity::Error)
         .collect();
-    assert!(errors.is_empty(), "Errori inattesi nel progetto multi-file + live: {errors:#?}");
+    assert!(errors.is_empty(), "Unexpected errors in the multi-file + live project: {errors:#?}");
 
     // Verifica cross-file Ctrl+Click su `add_bonus`
     let main_file = proj.file(main_id).unwrap();

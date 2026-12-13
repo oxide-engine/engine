@@ -169,12 +169,12 @@ impl WorldSchema {
 
         s.register_component(ComponentSchema {
             name: "Transform".into(),
-            doc: Some("Posizione, rotazione e scala dell'entità nel mondo 3D.".into()),
+            doc: Some("Position, rotation and scale of the entity in the 3D world.".into()),
             fields: vec![
                 FieldSchema {
                     name: "position".into(),
                     ty: Type::Vec3,
-                    doc: Some("Posizione nello spazio mondo (metri).".into()),
+                    doc: Some("Position in world space (meters).".into()),
                     unit: Some("m".into()),
                     range: None,
                     cvar: None,
@@ -182,7 +182,7 @@ impl WorldSchema {
                 FieldSchema {
                     name: "rotation".into(),
                     ty: Type::Quat,
-                    doc: Some("Orientamento come quaternione.".into()),
+                    doc: Some("Orientation as a quaternion.".into()),
                     unit: None,
                     range: None,
                     cvar: None,
@@ -190,7 +190,7 @@ impl WorldSchema {
                 FieldSchema {
                     name: "scale".into(),
                     ty: Type::Vec3,
-                    doc: Some("Scala locale sui tre assi.".into()),
+                    doc: Some("Local scale on the three axes.".into()),
                     unit: None,
                     range: None,
                     cvar: None,
@@ -212,12 +212,12 @@ impl WorldSchema {
 
         s.register_component(ComponentSchema {
             name: "NavAgent".into(),
-            doc: Some("Agente di navigazione su navmesh (crate `oxide_gameplay`).".into()),
+            doc: Some("Navigation agent on the navmesh (crate `oxide_gameplay`).".into()),
             fields: vec![
                 FieldSchema {
                     name: "speed".into(),
                     ty: Type::Float,
-                    doc: Some("Velocità desiderata in m/s.".into()),
+                    doc: Some("Desired speed in m/s.".into()),
                     unit: Some("m/s".into()),
                     range: Some((0.0, 50.0)),
                     cvar: None,
@@ -225,7 +225,7 @@ impl WorldSchema {
                 FieldSchema {
                     name: "destination".into(),
                     ty: Type::Optional(Box::new(Type::Vec3)),
-                    doc: Some("Destinazione corrente sulla navmesh.".into()),
+                    doc: Some("Current destination on the navmesh.".into()),
                     unit: None,
                     range: None,
                     cvar: None,
@@ -246,7 +246,7 @@ impl WorldSchema {
                     ],
                     ret: Type::Bool,
                     is_task: true,
-                    doc: Some("Sposta l'agente fino a `point` sulla navmesh e sospende fino all'arrivo.".into()),
+                    doc: Some("Moves the agent to `point` on the navmesh and suspends until it arrives.".into()),
                     rust_source: None,
                 },
                 FnSchema {
@@ -263,7 +263,7 @@ impl WorldSchema {
                     ],
                     ret: Type::Void,
                     is_task: false,
-                    doc: Some("Aggiorna la destinazione verso `target` per il tick corrente.".into()),
+                    doc: Some("Updates the destination towards `target` for the current tick.".into()),
                     rust_source: None,
                 },
             ],
@@ -272,11 +272,11 @@ impl WorldSchema {
 
         s.register_component(ComponentSchema {
             name: "Lifetime".into(),
-            doc: Some("Distrugge automaticamente l'entità allo scadere della durata.".into()),
+            doc: Some("Despawns the entity automatically when the duration runs out.".into()),
             fields: vec![FieldSchema {
                 name: "remaining".into(),
                 ty: Type::Duration,
-                doc: Some("Tempo rimanente prima del despawn.".into()),
+                doc: Some("Time left before the despawn.".into()),
                 unit: Some("s".into()),
                 range: None,
                 cvar: None,
@@ -287,7 +287,7 @@ impl WorldSchema {
 
         s.register_component(ComponentSchema {
             name: "Player".into(),
-            doc: Some("Marcatore del personaggio controllato dal giocatore.".into()),
+            doc: Some("Marker of the character controlled by the player.".into()),
             fields: vec![],
             methods: vec![],
             rust_source: None,
@@ -313,7 +313,7 @@ impl WorldSchema {
                 ],
                 ret: Type::Bool,
                 is_task: false,
-                doc: Some("Restituisce `true` se il segmento `from -> to` colpisce un collider.".into()),
+                doc: Some("Returns `true` if the segment `from -> to` hits a collider.".into()),
                 rust_source: None,
             }],
         );
@@ -339,7 +339,7 @@ impl WorldSchema {
                 ],
                 ret: Type::Float,
                 is_task: false,
-                doc: Some("Miscela lineare tra `a` e `b` con fattore `t`.".into()),
+                doc: Some("Linear blend between `a` and `b` with factor `t`.".into()),
                 rust_source: None,
             },
             FnSchema {
@@ -347,7 +347,7 @@ impl WorldSchema {
                 params: vec![FnParamSchema { name: "name".into(), ty: Type::String }],
                 ret: Type::Entity(vec!["PointLight".into()]),
                 is_task: false,
-                doc: Some("Seleziona una luce della scena per nome (Live patch).".into()),
+                doc: Some("Selects a light of the scene by name (Live patch).".into()),
                 rust_source: None,
             },
             FnSchema {
@@ -355,7 +355,7 @@ impl WorldSchema {
                 params: vec![FnParamSchema { name: "name".into(), ty: Type::String }],
                 ret: Type::Entity(vec!["ParticleEffect".into()]),
                 is_task: false,
-                doc: Some("Seleziona un emettitore di particelle della scena per nome.".into()),
+                doc: Some("Selects a particle emitter of the scene by name.".into()),
                 rust_source: None,
             },
             FnSchema {
@@ -395,7 +395,7 @@ impl WorldSchema {
                 params: vec![FnParamSchema { name: "name".into(), ty: Type::String }],
                 ret: Type::Named("MaterialHandle".into()),
                 is_task: false,
-                doc: Some("Seleziona un materiale della scena per nome.".into()),
+                doc: Some("Selects a material of the scene by name.".into()),
                 rust_source: None,
             },
             FnSchema {
@@ -407,7 +407,7 @@ impl WorldSchema {
                 ],
                 ret: Type::Vec3,
                 is_task: false,
-                doc: Some("Costruisce un vettore 3D (`Vec3`).".into()),
+                doc: Some("Builds a 3D vector (`Vec3`).".into()),
                 rust_source: None,
             },
             FnSchema {
@@ -418,7 +418,7 @@ impl WorldSchema {
                 ],
                 ret: Type::Vec2,
                 is_task: false,
-                doc: Some("Costruisce un vettore 2D (`Vec2`).".into()),
+                doc: Some("Builds a 2D vector (`Vec2`).".into()),
                 rust_source: None,
             },
             FnSchema {
@@ -429,7 +429,7 @@ impl WorldSchema {
                 ],
                 ret: Type::Float,
                 is_task: false,
-                doc: Some("Distanza euclidea in metri tra `a` e `b`.".into()),
+                doc: Some("Euclidean distance in meters between `a` and `b`.".into()),
                 rust_source: None,
             },
             FnSchema {
@@ -441,7 +441,7 @@ impl WorldSchema {
                 ],
                 ret: Type::Float,
                 is_task: false,
-                doc: Some("Interpolazione lineare tra `a` e `b`.".into()),
+                doc: Some("Linear interpolation between `a` and `b`.".into()),
                 rust_source: None,
             },
             FnSchema {
@@ -453,7 +453,7 @@ impl WorldSchema {
                 ],
                 ret: Type::Float,
                 is_task: false,
-                doc: Some("Limita `x` nell'intervallo `[min, max]`.".into()),
+                doc: Some("Clamps `x` to the range `[min, max]`.".into()),
                 rust_source: None,
             },
             FnSchema {
@@ -464,7 +464,7 @@ impl WorldSchema {
                 }],
                 ret: Type::Optional(Box::new(Type::Entity(vec![]))),
                 is_task: false,
-                doc: Some("Cerca l'unica entità con quel componente nella scena.".into()),
+                doc: Some("Finds the only entity with that component in the scene.".into()),
                 rust_source: None,
             },
             FnSchema {
@@ -475,7 +475,7 @@ impl WorldSchema {
                 }],
                 ret: Type::Int,
                 is_task: false,
-                doc: Some("Conta le entità attive che possiedono il componente.".into()),
+                doc: Some("Counts the active entities that have the component.".into()),
                 rust_source: None,
             },
             FnSchema {
@@ -486,7 +486,7 @@ impl WorldSchema {
                 }],
                 ret: Type::Void,
                 is_task: false,
-                doc: Some("Stampa un messaggio nell'Output Log dell'editor.".into()),
+                doc: Some("Prints a message to the editor's Output Log.".into()),
                 rust_source: None,
             },
         ] {
@@ -608,7 +608,7 @@ impl WorldSchema {
                     params: vec![FnParamSchema { name: "name".into(), ty: Type::String }],
                     ret: Type::Float,
                     is_task: false,
-                    doc: Some("Legge il valore numerico di una console variable (`oxide_cvar`).".into()),
+                    doc: Some("Reads the numeric value of a console variable (`oxide_cvar`).".into()),
                     rust_source: None,
                 },
                 FnSchema {
@@ -616,7 +616,7 @@ impl WorldSchema {
                     params: vec![FnParamSchema { name: "name".into(), ty: Type::String }],
                     ret: Type::Float,
                     is_task: false,
-                    doc: Some("Legge il valore `float` di una console variable (`oxide_cvar`).".into()),
+                    doc: Some("Reads the `float` value of a console variable (`oxide_cvar`).".into()),
                     rust_source: None,
                 },
                 FnSchema {
@@ -624,7 +624,7 @@ impl WorldSchema {
                     params: vec![FnParamSchema { name: "name".into(), ty: Type::String }],
                     ret: Type::Int,
                     is_task: false,
-                    doc: Some("Legge il valore `int` di una console variable (`oxide_cvar`).".into()),
+                    doc: Some("Reads the `int` value of a console variable (`oxide_cvar`).".into()),
                     rust_source: None,
                 },
                 FnSchema {
@@ -632,7 +632,7 @@ impl WorldSchema {
                     params: vec![FnParamSchema { name: "name".into(), ty: Type::String }],
                     ret: Type::Bool,
                     is_task: false,
-                    doc: Some("Legge il valore `bool` di una console variable (`oxide_cvar`).".into()),
+                    doc: Some("Reads the `bool` value of a console variable (`oxide_cvar`).".into()),
                     rust_source: None,
                 },
                 FnSchema {
@@ -640,7 +640,7 @@ impl WorldSchema {
                     params: vec![FnParamSchema { name: "name".into(), ty: Type::String }],
                     ret: Type::String,
                     is_task: false,
-                    doc: Some("Legge il valore testuale di una console variable (`oxide_cvar`).".into()),
+                    doc: Some("Reads the text value of a console variable (`oxide_cvar`).".into()),
                     rust_source: None,
                 },
                 FnSchema {
@@ -651,7 +651,7 @@ impl WorldSchema {
                     ],
                     ret: Type::Void,
                     is_task: false,
-                    doc: Some("Imposta una console variable (soggetto alle capability della VM).".into()),
+                    doc: Some("Sets a console variable (subject to the VM's capabilities).".into()),
                     rust_source: None,
                 },
             ],

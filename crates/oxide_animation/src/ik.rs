@@ -264,9 +264,9 @@ mod tests {
         let nb = a + r_root * (b - a);
         let nc = nb + r_mid * (r_root * (c - b));
         assert!((nc - target).length() < 1e-3, "{nc} != {target}");
-        assert!(((nb - a).length() - 0.45).abs() < 1e-4 && ((nc - nb).length() - 0.45).abs() < 1e-4, "lunghezze conservate");
-        assert!(nb.x > 0.0, "il ginocchio va verso il polo: {nb}");
-        // Bersaglio troppo lontano: la catena si stende verso di lui.
+        assert!(((nb - a).length() - 0.45).abs() < 1e-4 && ((nc - nb).length() - 0.45).abs() < 1e-4, "lengths preserved");
+        assert!(nb.x > 0.0, "the knee points towards the pole: {nb}");
+        // Target too far: the chain stretches towards it.
         let far = Vec3::new(5.0, 0.0, 1.0);
         let (r_root, r_mid) = solve_two_bone(a, b, c, far, pole);
         let nb = a + r_root * (b - a);

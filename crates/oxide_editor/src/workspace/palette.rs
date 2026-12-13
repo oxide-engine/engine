@@ -111,7 +111,7 @@ impl CommandPaletteState {
         }
         let (input, highlighted, query) = {
             let state = state.read(cx);
-            (state.input.as_ref().map(|(input, _)| input.clone()).expect("creata sopra"), state.highlighted, state.query(cx))
+            (state.input.as_ref().map(|(input, _)| input.clone()).expect("created above"), state.highlighted, state.query(cx))
         };
         let found = matching(&query);
         let highlighted = highlighted.min(found.len().saturating_sub(1));

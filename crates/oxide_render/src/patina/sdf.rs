@@ -245,7 +245,7 @@ fn request_bakes(
                     chunks.iter_mut().for_each(|chunk| chunk.rescale(1.0 / unit));
                 }
                 debug!(
-                    "patina: {} triangoli, {} pezzi, {} brick, {} card in {:.0} ms",
+                    "patina: {} triangles, {} chunks, {} bricks, {} cards in {:.0} ms",
                     indices.len() / 3,
                     chunks.len(),
                     chunks.iter().map(|c| c.sdf.brick_count()).sum::<usize>(),
@@ -317,7 +317,7 @@ fn bake_pool() -> &'static rayon::ThreadPool {
             .num_threads(threads)
             .thread_name(|i| format!("patina-bake-{i}"))
             .build()
-            .expect("pool dei bake di Patina")
+            .expect("Patina bake pool")
     })
 }
 

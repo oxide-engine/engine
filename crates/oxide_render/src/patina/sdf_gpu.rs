@@ -488,7 +488,7 @@ impl SdfGpu {
             match self.allocate_brick() {
                 Some(slot) => slots.push(slot),
                 None => {
-                    warn!("patina: atlas dei distance field pieno, mesh saltata");
+                    warn!("patina: distance field atlas full, mesh skipped");
                     self.free_bricks.extend(slots);
                     return None;
                 }
@@ -636,7 +636,7 @@ fn prepare_sdf_scene(
             gpu.library_revision = snapshot.library_revision;
             if left_out.0 > 0 {
                 let (meshes, bricks) = left_out;
-                warn!("patina: atlas dei distance field pieno, {meshes} mesh senza luce indiretta ({bricks} brick)");
+                warn!("patina: distance field atlas full, {meshes} meshes without indirect light ({bricks} bricks)");
             }
         }
         gpu.scene_bind_group = None;
@@ -747,7 +747,7 @@ fn prepare_sdf_scene(
             let max_x = cards.iter().map(|c| c.atlas[0] + c.atlas[2]).max().unwrap_or(0);
             let max_y = cards.iter().map(|c| c.atlas[1] + c.atlas[3]).max().unwrap_or(0);
             trace!(
-                "patina gpu: {} oggetti, {} card, {captured} catturate, rect fino a {max_x}×{max_y}",
+                "patina gpu: {} objects, {} cards, {captured} captured, rects up to {max_x}×{max_y}",
                 objects.len(),
                 cards.len()
             );

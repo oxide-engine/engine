@@ -165,7 +165,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("oxide_cvars_broken_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("cvars.toml");
-        std::fs::write(&path, "questo non è = = toml").unwrap();
+        std::fs::write(&path, "this is not = = toml").unwrap();
         assert!(read_file(&path).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }

@@ -292,7 +292,7 @@ fn deserialize_value(
     }
     TypedReflectDeserializer::new(registration, registry)
         .deserialize(value)
-        .map_err(|err| format!("{type_path}: formato cambiato ({err})"))
+        .map_err(|err| format!("{type_path}: format changed ({err})"))
 }
 
 fn apply_snapshot(world: &mut World, snapshot: WorldSnapshot) -> RestoreReport {
@@ -300,7 +300,7 @@ fn apply_snapshot(world: &mut World, snapshot: WorldSnapshot) -> RestoreReport {
     if snapshot.version != SNAPSHOT_VERSION {
         report
             .skipped
-            .push(format!("snapshot versione {} ignorato", snapshot.version));
+            .push(format!("snapshot version {} ignored", snapshot.version));
         return report;
     }
 
@@ -323,7 +323,7 @@ fn apply_snapshot(world: &mut World, snapshot: WorldSnapshot) -> RestoreReport {
                     let reflect_component = registry
                         .get_with_type_path(type_path)
                         .and_then(|r| r.data::<ReflectComponent>())
-                        .expect("verificato in deserialize_value");
+                        .expect("checked in deserialize_value");
                     reflect_component.insert(&mut world.entity_mut(entity), &*reflected, &registry);
                     report.restored_values += 1;
                 }
@@ -336,7 +336,7 @@ fn apply_snapshot(world: &mut World, snapshot: WorldSnapshot) -> RestoreReport {
         let reflected = match deserialize_value(&registry, type_path, value) {
             Ok(reflected) => reflected,
             Err(reason) => {
-                report.skipped.push(format!("risorsa {reason}"));
+                report.skipped.push(format!("resource {reason}"));
                 continue;
             }
         };
@@ -395,7 +395,7 @@ pub(crate) fn restore_at_startup(world: &mut World) {
         Err(err) => {
             error!("hot-restart: cannot read {}: {err}", path.display());
             RestoreReport {
-                skipped: vec![format!("snapshot illeggibile: {err}")],
+                skipped: vec![format!("unreadable snapshot: {err}")],
                 ..default()
             }
         }

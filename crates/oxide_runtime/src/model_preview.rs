@@ -108,7 +108,7 @@ impl ModelPreviews {
             };
             self.viewers.insert(params.session.clone(), viewer);
         }
-        let viewer = self.viewers.get_mut(&params.session).expect("appena inserito");
+        let viewer = self.viewers.get_mut(&params.session).expect("just inserted");
         viewer.touched = Instant::now();
         if viewer.params != params {
             viewer.params = params;

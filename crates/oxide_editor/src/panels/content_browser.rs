@@ -292,7 +292,7 @@ impl ContentBrowserPanel {
             });
             self.search = Some((input, subscription));
         }
-        let input = self.search.as_ref().map(|(input, _)| input.clone()).expect("creata sopra");
+        let input = self.search.as_ref().map(|(input, _)| input.clone()).expect("created above");
         // Il testo può essere cambiato da fuori (control API).
         let wanted = ProjectState::global(cx).read(cx).search.clone();
         if input.read(cx).value().as_ref() != wanted && !input.focus_handle(cx).is_focused(window) {

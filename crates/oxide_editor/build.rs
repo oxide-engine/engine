@@ -25,12 +25,12 @@ fn main() {
         return;
     }
     if let Err(err) = embed_icon(&icon, &project_icon) {
-        println!("cargo:warning=icona dell'editor non incorporata: {err}");
+        println!("cargo:warning=editor icon not embedded: {err}");
     }
 }
 
 fn embed_icon(icon: &Path, project_icon: &Path) -> Result<(), String> {
-    let rc = find_rc().ok_or("rc.exe non trovato (installa il Windows SDK o imposta OXIDE_RC)")?;
+    let rc = find_rc().ok_or("rc.exe not found (install the Windows SDK or set OXIDE_RC)")?;
     let out = PathBuf::from(std::env::var("OUT_DIR").map_err(|err| err.to_string())?);
     let script = out.join("editor.rc");
     let res = out.join("editor.res");
@@ -45,7 +45,7 @@ fn embed_icon(icon: &Path, project_icon: &Path) -> Result<(), String> {
         .map_err(|err| format!("{}: {err}", rc.display()))?;
     if !output.status.success() {
         return Err(format!(
-            "rc.exe è fallito: {}{}",
+            "rc.exe failed: {}{}",
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         ));
@@ -88,7 +88,7 @@ fn find_rc() -> Option<PathBuf> {
 /// La cartella di questo crate, letta quando lo script gira, non quando si compila: con una build-dir condivisa
 /// lo script può arrivare già compilato da un'altra copia dei sorgenti.
 fn manifest_dir() -> PathBuf {
-    PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("Cargo imposta CARGO_MANIFEST_DIR"))
+    PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("Cargo sets CARGO_MANIFEST_DIR"))
 }
 
 /// Le versioni di Bevy e GPUI per la finestra About, lette dal `Cargo.lock`

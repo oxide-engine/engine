@@ -179,7 +179,7 @@ mod tests {
             ],
             "rendered": "error[E0308]: mismatched types\n..."
         });
-        let root = Path::new("C:/giochi/demo");
+        let root = Path::new("C:/games/demo");
         let diagnostic = parse_compiler_message(&message, Some("demo 0.1.0"), root).unwrap();
         assert_eq!(diagnostic.level, Level::Error);
         assert_eq!(diagnostic.code.as_deref(), Some("E0308"));

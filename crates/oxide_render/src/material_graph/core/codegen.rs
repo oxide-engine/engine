@@ -433,7 +433,7 @@ impl<'a, 'o> Emitter<'a, 'o> {
             nodes::FUNCTION_INPUT => self.emit_function_input(frame, node)?,
             nodes::FUNCTION_OUTPUT => {
                 // Si valuta per trovarne gli errori; il valore lo legge chi chiama.
-                let def = nodes::find(nodes::FUNCTION_OUTPUT).expect("nella libreria");
+                let def = nodes::find(nodes::FUNCTION_OUTPUT).expect("in the library");
                 NodeCtx { em: self, frame, node, def }.input("value")?;
                 Vec::new()
             }
@@ -878,7 +878,7 @@ impl<'c, 'a, 'o, 'g> NodeCtx<'c, 'a, 'o, 'g> {
 // ---------------------------------------------------------------------------
 // Compilazione
 
-const BODY_HEADER: &str = r#"// Dati della superficie per le funzioni del grafo: li riempie l'entry point.
+const BODY_HEADER: &str = r#"// Surface data for the graph functions: the entry point fills it in.
 struct OxIn {
     world_position: vec3<f32>,
     world_normal: vec3<f32>,
@@ -905,7 +905,7 @@ struct OxSurface {
     roughness: f32,
     specular: f32,
     emissive: vec3<f32>,
-    // Normale nel mondo, già normalizzata.
+    // World-space normal, already normalized.
     normal: vec3<f32>,
     ambient_occlusion: f32,
     opacity: f32,
@@ -964,7 +964,7 @@ pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &Compi
         }
         failed = true;
     }
-    let output_def = nodes::find(nodes::MATERIAL_OUTPUT).expect("nella libreria");
+    let output_def = nodes::find(nodes::MATERIAL_OUTPUT).expect("in the library");
     let connected = |pin: &str| output.is_some_and(|o| graph.source_of(o.id, pin).is_some() || o.inputs.contains_key(pin));
 
     // ----- superficie (fragment)
@@ -1078,7 +1078,7 @@ pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &Compi
     let both_tbn = shared.helpers.contains("tbn_fs") && shared.helpers.contains("tbn_vs");
     let mut helpers = wgsl_lib::collect(shared.helpers.iter().copied().filter(|name| !(both_tbn && *name == "tbn_vs")));
     if both_tbn {
-        let vs = wgsl_lib::find("tbn_vs").expect("nella libreria").source.replace("oxmat_tbn", "oxmat_tbn_vs");
+        let vs = wgsl_lib::find("tbn_vs").expect("in the library").source.replace("oxmat_tbn", "oxmat_tbn_vs");
         helpers.push_str(vs.trim_matches('\n'));
         helpers.push_str("\n\n");
         for line in &mut wpo_lines {
@@ -1110,14 +1110,14 @@ pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &Compi
         body.push_str(&format!("    surface.{name} = {};\n", field(name, default)));
     }
     body.push_str("    return surface;\n}\n\n");
-    body.push_str("// Solo l'opacità (o la maschera): per il prepass di profondità e le ombre.\n");
+    body.push_str("// Only the opacity (or the mask): for the depth prepass and shadows.\n");
     body.push_str("fn oxmat_opacity(in: OxIn) -> f32 {\n");
     for line in &opacity_lines {
         body.push_str(line);
         body.push('\n');
     }
     body.push_str(&format!("    return {opacity_expr};\n}}\n\n"));
-    body.push_str("// World Position Offset, nel vertex shader.\n");
+    body.push_str("// World Position Offset, in the vertex shader.\n");
     body.push_str("fn oxmat_wpo(in: OxIn) -> vec3<f32> {\n");
     for line in &wpo_lines {
         body.push_str(line);
@@ -1232,7 +1232,7 @@ pub fn validate(graph: &MaterialGraph, lib: &dyn FunctionLibrary) -> Validation 
     if let Some(output) = graph.output_node()
         && graph.source_of(output.id, "world_position_offset").is_some()
     {
-        let def = nodes::find(nodes::MATERIAL_OUTPUT).expect("nella libreria");
+        let def = nodes::find(nodes::MATERIAL_OUTPUT).expect("in the library");
         let mut em = Emitter::new(lib, Stage::Vertex, &mut shared);
         let _ = NodeCtx { em: &mut em, frame: &frame, node: output, def }.input_as("world_position_offset", PinType::Vec3);
     }

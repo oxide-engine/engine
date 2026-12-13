@@ -76,7 +76,7 @@ impl ConsoleVariablesPanel {
             });
             self.search = Some((input, subscription));
         }
-        self.search.as_ref().map(|(input, _)| input.clone()).expect("creata sopra")
+        self.search.as_ref().map(|(input, _)| input.clone()).expect("created above")
     }
 
     /// Apre il valore alla scrittura: Invio o un click fuori lo confermano.

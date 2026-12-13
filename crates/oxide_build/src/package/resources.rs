@@ -163,8 +163,8 @@ pub fn find_rc() -> anyhow::Result<PathBuf> {
         }
     }
     best.map(|(_, path)| path).context(
-        "rc.exe non trovato: installa il Windows SDK (componente di Visual Studio) \
-         oppure indica il percorso con OXIDE_RC",
+        "rc.exe not found: install the Windows SDK (a Visual Studio component) \
+         or give its path with OXIDE_RC",
     )
 }
 
@@ -180,20 +180,20 @@ mod tests {
 
     fn info() -> ProductInfo {
         let config = ProductConfig {
-            name: Some("Gioco \"Bello\"".into()),
-            publisher: Some("Città".into()),
+            name: Some("Game \"Nice\"".into()),
+            publisher: Some("Café".into()),
             version: Some("1.2.3".into()),
             ..Default::default()
         };
-        ProductInfo::resolve(&config, Path::new("."), "gioco", "0.1.0")
+        ProductInfo::resolve(&config, Path::new("."), "game", "0.1.0")
     }
 
     #[test]
     fn rc_contiene_versione_e_stringhe() {
         let rc = rc_source(&info(), Some("app.ico"), "app.manifest");
         assert!(rc.contains("FILEVERSION 1,2,3,0"));
-        assert!(rc.contains("VALUE \"ProductName\", \"Gioco \"\"Bello\"\"\""));
-        assert!(rc.contains("VALUE \"CompanyName\", \"Città\""));
+        assert!(rc.contains("VALUE \"ProductName\", \"Game \"\"Nice\"\"\""));
+        assert!(rc.contains("VALUE \"CompanyName\", \"Café\""));
         assert!(rc.contains("1 ICON \"app.ico\""));
         assert!(rc.contains("1 24 \"app.manifest\""));
     }

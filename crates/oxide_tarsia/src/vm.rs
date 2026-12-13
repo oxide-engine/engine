@@ -57,9 +57,9 @@ impl Value {
 
 #[derive(Debug, Error)]
 pub enum VmError {
-    #[error("Superato il budget di {0} istruzioni in un singolo tick (possibile loop senza `wait`)")]
+    #[error("Exceeded the budget of {0} instructions in a single tick (possible loop without `wait`)")]
     InstructionBudgetExceeded(u32),
-    #[error("Program counter fuori limite: {0}")]
+    #[error("Program counter out of bounds: {0}")]
     InvalidPc(u32),
 }
 

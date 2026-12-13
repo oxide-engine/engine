@@ -219,13 +219,13 @@ mod tests {
 
     #[test]
     fn strips_ansi_colors() {
-        assert_eq!(strip_ansi("\u{1b}[2mora\u{1b}[0m \u{1b}[33m WARN\u{1b}[0m x"), "ora  WARN x");
+        assert_eq!(strip_ansi("\u{1b}[2mnow\u{1b}[0m \u{1b}[33m WARN\u{1b}[0m x"), "now  WARN x");
     }
 
     #[test]
     fn reads_tracing_levels() {
         let mut log = LogBuffer::default();
-        log.push_game_line(Stream::Stdout, "2026-12-01T19:19:55Z  WARN bevy_ecs: attenzione");
+        log.push_game_line(Stream::Stdout, "2026-12-01T19:19:55Z  WARN bevy_ecs: careful");
         log.push_game_line(Stream::Stderr, "thread 'main' panicked at src/main.rs:1:1");
         log.push_game_line(Stream::Stdout, "   ");
         assert_eq!(log.len(), 2);

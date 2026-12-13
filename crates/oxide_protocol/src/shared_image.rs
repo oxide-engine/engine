@@ -189,7 +189,7 @@ mod tests {
         let image = read(&name).unwrap().unwrap();
         assert_eq!((image.frame, image.width, image.height), (7, 2, 2));
         assert_eq!(image.data, [0, 1, 2, 3, 4, 5, 6, 7, 12, 13, 14, 15, 16, 17, 18, 19]);
-        assert!(!writer.write(8, 5, 5, 20, &[0; 100]), "più grande del blocco");
+        assert!(!writer.write(8, 5, 5, 20, &[0; 100]), "larger than the block");
         drop(writer);
         assert!(read(&name).is_err());
     }

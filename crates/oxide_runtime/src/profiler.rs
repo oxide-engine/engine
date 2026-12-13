@@ -535,11 +535,11 @@ mod tests {
         assert_eq!(profiler.frame, 4);
         assert!(profiler.schedules.iter().any(|name| name == "Update"), "{:?}", profiler.schedules);
         let (main, _) = profiler.timings();
-        let update = main.iter().find(|t| t.name == "Update").expect("Update misurata");
+        let update = main.iter().find(|t| t.name == "Update").expect("Update measured");
         assert!(update.ms >= 2.5, "Update {} ms", update.ms);
-        let first = main.iter().find(|t| t.name == "First").expect("First misurata");
+        let first = main.iter().find(|t| t.name == "First").expect("First measured");
         assert!(first.ms < update.ms);
-        let last = profiler.rows.back().expect("un frame").sample;
+        let last = profiler.rows.back().expect("one frame").sample;
         assert!(last.frame_ms >= 2.5 && last.game_ms >= 2.5, "{last:?}");
     }
 

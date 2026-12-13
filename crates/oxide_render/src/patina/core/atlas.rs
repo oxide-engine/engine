@@ -84,7 +84,7 @@ impl PageAllocator {
         }
         let rect = class.free.pop()?;
         let page = (rect.y / PAGE_SIZE) * self.pages_per_side + rect.x / PAGE_SIZE;
-        *class.pages.get_mut(&page).expect("pagina della classe") += 1;
+        *class.pages.get_mut(&page).expect("page of the class") += 1;
         Some(rect)
     }
 
