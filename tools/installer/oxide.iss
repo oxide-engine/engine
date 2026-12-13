@@ -73,6 +73,7 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "association"; Description: "Open .oxideprj project files with OxideEngine"
 Name: "path"; Description: "Add the oxide command to PATH"
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
+Name: "buildcache"; Description: "Prepare the build cache now: compiles the engine's libraries once, so the first project opens sooner (about 10 minutes and 25 GB)"; Flags: unchecked
 
 [InstallDelete]
 ; An update replaces the engine sources: files removed from the engine must go.
@@ -120,7 +121,6 @@ Root: HKCU; Subkey: "Software\Classes\Applications\oxide_editor.exe\SupportedTyp
 Root: HKCU; Subkey: "Software\Classes\Applications\oxide_editor.exe\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\bin\oxide_editor.exe"" --project ""%1"""; Tasks: association
 
 [Run]
-Filename: "{app}\bin\prepare-build-cache.cmd"; Parameters: """{code:GetBuildDir}"""; Description: "Prepare the build cache now (compiles the engine's dependencies once: about 10 minutes and 25 GB)"; Flags: postinstall unchecked shellexec skipifsilent; Check: ToolsReady
 Filename: "{app}\bin\oxide_editor.exe"; Description: "Launch OxideEngine"; Flags: postinstall nowait skipifsilent
 ; An update started by the editor (crates/oxide_editor/src/updates.rs) opens it again, on the same project.
 Filename: "{app}\bin\oxide_editor.exe"; Parameters: "{code:RelaunchParameters}"; Flags: nowait skipifnotsilent; Check: Relaunch
@@ -573,6 +573,90 @@ begin
     SetEnvironmentVariable('PATH', GetEnv('PATH') + ';' + CargoBin);
 end;
 
+{ ---- Build cache ------------------------------------------------------------- }
+
+var
+  CachePage: TOutputProgressWizardPage;
+  CacheLog: TStringList;
+  CacheSteps: Integer;
+
+const
+  { About how many crates a first build compiles: enough for a progress bar. }
+  CacheCrates = 470;
+
+procedure CacheOutput(const S: String; const Error, FirstLine: Boolean);
+var
+  Line: String;
+begin
+  CacheLog.Add(S);
+  Line := Trim(S);
+  if Pos('Compiling ', Line) = 1 then
+  begin
+    CacheSteps := CacheSteps + 1;
+    if CacheSteps < CacheCrates then
+      CachePage.SetProgress(CacheSteps, CacheCrates);
+    CachePage.SetText('Compiling the engine''s libraries (about 10 minutes)...', Copy(Line, 11, 80));
+  end;
+end;
+
+{ The last lines of the build that say what went wrong. }
+function CacheFailure: String;
+var
+  I, Shown: Integer;
+begin
+  Result := '';
+  Shown := 0;
+  for I := CacheLog.Count - 1 downto 0 do
+  begin
+    if (Trim(CacheLog[I]) <> '') and (Shown < 8) then
+    begin
+      Result := Trim(CacheLog[I]) + #13#10 + Result;
+      Shown := Shown + 1;
+    end;
+  end;
+end;
+
+{ Compiles a new blank project into the build folder, the way the editor
+  builds games, with the output in a log file instead of a console window. }
+procedure PrepareBuildCache;
+var
+  ResultCode: Integer;
+  LogFile: String;
+  Ok: Boolean;
+begin
+  if not ToolsReady then
+  begin
+    SuppressibleMsgBox('The build cache was not prepared: Rust or the Microsoft C++ build tools are missing. ' +
+      'The first project you open compiles the engine''s libraries itself.', mbInformation, MB_OK, IDOK);
+    Exit;
+  end;
+  LogFile := ExpandConstant('{localappdata}\OxideEngine\prepare-build-cache.log');
+  ForceDirectories(ExtractFileDir(LogFile));
+  CacheLog := TStringList.Create;
+  CachePage := CreateOutputProgressPage('Preparing the build cache', 'Compiling the engine''s libraries once, so the first project opens sooner.');
+  CacheSteps := 0;
+  try
+    CachePage.SetText('Starting...', '');
+    CachePage.SetProgress(0, CacheCrates);
+    CachePage.Show;
+    try
+      Ok := ExecAndLogOutput(ExpandConstant('{cmd}'),
+        '/C ""' + ExpandConstant('{app}\bin\prepare-build-cache.cmd') + '" "' + GetBuildDir('') + '" --quiet"',
+        '', SW_HIDE, ewWaitUntilTerminated, ResultCode, @CacheOutput);
+    except
+      CacheLog.Add(GetExceptionMessage);
+      Ok := False;
+    end;
+    CacheLog.SaveToFile(LogFile);
+    if not Ok or (ResultCode <> 0) then
+      SuppressibleMsgBox('Preparing the build cache failed. The first project you open compiles the engine''s libraries itself.' + #13#10#13#10 +
+        CacheFailure + #13#10 + 'The whole output is in ' + LogFile, mbError, MB_OK, IDOK);
+  finally
+    CachePage.Hide;
+    CacheLog.Free;
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
@@ -581,6 +665,8 @@ begin
     if WizardIsTaskSelected('path') then
       AddToUserPath(ExpandConstant('{app}\bin'));
     InstallTools;
+    if WizardIsTaskSelected('buildcache') and not WizardSilent then
+      PrepareBuildCache;
   end;
 end;
 
