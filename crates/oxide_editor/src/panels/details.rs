@@ -30,6 +30,7 @@ use std::collections::{HashMap, HashSet};
 
 mod animator;
 mod live;
+mod material_params;
 mod script;
 
 /// Cosa rappresenta una casella di testo dell'inspector.
@@ -580,6 +581,9 @@ impl DetailsPanel {
                     let row = match component {
                         animator::ANIMATOR if child.path == ".params" => self.animator_params(entity, &field.raw, child, window, cx),
                         script::TARSIA_SCRIPT if child.path == ".overrides" => self.script_settings(entity, child, window, cx),
+                        script::TARSIA_SCRIPT if child.path == ".script" => self.script_asset(entity, field, child, child_depth, cx),
+                        script::TARSIA_SCRIPT if child.path == ".component" => self.script_component(entity, field, child, child_depth, cx),
+                        _ if let Some(textures) = material_params::override_name(component, field, child) => self.material_override_name(entity, field, child, textures, child_depth, cx),
                         _ => self.render_field(entity, component, child, child_depth, window, cx),
                     };
                     column = column.child(row);
