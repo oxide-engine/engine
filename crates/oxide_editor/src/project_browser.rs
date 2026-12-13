@@ -8,6 +8,8 @@
 //! `--project <folder>` the editor skips this window (for the CLI and AI
 //! agents, which can also use `project.templates`, `project.browser`,
 //! `project.open` and `project.new` from the control API while it is open).
+//! The bar at the bottom shows the version and the updates, with About, so
+//! neither needs an open project.
 
 use crate::i18n::{tr, trf};
 use crate::settings::{self, RecentProject, Settings};
@@ -61,7 +63,13 @@ pub fn open_with(error: Option<String>, cx: &mut App) {
             }
             true
         });
-        let view = cx.new(|_| ProjectBrowser::new(error));
+        let view = cx.new(|cx| {
+            // The footer shows the updates, and the toasts are drawn here too.
+            cx.observe(&crate::updates::Updates::global(cx), |_, _, cx| cx.notify()).detach();
+            let toasts = crate::toasts::Toasts::global(cx);
+            cx.observe(&toasts, |_, _, cx| cx.notify()).detach();
+            ProjectBrowser::new(error)
+        });
         // Kept, so the control API can fill in the form.
         browser = Some(view.clone());
         cx.new(|cx| Root::new(view, window, cx))
@@ -505,6 +513,38 @@ fn ago(seconds: u64) -> String {
     }
 }
 
+/// Height of the bar at the bottom of the window.
+const FOOTER_HEIGHT: f32 = 34.;
+
+/// The bar at the bottom: the version, what is known about updates with the
+/// button for the next step, and About. Also reachable from the CLI:
+/// `update.status`, `update.check`, `update.install`, `command.run help.about`.
+fn footer(cx: &App) -> impl IntoElement {
+    let state = &crate::updates::Updates::global(cx).read(cx).state;
+    div()
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .gap_3()
+        .h(px(FOOTER_HEIGHT))
+        .px_3()
+        .border_t_1()
+        .border_color(rgb(ui::BORDER))
+        .bg(rgb(0x151515))
+        .text_xs()
+        .text_color(rgb(ui::TEXT_DIM))
+        .child(crate::help::version_label())
+        .children(crate::updates::status_text(state).map(|text| div().child(text)))
+        .children(crate::updates::status_action(state).map(|(label, run)| {
+            ui::icon_button("browser-update", "update", Some(label.clone()), false, move |_, _, cx| run(cx)).tooltip(ui::tooltip(label))
+        }))
+        .child(div().flex_1())
+        .child(
+            ui::icon_button("browser-about", "info", Some(tr("About OxideEngine")), false, |_, _, cx| crate::help::open_about(cx))
+                .tooltip(ui::tooltip(tr("About OxideEngine"))),
+        )
+}
+
 fn heading(text: SharedString) -> impl IntoElement {
     div()
         .px_3()
@@ -528,6 +568,7 @@ impl Render for ProjectBrowser {
         let busy = self.busy.clone();
 
         div()
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -576,5 +617,7 @@ impl Render for ProjectBrowser {
             .children(self.error.clone().map(|error| {
                 div().px_3().py_2().border_t_1().border_color(rgb(ui::BORDER)).text_sm().text_color(rgb(ui::ERROR)).child(error)
             }))
+            .child(footer(cx))
+            .children(crate::toasts::render_visible(FOOTER_HEIGHT, cx))
     }
 }
