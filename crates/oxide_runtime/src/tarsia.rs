@@ -275,40 +275,60 @@ fn autoload_scripts(
     let Some(assets) = assets else { return };
     if let Some(content_dir) = assets.content_dir() {
         match runtime.load_content_dir(content_dir) {
-            Ok(n) if n > 0 => info!("Tarsia: caricati {n} componenti/sistemi da {}", content_dir.display()),
+            Ok(n) if n > 0 => info!("Tarsia: loaded {n} components and systems from {}", content_dir.display()),
             Ok(_) => {}
-            Err(errs) => warn!("Tarsia: errori caricamento iniziale: {}", errs.join("; ")),
+            Err(errs) => warn!("Tarsia: the scripts did not load: {}", errs.join("; ")),
         }
     } else if assets.contains("tarsia.oxbc") {
         match assets.read("tarsia.oxbc") {
             Ok(bytes) => match runtime.load_oxbc_bytes(&bytes) {
-                Ok(n) if n > 0 => info!("Tarsia: caricati {n} componenti/sistemi da tarsia.oxbc"),
+                Ok(n) if n > 0 => info!("Tarsia: loaded {n} components and systems from tarsia.oxbc"),
                 Ok(_) => {}
-                Err(err) => warn!("Tarsia: errore caricamento tarsia.oxbc: {err}"),
+                Err(err) => warn!("Tarsia: tarsia.oxbc did not load: {err}"),
             },
-            Err(err) => warn!("Tarsia: lettura tarsia.oxbc fallita: {err}"),
+            Err(err) => warn!("Tarsia: cannot read tarsia.oxbc: {err}"),
         }
     }
 }
 
+/// Reloads the scripts when the editor's import says they changed: it rebuilds
+/// `tarsia.oxbc` whenever a `.ox` file in `Content/` changes, whoever saved it.
+/// Fields the entities changed while playing keep their values.
+pub(crate) fn reload_changed_scripts(world: &mut World, paths: &[String]) -> bool {
+    if !paths.iter().any(|path| path == "tarsia.oxbc" || path.ends_with(".ox")) {
+        return false;
+    }
+    let Some(assets) = world.get_resource::<ProjectAssets>().cloned() else { return false };
+    let Some(mut runtime) = world.get_resource_mut::<TarsiaRuntime>() else { return false };
+    let result = match assets.content_dir() {
+        Some(content_dir) => runtime.load_content_dir(content_dir).map_err(|errs| errs.join("; ")),
+        None => assets.read("tarsia.oxbc").map_err(|err| err.to_string()).and_then(|bytes| runtime.load_oxbc_bytes(&bytes)),
+    };
+    match result {
+        Ok(n) => info!("Tarsia: reloaded {n} components and systems"),
+        Err(err) => warn!("Tarsia: the scripts did not reload: {err}"),
+    }
+    true
+}
+
 fn reload_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let params = params.ok_or_else(|| internal_error("Mancano i parametri {script, source}"))?;
+    let params = params.ok_or_else(|| internal_error("missing parameters {script, source}"))?;
     let script = params
         .get("script")
         .and_then(Value::as_str)
-        .ok_or_else(|| internal_error("Campo `script` mancante"))?
+        .ok_or_else(|| internal_error("missing `script`"))?
         .to_string();
     let source = params
         .get("source")
         .and_then(Value::as_str)
-        .ok_or_else(|| internal_error("Campo `source` mancante"))?
+        .ok_or_else(|| internal_error("missing `source`"))?
         .to_string();
 
     let mut runtime = world.resource_mut::<TarsiaRuntime>();
     match runtime.reload_source(&script, &source) {
         Ok(units) => Ok(json!({ "ok": true, "units": units, "script": script })),
         Err(errors) => Err(internal_error(format!(
-            "Errore di compilazione Tarsia in {script}: {}",
+            "{script} does not compile: {}",
             errors.join("; ")
         ))),
     }
@@ -361,26 +381,26 @@ fn inspect_method(_: In<Option<Value>>, world: &mut World) -> BrpResult {
 }
 
 fn set_field_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let params = params.ok_or_else(|| internal_error("Mancano i parametri {entity, field, value}"))?;
+    let params = params.ok_or_else(|| internal_error("missing parameters {entity, field, value}"))?;
     let entity_bits = params
         .get("entity")
         .and_then(Value::as_u64)
-        .ok_or_else(|| internal_error("Campo `entity` mancante"))?;
+        .ok_or_else(|| internal_error("missing `entity`"))?;
     let field_name = params
         .get("field")
         .and_then(Value::as_str)
-        .ok_or_else(|| internal_error("Campo `field` mancante"))?
+        .ok_or_else(|| internal_error("missing `field`"))?
         .to_string();
     let value_str = params
         .get("value")
         .and_then(Value::as_str)
         .map(str::to_string)
         .or_else(|| params.get("value").map(|v| v.to_string()))
-        .ok_or_else(|| internal_error("Campo `value` mancante"))?;
+        .ok_or_else(|| internal_error("missing `value`"))?;
 
     let entity = Entity::try_from_bits(entity_bits)
         .filter(|e| world.get_entity(*e).is_ok())
-        .ok_or_else(|| internal_error(format!("Entità {entity_bits} inesistente")))?;
+        .ok_or_else(|| internal_error(format!("no entity {entity_bits}")))?;
 
     if let Some(mut script) = world.get_mut::<TarsiaScript>(entity) {
         if let Some(ov) = script.overrides.iter_mut().find(|o| o.name == field_name) {
