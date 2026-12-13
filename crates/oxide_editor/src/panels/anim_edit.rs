@@ -9,7 +9,7 @@ fn unique<'a>(base: &str, taken: impl Iterator<Item = &'a str> + Clone) -> Strin
     if !taken.clone().any(|name| name == base) {
         return base.to_owned();
     }
-    (2..).map(|n| format!("{base} {n}")).find(|name| !taken.clone().any(|t| t == name)).expect("la serie è infinita")
+    (2..).map(|n| format!("{base} {n}")).find(|name| !taken.clone().any(|t| t == name)).expect("the series is infinite")
 }
 
 /// Una macchina a stati nuova per un personaggio: tutte le sue animazioni, e

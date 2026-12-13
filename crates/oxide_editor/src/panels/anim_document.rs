@@ -245,7 +245,7 @@ impl AnimSession {
     pub fn tick(&mut self, cx: &mut Context<Self>) {
         // Bozza salvata o buttata altrove (chiusura del documento, control API).
         if self.edited.is_some() && !super::asset_document::is_dirty(&self.path) {
-            let edited = self.edited.take().expect("controllato sopra");
+            let edited = self.edited.take().expect("checked above");
             let file = ProjectState::global(cx).read(cx).current.as_ref().map(|open| open.content_dir().join(&self.path));
             let on_disk = file.and_then(|file| std::fs::read_to_string(file).ok());
             if on_disk.is_some() && on_disk == to_ron(&edited).ok() {
@@ -569,7 +569,7 @@ impl AnimPreviewPanel {
             });
             self.timeline = Some((state, duration, subscription));
         }
-        let state = self.timeline.as_ref().expect("creata sopra").0.clone();
+        let state = self.timeline.as_ref().expect("created above").0.clone();
         if !self.scrubbing && (state.read(cx).value().start() - time).abs() > duration / 2000.0 {
             state.update(cx, |s, cx| s.set_value(time.clamp(0.0, duration), window, cx));
         }
@@ -1044,7 +1044,7 @@ impl AnimGraphPanel {
             });
             self.name = Some((selection, current.to_owned(), input, subscription));
         }
-        let input = &self.name.as_ref().expect("creato sopra").2;
+        let input = &self.name.as_ref().expect("created above").2;
         field_row(tr("Name"), div().flex_1().child(Input::new(input).small())).into_any_element()
     }
 

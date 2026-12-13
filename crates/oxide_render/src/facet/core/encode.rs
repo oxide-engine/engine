@@ -113,7 +113,7 @@ pub fn encode(name: &str, source: &SourceMesh, dag: &Dag, hierarchy: &Hierarchy,
     let layouts: Vec<ClusterLayout> =
         dag.clusters.iter().map(|c| ClusterLayout::new(&c.indices, &quantized)).collect();
     for l in &layouts {
-        assert!(l.bits.iter().all(|&b| b <= MAX_AXIS_BITS), "precisione troppo alta per la mesh");
+        assert!(l.bits.iter().all(|&b| b <= MAX_AXIS_BITS), "precision too high for the mesh");
     }
 
     // Foglie della gerarchia in ordine di intervallo.
@@ -144,7 +144,7 @@ pub fn encode(name: &str, source: &SourceMesh, dag: &Dag, hierarchy: &Hierarchy,
             pages.push(Vec::new());
             used = PAGE_HEADER_WORDS;
         }
-        assert!(used + words <= page_words, "una foglia della gerarchia non sta in una pagina");
+        assert!(used + words <= page_words, "a hierarchy leaf does not fit in a page");
         let page = pages.len() as u32 - 1;
         let first = pages.last().unwrap().len() as u32;
         leaf_location.insert(start, (page, first));
@@ -160,7 +160,7 @@ pub fn encode(name: &str, source: &SourceMesh, dag: &Dag, hierarchy: &Hierarchy,
     let is_root_page: Vec<bool> =
         pages.iter().map(|members| members.iter().any(|&c| dag.clusters[c as usize].is_root())).collect();
     let root_count = is_root_page.iter().take_while(|&&r| r).count();
-    assert!(is_root_page[root_count..].iter().all(|&r| !r), "pagine radice non contigue");
+    assert!(is_root_page[root_count..].iter().all(|&r| !r), "root pages not contiguous");
 
     // Dipendenze: le pagine dei genitori dei cluster di ogni pagina.
     let mut page_dependencies = Vec::new();

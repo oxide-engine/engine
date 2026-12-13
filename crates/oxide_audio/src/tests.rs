@@ -66,7 +66,7 @@ fn wait_playing(app: &mut App, entity: Entity) {
             return;
         }
     }
-    panic!("l'emitter non è partito: {:?}", app.world().get::<EmitterPlayback>(entity).unwrap().error);
+    panic!("the emitter did not start: {:?}", app.world().get::<EmitterPlayback>(entity).unwrap().error);
 }
 
 #[test]
@@ -84,20 +84,20 @@ fn spatial_emitter_mixer_and_meters() {
     wait_playing(&mut app, near);
     run(&mut app, 10);
     let loud = bus_peak(&mut app, "SFX");
-    assert!(loud > -20.0, "SFX dovrebbe suonare: {loud} dB");
+    assert!(loud > -20.0, "SFX should be playing: {loud} dB");
     assert!(bus_peak(&mut app, "Master") > -20.0);
     assert!(bus_peak(&mut app, "Music") <= -59.0);
 
-    // Lontano oltre la distanza massima: silenzio (dopo il rilascio del VU).
+    // Farther than the maximum distance: silence (after the meter release).
     app.world_mut().get_mut::<Transform>(near).unwrap().translation.x = 50.0;
     run(&mut app, 200);
     let far = bus_peak(&mut app, "SFX");
-    assert!(far <= -55.0, "oltre max_distance: {far} dB");
+    assert!(far <= -55.0, "beyond max_distance: {far} dB");
     let state = brp::audio_state(app.world_mut()).unwrap();
     let row = state.emitters.iter().find(|e| e.name == "Near").unwrap();
     assert!(row.playing && (row.distance.unwrap() - 50.0).abs() < 0.1, "{row:?}");
 
-    // Di nuovo vicino, poi mute del bus SFX: il fader lo zittisce.
+    // Close again, then mute the SFX bus: the fader silences it.
     app.world_mut().get_mut::<Transform>(near).unwrap().translation.x = 1.0;
     run(&mut app, 30);
     assert!(bus_peak(&mut app, "SFX") > -20.0);
@@ -107,30 +107,30 @@ fn spatial_emitter_mixer_and_meters() {
     let state = brp::audio_state(app.world_mut()).unwrap();
     assert!(state.mixer_dirty && state.buses.iter().find(|b| b.config.name == "SFX").unwrap().silenced);
 
-    // Solo su Music: SFX resta zittito anche senza mute.
+    // Solo on Music: SFX stays silent even without mute.
     {
         let mut mixer = app.world_mut().resource_mut::<AudioMixer>();
         mixer.set_muted("SFX", false);
         mixer.edit(|config| config.bus_mut("Music").unwrap().solo = true);
     }
     run(&mut app, 200);
-    assert!(bus_peak(&mut app, "SFX") <= -55.0, "SFX zittito dal solo di Music");
+    assert!(bus_peak(&mut app, "SFX") <= -55.0, "SFX silenced by the Music solo");
     app.world_mut().resource_mut::<AudioMixer>().edit(|config| config.bus_mut("Music").unwrap().solo = false);
 
-    // Un bus nuovo ricostruisce le tracce: l'emitter che suonava riparte da solo.
+    // A new bus rebuilds the tracks: the emitter that was playing restarts on its own.
     app.world_mut().resource_mut::<AudioMixer>().edit(|config| {
         config.buses.push(crate::BusConfig::new("Footsteps", Some("SFX")));
     });
     run(&mut app, 30);
     assert!(app.world().get::<EmitterPlayback>(near).unwrap().playing);
-    assert!(bus_peak(&mut app, "SFX") > -20.0, "dopo la ricostruzione");
+    assert!(bus_peak(&mut app, "SFX") > -20.0, "after the rebuild");
 
     // Stop.
     app.world_mut().get_mut::<EmitterPlayback>(near).unwrap().stop();
     run(&mut app, 5);
     assert!(!app.world().get::<EmitterPlayback>(near).unwrap().playing);
 
-    // Salvataggio nel Content e rilettura.
+    // Save to Content and read it back.
     let saved = {
         let content = app.world().resource::<AudioContent>().clone();
         let mut mixer = app.world_mut().resource_mut::<AudioMixer>();
@@ -157,9 +157,9 @@ fn oneshot_plays_and_is_released() {
             break;
         }
     }
-    assert!(heard, "il colpo deve suonare sul bus UI");
+    assert!(heard, "the one-shot must play on the UI bus");
     assert_eq!(brp::audio_state(app.world_mut()).unwrap().voices, 1);
-    // Mezzo secondo di clip: dopo un secondo la voce non c'è più.
+    // Half a second of clip: after a second the voice is gone.
     run(&mut app, 70);
     assert_eq!(brp::audio_state(app.world_mut()).unwrap().voices, 0);
     let _ = std::fs::remove_dir_all(&content);
@@ -175,13 +175,13 @@ fn autoplay_waits_for_play_in_editor() {
         .spawn((Transform::default(), AudioEmitter { looping: true, ..AudioEmitter::new("audio/tone.wav") }))
         .id();
     run(&mut app, 120);
-    assert!(!app.world().get::<EmitterPlayback>(entity).unwrap().playing, "niente autoplay fuori dal Play");
+    assert!(!app.world().get::<EmitterPlayback>(entity).unwrap().playing, "no autoplay outside Play");
     app.world_mut().resource_mut::<oxide_remote::editor::EditorState>().playing = true;
     wait_playing(&mut app, entity);
-    // Allo Stop tace; al Play dopo ricomincia.
+    // Silent on Stop; starts again on the next Play.
     app.world_mut().resource_mut::<oxide_remote::editor::EditorState>().playing = false;
     run(&mut app, 30);
-    assert!(!app.world().get::<EmitterPlayback>(entity).unwrap().playing, "dopo lo Stop tace");
+    assert!(!app.world().get::<EmitterPlayback>(entity).unwrap().playing, "silent after Stop");
     app.world_mut().resource_mut::<oxide_remote::editor::EditorState>().playing = true;
     wait_playing(&mut app, entity);
     let _ = std::fs::remove_dir_all(&content);

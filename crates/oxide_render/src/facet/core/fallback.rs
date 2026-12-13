@@ -96,7 +96,7 @@ mod tests {
         for budget in [200, 2_000, 20_000] {
             let fallback = build(&mesh, &d, budget);
             assert!(fallback.triangle_count() <= budget, "{} > {budget}", fallback.triangle_count());
-            assert!(fallback.triangle_count() > budget / 4, "troppo pochi: {}", fallback.triangle_count());
+            assert!(fallback.triangle_count() > budget / 4, "too few: {}", fallback.triangle_count());
             // Ricostruisco il taglio come selezione di cluster per il controllo delle crepe.
             let selection: Vec<u32> = (0..d.clusters.len() as u32)
                 .filter(|&c| {

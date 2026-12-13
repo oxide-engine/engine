@@ -138,7 +138,7 @@ mod tests {
     fn ids_are_unique_and_round_trip() {
         let mut seen = std::collections::HashSet::new();
         for &mode in Visualization::ALL {
-            assert!(seen.insert(mode.id()), "id ripetuto: {}", mode.id());
+            assert!(seen.insert(mode.id()), "repeated id: {}", mode.id());
             assert_eq!(Visualization::from_id(mode.id()), Some(mode));
             let json = serde_json::to_string(&mode).unwrap();
             assert_eq!(json, format!("\"{}\"", mode.id()));

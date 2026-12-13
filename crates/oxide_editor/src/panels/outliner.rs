@@ -845,7 +845,7 @@ impl Render for OutlinerPanel {
             })
             .collect();
 
-        let search = self.search.as_ref().map(|(input, _)| input.clone()).expect("creata sopra");
+        let search = self.search.as_ref().map(|(input, _)| input.clone()).expect("created above");
         let menu = self.menu.clone().map(|(position, target)| self.render_menu(position, target, cx));
 
         div()
@@ -993,10 +993,10 @@ mod tests {
 
     #[test]
     fn collapsed_nodes_hide_children_and_orphans_become_roots() {
-        let entities = vec![row(1, "Cube", None), row(2, "Antenna", Some(1)), row(5, "Orfano", Some(99))];
+        let entities = vec![row(1, "Cube", None), row(2, "Antenna", Some(1)), row(5, "Orphan", Some(99))];
         let rows = flatten(&entities, &BTreeSet::new(), &HashSet::from([1]), "");
         let view: Vec<_> = rows.iter().map(|r| (r.label.as_str(), r.depth)).collect();
-        assert_eq!(view, [("Cube", 0), ("Orfano", 0)]);
+        assert_eq!(view, [("Cube", 0), ("Orphan", 0)]);
     }
 
     #[test]

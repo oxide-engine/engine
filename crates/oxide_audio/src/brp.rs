@@ -217,7 +217,7 @@ fn set_bus(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         return Err(invalid_params(format!("{parent:?} cannot be the parent of {:?}", request.bus)));
     }
     mixer.edit(|config| {
-        let bus = config.bus_mut(&request.bus).expect("controllato sopra");
+        let bus = config.bus_mut(&request.bus).expect("checked above");
         if let Some(volume) = request.volume_db {
             bus.volume_db = volume.clamp(-60.0, 12.0);
         }
@@ -281,7 +281,7 @@ fn set_effects(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     if request.effects.len() > 8 {
         return Err(invalid_params("at most 8 effects per bus"));
     }
-    mixer.edit(|config| config.bus_mut(&request.bus).expect("controllato sopra").effects = request.effects.clone());
+    mixer.edit(|config| config.bus_mut(&request.bus).expect("checked above").effects = request.effects.clone());
     to_json(mixer.config.bus(&request.bus).cloned())
 }
 

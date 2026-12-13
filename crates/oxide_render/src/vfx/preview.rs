@@ -139,7 +139,7 @@ impl EffectPreviews {
             };
             self.previews.insert(session.to_owned(), preview);
         }
-        let preview = self.previews.get_mut(session).expect("appena inserito");
+        let preview = self.previews.get_mut(session).expect("just inserted");
         preview.touched = Instant::now();
         if preview.view != view {
             preview.view = view;

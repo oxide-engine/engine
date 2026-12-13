@@ -63,7 +63,7 @@ fn build_world_schema(cx: &App) -> WorldSchema {
                 schema.register_prefab(PrefabSchema {
                     name,
                     asset_path: record.path.clone(),
-                    doc: Some(format!("Scena/Prefab `{}`", record.path)),
+                    doc: Some(trf("Scene/Prefab `{path}`", &[("path", &record.path)])),
                 });
             }
         }
@@ -80,7 +80,7 @@ fn build_world_schema(cx: &App) -> WorldSchema {
         let short = path.rsplit("::").next().unwrap_or(&path).to_string();
         schema.components.entry(short.clone()).or_insert_with(|| ComponentSchema {
             name: short,
-            doc: Some(format!("Componente Rust riflesso: `{path}`")),
+            doc: Some(trf("Reflected Rust component: `{path}`", &[("path", &path)])),
             fields: Vec::new(),
             methods: Vec::new(),
             rust_source: None,
@@ -358,7 +358,7 @@ impl HoverProvider for TarsiaHoverProvider {
 
         let mut md = format!("```tarsia\n{}\n```", info.title);
         if !info.type_sig.is_empty() && info.type_sig != "?" {
-            md.push_str(&format!("\n\n**Tipo:** `{}`", info.type_sig));
+            md.push_str(&format!("\n\n**{}** `{}`", tr("Type:"), info.type_sig));
         }
         if let Some(doc) = info.documentation {
             md.push_str(&format!("\n\n{doc}"));
@@ -687,7 +687,7 @@ impl TarsiaEditorPanel {
                 }
                 if let Some(rust_target) = uri.strip_prefix("tarsia://rust/") {
                     let label = rust_target.replace('/', ".");
-                    Toast::info(format!("Simbolo Rust dell'engine: {label}")).show(cx);
+                    Toast::info(trf("Engine Rust symbol: {label}", &[("label", &label)])).show(cx);
                     return true;
                 }
                 false
@@ -742,7 +742,8 @@ impl TarsiaEditorPanel {
                 };
                 let mut msg = d.message.clone();
                 if let Some(help) = &d.help {
-                    msg.push_str(&format!("\nSuggerimento: {help}"));
+                    msg.push('\n');
+                    msg.push_str(&trf("Hint: {help}", &[("help", help)]));
                 }
                 EditorDiagnostic::new(Position::new(s.line, s.col)..Position::new(e.line, e.col), msg)
                     .with_severity(sev)
@@ -794,7 +795,7 @@ impl TarsiaEditorPanel {
                                 )
                             },
                             |this, _, cx| {
-                                this.log.editor(crate::log::Level::Info, "Tarsia: hot-reload applicato al gioco");
+                                this.log.editor(crate::log::Level::Info, tr("Tarsia: hot reload applied to the game"));
                                 cx.notify();
                             },
                         );
@@ -829,12 +830,12 @@ impl TarsiaEditorPanel {
                         client.call("oxide.tarsia.rewind", Some(serde_json::json!({ "ticks": 60 })))
                     },
                     |this, _, cx| {
-                        this.log.editor(crate::log::Level::Info, "Tarsia: rewind di 60 tick eseguito");
+                        this.log.editor(crate::log::Level::Info, tr("Tarsia: rewound 60 ticks"));
                         cx.notify();
                     },
                 );
             } else {
-                Toast::info("Avvia il gioco per usare Time-Travel Rewind").show(cx);
+                Toast::info(tr("Start the game to use Time-Travel Rewind")).show(cx);
             }
         });
     }
@@ -993,7 +994,7 @@ impl Render for TarsiaEditorPanel {
                     .text_size(px(11.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(ui::TEXT_DIM))
-                    .child("STATI & TRANSIZIONI"),
+                    .child(tr("STATES & TRANSITIONS")),
             );
 
         for g in &self.state_graphs {

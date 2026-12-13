@@ -44,8 +44,8 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let sphere = facets.add(build(testmesh::cube_sphere(256, Vec3::ZERO, 1.0, 0.04), "sfera"));
-    let islands = facets.add(build(testmesh::islands(400, 16), "isole"));
+    let sphere = facets.add(build(testmesh::cube_sphere(256, Vec3::ZERO, 1.0, 0.04), "sphere"));
+    let islands = facets.add(build(testmesh::islands(400, 16), "islands"));
 
     let gold = materials.add(StandardMaterial {
         base_color: Color::srgb(1.0, 0.78, 0.34),

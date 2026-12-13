@@ -276,7 +276,7 @@ pub fn to_value(value: &dyn PartialReflect) -> UiValue {
         }
         ReflectRef::List(list) => UiValue::List(list.len()),
         ReflectRef::Array(array) => UiValue::List(array.len()),
-        ReflectRef::TupleStruct(t) if t.field_len() == 1 => to_value(t.field(0).expect("un campo")),
+        ReflectRef::TupleStruct(t) if t.field_len() == 1 => to_value(t.field(0).expect("one field")),
         _ => UiValue::Text(format!("{value:?}")),
     }
 }
@@ -315,7 +315,7 @@ pub fn assign(target: &mut dyn PartialReflect, value: &UiValue) -> Result<(), St
     if let ReflectMut::TupleStruct(t) = target.reflect_mut()
         && t.field_len() == 1
     {
-        return assign(t.field_mut(0).expect("un campo"), value);
+        return assign(t.field_mut(0).expect("one field"), value);
     }
     Err(format!("{type_path}: unsupported type for UI values"))
 }
@@ -506,7 +506,7 @@ mod tests {
         let before = resolve(&mut world, &source, root).unwrap().changed;
         world.increment_change_tick();
         write(&mut world, &source, root, &UiValue::Number(0.5)).unwrap();
-        assert_eq!(resolve(&mut world, &source, root).unwrap().changed, before, "stesso valore: nessuna modifica");
+        assert_eq!(resolve(&mut world, &source, root).unwrap().changed, before, "same value: no change");
         write(&mut world, &source, root, &UiValue::Number(0.6)).unwrap();
         assert_ne!(resolve(&mut world, &source, root).unwrap().changed, before);
     }

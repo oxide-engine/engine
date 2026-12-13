@@ -126,7 +126,7 @@ impl EditorWindow {
         // Una voce che esegue un comando del registro: nome e scorciatoia in
         // vigore (anche se personalizzata) vengono da lì.
         let command = |id: &'static str, enabled: bool| {
-            let def = actions::find(id).expect("comando registrato");
+            let def = actions::find(id).expect("registered command");
             MenuEntry::Item {
                 label: tr(def.label),
                 icon: command_icon(id),

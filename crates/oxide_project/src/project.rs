@@ -376,7 +376,7 @@ name = \"X\"
         std::fs::remove_dir_all(&root).ok();
         let created = Project::create(&root, "Demo").unwrap();
         assert_eq!(created.file, root.join("Demo.oxideprj"));
-        assert!(Project::create(&root, "Altro").is_err(), "un progetto per cartella");
+        assert!(Project::create(&root, "Other").is_err(), "one project per folder");
         // Si apre dalla cartella, da una sottocartella e dal file.
         std::fs::create_dir_all(root.join("Content/sub")).unwrap();
         assert_eq!(Project::discover(&root.join("Content/sub")).unwrap().name(), "Demo");
@@ -390,18 +390,18 @@ name = \"X\"
         std::fs::remove_dir_all(&root).ok();
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join(".gitignore"), "/target\n").unwrap();
-        let mut project = Project::create(&root, "Prova").unwrap();
+        let mut project = Project::create(&root, "Test").unwrap();
         let ignore = std::fs::read_to_string(root.join(".gitignore")).unwrap();
         assert_eq!(ignore, "/target\n/.oxide/\n/Build/\n/Saved/cvars.toml\n");
         assert!(project.game_dir().is_err());
         std::fs::write(root.join("Cargo.toml"), "[package]").unwrap();
         assert_eq!(project.game_dir().unwrap(), root);
-        std::fs::create_dir_all(root.join("altro")).unwrap();
-        std::fs::write(root.join("altro/Cargo.toml"), "[package]").unwrap();
-        project.config.game.dir = Some("altro".into());
+        std::fs::create_dir_all(root.join("other")).unwrap();
+        std::fs::write(root.join("other/Cargo.toml"), "[package]").unwrap();
+        project.config.game.dir = Some("other".into());
         project.save().unwrap();
         let project = Project::open(&root).unwrap();
-        assert_eq!(project.game_dir().unwrap(), root.join("altro"));
+        assert_eq!(project.game_dir().unwrap(), root.join("other"));
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

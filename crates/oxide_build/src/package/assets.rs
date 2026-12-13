@@ -131,7 +131,7 @@ mod tests {
     use super::*;
 
     fn product() -> ProductInfo {
-        ProductInfo::resolve(&Default::default(), Path::new("."), "gioco", "0.1.0")
+        ProductInfo::resolve(&Default::default(), Path::new("."), "game", "0.1.0")
     }
 
     #[test]
@@ -142,7 +142,7 @@ mod tests {
         let dist = root.join("dist");
         std::fs::create_dir_all(game.join("assets/models")).unwrap();
         std::fs::create_dir_all(&dist).unwrap();
-        std::fs::write(game.join("assets/a.txt"), "ciao").unwrap();
+        std::fs::write(game.join("assets/a.txt"), "text").unwrap();
         std::fs::write(game.join("assets/models/b.glb"), [1u8, 2, 3]).unwrap();
         std::fs::write(game.join("assets/.gitkeep"), "").unwrap();
         std::fs::write(game.join("assets/a.txt.meta"), "").unwrap();
@@ -162,7 +162,7 @@ mod tests {
     fn senza_cartella_nessun_errore() {
         let dir = std::env::temp_dir();
         let product = product();
-        let ctx = AssetContext { game_dir: Path::new("Z:/non/esiste"), dist_dir: &dir, product: &product };
+        let ctx = AssetContext { game_dir: Path::new("Z:/does/not/exist"), dist_dir: &dir, product: &product };
         let report = CopyDirPackager::default().package(&ctx).unwrap();
         assert_eq!(report.files, 0);
     }

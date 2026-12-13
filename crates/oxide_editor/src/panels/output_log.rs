@@ -324,7 +324,7 @@ impl OutputLogPanel {
         let log = self.log(cx);
         (0..log.len())
             .filter(|index| {
-                let entry = log.get(*index).expect("indice valido");
+                let entry = log.get(*index).expect("valid index");
                 entry.source == Source::Divider || (entry.level >= self.min_level && (self.show_editor || self.view == LogView::Package || entry.source == Source::Game))
             })
             .collect()

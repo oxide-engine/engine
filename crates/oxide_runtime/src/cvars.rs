@@ -225,7 +225,7 @@ mod tests {
     fn temp_project(tag: &str) -> Project {
         let root = std::env::temp_dir().join(format!("oxide_runtime_cvars_{tag}_{}", std::process::id()));
         std::fs::remove_dir_all(&root).ok();
-        Project::create(&root, "Prova").unwrap()
+        Project::create(&root, "Test").unwrap()
     }
 
     fn app(project: Option<&Project>, args: &[&str]) -> App {
@@ -257,10 +257,10 @@ enabled = false").unwrap();
     fn broken_files_and_unknown_names_do_not_stop_the_game() {
         let mut project = temp_project("broken");
         project.config.cvars = toml::from_str("\"t.nope\" = 1
-\"t.scale\" = \"tanto\"").unwrap();
+\"t.scale\" = \"lots\"").unwrap();
         std::fs::create_dir_all(project.root.join("Saved")).unwrap();
-        std::fs::write(project.user_cvars_file(), "questo non è = = toml").unwrap();
-        let mut app = app(Some(&project), &["--set", "t.enabled=forse", "--set", "x.y=1"]);
+        std::fs::write(project.user_cvars_file(), "this is not = = toml").unwrap();
+        let mut app = app(Some(&project), &["--set", "t.enabled=maybe", "--set", "x.y=1"]);
         app.update();
         assert_eq!(*app.world().resource::<Prova>(), Prova::default());
         std::fs::remove_dir_all(&project.root).unwrap();

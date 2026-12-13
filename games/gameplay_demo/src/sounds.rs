@@ -112,7 +112,7 @@ mod tests {
     #[test]
     fn mixer_file_is_valid() {
         let config = oxide_runtime::audio::mixer::from_ron(include_str!("../Content/audio/main.oxmixer")).unwrap();
-        let footsteps = config.bus("Footsteps").expect("bus dei passi");
+        let footsteps = config.bus("Footsteps").expect("footsteps bus");
         assert_eq!(footsteps.parent.as_deref(), Some("SFX"));
         assert_eq!(config.bus("SFX").unwrap().effects.len(), 1);
         assert_eq!(config.buses.len(), 6);

@@ -504,10 +504,10 @@ mod tests {
         assert_eq!(cells.len(), 3);
         for (index, (size, bytes)) in cells.iter().enumerate() {
             assert_eq!(*size, 2);
-            assert!(bytes.chunks(4).all(|pixel| pixel[0] == index as u8 + 1), "cella {index}");
+            assert!(bytes.chunks(4).all(|pixel| pixel[0] == index as u8 + 1), "cell {index}");
         }
         assert!(split_thumbnails(width, height, &data, 0, 3).is_empty());
-        assert!(split_thumbnails(width, 2, &data[..32], 2, 3).is_empty(), "griglia più corta di quanto serve");
+        assert!(split_thumbnails(width, 2, &data[..32], 2, 3).is_empty(), "grid shorter than needed");
     }
 
     #[test]

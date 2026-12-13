@@ -47,13 +47,13 @@ const VARIANTS: [Variant; 3] = [
 ];
 
 fn main() -> AppExit {
-    // In sviluppo il progetto si può fissare alla compilazione con la variabile
-    // d'ambiente OXIDE_PROJECT: serve quando l'editor lancia il gioco senza argomenti.
+    // During development the project can be fixed at compile time with the
+    // OXIDE_PROJECT environment variable: needed when the editor starts the game without arguments.
     let assets = ProjectAssetsPlugin::from_env_or(option_env!("OXIDE_PROJECT")).unwrap_or_else(|error| {
         eprintln!(
-            "asset non trovati: {error:#}\n\
-             in sviluppo: `oxide import --project <progetto>` e poi --oxide-project <progetto> \
-             (o OXIDE_PROJECT); il gioco distribuito usa OxideSponza.oxpak accanto all'eseguibile"
+            "assets not found: {error:#}\n\
+             during development: `oxide import --project <project>` then --oxide-project <project> \
+             (or OXIDE_PROJECT); the shipped game uses OxideSponza.oxpak next to the executable"
         );
         std::process::exit(1);
     });
@@ -342,7 +342,7 @@ fn run_bench(
         sorted.sort_by(f32::total_cmp);
         let p99 = sorted[((sorted.len() as f32 * 0.99) as usize).min(sorted.len() - 1)];
         println!(
-            "[sponza] variante {} ({}): caricamento {load:.2} s, {:.1} FPS medi, {:.2} ms medi, p99 {:.2} ms",
+            "[sponza] variant {} ({}): loading {load:.2} s, {:.1} FPS mean, {:.2} ms mean, p99 {:.2} ms",
             wanted + 1,
             VARIANTS[wanted].name,
             frames.len() as f32 / total,

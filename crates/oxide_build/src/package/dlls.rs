@@ -36,21 +36,21 @@ const REDISTRIBUTABLE: &[&str] = &[
 
 /// DLL che wgpu/Bevy caricano a runtime, con l'esito su una macchina pulita.
 pub const RUNTIME_LOADED: &[(&str, &str)] = &[
-    ("d3d12.dll, dxgi.dll", "DX12: parte di Windows 10/11."),
+    ("d3d12.dll, dxgi.dll", "DX12: part of Windows 10/11."),
     (
         "d3dcompiler_47.dll",
-        "FXC, il compilatore shader DX12 che Bevy usa di default: parte di Windows 10/11.",
+        "FXC, the DX12 shader compiler Bevy uses by default: part of Windows 10/11.",
     ),
     (
         "dxcompiler.dll, dxil.dll",
-        "DXC: Bevy lo usa solo se dxcompiler.dll è nella cartella di lavoro; non serve distribuirlo \
-         (alternativa: feature `statically-linked-dxc` di Bevy).",
+        "DXC: Bevy uses it only if dxcompiler.dll is in the working folder; no need to ship it \
+         (alternative: Bevy's `statically-linked-dxc` feature).",
     ),
     (
         "vulkan-1.dll",
-        "Loader Vulkan: lo installa il driver della GPU. Se manca wgpu usa DX12.",
+        "Vulkan loader: installed by the GPU driver. If it is missing, wgpu uses DX12.",
     ),
-    ("opengl32.dll", "GL: parte di Windows; solo come ripiego estremo."),
+    ("opengl32.dll", "GL: part of Windows; only as a last resort."),
 ];
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]

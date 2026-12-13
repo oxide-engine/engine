@@ -224,7 +224,7 @@ pub fn interact(
             return;
         }
         if !buttons.pressed(MouseButton::Left) {
-            let active = drag.active.take().expect("controllato sopra");
+            let active = drag.active.take().expect("checked above");
             for held in &active.held {
                 if let Ok((transform, _)) = transforms.get(held.entity)
                     && *transform != held.start

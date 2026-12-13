@@ -174,7 +174,7 @@ pub fn compile(
         } else {
             (handle, false)
         };
-        let asset = clips.get(&handle).expect("clip appena controllata o aggiunta");
+        let asset = clips.get(&handle).expect("clip just checked or added");
         let duration = asset.duration();
         if duration <= 0.0 {
             errors.push(format!("clip \"{}\" has no duration", clip.name));

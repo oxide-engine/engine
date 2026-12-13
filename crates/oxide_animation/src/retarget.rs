@@ -469,7 +469,7 @@ mod tests {
         );
         let r = Retargeter::new(&source, &target, target.index("t_root")).unwrap();
         let out = r.retarget(&fields, &source, &target, &clip, 30.0);
-        // Posa del bersaglio a t = 0,5.
+        // Target pose at t = 0.5.
         let mut g: Vec<Transform> = Vec::new();
         for bone in &target.bones {
             let local = sample_local(&fields, &out, bone.target, bone.rest, 0.5);
@@ -481,9 +481,9 @@ mod tests {
         let up = target.index("upperarm_l").unwrap();
         let low = target.index("lowerarm_l").unwrap();
         let dir = (g[low].translation - g[up].translation).normalize();
-        assert!(dir.dot(Vec3::Z) > 0.99, "il braccio deve puntare in alto: {dir}");
-        // Bacino: avanti di 3 m nella sorgente (alta 1,5) = 2 m nel bersaglio,
-        // spostati sulla radice; a metà clip 1 m.
+        assert!(dir.dot(Vec3::Z) > 0.99, "the arm must point up: {dir}");
+        // Pelvis: 3 m forward in the source (1.5 tall) = 2 m in the target,
+        // moved onto the root; 1 m halfway through the clip.
         let root = target.index("t_root").unwrap();
         let hips_t = target.index("pelvis").unwrap();
         assert!((g[root].translation.x - 1.0).abs() < 1e-3, "{}", g[root].translation);

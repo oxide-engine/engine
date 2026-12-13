@@ -422,7 +422,7 @@ impl<'a> Lexer<'a> {
         if !closed {
             self.diagnostics.push(Diagnostic::error(
                 "T0002",
-                "Stringa non chiusa",
+                "Unterminated string",
                 self.span(start, self.pos),
             ));
         }
@@ -450,7 +450,7 @@ impl<'a> Lexer<'a> {
             let val = i64::from_str_radix(&cleaned, 16).unwrap_or_else(|_| {
                 self.diagnostics.push(Diagnostic::error(
                     "T0003",
-                    "Letterale esadecimale non valido",
+                    "Invalid hexadecimal literal",
                     self.span(start, self.pos),
                 ));
                 0
@@ -506,10 +506,10 @@ impl<'a> Lexer<'a> {
                     self.diagnostics.push(
                         Diagnostic::error(
                             "T0004",
-                            format!("Unità sconosciuta `{unit}`"),
+                            format!("Unknown unit `{unit}`"),
                             self.span(unit_start, self.pos),
                         )
-                        .with_help("Unità supportate: `s`, `ms`, `deg`, `rad`"),
+                        .with_help("Supported units: `s`, `ms`, `deg`, `rad`"),
                     );
                     if is_float {
                         TokenKind::Float(val as f32)
@@ -532,7 +532,7 @@ impl<'a> Lexer<'a> {
             let v = cleaned.parse::<i64>().unwrap_or_else(|_| {
                 self.diagnostics.push(Diagnostic::error(
                     "T0003",
-                    "Intero fuori dall'intervallo a 64 bit",
+                    "Integer out of 64-bit range",
                     self.span(start, self.pos),
                 ));
                 0
@@ -614,7 +614,7 @@ impl<'a> Lexer<'a> {
                 self.pos += ch.len_utf8();
                 self.diagnostics.push(Diagnostic::error(
                     "T0005",
-                    format!("Carattere inatteso `{ch}`"),
+                    format!("Unexpected character `{ch}`"),
                     self.span(start, self.pos),
                 ));
                 return;

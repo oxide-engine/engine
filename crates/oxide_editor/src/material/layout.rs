@@ -253,7 +253,7 @@ mod tests {
             let node = graph.node(id).unwrap();
             let (origin, size) = swatch_rect(node).unwrap();
             let extent = node_size(node, &pins[&id]);
-            assert!(origin[0] + size[0] < extent[0] && origin[1] + size[1] < extent[1], "{kind}: il campione sta nel nodo");
+            assert!(origin[0] + size[0] < extent[0] && origin[1] + size[1] < extent[1], "{kind}: the swatch fits in the node");
             assert_eq!(hit_test(&graph, &pins, [1000. + origin[0] + 20., 1000. + origin[1] + 20.]), Hit::Swatch(id));
             assert_eq!(hit_test(&graph, &pins, [1010., 1010.]), Hit::Node(id));
             graph.remove_node(id);
@@ -270,6 +270,6 @@ mod tests {
         let tall = node_size(graph.node(noise).unwrap(), &pins[&noise]);
         assert_eq!(tall[1] - plain[1], THUMBNAIL + PADDING);
         let output = graph.output_node().unwrap();
-        assert!(!shows_thumbnail(output, &pins[&output.id]), "Material Output ha già l'anteprima del materiale");
+        assert!(!shows_thumbnail(output, &pins[&output.id]), "Material Output already has the material preview");
     }
 }

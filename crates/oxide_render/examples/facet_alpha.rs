@@ -79,7 +79,7 @@ fn facet_asset(mesh: &Mesh) -> FacetAsset {
     let dag = dag::build(&source);
     let h = hierarchy::build(&dag);
     let precision = encode::effective_precision(&source, encode::DEFAULT_POSITION_PRECISION);
-    let e = encode::encode("pannello", &source, &dag, &h, precision);
+    let e = encode::encode("panel", &source, &dag, &h, precision);
     FacetAsset::in_memory(vec![Arc::new(e.mesh)], e.streaming)
 }
 

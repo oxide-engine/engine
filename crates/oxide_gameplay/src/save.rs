@@ -374,7 +374,7 @@ pub fn apply(world: &mut World, file: &SaveFile) -> LoadReport {
                     let component = registry
                         .get_with_type_path(type_path)
                         .and_then(|r| r.data::<ReflectComponent>())
-                        .expect("verificato in deserialize");
+                        .expect("checked in deserialize");
                     component.insert(&mut world.entity_mut(entity), &*reflected, &registry);
                     report.values += 1;
                 }
@@ -632,7 +632,7 @@ mod tests {
     }
 
     fn run_until(app: &mut App, done: impl Fn(&World) -> bool) {
-        // Fino a 10 s: con gli altri test in parallelo il pool di IO può tardare.
+        // Up to 10 s: with the other tests running in parallel the IO pool can be slow.
         for _ in 0..5000 {
             app.update();
             if done(app.world()) {
@@ -640,7 +640,7 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
-        panic!("operazione di IO non terminata");
+        panic!("IO operation did not finish");
     }
 
     #[test]
@@ -658,7 +658,7 @@ mod tests {
         let info = &app.world().resource::<SaveStatus>().slots[0];
         assert_eq!(info.entities, 2);
 
-        // Cambia tutto, poi carica.
+        // Change everything, then load.
         app.world_mut().get_mut::<Health>(hero).unwrap().0 = 1.0;
         app.world_mut().get_mut::<Transform>(hero).unwrap().translation = Vec3::ZERO;
         app.world_mut().resource_mut::<Coins>().0 = 0;
@@ -671,9 +671,9 @@ mod tests {
         assert_eq!(app.world().get::<Transform>(hero).unwrap().translation, Vec3::new(1.0, 2.0, 3.0));
         assert_eq!(app.world().resource::<Coins>().0, 12);
         let chests: Vec<f32> = app.world_mut().query::<(&Saveable, &Health)>().iter(app.world()).filter(|(s, _)| s.id == "chest-7").map(|(_, h)| h.0).collect();
-        assert_eq!(chests, vec![5.0], "l'entità mancante viene ricreata");
+        assert_eq!(chests, vec![5.0], "the missing entity is spawned again");
 
-        // Versione dei dati 2 con una migrazione che raddoppia la salute.
+        // Data version 2 with a migration that doubles the health.
         app.world_mut().resource_mut::<SaveSettings>().data_version = 2;
         let health_path = Health::type_path().to_owned();
         app.world_mut().resource_mut::<SaveMigrations>().add(1, move |file| {
@@ -686,7 +686,7 @@ mod tests {
         app.world_mut().write_message(SaveRequest::load("slot1"));
         run_until(&mut app, |w| w.resource::<SaveStatus>().pending == 0 && w.get::<Health>(hero) == Some(&Health(160.0)));
 
-        // Un salvataggio di una versione futura viene rifiutato.
+        // A save from a future version is rejected.
         app.world_mut().resource_mut::<SaveSettings>().data_version = 0;
         app.world_mut().write_message(SaveRequest::load("slot1"));
         run_until(&mut app, |w| w.resource::<SaveStatus>().last_message.contains("newer"));

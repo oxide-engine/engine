@@ -299,7 +299,7 @@ impl Packaging {
     }
 
     fn progress_toast(&self) -> Toast {
-        let Status::Running(progress) = &self.status else { unreachable!("solo mentre lavora") };
+        let Status::Running(progress) = &self.status else { unreachable!("only while working") };
         let canceling = self.cancel.requested();
         let text = match progress.left() {
             _ if canceling => tr("Canceling…"),

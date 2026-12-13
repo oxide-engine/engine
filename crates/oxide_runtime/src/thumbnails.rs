@@ -359,7 +359,7 @@ fn drive(
                         }
                     }
                     ThumbnailKind::Model => {
-                        let scene = slot.scene.clone().expect("un modello ha la sua scena");
+                        let scene = slot.scene.clone().expect("a model has its scene");
                         if server.load_state(&scene).is_failed() {
                             failed = Some("the glTF cannot be loaded".to_owned());
                         } else if ready.contains(slot.subject) && server.is_loaded_with_dependencies(&scene) {

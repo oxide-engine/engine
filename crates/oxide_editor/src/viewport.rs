@@ -67,7 +67,7 @@ impl ViewportSync {
                     }
                 }
             })
-            .expect("impossibile avviare il thread del viewport");
+            .expect("cannot start the viewport thread");
         Self { last, sender }
     }
 

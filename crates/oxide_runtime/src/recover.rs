@@ -222,7 +222,7 @@ mod tests {
 
         let new_house = map[&house];
         assert_eq!(after.get::<Transform>(new_house).unwrap().translation.x, 7.0);
-        assert_eq!(after.get::<FromCode>(new_house), Some(&FromCode(1)), "ciò che crea il codice resta");
+        assert_eq!(after.get::<FromCode>(new_house), Some(&FromCode(1)), "what the code creates stays");
         assert_eq!(after.get::<FromCode>(map[&door]), Some(&FromCode(2)));
         assert_eq!(find(&mut after, "Tree").len(), 1);
         assert!(after.get_entity(extra).is_err());

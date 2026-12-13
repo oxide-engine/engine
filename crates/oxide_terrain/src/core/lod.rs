@@ -189,7 +189,7 @@ mod tests {
                     .collect();
                 for t in indices.chunks_exact(3) {
                     let [a, b, c] = [0, 1, 2].map(|i| points[t[i] as usize]);
-                    assert!((b - a).perp_dot(c - a) >= 0, "lod {lod} vicini {n}: {a} {b} {c}");
+                    assert!((b - a).perp_dot(c - a) >= 0, "lod {lod} neighbors {n}: {a} {b} {c}");
                 }
             }
         }

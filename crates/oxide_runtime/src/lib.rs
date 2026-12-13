@@ -355,7 +355,7 @@ mod tests {
         source.spawn((Name::new("Editor Camera"), Transform::default(), EditorOnly));
 
         let (text, saved) = scene::serialize(&mut source).unwrap();
-        assert_eq!(saved.entities, 2, "la camera dell'editor non va salvata");
+        assert_eq!(saved.entities, 2, "the editor camera must not be saved");
 
         let mut target = world();
         let scene = scene::deserialize(&target, &text).unwrap();

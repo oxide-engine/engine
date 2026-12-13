@@ -186,7 +186,7 @@ mod tests {
         assert_eq!(open_command(exe), r#""C:\Program Files\OxideEngine\oxide_editor.exe" --project "%1""#);
         assert_eq!(editor_from_command(&open_command(exe)).as_deref(), Some(exe));
         assert_eq!(editor_from_command(r"C:\x\editor.exe %1").as_deref(), Some(Path::new(r"C:\x\editor.exe")));
-        let query = "\r\nHKEY_CURRENT_USER\\Software\\Classes\\.oxideprj\r\n    (Predefinito)    REG_SZ    OxideEngine.Project\r\n\r\n";
+        let query = "\r\nHKEY_CURRENT_USER\\Software\\Classes\\.oxideprj\r\n    (Default)    REG_SZ    OxideEngine.Project\r\n\r\n";
         assert_eq!(parse_query(query).as_deref(), Some("OxideEngine.Project"));
     }
 

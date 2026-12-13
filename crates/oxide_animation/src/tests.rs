@@ -99,7 +99,7 @@ fn app() -> (App, Entity, Vec<Entity>) {
     app.init_asset::<Gltf>().init_asset::<GltfNode>();
     app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(100)));
 
-    // Nodi e clip, come li darebbe il loader glTF.
+    // Nodes and clips, as the glTF loader would give them.
     let fields = TransformFields::default();
     let world = app.world_mut();
     let mut node_handles: Vec<Handle<GltfNode>> = Vec::new();
@@ -153,7 +153,7 @@ fn app() -> (App, Entity, Vec<Entity>) {
         world.resource_scope(|world, mut graphs: Mut<Assets<bevy::animation::graph::AnimationGraph>>| {
             let nodes = world.resource::<Assets<GltfNode>>();
             let sources = Sources { gltfs: [("m.glb".to_owned(), &gltf)].into_iter().collect(), nodes };
-            compile("test.oxanim", &def(), &sources, &mut clips, &mut graphs, 1).expect("compilazione")
+            compile("test.oxanim", &def(), &sources, &mut clips, &mut graphs, 1).expect("compilation")
         })
     });
     world.resource_mut::<AnimGraphLibrary>().entries.insert(
@@ -161,7 +161,7 @@ fn app() -> (App, Entity, Vec<Entity>) {
         GraphEntry { asset: None, gltfs: Vec::new(), status: GraphStatus::Ready, compiled: Some(Arc::new(compiled)), dirty: false, last_used: 0 },
     );
 
-    // Entità: il personaggio con l'Animator e lo scheletro sotto.
+    // Entities: the character with the Animator and the skeleton below it.
     let character = world.spawn((Animator::new("test.oxanim"), Transform::default())).id();
     let mut bones: Vec<Entity> = Vec::new();
     for (i, (name, parent, t)) in BONES.iter().enumerate() {
@@ -188,17 +188,17 @@ fn blend_space_root_motion_maschere_ed_eventi() {
     for _ in 0..4 {
         app.update();
     }
-    assert!(app.world().get::<AnimatorRuntime>(character).unwrap().compiled.is_some(), "collegato al grafo");
-    assert!(rotation(&app, bones[3]).angle_between(Quat::from_rotation_x(0.2)) < 1e-3, "idle sulla schiena: {:?}", rotation(&app, bones[3]));
+    assert!(app.world().get::<AnimatorRuntime>(character).unwrap().compiled.is_some(), "linked to the graph");
+    assert!(rotation(&app, bones[3]).angle_between(Quat::from_rotation_x(0.2)) < 1e-3, "idle on the spine: {:?}", rotation(&app, bones[3]));
 
-    // Cammina: la schiena segue la clip, l'osso radice resta fermo e l'entità
-    // avanza con il root motion (1 m/s).
+    // Walk: the spine follows the clip, the root bone stays still and the entity
+    // moves forward with the root motion (1 m/s).
     app.world_mut().get_mut::<Animator>(character).unwrap().set_float("speed", 1.0);
     let start = app.world().get::<Transform>(character).unwrap().translation;
     let mut steps = 0;
-    // La fase del blend space è a 0,3 (idle da 1 s per tre aggiornamenti dopo
-    // il collegamento): 8 passi portano la camminata da 0,4 a 1,1,
-    // attraverso l'evento a 0,05.
+    // The blend space phase is at 0.3 (1 s idle for three updates after
+    // linking): 8 steps take the walk from 0.4 to 1.1,
+    // through the event at 0.05.
     for _ in 0..8 {
         app.update();
         let mut reader = app.world_mut().resource_mut::<Messages<AnimNotify>>();
@@ -206,18 +206,18 @@ fn blend_space_root_motion_maschere_ed_eventi() {
     }
     assert!(rotation(&app, bones[3]).angle_between(Quat::from_rotation_x(-0.2)) < 1e-3);
     let root = app.world().get::<Transform>(bones[1]).unwrap().translation;
-    assert!(root.length() < 1e-5, "root motion tolto dalla posa: {root}");
+    assert!(root.length() < 1e-5, "root motion removed from the pose: {root}");
     let moved = app.world().get::<Transform>(character).unwrap().translation - start;
-    assert!((moved.x - 0.8).abs() < 0.06 && moved.y.abs() < 1e-4 && moved.z.abs() < 1e-4, "8 passi da 0,1 s a 1 m/s: {moved}");
-    assert_eq!(steps, 1, "un passo nel ciclo");
+    assert!((moved.x - 0.8).abs() < 0.06 && moved.y.abs() < 1e-4 && moved.z.abs() < 1e-4, "8 steps of 0.1 s at 1 m/s: {moved}");
+    assert_eq!(steps, 1, "one step in the cycle");
 
-    // Il layer della testa: solo la testa cambia.
+    // The head layer: only the head changes.
     app.world_mut().get_mut::<Animator>(character).unwrap().set_bool("wave", true);
     for _ in 0..2 {
         app.update();
     }
-    assert!(rotation(&app, bones[4]).angle_between(Quat::from_rotation_z(0.5)) < 1e-2, "testa: {:?}", rotation(&app, bones[4]));
-    assert!(rotation(&app, bones[3]).angle_between(Quat::from_rotation_x(-0.2)) < 1e-3, "schiena fuori dalla maschera");
+    assert!(rotation(&app, bones[4]).angle_between(Quat::from_rotation_z(0.5)) < 1e-2, "head: {:?}", rotation(&app, bones[4]));
+    assert!(rotation(&app, bones[3]).angle_between(Quat::from_rotation_x(-0.2)) < 1e-3, "spine outside the mask");
 }
 
 /// With a step under the left foot, that foot goes up along Z by the height of

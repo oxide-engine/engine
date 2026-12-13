@@ -1,9 +1,9 @@
 //! `oxide-dev`: il ciclo di sviluppo da terminale.
 //!
 //! ```text
-//! oxide-dev new <cartella> [--template ID] [--name N] [--title T] [--engine RADICE]
-//! oxide-dev build <gioco> [--json] [--features F] [--target-dir D]
-//! oxide-dev run <gioco> [--no-restore] [--features F] [--target-dir D] [--watch DIR]... [-- ARGOMENTI]
+//! oxide-dev new <folder> [--template ID] [--name N] [--title T] [--engine ROOT]
+//! oxide-dev build <game> [--json] [--features F] [--target-dir D]
+//! oxide-dev run <game> [--no-restore] [--features F] [--target-dir D] [--watch DIR]... [-- ARGS]
 //! ```
 
 use anyhow::{Context as _, Result, bail};
@@ -16,11 +16,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-const USAGE: &str = "uso:
-  oxide-dev new <cartella> [--template ID] [--name N] [--title T] [--engine RADICE]
-  oxide-dev templates [--engine RADICE]
-  oxide-dev build <gioco> [--json] [--features F] [--target-dir D]
-  oxide-dev run <gioco> [--no-restore] [--features F] [--target-dir D] [--watch DIR]... [-- ARGOMENTI]";
+const USAGE: &str = "usage:
+  oxide-dev new <folder> [--template ID] [--name N] [--title T] [--engine ROOT]
+  oxide-dev templates [--engine ROOT]
+  oxide-dev build <game> [--json] [--features F] [--target-dir D]
+  oxide-dev run <game> [--no-restore] [--features F] [--target-dir D] [--watch DIR]... [-- ARGS]";
 
 /// Attesa dopo l'ultimo evento di un salvataggio prima di partire.
 const DEBOUNCE: Duration = Duration::from_millis(100);
@@ -127,7 +127,7 @@ fn build(args: Args) -> Result<()> {
     };
     let json = args.json;
     let outcome = cargo::build(&project, &options, |event| match event {
-        BuildEvent::Diagnostic(d) if json => println!("{}", serde_json::to_string(&d).expect("serializzabile")),
+        BuildEvent::Diagnostic(d) if json => println!("{}", serde_json::to_string(&d).expect("serializable")),
         BuildEvent::Diagnostic(d) => print_diagnostic(&d),
         BuildEvent::Progress(line) if !json => eprintln!("{line}"),
         BuildEvent::Progress(_) | BuildEvent::Percent(_) => {}
@@ -135,7 +135,7 @@ fn build(args: Args) -> Result<()> {
     if !json {
         match &outcome.executable {
             Some(exe) => println!("ok in {:.2?}: {}", outcome.duration, exe.display()),
-            None => println!("build fallita in {:.2?}", outcome.duration),
+            None => println!("build failed in {:.2?}", outcome.duration),
         }
     }
     if !outcome.success {
@@ -158,7 +158,7 @@ fn run(args: Args) -> Result<()> {
     };
     let events: EventSink = Arc::new(print_event);
     let mut session = DevSession::new(project, options, events);
-    println!("[oxide-dev] osservo {} (Ctrl+C per uscire)", session.project.dir.display());
+    println!("[oxide-dev] watching {} (Ctrl+C to quit)", session.project.dir.display());
 
     let mut saved_at: Option<Instant> = None;
     loop {
@@ -166,24 +166,24 @@ fn run(args: Args) -> Result<()> {
             Ok(CycleOutcome::Restarted { timings, .. }) => {
                 let from_save = saved_at.map(|at| at.elapsed());
                 println!(
-                    "[oxide-dev] gioco attivo: build {:.2?}, snapshot {:.2?}, riavvio {:.2?}, ciclo {:.2?}{}",
+                    "[oxide-dev] game running: build {:.2?}, snapshot {:.2?}, restart {:.2?}, cycle {:.2?}{}",
                     timings.build,
                     timings.snapshot,
                     timings.restart,
                     timings.total,
                     from_save
-                        .map(|d| format!(", dal salvataggio {d:.2?}"))
+                        .map(|d| format!(", since the save {d:.2?}"))
                         .unwrap_or_default()
                 );
             }
             Ok(CycleOutcome::BuildFailed(outcome)) => {
                 let errors = outcome.errors().count();
                 println!(
-                    "[oxide-dev] build fallita ({errors} errori): {}",
+                    "[oxide-dev] build failed ({errors} errors): {}",
                     if session.game_port().is_some() {
-                        "il gioco precedente resta attivo"
+                        "the previous game keeps running"
                     } else {
-                        "correggi e salva"
+                        "fix it and save"
                     }
                 );
             }
@@ -200,7 +200,7 @@ fn run(args: Args) -> Result<()> {
         let (at, changed) = loop {
             // Il gioco chiuso dalla finestra non ferma l'osservazione.
             if let Some(status) = session.poll_exit() {
-                println!("[oxide-dev] il gioco è terminato ({status}); salva un file per riavviarlo");
+                println!("[oxide-dev] the game exited ({status}); save a file to restart it");
             }
             let (at, changed) = watcher.wait_for_change(DEBOUNCE);
             if !changed.is_empty() {
@@ -218,32 +218,32 @@ fn print_changes(changed: &[PathBuf]) {
         .filter_map(|p| p.file_name())
         .map(|n| n.to_string_lossy().into_owned())
         .collect();
-    println!("[oxide-dev] modificati: {}", names.join(", "));
+    println!("[oxide-dev] changed: {}", names.join(", "));
 }
 
 fn print_event(event: DevEvent) {
     match event {
-        DevEvent::BuildStarted => println!("[oxide-dev] compilazione..."),
+        DevEvent::BuildStarted => println!("[oxide-dev] compiling..."),
         DevEvent::Build(BuildEvent::Diagnostic(d)) => print_diagnostic(&d),
         DevEvent::Build(BuildEvent::Progress(_) | BuildEvent::Percent(_)) => {}
         DevEvent::BuildFinished { .. } => {}
         DevEvent::SnapshotTaken { bytes, duration } => {
-            println!("[oxide-dev] snapshot: {bytes} byte in {duration:.2?}")
+            println!("[oxide-dev] snapshot: {bytes} bytes in {duration:.2?}")
         }
         DevEvent::SnapshotFailed(err) => println!("[oxide-dev] snapshot failed, starting from scratch: {err}"),
         DevEvent::GameStarted { pid, brp_port } => {
-            println!("[oxide-dev] gioco avviato (pid {pid}, BRP su 127.0.0.1:{brp_port})")
+            println!("[oxide-dev] game started (pid {pid}, BRP on 127.0.0.1:{brp_port})")
         }
         DevEvent::GameReady { restore: Some(report) } => {
             println!(
-                "[oxide-dev] stato ripristinato: {} entità, {} valori",
+                "[oxide-dev] state restored: {} entities, {} values",
                 report.matched_entities, report.restored_values
             );
             if !report.missing_entities.is_empty() {
                 println!("[oxide-dev]   no longer present: {}", report.missing_entities.join(", "));
             }
             for skipped in &report.skipped {
-                println!("[oxide-dev]   scartato: {skipped}");
+                println!("[oxide-dev]   discarded: {skipped}");
             }
         }
         DevEvent::GameReady { restore: None } => {}

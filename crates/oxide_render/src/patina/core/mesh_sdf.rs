@@ -418,7 +418,7 @@ mod tests {
             let shifted: Vec<Vec3> = p.iter().map(|q| [q[0], q[1] + lift, q[2]]).collect();
             let sdf = bake(&shifted, &[0, 2, 1, 0, 3, 2], &MeshSdfSettings::default()).unwrap();
             let lowest = (0..20).map(|k| sdf.sample([0.1, lift - 0.05 * k as f32 * v, 0.1])).fold(f32::MAX, f32::min);
-            assert!(lowest < 0.25 * v, "griglia spostata di {lift}: {lowest}");
+            assert!(lowest < 0.25 * v, "grid shifted by {lift}: {lowest}");
         }
     }
 

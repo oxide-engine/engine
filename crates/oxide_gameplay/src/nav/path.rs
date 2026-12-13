@@ -294,7 +294,7 @@ mod tests {
     #[test]
     fn walls_are_avoided_and_paths_are_straight() {
         init_pool();
-        // Pavimento 20×20 con un muro da x=-5 a x=5 a y=0 (spesso 0,5).
+        // 20×20 floor with a wall from x=-5 to x=5 at y=0 (0.5 thick).
         let geometry = NavGeometry {
             shapes: vec![
                 floor(10.0),
@@ -302,18 +302,18 @@ mod tests {
             ],
         };
         let mesh = build(&geometry, &settings());
-        assert!(mesh.walkable_nodes() > 5000, "{} nodi", mesh.walkable_nodes());
-        // Il muro non è calpestabile alla base (c'è sopra il muro), la cima sì
-        // ma è un'isola: il muro è alto 2 m, oltre il gradino.
-        let path = mesh.find_path(Vec3::new(0.0, -3.0, 0.0), Vec3::new(0.0, 3.0, 0.0)).expect("percorso");
-        assert!(path.len() >= 3, "deve aggirare il muro: {path:?}");
+        assert!(mesh.walkable_nodes() > 5000, "{} nodes", mesh.walkable_nodes());
+        // The wall is not walkable at its base (the wall is on top of it), its top is
+        // but it is an island: the wall is 2 m tall, higher than a step.
+        let path = mesh.find_path(Vec3::new(0.0, -3.0, 0.0), Vec3::new(0.0, 3.0, 0.0)).expect("path");
+        assert!(path.len() >= 3, "must go around the wall: {path:?}");
         let detour = path.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>();
-        assert!(detour > 6.0 && detour < 14.0, "lunghezza {detour}");
-        // Nessun punto dentro il muro (allargato del raggio).
+        assert!(detour > 6.0 && detour < 14.0, "length {detour}");
+        // No point inside the wall (grown by the radius).
         for p in &path {
-            assert!(!(p.x.abs() < 5.3 && p.y.abs() < 0.6), "punto nel muro: {p}");
+            assert!(!(p.x.abs() < 5.3 && p.y.abs() < 0.6), "point in the wall: {p}");
         }
-        // In campo aperto il percorso è una linea retta (2 punti).
+        // In the open the path is a straight line (2 points).
         let straight = mesh.find_path(Vec3::new(-8.0, -3.0, 0.0), Vec3::new(8.0, -6.0, 0.0)).unwrap();
         assert_eq!(straight.len(), 2, "{straight:?}");
     }
@@ -326,23 +326,23 @@ mod tests {
         let geometry = NavGeometry {
             shapes: vec![
                 floor(10.0),
-                // Gradino basso (0,25 m): si sale.
+                // Low step (0.25 m): walkable.
                 NavShape::Box { center: Vec3::new(-6.0, 0.0, 0.125), rotation: Quat::IDENTITY, half: Vec3::new(1.5, 1.5, 0.125) },
-                // Piattaforma alta 1 m: senza rampa è un'isola.
+                // Platform 1 m high: without a ramp it is an island.
                 NavShape::Box { center: Vec3::new(6.0, 6.0, 0.5), rotation: Quat::IDENTITY, half: Vec3::new(1.5, 1.5, 0.5) },
-                // Rampa a 15°: calpestabile. Una a 60°: no.
+                // Ramp at 15°: walkable. One at 60°: not.
                 NavShape::Box { center: Vec3::new(0.0, 6.0, 0.0), rotation: ramp, half: Vec3::new(1.0, 2.0, 0.1) },
                 NavShape::Box { center: Vec3::new(3.0, -6.0, 0.0), rotation: steep, half: Vec3::new(1.0, 2.0, 0.1) },
                 NavShape::Sphere { center: Vec3::new(-3.0, -6.0, 0.0), radius: 1.0 },
             ],
         };
         let mesh = build(&geometry, &settings());
-        let on_step = mesh.find_path(Vec3::new(-9.0, 0.0, 0.0), Vec3::new(-6.0, 0.0, 0.25)).expect("sale il gradino");
+        let on_step = mesh.find_path(Vec3::new(-9.0, 0.0, 0.0), Vec3::new(-6.0, 0.0, 0.25)).expect("climbs the step");
         assert!((on_step.last().unwrap().z - 0.25).abs() < 0.02, "{on_step:?}");
-        assert!(mesh.find_path(Vec3::new(0.0, 0.0, 0.0), Vec3::new(6.0, 6.0, 1.0)).is_none(), "la piattaforma è un'isola");
+        assert!(mesh.find_path(Vec3::new(0.0, 0.0, 0.0), Vec3::new(6.0, 6.0, 1.0)).is_none(), "the platform is an island");
         let ramp_top = mesh.nearest_node(Vec3::new(0.0, 6.5, 0.4), 0.3).map(|n| mesh.node_position(n));
-        assert!(ramp_top.is_some_and(|p| p.z > 0.05), "la rampa è calpestabile: {ramp_top:?}");
+        assert!(ramp_top.is_some_and(|p| p.z > 0.05), "the ramp is walkable: {ramp_top:?}");
         let steep_node = mesh.nearest_node(Vec3::new(3.0, -6.0, 0.5), 0.1).map(|n| mesh.node_position(n));
-        assert!(steep_node.is_none_or(|p| p.z < 0.05), "la rampa ripida no: {steep_node:?}");
+        assert!(steep_node.is_none_or(|p| p.z < 0.05), "the steep ramp is not: {steep_node:?}");
     }
 }

@@ -373,7 +373,7 @@ impl MaterialGraph {
     pub fn to_ron(&self) -> String {
         // A capo LF fissi: altrimenti su Windows ron scrive CRLF e i file cambiano con la piattaforma.
         let config = ron::ser::PrettyConfig::new().depth_limit(6).struct_names(false).compact_arrays(true).new_line("\n".to_owned());
-        ron::ser::to_string_pretty(self, config).expect("un grafo si serializza sempre")
+        ron::ser::to_string_pretty(self, config).expect("a graph always serializes")
     }
 
     /// Hash del contenuto che conta per lo shader: nodi, proprietà,

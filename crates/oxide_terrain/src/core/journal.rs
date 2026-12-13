@@ -306,11 +306,11 @@ mod tests {
     fn plants_come_back() {
         let mut data = content();
         let p = |x: f32| PaintedPlant { position: Vec2::new(x, 0.0), scale: 1.0, yaw: 0.0 };
-        Arc::make_mut(&mut data.data).plants.insert("Erba".into(), vec![p(1.0), p(2.0)]);
-        let edit = Edit { plants: vec![PlantEdit { kind: "Erba".into(), added: vec![p(3.0)], removed: vec![p(1.0)] }], ..Default::default() };
+        Arc::make_mut(&mut data.data).plants.insert("Grass".into(), vec![p(1.0), p(2.0)]);
+        let edit = Edit { plants: vec![PlantEdit { kind: "Grass".into(), added: vec![p(3.0)], removed: vec![p(1.0)] }], ..Default::default() };
         assert!(edit.redo(&mut data).plants);
-        assert_eq!(data.data.plants["Erba"], [p(2.0), p(3.0)]);
+        assert_eq!(data.data.plants["Grass"], [p(2.0), p(3.0)]);
         edit.undo(&mut data);
-        assert_eq!(data.data.plants["Erba"], [p(2.0), p(1.0)]);
+        assert_eq!(data.data.plants["Grass"], [p(2.0), p(1.0)]);
     }
 }

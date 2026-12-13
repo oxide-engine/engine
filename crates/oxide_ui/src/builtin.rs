@@ -28,7 +28,7 @@ pub(crate) const BINARY_FILES: &[(&str, &[u8])] = &[
 /// classi delle parti interne dei widget ci sono sempre.
 pub fn base_theme() -> &'static Theme {
     static THEME: OnceLock<Theme> = OnceLock::new();
-    THEME.get_or_init(|| Theme::from_ron(TEXT_FILES[0].1).expect("il tema predefinito è valido"))
+    THEME.get_or_init(|| Theme::from_ron(TEXT_FILES[0].1).expect("the default theme is valid"))
 }
 
 #[cfg(test)]
@@ -53,7 +53,7 @@ mod tests {
         }
         let keys = |t: &StringTable| t.strings.keys().cloned().collect::<Vec<_>>();
         for table in &tables[1..] {
-            assert_eq!(keys(&tables[0]), keys(table), "{} e {}", tables[0].language, table.language);
+            assert_eq!(keys(&tables[0]), keys(table), "{} and {}", tables[0].language, table.language);
         }
     }
 }

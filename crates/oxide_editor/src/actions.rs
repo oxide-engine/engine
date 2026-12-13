@@ -312,7 +312,7 @@ pub fn is_valid_keystroke(text: &str) -> bool {
     !text.trim().is_empty()
         && text.split(' ').all(|chord| {
             let parts: Vec<&str> = chord.split('-').collect();
-            let (key, modifiers) = parts.split_last().expect("split dà almeno un pezzo");
+            let (key, modifiers) = parts.split_last().expect("split yields at least one piece");
             !key.is_empty() && modifiers.iter().all(|modifier| MODIFIERS.contains(modifier))
         })
 }

@@ -1,5 +1,5 @@
-// Menu principale standard (Oxide). Si apre entrando in GameState::MainMenu
-// se il gioco usa le schermate standard. Si modifica col UI Editor.
+// Standard main menu (Oxide). Opens on entering GameState::MainMenu
+// if the game uses the standard screens. Edit it with the UI Editor.
 (
     on_open: [RefreshSaves],
     root: (

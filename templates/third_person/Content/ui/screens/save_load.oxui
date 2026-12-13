@@ -1,5 +1,5 @@
-// Salvataggi standard (Oxide): gli slot di oxide_gameplay con carica,
-// sovrascrivi ed elimina. Salvare si può solo in partita.
+// Standard saves (Oxide): the oxide_gameplay slots with load,
+// overwrite and delete. Saving is only possible during a match.
 (
     on_open: [RefreshSaves],
     root: (

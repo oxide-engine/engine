@@ -364,8 +364,8 @@ mod tests {
         assert!(!clear.clouds.enabled && !clear.height_fog.enabled);
         assert!(matches!(layered(Some(&base), &SkyLayer(None)), Some(Cow::Borrowed(_))));
         assert!(layered(None, &SkyLayer(None)).is_none());
-        assert!(layered(None, &layer).is_some(), "il cielo basta da solo");
-        assert_eq!(s.exposure, base.exposure, "senza esposizione automatica resta quella della scena");
+        assert!(layered(None, &layer).is_some(), "the sky alone is enough");
+        assert_eq!(s.exposure, base.exposure, "without automatic exposure the scene's exposure stays");
         let auto = SkyLayer(Some(SkyState { weather: Weather::Clear.values(), exposure_ev100: Some(14.0) }));
         let s = layered(Some(&base), &auto).unwrap();
         assert_eq!((s.exposure.mode, s.exposure.ev100), (ExposureMode::Manual, 14.0));

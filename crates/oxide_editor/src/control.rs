@@ -137,7 +137,7 @@ fn serve(server: tiny_http::Server, jobs: Sender<Job>) {
             Ok(_) => handle_body(&body, &jobs),
             Err(err) => rpc_error(Value::Null, -32700, &err.to_string()),
         };
-        let header = tiny_http::Header::from_bytes("Content-Type", "application/json").expect("header valido");
+        let header = tiny_http::Header::from_bytes("Content-Type", "application/json").expect("valid header");
         let reply = tiny_http::Response::from_string(response.to_string()).with_header(header);
         let _ = request.respond(reply);
     }
@@ -1106,7 +1106,7 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                     settings.keybindings.remove(&id);
                 }
             });
-            let command = crate::actions::find(&id).expect("controllato sopra");
+            let command = crate::actions::find(&id).expect("checked above");
             done(json!({ "command": id, "keystroke": crate::actions::keystroke_for(command, cx) }))
         }
         other => bail!("unknown method {other:?}; see editor.help"),

@@ -594,8 +594,8 @@ mod tests {
 
     const GLTF: &str = r#"{
       "asset": {"version": "2.0"},
-      "buffers": [{"uri": "scena.bin", "byteLength": 4}],
-      "images": [{"uri": "tex/colore.png"}, {"uri": "tex/manca.png"}],
+      "buffers": [{"uri": "scene.bin", "byteLength": 4}],
+      "images": [{"uri": "tex/color.png"}, {"uri": "tex/missing.png"}],
       "textures": [{"source": 0}],
       "materials": [{"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}]
     }"#;
@@ -603,10 +603,10 @@ mod tests {
     fn populate(project: &Project) {
         let content = project.content_dir();
         std::fs::create_dir_all(content.join("tex")).unwrap();
-        std::fs::write(content.join("scena.gltf"), GLTF).unwrap();
-        std::fs::write(content.join("scena.bin"), [0u8; 4]).unwrap();
-        std::fs::write(content.join("tex/colore.png"), b"png finto").unwrap();
-        std::fs::write(content.join("leggimi.txt"), b"ignorato").unwrap();
+        std::fs::write(content.join("scene.gltf"), GLTF).unwrap();
+        std::fs::write(content.join("scene.bin"), [0u8; 4]).unwrap();
+        std::fs::write(content.join("tex/color.png"), b"fake png").unwrap();
+        std::fs::write(content.join("readme.txt"), b"ignored").unwrap();
     }
 
     #[test]
@@ -615,23 +615,23 @@ mod tests {
         populate(&project);
         let (db, report) = AssetDatabase::scan(&project).unwrap();
         assert_eq!(report.added.len(), 3);
-        let scena = db.by_path("scena.gltf").unwrap();
-        let colore = db.by_path("tex/colore.png").unwrap().guid;
-        let bin = db.by_path("scena.bin").unwrap().guid;
+        let scena = db.by_path("scene.gltf").unwrap();
+        let colore = db.by_path("tex/color.png").unwrap().guid;
+        let bin = db.by_path("scene.bin").unwrap().guid;
         assert_eq!(scena.dependencies, vec![bin, colore]);
-        assert_eq!(scena.missing, vec!["tex/manca.png".to_string()]);
+        assert_eq!(scena.missing, vec!["tex/missing.png".to_string()]);
         assert_eq!(db.dependents(colore), vec![scena.guid]);
         assert_eq!(db.closure([scena.guid]).len(), 3);
         let registry = AssetRegistry::load(&project.content_dir()).unwrap();
-        assert_eq!(registry.get("tex/colore.png").unwrap().guid, colore);
+        assert_eq!(registry.get("tex/color.png").unwrap().guid, colore);
         assert_eq!(registry.assets.len(), 3);
 
-        // Seconda scansione: niente da rifare, GUID identici.
+        // Second scan: nothing to redo, same GUIDs.
         db.save(&project).unwrap();
         let (again, report) = AssetDatabase::scan(&project).unwrap();
         assert_eq!(report.unchanged, 3);
         assert_eq!(report.hashed_bytes, 0);
-        assert_eq!(again.by_path("tex/colore.png").unwrap().guid, colore);
+        assert_eq!(again.by_path("tex/color.png").unwrap().guid, colore);
     }
 
     #[test]
@@ -642,15 +642,15 @@ mod tests {
         std::fs::create_dir_all(content.join("levels")).unwrap();
         std::fs::write(
             content.join("levels/main.scn.ron"),
-            r#"(entities: { 1: (components: { "Name": "scena.gltf vista", "AssetInstance": (path: "scena.gltf"), "Sound": "tex/sparito.wav" }) })"#,
+            r#"(entities: { 1: (components: { "Name": "scene.gltf view", "AssetInstance": (path: "scene.gltf"), "Sound": "tex/gone.wav" }) })"#,
         )
         .unwrap();
         let (db, _) = AssetDatabase::scan(&project).unwrap();
         let level = db.by_path("levels/main.scn.ron").unwrap();
-        let scena = db.by_path("scena.gltf").unwrap().guid;
+        let scena = db.by_path("scene.gltf").unwrap().guid;
         assert_eq!(level.dependencies, vec![scena]);
-        assert_eq!(level.missing, vec!["tex/sparito.wav".to_string()]);
-        // Il pacchetto con il solo livello come radice ha anche glTF, buffer e texture.
+        assert_eq!(level.missing, vec!["tex/gone.wav".to_string()]);
+        // The package with only the level as its root also has the glTF, buffer and texture.
         assert_eq!(db.closure([level.guid]).len(), 4);
     }
 
@@ -660,21 +660,21 @@ mod tests {
         populate(&project);
         let (db, _) = AssetDatabase::scan(&project).unwrap();
         db.save(&project).unwrap();
-        let colore = db.by_path("tex/colore.png").unwrap().guid;
+        let colore = db.by_path("tex/color.png").unwrap().guid;
 
         // Moved in Explorer: the registry still has the old path.
         let content = project.content_dir();
-        std::fs::create_dir_all(content.join("altro")).unwrap();
-        std::fs::rename(content.join("tex/colore.png"), content.join("altro/colore.png")).unwrap();
+        std::fs::create_dir_all(content.join("other")).unwrap();
+        std::fs::rename(content.join("tex/color.png"), content.join("other/color.png")).unwrap();
 
         let (db, report) = AssetDatabase::scan(&project).unwrap();
-        assert_eq!(report.moved, vec![("tex/colore.png".into(), "altro/colore.png".into())]);
-        assert_eq!(db.by_path("altro/colore.png").unwrap().guid, colore);
+        assert_eq!(report.moved, vec![("tex/color.png".into(), "other/color.png".into())]);
+        assert_eq!(db.by_path("other/color.png").unwrap().guid, colore);
         let registry = AssetRegistry::load(&content).unwrap();
-        assert!(registry.get("tex/colore.png").is_none());
-        assert_eq!(registry.get("altro/colore.png").unwrap().guid, colore);
-        // Il glTF punta ancora al vecchio percorso: è un riferimento del formato sorgente.
-        assert_eq!(db.by_path("scena.gltf").unwrap().missing.len(), 2);
+        assert!(registry.get("tex/color.png").is_none());
+        assert_eq!(registry.get("other/color.png").unwrap().guid, colore);
+        // The glTF still points to the old path: it is a reference of the source format.
+        assert_eq!(db.by_path("scene.gltf").unwrap().missing.len(), 2);
     }
 
     #[test]
@@ -682,10 +682,10 @@ mod tests {
         let project = temp_project("delete");
         populate(&project);
         AssetDatabase::scan(&project).unwrap().0.save(&project).unwrap();
-        std::fs::remove_file(project.content_dir().join("scena.bin")).unwrap();
+        std::fs::remove_file(project.content_dir().join("scene.bin")).unwrap();
         let (_, report) = AssetDatabase::scan(&project).unwrap();
-        assert_eq!(report.removed, vec!["scena.bin".to_string()]);
-        assert!(AssetRegistry::load(&project.content_dir()).unwrap().get("scena.bin").is_none());
+        assert_eq!(report.removed, vec!["scene.bin".to_string()]);
+        assert!(AssetRegistry::load(&project.content_dir()).unwrap().get("scene.bin").is_none());
     }
 
     #[test]
@@ -716,7 +716,7 @@ mod tests {
         assert_eq!(text, "x: [\"a\"] kick [b]");
         assert_eq!(highlights, [9..13]);
         // Folders are words of the path.
-        assert_eq!(paths("tex colore", &[]), ["tex/colore.png"]);
+        assert_eq!(paths("tex color", &[]), ["tex/color.png"]);
         // Query syntax is never syntax.
         assert!(paths("\"(*NEAR", &[]).is_empty());
         assert!(paths("", &[]).is_empty());

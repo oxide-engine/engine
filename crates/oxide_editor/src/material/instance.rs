@@ -642,8 +642,8 @@ mod tests {
         assert!(editor.inherited.error.is_none());
         let find = |editor: &InstanceEditor, name: &str| editor.inherited.parameters.iter().find(|p| p.name == name).cloned().unwrap();
         assert_eq!(editor.effective(&find(&editor, "Roughness")), Value::Float(0.2));
-        assert_eq!(editor.effective(&find(&editor, "Tint")), Value::Color([0.5, 0.72, 0.38, 1.0]), "dal genitore");
-        assert_eq!(editor.effective(&find(&editor, "Normal Strength")), Value::Float(1.0), "dal grafo");
+        assert_eq!(editor.effective(&find(&editor, "Tint")), Value::Color([0.5, 0.72, 0.38, 1.0]), "from the parent");
+        assert_eq!(editor.effective(&find(&editor, "Normal Strength")), Value::Float(1.0), "from the graph");
 
         // Accendere un override parte dal valore ereditato; spegnerlo lo toglie.
         editor.toggle_override("Tint");

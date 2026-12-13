@@ -292,23 +292,23 @@ fn autoload_scripts(
 }
 
 fn reload_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let params = params.ok_or_else(|| internal_error("Mancano i parametri {script, source}"))?;
+    let params = params.ok_or_else(|| internal_error("Missing parameters {script, source}"))?;
     let script = params
         .get("script")
         .and_then(Value::as_str)
-        .ok_or_else(|| internal_error("Campo `script` mancante"))?
+        .ok_or_else(|| internal_error("Missing field `script`"))?
         .to_string();
     let source = params
         .get("source")
         .and_then(Value::as_str)
-        .ok_or_else(|| internal_error("Campo `source` mancante"))?
+        .ok_or_else(|| internal_error("Missing field `source`"))?
         .to_string();
 
     let mut runtime = world.resource_mut::<TarsiaRuntime>();
     match runtime.reload_source(&script, &source) {
         Ok(units) => Ok(json!({ "ok": true, "units": units, "script": script })),
         Err(errors) => Err(internal_error(format!(
-            "Errore di compilazione Tarsia in {script}: {}",
+            "Tarsia compile error in {script}: {}",
             errors.join("; ")
         ))),
     }
@@ -361,26 +361,26 @@ fn inspect_method(_: In<Option<Value>>, world: &mut World) -> BrpResult {
 }
 
 fn set_field_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let params = params.ok_or_else(|| internal_error("Mancano i parametri {entity, field, value}"))?;
+    let params = params.ok_or_else(|| internal_error("Missing parameters {entity, field, value}"))?;
     let entity_bits = params
         .get("entity")
         .and_then(Value::as_u64)
-        .ok_or_else(|| internal_error("Campo `entity` mancante"))?;
+        .ok_or_else(|| internal_error("Missing field `entity`"))?;
     let field_name = params
         .get("field")
         .and_then(Value::as_str)
-        .ok_or_else(|| internal_error("Campo `field` mancante"))?
+        .ok_or_else(|| internal_error("Missing field `field`"))?
         .to_string();
     let value_str = params
         .get("value")
         .and_then(Value::as_str)
         .map(str::to_string)
         .or_else(|| params.get("value").map(|v| v.to_string()))
-        .ok_or_else(|| internal_error("Campo `value` mancante"))?;
+        .ok_or_else(|| internal_error("Missing field `value`"))?;
 
     let entity = Entity::try_from_bits(entity_bits)
         .filter(|e| world.get_entity(*e).is_ok())
-        .ok_or_else(|| internal_error(format!("Entità {entity_bits} inesistente")))?;
+        .ok_or_else(|| internal_error(format!("Entity {entity_bits} does not exist")))?;
 
     if let Some(mut script) = world.get_mut::<TarsiaScript>(entity) {
         if let Some(ov) = script.overrides.iter_mut().find(|o| o.name == field_name) {

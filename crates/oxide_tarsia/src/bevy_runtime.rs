@@ -1317,7 +1317,7 @@ fn step_tarsia_scripts(
             hooks.pending_nav.push(intent);
         }
         if let Err(err) = step_res {
-            warn!(entity = ?entity, script = %script_path, "Errore VM Tarsia: {err}");
+            warn!(entity = ?entity, script = %script_path, "Tarsia VM error: {err}");
             runtime.last_errors.push((*entity, err.to_string()));
             if let Some(inst) = runtime.instances.get_mut(entity) {
                 inst.waiting_forever = true;
@@ -1400,7 +1400,7 @@ fn step_tarsia_scripts(
         };
         runtime.next_ask_id = next_ask;
         if let Err(err) = step_res {
-            warn!(system = %sys_name, "Errore VM Tarsia (`system`): {err}");
+            warn!(system = %sys_name, "Tarsia VM error (`system`): {err}");
             runtime
                 .last_errors
                 .push((Entity::PLACEHOLDER, format!("{sys_name}: {err}")));

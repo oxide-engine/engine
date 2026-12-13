@@ -106,9 +106,9 @@ impl<'a> Parser<'a> {
             _ => {
                 let span = self.cur().span;
                 self.diagnostics
-                    .push(Diagnostic::error("T0101", format!("Atteso {what}"), span));
+                    .push(Diagnostic::error("T0101", format!("Expected {what}"), span));
                 Ident {
-                    name: "<errore>".to_string(),
+                    name: "<error>".to_string(),
                     span,
                 }
             }
@@ -231,19 +231,19 @@ impl<'a> Parser<'a> {
         let mut path = Vec::new();
         let mut names = Vec::new();
 
-        path.push(self.expect_ident("nome modulo"));
+        path.push(self.expect_ident("module name"));
         while self.eat(&TokenKind::Dot) {
             if self.eat(&TokenKind::LBrace) {
                 while !self.at(&TokenKind::RBrace) && !self.at_eof() {
-                    names.push(self.expect_ident("simbolo importato"));
+                    names.push(self.expect_ident("imported symbol"));
                     if !self.eat(&TokenKind::Comma) {
                         break;
                     }
                 }
-                self.expect(&TokenKind::RBrace, "Attesa `}` alla fine della lista `use`");
+                self.expect(&TokenKind::RBrace, "Expected `}` at the end of the `use` list");
                 break;
             } else {
-                path.push(self.expect_ident("segmento modulo o simbolo"));
+                path.push(self.expect_ident("module segment or symbol"));
             }
         }
 
@@ -294,7 +294,7 @@ impl<'a> Parser<'a> {
             let err_span = self.cur().span;
             self.diagnostics.push(Diagnostic::error(
                 "T0102",
-                "Attesa dichiarazione (`component`, `system`, `interface`, `struct`, `enum`, `event`, `request`, `fn` o `task`)",
+                "Expected a declaration (`component`, `system`, `interface`, `struct`, `enum`, `event`, `request`, `fn` or `task`)",
                 err_span,
             ));
             self.advance();
@@ -314,14 +314,14 @@ impl<'a> Parser<'a> {
 
     fn parse_component(&mut self, is_pub: bool, doc: Option<String>, start: Span) -> ComponentDecl {
         self.advance(); // component
-        let name = self.expect_ident("nome del componente");
+        let name = self.expect_ident("component name");
         let requires = if self.eat_kw(Keyword::Requires) {
-            self.parse_ident_list("componente richiesto")
+            self.parse_ident_list("required component")
         } else {
             Vec::new()
         };
         let implements = if self.eat_kw(Keyword::Implements) {
-            self.parse_ident_list("interfaccia implementata")
+            self.parse_ident_list("implemented interface")
         } else {
             Vec::new()
         };
@@ -340,7 +340,7 @@ impl<'a> Parser<'a> {
 
     fn parse_system(&mut self, is_pub: bool, doc: Option<String>, start: Span) -> SystemDecl {
         self.advance(); // system
-        let name = self.expect_ident("nome del sistema");
+        let name = self.expect_ident("system name");
         let members = self.parse_member_block();
         let end = self.tokens[self.pos.saturating_sub(1)].span;
         SystemDecl {
@@ -354,7 +354,7 @@ impl<'a> Parser<'a> {
 
     fn parse_patch(&mut self, is_pub: bool, doc: Option<String>, attrs: Vec<Attribute>, start: Span) -> PatchDecl {
         self.advance(); // patch
-        let name = self.expect_ident("nome della patch");
+        let name = self.expect_ident("patch name");
         let members = self.parse_member_block();
         let end = self.tokens[self.pos.saturating_sub(1)].span;
         PatchDecl {
@@ -369,8 +369,8 @@ impl<'a> Parser<'a> {
 
     fn parse_interface(&mut self, is_pub: bool, doc: Option<String>, start: Span) -> InterfaceDecl {
         self.advance(); // interface
-        let name = self.expect_ident("nome dell'interfaccia");
-        self.expect(&TokenKind::LBrace, "Attesa `{` dopo il nome dell'interfaccia");
+        let name = self.expect_ident("interface name");
+        self.expect(&TokenKind::LBrace, "Expected `{` after the interface name");
         let mut items = Vec::new();
         while !self.at(&TokenKind::RBrace) && !self.at_eof() {
             let item_start = self.cur().span;
@@ -384,13 +384,13 @@ impl<'a> Parser<'a> {
             } else {
                 self.diagnostics.push(Diagnostic::error(
                     "T0103",
-                    "In un'interfaccia sono ammessi solo `event` e `request`",
+                    "Only `event` and `request` are allowed in an interface",
                     self.cur().span,
                 ));
                 self.advance();
             }
         }
-        self.expect(&TokenKind::RBrace, "Attesa `}` alla fine dell'interfaccia");
+        self.expect(&TokenKind::RBrace, "Expected `}` at the end of the interface");
         let end = self.tokens[self.pos.saturating_sub(1)].span;
         InterfaceDecl {
             is_pub,
@@ -403,8 +403,8 @@ impl<'a> Parser<'a> {
 
     fn parse_struct(&mut self, is_pub: bool, doc: Option<String>, start: Span) -> StructDecl {
         self.advance(); // struct
-        let name = self.expect_ident("nome della struct");
-        self.expect(&TokenKind::LBrace, "Attesa `{` nella struct");
+        let name = self.expect_ident("struct name");
+        self.expect(&TokenKind::LBrace, "Expected `{` in the struct");
         let mut fields = Vec::new();
         while !self.at(&TokenKind::RBrace) && !self.at_eof() {
             let f_start = self.cur().span;
@@ -414,7 +414,7 @@ impl<'a> Parser<'a> {
             fields.push(self.parse_field(is_private, f_doc, attrs, f_start));
             self.eat(&TokenKind::Comma);
         }
-        self.expect(&TokenKind::RBrace, "Attesa `}` alla fine della struct");
+        self.expect(&TokenKind::RBrace, "Expected `}` at the end of the struct");
         let end = self.tokens[self.pos.saturating_sub(1)].span;
         StructDecl {
             is_pub,
@@ -427,12 +427,12 @@ impl<'a> Parser<'a> {
 
     fn parse_enum(&mut self, is_pub: bool, doc: Option<String>, start: Span) -> EnumDecl {
         self.advance(); // enum
-        let name = self.expect_ident("nome dell'enum");
-        self.expect(&TokenKind::LBrace, "Attesa `{` nell'enum");
+        let name = self.expect_ident("enum name");
+        self.expect(&TokenKind::LBrace, "Expected `{` in the enum");
         let mut variants = Vec::new();
         while !self.at(&TokenKind::RBrace) && !self.at_eof() {
             let v_start = self.cur().span;
-            let v_name = self.expect_ident("nome variante enum");
+            let v_name = self.expect_ident("enum variant name");
             let fields = if self.at(&TokenKind::LParen) {
                 self.parse_param_list()
             } else {
@@ -446,7 +446,7 @@ impl<'a> Parser<'a> {
             });
             self.eat(&TokenKind::Comma);
         }
-        self.expect(&TokenKind::RBrace, "Attesa `}` alla fine dell'enum");
+        self.expect(&TokenKind::RBrace, "Expected `}` at the end of the enum");
         let end = self.tokens[self.pos.saturating_sub(1)].span;
         EnumDecl {
             is_pub,
@@ -459,7 +459,7 @@ impl<'a> Parser<'a> {
 
     fn parse_event(&mut self, is_pub: bool, doc: Option<String>, start: Span) -> EventDecl {
         self.advance(); // event
-        let name = self.expect_ident("nome dell'evento");
+        let name = self.expect_ident("event name");
         let params = if self.at(&TokenKind::LParen) {
             self.parse_param_list()
         } else {
@@ -477,7 +477,7 @@ impl<'a> Parser<'a> {
 
     fn parse_request(&mut self, is_pub: bool, doc: Option<String>, start: Span) -> RequestDecl {
         self.advance(); // request
-        let name = self.expect_ident("nome della richiesta");
+        let name = self.expect_ident("request name");
         let params = if self.at(&TokenKind::LParen) {
             self.parse_param_list()
         } else {
@@ -489,7 +489,7 @@ impl<'a> Parser<'a> {
             let s = self.cur().span;
             self.diagnostics.push(Diagnostic::error(
                 "T0104",
-                "Una `request` deve dichiarare il tipo di ritorno con `-> Tipo`",
+                "A `request` must declare its return type with `-> Type`",
                 s,
             ));
             TypeExpr::Error(s)
@@ -506,7 +506,7 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_member_block(&mut self) -> Vec<Member> {
-        self.expect(&TokenKind::LBrace, "Attesa `{`");
+        self.expect(&TokenKind::LBrace, "Expected `{`");
         let mut members = Vec::new();
         while !self.at(&TokenKind::RBrace) && !self.at_eof() {
             while self.eat(&TokenKind::Semi) {}
@@ -515,7 +515,7 @@ impl<'a> Parser<'a> {
             }
             members.push(self.parse_member());
         }
-        self.expect(&TokenKind::RBrace, "Attesa `}`");
+        self.expect(&TokenKind::RBrace, "Expected `}`");
         members
     }
 
@@ -524,7 +524,7 @@ impl<'a> Parser<'a> {
         while self.at(&TokenKind::At) {
             let start = self.cur().span;
             self.advance();
-            let name = self.expect_ident("nome attributo");
+            let name = self.expect_ident("attribute name");
             let mut args = Vec::new();
             if self.eat(&TokenKind::LParen) {
                 while !self.at(&TokenKind::RParen) && !self.at_eof() {
@@ -533,7 +533,7 @@ impl<'a> Parser<'a> {
                         break;
                     }
                 }
-                self.expect(&TokenKind::RParen, "Attesa `)` dopo gli argomenti dell'attributo");
+                self.expect(&TokenKind::RParen, "Expected `)` after the attribute arguments");
             }
             let end = self.tokens[self.pos.saturating_sub(1)].span;
             attrs.push(Attribute {
@@ -589,7 +589,7 @@ impl<'a> Parser<'a> {
         let err = self.cur().span;
         self.diagnostics.push(Diagnostic::error(
             "T0105",
-            "Membro non riconosciuto (atteso campo, `state`, `on`, `fn` o `task`)",
+            "Unrecognized member (expected a field, `state`, `on`, `fn` or `task`)",
             err,
         ));
         self.advance();
@@ -603,8 +603,8 @@ impl<'a> Parser<'a> {
         attrs: Vec<Attribute>,
         start: Span,
     ) -> FieldDecl {
-        let name = self.expect_ident("nome del campo");
-        self.expect(&TokenKind::Colon, "Atteso `:` dopo il nome del campo");
+        let name = self.expect_ident("field name");
+        self.expect(&TokenKind::Colon, "Expected `:` after the field name");
         let ty = self.parse_type();
         let default = if self.eat(&TokenKind::Eq) {
             Some(self.parse_expr())
@@ -625,13 +625,13 @@ impl<'a> Parser<'a> {
 
     fn parse_signal(&mut self, doc: Option<String>, attrs: Vec<Attribute>, start: Span) -> SignalDecl {
         self.advance(); // signal
-        let name = self.expect_ident("nome del segnale");
+        let name = self.expect_ident("signal name");
         let ty = if self.eat(&TokenKind::Colon) {
             Some(self.parse_type())
         } else {
             None
         };
-        self.expect(&TokenKind::Eq, "Atteso `=` nella dichiarazione `signal`");
+        self.expect(&TokenKind::Eq, "Expected `=` in the `signal` declaration");
         let expr = self.parse_expr();
         let end = expr.span();
         SignalDecl {
@@ -647,7 +647,7 @@ impl<'a> Parser<'a> {
     fn parse_bind(&mut self, doc: Option<String>, attrs: Vec<Attribute>, start: Span) -> BindDecl {
         self.advance(); // bind
         let target = self.parse_expr();
-        self.expect(&TokenKind::LeftArrow, "Atteso `<-` dopo la destinazione di `bind`");
+        self.expect(&TokenKind::LeftArrow, "Expected `<-` after the target of `bind`");
         let expr = self.parse_expr();
         let end = expr.span();
         BindDecl {
@@ -662,7 +662,7 @@ impl<'a> Parser<'a> {
     fn parse_state(&mut self, doc: Option<String>, start: Span) -> StateDecl {
         let is_initial = self.eat_kw(Keyword::Initial);
         self.eat_kw(Keyword::State);
-        let name = self.expect_ident("nome dello stato");
+        let name = self.expect_ident("state name");
         let params = if self.at(&TokenKind::LParen) {
             self.parse_param_list()
         } else {
@@ -692,12 +692,12 @@ impl<'a> Parser<'a> {
                     span,
                 }
             }
-            _ => self.expect_ident("nome evento"),
+            _ => self.expect_ident("event name"),
         };
         let mut params = Vec::new();
         if self.eat(&TokenKind::LParen) {
             while !self.at(&TokenKind::RParen) && !self.at_eof() {
-                params.push(self.expect_ident("nome parametro"));
+                params.push(self.expect_ident("parameter name"));
                 if self.eat(&TokenKind::Colon) {
                     // Consuma tipo opzionale (es. `on tick(dt: Duration)`)
                     let _ = self.parse_type();
@@ -706,7 +706,7 @@ impl<'a> Parser<'a> {
                     break;
                 }
             }
-            self.expect(&TokenKind::RParen, "Attesa `)` nei parametri dell'handler");
+            self.expect(&TokenKind::RParen, "Expected `)` in the handler parameters");
         }
         let ret_ty = if self.eat(&TokenKind::Arrow) {
             Some(self.parse_type())
@@ -727,7 +727,7 @@ impl<'a> Parser<'a> {
 
     fn parse_fn(&mut self, is_pub: bool, doc: Option<String>, start: Span) -> FnDecl {
         self.advance(); // fn
-        let name = self.expect_ident("nome funzione");
+        let name = self.expect_ident("function name");
         let params = self.parse_param_list();
         let ret_ty = if self.eat(&TokenKind::Arrow) {
             Some(self.parse_type())
@@ -735,7 +735,7 @@ impl<'a> Parser<'a> {
             None
         };
         let requires = if self.eat_kw(Keyword::Requires) {
-            self.parse_ident_list("componente richiesto")
+            self.parse_ident_list("required component")
         } else {
             Vec::new()
         };
@@ -755,7 +755,7 @@ impl<'a> Parser<'a> {
 
     fn parse_task(&mut self, is_pub: bool, doc: Option<String>, start: Span) -> TaskDecl {
         self.advance(); // task
-        let name = self.expect_ident("nome task");
+        let name = self.expect_ident("task name");
         let params = self.parse_param_list();
         let ret_ty = if self.eat(&TokenKind::Arrow) {
             Some(self.parse_type())
@@ -763,7 +763,7 @@ impl<'a> Parser<'a> {
             None
         };
         let requires = if self.eat_kw(Keyword::Requires) {
-            self.parse_ident_list("componente richiesto")
+            self.parse_ident_list("required component")
         } else {
             Vec::new()
         };
@@ -782,12 +782,12 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_param_list(&mut self) -> Vec<Param> {
-        self.expect(&TokenKind::LParen, "Attesa `(`");
+        self.expect(&TokenKind::LParen, "Expected `(`");
         let mut params = Vec::new();
         while !self.at(&TokenKind::RParen) && !self.at_eof() {
             let p_start = self.cur().span;
-            let name = self.expect_ident("nome parametro");
-            self.expect(&TokenKind::Colon, "Atteso `:` dopo il nome del parametro");
+            let name = self.expect_ident("parameter name");
+            self.expect(&TokenKind::Colon, "Expected `:` after the parameter name");
             let ty = self.parse_type();
             let p_end = ty.span();
             params.push(Param {
@@ -799,7 +799,7 @@ impl<'a> Parser<'a> {
                 break;
             }
         }
-        self.expect(&TokenKind::RParen, "Attesa `)`");
+        self.expect(&TokenKind::RParen, "Expected `)`");
         params
     }
 
@@ -807,7 +807,7 @@ impl<'a> Parser<'a> {
         let start = self.cur().span;
         let mut base = if self.eat(&TokenKind::LBracket) {
             let inner = self.parse_type();
-            self.expect(&TokenKind::RBracket, "Attesa `]` nel tipo lista");
+            self.expect(&TokenKind::RBracket, "Expected `]` in the list type");
             let end = self.tokens[self.pos.saturating_sub(1)].span;
             TypeExpr::List {
                 inner: Box::new(inner),
@@ -815,9 +815,9 @@ impl<'a> Parser<'a> {
             }
         } else if self.eat(&TokenKind::LBrace) {
             let key = self.parse_type();
-            self.expect(&TokenKind::Colon, "Atteso `:` nel tipo mappa `{K: V}`");
+            self.expect(&TokenKind::Colon, "Expected `:` in the map type `{K: V}`");
             let value = self.parse_type();
-            self.expect(&TokenKind::RBrace, "Attesa `}` nel tipo mappa");
+            self.expect(&TokenKind::RBrace, "Expected `}` in the map type");
             let end = self.tokens[self.pos.saturating_sub(1)].span;
             TypeExpr::Map {
                 key: Box::new(key),
@@ -825,7 +825,7 @@ impl<'a> Parser<'a> {
                 span: start.merge(end),
             }
         } else if matches!(self.cur().kind, TokenKind::Ident(_)) {
-            let name = self.expect_ident("tipo");
+            let name = self.expect_ident("type");
             let mut generics = Vec::new();
             if self.eat(&TokenKind::Lt) {
                 while !self.at(&TokenKind::Gt) && !self.at_eof() {
@@ -834,7 +834,7 @@ impl<'a> Parser<'a> {
                         break;
                     }
                 }
-                self.expect(&TokenKind::Gt, "Attesa `>` alla fine dei generici");
+                self.expect(&TokenKind::Gt, "Expected `>` at the end of the generics");
             }
             let end = self.tokens[self.pos.saturating_sub(1)].span;
             TypeExpr::Named {
@@ -845,7 +845,7 @@ impl<'a> Parser<'a> {
         } else {
             let err = self.cur().span;
             self.diagnostics
-                .push(Diagnostic::error("T0106", "Atteso un tipo", err));
+                .push(Diagnostic::error("T0106", "Expected a type", err));
             return TypeExpr::Error(err);
         };
 
@@ -862,7 +862,7 @@ impl<'a> Parser<'a> {
 
     fn parse_block(&mut self) -> Block {
         let start = self.cur().span;
-        if !self.expect(&TokenKind::LBrace, "Attesa `{`") {
+        if !self.expect(&TokenKind::LBrace, "Expected `{`") {
             return Block {
                 stmts: Vec::new(),
                 tail_expr: None,
@@ -889,7 +889,7 @@ impl<'a> Parser<'a> {
             stmts.push(stmt);
         }
 
-        self.expect(&TokenKind::RBrace, "Attesa `}`");
+        self.expect(&TokenKind::RBrace, "Expected `}`");
         let end = self.tokens[self.pos.saturating_sub(1)].span;
         Block {
             stmts,
@@ -957,7 +957,7 @@ impl<'a> Parser<'a> {
         }
         if self.at_kw(Keyword::Become) {
             self.advance();
-            let state = self.expect_ident("nome dello stato");
+            let state = self.expect_ident("state name");
             let args = if self.at(&TokenKind::LParen) {
                 self.parse_call_args()
             } else {
@@ -1033,9 +1033,9 @@ impl<'a> Parser<'a> {
         }
         if self.at_kw(Keyword::Despawn) {
             self.advance();
-            self.expect(&TokenKind::LParen, "Attesa `(` dopo `despawn`");
+            self.expect(&TokenKind::LParen, "Expected `(` after `despawn`");
             let target = self.parse_expr();
-            self.expect(&TokenKind::RParen, "Attesa `)` dopo `despawn`");
+            self.expect(&TokenKind::RParen, "Expected `)` after `despawn`");
             let end = self.tokens[self.pos.saturating_sub(1)].span;
             return Stmt::Despawn {
                 target,
@@ -1083,13 +1083,13 @@ impl<'a> Parser<'a> {
     fn parse_let(&mut self, start: Span) -> Stmt {
         self.advance(); // let
         let is_mut = self.eat_kw(Keyword::Mut);
-        let name = self.expect_ident("nome variabile");
+        let name = self.expect_ident("variable name");
         let ty = if self.eat(&TokenKind::Colon) {
             Some(self.parse_type())
         } else {
             None
         };
-        self.expect(&TokenKind::Eq, "Atteso `=` in `let`");
+        self.expect(&TokenKind::Eq, "Expected `=` in `let`");
         let value = self.parse_expr();
         let else_block = if self.eat_kw(Keyword::Else) {
             Some(self.parse_block())
@@ -1110,8 +1110,8 @@ impl<'a> Parser<'a> {
     fn parse_if_stmt(&mut self, start: Span) -> Stmt {
         self.advance(); // if
         if self.eat_kw(Keyword::Let) {
-            let name = self.expect_ident("nome variabile");
-            self.expect(&TokenKind::Eq, "Atteso `=` in `if let`");
+            let name = self.expect_ident("variable name");
+            self.expect(&TokenKind::Eq, "Expected `=` in `if let`");
             let mut value = self.parse_expr();
             if self.eat(&TokenKind::Comma) {
                 // `if let x = expr, guard_cond { ... }` -> conserviamo guard nella cond combinata solo se serve;
@@ -1186,8 +1186,8 @@ impl<'a> Parser<'a> {
     fn parse_when(&mut self, start: Span) -> Stmt {
         self.advance(); // when
         let binding = if self.eat_kw(Keyword::Let) {
-            let name = self.expect_ident("nome variabile");
-            self.expect(&TokenKind::Eq, "Atteso `=` in `when let`");
+            let name = self.expect_ident("variable name");
+            self.expect(&TokenKind::Eq, "Expected `=` in `when let`");
             Some(name)
         } else {
             None
@@ -1222,7 +1222,7 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_branch_blocks(&mut self) -> Vec<Block> {
-        self.expect(&TokenKind::LBrace, "Attesa `{`");
+        self.expect(&TokenKind::LBrace, "Expected `{`");
         let mut branches = Vec::new();
         while !self.at(&TokenKind::RBrace) && !self.at_eof() {
             if self.at(&TokenKind::LBrace) {
@@ -1237,7 +1237,7 @@ impl<'a> Parser<'a> {
                 });
             }
         }
-        self.expect(&TokenKind::RBrace, "Attesa `}`");
+        self.expect(&TokenKind::RBrace, "Expected `}`");
         branches
     }
 
@@ -1249,8 +1249,8 @@ impl<'a> Parser<'a> {
             while !self.at(&TokenKind::RParen) && !self.at_eof() {
                 let b_start = self.cur().span;
                 let is_mut = self.eat_kw(Keyword::Mut);
-                let name = self.expect_ident("nome variabile");
-                self.expect(&TokenKind::Colon, "Atteso `:` nella destrutturazione `for`");
+                let name = self.expect_ident("variable name");
+                self.expect(&TokenKind::Colon, "Expected `:` in the `for` destructuring");
                 let ty = self.parse_type();
                 let b_end = ty.span();
                 bindings.push(ForBinding {
@@ -1263,29 +1263,29 @@ impl<'a> Parser<'a> {
                     break;
                 }
             }
-            self.expect(&TokenKind::RParen, "Attesa `)` nel pattern `for`");
+            self.expect(&TokenKind::RParen, "Expected `)` in the `for` pattern");
             let p_end = self.tokens[self.pos.saturating_sub(1)].span;
             ForPattern::Tuple(bindings, p_start.merge(p_end))
         } else {
-            ForPattern::Ident(self.expect_ident("nome variabile del ciclo"))
+            ForPattern::Ident(self.expect_ident("loop variable name"))
         };
 
-        self.expect(&TokenKind::Keyword(Keyword::In), "Atteso `in` nel ciclo `for`");
+        self.expect(&TokenKind::Keyword(Keyword::In), "Expected `in` in the `for` loop");
 
         let iter = if self.at_kw(Keyword::Over) {
             let o_start = self.cur().span;
             self.advance();
-            self.expect(&TokenKind::LParen, "Attesa `(` dopo `over`");
+            self.expect(&TokenKind::LParen, "Expected `(` after `over`");
             let duration = self.parse_expr();
             let mut ease = None;
             if self.eat(&TokenKind::Comma) {
                 if matches!(self.cur().kind, TokenKind::Ident(ref s) if s == "ease") {
                     self.advance();
-                    self.expect(&TokenKind::Colon, "Atteso `:` dopo `ease`");
+                    self.expect(&TokenKind::Colon, "Expected `:` after `ease`");
                 }
                 ease = Some(self.parse_expr());
             }
-            self.expect(&TokenKind::RParen, "Attesa `)` alla fine di `over(...)`");
+            self.expect(&TokenKind::RParen, "Expected `)` at the end of `over(...)`");
             let o_end = self.tokens[self.pos.saturating_sub(1)].span;
             ForIter::Over {
                 duration,
@@ -1302,7 +1302,7 @@ impl<'a> Parser<'a> {
         if matches!(mode, ForMode::Sync(_) | ForMode::Race(_)) && self.eat(&TokenKind::LParen) {
             if matches!(self.cur().kind, TokenKind::Ident(ref s) if s == "max") {
                 self.advance();
-                self.expect(&TokenKind::Colon, "Atteso `:` dopo `max`");
+                self.expect(&TokenKind::Colon, "Expected `:` after `max`");
                 if let TokenKind::Int(n) = self.cur().kind {
                     self.advance();
                     let cap = Some(n.max(1) as u32);
@@ -1314,12 +1314,12 @@ impl<'a> Parser<'a> {
                 } else {
                     self.diagnostics.push(Diagnostic::error(
                         "T0107",
-                        "Atteso intero positivo per `max:`",
+                        "Expected a positive integer for `max:`",
                         self.cur().span,
                     ));
                 }
             }
-            self.expect(&TokenKind::RParen, "Attesa `)` dopo `(max: ...)`");
+            self.expect(&TokenKind::RParen, "Expected `)` after `(max: ...)`");
         }
 
         let body = self.parse_block();
@@ -1347,12 +1347,12 @@ impl<'a> Parser<'a> {
     fn parse_entities_query(&mut self) -> EntityQuery {
         let start = self.cur().span;
         self.advance(); // entities
-        self.expect(&TokenKind::Keyword(Keyword::With), "Atteso `with` dopo `entities`");
+        self.expect(&TokenKind::Keyword(Keyword::With), "Expected `with` after `entities`");
         let mut terms = Vec::new();
         loop {
             let t_start = self.cur().span;
             let is_mut = self.eat_kw(Keyword::Mut);
-            let component = self.expect_ident("nome componente");
+            let component = self.expect_ident("component name");
             let t_end = component.span;
             terms.push(QueryTerm {
                 is_mut,
@@ -1364,13 +1364,13 @@ impl<'a> Parser<'a> {
             }
         }
         let without = if self.eat_kw(Keyword::Without) {
-            self.parse_ident_list("componente escluso")
+            self.parse_ident_list("excluded component")
         } else {
             Vec::new()
         };
         let within = if self.eat_kw(Keyword::Within) {
             let radius = self.parse_expr();
-            self.expect(&TokenKind::Keyword(Keyword::Of), "Atteso `of` dopo il raggio in `within`");
+            self.expect(&TokenKind::Keyword(Keyword::Of), "Expected `of` after the radius in `within`");
             let origin = self.parse_expr();
             Some((Box::new(radius), Box::new(origin)))
         } else {
@@ -1407,7 +1407,7 @@ impl<'a> Parser<'a> {
 
             if self.at(&TokenKind::Dot) {
                 self.advance();
-                let field = self.expect_ident("nome campo o metodo");
+                let field = self.expect_ident("field or method name");
                 let span = lhs.span().merge(field.span);
                 lhs = Expr::Field {
                     base: Box::new(lhs),
@@ -1542,7 +1542,7 @@ impl<'a> Parser<'a> {
                 if self.is_entities_query_start() {
                     Expr::EntitiesQuery(self.parse_entities_query())
                 } else {
-                    let id = self.expect_ident("identificatore");
+                    let id = self.expect_ident("identifier");
                     Expr::Ident(id)
                 }
             }
@@ -1569,7 +1569,7 @@ impl<'a> Parser<'a> {
             TokenKind::LParen => {
                 self.advance();
                 let inner = self.parse_expr();
-                self.expect(&TokenKind::RParen, "Attesa `)`");
+                self.expect(&TokenKind::RParen, "Expected `)`");
                 inner
             }
             TokenKind::LBracket => {
@@ -1581,14 +1581,14 @@ impl<'a> Parser<'a> {
                         break;
                     }
                 }
-                self.expect(&TokenKind::RBracket, "Attesa `]`");
+                self.expect(&TokenKind::RBracket, "Expected `]`");
                 let end = self.tokens[self.pos.saturating_sub(1)].span;
                 Expr::List(items, start.merge(end))
             }
             TokenKind::Keyword(Keyword::Ask) => {
                 self.advance();
                 let request = self.parse_expr();
-                self.expect(&TokenKind::Keyword(Keyword::From), "Atteso `from` dopo `ask`");
+                self.expect(&TokenKind::Keyword(Keyword::From), "Expected `from` after `ask`");
                 let target = self.parse_expr();
                 let span = start.merge(target.span());
                 Expr::Ask {
@@ -1619,7 +1619,7 @@ impl<'a> Parser<'a> {
             _ => {
                 self.diagnostics.push(Diagnostic::error(
                     "T0108",
-                    "Attesa un'espressione",
+                    "Expected an expression",
                     start,
                 ));
                 self.advance();
@@ -1635,18 +1635,18 @@ impl<'a> Parser<'a> {
         let mut components = Vec::new();
 
         if matches!(self.cur().kind, TokenKind::Ident(_)) {
-            prefab = Some(self.expect_ident("nome prefab"));
+            prefab = Some(self.expect_ident("prefab name"));
         }
 
         if self.eat(&TokenKind::LBrace) {
             if prefab.is_some() {
                 while !self.at(&TokenKind::RBrace) && !self.at_eof() {
                     let f_start = self.cur().span;
-                    let mut path = vec![self.expect_ident("campo prefab")];
+                    let mut path = vec![self.expect_ident("prefab field")];
                     while self.eat(&TokenKind::Dot) {
-                        path.push(self.expect_ident("sottocampo prefab"));
+                        path.push(self.expect_ident("prefab subfield"));
                     }
-                    self.expect(&TokenKind::Colon, "Atteso `:` nell'override prefab");
+                    self.expect(&TokenKind::Colon, "Expected `:` in the prefab override");
                     let value = self.parse_expr();
                     let f_end = value.span();
                     overrides.push(SpawnField {
@@ -1666,7 +1666,7 @@ impl<'a> Parser<'a> {
                     }
                 }
             }
-            self.expect(&TokenKind::RBrace, "Attesa `}` alla fine di `spawn`");
+            self.expect(&TokenKind::RBrace, "Expected `}` at the end of `spawn`");
         }
 
         let end = self.tokens[self.pos.saturating_sub(1)].span;
@@ -1686,7 +1686,7 @@ impl<'a> Parser<'a> {
             let name = if matches!(self.cur().kind, TokenKind::Ident(_))
                 && matches!(self.peek(1).kind, TokenKind::Colon)
             {
-                let id = self.expect_ident("nome argomento");
+                let id = self.expect_ident("argument name");
                 self.advance(); // :
                 Some(id)
             } else {
@@ -1703,7 +1703,7 @@ impl<'a> Parser<'a> {
                 break;
             }
         }
-        self.expect(&TokenKind::RParen, "Attesa `)` dopo gli argomenti");
+        self.expect(&TokenKind::RParen, "Expected `)` after the arguments");
         args
     }
 }

@@ -1054,7 +1054,7 @@ mod tests {
     #[test]
     fn le_nuvole_tolgono_al_sole_la_parte_coperta() {
         let mut clouds = CloudsSettings::default();
-        assert_eq!(clouds.average_sun_transmittance(), 1.0, "spente non tolgono niente");
+        assert_eq!(clouds.average_sun_transmittance(), 1.0, "disabled clouds take nothing away");
         clouds.enabled = true;
         // Cumuli densi e spessi: il sole cala circa della copertura.
         let t = clouds.average_sun_transmittance();

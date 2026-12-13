@@ -107,7 +107,7 @@ impl NewAsset {
     fn text(self, parent: Option<&str>, clips: &[String]) -> Result<String> {
         Ok(match self {
             Self::Level => include_str!("../assets/new/level.scn.ron").to_owned(),
-            Self::Script => "component NewBehavior {\n    /// Velocità di movimento.\n    @range(0.0..20.0) @unit(\"m/s\")\n    speed: float = 3.0\n\n    initial state Idle {\n        wait tick\n    }\n}\n".to_owned(),
+            Self::Script => "component NewBehavior {\n    /// Movement speed.\n    @range(0.0..20.0) @unit(\"m/s\")\n    speed: float = 3.0\n\n    initial state Idle {\n        wait tick\n    }\n}\n".to_owned(),
             Self::Material => material::new_asset_text(material::NewAsset::Material, None).context("no material")?,
             Self::MaterialFunction => material::new_asset_text(material::NewAsset::Function, None).context("no function")?,
             Self::MaterialInstance => {

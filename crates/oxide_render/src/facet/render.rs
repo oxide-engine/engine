@@ -742,7 +742,7 @@ pub(crate) fn prepare_meshes(
     });
     let triangles: u64 = gpu.meshes.iter().map(|m| m.data.source_triangles).sum();
     info!(
-        "Facet: {} mesh in GPU, {:.1} M triangoli sorgente, {} pagine, pool {} slot ({} MiB), gerarchia profonda {}",
+        "Facet: {} meshes on the GPU, {:.1} M source triangles, {} pages, pool {} slots ({} MiB), hierarchy depth {}",
         gpu.meshes.len(),
         triangles as f64 / 1e6,
         streaming.page_count(),
@@ -1968,7 +1968,7 @@ pub(crate) fn read_counters(
             let s = streaming.stats;
             let worst = std::mem::take(&mut streaming.worst_frame);
             info!(
-                "Facet streaming: pool {}/{} slot, richieste {}, installate {}, liberate {}, senza posto {}, in lettura {}, prefetch {}/{}, peggior frame {:.2} ms, mancate in totale {}",
+                "Facet streaming: pool {}/{} slots, requested {}, installed {}, evicted {}, no room {}, reading {}, prefetch {}/{}, worst frame {:.2} ms, total misses {}",
                 s.resident_slots,
                 s.pool_slots,
                 s.requested,

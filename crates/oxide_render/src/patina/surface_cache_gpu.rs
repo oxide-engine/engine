@@ -234,7 +234,7 @@ fn capture_cards(
         contents: bytemuck::bytes_of(&params),
         usage: BufferUsages::UNIFORM,
     });
-    let atlases = gpu.atlases.as_ref().expect("creati sopra");
+    let atlases = gpu.atlases.as_ref().expect("created above");
     let bind_group = device.create_bind_group(
         "patina_card_capture",
         &pipeline_cache.get_bind_group_layout(&gpu.capture_layout),

@@ -122,7 +122,7 @@ impl Toast {
 
     /// Un pulsante; al massimo due.
     pub fn action(mut self, label: impl Into<SharedString>, run: impl Fn(&mut App) + 'static) -> Self {
-        debug_assert!(self.actions.len() < 2, "un avviso ha al massimo due pulsanti");
+        debug_assert!(self.actions.len() < 2, "a toast has at most two buttons");
         self.actions.push(Action { label: label.into(), run: Rc::new(run) });
         self
     }

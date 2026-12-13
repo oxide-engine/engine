@@ -99,7 +99,7 @@ impl BrpClient {
 
     fn call_typed<R: DeserializeOwned>(&self, method: &str, params: impl Serialize) -> Result<R> {
         let value = self.call(method, Some(serde_json::to_value(params)?))?;
-        serde_json::from_value(value).with_context(|| format!("{method}: risposta inattesa"))
+        serde_json::from_value(value).with_context(|| format!("{method}: unexpected response"))
     }
 
     pub fn hello(&self) -> Result<Hello> {
@@ -182,7 +182,7 @@ impl BrpClient {
                 "filter": { "with": [TRANSFORM], "without": [EDITOR_ONLY, ASSET_PART] },
             })),
         )?;
-        let rows = result.as_array().context("world.query: risposta inattesa")?;
+        let rows = result.as_array().context("world.query: unexpected response")?;
         let mut entities: Vec<EntityRow> = rows
             .iter()
             .filter_map(|row| {

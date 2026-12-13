@@ -1,6 +1,6 @@
-// Impostazioni standard (Oxide): video, audio, comandi (rimappatura salvata
-// nei binding del giocatore) e lingua. I valori sono in `GameSettings` e si
-// applicano subito; Indietro li salva su disco.
+// Standard settings (Oxide): video, audio, controls (remapping saved in the
+// player's bindings) and language. The values live in `GameSettings` and
+// apply at once; Back saves them to disk.
 (
     on_back: [SaveSettings, Close],
     root: (
@@ -69,7 +69,7 @@
                                 style: (max_height: "250px", width: "100%"),
                                 children: [(
                                     class: ["setting_row"],
-                                    // Solo i tasti singoli, fuori dal contesto della UI.
+                                    // Single keys only, outside the UI context.
                                     bind: [
                                         (to: Visible, path: "item.kind", equals: "Button"),
                                         (to: Visible, path: "item.context", equals: "ui", not: true),

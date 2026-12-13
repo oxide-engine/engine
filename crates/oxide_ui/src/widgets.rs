@@ -675,7 +675,7 @@ fn on_window_drag(drag: On<bevy::picking::events::PointerDrag>, bars: Query<&UiW
 pub fn apply_value(world: &mut World, entity: Entity, target: BindTarget, value: &UiValue) {
     let Some(kind) = world.get::<UiWidget>(entity).map(|w| w.kind.clone()) else { return };
     match target {
-        BindTarget::Visible | BindTarget::Enabled => unreachable!("condizioni gestite da apply_condition"),
+        BindTarget::Visible | BindTarget::Enabled => unreachable!("conditions handled by apply_condition"),
         BindTarget::Max => {
             let max = value.as_f64().unwrap_or(1.0) as f32;
             if let Some(range) = world.get::<SliderRange>(entity).copied() {

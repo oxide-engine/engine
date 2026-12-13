@@ -440,7 +440,7 @@ mod tests {
         assert_eq!(u32::from_le_bytes(ktx[12..16].try_into().unwrap()), 97);
         assert_eq!(u32::from_le_bytes(ktx[36..40].try_into().unwrap()), 6);
         assert!(ktx.ends_with(&data));
-        let parsed = ktx2::Reader::new(&ktx).expect("KTX2 leggibile");
+        let parsed = ktx2::Reader::new(&ktx).expect("readable KTX2");
         assert_eq!(parsed.header().face_count, 6);
         assert_eq!(parsed.levels().next().unwrap().data.len(), data.len());
     }

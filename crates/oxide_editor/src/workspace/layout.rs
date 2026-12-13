@@ -229,7 +229,7 @@ mod tests {
         let known = |name: &str| name != "zzz";
         dedup_panels(&mut first, &mut seen, &known);
         assert_eq!(panel_names(&first), ["a", "b"]);
-        assert_eq!(first.children.len(), 1, "i gruppi rimasti vuoti spariscono");
+        assert_eq!(first.children.len(), 1, "groups left empty disappear");
         assert_eq!(first.info.sizes().unwrap().len(), 1);
 
         let mut second = tabs(vec![leaf("b"), leaf("c")]);

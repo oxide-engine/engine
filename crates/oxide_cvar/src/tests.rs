@@ -97,7 +97,7 @@ fn values_convert_from_text() {
     let world = app.world_mut();
     set_cvar(world, "t.enabled", "off", CvarSource::Runtime).unwrap();
     set_cvar(world, "t.format", "LARGE", CvarSource::Runtime).unwrap();
-    set_cvar(world, "t.label", "nuovo", CvarSource::Runtime).unwrap();
+    set_cvar(world, "t.label", "new", CvarSource::Runtime).unwrap();
     set_cvar(world, "t.quality.probes", " 32 ", CvarSource::Runtime).unwrap();
     let report = set_cvar(world, "t.scale", "9", CvarSource::Runtime).unwrap();
     assert!(report.clamped);
@@ -107,7 +107,7 @@ fn values_convert_from_text() {
     let current = settings(&app);
     assert!(!current.enabled);
     assert_eq!(current.format, Format::Large);
-    assert_eq!(current.label, "nuovo");
+    assert_eq!(current.label, "new");
     assert_eq!(current.quality.probes, 32);
     assert_eq!(current.scale, 4.0);
 
@@ -121,7 +121,7 @@ fn values_convert_from_text() {
 fn invalid_values_change_nothing() {
     let mut app = app();
     let world = app.world_mut();
-    for (name, value) in [("t.enabled", "forse"), ("t.format", "Medium"), ("t.quality.probes", "-1"), ("t.scale", "abc")] {
+    for (name, value) in [("t.enabled", "maybe"), ("t.format", "Medium"), ("t.quality.probes", "-1"), ("t.scale", "abc")] {
         let err = set_cvar(world, name, value, CvarSource::Runtime).unwrap_err();
         assert!(matches!(err, CvarError::Invalid { .. }), "{name}={value}: {err}");
     }
@@ -242,7 +242,7 @@ fn list_is_readable() {
 
 #[test]
 fn set_args_are_parsed() {
-    let args = ["--set", "r.a=1", "--fullscreen", "--set=r.b= x ", "--set", "senza_uguale"].map(String::from);
+    let args = ["--set", "r.a=1", "--fullscreen", "--set=r.b= x ", "--set", "no_equals_sign"].map(String::from);
     assert_eq!(parse_set_args(args), [("r.a".into(), "1".into()), ("r.b".into(), " x ".into())]);
 }
 
@@ -275,8 +275,8 @@ fn the_console_line_also_reads_and_sets_variables() {
     assert_eq!(run_console_line(world, "t.enabled").unwrap(), "t.enabled = 0 (runtime)");
     assert!(run_console_line(world, "t.scale ?").unwrap().starts_with("t.scale: Scales every distance."));
     assert!(run_console_line(world, "help t.scale").unwrap().contains("Default: 1"));
-    let err = run_console_line(world, "nonesiste 1").unwrap_err();
-    assert_eq!(err.to_string(), "Unknown command or variable: nonesiste");
+    let err = run_console_line(world, "nosuchthing 1").unwrap_err();
+    assert_eq!(err.to_string(), "Unknown command or variable: nosuchthing");
     let err = run_console_line(world, "scale").unwrap_err();
     assert!(err.to_string().contains("t.scale"), "{err}");
     assert_eq!(run_console_line(world, "   "), Err(CommandError::Empty));

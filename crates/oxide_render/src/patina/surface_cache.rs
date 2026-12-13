@@ -388,7 +388,7 @@ fn update_surface_cache(
         // screenshot della finestra di Bevy 0.20 smettono di arrivare.
         camera.is_active = true;
         trace!(
-            "patina: cattura card {} di {:?}: centro {center}, estensione {extent}, assi {axes:?}, {}×{}",
+            "patina: capturing card {} of {:?}: center {center}, extent {extent}, axes {axes:?}, {}×{}",
             job.card,
             job.entity,
             job.rect.w,
@@ -403,7 +403,7 @@ fn update_surface_cache(
         let cards: usize = cache.cards.values().map(Vec::len).sum();
         let captured: usize = cache.cards.values().flatten().filter(|(_, s)| s.captured).count();
         debug!(
-            "patina surface cache: {cards} card, {captured} catturate, {} pagine su {}, {} catture totali",
+            "patina surface cache: {cards} cards, {captured} captured, {} of {} pages, {} captures in total",
             cache.pages_used(),
             cache.allocator.page_count(),
             cache.captured_total

@@ -206,8 +206,8 @@ mod tests {
 
     fn doc_with_lights(n: usize) -> Value {
         let mut nodes = vec![json!({
-            "name": "radice",
-            // Rotazione di -90° attorno a X come nel glTF delle candele: (x, y, z) → (x, z, -y).
+            "name": "root",
+            // Rotation of -90° around X as in the candles glTF: (x, y, z) → (x, z, -y).
             "rotation": [-std::f64::consts::FRAC_1_SQRT_2, 0.0, 0.0, std::f64::consts::FRAC_1_SQRT_2],
             "children": (1..=n).collect::<Vec<_>>(),
         })];

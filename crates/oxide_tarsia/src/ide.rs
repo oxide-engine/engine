@@ -165,7 +165,7 @@ impl<'a> IdeAnalysis<'a> {
 
         best_expr.map(|(span, ty)| HoverInfo {
             span: *span,
-            title: "Espressione".to_string(),
+            title: "Expression".to_string(),
             type_sig: ty.to_string(),
             documentation: None,
         })
@@ -190,21 +190,21 @@ impl<'a> IdeAnalysis<'a> {
                 label: "range".into(),
                 kind: CompletionKind::Attribute,
                 detail: "@range(min..max)".into(),
-                documentation: Some("Limita il campo numerico con uno slider nell'Inspector.".into()),
+                documentation: Some("Limits the numeric field with a slider in the Inspector.".into()),
                 insert_text: "range(0.0..100.0)".into(),
             });
             out.push(CompletionItem {
                 label: "unit".into(),
                 kind: CompletionKind::Attribute,
                 detail: "@unit(\"m\")".into(),
-                documentation: Some("Mostra l'unità di misura accanto al campo nell'Inspector.".into()),
+                documentation: Some("Shows the unit of measure next to the field in the Inspector.".into()),
                 insert_text: "unit(\"m\")".into(),
             });
             out.push(CompletionItem {
                 label: "cvar".into(),
                 kind: CompletionKind::Attribute,
                 detail: "@cvar(\"game.key\")".into(),
-                documentation: Some("Espone il campo come console variable in `oxide_cvar` (console, CLI `--set`, `[cvars]`).".into()),
+                documentation: Some("Exposes the field as a console variable in `oxide_cvar` (console, CLI `--set`, `[cvars]`).".into()),
                 insert_text: "cvar(\"game.\")".into(),
             });
             return out;
@@ -353,7 +353,7 @@ impl<'a> IdeAnalysis<'a> {
             out.push(CompletionItem {
                 label: e_name.clone(),
                 kind: CompletionKind::Entity,
-                detail: "Entità nella scena".into(),
+                detail: "Entity in the scene".into(),
                 documentation: None,
                 insert_text: e_name.clone(),
             });

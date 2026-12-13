@@ -42,7 +42,7 @@ enum Ready<T> {
 }
 
 fn document(world: &World, root: Entity) -> Ready<UiDocument> {
-    let state = world.get::<UiRootState>(root).expect("radice");
+    let state = world.get::<UiRootState>(root).expect("root");
     if let Some(document) = &state.override_document {
         return Ready::Yes(document.clone());
     }
@@ -70,7 +70,7 @@ fn theme(world: &mut World, root: Entity, document: &UiDocument) -> Ready<Theme>
         Some((loaded, handle)) if loaded == path => handle,
         _ => {
             let handle: Handle<UiThemeAsset> = world.resource::<AssetServer>().load(content.resolve(&path));
-            world.get_mut::<UiRootState>(root).expect("radice").theme = Some((path.clone(), handle.clone()));
+            world.get_mut::<UiRootState>(root).expect("root").theme = Some((path.clone(), handle.clone()));
             handle
         }
     };
@@ -93,7 +93,7 @@ fn build_root(world: &mut World, root: Entity) {
         Ready::Yes(document) => document,
         Ready::Wait => return,
         Ready::Failed(err) => {
-            let mut state = world.get_mut::<UiRootState>(root).expect("radice");
+            let mut state = world.get_mut::<UiRootState>(root).expect("root");
             state.dirty = false;
             if state.error.as_ref() != Some(&err) {
                 error!("ui: {err}");
@@ -145,7 +145,7 @@ fn build_root(world: &mut World, root: Entity) {
             queue.action(Some(root), action.clone());
         }
     }
-    let mut state = world.get_mut::<UiRootState>(root).expect("radice");
+    let mut state = world.get_mut::<UiRootState>(root).expect("root");
     state.tree = Some(tree);
     state.dirty = false;
     state.focusable = focusable;
@@ -407,7 +407,7 @@ impl Builder<'_> {
                 if let Some(radius) = &self.ctx.widget_style(widget).radius {
                     let node_radius = crate::style::parse_radius(radius, &self.ctx.sizes);
                     if let Some(r) = node_radius {
-                        self.world.get_mut::<Node>(fill).expect("parte").border_radius = r;
+                        self.world.get_mut::<Node>(fill).expect("part").border_radius = r;
                     }
                 }
                 self.world.entity_mut(entity).insert((
@@ -435,7 +435,7 @@ impl Builder<'_> {
                 let mut labels = vec![input];
                 let placeholder = (!placeholder.is_empty()).then(|| {
                     let text = self.text_entity(placeholder, entity);
-                    self.world.get_mut::<Node>(text).expect("testo").position_type = PositionType::Absolute;
+                    self.world.get_mut::<Node>(text).expect("text").position_type = PositionType::Absolute;
                     text
                 });
                 if let Some(p) = placeholder {

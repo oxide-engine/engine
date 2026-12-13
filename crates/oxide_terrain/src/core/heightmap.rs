@@ -23,16 +23,16 @@ impl Heightmap {
             let count = bytes.len() / 2;
             let side = (count as f64).sqrt().round() as u32;
             if bytes.len() % 2 != 0 || (side as usize).pow(2) != count {
-                return Err("un file R16 deve essere quadrato, con 2 byte per campione".into());
+                return Err("an R16 file must be square, with 2 bytes per sample".into());
             }
             return Self::checked(UVec2::splat(side), bytes.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect());
         }
-        Err(format!("{name}: formato non supportato (PNG, R16 o RAW)"))
+        Err(format!("{name}: unsupported format (PNG, R16 or RAW)"))
     }
 
     fn checked(size: UVec2, values: Vec<u16>) -> Result<Self, String> {
         if size.min_element() < 2 {
-            return Err("la heightmap è troppo piccola".into());
+            return Err("the heightmap is too small".into());
         }
         Ok(Self { size, values })
     }

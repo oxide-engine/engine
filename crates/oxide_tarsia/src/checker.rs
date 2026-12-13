@@ -191,10 +191,10 @@ impl BodyCtx {
                     diagnostics.push(
                         Diagnostic::warning(
                             "T0301",
-                            format!("Variabile `{}` mai usata", sym.name),
+                            format!("Variable `{}` is never used", sym.name),
                             sym.def_span,
                         )
-                        .with_help("Rimuovila o rinominala con `_` iniziale"),
+                        .with_help("Remove it or prefix its name with `_`"),
                     );
                 }
             }
@@ -456,7 +456,7 @@ impl<'a> Checker<'a> {
                 if !valid_name {
                     self.diagnostics.push(Diagnostic::error(
                         "T0270",
-                        "`@cvar(\"nome.variabile\")` richiede una stringa non vuota come nome console variable",
+                        "`@cvar(\"name.variable\")` needs a non-empty string as the console variable name",
                         attr.span,
                     ));
                 } else if !matches!(
@@ -465,7 +465,7 @@ impl<'a> Checker<'a> {
                 ) {
                     self.diagnostics.push(Diagnostic::error(
                         "T0271",
-                        format!("`@cvar` supporta solo campi scalari o stringhe (`bool`, `int`, `float`, `duration`, `angle`, `string`), trovato `{ty}`"),
+                        format!("`@cvar` supports only scalar or string fields (`bool`, `int`, `float`, `duration`, `angle`, `string`), found `{ty}`"),
                         attr.span,
                     ));
                 }
@@ -484,7 +484,7 @@ impl<'a> Checker<'a> {
                         {
                             self.diagnostics.push(Diagnostic::error(
                                 "T0201",
-                                format!("Componente richiesto `{}` non trovato", req.name),
+                                format!("Required component `{}` not found", req.name),
                                 req.span,
                             ));
                         } else {
@@ -571,7 +571,7 @@ impl<'a> Checker<'a> {
                         if !ret.is_compatible_with(&expected) {
                             self.diagnostics.push(Diagnostic::error(
                                 "T0202",
-                                format!("Tipo di ritorno incompatibile: atteso `{expected}`, trovato `{ret}`"),
+                                format!("Incompatible return type: expected `{expected}`, found `{ret}`"),
                                 f.body.span,
                             ));
                         }
@@ -626,7 +626,7 @@ impl<'a> Checker<'a> {
                             self.diagnostics.push(Diagnostic::error(
                                 "T0203",
                                 format!(
-                                    "Valore iniziale di `{}` ha tipo `{actual}`, atteso `{expected}`",
+                                    "Initial value of `{}` has type `{actual}`, expected `{expected}`",
                                     f.name.name
                                 ),
                                 def.span(),
@@ -739,15 +739,15 @@ impl<'a> Checker<'a> {
             self.diagnostics.push(
                 Diagnostic::error(
                     "T0204",
-                    format!("`{owner}` definisce stati ma nessuno è marcato `initial state`"),
+                    format!("`{owner}` defines states but none is marked `initial state`"),
                     info.span,
                 )
-                .with_help("Aggiungi `initial` davanti allo stato iniziale"),
+                .with_help("Add `initial` in front of the initial state"),
             );
         } else if initial_count > 1 {
             self.diagnostics.push(Diagnostic::error(
                 "T0205",
-                format!("`{owner}` ha più di un `initial state`"),
+                format!("`{owner}` has more than one `initial state`"),
                 info.span,
             ));
         }
@@ -836,7 +836,7 @@ impl<'a> Checker<'a> {
                     if !val_ty.is_compatible_with(&expected) {
                         self.diagnostics.push(Diagnostic::error(
                             "T0206",
-                            format!("Tipo incompatibile per `{}`: atteso `{expected}`, trovato `{val_ty}`", name.name),
+                            format!("Incompatible type for `{}`: expected `{expected}`, found `{val_ty}`", name.name),
                             value.span(),
                         ));
                     }
@@ -892,7 +892,7 @@ impl<'a> Checker<'a> {
                 if !val_ty.is_compatible_with(&target_ty) {
                     self.diagnostics.push(Diagnostic::error(
                         "T0207",
-                        format!("Assegnazione non valida: atteso `{target_ty}`, trovato `{val_ty}`"),
+                        format!("Invalid assignment: expected `{target_ty}`, found `{val_ty}`"),
                         value.span(),
                     ));
                 }
@@ -908,7 +908,7 @@ impl<'a> Checker<'a> {
                 if !c_ty.is_compatible_with(&Type::Bool) {
                     self.diagnostics.push(Diagnostic::error(
                         "T0208",
-                        format!("La condizione di `if` deve essere `bool`, trovato `{c_ty}`"),
+                        format!("The condition of `if` must be `bool`, found `{c_ty}`"),
                         cond.span(),
                     ));
                 }
@@ -928,12 +928,12 @@ impl<'a> Checker<'a> {
                     self.diagnostics.push(
                         Diagnostic::insight(
                             "T0401",
-                            "`loop` in un contesto asincrono senza `wait`, `break` o `become` esaurirà il budget d'istruzioni",
+                            "`loop` in an async context without `wait`, `break` or `become` will exhaust the instruction budget",
                             *span,
                         )
-                        .with_help("Aggiungi `wait tick` all'interno del ciclo")
+                        .with_help("Add `wait tick` inside the loop")
                         .with_fix(QuickFix {
-                            title: "Inserisci `wait tick` prima della chiusura del loop".into(),
+                            title: "Insert `wait tick` before the end of the loop".into(),
                             edits: vec![TextEdit {
                                 span: Span::new(self.file, body.span.end.saturating_sub(1), body.span.end.saturating_sub(1)),
                                 replacement: "    wait tick\n".into(),
@@ -961,7 +961,7 @@ impl<'a> Checker<'a> {
                 if !matches!(mode, ForMode::Seq) && !ctx.is_async {
                     self.diagnostics.push(Diagnostic::error(
                         "T0209",
-                        "`sync for` e `race for` sono ammessi solo in `state` o `task`",
+                        "`sync for` and `race for` are allowed only in a `state` or `task`",
                         *span,
                     ));
                 }
@@ -969,7 +969,7 @@ impl<'a> Checker<'a> {
                     if !ctx.is_async {
                         self.diagnostics.push(Diagnostic::error(
                             "T0210",
-                            "`for ... over(...)` sospende il tempo ed è ammesso solo in `state` o `task`",
+                            "`for ... over(...)` suspends time and is allowed only in a `state` or `task`",
                             *span,
                         ));
                     }
@@ -990,7 +990,7 @@ impl<'a> Checker<'a> {
                         if !d_ty.is_compatible_with(&Type::Duration) {
                             self.diagnostics.push(Diagnostic::error(
                                 "T0211",
-                                format!("`over(...)` richiede una `Duration`, trovato `{d_ty}`"),
+                                format!("`over(...)` needs a `Duration`, found `{d_ty}`"),
                                 duration.span(),
                             ));
                         }
@@ -1062,7 +1062,7 @@ impl<'a> Checker<'a> {
                 if matches!(cond, Expr::Bool(false, _)) {
                     self.diagnostics.push(Diagnostic::insight(
                         "T0402",
-                        "Guardia `when false` non scatterà mai",
+                        "Guard `when false` will never fire",
                         cond.span(),
                     ));
                 }
@@ -1087,7 +1087,7 @@ impl<'a> Checker<'a> {
                 if !c_ty.is_compatible_with(&Type::Bool) {
                     self.diagnostics.push(Diagnostic::error(
                         "T0212",
-                        format!("`sustained` richiede un predicato `bool`, trovato `{c_ty}`"),
+                        format!("`sustained` needs a `bool` predicate, found `{c_ty}`"),
                         cond.span(),
                     ));
                 }
@@ -1099,10 +1099,10 @@ impl<'a> Checker<'a> {
                     self.diagnostics.push(
                         Diagnostic::error(
                             "T0213",
-                            "`wait` può essere usato solo in `state` o `task`",
+                            "`wait` can be used only in a `state` or `task`",
                             *span,
                         )
-                        .with_help("Trasforma questa `fn` in `task` se deve sospendere il tempo"),
+                        .with_help("Turn this `fn` into a `task` if it must suspend time"),
                     );
                 }
                 ctx.suspension_points += 1;
@@ -1113,7 +1113,7 @@ impl<'a> Checker<'a> {
                         if !t.is_compatible_with(&Type::Duration) {
                             self.diagnostics.push(Diagnostic::error(
                                 "T0214",
-                                format!("`wait` richiede una `Duration` (es. `0.5s`), trovato `{t}`"),
+                                format!("`wait` needs a `Duration` (e.g. `0.5s`), found `{t}`"),
                                 e.span(),
                             ));
                         }
@@ -1123,7 +1123,7 @@ impl<'a> Checker<'a> {
                         if !t.is_compatible_with(&Type::Bool) {
                             self.diagnostics.push(Diagnostic::error(
                                 "T0215",
-                                format!("`wait until` richiede un `bool`, trovato `{t}`"),
+                                format!("`wait until` needs a `bool`, found `{t}`"),
                                 e.span(),
                             ));
                         }
@@ -1147,7 +1147,7 @@ impl<'a> Checker<'a> {
                         self.diagnostics.push(Diagnostic::error(
                             "T0216",
                             format!(
-                                "Lo stato `{}` richiede {} argomenti, forniti {}",
+                                "State `{}` takes {} arguments, {} given",
                                 state.name,
                                 params.len(),
                                 args.len()
@@ -1161,7 +1161,7 @@ impl<'a> Checker<'a> {
                             if !at.is_compatible_with(pt) {
                                 self.diagnostics.push(Diagnostic::error(
                                     "T0217",
-                                    format!("Argomento incompatibile per `become {}`: atteso `{pt}`, trovato `{at}`", state.name),
+                                    format!("Incompatible argument for `become {}`: expected `{pt}`, found `{at}`", state.name),
                                     a.span,
                                 ));
                             }
@@ -1170,7 +1170,7 @@ impl<'a> Checker<'a> {
                 } else {
                     self.diagnostics.push(Diagnostic::error(
                         "T0218",
-                        format!("Stato `{}` non definito in `{}`", state.name, ctx.owner_name),
+                        format!("State `{}` is not defined in `{}`", state.name, ctx.owner_name),
                         state.span,
                     ));
                 }
@@ -1180,7 +1180,7 @@ impl<'a> Checker<'a> {
                 if !ctx.is_async {
                     self.diagnostics.push(Diagnostic::error(
                         "T0219",
-                        "`race` e `sync` possono essere usati solo in `state` o `task`",
+                        "`race` and `sync` can be used only in a `state` or `task`",
                         *span,
                     ));
                 }
@@ -1202,7 +1202,7 @@ impl<'a> Checker<'a> {
                     if !tt.is_compatible_with(&Type::Entity(vec![])) {
                         self.diagnostics.push(Diagnostic::error(
                             "T0220",
-                            format!("Destinatario di `send ... to` deve essere `entity`, trovato `{tt}`"),
+                            format!("The target of `send ... to` must be an `entity`, found `{tt}`"),
                             t.span(),
                         ));
                     }
@@ -1292,7 +1292,7 @@ impl<'a> Checker<'a> {
                 if !ctx.is_async {
                     self.diagnostics.push(Diagnostic::error(
                         "T0221",
-                        "`ask` sospende di una fase ed è ammesso solo in `state` o `task`",
+                        "`ask` suspends for one phase and is allowed only in a `state` or `task`",
                         *span,
                     ));
                 }
@@ -1435,7 +1435,7 @@ impl<'a> Checker<'a> {
 
         self.diagnostics.push(Diagnostic::error(
             "T0222",
-            format!("Simbolo `{}` non trovato in questo ambito", id.name),
+            format!("Symbol `{}` not found in this scope", id.name),
             id.span,
         ));
         Type::Unknown
@@ -1591,7 +1591,7 @@ impl<'a> Checker<'a> {
                         if !ctx.is_async {
                             self.diagnostics.push(Diagnostic::error(
                                 "T0223",
-                                format!("Il task `{}` può essere chiamato solo da uno `state` o un altro `task`", id.name),
+                                format!("Task `{}` can be called only from a `state` or another `task`", id.name),
                                 span,
                             ));
                         }
@@ -1620,7 +1620,7 @@ impl<'a> Checker<'a> {
                                 if !ctx.is_async {
                                     self.diagnostics.push(Diagnostic::error(
                                         "T0223",
-                                        format!("Il task `{}.{}` richiede un contesto asincrono", base_id.name, field.name),
+                                        format!("Task `{}.{}` needs an async context", base_id.name, field.name),
                                         span,
                                     ));
                                 }
@@ -1683,10 +1683,10 @@ impl<'a> Checker<'a> {
                     self.diagnostics.push(
                         Diagnostic::error(
                             "T0250",
-                            format!("Ricorsione vietata nei task asincroni (`{node}` -> `{next}`)"),
+                            format!("Recursion is not allowed in async tasks (`{node}` -> `{next}`)"),
                             span,
                         )
-                        .with_help("Tarsia compila i task senza heap: usa un `loop` al posto della ricorsione"),
+                        .with_help("Tarsia compiles tasks without a heap: use a `loop` instead of recursion"),
                     );
                 } else {
                     self.dfs_cycle(&next, visiting, visited);
@@ -1719,7 +1719,7 @@ impl<'a> Checker<'a> {
                         self.diagnostics.push(
                             Diagnostic::insight(
                                 "T0403",
-                                format!("Lo stato `{}` in `{name}` non è mai raggiunto da `become`", s.name.name),
+                                format!("State `{}` in `{name}` is never reached by `become`", s.name.name),
                                 s.name.span,
                             ),
                         );

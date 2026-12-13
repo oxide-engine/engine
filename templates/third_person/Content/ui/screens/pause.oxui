@@ -1,4 +1,4 @@
-// Menu di pausa standard (Oxide): si apre entrando in GameState::Paused.
+// Standard pause menu (Oxide): opens on entering GameState::Paused.
 (
     on_back: [Resume],
     root: (

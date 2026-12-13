@@ -202,11 +202,11 @@ impl BytecodeModule {
 
     pub fn from_oxbc_bytes(bytes: &[u8]) -> Result<Self, String> {
         if bytes.len() < 8 || &bytes[0..4] != OXBC_MAGIC {
-            return Err("Intestazione OXBC non valida".to_string());
+            return Err("Invalid OXBC header".to_string());
         }
         let ver = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
         if ver != OXBC_VERSION {
-            return Err(format!("Versione OXBC non supportata: {ver} (attesa {OXBC_VERSION})"));
+            return Err(format!("Unsupported OXBC version: {ver} (expected {OXBC_VERSION})"));
         }
         serde_json::from_slice(&bytes[8..]).map_err(|e| e.to_string())
     }

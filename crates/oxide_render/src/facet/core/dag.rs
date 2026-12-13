@@ -80,7 +80,7 @@ impl SourceMesh {
             return Err(SourceError::IndexOutOfRange { index, vertices: n });
         }
         for (attribute, found) in
-            [("normali", self.normals.len()), ("uv", self.uvs.len()), ("colori", self.colors.len())]
+            [("normals", self.normals.len()), ("uv", self.uvs.len()), ("colors", self.colors.len())]
         {
             if found != 0 && found != n {
                 return Err(SourceError::AttributeCount { attribute, found, expected: n });
@@ -206,7 +206,7 @@ pub fn position_remap(positions: &[[f32; 3]]) -> Vec<u32> {
 }
 
 fn adapter(positions: &[[f32; 3]]) -> VertexDataAdapter<'_> {
-    VertexDataAdapter::new(bytemuck::cast_slice(positions), 12, 0).expect("posizioni valide")
+    VertexDataAdapter::new(bytemuck::cast_slice(positions), 12, 0).expect("valid positions")
 }
 
 fn cluster_from_indices(mesh: &SourceMesh, indices: Vec<u32>, level: u32) -> Cluster {

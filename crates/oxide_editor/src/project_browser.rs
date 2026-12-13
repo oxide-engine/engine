@@ -523,8 +523,8 @@ impl Render for ProjectBrowser {
         let recent = Settings::global(cx).recent_projects.clone();
         let (name, location) = self.values(cx);
         let target = if name.is_empty() { None } else { Some(location.join(&name)) };
-        let name_input = self.name.as_ref().map(|(input, _)| input.clone()).expect("creata sopra");
-        let location_input = self.location.as_ref().map(|(input, _)| input.clone()).expect("creata sopra");
+        let name_input = self.name.as_ref().map(|(input, _)| input.clone()).expect("created above");
+        let location_input = self.location.as_ref().map(|(input, _)| input.clone()).expect("created above");
         let busy = self.busy.clone();
 
         div()

@@ -128,7 +128,7 @@ impl TarsiaProject {
                 } else {
                     diags.push(Diagnostic::error(
                         "T0260",
-                        format!("Modulo `{mod_path}` non trovato"),
+                        format!("Module `{mod_path}` not found"),
                         u.span,
                     ));
                 }
@@ -156,7 +156,7 @@ impl TarsiaProject {
                 } else {
                     diags.push(Diagnostic::error(
                         "T0260",
-                        format!("Modulo `{mod_path}` non trovato"),
+                        format!("Module `{mod_path}` not found"),
                         u.span,
                     ));
                 }
@@ -275,7 +275,7 @@ fn import_one(
 
     diags.push(Diagnostic::error(
         "T0261",
-        format!("Simbolo pubblico `{sym}` non trovato nel modulo importato"),
+        format!("Public symbol `{sym}` not found in the imported module"),
         use_span,
     ));
 }

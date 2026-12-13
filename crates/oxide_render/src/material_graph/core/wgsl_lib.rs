@@ -91,7 +91,7 @@ fn oxmat_tbn(in: OxIn) -> mat3x3<f32> {
         name: "unpack_normal",
         deps: &[],
         source: r#"
-// Normal map a due o tre canali: Z si ricostruisce da XY.
+// Two- or three-channel normal map: Z is rebuilt from XY.
 fn oxmat_unpack_normal(texel: vec4<f32>, strength: f32) -> vec3<f32> {
     let xy = (texel.xy * 2.0 - vec2<f32>(1.0)) * strength;
     let z = sqrt(max(1.0 - saturate(dot(xy, xy)), 1e-4));
@@ -102,7 +102,7 @@ fn oxmat_unpack_normal(texel: vec4<f32>, strength: f32) -> vec3<f32> {
         name: "blend_normals",
         deps: &[],
         source: r#"
-// Fusione "whiteout" di due normali in spazio tangente.
+// "Whiteout" blend of two tangent-space normals.
 fn oxmat_blend_normals(a: vec3<f32>, b: vec3<f32>) -> vec3<f32> {
     return normalize(vec3<f32>(a.xy + b.xy, a.z * b.z));
 }"#,
@@ -158,8 +158,8 @@ fn oxmat_rotate_uv(uv: vec2<f32>, center: vec2<f32>, angle: f32) -> vec2<f32> {
         name: "flipbook",
         deps: &[],
         source: r#"
-// UV del fotogramma `frame` in un atlante `columns` x `rows` (da sinistra a
-// destra, dall'alto in basso).
+// UVs of frame `frame` in a `columns` x `rows` atlas (left to right, top to
+// bottom).
 fn oxmat_flipbook(uv: vec2<f32>, columns: f32, rows: f32, frame: f32) -> vec2<f32> {
     let c = max(floor(columns), 1.0);
     let r = max(floor(rows), 1.0);
@@ -182,8 +182,8 @@ fn oxmat_fresnel(normal: vec3<f32>, view: vec3<f32>, exponent: f32, base: f32) -
         name: "height_normal",
         deps: &["tbn_fs"],
         source: r#"
-// Normale in spazio tangente da un'altezza, con le derivate a schermo
-// (gradiente di superficie di Mikkelsen).
+// Tangent-space normal from a height, with screen-space derivatives
+// (Mikkelsen's surface gradient).
 fn oxmat_height_normal(in: OxIn, height: f32, strength: f32) -> vec3<f32> {
     let n = in.world_normal;
     let dpx = dpdx(in.world_position);
@@ -202,7 +202,7 @@ fn oxmat_height_normal(in: OxIn, height: f32, strength: f32) -> vec3<f32> {
         name: "parallax",
         deps: &["tbn_fs"],
         source: r#"
-// Parallasse semplice (un solo passo): sposta le UV lungo la vista.
+// Simple parallax (a single step): moves the UVs along the view.
 fn oxmat_parallax(in: OxIn, uv: vec2<f32>, height: f32, scale: f32) -> vec2<f32> {
     let view_ts = in.view_dir * oxmat_tbn(in);
     let offset = view_ts.xy / max(view_ts.z, 0.25) * ((height - 0.5) * scale);
@@ -229,7 +229,7 @@ fn oxmat_hash3(p: vec3<f32>) -> vec3<f32> {
         name: "noise_value",
         deps: &["hash"],
         source: r#"
-// Rumore a valori, 0..1.
+// Value noise, 0..1.
 fn oxmat_noise_value(p: vec3<f32>) -> f32 {
     let i = floor(p);
     let f = fract(p);
@@ -250,7 +250,7 @@ fn oxmat_gradient_corner(i: vec3<f32>, f: vec3<f32>, o: vec3<f32>) -> f32 {
     return dot(g, f - o);
 }
 
-// Rumore a gradiente (tipo Perlin), 0..1.
+// Gradient noise (Perlin-style), 0..1.
 fn oxmat_noise_gradient(p: vec3<f32>) -> f32 {
     let i = floor(p);
     let f = fract(p);
@@ -266,7 +266,7 @@ fn oxmat_noise_gradient(p: vec3<f32>) -> f32 {
         name: "noise_voronoi",
         deps: &["hash"],
         source: r#"
-// Voronoi: x = distanza dal punto più vicino, y = valore casuale della cella.
+// Voronoi: x = distance to the nearest point, y = random value of the cell.
 fn oxmat_noise_voronoi(p: vec3<f32>) -> vec2<f32> {
     let i = floor(p);
     let f = fract(p);
@@ -293,7 +293,7 @@ fn oxmat_noise_voronoi(p: vec3<f32>) -> vec2<f32> {
         name: "noise_fbm",
         deps: &["noise_gradient"],
         source: r#"
-// Somma di ottave di rumore a gradiente, 0..1.
+// Sum of octaves of gradient noise, 0..1.
 fn oxmat_noise_fbm(p: vec3<f32>, octaves: i32, lacunarity: f32, gain: f32) -> f32 {
     var sum = 0.0;
     var amplitude = 0.5;

@@ -30,9 +30,9 @@ fn sfera_invarianti_e_livelli() {
     let dag = built(&mesh);
     validate::check_invariants(&dag).unwrap();
     assert_eq!(dag.leaf_triangles(), mesh.triangle_count());
-    assert!(dag.levels.len() >= 4, "livelli: {:?}", dag.levels);
+    assert!(dag.levels.len() >= 4, "levels: {:?}", dag.levels);
     let roots = dag.roots().count();
-    assert!(roots <= 4, "radici: {roots}, livelli {:?}", dag.levels);
+    assert!(roots <= 4, "roots: {roots}, levels {:?}", dag.levels);
     // Ogni livello dimezza circa i triangoli.
     for pair in dag.levels.windows(2) {
         assert!(pair[1].triangles < pair[0].triangles, "{:?}", dag.levels);
@@ -48,7 +48,7 @@ fn taglio_singolo_e_senza_crepe() {
         let selection = cut::select_flat(&dag, &view);
         assert!(!selection.is_empty());
         let open = validate::open_edges(&dag, &mesh.positions, &selection);
-        assert_eq!(open, 0, "crepe nel taglio da {:?}", view.position);
+        assert_eq!(open, 0, "cracks in the cut from {:?}", view.position);
     }
 }
 
@@ -63,10 +63,10 @@ fn taglio_a_soglia_variabile_senza_crepe() {
         let selection = cut::select_flat(&dag, &view);
         let levels: std::collections::BTreeSet<u32> =
             selection.iter().map(|&c| dag.clusters[c as usize].level).collect();
-        assert_eq!(validate::open_edges(&dag, &mesh.positions, &selection), 0, "soglia {pixels}");
+        assert_eq!(validate::open_edges(&dag, &mesh.positions, &selection), 0, "threshold {pixels}");
         validate::check_single_cut(&dag, &view).unwrap();
         if pixels >= 4.0 {
-            assert!(levels.len() >= 2, "il taglio usa un solo livello: {levels:?}");
+            assert!(levels.len() >= 2, "the cut uses a single level: {levels:?}");
         }
     }
 }
@@ -78,7 +78,7 @@ fn gerarchia_uguale_alla_forza_bruta() {
     let hierarchy = hierarchy::build(&dag);
     let mut listed = hierarchy.clusters.clone();
     listed.sort_unstable();
-    assert_eq!(listed, (0..dag.clusters.len() as u32).collect::<Vec<_>>(), "ogni cluster in una foglia");
+    assert_eq!(listed, (0..dag.clusters.len() as u32).collect::<Vec<_>>(), "every cluster in a leaf");
     for view in views(Vec3::ZERO, 1.0) {
         assert_eq!(cut::select_hierarchy(&dag, &hierarchy, &view), cut::select_flat(&dag, &view));
     }
@@ -97,7 +97,7 @@ fn isole_separate() {
     // Da lontano il taglio deve costare molto meno della mesh intera.
     let far = LodView::perspective(Vec3::new(9.0, 0.0, 2000.0), 1.0, 900.0, 1.0, 0.01);
     let far_triangles = cut::triangles(&dag, &cut::select_flat(&dag, &far));
-    assert!(far_triangles * 20 < mesh.triangle_count(), "{far_triangles} triangoli da lontano");
+    assert!(far_triangles * 20 < mesh.triangle_count(), "{far_triangles} triangles from far away");
 }
 
 #[test]
@@ -152,17 +152,17 @@ fn il_controllo_delle_crepe_le_vede() {
 }
 
 #[test]
-#[ignore = "stampa i numeri del DAG: cargo test -- --ignored --nocapture"]
+#[ignore = "prints the DAG numbers: cargo test -- --ignored --nocapture"]
 fn stampa_statistiche() {
     for (name, mesh) in [
-        ("sfera 128", testmesh::cube_sphere(128, Vec3::ZERO, 1.0, 0.05)),
-        ("isole 100x16", testmesh::islands(100, 16)),
+        ("sphere 128", testmesh::cube_sphere(128, Vec3::ZERO, 1.0, 0.05)),
+        ("islands 100x16", testmesh::islands(100, 16)),
     ] {
         let t = std::time::Instant::now();
         let dag = built(&mesh);
         let h = hierarchy::build(&dag);
         println!(
-            "{name}: {} triangoli, {} cluster, {} gruppi, {} radici, profondità {}, {:?}",
+            "{name}: {} triangles, {} clusters, {} groups, {} roots, depth {}, {:?}",
             mesh.triangle_count(),
             dag.clusters.len(),
             dag.groups.len(),
@@ -173,12 +173,12 @@ fn stampa_statistiche() {
         for (i, l) in dag.levels.iter().enumerate() {
             let errs: Vec<f32> = dag.groups.iter().filter(|g| g.level == i as u32).map(|g| g.error).collect();
             let max = errs.iter().copied().fold(0.0, f32::max);
-            println!("  livello {i}: {l:?} errore max {max:.5}");
+            println!("  level {i}: {l:?} max error {max:.5}");
         }
         for d in [1.0f32, 3.0, 10.0, 100.0] {
             let v = LodView::perspective(Vec3::new(0.0, 0.0, d), 1.0, 900.0, 1.0, 0.01);
             let s = cut::select_flat(&dag, &v);
-            println!("  distanza {d}: {} cluster, {} triangoli", s.len(), cut::triangles(&dag, &s));
+            println!("  distance {d}: {} clusters, {} triangles", s.len(), cut::triangles(&dag, &s));
         }
     }
 }
@@ -233,11 +233,11 @@ fn codifica_e_decodifica() {
                 let v = format::decode_vertex(data, &header, local_tri[k], m.position_precision);
                 let src = b.mesh.positions[tri[k] as usize];
                 for axis in 0..3 {
-                    assert!((v.position[axis] - src[axis]).abs() <= step * 0.51, "posizione");
+                    assert!((v.position[axis] - src[axis]).abs() <= step * 0.51, "position");
                 }
                 let n = b.mesh.normals[tri[k] as usize];
                 let dot = v.normal[0] * n[0] + v.normal[1] * n[1] + v.normal[2] * n[2];
-                assert!(dot > 0.9999, "normale {dot}");
+                assert!(dot > 0.9999, "normal {dot}");
                 let uv = b.mesh.uvs[tri[k] as usize];
                 assert!((v.uv[0] - uv[0]).abs() < 1e-4 && (v.uv[1] - uv[1]).abs() < 1e-4, "uv");
             }
@@ -263,7 +263,7 @@ fn colori_per_vertice() {
                 let v = format::decode_vertex(data, &header, local_tri[k], m.position_precision);
                 let src = b.mesh.colors[tri[k] as usize];
                 for i in 0..4 {
-                    assert!((v.color[i] - src[i].clamp(0.0, 1.0)).abs() <= 0.5 / 255.0 + 1e-6, "colore {i}");
+                    assert!((v.color[i] - src[i].clamp(0.0, 1.0)).abs() <= 0.5 / 255.0 + 1e-6, "color {i}");
                 }
             }
         }
@@ -282,7 +282,7 @@ fn normali_lisce() {
     let normals = dag::smooth_normals(&mesh.positions, &mesh.indices);
     for (n, p) in normals.iter().zip(&mesh.positions) {
         let (n, p) = (Vec3::from_array(*n), Vec3::from_array(*p).normalize());
-        assert!(n.dot(p) > 0.98, "la normale di una sfera punta fuori");
+        assert!(n.dot(p) > 0.98, "a sphere's normal points outwards");
     }
 }
 
@@ -329,7 +329,7 @@ fn tutto_residente_uguale_al_riferimento() {
 fn residenza_parziale_senza_crepe() {
     let b = encoded(testmesh::cube_sphere(64, Vec3::ZERO, 1.0, 0.05));
     let m = &b.encoded.mesh;
-    assert!(m.pages.len() > m.root_pages() + 4, "servono pagine di streaming: {}", m.pages.len());
+    assert!(m.pages.len() > m.root_pages() + 4, "streaming pages are needed: {}", m.pages.len());
     let mut seed = 0x1234_5678u32;
     let mut random = || {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -349,7 +349,7 @@ fn residenza_parziale_senza_crepe() {
             let ids = dag_ids(&b, &s);
             assert!(!ids.is_empty());
             let open = validate::open_edges(&b.dag, &b.mesh.positions, &ids);
-            assert_eq!(open, 0, "giro {round}: crepe o sovrapposizioni con residenza parziale");
+            assert_eq!(open, 0, "round {round}: cracks or overlaps with partial residency");
         }
     }
 }
@@ -375,7 +375,7 @@ fn solo_radici_e_convergenza() {
         residency::close_over_dependencies(m, &mut resident);
     }
     let s = residency::select(m, |p| page_data(m, &b.encoded.streaming, p), &resident, &view);
-    assert!(s.requested.is_empty(), "lo streaming non converge");
+    assert!(s.requested.is_empty(), "streaming does not converge");
     assert_eq!(dag_ids(&b, &s), cut::select_flat(&b.dag, &view));
 }
 
@@ -411,7 +411,7 @@ fn radici_a_livelli_diversi() {
     assert!(m.pages[..roots].iter().all(|p| p.root == 1));
     for (c, cluster) in b.dag.clusters.iter().enumerate() {
         if cluster.is_root() {
-            assert!((b.encoded.locations[c].0 as usize) < roots, "radice fuori dalle pagine radice");
+            assert!((b.encoded.locations[c].0 as usize) < roots, "root outside the root pages");
         }
     }
     let mut resident = vec![false; m.pages.len()];

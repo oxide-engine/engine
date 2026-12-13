@@ -291,7 +291,7 @@ mod tests {
     fn i_valori_dello_shader_restano_nei_limiti() {
         let settings = HeightFogSettings { falloff: 0.0, steps: 1000, anisotropy: 2.0, ..default() };
         let gpu = GpuHeightFog::from_settings(&settings);
-        assert!(gpu.shape[2] > 0.0, "il falloff non può essere zero: lo shader divide");
+        assert!(gpu.shape[2] > 0.0, "falloff cannot be zero: the shader divides by it");
         assert_eq!(gpu.lighting[2], 128.0);
         assert!(gpu.lighting[0] < 1.0);
         assert_eq!(std::mem::size_of::<GpuHeightFog>(), 80);

@@ -675,7 +675,7 @@ fn load_bindings(file: Option<Res<BindingsFile>>, mut map: ResMut<InputMap>) {
             let changed = map.apply_bindings(&saved);
             info!("input: {changed} actions with the bindings of {}", file.0.display());
         }
-        Err(err) => warn!("input: {} ignorato: {err}", file.0.display()),
+        Err(err) => warn!("input: {} ignored: {err}", file.0.display()),
     }
 }
 
@@ -699,7 +699,7 @@ pub fn save_bindings(map: &InputMap, path: PathBuf) {
                 .map_err(|err| err.to_string())
                 .and_then(|text| crate::save::write_atomic(&path, text.as_bytes()).map_err(|err| err.to_string()));
             match result {
-                Ok(()) => info!("input: binding salvati in {}", path.display()),
+                Ok(()) => info!("input: bindings saved to {}", path.display()),
                 Err(err) => error!("input: cannot save {}: {err}", path.display()),
             }
         })
@@ -757,15 +757,15 @@ mod tests {
         keys.press(KeyCode::Space);
         let mut state = ActionState::default();
         evaluate(&map, &raw(&keys), &InjectedInput::default(), &mut state, 0.0);
-        assert!(state.pressed("jump") && !state.pressed("confirm"), "menu spento");
+        assert!(state.pressed("jump") && !state.pressed("confirm"), "menu off");
 
         map.set_context_active("menu", true);
         let mut state = ActionState::default();
         evaluate(&map, &raw(&keys), &InjectedInput::default(), &mut state, 0.0);
-        assert!(state.pressed("confirm") && !state.pressed("jump"), "il menu mangia Space");
-        assert!(state.just_pressed("confirm"), "stato nuovo: nessun cambio di contesto");
+        assert!(state.pressed("confirm") && !state.pressed("jump"), "the menu consumes Space");
+        assert!(state.just_pressed("confirm"), "fresh state: no context change");
 
-        // Il menu si chiude con Space tenuto: "jump" torna attivo ma non scatta.
+        // The menu closes with Space held: "jump" is active again but does not fire.
         map.set_context_active("menu", false);
         evaluate(&map, &raw(&keys), &InjectedInput::default(), &mut state, 0.0);
         assert!(state.pressed("jump") && !state.just_pressed("jump"));

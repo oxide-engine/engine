@@ -357,8 +357,8 @@ mod tests {
 
     #[test]
     fn versions_are_stripped() {
-        assert_eq!(strip_version("@3/props/sedia.gltf"), "props/sedia.gltf");
-        assert_eq!(strip_version("props/sedia.gltf"), "props/sedia.gltf");
+        assert_eq!(strip_version("@3/props/chair.gltf"), "props/chair.gltf");
+        assert_eq!(strip_version("props/chair.gltf"), "props/chair.gltf");
         assert_eq!(strip_version("@x/props/a.gltf"), "@x/props/a.gltf");
         assert_eq!(strip_version("@/a.gltf"), "@/a.gltf");
     }

@@ -130,7 +130,7 @@ impl Entry {
             .iter()
             .rev()
             .find_map(|source| self.layers[*source as usize].as_ref().map(|value| (*source, value)))
-            .expect("il default c'è sempre")
+            .expect("the default is always there")
     }
 }
 

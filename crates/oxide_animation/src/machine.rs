@@ -639,13 +639,13 @@ mod tests {
         let mut s = MachineState::new(&m);
         let mut p = default_params(&m);
         let mut out = FrameOutput::default();
-        p[0] = ParamValue::Float(2.5); // a metà fra walk (1 s) e run (0,5 s)
+        p[0] = ParamValue::Float(2.5); // halfway between walk (1 s) and run (0.5 s)
         update(&m, &mut s, &mut p, 0.25, &mut out);
         let (ww, tw) = out.nodes[1];
         let (wr, tr) = out.nodes[2];
         assert!((ww - 0.5).abs() < 1e-4 && (wr - 0.5).abs() < 1e-4, "{:?}", out.nodes);
-        // Velocità di ciclo media: 0,5/1 + 0,5/0,5 = 1,5 cicli/s → fase 0,375.
-        assert!((tw / 1.0 - tr / 0.5).abs() < 1e-4, "stessa frazione del ciclo: {tw} {tr}");
+        // Mean cycle speed: 0.5/1 + 0.5/0.5 = 1.5 cycles/s → phase 0.375.
+        assert!((tw / 1.0 - tr / 0.5).abs() < 1e-4, "same fraction of the cycle: {tw} {tr}");
         assert!((tw - 0.375).abs() < 1e-4);
     }
 
@@ -658,19 +658,19 @@ mod tests {
         p[1] = ParamValue::Bool(true);
         update(&m, &mut s, &mut p, 0.1, &mut out);
         assert_eq!(out.transitions, vec![(0, 0, 1)]);
-        assert_eq!(p[1], ParamValue::Bool(false), "trigger consumato");
-        // A metà dissolvenza i due stati si dividono il peso.
+        assert_eq!(p[1], ParamValue::Bool(false), "trigger consumed");
+        // Halfway through the blend the two states share the weight.
         assert!((s.layers[0].stack[1].weight - 0.5).abs() < 1e-4);
         assert!((s.layers[0].stack[0].weight - 0.5).abs() < 1e-4);
         update(&m, &mut s, &mut p, 0.1, &mut out);
-        assert_eq!(s.layers[0].stack.len(), 1, "dissolvenza finita");
-        // Il salto (1 s, senza loop) torna a Move dopo il 90%.
+        assert_eq!(s.layers[0].stack.len(), 1, "blend finished");
+        // The jump (1 s, no loop) goes back to Move after 90%.
         for _ in 0..6 {
             update(&m, &mut s, &mut p, 0.1, &mut out);
         }
         assert_eq!(s.current(0).unwrap().state, 1);
-        // Le transizioni si controllano all'inizio dell'aggiornamento: a 0,8 no,
-        // dopo il passo che porta oltre il 90% sì.
+        // Transitions are checked at the start of the update: not at 0.8,
+        // yes after the step that goes past 90%.
         update(&m, &mut s, &mut p, 0.2, &mut out);
         assert!(out.transitions.is_empty());
         update(&m, &mut s, &mut p, 0.01, &mut out);
@@ -698,14 +698,14 @@ mod tests {
         p[2] = ParamValue::Bool(true);
         let mut out = FrameOutput::default();
         update(&m, &mut s, &mut p, 0.25, &mut out);
-        // Peso del layer a 0,5 dopo metà della dissolvenza di 0,5 s.
+        // Layer weight 0.5 halfway through the 0.5 s blend.
         assert!((s.layers[1].weight - 0.5).abs() < 1e-4);
         let base = out.nodes[0].0; // idle
         let wave = out.nodes[4].0;
         assert!((base - 0.5).abs() < 1e-4 && (wave - 0.5).abs() < 1e-4, "{:?}", out.nodes);
         update(&m, &mut s, &mut p, 1.0, &mut out);
         assert!((out.nodes[4].0 - 1.0).abs() < 1e-4);
-        assert!(out.nodes[0].0 > 0.0, "la base resta sopra zero per le ossa fuori dalla maschera");
+        assert!(out.nodes[0].0 > 0.0, "the base stays above zero for the bones outside the mask");
     }
 
     #[test]
@@ -731,7 +731,7 @@ mod tests {
         let mut p = default_params(&m);
         let mut out = FrameOutput::default();
         update(&m, &mut s, &mut p, 2.0, &mut out);
-        assert_eq!(out.nodes[3], (1.0, 1.0), "clip senza loop ferma alla fine");
+        assert_eq!(out.nodes[3], (1.0, 1.0), "a clip without loop stops at the end");
         assert_eq!(out.contributions.len(), 1);
     }
 }

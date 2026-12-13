@@ -92,7 +92,7 @@ mod tests {
 
     #[test]
     fn set_collects_console_variables() {
-        let parsed = parse(&["--set", "r.patina.radiance_cache=0", "--set=r.patina.trace_distance_scale=0.5", "--set", "rotto"]);
+        let parsed = parse(&["--set", "r.patina.radiance_cache=0", "--set=r.patina.trace_distance_scale=0.5", "--set", "broken"]);
         assert_eq!(
             parsed.cvars,
             [

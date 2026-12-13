@@ -2,7 +2,7 @@
 //! `oxide package` dentro `oxide_cli`, che chiama la stessa [`package`].
 //!
 //! ```text
-//! oxide-package [<cartella del gioco | Cargo.toml>] [--out <cartella>] [--no-zip]
+//! oxide-package [<game folder | Cargo.toml>] [--out <folder>] [--no-zip]
 //! ```
 
 use std::path::PathBuf;
@@ -11,13 +11,13 @@ use std::process::ExitCode;
 use oxide_build::package::dlls::{DllKind, RUNTIME_LOADED};
 use oxide_build::package::{PackageOptions, package};
 
-const USAGE: &str = "uso: oxide-package [<cartella del gioco | Cargo.toml>] [--out <cartella>] [--no-zip]";
+const USAGE: &str = "usage: oxide-package [<game folder | Cargo.toml>] [--out <folder>] [--no-zip]";
 
 fn main() -> ExitCode {
     match run() {
         Ok(code) => code,
         Err(err) => {
-            eprintln!("errore: {err:#}");
+            eprintln!("error: {err:#}");
             ExitCode::FAILURE
         }
     }
@@ -36,7 +36,7 @@ fn run() -> anyhow::Result<ExitCode> {
                 println!("{USAGE}");
                 return Ok(ExitCode::SUCCESS);
             }
-            Some(s) if s.starts_with('-') => anyhow::bail!("opzione sconosciuta {s}\n{USAGE}"),
+            Some(s) if s.starts_with('-') => anyhow::bail!("unknown option {s}\n{USAGE}"),
             _ => target = Some(PathBuf::from(arg)),
         }
     }
@@ -48,47 +48,47 @@ fn run() -> anyhow::Result<ExitCode> {
     let mb = |b: u64| b as f64 / (1024.0 * 1024.0);
     println!();
     println!("{} {}", report.product.name, report.product.version);
-    println!("  cartella   {}  ({:.1} MiB)", report.dist_dir.display(), mb(report.sizes.dist_dir));
-    println!("  eseguibile {}  ({:.1} MiB)", report.executable.display(), mb(report.sizes.executable));
+    println!("  folder     {}  ({:.1} MiB)", report.dist_dir.display(), mb(report.sizes.dist_dir));
+    println!("  executable {}  ({:.1} MiB)", report.executable.display(), mb(report.sizes.executable));
     if let (Some(zip), Some(size)) = (&report.zip, report.sizes.zip) {
         println!("  zip        {}  ({:.1} MiB)", zip.display(), mb(size));
     }
     if let (Some(pdb), Some(size)) = (&report.symbols, report.sizes.pdb) {
-        println!("  simboli    {}  ({:.1} MiB, da non distribuire)", pdb.display(), mb(size));
+        println!("  symbols    {}  ({:.1} MiB, do not ship)", pdb.display(), mb(size));
     }
-    println!("  build      {:.0} s di cargo, {:.0} s in totale", report.timings.cargo_build_s, report.timings.total_s);
-    println!("  asset      {}", report.assets.summary);
+    println!("  build      {:.0} s of cargo, {:.0} s in total", report.timings.cargo_build_s, report.timings.total_s);
+    println!("  assets     {}", report.assets.summary);
     println!(
-        "  licenze    {} crate di terze parti, {} senza file di licenza proprio",
+        "  licenses   {} third-party crates, {} without their own license file",
         report.licenses.crates,
         report.licenses.without_text.len()
     );
     if report.warnings_count > 0 {
-        println!("  avvisi     {} del compilatore", report.warnings_count);
+        println!("  warnings   {} from the compiler", report.warnings_count);
     }
 
-    println!("\nDLL importate:");
+    println!("\nImported DLLs:");
     for dll in &report.dlls.dlls {
         let kind = match dll.kind {
-            DllKind::System => "sistema",
+            DllKind::System => "system",
             DllKind::Redistributable => "REDISTRIBUTABLE VC++",
-            DllKind::Other => "NON DI SISTEMA",
+            DllKind::Other => "NOT A SYSTEM DLL",
         };
         let delay = if dll.delay_load { " (delay-load)" } else { "" };
         println!("  {:<40} {kind}{delay}", dll.name);
     }
-    println!("Caricate a runtime da wgpu (non negli import):");
+    println!("Loaded at runtime by wgpu (not in the imports):");
     for (dll, note) in RUNTIME_LOADED {
         println!("  {dll}: {note}");
     }
 
     let problems: Vec<_> = report.dlls.problems().map(|d| d.name.as_str()).collect();
     if problems.is_empty() {
-        println!("\nOK: l'eseguibile dipende solo da DLL di sistema.");
+        println!("\nOK: the executable depends only on system DLLs.");
         Ok(ExitCode::SUCCESS)
     } else {
         eprintln!(
-            "\nATTENZIONE: su una macchina pulita potrebbero mancare: {}. Vanno distribuite accanto all'eseguibile.",
+            "\nWARNING: these may be missing on a clean machine: {}. Ship them next to the executable.",
             problems.join(", ")
         );
         Ok(ExitCode::from(2))

@@ -53,12 +53,12 @@ fn main() {
     let threads: usize = std::env::args().nth(1).and_then(|a| a.parse().ok()).unwrap_or(4);
     ComputeTaskPool::get_or_init(|| TaskPoolBuilder::new().num_threads(threads).build());
     let pool = ComputeTaskPool::get();
-    println!("thread del pool di calcolo: {}", pool.thread_num());
+    println!("compute pool threads: {}", pool.thread_num());
 
     for (size, boxes) in [(20.0, 20), (100.0, 400), (200.0, 1500)] {
         let geometry = level(size, boxes);
         let settings = NavMeshSettings::default();
-        let _ = build(&geometry, &settings); // riscaldamento
+        let _ = build(&geometry, &settings); // warm-up
         let runs = 3;
         let started = Instant::now();
         let mut mesh = build(&geometry, &settings);
@@ -68,7 +68,7 @@ fn main() {
         let build_ms = started.elapsed().as_secs_f64() * 1000.0 / runs as f64;
         let (w, d, _) = mesh.grid_size().unwrap();
 
-        // Percorsi fra punti casuali.
+        // Paths between random points.
         let mut rng = Rng(42);
         let queries: Vec<(Vec3, Vec3)> = (0..1000)
             .map(|_| {
@@ -88,15 +88,15 @@ fn main() {
         let parallel_ms = started.elapsed().as_secs_f64() * 1000.0;
         assert_eq!(found, found_par);
         println!(
-            "livello {size}×{size} m, {boxes} ostacoli: griglia {w}×{d}, {} superfici calpestabili, {} regioni, \
-             generazione {build_ms:.1} ms; 1000 percorsi: {found} trovati, {serial_us:.0} µs l'uno in serie, \
-             {parallel_ms:.1} ms tutti in parallelo",
+            "level {size}×{size} m, {boxes} obstacles: grid {w}×{d}, {} walkable surfaces, {} regions, \
+             build {build_ms:.1} ms; 1000 paths: {found} found, {serial_us:.0} µs each in series, \
+             {parallel_ms:.1} ms all in parallel",
             mesh.walkable_nodes(),
             mesh.region_count(),
         );
     }
 
-    // Input: 200 azioni, 3 binding ciascuna, due contesti.
+    // Input: 200 actions, 3 bindings each, two contexts.
     let mut map = InputMap::default();
     map.add_context("gameplay", 0, true).add_context("menu", 10, true);
     for i in 0..200 {
@@ -119,5 +119,5 @@ fn main() {
     for _ in 0..frames {
         evaluate(&map, &raw, &injected, &mut state, 0.016);
     }
-    println!("input: 200 azioni × 3 binding, {:.1} µs a frame", started.elapsed().as_secs_f64() * 1e6 / frames as f64);
+    println!("input: 200 actions × 3 bindings, {:.1} µs per frame", started.elapsed().as_secs_f64() * 1e6 / frames as f64);
 }

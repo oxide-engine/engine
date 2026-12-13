@@ -217,7 +217,7 @@ fn dropdown_writes_enum_variants() {
     run(&mut app, 2);
     let option = {
         let mut query = app.world_mut().query::<(Entity, &oxide_ui::widgets::UiDropdownOption)>();
-        query.iter(app.world()).find(|(_, o)| o.index == 1).map(|(e, _)| e).expect("tendina aperta")
+        query.iter(app.world()).find(|(_, o)| o.index == 1).map(|(e, _)| e).expect("dropdown open")
     };
     app.world_mut().trigger(Activate { entity: option });
     run(&mut app, 2);
@@ -238,7 +238,7 @@ fn screens_stack_and_back_returns() {
         }
         std::thread::sleep(Duration::from_millis(2));
     }
-    assert!(app.world().get::<UiCovered>(menu).is_some(), "il menu sotto è coperto");
+    assert!(app.world().get::<UiCovered>(menu).is_some(), "the menu below is covered");
     assert_eq!(focused_id(&app).as_deref(), Some("sub_ok"));
     // Indietro (senza `on_back`): la schermata aperta da un'altra si chiude.
     app.world_mut().resource_mut::<InjectedNav>().0.push(UiNavigate::Back);

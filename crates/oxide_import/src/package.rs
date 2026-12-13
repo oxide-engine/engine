@@ -149,11 +149,11 @@ mod tests {
 
     const GLTF: &str = r#"{
       "asset": {"version": "2.0"},
-      "buffers": [{"uri": "scena.bin", "byteLength": 12}],
+      "buffers": [{"uri": "scene.bin", "byteLength": 12}],
       "bufferViews": [{"buffer": 0, "byteLength": 12}],
       "accessors": [{"bufferView": 0, "componentType": 5126, "count": 1, "type": "VEC3"}],
       "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "mode": 0}]}],
-      "images": [{"uri": "colore.png"}],
+      "images": [{"uri": "color.png"}],
       "textures": [{"source": 0}],
       "materials": [{"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}]
     }"#;
@@ -170,23 +170,23 @@ mod tests {
     fn packager_scrive_solo_la_chiusura_delle_radici() {
         let root = std::env::temp_dir().join(format!("oxide_oxpak_{}", std::process::id()));
         std::fs::remove_dir_all(&root).ok();
-        let mut project = Project::create(&root, "Prova").unwrap();
-        project.config.package.roots = vec!["scena.gltf".into()];
+        let mut project = Project::create(&root, "Test").unwrap();
+        project.config.package.roots = vec!["scene.gltf".into()];
         project.save().unwrap();
         let content = project.content_dir();
-        std::fs::write(content.join("scena.gltf"), GLTF).unwrap();
+        std::fs::write(content.join("scene.gltf"), GLTF).unwrap();
         let point = |v: [f32; 3]| -> Vec<u8> { v.iter().flat_map(|v| v.to_le_bytes()).collect() };
-        std::fs::write(content.join("scena.bin"), point([1.0, 2.0, 3.0])).unwrap();
-        std::fs::write(content.join("colore.png"), png([255, 0, 0, 255])).unwrap();
-        // Usata da nessuno: resta fuori dal pacchetto.
-        std::fs::write(content.join("orfana.png"), png([0, 255, 0, 255])).unwrap();
+        std::fs::write(content.join("scene.bin"), point([1.0, 2.0, 3.0])).unwrap();
+        std::fs::write(content.join("color.png"), png([255, 0, 0, 255])).unwrap();
+        // Used by nothing: it stays out of the package.
+        std::fs::write(content.join("orphan.png"), png([0, 255, 0, 255])).unwrap();
 
-        // Il crate del gioco sta dentro il progetto, come previsto in Source/.
-        let game = root.join("Source/gioco");
+        // The game crate is inside the project, in Source/ as expected.
+        let game = root.join("Source/game");
         std::fs::create_dir_all(&game).unwrap();
         let dist = root.join("dist");
         std::fs::create_dir_all(&dist).unwrap();
-        let product = ProductInfo::resolve(&Default::default(), &game, "gioco", "0.1.0");
+        let product = ProductInfo::resolve(&Default::default(), &game, "game", "0.1.0");
         let ctx = AssetContext { game_dir: &game, dist_dir: &dist, product: &product };
         let packager = OxpakPackager {
             import: ImportOptions { quality: crate::import::Quality::UltraFast, force: false },
@@ -199,25 +199,25 @@ mod tests {
         let pack = PackReader::open(&pack_path).unwrap();
         let mut paths: Vec<_> = pack.index().entries.keys().cloned().collect();
         paths.sort();
-        assert_eq!(paths, ["colore.ktx2", "scena.gltf", "scena.gltf.buffer.bin"]);
-        let gltf = pack.read(pack.get("scena.gltf").unwrap()).unwrap();
-        assert!(String::from_utf8(gltf).unwrap().contains("colore.ktx2"));
+        assert_eq!(paths, ["color.ktx2", "scene.gltf", "scene.gltf.buffer.bin"]);
+        let gltf = pack.read(pack.get("scene.gltf").unwrap()).unwrap();
+        assert!(String::from_utf8(gltf).unwrap().contains("color.ktx2"));
         // In the engine's axes: the +Z of glTF is the front, its +X the left.
-        assert_eq!(pack.read(pack.get("scena.gltf.buffer.bin").unwrap()).unwrap(), point([3.0, -1.0, 2.0]));
+        assert_eq!(pack.read(pack.get("scene.gltf.buffer.bin").unwrap()).unwrap(), point([3.0, -1.0, 2.0]));
         std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
     fn nome_archivio() {
         assert_eq!(pack_file_name("Sponza.exe"), "Sponza.oxpak");
-        assert_eq!(pack_file_name("gioco"), "gioco.oxpak");
+        assert_eq!(pack_file_name("game"), "game.oxpak");
     }
 
     #[test]
     fn packager_compila_ox_in_oxbc_senza_sorgenti() {
         let root = std::env::temp_dir().join(format!("oxide_oxpak_tarsia_{}", std::process::id()));
         std::fs::remove_dir_all(&root).ok();
-        let project = Project::create(&root, "ProvaTarsia").unwrap();
+        let project = Project::create(&root, "TarsiaTest").unwrap();
         let content = project.content_dir();
         std::fs::create_dir_all(content.join("ai")).unwrap();
         std::fs::write(
@@ -234,11 +234,11 @@ component Guard {
         )
         .unwrap();
 
-        let game = root.join("Source/gioco");
+        let game = root.join("Source/game");
         std::fs::create_dir_all(&game).unwrap();
         let dist = root.join("dist");
         std::fs::create_dir_all(&dist).unwrap();
-        let product = ProductInfo::resolve(&Default::default(), &game, "gioco", "0.1.0");
+        let product = ProductInfo::resolve(&Default::default(), &game, "game", "0.1.0");
         let ctx = AssetContext { game_dir: &game, dist_dir: &dist, product: &product };
         let packager = OxpakPackager {
             import: ImportOptions { quality: crate::import::Quality::UltraFast, force: false },
@@ -249,8 +249,8 @@ component Guard {
         let pack_path = dist.join(pack_file_name(&product.executable));
         let pack = PackReader::open(&pack_path).unwrap();
         let paths: Vec<_> = pack.index().entries.keys().cloned().collect();
-        assert!(!paths.iter().any(|p| p.ends_with(".ox")), "sorgenti .ox non devono finire in dist: {paths:?}");
-        let oxbc = pack.read(pack.get("tarsia.oxbc").expect("tarsia.oxbc presente in oxpak")).unwrap();
+        assert!(!paths.iter().any(|p| p.ends_with(".ox")), ".ox sources must not end up in dist: {paths:?}");
+        let oxbc = pack.read(pack.get("tarsia.oxbc").expect("tarsia.oxbc in the oxpak")).unwrap();
         let module = oxide_tarsia::bytecode::BytecodeModule::from_oxbc_bytes(&oxbc).unwrap();
         assert_eq!(module.units.len(), 1);
         assert_eq!(module.units[0].name, "Guard");

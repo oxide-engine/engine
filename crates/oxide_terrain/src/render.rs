@@ -620,8 +620,8 @@ fn update_materials(
                 let text = match source.as_str() {
                     "" => SHADER.to_owned(),
                     source => {
-                        let (before, rest) = SHADER.split_once("//<graph").expect("segno nello shader");
-                        let (_, after) = rest.split_once("//graph>").expect("segno nello shader");
+                        let (before, rest) = SHADER.split_once("//<graph").expect("marker in the shader");
+                        let (_, after) = rest.split_once("//graph>").expect("marker in the shader");
                         format!("{before}{source}{after}")
                     }
                 };

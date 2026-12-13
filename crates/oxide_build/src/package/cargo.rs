@@ -125,7 +125,7 @@ impl GamePackage {
     pub fn has_dist_profile(&self) -> anyhow::Result<bool> {
         let path = self.workspace_root.join("Cargo.toml");
         let text = std::fs::read_to_string(&path)?;
-        let doc: toml::Table = toml::from_str(&text).with_context(|| format!("{} non valido", path.display()))?;
+        let doc: toml::Table = toml::from_str(&text).with_context(|| format!("{} is not valid", path.display()))?;
         Ok(doc.get("profile").and_then(|p| p.get(PROFILE)).is_some())
     }
 }

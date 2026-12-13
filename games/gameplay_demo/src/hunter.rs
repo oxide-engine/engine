@@ -73,7 +73,7 @@ pub fn plugin(app: &mut App) {
 fn load_hunter_script(mut runtime: ResMut<TarsiaRuntime>) {
     if !runtime.units.contains_key("Hunter") {
         if let Err(errs) = runtime.reload_source(HUNTER_SCRIPT_PATH, HUNTER_OX) {
-            error!("Errore compilazione {HUNTER_SCRIPT_PATH}: {}", errs.join("; "));
+            error!("compilation error in {HUNTER_SCRIPT_PATH}: {}", errs.join("; "));
         }
     }
 }
@@ -281,7 +281,7 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
-        panic!("navmesh non generata");
+        panic!("navmesh not built");
     }
 
     fn hunter_position(app: &mut App) -> Vec3 {
@@ -295,11 +295,11 @@ mod tests {
     #[test]
     fn hunter_walks_around_a_wall_to_its_waypoint() {
         let mut app = app();
-        // Muro fra il cacciatore e il suo punto di pattuglia.
+        // Wall between the hunter and its patrol point.
         spawn_box(&mut app, Vec3::new(6.0, 0.0, 1.0), Vec3::new(0.5, 8.0, 2.0));
         let home = Vec3::new(9.0, 0.0, 0.45);
         let waypoint = Vec3::new(3.0, 0.0, 0.0);
-        // Vista zero: qui conta solo la pattuglia.
+        // Zero sight: only the patrol matters here.
         app.world_mut().spawn(hunter_bundle(Hunter {
             home,
             waypoints: vec![waypoint],
@@ -321,14 +321,14 @@ mod tests {
             // Distance from the wall (y in [-4, 4], x in [5.75, 6.25]): almost the radius at least.
             let outside =
                 Vec2::new((at.y.abs() - 4.0).max(0.0), ((at.x - 6.0).abs() - 0.25).max(0.0)).length();
-            assert!(outside > 0.3, "dentro il muro: {at}");
+            assert!(outside > 0.3, "inside the wall: {at}");
             if (at - waypoint).truncate().length() < 0.6 {
                 reached = true;
                 break;
             }
         }
-        assert!(reached, "non è arrivato: {}", hunter_position(&mut app));
-        assert!(longest >= 3, "il percorso deve aggirare il muro ({longest} punti)");
+        assert!(reached, "did not arrive: {}", hunter_position(&mut app));
+        assert!(longest >= 3, "the path must go around the wall ({longest} points)");
     }
 
     #[test]
@@ -348,7 +348,7 @@ mod tests {
         {
             let rt = app.world().resource::<TarsiaRuntime>();
             let inst = &rt.instances[&hunter_e];
-            assert_eq!(inst.fields["alert"], Value::Bool(true), "a 5 m senza ostacoli lo vede");
+            assert_eq!(inst.fields["alert"], Value::Bool(true), "sees it at 5 m with nothing in between");
             assert_eq!(inst.fields["player_visible"], Value::Bool(true));
         }
         let lives = app.world().resource::<MatchState>().lives_left;
@@ -356,9 +356,9 @@ mod tests {
         while app.world().resource::<MatchState>().lives_left == lives {
             run(&mut app, 1, Vec2::ZERO);
             frames += 1;
-            assert!(frames < 200, "non lo prende");
+            assert!(frames < 200, "does not catch it");
         }
-        // Dopo la cattura torna alla tana (e la teletrasportazione tiene).
+        // After the catch it goes back to its den (and the teleport sticks).
         run(&mut app, 5, Vec2::ZERO);
         assert!(hunter_position(&mut app).distance(home) < 1.0, "{}", hunter_position(&mut app));
     }
