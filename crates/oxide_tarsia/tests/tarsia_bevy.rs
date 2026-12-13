@@ -583,3 +583,59 @@ system Director {
 
 
 
+
+/// A reload gives running instances the new default of a field they never
+/// changed, keeps the fields the game changed and drops removed ones.
+#[test]
+fn reload_updates_untouched_defaults_and_keeps_changed_fields() {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, TarsiaPlugin));
+    app.insert_resource(Time::<Fixed>::from_duration(Duration::from_secs_f32(0.25)));
+    let v1 = r#"
+component Beacon {
+    every: Duration = 1s
+    pings: int = 0
+    old: int = 5
+
+    initial state On {
+        loop {
+            pings += 1
+            wait tick
+        }
+    }
+}
+
+component Other {
+    unrelated: int = 9
+
+    initial state Idle {
+        wait forever
+    }
+}
+"#;
+    app.world_mut().resource_mut::<TarsiaRuntime>().reload_source("beacon.ox", v1).expect("v1 compiles");
+    // No component named: the first one of the script runs.
+    let entity = app.world_mut().spawn(TarsiaScript { script: "/beacon.ox".into(), ..default() }).id();
+    app.world_mut().run_schedule(FixedUpdate);
+    app.world_mut().run_schedule(FixedUpdate);
+
+    let v2 = v1.replace("every: Duration = 1s", "every: Duration = 2s").replace("    old: int = 5\n", "");
+    app.world_mut().resource_mut::<TarsiaRuntime>().reload_source("beacon.ox", &v2).expect("v2 compiles");
+
+    let runtime = app.world().resource::<TarsiaRuntime>();
+    let fields = &runtime.instances[&entity].fields;
+    assert_eq!(fields["every"], Value::Duration(2.0));
+    assert_eq!(fields["pings"], Value::Int(2));
+    assert!(!fields.contains_key("old"));
+    assert!(!fields.contains_key("unrelated"));
+    assert_eq!(runtime.components_of("beacon.ox"), ["Beacon", "Other"]);
+}
+
+#[test]
+fn log_prints_values_as_text() {
+    assert_eq!(Value::String("hello!".into()).to_string(), "hello!");
+    assert_eq!(Value::Float(2.5).to_string(), "2.5");
+    assert_eq!(Value::Duration(2.0).to_string(), "2s");
+    assert_eq!(Value::Vec3([1.0, 0.5, 0.0]).to_string(), "(1, 0.5, 0)");
+    assert_eq!(Value::List(vec![Value::Int(1), Value::Bool(true)]).to_string(), "[1, true]");
+}

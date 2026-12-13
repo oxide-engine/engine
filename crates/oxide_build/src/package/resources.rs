@@ -109,7 +109,9 @@ pub fn compile(info: &ProductInfo, work_dir: &Path) -> anyhow::Result<PathBuf> {
     std::fs::write(&rc_path, rc_source(info, icon, "app.manifest"))?;
     let res_path = work_dir.join("app.res");
     let rc = find_rc()?;
-    let output = Command::new(&rc)
+    let mut command = Command::new(&rc);
+    oxide_devloop::cargo::no_console_window(&mut command);
+    let output = command
         .current_dir(work_dir)
         .args(["/nologo", "/fo", "app.res", "app.rc"])
         .output()

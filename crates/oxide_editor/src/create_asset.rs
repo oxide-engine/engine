@@ -23,14 +23,31 @@ pub const GREEN: u32 = 0x2f8f4e;
 struct OpenCreate(WindowHandle<Root>, Entity<CreateView>);
 impl Global for OpenCreate {}
 
-/// Apre la finestra, sul tipo indicato se c'è.
+/// What to do with the path of the asset just created.
+pub type Then = std::rc::Rc<dyn Fn(String, &mut Window, &mut App)>;
+
+/// Opens the window on the type given, if any.
 pub fn open(what: Option<NewAsset>, cx: &mut App) {
+    open_for(what, None, cx);
+}
+
+/// Opens the window for a field that wants a new asset: only the types in
+/// `only` can be chosen, the folder is the one where assets of that type
+/// already are, and `then` gets the new asset's path.
+pub fn open_to_pick(only: Vec<NewAsset>, then: Then, cx: &mut App) {
+    let Some(first) = only.first().copied() else { return };
+    open_for(Some(first), Some((only, then)), cx);
+}
+
+fn open_for(what: Option<NewAsset>, pick: Option<(Vec<NewAsset>, Then)>, cx: &mut App) {
     let (folder, parent) = {
         let state = ProjectState::global(cx).read(cx);
-        if state.current.is_none() {
-            return;
-        }
-        (state.folder.clone(), state.selected.clone())
+        let Some(project) = &state.current else { return };
+        let folder = match (&pick, what) {
+            (Some(_), Some(what)) => usual_folder(what, project).unwrap_or_else(|| state.folder.clone()),
+            _ => state.folder.clone(),
+        };
+        (folder, state.selected.clone())
     };
     if let Some((handle, view)) = cx.try_global::<OpenCreate>().map(|open| (open.0, open.1.clone()))
         && handle
@@ -38,6 +55,7 @@ pub fn open(what: Option<NewAsset>, cx: &mut App) {
                 window.activate_window();
                 view.update(cx, |view, cx| {
                     view.folder = folder.clone();
+                    view.pick = pick.clone();
                     view.choose(what.unwrap_or(view.what), window, cx);
                 });
             })
@@ -52,7 +70,11 @@ pub fn open(what: Option<NewAsset>, cx: &mut App) {
     };
     let mut view = None;
     let opened = cx.open_window(options, |window, cx| {
-        let content = cx.new(|cx| CreateView::new(what, folder, parent, window, cx));
+        let content = cx.new(|cx| {
+            let mut view = CreateView::new(what, folder, parent, window, cx);
+            view.pick = pick;
+            view
+        });
         view = Some(content.clone());
         cx.new(|cx| Root::new(content, window, cx))
     });
@@ -73,6 +95,8 @@ struct CreateView {
     /// una macchina a stati).
     parent: Option<String>,
     error: Option<SharedString>,
+    /// Opened by a field: the types it takes and what it does with the new asset.
+    pick: Option<(Vec<NewAsset>, Then)>,
     scroll: ScrollHandle,
     _subscriptions: [Subscription; 2],
 }
@@ -117,6 +141,7 @@ impl CreateView {
             folder,
             parent,
             error: None,
+            pick: None,
             scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
         };
@@ -132,7 +157,8 @@ impl CreateView {
             let all = format!("{} {}", tr(name), tr(hint)).to_lowercase();
             text.split_whitespace().all(|word| all.contains(word))
         };
-        NewAsset::ALL.into_iter().filter(matches).collect()
+        let allowed = |what: &NewAsset| self.pick.as_ref().is_none_or(|(only, _)| only.contains(what));
+        NewAsset::ALL.into_iter().filter(allowed).filter(matches).collect()
     }
 
     fn choose(&mut self, what: NewAsset, window: &mut Window, cx: &mut Context<Self>) {
@@ -155,7 +181,12 @@ impl CreateView {
         let name = self.name.read(cx).value().trim().to_owned();
         let parent = self.parent.clone().filter(|_| needs_parent(self.what).is_some());
         match asset_actions::create(self.what, &self.folder, &name, parent.as_deref(), cx) {
-            Ok(_) => window.remove_window(),
+            Ok(path) => {
+                if let Some((_, then)) = self.pick.take() {
+                    then(path, window, cx);
+                }
+                window.remove_window();
+            }
             Err(err) => {
                 self.error = Some(format!("{err:#}").into());
                 cx.notify();
@@ -208,6 +239,15 @@ impl CreateView {
                 }
             }))
     }
+}
+
+/// The folder that holds most assets of this type, if the project has any.
+fn usual_folder(what: NewAsset, project: &crate::project::OpenProject) -> Option<String> {
+    let mut counts: std::collections::HashMap<String, usize> = Default::default();
+    for record in project.db.assets.values().filter(|record| record.kind == what.kind()) {
+        *counts.entry(crate::project::parent_folder(&record.path).unwrap_or_default().to_owned()).or_default() += 1;
+    }
+    counts.into_iter().max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0))).map(|(folder, _)| folder)
 }
 
 /// Come si chiama l'asset da cui parte un nuovo asset di questo tipo.
