@@ -241,6 +241,17 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
     if let Some(result) = crate::control_references::dispatch(method, &params, cx) {
         return result.map(Step::Done);
     }
+    // The Help commands (About, updates, shortcuts) need no project: the
+    // Project Browser shows them too.
+    if method == methods::COMMAND_RUN
+        && Workspace::try_global(cx).is_none()
+        && let Some(id) = params.get("command").and_then(Value::as_str).filter(|id| id.starts_with("help."))
+    {
+        if !crate::actions::run(id, cx) {
+            bail!("unknown command {id:?}; see command.list");
+        }
+        return Ok(Step::Done(json!({ "ran": id })));
+    }
     let session = Session::global(cx);
     let workspace = Workspace::try_global(cx)
         .context("no project is open (the Project Browser is showing): use project.open or project.new")?;
