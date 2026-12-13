@@ -71,7 +71,9 @@ impl GamePackage {
     /// `manifest` è il `Cargo.toml` del gioco.
     pub fn locate(manifest: &Path) -> anyhow::Result<Self> {
         let manifest = &std::path::absolute(manifest)?;
-        let output = Command::new(cargo())
+        let mut command = Command::new(cargo());
+        oxide_devloop::cargo::no_console_window(&mut command);
+        let output = command
             .current_dir(manifest.parent().context("the manifest has no folder")?)
             .args(["metadata", "--format-version", "1", "--no-deps", "--manifest-path"])
             .arg(manifest)
@@ -189,6 +191,7 @@ pub struct BuildRequest<'a> {
 /// Esegue la build. I messaggi di rustc vengono raccolti e restituiti.
 pub fn build(request: &BuildRequest<'_>) -> anyhow::Result<BuildOutput> {
     let mut cmd = Command::new(cargo());
+    oxide_devloop::cargo::no_console_window(&mut cmd);
     // Il toolchain e `.cargo/config.toml` dipendono dalla cartella di lavoro.
     cmd.current_dir(&request.package.dir);
     cmd.args(["rustc", "--manifest-path"])
@@ -368,7 +371,7 @@ fn parse_diagnostic(msg: &serde_json::Value) -> Option<Diagnostic> {
 }
 
 fn cargo() -> PathBuf {
-    std::env::var_os("CARGO").map(PathBuf::from).unwrap_or_else(|| "cargo".into())
+    std::env::var_os("CARGO").map(PathBuf::from).unwrap_or_else(oxide_devloop::cargo::cargo_program)
 }
 
 #[cfg(test)]

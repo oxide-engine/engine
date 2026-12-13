@@ -78,7 +78,9 @@ pub struct LicenseReport {
 
 /// Scrive il file delle licenze e restituisce il riepilogo.
 pub fn write_third_party(game: &GamePackage, product: &str, out: &Path) -> anyhow::Result<LicenseReport> {
-    let output = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+    let mut command = Command::new(std::env::var_os("CARGO").map(std::path::PathBuf::from).unwrap_or_else(oxide_devloop::cargo::cargo_program));
+    oxide_devloop::cargo::no_console_window(&mut command);
+    let output = command
         .current_dir(&game.dir)
         .args(["metadata", "--format-version", "1", "--filter-platform", TARGET, "--manifest-path"])
         .arg(&game.manifest_path)
