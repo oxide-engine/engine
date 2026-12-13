@@ -272,6 +272,10 @@ pub struct TarsiaRuntime {
     pub schema: WorldSchema,
     pub units: HashMap<String, CompiledUnit>,
     pub unit_scripts: HashMap<String, String>,
+    /// The components each script declares, in the order of the file.
+    pub script_components: HashMap<String, Vec<String>>,
+    /// The unit each running instance was made from.
+    pub instance_units: HashMap<Entity, String>,
     pub registry: TarsiaRegistry,
     pub dynamic_components: HashMap<String, ComponentId>,
     pub instances: HashMap<Entity, TaskInstance>,
@@ -299,6 +303,8 @@ impl Default for TarsiaRuntime {
             schema: WorldSchema::with_oxide_builtins(),
             units: HashMap::new(),
             unit_scripts: HashMap::new(),
+            script_components: HashMap::new(),
+            instance_units: HashMap::new(),
             registry: TarsiaRegistry::default(),
             dynamic_components: HashMap::new(),
             instances: HashMap::new(),
@@ -382,14 +388,16 @@ impl TarsiaRuntime {
     pub fn load_oxbc_bytes(&mut self, bytes: &[u8]) -> Result<usize, String> {
         let module = BytecodeModule::from_oxbc_bytes(bytes)?;
         let count = module.units.len();
+        let old_defaults = self.field_defaults();
         self.units.clear();
         self.unit_scripts.clear();
+        self.script_components.clear();
         for unit in module.units {
             self.units.insert(unit.name.clone(), unit);
         }
         self.patches = module.patches.into_iter().map(|patch| (patch.name.clone(), patch)).collect();
         self.registry.update_from_units(&self.units);
-        self.sync_runtime_instances();
+        self.sync_runtime_instances(&old_defaults);
         self.generation += 1;
         Ok(count)
     }
@@ -408,12 +416,14 @@ impl TarsiaRuntime {
 
         let BytecodeModule { units, patches, .. } = build.bytecode;
         let count = units.len();
+        let old_defaults = self.field_defaults();
         self.units.clear();
         for unit in units {
             self.units.insert(unit.name.clone(), unit);
         }
         self.registry.update_from_project(&self.project, &self.schema);
         self.unit_scripts.clear();
+        self.script_components.clear();
         for f in self.project.files() {
             let lx = crate::lexer::lex(f.id, &f.source);
             let pr = crate::parser::parse(f.id, &lx);
@@ -421,6 +431,7 @@ impl TarsiaRuntime {
                 match item {
                     crate::ast::Item::Component(c) => {
                         self.unit_scripts.insert(c.name.name.clone(), f.path.clone());
+                        self.script_components.entry(script_key(&f.path)).or_default().push(c.name.name.clone());
                     }
                     crate::ast::Item::System(s) => {
                         self.unit_scripts.insert(s.name.name.clone(), f.path.clone());
@@ -440,22 +451,30 @@ impl TarsiaRuntime {
             })
             .collect();
 
-        self.sync_runtime_instances();
+        self.sync_runtime_instances(&old_defaults);
         self.generation += 1;
         Ok(count)
     }
 
-    fn sync_runtime_instances(&mut self) {
-        // Migrazione a caldo dei campi sulle istanze già attive
-        for inst in self.instances.values_mut() {
+    /// The default of every field of every unit, by unit name.
+    fn field_defaults(&self) -> HashMap<String, HashMap<String, Value>> {
+        self.units
+            .iter()
+            .map(|(name, unit)| (name.clone(), unit.fields.iter().map(|field| (field.name.clone(), field.default.clone())).collect()))
+            .collect()
+    }
+
+    /// After new code is loaded, running instances keep the values the game
+    /// gave their fields. A field still at the old default takes the new
+    /// default, a new field starts at its default and a removed one goes.
+    fn sync_runtime_instances(&mut self, old_defaults: &HashMap<String, HashMap<String, Value>>) {
+        let units = &self.units;
+        for (entity, inst) in self.instances.iter_mut() {
             inst.wait_remaining = 0.0;
-            for unit in self.units.values() {
-                for f in &unit.fields {
-                    inst.fields
-                        .entry(f.name.clone())
-                        .or_insert_with(|| f.default.clone());
-                }
-            }
+            let Some(unit) = self.instance_units.get(entity).and_then(|name| units.get(name)) else {
+                continue;
+            };
+            migrate_fields(&mut inst.fields, unit, old_defaults.get(&unit.name));
         }
         // Inizializzazione / migrazione dei `system` singleton
         self.system_instances.retain(|name, _| {
@@ -467,11 +486,7 @@ impl TarsiaRuntime {
             }
             if let Some(inst) = self.system_instances.get_mut(name) {
                 inst.wait_remaining = 0.0;
-                for f in &unit.fields {
-                    inst.fields
-                        .entry(f.name.clone())
-                        .or_insert_with(|| f.default.clone());
-                }
+                migrate_fields(&mut inst.fields, unit, old_defaults.get(name));
             } else {
                 self.system_instances
                     .insert(name.clone(), TaskInstance::from_unit(unit));
@@ -479,24 +494,30 @@ impl TarsiaRuntime {
         }
     }
 
+    /// The unit an entity runs: the named component, or with no name the
+    /// first component of the script (the one named like the file in
+    /// packaged games, which keep no sources).
     pub fn resolve_unit(&self, script: &str, component: &str) -> Option<&CompiledUnit> {
         if !component.is_empty() {
-            self.units.get(component)
-        } else {
-            let stem = Path::new(script)
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or(script);
-            self.units
-                .get(stem)
-                .or_else(|| self.units.values().next())
+            return self.units.get(component);
         }
+        if let Some(first) = self.script_components.get(&script_key(script)).and_then(|names| names.first()) {
+            return self.units.get(first);
+        }
+        let stem = Path::new(script).file_stem().and_then(|s| s.to_str()).unwrap_or(script);
+        self.units.get(stem)
+    }
+
+    /// The components a script declares, in order; empty if it is not loaded.
+    pub fn components_of(&self, script: &str) -> &[String] {
+        self.script_components.get(&script_key(script)).map(Vec::as_slice).unwrap_or_default()
     }
 
     /// Ripristina un'istanza scripted al suo stato iniziale preservando o re-inizializzando i campi.
     pub fn reset_entity_instance(&mut self, entity: Entity, script: &str, component: &str) {
         if let Some(unit) = self.resolve_unit(script, component).cloned() {
             self.instances.insert(entity, TaskInstance::from_unit(&unit));
+            self.instance_units.insert(entity, unit.name.clone());
         }
     }
 
@@ -663,6 +684,37 @@ impl CvarAccess for TarsiaFieldCvarAccess {
             }
         }
         Ok(())
+    }
+}
+
+/// A script path as the runtime keys it: forward slashes, no leading slash.
+fn script_key(path: &str) -> String {
+    path.replace('\\', "/").trim_start_matches('/').to_owned()
+}
+
+/// The fields of an instance after a reload of its unit (see
+/// [`TarsiaRuntime::sync_runtime_instances`]).
+fn migrate_fields(fields: &mut HashMap<String, Value>, unit: &CompiledUnit, old_defaults: Option<&HashMap<String, Value>>) {
+    fields.retain(|name, _| unit.fields.iter().any(|field| field.name == *name));
+    for field in &unit.fields {
+        match fields.get_mut(&field.name) {
+            Some(value) if old_defaults.and_then(|old| old.get(&field.name)) == Some(&*value) => *value = field.default.clone(),
+            Some(_) => {}
+            None => {
+                fields.insert(field.name.clone(), field.default.clone());
+            }
+        }
+    }
+}
+
+/// The warning for an entity whose script has no component of that name.
+fn missing_component_message(who: &str, script: &str, component: &str, declared: &[String]) -> String {
+    let script = if script.is_empty() { "(no script)" } else { script };
+    let wanted = if component.is_empty() { "component".to_owned() } else { format!("component named `{component}`") };
+    if declared.is_empty() {
+        format!("{who}: the script {script} has no {wanted}, so it does not run. Check the Tarsia Script component in Details.")
+    } else {
+        format!("{who}: the script {script} has no {wanted}, so it does not run. It declares: {}.", declared.join(", "))
     }
 }
 
@@ -950,7 +1002,8 @@ impl<'a> HostBridge for BevyHostBridge<'a> {
             "fixed_dt" => Value::Float(self.dt),
             "log" => {
                 if let Some(first) = args.first() {
-                    info!(entity = ?self.entity, "[Tarsia] {:?}", first);
+                    let who = self.snapshot.get(&self.entity.to_bits()).and_then(|snap| snap.name.clone()).unwrap_or_else(|| format!("{}", self.entity));
+                    info!(target: "tarsia", "{who}: {first}");
                 }
                 Value::Void
             }
@@ -1168,6 +1221,7 @@ fn step_tarsia_scripts(
         Option<&TarsiaScript>,
         Option<&TarsiaCollider>,
     )>,
+    mut warned: Local<(u64, HashSet<(Entity, String, String)>)>,
 ) {
     let dt = if time.delta_secs() > 0.0 {
         time.delta_secs()
@@ -1225,6 +1279,7 @@ fn step_tarsia_scripts(
     script_entities.sort_by_key(|(e, _, _, _)| e.to_bits());
 
     runtime.instances.retain(|e, _| alive_set.contains(e));
+    runtime.instance_units.retain(|e, _| alive_set.contains(e));
 
     // Fase 1: esecuzione dei task/stati con isolamento (scritture solo su self, letture su snapshot)
     let mut all_sends: Vec<PendingSend> = Vec::new();
@@ -1233,8 +1288,15 @@ fn step_tarsia_scripts(
     let mut all_despawns: Vec<u64> = Vec::new();
     let mut tf_patches: HashMap<Entity, ([f32; 3], [f32; 4], [f32; 3])> = HashMap::new();
 
+    if warned.0 != runtime.generation {
+        *warned = (runtime.generation, HashSet::new());
+    }
     for (entity, script_path, comp_name, overrides) in &script_entities {
         let Some(unit) = runtime.resolve_unit(script_path, comp_name).cloned() else {
+            if !runtime.units.is_empty() && warned.1.insert((*entity, script_path.clone(), comp_name.clone())) {
+                let who = snapshot.get(&entity.to_bits()).and_then(|snap| snap.name.clone()).unwrap_or_else(|| format!("{entity}"));
+                warn!(target: "tarsia", "{}", missing_component_message(&who, script_path, comp_name, runtime.components_of(script_path)));
+            }
             continue;
         };
         if !runtime.instances.contains_key(entity) {
@@ -1247,6 +1309,7 @@ fn step_tarsia_scripts(
                 }
             }
             runtime.instances.insert(*entity, inst);
+            runtime.instance_units.insert(*entity, unit.name.clone());
         }
 
         let snap = snapshot.get(&entity.to_bits()).cloned().unwrap_or(EntitySnapshot {
@@ -1760,5 +1823,26 @@ pub fn parse_override_value(text: &str, template: &Value) -> Option<Value> {
             None
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod missing_component_tests {
+    use super::*;
+
+    #[test]
+    fn the_warning_names_what_the_script_declares() {
+        let declared = vec!["NewBehavior".to_owned()];
+        assert_eq!(
+            missing_component_message("Player", "Player.ox", "NewBehaviour", &declared),
+            "Player: the script Player.ox has no component named `NewBehaviour`, so it does not run. It declares: NewBehavior."
+        );
+        assert!(missing_component_message("Player", "", "", &[]).contains("(no script)"));
+    }
+
+    #[test]
+    fn step_system_has_no_access_conflicts() {
+        let mut world = World::new();
+        IntoSystem::into_system(step_tarsia_scripts).initialize(&mut world);
     }
 }
