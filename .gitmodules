@@ -6,3 +6,7 @@
 	path = web-site
 	url = ../oxideengine-site.git
 	update = none
+[submodule "web-media"]
+	path = web-media
+	url = ../oxideengine-media.git
+	update = none
