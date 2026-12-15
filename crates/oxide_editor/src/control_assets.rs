@@ -212,7 +212,14 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
                 }
                 kinds = Some(parsed);
             }
+            // `in_level`: only the `.ox` files that run in the open level.
+            let in_level = params.get("in_level").and_then(Value::as_bool);
+            let paths = crate::level_scripts::in_level_paths(cx);
             state.update(cx, |state, cx| {
+                state.in_level_paths = paths;
+                if let Some(in_level) = in_level {
+                    state.in_level_only = in_level;
+                }
                 if let Some(folder) = params.get("folder").and_then(Value::as_str) {
                     state.folder = folder.trim_matches('/').to_owned();
                 }
@@ -236,6 +243,7 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
                 "kind": s.kind_filter.first().copied().map(project::kind_key),
                 "kinds": s.kind_filter.iter().copied().map(project::kind_key).collect::<Vec<_>>(),
                 "selected": s.selected,
+                "in_level": s.in_level_only,
                 "visible": s.visible_assets().len(),
             })))
         })(),

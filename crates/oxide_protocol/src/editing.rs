@@ -250,10 +250,13 @@ pub enum EntityKind {
     LaserZone,
     /// A Gaussian splat (`GaussianSplat`), from a `.ply` or `.spz`.
     GaussianSplat,
+    /// The settings of the level (`LevelMusic`, and the level patches of
+    /// the Live module): shown as Level Settings, not in the Outliner.
+    LevelSettings,
 }
 
 impl EntityKind {
-    pub const ALL: [EntityKind; 25] = [
+    pub const ALL: [EntityKind; 26] = [
         Self::Empty,
         Self::Cube,
         Self::Sphere,
@@ -279,6 +282,7 @@ impl EntityKind {
         Self::Laser,
         Self::LaserZone,
         Self::GaussianSplat,
+        Self::LevelSettings,
     ];
 
     /// Il nome inglese, usato anche come nome della nuova entità.
@@ -309,6 +313,7 @@ impl EntityKind {
             Self::Laser => "Laser",
             Self::LaserZone => "Laser Zone",
             Self::GaussianSplat => "Gaussian Splat",
+            Self::LevelSettings => "Level Settings",
         }
     }
 
@@ -340,6 +345,7 @@ impl EntityKind {
             Self::Laser => "laser",
             Self::LaserZone => "laser_zone",
             Self::GaussianSplat => "gaussian_splat",
+            Self::LevelSettings => "level_settings",
         }
     }
 

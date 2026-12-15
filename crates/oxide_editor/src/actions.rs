@@ -51,6 +51,7 @@ actions!(
         ShowLive,
         ShowFindInProject,
         ShowTrackTimeline,
+        ShowLevelSettings,
         ShowReferences,
         ToggleOutputLog,
         AddEmpty,
@@ -195,6 +196,7 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("window.outputs", "Outputs", "Window", Some("shift-6"), ShowOutputs),
     command!("window.find_in_project", "Find in Project", "Window", Some("ctrl-shift-f"), ShowFindInProject),
     command!("window.track_timeline", "Track Timeline", "Window", None, ShowTrackTimeline),
+    command!("window.level_settings", "Level Settings", "Window", None, ShowLevelSettings),
     command!("window.output_log", "Output Log", "Window", Some("ctrl-space"), ToggleOutputLog),
     command!("window.reset_layout", "Reset Layout", "Window", None, ResetLayout),
     // Editor dei materiali a grafo: valgono con il grafo a fuoco. Lì Undo,
@@ -362,6 +364,7 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &ShowOutputs, cx| Workspace::global(cx).update(cx, |this, cx| this.show_panel(crate::panels::PanelKind::Outputs, cx)));
     cx.on_action(|_: &ShowFindInProject, cx| crate::panels::find_in_project::show(None, cx));
     cx.on_action(|_: &ShowTrackTimeline, cx| Workspace::global(cx).update(cx, |this, cx| this.show_panel(crate::panels::PanelKind::TrackTimeline, cx)));
+    cx.on_action(|_: &ShowLevelSettings, cx| crate::panels::level_settings::show(cx));
     cx.on_action(|_: &ShowLive, cx| Workspace::global(cx).update(cx, |this, cx| this.show_panel(crate::panels::PanelKind::Live, cx)));
     cx.on_action(|_: &ShowReferenceViewer, cx| {
         Workspace::global(cx).update(cx, |this, cx| this.show_panel(crate::panels::PanelKind::ReferenceViewer, cx))
@@ -502,6 +505,8 @@ fn register_add(kind: EntityKind, cx: &mut App) {
         EntityKind::Screen => cx.on_action(move |_: &AddScreen, cx| create(cx)),
         EntityKind::Laser => cx.on_action(move |_: &AddLaser, cx| create(cx)),
         EntityKind::LaserZone => cx.on_action(move |_: &AddLaserZone, cx| create(cx)),
+        // Created from the Level Settings panel, not from the Add menu.
+        EntityKind::LevelSettings => return,
     };
 }
 

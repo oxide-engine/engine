@@ -40,6 +40,7 @@ mod folders;
 mod help;
 mod i18n;
 mod icons;
+mod level_scripts;
 mod live_motion;
 mod log;
 mod effect;

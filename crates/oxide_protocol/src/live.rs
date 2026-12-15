@@ -424,6 +424,9 @@ pub struct PatchSet {
 /// Type path of the component that holds the level's choice of patches
 /// (`oxide_live::LevelPatches`, on the "Live Settings" entity).
 pub const LEVEL_PATCHES_COMPONENT: &str = "oxide_live::patches::LevelPatches";
+/// The music of a level (`oxide_audio::music::LevelMusic`), on its Level
+/// Settings entity.
+pub const LEVEL_MUSIC_COMPONENT: &str = "oxide_audio::music::LevelMusic";
 
 /// The level's choice of patches.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
