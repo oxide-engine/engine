@@ -291,6 +291,11 @@ pub struct ProjectState {
     /// Filtri per tipo del Content Browser: nessuno è "All"; con Ctrl se ne
     /// sceglie più di uno.
     pub kind_filter: Vec<AssetKind>,
+    /// "In This Level": only the `.ox` files that run in the open level.
+    pub in_level_only: bool,
+    /// Those files, refreshed by whoever shows them
+    /// ([`crate::level_scripts::in_level_paths`]).
+    pub in_level_paths: std::collections::HashSet<String>,
     /// Cresce a ogni progetto aperto: i risultati di uno precedente si scartano.
     generation: u64,
     /// Le miniature che disegna il gioco si stanno chiedendo.
@@ -333,6 +338,8 @@ impl ProjectState {
                 open_when_imported: None,
                 revealed: None,
                 kind_filter: Vec::new(),
+                in_level_only: false,
+                in_level_paths: Default::default(),
                 generation: 0,
                 asking_thumbnails: false,
             }
@@ -390,6 +397,7 @@ impl ProjectState {
         self.folder = String::new();
         self.search = String::new();
         self.kind_filter.clear();
+        self.in_level_only = false;
         self.busy = None;
         self.queued = None;
         self.dirty = None;
@@ -628,12 +636,16 @@ impl ProjectState {
         let Some(open) = &self.current else { return Vec::new() };
         // Con una ricerca o un filtro per tipo si guarda in tutte le
         // sottocartelle: la vista diventa l'elenco piatto dei risultati.
-        open.assets_of(&self.folder, self.filtering(), &self.search, &self.kind_filter).into_iter().cloned().collect()
+        open.assets_of(&self.folder, self.filtering(), &self.search, &self.kind_filter)
+            .into_iter()
+            .filter(|record| !self.in_level_only || self.in_level_paths.contains(&record.path))
+            .cloned()
+            .collect()
     }
 
     /// `true` con un testo di ricerca o un filtro per tipo attivo.
     pub fn filtering(&self) -> bool {
-        !self.search.trim().is_empty() || !self.kind_filter.is_empty()
+        !self.search.trim().is_empty() || !self.kind_filter.is_empty() || self.in_level_only
     }
 
     /// Porta il Content Browser alla cartella dell'asset e lo seleziona.
@@ -650,6 +662,7 @@ impl ProjectState {
     pub fn clear_filters(&mut self) {
         self.search.clear();
         self.kind_filter.clear();
+        self.in_level_only = false;
     }
 
     /// La miniatura di un asset, se pronta; altrimenti la chiede ai thread di

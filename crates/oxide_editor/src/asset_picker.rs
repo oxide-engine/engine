@@ -278,7 +278,7 @@ fn creatable(kinds: &[AssetKind]) -> Vec<crate::asset_actions::NewAsset> {
     use crate::asset_actions::NewAsset;
     NewAsset::ALL
         .into_iter()
-        .filter(|what| kinds.contains(&what.kind()) && !matches!(what, NewAsset::MaterialInstance | NewAsset::Animation))
+        .filter(|what| kinds.contains(&what.kind()) && !matches!(what, NewAsset::MaterialInstance | NewAsset::Animation | NewAsset::Patch))
         .collect()
 }
 

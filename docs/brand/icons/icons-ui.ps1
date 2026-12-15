@@ -70,6 +70,18 @@ function Icon-level-patches {
     $m = Shapes @((Path 'M14 44 L25 28 L32 37 L38 30 L50 44 Z'), (Circ 45 21 4))
     Unite (@($f) + $m) | Out-Null
 }
+function Icon-level-settings {
+    # The settings of a level: a level (frame, mountains) with a gear over its corner.
+    $f = Frame 4 6 46 38 6 5
+    $m = Shapes @((Path 'M12 36 L21 23 L27 30 L32 25 L42 36 Z'))
+    $level = Unite (@($f) + $m)
+    $gap = Shapes @((Circ 46 46 19))
+    $cut = Minus @($level, $gap[0])
+    $teeth = Unite (Shapes @((Star 46 46 16 12 8), (Circ 46 46 13)))
+    $hole = Shapes @((Circ 46 46 5.5))
+    $gear = Minus @($teeth, $hole[0])
+    Unite @($cut, $gear) | Out-Null
+}
 function Icon-midi-learn {
     # MIDI learn: a knob and the light that waits for a message.
     $ring = Ring 32 34 26 26 8
@@ -249,4 +261,4 @@ function Icon-info {
 $script:UiIcons = 'viewport', 'outliner', 'details', 'content-browser', 'output-log', 'console-variables', 'import-settings', 'audio-mixer', 'document',
 'project-browser', 'folder', 'texture', 'hdr', 'shader', 'buffer', 'play', 'pause', 'stop', 'restart', 'move', 'rotate', 'scale',
 'snap-grid', 'snap-angle', 'snap-scale', 'lit', 'unlit', 'wireframe', 'visualize', 'camera-speed', 'view-quality', 'facet', 'patina', 'appearance', 'startup',
-'language', 'keyboard', 'info', 'live', 'patch-graph', 'level-patches', 'midi-learn'
+'language', 'keyboard', 'info', 'live', 'patch-graph', 'level-patches', 'level-settings', 'midi-learn'

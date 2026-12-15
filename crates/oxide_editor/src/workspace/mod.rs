@@ -368,7 +368,7 @@ impl Workspace {
                 // the terrain tools go beside Details, the Live panel (wide
                 // meters) goes under the viewport, next to the Content Browser.
                 let neighbour = match kind {
-                    PanelKind::Landscape => Some(PanelKind::Details),
+                    PanelKind::Landscape | PanelKind::LevelSettings => Some(PanelKind::Details),
                     PanelKind::Live | PanelKind::Outputs | PanelKind::FindInProject | PanelKind::TrackTimeline => Some(PanelKind::ContentBrowser),
                     _ => None,
                 };

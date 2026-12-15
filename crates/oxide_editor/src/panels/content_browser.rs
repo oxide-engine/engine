@@ -16,7 +16,7 @@ use crate::session::Session;
 use crate::thumbnails::Thumbnails;
 use crate::ui;
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, Context, DispatchPhase, Entity, FocusHandle, Focusable as _, MouseButton, MouseDownEvent, ObjectFit, Pixels,
+    AnyElement, App, Context, DispatchPhase, Entity, FocusHandle, Focusable as _, MouseButton, MouseDownEvent, ObjectFit, Pixels,
     Point, Render, ScrollEvent, ScrollHandle, SharedString, Subscription, Window, WindowId, anchored, canvas, deferred, div, img, prelude::*, px, rgb,
 };
 use gpui_component::Sizable as _;
@@ -449,10 +449,10 @@ impl ContentBrowserPanel {
 
     fn toolbar(&self, search: &Entity<InputState>, cx: &mut Context<Self>) -> impl IntoElement {
         let state = ProjectState::global(cx);
-        let (busy, kind_filter, count, pending, has_project) = {
+        let (busy, kind_filter, count, pending, has_project, in_level_only) = {
             let s = state.read(cx);
             let count = s.current.as_ref().map_or(0, |open| open.db.assets.len());
-            (s.busy.clone(), s.kind_filter.clone(), count, s.thumbnails.pending(), s.current.is_some())
+            (s.busy.clone(), s.kind_filter.clone(), count, s.thumbnails.pending(), s.current.is_some(), s.in_level_only)
         };
         // Un clic sceglie un tipo; Ctrl+clic ne aggiunge o ne toglie uno, come in Unreal.
         let filter_button = |id: &'static str, label: &'static str, kind: Option<AssetKind>| {
@@ -533,6 +533,16 @@ impl ContentBrowserPanel {
             .child(filter_button("filter-ui", "UI", Some(AssetKind::Ui)))
             .child(filter_button("filter-animation", "Animation", Some(AssetKind::AnimGraph)))
             .child(filter_button("filter-buffer", "Buffers", Some(AssetKind::Buffer)))
+            .child({
+                let state = state.clone();
+                ui::icon_button("filter-in-level", "level-settings", Some(tr("In This Level")), in_level_only, move |_, _, cx| {
+                    state.update(cx, |state, cx| {
+                        state.in_level_only = !state.in_level_only;
+                        cx.notify();
+                    })
+                })
+                .tooltip(ui::tooltip(tr("Only the scripts that run in the open level: systems, its patches and the scripts of its objects")))
+            })
             .child(div().flex_1())
             .child(div().text_xs().text_color(rgb(if busy.is_some() { ui::WARN } else { ui::TEXT_DIM })).child(status))
     }
@@ -628,6 +638,13 @@ impl ContentBrowserPanel {
             .detach();
         }
         let content_dir = ProjectState::global(cx).read(cx).current.as_ref().map(|open| open.content_dir());
+        // What each `.ox` file does in the open level (badges, "In This Level").
+        let level_uses = crate::level_scripts::level_uses(cx);
+        let in_level: std::collections::HashSet<String> =
+            level_uses.iter().filter(|(_, (use_, _))| *use_ != crate::level_scripts::Use::NotUsed).map(|(path, _)| path.clone()).collect();
+        if state.read(cx).in_level_paths != in_level {
+            state.update(cx, |state, _| state.in_level_paths = in_level);
+        }
         let (has_project, folder, searching, subfolders, records, selected) = {
             let s = state.read(cx);
             let Some(open) = &s.current else {
@@ -742,6 +759,28 @@ impl ContentBrowserPanel {
                     .child(crate::icons::icon("startup", 0xffffff, side * 0.6))
                     .tooltip(ui::tooltip(tr("Start level: the game opens here when it runs on its own or packaged")))
             });
+            // A script: does it run in this level?
+            let level_badge = level_uses.get(&record.path).map(|(use_, why)| {
+                use crate::level_scripts::Use;
+                let (text, color) = match use_ {
+                    Use::Always => (tr("every level"), 0x5fd08a),
+                    Use::InLevel => (tr("this level"), ui::ACCENT),
+                    Use::NotUsed => (tr("unused here"), 0x8a8a8a),
+                };
+                div()
+                    .id(("content-level-use", index))
+                    .when(!list, |badge| badge.absolute().top(px(4.)).left(px(4.)))
+                    .flex_none()
+                    .px_1()
+                    .rounded(px(3.))
+                    .bg(ui::with_alpha(0x111111, 0.85))
+                    .border_1()
+                    .border_color(rgb(color))
+                    .text_xs()
+                    .text_color(rgb(color))
+                    .child(text)
+                    .tooltip(ui::tooltip(why.clone()))
+            });
             let label = match renaming.as_ref().filter(|(renamed, _)| *renamed == path) {
                 Some((_, input)) => div().w_full().id("content-rename").on_click(|_, _, cx| cx.stop_propagation()).child(Input::new(input).xsmall()).into_any_element(),
                 None => div()
@@ -782,7 +821,7 @@ impl ContentBrowserPanel {
                             .border_color(rgb(kind_color(kind)))
                             .child(picture),
                     )
-                    .child(div().flex_1().min_w(px(80.)).flex().items_center().gap_1().children(start_badge).child(label))
+                    .child(div().flex_1().min_w(px(80.)).flex().items_center().gap_1().children(start_badge).child(label).children(level_badge))
                     .children(preview_button)
                     .child(div().w(px(LIST_KIND_WIDTH)).flex_none().child(kind_text))
                     .when(searching, |row| {
@@ -810,7 +849,8 @@ impl ContentBrowserPanel {
                             .border_color(rgb(kind_color(kind)))
                             .child(picture)
                             .children(preview_button)
-                            .children(start_badge),
+                            .children(start_badge)
+                            .children(level_badge),
                     )
                     .child(label)
                     .child(kind_text)
@@ -960,11 +1000,14 @@ fn toggle_kind(kinds: &mut Vec<AssetKind>, kind: Option<AssetKind>, add: bool) {
 /// Clear"), come i chip dei filtri di Unreal.
 fn filter_bar(shown: usize, cx: &mut Context<ContentBrowserPanel>) -> impl IntoElement {
     let state = ProjectState::global(cx);
-    let (kind, search, total) = {
+    let (kind, search, total, in_level_only) = {
         let s = state.read(cx);
-        (s.kind_filter.clone(), s.search.trim().to_owned(), s.current.as_ref().map_or(0, |open| open.db.assets.len()))
+        (s.kind_filter.clone(), s.search.trim().to_owned(), s.current.as_ref().map_or(0, |open| open.db.assets.len()), s.in_level_only)
     };
     let mut parts: Vec<String> = Vec::new();
+    if in_level_only {
+        parts.push(tr("scripts in this level").to_string());
+    }
     if !kind.is_empty() {
         parts.push(kind.iter().map(|kind| tr(project::kind_label(*kind)).to_string()).collect::<Vec<_>>().join(", "));
     }
@@ -1041,19 +1084,7 @@ fn open_folder(folder: &str, cx: &mut gpui::App) {
 
 /// Il lampeggio di un asset appena trovato con "Show in Content Browser".
 fn flash(serial: u64) -> AnyElement {
-    const BLINKS: f32 = 2.;
-    div()
-        .absolute()
-        .inset_0()
-        .rounded(px(4.))
-        .border_2()
-        .border_color(rgb(0xffffff))
-        .bg(ui::with_alpha(ui::ACCENT, 0.55))
-        .with_animation(("content-flash", serial as usize), Animation::new(std::time::Duration::from_millis(1500)), |this, delta| {
-            let blink = 0.5 - 0.5 * (delta * BLINKS * std::f32::consts::TAU).cos();
-            this.opacity(if delta >= 1. { 0. } else { blink })
-        })
-        .into_any_element()
+    ui::flash("content-flash", serial)
 }
 
 struct FolderTile {

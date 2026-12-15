@@ -60,6 +60,7 @@ const ICONS: &[(&str, &[u8])] = &[
     ("spout", include_bytes!("../assets/icons/spout.svg")),
     ("patch-graph", include_bytes!("../assets/icons/patch-graph.svg")),
     ("level-patches", include_bytes!("../assets/icons/level-patches.svg")),
+    ("level-settings", include_bytes!("../assets/icons/level-settings.svg")),
     ("midi-learn", include_bytes!("../assets/icons/midi-learn.svg")),
     ("script", include_bytes!("../assets/icons/script.svg")),
     ("code", include_bytes!("../assets/icons/code.svg")),
@@ -258,6 +259,9 @@ pub enum EntityIcon {
     Terrain,
     /// Radice della UI di gioco.
     UiRoot,
+    /// The level's settings (`LevelMusic`, `LevelPatches`): under the Level
+    /// row of the Outliner, edited in Level Settings.
+    LevelSettings,
     /// Stage devices of the Live module.
     Fixture,
     Projector,
@@ -278,7 +282,8 @@ impl EntityIcon {
     /// "principali" (camera, luci, volumi, decal, mesh), poi quelli che di
     /// solito si aggiungono a un oggetto (suono, particelle): un cubo con un
     /// Audio Emitter resta un cubo, con il suono come badge accanto al nome.
-    pub const DETECTED: [EntityIcon; 23] = [
+    pub const DETECTED: [EntityIcon; 24] = [
+        Self::LevelSettings,
         Self::Camera,
         Self::DirectionalLight,
         Self::PointLight,
@@ -327,6 +332,7 @@ impl EntityIcon {
             Self::Scene => &["SceneRoot", "WorldAssetRoot", "ImportedScene", "AssetInstance"],
             Self::Terrain => &["Terrain"],
             Self::UiRoot => &["UiRoot"],
+            Self::LevelSettings => &["LevelMusic", "LevelPatches"],
             Self::Fixture => &["Fixture"],
             Self::Projector => &["Projector"],
             Self::Screen => &["Screen"],
@@ -355,6 +361,7 @@ impl EntityIcon {
             Self::Animated => "animation",
             Self::Terrain => "terrain",
             Self::UiRoot => "ui",
+            Self::LevelSettings => "level-settings",
             Self::Fixture => "fixture",
             Self::Projector => "projector",
             Self::Screen => "screen",
@@ -385,6 +392,7 @@ impl EntityIcon {
             Self::Animated => 0x4fc3a1,
             Self::Terrain => 0x8fb86a,
             Self::UiRoot => 0x4fc1c9,
+            Self::LevelSettings => SCENE_COLOR,
             Self::Fixture => 0xf0c95a,
             Self::Projector => 0xe8b96a,
             Self::Screen => 0x6fc8e8,
@@ -415,6 +423,7 @@ impl EntityIcon {
             Self::Animated => "Animated Character",
             Self::Terrain => "Terrain",
             Self::UiRoot => "UI Root",
+            Self::LevelSettings => "Level Settings",
             Self::Fixture => "Fixture",
             Self::Projector => "Projector",
             Self::Screen => "Screen",

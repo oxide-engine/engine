@@ -93,6 +93,26 @@ pub fn scroll_column(id: impl Into<ElementId>, scroll: &ScrollHandle, content: i
         .vertical_scrollbar(scroll)
 }
 
+/// Two blinks over a row or a tile that was just found ("Show in Content
+/// Browser", "Select in Outliner"). Put it as the last child of a
+/// `.relative()` element; `serial` restarts the animation.
+pub fn flash(key: &'static str, serial: u64) -> gpui::AnyElement {
+    use gpui::{Animation, AnimationExt as _};
+    const BLINKS: f32 = 2.;
+    div()
+        .absolute()
+        .inset_0()
+        .rounded(px(4.))
+        .border_2()
+        .border_color(rgb(0xffffff))
+        .bg(with_alpha(ACCENT, 0.55))
+        .with_animation((key, serial as usize), Animation::new(std::time::Duration::from_millis(1500)), |this, delta| {
+            let blink = 0.5 - 0.5 * (delta * BLINKS * std::f32::consts::TAU).cos();
+            this.opacity(if delta >= 1. { 0. } else { blink })
+        })
+        .into_any_element()
+}
+
 /// Altezza minima di una riga di proprietà.
 pub const ROW_HEIGHT: f32 = 28.;
 /// Le linee della tabella delle proprietà: fra le righe e fra nome e valore.

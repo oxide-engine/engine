@@ -80,6 +80,9 @@ pub struct OutlinerPanel {
     /// Rinomina di una cartella chiesta ma non ancora iniziata.
     folder_rename_request: Option<String>,
     scroll: ScrollHandle,
+    /// An entity to bring into view and blink, with the serial of the
+    /// request; `bool`: still to scroll to.
+    reveal: Option<(u64, u64, bool)>,
 }
 
 /// Una riga dell'albero, già nell'ordine di visualizzazione.
@@ -317,7 +320,42 @@ impl OutlinerPanel {
             selected_folder: None,
             folder_rename_request: None,
             scroll: ScrollHandle::new(),
+            reveal: None,
         }
+    }
+
+    /// Selects an entity, opens its parents, scrolls the Outliner to it and
+    /// makes its row blink (a click on an object in the Live panel or in
+    /// Level Settings).
+    pub fn reveal(entity: u64, cx: &mut App) {
+        let session = Session::global(cx);
+        session.update(cx, |session, cx| session.select(Some(entity), cx));
+        let parents: Vec<u64> = {
+            let state = session.read(cx);
+            let mut parents = Vec::new();
+            let mut current = state.entities.iter().find(|row| row.id == entity).and_then(|row| row.parent);
+            while let Some(parent) = current {
+                if parents.contains(&parent) {
+                    break;
+                }
+                parents.push(parent);
+                current = state.entities.iter().find(|row| row.id == parent).and_then(|row| row.parent);
+            }
+            parents
+        };
+        let outliner = cx.global::<Panels>().outliner.clone();
+        outliner.update(cx, |outliner, cx| {
+            for parent in parents {
+                outliner.collapsed.remove(&parent);
+            }
+            let serial = outliner.reveal.map_or(1, |(_, serial, _)| serial + 1);
+            outliner.reveal = Some((entity, serial, true));
+            cx.notify();
+        });
+        if let Some(workspace) = crate::workspace::Workspace::try_global(cx) {
+            workspace.update(cx, |workspace, cx| workspace.show_panel(PanelKind::Outliner, cx));
+        }
+        cx.refresh_windows();
     }
 
     /// F2: rinomina l'entità principale della selezione, o la cartella scelta.
@@ -659,8 +697,12 @@ impl Render for OutlinerPanel {
         let filter = self.filter(cx);
         let (rows, selection, count) = {
             let state = session.read(cx);
-            (flatten(&state.entities, &state.all_folders(), &self.collapsed, &filter), state.selection.clone(), state.entities.len())
+            // The level's settings entity is the Level row, not a row of its own.
+            let shown: Vec<EntityRow> = state.entities.iter().filter(|row| !row.kinds.contains(&crate::icons::EntityIcon::LevelSettings)).cloned().collect();
+            let count = shown.len();
+            (flatten(&shown, &state.all_folders(), &self.collapsed, &filter), state.selection.clone(), count)
         };
+        let level_row = level_row(cx);
         // Una cartella scelta che non c'è più (rinominata da fuori, annulla).
         if self.selected_folder.as_ref().is_some_and(|path| !rows.iter().any(|row| row.folder.as_ref() == Some(path))) {
             self.selected_folder = None;
@@ -670,6 +712,16 @@ impl Render for OutlinerPanel {
             self.selected_folder = None;
         }
         let order: Vec<u64> = rows.iter().filter(|row| row.folder.is_none()).map(|row| row.id).collect();
+        // A revealed entity: scroll its row into view once, blink it.
+        if let Some((entity, serial, true)) = self.reveal
+            && let Some(index) = rows.iter().position(|row| row.folder.is_none() && row.id == entity)
+        {
+            // The Level row comes first.
+            let offset = usize::from(super::level_settings::level_name(cx).is_some());
+            self.scroll.scroll_to_item(index + offset);
+            self.reveal = Some((entity, serial, false));
+        }
+        let reveal = self.reveal;
         let renaming = self.renaming.as_ref().map(|(id, input, _)| (*id, input.clone()));
 
         let items: Vec<AnyElement> = rows
@@ -677,6 +729,7 @@ impl Render for OutlinerPanel {
             .map(|row| {
                 let id = row.id;
                 let folder = row.folder.clone();
+                let is_folder = folder.is_some();
                 let is_selected = match &folder {
                     Some(path) => self.selected_folder.as_ref() == Some(path),
                     None => selection.contains(&id),
@@ -841,6 +894,7 @@ impl Render for OutlinerPanel {
                     .on_drop(cx.listener(move |this, drag: &OutlinerDrag, _, cx| {
                         drop_on(this, drag, folder.clone(), Some(id), cx);
                     }))
+                    .children(reveal.filter(|(entity, _, _)| !is_folder && *entity == id).map(|(_, serial, _)| ui::flash("outliner-flash", serial)))
                     .into_any_element()
             })
             .collect();
@@ -874,6 +928,7 @@ impl Render for OutlinerPanel {
             .child(
                 ui::scroll_column("outliner-rows", &self.scroll, |this| this
                     .py_1()
+                    .children(level_row)
                     .children(items)
                     // Click nel vuoto: niente selezione; rilascio nel vuoto:
                     // le righe trascinate diventano radici.
@@ -892,6 +947,60 @@ impl Render for OutlinerPanel {
             )
             .children(menu)
     }
+}
+
+/// The first row: the open level, bold in the colour of levels, with a
+/// button that opens its Level Settings (the World Settings of Unreal).
+fn level_row(cx: &App) -> Option<AnyElement> {
+    let name = super::level_settings::level_name(cx)?;
+    let color = crate::icons::SCENE_COLOR;
+    Some(
+        div()
+            .id("outliner-level")
+            .flex()
+            .items_center()
+            .gap_2()
+            .min_h(px(24.))
+            .pl(px(6.))
+            .pr_2()
+            .text_sm()
+            .border_b_1()
+            .border_color(rgb(ui::BORDER))
+            .child(crate::icons::icon("scene", color, 14.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .text_color(rgb(color))
+                    .child(trf("Level: {name}", &[("name", &name)])),
+            )
+            .child(
+                div()
+                    .id("outliner-level-settings")
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .px(px(6.))
+                    .py(px(1.))
+                    .rounded(px(3.))
+                    .border_1()
+                    .border_color(rgb(0x5a5a5a))
+                    .bg(rgb(0x3a3a3a))
+                    .hover(|style| style.bg(rgb(0x4a4a4a)))
+                    .cursor_pointer()
+                    .text_xs()
+                    .text_color(rgb(0xffffff))
+                    .child(crate::icons::icon("level-settings", 0xffffff, 12.))
+                    .child(tr("Level Settings"))
+                    .tooltip(ui::tooltip(tr("Open Level Settings: the level's music and what runs in it")))
+                    .on_click(|_, _, cx| super::level_settings::show(cx)),
+            )
+            .into_any_element(),
+    )
 }
 
 /// Rilascio di righe trascinate: su una cartella le entità ci entrano e le
