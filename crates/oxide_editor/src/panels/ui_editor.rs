@@ -11,6 +11,7 @@
 //!
 //! Lo stato condiviso è in [`crate::ui_editor::UiEditorState`].
 
+use gpui_component::scroll::ScrollableElement as _;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -263,7 +264,7 @@ impl Render for UiHierarchyPanel {
             .when_some(error, |this, error| {
                 this.child(div().px_2().py_1().text_xs().text_color(rgb(ui::ERROR)).child(error))
             })
-            .child(div().id("ui-tree").flex_1().min_h(px(0.)).overflow_y_scroll().py_1().children(rows))
+            .child(div().id("ui-tree").flex_1().min_h(px(0.)).overflow_y_scrollbar().py_1().children(rows))
     }
 }
 
@@ -789,7 +790,7 @@ impl Render for UiWidgetPanel {
             .track_focus(&self.focus)
             .id("ui-widget-panel")
             .size_full()
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .pb_3()
             .bg(rgb(ui::PANEL_BG))
             .text_color(rgb(ui::TEXT))

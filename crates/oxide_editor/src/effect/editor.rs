@@ -1,6 +1,7 @@
 //! The editor of an effect: preview on the left, the stack of modules (or the
 //! text) on the right.
 
+use gpui_component::scroll::ScrollableElement as _;
 use super::document::Document;
 use super::modules;
 use super::preview::{self, Preview, SPEEDS};
@@ -965,7 +966,7 @@ impl EffectEditor {
         let ids = self.doc.model().module_ids();
         let stages: Vec<(Stage, Vec<usize>)> =
             Stage::ALL.iter().map(|&stage| (stage, self.doc.model().stage(stage).map(|(index, _)| index).collect())).collect();
-        let mut list = div().id("fx-modules").size_full().overflow_y_scroll();
+        let mut list = div().id("fx-modules").size_full().overflow_y_scrollbar();
         for (stage, indices) in stages {
             list = list.child(self.stage_header(stage, cx));
             if self.adding == Some(stage) {

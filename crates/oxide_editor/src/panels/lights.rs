@@ -4,6 +4,7 @@
 //! sotto (inspector fissato sui componenti della luce); i valori si salvano
 //! con la scena.
 
+use gpui_component::scroll::ScrollableElement as _;
 use super::{DetailsPanel, PanelKind, bounds_tracker, panel_presentation};
 use crate::i18n::tr;
 use crate::session::Session;
@@ -125,7 +126,7 @@ impl Render for LightsPanel {
         let pinned = self.selected;
         self.inspector.update(cx, |inspector, cx| inspector.set_pinned_entity(pinned, cx));
 
-        let mut list = div().id("lights-list").flex().flex_col().max_h(px(260.)).overflow_y_scroll();
+        let mut list = div().id("lights-list").flex().flex_col().max_h(px(260.)).overflow_y_scrollbar();
         for light in &lights {
             let id = light.entity;
             let [r, g, b] = light.color;

@@ -4,6 +4,7 @@
 //! cambiato qui vale per la sessione dell'editor; "Save" lo tiene su questa
 //! macchina (`Saved/cvars.toml`), "Reset" lo toglie.
 
+use gpui_component::scroll::ScrollableElement as _;
 use super::{PanelKind, bounds_tracker, panel_presentation};
 use crate::cvars::{CvarState, group_label, kind_label, source_label};
 use crate::i18n::{tr, trf};
@@ -352,7 +353,7 @@ impl Render for ConsoleVariablesPanel {
             .child(div().w(px(VALUE_WIDTH)).flex_none().child(tr("Value")))
             .child(div().w(px(SOURCE_WIDTH)).flex_none().child(tr("Set by")));
 
-        let mut list = div().id("cvar-list").flex_1().min_h(px(0.)).overflow_y_scroll().flex().flex_col();
+        let mut list = div().id("cvar-list").flex_1().min_h(px(0.)).overflow_y_scrollbar().flex().flex_col();
         for (prefix, members) in ordered {
             // Con una ricerca i gruppi stanno aperti.
             let folded = query.is_empty() && self.collapsed.contains(prefix);

@@ -2,6 +2,7 @@
 //! dell'editor. Si disegna sopra la finestra principale; come per i menu, il
 //! viewport si nasconde finché è aperta.
 
+use gpui_component::scroll::ScrollableElement as _;
 use crate::actions::{self, COMMANDS, CommandDef};
 use crate::i18n::tr;
 use crate::ui;
@@ -116,7 +117,7 @@ impl CommandPaletteState {
         let found = matching(&query);
         let highlighted = highlighted.min(found.len().saturating_sub(1));
 
-        let mut list = div().id("palette-list").flex().flex_col().max_h(px(360.)).overflow_y_scroll();
+        let mut list = div().id("palette-list").flex().flex_col().max_h(px(360.)).overflow_y_scrollbar();
         for (index, command) in found.iter().enumerate() {
             let key = actions::keystroke_for(command, cx);
             list = list.child(

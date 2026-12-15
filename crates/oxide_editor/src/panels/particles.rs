@@ -9,6 +9,7 @@
 //!   Effect Editor, where the stack of modules is edited; Save as Asset
 //!   writes an inline effect to `Content/effects/<name>.oxfx` and links it.
 
+use gpui_component::scroll::ScrollableElement as _;
 use super::{DetailsPanel, PanelKind, bounds_tracker, panel_presentation};
 use crate::i18n::{tr, trf};
 use crate::log::Level;
@@ -138,7 +139,7 @@ impl Render for ParticlesPanel {
         let pinned = self.selected;
         self.inspector.update(cx, |inspector, cx| inspector.set_pinned_entity(pinned, cx));
 
-        let mut list = div().id("particles-list").flex().flex_col().max_h(px(200.)).overflow_y_scroll();
+        let mut list = div().id("particles-list").flex().flex_col().max_h(px(200.)).overflow_y_scrollbar();
         for row in &effects {
             let id = row.entity;
             let active = self.selected == Some(id);

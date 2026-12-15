@@ -12,6 +12,7 @@
 //! Un avviso con la barra di avanzamento resta finché non viene sostituito. Si
 //! può chiudere sempre: continua a vedersi, e ad aggiornarsi, nella campanellina.
 
+use gpui_component::scroll::ScrollableElement as _;
 use crate::i18n::{tr, trf};
 use crate::panels::{LogView, OutputLogPanel};
 use crate::{icons, ui};
@@ -387,7 +388,7 @@ fn card(entry: &Entry, listed: bool) -> AnyElement {
             .id(key("text"))
             .text_xs()
             .max_h(px(96.))
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .text_color(rgb(if heading.is_some() { 0xa8a8a8 } else { ui::TEXT }))
             .child(text)
     });
@@ -576,7 +577,7 @@ fn history(bottom: f32, cx: &mut App) -> impl IntoElement + use<> {
             div()
                 .id("notifications-rows")
                 .max_h(px(420.))
-                .overflow_y_scroll()
+                .overflow_y_scrollbar()
                 .children(rows)
                 .when(empty, |this| this.child(div().p_3().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("No notifications")))),
         )

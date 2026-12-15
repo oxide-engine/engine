@@ -3,6 +3,7 @@
 //! Non fa parte del dock né del layout salvato: è una finestra a sé, come
 //! quella di Unreal, e se è già aperta viene portata in primo piano.
 
+use gpui_component::scroll::ScrollableElement as _;
 use crate::actions;
 use crate::i18n::{self, tr, trf};
 use crate::settings::{self, MAX_FONT_SIZE, MIN_FONT_SIZE, Settings, TextAntialiasing, UiFont};
@@ -264,7 +265,7 @@ impl Render for PreferencesView {
                 div()
                     .id("preferences-body")
                     .flex_1()
-                    .overflow_y_scroll()
+                    .overflow_y_scrollbar()
                     .pb_4()
                     .child(section("appearance", tr("Appearance")))
                     .child(row(

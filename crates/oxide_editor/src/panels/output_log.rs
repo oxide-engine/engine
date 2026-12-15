@@ -507,11 +507,10 @@ impl OutputLogPanel {
         let skip = rows.len().saturating_sub(WRAP_MAX_LINES);
         let lines = rows[skip..].iter().filter_map(|index| log.get(*index)).map(|entry| line(entry, self.view).py(px(1.)));
         div()
-            .id("output-log-wrapped")
             .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.wrap_scroll)
-            .children(lines)
+            .flex()
+            .flex_col()
+            .child(ui::scroll_column("output-log-wrapped", &self.wrap_scroll, |this| this.children(lines)))
             .into_any_element()
     }
 }

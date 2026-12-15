@@ -6,6 +6,7 @@
 //! subito nel gioco. "Save Mixer" le scrive nel file `.oxmixer` del Content,
 //! che l'editor reimporta come ogni altro asset.
 
+use gpui_component::scroll::ScrollableElement as _;
 use super::{PanelKind, bounds_tracker, panel_presentation};
 use crate::i18n::{tr, trf};
 use crate::session::Session;
@@ -577,7 +578,7 @@ impl Render for AudioMixerPanel {
                 self.meter_height = wanted;
             }
         }
-        let mut strips = div().id("audio-strips").flex().flex_shrink_0().gap_1().p_2().overflow_x_scroll();
+        let mut strips = div().id("audio-strips").flex().flex_shrink_0().gap_1().p_2().overflow_x_scrollbar();
         if let Some(state) = &state {
             for bus in &state.buses {
                 strips = strips.child(self.strip(bus, window, cx));
@@ -616,7 +617,7 @@ impl Render for AudioMixerPanel {
                         .min_h(px(0.))
                         .flex()
                         .flex_col()
-                        .overflow_y_scroll()
+                        .overflow_y_scrollbar()
                         .child(strips)
                         .children(effects.map(|e| div().border_t_1().border_color(rgb(ui::BORDER)).child(e)))
                         .child(div().border_t_1().border_color(rgb(ui::BORDER)).child(emitters))

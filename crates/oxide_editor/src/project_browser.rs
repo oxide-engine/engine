@@ -11,6 +11,7 @@
 //! The bar at the bottom shows the version and the updates, with About, so
 //! neither needs an open project.
 
+use gpui_component::scroll::ScrollableElement as _;
 use crate::i18n::{tr, trf};
 use crate::settings::{self, RecentProject, Settings};
 use crate::ui;
@@ -312,7 +313,7 @@ impl ProjectBrowser {
     }
 
     fn render_recent(&self, recent: &[RecentProject], cx: &mut Context<Self>) -> impl IntoElement {
-        let mut list = div().id("recent-projects").flex_1().min_h(px(0.)).overflow_y_scroll().flex().flex_col().gap_1().p_2();
+        let mut list = div().id("recent-projects").flex_1().min_h(px(0.)).overflow_y_scrollbar().flex().flex_col().gap_1().p_2();
         if recent.is_empty() {
             list = list.child(
                 div().p_4().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("No recent projects. Create a new one, or open one from disk.")),
@@ -386,7 +387,7 @@ impl ProjectBrowser {
     /// The template cards, like the template grid of Unreal's New Project
     /// dialog: preview and name; the chosen one is outlined.
     fn render_templates(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut grid = div().id("template-grid").flex_1().min_h(px(0.)).overflow_y_scroll().flex().flex_wrap().content_start().gap_3().p_3();
+        let mut grid = div().id("template-grid").flex_1().min_h(px(0.)).overflow_y_scrollbar().flex().flex_wrap().content_start().gap_3().p_3();
         for (index, template) in self.templates.iter().enumerate() {
             let selected = self.selected.as_ref() == Some(&template.id);
             let id = template.id.clone();
