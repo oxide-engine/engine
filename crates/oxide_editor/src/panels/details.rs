@@ -192,6 +192,13 @@ impl DetailsPanel {
         }
     }
 
+    /// The pinned entity has one of the pinned components (as last read).
+    pub fn pinned_has_data(&self) -> bool {
+        self.pinned.as_ref().is_some_and(|pinned| {
+            pinned.data.as_ref().is_some_and(|data| data.values.iter().any(|(name, _)| pinned.filter.iter().any(|f| f == name)))
+        })
+    }
+
     /// Rilegge i componenti dell'entità fissata quando è il momento.
     fn refresh_pinned(&mut self, cx: &mut Context<Self>) {
         let Some(pinned) = &mut self.pinned else { return };

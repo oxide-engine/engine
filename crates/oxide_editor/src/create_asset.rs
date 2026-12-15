@@ -221,7 +221,7 @@ impl CreateView {
                     .justify_center()
                     .rounded(px(5.))
                     .bg(ui::with_alpha(color, 0.18))
-                    .child(icons::icon(kind_icon_name(what.kind()), color, 24.)),
+                    .child(icons::icon(if what == NewAsset::Patch { "live" } else { kind_icon_name(what.kind()) }, color, 24.)),
             )
             .child(
                 div()
@@ -243,6 +243,10 @@ impl CreateView {
 
 /// The folder that holds most assets of this type, if the project has any.
 fn usual_folder(what: NewAsset, project: &crate::project::OpenProject) -> Option<String> {
+    // Patches live together, in `live/` in the templates.
+    if what == NewAsset::Patch && project.db.assets.values().any(|record| record.path.starts_with("live/")) {
+        return Some("live".to_owned());
+    }
     let mut counts: std::collections::HashMap<String, usize> = Default::default();
     for record in project.db.assets.values().filter(|record| record.kind == what.kind()) {
         *counts.entry(crate::project::parent_folder(&record.path).unwrap_or_default().to_owned()).or_default() += 1;

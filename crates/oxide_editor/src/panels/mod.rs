@@ -31,6 +31,7 @@ pub mod profiler;
 pub mod reference_viewer;
 pub mod render_settings;
 pub mod track_timeline;
+pub mod level_settings;
 pub mod viewport;
 
 pub use animation::AnimationPanel;
@@ -49,6 +50,7 @@ pub use profiler::ProfilerPanel;
 pub use reference_viewer::ReferenceViewerPanel;
 pub use render_settings::RenderSettingsPanel;
 pub use track_timeline::TrackTimelinePanel;
+pub use level_settings::LevelSettingsPanel;
 pub use outliner::OutlinerPanel;
 pub use output_log::{LogView, OutputLogPanel};
 pub use viewport::ViewportPanel;
@@ -74,10 +76,11 @@ pub enum PanelKind {
     Outputs,
     FindInProject,
     TrackTimeline,
+    LevelSettings,
 }
 
 impl PanelKind {
-    pub const ALL: [PanelKind; 19] = [
+    pub const ALL: [PanelKind; 20] = [
         Self::Viewport,
         Self::Outliner,
         Self::Details,
@@ -97,6 +100,7 @@ impl PanelKind {
         Self::Outputs,
         Self::FindInProject,
         Self::TrackTimeline,
+        Self::LevelSettings,
     ];
 
     /// Nome nel layout salvato. Una volta scelto non si cambia.
@@ -121,6 +125,7 @@ impl PanelKind {
             Self::Outputs => "oxide.outputs",
             Self::FindInProject => "oxide.find_in_project",
             Self::TrackTimeline => "oxide.track_timeline",
+            Self::LevelSettings => "oxide.level_settings",
         }
     }
 
@@ -145,6 +150,7 @@ impl PanelKind {
             Self::Outputs => "Outputs",
             Self::FindInProject => "Find in Project",
             Self::TrackTimeline => "Track Timeline",
+            Self::LevelSettings => "Level Settings",
         }
     }
 
@@ -170,6 +176,7 @@ impl PanelKind {
             Self::Outputs => "outputs",
             Self::FindInProject => "find-in-project",
             Self::TrackTimeline => "track-timeline",
+            Self::LevelSettings => "level-settings",
         }
     }
 
@@ -199,6 +206,7 @@ pub struct Panels {
     pub outputs: Entity<OutputsPanel>,
     pub find_in_project: Entity<FindInProjectPanel>,
     pub track_timeline: Entity<TrackTimelinePanel>,
+    pub level_settings: Entity<LevelSettingsPanel>,
 }
 
 impl Global for Panels {}
@@ -225,6 +233,7 @@ impl Panels {
             outputs: cx.new(OutputsPanel::new),
             find_in_project: cx.new(FindInProjectPanel::new),
             track_timeline: cx.new(TrackTimelinePanel::new),
+            level_settings: cx.new(LevelSettingsPanel::new),
         };
         cx.set_global(panels);
         cx.set_global(PanelBounds::default());
@@ -259,6 +268,7 @@ impl Panels {
             PanelKind::Outputs => panel_handle(panels.outputs.clone()),
             PanelKind::FindInProject => panel_handle(panels.find_in_project.clone()),
             PanelKind::TrackTimeline => panel_handle(panels.track_timeline.clone()),
+            PanelKind::LevelSettings => panel_handle(panels.level_settings.clone()),
         }
     }
 
@@ -284,6 +294,7 @@ impl Panels {
             PanelKind::Outputs => panels.outputs.entity_id(),
             PanelKind::FindInProject => panels.find_in_project.entity_id(),
             PanelKind::TrackTimeline => panels.track_timeline.entity_id(),
+            PanelKind::LevelSettings => panels.level_settings.entity_id(),
         };
         PanelId::from(entity_id)
     }
@@ -370,6 +381,10 @@ impl Panels {
             }
             PanelKind::TrackTimeline => {
                 let panel = panels.track_timeline.clone();
+                area.remove_panel(panel, window, cx)
+            }
+            PanelKind::LevelSettings => {
+                let panel = panels.level_settings.clone();
                 area.remove_panel(panel, window, cx)
             }
         }

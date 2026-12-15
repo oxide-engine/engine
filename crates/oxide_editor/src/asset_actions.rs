@@ -26,12 +26,15 @@ pub enum NewAsset {
     Theme,
     Locale,
     Script,
+    /// A Live patch: a `.ox` file with a `patch` (`docs/live.md`).
+    Patch,
 }
 
 impl NewAsset {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Level,
         Self::Script,
+        Self::Patch,
         Self::Material,
         Self::MaterialInstance,
         Self::MaterialFunction,
@@ -53,7 +56,7 @@ impl NewAsset {
             Self::Ui => AssetKind::Ui,
             Self::Theme => AssetKind::UiTheme,
             Self::Locale => AssetKind::Locale,
-            Self::Script => AssetKind::Script,
+            Self::Script | Self::Patch => AssetKind::Script,
         }
     }
 
@@ -62,6 +65,7 @@ impl NewAsset {
         match self {
             Self::Level => ("Level", "A new place to build: it starts with a light and a camera."),
             Self::Script => ("Tarsia Script", "Gameplay behavior, states and tasks (.ox)."),
+            Self::Patch => ("Live Patch", "Turns the music, the clock and the controllers into values for the scene (.ox)."),
             Self::Material => ("Material", "How a surface looks, built by connecting nodes."),
             Self::MaterialInstance => ("Material Instance", "A variation of a material: same nodes, different colors and values."),
             Self::MaterialFunction => ("Material Function", "A group of nodes to reuse in several materials."),
@@ -84,7 +88,7 @@ impl NewAsset {
             Self::Ui => "oxui",
             Self::Theme => "oxtheme",
             Self::Locale => "oxloc",
-            Self::Script => "ox",
+            Self::Script | Self::Patch => "ox",
         }
     }
 
@@ -100,6 +104,7 @@ impl NewAsset {
             Self::Theme => "NewTheme",
             Self::Locale => "NewLanguage",
             Self::Script => "NewScript",
+            Self::Patch => "NewPatch",
         }
     }
 
@@ -109,6 +114,10 @@ impl NewAsset {
             Self::Level => include_str!("../assets/new/level.scn.ron").to_owned(),
             Self::Script => format!(
                 "component {} {{\n    /// Movement speed.\n    @range(0.0..20.0) @unit(\"m/s\")\n    speed: float = 3.0\n\n    initial state Idle {{\n        wait tick\n    }}\n}}\n",
+                component_name(name)
+            ),
+            Self::Patch => format!(
+                "/// What this patch does.\npatch {} {{\n    /// The kick of the music, 0..1.\n    signal kick = audio.bus(\"Music\").band(Low).follow(attack: 5ms, release: 160ms)\n    /// Turns once every 16 beats, 0..1.\n    signal turn = clock.phase(16.0)\n\n    // Write a signal into a field of the scene, for example:\n    // bind Light(\"Wash\").intensity <- 2000.0 + kick * 8000.0\n    // bind Entity(\"Core\").material.emissive <- hsv(turn, 0.85, 1.0) * kick\n}}\n",
                 component_name(name)
             ),
             Self::Material => material::new_asset_text(material::NewAsset::Material, None).context("no material")?,
@@ -604,6 +613,8 @@ mod tests {
         }
         let script = NewAsset::Script.text("player_controller", None, &[]).unwrap();
         assert!(script.starts_with("component PlayerController {"), "{script}");
+        let patch = NewAsset::Patch.text("stage_lights", None, &[]).unwrap();
+        assert!(patch.contains("patch StageLights {"), "{patch}");
         {
         }
     }

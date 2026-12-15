@@ -155,6 +155,11 @@ pub fn create(world: &mut World, kind: EntityKind, parent: Option<Entity>) -> En
             #[cfg(feature = "render")]
             entity.insert(oxide_render::splat::GaussianSplat::default());
         }
+        // The level's music, chosen in Level Settings.
+        EntityKind::LevelSettings => {
+            #[cfg(feature = "audio")]
+            entity.insert(oxide_audio::music::LevelMusic::default());
+        }
         // Senza documento: si sceglie nell'inspector (o si trascina un `.oxui`
         // dal Content Browser, che crea la radice già col documento).
         EntityKind::UiRoot => {

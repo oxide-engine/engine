@@ -27,8 +27,14 @@ use super::{PanelKind, bounds_tracker, panel_presentation};
 use crate::i18n::{tr, trf};
 use crate::session::Session;
 use crate::ui;
-use gpui::{Context, Entity, FocusHandle, Render, SharedString, Subscription, Window, div, prelude::*, px, relative, rgb};
+use gpui::{App, Context, Entity, FocusHandle, Render, SharedString, Subscription, Window, div, prelude::*, px, relative, rgb};
 use gpui_component::Sizable as _;
+use gpui_component::button::Button;
+use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_component::resizable::{h_resizable, resizable_panel};
+use gpui_component::switch::Switch;
+use oxide_protocol::track::{SectionKind, SectionSpan, TrackAnalysis};
+use std::collections::HashSet;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::dock::BasePanel;
 use oxide_protocol::live::{self as protocol, AnalysisState, ClockSource, ClockState, LineInState, LineInStatus, LiveState, MusicState};
@@ -69,6 +75,13 @@ pub struct LivePanel {
     /// The DMX monitor is open on this universe (and direction).
     monitor: Option<(u16, bool)>,
     dmx: Option<DmxMonitor>,
+    /// The patches that are off or out of this level are listed too.
+    show_inactive: bool,
+    /// Patches opened to show their signals and binds.
+    expanded: HashSet<String>,
+    /// The sections of the track playing, read from its `.oxbeat`: its path
+    /// and the spans (empty while reading or without an analysis).
+    sections: Option<(String, Vec<SectionSpan>)>,
 }
 
 impl LivePanel {
@@ -92,7 +105,42 @@ impl LivePanel {
             stage: None,
             monitor: None,
             dmx: None,
+            show_inactive: false,
+            expanded: HashSet::new(),
+            sections: None,
         }
+    }
+
+    /// Reads the sections of the track playing once, for the strip under the
+    /// clock (the game only says where the track is now).
+    fn ensure_sections(&mut self, path: &str, cx: &mut Context<Self>) {
+        if self.sections.as_ref().is_some_and(|(known, _)| known == path) {
+            return;
+        }
+        self.sections = Some((path.to_owned(), Vec::new()));
+        let Some(file) = crate::project::ProjectState::global(cx)
+            .read(cx)
+            .current
+            .as_ref()
+            .map(|open| open.content_dir().join(oxide_protocol::track::analysis_path(path.trim_start_matches('/'))))
+        else {
+            return;
+        };
+        let path = path.to_owned();
+        cx.spawn(async move |this, cx| {
+            let spans = cx
+                .background_executor()
+                .spawn(async move { std::fs::read_to_string(&file).ok().and_then(|text| TrackAnalysis::from_ron(&text).ok()).map(|analysis| analysis.spans()) })
+                .await;
+            this.update(cx, |this, cx| {
+                if this.sections.as_ref().is_some_and(|(known, _)| *known == path) {
+                    this.sections = Some((path, spans.unwrap_or_default()));
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Starts MIDI learn with the typed name (or "Control N").
@@ -327,16 +375,58 @@ impl BasePanel for LivePanel {
     }
 }
 
+/// The title of a section of a column: bold white on a lighter band.
 fn section(title: SharedString) -> gpui::Div {
     div()
+        .mt_3()
         .px_2()
-        .pt_3()
-        .pb_1()
-        .text_xs()
-        .text_color(rgb(ui::TEXT_DIM))
+        .py(px(3.))
+        .bg(rgb(ui::SECTION_BG))
+        .border_t_1()
         .border_b_1()
-        .border_color(rgb(ui::BORDER))
+        .border_color(rgb(0x3a3a3a))
+        .text_xs()
+        .font_weight(gpui::FontWeight::BOLD)
+        .text_color(rgb(0xffffff))
         .child(title)
+}
+
+/// Width kept free on the right of a column for its scrollbar.
+const SCROLLBAR_ROOM: f32 = 14.;
+
+/// A column of the panel: a title bar and a body that scrolls, set apart
+/// from its neighbours by a darker gutter.
+fn column(title: SharedString, body: gpui::Stateful<gpui::Div>) -> gpui::Div {
+    div()
+        .size_full()
+        .p(px(3.))
+        .bg(rgb(0x141414))
+        .child(
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .rounded(px(4.))
+                .border_1()
+                .border_color(rgb(0x3a3a3a))
+                .bg(rgb(ui::PANEL_BG))
+                .overflow_hidden()
+                .child(
+                    div()
+                        .flex_none()
+                        .px_2()
+                        .py_1()
+                        .bg(rgb(ui::HEADER_BG))
+                        .border_b_1()
+                        .border_color(rgb(0x3a3a3a))
+                        .text_xs()
+                        .text_color(rgb(ui::TEXT_DIM))
+                        .child(title),
+                )
+                // Room on the right for the scrollbar: it takes the clicks
+                // over it, and the last button of a row sits there.
+                .child(div().flex().flex_1().min_h(px(0.)).child(body.pr(px(SCROLLBAR_ROOM)).overflow_y_scrollbar())),
+        )
 }
 
 /// A horizontal meter, 0..1.
@@ -458,18 +548,18 @@ impl Render for LivePanel {
                 );
         }
 
-        let mut body = div().id("live-body").flex().flex_col().flex_1().min_h(px(0.)).pb_3();
-        match (&state, connected) {
-            (_, false) => body = body.child(div().p_3().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("Loading level…"))),
-            (None, true) => {
-                let text = match &self.error {
-                    Some(error) => trf("The game does not answer: {error}", &[("error", error)]),
-                    None => tr("Listening…").to_string(),
-                };
-                body = body.child(div().p_3().text_sm().text_color(rgb(ui::TEXT_DIM)).child(text))
-            }
-            (Some(state), true) => body = self.render_state(body, state.clone(), cx),
+        if let Some(path) = state.as_ref().and_then(|s| s.music.current.as_ref()).map(|track| track.path.clone()) {
+            self.ensure_sections(&path, cx);
         }
+        let message = |text: SharedString| div().p_3().text_sm().text_color(rgb(ui::TEXT_DIM)).child(text).into_any_element();
+        let content = match (&state, connected) {
+            (_, false) => message(tr("Loading level…")),
+            (None, true) => message(match &self.error {
+                Some(error) => trf("The game does not answer: {error}", &[("error", error)]).into(),
+                None => tr("Listening…"),
+            }),
+            (Some(state), true) => self.render_state(state.clone(), cx),
+        };
 
         div()
             .track_focus(&self.focus)
@@ -481,12 +571,17 @@ impl Render for LivePanel {
             .child(bounds_tracker(PanelKind::Live))
             .when(self.stale, |this| this.child(super::stale_badge()))
             .child(div().bg(rgb(ui::HEADER_BG)).border_b_1().border_color(rgb(ui::BORDER)).child(toolbar))
-            .child(body.overflow_y_scrollbar())
+            .child(div().flex().flex_1().min_h(px(0.)).child(content))
     }
 }
 
 impl LivePanel {
-    fn render_state(&self, mut body: gpui::Stateful<gpui::Div>, state: LiveState, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    /// Three columns the user can widen: clock and stage on the left, what
+    /// comes in (line-in, audio, music, controllers, DMX) in the middle, the
+    /// patches on the right.
+    fn render_state(&self, state: LiveState, cx: &mut Context<Self>) -> gpui::AnyElement {
+        // Left: the clock, where the track is, the stage.
+        let mut body = div().id("live-left").size_full().flex().flex_col().pb_3();
         // Clock.
         let clock = &state.clock;
         let source = match clock.source {
@@ -515,15 +610,18 @@ impl LivePanel {
                 .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(source)),
         );
 
+        body = self.render_track(body, &state);
         // The stage comes before the long lists: who runs a show looks here.
         if let Some(stage) = self.stage.clone() {
             body = self.render_stage(body, stage);
         }
+        let left = body;
 
+        // Middle: what comes in.
+        let mut body = div().id("live-middle").size_full().flex().flex_col().pb_3();
         if !self.without_live {
             body = self.render_line_in(body, &state.line_in, &state.analysis, cx);
         }
-
         // Audio analysis.
         let analysis = &state.analysis;
         body = body.child(section(tr("Audio")));
@@ -607,114 +705,26 @@ impl LivePanel {
             body = body.child(div().px_2().pt_1().text_xs().text_color(rgb(ui::TEXT_DIM)).child(trf("Level: {level}", &[("level", level)])));
         }
 
-        if self.without_live {
-            return body.child(div().p_3().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr(
-                "Patches and MIDI/OSC controllers need the Live module: enable the `live` feature of oxide_runtime in the game's Cargo.toml.",
-            )));
+        if !self.without_live {
+            body = self.render_controllers(body, &state, cx);
         }
+        // DMX last: its monitor is the tallest part.
+        if let Some(stage) = self.stage.clone() {
+            body = self.render_dmx(body, &stage, cx);
+        }
+        let middle = body;
 
-        // Patches.
-        body = body.child(section(tr("Patches")));
-        if state.patches.is_empty() {
-            body = body.child(div().px_2().pt_1().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("No patches in the project: write a `patch` in a .ox file.")));
-        }
-        if !state.applying && !state.patches.is_empty() {
-            body = body.child(div().px_2().pt_1().text_xs().text_color(rgb(ui::WARN)).child(tr("Bindings move the scene during Play.")));
-        }
-        let level_count = state.patches.iter().filter(|p| !p.persistent).count();
-        if level_count > 0 {
-            let chosen = state.level_patches.as_ref().is_some_and(|l| !l.patches.is_empty());
-            let text = if chosen { tr("This level runs only the level patches ticked on the right.") } else { tr("This level runs every level patch.") };
-            let mut row = div().flex().items_center().gap_2().px_2().pt_1().text_xs().text_color(rgb(ui::TEXT_DIM)).child(crate::icons::icon("level-patches", ui::TEXT_DIM, 12.)).child(text);
-            if chosen {
-                row = row.child(ui::tool_button("live-level-all", tr("All"), false, cx.listener(|this, _, _, cx| {
-                    Session::global(cx).update(cx, |session, cx| session.set_level_patches(Vec::new(), cx));
-                    this.failed = None;
-                })).tooltip(ui::tooltip(tr("Run every level patch in this level"))));
-            }
-            body = body.child(row);
-        }
-        for patch in &state.patches {
-            let name = patch.name.clone();
-            let enabled = patch.enabled;
-            let mut title = div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .px_2()
-                .pt_2()
-                .text_sm()
-                .child(ui::checkbox(SharedString::from(format!("live-patch-{name}")), enabled).on_click(cx.listener(move |this, _, _, cx| {
-                    this.send(protocol::methods::PATCH_SET, json!({ "patch": name, "enabled": !enabled }), cx)
-                })))
-                .child(crate::icons::icon("live", if enabled { 0x4fc3f7 } else { ui::TEXT_DIM }, 13.))
-                .child(patch.name.clone());
-            if patch.persistent {
-                title = title.child(div().id(SharedString::from(format!("live-persistent-{}", patch.name))).text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("persistent")).tooltip(ui::tooltip(tr("@persistent: keeps playing when the level changes"))));
-            }
-            title = title.child(div().flex_1()).child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(patch.script.clone()));
-            if !patch.persistent {
-                let in_level = patch.in_level;
-                let toggle_state = state.clone();
-                let toggle_name = patch.name.clone();
-                title = title.child(
-                    ui::icon_button(SharedString::from(format!("live-level-{}", patch.name)), "level-patches", None, in_level, cx.listener(move |this, _, _, cx| {
-                        this.toggle_level_patch(&toggle_state, &toggle_name, cx);
-                    }))
-                    .tooltip(ui::tooltip(if in_level { tr("Runs in this level: click to leave it out (saved with the level)") } else { tr("Not in this level: click to run it here (saved with the level)") })),
-                );
-            }
-            let script = patch.script.clone();
-            title = title.child(
-                ui::icon_button(SharedString::from(format!("live-graph-{}", patch.name)), "patch-graph", None, false, cx.listener(move |_, _, _, cx| {
-                    let script = script.clone();
-                    if let Some(workspace) = crate::workspace::Workspace::try_global(cx) {
-                        workspace.update(cx, |workspace, cx| {
-                            workspace.open_asset_document(script, cx);
-                        });
-                    }
-                }))
-                .tooltip(ui::tooltip(tr("Open the graph of this patch"))),
-            );
-            body = body.child(title);
-            for signal in &patch.signals {
-                body = body.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .pl(px(28.))
-                        .pr_2()
-                        .h(px(16.))
-                        .text_xs()
-                        .child(div().w(px(120.)).overflow_hidden().child(signal.name.clone()))
-                        .child(value_view(&signal.value))
-                        .child(div().text_color(rgb(ui::TEXT_DIM)).child(number(&signal.value))),
-                );
-            }
-            for bind in &patch.binds {
-                let color = if bind.active { ui::OK } else { ui::TEXT_DIM };
-                let mut row = div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .pl(px(28.))
-                    .pr_2()
-                    .h(px(16.))
-                    .text_xs()
-                    .child(div().text_color(rgb(color)).child("←"))
-                    .child(div().flex_1().overflow_hidden().whitespace_nowrap().text_ellipsis().child(bind.target.clone()))
-                    .child(value_view(&bind.value))
-                    .child(div().w(px(160.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_color(rgb(ui::TEXT_DIM)).child(number(&bind.value)));
-                if let Some(error) = &bind.error {
-                    row = row.child(div().text_color(rgb(ui::WARN)).child(error.clone()));
-                } else if bind.entities.is_empty() && !bind.target.starts_with("Cvar") && !bind.target.starts_with("Bus") {
-                    row = row.child(div().text_color(rgb(ui::TEXT_DIM)).child(tr("not in this level")));
-                }
-                body = body.child(row);
-            }
-        }
+        // Right: the patches.
+        let right = self.render_patches(div().id("live-patches").size_full().flex().flex_col().pb_3(), &state, cx);
 
+        h_resizable("live-columns")
+            .child(resizable_panel().size(px(380.)).size_range(px(220.)..px(900.)).child(column(tr("CLOCK AND STAGE"), left)))
+            .child(resizable_panel().size(px(520.)).size_range(px(240.)..px(1600.)).child(column(tr("INPUTS"), middle)))
+            .child(resizable_panel().size(px(440.)).size_range(px(240.)..px(1600.)).child(column(tr("PATCHES"), right)))
+            .into_any_element()
+    }
+
+    fn render_controllers(&self, mut body: gpui::Stateful<gpui::Div>, state: &LiveState, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         // Controllers.
         let controllers = &state.controllers;
         body = body.child(section(tr("Controllers")));
@@ -839,10 +849,6 @@ impl LivePanel {
                 );
             }
         }
-        // DMX last: its monitor is the tallest part of the panel.
-        if let Some(stage) = self.stage.clone() {
-            body = self.render_dmx(body, &stage, cx);
-        }
         body
     }
 }
@@ -906,47 +912,74 @@ impl LivePanel {
                 .child(div().w(px(48.)).text_center().child(format!("{gain:+.0} dB")))
                 .child(ui::tool_button("live-line-in-gain-up", "+", false, cx.listener(move |this, _, _, cx| this.set_line_in(json!({ "gain_db": (gain + 3.0).min(40.0) }), cx))).tooltip(ui::tooltip(tr("3 dB more"))))
                 .child(div().w(px(8.)))
-                .child(ui::checkbox("live-line-in-monitor", monitor).on_click(cx.listener(move |this, _, _, cx| {
-                    if !loopback {
-                        this.set_line_in(json!({ "monitor": !monitor }), cx);
-                    }
-                })))
-                .child(div().id("live-line-in-monitor-label").child(tr("Monitor")).tooltip(ui::tooltip(if loopback {
-                    tr("A loopback input cannot be monitored: it would play the output into itself")
-                } else {
-                    tr("Hear the input through the speakers. With a microphone near the speakers it howls: use headphones")
-                })))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(ui::checkbox("live-line-in-monitor", monitor).on_click(cx.listener(move |this, _, _, cx| {
+                            if !loopback {
+                                this.set_line_in(json!({ "monitor": !monitor }), cx);
+                            }
+                        })))
+                        .child(div().id("live-line-in-monitor-label").child(tr("Monitor")).tooltip(ui::tooltip(if loopback {
+                            tr("A loopback input cannot be monitored: it would play the output into itself")
+                        } else {
+                            tr("Hear the input through the speakers. With a microphone near the speakers it howls: use headphones")
+                        }))),
+                )
                 .child(div().w(px(8.)))
-                .child(ui::checkbox("live-line-in-tempo", tempo_here).on_click(cx.listener(move |this, _, _, cx| {
-                    let bus = if tempo_here { "" } else { protocol::LINE_IN_BUS };
-                    this.send(protocol::methods::CLOCK, json!({ "tempo_bus": bus }), cx);
-                })))
-                .child(div().id("live-line-in-tempo-label").child(tr("Tempo from the line-in")).tooltip(ui::tooltip(tr("The estimated tempo listens to the line-in even while music plays (otherwise: the music first, then the line-in)")))),
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(ui::checkbox("live-line-in-tempo", tempo_here).on_click(cx.listener(move |this, _, _, cx| {
+                            let bus = if tempo_here { "" } else { protocol::LINE_IN_BUS };
+                            this.send(protocol::methods::CLOCK, json!({ "tempo_bus": bus }), cx);
+                        })))
+                        .child(div().id("live-line-in-tempo-label").child(tr("Tempo from the line-in")).tooltip(ui::tooltip(tr("The estimated tempo listens to the line-in even while music plays (otherwise: the music first, then the line-in)")))),
+                ),
         );
-        // The devices: the system default, the inputs, then the outputs as loopback.
-        let mut devices = div().flex().flex_wrap().items_center().gap_1().px_2().pt_1().child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("Device")));
+        // The devices, in a menu: the system default, the inputs, then the
+        // outputs as loopback.
         let chosen = line_in.device.clone();
         let default_label = match &line_in.default_device {
             Some(name) => trf("Default ({name})", &[("name", name)]),
             None => tr("Default").to_string(),
         };
-        devices = devices.child(
-            ui::tool_button("live-line-in-default", default_label, chosen.is_empty(), cx.listener(|this, _, _, cx| this.set_line_in(json!({ "device": "" }), cx)))
-                .tooltip(ui::tooltip(tr("The input chosen in the Windows sound settings"))),
-        );
-        for (index, name) in line_in.devices.iter().enumerate() {
-            // A name typed in part (CLI, project) lights the device it picked.
-            let on = !chosen.is_empty() && (chosen.eq_ignore_ascii_case(name) || line_in.active_device.as_deref() == Some(name.as_str()));
-            let pick = name.clone();
-            let tip = if name.starts_with("Loopback: ") { tr("Capture what this output plays (music from another program, for example)") } else { tr("Use this input") };
-            devices = devices.child(
-                ui::tool_button(SharedString::from(format!("live-line-in-device-{index}")), name.clone(), on, cx.listener(move |this, _, _, cx| {
-                    this.set_line_in(json!({ "device": pick.clone() }), cx)
-                }))
-                .tooltip(ui::tooltip(tip)),
-            );
-        }
-        body.child(devices)
+        let current = if chosen.is_empty() { default_label.clone() } else { line_in.active_device.clone().unwrap_or_else(|| chosen.clone()) };
+        let devices = line_in.devices.clone();
+        let active = line_in.active_device.clone();
+        let panel = cx.entity().downgrade();
+        let menu = Button::new("live-line-in-device").label(SharedString::from(format!("{current} ▾"))).xsmall().dropdown_menu(move |mut menu, _, _| {
+            let pick = |device: String| {
+                let panel = panel.clone();
+                move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+                    let _ = panel.update(cx, |this, cx| this.set_line_in(json!({ "device": device.clone() }), cx));
+                }
+            };
+            menu = menu.item(PopupMenuItem::new(SharedString::from(default_label.clone())).checked(chosen.is_empty()).on_click(pick(String::new())));
+            for name in &devices {
+                // A name typed in part (CLI, project) ticks the device it picked.
+                let on = !chosen.is_empty() && (chosen.eq_ignore_ascii_case(name) || active.as_deref() == Some(name.as_str()));
+                menu = menu.item(PopupMenuItem::new(SharedString::from(name.clone())).checked(on).on_click(pick(name.clone())));
+            }
+            menu.scrollable(true)
+        });
+        body.child(
+            div()
+                .id("live-line-in-devices")
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_2()
+                .pt_1()
+                .text_xs()
+                .child(div().text_color(rgb(ui::TEXT_DIM)).child(tr("Device")))
+                .child(menu)
+                .tooltip(ui::tooltip(tr("The input to listen to; a Loopback device captures what an output plays (music from another program, for example)"))),
+        )
     }
 }
 
@@ -1169,5 +1202,404 @@ impl LivePanel {
             "Universe {n} {direction} · from {source}",
             &[("n", &universe), ("direction", &tr(if out { "out" } else { "in" })), ("source", &values.source)],
         )))
+    }
+}
+
+/// Who a bind writes to and which field: `Fixture("Head 1").dimmer` →
+/// ("Head 1", "dimmer"); `RenderSettings.height_fog.density` →
+/// ("RenderSettings", "height_fog.density").
+fn bind_owner(target: &str) -> (String, String) {
+    if let Some(open) = target.find("(\"")
+        && let Some(close) = target[open + 2..].find("\")")
+    {
+        let name = &target[open + 2..open + 2 + close];
+        let rest = target[open + 2 + close + 2..].trim_start_matches('.');
+        return (name.to_owned(), rest.to_owned());
+    }
+    match target.split_once('.') {
+        Some((owner, field)) => (owner.to_owned(), field.to_owned()),
+        None => (target.to_owned(), String::new()),
+    }
+}
+
+/// The objects a patch drives, in the order of its binds: name, fields,
+/// entities (empty when nothing in this level answers to the name).
+fn driven(patch: &protocol::PatchRow) -> Vec<(String, Vec<String>, Vec<u64>)> {
+    let mut owners: Vec<(String, Vec<String>, Vec<u64>)> = Vec::new();
+    for bind in &patch.binds {
+        let (owner, field) = bind_owner(&bind.target);
+        let index = match owners.iter().position(|(name, _, _)| *name == owner) {
+            Some(index) => index,
+            None => {
+                owners.push((owner, Vec::new(), Vec::new()));
+                owners.len() - 1
+            }
+        };
+        let entry = &mut owners[index];
+        if !field.is_empty() && !entry.1.contains(&field) {
+            entry.1.push(field);
+        }
+        for entity in &bind.entities {
+            if !entry.2.contains(entity) {
+                entry.2.push(*entity);
+            }
+        }
+    }
+    owners
+}
+
+/// A patch runs now: switched on, and in this level (or persistent).
+fn running(patch: &protocol::PatchRow) -> bool {
+    patch.enabled && (patch.persistent || patch.in_level)
+}
+
+/// Opens the Create window on a new patch, then its graph.
+fn new_patch(cx: &mut App) {
+    crate::create_asset::open_to_pick(
+        vec![crate::asset_actions::NewAsset::Patch],
+        std::rc::Rc::new(|path, _, cx| {
+            if let Some(workspace) = crate::workspace::Workspace::try_global(cx) {
+                workspace.update(cx, |workspace, cx| {
+                    workspace.open_asset_document(path, cx);
+                });
+            }
+        }),
+        cx,
+    );
+}
+
+impl LivePanel {
+    /// Under the clock: the section of the track playing, how far the next
+    /// drop is, and a strip of the sections with the play head.
+    fn render_track(&self, mut body: gpui::Stateful<gpui::Div>, state: &LiveState) -> gpui::Stateful<gpui::Div> {
+        let Some(track) = state.music.current.as_ref() else { return body };
+        let Some(position) = &track.structure else { return body };
+        let kind = position.kind;
+        let mut row = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_3()
+            .px_2()
+            .pt_2()
+            .text_sm()
+            .child(div().px_2().rounded(px(3.)).bg(rgb(crate::panels::track_timeline::section_color(kind))).text_color(rgb(0x111111)).child(crate::panels::track_timeline::section_label(kind)))
+            .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(trf("next section in {beats} beats", &[("beats", &(position.beats_to_next.max(0.0).ceil() as i64))])));
+        if let Some(beats) = position.beats_to_drop.filter(|_| kind != SectionKind::Drop) {
+            row = row.child(div().text_xs().text_color(rgb(crate::panels::track_timeline::section_color(SectionKind::Drop))).child(trf("drop in {beats} beats", &[("beats", &(beats.max(0.0).ceil() as i64))])));
+        }
+        row = row.child(div().flex().items_center().gap_1().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("Energy")).child(meter(position.energy, 0xff9f43, 60.)));
+        body = body.child(row);
+        let spans = self.sections.as_ref().filter(|(path, _)| *path == track.path).map(|(_, spans)| spans.clone()).unwrap_or_default();
+        let duration = track.duration.max(spans.last().map_or(0.0, |span| span.end));
+        if spans.is_empty() || duration <= 0.0 {
+            return body;
+        }
+        let mut strip = div().relative().flex().h(px(14.)).mx_2().mt_2().rounded(px(2.)).overflow_hidden().bg(rgb(0x1b1b1b));
+        for span in &spans {
+            let current = span.index == position.section;
+            let width = ((span.end - span.start) / duration).clamp(0.0, 1.0) as f32;
+            strip = strip.child(
+                div()
+                    .h_full()
+                    .w(relative(width))
+                    .border_r_1()
+                    .border_color(rgb(0x111111))
+                    .bg(ui::with_alpha(crate::panels::track_timeline::section_color(span.kind), if current { 1.0 } else { 0.45 })),
+            );
+        }
+        let head = (track.position / duration).clamp(0.0, 1.0) as f32;
+        strip = strip.child(div().absolute().top_0().bottom_0().left(relative(head)).w(px(2.)).bg(rgb(0xffffff)));
+        body.child(strip).child(
+            div()
+                .flex()
+                .justify_between()
+                .px_2()
+                .pt(px(2.))
+                .text_xs()
+                .text_color(rgb(ui::TEXT_DIM))
+                .child(format!("{}:{:02}", (track.position as u64) / 60, (track.position as u64) % 60))
+                .child(format!("{}:{:02}", (duration as u64) / 60, (duration as u64) % 60)),
+        )
+    }
+
+    fn render_patches(&self, mut body: gpui::Stateful<gpui::Div>, state: &LiveState, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let show_inactive = self.show_inactive;
+        body = body.child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_2()
+                .py_1()
+                .border_b_1()
+                .border_color(rgb(ui::BORDER))
+                .bg(rgb(ui::SECTION_BG))
+                .child(div().flex_1())
+                .child(
+                    Switch::new("live-show-inactive")
+                        .checked(show_inactive)
+                        .label(tr("Show inactive"))
+                        .xsmall()
+                        .tooltip(tr("Also list the patches that are switched off or not in this level"))
+                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                            this.show_inactive = *checked;
+                            cx.notify();
+                        })),
+                )
+                .when(!self.without_live, |this| {
+                    this.child(
+                        ui::icon_button("live-new-patch", "create", Some(tr("New Patch")), false, |_, _, cx| new_patch(cx))
+                            .tooltip(ui::tooltip(tr("Create a patch: a .ox file that turns music, clock and controllers into values for the scene"))),
+                    )
+                }),
+        );
+        if self.without_live {
+            return body.child(div().p_3().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr(
+                "Patches and MIDI/OSC controllers need the Live module: enable the `live` feature of oxide_runtime in the game's Cargo.toml.",
+            )));
+        }
+        if state.patches.is_empty() {
+            return body.child(div().px_2().pt_2().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("No patches in the project yet: New Patch creates one.")));
+        }
+        if !state.applying {
+            body = body.child(div().px_2().pt_1().text_xs().text_color(rgb(ui::WARN)).child(tr("Bindings move the scene during Play.")));
+        }
+
+        // Which level patches run in this level: all of them, or a choice
+        // saved with the level.
+        let level: Vec<String> = state.patches.iter().filter(|p| !p.persistent).map(|p| p.name.clone()).collect();
+        let every = state.level_patches.as_ref().is_none_or(|l| l.patches.is_empty());
+        if !level.is_empty() {
+            body = body.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .pt_2()
+                    .text_xs()
+                    .child(crate::icons::icon("level-patches", ui::TEXT_DIM, 12.))
+                    .child(
+                        Switch::new("live-level-all")
+                            .checked(every)
+                            .label(tr("Every patch runs in this level"))
+                            .small()
+                            .tooltip(tr("On: every level patch runs here. Off: choose them with the level icon of each patch (saved with the level)"))
+                            .on_click(cx.listener(move |this, checked: &bool, _, cx| {
+                                let list = if *checked { Vec::new() } else { level.clone() };
+                                Session::global(cx).update(cx, |session, cx| session.set_level_patches(list, cx));
+                                this.failed = None;
+                            })),
+                    ),
+            );
+        }
+
+        let mut hidden = 0;
+        for patch in &state.patches {
+            if !show_inactive && !running(patch) {
+                hidden += 1;
+                continue;
+            }
+            body = self.render_patch(body, patch, state, every, cx);
+        }
+        if hidden > 0 {
+            body = body.child(
+                div()
+                    .px_2()
+                    .pt_2()
+                    .text_xs()
+                    .text_color(rgb(ui::TEXT_DIM))
+                    .child(trf("{count} inactive patches not shown (Show inactive lists them)", &[("count", &hidden)])),
+            );
+        }
+        body
+    }
+
+    fn render_patch(&self, mut body: gpui::Stateful<gpui::Div>, patch: &protocol::PatchRow, state: &LiveState, every: bool, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let name = patch.name.clone();
+        let enabled = patch.enabled;
+        let active = running(patch);
+        let open = self.expanded.contains(&patch.name);
+        let toggle = patch.name.clone();
+        let mut title = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .pt_3()
+            .text_sm()
+            .child(
+                Switch::new(SharedString::from(format!("live-patch-{name}")))
+                    .checked(enabled)
+                    .xsmall()
+                    .tooltip(tr("Switch this patch on or off"))
+                    .on_click(cx.listener(move |this, checked: &bool, _, cx| this.send(protocol::methods::PATCH_SET, json!({ "patch": name, "enabled": *checked }), cx))),
+            )
+            .child(
+                div()
+                    .id(SharedString::from(format!("live-open-{}", patch.name)))
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .cursor_pointer()
+                    .child(div().w(px(10.)).text_xs().text_color(rgb(ui::TEXT_DIM)).child(if open { "▾" } else { "▸" }))
+                    .child(crate::icons::icon("live", if active { 0x4fc3f7 } else { ui::TEXT_DIM }, 13.))
+                    .child(div().font_weight(gpui::FontWeight::MEDIUM).text_color(rgb(if active { ui::TEXT } else { ui::TEXT_DIM })).child(patch.name.clone()))
+                    .tooltip(ui::tooltip(if open { tr("Hide the signals and binds") } else { tr("Show the signals and binds") }))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.expanded.remove(&toggle) {
+                            this.expanded.insert(toggle.clone());
+                        }
+                        cx.notify();
+                    })),
+            );
+        let (badge, tip) = if patch.persistent {
+            (tr("persistent"), tr("@persistent: belongs to the game, keeps playing when the level changes"))
+        } else if patch.in_level {
+            (tr("level"), tr("A level patch: it restarts with each level that runs it"))
+        } else {
+            (tr("not in this level"), tr("This level does not run it: switch it on with the level icon"))
+        };
+        title = title.child(
+            div()
+                .id(SharedString::from(format!("live-badge-{}", patch.name)))
+                .px_1()
+                .rounded(px(3.))
+                .border_1()
+                .border_color(rgb(ui::BORDER))
+                .text_xs()
+                .text_color(rgb(ui::TEXT_DIM))
+                .child(badge)
+                .tooltip(ui::tooltip(tip)),
+        );
+        title = title.child(div().flex_1()).child(div().min_w(px(0.)).text_xs().text_color(rgb(ui::TEXT_DIM)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(patch.script.clone()));
+        if !patch.persistent && !every {
+            let in_level = patch.in_level;
+            let toggle_state = state.clone();
+            let toggle_name = patch.name.clone();
+            title = title.child(
+                ui::icon_button(SharedString::from(format!("live-level-{}", patch.name)), "level-patches", None, in_level, cx.listener(move |this, _, _, cx| {
+                    this.toggle_level_patch(&toggle_state, &toggle_name, cx);
+                }))
+                .tooltip(ui::tooltip(if in_level { tr("Runs in this level: click to leave it out (saved with the level)") } else { tr("Not in this level: click to run it here (saved with the level)") })),
+            );
+        }
+        let script = patch.script.clone();
+        title = title.child(
+            ui::icon_button(SharedString::from(format!("live-graph-{}", patch.name)), "patch-graph", None, false, cx.listener(move |_, _, _, cx| {
+                let script = script.clone();
+                if let Some(workspace) = crate::workspace::Workspace::try_global(cx) {
+                    workspace.update(cx, |workspace, cx| {
+                        workspace.open_asset_document(script, cx);
+                    });
+                }
+            }))
+            .tooltip(ui::tooltip(tr("Open the graph of this patch"))),
+        );
+        body = body.child(title);
+        if let Some(error) = &patch.error {
+            body = body.child(div().pl(px(28.)).pr_2().text_xs().text_color(rgb(ui::ERROR)).child(error.clone()));
+        }
+
+        // What it moves: one line per object, a click selects it; the
+        // objects this level does not have, together on one line.
+        let global = |owner: &str| owner.starts_with("Cvar") || owner.starts_with("Bus") || owner == "RenderSettings";
+        let (present, missing): (Vec<_>, Vec<_>) = driven(patch).into_iter().partition(|(owner, _, entities)| !entities.is_empty() || global(owner));
+        for (index, (owner, fields, entities)) in present.into_iter().enumerate() {
+            let found = !entities.is_empty();
+            let global = global(&owner);
+            let first = entities.first().copied();
+            let mut row = div()
+                .id(SharedString::from(format!("live-drives-{}-{index}", patch.name)))
+                .flex()
+                .items_center()
+                .gap_2()
+                .pl(px(28.))
+                .pr_2()
+                .min_h(px(18.))
+                .text_xs()
+                .child(div().text_color(rgb(if active && (found || global) { ui::OK } else { ui::TEXT_DIM })).child("→"))
+                .child(div().text_color(rgb(if found || global { ui::TEXT } else { ui::TEXT_DIM })).child(owner.clone()))
+                .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_color(rgb(ui::TEXT_DIM)).child(fields.join(", ")));
+            if !found && !global {
+                row = row.child(div().text_color(rgb(ui::TEXT_DIM)).child(tr("not in this level")));
+            }
+            if let Some(entity) = first {
+                row = row
+                    .cursor_pointer()
+                    .hover(|style| style.bg(rgb(0x2a2a2a)))
+                    .tooltip(ui::tooltip(trf("Select {name} in the Outliner", &[("name", &owner)])))
+                    .on_click(move |_, _, cx| super::OutlinerPanel::reveal(entity, cx));
+            }
+            body = body.child(row);
+        }
+        if !missing.is_empty() {
+            let names: Vec<String> = missing.into_iter().map(|(owner, _, _)| owner).collect();
+            body = body.child(
+                div()
+                    .pl(px(28.))
+                    .pr_2()
+                    .text_xs()
+                    .text_color(rgb(ui::TEXT_DIM))
+                    .child(trf("Not in this level: {names}", &[("names", &names.join(", "))])),
+            );
+        }
+        if !open {
+            return body;
+        }
+        for signal in &patch.signals {
+            body = body.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .pl(px(28.))
+                    .pr_2()
+                    .h(px(16.))
+                    .text_xs()
+                    .child(div().w(px(120.)).overflow_hidden().child(signal.name.clone()))
+                    .child(value_view(&signal.value))
+                    .child(div().text_color(rgb(ui::TEXT_DIM)).child(number(&signal.value))),
+            );
+        }
+        for bind in &patch.binds {
+            let color = if bind.active { ui::OK } else { ui::TEXT_DIM };
+            let mut row = div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .pl(px(28.))
+                .pr_2()
+                .h(px(16.))
+                .text_xs()
+                .child(div().text_color(rgb(color)).child("←"))
+                .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(bind.target.clone()))
+                .child(value_view(&bind.value))
+                .child(div().w(px(120.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_color(rgb(ui::TEXT_DIM)).child(number(&bind.value)));
+            if let Some(error) = &bind.error {
+                row = row.child(div().text_color(rgb(ui::WARN)).child(error.clone()));
+            }
+            body = body.child(row);
+        }
+        body
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn binds_are_grouped_by_what_they_drive() {
+        assert_eq!(bind_owner("Fixture(\"Head 1\").dimmer"), ("Head 1".into(), "dimmer".into()));
+        assert_eq!(bind_owner("Entity(\"Core\").Transform.scale"), ("Core".into(), "Transform.scale".into()));
+        assert_eq!(bind_owner("RenderSettings.height_fog.density"), ("RenderSettings".into(), "height_fog.density".into()));
+        let bind = |target: &str, entities: Vec<u64>| protocol::BindRow { target: target.into(), entities, ..Default::default() };
+        let patch = protocol::PatchRow {
+            binds: vec![bind("Fixture(\"Head 1\").pan", vec![7]), bind("Fixture(\"Head 1\").tilt", vec![7]), bind("Light(\"Wash\").color", vec![])],
+            ..Default::default()
+        };
+        assert_eq!(driven(&patch), vec![("Head 1".into(), vec!["pan".into(), "tilt".into()], vec![7]), ("Wash".into(), vec!["color".into()], vec![])]);
     }
 }
