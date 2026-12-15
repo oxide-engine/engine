@@ -482,6 +482,7 @@ impl EditorWindow {
             .h_full()
             .flex_shrink(1.)
             .min_w(px(0.))
+            // No scrollbar: a tab bar scrolls to the active tab, as in Unreal.
             .overflow_x_scroll()
             .drag_over::<DragPanel>(|style, _, _, _| style.bg(ui::with_alpha(ui::ACCENT, 0.25)))
             .on_drop::<DragPanel>(|drag, _, cx| {

@@ -168,6 +168,7 @@ impl TabGroupRenderer for OxideTabs {
         bar = if wrap {
             bar.flex_wrap().gap_y(px(ROW_GAP))
         } else {
+            // No scrollbar: a tab bar scrolls to the active tab, as in Unreal.
             bar.h_full().overflow_x_scroll().track_scroll(&scroll)
         };
         let mut titles: Vec<(SharedString, &'static str)> = Vec::new();

@@ -7,6 +7,7 @@
 //! Le funzioni di disegno di layer e parametri le usa anche l'editor dei
 //! documenti di animazione (`anim_document.rs`).
 
+use gpui_component::scroll::ScrollableElement as _;
 use super::{PanelKind, bounds_tracker, panel_presentation};
 use crate::i18n::{tr, trf};
 use crate::session::Session;
@@ -418,7 +419,7 @@ impl Render for AnimationPanel {
             .track_focus(&self.focus)
             .id("animation-panel")
             .size_full()
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .bg(rgb(ui::PANEL_BG))
             .text_color(rgb(ui::TEXT))
             .child(bounds_tracker(PanelKind::Animation))

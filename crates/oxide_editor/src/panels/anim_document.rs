@@ -21,6 +21,7 @@
 //! I pannelli condividono una [`AnimSession`] per asset. Lo studio del
 //! gioco è uno solo: lo prende il documento disegnato per ultimo.
 
+use gpui_component::scroll::ScrollableElement as _;
 use super::anim_edit;
 use super::animation::{ParamSliders, ParamTarget, dim, layer_view, params_view, section};
 use crate::i18n::{tr, trf};
@@ -844,7 +845,7 @@ impl Render for AnimSkeletonPanel {
                     }),
             );
         }
-        div().track_focus(&self.focus).id("anim-skeleton").size_full().overflow_scroll().bg(rgb(ui::PANEL_BG)).text_color(rgb(ui::TEXT)).child(list)
+        div().track_focus(&self.focus).id("anim-skeleton").size_full().overflow_scrollbar().bg(rgb(ui::PANEL_BG)).text_color(rgb(ui::TEXT)).child(list)
     }
 }
 
@@ -967,7 +968,7 @@ impl Render for AnimClipsPanel {
             .track_focus(&self.focus)
             .id("anim-clips")
             .size_full()
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .bg(rgb(ui::PANEL_BG))
             .text_color(rgb(ui::TEXT))
             .child(list)
@@ -1559,7 +1560,7 @@ impl Render for AnimGraphPanel {
             .on_action(cx.listener(|this, _: &crate::actions::SaveScene, _, cx| this.session.update(cx, |s, cx| s.save(cx))))
             .id("anim-graph")
             .size_full()
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .bg(rgb(ui::PANEL_BG))
             .text_color(rgb(ui::TEXT))
             .child(body.pb_4())

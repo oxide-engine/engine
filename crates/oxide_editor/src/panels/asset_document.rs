@@ -14,6 +14,7 @@
 //! applicano subito (vanno nel registro degli asset e fanno partire il reimport).
 
 
+use gpui_component::scroll::ScrollableElement as _;
 use super::import_settings;
 use crate::i18n::{tr, trf};
 use crate::project::{self, ProjectState};
@@ -439,7 +440,7 @@ impl Render for AssetPreviewPanel {
             .track_focus(&self.focus)
             .id("asset-preview")
             .size_full()
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .bg(rgb(ui::DARK_BG))
             .text_color(rgb(ui::TEXT))
             .child(content)
@@ -454,7 +455,7 @@ impl Render for AssetDetailsPanel {
             .track_focus(&self.focus)
             .id("asset-details")
             .size_full()
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .bg(rgb(ui::PANEL_BG))
             .text_color(rgb(ui::TEXT))
             .child(content)

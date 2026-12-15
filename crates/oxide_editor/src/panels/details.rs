@@ -10,6 +10,7 @@
 //! componenti scelti di un'entità indicata da un altro pannello (Render
 //! Settings, Lights): li legge da sé via BRP, a intervalli.
 
+use gpui_component::scroll::ScrollableElement as _;
 use crate::i18n::{tr, trf};
 use super::{PanelKind, bounds_tracker, panel_presentation};
 use crate::brp;
@@ -1272,7 +1273,7 @@ impl DetailsPanel {
             .filter(|path| query.is_empty() || path.to_lowercase().contains(&query))
             .take(200)
             .collect();
-        let mut list = div().id("add-component-list").flex().flex_col().max_h(px(260.)).overflow_y_scroll();
+        let mut list = div().id("add-component-list").flex().flex_col().max_h(px(260.)).overflow_y_scrollbar();
         for (index, path) in candidates.into_iter().enumerate() {
             let short_name = short(&path).to_owned();
             let module = path.strip_suffix(&short_name).unwrap_or("").trim_end_matches("::").to_owned();

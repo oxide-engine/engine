@@ -15,6 +15,7 @@
 //! is visible; every change goes to the game, which owns the file
 //! (`Content/live/outputs.ron`) and its undo.
 
+use gpui_component::scroll::ScrollableElement as _;
 use super::{PanelKind, bounds_tracker, panel_presentation};
 use crate::i18n::{tr, trf};
 use crate::material::fields::{self, FieldEdit, FieldHost, Fields, NumberOptions};
@@ -352,7 +353,7 @@ impl Render for OutputsPanel {
             )
         };
 
-        let mut body = div().id("outputs-body").flex().flex_col().flex_1().min_h(px(0.)).overflow_y_scroll().pb_3();
+        let mut body = div().id("outputs-body").flex().flex_col().flex_1().min_h(px(0.)).overflow_y_scrollbar().pb_3();
         match (&state, connected) {
             (_, false) => body = body.child(div().p_3().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("Loading level…"))),
             (_, true) if self.missing => body = body.child(div().p_3().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("This game has no Live outputs."))),

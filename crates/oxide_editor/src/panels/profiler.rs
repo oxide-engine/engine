@@ -6,6 +6,7 @@
 //! Legge il gioco con `oxide.profiler.*` quattro volte al secondo, solo
 //! mentre il pannello è visibile.
 
+use gpui_component::scroll::ScrollableElement as _;
 use super::{PanelKind, bounds_tracker, panel_presentation};
 use crate::i18n::{tr, trf};
 use crate::session::Session;
@@ -382,7 +383,7 @@ impl Render for ProfilerPanel {
             ));
         }
 
-        let mut body = div().id("profiler-body").flex().flex_col().flex_1().min_h(px(0.)).overflow_y_scroll().pb_3();
+        let mut body = div().id("profiler-body").flex().flex_col().flex_1().min_h(px(0.)).pb_3();
         if !connected {
             body = body.child(div().p_3().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("Loading level…")));
         } else if let Some(error) = self.error.clone().filter(|_| snapshot.is_none()) {
@@ -403,7 +404,7 @@ impl Render for ProfilerPanel {
             .child(bounds_tracker(PanelKind::Profiler))
             .when(self.stale, |this| this.child(super::stale_badge()))
             .child(div().bg(rgb(ui::HEADER_BG)).border_b_1().border_color(rgb(ui::BORDER)).child(toolbar))
-            .child(body)
+            .child(body.overflow_y_scrollbar())
     }
 }
 
