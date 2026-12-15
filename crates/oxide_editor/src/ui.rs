@@ -76,8 +76,14 @@ pub fn icon_button(
     tool_button(id, "", active, on_click).flex().items_center().gap_1().child(picture).children(label)
 }
 
-/// Riempie lo spazio che resta in una colonna e scorre in verticale, con la
-/// barra sempre in vista. `content` è ciò che scorre.
+/// Fills what is left of a column and scrolls vertically, with the bar
+/// always in view. `content` is what scrolls.
+///
+/// Every area that scrolls shows its scrollbar: use this when the code keeps
+/// its own [`ScrollHandle`] (to scroll to a row), otherwise
+/// `overflow_y_scrollbar()` / `overflow_x_scrollbar()` of gpui-component
+/// instead of GPUI's `overflow_*_scroll()`. The test
+/// `every_scroll_area_has_a_scrollbar` checks it.
 pub fn scroll_column(id: impl Into<ElementId>, scroll: &ScrollHandle, content: impl FnOnce(Stateful<Div>) -> Stateful<Div>) -> Div {
     div()
         .relative()
@@ -358,5 +364,44 @@ mod tests {
         assert_eq!(pretty_name("translation"), "Translation");
         assert_eq!(pretty_name("0"), "0");
         assert_eq!(pretty_name("MeshMaterial3d<bevy_pbr::StandardMaterial>"), "Mesh Material3d<bevy_pbr::StandardMaterial>");
+    }
+}
+
+#[cfg(test)]
+mod scroll_tests {
+    use std::path::Path;
+
+    /// GPUI's `overflow_*_scroll()` scrolls without drawing a bar. Allowed
+    /// only in `ui.rs` (which adds the bar) or under a comment that starts
+    /// with "No scrollbar:" and says why (tab bars, for example).
+    #[test]
+    fn every_scroll_area_has_a_scrollbar() {
+        fn visit(dir: &Path, found: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    visit(&path, found);
+                    continue;
+                }
+                if path.extension().is_none_or(|ext| ext != "rs") || path.file_name().is_some_and(|name| name == "ui.rs") {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap();
+                let lines: Vec<&str> = text.lines().collect();
+                for (index, line) in lines.iter().enumerate() {
+                    let raw = [".overflow_y_scroll()", ".overflow_x_scroll()", ".overflow_scroll()"].iter().any(|call| line.contains(call));
+                    let explained = line.contains("No scrollbar:") || index.checked_sub(1).is_some_and(|before| lines[before].contains("No scrollbar:"));
+                    if raw && !explained {
+                        found.push(format!("{}:{}", path.display(), index + 1));
+                    }
+                }
+            }
+        }
+        let mut found = Vec::new();
+        visit(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut found);
+        assert!(
+            found.is_empty(),
+            "areas that scroll without a scrollbar (use overflow_y_scrollbar() or ui::scroll_column): {found:#?}"
+        );
     }
 }

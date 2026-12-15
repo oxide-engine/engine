@@ -5,6 +5,7 @@
 //! Sono finestre a sé, come le Editor Preferences: se sono già aperte
 //! vengono portate in primo piano.
 
+use gpui_component::scroll::ScrollableElement as _;
 use crate::actions;
 use crate::i18n::{tr, trf};
 use crate::ui;
@@ -86,7 +87,7 @@ impl Render for ShortcutsView {
         }
         // Help in fondo, come nel menu.
         categories.sort_by_key(|category| *category == "Help");
-        let mut body = div().id("shortcuts-body").flex_1().min_h(px(0.)).overflow_y_scroll().flex().flex_col().pb_4();
+        let mut body = div().id("shortcuts-body").flex_1().min_h(px(0.)).overflow_y_scrollbar().flex().flex_col().pb_4();
         for category in categories {
             let rows: Vec<AnyElement> = actions::COMMANDS
                 .iter()

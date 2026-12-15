@@ -12,6 +12,7 @@
 //! value of this frame and every wire a small oscilloscope
 //! (`oxide.live.patch.values`, polled while the view is drawn).
 
+use gpui_component::scroll::ScrollableElement as _;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
@@ -822,7 +823,7 @@ impl PatchView {
     }
 
     fn details(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mut panel = div().id("patch-details").w(px(240.)).flex_none().h_full().flex().flex_col().gap_1().p_2().bg(rgb(ui::PANEL_BG)).border_l_1().border_color(rgb(ui::BORDER)).overflow_y_scroll();
+        let mut panel = div().id("patch-details").w(px(240.)).flex_none().h_full().flex().flex_col().gap_1().p_2().bg(rgb(ui::PANEL_BG)).border_l_1().border_color(rgb(ui::BORDER)).overflow_y_scrollbar();
         let Some(graph) = self.graph() else { return panel.into_any_element() };
         let selected = (self.selection.len() == 1).then(|| self.selection[0].clone()).and_then(|id| graph.node(&id).cloned());
         let Some(node) = selected else {

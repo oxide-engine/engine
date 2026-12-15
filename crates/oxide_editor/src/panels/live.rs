@@ -22,6 +22,7 @@
 //! panel is visible. A game without the Live module still shows analysis,
 //! clock and music.
 
+use gpui_component::scroll::ScrollableElement as _;
 use super::{PanelKind, bounds_tracker, panel_presentation};
 use crate::i18n::{tr, trf};
 use crate::session::Session;
@@ -457,7 +458,7 @@ impl Render for LivePanel {
                 );
         }
 
-        let mut body = div().id("live-body").flex().flex_col().flex_1().min_h(px(0.)).overflow_y_scroll().pb_3();
+        let mut body = div().id("live-body").flex().flex_col().flex_1().min_h(px(0.)).pb_3();
         match (&state, connected) {
             (_, false) => body = body.child(div().p_3().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("Loading level…"))),
             (None, true) => {
@@ -480,7 +481,7 @@ impl Render for LivePanel {
             .child(bounds_tracker(PanelKind::Live))
             .when(self.stale, |this| this.child(super::stale_badge()))
             .child(div().bg(rgb(ui::HEADER_BG)).border_b_1().border_color(rgb(ui::BORDER)).child(toolbar))
-            .child(body)
+            .child(body.overflow_y_scrollbar())
     }
 }
 

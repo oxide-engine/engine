@@ -11,6 +11,7 @@
 //!   dei nodi; rotella: zoom sul cursore;
 //! - Alt+click su un pin o un filo: lo scollega; doppio click su un filo: reroute.
 
+use gpui_component::scroll::ScrollableElement as _;
 use super::document::Document;
 use super::fields::{self, FieldEdit, FieldHost, Fields};
 use super::layout::{self, Hit};
@@ -1305,7 +1306,7 @@ impl MaterialEditor {
             .border_color(rgb(ui::BORDER))
             .bg(rgb(ui::PANEL_BG))
             .child(tabs)
-            .child(div().id("mat-side-body").flex_1().min_h(px(0.)).overflow_y_scroll().child(body))
+            .child(div().id("mat-side-body").flex_1().min_h(px(0.)).overflow_y_scrollbar().child(body))
             .into_any_element()
     }
 
@@ -1700,7 +1701,7 @@ impl Render for MaterialEditor {
                             .border_r_1()
                             .border_color(rgb(ui::BORDER))
                             .child(preview_panel)
-                            .child(div().id("mat-details").flex_1().min_h(px(0.)).overflow_y_scroll().child(details)),
+                            .child(div().id("mat-details").flex_1().min_h(px(0.)).overflow_y_scrollbar().child(details)),
                     )
                     .child(
                         div()

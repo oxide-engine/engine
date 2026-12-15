@@ -5,6 +5,7 @@
 //! thread a parte. L'avanzamento è in un avviso (e nella finestra, se la si
 //! riapre), il log completo nell'Output Log, sotto Package.
 
+use gpui_component::scroll::ScrollableElement as _;
 use crate::i18n::{tr, trf};
 use crate::log::{Level, LogBuffer};
 use crate::panels::{LogView, OutputLogPanel};
@@ -578,7 +579,7 @@ impl Render for PackagingView {
                             .id("package-status")
                             .flex_1()
                             .min_h(px(0.))
-                            .overflow_y_scroll()
+                            .overflow_y_scrollbar()
                             .text_xs()
                             .text_color(rgb(color))
                             .child(self.error.clone().unwrap_or(text)),

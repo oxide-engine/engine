@@ -4,6 +4,7 @@
 //! della scena seguono le modifiche dal vivo; gli switch statici (⚑)
 //! ricompilano lo shader.
 
+use gpui_component::scroll::ScrollableElement as _;
 use super::fields::{self, FieldEdit, FieldHost, Fields, NumberOptions};
 use super::picker::{ColorPicker, PickerEvent};
 use super::preview::{self, Preview, PreviewHost, PreviewSource};
@@ -567,7 +568,7 @@ impl Render for InstanceEditor {
                             .id("inst-body")
                             .flex_1()
                             .min_w(px(0.))
-                            .overflow_y_scroll()
+                            .overflow_y_scrollbar()
                             .child(div().px_3().py_1().bg(rgb(0x2a2a2a)).border_b_1().border_color(rgb(ui::BORDER)).text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("Parent")))
                             .child(Self::row(tr("Parent Material"), parent_field))
                             .children(chain.map(|chain| div().px_3().pb_2().text_xs().text_color(rgb(ui::TEXT_DIM)).child(trf("Inherits from: {chain}", &[("chain", &chain)]))))

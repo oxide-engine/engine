@@ -10,6 +10,7 @@
 //!
 //! GPUI has no transforms: every measure is multiplied by the zoom by hand.
 
+use gpui_component::scroll::ScrollableElement as _;
 use crate::i18n::{tr, tr_dyn};
 use crate::ui;
 use gpui::{
@@ -840,7 +841,7 @@ pub fn search_menu<V: 'static>(
     let selected = menu.selected.min(menu.items.len().saturating_sub(1));
     let left = f32::from(menu.at.x).min(menu.view[0] - WIDTH - 8.).max(4.);
     let top = f32::from(menu.at.y).min(menu.view[1] - HEIGHT - 8.).max(4.);
-    let mut list = div().id(SharedString::from(format!("{}-list", menu.id))).flex().flex_col().flex_1().min_h(px(0.)).overflow_y_scroll();
+    let mut list = div().id(SharedString::from(format!("{}-list", menu.id))).flex().flex_col().flex_1().min_h(px(0.)).overflow_y_scrollbar();
     let mut category = SharedString::default();
     for (index, item) in menu.items.iter().enumerate().take(160) {
         if !menu.searching && item.category != category {

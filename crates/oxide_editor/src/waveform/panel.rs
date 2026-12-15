@@ -1,5 +1,6 @@
 //! What the waveform editor looks like: toolbar, waveform, side panel.
 
+use gpui_component::scroll::ScrollableElement as _;
 use super::editor::{Drag, Field, Handle, WaveformEditor};
 use super::view::{self, Picture, Span, Units};
 use crate::i18n::{tr, trf};
@@ -537,7 +538,7 @@ impl WaveformEditor {
             .w(px(SIDE_WIDTH))
             .h_full()
             .flex_none()
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .border_l_1()
             .border_color(rgb(ui::BORDER))
             .child(column)

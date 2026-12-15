@@ -10,6 +10,7 @@
 //! selects it: its kind changes or it goes away from the bar above the
 //! timeline; a double click on the timeline adds a section on that bar.
 
+use gpui_component::scroll::ScrollableElement as _;
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -740,7 +741,7 @@ impl Render for TrackTimelinePanel {
                         div()
                             .id("track-timeline-scroll")
                             .size_full()
-                            .overflow_x_scroll()
+                            .overflow_x_scrollbar()
                             .cursor_pointer()
                             .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, cx| this.mouse_down(event, cx)))
                             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| this.mouse_move(event, cx)))

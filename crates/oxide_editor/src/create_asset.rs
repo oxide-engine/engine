@@ -368,21 +368,16 @@ impl Render for CreateView {
                     .child(titlebar::window_controls(window)),
             )
             .child(div().px_4().pt_4().pb_2().child(Input::new(&self.search).prefix(icons::component("search"))))
-            .child(
-                div()
-                    .id("create-cards")
-                    .flex_1()
-                    .min_h(px(0.))
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
+            .child(ui::scroll_column("create-cards", &self.scroll, |this| {
+                this
                     .px_4()
                     .pb_3()
                     .flex()
                     .flex_col()
                     .gap_2()
                     .when(cards.is_empty(), |this| this.child(div().p_2().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("Nothing to create with this name."))))
-                    .children(cards),
-            )
+                    .children(cards)
+            }))
             .child(
                 div()
                     .flex_none()

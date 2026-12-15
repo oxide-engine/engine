@@ -11,6 +11,7 @@
 //! Le impostazioni dell'asset vanno nel registro degli asset (`Content/.oxassets`); ogni modifica fa
 //! partire un reimport, e Reimport rifà i processati anche se la cache è valida.
 
+use gpui_component::scroll::ScrollableElement as _;
 use super::{PanelKind, bounds_tracker, panel_presentation};
 use crate::i18n::{tr, trf};
 use crate::log::Level;
@@ -325,7 +326,7 @@ impl Render for ImportSettingsPanel {
         let thumbnail = selected.as_deref().and_then(|path| state.update(cx, |state, _| state.thumbnail(path)));
         let s = state.read(cx);
         let busy = s.busy.clone();
-        let mut body = div().id("import-settings-body").flex_1().min_h(px(0.)).overflow_y_scroll().flex().flex_col().pb_3();
+        let mut body = div().id("import-settings-body").flex_1().min_h(px(0.)).overflow_y_scrollbar().flex().flex_col().pb_3();
 
         match (&s.current, selected.as_deref().and_then(|path| s.current.as_ref()?.record(path))) {
             (None, _) => {
