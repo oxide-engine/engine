@@ -90,6 +90,14 @@ pub fn create(world: &mut World, kind: EntityKind, parent: Option<Entity>) -> En
         EntityKind::Capsule => {
             entity.insert((Shape::Capsule { radius: 0.4, length: 1.0 }, gray));
         }
+        // The actors that the simulation moves: they stand still in the editor and
+        // fall at Play. Dropped from where they appear, in front of the camera.
+        EntityKind::PhysicsCube => {
+            entity.insert((Shape::Cuboid { size: Vec3::ONE }, gray));
+        }
+        EntityKind::PhysicsSphere => {
+            entity.insert((Shape::Sphere { radius: 0.5 }, gray));
+        }
         EntityKind::DirectionalLight => {
             entity.insert((
                 DirectionalLight::default(),
@@ -206,11 +214,28 @@ pub fn create(world: &mut World, kind: EntityKind, parent: Option<Entity>) -> En
             }
         }
     }
+    #[cfg(feature = "physics")]
+    add_body(&mut entity, kind);
     let id = entity.id();
     if let Some(parent) = parent {
         world.entity_mut(id).insert(ChildOf(parent));
     }
     id
+}
+
+/// The body of the shapes, as in Unreal: a shape placed in the level blocks
+/// (a static body with a collider as large as the shape), a physics actor is
+/// moved by the simulation. Both can be changed in Details (`RigidBody`) or removed.
+#[cfg(feature = "physics")]
+fn add_body(entity: &mut EntityWorldMut, kind: EntityKind) {
+    use oxide_physics::RigidBody;
+    let body = match kind {
+        EntityKind::Cube | EntityKind::Sphere | EntityKind::Plane | EntityKind::Cylinder | EntityKind::Capsule => RigidBody::Static,
+        EntityKind::PhysicsCube | EntityKind::PhysicsSphere => RigidBody::Dynamic,
+        _ => return,
+    };
+    let Some(shape) = entity.get::<Shape>().copied() else { return };
+    entity.insert((body, shape.collider()));
 }
 
 /// The roots of a set of entities: those without ancestors in the set.
@@ -454,5 +479,38 @@ mod tests {
         assert_eq!(reparent(world, &[entity], None), vec![entity]);
         assert!(world.get::<ChildOf>(entity).is_none());
         assert_eq!(world.get::<Transform>(entity).unwrap().translation, Vec3::new(1.0, 2.0, 3.0));
+    }
+
+    #[cfg(feature = "physics")]
+    #[test]
+    fn shapes_block_and_physics_actors_are_dynamic() {
+        use oxide_physics::{Collider, RigidBody};
+        let mut app = app();
+        let world = app.world_mut();
+        let cube = create(world, EntityKind::Cube, None);
+        assert_eq!(world.get::<RigidBody>(cube), Some(&RigidBody::Static));
+        assert_eq!(world.get::<Collider>(cube), Some(&Collider::Cuboid { size: Vec3::ONE }));
+        let falling = create(world, EntityKind::PhysicsCube, None);
+        assert_eq!(world.get::<RigidBody>(falling), Some(&RigidBody::Dynamic));
+        assert_eq!(world.get::<Collider>(falling), Some(&Collider::Cuboid { size: Vec3::ONE }));
+        assert!(world.get::<Shape>(falling).is_some(), "a physics actor can be seen");
+        let ball = create(world, EntityKind::PhysicsSphere, None);
+        assert_eq!(world.get::<RigidBody>(ball), Some(&RigidBody::Dynamic));
+        assert_eq!(world.get::<Collider>(ball), Some(&Collider::Sphere { radius: 0.5 }));
+        // What is not a shape gets no body.
+        let empty = create(world, EntityKind::Empty, None);
+        assert!(world.get::<RigidBody>(empty).is_none());
+        assert!(world.get::<Collider>(empty).is_none());
+    }
+
+    #[cfg(feature = "physics")]
+    #[test]
+    fn colliders_have_the_size_of_their_shape() {
+        use oxide_physics::Collider;
+        assert_eq!(Shape::Capsule { radius: 0.4, length: 1.0 }.collider(), Collider::Capsule { radius: 0.4, height: 1.8 });
+        assert_eq!(Shape::Cylinder { radius: 0.5, height: 2.0 }.collider(), Collider::Cylinder { radius: 0.5, height: 2.0 });
+        let Collider::Cuboid { size } = (Shape::Plane { size: Vec2::new(4.0, 3.0) }).collider() else { panic!("a plane is a thin box") };
+        assert_eq!((size.x, size.y), (4.0, 3.0));
+        assert!(size.z > 0.0 && size.z < 0.1);
     }
 }

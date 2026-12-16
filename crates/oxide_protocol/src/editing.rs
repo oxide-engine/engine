@@ -216,6 +216,10 @@ pub enum EntityKind {
     Plane,
     Cylinder,
     Capsule,
+    /// A cube that falls and is pushed (dynamic `RigidBody` with its collider).
+    PhysicsCube,
+    /// A ball that falls, rolls and is pushed (dynamic `RigidBody` with its collider).
+    PhysicsSphere,
     DirectionalLight,
     PointLight,
     SpotLight,
@@ -256,13 +260,15 @@ pub enum EntityKind {
 }
 
 impl EntityKind {
-    pub const ALL: [EntityKind; 26] = [
+    pub const ALL: [EntityKind; 28] = [
         Self::Empty,
         Self::Cube,
         Self::Sphere,
         Self::Plane,
         Self::Cylinder,
         Self::Capsule,
+        Self::PhysicsCube,
+        Self::PhysicsSphere,
         Self::DirectionalLight,
         Self::PointLight,
         Self::SpotLight,
@@ -294,6 +300,8 @@ impl EntityKind {
             Self::Plane => "Plane",
             Self::Cylinder => "Cylinder",
             Self::Capsule => "Capsule",
+            Self::PhysicsCube => "Physics Cube",
+            Self::PhysicsSphere => "Physics Sphere",
             Self::DirectionalLight => "Directional Light",
             Self::PointLight => "Point Light",
             Self::SpotLight => "Spot Light",
@@ -326,6 +334,8 @@ impl EntityKind {
             Self::Plane => "plane",
             Self::Cylinder => "cylinder",
             Self::Capsule => "capsule",
+            Self::PhysicsCube => "physics_cube",
+            Self::PhysicsSphere => "physics_sphere",
             Self::DirectionalLight => "directional_light",
             Self::PointLight => "point_light",
             Self::SpotLight => "spot_light",
