@@ -9,6 +9,7 @@
 
 use super::outliner::{INDENT, tree_guides};
 use super::{PanelKind, bounds_tracker, panel_presentation};
+use crate::content_ops::Item;
 use crate::i18n::{tr, trf};
 use crate::toasts::Toast;
 use crate::project::{self, ProjectState};
@@ -32,6 +33,13 @@ use std::path::PathBuf;
 pub struct DraggedAsset {
     pub path: String,
     pub kind: AssetKind,
+    pub label: SharedString,
+}
+
+/// A folder dragged in the Content Browser, to move it into another one.
+#[derive(Clone)]
+pub struct DraggedFolder {
+    pub path: String,
     pub label: SharedString,
 }
 
@@ -164,16 +172,20 @@ pub struct ContentBrowserPanel {
     focus: FocusHandle,
     search: Option<(Entity<InputState>, Subscription)>,
     inputs_window: Option<WindowId>,
-    /// Open context menu: where, and on which asset (none: the background).
-    menu: Option<(Point<Pixels>, Option<String>)>,
-    /// Rename in progress: the asset and the box.
-    renaming: Option<(String, Entity<InputState>, Subscription)>,
+    /// Open context menu: where, and on what.
+    menu: Option<(Point<Pixels>, MenuTarget)>,
+    /// Rename in progress.
+    renaming: Option<Renaming>,
+    /// The menu entry being run was on a folder (Rename, Delete).
+    menu_is_folder: bool,
+    /// The last click was in the folder tree: Delete and F2 act on its folder.
+    tree_focused: bool,
+    /// The items of the grid in the order they are drawn (Shift+click ranges).
+    order: Vec<Item>,
     /// The folders open in the tree.
     expanded: HashSet<String>,
     /// The last folder shown: when it changes the tree opens down to it.
     shown_folder: Option<String>,
-    /// The folder selected in the grid, with a single click.
-    selected_folder: Option<String>,
     tree_scroll: ScrollHandle,
     grid_scroll: ScrollHandle,
     /// The last "Show in Content Browser" already scrolled to.
@@ -219,8 +231,27 @@ fn folder_rows(folders: &[String], expanded: &HashSet<String>) -> Vec<FolderRow>
     out
 }
 
-/// What an entry of the context menu does.
-type MenuAction = fn(&mut ContentBrowserPanel, String, &mut Window, &mut Context<ContentBrowserPanel>);
+/// What the context menu was opened on.
+#[derive(Clone, Debug, PartialEq)]
+enum MenuTarget {
+    /// The empty space of the grid.
+    Background,
+    Asset(String),
+    /// A folder, in the grid or in the tree (`in_tree`).
+    Folder { path: String, in_tree: bool },
+}
+
+/// A name being changed: of an asset or a folder, in the grid or in the tree.
+struct Renaming {
+    item: Item,
+    in_tree: bool,
+    input: Entity<InputState>,
+    _subscription: Subscription,
+}
+
+/// What an entry of the context menu does: on the path of the item (or the
+/// open folder), and whether the menu came from the tree.
+type MenuAction = fn(&mut ContentBrowserPanel, String, bool, &mut Window, &mut Context<ContentBrowserPanel>);
 
 impl ContentBrowserPanel {
     pub fn new(cx: &mut Context<Self>) -> Self {
@@ -232,9 +263,11 @@ impl ContentBrowserPanel {
             inputs_window: None,
             menu: None,
             renaming: None,
+            menu_is_folder: false,
+            tree_focused: false,
+            order: Vec::new(),
             expanded: HashSet::from([String::new()]),
             shown_folder: None,
-            selected_folder: None,
             tree_scroll: ScrollHandle::new(),
             grid_scroll: ScrollHandle::new(),
             revealed: 0,
@@ -301,21 +334,74 @@ impl ContentBrowserPanel {
         input
     }
 
-    fn open_menu(&mut self, position: Point<Pixels>, asset: Option<String>, cx: &mut Context<Self>) {
-        if let Some(path) = &asset {
-            let path = path.clone();
+    fn open_menu(&mut self, position: Point<Pixels>, target: MenuTarget, cx: &mut Context<Self>) {
+        // A right click on something outside the selection selects it alone.
+        let item = match &target {
+            MenuTarget::Asset(path) => Some(Item::Asset(path.clone())),
+            MenuTarget::Folder { path, in_tree: false } => Some(Item::Folder(path.clone())),
+            _ => None,
+        };
+        if let Some(item) = item {
             ProjectState::global(cx).update(cx, |state, cx| {
-                state.selected = Some(path);
-                cx.notify();
+                let selection = state.selection();
+                if selection.contains(&item) {
+                    state.select(selection, Some(item), cx);
+                } else {
+                    state.select(vec![item.clone()], Some(item), cx);
+                }
             });
         }
-        self.menu = Some((position, asset));
+        self.menu = Some((position, target));
         cx.notify();
     }
 
-    /// The name is changed in the asset's tile.
-    fn start_rename(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
-        let stem = crate::asset_actions::split_extension(project::file_name(&path)).0.to_owned();
+    /// Selection by click: alone, Ctrl adds or removes, Shift takes the
+    /// range from the last plain click, as in Explorer and Unreal.
+    fn click_item(&mut self, item: Item, modifiers: gpui::Modifiers, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        self.tree_focused = false;
+        let order = self.order.clone();
+        ProjectState::global(cx).update(cx, |state, cx| {
+            let selection = state.selection();
+            if modifiers.shift {
+                let anchor = state.anchor.clone().or_else(|| state.primary()).unwrap_or_else(|| item.clone());
+                let range = match (order.iter().position(|i| *i == anchor), order.iter().position(|i| *i == item)) {
+                    (Some(a), Some(b)) => order[a.min(b)..=a.max(b)].to_vec(),
+                    _ => vec![item.clone()],
+                };
+                let mut items = if modifiers.control { selection } else { Vec::new() };
+                for one in range {
+                    if !items.contains(&one) {
+                        items.push(one);
+                    }
+                }
+                state.anchor = Some(anchor);
+                state.select(items, Some(item), cx);
+            } else if modifiers.control {
+                let mut items = selection;
+                if let Some(index) = items.iter().position(|i| *i == item) {
+                    items.remove(index);
+                    let primary = items.last().cloned();
+                    state.select(items, primary, cx);
+                } else {
+                    items.push(item.clone());
+                    state.select(items, Some(item.clone()), cx);
+                }
+                state.anchor = Some(item);
+            } else {
+                state.anchor = Some(item.clone());
+                state.select(vec![item.clone()], Some(item), cx);
+            }
+        });
+    }
+
+    /// The name is changed in place: in the tile, or in the tree row.
+    fn start_rename(&mut self, item: Item, in_tree: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let name = project::file_name(item.path());
+        let stem = match &item {
+            Item::Asset(_) => crate::asset_actions::split_extension(name).0.to_owned(),
+            Item::Folder(_) => name.to_owned(),
+        };
         let input = cx.new(|cx| {
             let mut input = InputState::new(window, cx);
             input.set_value(stem, window, cx);
@@ -325,32 +411,106 @@ impl ContentBrowserPanel {
         });
         let subscription = cx.subscribe(&input, |this, input, event: &InputEvent, cx| {
             if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur)
-                && let Some((path, ..)) = this.renaming.take()
+                && let Some(renaming) = this.renaming.take()
             {
                 let name = input.read(cx).value().to_string();
-                cx.defer(move |cx| {
-                    let renamed = crate::asset_actions::rename(&path, &name, cx);
-                    crate::asset_actions::report(renamed, tr("Cannot rename the asset"), cx);
+                cx.defer(move |cx| match renaming.item {
+                    Item::Asset(path) => {
+                        let renamed = crate::asset_actions::rename(&path, &name, cx);
+                        crate::asset_actions::report(renamed, tr("Cannot rename the asset"), cx);
+                    }
+                    Item::Folder(path) => {
+                        let renamed = crate::content_ops::rename_folder(&path, &name, cx);
+                        crate::asset_actions::report(renamed, tr("Cannot rename the folder"), cx);
+                    }
                 });
                 cx.notify();
             }
         });
-        self.renaming = Some((path, input, subscription));
+        self.renaming = Some(Renaming { item, in_tree, input, _subscription: subscription });
         cx.notify();
     }
 
-    fn render_menu(&self, position: Point<Pixels>, asset: Option<String>, cx: &mut Context<Self>) -> AnyElement {
-        const OPEN: (&str, &str, MenuAction) = ("open", "Open", |_, path, _, cx| crate::asset_actions::open_asset(&path, cx));
-        const INSTANCE: (&str, &str, MenuAction) = ("material-instance", "Create Material Instance", |_, path, _, cx| {
+    /// The rename box for `item` drawn there (tree or grid), if it is being renamed.
+    fn rename_box(&self, item: &Item, in_tree: bool) -> Option<AnyElement> {
+        let renaming = self.renaming.as_ref().filter(|renaming| renaming.item == *item && renaming.in_tree == in_tree)?;
+        Some(div().w_full().id("content-rename").on_click(|_, _, cx| cx.stop_propagation()).child(Input::new(&renaming.input).xsmall()).into_any_element())
+    }
+
+    /// A new folder inside `parent`, with its name ready to be typed.
+    fn new_folder(&mut self, parent: String, in_tree: bool, window: &mut Window, cx: &mut Context<Self>) {
+        match crate::content_ops::new_folder(&parent, cx) {
+            Ok(path) => {
+                self.expanded.insert(parent);
+                let item = Item::Folder(path);
+                ProjectState::global(cx).update(cx, |state, cx| state.select(vec![item.clone()], Some(item.clone()), cx));
+                self.start_rename(item, in_tree, window, cx);
+            }
+            Err(error) => crate::asset_actions::report::<()>(Err(error), tr("Cannot create the folder"), cx),
+        }
+    }
+
+    /// Delete: the folder of the tree after a click there, else the selection.
+    fn delete_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.renaming.is_some() {
+            return;
+        }
+        let folder = ProjectState::global(cx).read(cx).folder.clone();
+        if self.tree_focused {
+            if !folder.is_empty() {
+                crate::content_ops::ask_delete(vec![Item::Folder(folder)], window, cx);
+            }
+        } else {
+            self.delete(None, window, cx);
+        }
+    }
+
+    /// F2: renames the tree's folder or the item clicked last.
+    fn rename_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let state = ProjectState::global(cx).read(cx);
+        let (folder, primary) = (state.folder.clone(), state.primary());
+        if self.tree_focused {
+            if !folder.is_empty() {
+                self.start_rename(Item::Folder(folder), true, window, cx);
+            }
+        } else if let Some(item) = primary {
+            self.start_rename(item, false, window, cx);
+        }
+    }
+
+    /// Asks before sending the selection (or `item`, if outside it) to the Recycle Bin.
+    fn delete(&mut self, item: Option<Item>, window: &mut Window, cx: &mut Context<Self>) {
+        let selection = ProjectState::global(cx).read(cx).selection();
+        let items = match item {
+            Some(item) if !selection.contains(&item) => vec![item],
+            _ => selection,
+        };
+        crate::content_ops::ask_delete(items, window, cx);
+    }
+
+    /// Moves what was dropped on `folder`: the selection when the dragged
+    /// item is part of it.
+    fn drop_into(dragged: Item, folder: String, cx: &mut App) {
+        let selection = ProjectState::global(cx).read(cx).selection();
+        let items = if selection.contains(&dragged) { selection } else { vec![dragged] };
+        cx.defer(move |cx| {
+            let moved = crate::content_ops::move_items(&items, &folder, cx);
+            crate::asset_actions::report(moved, tr("Cannot move"), cx);
+        });
+    }
+
+    fn render_menu(&self, position: Point<Pixels>, target: MenuTarget, cx: &mut Context<Self>) -> AnyElement {
+        const OPEN: (&str, &str, MenuAction) = ("open", "Open", |_, path, _, _, cx| crate::asset_actions::open_asset(&path, cx));
+        const INSTANCE: (&str, &str, MenuAction) = ("material-instance", "Create Material Instance", |_, path, _, _, cx| {
             cx.defer(move |cx| {
                 let created = crate::asset_actions::create_instance(&path, cx);
                 crate::asset_actions::report(created, tr("Cannot create the asset"), cx);
             })
         });
-        const PLACE: (&str, &str, MenuAction) = ("create", "Add to Level", |_, path, _, cx| {
+        const PLACE: (&str, &str, MenuAction) = ("create", "Add to Level", |_, path, _, _, cx| {
             Session::global(cx).update(cx, |session, cx| session.spawn_asset(path, Some([0.5, 0.5]), None, cx))
         });
-        const START: (&str, &str, MenuAction) = ("startup", "Set as Start Level", |_, path, _, cx| {
+        const START: (&str, &str, MenuAction) = ("startup", "Set as Start Level", |_, path, _, _, cx| {
             let set = ProjectState::global(cx).update(cx, |state, cx| state.set_start_level(Some(path.clone()), cx));
             match set {
                 Ok(()) => Toast::success(tr("Start level set"))
@@ -359,48 +519,78 @@ impl ContentBrowserPanel {
                 Err(error) => Toast::error(tr("Cannot set the start level")).text(format!("{error:#}")).show(cx),
             };
         });
-        const RENAME: (&str, &str, MenuAction) = ("rename", "Rename", |this, path, window, cx| this.start_rename(path, window, cx));
-        const DUPLICATE: (&str, &str, MenuAction) = ("duplicate", "Duplicate", |_, path, _, cx| {
+        const RENAME: (&str, &str, MenuAction) = ("rename", "Rename", |this, path, in_tree, window, cx| {
+            let item = if this.menu_is_folder { Item::Folder(path) } else { Item::Asset(path) };
+            this.start_rename(item, in_tree, window, cx)
+        });
+        const DUPLICATE: (&str, &str, MenuAction) = ("duplicate", "Duplicate", |_, path, _, _, cx| {
             cx.defer(move |cx| {
                 let copied = crate::asset_actions::duplicate(&path, cx);
                 crate::asset_actions::report(copied, tr("Cannot duplicate the asset"), cx);
             })
         });
-        const REIMPORT: (&str, &str, MenuAction) = ("restart", "Reimport", |_, path, _, cx| {
+        const REIMPORT: (&str, &str, MenuAction) = ("restart", "Reimport", |_, path, _, _, cx| {
             ProjectState::global(cx).update(cx, |state, cx| state.reimport(vec![path], cx))
         });
-        const EXPLORER: (&str, &str, MenuAction) = ("folder", "Show in Explorer", |_, path, _, cx| {
+        const EXPLORER: (&str, &str, MenuAction) = ("folder", "Show in Explorer", |_, path, _, _, cx| {
             if let Some(open) = &ProjectState::global(cx).read(cx).current {
                 cx.reveal_path(&open.content_dir().join(path));
             }
         });
-        const DELETE: (&str, &str, MenuAction) = ("trash", "Delete", |_, path, window, cx| crate::asset_actions::ask_delete(path, window, cx));
-        const CREATE: (&str, &str, MenuAction) = ("create", "Create…", |_, _, _, cx| crate::create_asset::open(None, cx));
-        const REFERENCES: (&str, &str, MenuAction) = ("references", "Show References", |_, path, _, cx| {
+        const DELETE: (&str, &str, MenuAction) = ("trash", "Delete", |this, path, _, window, cx| {
+            let item = if this.menu_is_folder { Item::Folder(path) } else { Item::Asset(path) };
+            this.delete(Some(item), window, cx)
+        });
+        const CREATE: (&str, &str, MenuAction) = ("create", "Create…", |_, _, _, _, cx| crate::create_asset::open(None, cx));
+        const NEW_FOLDER: (&str, &str, MenuAction) = ("folder-new", "New Folder", |this, path, in_tree, window, cx| this.new_folder(path, in_tree, window, cx));
+        const OPEN_FOLDER: (&str, &str, MenuAction) = ("folder-open", "Open", |_, path, _, _, cx| open_folder(&path, cx));
+        const REFERENCES: (&str, &str, MenuAction) = ("references", "Show References", |_, path, _, _, cx| {
             super::reference_viewer::show_references(crate::references::RefNode::asset(path), cx)
         });
-        const IMPORT: (&str, &str, MenuAction) = ("import", "Import…", |_, _, _, cx| {
-            let folder = ProjectState::global(cx).read(cx).folder.clone();
-            crate::import_files::pick_and_import(folder, cx);
+        const IMPORT: (&str, &str, MenuAction) = ("import", "Import…", |_, path, _, _, cx| crate::import_files::pick_and_import(path, cx));
+        const IMPORT_SPLIT: (&str, &str, MenuAction) = ("import", "Import as Separate Objects…", |_, path, _, _, cx| {
+            crate::import_files::pick_and_import_with(path, true, cx)
         });
-        let groups: Vec<Vec<(&str, &str, MenuAction)>> = match asset.as_deref().map(AssetKind::from_path) {
-            None => vec![vec![CREATE], vec![IMPORT, EXPLORER]],
-            Some(kind) => {
+        const SPLIT: (&str, &str, MenuAction) = ("mesh", "Split into Objects", |_, path, _, _, cx| {
+            cx.defer(move |cx| {
+                let split = crate::content_ops::split_model(&path, cx);
+                crate::asset_actions::report(split, tr("Cannot split the model"), cx);
+            })
+        });
+        let (path, in_tree) = match &target {
+            MenuTarget::Background => (ProjectState::global(cx).read(cx).folder.clone(), false),
+            MenuTarget::Asset(path) => (path.clone(), false),
+            MenuTarget::Folder { path, in_tree } => (path.clone(), *in_tree),
+        };
+        let groups: Vec<Vec<(&str, &str, MenuAction)>> = match &target {
+            MenuTarget::Background => vec![vec![CREATE, NEW_FOLDER], vec![IMPORT, IMPORT_SPLIT, EXPLORER]],
+            // The root of Content cannot be renamed, moved or deleted.
+            MenuTarget::Folder { path, .. } if path.is_empty() => vec![vec![NEW_FOLDER], vec![IMPORT, EXPLORER]],
+            MenuTarget::Folder { in_tree, .. } => {
+                let first = if *in_tree { vec![NEW_FOLDER] } else { vec![OPEN_FOLDER, NEW_FOLDER] };
+                vec![first, vec![RENAME], vec![IMPORT, EXPLORER], vec![DELETE]]
+            }
+            MenuTarget::Asset(asset) => {
+                let kind = AssetKind::from_path(asset);
                 let mut first = vec![OPEN];
                 match kind {
                     Some(AssetKind::Material | AssetKind::MaterialInstance) => first.push(INSTANCE),
                     Some(AssetKind::Gltf | AssetKind::Audio | AssetKind::Ui | AssetKind::Effect | AssetKind::Splat) => first.push(PLACE),
-                    Some(AssetKind::Scene) if ProjectState::global(cx).read(cx).start_level() != asset.as_deref() => first.push(START),
+                    Some(AssetKind::Scene) if ProjectState::global(cx).read(cx).start_level() != Some(asset.as_str()) => first.push(START),
                     _ => {}
                 }
                 let mut tools = vec![EXPLORER];
                 if matches!(kind, Some(AssetKind::Gltf | AssetKind::Texture | AssetKind::HdrTexture | AssetKind::Audio | AssetKind::Splat)) {
                     tools.insert(0, REIMPORT);
                 }
+                if asset.to_ascii_lowercase().ends_with(".glb") {
+                    tools.insert(1, SPLIT);
+                }
                 vec![first, vec![REFERENCES], vec![RENAME, DUPLICATE], tools, vec![DELETE]]
             }
         };
-        let path = asset.unwrap_or_else(|| ProjectState::global(cx).read(cx).folder.clone());
+        // With several items selected Delete says how many.
+        let selected = ProjectState::global(cx).read(cx).selection().len();
         let mut list = div()
             .id("content-menu")
             .occlude()
@@ -423,6 +613,7 @@ impl ContentBrowserPanel {
             for (icon, label, run) in group {
                 let path = path.clone();
                 let danger = icon == "trash";
+                let text = if danger && selected > 1 && !in_tree { trf("Delete {count} Items", &[("count", &selected)]) } else { tr(label).into() };
                 let color = if danger { ui::ERROR } else { ui::TEXT };
                 list = list.child(
                     div()
@@ -436,11 +627,12 @@ impl ContentBrowserPanel {
                         .text_color(rgb(color))
                         .hover(|this| this.bg(rgb(if danger { 0x5a2626 } else { ui::SELECTED })).text_color(rgb(0xffffff)))
                         .child(crate::icons::icon(icon, color, 13.))
-                        .child(tr(label))
+                        .child(text)
                         .on_click(cx.listener(move |this, _, window, cx| {
+                            this.menu_is_folder = matches!(this.menu, Some((_, MenuTarget::Folder { .. })));
                             this.menu = None;
                             cx.notify();
-                            run(this, path.clone(), window, cx);
+                            run(this, path.clone(), in_tree, window, cx);
                         })),
                 );
             }
@@ -520,6 +712,22 @@ impl ContentBrowserPanel {
                 .tooltip(ui::tooltip(tr("Import files into this folder (or drop them here from Explorer)")))
                 .when(!has_project, |this| this.opacity(0.5))
             })
+            .child(
+                ui::icon_button(
+                    "content-new-folder",
+                    "folder-new",
+                    None,
+                    false,
+                    cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                        if ProjectState::global(cx).read(cx).current.is_some() {
+                            let folder = ProjectState::global(cx).read(cx).folder.clone();
+                            this.new_folder(folder, false, window, cx);
+                        }
+                    }),
+                )
+                .tooltip(ui::tooltip(tr("New Folder in this folder")))
+                .when(!has_project, |this| this.opacity(0.5)),
+            )
             .child({
                 let state = state.clone();
                 ui::icon_button("content-rescan", "restart", None, false, move |_, _, cx| {
@@ -571,7 +779,6 @@ impl ContentBrowserPanel {
             path = parent;
         }
         self.shown_folder = Some(rows_changed.to_owned());
-        self.selected_folder = None;
         self.grid_scroll.set_offset(Point::default());
     }
 
@@ -589,15 +796,25 @@ impl ContentBrowserPanel {
                 let label = if row.path.is_empty() { tr("Content").to_string() } else { project::file_name(&row.path).to_owned() };
                 let selected = row.path == current;
                 let open = row.open || (selected && !row.has_children);
-                let (folder, toggled) = (row.path.clone(), row.path.clone());
-                let drop_folder = row.path.clone();
-                div()
-                    .id(("content-folder", index))
-                    .drag_over::<ExternalPaths>(|style, _, _, _| style.bg(ui::with_alpha(ui::ACCENT, 0.35)))
-                    .on_drop(move |paths: &ExternalPaths, _, cx| {
-                        cx.stop_propagation();
-                        let _ = crate::import_files::import(paths.paths().to_vec(), drop_folder.clone(), cx);
-                    })
+                let (folder, toggled, menu_folder) = (row.path.clone(), row.path.clone(), row.path.clone());
+                let name: SharedString = label.clone().into();
+                let renamed = self.rename_box(&Item::Folder(row.path.clone()), true);
+                let row_div = drop_target(div().id(("content-folder", index)), row.path.clone());
+                // The root cannot be moved.
+                let row_div = if row.path.is_empty() {
+                    row_div
+                } else {
+                    let drag = DraggedFolder { path: row.path.clone(), label: name };
+                    row_div.on_drag(drag, |drag: &DraggedFolder, _, _, cx| cx.new(|_| DragPreview { label: drag.label.clone(), thumbnail: None }))
+                };
+                row_div
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.open_menu(event.position, MenuTarget::Folder { path: menu_folder.clone(), in_tree: true }, cx);
+                        }),
+                    )
                     .relative()
                     .flex()
                     .items_center()
@@ -624,8 +841,13 @@ impl ContentBrowserPanel {
                             }),
                     )
                     .child(div().mr(px(6.)).flex_none().child(crate::icons::icon(if open { "folder-open" } else { "folder" }, FOLDER_COLOR, 14.)))
-                    .child(div().flex_1().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(label))
-                    .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+                    .child(match renamed {
+                        Some(input) => div().flex_1().min_w(px(0.)).child(input),
+                        None => div().flex_1().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(label),
+                    })
+                    .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                        window.focus(&this.focus, cx);
+                        this.tree_focused = true;
                         if event.click_count() >= 2 {
                             this.toggle_folder(&folder, cx);
                         } else {
@@ -676,7 +898,7 @@ impl ContentBrowserPanel {
             };
             let searching = s.filtering();
             let subfolders = if searching { Vec::new() } else { open.subfolders(&s.folder) };
-            (true, s.folder.clone(), searching, subfolders, s.visible_assets(), s.selected.clone())
+            (true, s.folder.clone(), searching, subfolders, s.visible_assets(), s.selection())
         };
         let size = thumbnail_size(cx);
         let list = size == 0;
@@ -687,7 +909,6 @@ impl ContentBrowserPanel {
         let thumbnails: Vec<Option<PathBuf>> =
             state.update(cx, |state, _| records.iter().map(|record| state.thumbnail(&record.path)).collect());
 
-        let renaming = self.renaming.as_ref().map(|(path, input, _)| (path.clone(), input.clone()));
         let start_level = state.read(cx).start_level().map(str::to_owned);
         // With the menu open a tile's tooltip would cover it.
         let menu_open = self.menu.is_some();
@@ -697,14 +918,18 @@ impl ContentBrowserPanel {
         if let Some(parent) = project::parent_folder(&folder).filter(|_| !searching && has_project) {
             let name = if parent.is_empty() { tr("Content").to_string() } else { project::file_name(parent).to_owned() };
             let tip = trf("Double-click to go back to {name}", &[("name", &name)]);
-            let tile = FolderTile { id: "content-up".into(), icon: "folder-up", label: "..".into(), folder: parent.to_owned() };
-            tiles.push(self.folder_tile(tile, list, thumb, cx).tooltip(ui::tooltip(tip)).into_any_element());
+            let tile = FolderTile { id: "content-up".into(), icon: "folder-up", label: "..".into(), folder: parent.to_owned(), up: true };
+            tiles.push(self.folder_tile(tile, list, thumb, &selected, cx).tooltip(ui::tooltip(tip)).into_any_element());
         }
+        let mut order: Vec<Item> = Vec::new();
         for (index, subfolder) in subfolders.into_iter().enumerate() {
             let label: SharedString = project::file_name(&subfolder).to_owned().into();
-            let tile = FolderTile { id: ("content-subfolder", index).into(), icon: "folder", label, folder: subfolder };
-            tiles.push(self.folder_tile(tile, list, thumb, cx).into_any_element());
+            order.push(Item::Folder(subfolder.clone()));
+            let tile = FolderTile { id: ("content-subfolder", index).into(), icon: "folder", label, folder: subfolder, up: false };
+            tiles.push(self.folder_tile(tile, list, thumb, &selected, cx).into_any_element());
         }
+        order.extend(records.iter().map(|record| Item::Asset(record.path.clone())));
+        self.order = order;
         // "Show in Content Browser": scroll to the asset, which flashes.
         let reveal = state.read(cx).revealed.clone();
         if let Some((path, serial)) = &reveal
@@ -717,11 +942,10 @@ impl ContentBrowserPanel {
         for (index, (record, thumbnail)) in records.iter().zip(thumbnails).enumerate() {
             let path = record.path.clone();
             let name: SharedString = project::file_name(&record.path).to_owned().into();
-            let is_selected = selected.as_deref() == Some(record.path.as_str());
+            let is_selected = selected.contains(&Item::Asset(record.path.clone()));
             let kind = record.kind;
             let drag = DraggedAsset { path: path.clone(), kind, label: name.clone() };
             let preview_thumb = thumbnail.clone();
-            let state = state.clone();
             // The effects under the mouse run their animation.
             let animated = if kind == AssetKind::Effect { crate::thumbnail_view::frame(&record.path, window, cx) } else { None };
             let picture: AnyElement = match (animated, thumbnail) {
@@ -800,8 +1024,8 @@ impl ContentBrowserPanel {
                     .child(text)
                     .tooltip(ui::tooltip(why.clone()))
             });
-            let label = match renaming.as_ref().filter(|(renamed, _)| *renamed == path) {
-                Some((_, input)) => div().w_full().id("content-rename").on_click(|_, _, cx| cx.stop_propagation()).child(Input::new(input).xsmall()).into_any_element(),
+            let label = match self.rename_box(&Item::Asset(path.clone()), false) {
+                Some(input) => input,
                 None => div()
                     .w_full()
                     .text_xs()
@@ -882,20 +1106,19 @@ impl ContentBrowserPanel {
                     let path = path.clone();
                     cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                         cx.stop_propagation();
-                        this.open_menu(event.position, Some(path.clone()), cx);
+                        this.open_menu(event.position, MenuTarget::Asset(path.clone()), cx);
                     })
                 })
-                .on_click(move |event, _, cx| {
-                    let selected = path.clone();
-                    state.update(cx, |state, cx| {
-                        state.selected = Some(selected);
-                        cx.notify();
-                    });
+                .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    let modifiers = event.modifiers();
+                    this.click_item(Item::Asset(path.clone()), modifiers, window, cx);
                     // Single click: select, and a sound starts playing (another
                     // single click stops it). Double click: the asset's tab in the
                     // Asset Editor, leaving alone the preview the first click
                     // started; a scene opens in the level.
                     match event.click_count() {
+                        _ if modifiers.shift || modifiers.control => {}
                         1 if kind == AssetKind::Audio => {
                             if let Some(source) = source.clone() {
                                 crate::audio_preview::toggle(&path, source);
@@ -904,7 +1127,7 @@ impl ContentBrowserPanel {
                         2 => crate::asset_actions::open_asset(&path, cx),
                         _ => {}
                     }
-                })
+                }))
                 .on_drag(drag, move |drag: &DraggedAsset, _, _, cx| {
                     let thumbnail = preview_thumb.clone();
                     ASSET_DRAG.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -993,7 +1216,13 @@ impl ContentBrowserPanel {
                     })
                     .child(ui::scroll_column("content-grid", &self.grid_scroll, |this| {
                         let this = if list { this.flex().flex_col().pr_3() } else { this.flex().flex_wrap().content_start().gap_2().p_2().pr_4() };
-                        this.on_mouse_down(MouseButton::Right, cx.listener(|this, event: &MouseDownEvent, _, cx| this.open_menu(event.position, None, cx)))
+                        this.on_mouse_down(MouseButton::Right, cx.listener(|this, event: &MouseDownEvent, _, cx| this.open_menu(event.position, MenuTarget::Background, cx)))
+                            // A click on the empty space clears the selection.
+                            .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                                window.focus(&this.focus, cx);
+                                this.tree_focused = false;
+                                ProjectState::global(cx).update(cx, |state, cx| state.select(Vec::new(), None, cx));
+                            }))
                             .children(tiles)
                     }))
                     .child(zoom_listener()),
@@ -1103,6 +1332,10 @@ const FOLDER_COLOR: u32 = 0xd8b45a;
 
 fn open_folder(folder: &str, cx: &mut gpui::App) {
     ProjectState::global(cx).update(cx, |state, cx| {
+        if state.folder != folder {
+            state.selected_folder = None;
+            state.picked.clear();
+        }
         state.folder = folder.to_owned();
         cx.notify();
     });
@@ -1118,21 +1351,29 @@ struct FolderTile {
     icon: &'static str,
     label: SharedString,
     folder: String,
+    /// The ".." tile: the parent folder, which cannot be selected or moved.
+    up: bool,
 }
 
 impl ContentBrowserPanel {
-    /// One click selects the folder, two open it.
-    fn folder_tile(&self, tile: FolderTile, list: bool, thumb: f32, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        let selected = self.selected_folder.as_deref() == Some(tile.folder.as_str()) && ProjectState::global(cx).read(cx).selected.is_none();
+    /// One click selects the folder, two open it. Assets and folders dropped
+    /// on it move into it, files from Explorer are imported into it.
+    fn folder_tile(&self, tile: FolderTile, list: bool, thumb: f32, selection: &[Item], cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let item = Item::Folder(tile.folder.clone());
+        let selected = !tile.up && selection.contains(&item);
         let folder = tile.folder;
-        let label = div().w_full().text_xs().when(!list, |label| label.text_center()).overflow_hidden().text_ellipsis().whitespace_nowrap().child(tile.label);
-        let item = div()
+        let label = match self.rename_box(&item, false).filter(|_| !tile.up) {
+            Some(input) => input,
+            None => div().w_full().text_xs().when(!list, |label| label.text_center()).overflow_hidden().text_ellipsis().whitespace_nowrap().child(tile.label.clone()).into_any_element(),
+        };
+        let item_div = div()
             .id(tile.id)
             .cursor_pointer()
             .when(selected, |tile| tile.bg(rgb(ui::SELECTED)))
             .when(!selected, |tile| tile.hover(|tile| tile.bg(rgb(ui::ROW_HOVER))));
-        let item = if list {
-            item.flex()
+        let item_div = if list {
+            item_div
+                .flex()
                 .items_center()
                 .gap_2()
                 .h(px(LIST_ROW_HEIGHT))
@@ -1142,7 +1383,8 @@ impl ContentBrowserPanel {
                 .child(div().flex_none().size(px(20.)).flex().items_center().justify_center().child(crate::icons::icon(tile.icon, FOLDER_COLOR, 16.)))
                 .child(label)
         } else {
-            item.w(px(thumb + 16.))
+            item_div
+                .w(px(thumb + 16.))
                 .flex()
                 .flex_col()
                 .items_center()
@@ -1152,26 +1394,56 @@ impl ContentBrowserPanel {
                 .child(div().size(px(thumb)).flex().items_center().justify_center().child(crate::icons::icon(tile.icon, FOLDER_COLOR, (thumb * 0.6).round())))
                 .child(label)
         };
-        let drop_folder = folder.clone();
-        item
-            // Files from Explorer dropped on a folder go into it.
-            .drag_over::<ExternalPaths>(|style, _, _, _| style.bg(ui::with_alpha(ui::ACCENT, 0.35)))
-            .on_drop(move |paths: &ExternalPaths, _, cx| {
-                cx.stop_propagation();
-                let _ = crate::import_files::import(paths.paths().to_vec(), drop_folder.clone(), cx);
-            })
-            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
-                if event.click_count() >= 2 {
-                    open_folder(&folder, cx);
-                } else {
-                    this.selected_folder = Some(folder.clone());
-                    ProjectState::global(cx).update(cx, |state, cx| {
-                        state.selected = None;
-                        cx.notify();
-                    });
-                }
-            }))
+        let item_div = drop_target(item_div, folder.clone());
+        let item_div = if tile.up {
+            item_div
+        } else {
+            let drag = DraggedFolder { path: folder.clone(), label: tile.label.clone() };
+            let menu_folder = folder.clone();
+            item_div
+                .on_drag(drag, |drag: &DraggedFolder, _, _, cx| cx.new(|_| DragPreview { label: drag.label.clone(), thumbnail: None }))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.open_menu(event.position, MenuTarget::Folder { path: menu_folder.clone(), in_tree: false }, cx);
+                    }),
+                )
+        };
+        item_div.on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+            cx.stop_propagation();
+            if event.click_count() >= 2 {
+                open_folder(&folder, cx);
+            } else if !tile.up {
+                this.click_item(Item::Folder(folder.clone()), event.modifiers(), window, cx);
+            }
+        }))
     }
+}
+
+/// A folder (tile or tree row) that takes files from Explorer, assets and folders.
+fn drop_target(target: gpui::Stateful<gpui::Div>, folder: String) -> gpui::Stateful<gpui::Div> {
+    let (files_to, assets_to, folders_to) = (folder.clone(), folder.clone(), folder);
+    let hover = |style: gpui::StyleRefinement| style.bg(ui::with_alpha(ui::ACCENT, 0.35));
+    target
+        .drag_over::<ExternalPaths>(move |style, _, _, _| hover(style))
+        .drag_over::<DraggedAsset>(move |style, _, _, _| hover(style))
+        .drag_over::<DraggedFolder>(move |style, _, _, _| hover(style))
+        .on_drop(move |paths: &ExternalPaths, _, cx| {
+            cx.stop_propagation();
+            let _ = crate::import_files::import(paths.paths().to_vec(), files_to.clone(), cx);
+        })
+        .on_drop(move |asset: &DraggedAsset, _, cx| {
+            cx.stop_propagation();
+            ASSET_DRAG.store(false, std::sync::atomic::Ordering::Relaxed);
+            ContentBrowserPanel::drop_into(Item::Asset(asset.path.clone()), assets_to.clone(), cx);
+        })
+        .on_drop(move |dragged: &DraggedFolder, _, cx| {
+            cx.stop_propagation();
+            if dragged.path != folders_to {
+                ContentBrowserPanel::drop_into(Item::Folder(dragged.path.clone()), folders_to.clone(), cx);
+            }
+        })
 }
 
 /// Color of the stripe under the thumbnail, as in Unreal.
@@ -1264,6 +1536,17 @@ impl Render for ContentBrowserPanel {
         let breadcrumb = breadcrumb(cx);
         div()
             .track_focus(&self.focus)
+            // With the Content Browser focused these act on its selection,
+            // not on the level.
+            .on_action(cx.listener(|this, _: &crate::actions::Delete, window, cx| this.delete_key(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::actions::Rename, window, cx| this.rename_key(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::actions::SelectAll, _, cx| {
+                let order = this.order.clone();
+                ProjectState::global(cx).update(cx, |state, cx| {
+                    let primary = state.primary().filter(|primary| order.contains(primary));
+                    state.select(order, primary, cx)
+                });
+            }))
             .size_full()
             .flex()
             .flex_col()
@@ -1308,7 +1591,7 @@ impl Render for ContentBrowserPanel {
                             .child(div().flex_1().min_h(px(0.)).child(self.grid(window, cx))),
                     ),
             )
-            .children(self.menu.clone().map(|(position, asset)| self.render_menu(position, asset, cx)))
+            .children(self.menu.clone().map(|(position, target)| self.render_menu(position, target, cx)))
     }
 }
 

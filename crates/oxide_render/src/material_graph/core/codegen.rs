@@ -1195,6 +1195,18 @@ pub fn validate(graph: &MaterialGraph, lib: &dyn FunctionLibrary) -> Validation 
             for node in graph.nodes.iter().filter(|n| n.kind == nodes::FUNCTION_INPUT || n.kind == nodes::FUNCTION_OUTPUT) {
                 error(&mut shared, Some(node.id), None, "Function inputs and outputs belong in a material function (.oxmatfn)".to_owned());
             }
+            // A normal map read as a color: the lighting comes out tilted.
+            for output in &outputs {
+                let straight = graph.source_of(output.id, "normal").and_then(|from| graph.node(from.node)).is_some_and(|from| matches!(from.kind.as_str(), "texture_sample" | "triplanar"));
+                if straight {
+                    shared.push(Diagnostic {
+                        node: Some(output.id),
+                        pin: Some("normal".to_owned()),
+                        severity: Severity::Warning,
+                        message: "A texture goes straight into Normal: put a Normal Map node between them, or the light comes out wrong".to_owned(),
+                    });
+                }
+            }
         }
         GraphKind::Function => {
             if !graph.nodes.iter().any(|n| n.kind == nodes::FUNCTION_OUTPUT) {

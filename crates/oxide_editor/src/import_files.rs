@@ -9,6 +9,8 @@
 //!   with the files it names, so their relative paths still work.
 //! - An `.fbx` becomes a `.glb` with the same name: the game reads glTF only.
 //! - Files the engine does not use (`.txt`, licences…) are left out.
+//! - On request a model becomes one model per object ([`split_model`]), as
+//!   Unreal's import with Combine Meshes off.
 
 use anyhow::{Context as _, Result};
 use oxide_project::AssetKind;
@@ -21,6 +23,30 @@ pub struct Copied {
     pub assets: Vec<String>,
     /// Files left out: the engine does not use them.
     pub skipped: Vec<PathBuf>,
+    /// FBX files whose textures could not come along: (FBX file, textures).
+    pub missing_textures: Vec<(String, Vec<String>)>,
+}
+
+/// One GLB per object of the GLB at `path` (a content path), in the folder
+/// `<name>/` next to it. Answers the folder and the new content paths.
+pub fn split_model(content: &Path, path: &str) -> Result<(String, Vec<String>)> {
+    if !path.to_ascii_lowercase().ends_with(".glb") {
+        anyhow::bail!("only GLB files can be split (an FBX comes in as GLB)");
+    }
+    let file = content.join(path);
+    let bytes = std::fs::read(&file).with_context(|| format!("cannot read {path}"))?;
+    let parts = oxide_import::objects::split_glb(&bytes)?;
+    let parent = file.parent().context("a file without a folder")?;
+    let stem = split(&file.file_name().context("a file without a name")?.to_string_lossy()).0.to_owned();
+    let dir = parent.join(unique(parent, &stem, ""));
+    std::fs::create_dir_all(&dir).with_context(|| format!("cannot create {}", dir.display()))?;
+    let mut paths = Vec::new();
+    for (name, bytes) in parts {
+        let out = dir.join(format!("{name}.glb"));
+        std::fs::write(&out, bytes).with_context(|| format!("cannot write {}", out.display()))?;
+        paths.push(content_path(out.strip_prefix(content)?));
+    }
+    Ok((content_path(dir.strip_prefix(content)?), paths))
 }
 
 /// Copies `sources` into `Content/<folder>`.
@@ -71,7 +97,7 @@ fn copy_file(source: &Path, target: &Path, content: &Path, copied: &mut Copied) 
     let file = source.file_name().context("a file without a name")?.to_string_lossy().to_string();
     if is_fbx(&file) {
         let destination = target.join(unique(target, split(&file).0, "glb"));
-        convert_fbx(source, &destination)?;
+        convert_fbx(source, &destination, copied)?;
         copied.assets.push(content_path(destination.strip_prefix(content)?));
         return Ok(());
     }
@@ -118,7 +144,7 @@ fn copy_dir(source: &Path, destination: &Path, content: &Path, copied: &mut Copi
             copy_dir(&path, &to, content, copied)?;
         } else if is_fbx(&entry.file_name().to_string_lossy()) {
             let to = to.with_extension("glb");
-            convert_fbx(&path, &to)?;
+            convert_fbx(&path, &to, copied)?;
             copied.assets.push(content_path(to.strip_prefix(content)?));
         } else {
             // Inside a folder every file comes along: a glTF's buffers and
@@ -137,9 +163,13 @@ fn is_fbx(file: &str) -> bool {
     split(file).1.eq_ignore_ascii_case("fbx")
 }
 
-fn convert_fbx(source: &Path, destination: &Path) -> Result<()> {
-    let glb = oxide_import::fbx::to_glb(source)?;
-    std::fs::write(destination, glb).with_context(|| format!("cannot write {}", destination.display()))
+fn convert_fbx(source: &Path, destination: &Path, copied: &mut Copied) -> Result<()> {
+    let converted = oxide_import::fbx::to_glb(source)?;
+    if !converted.missing.is_empty() {
+        let name = source.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default();
+        copied.missing_textures.push((name, converted.missing));
+    }
+    std::fs::write(destination, converted.glb).with_context(|| format!("cannot write {}", destination.display()))
 }
 
 /// The relative files a `.gltf` names (buffers, images), without `data:` URIs.
@@ -185,27 +215,56 @@ fn percent_decode(text: &str) -> String {
 /// Copies the files into `Content/<folder>` of the open project, imports
 /// them and shows the first one in the Content Browser. Says what happened
 /// in a toast. Answers the content paths of the new assets.
-pub fn import(sources: Vec<PathBuf>, folder: String, cx: &mut gpui::App) -> Result<Vec<String>> {
+pub fn import(sources: Vec<PathBuf>, folder: String, cx: &mut gpui::App) -> Result<Copied> {
+    import_with(sources, folder, false, cx)
+}
+
+/// [`import`]; with `split` every model with several objects becomes one
+/// model per object (the combined one is not kept).
+pub fn import_with(sources: Vec<PathBuf>, folder: String, split: bool, cx: &mut gpui::App) -> Result<Copied> {
     use crate::i18n::{tr, trf};
     use crate::toasts::Toast;
     let state = crate::project::ProjectState::global(cx);
     let content = state.read(cx).current.as_ref().map(|open| open.content_dir()).context("no project is open")?;
-    let copied = match copy_into_content(&content, &folder, &sources) {
+    let mut copied = match copy_into_content(&content, &folder, &sources) {
         Ok(copied) => copied,
         Err(err) => {
             Toast::error(tr("Import failed")).text(format!("{err:#}")).show(cx);
             return Err(err);
         }
     };
+    if split {
+        let mut assets = Vec::new();
+        for asset in std::mem::take(&mut copied.assets) {
+            if !asset.to_ascii_lowercase().ends_with(".glb") {
+                assets.push(asset);
+                continue;
+            }
+            match split_model(&content, &asset) {
+                Ok((_, parts)) => {
+                    let _ = std::fs::remove_file(content.join(&asset));
+                    assets.extend(parts);
+                }
+                // A single object, or a file that cannot be split: it stays whole.
+                Err(_) => assets.push(asset),
+            }
+        }
+        copied.assets = assets;
+    }
     if !copied.skipped.is_empty() {
         let names: Vec<String> = copied.skipped.iter().filter_map(|path| path.file_name()).map(|name| name.to_string_lossy().to_string()).collect();
         Toast::warning(trf("Left out {count} files the engine does not use", &[("count", &names.len())])).text(names.join(", ")).show(cx);
+    }
+    for (fbx, textures) in &copied.missing_textures {
+        Toast::warning(trf("{file}: textures not found", &[("file", fbx)]))
+            .text(trf("{file} names {textures}, but they are neither inside it nor next to it. Put them next to the FBX and import it again, or build a material with your textures.", &[("file", fbx), ("textures", &textures.join(", "))]))
+            .show(cx);
     }
     if copied.assets.is_empty() {
         if copied.skipped.is_empty() {
             Toast::info(tr("Nothing to import")).show(cx);
         }
-        return Ok(Vec::new());
+        return Ok(copied);
     }
     let first = copied.assets[0].clone();
     let reason = if copied.assets.len() == 1 { trf("Import {path}", &[("path", &first)]) } else { trf("Import {count} files", &[("count", &copied.assets.len())]) };
@@ -214,11 +273,16 @@ pub fn import(sources: Vec<PathBuf>, folder: String, cx: &mut gpui::App) -> Resu
         state.import_all(reason.to_string(), cx);
     });
     Toast::success(if copied.assets.len() == 1 { trf("Imported {path}", &[("path", &first)]) } else { trf("Imported {count} files", &[("count", &copied.assets.len())]) }).show(cx);
-    Ok(copied.assets)
+    Ok(copied)
 }
 
 /// The Import button: a window to pick files, then [`import`] into `folder`.
 pub fn pick_and_import(folder: String, cx: &mut gpui::App) {
+    pick_and_import_with(folder, false, cx)
+}
+
+/// [`pick_and_import`], with one model per object when `split`.
+pub fn pick_and_import_with(folder: String, split: bool, cx: &mut gpui::App) {
     let answer = cx.prompt_for_paths(gpui::PathPromptOptions {
         files: true,
         directories: false,
@@ -231,7 +295,7 @@ pub fn pick_and_import(folder: String, cx: &mut gpui::App) {
             return;
         }
         cx.update(|cx| {
-            let _ = import(paths, folder, cx);
+            let _ = import_with(paths, folder, split, cx);
         });
     })
     .detach();

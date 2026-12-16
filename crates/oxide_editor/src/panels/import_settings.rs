@@ -22,7 +22,7 @@ use gpui::{AnyElement, App, Context, FocusHandle, Render, SharedString, Window, 
 use gpui::ObjectFit;
 use gpui_component::dock::BasePanel;
 use oxide_import::import::{DEFAULT_POINT_LIGHT_BUDGET, QUALITY_NAMES};
-use oxide_project::{AssetKind, AssetMeta, AssetRecord, GltfSettings, SplatAxes, SplatSettings, TextureRole, TextureSettings};
+use oxide_project::{AssetKind, AssetMeta, AssetRecord, GltfSettings, Pivot, SplatAxes, SplatSettings, TextureRole, TextureSettings};
 
 pub struct ImportSettingsPanel {
     focus: FocusHandle,
@@ -206,9 +206,56 @@ pub(crate) fn gltf_settings(open: &OpenProject, record: &AssetRecord) -> AnyElem
             move |_, _, cx| change_meta(path.clone(), move |meta| meta.gltf.get_or_insert_with(GltfSettings::default).max_point_lights = Some(budget), cx),
         ));
     }
+    let mut pivots = div().flex().flex_wrap().gap_1();
+    for (value, label) in [(Pivot::File, "As in the File"), (Pivot::Center, "Center"), (Pivot::BottomCenter, "Bottom Center")] {
+        let path = path.clone();
+        pivots = pivots.child(
+            ui::tool_button(SharedString::from(format!("pivot-{}", value.key())), tr(label), settings.pivot.unwrap_or_default() == value, move |_, _, cx| {
+                change_meta(path.clone(), move |meta| meta.gltf.get_or_insert_with(GltfSettings::default).pivot = (value != Pivot::File).then_some(value), cx)
+            })
+            .tooltip(ui::tooltip(match value {
+                Pivot::File => tr("The origin stays where the file has it"),
+                Pivot::Center => tr("The origin goes to the centre of the model"),
+                Pivot::BottomCenter => tr("The origin goes to the centre of the bottom: the model stands on it"),
+            })),
+        );
+    }
+    let offset = settings.pivot_offset.map(|[x, y, z]| {
+        let path = path.clone();
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(div().text_xs().child(format!("X {x:.3}  Y {y:.3}  Z {z:.3} m")))
+            .child(ui::tool_button("pivot-offset-reset", tr("Reset"), false, move |_, _, cx| {
+                change_meta(path.clone(), |meta| meta.gltf.get_or_insert_with(GltfSettings::default).pivot_offset = None, cx)
+            }))
+    });
+    let split = record.path.to_ascii_lowercase().ends_with(".glb").then(|| {
+        let path = path.clone();
+        ui::tool_button("split-objects", tr("Split into Objects"), false, move |_, _, cx| {
+            let path = path.clone();
+            cx.defer(move |cx| {
+                let split = crate::content_ops::split_model(&path, cx);
+                crate::asset_actions::report(split, tr("Cannot split the model"), cx);
+            })
+        })
+        .tooltip(ui::tooltip(tr("One model per object of this file, in a folder next to it")))
+    });
     div()
         .flex()
         .flex_col()
+        .child(section(tr("Model")))
+        .child(row(tr("Pivot"), pivots))
+        .children(offset.map(|offset| row(tr("Pivot offset"), offset)))
+        .children(split.map(|split| row(tr("Objects"), split)))
+        .child(
+            div()
+                .px_3()
+                .text_xs()
+                .text_color(rgb(ui::TEXT_DIM))
+                .child(tr("Edit Pivot in the level moves the pivot by hand: select the model and press the Edit Pivot button in Details.")),
+        )
         .child(section(tr("Point Light Clustering")))
         .child(row(tr("Merge point lights"), merge))
         .child(row(tr("Light budget"), budgets))

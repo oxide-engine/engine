@@ -11,8 +11,16 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::Path;
 
+/// What [`to_glb`] made.
+pub struct Converted {
+    pub glb: Vec<u8>,
+    /// The textures the FBX names that are not inside it nor next to it
+    /// (or are not PNG or JPEG): their materials come without them.
+    pub missing: Vec<String>,
+}
+
 /// The GLB of the FBX file at `path`.
-pub fn to_glb(path: &Path) -> anyhow::Result<Vec<u8>> {
+pub fn to_glb(path: &Path) -> anyhow::Result<Converted> {
     let opts = ufbx::LoadOpts {
         target_axes: ufbx::CoordinateAxes::right_handed_y_up(),
         target_unit_meters: 1.0,
@@ -64,7 +72,9 @@ pub fn to_glb(path: &Path) -> anyhow::Result<Vec<u8>> {
             .map_err(|error| anyhow!("{}: the animation {} cannot be read: {}", path.display(), stack.element.name.as_ref() as &str, error.description))?;
         out.animation(stack.element.name.as_ref(), &baked);
     }
-    out.finish(roots)
+    let mut missing: Vec<String> = out.missing.iter().cloned().collect();
+    missing.sort();
+    Ok(Converted { glb: out.finish(roots)?, missing })
 }
 
 /// A quaternion of length one: glTF requires it.
@@ -103,6 +113,8 @@ struct Glb {
     material_of: HashMap<u32, usize>,
     /// Texture file or content → glTF texture.
     texture_of: HashMap<String, usize>,
+    /// The textures that could not come along, by file name.
+    missing: std::collections::BTreeSet<String>,
 }
 
 impl Glb {
@@ -330,12 +342,16 @@ impl Glb {
         if let Some(done) = self.texture_of.get(&key) {
             return Some(*done);
         }
-        let bytes = picture(texture, folder)?;
+        let Some(bytes) = picture(texture, folder) else {
+            self.missing.insert(texture_name(texture));
+            return None;
+        };
         let mime = if bytes.starts_with(b"\x89PNG") {
             "image/png"
         } else if bytes.starts_with(&[0xFF, 0xD8]) {
             "image/jpeg"
         } else {
+            self.missing.insert(format!("{} (only PNG and JPEG)", texture_name(texture)));
             return None;
         };
         let index = self.image(&bytes, mime);
@@ -424,6 +440,13 @@ fn bones(skin: &ufbx::SkinDeformer, vertex: usize) -> ([u16; 4], [f32; 4]) {
     (joints, out)
 }
 
+/// The file name a texture goes by, for the messages.
+fn texture_name(texture: &ufbx::Texture) -> String {
+    let names = [texture.relative_filename.as_ref() as &str, texture.absolute_filename.as_ref(), texture.filename.as_ref(), texture.element.name.as_ref()];
+    let name = names.into_iter().find(|name| !name.is_empty()).unwrap_or("?").replace('\\', "/");
+    name.rsplit('/').next().unwrap_or(&name).to_owned()
+}
+
 fn picture(texture: &ufbx::Texture, folder: &Path) -> Option<Vec<u8>> {
     if !texture.content.is_empty() {
         return Some(texture.content.to_vec());
@@ -499,7 +522,7 @@ Connections:  {
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("cube.fbx");
         std::fs::write(&file, CUBE).unwrap();
-        let glb = to_glb(&file).unwrap();
+        let glb = to_glb(&file).unwrap().glb;
         std::fs::remove_dir_all(&dir).ok();
         let gltf = gltf::Gltf::from_slice(&glb).unwrap();
         let mesh = gltf.meshes().next().unwrap();
@@ -515,7 +538,7 @@ Connections:  {
     fn a_skinned_arm_keeps_its_bones_and_its_animation() {
         // Two bones, a cylinder bound to them, the upper bone bending 90°.
         let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/bend.fbx");
-        let glb = to_glb(&file).unwrap();
+        let glb = to_glb(&file).unwrap().glb;
         let gltf = gltf::Gltf::from_slice(&glb).unwrap();
         let skin = gltf.skins().next().expect("a skin");
         let joints: Vec<_> = skin.joints().map(|joint| joint.name().unwrap_or_default().to_owned()).collect();
@@ -560,7 +583,7 @@ Connections:  {
         // A panel made by Blender: color, roughness 0.25, metallic 1 and a
         // flat normal map, embedded.
         let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/textured.fbx");
-        let glb = to_glb(&file).unwrap();
+        let glb = to_glb(&file).unwrap().glb;
         let gltf = gltf::Gltf::from_slice(&glb).unwrap();
         let material = gltf.materials().find(|m| m.name() == Some("Metal")).expect("the material");
         assert!(material.normal_texture().is_some(), "normal map");

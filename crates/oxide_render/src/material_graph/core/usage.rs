@@ -1,5 +1,6 @@
 //! Which textures a graph uses and how: the importer needs it to choose the
-//! compression (a normal map goes to linear BC5, a color to sRGB BC7).
+//! compression (a normal map goes to linear BC5, a color to sRGB BC7, data
+//! such as roughness or occlusion to linear BC7).
 
 use super::graph::{MaterialGraph, Node, NodeId};
 use super::nodes;
@@ -8,6 +9,9 @@ use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum TextureUse {
+    /// Data read as numbers (metallic, roughness, occlusion, opacity):
+    /// linear, no sRGB curve. A texture also read as color stays color.
+    Data,
     /// Color (sRGB) with alpha.
     Color,
     /// Tangent-space normal map.
@@ -65,12 +69,51 @@ fn note(usage: &mut TextureUsage, node: &Node, wanted: TextureUse) {
     }
 }
 
+/// The inputs of Material Output that take numbers, not colors.
+const DATA_PINS: [&str; 6] = ["metallic", "roughness", "specular", "ambient_occlusion", "opacity", "opacity_mask"];
+
+/// Where the values of `node` end up: the Material Output pins they reach,
+/// following the links through any node in between. `None` when they also go
+/// somewhere else (a function output, a preview) or nowhere.
+fn reached_pins(graph: &MaterialGraph, node: NodeId) -> Option<Vec<String>> {
+    let mut pins = Vec::new();
+    let mut queue = vec![node];
+    let mut seen = vec![node];
+    while let Some(current) = queue.pop() {
+        let mut any = false;
+        for link in graph.links.iter().filter(|link| link.from.node == current) {
+            any = true;
+            let target = graph.node(link.to.node)?;
+            if target.kind == nodes::MATERIAL_OUTPUT {
+                pins.push(link.to.pin.clone());
+            } else if !seen.contains(&target.id) {
+                seen.push(target.id);
+                queue.push(target.id);
+            }
+        }
+        if !any && current != node && graph.node(current)?.kind != nodes::MATERIAL_OUTPUT {
+            return None;
+        }
+    }
+    (!pins.is_empty()).then_some(pins)
+}
+
+/// What a Texture Sample (or Triplanar) reads, from where its values go: only
+/// into numeric inputs → data; only into Normal → a normal map; else color.
+fn sample_use(graph: &MaterialGraph, node: NodeId) -> TextureUse {
+    match reached_pins(graph, node) {
+        Some(pins) if pins.iter().all(|pin| DATA_PINS.contains(&pin.as_str())) => TextureUse::Data,
+        Some(pins) if pins.iter().all(|pin| pin == "normal") => TextureUse::Normal,
+        _ => TextureUse::Color,
+    }
+}
+
 pub fn texture_usage(graph: &MaterialGraph) -> TextureUsage {
     let mut usage = TextureUsage::default();
     // Whoever samples decides the use of the texture it reads.
     for node in &graph.nodes {
         let Some(normal) = samples_normals(&node.kind) else { continue };
-        let wanted = if normal { TextureUse::Normal } else { TextureUse::Color };
+        let wanted = if normal { TextureUse::Normal } else { sample_use(graph, node.id) };
         match texture_source(graph, node.id, "texture") {
             Some(source) => note(&mut usage, source, wanted),
             None => note(&mut usage, node, wanted),
