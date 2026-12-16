@@ -11,4 +11,6 @@ Things decided or reported, not yet started.
 
 ## Other
 
+- Blender add-on (`docs/blender.md`), after Send to Oxide: send a whole Blender scene as a level (each object or linked instance an entity with its transform), then a live link that moves objects in the editor's viewport while they move in Blender.
+
 - The game's Rust code recompiles and restarts, but it does not hot-update.

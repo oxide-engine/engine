@@ -52,7 +52,7 @@ OxideEngine pairs a Bevy runtime with an editor laid out like Unreal Engine: doc
 | **Gameplay** | Remappable input actions, game states, physics and character controller, animation with state machines and IK, game UI, audio | [docs/gameplay-framework.md](docs/gameplay-framework.md), [docs/physics.md](docs/physics.md), [docs/animation.md](docs/animation.md), [docs/ui.md](docs/ui.md), [docs/audio.md](docs/audio.md) |
 | **Terrain** | Terrain and foliage | [docs/terrain.md](docs/terrain.md) |
 | **Live** | Visuals for music and stage: audio analysis and beat grids, MIDI and OSC, DMX, lasers, outputs | [docs/live.md](docs/live.md) |
-| **Asset pipeline** | Asset database with GUIDs and dependencies, KTX2 textures, glTF import, hot reload, `.oxpak` archives | [docs/asset-pipeline.md](docs/asset-pipeline.md) |
+| **Asset pipeline** | Asset database with GUIDs and dependencies, KTX2 textures, glTF import, hot reload, `.oxpak` archives, a Blender add-on that sends models to the open project | [docs/asset-pipeline.md](docs/asset-pipeline.md), [docs/blender.md](docs/blender.md) |
 | **Tooling** | The `oxide` command, Windows packaging, profiler, console variables | [docs/profiler.md](docs/profiler.md), [docs/console-variables.md](docs/console-variables.md) |
 
 <table>
