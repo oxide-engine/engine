@@ -19,4 +19,5 @@ anyhow.workspace = true
 ureq.workspace = true
 notify = "9"
 toml = "0.9"
+zip = { version = "9", default-features = false, features = ["deflate"] }
 windows = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_Console", "Win32_System_JobObjects", "Win32_System_Registry", "Win32_System_Threading"] }
