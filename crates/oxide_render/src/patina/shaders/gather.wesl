@@ -1,6 +1,6 @@
-// Final gather a screen probe (cap. 07), versione semplificata: un probe per
-// tile di 16×16 pixel, 8×8 raggi per probe, SH L1 per l'irradianza,
-// interpolazione per pixel con pesi di piano e accumulo temporale.
+// Final gather with screen probes (ch. 07), simplified version: one probe per
+// 16×16 pixel tile, 8×8 rays per probe, SH L1 for the irradiance,
+// per-pixel interpolation with plane weights and temporal accumulation.
 
 import bevy_render::view::View;
 import package::patina::shaders::sdf_scene::{
@@ -15,20 +15,20 @@ import package::patina::shaders::radiance_cache_common::rc_square_to_sphere;
 import package::patina::shaders::hardware_rt::{hw_trace, hw_shade};
 
 struct GatherParams {
-    // x, y: probe per asse; z: frame; w: ray tracing hardware (0 no, 1 sì,
-    // 2 solo la metà destra dello schermo, per `rt_compare`).
+    // x, y: probes per axis; z: frame; w: hardware ray tracing (0 no, 1 yes,
+    // 2 right half of the screen only, for `rt_compare`).
     size: vec4<u32>,
-    // x: pre-esposizione; y: distanza delle mesh SDF; z: distanza massima; w: peso del frame nuovo.
+    // x: pre-exposure; y: distance of the SDF meshes; z: maximum distance; w: weight of the new frame.
     values: vec4<f32>,
-    // Radianza del cielo (lineare).
-    // w: radianza massima di un raggio (non pre-esposta).
+    // Sky radiance (linear).
+    // w: maximum radiance of a ray (not pre-exposed).
     sky: vec4<f32>,
 };
 
 struct Probe {
-    // xyz: posizione; w: profondità lineare (≤ 0: probe non valido).
+    // xyz: position; w: linear depth (≤ 0: invalid probe).
     position: vec4<f32>,
-    // xyz: normale; w: pixel del probe (x + y · 65536).
+    // xyz: normal; w: pixel of the probe (x + y · 65536).
     normal: vec4<f32>,
 };
 
@@ -38,7 +38,7 @@ struct Probe {
 @group(0) @binding(3) var gbuffer: texture_2d<u32>;
 @group(0) @binding(4) var motion_vectors: texture_2d<f32>;
 @group(0) @binding(5) var<storage, read_write> probes: array<Probe>;
-// Per probe tre vec4: SH L1 di r, g, b (L00, L1-1, L10, L11).
+// Three vec4 per probe: SH L1 of r, g, b (L00, L1-1, L10, L11).
 @group(0) @binding(6) var<storage, read_write> probe_sh: array<vec4<f32>>;
 @group(0) @binding(7) var probe_radiance: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(8) var history_in: texture_2d<f32>;
@@ -75,7 +75,7 @@ fn hash(v: u32) -> u32 {
     return (word >> 22u) ^ word;
 }
 
-// Jitter del probe dentro la tile: comune a tutte le tile, cambia ogni frame (R07-01).
+// Jitter of the probe inside the tile: common to all tiles, changes every frame (R07-01).
 fn probe_jitter() -> vec2<u32> {
     let h = hash(params.size.z % 8u);
     return vec2(h % TILE, (h >> 8u) % TILE);
@@ -100,15 +100,15 @@ fn place(@builtin(global_invocation_id) id: vec3<u32>) {
     probes[index] = Probe(vec4(p, linear_depth), vec4(n, bitcast<f32>(pixel.x + pixel.y * 65536u)));
 }
 
-// Radianza lungo un raggio del probe (R07-07): mesh SDF del suo froxel fino alla
-// distanza delle mesh, poi global SDF, poi radiance cache, poi cielo. Luce
-// dalla surface cache.
+// Radiance along a probe ray (R07-07): SDF meshes of its froxel up to the
+// mesh distance, then global SDF, then radiance cache, then sky. Light
+// from the surface cache.
 fn trace_radiance(probe: Probe, dir: vec3<f32>) -> vec3<f32> {
     let packed = bitcast<u32>(probe.normal.w);
     let pixel = vec2(packed & 0xFFFFu, packed >> 16u);
     let origin = probe.position.xyz + probe.normal.xyz * 0.05;
-    // Con la radiance cache il raggio si ferma a circa due celle (§2.4):
-    // il resto lo copre la cache. Stessa clipmap scelta dalla marcatura.
+    // With the radiance cache the ray stops at about two cells (§2.4):
+    // the cache covers the rest. Same clipmap chosen by the marking.
     let level = radiance_cache_level(probe.position.xyz);
     var max_distance = params.values.z;
     if level >= 0 {
@@ -133,8 +133,8 @@ fn trace_radiance(probe: Probe, dir: vec3<f32>) -> vec3<f32> {
     if best.hit {
         return shade_mesh_hit(best.object, origin + dir * best.t, best.normal).rgb;
     }
-    // Senza mesh SDF (Medium) il global SDF parte a due voxel della clipmap più
-    // fine: più vicino colpirebbe la superficie da cui parte il raggio.
+    // Without SDF meshes (Medium) the global SDF starts at two voxels of the finest
+    // clipmap: closer it would hit the surface the ray starts from.
     let global_start = max(mesh_distance - 0.1, 2.0 * global_voxel_size(0u));
     let global = trace_global_sdf(origin, dir, global_start, max_distance);
     if global.hit {
@@ -146,7 +146,7 @@ fn trace_radiance(probe: Probe, dir: vec3<f32>) -> vec3<f32> {
         if cached.w > 0.0 {
             return cached.rgb;
         }
-        // Probe ancora vuoti: il raggio continua fino in fondo.
+        // Probes still empty: the ray continues all the way.
         let far = trace_global_sdf(origin, dir, max_distance, params.values.z);
         if far.hit {
             let shaded = shade_global_hit(far.clipmap, origin + dir * far.t, far.normal);
@@ -156,8 +156,8 @@ fn trace_radiance(probe: Probe, dir: vec3<f32>) -> vec3<f32> {
     return params.sky.rgb * params.values.x;
 }
 
-// Lo stesso raggio contro la TLAS (F7): hit hardware fino alla consegna alla
-// radiance cache, poi la cache, poi il resto del raggio.
+// The same ray against the TLAS (F7): hardware hit up to the handoff to the
+// radiance cache, then the cache, then the rest of the ray.
 @if(HARDWARE_RT)
 fn trace_radiance_hw(probe_position: vec3<f32>, origin: vec3<f32>, dir: vec3<f32>, level: i32, max_distance: f32) -> vec3<f32> {
     let near = hw_trace(origin, dir, 0.0, max_distance);
@@ -191,8 +191,8 @@ fn trace(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) 
     var radiance = vec3(0.0);
     var dir = vec3(0.0, 1.0, 0.0);
     if probe.position.w > 0.0 {
-        // 64 direzioni su un ottaedro equi-area, con un jitter per probe e frame (R07-05);
-        // quelle sotto la superficie si riflettono nell'emisfero della normale.
+        // 64 directions on an equal-area octahedron, with a jitter per probe and frame (R07-05);
+        // those below the surface are reflected into the hemisphere of the normal.
         let j = hash(index * 9781u + params.size.z * 6271u);
         let jitter = vec2(f32(j & 0xFFFFu), f32(j >> 16u)) / 65536.0;
         dir = rc_square_to_sphere((vec2<f32>(local.xy) + jitter) / 8.0);
@@ -202,12 +202,12 @@ fn trace(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) 
             dir = dir - 2.0 * below * n;
         }
         radiance = trace_radiance(probe, dir);
-        // Limite d'intensità dei raggi prima dell'accumulo (R07-09).
+        // Intensity limit of the rays before accumulation (R07-09).
         let peak = max(max(radiance.r, radiance.g), radiance.b);
         radiance *= min(1.0, params.sky.w * params.values.x / max(peak, 1e-6));
     }
     textureStore(probe_radiance, vec2<i32>(group.xy * 8u + local.xy), vec4(radiance, 1.0));
-    // Proiezione su SH L1: campioni uniformi sull'emisfero, peso 2π/64.
+    // Projection onto SH L1: uniform samples on the hemisphere, weight 2π/64.
     let weight = 2.0 * PI / 64.0;
     let basis = vec4(0.282095, 0.488603 * dir.y, 0.488603 * dir.z, 0.488603 * dir.x) * weight;
     sh_r[thread] = basis * radiance.r;
@@ -229,7 +229,7 @@ fn trace(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) 
     }
 }
 
-// Irradianza da SH L1 per una normale (convoluzione col coseno: π e 2π/3).
+// Irradiance from SH L1 for a normal (convolution with the cosine: π and 2π/3).
 fn sh_irradiance(probe: u32, n: vec3<f32>) -> vec3<f32> {
     let basis = vec4(0.282095 * PI, 0.488603 * n.y * 2.0 * PI / 3.0, 0.488603 * n.z * 2.0 * PI / 3.0, 0.488603 * n.x * 2.0 * PI / 3.0);
     let e = vec3(dot(probe_sh[probe * 3u], basis), dot(probe_sh[probe * 3u + 1u], basis), dot(probe_sh[probe * 3u + 2u], basis));
@@ -252,7 +252,7 @@ fn integrate(@builtin(global_invocation_id) id: vec3<u32>) {
     let n = gbuffer_normal(pixel);
     let linear_depth = view.clip_from_view[3][2] / depth;
 
-    // I quattro probe attorno al pixel: bilineare × peso di piano (R07-04).
+    // The four probes around the pixel: bilinear × plane weight (R07-04).
     let f = (vec2<f32>(id.xy) + 0.5) / f32(TILE) - 0.5;
     let base = vec2<i32>(floor(f));
     let frac = f - floor(f);
@@ -286,8 +286,8 @@ fn integrate(@builtin(global_invocation_id) id: vec3<u32>) {
     accumulate(id.xy, size, irradiance, linear_depth);
 }
 
-// Accumulo temporale con riproiezione dai motion vector (R07-16), rifiutando
-// la storia quando la profondità non torna (disocclusione).
+// Temporal accumulation with reprojection from the motion vectors (R07-16), rejecting
+// the history when the depth does not match (disocclusion).
 fn accumulate(id: vec2<u32>, size: vec2<u32>, irradiance: vec3<f32>, linear_depth: f32) {
     let pixel = vec2<i32>(id);
     let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(size);
@@ -302,8 +302,8 @@ fn accumulate(id: vec2<u32>, size: vec2<u32>, irradiance: vec3<f32>, linear_dept
     textureStore(history_out, pixel, vec4(result, linear_depth));
 }
 
-// Gather a irradiance field (qualità Low, R09-18…21): niente raggi per pixel o
-// per screen probe, l'irradianza viene dai probe della radiance cache.
+// Gather as an irradiance field (Low quality, R09-18…21): no rays per pixel or
+// per screen probe, the irradiance comes from the radiance cache probes.
 @compute @workgroup_size(8, 8, 1)
 fn integrate_field(@builtin(global_invocation_id) id: vec3<u32>) {
     let size = vec2<u32>(textureDimensions(depth_buffer));

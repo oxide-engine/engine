@@ -1,15 +1,15 @@
-//! Reflection probe: riflessi e luce ambiente locali da una cubemap, come
-//! componente di dati salvato nella scena ([`ReflectionProbe`]).
+//! Reflection probes: local reflections and ambient light from a cubemap, as a
+//! data component saved in the scene ([`ReflectionProbe`]).
 //!
-//! La probe è un volume (cubo 1×1×1 scalato dal `Transform`): le superfici
-//! dentro prendono riflessi e luce diffusa dalla sua cubemap, filtrata sulla
-//! GPU da Bevy (`GeneratedEnvironmentMapLight`).
+//! The probe is a volume (1×1×1 cube scaled by the `Transform`): the surfaces
+//! inside take reflections and diffuse light from its cubemap, filtered on the
+//! GPU by Bevy (`GeneratedEnvironmentMapLight`).
 //!
-//! **Bake** ([`BakeProbe`]): sei camere HDR a 90° nella posizione della probe,
-//! senza tonemapping, rendono la scena; dopo qualche frame (Facet e Patina
-//! convergono) le immagini si leggono dalla GPU e si riproiettano in una
-//! cubemap RGBA16F, salvata come KTX2 nel Content e usata subito dalla probe.
-//! Il file si carica dal Content dopo l'import (`.ktx2` si copia com'è).
+//! **Bake** ([`BakeProbe`]): six HDR cameras at 90° at the position of the probe,
+//! without tonemapping, render the scene; after a few frames (Facet and Patina
+//! converge) the images are read from the GPU and reprojected into an
+//! RGBA16F cubemap, saved as KTX2 in the Content and used right away by the probe.
+//! The file is loaded from the Content after the import (`.ktx2` is copied as is).
 //!
 //! The cubemap is a usual one (Y up, front +Z, see [`crate::axes`]): its front
 //! is the local +X of the probe, its top the local +Z. The six cameras keep
@@ -36,11 +36,11 @@ use crate::settings::{RenderInternal, SceneCapture};
 #[reflect(Component, Default, Clone, PartialEq)]
 #[require(Transform, Visibility)]
 pub struct ReflectionProbe {
-    /// Cubemap `.ktx2` nel Content (di solito da un bake); vuota = nessun effetto.
+    /// `.ktx2` cubemap in the Content (usually from a bake); empty = no effect.
     pub cubemap: String,
-    /// Luminanza della cubemap, in cd/m² (come `GeneratedEnvironmentMapLight`).
+    /// Luminance of the cubemap, in cd/m² (like `GeneratedEnvironmentMapLight`).
     pub intensity: f32,
-    /// Lato di una faccia nel bake (potenza di due, da 32 a 2048).
+    /// Side of a face in the bake (power of two, from 32 to 2048).
     pub bake_resolution: u32,
 }
 
@@ -50,15 +50,15 @@ impl Default for ReflectionProbe {
     }
 }
 
-/// Chiede il bake della probe su cui sta: dove scrivere il KTX2 e con che
-/// percorso del Content ritrovarlo. Lo toglie il bake quando finisce.
+/// Asks for the bake of the probe it is on: where to write the KTX2 and with which
+/// Content path to find it again. The bake removes it when it finishes.
 #[derive(Component, Clone, Debug)]
 pub struct BakeProbe {
     pub output: Option<PathBuf>,
     pub logical: String,
 }
 
-/// L'ultimo bake finito o fallito, per chi lo ha chiesto (BRP, editor).
+/// The last bake finished or failed, for whoever asked for it (BRP, editor).
 #[derive(Resource, Default, Clone, Debug)]
 pub struct LastProbeBake {
     pub entity: Option<Entity>,
@@ -67,13 +67,13 @@ pub struct LastProbeBake {
     pub finished: bool,
 }
 
-/// Cubemap già in memoria per percorso (dai bake di questa esecuzione):
-/// la probe le usa finché il file non è importato.
+/// Cubemaps already in memory by path (from the bakes of this run):
+/// the probe uses them until the file is imported.
 #[derive(Resource, Default)]
 struct BakedCubemaps(HashMap<String, Handle<Image>>);
 
-/// Frame da aspettare prima di leggere le facce: Facet carica le pagine,
-/// Patina aggiorna la luce.
+/// Frames to wait before reading the faces: Facet loads the pages,
+/// Patina updates the light.
 const BAKE_FRAMES: u32 = 30;
 
 struct Bake {
@@ -307,24 +307,24 @@ fn project(d: Vec3) -> (usize, f32, f32) {
     (camera, (d.dot(right) / depth).clamp(-1.0, 1.0), (d.dot(up) / depth).clamp(-1.0, 1.0))
 }
 
-/// KTX2 di una cubemap RGBA16F a un solo livello, senza supercompressione.
+/// KTX2 of an RGBA16F cubemap with a single level, without supercompression.
 pub fn ktx2_cubemap_rgba16f(size: u32, faces: &[u8]) -> Vec<u8> {
     const VK_FORMAT_R16G16B16A16_SFLOAT: u32 = 97;
-    // Data Format Descriptor: un blocco base con quattro campioni half float.
+    // Data Format Descriptor: a basic block with four half float samples.
     let mut dfd_block = Vec::new();
     let samples = 4u32;
     let block_size = 24 + 16 * samples;
-    dfd_block.extend_from_slice(&0u32.to_le_bytes()); // vendor 0, tipo 0 (basic)
-    dfd_block.extend_from_slice(&2u16.to_le_bytes()); // versione
+    dfd_block.extend_from_slice(&0u32.to_le_bytes()); // vendor 0, type 0 (basic)
+    dfd_block.extend_from_slice(&2u16.to_le_bytes()); // version
     dfd_block.extend_from_slice(&(block_size as u16).to_le_bytes());
-    dfd_block.extend_from_slice(&[1, 1, 1, 0]); // modello RGBSDA, BT709, lineare, alpha non premoltiplicata
-    dfd_block.extend_from_slice(&[0, 0, 0, 0]); // blocco 1×1×1×1
-    dfd_block.extend_from_slice(&[8, 0, 0, 0, 0, 0, 0, 0]); // byte per piano
+    dfd_block.extend_from_slice(&[1, 1, 1, 0]); // RGBSDA model, BT709, linear, alpha not premultiplied
+    dfd_block.extend_from_slice(&[0, 0, 0, 0]); // 1×1×1×1 block
+    dfd_block.extend_from_slice(&[8, 0, 0, 0, 0, 0, 0, 0]); // bytes per plane
     for (index, channel) in [0u8, 1, 2, 15].into_iter().enumerate() {
-        dfd_block.extend_from_slice(&((index as u16) * 16).to_le_bytes()); // offset in bit
-        dfd_block.push(15); // lunghezza in bit − 1
-        dfd_block.push(channel | 0x80 | 0x40); // canale, float, con segno
-        dfd_block.extend_from_slice(&[0, 0, 0, 0]); // posizione del campione
+        dfd_block.extend_from_slice(&((index as u16) * 16).to_le_bytes()); // offset in bits
+        dfd_block.push(15); // length in bits − 1
+        dfd_block.push(channel | 0x80 | 0x40); // channel, float, signed
+        dfd_block.extend_from_slice(&[0, 0, 0, 0]); // sample position
         dfd_block.extend_from_slice(&(-1.0f32).to_bits().to_le_bytes());
         dfd_block.extend_from_slice(&1.0f32.to_bits().to_le_bytes());
     }
@@ -355,7 +355,7 @@ pub fn ktx2_cubemap_rgba16f(size: u32, faces: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Ogni probe con una cubemap riceve `LightProbe` e la mappa d'ambiente.
+/// Every probe with a cubemap gets `LightProbe` and the environment map.
 fn apply_probes(
     mut commands: Commands,
     probes: Query<(Entity, &ReflectionProbe, Option<&GeneratedEnvironmentMapLight>)>,
@@ -433,7 +433,7 @@ mod tests {
     }
 
     #[test]
-    fn ktx2_ha_header_e_dati() {
+    fn ktx2_has_header_and_data() {
         let data = vec![7u8; 4 * 4 * 8 * 6];
         let ktx = ktx2_cubemap_rgba16f(4, &data);
         assert_eq!(&ktx[..12], &[0xAB, 0x4B, 0x54, 0x58, 0x20, 0x32, 0x30, 0xBB, 0x0D, 0x0A, 0x1A, 0x0A]);

@@ -1,5 +1,5 @@
-//! Runtime level change, minimal version (`docs/live.md`, "Tra un livello e
-//! l'altro"): `level.open` from Rust ([`LevelRequests::open`]), Tarsia
+//! Runtime level change, minimal version (`docs/live.md`, "Between
+//! levels"): `level.open` from Rust ([`LevelRequests::open`]), Tarsia
 //! (`level.open("levels/club_2.scn.ron", next_bar)`) and the control API
 //! (`oxide.level.open`).
 //!

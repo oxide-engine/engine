@@ -1,9 +1,9 @@
-//! Lato Bevy del collegamento con l'editor.
+//! Bevy side of the link with the editor.
 //!
-//! Espone il Bevy Remote Protocol su HTTP locale, aggiunge i metodi `oxide.*`
-//! e, quando il gioco è avviato dall'editor, aggancia la finestra di gioco
-//! come finestra figlia di una finestra dell'editor. In quel caso attiva anche
-//! gli strumenti dell'editor che vivono nel mondo di gioco (vedi [`editor`]).
+//! Exposes the Bevy Remote Protocol over local HTTP, adds the `oxide.*` methods
+//! and, when the game is started by the editor, attaches the game window
+//! as a child window of an editor window. In that case it also turns on
+//! the editor tools that live in the game world (see [`editor`]).
 
 use bevy::ecs::system::NonSendMarker;
 use bevy::prelude::*;
@@ -45,7 +45,7 @@ impl CurrentLevel {
 
 pub struct OxideRemotePlugin {
     launch: LaunchArgs,
-    /// Metodi `oxide.*` aggiunti da altri crate del runtime (per esempio le scene).
+    /// `oxide.*` methods added by other crates of the runtime (for example scenes).
     extra_methods: std::sync::Mutex<Vec<MethodRegistration>>,
 }
 
@@ -57,7 +57,7 @@ impl OxideRemotePlugin {
         }
     }
 
-    /// Aggiunge un metodo BRP eseguito sul mondo principale.
+    /// Adds a BRP method run on the main world.
     pub fn with_method<M: 'static>(
         self,
         name: &'static str,
@@ -71,21 +71,21 @@ impl OxideRemotePlugin {
     }
 }
 
-/// Presente solo quando il gioco gira dentro l'editor.
+/// Present only when the game runs inside the editor.
 #[derive(Resource)]
 struct EditorHost {
-    /// La finestra dell'editor che deve ospitare il gioco.
+    /// The editor window that must host the game.
     parent_hwnd: isize,
-    /// La finestra a cui il gioco è agganciato davvero, se lo è.
+    /// The window the game is really attached to, if it is.
     attached_to: Option<isize>,
-    /// Ultimi bounds chiesti dall'editor; possono arrivare prima dell'aggancio.
+    /// Latest bounds requested by the editor; they can arrive before the attach.
     bounds: Option<ViewportBounds>,
     visible: bool,
-    /// Altezza visibile dall'alto (il resto è coperto da qualcosa dell'editor).
+    /// Visible height from the top (the rest is covered by something of the editor).
     clip_height: Option<u32>,
-    /// Menu e avvisi dell'editor sopra il gioco: i rettangoli da ritagliare.
+    /// Editor menus and notices over the game: the rectangles to clip.
     holes: Vec<[i32; 4]>,
-    /// Lo stato già applicato alla finestra nativa, per non ripetere chiamate Win32.
+    /// The state already applied to the native window, so as not to repeat Win32 calls.
     applied: Option<(ViewportBounds, bool, Option<u32>, Vec<[i32; 4]>)>,
 }
 
@@ -94,7 +94,7 @@ impl Plugin for OxideRemotePlugin {
         app.init_resource::<CurrentLevel>();
         let mut remote = RemotePlugin::default()
             .with_method_main(methods::HELLO, hello)
-            // Al posto di quello di Bevy.
+            // In place of Bevy's.
             .with_method_main(BRP_MUTATE_COMPONENTS_METHOD, mutate::mutate_components)
             .with_method_main(methods::VIEWPORT_SET_BOUNDS, set_viewport_bounds)
             .with_method_main(methods::VIEWPORT_ATTACH, attach_viewport);
@@ -111,7 +111,7 @@ impl Plugin for OxideRemotePlugin {
                 parent_hwnd,
                 attached_to: None,
                 bounds: None,
-                // Nascosta finché l'editor non dice dove metterla.
+                // Hidden until the editor says where to put it.
                 visible: false,
                 clip_height: None,
                 holes: Vec::new(),
@@ -130,7 +130,7 @@ fn hello(In(_): In<Option<Value>>) -> BrpResult {
     .expect("Hello always serializes"))
 }
 
-/// Legge i parametri di un metodo BRP.
+/// Reads the parameters of a BRP method.
 pub fn parse_params<T: DeserializeOwned>(params: Option<Value>) -> Result<T, BrpError> {
     let value = params.ok_or_else(|| invalid_params("missing parameters"))?;
     serde_json::from_value(value).map_err(|err| invalid_params(err.to_string()))
@@ -175,9 +175,9 @@ fn attach_viewport(In(params): In<Option<Value>>, host: Option<ResMut<EditorHost
     Ok(Value::Null)
 }
 
-/// Tiene la finestra nativa allineata a quanto chiesto dall'editor: genitore,
-/// posizione, visibilità. `NonSendMarker` tiene il sistema sul thread che
-/// possiede la finestra.
+/// Keeps the native window aligned with what the editor asks: parent,
+/// position, visibility. `NonSendMarker` keeps the system on the thread that
+/// owns the window.
 fn sync_host_window(
     mut host: ResMut<EditorHost>,
     mut window: Query<(&RawHandleWrapper, &mut Window), With<PrimaryWindow>>,
@@ -191,9 +191,9 @@ fn sync_host_window(
     };
 
     let parent = host.parent_hwnd;
-    // Si ri-aggancia solo quando l'editor chiede un genitore diverso. Se il
-    // genitore cambia da fuori (l'editor salva il gioco prima di chiudere una
-    // finestra flottante) non lo si riporta indietro.
+    // It re-attaches only when the editor asks for a different parent. If the
+    // parent changes from outside (the editor saves the game before closing a
+    // floating window) it is not brought back.
     if host.attached_to != Some(parent) {
         let first_time = host.attached_to.is_none();
         match host_window::attach(hwnd, parent) {
@@ -203,15 +203,15 @@ fn sync_host_window(
                 info!("game window attached to editor window {parent:#x}");
             }
             Err(err) if first_time => {
-                // Senza editor non c'è nessuno a cui mostrarsi: meglio uscire che
-                // restare un processo invisibile.
+                // Without an editor there is nobody to show up to: better to exit than to
+                // stay an invisible process.
                 error!("cannot attach the game window to the editor: {err}");
                 std::process::exit(1);
             }
             Err(err) => {
-                // La finestra flottante può essere già chiusa: l'editor in quel
-                // caso sposta prima il gioco nella finestra principale. Si
-                // adotta il genitore attuale e si aspetta il prossimo `attach`.
+                // The floating window may already be closed: in that case the editor
+                // first moves the game into the main window. The current parent is
+                // adopted and the next `attach` is awaited.
                 warn!("re-attaching to {parent:#x} failed: {err}");
                 let current = host_window::current_parent(hwnd);
                 host.parent_hwnd = current.or(host.attached_to).unwrap_or(parent);
@@ -222,8 +222,8 @@ fn sync_host_window(
     }
 
     host_window::ensure_child_style(hwnd);
-    // Finché l'editor non dice dove metterla, la finestra sta fuori vista con
-    // la sua dimensione iniziale.
+    // Until the editor says where to put it, the window stays out of view with
+    // its initial size.
     let bounds = host.bounds.unwrap_or(ViewportBounds {
         x: 0,
         y: 0,
@@ -237,11 +237,11 @@ fn sync_host_window(
         host_window::set_clip(hwnd, bounds.width, bounds.height, host.clip_height, &host.holes);
         host.applied = Some(wanted);
     }
-    // Per Bevy la finestra è visibile solo se lo è il genitore. Bevy aggiorna il
-    // mondo a ogni ridisegno quando ha finestre visibili, e una figlia di un
-    // genitore nascosto (l'editor che si apre dietro la splash di avvio) non ne
-    // riceve mai: il gioco si fermerebbe senza rispondere al BRP. Con tutte le
-    // finestre invisibili bevy_winit aggiorna invece senza aspettare ridisegni.
+    // For Bevy the window is visible only if the parent is. Bevy updates the
+    // world at every redraw when it has visible windows, and a child of a
+    // hidden parent (the editor opening behind the startup splash) never
+    // receives one: the game would stop without answering BRP. With all the
+    // windows invisible bevy_winit updates instead without waiting for redraws.
     let parent_visible = host.attached_to.is_some_and(host_window::is_visible);
     if window.visible != parent_visible {
         window.visible = parent_visible;

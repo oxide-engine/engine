@@ -1,10 +1,10 @@
-//! Il motore audio: il manager di kira e i misuratori di livello.
+//! The audio engine: the kira manager and the level meters.
 //!
-//! Il missaggio gira nel thread audio di kira (cpal/WASAPI), mai nel frame del
-//! gioco: dal lato ECS si mandano solo comandi (posizioni, volumi, avvii) su
-//! code senza lock. Senza scheda audio (server, test, macchine virtuali) si usa
-//! il backend finto di kira, fatto avanzare a ogni frame dal gioco: il mixer, i
-//! VU e la fine delle voci funzionano uguale, solo che non si sente niente.
+//! Mixing runs in kira's audio thread (cpal/WASAPI), never in the game
+//! frame: from the ECS side only commands (positions, volumes, starts) are sent on
+//! lock-free queues. Without a sound card (servers, tests, virtual machines) kira's
+//! fake backend is used, advanced every frame by the game: the mixer, the
+//! VU meters and the end of voices work the same, only nothing is heard.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -16,7 +16,7 @@ use kira::listener::ListenerHandle;
 use kira::track::{MainTrackHandle, TrackBuilder, TrackHandle};
 use kira::{AudioManager, AudioManagerSettings, DefaultBackend, Frame, ResourceLimitReached};
 
-/// Frequenza del backend finto: bassa, perché nessuno ascolta.
+/// Frequency of the fake backend: low, because nobody listens.
 const SILENT_SAMPLE_RATE: u32 = 8_000;
 const INTERNAL_BUFFER: usize = 128;
 
@@ -26,8 +26,8 @@ pub(crate) enum Manager {
 }
 
 impl Manager {
-    /// La scheda audio di default, oppure il backend finto. `OXIDE_AUDIO=silent`
-    /// forza il secondo (test, server).
+    /// The default sound card, or the fake backend. `OXIDE_AUDIO=silent`
+    /// forces the latter (tests, servers).
     pub fn new() -> Self {
         let forced_silent = std::env::var("OXIDE_AUDIO").is_ok_and(|v| v.eq_ignore_ascii_case("silent"));
         if !forced_silent {
@@ -57,8 +57,8 @@ impl Manager {
 
     pub fn sample_rate(&self) -> u32 {
         match self {
-            // Il backend cpal non espone la frequenza: è quella del dispositivo
-            // di default (di solito 48 kHz su Windows).
+            // The cpal backend does not expose the frequency: it is that of the
+            // default device (usually 48 kHz on Windows).
             Self::Device(_) => default_output_rate().unwrap_or(48_000),
             Self::Silent { .. } => SILENT_SAMPLE_RATE,
         }
@@ -87,8 +87,8 @@ impl Manager {
         }
     }
 
-    /// Fa avanzare il backend finto del tempo reale passato. Con la scheda
-    /// audio non fa niente: avanza da sola.
+    /// Advances the fake backend by the real time elapsed. With a sound
+    /// card it does nothing: it advances by itself.
     pub fn advance(&mut self, seconds: f32) {
         if let Self::Silent { manager, owed_frames } = self {
             *owed_frames += f64::from(seconds.clamp(0.0, 0.25)) * f64::from(SILENT_SAMPLE_RATE);
@@ -108,9 +108,9 @@ fn default_output_rate() -> Option<u32> {
     Some(device.default_output_config().ok()?.sample_rate())
 }
 
-/// Livelli di un bus scritti dal thread audio e letti dal gioco (VU meter).
-/// Picco e valore efficace per canale, in ampiezza lineare, con un
-/// rilascio di circa 300 ms come i VU degli editor audio.
+/// Levels of a bus written by the audio thread and read by the game (VU meter).
+/// Peak and RMS per channel, in linear amplitude, with a
+/// release of about 300 ms like the VU meters of audio editors.
 #[derive(Default, Debug)]
 pub struct Meter {
     peak: [AtomicU32; 2],
@@ -118,7 +118,7 @@ pub struct Meter {
 }
 
 impl Meter {
-    /// `(picco, rms)` per canale, in dBFS (-60 = silenzio).
+    /// `(peak, rms)` per channel, in dBFS (-60 = silence).
     pub fn read_db(&self) -> ([f32; 2], [f32; 2]) {
         let load = |a: &AtomicU32| amplitude_to_db(f32::from_bits(a.load(Ordering::Relaxed)));
         ([load(&self.peak[0]), load(&self.peak[1])], [load(&self.rms[0]), load(&self.rms[1])])
@@ -129,7 +129,7 @@ pub fn amplitude_to_db(amplitude: f32) -> f32 {
     if amplitude <= 0.001 { -60.0 } else { (20.0 * amplitude.log10()).max(-60.0) }
 }
 
-/// L'effetto che misura: lascia passare il segnale e aggiorna il [`Meter`].
+/// The effect that measures: lets the signal through and updates the [`Meter`].
 pub(crate) struct MeterBuilder(pub Arc<Meter>);
 
 impl EffectBuilder for MeterBuilder {
@@ -146,7 +146,7 @@ struct MeterEffect {
     mean_square: [f32; 2],
 }
 
-/// Costante di tempo del rilascio, in secondi.
+/// Release time constant, in seconds.
 const RELEASE_SECS: f64 = 0.3;
 
 impl Effect for MeterEffect {

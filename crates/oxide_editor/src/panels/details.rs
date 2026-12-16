@@ -1,14 +1,14 @@
-//! Details: l'inspector dell'entità selezionata, generato dallo schema di
-//! reflection del gioco. Numeri, vettori, rotazioni (in gradi), booleani,
-//! stringhe, scelte fra varianti e colori sono modificabili; il resto si
-//! mostra in sola lettura.
+//! Details: the inspector of the selected entity, generated from the game's
+//! reflection schema. Numbers, vectors, rotations (in degrees), booleans,
+//! strings, choices among variants and colors are editable; the rest is
+//! shown read-only.
 //!
-//! Ogni modifica passa da [`Session::edit_field`], che la scrive nel gioco e la
-//! registra per l'annulla.
+//! Every edit goes through [`Session::edit_field`], which writes it into the game and
+//! records it for undo.
 //!
-//! Lo stesso pannello, "fissato" ([`DetailsPanel::pinned`]), mostra i
-//! componenti scelti di un'entità indicata da un altro pannello (Render
-//! Settings, Lights): li legge da sé via BRP, a intervalli.
+//! The same panel, "pinned" ([`DetailsPanel::pinned`]), shows the
+//! chosen components of an entity indicated by another panel (Render
+//! Settings, Lights): it reads them by itself via BRP, at intervals.
 
 use gpui_component::scroll::ScrollableElement as _;
 use crate::i18n::{tr, trf};
@@ -34,23 +34,23 @@ mod live;
 mod material_params;
 mod script;
 
-/// Cosa rappresenta una casella di testo dell'inspector.
+/// What a text box of the inspector stands for.
 #[derive(Clone)]
 enum Slot {
-    /// Un numero, con l'intervallo della barra se lo si conosce.
+    /// A number, with the range of the bar if it is known.
     Float(Option<(f64, f64)>),
-    /// Un angolo in radianti, mostrato e scritto in gradi.
+    /// An angle in radians, shown and written in degrees.
     Radians(Option<(f64, f64)>),
     Int,
     Text,
-    /// Il nome dell'entità (componente `Name`, sostituito per intero).
+    /// The name of the entity (`Name` component, replaced as a whole).
     Name,
     VectorAxis(usize, Vec<f64>),
     /// One angle (degrees) of a rotation: the quaternion is rewritten. `true` for
     /// entities that look along their -Z (see [`reflect::quat_to_euler_deg`]).
     Euler(usize, [f64; 3], bool),
     ColorChannel(String),
-    /// Un parametro numerico di un `Animator`: si riscrive l'elenco.
+    /// A numeric parameter of an `Animator`: the list is rewritten.
     AnimParam(String),
     /// A number setting of a Tarsia script: the override list is rewritten.
     ScriptNumber { name: String, range: Option<(f64, f64)>, unit: Option<String>, integer: bool },
@@ -60,7 +60,7 @@ enum Slot {
     ScriptVector(String, usize, [f64; 3]),
 }
 
-/// Il legame fra una casella e il campo che modifica, aggiornato a ogni disegno.
+/// The link between a box and the field it edits, updated at every draw.
 #[derive(Clone)]
 struct Binding {
     entity: u64,
@@ -69,7 +69,7 @@ struct Binding {
     label: String,
     raw: Value,
     slot: Slot,
-    /// Il testo mostrato per il valore attuale.
+    /// The text shown for the current value.
     text: String,
 }
 
@@ -77,41 +77,41 @@ pub struct DetailsPanel {
     focus: FocusHandle,
     inputs: HashMap<String, (Entity<InputState>, Subscription)>,
     bindings: HashMap<String, Binding>,
-    /// Le caselle si creano per una finestra: se il pannello passa in
-    /// un'altra finestra si ricreano lì.
+    /// The boxes are created for a window: if the panel moves to
+    /// another window they are created again there.
     inputs_window: Option<WindowId>,
     collapsed: HashSet<String>,
     /// The entity looks along its own -Z (cameras, lights, stage devices).
     looker: bool,
     entity: Option<u64>,
-    /// Il popup "Add Component" aperto, con la sua casella di ricerca.
+    /// The open "Add Component" popup, with its search box.
     add_popup: Option<(Entity<InputState>, Subscription)>,
-    /// Modalità fissata: un'entità e i componenti da mostrare, letti da qui.
+    /// Pinned mode: an entity and the components to show, read from here.
     pinned: Option<Pinned>,
-    /// Il campo numerico in modifica testuale (gli altri si trascinano).
+    /// The numeric field being edited as text (the others are dragged).
     editing: Option<String>,
-    /// Trascinamento in corso su un campo numerico.
+    /// Drag in progress on a numeric field.
     scrub: Option<Scrub>,
     scroll: ScrollHandle,
-    /// Il grafo di animazione dell'`Animator` mostrato.
+    /// The animation graph of the `Animator` shown.
     anim_graph: Option<animator::LoadedGraph>,
-    /// La ricerca rapida: filtra componenti e righe per nome.
+    /// The quick search: filters components and rows by name.
     search: Option<(Entity<InputState>, Subscription)>,
-    /// C'è una ricerca: i gruppi chiusi si aprono per mostrare le righe trovate.
+    /// There is a search: the closed groups open to show the rows found.
     searching: bool,
     /// Search text set from outside (control API), applied at the next draw.
     pending_search: Option<String>,
-    /// Il componente disegnato ha tanti gruppi (Render Settings): partono chiusi.
+    /// The drawn component has many groups (Render Settings): they start closed.
     fold_top_groups: bool,
     /// The fields of the entity driven by Live patches, with their values.
     live: live::LiveBindings,
 }
 
-/// Da quanti gruppi in su un componente li mostra chiusi, come le categorie di Unreal.
+/// From how many groups up a component shows them closed, like the categories of Unreal.
 const FOLD_GROUPS_FROM: usize = 6;
 
-/// Un campo numerico trascinato a destra o a sinistra, come in Unreal: il
-/// valore cambia dal vivo e al rilascio diventa una sola voce di annulla.
+/// A numeric field dragged to the right or to the left, as in Unreal: the
+/// value changes live and on release becomes a single undo entry.
 struct Scrub {
     key: String,
     binding: Binding,
@@ -121,22 +121,22 @@ struct Scrub {
     moved: bool,
     last_sent: Option<std::time::Instant>,
 }
-/// Ogni quanto, al massimo, il valore trascinato si manda al gioco.
+/// How often, at most, the dragged value is sent to the game.
 const SCRUB_SEND_INTERVAL: std::time::Duration = std::time::Duration::from_millis(30);
 
-/// Lo stato della modalità fissata.
+/// The state of the pinned mode.
 struct Pinned {
     entity: Option<u64>,
-    /// Percorsi dei componenti da mostrare.
+    /// Paths of the components to show.
     filter: Vec<String>,
     data: Option<brp::EntityComponents>,
     in_flight: bool,
     last: Option<std::time::Instant>,
-    /// Testo quando non c'è un'entità.
+    /// Text when there is no entity.
     empty: SharedString,
 }
 
-/// Ogni quanto un pannello fissato rilegge i componenti.
+/// How often a pinned panel reads the components again.
 const PINNED_REFRESH: std::time::Duration = std::time::Duration::from_millis(400);
 
 impl DetailsPanel {
@@ -165,8 +165,8 @@ impl DetailsPanel {
         }
     }
 
-    /// Un inspector fissato: mostra solo i componenti `filter` dell'entità
-    /// scelta con [`Self::set_pinned_entity`], senza header.
+    /// A pinned inspector: shows only the `filter` components of the entity
+    /// chosen with [`Self::set_pinned_entity`], without a header.
     pub fn pinned(filter: &[&str], empty: SharedString, cx: &mut Context<Self>) -> Self {
         let mut panel = Self::new(cx);
         panel.pinned = Some(Pinned {
@@ -199,7 +199,7 @@ impl DetailsPanel {
         })
     }
 
-    /// Rilegge i componenti dell'entità fissata quando è il momento.
+    /// Reads the components of the pinned entity again when it is time.
     fn refresh_pinned(&mut self, cx: &mut Context<Self>) {
         let Some(pinned) = &mut self.pinned else { return };
         let Some(entity) = pinned.entity else { return };
@@ -219,8 +219,8 @@ impl DetailsPanel {
                 }
                 match result {
                     Ok(components) => pinned.data = Some(components),
-                    // Gioco lento: resta l'ultima lettura (un'altra entità la
-                    // azzera già `set_pinned_entity`).
+                    // Slow game: the last read stays (another entity's is
+                    // already cleared by `set_pinned_entity`).
                     Err(_) => {}
                 }
                 cx.notify();
@@ -228,7 +228,7 @@ impl DetailsPanel {
             .ok();
         })
         .detach();
-        // Il timer: ridisegnare fa ripartire la lettura.
+        // The timer: redrawing restarts the read.
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(PINNED_REFRESH).await;
             this.update(cx, |_, cx| cx.notify()).ok();
@@ -236,8 +236,8 @@ impl DetailsPanel {
         .detach();
     }
 
-    /// La casella per `key`, creata se manca; il testo segue il valore del
-    /// gioco finché l'utente non ci sta scrivendo.
+    /// The box for `key`, created if missing; the text follows the game's
+    /// value as long as the user is not typing in it.
     fn input(&mut self, key: &str, binding: Binding, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
         let text = binding.text.clone();
         self.bindings.insert(key.to_owned(), binding);
@@ -258,7 +258,7 @@ impl DetailsPanel {
         let subscription = cx.subscribe_in(&input, window, move |this, _, event: &InputEvent, window, cx| {
             if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                 this.commit(&commit_key, window, cx);
-                // Finita la modifica testuale il campo torna trascinabile.
+                // Once the text edit is over the field becomes draggable again.
                 if this.editing.as_deref() == Some(commit_key.as_str()) {
                     this.editing = None;
                     cx.notify();
@@ -269,7 +269,7 @@ impl DetailsPanel {
         input
     }
 
-    /// Legge la casella e, se il valore è cambiato, lo scrive nel gioco.
+    /// Reads the box and, if the value has changed, writes it into the game.
     fn commit(&mut self, key: &str, _window: &mut Window, cx: &mut Context<Self>) {
         let (Some((input, _)), Some(binding)) = (self.inputs.get(key), self.bindings.get(key).cloned()) else {
             return;
@@ -284,7 +284,7 @@ impl DetailsPanel {
             _ => number_box::parse(&text).and_then(|v| number_value(&binding, v)),
         };
         let Some(after) = after else {
-            // Testo non valido: si torna al valore del gioco.
+            // Invalid text: back to the game's value.
             cx.notify();
             return;
         };
@@ -299,9 +299,9 @@ impl DetailsPanel {
         Session::global(cx).update(cx, |session, cx| session.edit_field(edit, cx));
     }
 
-    /// Un campo numerico: il valore si trascina (click, tieni premuto e
-    /// muovi a destra o a sinistra; Shift passo fine, Ctrl passo grosso);
-    /// un click senza trascinare, o un doppio click, apre la modifica testuale.
+    /// A numeric field: the value is dragged (click, hold and
+    /// move right or left; Shift fine step, Ctrl coarse step);
+    /// a click without dragging, or a double click, opens the text edit.
     fn number_field(&mut self, key: String, input: &Entity<InputState>, axis: Option<(String, Hsla)>, cx: &mut Context<Self>) -> AnyElement {
         if self.editing.as_deref() == Some(key.as_str()) {
             return editing_box(input, axis).into_any_element();
@@ -377,7 +377,7 @@ impl DetailsPanel {
     fn scrub_end(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(scrub) = self.scrub.take() else { return };
         if scrub.moved {
-            // Una sola voce di annulla per tutto il trascinamento.
+            // A single undo entry for the whole drag.
             if scrub.current != scrub.spec.start
                 && let Some(after) = number_value(&scrub.binding, scrub.current)
             {
@@ -392,12 +392,12 @@ impl DetailsPanel {
                 Session::global(cx).update(cx, |session, cx| session.edit_field(edit, cx));
             }
         } else if let Some((input, _)) = self.inputs.get(&scrub.key) {
-            // Click senza trascinare: modifica testuale, con tutto selezionato.
+            // Click without dragging: text edit, with everything selected.
             let input = input.clone();
             self.editing = Some(scrub.key.clone());
             input.update(cx, |input, cx| input.focus(window, cx));
-            // La casella riceve le azioni solo dopo il suo primo disegno: prima,
-            // quello che si scrive si aggiungerebbe al numero vecchio.
+            // The box receives the actions only after its first draw: before that,
+            // what is typed would be appended to the old number.
             window.on_next_frame(|window, _| {
                 window.on_next_frame(|window, cx| window.dispatch_action(Box::new(gpui_component::input::SelectAll), cx));
             });
@@ -475,7 +475,7 @@ impl DetailsPanel {
                     .into_any_element()
             }
             FieldKind::Vector { values, labels } => {
-                // Se lo spazio non basta per leggere tutti i numeri, vanno a capo.
+                // If there is not enough space to read all the numbers, they wrap.
                 let mut row = div().flex().flex_wrap().gap_1().flex_1();
                 for (axis, value) in values.iter().enumerate() {
                     let input = self.input(
@@ -508,7 +508,7 @@ impl DetailsPanel {
             }
             FieldKind::Color { variant, channels } => {
                 let preview = reflect::color_preview(variant, channels);
-                // Il campione grande a sinistra, i canali uno per riga.
+                // The big swatch on the left, the channels one per row.
                 let mut column = div().flex().flex_col().gap(px(3.)).flex_1().min_w(px(0.));
                 let swatch = match preview {
                     Some([r, g, b, a]) => rgba(
@@ -566,8 +566,8 @@ impl DetailsPanel {
             FieldKind::Group(children) => {
                 let mut column = div().flex().flex_col();
                 if !label.is_empty() {
-                    // Ogni gruppo con un nome si chiude e si apre; `collapsed`
-                    // contiene quelli invertiti a mano rispetto al default.
+                    // Every group with a name closes and opens; `collapsed`
+                    // holds those inverted by hand with respect to the default.
                     let fold_key = format!("{component}{}", field.path);
                     let default_folded = depth == 0 && self.fold_top_groups;
                     let folded = !self.searching && default_folded != self.collapsed.contains(&fold_key);
@@ -583,7 +583,7 @@ impl DetailsPanel {
                         return column.into_any_element();
                     }
                 }
-                // Un gruppo senza etichetta (newtype) non aggiunge un livello.
+                // A group without a label (newtype) does not add a level.
                 let child_depth = if label.is_empty() { depth } else { depth + 1 };
                 for child in children {
                     let row = match component {
@@ -604,12 +604,12 @@ impl DetailsPanel {
     }
 }
 
-/// Gli elementi di una lista mostrati: oltre, si legge solo quanti sono.
+/// The elements of a list shown: beyond that, only how many there are is read.
 const LIST_SHOWN: usize = 64;
 
 impl DetailsPanel {
-    /// Una lista: quanti elementi, un pulsante per aggiungerne uno e per ogni
-    /// elemento uno per toglierlo.
+    /// A list: how many elements, a button to add one and for each
+    /// element one to remove it.
     #[allow(clippy::too_many_arguments)]
     fn render_list(&mut self, entity: u64, component: &str, field: &Field, items: &[Field], new: Option<&Value>, depth: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let id = |what: &str| SharedString::from(format!("{entity}|{component}|{}|{what}", field.path));
@@ -648,7 +648,7 @@ impl DetailsPanel {
     }
 }
 
-/// Un click che scrive `after` nel campo.
+/// A click that writes `after` into the field.
 fn writes(entity: u64, component: &str, field: &Field, after: Value, cx: &mut Context<DetailsPanel>) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + use<> {
     let (panel, component, field) = (cx.entity().downgrade(), component.to_owned(), field.clone());
     move |_, _, cx| {
@@ -656,7 +656,7 @@ fn writes(entity: u64, component: &str, field: &Field, after: Value, cx: &mut Co
     }
 }
 
-/// Un pulsante con la sola icona, in fondo alla riga di un campo.
+/// A button with the icon only, at the end of a field's row.
 fn row_button(id: SharedString, icon: &str, hint: SharedString) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
@@ -672,11 +672,11 @@ fn row_button(id: SharedString, icon: &str, hint: SharedString) -> gpui::Statefu
         .tooltip(ui::tooltip(hint))
 }
 
-/// La sezione dei valori calcolati, in `DetailsPanel::collapsed` quando è aperta.
+/// The section of the computed values, in `DetailsPanel::collapsed` when it is open.
 const ADVANCED: &str = "advanced";
 
-/// Componenti calcolati da Bevy: si mostrano chiusi e in sola lettura,
-/// come le proprietà avanzate di Unreal.
+/// Components computed by Bevy: they are shown closed and read-only,
+/// like the advanced properties of Unreal.
 const DERIVED: &[&str] = &[
     "bevy_transform::components::global_transform::GlobalTransform",
     "bevy_transform::components::transform::TransformTreeChanged",
@@ -699,13 +699,13 @@ const LOOKERS: &[&str] = &["Camera", "Camera3d", "DirectionalLight", "SpotLight"
 
 fn short(type_path: &str) -> &str {
     // `bevy_transform::components::transform::Transform` → `Transform`;
-    // i parametri generici restano interi.
+    // the generic parameters stay whole.
     let base = type_path.split('<').next().unwrap_or(type_path);
     let start = base.rfind("::").map(|i| i + 2).unwrap_or(0);
     &type_path[start..]
 }
 
-/// Il valore da scrivere nel gioco per un numero digitato o trascinato.
+/// The value to write into the game for a typed or dragged number.
 fn number_value(binding: &Binding, v: f64) -> Option<Value> {
     match &binding.slot {
         Slot::Float(_) => Some(json!(v)),
@@ -734,9 +734,9 @@ fn number_value(binding: &Binding, v: f64) -> Option<Value> {
     }
 }
 
-/// Di quanto cambia il valore per pixel trascinato: gradi per le rotazioni,
-/// millesimi per i canali di colore, per il resto in proporzione al valore
-/// (0.01 attorno a 1, 0.1 attorno a 10, 1 attorno a 100).
+/// By how much the value changes per dragged pixel: degrees for rotations,
+/// thousandths for color channels, for the rest in proportion to the value
+/// (0.01 around 1, 0.1 around 10, 1 around 100).
 fn scrub_step(slot: &Slot, start: f64) -> f64 {
     match slot {
         Slot::Euler(..) | Slot::Radians(_) => 0.5,
@@ -746,20 +746,20 @@ fn scrub_step(slot: &Slot, start: f64) -> f64 {
     }
 }
 
-/// La barra o il quadrante del campo.
+/// The bar or dial of the field.
 fn gauge(slot: &Slot) -> Gauge {
     match slot {
         Slot::Euler(..) | Slot::Radians(_) => Gauge::Angle,
         Slot::Float(Some((min, max))) | Slot::ScriptNumber { range: Some((min, max)), .. } => Gauge::bar(Some(*min), Some(*max), 1.),
-        // I canali di colore: la barra va da 0 a 1 (oltre, HDR, si scrive);
-        // la tinta degli spazi HSL/HSV in gradi.
+        // The color channels: the bar goes from 0 to 1 (beyond, HDR, it is typed);
+        // the hue of the HSL/HSV spaces in degrees.
         Slot::ColorChannel(channel) if channel == "hue" => Gauge::bar(Some(0.), Some(360.), 1.),
         Slot::ColorChannel(_) => Gauge::bar(Some(0.), Some(1.), 1.),
         _ => Gauge::None,
     }
 }
 
-/// I limiti che il trascinamento non passa.
+/// The limits that dragging does not pass.
 fn limits(slot: &Slot) -> (Option<f64>, Option<f64>) {
     match slot {
         Slot::Radians(Some((min, max))) | Slot::ScriptNumber { range: Some((min, max)), .. } => (Some(*min), Some(*max)),
@@ -768,24 +768,24 @@ fn limits(slot: &Slot) -> (Option<f64>, Option<f64>) {
     }
 }
 
-/// Quello che si sa di un campo dal suo nome, oltre al tipo.
+/// What is known about a field from its name, besides the type.
 enum Hint {
     None,
-    /// I valori sensati stanno nell'intervallo: la barra.
+    /// The sensible values lie in the range: the bar.
     Range((f64, f64)),
-    /// Un angolo in radianti (Bevy li scrive così): si mostra in gradi.
+    /// An angle in radians (Bevy writes them that way): it is shown in degrees.
     Radians(Option<(f64, f64)>),
 }
 
 fn hint(path: &str) -> Hint {
     let name = path.rsplit('.').next().unwrap_or(path);
     match name {
-        // Coni delle luci spot e campo visivo delle camere.
+        // Spot light cones and the field of view of cameras.
         "inner_angle" | "outer_angle" => Hint::Radians(Some((0., 90.))),
         "fov" => Hint::Radians(Some((1., 179.))),
         "metallic" | "perceptual_roughness" | "roughness" | "reflectance" | "opacity" | "alpha" | "specular_transmission" | "diffuse_transmission" | "clearcoat"
         | "clearcoat_perceptual_roughness" | "anisotropy_strength" => Hint::Range((0., 1.)),
-        // Il cielo del livello (Sky).
+        // The level's sky (Sky).
         "time_of_day" => Hint::Range((0., 24.)),
         "latitude" => Hint::Range((-90., 90.)),
         "day_of_year" => Hint::Range((1., 365.)),
@@ -794,7 +794,7 @@ fn hint(path: &str) -> Hint {
     }
 }
 
-/// Tre decimali bastano nell'inspector; gli angoli ne hanno due.
+/// Three decimals are enough in the inspector; angles have two.
 fn format_float(value: f64) -> String {
     number_box::format_with(value, 3)
 }
@@ -803,8 +803,8 @@ fn format_angle(degrees: f64) -> String {
     number_box::format_with(degrees, 2)
 }
 
-/// L'intestazione di un gruppo: triangolo, nome e, se il gruppo ha un
-/// `enabled` acceso, un punto colorato (si vede anche da chiuso).
+/// The header of a group: triangle, name and, if the group has an
+/// `enabled` that is on, a colored dot (visible even when closed).
 fn group_header(
     id: SharedString,
     label: &str,
@@ -844,7 +844,7 @@ fn row_label(label: &str, depth: usize) -> impl IntoElement {
     ui::property_label(ui::pretty_name(label), depth)
 }
 
-/// Il campo numerico aperto alla scrittura.
+/// The numeric field open for typing.
 fn editing_box(input: &Entity<InputState>, axis: Option<(String, Hsla)>) -> impl IntoElement {
     let mut field = crate::material::fields::text_box(input);
     if let Some((letter, color)) = axis {
@@ -880,7 +880,7 @@ impl Render for DetailsPanel {
         let (selected, details, schema, name, selection_count) = {
             let state = session.read(cx);
             match &self.pinned {
-                // Fissato: l'entità e i componenti letti da qui, filtrati.
+                // Pinned: the entity and the components read from here, filtered.
                 Some(pinned) => {
                     let details = pinned.data.clone().map(|mut data| {
                         data.values.retain(|(name, _)| pinned.filter.iter().any(|f| f == name));
@@ -922,14 +922,14 @@ impl Render for DetailsPanel {
             }
             (Some(entity), Some(components)) => {
                 let mut values = components.values;
-                // Prima Name e Transform, come in Unreal; poi in ordine alfabetico.
+                // Name and Transform first, as in Unreal; then in alphabetical order.
                 let rank = |name: &str| match name {
                     brp::NAME => 0,
                     brp::TRANSFORM => 1,
                     _ => 2,
                 };
                 values.sort_by(|a, b| rank(&a.0).cmp(&rank(&b.0)).then_with(|| short(&a.0).cmp(short(&b.0))));
-                // Le mesh hanno la riga del materiale a grafo (assegnazione per trascinamento).
+                // Meshes have the graph material row (assignment by dragging).
                 if !pinned && has_mesh(&values, &components.unreadable) && matches_query(&tr("Material"), &query) {
                     let current = values
                         .iter()
@@ -946,8 +946,8 @@ impl Render for DetailsPanel {
                         body = body.children(self.live.section());
                     }
                 }
-                // Ciò che calcola il motore sta in fondo, chiuso, come le
-                // proprietà avanzate di Unreal.
+                // What the engine computes goes at the bottom, closed, like the
+                // advanced properties of Unreal.
                 let (derived, values): (Vec<_>, Vec<_>) = values.into_iter().partition(|(name, _)| DERIVED.contains(&name.as_str()));
                 let mut shown = 0;
                 self.looker = values.iter().any(|(name, _)| LOOKERS.contains(&short(name)));
@@ -1023,7 +1023,7 @@ impl Render for DetailsPanel {
                     .gap_2()
                     .text_sm()
                     .child(div().flex_1().child(name.unwrap_or_else(|| tr("Nothing selected").to_string())))
-                    // Con più entità selezionate si mostra la principale (l'ultima).
+                    // With several entities selected the main one is shown (the last).
                     .when(selection_count > 1, |this| {
                         this.child(
                             div()
@@ -1058,9 +1058,9 @@ impl Render for DetailsPanel {
             .child(
                 ui::scroll_column("details-scroll", &self.scroll, |this| this.child(body.pr(px(10.)))),
             )
-            // Durante un trascinamento il mouse si segue in tutta la finestra.
-            // Sempre in ascolto: in un click veloce il rilascio arriva prima del
-            // disegno che segue la pressione.
+            // During a drag the mouse is followed over the whole window.
+            // Always listening: in a quick click the release arrives before the
+            // draw that follows the press.
             .child({
                 let panel = cx.entity().downgrade();
                 canvas(
@@ -1071,7 +1071,7 @@ impl Render for DetailsPanel {
                             if phase == DispatchPhase::Capture {
                                 let _ = moved.update(cx, |this, cx| match event.pressed_button {
                                     Some(MouseButton::Left) => this.scrub_move(event, cx),
-                                    // Il rilascio è avvenuto fuori dalla finestra.
+                                    // The release happened outside the window.
                                     _ => this.scrub_end(window, cx),
                                 });
                             }
@@ -1091,8 +1091,8 @@ impl Render for DetailsPanel {
 }
 
 impl DetailsPanel {
-    /// Un componente: la testata e i campi. Con una ricerca, solo se il nome
-    /// del componente o di qualche campo la contiene (aperto, con quei campi).
+    /// A component: the header and the fields. With a search, only if the name
+    /// of the component or of some field contains it (open, with those fields).
     #[allow(clippy::too_many_arguments)]
     fn render_component(
         &mut self,
@@ -1110,10 +1110,10 @@ impl DetailsPanel {
         if !query.is_empty() && !matches_query(&title, query) {
             field = filter_field(field, query)?;
         }
-        // `collapsed` contiene le sezioni il cui stato è stato invertito a mano.
+        // `collapsed` holds the sections whose state has been inverted by hand.
         let collapsed = query.is_empty() && derived != self.collapsed.contains(component);
         let toggle_key = component.to_owned();
-        // Name e Transform restano: senza, l'entità sparirebbe dall'Outliner.
+        // Name and Transform stay: without them, the entity would vanish from the Outliner.
         let removable = !derived && component != brp::NAME && component != brp::TRANSFORM;
         let remove_path = component.to_owned();
         let header = div()
@@ -1200,14 +1200,14 @@ impl DetailsPanel {
     }
 }
 
-/// `true` se il nome contiene la ricerca (già in minuscolo), scritto come lo
-/// mostra l'inspector o come sta nel codice.
+/// `true` if the name contains the search (already lowercase), written as
+/// the inspector shows it or as it is in the code.
 fn matches_query(name: &str, query: &str) -> bool {
     query.is_empty() || name.to_lowercase().contains(query) || ui::pretty_name(name).to_lowercase().contains(query)
 }
 
-/// Il campo con le sole righe che corrispondono alla ricerca: un gruppo o una
-/// lista il cui nome corrisponde restano interi.
+/// The field with only the rows that match the search: a group or a
+/// list whose name matches stays whole.
 fn filter_field(field: Field, query: &str) -> Option<Field> {
     if !field.label.is_empty() && matches_query(&field.label, query) {
         return Some(field);
@@ -1221,7 +1221,7 @@ fn filter_field(field: Field, query: &str) -> Option<Field> {
     }
 }
 
-/// Lo stesso campo con tutti i valori in sola lettura.
+/// The same field with all the values read-only.
 fn read_only(field: Field) -> Field {
     let kind = match field.kind {
         FieldKind::Group(children) => FieldKind::Group(children.into_iter().map(read_only).collect()),
@@ -1317,8 +1317,8 @@ impl DetailsPanel {
     }
 }
 
-/// La riga "Material" delle entità con una mesh: il materiale assegnato, che si
-/// sceglie dall'elenco o si trascina dal Content Browser.
+/// The "Material" row of entities with a mesh: the assigned material, which is
+/// chosen from the list or dragged from the Content Browser.
 fn material_row(entity: u64, current: Option<String>, cx: &mut Context<DetailsPanel>) -> AnyElement {
     use oxide_project::AssetKind;
     let pick = move |path: String, _: &mut Window, cx: &mut gpui::App| {
@@ -1344,11 +1344,11 @@ fn asset_row(label: SharedString, field: AnyElement) -> AnyElement {
     ui::property_row(ui::property_label(label, 0), field).into_any_element()
 }
 
-/// Quanti asset si elencano al massimo.
+/// How many assets are listed at most.
 const USED_ASSETS: usize = 8;
 
-/// Gli asset che il gioco ha caricato per l'entità (il modello, i materiali) e
-/// che nessun campo mostra già.
+/// The assets the game has loaded for the entity (the model, the materials) and
+/// that no field already shows.
 fn used_assets(entity: u64, values: &[(String, Value)], loaded: &[String], cx: &mut Context<DetailsPanel>) -> Vec<AnyElement> {
     let mut shown = HashSet::new();
     for (_, value) in values {
@@ -1378,7 +1378,7 @@ fn used_assets(entity: u64, values: &[(String, Value)], loaded: &[String], cx: &
         .collect()
 }
 
-/// `true` se fra i componenti c'è una mesh (anche non leggibile via BRP).
+/// `true` if among the components there is a mesh (even if not readable via BRP).
 fn has_mesh(readable: &[(String, Value)], unreadable: &[(String, String)]) -> bool {
     let is_mesh = |name: &str| name.ends_with("::Mesh3d") || name.ends_with("::Shape") || name == oxide_protocol::material::GRAPH_MATERIAL;
     readable.iter().any(|(name, _)| is_mesh(name)) || unreadable.iter().any(|(name, _)| is_mesh(name))

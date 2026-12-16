@@ -1,62 +1,62 @@
-//! Audio: metodi BRP del gioco (`oxide_audio`) e formato del mixer.
+//! Audio: the game's BRP methods (`oxide_audio`) and the mixer format.
 //!
-//! Il mixer di un progetto è un file RON `.oxmixer` nel Content
-//! ([`MixerConfig`]): lo leggono il gioco, l'editor e la CLI, per questo i
-//! tipi stanno qui e non nel crate dell'audio. Vedi `docs/audio.md`.
+//! A project's mixer is a RON file `.oxmixer` in the Content
+//! ([`MixerConfig`]): the game, the editor and the CLI read it, which is why the
+//! types live here and not in the audio crate. See `docs/audio.md`.
 
 use serde::{Deserialize, Serialize};
 
 pub mod methods {
-    /// Nessun parametro. Risponde con [`super::AudioState`]: backend, listener,
-    /// bus con i livelli (VU), emitter e voci attive.
+    /// No parameters. Replies with [`super::AudioState`]: backend, listener,
+    /// buses with their levels (VU), emitters and active voices.
     pub const STATE: &str = "oxide.audio.state";
-    /// Parametri: [`super::SetBus`]. Volume, mute e solo di un bus.
+    /// Parameters: [`super::SetBus`]. Volume, mute and solo of a bus.
     pub const SET_BUS: &str = "oxide.audio.set_bus";
-    /// Parametri: [`super::AddBus`]. Bus nuovo (sotto Master se non indicato).
+    /// Parameters: [`super::AddBus`]. New bus (under Master if not specified).
     pub const ADD_BUS: &str = "oxide.audio.add_bus";
-    /// Parametri: [`super::BusName`]. Toglie un bus custom e i suoi figli.
+    /// Parameters: [`super::BusName`]. Removes a custom bus and its children.
     pub const REMOVE_BUS: &str = "oxide.audio.remove_bus";
-    /// Parametri: [`super::SetEffects`]. Sostituisce gli effetti di un bus.
+    /// Parameters: [`super::SetEffects`]. Replaces the effects of a bus.
     pub const SET_EFFECTS: &str = "oxide.audio.set_effects";
-    /// Parametri facoltativi: [`super::SaveMixer`]. Scrive il mixer nel
-    /// Content; risponde con [`super::MixerSaved`].
+    /// Optional parameters: [`super::SaveMixer`]. Writes the mixer into the
+    /// Content; replies with [`super::MixerSaved`].
     pub const SAVE_MIXER: &str = "oxide.audio.save_mixer";
-    /// Parametri: [`super::EmitterCommand`]. Avvia o ferma un emitter.
+    /// Parameters: [`super::EmitterCommand`]. Starts or stops an emitter.
     pub const EMITTER: &str = "oxide.audio.emitter";
-    /// Parametri: [`super::PlayClip`]. Suona una clip del Content (anteprima
-    /// o prova di un bus); risponde con `{ "voice": n }`.
+    /// Parameters: [`super::PlayClip`]. Plays a clip from the Content (preview
+    /// or test of a bus); replies with `{ "voice": n }`.
     pub const PLAY: &str = "oxide.audio.play";
-    /// Nessun parametro. Ferma le clip avviate con [`PLAY`].
+    /// No parameters. Stops the clips started with [`PLAY`].
     pub const STOP_PREVIEWS: &str = "oxide.audio.stop_previews";
 }
 
-/// Percorso del componente degli emitter (per BRP, scene e inspector).
+/// Path of the emitter component (for BRP, scenes and inspector).
 pub const AUDIO_EMITTER: &str = "oxide_audio::emitter::AudioEmitter";
-/// Percorso del componente che sceglie il listener.
+/// Path of the component that picks the listener.
 pub const AUDIO_LISTENER: &str = "oxide_audio::emitter::AudioListener";
-/// Estensione dei file del mixer.
+/// Extension of the mixer files.
 pub const MIXER_EXTENSION: &str = "oxmixer";
-/// Il mixer che il gioco carica se non ne indica un altro.
+/// The mixer the game loads if it does not name another.
 pub const DEFAULT_MIXER: &str = "audio/main.oxmixer";
-/// I bus che esistono sempre (non si tolgono). Il primo è la radice.
+/// The buses that always exist (they cannot be removed). The first is the root.
 pub const BUILTIN_BUSES: [&str; 5] = ["Master", "Music", "SFX", "UI", "Voice"];
 
-/// Il mixer: un albero di bus con radice `Master`.
+/// The mixer: a tree of buses rooted at `Master`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct MixerConfig {
-    /// In ordine: un bus viene sempre dopo il suo genitore.
+    /// In order: a bus always comes after its parent.
     pub buses: Vec<BusConfig>,
 }
 
 impl Default for MixerConfig {
     fn default() -> Self {
-        // Master non va in pausa: si fermano i figli che lo chiedono.
+        // Master does not pause: the children that ask for it stop.
         let mut master = BusConfig::new("Master", None);
         master.pause_with_game = false;
         let mut buses = vec![master];
         for name in &BUILTIN_BUSES[1..] {
             let mut bus = BusConfig::new(name, Some("Master"));
-            // Musica e interfaccia non si fermano con la pausa del gioco.
+            // Music and interface do not stop with the game's pause.
             bus.pause_with_game = !matches!(*name, "Music" | "UI");
             buses.push(bus);
         }
@@ -73,8 +73,8 @@ impl MixerConfig {
         self.buses.iter_mut().find(|bus| bus.name == name)
     }
 
-    /// Rimette in ordine e corregge un mixer letto da file: Master in testa,
-    /// i bus predefiniti presenti, genitori esistenti, nomi unici.
+    /// Puts a mixer read from a file back in order and fixes it: Master first,
+    /// the predefined buses present, existing parents, unique names.
     pub fn normalize(&mut self) {
         let mut seen = std::collections::HashSet::new();
         self.buses.retain(|bus| !bus.name.is_empty() && seen.insert(bus.name.clone()));
@@ -94,7 +94,7 @@ impl MixerConfig {
                 bus.parent = Some("Master".to_owned());
             }
         }
-        // Ordine topologico; un ciclo si spezza appendendo il bus a Master.
+        // Topological order; a cycle is broken by appending the bus to Master.
         let mut ordered: Vec<BusConfig> = Vec::with_capacity(self.buses.len());
         let mut pending = std::mem::take(&mut self.buses);
         while !pending.is_empty() {
@@ -118,7 +118,7 @@ impl MixerConfig {
         self.buses = ordered;
     }
 
-    /// Il bus e tutti i suoi discendenti.
+    /// The bus and all its descendants.
     pub fn subtree(&self, name: &str) -> Vec<String> {
         let mut out = vec![name.to_owned()];
         let mut index = 0;
@@ -130,8 +130,8 @@ impl MixerConfig {
         out
     }
 
-    /// Bus zittiti dal solo: se almeno un bus è in solo, suonano solo quelli
-    /// in solo, i loro discendenti e i loro antenati (che li portano a Master).
+    /// Buses silenced by solo: if at least one bus is soloed, only the soloed
+    /// ones play, with their descendants and their ancestors (which lead to Master).
     pub fn silenced_by_solo(&self) -> std::collections::HashSet<String> {
         let soloed: Vec<&BusConfig> = self.buses.iter().filter(|b| b.solo).collect();
         if soloed.is_empty() {
@@ -154,15 +154,15 @@ impl MixerConfig {
 #[serde(default)]
 pub struct BusConfig {
     pub name: String,
-    /// `None` solo per Master.
+    /// `None` only for Master.
     pub parent: Option<String>,
-    /// Guadagno in decibel (0 = invariato, -60 = silenzio).
+    /// Gain in decibels (0 = unchanged, -60 = silence).
     pub volume_db: f32,
     pub muted: bool,
     pub solo: bool,
-    /// Le voci del bus si fermano quando il gioco è in pausa (tempo virtuale fermo).
+    /// The voices of the bus stop when the game is paused (virtual time stopped).
     pub pause_with_game: bool,
-    /// Applicati in ordine al segnale del bus.
+    /// Applied in order to the signal of the bus.
     pub effects: Vec<BusEffect>,
 }
 
@@ -186,11 +186,11 @@ impl BusConfig {
     }
 }
 
-/// Effetti di un bus (quelli che offre kira).
+/// Effects of a bus (those kira offers).
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum BusEffect {
-    /// Passa-basso: toglie le frequenze sopra `cutoff_hz` (suono ovattato).
+    /// Low-pass: removes the frequencies above `cutoff_hz` (muffled sound).
     LowPass {
         cutoff_hz: f32,
         #[serde(default)]
@@ -198,7 +198,7 @@ pub enum BusEffect {
         #[serde(default = "full_mix")]
         mix: f32,
     },
-    /// Passa-alto: toglie le frequenze sotto `cutoff_hz` (radio, telefono).
+    /// High-pass: removes the frequencies below `cutoff_hz` (radio, telephone).
     HighPass {
         cutoff_hz: f32,
         #[serde(default)]
@@ -206,8 +206,8 @@ pub enum BusEffect {
         #[serde(default = "full_mix")]
         mix: f32,
     },
-    /// Riverbero. `feedback` (0..1) è la durata della coda, `damping` (0..1)
-    /// quanto si smorzano gli acuti, `mix` (0..1) la quota di segnale riverberato.
+    /// Reverb. `feedback` (0..1) is the length of the tail, `damping` (0..1)
+    /// how much the highs are damped, `mix` (0..1) the share of reverberated signal.
     Reverb {
         feedback: f32,
         damping: f32,
@@ -251,7 +251,7 @@ pub struct SetBus {
     pub solo: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pause_with_game: Option<bool>,
-    /// Nuovo genitore (non per Master).
+    /// New parent (not for Master).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
 }
@@ -276,16 +276,16 @@ pub struct SetEffects {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct SaveMixer {
-    /// Percorso nel Content; senza, quello da cui è stato caricato.
+    /// Path in the Content; without it, the one it was loaded from.
     #[serde(default)]
     pub path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct MixerSaved {
-    /// Percorso nel Content.
+    /// Path in the Content.
     pub path: String,
-    /// Dove sul disco.
+    /// Where on disk.
     pub file: String,
 }
 
@@ -304,12 +304,12 @@ pub struct EmitterCommand {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct PlayClip {
-    /// Percorso nel Content (`audio/step.ogg`).
+    /// Path in the Content (`audio/step.ogg`).
     pub clip: String,
-    /// Bus; senza, `UI` (le anteprime non vanno in pausa col gioco).
+    /// Bus; without it, `UI` (previews do not pause with the game).
     #[serde(default)]
     pub bus: Option<String>,
-    /// Posizione nel mondo: con questa la clip è spaziale.
+    /// Position in the world: with this the clip is spatial.
     #[serde(default)]
     pub position: Option<[f32; 3]>,
     #[serde(default)]
@@ -318,22 +318,22 @@ pub struct PlayClip {
     pub looping: bool,
 }
 
-/// Lo stato dell'audio letto dal gioco.
+/// The state of the audio read from the game.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct AudioState {
-    /// `"device"` se suona sulla scheda audio, `"silent"` se non ce n'è
-    /// (il mixer funziona lo stesso, senza uscita).
+    /// `"device"` if it plays on the sound card, `"silent"` if there is none
+    /// (the mixer works all the same, without output).
     pub backend: String,
     pub sample_rate: u32,
-    /// Il file del mixer nel Content e se ci sono modifiche non salvate.
+    /// The mixer file in the Content and whether there are unsaved changes.
     pub mixer_path: String,
     pub mixer_dirty: bool,
     pub listener: Option<ListenerRow>,
     pub buses: Vec<BusState>,
     pub emitters: Vec<EmitterRow>,
-    /// Voci in riproduzione (emitter più colpi singoli).
+    /// Voices playing (emitters plus one-shots).
     pub voices: usize,
-    /// Il gioco è in pausa: i bus con `pause_with_game` sono fermi.
+    /// The game is paused: buses with `pause_with_game` are stopped.
     pub game_paused: bool,
 }
 
@@ -348,13 +348,13 @@ pub struct ListenerRow {
 pub struct BusState {
     #[serde(flatten)]
     pub config: BusConfig,
-    /// Zittito da mute (suo o di un antenato) o dal solo di un altro bus.
+    /// Silenced by mute (its own or an ancestor's) or by the solo of another bus.
     pub silenced: bool,
-    /// Picco recente per canale, in dBFS (-60 = silenzio).
+    /// Recent peak per channel, in dBFS (-60 = silence).
     pub peak_db: [f32; 2],
-    /// Valore efficace recente, in dBFS.
+    /// Recent effective value, in dBFS.
     pub rms_db: [f32; 2],
-    /// Voci che suonano direttamente su questo bus.
+    /// Voices playing directly on this bus.
     pub voices: usize,
 }
 
@@ -367,11 +367,11 @@ pub struct EmitterRow {
     pub playing: bool,
     pub spatial: bool,
     pub position: [f32; 3],
-    /// Distanza dal listener (solo emitter spaziali).
+    /// Distance from the listener (spatial emitters only).
     pub distance: Option<f32>,
-    /// Rapporto di velocità applicato dal doppler (1 = nessuno).
+    /// Speed ratio applied by the doppler (1 = none).
     pub doppler: f32,
-    /// Errore di caricamento della clip, se c'è.
+    /// Loading error of the clip, if any.
     pub error: Option<String>,
 }
 

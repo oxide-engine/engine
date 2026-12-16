@@ -1,20 +1,20 @@
-//! `oxide editor …`: pilota un editor aperto attraverso il suo server di
-//! controllo (vedi `oxide_protocol::editor_control`). Pensato sia per le
-//! persone sia per gli agenti AI: l'output è sempre JSON.
+//! `oxide editor …`: drives an open editor through its control server
+//! (see `oxide_protocol::editor_control`). Meant for people and AI agents
+//! alike: the output is always JSON.
 //!
 //! ```text
-//! oxide editor launch [--editor <exe>] [--project <cartella>] [--game <exe>] [--port <n>] [--timeout <s>] [--nosplash]
+//! oxide editor launch [--editor <exe>] [--project <folder>] [--game <exe>] [--port <n>] [--timeout <s>] [--nosplash]
 //! oxide editor wait   [--timeout <s>]                 # until the game runs the latest build
-//! oxide editor <metodo> [<json> | chiave=valore …] [--port <n>]
-//! oxide editor help                                   # elenco dei metodi
+//! oxide editor <method> [<json> | key=value …] [--port <n>]
+//! oxide editor help                                   # list of the methods
 //! ```
 //!
-//! Senza `--port` si usa `OXIDE_EDITOR_CONTROL_PORT`, poi il file di discovery
-//! (l'ultimo editor avviato sulla macchina). Con più editor aperti, per esempio
-//! più agenti in parallelo, ognuno fissi la sua porta con la variabile.
+//! Without `--port`, `OXIDE_EDITOR_CONTROL_PORT` is used, then the discovery file
+//! (the last editor started on the machine). With several editors open, for
+//! example several agents in parallel, each one fixes its own port with the variable.
 //!
-//! Con `chiave=valore` il valore si legge come JSON quando è valido, altrimenti
-//! come stringa: `oxide editor entity.select name=Cube`,
+//! With `key=value` the value is read as JSON when it is valid, otherwise
+//! as a string: `oxide editor entity.select name=Cube`,
 //! `oxide editor entity.set_field entity=42 component=… path=.translation.x value=2.5`.
 
 use anyhow::{Context, Result, bail};
@@ -35,7 +35,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            // Solo per `launch`: l'editor parte senza la splash di avvio.
+            // Only for `launch`: the editor starts without the startup splash.
             "--nosplash" | "--no-splash" => no_splash = true,
             "--port" => port = Some(args.next().context("--port needs a number")?.parse()?),
             "--timeout" => timeout = Duration::from_secs_f64(args.next().context("--timeout needs a number of seconds")?.parse()?),
@@ -128,9 +128,9 @@ fn call_within(port: Option<u16>, method: &str, params: Value, timeout: Duration
     Ok(reply.get("result").cloned().unwrap_or(Value::Null))
 }
 
-/// Avvia l'editor su una porta nota e aspetta che risponda. Con
-/// `--project` l'editor apre il progetto (niente Project Browser), lo
-/// compila e lancia il suo gioco; senza `--project` né `--game` mostra il
+/// Starts the editor on a known port and waits for it to answer. With
+/// `--project` the editor opens the project (no Project Browser), builds
+/// it and launches its game; without `--project` or `--game` it shows the
 /// Project Browser.
 fn launch(
     editor: Option<PathBuf>,
@@ -147,9 +147,9 @@ fn launch(
     if !editor.exists() {
         bail!("no editor in {}: use --editor", editor.display());
     }
-    // Con più editor aperti (più agenti sulla stessa macchina) conviene fissare
-    // la porta in OXIDE_EDITOR_CONTROL_PORT: launch e le chiamate successive
-    // usano quella invece del file di discovery condiviso.
+    // With several editors open (several agents on the same machine) it is best
+    // to fix the port in OXIDE_EDITOR_CONTROL_PORT: launch and the following calls
+    // use it instead of the shared discovery file.
     let env_port = std::env::var(ENV_CONTROL_PORT).ok().and_then(|value| value.parse().ok());
     let port = match port.or(env_port) {
         Some(port) => port,
@@ -182,7 +182,6 @@ fn launch(
     }
 }
 
-/// Aspetta che il gioco dentro l'editor sia connesso.
 /// Waits for the game built from the current code: connected, no build still
 /// running (while it compiles, the previous game stays connected) and the
 /// level on screen.

@@ -1,12 +1,12 @@
-//! Controlli di conformità sul DAG (spec §9): invarianti I1/I2, taglio
-//! singolo, assenza di crepe.
+//! Conformance checks on the DAG (spec §9): invariants I1/I2, single
+//! cut, absence of cracks.
 
 use std::collections::HashMap;
 
 use super::cut::LodView;
 use super::dag::{Dag, NO_GROUP, position_remap};
 
-/// I1 (errori e sfere monotoni) e I2 (genitori di un gruppo uniformi).
+/// I1 (monotonic errors and spheres) and I2 (uniform parents of a group).
 pub fn check_invariants(dag: &Dag) -> Result<(), String> {
     for (g, group) in dag.groups.iter().enumerate() {
         if group.parents.is_empty() {
@@ -48,9 +48,9 @@ pub fn check_invariants(dag: &Dag) -> Result<(), String> {
     Ok(())
 }
 
-/// Taglio singolo: lungo ogni catena foglia → radice esattamente un cluster
-/// è disegnato. I genitori di un gruppo condividono errore e sfera, quindi
-/// basta seguirne uno.
+/// Single cut: along every leaf → root chain exactly one cluster
+/// is drawn. The parents of a group share error and sphere, so
+/// following one of them is enough.
 pub fn check_single_cut(dag: &Dag, view: &LodView) -> Result<(), String> {
     for (leaf, cluster) in dag.clusters.iter().enumerate().filter(|(_, c)| c.level == 0) {
         let mut drawn = 0;
@@ -72,9 +72,9 @@ pub fn check_single_cut(dag: &Dag, view: &LodView) -> Result<(), String> {
     Ok(())
 }
 
-/// Spigoli del taglio che non sono condivisi da esattamente due triangoli,
-/// confrontando le posizioni. Su una mesh chiusa devono essere zero: uno
-/// spigolo con un solo triangolo è una crepa.
+/// Edges of the cut that are not shared by exactly two triangles,
+/// comparing positions. On a closed mesh they must be zero: an
+/// edge with a single triangle is a crack.
 pub fn open_edges(dag: &Dag, positions: &[[f32; 3]], selection: &[u32]) -> usize {
     let remap = position_remap(positions);
     let mut edges: HashMap<(u32, u32), i32> = HashMap::new();

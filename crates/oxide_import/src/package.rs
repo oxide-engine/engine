@@ -1,9 +1,9 @@
-//! Adattatore fra l'asset database e il packaging della Fase 4.
+//! Adapter between the asset database and the packaging of Phase 4.
 //!
-//! [`OxpakPackager`] implementa `oxide_build::package::AssetPackager`: porta
-//! il manifest allo stato attuale (scan + import), prende la chiusura delle
-//! radici di `[package] roots` e scrive accanto all'eseguibile l'archivio
-//! `<eseguibile>.oxpak`, che il runtime trova da solo.
+//! [`OxpakPackager`] implements `oxide_build::package::AssetPackager`: it brings
+//! the manifest up to date (scan + import), takes the closure of the
+//! `[package] roots` and writes the `<executable>.oxpak` archive next to the
+//! executable, which the runtime finds by itself.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -16,22 +16,22 @@ use oxide_project::{AssetDatabase, Manifest, Project};
 
 use crate::{ImportOptions, import};
 
-/// Estensione dell'archivio. Il runtime cerca `<eseguibile>.oxpak` accanto all'exe.
+/// Extension of the archive. The runtime looks for `<executable>.oxpak` next to the exe.
 pub const PACK_EXTENSION: &str = "oxpak";
 
 #[derive(Clone, Debug, Default)]
 pub struct PackSummary {
     pub stats: PackStats,
-    /// Asset del database nella chiusura delle radici.
+    /// Database assets in the closure of the roots.
     pub closure: usize,
-    /// Asset del database rimasti fuori perché nessuna radice li usa.
+    /// Database assets left out because no root uses them.
     pub excluded: usize,
     pub import_time: Duration,
     pub write_time: Duration,
     pub warnings: Vec<String>,
 }
 
-/// Scan, import e scrittura dell'archivio in `out`.
+/// Scan, import and writing of the archive to `out`.
 pub fn pack_project(
     project: &Project,
     out: &Path,
@@ -49,7 +49,7 @@ pub fn pack_project(
     let manifest = Manifest::read(&imported.join(MANIFEST_FILE))?;
 
     let roots = &project.config.package.roots;
-    // Il livello iniziale: deve esserci, ed entra sempre nel pacchetto.
+    // The start level: it must exist, and it always goes into the package.
     let start_level = project.config.game.start_level.clone();
     if let Some(level) = &start_level {
         if db.by_path(level).is_none() {
@@ -100,10 +100,10 @@ pub fn pack_project(
     Ok(summary)
 }
 
-/// Il packager della Fase 2 per `oxide_build::package::package`.
+/// The Phase 2 packager for `oxide_build::package::package`.
 #[derive(Clone, Debug, Default)]
 pub struct OxpakPackager {
-    /// Cartella del progetto. Se manca si risale da quella del gioco fino al file `.oxideprj`.
+    /// Project folder. If missing, walk up from the game folder to the `.oxideprj` file.
     pub project: Option<PathBuf>,
     pub import: ImportOptions,
 }
@@ -135,7 +135,7 @@ impl AssetPackager for OxpakPackager {
     }
 }
 
-/// `Gioco.exe` → `Gioco.oxpak`.
+/// `Game.exe` → `Game.oxpak`.
 pub fn pack_file_name(executable: &str) -> String {
     let stem = Path::new(executable).file_stem().map_or(executable.into(), |s| s.to_string_lossy());
     format!("{stem}.{PACK_EXTENSION}")
@@ -167,7 +167,7 @@ mod tests {
     }
 
     #[test]
-    fn packager_scrive_solo_la_chiusura_delle_radici() {
+    fn packager_writes_only_the_closure_of_the_roots() {
         let root = std::env::temp_dir().join(format!("oxide_oxpak_{}", std::process::id()));
         std::fs::remove_dir_all(&root).ok();
         let mut project = Project::create(&root, "Test").unwrap();
@@ -208,13 +208,13 @@ mod tests {
     }
 
     #[test]
-    fn nome_archivio() {
+    fn archive_name() {
         assert_eq!(pack_file_name("Sponza.exe"), "Sponza.oxpak");
         assert_eq!(pack_file_name("game"), "game.oxpak");
     }
 
     #[test]
-    fn packager_compila_ox_in_oxbc_senza_sorgenti() {
+    fn packager_compiles_ox_to_oxbc_without_sources() {
         let root = std::env::temp_dir().join(format!("oxide_oxpak_tarsia_{}", std::process::id()));
         std::fs::remove_dir_all(&root).ok();
         let project = Project::create(&root, "TarsiaTest").unwrap();

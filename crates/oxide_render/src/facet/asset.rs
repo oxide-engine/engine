@@ -1,6 +1,6 @@
-//! Asset di Facet: il file `.facet` (le pagine di streaming restano nel
-//! `.facet_pages` e si leggono a intervalli quando servono) e il componente
-//! che lo disegna.
+//! Facet asset: the `.facet` file (the streaming pages stay in the
+//! `.facet_pages` and are read in ranges when needed) and the component
+//! that draws it.
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -12,28 +12,28 @@ use bevy::prelude::*;
 
 use super::core::format::{FacetFile, FormatError, MeshData, verify_page};
 
-/// Lettura a intervalli dei file degli asset: la fornisce chi conosce il
-/// progetto (il runtime, dalla cartella dei processati o dall'`.oxpak`).
+/// Range reading of the asset files: provided by whoever knows the
+/// project (the runtime, from the processed folder or from the `.oxpak`).
 pub trait FacetPageReader: Send + Sync + 'static {
-    /// `len` byte dal byte `offset` del file con percorso logico `path`.
+    /// `len` bytes from byte `offset` of the file with logical path `path`.
     fn read_range(&self, path: &str, offset: u64, len: u64) -> std::io::Result<Vec<u8>>;
 }
 
-/// Il lettore a intervalli da usare per le pagine di streaming. Senza, il
-/// `.facet_pages` si carica intero in memoria.
+/// The range reader to use for the streaming pages. Without it, the
+/// `.facet_pages` is loaded whole into memory.
 #[derive(Resource, Clone)]
 pub struct FacetPageSource(pub Arc<dyn FacetPageReader>);
 
-/// Da dove arrivano le pagine di streaming.
+/// Where the streaming pages come from.
 #[derive(Clone)]
 pub enum PageData {
-    /// Tutte in memoria.
+    /// All in memory.
     Memory(Arc<Vec<u8>>),
-    /// Lette a intervalli dal file `path` quando servono.
+    /// Read in ranges from the file `path` when needed.
     File { reader: Arc<dyn FacetPageReader>, path: String },
 }
 
-/// Un file `.facet` caricato.
+/// A loaded `.facet` file.
 #[derive(Asset, TypePath, Clone)]
 pub struct FacetAsset {
     pub meshes: Vec<Arc<MeshData>>,
@@ -45,7 +45,7 @@ impl FacetAsset {
         Self { meshes, pages }
     }
 
-    /// Con le pagine di streaming in memoria (per asset costruiti a runtime).
+    /// With the streaming pages in memory (for assets built at runtime).
     pub fn in_memory(meshes: Vec<Arc<MeshData>>, streaming: Vec<u8>) -> Self {
         Self::new(meshes, PageData::Memory(Arc::new(streaming)))
     }
@@ -54,9 +54,9 @@ impl FacetAsset {
         self.meshes.iter().position(|m| m.name == name).map(|i| i as u32)
     }
 
-    /// Mesh di ripiego della mesh `mesh` (taglio del DAG da al più ~1/16 dei
-    /// triangoli) come `Mesh` di Bevy: per ray tracing, campi di distanza,
-    /// cattura delle card della GI o collisioni approssimate.
+    /// Fallback mesh of the mesh `mesh` (DAG cut of at most ~1/16 of the
+    /// triangles) as a Bevy `Mesh`: for ray tracing, distance fields,
+    /// capture of the GI cards or approximate collisions.
     pub fn fallback_mesh(&self, mesh: u32) -> Mesh {
         use bevy::asset::RenderAssetUsages;
         use bevy::mesh::{Indices, PrimitiveTopology};
@@ -68,8 +68,8 @@ impl FacetAsset {
             .with_inserted_indices(Indices::U32(f.indices.clone()))
     }
 
-    /// Parole di una pagina: le radici e le pagine in memoria senza copie,
-    /// quelle su file lette (e verificate) ora.
+    /// Words of a page: the roots and the pages in memory without copies,
+    /// those on file read (and verified) now.
     pub fn page_words(&self, mesh: u32, page: u32) -> std::io::Result<Cow<'_, [u32]>> {
         let m = &self.meshes[mesh as usize];
         let entry = &m.pages[page as usize];
@@ -91,7 +91,7 @@ impl FacetAsset {
     }
 }
 
-/// Disegna la mesh `mesh` (indice nel file) di un asset Facet.
+/// Draws the mesh `mesh` (index in the file) of a Facet asset.
 #[derive(Component, Clone, Debug, PartialEq, Eq)]
 #[require(Transform, Visibility)]
 pub struct FacetMesh3d {
@@ -133,8 +133,8 @@ impl AssetLoader for FacetLoader {
         let meshes: Vec<Arc<MeshData>> = meshes.into_iter().map(Arc::new).collect();
         let pages_path = format!("{}_pages", load_context.path().path().to_string_lossy().replace('\\', "/"));
         let asset = match &self.reader {
-            // Streaming da file: si controlla solo che il file sia lungo
-            // abbastanza; ogni pagina si verifica quando la si legge.
+            // Streaming from file: we only check that the file is long
+            // enough; each page is verified when it is read.
             Some(reader) => {
                 if streaming_bytes > 0 {
                     reader.read_range(&pages_path, streaming_bytes - 1, 1)?;
@@ -149,7 +149,7 @@ impl AssetLoader for FacetLoader {
                 FacetAsset::in_memory(meshes, streaming)
             }
         };
-        // Nessuna pagina con offset fuori posto deve arrivare alla GPU.
+        // No page with misplaced offsets must reach the GPU.
         for (m, mesh) in asset.meshes.iter().enumerate() {
             for (p, entry) in mesh.pages.iter().enumerate() {
                 if entry.root == 1 || matches!(asset.pages, PageData::Memory(_)) {
@@ -165,34 +165,34 @@ impl AssetLoader for FacetLoader {
     }
 }
 
-/// glTF (percorsi logici) che hanno la geometria virtualizzata accanto: chi
-/// conosce il manifest (il runtime) la riempie. Le loro primitive vengono
-/// disegnate da Facet al posto della mesh normale.
+/// glTFs (logical paths) that have the virtualized geometry next to them: whoever
+/// knows the manifest (the runtime) fills it in. Their primitives are
+/// drawn by Facet instead of the normal mesh.
 #[derive(Resource, Default, Clone, Debug)]
 pub struct FacetSources(pub HashSet<String>);
 
-/// Sostituzioni in attesa che il `.facet` sia caricato.
+/// Replacements waiting for the `.facet` to be loaded.
 #[derive(Resource, Default)]
 pub(crate) struct PendingReplacements {
     assets: HashMap<String, Handle<FacetAsset>>,
     waiting: Vec<(Entity, Handle<FacetAsset>, String, AssetId<Mesh>)>,
 }
 
-/// Se una primitiva con un materiale a grafo può entrare in Facet.
+/// Whether a primitive with a graph material can enter Facet.
 enum GraphCheck {
-    /// Nessun grafo, o uno che Facet disegna.
+    /// No graph, or one that Facet draws.
     Facet,
-    /// Il grafo si sta ancora compilando.
+    /// The graph is still compiling.
     Wait,
-    /// Un grafo che Facet non disegna (trasparente): resta una mesh normale.
+    /// A graph that Facet does not draw (translucent): it stays a normal mesh.
     Regular,
 }
 
-/// Quando una primitiva glTF ha la sua versione Facet, sostituisce `Mesh3d`
-/// con [`FacetMesh3d`]. Il materiale resta. Con un materiale a grafo si
-/// aspetta che il grafo sia compilato: entra in Facet se è opaco o Masked,
-/// anche con World Position Offset (con un errore prende il materiale
-/// d'errore, che Facet disegna).
+/// When a glTF primitive has its Facet version, it replaces `Mesh3d`
+/// with [`FacetMesh3d`]. The material stays. With a graph material we
+/// wait for the graph to be compiled: it enters Facet if it is opaque or Masked,
+/// even with World Position Offset (with an error it takes the error
+/// material, which Facet draws).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn replace_gltf_meshes(
     mut commands: Commands,
@@ -210,7 +210,7 @@ pub(crate) fn replace_gltf_meshes(
     mut pending: ResMut<PendingReplacements>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
-    // `--facet-off`: mesh normali anche dove c'è Facet, per confrontare.
+    // `--facet-off`: normal meshes even where Facet exists, for comparison.
     let off = std::env::args().any(|a| a == "--facet-off");
     let fallback = std::env::args().any(|a| a == "--facet-fallback");
     let check = |entity: Entity| -> GraphCheck {
@@ -244,9 +244,9 @@ pub(crate) fn replace_gltf_meshes(
         }
     }
     let mut still_waiting = Vec::new();
-    // Quante entità usano ancora ogni mesh: l'originale si toglie dalla
-    // memoria solo quando l'ultima è passata a Facet (una con un grafo che
-    // Facet non disegna la tiene).
+    // How many entities still use each mesh: the original is removed from
+    // memory only when the last one has moved to Facet (one with a graph that
+    // Facet does not draw keeps it).
     let mut remaining: Option<HashMap<AssetId<Mesh>, usize>> = None;
     for (entity, handle, label, original) in std::mem::take(&mut pending.waiting) {
         match assets.get(&handle) {
@@ -266,14 +266,14 @@ pub(crate) fn replace_gltf_meshes(
                     && let Ok(mut e) = commands.get_entity(entity)
                 {
                     if fallback {
-                        // `--facet-fallback`: la mesh di ripiego al posto dell'originale,
-                        // per vederla (e confrontarla con Facet).
+                        // `--facet-fallback`: the fallback mesh in place of the original,
+                        // to see it (and compare it with Facet).
                         e.insert(Mesh3d(meshes.add(asset.fallback_mesh(mesh))));
                     } else {
                         e.remove::<Mesh3d>().insert(FacetMesh3d { asset: handle, mesh });
-                        // La mesh originale non serve più: niente copia in RAM né in GPU.
-                        // Le altre entità con la stessa primitiva vengono sostituite allo
-                        // stesso modo (la ricerca usa il percorso, non i dati).
+                        // The original mesh is no longer needed: no copy in RAM or on the GPU.
+                        // The other entities with the same primitive are replaced in the
+                        // same way (the lookup uses the path, not the data).
                         let counts = remaining.get_or_insert_with(|| {
                             let mut counts = HashMap::new();
                             for mesh in &users {

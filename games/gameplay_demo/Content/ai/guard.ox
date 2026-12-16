@@ -1,6 +1,6 @@
-/// Macchina a stati delle guardie rosse in Tarsia (`.ox`): pattugliano avanti
-/// e indietro, inseguono a vista e, persa la traccia dopo almeno 1s in `Chase`,
-/// tornano alla ronda.
+/// State machine of the red guards in Tarsia (`.ox`): they patrol back
+/// and forth, chase on sight and, having lost the trail after at least 1s in `Chase`,
+/// return to the patrol.
 component Guard {
     @range(0.0..50.0) @unit("m")
     sight: float = 3.5

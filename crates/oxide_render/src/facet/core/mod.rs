@@ -1,7 +1,7 @@
-//! Parte di Facet che non dipende da Bevy: builder del DAG, gerarchia,
-//! selezione del LOD di riferimento e controlli di conformità.
+//! The part of Facet that does not depend on Bevy: DAG builder, hierarchy,
+//! reference LOD selection and conformance checks.
 
-// Riesportato: chi usa il core non deve allineare la versione di glam.
+// Re-exported: users of the core do not have to match the glam version.
 pub use glam;
 
 pub mod cut;

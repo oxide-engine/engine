@@ -1,5 +1,5 @@
-//! Il contenuto di ogni finestra dell'editor: il dock e, nella finestra
-//! principale, la barra dei menu e quella di stato.
+//! The content of every editor window: the dock and, in the main
+//! window, the menu bar and the status bar.
 
 use super::drawer::{self, OutputDrawer};
 use super::{Workspace, titlebar};
@@ -21,7 +21,7 @@ type MenuAction = Rc<dyn Fn(&mut Window, &mut App)>;
 enum MenuEntry {
     Item {
         label: SharedString,
-        /// Icona da `icons.rs`, a sinistra dell'etichetta.
+        /// Icon from `icons.rs`, to the left of the label.
         icon: Option<&'static str>,
         shortcut: Option<SharedString>,
         checked: bool,
@@ -35,8 +35,8 @@ pub struct EditorWindow {
     area: Entity<DockArea>,
     main: bool,
     open_menu: Option<usize>,
-    /// Lo scorrimento della barra dei documenti e il documento che ha portato
-    /// in vista l'ultima volta (`None` = la scena).
+    /// The scroll of the documents bar and the document it brought
+    /// into view the last time (`None` = the scene).
     document_scroll: gpui::ScrollHandle,
     document_shown: std::cell::Cell<Option<Option<DocumentId>>>,
     _subscriptions: Vec<Subscription>,
@@ -48,7 +48,7 @@ impl EditorWindow {
         let mut subscriptions = vec![
             cx.subscribe(&area, move |_, _, event: &DockEvent, cx| {
                 if matches!(event, DockEvent::LayoutChanged) {
-                    // Una finestra flottante rimasta vuota (ultima scheda chiusa) si chiude.
+                    // A floating window left empty (last tab closed) is closed.
                     let workspace = Workspace::global(cx);
                     cx.defer(move |cx| workspace.update(cx, |this, cx| this.close_if_empty(window_id, cx)));
                 }
@@ -70,13 +70,13 @@ impl EditorWindow {
             let toasts = crate::toasts::Toasts::global(cx);
             subscriptions.push(cx.observe(&toasts, |_, _, cx| cx.notify()));
             subscriptions.push(cx.observe(&super::CommandPaletteState::global(cx), move |this, _, cx| {
-                // La palette prende il posto del menu.
+                // The palette takes the place of the menu.
                 if super::CommandPaletteState::is_open(cx) {
                     this.open_menu = None;
                 }
                 cx.notify();
             }));
-            // Esc chiude il menu aperto, prima di arrivare al pannello attivo.
+            // Esc closes the open menu, before reaching the active panel.
             let view = cx.entity().downgrade();
             subscriptions.push(cx.intercept_keystrokes(move |event, window, cx| {
                 if event.keystroke.key != "escape" || window.window_handle().window_id() != window_id {
@@ -97,13 +97,13 @@ impl EditorWindow {
         window.on_window_should_close(cx, move |window, cx| {
             let workspace = Workspace::global(cx);
             if main {
-                // Chiudere la finestra principale chiude l'editor (e il gioco),
-                // chiedendo prima dei documenti con modifiche non salvate.
+                // Closing the main window closes the editor (and the game),
+                // first asking about documents with unsaved changes.
                 workspace.update(cx, |this, cx| this.request_quit(cx));
                 false
             } else {
-                // Se il gioco è ancora dentro questa finestra la chiusura
-                // aspetta che se ne vada (vedi `Workspace::retire`).
+                // If the game is still inside this window the close
+                // waits for it to leave (see `Workspace::retire`).
                 workspace.update(cx, |this, cx| this.floating_closed_by_user(window_id, window, cx))
             }
         });
@@ -123,8 +123,8 @@ impl EditorWindow {
         let workspace = Workspace::global(cx);
         let has_selection = !state.selection.is_empty();
         let connected = state.state.is_connected();
-        // Una voce che esegue un comando del registro: nome e scorciatoia in
-        // vigore (anche se personalizzata) vengono da lì.
+        // An entry that runs a registry command: the name and the shortcut
+        // in force (even if customized) come from there.
         let command = |id: &'static str, enabled: bool| {
             let def = actions::find(id).expect("registered command");
             MenuEntry::Item {
@@ -286,7 +286,7 @@ impl EditorWindow {
                     let next = if this.open_menu == Some(index) { None } else { Some(index) };
                     this.set_menu(next, cx);
                 }))
-                // Con un menu già aperto, passare sopra un altro titolo lo apre.
+                // With a menu already open, hovering another title opens it.
                 .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                     if *hovered && this.open_menu.is_some() && this.open_menu != Some(index) {
                         this.set_menu(Some(index), cx);
@@ -356,9 +356,9 @@ impl EditorWindow {
         list.into_any_element()
     }
 
-    /// La testata della finestra principale, come in Unreal: logo a sinistra,
-    /// menu sulla prima riga, scheda della scena sulla seconda, pulsanti della
-    /// finestra in alto a destra. Tutto lo spazio vuoto trascina la finestra.
+    /// The header of the main window, as in Unreal: logo on the left,
+    /// menu on the first row, scene tab on the second, window buttons
+    /// at the top right. All the empty space drags the window.
     fn render_header(&mut self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let session = Session::global(cx);
         let state = session.read(cx);
@@ -368,8 +368,8 @@ impl EditorWindow {
             .and_then(|path| path.file_name())
             .map(|name| name.to_string_lossy().trim_end_matches(".scn.ron").to_owned())
             .unwrap_or_else(|| tr("Untitled").to_string());
-        // Il progetto davanti alla scena, come "Progetto - Livello" in Unreal;
-        // il nome si legge anche in alto a destra.
+        // The project in front of the scene, like "Project - Level" in Unreal;
+        // the name can also be read at the top right.
         let project = crate::project::ProjectState::global(cx).read(cx).current.as_ref().map(|open| (open.project.name().to_owned(), open.project.root.clone()));
         let scene = match &project {
             Some((name, _)) => format!("{name} — {scene}"),
@@ -404,14 +404,14 @@ impl EditorWindow {
                             .items_end()
                             .h(px(titlebar::ROW_HEIGHT))
                             .child(self.render_document_bar(scene, f32::from(window.viewport_size().width), cx))
-                            // Resta sempre un tratto da cui trascinare la finestra.
+                            // There is always a stretch left to drag the window by.
                             .child(titlebar::drag_area("header-drag-bottom").min_w(px(DOCUMENT_BAR_DRAG))),
                     ),
             )
     }
 
-    /// La testata di una finestra flottante: solo trascinamento e pulsanti.
-    /// Per un documento staccato: il suo titolo e il pulsante per riagganciarlo.
+    /// The header of a floating window: only dragging and buttons.
+    /// For a detached document: its title and the button to re-dock it.
     fn render_floating_header(&self, window: &Window, cx: &App) -> impl IntoElement {
         let window_id = window.window_handle().window_id();
         let workspace = Workspace::global(cx);
@@ -442,11 +442,11 @@ impl EditorWindow {
             .child(titlebar::window_controls(window))
     }
 
-    /// La barra dei documenti, come in Unreal: la scena e gli editor aperti.
-    /// Le schede si riordinano trascinandole; una scheda del dock rilasciata
-    /// qui diventa un documento. Con molti documenti le schede si restringono
-    /// (titolo con "…", intero nel tooltip); se non basta la barra scorre con
-    /// la rotellina.
+    /// The documents bar, as in Unreal: the scene and the open editors.
+    /// Tabs are reordered by dragging them; a dock tab dropped
+    /// here becomes a document. With many documents the tabs shrink
+    /// (title with "…", whole in the tooltip); if that is not enough the bar scrolls with
+    /// the wheel.
     fn render_document_bar(&self, scene: String, window_width: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let workspace = Workspace::global(cx);
         let active = workspace.read(cx).active_document();
@@ -460,14 +460,14 @@ impl EditorWindow {
                 (doc.id, title, document_icon(&doc.kind))
             })
             .collect();
-        // Tutte le schede larghe uguali, quanto basta perché stiano nella
-        // finestra, fra un minimo (icona, un filo di titolo, X) e un massimo.
+        // All tabs of equal width, just enough to fit in the
+        // window, between a minimum (icon, a bit of title, X) and a maximum.
         let count = docs.len() + 1;
         let available = window_width - titlebar::LOGO_WIDTH - DOCUMENT_BAR_DRAG - count as f32;
         let tab_width = ((available - DOCUMENT_TAB_ACTIVE_EXTRA) / count as f32).clamp(DOCUMENT_TAB_MIN, DOCUMENT_TAB_MAX);
         let width_of = |is_active: bool| if is_active { (tab_width + DOCUMENT_TAB_ACTIVE_EXTRA).min(DOCUMENT_TAB_MAX) } else { tab_width };
-        // Se anche così non stanno, la barra scorre: la scheda attiva si porta
-        // in vista quando cambia.
+        // If even so they do not fit, the bar scrolls: the active tab is brought
+        // into view when it changes.
         let active_index = active.and_then(|active| docs.iter().position(|(id, _, _)| *id == active)).map_or(0, |i| i + 1);
         if self.document_shown.get() != Some(active) {
             self.document_shown.set(Some(active));
@@ -486,7 +486,7 @@ impl EditorWindow {
             .overflow_x_scroll()
             .drag_over::<DragPanel>(|style, _, _, _| style.bg(ui::with_alpha(ui::ACCENT, 0.25)))
             .on_drop::<DragPanel>(|drag, _, cx| {
-                // Una scheda del dock (Output Log, Content Browser…) diventa un documento.
+                // A dock tab (Output Log, Content Browser…) becomes a document.
                 if let Some(kind) = crate::panels::Panels::kind_of(drag.panel(), cx) {
                     let workspace = Workspace::global(cx);
                     cx.defer(move |cx| {
@@ -546,8 +546,8 @@ impl EditorWindow {
             let is_active = active == Some(id);
             bar = bar.child(
                 document_tab(("document-tab", id as usize), icon.0, title, is_active, icon.1, width_of(is_active))
-                    // Staccare in una finestra solo dalla scheda attiva: sulle
-                    // altre lo spazio resta al titolo.
+                    // Detach into a window only from the active tab: on the
+                    // others the space stays with the title.
                     .when(is_active, |tab| tab.child(detach))
                     .child(close)
                     .on_click(move |_, _, cx| Workspace::global(cx).update(cx, |this, cx| this.focus_document(Some(id), cx)))
@@ -593,14 +593,14 @@ impl EditorWindow {
             .child(level_status(cx))
             .child(div().flex_shrink_0().text_color(rgb(ui::TEXT)).child(selection))
             .child(div().flex_1())
-            // Il percorso della scena può essere lungo: si accorcia con "…".
+            // The scene path can be long: it is shortened with "…".
             .child(div().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(scene))
             .children(crate::toasts::activity(cx))
             .child(crate::toasts::bell(cx))
             .child(output_log_button(cx))
     }
 
-    /// Il cassetto dell'Output Log, sopra il contenuto e appoggiato alla barra di stato.
+    /// The Output Log drawer, above the content and resting on the status bar.
     fn render_drawer(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let drawer = OutputDrawer::global(cx);
         if drawer.read(cx).is_animating() {
@@ -629,7 +629,7 @@ impl EditorWindow {
             .shadow_lg()
             .on_mouse_down_out(move |_, _, cx| close_drawer.update(cx, |drawer, cx| drawer.close_by_click(cx)))
             .child(
-                // Bordo superiore: trascinandolo si cambia l'altezza.
+                // Top edge: dragging it changes the height.
                 div()
                     .id("output-log-drawer-resize")
                     .absolute()
@@ -674,13 +674,13 @@ impl EditorWindow {
 impl Render for EditorWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let window_id = window.window_handle().window_id();
-        // La dimensione del font delle preferenze scala tutto il testo.
+        // The preferences font size scales all the text.
         window.set_rem_size(px(crate::settings::Settings::global(cx).rem_size()));
         let workspace = Workspace::global(cx);
         let hover = workspace.read(cx).hover_for(window_id);
 
-        // Ascoltatori in fase di cattura: vedono il rilascio del mouse prima
-        // che GPUI chiuda il trascinamento.
+        // Capture-phase listeners: they see the mouse release before
+        // GPUI ends the drag.
         let listeners = canvas(
             |_, window, cx| Workspace::watch_overlays(window, cx),
             {
@@ -715,7 +715,7 @@ impl Render for EditorWindow {
             .font_family(crate::settings::UI_FONT)
             .when(self.main, |this| this.child(self.render_header(window, cx)))
             .when(!self.main, |this| this.child(self.render_floating_header(window, cx)))
-            // Nella finestra principale: il dock del documento attivo, o della scena.
+            // In the main window: the dock of the active document, or of the scene.
             .child(div().flex_1().min_h(px(0.)).child(if self.main {
                 workspace.read(cx).main_document_area().unwrap_or_else(|| self.area.clone())
             } else {
@@ -761,9 +761,9 @@ impl Render for EditorWindow {
     }
 }
 
-/// Il pulsante "Output Log" in fondo alla barra di stato: click per il
-/// cassetto, doppio click per staccarlo in una finestra. Un pallino segnala
-/// avvisi (giallo) o errori (rosso) non ancora visti.
+/// The "Output Log" button at the bottom of the status bar: click for the
+/// drawer, double click to detach it into a window. A dot signals
+/// warnings (yellow) or errors (red) not yet seen.
 fn output_log_button(cx: &App) -> impl IntoElement {
     let drawer = OutputDrawer::global(cx);
     let open = drawer.read(cx).is_open();
@@ -808,8 +808,8 @@ fn output_log_button(cx: &App) -> impl IntoElement {
         .on_click(|event, _, cx| OutputDrawer::on_button_click(event.click_count(), cx))
 }
 
-/// Una parola su che cosa succede: pronto, compila, carica, gioca. Con un
-/// problema, un click apre l'Output Log.
+/// A word on what is happening: ready, compiling, loading, playing. With a
+/// problem, a click opens the Output Log.
 fn level_status(cx: &App) -> impl IntoElement {
     use crate::session::Status;
     let (label, status) = Session::global(cx).read(cx).status();
@@ -835,7 +835,7 @@ fn level_status(cx: &App) -> impl IntoElement {
         })
 }
 
-/// L'icona dei comandi che ne hanno una, nei menu.
+/// The icon of the commands that have one, in the menus.
 fn command_icon(id: &str) -> Option<&'static str> {
     Some(match id {
         "file.open_project" => "project-browser",
@@ -885,7 +885,7 @@ fn command_icon(id: &str) -> Option<&'static str> {
     })
 }
 
-/// Una scheda della barra dei documenti trascinata per riordinarla.
+/// A tab of the documents bar dragged to reorder it.
 #[derive(Clone)]
 struct DocumentDrag {
     id: DocumentId,
@@ -898,7 +898,7 @@ impl Render for DocumentDrag {
     }
 }
 
-/// Icona e colore di un documento.
+/// Icon and color of a document.
 struct DocumentIcon(AnyElement, u32);
 
 fn document_icon(kind: &DocumentKind) -> DocumentIcon {
@@ -910,17 +910,17 @@ fn document_icon(kind: &DocumentKind) -> DocumentIcon {
     }
 }
 
-/// Lo spazio a destra delle schede dei documenti da cui si trascina la finestra.
+/// The space to the right of the document tabs from which the window is dragged.
 const DOCUMENT_BAR_DRAG: f32 = 40.;
-/// La scheda di un documento più stretta: icona, un filo di titolo e la X.
+/// A narrower document tab: icon, a bit of title and the X.
 const DOCUMENT_TAB_MIN: f32 = 96.;
-/// In più per la scheda attiva: il pulsante per staccarla e un po' di titolo.
+/// Extra for the active tab: the button to detach it and a bit of title.
 const DOCUMENT_TAB_ACTIVE_EXTRA: f32 = 56.;
 const DOCUMENT_TAB_MAX: f32 = 260.;
 
-/// Una scheda della barra dei documenti; quella attiva ha il bordo in alto
-/// del colore del documento. È larga `width`: il titolo si accorcia con "…" e
-/// intero sta nel tooltip.
+/// A tab of the documents bar; the active one has the top border
+/// in the document color. It is `width` wide: the title is shortened with "…" and
+/// whole it is in the tooltip.
 fn document_tab(
     id: impl Into<gpui::ElementId>,
     icon: AnyElement,
@@ -952,7 +952,7 @@ fn document_tab(
         .child(div().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(title))
 }
 
-/// `ctrl-shift-d` → `Ctrl+Shift+D`, come si scrive nei menu di Windows.
+/// `ctrl-shift-d` → `Ctrl+Shift+D`, as written in the Windows menus.
 pub fn display_keystroke(key: &str) -> String {
     key.split(' ')
         .map(|chord| {

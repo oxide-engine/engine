@@ -1,40 +1,40 @@
-//! Stati di gioco e regole della partita (game mode).
+//! Game states and match rules (game mode).
 //!
-//! - [`GameState`] è uno `States` di Bevy: menu principale, in gioco, in
-//!   pausa, partita finita. `InMatch` (calcolato) vale per tutti gli stati
-//!   dentro una partita, pausa compresa.
-//! - [`GameMode`] sono le regole dichiarate come dati: limite di tempo,
-//!   punteggio per vincere, vite, attesa prima di rinascere.
-//! - [`MatchState`] è lo stato della partita in corso: tempo, punti, vite,
-//!   esito.
-//! - Il giocatore nasce su un [`PlayerStart`]: o lo crea il
-//!   [`PlayerSpawner`] del gioco, o (senza spawner) le entità [`PlayerPawn`]
-//!   già nel livello vengono riportate lì.
-//! - Il gioco comanda il flusso con il messaggio [`GameFlow`] e ascolta gli
-//!   eventi [`MatchStarted`] e [`MatchEnded`] (observer).
+//! - [`GameState`] is a Bevy `States`: main menu, in game, paused,
+//!   match over. `InMatch` (computed) is true for all states
+//!   inside a match, pause included.
+//! - [`GameMode`] is the rules declared as data: time limit,
+//!   score to win, lives, wait before respawning.
+//! - [`MatchState`] is the state of the match in progress: time, points, lives,
+//!   outcome.
+//! - The player spawns on a [`PlayerStart`]: either the game's
+//!   [`PlayerSpawner`] creates it, or (without a spawner) the [`PlayerPawn`] entities
+//!   already in the level are moved there.
+//! - The game drives the flow with the [`GameFlow`] message and listens to the
+//!   [`MatchStarted`] and [`MatchEnded`] events (observers).
 //!
-//! I sistemi di gameplay vanno in [`GameplaySystems`]: girano solo in
-//! [`GameState::Playing`], sia in `Update` sia in `FixedUpdate`.
+//! Gameplay systems go in [`GameplaySystems`]: they run only in
+//! [`GameState::Playing`], both in `Update` and in `FixedUpdate`.
 
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
-/// In che punto del flusso si trova il gioco.
+/// Where in the flow the game is.
 #[derive(States, Reflect, Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[reflect(Default)]
 pub enum GameState {
-    /// Menu principale: nessuna partita.
+    /// Main menu: no match.
     #[default]
     MainMenu,
-    /// Partita in corso.
+    /// Match in progress.
     Playing,
-    /// Partita ferma: il tempo virtuale è fermo.
+    /// Match paused: virtual time is stopped.
     Paused,
-    /// Partita finita (vinta o persa), in attesa di ricominciare.
+    /// Match over (won or lost), waiting to start again.
     MatchOver,
 }
 
-/// Vale dentro una partita: in gioco, in pausa o a partita finita.
+/// True inside a match: in game, paused or when the match is over.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct InMatch;
 
@@ -46,7 +46,7 @@ impl ComputedStates for InMatch {
     }
 }
 
-/// Esito di una partita.
+/// Outcome of a match.
 #[derive(Reflect, Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MatchResult {
     Won,
@@ -54,22 +54,22 @@ pub enum MatchResult {
     Lost,
 }
 
-/// Le regole della partita.
+/// The rules of the match.
 #[derive(Resource, Reflect, Clone, Debug, PartialEq)]
 #[reflect(Resource, Default)]
 pub struct GameMode {
     pub name: String,
-    /// Durata massima in secondi (0 = nessun limite).
+    /// Maximum duration in seconds (0 = no limit).
     pub time_limit_secs: f32,
-    /// Esito allo scadere del tempo.
+    /// Outcome when time runs out.
     pub on_time_up: MatchResult,
-    /// Punti per vincere (0 = la vittoria la decide il gioco).
+    /// Points to win (0 = the game decides the victory).
     pub score_to_win: i64,
-    /// Vite del giocatore: a zero la partita è persa (0 = infinite).
+    /// Player lives: at zero the match is lost (0 = infinite).
     pub lives: u32,
-    /// Attesa prima di rinascere dopo una morte.
+    /// Wait before respawning after a death.
     pub respawn_delay_secs: f32,
-    /// Parte dal menu principale (falso: entra subito in partita).
+    /// Starts from the main menu (false: enters the match right away).
     pub start_in_menu: bool,
 }
 
@@ -87,34 +87,34 @@ impl Default for GameMode {
     }
 }
 
-/// Lo stato della partita in corso.
+/// The state of the match in progress.
 #[derive(Resource, Reflect, Clone, Debug, Default, PartialEq)]
 #[reflect(Resource, Default)]
 pub struct MatchState {
-    /// Quante partite sono iniziate (cambia a ogni nuova partita).
+    /// How many matches have started (changes with every new match).
     pub match_index: u32,
-    /// Secondi di gioco (tempo virtuale, la pausa non conta).
+    /// Game seconds (virtual time, pause does not count).
     pub elapsed_secs: f32,
     pub score: i64,
     pub lives_left: u32,
-    /// Conto alla rovescia per rinascere (`None` se il giocatore è vivo).
+    /// Countdown to respawn (`None` if the player is alive).
     pub respawn_in: Option<f32>,
     pub result: Option<MatchResult>,
-    /// Perché è finita ("time up", "all coins", ...).
+    /// Why it ended ("time up", "all coins", ...).
     pub reason: String,
-    /// Lo stato di gioco, copiato qui perché si salvi e sopravviva
-    /// all'hot-restart insieme al resto.
+    /// The game state, copied here so that it is saved and survives
+    /// the hot-restart along with the rest.
     pub state: GameState,
 }
 
 impl MatchState {
-    /// Secondi rimasti, se c'è un limite.
+    /// Seconds left, if there is a limit.
     pub fn time_left(&self, mode: &GameMode) -> Option<f32> {
         (mode.time_limit_secs > 0.0).then(|| (mode.time_limit_secs - self.elapsed_secs).max(0.0))
     }
 }
 
-/// Dove nasce il giocatore. Con più punti si usa quello con `order` più basso.
+/// Where the player spawns. With several points the one with the lowest `order` is used.
 #[derive(Component, Reflect, Clone, Debug, Default, PartialEq)]
 #[reflect(Component, Default)]
 #[require(Transform)]
@@ -122,23 +122,23 @@ pub struct PlayerStart {
     pub order: i32,
 }
 
-/// Il personaggio del giocatore. Se il gioco non registra un
-/// [`PlayerSpawner`], le entità con questo componente vengono riportate al
-/// [`PlayerStart`] a ogni nuova partita e dopo ogni morte.
+/// The player's character. If the game does not register a
+/// [`PlayerSpawner`], the entities with this component are moved back to the
+/// [`PlayerStart`] at every new match and after every death.
 #[derive(Component, Reflect, Clone, Debug, Default, PartialEq)]
 #[reflect(Component, Default)]
 pub struct PlayerPawn;
 
-/// Entità che appartengono a una partita: si distruggono quando la partita
-/// ricomincia o si torna al menu.
+/// Entities that belong to a match: they are destroyed when the match
+/// restarts or when going back to the menu.
 #[derive(Component, Reflect, Clone, Debug, Default, PartialEq)]
 #[reflect(Component, Default)]
 pub struct MatchScoped;
 
 type SpawnFn = dyn Fn(&mut Commands, Transform) -> Entity + Send + Sync;
 
-/// Crea il personaggio del giocatore nella posizione data. L'entità riceve
-/// anche [`PlayerPawn`] e [`MatchScoped`].
+/// Creates the player's character at the given position. The entity also gets
+/// [`PlayerPawn`] and [`MatchScoped`].
 #[derive(Resource)]
 pub struct PlayerSpawner(pub Box<SpawnFn>);
 
@@ -148,47 +148,47 @@ impl PlayerSpawner {
     }
 }
 
-/// Comandi del flusso di gioco.
+/// Game flow commands.
 #[derive(Message, Clone, Debug, PartialEq)]
 pub enum GameFlow {
-    /// Nuova partita (dal menu, o ricomincia quella in corso).
+    /// New match (from the menu, or restarts the one in progress).
     StartMatch,
     Pause,
     Resume,
     TogglePause,
-    /// Torna al menu principale e chiude la partita.
+    /// Goes back to the main menu and closes the match.
     ToMenu,
-    /// Fine della partita decisa dal gioco.
+    /// End of the match decided by the game.
     End { result: MatchResult, reason: String },
-    /// Il giocatore è morto: perde una vita, rinasce o perde la partita.
+    /// The player died: loses a life, respawns or loses the match.
     PlayerDied,
-    /// Aggiunge punti (anche negativi).
+    /// Adds points (also negative).
     AddScore(i64),
 }
 
-/// Una partita è iniziata (observer): il gioco rimette a posto il suo stato.
+/// A match has started (observer): the game puts its state back in order.
 #[derive(Event, Clone, Debug)]
 pub struct MatchStarted {
     pub match_index: u32,
 }
 
-/// La partita è finita (observer).
+/// The match is over (observer).
 #[derive(Event, Clone, Debug)]
 pub struct MatchEnded {
     pub result: MatchResult,
     pub reason: String,
 }
 
-/// I sistemi di gameplay: girano solo in [`GameState::Playing`].
+/// The gameplay systems: they run only in [`GameState::Playing`].
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct GameplaySystems;
 
-/// Gestione del flusso, in `Update` prima di [`GameplaySystems`].
+/// Flow handling, in `Update` before [`GameplaySystems`].
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct GameFlowSystems;
 
-/// Ricorda se la pausa del tempo virtuale l'abbiamo messa noi: l'editor
-/// usa lo stesso tempo per la sua pausa e non va disturbato.
+/// Remembers whether we set the virtual time pause ourselves: the editor
+/// uses the same time for its pause and must not be disturbed.
 #[derive(Resource, Default)]
 struct PausedByFlow(bool);
 
@@ -220,8 +220,8 @@ fn start_without_menu(mode: Res<GameMode>, mut flow: MessageWriter<GameFlow>) {
     }
 }
 
-/// Dopo un hot-restart o un caricamento `MatchState.state` può dire uno stato
-/// diverso da quello vero: vince quello salvato.
+/// After a hot-restart or a load `MatchState.state` may say a state
+/// different from the real one: the saved one wins.
 fn sync_restored_state(
     matches: Res<MatchState>,
     state: Res<State<GameState>>,
@@ -249,7 +249,7 @@ fn handle_flow(
     starts: Query<(&PlayerStart, &GlobalTransform)>,
     mut pawn_transforms: Query<&mut Transform, With<PlayerPawn>>,
 ) {
-    // Lo stato "dopo" i comandi di questo frame, per comandi in fila.
+    // The state "after" this frame's commands, for commands in a row.
     let mut current = *state.get();
     for message in messages.read() {
         match message {
@@ -293,7 +293,7 @@ fn handle_flow(
                     end_match(&mut commands, &mut matches, &mut next, MatchResult::Lost, "no lives left".into());
                     current = GameState::MatchOver;
                 } else {
-                    // Senza spawner il personaggio resta (viene solo spostato).
+                    // Without a spawner the character stays (it is only moved).
                     if spawner.is_some() {
                         for pawn in &pawns {
                             commands.entity(pawn).despawn();
@@ -329,8 +329,8 @@ fn end_match(
     commands.trigger(MatchEnded { result, reason });
 }
 
-/// Crea il giocatore con lo spawner, o riporta i [`PlayerPawn`] al punto di
-/// partenza.
+/// Creates the player with the spawner, or moves the [`PlayerPawn`]s back to the
+/// starting point.
 fn place_player(
     commands: &mut Commands,
     spawner: Option<&PlayerSpawner>,

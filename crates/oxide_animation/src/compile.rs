@@ -1,19 +1,19 @@
-//! Dalla definizione (`.oxanim`) a ciò che serve al gioco: scheletro del
-//! modello, clip risolte (retarget e versioni additive comprese), tracce del
-//! root motion e l'`AnimationGraph` di Bevy.
+//! From the definition (`.oxanim`) to what the game needs: model skeleton,
+//! resolved clips (retarget and additive versions included), root motion
+//! tracks and Bevy's `AnimationGraph`.
 //!
-//! Forma del grafo:
+//! Shape of the graph:
 //!
 //! ```text
-//! radice (Add)
-//! ├── posa (Blend)                 ← creato per primo: Bevy somma i figli in ordine
-//! │   ├── clip dei layer Override  (maschera del layer)
-//! │   └── un nodo "anteprima" per clip (nessuna maschera)
-//! └── clip dei layer Additive      (versione additiva, maschera del layer)
+//! root (Add)
+//! ├── pose (Blend)                 ← created first: Bevy adds the children in order
+//! │   ├── clips of the Override layers  (layer mask)
+//! │   └── one "preview" node per clip (no mask)
+//! └── clips of the Additive layers      (additive version, layer mask)
 //! ```
 //!
-//! Il peso di ogni nodo lo decide la macchina a stati a ogni aggiornamento
-//! (vedi `machine.rs`), per entità: il grafo è condiviso.
+//! The weight of each node is decided by the state machine at every update
+//! (see `machine.rs`), per entity: the graph is shared.
 
 use crate::curves::{RootTrack, TransformFields, sample_local, sample_times};
 use crate::machine::MachineDef;
@@ -26,9 +26,9 @@ use bevy::prelude::*;
 use oxide_protocol::animation::{AnimGraphDef, ClipDef, LayerMode};
 use std::collections::HashMap;
 
-/// Campioni al secondo delle clip costruite qui (retarget, additive).
+/// Samples per second of the clips built here (retarget, additive).
 pub const RESAMPLE_FPS: f32 = 30.0;
-/// Campioni al secondo delle tracce del root motion.
+/// Samples per second of the root motion tracks.
 pub const ROOT_TRACK_FPS: f32 = 60.0;
 
 #[derive(Clone, Debug)]
@@ -43,7 +43,7 @@ pub struct CompiledClip {
 
 #[derive(Debug)]
 pub struct CompiledGraph {
-    /// Percorso del `.oxanim` (o del glTF per l'anteprima delle sue clip).
+    /// Path of the `.oxanim` (or of the glTF for the preview of its clips).
     pub key: String,
     pub def: AnimGraphDef,
     pub machine: MachineDef,
@@ -60,7 +60,7 @@ impl CompiledGraph {
     }
 }
 
-/// I glTF caricati, per percorso del Content.
+/// The loaded glTFs, by Content path.
 pub struct Sources<'a> {
     pub gltfs: HashMap<String, &'a Gltf>,
     pub nodes: &'a Assets<GltfNode>,
@@ -88,16 +88,16 @@ impl Sources<'_> {
     }
 }
 
-/// Una definizione che suona le clip di un glTF così come sono: per
-/// l'anteprima di un modello nell'Asset Editor.
+/// A definition that plays the clips of a glTF as they are: for
+/// previewing a model in the Asset Editor.
 pub fn gltf_preview_def(path: &str, gltf: &Gltf) -> AnimGraphDef {
     use oxide_protocol::animation::{LayerDef, Motion, StateDef};
     let mut names: Vec<String> = gltf.named_animations.keys().map(|k| k.to_string()).collect();
     names.sort();
     let clips: Vec<ClipDef> = names.iter().map(|n| ClipDef { name: n.clone(), source: format!("{path}#{n}"), ..Default::default() }).collect();
     let states: Vec<StateDef> = names.iter().map(|n| StateDef { name: n.clone(), motion: Motion::Clip(n.clone()), ..Default::default() }).collect();
-    // Un osso radice con il nome di sempre: le clip con root motion restano
-    // nell'inquadratura dell'anteprima.
+    // A root bone with the usual name: clips with root motion stay
+    // in the preview's frame.
     let root_bone = ["root", "Root", "ROOT"].into_iter().find(|n| gltf.named_nodes.contains_key(*n)).unwrap_or_default().to_owned();
     AnimGraphDef {
         model: path.to_owned(),
@@ -108,7 +108,7 @@ pub fn gltf_preview_def(path: &str, gltf: &Gltf) -> AnimGraphDef {
     }
 }
 
-/// Costruisce tutto. Gli errori sono per l'utente (inglese, come l'editor).
+/// Builds everything. Errors are for the user (English, like the editor).
 pub fn compile(
     key: &str,
     def: &AnimGraphDef,
@@ -133,7 +133,7 @@ pub fn compile(
     };
     let fields = TransformFields::default();
 
-    // Clip risolte (con retarget).
+    // Resolved clips (with retarget).
     let mut compiled: Vec<CompiledClip> = Vec::with_capacity(def.clips.len());
     let mut source_skeletons: HashMap<String, Skeleton> = HashMap::new();
     for clip in &def.clips {
@@ -186,7 +186,7 @@ pub fn compile(
         return Err(errors);
     }
 
-    // Versioni additive, una per (clip, riferimento).
+    // Additive versions, one per (clip, reference).
     let mut additive: HashMap<(usize, Option<(String, u32)>), Handle<AnimationClip>> = HashMap::new();
     for layer in def.layers.iter().filter(|l| l.mode == LayerMode::Additive) {
         let reference = layer.reference.as_ref().map(|(clip, t)| (clip.clone(), t.to_bits()));
@@ -209,7 +209,7 @@ pub fn compile(
         }
     }
 
-    // Il grafo.
+    // The graph.
     let mut machine = MachineDef::from_def(def, &compiled.iter().map(|c| c.duration).collect::<Vec<_>>());
     let mut graph = AnimationGraph::new();
     let root = graph.root;
@@ -254,8 +254,8 @@ pub fn compile(
     Ok(CompiledGraph { key: key.to_owned(), def: def.clone(), machine, graph, clips: compiled, skeleton, root_bone, generation })
 }
 
-/// La clip meno la posa di riferimento: rotazioni `q · q_ref⁻¹`, traslazioni
-/// `p − p_ref`. Bevy la somma con `slerp(I, Δ, peso) · base`.
+/// The clip minus the reference pose: rotations `q · q_ref⁻¹`, translations
+/// `p − p_ref`. Bevy adds it with `slerp(I, Δ, weight) · base`.
 pub fn make_additive(fields: &TransformFields, skeleton: &Skeleton, clip: &AnimationClip, reference: &AnimationClip, ref_time: f32) -> AnimationClip {
     let times = sample_times(clip.duration(), RESAMPLE_FPS);
     let mut out = AnimationClip::default();

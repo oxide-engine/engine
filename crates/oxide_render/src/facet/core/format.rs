@@ -1,66 +1,66 @@
-//! Formato dei dati di Facet (spec §4), uguale su disco e in GPU.
+//! Facet data format (spec §4), identical on disk and on the GPU.
 //!
-//! Un file `.facet` contiene, per ogni primitiva: gerarchia (sempre residente),
-//! tabelle di pagine e gruppi, pagine radice. Il file `.facet_pages` contiene
-//! le pagine di streaming, lette a intervalli.
+//! A `.facet` file contains, for each primitive: hierarchy (always resident),
+//! page and group tables, root pages. The `.facet_pages` file contains
+//! the streaming pages, read in ranges.
 //!
-//! Una pagina è un array di parole a 32 bit:
+//! A page is an array of 32-bit words:
 //!
 //! ```text
-//! [header pagina: 4 parole][header cluster: 32 parole × N][dati]
+//! [page header: 4 words][cluster header: 32 words × N][data]
 //! ```
 //!
-//! Dati di un cluster (offset in parole dall'inizio della pagina):
-//! - posizioni: flusso di bit, per vertice `bits_x + bits_y + bits_z` bit, interi
-//!   sulla griglia della mesh relativi a `pos_origin` (spec: una griglia per
-//!   mesh, così i vertici condivisi decodificano agli stessi float);
-//! - attributi: 2 parole per vertice, normale ottaedrica 16+16 e UV 16+16
-//!   nell'intervallo `uv_min .. uv_min + uv_scale` del cluster;
-//! - colori per vertice (facoltativi, `color_offset` ≠ 0): RGBA8 lineare, 1 parola;
-//! - indici: 1 parola per triangolo, tre indici locali da 8 bit.
+//! Data of a cluster (offset in words from the start of the page):
+//! - positions: bit stream, per vertex `bits_x + bits_y + bits_z` bits, integers
+//!   on the mesh grid relative to `pos_origin` (spec: one grid per
+//!   mesh, so shared vertices decode to the same floats);
+//! - attributes: 2 words per vertex, octahedral normal 16+16 and UV 16+16
+//!   in the range `uv_min .. uv_min + uv_scale` of the cluster;
+//! - per-vertex colors (optional, `color_offset` ≠ 0): linear RGBA8, 1 word;
+//! - indices: 1 word per triangle, three local 8-bit indices.
 //!
-//! Le struct `Gpu*` sono rispecchiate negli shader WGSL: cambiarle insieme.
+//! The `Gpu*` structs are mirrored in the WGSL shaders: change them together.
 
 use bytemuck::{Pod, Zeroable};
 
 pub const MAGIC: [u8; 4] = *b"FCT1";
 pub const VERSION: u32 = 2;
 
-/// Dimensione massima di una pagina. Le pagine radice (quelle con i cluster
-/// radice del DAG) sono sempre residenti; le altre vanno e vengono.
+/// Maximum size of a page. The root pages (those with the root clusters
+/// of the DAG) are always resident; the others come and go.
 pub const PAGE_BYTES: usize = 128 * 1024;
 pub const PAGE_HEADER_WORDS: usize = 4;
 pub const CLUSTER_HEADER_WORDS: usize = 32;
 pub const MAX_PAGE_CLUSTERS: usize = 256;
 
-/// Valore di "niente" per indici a 32 bit.
+/// "Nothing" value for 32-bit indices.
 pub const NONE: u32 = u32::MAX;
 
-/// Header di un cluster in pagina (128 byte).
+/// Header of a cluster in a page (128 bytes).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct GpuCluster {
-    /// `[0:8)` vertici, `[8:16)` triangoli, `[16:24)` livello nel DAG.
+    /// `[0:8)` vertices, `[8:16)` triangles, `[16:24)` level in the DAG.
     pub counts: u32,
     pub position_offset: u32,
     pub attribute_offset: u32,
     pub index_offset: u32,
     pub pos_origin: [i32; 3],
-    /// `[0:5)` bit x, `[5:10)` bit y, `[10:15)` bit z.
+    /// `[0:5)` x bits, `[5:10)` y bits, `[10:15)` z bits.
     pub pos_bits: u32,
-    /// Centro e raggio.
+    /// Center and radius.
     pub lod_sphere: [f32; 4],
     pub parent_sphere: [f32; 4],
     pub lod_error: f32,
-    /// Infinito per le radici.
+    /// Infinite for the roots.
     pub parent_error: f32,
-    /// Gruppo che lo ha prodotto ([`NONE`] per le foglie): se i figli di quel
-    /// gruppo non sono residenti il cluster fa da foglia di streaming.
+    /// Group that produced it ([`NONE`] for the leaves): if the children of that
+    /// group are not resident the cluster acts as a streaming leaf.
     pub generating_group: u32,
-    /// Gruppo di cui è figlio ([`NONE`] per le radici). Serve alle viste di debug.
+    /// Group it is a child of ([`NONE`] for the roots). Used by the debug views.
     pub group: u32,
     pub aabb_min: [f32; 3],
-    /// Inizio dei colori per vertice nella pagina; 0 se il cluster non ne ha.
+    /// Start of the per-vertex colors in the page; 0 if the cluster has none.
     pub color_offset: u32,
     pub aabb_max: [f32; 3],
     pub _pad1: u32,
@@ -83,7 +83,7 @@ impl GpuCluster {
     }
 }
 
-/// Slot della gerarchia (64 byte). Un nodo sono 4 slot consecutivi.
+/// Slot of the hierarchy (64 bytes). A node is 4 consecutive slots.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct GpuSlot {
@@ -91,12 +91,12 @@ pub struct GpuSlot {
     pub max_parent_error: f32,
     pub aabb_max: [f32; 3],
     pub min_error: f32,
-    /// Contiene le sfere dei genitori dei cluster del sottoalbero.
+    /// Contains the spheres of the parents of the clusters of the subtree.
     pub parent_sphere: [f32; 4],
-    /// [`NONE`] = vuoto; con il bit 31 = foglia (indice di pagina nei bit bassi);
-    /// altrimenti indice del nodo figlio.
+    /// [`NONE`] = empty; with bit 31 = leaf (page index in the low bits);
+    /// otherwise index of the child node.
     pub child: u32,
-    /// Per le foglie: `[0:16)` primo cluster nella pagina, `[16:32)` quanti.
+    /// For leaves: `[0:16)` first cluster in the page, `[16:32)` how many.
     pub clusters: u32,
     pub _pad: [u32; 2],
 }
@@ -121,53 +121,53 @@ impl GpuSlot {
     }
 }
 
-/// Voce della tabella delle pagine.
+/// Entry of the page table.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
 pub struct PageEntry {
-    /// Le pagine radice stanno nel `.facet`, le altre nel `.facet_pages`:
-    /// offset in byte nel rispettivo file.
+    /// The root pages sit in the `.facet`, the others in the `.facet_pages`:
+    /// offset in bytes in the respective file.
     pub offset: u64,
     pub bytes: u32,
     pub clusters: u32,
-    /// Intervallo in [`MeshData::page_dependencies`]: pagine che devono essere
-    /// residenti prima di questa (contengono i genitori dei suoi cluster).
+    /// Range in [`MeshData::page_dependencies`]: pages that must be
+    /// resident before this one (they contain the parents of its clusters).
     pub dependencies_start: u32,
     pub dependencies_count: u32,
-    /// 1 se è una pagina radice.
+    /// 1 if it is a root page.
     pub root: u32,
     pub _pad: u32,
 }
 
-/// Una primitiva convertita.
+/// A converted primitive.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MeshData {
-    /// Chiave della primitiva nel file sorgente, es. `Mesh3/Primitive0`.
+    /// Key of the primitive in the source file, e.g. `Mesh3/Primitive0`.
     pub name: String,
-    /// Passo della griglia delle posizioni: `2^-precision`.
+    /// Step of the position grid: `2^-precision`.
     pub position_precision: i32,
     pub aabb_min: [f32; 3],
     pub aabb_max: [f32; 3],
     pub source_triangles: u64,
     pub root_node: u32,
-    /// Livelli del DAG (per le viste di debug).
+    /// Levels of the DAG (for the debug views).
     pub levels: u32,
     pub nodes: Vec<[GpuSlot; 4]>,
     pub pages: Vec<PageEntry>,
     pub page_dependencies: Vec<u32>,
-    /// Per ogni gruppo, le pagine che contengono i suoi figli
-    /// (intervallo in `group_pages`). Un gruppo è "residente" se lo sono tutte.
+    /// For each group, the pages that contain its children
+    /// (range in `group_pages`). A group is "resident" if all of them are.
     pub group_page_ranges: Vec<[u32; 2]>,
     pub group_pages: Vec<u32>,
-    /// Per ogni gruppo, i gruppi di cui sono figli i suoi genitori
-    /// (intervallo in `group_parent_groups`). Un gruppo è *disponibile* se è
-    /// residente e lo sono anche questi: così la disponibilità è monotona
-    /// salendo nel DAG e il taglio resta singolo anche a residenza parziale.
+    /// For each group, the groups its parents are children of
+    /// (range in `group_parent_groups`). A group is *available* if it is
+    /// resident and so are these: thus availability is monotonic
+    /// going up the DAG and the cut stays single even with partial residency.
     pub group_parent_ranges: Vec<[u32; 2]>,
     pub group_parent_groups: Vec<u32>,
-    /// Pagine radice, nell'ordine di `pages` (le prime `root_pages`).
+    /// Root pages, in the order of `pages` (the first `root_pages`).
     pub root_page_data: Vec<Vec<u32>>,
-    /// Mesh di ripiego da un taglio del DAG (vedi [`super::fallback`]).
+    /// Fallback mesh from a cut of the DAG (see [`super::fallback`]).
     pub fallback: super::fallback::FallbackMesh,
 }
 
@@ -187,11 +187,11 @@ impl MeshData {
     }
 }
 
-/// Contenuto di un file `.facet` più il suo `.facet_pages`.
+/// Content of a `.facet` file plus its `.facet_pages`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FacetFile {
     pub meshes: Vec<MeshData>,
-    /// Pagine di streaming di tutte le mesh, concatenate.
+    /// Streaming pages of all the meshes, concatenated.
     pub streaming: Vec<u8>,
 }
 
@@ -208,7 +208,7 @@ pub enum FormatError {
 }
 
 // ---------------------------------------------------------------------------
-// Serializzazione: little endian, sezioni allineate a 4 byte.
+// Serialization: little endian, sections aligned to 4 bytes.
 
 struct Writer(Vec<u8>);
 
@@ -267,7 +267,7 @@ impl<'a> Reader<'a> {
     fn pod<T: Pod>(&mut self) -> Result<Vec<T>, FormatError> {
         let n = self.u32()? as usize;
         let size = n.checked_mul(size_of::<T>()).ok_or(FormatError::Truncated)?;
-        // Copia: i byte del file non sono necessariamente allineati per T.
+        // Copy: the bytes of the file are not necessarily aligned for T.
         Ok(bytemuck::pod_collect_to_vec(self.take(size)?))
     }
     fn string(&mut self) -> Result<String, FormatError> {
@@ -280,7 +280,7 @@ impl<'a> Reader<'a> {
 }
 
 impl FacetFile {
-    /// Serializza il `.facet` (le pagine di streaming sono in [`FacetFile::streaming`]).
+    /// Serializes the `.facet` (the streaming pages are in [`FacetFile::streaming`]).
     pub fn write_meta(&self) -> Vec<u8> {
         let mut w = Writer(Vec::new());
         w.0.extend_from_slice(&MAGIC);
@@ -316,7 +316,7 @@ impl FacetFile {
         w.0
     }
 
-    /// Legge un `.facet`. Le pagine di streaming restano da leggere a parte.
+    /// Reads a `.facet`. The streaming pages are left to be read separately.
     pub fn read_meta(bytes: &[u8]) -> Result<(Vec<MeshData>, u64), FormatError> {
         let mut r = Reader { bytes, at: 0 };
         if r.take(4)? != MAGIC {
@@ -371,8 +371,8 @@ impl FacetFile {
     }
 }
 
-/// Controlli di coerenza: un file danneggiato non deve far leggere la GPU
-/// fuori dai buffer.
+/// Consistency checks: a damaged file must not make the GPU read
+/// outside the buffers.
 fn validate_mesh(mesh: &MeshData, streaming_bytes: u64) -> Result<(), FormatError> {
     let pages = mesh.pages.len() as u32;
     if mesh.root_node as usize >= mesh.nodes.len() {
@@ -422,15 +422,15 @@ fn validate_mesh(mesh: &MeshData, streaming_bytes: u64) -> Result<(), FormatErro
 }
 
 // ---------------------------------------------------------------------------
-// Decodifica CPU di una pagina: specchio di `decode.wesl`.
+// CPU decoding of a page: mirror of `decode.wesl`.
 
-/// Vertice decodificato.
+/// Decoded vertex.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DecodedVertex {
     pub position: [f32; 3],
     pub normal: [f32; 3],
     pub uv: [f32; 2],
-    /// Bianco se il cluster non ha colori.
+    /// White if the cluster has no colors.
     pub color: [f32; 4],
 }
 
@@ -443,7 +443,7 @@ pub fn page_cluster(page: &[u32], index: u32) -> GpuCluster {
     bytemuck::pod_read_unaligned(bytemuck::cast_slice(&page[start..start + CLUSTER_HEADER_WORDS]))
 }
 
-/// Legge `count` bit (≤ 32) a partire dal bit `bit` della pagina.
+/// Reads `count` bits (≤ 32) starting from bit `bit` of the page.
 pub fn read_bits(page: &[u32], bit: u64, count: u32) -> u32 {
     if count == 0 {
         return 0;
@@ -516,8 +516,8 @@ pub fn octahedral_decode(u: f32, v: f32) -> [f32; 3] {
     [x / len, y / len, z / len]
 }
 
-/// Controlla che gli offset dei cluster di una pagina restino nella pagina:
-/// va fatto prima di caricarla in GPU.
+/// Checks that the offsets of the clusters of a page stay within the page:
+/// it must be done before loading it on the GPU.
 pub fn verify_page(page: &[u32], expected_clusters: u32) -> Result<(), FormatError> {
     if page.len() < PAGE_HEADER_WORDS || page[1] as usize != page.len() {
         return Err(FormatError::Invalid("page header"));

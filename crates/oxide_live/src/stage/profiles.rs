@@ -21,7 +21,7 @@
 //! channels of one cell in `cell_channels` and how many cells it has in
 //! `cells`; they follow the `channels` of the head.
 //!
-//! GDTF import is left for later (`docs/live.md`, "Decisioni della fase 3").
+//! GDTF import is left for later (`docs/live.md`, "Phase 3 decisions").
 
 use std::path::Path;
 

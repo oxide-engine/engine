@@ -31,7 +31,7 @@ struct TestSettings {
     gpu_memory: u64,
     #[reflect(@CvarSkip)]
     hidden: i32,
-    /// Non supportato: niente variabile.
+    /// Not supported: no variable.
     offsets: Vec<f32>,
     quality: Quality,
 }
@@ -111,7 +111,7 @@ fn values_convert_from_text() {
     assert_eq!(current.quality.probes, 32);
     assert_eq!(current.scale, 4.0);
 
-    // Le varianti si scelgono anche per posizione.
+    // Variants can also be chosen by position.
     set_cvar(app.world_mut(), "t.format", "0", CvarSource::Runtime).unwrap();
     assert_eq!(settings(&app).format, Format::Small);
     assert!(set_cvar(app.world_mut(), "t.format", "2", CvarSource::Runtime).is_err());
@@ -172,7 +172,7 @@ fn read_only_and_dev_are_enforced() {
 #[test]
 fn restart_and_gameplay_wait_after_startup() {
     let mut app = app();
-    // Prima dell'avvio valgono subito.
+    // Before startup they take effect immediately.
     set_cvar(app.world_mut(), "t.pool_mb", "128", CvarSource::CommandLine).unwrap();
     assert_eq!(settings(&app).pool_mb, 128);
     app.update();
@@ -183,7 +183,7 @@ fn restart_and_gameplay_wait_after_startup() {
     assert_eq!(report.applied, CvarApplied::NextRestart);
     assert_eq!(world.resource::<TestSettings>().pool_mb, 128);
     assert!(cvar_info(world, "t.pool_mb").unwrap().pending_restart);
-    // Tornare al valore attuale toglie l'attesa.
+    // Going back to the current value removes the wait.
     reset_cvar(world, "t.pool_mb", CvarSource::Runtime).unwrap();
     assert!(!cvar_info(world, "t.pool_mb").unwrap().pending_restart);
 
@@ -204,7 +204,7 @@ fn presets_wait_for_registration() {
     app.register_cvars::<TestSettings>("t");
     assert_eq!(settings(&app).scale, 2.5);
     assert_eq!(cvar_info(app.world(), "t.scale").unwrap().source, CvarSource::CommandLine);
-    // Alla fine dell'avvio il nome sconosciuto va nel log e la coda si svuota.
+    // At the end of startup the unknown name goes to the log and the queue empties.
     app.update();
     assert!(app.world().resource::<CvarRegistry>().is_started());
 }

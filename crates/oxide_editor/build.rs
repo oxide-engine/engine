@@ -1,13 +1,13 @@
-//! Incorpora l'icona di OxideEngine (`assets/brand/oxide.ico`) nell'eseguibile
-//! dell'editor come risorsa 1: la usano Esplora risorse, la barra delle
-//! applicazioni e GPUI, che la carica per le sue finestre. La risorsa 2 è
-//! l'icona dei file di progetto (`assets/brand/oxideprj.ico`): l'associazione
-//! di `.oxideprj` la indica come `oxide_editor.exe,-2`.
+//! Embeds the OxideEngine icon (`assets/brand/oxide.ico`) in the editor
+//! executable as resource 1: File Explorer, the taskbar and GPUI (which loads
+//! it for its windows) use it. Resource 2 is the icon of the project files
+//! (`assets/brand/oxideprj.ico`): the `.oxideprj` association refers to it as
+//! `oxide_editor.exe,-2`.
 //!
-//! Il `.rc` si compila con `rc.exe` del Windows SDK, cercato come fa il
-//! packaging (`oxide_build::package::resources::find_rc`): `OXIDE_RC`, il PATH,
-//! poi il Windows 10/11 SDK più recente. Senza `rc.exe` l'editor si compila lo
-//! stesso, solo senza icona.
+//! The `.rc` is compiled with the Windows SDK `rc.exe`, found the way
+//! packaging does (`oxide_build::package::resources::find_rc`): `OXIDE_RC`, the
+//! PATH, then the latest Windows 10/11 SDK. Without `rc.exe` the editor still
+//! builds, just without an icon.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -50,7 +50,7 @@ fn embed_icon(icon: &Path, project_icon: &Path) -> Result<(), String> {
             String::from_utf8_lossy(&output.stderr)
         ));
     }
-    // Il linker MSVC accetta il .res come un qualunque input.
+    // The MSVC linker accepts the .res like any other input.
     println!("cargo:rustc-link-arg-bins={}", res.display());
     Ok(())
 }
@@ -85,14 +85,14 @@ fn find_rc() -> Option<PathBuf> {
     best.map(|(_, path)| path)
 }
 
-/// La cartella di questo crate, letta quando lo script gira, non quando si compila: con una build-dir condivisa
-/// lo script può arrivare già compilato da un'altra copia dei sorgenti.
+/// The folder of this crate, read when the script runs, not when it is compiled: with a shared build dir
+/// the script may arrive already compiled from another copy of the sources.
 fn manifest_dir() -> PathBuf {
     PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("Cargo sets CARGO_MANIFEST_DIR"))
 }
 
-/// Le versioni di Bevy e GPUI per la finestra About, lette dal `Cargo.lock`
-/// del workspace (l'editor non dipende da Bevy: è il gioco a usarlo).
+/// The Bevy and GPUI versions for the About window, read from the workspace
+/// `Cargo.lock` (the editor does not depend on Bevy: the game uses it).
 fn library_versions() {
     let lock = manifest_dir().join("..").join("..").join("Cargo.lock");
     println!("cargo:rerun-if-changed={}", lock.display());

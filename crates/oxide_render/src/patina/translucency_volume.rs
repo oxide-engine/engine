@@ -1,15 +1,15 @@
-//! Volume di luce indiretta per traslucidi e nebbia (F8, cap. 09 §4).
+//! Indirect light volume for translucents and fog (F8, ch. 09 §4).
 //!
-//! Una griglia di froxel per vista (32 pixel, 26 slice esponenziali fino a
-//! 80 m). In ogni froxel 9 raggi raccolgono la luce dal global SDF, dalla
-//! radiance cache opaca e dal cielo, con un accumulo temporale riproiettato.
-//! Il consumatore è la nebbia volumetrica: sulle camere con `VolumetricFog`
-//! di Bevy un pass additivo diffonde quella luce nei `FogVolume`. Il volume si
-//! calcola solo quando serve (nebbia presente o visualizer
+//! A grid of froxels per view (32 pixels, 26 exponential slices up to
+//! 80 m). In each froxel 9 rays gather light from the global SDF, from the
+//! opaque radiance cache and from the sky, with a reprojected temporal accumulation.
+//! The consumer is the volumetric fog: on cameras with Bevy's `VolumetricFog`
+//! an additive pass scatters that light into the `FogVolume`s. The volume is
+//! computed only when needed (fog present or visualizer
 //! `patina.translucency_volume`).
 //!
-//! I materiali traslucidi di Bevy non lo leggono ancora: servirebbe toccare
-//! i loro shader (vedi `docs/patina.md`).
+//! Bevy's translucent materials do not read it yet: it would require touching
+//! their shaders (see `docs/patina.md`).
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -37,11 +37,11 @@ use super::sdf_gpu::{SdfCullGrid, SdfGpu};
 use super::settings::{Patina, PatinaSettings};
 use crate::visualize::ActiveVisualization;
 
-/// Pixel per froxel in XY (`gi.TranslucencyVolume.GridPixelSize`).
+/// Pixels per froxel in XY (`gi.TranslucencyVolume.GridPixelSize`).
 const GRID_PIXELS: u32 = 32;
-/// Distribuzione in Z (S, O, Z) con S in 1/m: la (0,01 / cm, 1, 4) della specifica.
+/// Distribution in Z (S, O, Z) with S in 1/m: the (0.01 / cm, 1, 4) of the specification.
 const DISTRIBUTION: [f32; 4] = [1.0, 1.0, 4.0, 0.0];
-/// Fine del volume, in metri (8000 unità della specifica).
+/// End of the volume, in metres (8000 units of the specification).
 const END_DISTANCE: f32 = 80.0;
 const HISTORY_WEIGHT: f32 = 0.9;
 const MAX_FOG_VOLUMES: usize = 8;
@@ -75,20 +75,20 @@ struct GpuFogParams {
     volumes: [GpuFogVolume; MAX_FOG_VOLUMES],
 }
 
-/// Il volume di una vista: due coppie (ambiente, direzionale) a turno.
+/// The volume of a view: two pairs (ambient, directional) in turns.
 #[derive(Component)]
 pub struct TranslucencyVolume {
     size: UVec3,
     pairs: [[TextureView; 2]; 2],
     frame: AtomicU32,
-    /// `clip_from_world` del frame prima, per la riproiezione.
+    /// `clip_from_world` of the previous frame, for the reprojection.
     previous: Mutex<Option<Mat4>>,
-    /// Frame dell'ultimo aggiornamento (0 = mai).
+    /// Frame of the last update (0 = never).
     updated: AtomicU32,
 }
 
 impl TranslucencyVolume {
-    /// La radianza media del frame (rgb), dopo l'aggiornamento.
+    /// The mean radiance of the frame (rgb), after the update.
     pub fn ambient_view(&self) -> &TextureView {
         &self.pairs[(self.frame.load(Ordering::Relaxed) % 2) as usize][0]
     }
@@ -263,7 +263,7 @@ fn volume_params(
     }
 }
 
-/// Serve il volume: nebbia volumetrica sulla camera con almeno un volume, o il visualizer.
+/// The volume is needed: volumetric fog on the camera with at least one volume, or the visualizer.
 fn wanted(has_fog: bool, fog_volumes: usize, active: Option<Visualization>) -> bool {
     (has_fog && fog_volumes > 0) || active == Some(Visualization::TranslucencyVolume)
 }
@@ -293,7 +293,7 @@ fn patina_translucency_volume(
 ) {
     let (extracted, prepass, view_offset, volume, cull, cache, patina, has_fog) = view.into_inner();
     if !wanted(has_fog, fog_volumes.iter().count(), active.0) {
-        // La storia non vale più dopo una pausa.
+        // The history is no longer valid after a pause.
         *volume.previous.lock().unwrap() = None;
         return;
     }
@@ -317,7 +317,7 @@ fn patina_translucency_volume(
         contents: bytemuck::bytes_of(&params),
         usage: BufferUsages::UNIFORM,
     });
-    // Scrive nella coppia (frame % 2), legge l'altra.
+    // Writes to the pair (frame % 2), reads the other.
     let (write, read) = (&volume.pairs[(frame % 2) as usize], &volume.pairs[((frame + 1) % 2) as usize]);
     let bind_group = device.create_bind_group(
         "patina_translucency_volume",
@@ -378,7 +378,7 @@ fn patina_fog_inscatter(
                 shader: pipelines.fog_shader.clone(),
                 targets: vec![Some(ColorTargetState {
                     format,
-                    // Additivo: la luce indiretta diffusa dalla nebbia.
+                    // Additive: the indirect light scattered by the fog.
                     blend: Some(BlendState {
                         color: BlendComponent { src_factor: BlendFactor::One, dst_factor: BlendFactor::One, operation: BlendOperation::Add },
                         alpha: BlendComponent { src_factor: BlendFactor::Zero, dst_factor: BlendFactor::One, operation: BlendOperation::Add },
@@ -447,7 +447,7 @@ mod tests {
 
     #[test]
     fn slices_follow_the_spec_distribution() {
-        // log2(80 + 1) · 4 ≈ 25,4: 26 slice, come le 26 della specifica a 8000 unità.
+        // log2(80 + 1) · 4 ≈ 25.4: 26 slices, like the 26 of the specification at 8000 units.
         assert_eq!(slice_count(), 26);
     }
 

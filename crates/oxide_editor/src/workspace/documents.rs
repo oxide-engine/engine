@@ -1,18 +1,18 @@
-//! I documenti, come in Unreal: la barra in alto nella finestra principale
-//! ha una scheda per la scena (il level editor, con il dock di sempre) e una
-//! per ogni documento aperto:
+//! Documents, as in Unreal: the bar at the top of the main window
+//! has a tab for the scene (the level editor, with the usual dock) and one
+//! for each open document:
 //!
-//! - gli editor di asset, aperti con il doppio click nel Content Browser:
-//!   ognuno ha il suo dock (Preview, Details), con il layout ricordato per
-//!   tipo di asset;
-//! - gli strumenti "nomadi" (Output Log, Content Browser, Audio Mixer…)
-//!   portati nella barra trascinando la loro scheda: diventano un documento
-//!   a sé, e chiudendolo tornano nel dock della scena.
+//! - asset editors, opened with a double click in the Content Browser:
+//!   each has its own dock (Preview, Details), with the layout remembered per
+//!   asset type;
+//! - the "nomad" tools (Output Log, Content Browser, Audio Mixer…)
+//!   brought to the bar by dragging their tab: they become a document
+//!   of their own, and closing it they return to the scene dock.
 //!
-//! Le schede si riordinano trascinandole, si chiudono, si staccano in una
-//! finestra propria (⧉) e si riagganciano (dalla testata della finestra).
-//! Il viewport del gioco resta nel documento della scena: passando a un
-//! altro documento la finestra del gioco si nasconde.
+//! Tabs are reordered by dragging, closed, detached into a
+//! window of their own (⧉) and re-docked (from the window header).
+//! The game viewport stays in the scene document: switching to another
+//! document hides the game window.
 
 use super::layout::{SavedBounds, SavedDocument, ToolOrigin};
 use super::{PLACEMENTS, WindowContent, WindowEntry, Workspace, clear_area, find_group, new_area};
@@ -31,9 +31,9 @@ pub type DocumentId = u64;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum DocumentKind {
-    /// Un asset del Content (percorso relativo), con il suo tipo.
+    /// An asset of the Content (relative path), with its type.
     Asset(String, AssetKind),
-    /// Uno strumento staccato dal dock della scena.
+    /// A tool detached from the scene dock.
     Tool(PanelKind),
 }
 
@@ -41,9 +41,9 @@ pub struct Document {
     pub id: DocumentId,
     pub kind: DocumentKind,
     pub area: Entity<DockArea>,
-    /// La finestra propria, se è staccato; `None`: nella barra della principale.
+    /// The window of its own, if detached; `None`: in the bar of the main one.
     pub window: Option<WindowId>,
-    /// Per uno strumento: dove stava nel dock, per tornarci alla chiusura.
+    /// For a tool: where it was in the dock, to return there on close.
     pub origin: Option<ToolOrigin>,
     _subscription: Subscription,
 }
@@ -56,7 +56,7 @@ impl Document {
         }
     }
 
-    /// Nome per la control API.
+    /// Name for the control API.
     pub fn key(&self) -> String {
         match &self.kind {
             DocumentKind::Asset(path, _) => path.clone(),
@@ -70,13 +70,13 @@ impl Workspace {
         &self.documents
     }
 
-    /// Il documento attivo della finestra principale; `None`: la scena.
+    /// The active document of the main window; `None`: the scene.
     pub fn active_document(&self) -> Option<DocumentId> {
         self.active_document
     }
 
-    /// Chiude l'editor, chiedendo prima del packaging in corso e delle
-    /// modifiche non salvate.
+    /// Closes the editor, first asking about the packaging in progress and the
+    /// unsaved changes.
     pub fn request_quit(&mut self, cx: &mut Context<Self>) {
         let workspace = cx.entity();
         super::unsaved::confirm_quit(
@@ -88,7 +88,7 @@ impl Workspace {
         );
     }
 
-    /// I documenti con modifiche non salvate (per la chiusura dell'editor).
+    /// The documents with unsaved changes (for closing the editor).
     pub fn dirty_documents(&self) -> Vec<DocumentId> {
         self.documents.iter().map(|doc| doc.id).filter(|id| self.document_dirty(*id)).collect()
     }
@@ -97,14 +97,14 @@ impl Workspace {
         self.documents.iter().find(|doc| doc.id == id)
     }
 
-    /// Il dock da mostrare nella finestra principale: quello del documento
-    /// attivo, se è lì.
+    /// The dock to show in the main window: that of the active
+    /// document, if it is there.
     pub fn main_document_area(&self) -> Option<Entity<DockArea>> {
         let id = self.active_document?;
         self.document(id).filter(|doc| doc.window.is_none()).map(|doc| doc.area.clone())
     }
 
-    /// L'asset aperto in una finestra, se davanti c'è il suo documento.
+    /// The asset open in a window, if its document is in front.
     pub fn asset_in_window(&self, window: WindowId) -> Option<&str> {
         let front = self.active_document.filter(|_| self.main_entry().is_some_and(|main| main.handle.window_id() == window));
         self.documents.iter().find_map(|doc| match &doc.kind {
@@ -113,15 +113,15 @@ impl Workspace {
         })
     }
 
-    /// Il documento di un asset si vede? Staccato, oppure davanti agli altri.
+    /// Is the document of an asset visible? Detached, or in front of the others.
     pub fn shows_asset(&self, path: &str) -> bool {
         self.documents.iter().any(|doc| {
             matches!(&doc.kind, DocumentKind::Asset(open, _) if open == path) && (doc.window.is_some() || self.active_document == Some(doc.id))
         })
     }
 
-    /// Porta davanti un documento (`None`: la scena). Un documento staccato
-    /// porta davanti la sua finestra.
+    /// Brings a document to the front (`None`: the scene). A detached document
+    /// brings its window to the front.
     pub fn focus_document(&mut self, id: Option<DocumentId>, cx: &mut Context<Self>) {
         let target = id.and_then(|id| self.document(id)).map(|doc| (doc.id, doc.window));
         match target {
@@ -134,8 +134,8 @@ impl Workspace {
             Some((id, None)) => self.active_document = Some(id),
             None => self.active_document = None,
         }
-        // Il gioco resta nel documento della scena: altrove si nasconde. Al
-        // ritorno il viewport si ridisegna e lo rimette al suo posto.
+        // The game stays in the scene document: elsewhere it hides. On
+        // return the viewport redraws and puts it back in its place.
         if self.active_document.is_some()
             && self.locate(PanelKind::Viewport, cx).is_some_and(|entry| entry.main)
         {
@@ -147,9 +147,9 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Apre (o porta davanti) il documento di un asset del Content.
+    /// Opens (or brings to the front) the document of a Content asset.
     pub fn open_asset_document(&mut self, path: String, cx: &mut Context<Self>) -> Option<DocumentId> {
-        // Le lingue di una cartella sono un documento solo.
+        // The languages of a folder are a single document.
         if let Some(doc) = self.documents.iter().find(|doc| matches!(&doc.kind, DocumentKind::Asset(open, _) if *open == path || crate::strings::same_document(open, &path))) {
             let id = doc.id;
             self.focus_document(Some(id), cx);
@@ -161,7 +161,7 @@ impl Workspace {
         Some(id)
     }
 
-    /// Stacca uno strumento dal dock (dovunque sia) e ne fa un documento.
+    /// Detaches a tool from the dock (wherever it is) and makes a document of it.
     pub fn open_tool_document(&mut self, kind: PanelKind, cx: &mut Context<Self>) -> Option<DocumentId> {
         if kind == PanelKind::Viewport {
             return None;
@@ -181,9 +181,9 @@ impl Workspace {
         Some(id)
     }
 
-    /// Rimette uno strumento dove stava: nello stesso gruppo di schede, alla
-    /// stessa posizione, o (se era solo) accanto al gruppo vicino; se nessuno
-    /// dei due c'è più, nella finestra principale.
+    /// Puts a tool back where it was: in the same tab group, at the
+    /// same position, or (if it was alone) next to the neighboring group; if neither
+    /// exists any more, in the main window.
     fn return_tool(&mut self, kind: PanelKind, origin: Option<ToolOrigin>, cx: &mut Context<Self>) {
         let origin = origin.unwrap_or_default();
         let anchor = |name: &Option<String>| name.as_deref().and_then(PanelKind::from_name);
@@ -219,7 +219,7 @@ impl Workspace {
         });
     }
 
-    /// I documenti da salvare nel layout.
+    /// The documents to save in the layout.
     pub(super) fn saved_documents(&self) -> Vec<SavedDocument> {
         self.documents
             .iter()
@@ -240,8 +240,8 @@ impl Workspace {
             .collect()
     }
 
-    /// Riapre i documenti salvati: gli asset che non esistono più (o di un
-    /// altro progetto) si saltano.
+    /// Reopens the saved documents: assets that no longer exist (or from
+    /// another project) are skipped.
     pub(super) fn restore_documents(this: &Entity<Self>, saved: Vec<SavedDocument>, cx: &mut App) {
         let mut active = None;
         for doc in saved {
@@ -268,7 +268,7 @@ impl Workspace {
         this.update(cx, |this, cx| this.focus_document(active, cx));
     }
 
-    /// Chiude i documenti degli asset (cambio di progetto: non esistono più).
+    /// Closes the asset documents (project change: they no longer exist).
     pub fn close_asset_document(&mut self, path: &str, cx: &mut Context<Self>) {
         let id = self.documents.iter().find(|doc| matches!(&doc.kind, DocumentKind::Asset(open, _) if open == path)).map(|doc| doc.id);
         if let Some(id) = id {
@@ -284,7 +284,7 @@ impl Workspace {
         }
     }
 
-    /// Toglie il pannello dal dock in cui si trova (finestre e documenti).
+    /// Removes the panel from the dock it is in (windows and documents).
     fn remove_panel_everywhere(&mut self, kind: PanelKind, cx: &mut Context<Self>) {
         if let Some(entry) = self.locate(kind, cx) {
             let _ = entry.handle.update(cx, |_, window, cx| {
@@ -293,7 +293,7 @@ impl Workspace {
         }
     }
 
-    /// Crea il dock del documento nella finestra principale.
+    /// Creates the document dock in the main window.
     fn add_document(&mut self, kind: DocumentKind, cx: &mut Context<Self>) -> Option<DocumentId> {
         let main = self.main_entry().cloned()?;
         let id = self.next_document;
@@ -309,8 +309,8 @@ impl Workspace {
         Some(id)
     }
 
-    /// Un documento di uno strumento rimasto senza pannelli (scheda chiusa
-    /// dall'utente) si chiude.
+    /// A tool document left without panels (tab closed
+    /// by the user) is closed.
     fn watch(&mut self, id: DocumentId, area: &Entity<DockArea>, cx: &mut Context<Self>) -> Subscription {
         cx.subscribe(area, move |this, area, event: &DockEvent, cx| {
             if matches!(event, DockEvent::LayoutChanged)
@@ -323,14 +323,14 @@ impl Workspace {
         })
     }
 
-    /// `true` se il documento ha modifiche non salvate.
+    /// `true` if the document has unsaved changes.
     pub fn document_dirty(&self, id: DocumentId) -> bool {
         self.document(id).is_some_and(|doc| matches!(&doc.kind, DocumentKind::Asset(path, _) if asset_document::is_dirty(path)))
     }
 
-    /// Chiude un documento chiedendo prima, se ha modifiche non salvate, se
-    /// salvarle (Save / Don't Save / Cancel). La domanda compare nella
-    /// finestra che lo mostra.
+    /// Closes a document, first asking, if it has unsaved changes, whether to
+    /// save them (Save / Don't Save / Cancel). The question appears in the
+    /// window that shows it.
     pub fn request_close_document(&mut self, id: DocumentId, cx: &mut Context<Self>) {
         let Some(path) = self.document(id).and_then(|doc| match &doc.kind {
             DocumentKind::Asset(path, _) if asset_document::is_dirty(path) => Some(path.clone()),
@@ -370,9 +370,9 @@ impl Workspace {
         });
     }
 
-    /// Chiude un documento senza chiedere (le modifiche non salvate si
-    /// perdono: per l'interfaccia c'è [`Self::request_close_document`]). Uno
-    /// strumento torna nel dock dove stava.
+    /// Closes a document without asking (unsaved changes are
+    /// lost: for the interface there is [`Self::request_close_document`]). A
+    /// tool returns to the dock where it was.
     pub fn close_document(&mut self, id: DocumentId, cx: &mut Context<Self>) {
         let Some(index) = self.documents.iter().position(|doc| doc.id == id) else { return };
         let doc = self.documents.remove(index);
@@ -380,7 +380,7 @@ impl Workspace {
         match &doc.kind {
             DocumentKind::Asset(path, kind) => {
                 asset_document::discard_draft(path);
-                // L'editor di un materiale a grafo si butta, e il gioco torna al file.
+                // The editor of a graph material is thrown away, and the game goes back to the file.
                 crate::material::closed(path, cx);
                 crate::effect::closed(path);
                 crate::strings::closed(path);
@@ -407,14 +407,14 @@ impl Workspace {
             let _ = entry.handle.update(cx, |_, window, _| window.remove_window());
         }
         if self.active_document == Some(id) {
-            // Come in Unreal: si passa al documento accanto, o alla scena.
+            // As in Unreal: it moves to the neighboring document, or to the scene.
             let next = self.documents.iter().filter(|doc| doc.window.is_none()).nth(index.saturating_sub(1)).map(|doc| doc.id);
             self.focus_document(next, cx);
         }
         cx.notify();
     }
 
-    /// Sposta una scheda della barra davanti a `before` (`None`: in fondo).
+    /// Moves a bar tab in front of `before` (`None`: at the end).
     pub fn move_document(&mut self, id: DocumentId, before: Option<DocumentId>, cx: &mut Context<Self>) {
         let Some(from) = self.documents.iter().position(|doc| doc.id == id) else { return };
         if before == Some(id) {
@@ -426,14 +426,14 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Stacca un documento in una finestra propria.
+    /// Detaches a document into a window of its own.
     pub fn detach_document(this: &Entity<Self>, id: DocumentId, bounds: Option<Bounds<Pixels>>, cx: &mut App) {
         let Some((kind, area, main)) = this.read(cx).document(id).filter(|doc| doc.window.is_none()).and_then(|doc| {
             Some((doc.kind.clone(), doc.area.clone(), this.read(cx).main_entry().cloned()?))
         }) else {
             return;
         };
-        // Il dock nuovo nasce nella finestra nuova: si salva quello di adesso.
+        // The new dock is born in the new window: the current one is saved.
         let _ = main.handle.update(cx, |_, window, cx| match &kind {
             DocumentKind::Asset(_, asset) => asset_document::remember_layout(&area, *asset, cx),
             DocumentKind::Tool(_) => clear_area(&area, window, cx),
@@ -460,7 +460,7 @@ impl Workspace {
         });
     }
 
-    /// Rimette nella barra della finestra principale un documento staccato.
+    /// Puts a detached document back in the main window bar.
     pub fn attach_document(&mut self, id: DocumentId, cx: &mut Context<Self>) {
         let Some((kind, window)) = self.document(id).and_then(|doc| Some((doc.kind.clone(), doc.window?))) else {
             return;
@@ -492,19 +492,19 @@ impl Workspace {
         let _ = main.handle.update(cx, |_, window, _| window.activate_window());
     }
 
-    /// Il documento che contiene il pannello, se c'è.
+    /// The document that contains the panel, if any.
     pub(super) fn document_with_panel(&self, kind: PanelKind, cx: &App) -> Option<DocumentId> {
         let id = Panels::id(kind, cx);
         self.documents.iter().find(|doc| doc.area.read(cx).panel(id).is_some()).map(|doc| doc.id)
     }
 
-    /// Il documento ospitato da una finestra staccata.
+    /// The document hosted by a detached window.
     pub fn document_of_window(&self, window: WindowId) -> Option<DocumentId> {
         self.entry(window).and_then(|entry: &WindowEntry| entry.document)
     }
 }
 
-/// Riempie il dock di un documento appena creato.
+/// Fills the dock of a newly created document.
 pub(super) fn fill(area: &Entity<DockArea>, kind: &DocumentKind, window: &mut gpui::Window, cx: &mut App) {
     match kind {
         DocumentKind::Asset(path, asset) => asset_document::fill_area(area, path, *asset, window, cx),
@@ -515,8 +515,8 @@ pub(super) fn fill(area: &Entity<DockArea>, kind: &DocumentKind, window: &mut gp
     }
 }
 
-/// Dove sta uno strumento nel dock: il gruppo di schede (un altro pannello
-/// del gruppo e la posizione) o, se è solo, il gruppo accanto e il lato.
+/// Where a tool is in the dock: the tab group (another panel
+/// of the group and the position) or, if alone, the neighboring group and the side.
 fn tool_origin(area: &DockArea, kind: PanelKind, cx: &App) -> Option<ToolOrigin> {
     let target = Panels::id(kind, cx);
     let named = |id: PanelId| Panels::kind_of(id, cx).filter(|other| *other != kind).map(|other| other.name().to_owned());
@@ -528,7 +528,7 @@ fn tool_origin(area: &DockArea, kind: PanelKind, cx: &App) -> Option<ToolOrigin>
         if let Some(sibling) = panels.iter().copied().find_map(named) {
             return Some(ToolOrigin { sibling: Some(sibling), index, ..Default::default() });
         }
-        // Solo nel gruppo: il gruppo accanto nello split che lo contiene.
+        // Alone in the group: the neighboring group in the split that contains it.
         let (split, child) = path.last().copied()?;
         let PaneRef::Split { axis, children, sizes } = split.kind() else { return None };
         let (neighbor, after) = if child > 0 { (&children[child - 1], true) } else { (children.get(child + 1)?, false) };
@@ -556,7 +556,7 @@ fn tool_origin(area: &DockArea, kind: PanelKind, cx: &App) -> Option<ToolOrigin>
     None
 }
 
-/// Il gruppo di schede che contiene `target`, con il percorso degli split.
+/// The tab group that contains `target`, with the path of the splits.
 fn find_tabs<'a>(node: &'a PaneNode, target: PanelId, path: &mut Vec<(&'a PaneNode, usize)>) -> Option<&'a [PanelId]> {
     match node.kind() {
         PaneRef::Tabs { panels, .. } => panels.contains(&target).then_some(panels),

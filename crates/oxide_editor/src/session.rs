@@ -1,10 +1,10 @@
-//! La sessione di editing: il processo di gioco, il collegamento BRP e lo
-//! stato condiviso fra i pannelli (entità, selezione, componenti della
-//! selezione, log, annulla/ripeti).
+//! The editing session: the game process, the BRP link and the
+//! state shared among the panels (entities, selection, components of the
+//! selection, log, undo/redo).
 //!
-//! È un'entità GPUI globale; i pannelli la osservano e si ridisegnano quando
-//! cambia. Ogni chiamata BRP gira sul background executor: il thread
-//! dell'interfaccia non aspetta mai la rete.
+//! It is a global GPUI entity; the panels observe it and redraw when it
+//! changes. Every BRP call runs on the background executor: the interface
+//! thread never waits for the network.
 
 use crate::i18n::{tr, trf};
 use crate::brp::{self, BrpClient, EntityComponents, EntityRow};
@@ -35,15 +35,15 @@ pub use level::Code;
 #[derive(Debug, Clone, PartialEq)]
 pub enum GameState {
     NotStarted,
-    /// Compilazione del gioco del progetto: l'ultima riga di cargo.
+    /// Compiling the project game: the last cargo line.
     Building(String),
-    /// Compilato, aspetta che finisca il primo import degli asset.
+    /// Compiled, waiting for the first asset import to finish.
     WaitingForAssets,
     Starting,
     Connected,
-    /// Il progetto usa un'altra versione dell'engine (il suo protocollo; 0 se non si sa).
+    /// The project uses another engine version (its protocol; 0 if unknown).
     Incompatible(u32),
-    /// Il processo è terminato da solo.
+    /// The process ended on its own.
     Exited(String),
     Failed(String),
 }
@@ -69,13 +69,13 @@ impl GameState {
         matches!(self, Self::Connected)
     }
 
-    /// Stato da evidenziare (gioco caduto o non raggiungibile).
+    /// State to highlight (game crashed or unreachable).
     pub fn is_problem(&self) -> bool {
         matches!(self, Self::Incompatible(_) | Self::Exited(_) | Self::Failed(_))
     }
 }
 
-/// Il colore dello stato nella barra in basso.
+/// The color of the state in the bottom bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
     Ready,
@@ -84,47 +84,47 @@ pub enum Status {
     Problem,
 }
 
-/// A che punto è il caricamento del gioco: lo mostra la splash di avvio.
-/// Ricomincia da `Game` a ogni (ri)avvio del gioco.
+/// How far the game loading has got: the startup splash shows it.
+/// It starts over from `Game` at every (re)start of the game.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Loading {
-    /// Con un progetto: cargo compila il gioco.
+    /// With a project: cargo compiles the game.
     Building,
-    /// Compilato: si aspetta la fine del primo import degli asset.
+    /// Compiled: waiting for the end of the first asset import.
     Assets,
-    /// Processo avviato, si aspetta che risponda al BRP.
+    /// Process started, waiting for it to answer BRP.
     Game,
-    /// Il gioco risponde: si legge lo schema di reflection.
+    /// The game answers: the reflection schema is read.
     Reflection,
-    /// Collegato: si leggono le entità della scena.
+    /// Connected: the scene entities are read.
     Scene,
-    /// La scena è nell'editor.
+    /// The scene is in the editor.
     Done,
 }
 
-/// I componenti dell'entità selezionata, come li ha letti l'ultima richiesta.
+/// The components of the selected entity, as read by the last request.
 pub struct Details {
     pub entity: u64,
     pub components: EntityComponents,
 }
 
-/// Un messaggio dal thread che compila il gioco.
+/// A message from the thread that compiles the game.
 enum BuildMessage {
     Progress(String),
     Percent(u8),
     Diagnostic(Level, String),
-    /// La configurazione usata davvero (Debug se il progetto non ha il
-    /// profilo `development`).
+    /// The configuration actually used (Debug if the project does not have the
+    /// `development` profile).
     Config(oxide_project::BuildConfiguration),
-    /// `None`: non è cambiato niente rispetto a ciò che gira.
+    /// `None`: nothing changed with respect to what is running.
     Done(Result<Option<Built>, BuildError>),
 }
 
-/// Un eseguibile appena compilato.
+/// A freshly compiled executable.
 struct Built {
-    /// La copia da lanciare: quello di cargo resta libero per la prossima build.
+    /// The copy to launch: cargo's one stays free for the next build.
     executable: PathBuf,
-    /// Quando cargo lo ha scritto.
+    /// When cargo wrote it.
     time: std::time::SystemTime,
 }
 
@@ -134,12 +134,12 @@ struct BuildError {
 }
 
 pub struct Session {
-    /// Eseguibile indicato a mano (`--game`): niente build.
+    /// Executable indicated by hand (`--game`): no build.
     pub game_override: Option<PathBuf>,
-    /// La compilazione in corso.
+    /// The compilation in progress.
     build: Option<Receiver<BuildMessage>>,
     level: level::Level,
-    /// Compilato, da lanciare appena finisce il primo import.
+    /// Compiled, to launch as soon as the first import finishes.
     pending_launch: Option<PathBuf>,
     /// A new build is replacing the running game: the scene is being copied
     /// and the old process still answers. Cleared when the process goes.
@@ -149,7 +149,7 @@ pub struct Session {
     pub loading: Loading,
     game: Option<GameProcess>,
     client: Option<Arc<BrpClient>>,
-    /// Cresce a ogni avvio: i task di un processo precedente si fermano da soli.
+    /// Grows with every start: the tasks of a previous process stop on their own.
     generation: u64,
     output: Option<Receiver<OutputLine>>,
     pub log: LogBuffer,
@@ -158,12 +158,12 @@ pub struct Session {
     compile_toast: Option<crate::toasts::ToastId>,
     /// The progress the compile toast shows now.
     compile_toast_percent: Option<Option<u8>>,
-    /// Le cartelle dell'Outliner create o lasciate vuote in questa sessione
-    /// (quelle con entità vengono dal gioco): vedi `crate::folders`.
+    /// The Outliner folders created or left empty in this session
+    /// (those with entities come from the game): see `crate::folders`.
     pub empty_folders: std::collections::BTreeSet<String>,
-    /// L'entità principale della selezione (gizmo, Details).
+    /// The main entity of the selection (gizmo, Details).
     pub selected: Option<u64>,
-    /// Tutta la selezione, principale compresa (ultima).
+    /// The whole selection, main one included (last).
     pub selection: Vec<u64>,
     /// Play-In-Editor in corso.
     pub playing: bool,
@@ -173,22 +173,22 @@ pub struct Session {
     show_on: bool,
     /// The show started with "Launch Show Without Editor".
     launched_show: Option<show::LaunchedShow>,
-    /// L'ultimo stato annunciato con la scritta nel viewport.
+    /// The last state announced with the text in the viewport.
     hinted: (bool, bool, bool),
-    /// In Play, staccati dalla camera del gioco.
+    /// In Play, detached from the game camera.
     pub ejected: bool,
-    /// In Play, con il mouse liberato.
+    /// In Play, with the mouse released.
     pub mouse_released: bool,
     pub snap: Snap,
     pub view_mode: ViewMode,
-    /// Velocità della camera del viewport, in metri al secondo.
+    /// Speed of the viewport camera, in meters per second.
     pub camera_speed: f32,
-    /// Il salvataggio della velocità, quando smette di cambiare.
+    /// Saving the speed, when it stops changing.
     camera_speed_save: Option<gpui::Task<()>>,
-    /// I visualizer che il gioco collegato sa disegnare (menu "Visualize").
+    /// The visualizers the connected game knows how to draw ("Visualize" menu).
     pub view_modes: Vec<oxide_protocol::visualization::VisualizationInfo>,
     pub stats: Option<Stats>,
-    /// Entità copiate con Ctrl+C.
+    /// Entities copied with Ctrl+C.
     pub clipboard: Option<SerializedEntities>,
     pub details: Option<Details>,
     pub schema: Arc<Schema>,
@@ -197,21 +197,21 @@ pub struct Session {
     pub gizmo_mode: GizmoMode,
     pub viewport: ViewportSync,
     pub scene_path: Option<PathBuf>,
-    /// La configurazione con cui è stato compilato il gioco che gira.
+    /// The configuration the running game was compiled with.
     pub build_config: Option<oxide_project::BuildConfiguration>,
-    /// Il gioco che gira è compilato con Tracy.
+    /// The running game is compiled with Tracy.
     pub build_tracy: bool,
-    /// L'overlay delle statistiche nel viewport (`stat unit` / `stat gpu`).
+    /// The statistics overlay in the viewport (`stat unit` / `stat gpu`).
     pub stats_overlay: oxide_protocol::profiler::OverlayMode,
-    /// Gli elementi del menu Show accesi: restano tali quando il gioco riparte.
+    /// The Show menu items turned on: they stay so when the game restarts.
     show: Vec<ShowItem>,
-    /// Console variables da passare al gioco a ogni avvio (`--set`): quelle
-    /// della riga di comando dell'editor più quelle impostate dalla control
-    /// API senza salvarle. Così restano dopo `game.restart`.
+    /// Console variables to pass to the game at every start (`--set`): those
+    /// of the editor command line plus those set from the control
+    /// API without saving them. So they stay after `game.restart`.
     pub cvar_overrides: std::collections::BTreeMap<String, String>,
-    /// `undo.changes()` all'ultimo salvataggio o caricamento della scena.
+    /// `undo.changes()` at the last save or load of the scene.
     saved_changes: u64,
-    /// Revisioni lette dall'ultimo poll del runtime.
+    /// Revisions read since the last runtime poll.
     runtime_selection_revision: u64,
     play_revision: Option<u64>,
     last_stats: Instant,
@@ -219,11 +219,11 @@ pub struct Session {
     poll_in_flight: bool,
     details_in_flight: bool,
     last_details: Instant,
-    /// Errori BRP consecutivi: oltre una soglia si ritenta il collegamento.
+    /// Consecutive BRP errors: beyond a threshold the link is retried.
     failures: u32,
 }
 
-/// Una voce del menu Show del viewport.
+/// An entry of the viewport Show menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShowItem {
     Grid,
@@ -265,16 +265,16 @@ const TICK: Duration = Duration::from_millis(100);
 const DETAILS_REFRESH: Duration = Duration::from_millis(400);
 const STATS_REFRESH: Duration = Duration::from_millis(1000);
 
-/// Il protocollo dell'engine usato dal gioco, se non è quello di questo editor.
+/// The engine protocol used by the game, if it is not that of this editor.
 fn other_engine(game_dir: &std::path::Path) -> Option<u32> {
     let engine = oxide_devloop::engine::engine_of(game_dir)?;
-    // Una copia che non c'è più vale come un'altra versione.
+    // A copy that no longer exists counts as another version.
     let version = oxide_devloop::engine::protocol_of(&engine).unwrap_or(0);
     (version != PROTOCOL_VERSION).then_some(version)
 }
 
-/// Un livello pesante che si sta caricando può rispondere tardi: si riprova,
-/// finché il gioco c'è.
+/// A heavy level being loaded can answer late: it is retried,
+/// as long as the game is there.
 fn patiently<T>(request: impl Fn() -> anyhow::Result<T>) -> anyhow::Result<T> {
     let mut result = request();
     for _ in 0..8 {
@@ -369,13 +369,13 @@ impl Session {
         .detach();
     }
 
-    /// Avvia il gioco agganciandolo alla finestra principale dell'editor.
+    /// Starts the game attaching it to the main editor window.
     pub fn start(&mut self, main_hwnd: isize, cx: &mut Context<Self>) {
         self.main_hwnd = main_hwnd;
         self.open_level(cx);
     }
 
-    /// Il livello di un progetto appena aperto: niente di prima vale più.
+    /// The level of a freshly opened project: nothing from before is valid any more.
     pub fn open_level(&mut self, cx: &mut Context<Self>) {
         self.drop_process();
         self.entities.clear();
@@ -390,7 +390,7 @@ impl Session {
         self.compile(cx);
     }
 
-    /// "Update Project": il progetto passa all'engine di questo editor.
+    /// "Update Project": the project moves to the engine of this editor.
     pub fn update_project(&mut self, cx: &mut Context<Self>) -> Result<()> {
         anyhow::ensure!(matches!(self.state, GameState::Incompatible(_)), "the project already uses this version of OxideEngine");
         let engine = oxide_devloop::template::engine_root().context("the OxideEngine folder is unknown")?;
@@ -400,11 +400,11 @@ impl Session {
         Ok(())
     }
 
-    /// Compila il progetto. Il livello aperto resta com'è e passa al codice
-    /// nuovo solo se la compilazione riesce. Con `--game` rilancia l'eseguibile.
+    /// Compiles the project. The open level stays as it is and moves to the new
+    /// code only if the compilation succeeds. With `--game` it relaunches the executable.
     pub fn compile(&mut self, cx: &mut Context<Self>) {
         if let Some(executable) = self.game_override.clone() {
-            // Un eseguibile dato da fuori (--game): la configurazione non si sa.
+            // An executable given from outside (--game): the configuration is not known.
             self.build_config = None;
             self.build_tracy = false;
             if self.game.is_some() {
@@ -435,15 +435,15 @@ impl Session {
         cx.notify();
     }
 
-    /// Chiude il processo del livello. Ciò che si vedeva (entità, selezione,
-    /// annulla) resta: chi lo rilancia lo rimette.
+    /// Closes the level process. What was visible (entities, selection,
+    /// undo) stays: whoever relaunches it puts it back.
     fn drop_process(&mut self) {
         if self.playing {
             self.undo.unpark(&HashMap::new());
             self.selection = std::mem::take(&mut self.level.selection);
             self.selected = None;
         }
-        // Il vecchio processo (se c'è) muore qui: `Drop` lo termina.
+        // The old process (if any) dies here: `Drop` terminates it.
         self.game = None;
         self.switching = false;
         self.client = None;
@@ -465,10 +465,10 @@ impl Session {
         self.stats_overlay = Default::default();
     }
 
-    /// Compila il crate del gioco in un thread di lavoro; le righe di cargo e
-    /// la diagnostica arrivano all'Output Log.
-    /// La configurazione da usare e da dove viene: `[game] profile` del
-    /// progetto, altrimenti la preferenza dell'editor.
+    /// Compiles the game crate in a worker thread; the cargo lines and
+    /// the diagnostics arrive in the Output Log.
+    /// The configuration to use and where it comes from: `[game] profile` of the
+    /// project, otherwise the editor preference.
     pub fn wanted_build_config(cx: &App) -> (oxide_project::BuildConfiguration, &'static str) {
         let project = ProjectState::global(cx).read(cx).current.as_ref().and_then(|open| open.project.config.game.profile);
         match project {
@@ -519,8 +519,8 @@ impl Session {
             Ok(game) => {
                 self.log.editor(Level::Info, trf("Starting {path} (BRP port {port})", &[("path", &executable.display()), ("port", &game.brp_port)]));
                 let client = Arc::new(BrpClient::new(game.brp_port));
-                // Il viewport può già dire al gioco dove mettersi: il thread
-                // ritenta finché il gioco non risponde.
+                // The viewport can already tell the game where to go: the thread
+                // retries until the game answers.
                 self.viewport.set_client(Some(client.clone()));
                 self.client = Some(client);
                 self.output = Some(receiver);
@@ -536,8 +536,8 @@ impl Session {
         cx.notify();
     }
 
-    /// Aspetta che il gioco risponda, controlla la versione del protocollo,
-    /// poi legge schema ed entità.
+    /// Waits for the game to answer, checks the protocol version,
+    /// then reads schema and entities.
     fn connect(&mut self, cx: &mut Context<Self>) {
         let Some(client) = self.client.clone() else { return };
         let generation = self.generation;
@@ -586,7 +586,7 @@ impl Session {
                     return;
                 }
                 if !compatible && this.build.is_some() {
-                    // Un eseguibile di una versione precedente: si aspetta quello nuovo.
+                    // An executable of a previous version: the new one is awaited.
                     this.drop_process();
                     this.state = GameState::Building(String::new());
                     this.loading = Loading::Building;
@@ -605,7 +605,7 @@ impl Session {
                     None => {}
                 }
                 this.view_modes = view_modes;
-                // Il gioco riparte in Lit: rimettiamo il modo scelto, se c'è ancora.
+                // The game restarts in Lit: we put back the chosen mode, if it is still there.
                 let mode = match this.view_mode {
                     ViewMode::Visualize(id) if !this.view_modes.iter().any(|info| info.id == id) => ViewMode::Lit,
                     mode => mode,
@@ -619,7 +619,7 @@ impl Session {
                 this.send_view_quality(cx);
                 this.state = GameState::Connected;
                 for item in [ShowItem::Grid, ShowItem::Colliders, ShowItem::Navmesh] {
-                    // Griglia, gizmo e scheletri viaggiano insieme; gli altri partono spenti.
+                    // Grid, gizmo and skeletons travel together; the others start off.
                     let changed = match item {
                         ShowItem::Grid => !this.shows(item) || !this.shows(ShowItem::Gizmos) || this.shows(ShowItem::Skeletons),
                         _ => this.shows(item),
@@ -631,7 +631,7 @@ impl Session {
                 this.loading = Loading::Scene;
                 this.failures = 0;
                 this.log.editor(Level::Info, tr("Connected to the game").to_string());
-                // Il runtime parte con la simulazione in pausa.
+                // The runtime starts with the simulation paused.
                 this.paused = true;
                 this.restore_level(cx);
                 this.refresh_entities(cx);
@@ -683,7 +683,7 @@ impl Session {
         }
     }
 
-    /// Chiede al runtime cosa è successo nel viewport (selezione, gizmo).
+    /// Asks the runtime what happened in the viewport (selection, gizmo).
     fn poll(&mut self, cx: &mut Context<Self>) {
         if self.poll_in_flight {
             return;
@@ -713,8 +713,8 @@ impl Session {
 
     fn note_failure(&mut self, err: anyhow::Error, cx: &mut Context<Self>) {
         self.failures += 1;
-        // Qualche errore isolato è normale (il gioco è occupato); tanti di
-        // fila vogliono dire che il collegamento è perso: si ritenta.
+        // A few isolated errors are normal (the game is busy); many in a
+        // row mean the link is lost: it is retried.
         if self.failures == 10 && self.game.is_some() {
             self.log.editor(Level::Warn, trf("Connection lost ({error}), reconnecting…", &[("error", &format!("{err:#}"))]));
             self.connect(cx);
@@ -730,12 +730,12 @@ impl Session {
         }
         let keystrokes = poll.keystrokes.clone();
         self.run_viewport_keystrokes(keystrokes, poll.playing && !poll.ejected, cx);
-        // Play o Stop: le entità di prima non esistono più.
+        // Play or Stop: the entities from before no longer exist.
         if self.play_revision != Some(poll.play_revision) {
             let first = self.play_revision.is_none();
             self.play_revision = Some(poll.play_revision);
             if !first {
-                // Allo Stop ci pensa `stop`, che sa gli id ricreati.
+                // On Stop `stop` takes care of it, which knows the recreated ids.
                 if poll.playing {
                     self.level_parked();
                     self.forget_world(cx);
@@ -771,7 +771,7 @@ impl Session {
                 })
             })
             .collect();
-        // Un trascinamento su più entità si annulla in un passo solo.
+        // A drag over several entities is undone in a single step.
         match edits.len() {
             0 => {}
             1 => self.undo.record(edits.into_iter().next().expect("one")),
@@ -822,7 +822,7 @@ impl Session {
                 if this.generation != generation {
                     return;
                 }
-                // La prima lettura, riuscita o no, chiude il caricamento.
+                // The first read, successful or not, ends the loading.
                 if this.loading == Loading::Scene {
                     this.loading = Loading::Done;
                     cx.notify();
@@ -866,7 +866,7 @@ impl Session {
                     return;
                 }
                 this.details_in_flight = false;
-                // La selezione può essere cambiata mentre la richiesta era in volo.
+                // The selection may have changed while the request was in flight.
                 if this.selected != Some(entity) {
                     this.refresh_details(cx);
                     return;
@@ -885,7 +885,7 @@ impl Session {
     }
 
 
-    /// Esegue una chiamata BRP in background e, se riesce, `then` sul thread UI.
+    /// Runs a BRP call in the background and, if it succeeds, `then` on the UI thread.
     pub(crate) fn run_brp<R: Send + 'static>(
         &mut self,
         what: &'static str,
@@ -909,7 +909,7 @@ impl Session {
                     Ok(value) => then(this, value, cx),
                     Err(err) => {
                         this.log.editor(Level::Error, format!("{}: {err:#}", tr(what)));
-                        // Gli altri si vedono da sé: il comando non ha avuto effetto.
+                        // The others are visible by themselves: the command had no effect.
                         if matches!(what, "Saving the scene" | "Loading the scene" | "New Scene" | "New scene" | "Save Effect" | "Place Asset" | "Assign Material" | "Play" | "Add Terrain" | "Import Heightmap") {
                             Toast::error(trf("{what} failed", &[("what", &tr(what))])).text(format!("{err:#}")).show_log().show(cx);
                         }
@@ -922,11 +922,11 @@ impl Session {
         .detach();
     }
 
-    /// Modifica di un campo dall'inspector: la scrive nel gioco e, se riesce,
-    /// la registra per l'annulla.
+    /// Edit of a field from the inspector: writes it to the game and, if it succeeds,
+    /// records it for undo.
     pub fn edit_field(&mut self, edit: Edit, cx: &mut Context<Self>) {
         let (entity, component, path, value) = (edit.entity, edit.component.clone(), edit.path.clone(), edit.after.clone());
-        // L'Outliner mostra lo script Tarsia accanto al nome: si rilegge.
+        // The Outliner shows the Tarsia script next to the name: it is reread.
         let script = component.ends_with("::TarsiaScript");
         self.run_brp(
             "Edit",
@@ -943,9 +943,9 @@ impl Session {
         );
     }
 
-    /// Scrive un valore senza registrarlo per l'annulla: serve mentre si
-    /// trascina un campo numerico (al rilascio [`Self::edit_field`] registra
-    /// una sola modifica).
+    /// Writes a value without recording it for undo: used while
+    /// dragging a numeric field (on release [`Self::edit_field`] records
+    /// a single change).
     pub fn preview_field(&mut self, entity: u64, component: String, path: String, value: serde_json::Value, cx: &mut Context<Self>) {
         self.run_brp("Edit", cx, move |client| client.write_field(entity, &component, &path, value), |_, (), _| {});
     }
@@ -962,7 +962,7 @@ impl Session {
         cx.notify();
     }
 
-    /// Salva la scena; `then` solo se è riuscito.
+    /// Saves the scene; `then` only if it succeeded.
     pub fn save_scene_then(&mut self, path: PathBuf, then: impl FnOnce(&mut App) + 'static, cx: &mut Context<Self>) {
         let text = path.to_string_lossy().into_owned();
         self.run_brp(
@@ -987,8 +987,8 @@ impl Session {
         );
     }
 
-    /// Il primo livello salvato nel Content diventa quello con cui parte il
-    /// gioco fuori dall'editor: senza, il gioco distribuito non ne apre nessuno.
+    /// The first level saved in the Content becomes the one the
+    /// game starts with outside the editor: without it, the distributed game opens none.
     pub(crate) fn first_level_starts_the_game(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
         let project = ProjectState::global(cx);
         let state = project.read(cx);
@@ -1005,13 +1005,13 @@ impl Session {
         }
     }
 
-    /// La scena corrente è quella su disco (dopo un salvataggio o un caricamento).
+    /// The current scene is the one on disk (after a save or a load).
     pub fn mark_saved(&mut self) {
         self.saved_changes = self.undo.changes();
     }
 
-    /// Il file del livello aperto è stato cancellato: la scena resta aperta,
-    /// senza file e da salvare (titolo e barra di stato non lo nominano più).
+    /// The open level file was deleted: the scene stays open,
+    /// without a file and to be saved (title and status bar no longer name it).
     pub fn scene_file_deleted(&mut self, cx: &mut Context<Self>) {
         self.scene_is_new();
         self.saved_changes = self.undo.changes().wrapping_add(1);
@@ -1019,7 +1019,7 @@ impl Session {
         cx.notify();
     }
 
-    /// Ci sono modifiche alla scena non ancora salvate.
+    /// There are scene changes not yet saved.
     pub fn has_unsaved_changes(&self) -> bool {
         self.undo.changes() != self.saved_changes
     }
@@ -1036,14 +1036,14 @@ impl Session {
                 this.empty_folders.clear();
                 this.saved_changes = this.undo.changes();
                 this.scene_touched();
-                // Le entità di prima non esistono più.
+                // The entities from before no longer exist.
                 this.forget_world(cx);
                 cx.notify();
             },
         );
     }
 
-    /// Una scena vuota, con una luce e una camera.
+    /// An empty scene, with a light and a camera.
     pub fn new_scene(&mut self, cx: &mut Context<Self>) {
         self.run_brp("New Scene", cx, |client| client.new_scene(), |this, _, cx| {
             this.log.editor(Level::Info, tr("New scene").to_string());
@@ -1057,7 +1057,7 @@ impl Session {
         });
     }
 
-    /// La camera dell'editor inquadra la selezione. Giocando la vista è del gioco.
+    /// The editor camera frames the selection. While playing the view belongs to the game.
     pub fn frame_selection(&mut self, cx: &mut Context<Self>) {
         if !self.playing && !self.selection.is_empty() {
             self.run_brp("Frame Selected", cx, |client| client.frame_selection(), |_, _, _| {});
@@ -1069,13 +1069,13 @@ impl Session {
         cx.notify();
     }
 
-    /// Il client BRP del gioco attuale, se il processo è partito.
-    /// Cresce a ogni riavvio del gioco: chi tiene dati del gioco li scarta.
+    /// The BRP client of the current game, if the process has started.
+    /// Grows with every game restart: whoever keeps game data discards it.
     pub fn generation(&self) -> u64 {
         self.generation
     }
 
-    /// Una riga dell'editor nell'Output Log.
+    /// An editor line in the Output Log.
     pub fn log_editor(&mut self, level: Level, message: impl Into<String>) {
         self.log.editor(level, message.into());
     }
@@ -1097,7 +1097,7 @@ impl Session {
     }
 }
 
-/// Nel thread di build: `cargo build` del crate in `dir`.
+/// In the build thread: `cargo build` of the crate in `dir`.
 fn build_game(
     dir: &std::path::Path,
     config: oxide_project::BuildConfiguration,
@@ -1118,8 +1118,8 @@ fn run_build(
     use oxide_devloop::cargo::{self, BuildEvent};
     use oxide_project::BuildConfiguration;
     let project = cargo::Project::open(dir, None)?;
-    // Un progetto creato prima del profilo `development` non lo ha nel suo
-    // Cargo.toml: si compila in Debug e lo si dice.
+    // A project created before the `development` profile does not have it in its
+    // Cargo.toml: it is compiled in Debug and that is said.
     let mut config = config;
     if config == BuildConfiguration::Development {
         let manifest = std::fs::read_to_string(project.workspace_root.join("Cargo.toml")).unwrap_or_default();
@@ -1137,7 +1137,7 @@ fn run_build(
         BuildConfiguration::Development => cargo::BuildOptions { profile: Some("development".to_owned()), ..Default::default() },
         BuildConfiguration::Release => cargo::BuildOptions { release: true, ..Default::default() },
     };
-    // Tracy: la feature del runtime, che il gioco ha fra le dipendenze dirette.
+    // Tracy: the runtime feature, which the game has among its direct dependencies.
     if tracy {
         options.features.push("oxide_runtime/tracy".to_owned());
     }
@@ -1175,9 +1175,9 @@ fn run_build(
     Ok(Ok(Some(Built { executable: staged, time })))
 }
 
-/// Build del gioco, hot reload e asset del progetto.
+/// Game build, hot reload and project assets.
 impl Session {
-    /// Righe della build in corso; a build finita lancia il gioco (o aspetta l'import).
+    /// Lines of the build in progress; when the build ends it launches the game (or waits for the import).
     fn drain_build(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(receiver) = &self.build else { return false };
         let mut changed = false;
@@ -1241,7 +1241,7 @@ impl Session {
         }
     }
 
-    /// Che cosa succede, detto a chi usa l'editor.
+    /// What is happening, told to whoever uses the editor.
     pub fn status(&self) -> (SharedString, Status) {
         match self.level.code {
             Code::Compiling(None) => return (tr("Compiling…"), Status::Busy),
@@ -1267,7 +1267,7 @@ impl Session {
         self.build.is_some() || self.pending_launch.is_some() || self.switching
     }
 
-    /// Hot reload: il gioco rilegge il manifest e ricarica gli asset cambiati.
+    /// Hot reload: the game rereads the manifest and reloads the changed assets.
     pub fn reload_assets(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
         if !self.state.is_connected() {
             return;
@@ -1300,8 +1300,8 @@ impl Session {
         );
     }
 
-    /// Mette nella scena un asset del progetto (trascinato dal Content
-    /// Browser), con annulla. `viewport` è il punto di rilascio da 0 a 1.
+    /// Puts a project asset in the scene (dragged from the Content
+    /// Browser), with undo. `viewport` is the drop point from 0 to 1.
     pub fn spawn_asset(&mut self, path: String, viewport: Option<[f32; 2]>, position: Option<[f32; 3]>, cx: &mut Context<Self>) {
         if self.playing {
             self.log.editor(Level::Warn, tr("Stop Play In Editor before placing assets").to_string());
@@ -1340,16 +1340,16 @@ fn transform_json(transform: &TransformData) -> Value {
     })
 }
 
-/// Operazioni di editing: selezione multipla, Play-In-Editor, entità e
-/// componenti, con il loro annulla.
+/// Editing operations: multiple selection, Play-In-Editor, entities and
+/// components, with their undo.
 impl Session {
-    /// Seleziona una sola entità (o nessuna).
+    /// Selects a single entity (or none).
     pub fn select(&mut self, entity: Option<u64>, cx: &mut Context<Self>) {
         self.set_selection(entity.into_iter().collect(), cx);
     }
 
-    /// La selezione decisa nell'editor; l'ultima è la principale. Il runtime
-    /// la riceve per disegnare il gizmo.
+    /// The selection decided in the editor; the last is the main one. The runtime
+    /// receives it to draw the gizmo.
     pub fn set_selection(&mut self, selection: Vec<u64>, cx: &mut Context<Self>) {
         let mut unique: Vec<u64> = Vec::with_capacity(selection.len());
         for entity in selection {
@@ -1377,7 +1377,7 @@ impl Session {
         if self.playing {
             return;
         }
-        // Se il livello si chiude mentre si gioca, torna com'era adesso.
+        // If the level closes while playing, it returns as it is now.
         self.copy_scene(cx, Self::start_play);
     }
 
@@ -1390,7 +1390,7 @@ impl Session {
                 this.send_show_mode(true, cx);
             }
             this.play_hint(cx);
-            // Si gioca nel viewport: se davanti c'è un altro documento, si passa al livello.
+            // Playing in the viewport: if another document is in front, it switches to the level.
             cx.defer(|cx| {
                 if let Some(workspace) = crate::workspace::Workspace::try_global(cx) {
                     workspace.update(cx, |workspace, cx| workspace.focus_document(None, cx));
@@ -1418,13 +1418,13 @@ impl Session {
         });
     }
 
-    /// F8: si stacca dalla camera del gioco, o ci torna. Solo in Play.
+    /// F8: detaches from the game camera, or returns to it. Only in Play.
     pub fn toggle_eject(&mut self, cx: &mut Context<Self>) {
         let view = oxide_protocol::editing::PlayView { ejected: Some(!self.ejected), mouse_released: None };
         self.set_play_view(view, cx);
     }
 
-    /// Shift+F1: il mouse torna all'editor, il gioco continua a girare.
+    /// Shift+F1: the mouse returns to the editor, the game keeps running.
     pub fn release_mouse(&mut self, cx: &mut Context<Self>) {
         self.set_play_view(oxide_protocol::editing::PlayView { ejected: None, mouse_released: Some(true) }, cx);
     }
@@ -1433,7 +1433,7 @@ impl Session {
         if !self.playing {
             return;
         }
-        // Lo stato nuovo arriva con il poll successivo.
+        // The new state arrives with the next poll.
         let wants_back = view.ejected == Some(false);
         self.run_brp("Play", cx, move |client| client.play_view(view), move |this, view, cx| {
             if wants_back && view.ejected == Some(true) {
@@ -1442,7 +1442,7 @@ impl Session {
         });
     }
 
-    /// Dice nel viewport che cosa si controlla e come tornare indietro.
+    /// Says in the viewport what is controlled and how to go back.
     fn play_hint(&mut self, cx: &mut Context<Self>) {
         let now = (self.playing, self.ejected, self.mouse_released);
         if now == std::mem::replace(&mut self.hinted, now) {
@@ -1467,7 +1467,7 @@ impl Session {
         self.run_brp("Play", cx, move |client| client.call(oxide_protocol::editing::methods::VIEW_HINT, Some(serde_json::json!({ "text": text }))).map(|_| ()), |_, _, _| {});
     }
 
-    /// Le entità di prima non esistono più (Play, Stop, scena caricata).
+    /// The entities from before no longer exist (Play, Stop, scene loaded).
     fn forget_world(&mut self, cx: &mut Context<Self>) {
         self.undo.clear();
         self.selection.clear();
@@ -1476,7 +1476,7 @@ impl Session {
         self.refresh_entities(cx);
     }
 
-    // ---- Entità -------------------------------------------------------------
+    // ---- Entities -----------------------------------------------------------
 
     pub fn create_entity(&mut self, kind: EntityKind, parent: Option<u64>, cx: &mut Context<Self>) {
         let label = trf("Add {kind}", &[("kind", &tr(kind.label()))]);
@@ -1496,7 +1496,7 @@ impl Session {
                 });
                 this.refresh_entities(cx);
                 this.set_selection(vec![id], cx);
-                // Un terreno si crea per modellarlo.
+                // A terrain is created to be sculpted.
                 if kind == EntityKind::Terrain {
                     crate::workspace::Workspace::global(cx).update(cx, |workspace, cx| workspace.show_panel(crate::panels::PanelKind::Landscape, cx));
                 }
@@ -1564,8 +1564,8 @@ impl Session {
         });
     }
 
-    /// Incolla le entità copiate sotto lo stesso genitore degli originali
-    /// (se esiste ancora), nella stessa posizione, come Unreal.
+    /// Pastes the copied entities under the same parent as the originals
+    /// (if it still exists), at the same position, like Unreal.
     pub fn paste(&mut self, cx: &mut Context<Self>) {
         let Some(group) = self.clipboard.clone() else {
             return;
@@ -1612,7 +1612,7 @@ impl Session {
         );
     }
 
-    /// Cambia genitore (o rende radici con `None`) mantenendo la posizione nel mondo.
+    /// Changes parent (or makes roots with `None`) keeping the world position.
     pub fn reparent(&mut self, entities: Vec<u64>, parent: Option<u64>, cx: &mut Context<Self>) {
         let before: std::collections::HashMap<u64, Option<u64>> = self
             .entities
@@ -1686,8 +1686,8 @@ impl Session {
     }
 
     pub fn remove_component(&mut self, entity: u64, component: String, cx: &mut Context<Self>) {
-        // Il valore per l'annulla si legge dal gioco, subito prima di toglierlo:
-        // non dipende da che cosa mostra il pannello Details.
+        // The value for undo is read from the game, right before removing it:
+        // it does not depend on what the Details panel shows.
         let type_path = component.clone();
         self.run_brp(
             "Remove Component",
@@ -1727,7 +1727,7 @@ impl Session {
         cx.notify();
     }
 
-    /// Come si disegna il viewport. È una preferenza: la scena non cambia.
+    /// How the viewport is drawn. It is a preference: the scene does not change.
     pub fn set_view_quality(&mut self, quality: ViewQuality, cx: &mut Context<Self>) {
         crate::settings::update(cx, |settings| settings.view_quality = quality);
         self.send_view_quality(cx);
@@ -1739,7 +1739,7 @@ impl Session {
         self.run_brp("Viewport Quality", cx, move |client| client.set_view_quality(quality), |_, _, _| {});
     }
 
-    /// La velocità scelta nella barra del viewport o via controllo remoto.
+    /// The speed chosen in the viewport bar or via remote control.
     pub fn set_camera_speed(&mut self, speed: f32, cx: &mut Context<Self>) {
         self.remember_camera_speed(speed, cx);
         self.send_camera_speed(cx);
@@ -1750,8 +1750,8 @@ impl Session {
         self.run_brp("Camera Speed", cx, move |client| client.set_camera_speed(speed), |_, _, _| {});
     }
 
-    /// Resta per la prossima sessione. Con la rotellina e lo slider cambia di
-    /// continuo: si scrive nelle preferenze quando si ferma.
+    /// It stays for the next session. With the wheel and the slider it changes
+    /// continuously: it is written to the preferences when it stops.
     fn remember_camera_speed(&mut self, speed: f32, cx: &mut Context<Self>) {
         self.camera_speed = oxide_protocol::editing::CameraSpeed::clamp(speed);
         let speed = self.camera_speed;
@@ -1766,7 +1766,7 @@ impl Session {
         self.show.contains(&item)
     }
 
-    /// Mostra o nasconde un aiuto visivo del viewport (menu Show).
+    /// Shows or hides a visual aid of the viewport (Show menu).
     pub fn set_show(&mut self, item: ShowItem, visible: bool, cx: &mut Context<Self>) {
         self.show.retain(|shown| *shown != item);
         if visible {
@@ -1789,8 +1789,8 @@ impl Session {
         self.run_brp("Show", cx, move |client| client.call(method, Some(params)).map(|_| ()), |_, _, _| {});
     }
 
-    /// Le scorciatoie premute con il viewport a fuoco. La finestra perde il
-    /// fuoco interno (un campo di testo, un grafo): il comando è per la scena.
+    /// The shortcuts pressed with the viewport in focus. The window loses the
+    /// internal focus (a text field, a graph): the command is for the scene.
     fn run_viewport_keystrokes(&self, keystrokes: Vec<String>, playing: bool, cx: &mut Context<Self>) {
         for text in keystrokes {
             let Some(command) = crate::actions::for_viewport_keystroke(&text, playing, cx) else { continue };
@@ -1803,7 +1803,7 @@ impl Session {
         }
     }
 
-    /// Mostra o nasconde l'overlay delle statistiche nel viewport.
+    /// Shows or hides the statistics overlay in the viewport.
     pub fn set_stats_overlay(&mut self, mode: oxide_protocol::profiler::OverlayMode, cx: &mut Context<Self>) {
         self.stats_overlay = mode;
         self.run_brp(
@@ -1825,7 +1825,7 @@ impl Session {
                 if this.generation == generation
                     && let Ok(stats) = result
                 {
-                    // Il timeout delle chiamate segue la velocità del gioco.
+                    // The timeout of the calls follows the game speed.
                     if let (Some(client), Some(ms)) = (this.client.as_ref(), stats.frame_time) {
                         client.set_frame_time(ms);
                     }
@@ -1838,7 +1838,7 @@ impl Session {
         .detach();
     }
 
-    /// Un terreno nuovo nel livello.
+    /// A new terrain in the level.
     pub fn create_terrain(&mut self, request: terrain::CreateTerrain, cx: &mut Context<Self>) {
         self.run_brp(
             "Add Terrain",
@@ -1865,7 +1865,7 @@ impl Session {
         );
     }
 
-    /// Una modifica del terreno già fatta dal gioco entra nella storia.
+    /// A terrain change already made by the game enters the history.
     pub fn record_terrain(&mut self, edit: terrain::TerrainEdit, cx: &mut Context<Self>) {
         self.undo.record(Command::Terrain(edit));
         cx.notify();
@@ -1927,8 +1927,8 @@ impl Session {
                     }
                     Err(err) => {
                         this.log.editor(Level::Error, trf("Undo/Redo failed: {error}", &[("error", &format!("{err:#}"))]));
-                        // Il terreno è stato ricaricato: la sua storia di prima non c'è
-                        // più, e tenerla fermerebbe quella di tutto il resto.
+                        // The terrain was reloaded: its previous history is no longer
+                        // there, and keeping it would stall that of everything else.
                         match command {
                             Command::Terrain(_) => this.undo.unlock(),
                             command => this.undo.abort(command, undo),
@@ -1945,9 +1945,9 @@ impl Session {
     }
 }
 
-/// Esegue (in background) l'annulla o il ripeti di un comando, aggiornandolo
-/// con gli id nuovi delle entità ricreate e raccogliendo la corrispondenza
-/// vecchio → nuovo in `remap`.
+/// Runs (in the background) the undo or redo of a command, updating it
+/// with the new ids of the recreated entities and collecting the
+/// old → new mapping in `remap`.
 fn execute(client: &BrpClient, command: &mut Command, undo: bool, remap: &mut HashMap<u64, u64>) -> Result<()> {
     match command {
         Command::Write(edit) => {
@@ -2031,10 +2031,10 @@ fn execute(client: &BrpClient, command: &mut Command, undo: bool, remap: &mut Ha
     }
 }
 
-/// Materiali a grafo: assegnazione a una mesh, con annulla.
+/// Graph materials: assignment to a mesh, with undo.
 impl Session {
-    /// Mette il materiale (`.oxmat` o `.oxmatinst`) sull'entità. Se ha già un
-    /// `GraphMaterial` cambia solo il percorso (i parametri per entità restano).
+    /// Puts the material (`.oxmat` or `.oxmatinst`) on the entity. If it already has a
+    /// `GraphMaterial` only the path changes (the per-entity parameters stay).
     pub fn assign_material(&mut self, entity: u64, material: String, cx: &mut Context<Self>) {
         let component = oxide_protocol::material::GRAPH_MATERIAL;
         let name = crate::project::file_name(&material).to_owned();
@@ -2071,8 +2071,8 @@ impl Session {
         );
     }
 
-    /// Mette il materiale sull'entità sotto il punto del viewport (da 0 a 1):
-    /// un asset trascinato dal Content Browser.
+    /// Puts the material on the entity under the viewport point (from 0 to 1):
+    /// an asset dragged from the Content Browser.
     pub fn assign_material_at(&mut self, material: String, viewport: [f32; 2], cx: &mut Context<Self>) {
         self.run_brp(
             "Assign Material",

@@ -1,38 +1,37 @@
-//! Profiler: tempi di CPU e GPU, memoria e conteggi del gioco, letti dal
-//! pannello Profiler dell'editor, dalla CLI e dall'overlay delle statistiche
-//! nel viewport. Vedi `docs/profiler.md`.
+//! Profiler: CPU and GPU times, memory and counts of the game, read by the
+//! editor's Profiler panel, by the CLI and by the statistics overlay
+//! in the viewport. See `docs/profiler.md`.
 
 use serde::{Deserialize, Serialize};
 
 pub mod methods {
-    /// Nessun parametro. Risponde con [`super::ProfilerSnapshot`]: l'ultimo
-    /// stato (medie su mezzo secondo e massimi).
+    /// No parameters. Replies with [`super::ProfilerSnapshot`]: the latest
+    /// state (averages over half a second and maxima).
     pub const SNAPSHOT: &str = "oxide.profiler.snapshot";
-    /// Parametri: [`super::HistoryRequest`]. Risponde con
-    /// [`super::FrameHistory`]: i frame registrati dopo `since`.
+    /// Parameters: [`super::HistoryRequest`]. Replies with
+    /// [`super::FrameHistory`]: the frames recorded after `since`.
     pub const HISTORY: &str = "oxide.profiler.history";
-    /// Parametri: [`super::CaptureRequest`]. Avvia la cattura dei prossimi N
-    /// frame, completi di tempi per gruppo e per passata.
+    /// Parameters: [`super::CaptureRequest`]. Starts capturing the next N
+    /// frames, with times per group and per pass.
     pub const CAPTURE: &str = "oxide.profiler.capture";
-    /// Nessun parametro. Risponde con [`super::CaptureState`].
+    /// No parameters. Replies with [`super::CaptureState`].
     pub const CAPTURE_RESULT: &str = "oxide.profiler.capture_result";
-    /// Parametri: [`super::SetOverlay`]. Mostra o nasconde l'overlay delle
-    /// statistiche nel viewport.
+    /// Parameters: [`super::SetOverlay`]. Shows or hides the statistics
+    /// overlay in the viewport.
     pub const OVERLAY: &str = "oxide.profiler.overlay";
 }
 
-/// L'overlay delle statistiche nel viewport, come `stat unit` / `stat gpu`
-/// di Unreal.
+/// The statistics overlay in the viewport, like Unreal's `stat unit` / `stat gpu`.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum OverlayMode {
     #[default]
     Off,
-    /// Solo FPS e tempo del frame: come `stat fps`. Non serve il profiler.
+    /// FPS and frame time only: like `stat fps`. The profiler is not needed.
     Fps,
-    /// Frame, CPU del gioco, CPU del render, GPU: come `stat unit`.
+    /// Frame, game CPU, render CPU, GPU: like `stat unit`.
     Unit,
-    /// Le passate GPU più costose: come `stat gpu`.
+    /// The most expensive GPU passes: like `stat gpu`.
     Gpu,
 }
 
@@ -53,43 +52,43 @@ impl OverlayMode {
     }
 }
 
-/// Un tempo misurato: media sull'ultimo mezzo secondo e massimo.
+/// A measured time: average over the last half second and maximum.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct Timing {
     pub name: String,
-    /// Millisecondi, media.
+    /// Milliseconds, average.
     pub ms: f64,
-    /// Millisecondi, il frame peggiore della finestra.
+    /// Milliseconds, the worst frame of the window.
     pub max_ms: f64,
 }
 
-/// Una passata GPU (span dei diagnostici di render di Bevy).
+/// A GPU pass (span of Bevy's render diagnostics).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct PassTiming {
-    /// Il percorso dello span (`facet`, `patina_final_gather`,
-    /// `main_opaque_pass_3d`…); gli span annidati hanno `/`.
+    /// The path of the span (`facet`, `patina_final_gather`,
+    /// `main_opaque_pass_3d`…); nested spans have `/`.
     pub name: String,
-    /// Tempo sulla GPU, se la GPU ha le timestamp query.
+    /// Time on the GPU, if the GPU has timestamp queries.
     pub gpu_ms: Option<f64>,
-    /// Tempo per registrare i comandi sulla CPU.
+    /// Time to record the commands on the CPU.
     pub cpu_ms: Option<f64>,
 }
 
-/// Memoria del processo e della GPU.
+/// Memory of the process and of the GPU.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct MemoryStats {
-    /// Memoria del processo (working set), byte.
+    /// Memory of the process (working set), bytes.
     pub process_bytes: Option<u64>,
-    /// Memoria privata del processo (commit), byte.
+    /// Private memory of the process (commit), bytes.
     pub process_private_bytes: Option<u64>,
-    /// VRAM allocata da wgpu (somma delle allocazioni), se il backend la riporta.
+    /// VRAM allocated by wgpu (sum of the allocations), if the backend reports it.
     pub vram_allocated: Option<u64>,
-    /// VRAM riservata (blocchi interi, anche la parte libera).
+    /// VRAM reserved (whole blocks, also the free part).
     pub vram_reserved: Option<u64>,
-    /// VRAM per gruppo (Facet, Patina, VFX, texture, mesh, altro), dalle
-    /// etichette delle allocazioni; vuoto se il backend non le riporta.
+    /// VRAM per group (Facet, Patina, VFX, textures, meshes, other), from the
+    /// labels of the allocations; empty if the backend does not report them.
     pub vram_groups: Vec<MemoryGroup>,
-    /// Texture caricate (immagini degli asset) e la loro stima in byte.
+    /// Textures loaded (asset images) and their estimate in bytes.
     pub textures: u32,
     pub texture_bytes: u64,
 }
@@ -101,68 +100,68 @@ pub struct MemoryGroup {
     pub allocations: u32,
 }
 
-/// Conteggi della scena e del renderer.
+/// Counts of the scene and of the renderer.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct Counts {
-    /// Entità del mondo (comprese quelle interne).
+    /// Entities of the world (internal ones included).
     pub entities: u64,
-    /// Mesh disegnate da Bevy (entità con `Mesh3d`).
+    /// Meshes drawn by Bevy (entities with `Mesh3d`).
     pub meshes: u64,
-    /// Mesh di Facet (virtual geometry).
+    /// Meshes of Facet (virtual geometry).
     pub facet_meshes: u64,
-    /// Cluster che Facet ha rasterizzato nell'ultimo frame letto (software +
-    /// hardware, le due passate).
+    /// Clusters that Facet rasterized in the last frame read (software +
+    /// hardware, the two passes).
     pub facet_clusters: Option<u64>,
     pub lights: u64,
     pub shadow_casting_lights: u64,
-    /// Emitter di particelle.
+    /// Particle emitters.
     pub particle_effects: u64,
     pub cameras: u64,
 }
 
-/// I tempi dei gruppi di sistemi e delle passate, con memoria e conteggi.
+/// The times of the system groups and of the passes, with memory and counts.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct ProfilerSnapshot {
-    /// Numero dell'ultimo frame registrato.
+    /// Number of the last frame recorded.
     pub frame: u64,
     pub fps: Option<f64>,
-    /// Millisecondi, media.
+    /// Milliseconds, average.
     pub frame_ms: Option<f64>,
-    /// Tempo di CPU del gioco per schedule (First, PreUpdate, Update,
-    /// PostUpdate…), nell'ordine in cui girano.
+    /// CPU time of the game per schedule (First, PreUpdate, Update,
+    /// PostUpdate…), in the order they run.
     pub cpu_main: Vec<Timing>,
-    /// Tempo di CPU del mondo di render per fase (prepare, queue, render…).
+    /// CPU time of the render world per phase (prepare, queue, render…).
     pub cpu_render: Vec<Timing>,
-    /// Passate GPU, dalla più costosa.
+    /// GPU passes, the most expensive first.
     pub gpu: Vec<PassTiming>,
-    /// Somma delle passate GPU di primo livello, ms.
+    /// Sum of the top-level GPU passes, ms.
     pub gpu_total_ms: Option<f64>,
-    /// La GPU supporta le timestamp query: senza, `gpu_ms` resta vuoto.
+    /// The GPU supports timestamp queries: without them, `gpu_ms` stays empty.
     pub gpu_timestamps: bool,
     pub memory: MemoryStats,
     pub counts: Counts,
     pub overlay: OverlayMode,
-    /// Il gioco è compilato con Tracy (feature `oxide_runtime/tracy`).
+    /// The game is built with Tracy (feature `oxide_runtime/tracy`).
     pub tracy: bool,
 }
 
-/// Un frame della storia: abbastanza per il grafico del pannello.
+/// A frame of the history: enough for the panel's chart.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
 pub struct FrameSample {
     pub frame: u64,
-    /// Durata del frame, ms.
+    /// Duration of the frame, ms.
     pub frame_ms: f32,
-    /// CPU del gioco (le schedule del mondo principale), ms.
+    /// Game CPU (the schedules of the main world), ms.
     pub game_ms: f32,
-    /// CPU del mondo di render, ms.
+    /// CPU of the render world, ms.
     pub render_ms: f32,
-    /// GPU (somma delle passate), ms; 0 se non misurata.
+    /// GPU (sum of the passes), ms; 0 if not measured.
     pub gpu_ms: f32,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
 pub struct HistoryRequest {
-    /// Solo i frame con numero maggiore di questo (0 = tutta la storia).
+    /// Only the frames with a number greater than this (0 = the whole history).
     #[serde(default)]
     pub since: u64,
 }
@@ -177,20 +176,20 @@ pub struct CaptureRequest {
     pub frames: u32,
 }
 
-/// Un frame catturato: la storia più i tempi per gruppo e per passata.
+/// A captured frame: the history plus the times per group and per pass.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct CapturedFrame {
     pub sample: FrameSample,
-    /// Nomi in [`CaptureState::cpu_columns`], stesso ordine.
+    /// Names in [`CaptureState::cpu_columns`], same order.
     pub cpu: Vec<f32>,
-    /// Nomi in [`CaptureState::gpu_columns`], stesso ordine; NaN se la
-    /// passata non c'era in quel frame.
+    /// Names in [`CaptureState::gpu_columns`], same order; NaN if the
+    /// pass was not there in that frame.
     pub gpu: Vec<f32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct CaptureState {
-    /// Frame chiesti (0 = nessuna cattura).
+    /// Frames requested (0 = no capture).
     pub requested: u32,
     pub frames: Vec<CapturedFrame>,
     pub cpu_columns: Vec<String>,
@@ -202,7 +201,7 @@ impl CaptureState {
         self.requested > 0 && self.frames.len() >= self.requested as usize
     }
 
-    /// La cattura in CSV: una riga per frame, una colonna per tempo (ms).
+    /// The capture as CSV: one row per frame, one column per time (ms).
     pub fn to_csv(&self) -> String {
         let mut out = String::from("frame,frame_ms,game_cpu_ms,render_cpu_ms,gpu_ms");
         for name in &self.cpu_columns {

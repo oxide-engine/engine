@@ -1,35 +1,35 @@
-//! Annulla/ripeti come log di comandi.
+//! Undo/redo as a command log.
 //!
-//! Ogni modifica al mondo fatta dall'editor (inspector, gizmo, menu Add,
-//! duplica, elimina, incolla, cambio di genitore, componenti) diventa un
-//! [`Command`]. Il log non parla con il gioco: restituisce il comando da
-//! annullare o ripetere, la sessione lo esegue via BRP e poi glielo
-//! riconsegna (con gli id aggiornati) con [`UndoLog::finish_undo`] o
+//! Every change to the world made by the editor (inspector, gizmo, Add menu,
+//! duplicate, delete, paste, parent change, components) becomes a
+//! [`Command`]. The log does not talk to the game: it returns the command to
+//! undo or redo, the session runs it via BRP and then hands it back
+//! (with the updated ids) with [`UndoLog::finish_undo`] or
 //! [`UndoLog::finish_redo`].
 //!
-//! Rigenerare entità eliminate dà loro id nuovi. Per questo ogni volta che il
-//! gioco ricrea entità la sessione passa la corrispondenza vecchio → nuovo a
-//! [`UndoLog::remap`], che aggiorna tutti i comandi in memoria.
+//! Regenerating deleted entities gives them new ids. For this reason every time the
+//! game recreates entities the session passes the old → new mapping to
+//! [`UndoLog::remap`], which updates all the commands in memory.
 
 use oxide_protocol::editing::RootInfo;
 use oxide_protocol::terrain::TerrainEdit;
 use serde_json::Value;
 use std::collections::HashMap;
 
-/// Una scrittura su un campo di un componente.
+/// A write to a field of a component.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Edit {
     pub label: String,
     pub entity: u64,
-    /// Nome completo del tipo del componente.
+    /// Full name of the component type.
     pub component: String,
-    /// Percorso di reflection dentro il componente; vuoto per l'intero componente.
+    /// Reflection path inside the component; empty for the whole component.
     pub path: String,
     pub before: Value,
     pub after: Value,
 }
 
-/// Un gruppo di entità come lo serializza il gioco, con le sue radici.
+/// A group of entities as the game serializes it, with its roots.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Group {
     pub data: String,
@@ -39,13 +39,13 @@ pub struct Group {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     Write(Edit),
-    /// Più comandi che si annullano insieme (il gizmo su più entità).
+    /// Several commands undone together (the gizmo on several entities).
     Batch { label: String, commands: Vec<Command> },
-    /// Entità create (Add, duplica, incolla): `group` le descrive, `created`
-    /// sono le radici che esistono ora.
+    /// Entities created (Add, duplicate, paste): `group` describes them, `created`
+    /// are the roots that exist now.
     Spawned { label: String, group: Group, created: Vec<u64> },
-    /// Entità eliminate: `group` serve a rigenerarle; `alive` sono le radici
-    /// rigenerate dopo un annulla (vuoto mentre sono eliminate).
+    /// Entities deleted: `group` is used to regenerate them; `alive` are the roots
+    /// regenerated after an undo (empty while they are deleted).
     Despawned { label: String, group: Group, alive: Vec<u64> },
     Reparent {
         label: String,
@@ -53,13 +53,13 @@ pub enum Command {
         before: Vec<Option<u64>>,
         after: Option<u64>,
     },
-    /// Entità spostate fra le cartelle dell'Outliner, con le cartelle vuote
-    /// della sessione prima e dopo (vivono solo nell'editor).
+    /// Entities moved between Outliner folders, with the session's empty folders
+    /// before and after (they only live in the editor).
     Folder { label: String, moves: Vec<FolderMove>, empty: Box<[std::collections::BTreeSet<String>; 2]> },
     AddComponent { entity: u64, component: String, value: Value },
     RemoveComponent { entity: u64, component: String, value: Value },
-    /// Una pennellata o un'impostazione del terreno: la storia la tiene il
-    /// gioco, qui c'è solo dove andare.
+    /// A brush stroke or a terrain setting: the history is kept by the
+    /// game, here there is only where to go.
     Terrain(TerrainEdit),
 }
 
@@ -78,7 +78,7 @@ impl Command {
         }
     }
 
-    /// Le cartelle vuote da rimettere dopo un annulla (o un ripeti).
+    /// The empty folders to put back after an undo (or a redo).
     pub fn empty_folders(&self, undo: bool) -> Option<&std::collections::BTreeSet<String>> {
         match self {
             Self::Folder { empty, .. } => Some(&empty[usize::from(!undo)]),
@@ -87,7 +87,7 @@ impl Command {
         }
     }
 
-    /// Una scrittura che non cambia niente non va nel log.
+    /// A write that changes nothing does not go in the log.
     fn is_noop(&self) -> bool {
         match self {
             Self::Write(edit) => edit.before == edit.after,
@@ -104,8 +104,8 @@ impl Command {
                 *value = *new;
             }
         };
-        // L'id di una radice è quello dentro i dati del gruppo e non cambia;
-        // il suo genitore invece è un'entità viva.
+        // The id of a root is the one inside the group data and does not change;
+        // its parent instead is a live entity.
         let root = |info: &mut RootInfo| {
             if let Some(parent) = &mut info.parent
                 && let Some(new) = map.get(parent)
@@ -138,7 +138,7 @@ impl Command {
     }
 }
 
-/// Un'entità che cambia cartella (`None` = fuori dalle cartelle).
+/// An entity that changes folder (`None` = outside the folders).
 #[derive(Clone, Debug, PartialEq)]
 pub struct FolderMove {
     pub entity: u64,
@@ -156,32 +156,32 @@ fn short(type_path: &str) -> &str {
 pub struct UndoLog {
     done: Vec<Command>,
     undone: Vec<Command>,
-    /// Un annulla o ripeti è in corso: il prossimo aspetta.
+    /// An undo or redo is in progress: the next one waits.
     busy: bool,
-    /// Cresce a ogni modifica, annulla o ripeti (anche dopo `clear`): la
-    /// sessione lo confronta con il valore al salvataggio per sapere se ci
-    /// sono modifiche non salvate.
+    /// Grows with every change, undo or redo (even after `clear`): the
+    /// session compares it with the value at save time to know whether there
+    /// are unsaved changes.
     changes: u64,
-    /// La storia del livello, messa da parte mentre si gioca: le modifiche
-    /// fatte giocando spariscono con lo Stop.
+    /// The level history, set aside while playing: the changes
+    /// made while playing vanish with Stop.
     parked: Option<(Vec<Command>, Vec<Command>, u64)>,
 }
 
-/// Oltre questo numero di passi i più vecchi si dimenticano.
+/// Beyond this number of steps the oldest are forgotten.
 const LIMIT: usize = 500;
 
 impl UndoLog {
-    /// Il gioco a cui si era chiesto un annulla non c'è più.
+    /// The game an undo was asked of is gone.
     pub fn unlock(&mut self) {
         self.busy = false;
     }
 
-    /// La scena è cambiata senza un comando da annullare (recupero).
+    /// The scene changed without a command to undo (recovery).
     pub fn touch(&mut self) {
         self.changes += 1;
     }
 
-    /// Registra un comando già eseguito. Cancella la storia da ripetere.
+    /// Records a command already executed. Erases the history to redo.
     pub fn record(&mut self, command: Command) {
         if command.is_noop() {
             return;
@@ -194,7 +194,7 @@ impl UndoLog {
         self.done.push(command);
     }
 
-    /// Il comando da annullare. Al termine va riconsegnato con [`Self::finish_undo`].
+    /// The command to undo. When done it must be handed back with [`Self::finish_undo`].
     pub fn begin_undo(&mut self) -> Option<Command> {
         if self.busy {
             return None;
@@ -225,7 +225,7 @@ impl UndoLog {
         self.done.push(command);
     }
 
-    /// Un annulla o ripeti fallito: il comando torna dov'era.
+    /// A failed undo or redo: the command goes back where it was.
     pub fn abort(&mut self, command: Command, was_undo: bool) {
         self.busy = false;
         if was_undo {
@@ -235,7 +235,7 @@ impl UndoLog {
         }
     }
 
-    /// Entità ricreate con id nuovi: si aggiornano tutti i comandi.
+    /// Entities recreated with new ids: all the commands are updated.
     pub fn remap(&mut self, map: &HashMap<u64, u64>) {
         if map.is_empty() {
             return;
@@ -257,7 +257,7 @@ impl UndoLog {
         !self.undone.is_empty() && !self.busy
     }
 
-    /// Comincia il Play (senza effetto se è già cominciato).
+    /// Starts Play (no effect if it has already started).
     pub fn park(&mut self) {
         if self.parked.is_none() {
             self.parked = Some((std::mem::take(&mut self.done), std::mem::take(&mut self.undone), self.changes));
@@ -265,7 +265,7 @@ impl UndoLog {
         }
     }
 
-    /// Finito il Play, la scena è com'era: anche la storia.
+    /// After Play ends, the scene is as it was: and so is the history.
     pub fn unpark(&mut self, map: &HashMap<u64, u64>) {
         if let Some((done, undone, changes)) = self.parked.take() {
             *self = Self { done, undone, changes, ..Self::default() };
@@ -273,7 +273,7 @@ impl UndoLog {
         }
     }
 
-    /// Dopo il caricamento di una scena le entità registrate non esistono più.
+    /// After a scene is loaded the registered entities no longer exist.
     pub fn clear(&mut self) {
         self.done.clear();
         self.undone.clear();

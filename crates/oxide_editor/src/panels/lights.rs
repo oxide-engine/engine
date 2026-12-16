@@ -1,8 +1,8 @@
-//! Lights: tutte le luci della scena in un elenco (tipo, intensità, colore,
-//! ombre, quale fa da sole del cielo), come l'Environment Light Mixer di
-//! Unreal. Cliccando una luce la si seleziona e se ne modificano i valori qui
-//! sotto (inspector fissato sui componenti della luce); i valori si salvano
-//! con la scena.
+//! Lights: all the lights of the scene in a list (type, intensity, color,
+//! shadows, which one is the sun of the sky), like Unreal's Environment Light
+//! Mixer. Clicking a light selects it and its values are edited below
+//! (inspector pinned to the light's components); the values are saved
+//! with the scene.
 
 use gpui_component::scroll::ScrollableElement as _;
 use super::{DetailsPanel, PanelKind, bounds_tracker, panel_presentation};
@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 const STATE_REFRESH: Duration = Duration::from_millis(800);
 
-/// I componenti di una luce che si modificano qui.
+/// The components of a light that are edited here.
 const LIGHT_COMPONENTS: &[&str] = &[
     render_protocol::DIRECTIONAL_LIGHT,
     render_protocol::POINT_LIGHT,
@@ -29,7 +29,7 @@ pub struct LightsPanel {
     focus: FocusHandle,
     state: Option<RenderState>,
     in_flight: bool,
-    /// L'ultima lettura non è arrivata: si mostra l'ultimo stato valido.
+    /// The last read did not arrive: the last valid state is shown.
     stale: bool,
     last: Option<Instant>,
     selected: Option<u64>,
@@ -64,7 +64,7 @@ impl LightsPanel {
                 .await;
             this.update(cx, |this, cx| {
                 this.in_flight = false;
-                // Una lettura fallita (gioco lento) non cancella quello che si vede.
+                // A failed read (slow game) does not erase what is on screen.
                 match result {
                     Ok(value) => {
                         this.state = Some(value);
@@ -112,7 +112,7 @@ impl Render for LightsPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh(cx);
         let connected = Session::global(cx).read(cx).client().is_some();
-        // La luce scelta resta finché esiste; senza scelta si segue la selezione.
+        // The chosen light stays as long as it exists; with no choice the selection is followed.
         let selected_entity = Session::global(cx).read(cx).selected;
         let lights = self.state.as_ref().map(|s| s.lights.clone()).unwrap_or_default();
         if let Some(entity) = selected_entity

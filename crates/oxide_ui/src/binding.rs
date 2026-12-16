@@ -1,10 +1,10 @@
-//! Data binding: valori del gioco letti e scritti con la reflection.
+//! Data binding: game values read and written with reflection.
 //!
-//! Un percorso (`MatchState.score`, `self:Health.current`, `#Player:Health.max`)
-//! indica un componente su un'entità (le risorse, in Bevy 0.20, sono
-//! componenti di entità dedicate) e un percorso di reflection dentro di lui.
-//! La lettura salta il lavoro se il componente non è cambiato dall'ultima
-//! volta (tick di modifica), quindi un HUD con molti binding costa poco.
+//! A path (`MatchState.score`, `self:Health.current`, `#Player:Health.max`)
+//! points to a component on an entity (resources, in Bevy 0.20, are
+//! components of dedicated entities) and a reflection path inside it.
+//! Reading skips the work if the component has not changed since the last
+//! time (change tick), so a HUD with many bindings costs little.
 
 use std::any::TypeId;
 use std::collections::HashMap;
@@ -15,7 +15,7 @@ use bevy::prelude::*;
 use bevy::reflect::enums::{DynamicEnum, DynamicVariant};
 use bevy::reflect::{GetPath, PartialReflect, ReflectMut, ReflectRef, TypeRegistry};
 
-/// Un valore visto dalla UI.
+/// A value as seen by the UI.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum UiValue {
     #[default]
@@ -23,12 +23,12 @@ pub enum UiValue {
     Bool(bool),
     Number(f64),
     Text(String),
-    /// Una lista (o un array): la sua lunghezza.
+    /// A list (or an array): its length.
     List(usize),
 }
 
 impl UiValue {
-    /// Vero se non è zero, vuoto, `false` o `None`.
+    /// True if it is not zero, empty, `false` or `None`.
     pub fn truthy(&self) -> bool {
         match self {
             Self::None => false,
@@ -49,7 +49,7 @@ impl UiValue {
         }
     }
 
-    /// Come testo; i numeri interi senza decimali.
+    /// As text; integers without decimals.
     pub fn to_text(&self) -> String {
         self.format(None)
     }
@@ -68,7 +68,7 @@ impl UiValue {
         }
     }
 
-    /// Un valore scritto in un documento (`Set { value }`): booleano, numero o testo.
+    /// A value written in a document (`Set { value }`): boolean, number or text.
     pub fn parse(text: &str) -> Self {
         match text.trim() {
             "true" => Self::Bool(true),
@@ -78,23 +78,23 @@ impl UiValue {
     }
 }
 
-/// Dove sta il dato.
+/// Where the data is.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Owner {
-    /// Una risorsa.
+    /// A resource.
     Resource,
-    /// Il componente sull'entità della radice UI o sul primo antenato che ce l'ha.
+    /// The component on the UI root's entity or on the first ancestor that has it.
     SelfEntity,
-    /// L'entità con questo `Name`.
+    /// The entity with this `Name`.
     Named(String),
 }
 
-/// Un percorso letto: tipo, proprietario e campo (sintassi di reflection).
+/// A path that has been read: type, owner and field (reflection syntax).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Source {
     pub owner: Owner,
     pub type_name: String,
-    /// `.campo.sotto` o `[2].x`; vuoto: il valore intero.
+    /// `.field.sub` or `[2].x`; empty: the whole value.
     pub field: String,
 }
 
@@ -109,8 +109,8 @@ impl Source {
         } else {
             (Owner::Resource, path)
         };
-        // Il nome del tipo può avere `::`: il campo comincia al primo `.` o
-        // `[` dopo l'ultimo `::`.
+        // The type name can have `::`: the field starts at the first `.` or
+        // `[` after the last `::`.
         let after = rest.rfind("::").map_or(0, |i| i + 2);
         let split = rest[after..].find(['.', '[']).map_or(rest.len(), |i| i + after);
         let (type_name, field) = rest.split_at(split);
@@ -121,14 +121,14 @@ impl Source {
     }
 }
 
-/// Tipi già cercati nel registro (per nome breve o completo).
+/// Types already looked up in the registry (by short or full name).
 #[derive(Resource, Default)]
 pub struct TypeLookup {
     found: HashMap<String, (TypeId, ComponentId)>,
 }
 
-/// Il tipo di un nome: registrazione con `ReflectComponent` (anche le risorse
-/// ce l'hanno) e id del componente nel mondo.
+/// The type of a name: registration with `ReflectComponent` (resources too
+/// have it) and the component's id in the world.
 fn find_type(world: &World, registry: &TypeRegistry, name: &str) -> Option<(TypeId, ComponentId)> {
     let registration = registry.get_with_type_path(name).or_else(|| registry.get_with_short_type_path(name))?;
     registration.data::<ReflectComponent>()?;
@@ -146,7 +146,7 @@ fn lookup(world: &mut World, name: &str) -> Option<(TypeId, ComponentId)> {
     Some(found)
 }
 
-/// L'entità che contiene il dato.
+/// The entity that holds the data.
 fn owner_entity(world: &mut World, source: &Source, component: ComponentId, root: Entity) -> Option<Entity> {
     match &source.owner {
         Owner::Resource => world.resource_entities().get(component),
@@ -168,7 +168,7 @@ fn owner_entity(world: &mut World, source: &Source, component: ComponentId, root
     }
 }
 
-/// Un dato risolto: entità, componente e tick dell'ultima modifica.
+/// A resolved datum: entity, component and tick of the last change.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Resolved {
     pub entity: Entity,
@@ -184,7 +184,7 @@ pub fn resolve(world: &mut World, source: &Source, root: Entity) -> Option<Resol
     Some(Resolved { entity, component, type_id, changed })
 }
 
-/// Legge il valore (già risolto).
+/// Reads the value (already resolved).
 pub fn read_resolved(world: &World, source: &Source, resolved: &Resolved) -> Option<UiValue> {
     let registry = world.resource::<AppTypeRegistry>().read();
     let reflect = registry.get_type_data::<ReflectComponent>(resolved.type_id)?;
@@ -201,13 +201,13 @@ pub fn read(world: &mut World, source: &Source, root: Entity) -> Option<UiValue>
     read_resolved(world, source, &resolved)
 }
 
-/// Legge un percorso testuale (`"MatchState.score"`).
+/// Reads a textual path (`"MatchState.score"`).
 pub fn read_path(world: &mut World, path: &str, root: Entity) -> Option<UiValue> {
     read(world, &Source::parse(path).ok()?, root)
 }
 
-/// Scrive un valore. Converte nel tipo del campo: numeri, `bool`, testo,
-/// enum senza dati (per nome della variante), `Option` di questi.
+/// Writes a value. Converts to the field's type: numbers, `bool`, text,
+/// enums without data (by variant name), `Option` of these.
 pub fn write(world: &mut World, source: &Source, root: Entity, value: &UiValue) -> Result<(), String> {
     let resolved = resolve(world, source, root).ok_or_else(|| format!("{}: not found", source.type_name))?;
     let registry = world.resource::<AppTypeRegistry>().clone();
@@ -217,7 +217,7 @@ pub fn write(world: &mut World, source: &Source, root: Entity, value: &UiValue) 
         .ok_or_else(|| format!("{}: not reflectable", source.type_name))?;
     let mut entity = world.get_entity_mut(resolved.entity).map_err(|err| err.to_string())?;
     let mut target = reflect.reflect_mut(&mut entity).ok_or_else(|| format!("{}: missing", source.type_name))?;
-    // Niente modifica (e niente tick) se il valore è già quello.
+    // No change (and no tick) if the value is already that one.
     {
         let current = if source.field.is_empty() {
             Some(to_value(target.as_partial_reflect()))
@@ -248,7 +248,7 @@ macro_rules! write_numbers {
     };
 }
 
-/// Un valore riflesso in [`UiValue`].
+/// A reflected value as [`UiValue`].
 pub fn to_value(value: &dyn PartialReflect) -> UiValue {
     read_numbers!(value; f32, f64, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize);
     if let Some(b) = value.try_downcast_ref::<bool>() {
@@ -281,7 +281,7 @@ pub fn to_value(value: &dyn PartialReflect) -> UiValue {
     }
 }
 
-/// Scrive `value` nel campo, convertendo nel suo tipo.
+/// Writes `value` into the field, converting to its type.
 pub fn assign(target: &mut dyn PartialReflect, value: &UiValue) -> Result<(), String> {
     if let Some(n) = value.as_f64() {
         write_numbers!(target, n; f32, f64, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize);
@@ -300,7 +300,7 @@ pub fn assign(target: &mut dyn PartialReflect, value: &UiValue) -> Result<(), St
             if matches!(value, UiValue::None) {
                 return target.try_apply(&DynamicEnum::new("None", DynamicVariant::Unit)).map_err(|err| err.to_string());
             }
-            // `Some(x)`: si scrive dentro il valore attuale, se c'è.
+            // `Some(x)`: written inside the current value, if there is one.
             if e.variant_name() == "Some"
                 && let Some(inner) = e.field_at_mut(0)
             {
@@ -320,8 +320,8 @@ pub fn assign(target: &mut dyn PartialReflect, value: &UiValue) -> Result<(), St
     Err(format!("{type_path}: unsupported type for UI values"))
 }
 
-/// Testo con segnaposto: `{}` (il valore), `{:.1}` (con decimali),
-/// `{Tipo.campo}` e `{Tipo.campo:.1}` (altri percorsi), `{{`/`}}` letterali.
+/// Text with placeholders: `{}` (the value), `{:.1}` (with decimals),
+/// `{Type.field}` and `{Type.field:.1}` (other paths), literal `{{`/`}}`.
 pub fn format_text(template: &str, value: &UiValue, mut other: impl FnMut(&str) -> Option<UiValue>) -> String {
     let mut out = String::with_capacity(template.len() + 8);
     let mut chars = template.char_indices().peekable();
@@ -360,11 +360,11 @@ pub fn format_text(template: &str, value: &UiValue, mut other: impl FnMut(&str) 
     out
 }
 
-/// Secondi da Unix in `"AAAA-MM-GG hh:mm"` (UTC).
+/// Seconds from Unix to `"YYYY-MM-DD hh:mm"` (UTC).
 pub fn format_date(unix_secs: u64) -> String {
     let days = (unix_secs / 86_400) as i64;
     let secs = unix_secs % 86_400;
-    // Da giorni a data civile (algoritmo di Howard Hinnant).
+    // From days to civil date (Howard Hinnant's algorithm).
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
@@ -377,13 +377,13 @@ pub fn format_date(unix_secs: u64) -> String {
     format!("{year:04}-{month:02}-{day:02} {:02}:{:02}", secs / 3600, (secs % 3600) / 60)
 }
 
-/// Secondi in `"m:ss"`.
+/// Seconds as `"m:ss"`.
 pub fn format_clock(secs: f64) -> String {
     let total = secs.max(0.0).round() as u64;
     format!("{}:{:02}", total / 60, total % 60)
 }
 
-/// I percorsi usati nei segnaposto di un testo (`{Tipo.campo}`).
+/// The paths used in the placeholders of a text (`{Type.field}`).
 pub fn format_paths(template: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut rest = template;

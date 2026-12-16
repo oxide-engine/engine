@@ -1,28 +1,28 @@
-//! Materiali custom: uno shader WESL/WGSL del Content che estende
-//! `StandardMaterial`, con hot reload.
+//! Custom materials: a WESL/WGSL shader from the Content that extends
+//! `StandardMaterial`, with hot reload.
 //!
-//! [`ShaderMaterial`] è un componente di dati (salvato nella scena) su
-//! un'entità con `Mesh3d`: indica lo shader (`shaders/onda.wesl`), i parametri
-//! del materiale di base e quattro `Vec4` liberi più una texture per lo
-//! shader. Il componente diventa un `ExtendedMaterial<StandardMaterial,
-//! OxideShader>` al posto del `MeshMaterial3d<StandardMaterial>`.
+//! [`ShaderMaterial`] is a data component (saved in the scene) on
+//! an entity with `Mesh3d`: it indicates the shader (`shaders/wave.wesl`), the
+//! parameters of the base material and four free `Vec4` plus one texture for the
+//! shader. The component becomes an `ExtendedMaterial<StandardMaterial,
+//! OxideShader>` in place of the `MeshMaterial3d<StandardMaterial>`.
 //!
-//! Lo shader sostituisce il fragment shader di `StandardMaterial` nella passata
-//! principale e nel prepass deferred (non nei prepass di sola profondità o
-//! normali): va scritto come il `pbr.wesl` di Bevy, con il ramo
-//! `@if(PREPASS_PIPELINE)` per il G-buffer. I suoi dati arrivano da
-//! `oxide_render::shaders::material` (binding 100–102). Finché lo shader non è
-//! caricato si vede il materiale di base. Se non si carica, non compila o
-//! importa un modulo che non esiste, la mesh prende il materiale d'errore
-//! (magenta) e l'errore va nel log: senza questo controllo Bevy non disegna la
-//! mesh e, per gli import mancanti, ritenta per sempre senza dire nulla.
+//! The shader replaces the fragment shader of `StandardMaterial` in the main
+//! pass and in the deferred prepass (not in the depth-only or normal
+//! prepasses): it is written like Bevy's `pbr.wesl`, with the branch
+//! `@if(PREPASS_PIPELINE)` for the G-buffer. Its data arrives from
+//! `oxide_render::shaders::material` (bindings 100–102). Until the shader is
+//! loaded the base material is seen. If it does not load, does not compile or
+//! imports a module that does not exist, the mesh takes the error material
+//! (magenta) and the error goes to the log: without this check Bevy does not draw the
+//! mesh and, for missing imports, retries forever without saying anything.
 //!
-//! **Hot reload**: i `.wesl`/`.wgsl` del Content si copiano all'import; quando
-//! il file cambia l'editor reimporta e il gioco ricarica l'asset, e Bevy
-//! ricompila le pipeline che lo usano.
+//! **Hot reload**: the Content's `.wesl`/`.wgsl` files are copied at import; when
+//! the file changes the editor reimports and the game reloads the asset, and Bevy
+//! recompiles the pipelines that use it.
 //!
-//! Le mesh di Facet usano solo `StandardMaterial`: con un `ShaderMaterial`
-//! restano col materiale di base.
+//! Facet meshes use only `StandardMaterial`: with a `ShaderMaterial`
+//! they stay with the base material.
 
 use bevy::pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline, MaterialPlugin};
 use bevy::platform::collections::HashMap;
@@ -34,7 +34,7 @@ use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy::shader::{ShaderCacheError, ShaderDefVal, load_shader_library};
 use std::time::{Duration, Instant};
 
-/// Il materiale completo: `StandardMaterial` più i dati dello shader.
+/// The complete material: `StandardMaterial` plus the shader data.
 pub type CustomMaterial = ExtendedMaterial<StandardMaterial, OxideShader>;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType, Reflect)]
@@ -45,7 +45,7 @@ pub struct OxideShaderParams {
     pub params3: Vec4,
 }
 
-/// L'estensione di `StandardMaterial` con lo shader scelto a runtime.
+/// The extension of `StandardMaterial` with the shader chosen at runtime.
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
 #[bind_group_data(OxideShaderKey)]
 pub struct OxideShader {
@@ -54,23 +54,23 @@ pub struct OxideShader {
     #[texture(101)]
     #[sampler(102)]
     pub texture: Option<Handle<Image>>,
-    /// Lo shader del Content, quando è caricato (altrimenti quello di base).
+    /// The Content shader, when it is loaded (otherwise the base one).
     #[reflect(ignore)]
     pub shader: Option<Handle<Shader>>,
 }
 
-/// La chiave della pipeline: uno shader diverso è una pipeline diversa. Bevy
-/// la vuole `Copy` (la combina in una struct `packed`): si tiene l'indice
-/// dello shader in [`SHADERS`] (0 = quello di base).
+/// The pipeline key: a different shader is a different pipeline. Bevy
+/// wants it `Copy` (it combines it in a `packed` struct): the index of the
+/// shader in [`SHADERS`] is kept (0 = the base one).
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct OxideShaderKey {
     shader: u32,
 }
 
-/// Gli shader dei materiali custom, per indice (l'indice 0 non si usa).
+/// The custom material shaders, by index (index 0 is not used).
 static SHADERS: std::sync::RwLock<Vec<Handle<Shader>>> = std::sync::RwLock::new(Vec::new());
 
-/// Il numero di uno shader per la chiave di una pipeline (0 è libero).
+/// The number of a shader for a pipeline key (0 is free).
 pub fn shader_index(shader: &Handle<Shader>) -> u32 {
     let mut shaders = SHADERS.write().unwrap_or_else(|e| e.into_inner());
     match shaders.iter().position(|s| s == shader) {
@@ -82,25 +82,25 @@ pub fn shader_index(shader: &Handle<Shader>) -> u32 {
     }
 }
 
-/// Gli shader che non compilano, per indice: il messaggio e quando il render
-/// world l'ha visto l'ultima volta (lo riscrive a ogni frame finché dura).
+/// The shaders that do not compile, by index: the message and when the render
+/// world last saw it (it rewrites it on every frame as long as it lasts).
 static FAILURES: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<u32, (String, Instant)>>> =
     std::sync::LazyLock::new(Default::default);
 
-/// L'errore di compilazione dello shader, se il render world ne ha visto uno
-/// (per i materiali a grafo, che registrano qui i loro shader generati).
+/// The compilation error of the shader, if the render world saw one
+/// (for graph materials, which register their generated shaders here).
 pub(crate) fn shader_failure(shader: &Handle<Shader>) -> Option<String> {
     let index = shader_index(shader);
     FAILURES.lock().unwrap_or_else(|e| e.into_inner()).get(&index).map(|(error, _)| error.clone())
 }
 
-/// Dopo una modifica dello shader, gli errori visti prima di questo margine
-/// sono quelli della versione vecchia (Bevy rimette in coda le pipeline al
-/// frame dopo).
+/// After a change to the shader, the errors seen before this margin
+/// are those of the old version (Bevy puts the pipelines back in the queue on the
+/// next frame).
 const RELOAD_MARGIN: Duration = Duration::from_secs(1);
 
-/// Un import che non arriva mai lascia la pipeline in coda per sempre: dopo
-/// questo tempo è un errore.
+/// An import that never arrives leaves the pipeline in the queue forever: after
+/// this time it is an error.
 const IMPORT_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub fn shader_by_index(index: u32) -> Option<Handle<Shader>> {
@@ -124,8 +124,8 @@ impl MaterialExtension for OxideShader {
         let Some(shader) = shader_by_index(key.bind_group_data.shader) else { return Ok(()) };
         let Some(fragment) = descriptor.fragment.as_mut() else { return Ok(()) };
         let has = |name: &str| fragment.shader_defs.iter().any(|d| matches!(d, ShaderDefVal::Bool(n, true) if n == name));
-        // Passata principale (forward) e G-buffer; i prepass di sola
-        // profondità, normali o ombre restano quelli di `StandardMaterial`.
+        // Main pass (forward) and G-buffer; the depth-only, normal or
+        // shadow prepasses stay those of `StandardMaterial`.
         if !has("PREPASS_PIPELINE") || has("DEFERRED_PREPASS") {
             fragment.shader = shader;
         }
@@ -133,24 +133,24 @@ impl MaterialExtension for OxideShader {
     }
 }
 
-/// Come si presenta un materiale custom nella scena e nell'editor.
+/// How a custom material appears in the scene and in the editor.
 #[derive(Component, Reflect, Clone, PartialEq, Debug)]
 #[reflect(Component, Default, Clone, PartialEq)]
 pub struct ShaderMaterial {
-    /// Shader `.wesl`/`.wgsl` del Content (es. `shaders/onda.wesl`).
+    /// Content `.wesl`/`.wgsl` shader (e.g. `shaders/wave.wesl`).
     pub shader: String,
     pub base_color: Color,
-    /// Texture di colore del materiale di base, percorso del Content.
+    /// Color texture of the base material, Content path.
     pub base_color_texture: String,
     pub metallic: f32,
     pub roughness: f32,
     pub emissive: Color,
-    /// Dati liberi per lo shader (`oxide_material.params0..3`).
+    /// Free data for the shader (`oxide_material.params0..3`).
     pub params0: Vec4,
     pub params1: Vec4,
     pub params2: Vec4,
     pub params3: Vec4,
-    /// Texture libera per lo shader (`oxide_texture`), percorso del Content.
+    /// Free texture for the shader (`oxide_texture`), Content path.
     pub texture: String,
 }
 
@@ -186,9 +186,9 @@ impl Plugin for CustomMaterialPlugin {
     }
 }
 
-/// Nel render world: le pipeline che usano uno shader del Content e non si
-/// creano. Gli errori di compilazione restano tali; gli import mancanti Bevy li
-/// ritenta a ogni frame, quindi diventano errori solo dopo [`IMPORT_TIMEOUT`].
+/// In the render world: the pipelines that use a Content shader and are not
+/// created. Compilation errors stay such; Bevy retries the missing imports on every
+/// frame, so they become errors only after [`IMPORT_TIMEOUT`].
 fn watch_pipelines(cache: Res<PipelineCache>, mut waiting: Local<HashMap<usize, Instant>>) {
     let shaders = SHADERS.read().unwrap_or_else(|e| e.into_inner()).clone();
     if shaders.is_empty() {
@@ -197,8 +197,8 @@ fn watch_pipelines(cache: Res<PipelineCache>, mut waiting: Local<HashMap<usize, 
     let mut failures = FAILURES.lock().unwrap_or_else(|e| e.into_inner());
     for (id, pipeline) in cache.pipelines().enumerate() {
         let PipelineDescriptor::RenderPipelineDescriptor(descriptor) = &pipeline.descriptor else { continue };
-        // Lo shader del Content può stare nel fragment o (materiali a grafo con
-        // World Position Offset, nei prepass senza fragment) solo nel vertex.
+        // The Content shader can be in the fragment or (graph materials with
+        // World Position Offset, in the prepasses without a fragment) only in the vertex.
         let fragment = descriptor.fragment.as_ref().and_then(|f| shaders.iter().position(|s| s.id() == f.shader.id()));
         let Some(position) = fragment.or_else(|| shaders.iter().position(|s| s.id() == descriptor.vertex.shader.id())) else { continue };
         let index = position as u32 + 1;
@@ -220,17 +220,17 @@ fn watch_pipelines(cache: Res<PipelineCache>, mut waiting: Local<HashMap<usize, 
     }
 }
 
-/// Lo stato dello shader di un materiale.
+/// The state of a material's shader.
 #[derive(Clone, PartialEq, Debug)]
 enum ShaderState {
-    /// Nessuno shader, o non ancora caricato: materiale di base.
+    /// No shader, or not loaded yet: base material.
     Pending,
     Ready,
-    /// Non si carica o non compila: materiale d'errore.
+    /// Does not load or does not compile: error material.
     Failed(String),
 }
 
-/// Stato di un materiale costruito: il componente e se lo shader era pronto.
+/// State of a built material: the component and whether the shader was ready.
 struct Built {
     source: ShaderMaterial,
     state: ShaderState,
@@ -249,7 +249,7 @@ fn build_materials(
     mut shader_events: MessageReader<AssetEvent<Shader>>,
     mut reloaded: Local<HashMap<AssetId<Shader>, Instant>>,
 ) {
-    // Uno shader modificato (hot reload) si riprova da capo.
+    // A modified shader (hot reload) is retried from scratch.
     for event in shader_events.read() {
         if let AssetEvent::Modified { id } = event {
             reloaded.insert(*id, Instant::now());
@@ -265,7 +265,7 @@ fn build_materials(
         if facet {
             warn_once!("ShaderMaterial on a Facet mesh: Facet only uses StandardMaterial, keeping the base material");
         }
-        // Lo shader si carica una volta per percorso; pronto quando l'asset c'è.
+        // The shader is loaded once per path; ready when the asset is there.
         let path = source.shader.trim();
         let previous = built.get(&entity);
         let shader = if path.is_empty() {
@@ -309,8 +309,8 @@ fn build_materials(
         commands.entity(entity).remove::<MeshMaterial3d<StandardMaterial>>().insert(MeshMaterial3d(material));
         built.insert(entity, Built { source: source.clone(), state, shader });
     }
-    // Tolto il componente, la mesh torna a uno `StandardMaterial` con gli
-    // stessi parametri di base.
+    // With the component removed, the mesh goes back to a `StandardMaterial` with the
+    // same base parameters.
     let gone: Vec<Entity> = built.keys().copied().filter(|e| !seen.contains(e)).collect();
     for entity in gone {
         let Some(old) = built.remove(&entity) else { continue };
@@ -339,14 +339,14 @@ fn shader_state(
     let index = shader_index(shader);
     let failure = FAILURES.lock().unwrap_or_else(|e| e.into_inner()).get(&index).cloned();
     match failure {
-        // Un errore visto subito dopo una modifica è della versione vecchia.
+        // An error seen right after a change is from the old version.
         Some((_, seen)) if reloaded.get(&shader.id()).is_some_and(|at| seen < *at + RELOAD_MARGIN) => ShaderState::Ready,
         Some((error, _)) => ShaderState::Failed(error),
         None => ShaderState::Ready,
     }
 }
 
-/// Il materiale degli shader che non funzionano: magenta, ben visibile.
+/// The material of the shaders that do not work: magenta, clearly visible.
 pub(crate) fn error_material() -> StandardMaterial {
     StandardMaterial {
         base_color: Color::srgb(1.0, 0.0, 1.0),

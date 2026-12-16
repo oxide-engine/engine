@@ -1,5 +1,5 @@
-//! Lettura minima del JSON glTF: solo ciò che serve al database (dipendenze)
-//! e all'import (ruolo di ogni immagine). Niente geometria qui.
+//! Minimal reading of the glTF JSON: only what the database needs (dependencies)
+//! and the import (role of every image). No geometry here.
 
 use std::collections::BTreeMap;
 
@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::TextureRole;
 
-/// Il documento JSON di un `.gltf` o di un `.glb`.
+/// The JSON document of a `.gltf` or a `.glb`.
 pub fn parse_document(bytes: &[u8]) -> anyhow::Result<Value> {
     let json = if bytes.starts_with(b"glTF") {
         glb_json_chunk(bytes)?
@@ -19,7 +19,7 @@ pub fn parse_document(bytes: &[u8]) -> anyhow::Result<Value> {
 }
 
 fn glb_json_chunk(bytes: &[u8]) -> anyhow::Result<&[u8]> {
-    // Header di 12 byte, poi il primo chunk deve essere JSON.
+    // 12-byte header, then the first chunk must be JSON.
     let u32_at = |offset: usize| -> anyhow::Result<u32> {
         let raw = bytes.get(offset..offset + 4).context("truncated GLB")?;
         Ok(u32::from_le_bytes(raw.try_into().unwrap()))
@@ -31,7 +31,7 @@ fn glb_json_chunk(bytes: &[u8]) -> anyhow::Result<&[u8]> {
     bytes.get(20..20 + len).context("truncated GLB")
 }
 
-/// Riferimento esterno di un glTF, come scritto nel file.
+/// External reference of a glTF, as written in the file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExternalRef {
     Buffer { index: usize, uri: String },
@@ -46,7 +46,7 @@ impl ExternalRef {
     }
 }
 
-/// Buffer e immagini esterni (gli URI `data:` sono incorporati e non contano).
+/// External buffers and images (`data:` URIs are embedded and do not count).
 pub fn external_refs(doc: &Value) -> Vec<ExternalRef> {
     let mut refs = Vec::new();
     let uris = |key: &str| -> Vec<(usize, String)> {
@@ -71,7 +71,7 @@ pub fn external_refs(doc: &Value) -> Vec<ExternalRef> {
     refs
 }
 
-/// Risolve un URI relativo rispetto al percorso del glTF (entrambi relativi a `Content`).
+/// Resolves a relative URI against the glTF's path (both relative to `Content`).
 pub fn resolve_uri(gltf_path: &str, uri: &str) -> String {
     let decoded = percent_decode(uri);
     let dir = gltf_path.rsplit_once('/').map(|(dir, _)| dir).unwrap_or("");
@@ -107,19 +107,19 @@ fn percent_decode(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Un'animazione dentro un glTF (per il database: il Content Browser e
-/// l'Asset Editor elencano le clip senza aprire il file).
+/// An animation inside a glTF (for the database: the Content Browser and
+/// the Asset Editor list the clips without opening the file).
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AnimationInfo {
-    /// Nome nel file, o `Animation<indice>` se non ne ha.
+    /// Name in the file, or `Animation<index>` if it has none.
     pub name: String,
-    /// Secondi (il tempo massimo dei suoi campionatori).
+    /// Seconds (the maximum time of its samplers).
     pub duration: f32,
-    /// Canali (nodo × proprietà) animati.
+    /// Animated channels (node × property).
     pub channels: u32,
 }
 
-/// Le animazioni del documento, in ordine.
+/// The animations of the document, in order.
 pub fn animations(doc: &Value) -> Vec<AnimationInfo> {
     let accessors = doc["accessors"].as_array();
     doc["animations"]
@@ -146,7 +146,7 @@ pub fn animations(doc: &Value) -> Vec<AnimationInfo> {
         .collect()
 }
 
-/// Numero di ossa della prima pelle (0 se il modello non è animabile).
+/// Number of bones of the first skin (0 if the model cannot be animated).
 pub fn joint_count(doc: &Value) -> u32 {
     doc["skins"].as_array().and_then(|s| s.first()).and_then(|s| s["joints"].as_array()).map_or(0, |j| j.len() as u32)
 }
@@ -325,7 +325,7 @@ fn for_each_image_source(texture: &mut Value, f: &mut dyn FnMut(&mut Value)) {
     }
 }
 
-/// Il ruolo più esigente fra due. Precedenza: Normal > ColorAlpha > Color > Linear.
+/// The more demanding role of two. Precedence: Normal > ColorAlpha > Color > Linear.
 pub fn stronger(a: TextureRole, b: TextureRole) -> TextureRole {
     let rank = |role: TextureRole| match role {
         TextureRole::Normal => 3,

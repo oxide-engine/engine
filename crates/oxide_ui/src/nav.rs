@@ -1,22 +1,22 @@
-//! Navigazione con tastiera e gamepad.
+//! Navigation with keyboard and gamepad.
 //!
-//! L'input arriva dalle azioni del gameplay framework, nel contesto `ui`
-//! (rimappabili come le altre):
+//! Input comes from the gameplay framework's actions, in the `ui` context
+//! (remappable like the others):
 //!
-//! | azione | default |
+//! | action | default |
 //! |---|---|
-//! | `ui_navigate` | frecce, croce, levetta sinistra |
-//! | `ui_confirm` | Invio, Spazio, A (South) |
+//! | `ui_navigate` | arrows, d-pad, left stick |
+//! | `ui_confirm` | Enter, Space, A (South) |
 //! | `ui_back` | Esc, B (East) |
-//! | `ui_next_tab` / `ui_prev_tab` | PagGiù / PagSu, dorsali RB / LB |
+//! | `ui_next_tab` / `ui_prev_tab` | PageDown / PageUp, shoulders RB / LB |
 //!
-//! Il contesto è acceso solo quando c'è una schermata con widget attivabili
-//! (e non si sta scrivendo in un campo di testo né rimappando un tasto): la
-//! sua priorità alta fa sì che Invio ed Esc non arrivino anche al gioco.
+//! The context is on only when there is a screen with activatable widgets
+//! (and one is not typing in a text field or remapping a key): its
+//! high priority makes Enter and Esc not reach the game too.
 //!
-//! Il focus è nostro ([`UiFocus`]), non `InputFocus` di Bevy: così i widget
-//! di `bevy_ui_widgets` non reagiscono due volte ai tasti. `InputFocus` serve
-//! solo mentre si scrive in un campo di testo.
+//! The focus is ours ([`UiFocus`]), not Bevy's `InputFocus`: so the widgets
+//! of `bevy_ui_widgets` do not react twice to keys. `InputFocus` is only
+//! needed while typing in a text field.
 
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
@@ -31,7 +31,7 @@ use crate::binding::UiValue;
 use crate::root::{UiRootState, UiScreen, UiWidget, active_screen};
 use crate::widgets::{UiDropdown, UiFocusable, UiTabs, UiTextField, UiTextInputOf};
 
-/// Il contesto di input della UI.
+/// The UI's input context.
 pub const UI_CONTEXT: &str = "ui";
 pub const NAVIGATE: &str = "ui_navigate";
 pub const CONFIRM: &str = "ui_confirm";
@@ -39,22 +39,22 @@ pub const BACK: &str = "ui_back";
 pub const NEXT_TAB: &str = "ui_next_tab";
 pub const PREV_TAB: &str = "ui_prev_tab";
 
-/// Il widget col focus.
+/// The widget with focus.
 #[derive(Resource, Debug, Default)]
 pub struct UiFocus {
     pub entity: Option<Entity>,
-    /// L'anello del focus si vede (dopo un input di tastiera o gamepad; un
-    /// click del mouse lo nasconde).
+    /// The focus ring is visible (after keyboard or gamepad input; a
+    /// mouse click hides it).
     pub visible: bool,
-    /// Il focus resta dentro questa entità (tendina aperta).
+    /// Focus stays inside this entity (open dropdown).
     pub scope: Option<Entity>,
-    /// Radice a cui ridare il focus (schermata tornata in cima).
+    /// Root to give focus back to (screen back on top).
     pub restore_for: Option<Entity>,
-    /// Radice appena ricostruita e indirizzo del widget che aveva il focus.
+    /// Root just rebuilt and address of the widget that had focus.
     pub(crate) rebuilt: Vec<(Entity, Option<Vec<usize>>)>,
 }
 
-/// Input di navigazione simulato (BRP `oxide.ui.navigate`, test).
+/// Simulated navigation input (BRP `oxide.ui.navigate`, tests).
 #[derive(Resource, Debug, Default)]
 pub struct InjectedNav(pub Vec<UiNavigate>);
 
@@ -92,7 +92,7 @@ pub(crate) fn plugin(app: &mut App) {
         .add_systems(Update, (manage_focus, navigate, end_text_editing).chain().in_set(NavSystems));
 }
 
-/// Il contesto `ui` è acceso solo quando serve.
+/// The `ui` context is on only when needed.
 fn sync_context(world: &mut World) {
     let editing = editing_field(world).is_some();
     let listening = world.resource::<Rebinding>().is_listening();
@@ -103,7 +103,7 @@ fn sync_context(world: &mut World) {
     }
 }
 
-/// Il campo di testo in cui si sta scrivendo.
+/// The text field being typed into.
 pub fn editing_field(world: &World) -> Option<Entity> {
     let input = world.get_resource::<InputFocus>()?.get()?;
     world.get::<UiTextInputOf>(input).map(|of| of.0)
@@ -119,7 +119,7 @@ fn is_shown(world: &World, entity: Entity) -> bool {
     visible && sized
 }
 
-/// I widget attivabili di una radice (dentro lo scope, se c'è), in ordine.
+/// The activatable widgets of a root (inside the scope, if any), in order.
 fn candidates(world: &mut World, root: Entity, scope: Option<Entity>) -> Vec<Entity> {
     let mut query = world.query::<(Entity, &UiFocusable)>();
     let mut found: Vec<(usize, Entity)> =
@@ -145,7 +145,7 @@ fn is_descendant(world: &World, mut entity: Entity, ancestor: Entity) -> bool {
     }
 }
 
-/// Il primo widget da mettere a fuoco: quello con `focus: true` o il primo.
+/// The first widget to focus: the one with `focus: true` or the first.
 fn initial_focus(world: &mut World, root: Entity) -> Option<Entity> {
     let list = candidates(world, root, None);
     let autofocus = world.get::<UiRootState>(root).and_then(|s| s.document.as_ref()).and_then(|doc| {
@@ -159,7 +159,7 @@ fn initial_focus(world: &mut World, root: Entity) -> Option<Entity> {
     list.first().copied()
 }
 
-/// Tiene il focus su un widget valido della schermata attiva.
+/// Keeps focus on a valid widget of the active screen.
 fn manage_focus(world: &mut World) {
     let active = active_screen(world);
     let rebuilt = std::mem::take(&mut world.resource_mut::<UiFocus>().rebuilt);
@@ -175,7 +175,7 @@ fn manage_focus(world: &mut World) {
         }
         return;
     };
-    // Dopo una ricostruzione: lo stesso widget di prima.
+    // After a rebuild: the same widget as before.
     for (root, path) in rebuilt {
         if root != active {
             continue;
@@ -216,7 +216,7 @@ enum Dir {
 
 impl Dir {
     fn vector(self) -> Vec2 {
-        // Spazio dello schermo: y verso il basso.
+        // Screen space: y towards down.
         match self {
             Dir::Up => Vec2::NEG_Y,
             Dir::Down => Vec2::Y,
@@ -229,7 +229,7 @@ impl Dir {
 const REPEAT_DELAY: f32 = 0.35;
 const REPEAT_EVERY: f32 = 0.11;
 
-/// Legge le azioni `ui_*` (e quelle simulate) e muove il focus o agisce.
+/// Reads the `ui_*` actions (and the simulated ones) and moves focus or acts.
 fn navigate(world: &mut World, mut repeat: Local<Repeat>) {
     let dt = world.resource::<Time<Real>>().delta_secs();
     let mut inputs: Vec<UiNavigate> = std::mem::take(&mut world.resource_mut::<InjectedNav>().0);
@@ -241,7 +241,7 @@ fn navigate(world: &mut World, mut repeat: Local<Repeat>) {
         } else if axis.x.abs() > axis.y.abs() {
             Some(if axis.x > 0.0 { Dir::Right } else { Dir::Left })
         } else {
-            // Le azioni hanno y verso l'alto.
+            // Actions have y towards up.
             Some(if axis.y > 0.0 { Dir::Up } else { Dir::Down })
         };
         let fire = match direction {
@@ -290,7 +290,7 @@ fn navigate(world: &mut World, mut repeat: Local<Repeat>) {
     }
 }
 
-/// Un input di navigazione.
+/// A navigation input.
 pub fn handle(world: &mut World, input: UiNavigate) {
     let Some(active) = active_screen(world) else { return };
     world.resource_mut::<UiFocus>().visible = true;
@@ -336,7 +336,7 @@ pub fn handle(world: &mut World, input: UiNavigate) {
                     tabs.selected = next;
                 }
                 world.resource_mut::<UiActionQueue>().change(entity, UiValue::Number(next as f64));
-                // Il focus non resta su una pagina nascosta.
+                // Focus does not stay on a hidden page.
                 world.resource_mut::<UiFocus>().entity = None;
                 world.resource_mut::<UiFocus>().restore_for = Some(active);
             }
@@ -349,20 +349,20 @@ fn set_focus(world: &mut World, entity: Entity) {
     world.trigger(ScrollIntoView { entity });
 }
 
-/// Centro e mezza dimensione in pixel fisici.
+/// Centre and half-size in physical pixels.
 fn rect(world: &World, entity: Entity) -> Option<(Vec2, Vec2)> {
     let transform = world.get::<UiGlobalTransform>(entity)?;
     let size = world.get::<ComputedNode>(entity).map_or(Vec2::ZERO, |n| n.size);
     Some((transform.translation, size * 0.5))
 }
 
-/// Distanza fra due intervalli (0 se si sovrappongono).
+/// Distance between two intervals (0 if they overlap).
 fn gap(a_center: f32, a_half: f32, b_center: f32, b_half: f32) -> f32 {
     ((a_center - b_center).abs() - a_half - b_half).max(0.0)
 }
 
-/// Il vicino nella direzione: avanti il più vicino, con penalità per lo
-/// scostamento laterale.
+/// The neighbour in the direction: forward the closest, with a penalty for
+/// lateral offset.
 fn neighbor(world: &mut World, root: Entity, scope: Option<Entity>, from: Entity, dir: Vec2) -> Option<Entity> {
     let (origin, half) = rect(world, from)?;
     let list = candidates(world, root, scope);
@@ -377,9 +377,9 @@ fn neighbor(world: &mut World, root: Entity, scope: Option<Entity>, from: Entity
         if along <= 1.0 {
             continue;
         }
-        // Di lato: lo spazio fra i due rettangoli sull'altro asse, così in una
-        // colonna di righe (etichetta a sinistra, controllo a destra di
-        // larghezza diversa) si scende alla riga sotto.
+        // Sideways: the space between the two rectangles on the other axis, so in a
+        // column of rows (label on the left, control on the right of
+        // different width) it goes down to the row below.
         let across = if dir.x == 0.0 {
             gap(origin.x, half.x, position.x, other_half.x)
         } else {
@@ -393,7 +393,7 @@ fn neighbor(world: &mut World, root: Entity, scope: Option<Entity>, from: Entity
     best.map(|(_, e)| e)
 }
 
-/// Sinistra/destra su slider e dropdown cambiano il valore.
+/// Left/right on sliders and dropdowns change the value.
 fn adjust(world: &mut World, entity: Entity, direction: f32) -> bool {
     let Some(kind) = world.get::<UiWidget>(entity).map(|w| w.kind.clone()) else { return false };
     match kind {
@@ -429,7 +429,7 @@ fn adjust(world: &mut World, entity: Entity, direction: f32) -> bool {
     }
 }
 
-/// Conferma sul widget col focus: come un click.
+/// Confirm on the focused widget: like a click.
 fn confirm(world: &mut World, entity: Entity) {
     if let Some(field) = world.get::<UiTextField>(entity).copied() {
         world.resource_mut::<InputFocus>().set(field.input, bevy::input_focus::FocusCause::Navigated);
@@ -446,8 +446,8 @@ fn confirm(world: &mut World, entity: Entity) {
     }
 }
 
-/// Indietro: chiude la tendina, poi esegue `on_back` della schermata o la
-/// chiude se è stata aperta da un'altra.
+/// Back: closes the dropdown, then runs the screen's `on_back` or
+/// closes it if it was opened by another.
 fn back(world: &mut World, active: Entity) {
     if let Some(scope) = world.resource::<UiFocus>().scope {
         let mut query = world.query::<(Entity, &UiDropdown)>();
@@ -476,7 +476,7 @@ fn back(world: &mut World, active: Entity) {
     }
 }
 
-/// Fine della scrittura: Invio o Esc.
+/// End of typing: Enter or Esc.
 fn end_text_editing(world: &mut World) {
     let Some(_) = editing_field(world) else { return };
     let keys = world.resource::<ButtonInput<KeyCode>>();
@@ -485,7 +485,7 @@ fn end_text_editing(world: &mut World) {
     }
 }
 
-/// Un click col mouse sposta il focus (senza anello).
+/// A mouse click moves focus (without a ring).
 fn click_focus(press: On<bevy::picking::events::PointerPress>, focusables: Query<(), With<UiFocusable>>, mut focus: ResMut<UiFocus>) {
     if focusables.contains(press.entity) {
         focus.entity = Some(press.entity);
@@ -493,7 +493,7 @@ fn click_focus(press: On<bevy::picking::events::PointerPress>, focusables: Query
     }
 }
 
-/// Il testo di un campo cambia mentre si scrive.
+/// The text of a field changes while typing.
 fn text_changed(
     change: On<TextEditChange>,
     inputs: Query<(&UiTextInputOf, &bevy::text::EditableText)>,

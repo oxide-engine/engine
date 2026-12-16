@@ -1,16 +1,16 @@
 // Installed editors open no console window; debug builds keep one for their output.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-//! Editor di Oxide. Non dipende da Bevy: parla con il processo di gioco
-//! attraverso `oxide_protocol` e il Bevy Remote Protocol.
+//! Oxide editor. It does not depend on Bevy: it talks to the game process
+//! through `oxide_protocol` and the Bevy Remote Protocol.
 //!
-//! Avvio:
+//! Startup:
 //!
 //! ```text
-//! oxide_editor                         Project Browser (recenti, Apri, Nuovo)
-//! oxide_editor --project <cartella>    apre il progetto: compila e lancia il suo gioco
-//! oxide_editor --project <c> --game <exe>   progetto, ma con un eseguibile già pronto
-//! oxide_editor <exe> | --game <exe>    solo un gioco, senza progetto (come prima)
-//! oxide_editor … --nosplash             senza la splash di avvio (solo questa volta)
+//! oxide_editor                         Project Browser (recent, Open, New)
+//! oxide_editor --project <folder>      opens the project: compiles and launches its game
+//! oxide_editor --project <p> --game <exe>   project, but with a ready executable
+//! oxide_editor <exe> | --game <exe>    only a game, without a project (as before)
+//! oxide_editor … --nosplash             without the startup splash (only this time)
 //! ```
 
 mod actions;
@@ -88,15 +88,15 @@ fn main() {
     gpui_platform::application().with_assets(icons::EditorAssets).run(move |cx: &mut App| {
         gpui_component::init(cx);
         Theme::change(ThemeMode::Dark, None, cx);
-        // Le barre di scorrimento si vedono sempre, come in Unreal.
+        // The scrollbars are always visible, as in Unreal.
         Theme::set_scrollbar_mode(gpui_component::scroll::ScrollbarMode::Always, cx);
-        // Font incorporati, lingua, dimensione del testo, antialiasing.
+        // Embedded fonts, language, text size, antialiasing.
         settings::init(cx);
         actions::init(cx);
 
         let session = Session::init(cx);
-        // Chiuso dall'utente, che ha già deciso delle modifiche: non c'è niente
-        // da recuperare alla prossima apertura.
+        // Closed by the user, who has already decided about the changes: there is nothing
+        // to recover at the next opening.
         cx.on_app_quit(|cx| {
             Session::global(cx).read(cx).forget_saved_copy(cx);
             async {}
@@ -108,17 +108,17 @@ fn main() {
         workspace::CommandPaletteState::init(cx);
         asset_picker::AssetPicker::init(cx);
         material::init(cx);
-        // Controllo esterno per CLI e agenti AI (`oxide editor …`): attivo
-        // anche mentre si sceglie il progetto.
+        // External control for CLI and AI agents (`oxide editor …`): active
+        // also while the project is being chosen.
         control::start(cx);
         // New versions: now, and every hour.
         updates::init(cx);
-        // Doppio clic sui `.oxideprj`: l'editor si registra se serve.
+        // Double click on `.oxideprj`: the editor registers itself if needed.
         std::thread::spawn(file_association::register_at_startup);
 
         session.update(cx, |session, _| session.game_override = args.game.clone());
-        // Un gioco senza progetto può comunque indicarne uno con OXIDE_PROJECT
-        // (come fa il gioco stesso): il Content Browser lo mostra.
+        // A game without a project can still indicate one with OXIDE_PROJECT
+        // (as the game itself does): the Content Browser shows it.
         let project = args.project.clone().or_else(|| {
             args.game.as_ref().and_then(|_| std::env::var_os("OXIDE_PROJECT").map(PathBuf::from))
         });
@@ -139,10 +139,10 @@ fn main() {
                     return;
                 }
             }
-            // Senza progetto né gioco: il Project Browser, senza splash.
+            // Without a project or a game: the Project Browser, without splash.
             (None, None) => project_browser::open(cx),
         }
-        // Per lo sviluppo: apre subito le preferenze.
+        // For development: opens the preferences right away.
         if std::env::var_os("OXIDE_OPEN_PREFERENCES").is_some() {
             Workspace::reveal(cx);
             preferences::open(cx);
@@ -151,9 +151,9 @@ fn main() {
     });
 }
 
-/// Apre le finestre dell'editor (una volta sola) e avvia il gioco. Le
-/// finestre nascono nascoste dietro la splash, se è attiva (preferenza
-/// Startup, `--nosplash`): la splash le mostra quando il gioco è pronto.
+/// Opens the editor windows (only once) and starts the game. The
+/// windows are born hidden behind the splash, if it is active (Startup
+/// preference, `--nosplash`): the splash shows them when the game is ready.
 fn open_workspace(cx: &mut App) -> Option<isize> {
     if let Some(workspace) = Workspace::try_global(cx) {
         return workspace.read(cx).main_entry().map(|entry| entry.hwnd);
@@ -168,24 +168,24 @@ fn open_workspace(cx: &mut App) -> Option<isize> {
     Some(main_hwnd)
 }
 
-/// Apre un progetto: dal Project Browser, da `--project`, da File › Open
-/// Project o dalla control API. Se l'editor è già aperto il gioco del
-/// progetto precedente si ferma e parte quello nuovo.
+/// Opens a project: from the Project Browser, from `--project`, from File › Open
+/// Project or from the control API. If the editor is already open the game of the
+/// previous project stops and the new one starts.
 pub fn enter_project(path: &Path, game: Option<PathBuf>, cx: &mut App) -> Result<()> {
     let state = ProjectState::global(cx);
     state.update(cx, |state, cx| state.open(path, cx)).context("Cannot open the project")?;
     project_browser::close(cx);
     let session = Session::global(cx);
     let already_open = Workspace::try_global(cx).is_some();
-    // Un gioco forzato (`--game`) vale per il progetto con cui è stato dato:
-    // aprendo un altro progetto si usa il suo, a meno di indicarne un altro.
+    // A forced game (`--game`) is valid for the project it was given with:
+    // opening another project uses its own, unless another one is indicated.
     session.update(cx, |session, _| {
         if game.is_some() || already_open {
             session.game_override = game;
         }
     });
     if already_open {
-        // I documenti degli asset erano del progetto di prima.
+        // The asset documents belonged to the previous project.
         if let Some(workspace) = Workspace::try_global(cx) {
             workspace.update(cx, |workspace, cx| workspace.close_asset_documents(cx));
         }

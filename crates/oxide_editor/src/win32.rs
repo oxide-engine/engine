@@ -1,5 +1,5 @@
-//! Le poche chiamate Win32 che GPUI non espone: dove sta il cursore, quale
-//! finestra c'è sotto, le finestre del gioco ospitate in una nostra finestra, le catture.
+//! The few Win32 calls that GPUI does not expose: where the cursor is, which
+//! window is under it, the game windows hosted in a window of ours, the captures.
 
 use gpui::Window;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -36,7 +36,7 @@ fn hwnd(raw: isize) -> HWND {
     HWND(raw as *mut c_void)
 }
 
-/// Manda dei file nel Cestino di Windows.
+/// Sends files to the Windows Recycle Bin.
 pub fn recycle(files: &[std::path::PathBuf]) -> anyhow::Result<()> {
     use std::os::windows::ffi::OsStrExt as _;
     use windows::Win32::UI::Shell::{
@@ -45,7 +45,7 @@ pub fn recycle(files: &[std::path::PathBuf]) -> anyhow::Result<()> {
     if files.is_empty() {
         return Ok(());
     }
-    // I percorsi uno dopo l'altro, e uno zero in più alla fine.
+    // The paths one after the other, and one extra zero at the end.
     let mut from: Vec<u16> = Vec::new();
     for file in files {
         from.extend(std::path::absolute(file)?.as_os_str().encode_wide().chain([0]));
@@ -54,28 +54,28 @@ pub fn recycle(files: &[std::path::PathBuf]) -> anyhow::Result<()> {
     let mut operation = SHFILEOPSTRUCTW {
         wFunc: FO_DELETE,
         pFrom: windows::core::PCWSTR(from.as_ptr()),
-        // Dove un Cestino non c'è, Windows chiede prima di cancellare davvero.
+        // Where there is no Recycle Bin, Windows asks before really deleting.
         fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT | FOF_WANTNUKEWARNING).0 as u16,
         ..Default::default()
     };
-    // SAFETY: `operation` e il testo a cui punta vivono per tutta la chiamata.
+    // SAFETY: `operation` and the text it points to live for the whole call.
     let code = unsafe { SHFileOperationW(&mut operation) };
     anyhow::ensure!(code == 0 && !operation.fAnyOperationsAborted.as_bool(), "Windows could not move the file to the Recycle Bin ({code})");
     Ok(())
 }
 
-/// Posizione del cursore sullo schermo, in pixel fisici.
+/// Position of the cursor on the screen, in physical pixels.
 pub fn cursor_position() -> Option<(i32, i32)> {
     let mut point = POINT::default();
-    // SAFETY: `point` è un buffer valido per tutta la chiamata.
+    // SAFETY: `point` is a valid buffer for the whole call.
     unsafe { GetCursorPos(&mut point).ok()? };
     Some((point.x, point.y))
 }
 
-/// La finestra di primo livello sotto un punto dello schermo. Una finestra
-/// figlia (come quella del gioco) conta come la finestra che la contiene.
+/// The top-level window under a screen point. A child window
+/// (like the game one) counts as the window that contains it.
 pub fn top_level_window_at(x: i32, y: i32) -> Option<isize> {
-    // SAFETY: funzioni senza precondizioni oltre a un punto valido.
+    // SAFETY: functions without preconditions besides a valid point.
     unsafe {
         let window = WindowFromPoint(POINT { x, y });
         if window.is_invalid() {
@@ -86,42 +86,42 @@ pub fn top_level_window_at(x: i32, y: i32) -> Option<isize> {
     }
 }
 
-/// Angolo dell'area client della finestra, in pixel fisici di schermo.
+/// Corner of the client area of the window, in physical screen pixels.
 pub fn client_origin(window: isize) -> Option<(i32, i32)> {
     let mut point = POINT::default();
-    // SAFETY: `window` è una finestra di questo processo; `point` è valido.
+    // SAFETY: `window` is a window of this process; `point` is valid.
     unsafe { ClientToScreen(hwnd(window), &mut point).ok().ok()? };
     Some((point.x, point.y))
 }
 
-/// L'area client della finestra in pixel fisici di schermo: `(x, y, larghezza, altezza)`.
+/// The client area of the window in physical screen pixels: `(x, y, width, height)`.
 pub fn client_rect(window: isize) -> Option<(i32, i32, i32, i32)> {
     let (x, y) = client_origin(window)?;
     let mut rect = Default::default();
-    // SAFETY: `window` è una finestra di questo processo; `rect` è valido.
+    // SAFETY: `window` is a window of this process; `rect` is valid.
     unsafe { GetClientRect(hwnd(window), &mut rect).ok()? };
     Some((x, y, rect.right - rect.left, rect.bottom - rect.top))
 }
 
-/// Il tasto sinistro del mouse è premuto adesso (anche fuori dalle nostre finestre).
+/// The left mouse button is pressed now (even outside our windows).
 pub fn left_button_down() -> bool {
-    // SAFETY: nessuna precondizione.
+    // SAFETY: no preconditions.
     unsafe { GetAsyncKeyState(i32::from(VK_LBUTTON.0)) as u16 & 0x8000 != 0 }
 }
 
-/// Fattore di scala di sistema: GPUI esprime le coordinate delle finestre in
-/// pixel logici a questa scala.
+/// System scale factor: GPUI expresses the window coordinates in
+/// logical pixels at this scale.
 pub fn system_scale_factor() -> f32 {
-    // SAFETY: nessuna precondizione.
+    // SAFETY: no preconditions.
     let dpi = unsafe { GetDpiForSystem() };
     if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 }
 }
 
-/// L'area di lavoro (lo schermo senza la barra delle applicazioni) del
-/// monitor più vicino al punto, in pixel fisici: `(sinistra, alto, destra, basso)`.
+/// The work area (the screen without the taskbar) of the
+/// monitor nearest to the point, in physical pixels: `(left, top, right, bottom)`.
 pub fn work_area_near(x: i32, y: i32) -> Option<(i32, i32, i32, i32)> {
-    // SAFETY: con MONITOR_DEFAULTTONEAREST il monitor esiste sempre; `info`
-    // è inizializzato con la sua dimensione come chiede l'API.
+    // SAFETY: with MONITOR_DEFAULTTONEAREST the monitor always exists; `info`
+    // is initialized with its size as the API requires.
     unsafe {
         let monitor = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST);
         let mut info = MONITORINFO {
@@ -136,31 +136,31 @@ pub fn work_area_near(x: i32, y: i32) -> Option<(i32, i32, i32, i32)> {
     }
 }
 
-/// Fattore di scala della finestra (1,25 su uno schermo a 120 DPI).
+/// Scale factor of the window (1.25 on a 120 DPI screen).
 pub fn scale_factor(window: isize) -> f32 {
-    // SAFETY: con un HWND non valido restituisce 0, gestito sotto.
+    // SAFETY: with an invalid HWND it returns 0, handled below.
     let dpi = unsafe { GetDpiForWindow(hwnd(window)) };
     if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 }
 }
 
-/// Le finestre figlie dirette di `window` che appartengono ad altri processi
-/// (il gioco).
+/// The direct child windows of `window` that belong to other processes
+/// (the game).
 ///
-/// L'editor non può spostarle da sé: `SetParent` chiamata da un processo
-/// diverso da quello che possiede la finestra fallisce senza errore (il
-/// genitore resta quello di prima). Può solo chiedere al gioco di spostarsi
-/// e aspettare che lo faccia; vedi `Workspace::close_floating`.
+/// The editor cannot move them by itself: `SetParent` called by a process
+/// other than the one that owns the window fails without an error (the
+/// parent stays the previous one). It can only ask the game to move
+/// and wait for it to do so; see `Workspace::close_floating`.
 pub fn foreign_children(window: isize) -> Vec<isize> {
     let mut all: Vec<isize> = Vec::new();
     unsafe extern "system" fn collect(child: HWND, data: LPARAM) -> BOOL {
-        // SAFETY: `data` è il puntatore al Vec passato sotto, vivo per tutta
-        // l'enumerazione.
+        // SAFETY: `data` is the pointer to the Vec passed below, alive for the whole
+        // enumeration.
         let all = unsafe { &mut *(data.0 as *mut Vec<isize>) };
         all.push(child.0 as isize);
         BOOL(1)
     }
-    // SAFETY: il callback rispetta la firma richiesta e `all` vive più
-    // dell'enumerazione, che è sincrona.
+    // SAFETY: the callback respects the required signature and `all` outlives the
+    // enumeration, which is synchronous.
     unsafe {
         let _ = EnumChildWindows(Some(hwnd(window)), Some(collect), LPARAM(&mut all as *mut _ as isize));
     }
@@ -169,32 +169,32 @@ pub fn foreign_children(window: isize) -> Vec<isize> {
         .filter(|child| is_child_of(*child, window))
         .filter(|child| {
             let mut process = 0u32;
-            // SAFETY: lettura su una finestra esistente; se è sparita il pid resta 0.
+            // SAFETY: read on an existing window; if it vanished the pid stays 0.
             unsafe { GetWindowThreadProcessId(hwnd(*child), Some(&mut process)) };
             process != 0 && process != own_process
         })
         .collect()
 }
 
-/// `child` esiste ed è figlia diretta di `parent`.
+/// `child` exists and is a direct child of `parent`.
 pub fn is_child_of(child: isize, parent: isize) -> bool {
-    // SAFETY: solo letture; con handle non validi falliscono.
+    // SAFETY: reads only; with invalid handles they fail.
     unsafe { GetParent(hwnd(child)).ok().map(|current| current.0 as isize) == Some(parent) }
 }
 
-/// Sposta una finestra di questo processo fuori dallo schermo senza
-/// nasconderla: le figlie di altri processi continuano a ridisegnarsi.
+/// Moves a window of this process off the screen without
+/// hiding it: the children of other processes keep redrawing.
 pub fn move_off_screen(window: isize) {
-    // SAFETY: `window` è una finestra di questo processo.
+    // SAFETY: `window` is a window of this process.
     unsafe {
         let _ = SetWindowPos(hwnd(window), None, -32000, -32000, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
 }
 
-/// Cattura la finestra (anche se coperta, con il contenuto DirectX e le
-/// finestre figlie del gioco) e la salva in PNG. Restituisce la dimensione in
-/// pixel fisici. Va chiamata fuori dal thread UI: `PrintWindow` aspetta che la
-/// finestra si ridisegni.
+/// Captures the window (even if covered, with the DirectX content and the
+/// game child windows) and saves it as PNG. Returns the size in
+/// physical pixels. It must be called outside the UI thread: `PrintWindow` waits for the
+/// window to redraw.
 pub fn capture_png(window: isize, path: &std::path::Path) -> anyhow::Result<(u32, u32)> {
     use windows::Win32::Foundation::RECT;
     use windows::Win32::Graphics::Gdi::{
@@ -204,12 +204,12 @@ pub fn capture_png(window: isize, path: &std::path::Path) -> anyhow::Result<(u32
     use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow};
     use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
 
-    /// `PW_RENDERFULLCONTENT`: include il contenuto composto da DirectX.
+    /// `PW_RENDERFULLCONTENT`: includes the content composed by DirectX.
     const PW_RENDERFULLCONTENT: u32 = 2;
 
     let target = hwnd(window);
     let mut rect = RECT::default();
-    // SAFETY: tutte le risorse GDI create qui vengono rilasciate prima di uscire.
+    // SAFETY: all the GDI resources created here are released before exiting.
     let pixels = unsafe {
         GetWindowRect(target, &mut rect)?;
         let (width, height) = (rect.right - rect.left, rect.bottom - rect.top);
@@ -223,7 +223,7 @@ pub fn capture_png(window: isize, path: &std::path::Path) -> anyhow::Result<(u32
             bmiHeader: BITMAPINFOHEADER {
                 biSize: size_of::<BITMAPINFOHEADER>() as u32,
                 biWidth: width,
-                // Negativo: righe dall'alto in basso.
+                // Negative: rows from top to bottom.
                 biHeight: -height,
                 biPlanes: 1,
                 biBitCount: 32,
@@ -267,9 +267,9 @@ pub fn capture_png(window: isize, path: &std::path::Path) -> anyhow::Result<(u32
     Ok((width, height))
 }
 
-/// Data e ora locali per i nomi dei file (`20261202-231500`).
+/// Local date and time for file names (`20261202-231500`).
 pub fn local_timestamp() -> String {
-    // SAFETY: GetLocalTime riempie la struttura e non fallisce.
+    // SAFETY: GetLocalTime fills the structure and does not fail.
     let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
     format!("{:04}{:02}{:02}-{:02}{:02}{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
 }

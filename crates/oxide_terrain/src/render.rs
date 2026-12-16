@@ -1,9 +1,9 @@
-//! Il disegno del terreno: texture dei dati, materiale e chunk.
+//! Drawing the terrain: data textures, material and chunks.
 //!
-//! Ogni chunk è un'entità con una griglia condivisa (una per livello di
-//! dettaglio) e un numero ([`MeshTag`]) che dice allo shader quale pezzo della
-//! heightmap disegnare. Le entità stanno fuori dalla gerarchia della scena:
-//! l'editor non le mostra e i file di scena non le salvano.
+//! Every chunk is an entity with a shared grid (one per level of
+//! detail) and a number ([`MeshTag`]) that tells the shader which piece of the
+//! heightmap to draw. The entities sit outside the scene hierarchy:
+//! the editor does not show them and scene files do not save them.
 
 use crate::core::data::TerrainData;
 use crate::core::lod::{self, LODS};
@@ -38,12 +38,12 @@ use oxide_render::patina::surface_cache::PatinaInternal;
 use oxide_render::settings::RenderInternal;
 use std::sync::{Arc, Mutex};
 
-/// Livelli di mip delle normali e dei pesi.
+/// Mip levels of the normals and weights.
 const MIPS: u32 = 5;
-/// Lato dei riquadri con cui si caricano le texture.
+/// Side of the tiles with which textures are uploaded.
 const UPLOAD_TILE: u32 = 256;
 
-/// Texture al più fra tutti i layer (i binding dello shader).
+/// At most this many textures across all layers (the shader's bindings).
 pub const MAX_TEXTURES: usize = 32;
 
 const SHADER: &str = include_str!("shaders/terrain.wesl");
@@ -73,14 +73,14 @@ const LAYER_TRIPLANAR: u32 = 2;
 const LAYER_GRAPH: u32 = 4;
 const NO_TEXTURE: u32 = 255;
 
-/// I parametri dei materiali a grafo, uno per layer.
+/// The parameters of the graph materials, one per layer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType)]
 pub struct GraphUniform {
     layers: [GraphParams; MAX_LAYERS],
 }
 
-/// L'estensione di `StandardMaterial` che disegna il terreno. I binding sono
-/// quelli di `shaders/terrain.wesl`.
+/// The extension of `StandardMaterial` that draws the terrain. The bindings are
+/// those of `shaders/terrain.wesl`.
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
 #[bind_group_data(TerrainKey)]
 pub struct TerrainShader {
@@ -171,7 +171,7 @@ pub struct TerrainShader {
     graph: GraphUniform,
     #[reflect(ignore)]
     shader: Option<Handle<Shader>>,
-    /// Disegna una mesh normale (la controfigura per la GI) invece dei chunk.
+    /// Draws a normal mesh (the stand-in for GI) instead of the chunks.
     proxy: bool,
 }
 
@@ -210,7 +210,7 @@ impl MaterialExtension for TerrainShader {
     }
 }
 
-/// Un pezzo di texture da riscrivere.
+/// A piece of texture to rewrite.
 struct Upload {
     image: AssetId<Image>,
     mip: u32,
@@ -220,25 +220,25 @@ struct Upload {
     data: Vec<u8>,
 }
 
-/// Coda condivisa con il mondo di rendering.
+/// Queue shared with the render world.
 #[derive(Resource, Clone, Default)]
 struct TerrainUploads(Arc<Mutex<Vec<Upload>>>);
 
-/// Ciò che la GPU tiene di un terreno.
+/// What the GPU keeps of a terrain.
 pub struct TerrainGpu {
     generation: u64,
     heights: Handle<Image>,
     slopes: Handle<Image>,
     weights: [Handle<Image>; 2],
     pub material: Handle<TerrainMaterial>,
-    /// La stessa superficie per mesh normali.
+    /// The same surface for normal meshes.
     pub proxy_material: Handle<TerrainMaterial>,
-    /// Texture dei layer: percorso, handle, se è pronta.
+    /// Layer textures: path, handle, whether it is ready.
     textures: Vec<(String, Handle<Image>)>,
     waiting: bool,
-    /// Le texture che non si sono caricate, un bit ciascuna.
+    /// The textures that failed to load, one bit each.
     missing: u32,
-    /// Materiali a grafo dei layer, visti a questa generazione.
+    /// Graph materials of the layers, seen at this generation.
     graphs: u64,
 }
 
@@ -246,16 +246,16 @@ pub struct TerrainGpu {
 pub struct TerrainGpus {
     pub terrains: HashMap<String, TerrainGpu>,
     samplers: [Handle<Image>; 2],
-    /// Uno shader per insieme di materiali a grafo (vuoto: nessuno).
+    /// One shader per set of graph materials (empty: none).
     shaders: HashMap<String, Handle<Shader>>,
-    /// Griglie per livello di dettaglio.
+    /// Grids per level of detail.
     grids: Vec<Handle<Mesh>>,
 }
 
-/// Un chunk disegnato di un terreno.
+/// A drawn chunk of a terrain.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct TerrainChunk {
-    /// L'entità con il componente [`Terrain`].
+    /// The entity with the [`Terrain`] component.
     pub terrain: Entity,
     pub coord: UVec2,
 }
@@ -268,7 +268,7 @@ struct View {
     lods: Vec<u8>,
 }
 
-/// I chunk di ogni terreno in scena.
+/// The chunks of every terrain in the scene.
 #[derive(Resource, Default)]
 pub(crate) struct Views(EntityHashMap<View>);
 
@@ -289,14 +289,14 @@ impl Plugin for TerrainRenderPlugin {
     }
 }
 
-/// I passi del frame del terreno, in `PostUpdate`.
+/// The steps of the terrain frame, in `PostUpdate`.
 #[derive(SystemSet, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum TerrainSystems {
-    /// Raccoglie le modifiche del frame.
+    /// Gathers the frame's edits.
     Begin,
-    /// Collider, vegetazione.
+    /// Colliders, vegetation.
     Follow,
-    /// Texture, materiali e chunk.
+    /// Textures, materials and chunks.
     Render,
 }
 
@@ -304,10 +304,10 @@ fn create_grids(mut gpus: ResMut<TerrainGpus>, mut meshes: ResMut<Assets<Mesh>>,
     gpus.grids = (0..LODS)
         .map(|lod| {
             let (uvs, indices) = lod::grid(lod);
-            // Solo le UV: senza posizioni, picking, SDF e AABB automatici
-            // ignorano queste mesh, che da sole non vogliono dire niente. Restano
-            // anche nel main world: chi legge gli attributi di una mesh solo del
-            // render world (le SDF di Patina) andrebbe in panic.
+            // Only the UVs: without positions, picking, SDFs and automatic AABBs
+            // ignore these meshes, which alone mean nothing. They also stay
+            // in the main world: whoever reads the attributes of a mesh that exists only in the
+            // render world (Patina's SDFs) would panic.
             meshes.add(
                 Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
                     .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
@@ -339,7 +339,7 @@ fn sampler(address: ImageAddressMode, anisotropy: u16) -> ImageSampler {
     })
 }
 
-/// Una texture vuota da riempire con gli [`Upload`].
+/// An empty texture to fill with the [`Upload`]s.
 fn data_image(size: UVec2, format: TextureFormat, mips: u32) -> Image {
     let extent = Extent3d { width: size.x, height: size.y, depth_or_array_layers: 1 };
     let mut image = Image::new_uninit(extent, TextureDimension::D2, format, RenderAssetUsages::RENDER_WORLD);
@@ -375,7 +375,7 @@ fn update_textures(
                 heights,
                 slopes,
                 weights,
-                // Lo stesso handle: le entità che lo usano restano valide.
+                // The same handle: the entities that use it stay valid.
                 material: old.as_ref().map_or_else(|| materials.reserve_handle(), |old| old.material.clone()),
                 proxy_material: old.as_ref().map_or_else(|| materials.reserve_handle(), |old| old.proxy_material.clone()),
                 textures: old.map(|old| old.textures).unwrap_or_default(),
@@ -398,7 +398,7 @@ fn update_textures(
 }
 
 fn build_uploads(data: &TerrainData, scale: &Scale, heights: Option<Rect>, weights: Option<Rect>, gpu: &TerrainGpu) -> Vec<Upload> {
-    // Le pendenze guardano i campioni accanto; i mip vogliono riquadri allineati.
+    // Slopes look at the neighbouring samples; mips want aligned tiles.
     let tiles = |rect: Option<Rect>, grow: u32| -> Vec<Rect> {
         let Some(rect) = rect else { return Vec::new() };
         let rect = rect.grown(grow, data.size);
@@ -470,7 +470,7 @@ fn build_uploads(data: &TerrainData, scale: &Scale, heights: Option<Rect>, weigh
     .collect()
 }
 
-/// Un riquadro allineato e i suoi mip, ognuno la media di quattro texel.
+/// An aligned tile and its mips, each the average of four texels.
 fn mip_chain<const N: usize>(
     out: &mut Vec<Upload>,
     image: AssetId<Image>,
@@ -508,7 +508,7 @@ fn write_uploads(uploads: Res<TerrainUploads>, images: Res<RenderAssets<GpuImage
     if pending.is_empty() {
         return;
     }
-    // La texture nasce al primo frame dopo l'immagine: fino ad allora si aspetta.
+    // The texture is born on the first frame after the image: until then we wait.
     pending.retain(|upload| {
         let Some(image) = images.get(upload.image) else { return true };
         queue.write_texture(
@@ -524,14 +524,14 @@ fn write_uploads(uploads: Res<TerrainUploads>, images: Res<RenderAssets<GpuImage
         );
         false
     });
-    // Un terreno tolto prima di essere disegnato non deve lasciare residui.
+    // A terrain removed before being drawn must not leave residue.
     if pending.len() > 100_000 {
         pending.clear();
     }
 }
 
-/// Uniform e texture dei layer. Una texture entra nel materiale quando è
-/// caricata: finché manca (o se non esiste) resta il colore del layer.
+/// Uniform and layer textures. A texture enters the material when it is
+/// loaded: while it is missing (or if it does not exist) the layer colour stays.
 #[allow(clippy::too_many_arguments)]
 fn update_materials(
     terrains: Res<Terrains>,
@@ -549,14 +549,14 @@ fn update_materials(
         let changed = state.current.def
             || state.current.heights.is_some_and(|r| r == Rect::full(state.data().size))
             || (uses_graphs && gpu.graphs != generation)
-            // Una texture che mancava è stata importata adesso.
+            // A texture that was missing has just been imported.
             || gpu.textures.iter().enumerate().any(|(i, (_, handle))| {
                 gpu.missing & (1 << i) != 0 && matches!(server.load_state(handle), LoadState::Loaded)
             });
         if !changed && !gpu.waiting {
             continue;
         }
-        // I materiali a grafo dei layer: finché uno arriva resta il suo colore.
+        // The graph materials of the layers: until one arrives its colour stays.
         let mut waiting = false;
         let layers: Vec<Option<LayerMaterial>> = def
             .layers
@@ -575,7 +575,7 @@ fn update_materials(
             .collect();
         gpu.graphs = generation;
 
-        // Le texture che servono, ognuna una volta sola.
+        // The textures that are needed, each only once.
         let mut wanted: Vec<&str> = Vec::new();
         for (layer, graph) in def.layers.iter().zip(&layers) {
             let used: Vec<&String> = match graph {
@@ -602,7 +602,7 @@ fn update_materials(
             .collect();
         let states: Vec<LoadState> = gpu.textures.iter().map(|(_, handle)| server.load_state(handle)).collect();
         waiting |= states.iter().any(|s| !matches!(s, LoadState::Loaded | LoadState::Failed(_)));
-        // Mentre le texture arrivano il materiale si rifà una volta sola, alla fine.
+        // While the textures arrive the material is rebuilt only once, at the end.
         if waiting && !changed && materials.contains(&gpu.material) {
             continue;
         }
@@ -639,7 +639,7 @@ fn update_materials(
     }
 }
 
-/// Il codice dei materiali a grafo dei layer, vuoto se non ce ne sono.
+/// The code of the layers' graph materials, empty if there are none.
 fn graph_source(layers: &[Option<LayerMaterial>], slot: &impl Fn(&str) -> Option<usize>) -> String {
     use std::fmt::Write;
     if layers.iter().all(Option::is_none) {
@@ -664,7 +664,7 @@ fn graph_source(layers: &[Option<LayerMaterial>], slot: &impl Fn(&str) -> Option
     out
 }
 
-/// Dai dati del terreno a quelli che un materiale a grafo si aspetta.
+/// From the terrain data to what a graph material expects.
 const GRAPH_SURFACE: &str = r#"
 fn graph_surface(layer: u32, axis: u32, p: Projection, position: vec3<f32>, normal: vec3<f32>, pixel: vec4<f32>) -> Surface {
     var in: OxIn;
@@ -766,12 +766,12 @@ fn shader(
     }
 }
 
-/// Un punto di vista nello spazio di un terreno.
+/// A viewpoint in a terrain's space.
 struct Eye {
     position: Vec3,
-    /// Errore ammesso per metro di distanza, per un pixel.
+    /// Allowed error per metre of distance, for one pixel.
     per_meter: f32,
-    /// Errore ammesso comunque (camere ortografiche).
+    /// Allowed error regardless (orthographic cameras).
     fixed: f32,
 }
 
@@ -788,7 +788,7 @@ fn update_chunks(
     mut chunks: Query<(&mut Mesh3d, &mut MeshTag, &mut Aabb, &mut Transform, &mut Visibility), With<TerrainChunk>>,
     mut globals: Query<&mut GlobalTransform, (With<TerrainChunk>, Without<Terrain>, Without<Camera3d>)>,
 ) {
-    // Chunk di terreni spariti o cambiati di griglia.
+    // Chunks of terrains that disappeared or changed grid.
     views.0.retain(|entity, view| {
         let keep = scene.get(*entity).is_ok_and(|(_, terrain, _, _)| {
             let path = normalize(&terrain.asset);

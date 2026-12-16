@@ -1,15 +1,15 @@
-//! Archivio `.oxpak` del gioco distribuito (design: `docs/asset-pipeline.md` §7).
+//! `.oxpak` archive of the distributed game (design: `docs/asset-pipeline.md` §7).
 //!
 //! ```text
-//! header   32 byte: "OXPK", versione u32, offset u64 e dimensione u64 del TOC, 8 riservati
-//! blob...  ognuno allineato a 4 KiB
-//! TOC      JSON: percorso logico → (sorgente, offset, dimensione)
+//! header   32 bytes: "OXPK", version u32, offset u64 and size u64 of the TOC, 8 reserved
+//! blob...  each aligned to 4 KiB
+//! TOC      JSON: logical path → (source, offset, size)
 //! ```
 //!
-//! Il TOC è il [`Manifest`](crate::Manifest) con intervalli al posto dei file:
-//! il runtime cambia backend, non interfaccia. I blob sono salvati così come
-//! sono (i KTX2 sono già zstd); i frame zstd per glTF e buffer arriveranno con
-//! lo streaming.
+//! The TOC is the [`Manifest`](crate::Manifest) with ranges in place of files:
+//! the runtime changes backend, not interface. Blobs are stored as they are
+//! (KTX2 is already zstd); zstd frames for glTF and buffers will arrive with
+//! streaming.
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -29,7 +29,7 @@ const HEADER_SIZE: u64 = 32;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct PackIndex {
     pub entries: BTreeMap<ContentPath, PackEntry>,
-    /// Il livello con cui parte il gioco (`[game] start_level`).
+    /// The level the game starts with (`[game] start_level`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_level: Option<ContentPath>,
 }
@@ -41,7 +41,7 @@ pub struct PackEntry {
     pub size: u64,
 }
 
-/// Una voce da scrivere: percorso logico, sorgente e file da cui leggere i byte.
+/// An entry to write: logical path, source and the file to read the bytes from.
 pub struct PackInput<'a> {
     pub path: &'a str,
     pub source: AssetGuid,
@@ -51,13 +51,13 @@ pub struct PackInput<'a> {
 #[derive(Clone, Debug, Default)]
 pub struct PackStats {
     pub entries: u64,
-    /// Byte dei blob, senza padding né TOC.
+    /// Bytes of the blobs, without padding or TOC.
     pub payload: u64,
-    /// Dimensione del file scritto.
+    /// Size of the written file.
     pub file_size: u64,
 }
 
-/// Scrive l'archivio in `out` (passando da un file temporaneo).
+/// Writes the archive to `out` (through a temporary file).
 pub fn write_pack<'a>(
     out: &Path,
     inputs: impl IntoIterator<Item = PackInput<'a>>,
@@ -104,9 +104,9 @@ pub fn write_pack<'a>(
     Ok(stats)
 }
 
-/// Archivio aperto: legge il TOC una volta, poi intervalli su richiesta.
-/// Le letture posizionali non spostano il cursore, quindi è usabile da più
-/// thread insieme.
+/// Open archive: reads the TOC once, then ranges on request.
+/// Positional reads do not move the cursor, so it can be used from several
+/// threads at once.
 pub struct PackReader {
     file: File,
     index: PackIndex,
@@ -141,8 +141,8 @@ impl PackReader {
         self.read_range(entry, 0, entry.size)
     }
 
-    /// `len` byte della voce a partire da `offset` (relativo alla voce): serve
-    /// a chi legge a pezzi, come le pagine di streaming di Facet.
+    /// `len` bytes of the entry starting at `offset` (relative to the entry): for
+    /// readers that read in pieces, like the streaming pages of Facet.
     pub fn read_range(&self, entry: &PackEntry, offset: u64, len: u64) -> std::io::Result<Vec<u8>> {
         if offset.checked_add(len).is_none_or(|end| end > entry.size) {
             return Err(std::io::ErrorKind::InvalidInput.into());
@@ -175,7 +175,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn scrittura_e_lettura() {
+    fn write_and_read() {
         let dir = std::env::temp_dir().join(format!("oxide_pack_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let a = dir.join("a.bin");

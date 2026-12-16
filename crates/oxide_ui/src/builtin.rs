@@ -1,11 +1,11 @@
-//! I file della UI incorporati in Oxide: tema, font, stringhe e schermate
-//! standard. Sono gli stessi che il template di gioco copia nel Content.
+//! The UI files embedded in Oxide: theme, fonts, strings and standard
+//! screens. They are the same ones the game template copies into the Content.
 
 use std::sync::OnceLock;
 
 use oxide_protocol::ui::Theme;
 
-/// File di testo: (percorso nel Content, contenuto).
+/// Text files: (path in the Content, content).
 pub(crate) const TEXT_FILES: &[(&str, &str)] = &[
     ("ui/theme.oxtheme", include_str!("../builtin/ui/theme.oxtheme")),
     ("oxide/locale/en.oxloc", include_str!("../builtin/oxide/locale/en.oxloc")),
@@ -18,14 +18,14 @@ pub(crate) const TEXT_FILES: &[(&str, &str)] = &[
     ("ui/screens/hud.oxui", include_str!("../builtin/ui/screens/hud.oxui")),
 ];
 
-/// File binari (font).
+/// Binary files (fonts).
 pub(crate) const BINARY_FILES: &[(&str, &[u8])] = &[
     ("ui/fonts/Roboto-Regular.ttf", include_bytes!("../builtin/ui/fonts/Roboto-Regular.ttf")),
     ("ui/fonts/Roboto-Bold.ttf", include_bytes!("../builtin/ui/fonts/Roboto-Bold.ttf")),
 ];
 
-/// Il tema predefinito: la base sotto ogni tema dei documenti, così le
-/// classi delle parti interne dei widget ci sono sempre.
+/// The default theme: the base under every document theme, so the
+/// classes of the widgets' internal parts are always there.
 pub fn base_theme() -> &'static Theme {
     static THEME: OnceLock<Theme> = OnceLock::new();
     THEME.get_or_init(|| Theme::from_ron(TEXT_FILES[0].1).expect("the default theme is valid"))

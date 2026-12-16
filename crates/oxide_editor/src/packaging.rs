@@ -1,9 +1,9 @@
-//! File › Package Project…: la build di distribuzione del progetto aperto
-//! (`oxide_build`), come `oxide package` da riga di comando.
+//! File › Package Project…: the distribution build of the open project
+//! (`oxide_build`), like `oxide package` from the command line.
 //!
-//! La finestra sceglie cartella, configurazione e zip; il lavoro gira in un
-//! thread a parte. L'avanzamento è in un avviso (e nella finestra, se la si
-//! riapre), il log completo nell'Output Log, sotto Package.
+//! The window chooses folder, configuration and zip; the work runs on a
+//! separate thread. Progress is in a notice (and in the window, if it is
+//! reopened), the full log in the Output Log, under Package.
 
 use gpui_component::scroll::ScrollableElement as _;
 use crate::i18n::{tr, trf};
@@ -30,9 +30,9 @@ use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Configuration {
-    /// Profilo `dist`: ottimizzazione completa, il gioco da distribuire.
+    /// `dist` profile: full optimization, the game to distribute.
     Shipping,
-    /// Profilo `development`: si compila molto prima, per provare il pacchetto.
+    /// `development` profile: compiles much sooner, to try the package.
     Development,
 }
 
@@ -81,9 +81,9 @@ struct Progress {
     step: SharedString,
     fraction: f32,
     since: Instant,
-    /// Quando è cambiata `fraction`, e quanto mancava allora.
+    /// When `fraction` changed, and how much was missing then.
     estimate: Option<(Instant, Duration)>,
-    /// Quanto è durato l'ultimo pacchetto dello stesso progetto e configurazione.
+    /// How long the last package of the same project and configuration lasted.
     previous: Option<Duration>,
 }
 
@@ -99,13 +99,13 @@ impl Progress {
         }
     }
 
-    /// "about 4 min left", quando c'è di che stimarlo.
+    /// "about 4 min left", when there is something to estimate it from.
     fn left(&self) -> Option<String> {
         let from_progress = self.estimate.map(|(at, left)| left.saturating_sub(at.elapsed()));
         let left = blend(from_progress, self.previous, self.since.elapsed(), self.fraction)?;
         Some(match left.as_secs() {
             0 if self.fraction > 0.9 => tr("almost done").to_string(),
-            // Ci vuole più di quanto si pensava: meglio non dire niente.
+            // It takes longer than thought: better to say nothing.
             0 => return None,
             1..=60 => tr("less than a minute left").to_string(),
             seconds => trf("about {minutes} min left", &[("minutes", &seconds.div_ceil(60))]),
@@ -113,13 +113,13 @@ impl Progress {
     }
 }
 
-/// Quanto manca, mettendo insieme l'ultimo pacchetto (che vale di più
-/// all'inizio, quando l'avanzamento dice poco) e come sta andando questo (che
-/// vale di più man mano che si va avanti).
+/// How much is missing, combining the last package (which counts more
+/// at the start, when progress says little) and how this one is going (which
+/// counts more as it goes on).
 fn blend(from_progress: Option<Duration>, previous: Option<Duration>, elapsed: Duration, done: f32) -> Option<Duration> {
-    // Dell'ultimo conta la parte che resta: con la compilazione già fatta (la
-    // cache di cargo) si arriva subito in fondo. Quando questo dura più
-    // dell'altro, l'altro non dice più niente.
+    // Of the last one the remaining part counts: with the compilation already done (the
+    // cargo cache) it gets to the end right away. When this one lasts longer
+    // than the other, the other no longer says anything.
     let from_history = previous
         .map(|total| total.saturating_sub(elapsed).min(total.mul_f32((1. - done).clamp(0., 1.))))
         .filter(|left| !left.is_zero());
@@ -132,8 +132,8 @@ fn blend(from_progress: Option<Duration>, previous: Option<Duration>, elapsed: D
     }
 }
 
-/// Le durate dei pacchetti di un progetto, per configurazione, in
-/// `.oxide/package-times.json`: servono a stimare il prossimo.
+/// The durations of a project's packages, per configuration, in
+/// `.oxide/package-times.json`: they are used to estimate the next one.
 fn times_file(root: &std::path::Path) -> PathBuf {
     root.join(".oxide").join("package-times.json")
 }
@@ -155,7 +155,7 @@ fn remember_time(root: &std::path::Path, configuration: Configuration, took: Dur
     }
 }
 
-/// Quanto manca, se il resto va come quello già fatto. Troppo presto non si sa.
+/// How much is missing, if the rest goes like what has already been done. Too early to know.
 fn remaining(elapsed: Duration, done: f32) -> Option<Duration> {
     (elapsed >= Duration::from_secs(8) && done > 0.02).then(|| elapsed.mul_f32((1. - done).max(0.) / done))
 }
@@ -167,27 +167,27 @@ enum Message {
     Done(Result<(PathBuf, String)>),
 }
 
-/// Il packaging in corso o l'ultimo finito.
+/// The packaging in progress or the last one finished.
 pub struct Packaging {
     status: Status,
-    /// Tutto quello che il packaging dice, separato dal log dell'editor.
+    /// Everything the packaging says, separate from the editor log.
     pub log: LogBuffer,
-    /// Il nome del progetto in corso e il suo avviso.
+    /// The name of the project in progress and its notice.
     name: String,
     toast: ToastId,
-    /// Ferma quello in corso.
+    /// Stops the one in progress.
     cancel: Cancel,
-    /// Progetto e configurazione di quello in corso, per ricordarne la durata.
+    /// Project and configuration of the one in progress, to remember its duration.
     timing: Option<(PathBuf, Configuration)>,
 }
 
-/// Quanta parte del lavoro è la compilazione.
+/// How much of the work is compilation.
 const COMPILING: f32 = 0.9;
-/// Cargo conta i pacchetti, ma l'ultimo è il gioco intero ottimizzato: prende
-/// da solo il tempo che resta fino a [`COMPILING`].
+/// Cargo counts the packages, but the last one is the whole optimized game: it takes
+/// by itself the time left until [`COMPILING`].
 const CRATES: f32 = 0.75;
 
-/// Un passo di `oxide_build`, detto a chi guarda, e quanto è già fatto.
+/// A step of `oxide_build`, told to whoever is watching, and how much is already done.
 fn stage(step: &str) -> (SharedString, f32) {
     const STAGES: [(&str, &str, f32); 6] = [
         ("building", "Compiling the game…", 0.),
@@ -218,7 +218,7 @@ impl Packaging {
         matches!(self.status, Status::Running(_))
     }
 
-    /// Ferma il packaging in corso. Ci mette poco: si ferma anche la compilazione.
+    /// Stops the packaging in progress. It takes little: the compilation stops too.
     pub fn cancel(&mut self, cx: &mut Context<Self>) -> bool {
         if !self.running() || self.cancel.requested() {
             return false;
@@ -270,7 +270,7 @@ impl Packaging {
             })
             .context("cannot start the packaging thread")?;
         cx.spawn(async move |this, cx| {
-            // Il tempo che manca si aggiorna anche quando non c'è altro da dire.
+            // The time left updates even when there is nothing else to say.
             let mut told = Instant::now();
             loop {
                 cx.background_executor().timer(Duration::from_millis(200)).await;
@@ -414,7 +414,7 @@ fn run(project: oxide_project::Project, request: Request, cancel: Cancel, sender
     Ok((report.dist_dir, summary))
 }
 
-/// Toglie i colori ANSI dei messaggi di rustc.
+/// Removes the ANSI colors of the rustc messages.
 fn strip_ansi(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars();
@@ -432,14 +432,14 @@ fn strip_ansi(text: &str) -> String {
     out
 }
 
-/// La cartella proposta: quella di `[package] output` del progetto.
+/// The proposed folder: that of `[package] output` of the project.
 pub fn default_request(cx: &App) -> Option<Request> {
     let project = ProjectState::global(cx).read(cx);
     let out_dir = project.current.as_ref()?.project.output_dir();
     Some(Request { out_dir, configuration: Configuration::Shipping, zip: true })
 }
 
-// ---- Finestra ---------------------------------------------------------------
+// ---- Window -----------------------------------------------------------------
 
 struct OpenPackaging(WindowHandle<Root>);
 impl Global for OpenPackaging {}
@@ -598,7 +598,7 @@ impl Render for PackagingView {
                                     }
                                     let request = this.request.clone();
                                     this.error = this.packaging.update(cx, |packaging, cx| packaging.start(request, cx)).err().map(|err| format!("{err:#}"));
-                                    // Da qui in poi l'avanzamento è nell'avviso.
+                                    // From here on the progress is in the notice.
                                     if this.error.is_none() {
                                         window.remove_window();
                                     }
@@ -619,14 +619,14 @@ mod tests {
     #[test]
     fn the_last_package_counts_most_at_the_start() {
         let seconds = Duration::from_secs;
-        // Solo l'ultimo pacchetto: 10 minuti, ne è passato uno.
+        // Only the last package: 10 minutes, one has passed.
         assert_eq!(blend(None, Some(seconds(600)), seconds(60), 0.), Some(seconds(540)));
-        // A metà valgono uguale.
+        // Halfway they are worth the same.
         assert_eq!(blend(Some(seconds(100)), Some(seconds(600)), seconds(300), 0.5), Some(seconds(200)));
-        // Questo dura già più dell'ultimo: conta solo l'avanzamento.
+        // This one already lasts longer than the last: only the progress counts.
         assert_eq!(blend(Some(seconds(30)), Some(seconds(600)), seconds(700), 0.2), Some(seconds(30)));
         assert_eq!(blend(None, None, seconds(5), 0.), None);
-        // Compilazione già in cache: al 90% dopo pochi secondi resta un decimo dell'ultimo.
+        // Compilation already cached: at 90% after a few seconds a tenth of the last remains.
         assert_eq!(blend(None, Some(seconds(460)), seconds(4), 0.9).map(|left| left.as_secs()), Some(46));
     }
 
@@ -634,7 +634,7 @@ mod tests {
     fn the_time_left_follows_what_is_done() {
         let seconds = Duration::from_secs;
         assert_eq!(remaining(seconds(60), 0.25), Some(seconds(180)));
-        // All'inizio non c'è di che stimare.
+        // At the start there is nothing to estimate from.
         assert_eq!(remaining(seconds(2), 0.25), None);
         assert_eq!(remaining(seconds(60), 0.), None);
         assert_eq!(remaining(seconds(60), 1.), Some(seconds(0)));

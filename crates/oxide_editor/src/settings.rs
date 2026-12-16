@@ -1,6 +1,6 @@
-//! Preferenze dell'editor (Edit › Editor Preferences): dimensione del font,
-//! lingua, antialiasing del testo. Salvate in
-//! `%APPDATA%\OxideEngine\editor_settings.json` (o in `OXIDE_EDITOR_CONFIG_DIR`).
+//! Editor preferences (Edit › Editor Preferences): font size,
+//! language, text antialiasing. Saved in
+//! `%APPDATA%\OxideEngine\editor_settings.json` (or in `OXIDE_EDITOR_CONFIG_DIR`).
 
 use crate::i18n;
 use gpui::{App, Global, TextRenderingMode, px};
@@ -13,21 +13,21 @@ pub const MIN_FONT_SIZE: f32 = 11.;
 pub const MAX_FONT_SIZE: f32 = 18.;
 pub const DEFAULT_FONT_SIZE: f32 = 14.;
 
-/// Il font dell'interfaccia quando non si è ancora letta la preferenza.
+/// The interface font when the preference has not been read yet.
 pub const UI_FONT: &str = "Lato";
-/// Il font dei log.
+/// The log font.
 pub const MONO_FONT: &str = "Consolas";
-/// Il font del marchio (la scritta "OxideEngine"), incorporato: la splash lo
-/// usa per versione e stato.
+/// The brand font (the "OxideEngine" wordmark), embedded: the splash uses it
+/// for version and status.
 pub const BRAND_FONT: &str = "Lato";
 
-/// Il font dell'interfaccia, fra quelli incorporati.
+/// The interface font, among the embedded ones.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub enum UiFont {
-    /// Il font del marchio: più morbido, titoli in semigrassetto.
+    /// The brand font: softer, semibold headings.
     #[default]
     Lato,
-    /// Quello di Unreal.
+    /// Unreal's one.
     Roboto,
 }
 
@@ -42,19 +42,19 @@ impl UiFont {
     }
 }
 
-/// Il font dell'interfaccia scelto nelle Preferenze.
+/// The interface font chosen in the Preferences.
 pub fn ui_font(cx: &App) -> &'static str {
     Settings::global(cx).ui_font.family()
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub enum TextAntialiasing {
-    /// Scala di grigi: bordi morbidi, l'aspetto più vicino a quello di Unreal.
+    /// Grayscale: soft edges, the look closest to Unreal's.
     #[default]
     Grayscale,
-    /// ClearType: più nitido sui monitor LCD.
+    /// ClearType: sharper on LCD monitors.
     Subpixel,
-    /// Quello che sceglie Windows.
+    /// What Windows chooses.
     System,
 }
 
@@ -81,55 +81,55 @@ impl TextAntialiasing {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Settings {
-    /// Dimensione del testo normale, in pixel logici.
+    /// Size of the normal text, in logical pixels.
     pub font_size: f32,
     pub ui_font: UiFont,
     pub language: String,
     pub text_antialiasing: TextAntialiasing,
-    /// Altezza del cassetto dell'Output Log, come frazione della finestra.
+    /// Height of the Output Log drawer, as a fraction of the window.
     pub output_drawer_height: f32,
-    /// Scorciatoie personalizzate: id del comando → tasti (`ctrl-shift-d`).
-    /// Una stringa vuota toglie la scorciatoia; un comando assente usa la
-    /// predefinita.
+    /// Custom shortcuts: command id → keys (`ctrl-shift-d`).
+    /// An empty string removes the shortcut; a missing command uses the
+    /// default one.
     pub keybindings: std::collections::BTreeMap<String, String>,
-    /// Progetti aperti di recente, il più recente per primo (Project Browser).
+    /// Recently opened projects, the most recent first (Project Browser).
     pub recent_projects: Vec<RecentProject>,
-    /// Il Content Browser e Import Settings sono già stati aggiunti a un
-    /// layout salvato prima che esistessero: se l'utente li chiude, restano chiusi.
+    /// The Content Browser and Import Settings have already been added to a
+    /// layout saved before they existed: if the user closes them, they stay closed.
     pub content_panels_added: bool,
-    /// Render Settings e Lights già aggiunti a un layout salvato prima che
-    /// esistessero (come `content_panels_added`).
+    /// Render Settings and Lights already added to a layout saved before
+    /// they existed (like `content_panels_added`).
     pub render_panels_added: bool,
-    /// Audio Mixer già aggiunto a un layout salvato prima che esistesse.
+    /// Audio Mixer already added to a layout saved before it existed.
     pub audio_panel_added: bool,
-    /// Particles già aggiunto a un layout salvato prima che esistesse.
+    /// Particles already added to a layout saved before it existed.
     pub particles_panel_added: bool,
-    /// Animation già aggiunto a un layout salvato prima che esistesse.
+    /// Animation already added to a layout saved before it existed.
     pub animation_panel_added: bool,
-    /// La splash all'avvio. `--nosplash` la salta per un solo avvio.
+    /// The splash at startup. `--nosplash` skips it for a single start.
     pub show_splash: bool,
     /// Look for a new version when the editor opens and then every hour.
     pub check_updates: bool,
-    /// Il layout del dock dei documenti degli asset, per tipo (`texture`,
-    /// `gltf`…), come lo salva `gpui-component`.
+    /// The dock layout of the asset documents, per type (`texture`,
+    /// `gltf`…), as saved by `gpui-component`.
     pub document_layouts: std::collections::BTreeMap<String, serde_json::Value>,
-    /// Come compilare il gioco (Debug / Development / Release); un progetto
-    /// può fissarla con `[game] profile` nel file di progetto.
+    /// How to compile the game (Debug / Development / Release); a project
+    /// can fix it with `[game] profile` in the project file.
     pub game_build: oxide_project::BuildConfiguration,
-    /// Nei materiali ogni nodo mostra la sua anteprima (Node Preview).
+    /// In materials every node shows its preview (Node Preview).
     pub material_node_previews: bool,
-    /// Compila il gioco con Tracy (`oxide_runtime/tracy`, cioè `trace_tracy`
-    /// di Bevy) per collegargli il profiler Tracy.
+    /// Compiles the game with Tracy (`oxide_runtime/tracy`, that is Bevy's
+    /// `trace_tracy`) to connect the Tracy profiler to it.
     pub game_tracy: bool,
-    /// Velocità della camera del viewport, in metri al secondo.
+    /// Speed of the viewport camera, in meters per second.
     pub camera_speed: f32,
-    /// La larghezza della colonna dei nomi nelle proprietà (Details,
-    /// materiali, effetti…), in pixel: si trascina dal divisorio.
+    /// The width of the names column in the properties (Details,
+    /// materials, effects…), in pixels: dragged from the divider.
     pub property_label_width: f32,
-    /// Come si disegna il viewport: antialiasing, qualità e risoluzione.
+    /// How the viewport is drawn: antialiasing, quality and resolution.
     pub view_quality: ViewQuality,
-    /// Le schede di un riquadro vanno a capo su più righe invece di
-    /// restringersi sulla stessa riga.
+    /// The tabs of a pane wrap onto several rows instead of
+    /// shrinking on the same row.
     pub wrap_tabs: bool,
     /// The side of the Content Browser's thumbnails, in pixels; 0 shows a
     /// list instead of tiles. One of `content_browser::THUMBNAIL_SIZES`.
@@ -138,19 +138,19 @@ pub struct Settings {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct RecentProject {
-    /// La cartella che contiene il file `.oxideprj`.
+    /// The folder that contains the `.oxideprj` file.
     pub path: PathBuf,
     pub name: String,
-    /// Secondi dall'epoca Unix.
+    /// Seconds since the Unix epoch.
     pub opened: u64,
 }
 
-/// Quanti progetti recenti si ricordano.
+/// How many recent projects are remembered.
 pub const MAX_RECENT: usize = 12;
 
 impl Settings {
-    /// Solo ciò che si sceglie nelle Preferenze torna com'era: progetti
-    /// recenti e disposizioni dei pannelli restano.
+    /// Only what is chosen in the Preferences goes back to how it was: recent
+    /// projects and panel arrangements stay.
     pub fn reset_preferences(&mut self) {
         let default = Settings::default();
         self.font_size = default.font_size;
@@ -197,7 +197,7 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// Valori fuori dai limiti (file modificato a mano) riportati dentro.
+    /// Values outside the limits (hand-edited file) brought back inside.
     pub fn sanitized(mut self) -> Self {
         if !self.font_size.is_finite() {
             self.font_size = DEFAULT_FONT_SIZE;
@@ -206,7 +206,7 @@ impl Settings {
         if !self.output_drawer_height.is_finite() {
             self.output_drawer_height = crate::workspace::drawer::DEFAULT_FRACTION;
         }
-        // I limiti in pixel li applica il cassetto, che conosce la finestra.
+        // The limits in pixels are applied by the drawer, which knows the window.
         self.output_drawer_height = self.output_drawer_height.clamp(0.05, crate::workspace::drawer::MAX_FRACTION);
         self.camera_speed = CameraSpeed::clamp(self.camera_speed);
         self.property_label_width = crate::ui::clamp_label_width(self.property_label_width);
@@ -215,8 +215,8 @@ impl Settings {
         self
     }
 
-    /// La dimensione del `rem` di GPUI: il testo normale dell'editor è
-    /// `text_sm` (0,875 rem), quindi è il `rem` a scalare tutto.
+    /// The size of GPUI's `rem`: the normal text of the editor is
+    /// `text_sm` (0.875 rem), so it is the `rem` that scales everything.
     pub fn rem_size(&self) -> f32 {
         self.font_size / 0.875
     }
@@ -230,12 +230,12 @@ struct GlobalSettings(Settings);
 
 impl Global for GlobalSettings {}
 
-/// Variabile d'ambiente con una cartella al posto di `%APPDATA%\OxideEngine`
-/// per preferenze e layout: un editor di prova (o un agente) non tocca quelli
-/// dell'utente.
+/// Environment variable with a folder in place of `%APPDATA%\OxideEngine`
+/// for preferences and layout: a test editor (or an agent) does not touch the
+/// user's.
 pub const ENV_CONFIG_DIR: &str = "OXIDE_EDITOR_CONFIG_DIR";
 
-/// La cartella di preferenze e layout.
+/// The preferences and layout folder.
 pub fn config_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os(ENV_CONFIG_DIR) {
         return Some(PathBuf::from(dir));
@@ -267,7 +267,7 @@ fn write(settings: &Settings) {
     }
 }
 
-/// Registra i font incorporati, legge le preferenze e le applica.
+/// Registers the embedded fonts, reads the preferences and applies them.
 pub fn init(cx: &mut App) {
     let fonts: Vec<std::borrow::Cow<'static, [u8]>> = vec![
         include_bytes!("../assets/fonts/Roboto-Light.ttf").as_slice().into(),
@@ -297,7 +297,7 @@ fn apply(settings: &Settings, cx: &mut App) {
     theme.font_size = px(settings.font_size);
 }
 
-/// Mette il progetto in cima ai recenti.
+/// Puts the project at the top of the recents.
 pub fn remember_project(root: &std::path::Path, name: &str, cx: &mut App) {
     let opened = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -313,12 +313,12 @@ fn push_recent(list: &mut Vec<RecentProject>, project: RecentProject) {
     list.truncate(MAX_RECENT);
 }
 
-/// Toglie un progetto dai recenti (per esempio una cartella che non esiste più).
+/// Removes a project from the recents (for example a folder that no longer exists).
 pub fn forget_project(path: &std::path::Path, cx: &mut App) {
     update(cx, |settings| settings.recent_projects.retain(|existing| existing.path != path));
 }
 
-/// Cambia le preferenze, le salva e ridisegna tutte le finestre.
+/// Changes the preferences, saves them and redraws all the windows.
 pub fn update(cx: &mut App, change: impl FnOnce(&mut Settings)) {
     let mut settings = Settings::global(cx).clone();
     change(&mut settings);

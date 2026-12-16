@@ -1,6 +1,6 @@
-// Grana della pellicola (vedi `film_grain.rs`): rumore a valore con grani di
-// `size` pixel, nuovo a ogni frame, aggiunto in uno spazio percettivo
-// (radice quadrata della luce) e più debole nelle luci.
+// Film grain (see `film_grain.rs`): value noise with grains of
+// `size` pixels, new on every frame, added in a perceptual space
+// (square root of the light) and weaker in the highlights.
 
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
 
@@ -14,7 +14,7 @@ struct FilmGrain {
 @group(0) @binding(0) var source: texture_2d<f32>;
 @group(0) @binding(1) var<uniform> grain: FilmGrain;
 
-/// pcg3d (Jarzynski e Olano): tre interi in, un valore in [0, 1) out.
+/// pcg3d (Jarzynski and Olano): three integers in, a value in [0, 1) out.
 fn hash(v: vec3<u32>) -> f32 {
     var p = v * 1664525u + 1013904223u;
     p.x += p.y * p.z;
@@ -25,7 +25,7 @@ fn hash(v: vec3<u32>) -> f32 {
     return f32(p.x >> 8u) / 16777216.0;
 }
 
-/// Rumore a valore liscio, in [-1, 1], con celle di `size` pixel.
+/// Smooth value noise, in [-1, 1], with cells of `size` pixels.
 fn noise(position: vec2<f32>) -> f32 {
     let p = position / grain.size;
     let cell = floor(p);
@@ -45,7 +45,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let color = textureLoad(source, vec2<i32>(in.position.xy), 0);
     let perceptual = sqrt(max(color.rgb, vec3(0.0)));
     let luma = dot(perceptual, vec3(0.2126, 0.7152, 0.0722));
-    // Piena nelle ombre e nei toni medi, `highlights` nelle luci.
+    // Full in the shadows and mid tones, `highlights` in the highlights.
     let response = mix(1.0, grain.highlights, smoothstep(0.4, 1.0, luma));
     let n = noise(in.position.xy) * grain.intensity * 0.12 * response;
     let grained = max(perceptual + vec3(n), vec3(0.0));

@@ -1,14 +1,15 @@
-//! L'anteprima dei materiali: le immagini le rende il gioco
-//! (`oxide.material.preview`), qui si chiedono a intervalli e si mostrano.
+//! The material preview: the game renders the images
+//! (`oxide.material.preview`), here they are requested at intervals and shown.
 //!
-//! Una richiesta porta il grafo (o l'istanza) così com'è nell'editor, anche
-//! non salvato, e l'orbita della camera; la risposta lo stato di compilazione
-//! e, se sono cambiate, l'immagine della mesh e la griglia delle miniature
-//! dei nodi. Finché la vista si disegna si richiede; quando non si vede più
-//! ci si ferma, e il gioco smonta l'anteprima da sé.
+//! A request carries the graph (or the instance) as it is in the editor, even
+//! unsaved, and the camera orbit; the reply carries the compile status and,
+//! if they changed, the mesh image and the grid of node thumbnails. While the
+//! view is drawn it keeps requesting; when it is no longer seen it stops,
+//! and the game tears the preview down by itself.
 //!
-//! Da fermi si chiede ogni tanto; mentre si gira la vista o si cambia un
-//! valore le richieste si susseguono senza pause, così l'immagine segue il mouse.
+//! At rest it asks now and then; while the view is turned or a value is
+//! changed the requests follow one another without pauses, so the image
+//! follows the mouse.
 
 use crate::session::Session;
 use crate::i18n::{tr, tr_dyn};
@@ -21,31 +22,31 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// Fra due richieste.
+/// Between two requests.
 const INTERVAL: Duration = Duration::from_millis(110);
-/// Lo stesso, mentre si fa un gesto: quanto basta a non chiedere due volte lo stesso frame.
+/// The same, during a gesture: just enough not to ask for the same frame twice.
 const BUSY_INTERVAL: Duration = Duration::from_millis(8);
-/// Le miniature si aggiornano più di rado: sono un'immagine grande.
+/// Thumbnails update less often: they are a big image.
 const THUMBNAILS_INTERVAL: Duration = Duration::from_millis(400);
-/// Dopo un gesto (orbita, valore cambiato) si chiede senza pause per questo tempo.
+/// After a gesture (orbit, changed value) it asks without pauses for this long.
 const BUSY_FOR: Duration = Duration::from_millis(500);
-/// Se la vista non si disegna da questo tempo non si chiede più.
+/// If the view has not been drawn for this long it stops asking.
 const VISIBLE_FOR: Duration = Duration::from_millis(1500);
 static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
-/// La vista di partenza: gradi e metri.
+/// The starting view: degrees and metres.
 const YAW: f32 = 35.;
 const PITCH: f32 = 20.;
 const DISTANCE: f32 = 2.4;
 
 pub const MESHES: [(&str, &str); 4] = [("sphere", "Sphere"), ("cube", "Cube"), ("plane", "Plane"), ("cylinder", "Cylinder")];
 
-/// Che cosa mostrare: lo dice chi ospita l'anteprima a ogni richiesta.
+/// What to show: the host of the preview says it on every request.
 pub struct PreviewSource {
     pub session: String,
     pub graph: Option<String>,
     pub instance: Option<String>,
-    /// Le uscite dei nodi di cui fare la miniatura.
+    /// The outputs of the nodes to make a thumbnail of.
     pub nodes: Vec<(NodeId, String)>,
 }
 
@@ -60,38 +61,38 @@ pub struct Preview {
     pub pitch: f32,
     pub distance: f32,
     pub size: u32,
-    /// Solo i colori, senza luce. Non dipende dalla vista del viewport.
+    /// Colours only, no light. Does not depend on the viewport view.
     pub unlit: bool,
     pub image: Option<Arc<RenderImage>>,
     pub thumbnails: HashMap<NodeId, Arc<RenderImage>>,
-    /// Lo stato del materiale secondo il gioco (errori dello shader compresi).
+    /// The material status according to the game (shader errors included).
     pub status: Option<MaterialStatus>,
-    /// `false` se il gioco non è collegato.
+    /// `false` if the game is not connected.
     pub connected: bool,
     pub error: Option<String>,
-    /// Distingue le anteprime aperte (vedi [`Owner`]).
+    /// Tells the open previews apart (see [`Owner`]).
     id: u64,
     frame_serial: u64,
-    /// L'immagine mostrata: una decodificata in ritardo non la sostituisce.
+    /// The image shown: one decoded late does not replace it.
     shown_serial: u64,
     thumbnails_serial: u64,
-    /// I nodi delle miniature che si hanno, e quando sono arrivate.
+    /// The nodes of the thumbnails we have, and when they arrived.
     thumbnails_of: Vec<(NodeId, String)>,
     thumbnails_at: Option<Instant>,
     in_flight: bool,
     last: Option<Instant>,
     last_render: Instant,
     looping: bool,
-    /// Il giro di richieste in corso: un'attesa di un giro vecchio non conta.
+    /// The current round of requests: a wait from an old round does not count.
     round: u64,
-    /// L'ultimo gesto, e quello a cui l'immagine non ha ancora risposto.
+    /// The last gesture, and the one the image has not answered yet.
     touched: Option<Instant>,
     waiting: Option<Instant>,
-    /// Quanto ci ha messo l'immagine a seguire l'ultimo gesto.
+    /// How long the image took to follow the last gesture.
     pub latency: Option<Duration>,
-    /// Immagini arrivate da quando la vista è aperta.
+    /// Images received since the view was opened.
     pub images: u64,
-    /// Immagini sostituite, da togliere dalla GPU al prossimo disegno.
+    /// Replaced images, to be dropped from the GPU at the next draw.
     stale: Vec<Arc<RenderImage>>,
 }
 
@@ -130,14 +131,14 @@ impl Default for Preview {
 }
 
 impl Preview {
-    /// Trascinando sull'anteprima la camera orbita.
+    /// Dragging on the preview orbits the camera.
     pub fn orbit(&mut self, dx: f32, dy: f32) {
         self.yaw = (self.yaw - dx * 0.5).rem_euclid(360.);
         self.pitch = (self.pitch + dy * 0.5).clamp(-85., 85.);
         self.touch();
     }
 
-    /// Torna alla vista di partenza.
+    /// Goes back to the starting view.
     pub fn reset_view(&mut self) {
         (self.yaw, self.pitch, self.distance) = (YAW, PITCH, DISTANCE);
         self.touch();
@@ -150,7 +151,7 @@ impl Preview {
         }
     }
 
-    /// Qualcosa è cambiato: l'immagine nuova serve subito.
+    /// Something changed: the new image is needed right away.
     pub fn touch(&mut self) {
         let now = Instant::now();
         self.touched = Some(now);
@@ -166,7 +167,7 @@ impl Preview {
         self.touch();
     }
 
-    /// La mesh è cambiata: l'immagine vecchia non vale più.
+    /// The mesh changed: the old image is no longer valid.
     pub fn set_mesh(&mut self, mesh: &'static str) {
         if self.mesh != mesh {
             self.mesh = mesh;
@@ -175,7 +176,7 @@ impl Preview {
     }
 }
 
-/// L'immagine, o che cosa si sta aspettando.
+/// The image, or what is being waited for.
 pub fn picture(preview: &Preview, side: f32) -> AnyElement {
     let text = match &preview.image {
         Some(image) => return gpui::img(gpui::ImageSource::Render(image.clone())).size(px(side)).into_any_element(),
@@ -186,7 +187,7 @@ pub fn picture(preview: &Preview, side: f32) -> AnyElement {
     div().p_4().text_xs().text_color(rgb(ui::TEXT_DIM)).child(text).into_any_element()
 }
 
-/// I comandi sotto l'immagine: forma, luce e vista di partenza.
+/// The controls under the image: shape, light and starting view.
 pub fn controls<H: PreviewHost + Render>(host: &mut H, cx: &mut Context<H>) -> impl IntoElement + use<H> {
     let (mesh, unlit) = (host.preview().mesh, host.preview().unlit);
     let mut shapes = div().flex().gap_1();
@@ -220,7 +221,7 @@ pub fn controls<H: PreviewHost + Render>(host: &mut H, cx: &mut Context<H>) -> i
     div().flex().flex_col().gap_1().child(shapes).child(view)
 }
 
-/// RGBA (dal gioco) → immagine di GPUI (BGRA).
+/// RGBA (from the game) → GPUI image (BGRA).
 fn render_image(width: u32, height: u32, mut rgba: Vec<u8>) -> Option<Arc<RenderImage>> {
     for pixel in rgba.chunks_exact_mut(4) {
         pixel.swap(0, 2);
@@ -234,7 +235,7 @@ fn decode(frame: &FrameData) -> Option<(u32, u32, Vec<u8>)> {
     (bytes.len() == (frame.width * frame.height * 4) as usize).then_some((frame.width, frame.height, bytes))
 }
 
-/// Ritaglia le celle della griglia delle miniature, una per nodo.
+/// Cuts out the cells of the thumbnail grid, one per node.
 fn split_thumbnails(width: u32, height: u32, data: &[u8], columns: u32, count: usize) -> Vec<(u32, Vec<u8>)> {
     if columns == 0 || count == 0 {
         return Vec::new();
@@ -257,8 +258,8 @@ fn split_thumbnails(width: u32, height: u32, data: &[u8], columns: u32, count: u
         .collect()
 }
 
-/// L'anteprima che chiede immagini al gioco, che ha un solo studio: quella che
-/// si vede, o fra due finestre quella attiva.
+/// The preview that requests images from the game, which has a single
+/// studio: the one that is visible, or between two windows the active one.
 #[derive(Clone, Copy)]
 struct Owner {
     preview: u64,
@@ -275,7 +276,7 @@ impl Preview {
         OWNER.get().is_some_and(|owner| owner.preview == self.id)
     }
 
-    /// Si vede: lo studio passa a lei, se un'altra finestra non lo sta usando.
+    /// It is visible: the studio passes to it, if another window is not using it.
     fn claim_studio(&mut self, window: &Window) {
         let here = window.window_handle().window_id();
         let free = OWNER.get().is_none_or(|owner| {
@@ -296,8 +297,8 @@ struct Decoded {
     thumbnails: Vec<(u32, Vec<u8>)>,
 }
 
-/// Da chiamare a ogni disegno della vista che mostra l'anteprima: toglie
-/// dalla GPU le immagini sostituite e tiene vivo il giro delle richieste.
+/// To be called on every draw of the view that shows the preview: it drops
+/// the replaced images from the GPU and keeps the round of requests alive.
 pub fn tick<H: PreviewHost>(host: &mut H, window: &mut Window, cx: &mut Context<H>) {
     let preview = host.preview();
     preview.last_render = Instant::now();
@@ -305,7 +306,7 @@ pub fn tick<H: PreviewHost>(host: &mut H, window: &mut Window, cx: &mut Context<
     for image in preview.stale.drain(..) {
         let _ = window.drop_image(image);
     }
-    // Dopo un gesto non si aspetta la prossima richiesta: si comincia un giro nuovo.
+    // After a gesture we do not wait for the next request: a new round starts.
     if !preview.looping || (preview.busy() && !preview.in_flight) {
         preview.looping = true;
         request(host, cx);
@@ -315,12 +316,12 @@ pub fn tick<H: PreviewHost>(host: &mut H, window: &mut Window, cx: &mut Context<
 fn request<H: PreviewHost>(host: &mut H, cx: &mut Context<H>) {
     if host.preview().last_render.elapsed() > VISIBLE_FOR {
         host.preview().looping = false;
-        // Può anche aver risposto tardi il gioco (compilava uno shader): se la
-        // vista si vede ancora, il disegno che segue fa ripartire il giro.
+        // The game may also have answered late (it was compiling a shader): if
+        // the view is still visible, the draw that follows restarts the round.
         cx.notify();
         return;
     }
-    // Un disegno ogni tanto anche se non cambia nulla: dice che la vista si vede ancora.
+    // A draw now and then even if nothing changes: it says the view is still visible.
     if host.preview().last_render.elapsed() > VISIBLE_FOR / 3 {
         cx.notify();
     }
@@ -393,8 +394,8 @@ fn request<H: PreviewHost>(host: &mut H, cx: &mut Context<H>) {
                 Ok::<PreviewReply, anyhow::Error>(serde_json::from_value(value)?)
             })
             .await;
-        // Mentre si gira la vista la prossima immagine si chiede subito, senza
-        // aspettare di aver decodificato questa.
+        // While the view is turned, the next image is requested right away,
+        // without waiting to have decoded this one.
         let mut chained = false;
         if let Ok(reply) = &result
             && reply.thumbnails.is_none()
@@ -416,7 +417,7 @@ fn request<H: PreviewHost>(host: &mut H, cx: &mut Context<H>) {
             .background_executor()
             .spawn(async move {
                 let reply = result?;
-                // Decodifica e ritaglio fuori dal thread dell'interfaccia.
+                // Decoding and cutting outside the UI thread.
                 let frame = reply.frame.as_ref().and_then(decode).and_then(|(width, height, data)| render_image(width, height, data));
                 let thumbnails = match reply.thumbnails.as_ref().and_then(decode) {
                     Some((width, height, data)) => split_thumbnails(width, height, &data, reply.thumbnail_columns, count),
@@ -490,7 +491,7 @@ mod tests {
 
     #[test]
     fn thumbnails_are_cut_from_the_grid() {
-        // Griglia 2×2 di celle da 2 px: ogni cella ha il suo valore.
+        // 2×2 grid of 2 px cells: each cell has its own value.
         let (width, height, cell) = (4u32, 4u32, 2u32);
         let mut data = vec![0u8; (width * height * 4) as usize];
         for y in 0..height {

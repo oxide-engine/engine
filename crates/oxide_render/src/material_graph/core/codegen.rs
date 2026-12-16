@@ -1,18 +1,18 @@
-//! Dal grafo al WGSL.
+//! From the graph to WGSL.
 //!
-//! La valutazione parte dai pin di Material Output e risale i collegamenti:
-//! un nodo si emette solo se qualcuno ne chiede un'uscita (il codice morto
-//! non entra nello shader) e una volta sola per stadio. Ogni uscita diventa
-//! un `let`; le funzioni di materiale si espandono sul posto.
+//! The evaluation starts from the Material Output pins and goes up the links:
+//! a node is emitted only if someone asks for one of its outputs (dead code
+//! does not enter the shader) and only once per stage. Each output becomes
+//! a `let`; material functions are expanded in place.
 //!
-//! Il risultato ([`Compiled`]) ha due forme dello stesso codice:
-//! - `body`: WGSL puro (strutture, binding, helper e le tre funzioni
-//!   `oxmat_surface`, `oxmat_opacity`, `oxmat_wpo`), che naga valida da solo;
-//! - `wesl`: il modulo per Bevy, cioè `body` più gli entry point che lo
-//!   agganciano alle passate di `StandardMaterial` ([`super::wesl`]).
+//! The result ([`Compiled`]) has two forms of the same code:
+//! - `body`: pure WGSL (structs, bindings, helpers and the three functions
+//!   `oxmat_surface`, `oxmat_opacity`, `oxmat_wpo`), which naga validates on its own;
+//! - `wesl`: the module for Bevy, that is `body` plus the entry points that
+//!   hook it into the passes of `StandardMaterial` ([`super::wesl`]).
 //!
-//! La validazione ([`validate`]) usa lo stesso emettitore su tutti i nodi,
-//! anche quelli non collegati all'uscita, e ne raccoglie gli errori per nodo.
+//! The validation ([`validate`]) uses the same emitter on all the nodes,
+//! even those not connected to the output, and collects the errors per node.
 
 use super::graph::{BlendMode, GraphKind, MaterialGraph, MaterialSettings, Node, NodeId, PinRef, ShadingModel, fnv1a};
 use super::nodes::{self, NodeDef, PinDef, PinDefault, PinKind};
@@ -21,12 +21,12 @@ use super::wgsl_lib;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
-/// Parametri numerici al più (uno slot `vec4` ciascuno nell'uniform).
+/// At most this many numeric parameters (one `vec4` slot each in the uniform).
 pub const MAX_PARAMS: usize = 64;
-/// Texture al più per materiale.
+/// At most this many textures per material.
 pub const MAX_TEXTURES: usize = 8;
 
-/// Un errore già scritto fra le diagnostiche: chi lo riceve non lo ripete.
+/// An error already written among the diagnostics: whoever receives it does not repeat it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Reported;
 pub type R<T> = Result<T, Reported>;
@@ -34,7 +34,7 @@ pub type R<T> = Result<T, Reported>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Stage {
     Fragment,
-    /// World Position Offset: niente derivate né dati dello schermo.
+    /// World Position Offset: no derivatives or screen data.
     Vertex,
 }
 
@@ -44,7 +44,7 @@ pub enum Severity {
     Error,
 }
 
-/// Un problema del grafo, sul nodo (e sul pin) che lo causa.
+/// A problem of the graph, on the node (and pin) that causes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Diagnostic {
     pub node: Option<NodeId>,
@@ -62,13 +62,13 @@ impl std::fmt::Display for Diagnostic {
     }
 }
 
-/// Da dove arrivano le funzioni di materiale (`.oxmatfn`) chiamate dal grafo.
+/// Where the material functions (`.oxmatfn`) called by the graph come from.
 pub trait FunctionLibrary {
-    /// Il grafo della funzione al percorso `path` del Content.
+    /// The graph of the function at `path` of the Content.
     fn function(&self, path: &str) -> Option<MaterialGraph>;
 }
 
-/// Nessuna funzione disponibile.
+/// No function available.
 pub struct NoFunctions;
 
 impl FunctionLibrary for NoFunctions {
@@ -89,7 +89,7 @@ impl<F: Fn(&str) -> Option<MaterialGraph>> FunctionLibrary for F {
     }
 }
 
-/// L'uscita di un nodo: pin, espressione WGSL, tipo.
+/// The output of a node: pin, WGSL expression, type.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Out {
     pub pin: String,
@@ -97,7 +97,7 @@ pub struct Out {
     pub ty: PinType,
 }
 
-/// Un parametro numerico nell'uniform del materiale (`oxmat.v[slot]`).
+/// A numeric parameter in the material uniform (`oxmat.v[slot]`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParamSlot {
     pub name: String,
@@ -106,66 +106,66 @@ pub struct ParamSlot {
     pub slot: usize,
 }
 
-/// Una texture del materiale (`oxmat_tex{slot}`).
+/// A material texture (`oxmat_tex{slot}`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextureSlot {
-    /// Il nome del parametro, se la texture è esposta.
+    /// The name of the parameter, if the texture is exposed.
     pub param: Option<String>,
-    /// Percorso nel Content (vuoto = bianca).
+    /// Path in the Content (empty = white).
     pub path: String,
     pub slot: usize,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct CompileOptions {
-    /// Valori degli switch statici (dalle istanze); gli altri usano il default.
+    /// Values of the static switches (from the instances); the others use the default.
     pub static_overrides: BTreeMap<String, bool>,
-    /// Miniature dei nodi: le uscite da mostrare come colore di un materiale
-    /// senza luce. Uno shader solo per tutte: quale, lo dice il parametro [`CELL_PARAM`].
+    /// Node thumbnails: the outputs to show as the color of an unlit material.
+    /// One shader for all of them: which one is told by the [`CELL_PARAM`] parameter.
     pub previews: Vec<PinRef>,
-    /// Per l'editor: i valori scritti nel grafo (costanti, ingressi non
-    /// collegati) vanno nell'uniform invece che nel codice. Trascinando un
-    /// colore cambia solo l'uniform: lo shader resta lo stesso. Il gioco
-    /// distribuito li tiene nel codice, dove il compilatore li semplifica.
+    /// For the editor: the values written in the graph (constants, unconnected
+    /// inputs) go into the uniform instead of the code. Dragging a
+    /// color changes only the uniform: the shader stays the same. The distributed
+    /// game keeps them in the code, where the compiler simplifies them.
     pub live_values: bool,
 }
 
-/// I parametri interni (valori dal vivo) hanno un nome che comincia così: non
-/// sono esposti e non compaiono fra quelli del materiale.
+/// The internal parameters (live values) have a name that starts like this: they
+/// are not exposed and do not appear among those of the material.
 pub const INTERNAL_PREFIX: char = '@';
-/// Il parametro interno che sceglie quale delle [`CompileOptions::previews`] mostrare.
+/// The internal parameter that chooses which of the [`CompileOptions::previews`] to show.
 pub const CELL_PARAM: &str = "@cell";
-/// Quanti slot dell'uniform al più possono occupare i valori dal vivo, insieme
-/// ai parametri: gli altri restano per chi viene dopo.
+/// How many uniform slots at most the live values can take, together
+/// with the parameters: the others stay for whoever comes after.
 const LIVE_SLOTS: usize = 56;
 
-/// Uno shader generato da un grafo.
+/// A shader generated from a graph.
 #[derive(Clone, Debug)]
 pub struct Compiled {
-    /// Il modulo WESL per Bevy.
+    /// The WESL module for Bevy.
     pub wesl: String,
-    /// Il WGSL puro (senza gli entry point di Bevy).
+    /// The pure WGSL (without Bevy's entry points).
     pub body: String,
     pub params: Vec<ParamSlot>,
     pub textures: Vec<TextureSlot>,
-    /// Gli switch statici incontrati e il valore usato.
+    /// The static switches met and the value used.
     pub static_switches: BTreeMap<String, bool>,
     pub settings: MaterialSettings,
-    /// World Position Offset è collegato: serve il vertex shader del grafo.
+    /// World Position Offset is connected: the graph's vertex shader is needed.
     pub uses_wpo: bool,
-    /// Normal è collegato.
+    /// Normal is connected.
     pub uses_normal: bool,
-    /// Hash del WESL: due grafi con lo stesso hash usano la stessa pipeline.
+    /// Hash of the WESL: two graphs with the same hash use the same pipeline.
     pub hash: u64,
     pub warnings: Vec<Diagnostic>,
-    /// Il tipo di ogni uscita valutata (per l'editor).
+    /// The type of each evaluated output (for the editor).
     pub pin_types: BTreeMap<(NodeId, String), PinType>,
 }
 
 impl Compiled {
-    /// Un modulo WGSL completo per naga: `body` più entry point di prova che
-    /// chiamano le tre funzioni del grafo. Non serve a Bevy: serve ai test e
-    /// a trovare gli errori senza un gioco aperto.
+    /// A complete WGSL module for naga: `body` plus test entry points that
+    /// call the three functions of the graph. Bevy does not need it: it serves the tests and
+    /// finding errors without a game open.
     pub fn validation_wgsl(&self) -> String {
         format!(
             "{}\n\
@@ -190,10 +190,10 @@ impl Compiled {
 }
 
 impl Compiled {
-    /// Le funzioni del grafo come layer di un materiale che ne mescola diversi
-    /// (il terreno): ogni nome prende il prefisso `prefix`, i parametri si
-    /// leggono da `params` (un'espressione di tipo `OxParams`), le texture dalle
-    /// variabili `textures` (una per slot). [`layer_types`] va incluso una volta.
+    /// The functions of the graph as layers of a material that mixes several
+    /// (the terrain): each name takes the prefix `prefix`, the parameters are
+    /// read from `params` (an expression of type `OxParams`), the textures from the
+    /// variables `textures` (one per slot). [`layer_types`] must be included once.
     pub fn layer_wgsl(&self, prefix: &str, params: &str, textures: &[String]) -> String {
         let body = self.body.strip_prefix(BODY_HEADER).unwrap_or(&self.body);
         let mut out = String::with_capacity(body.len() + body.len() / 8);
@@ -221,12 +221,12 @@ impl Compiled {
     }
 }
 
-/// I tipi usati da [`Compiled::layer_wgsl`], senza i binding.
+/// The types used by [`Compiled::layer_wgsl`], without the bindings.
 pub fn layer_types() -> &'static str {
     BODY_HEADER.split("@group").next().unwrap_or_default()
 }
 
-/// Il risultato della validazione: i problemi e il tipo dei pin d'uscita.
+/// The result of the validation: the problems and the type of the output pins.
 #[derive(Clone, Debug, Default)]
 pub struct Validation {
     pub diagnostics: Vec<Diagnostic>,
@@ -243,12 +243,12 @@ impl Validation {
     }
 }
 
-/// I pin di un nodo come li vede l'editor. Quelli di una chiamata a funzione
-/// vengono dal grafo della funzione.
+/// The pins of a node as the editor sees them. Those of a function call
+/// come from the function's graph.
 #[derive(Clone, Debug, Default)]
 pub struct NodePins {
     pub inputs: Vec<PinDef>,
-    /// Nome, etichetta e tipo dichiarato delle uscite.
+    /// Name, label and declared type of the outputs.
     pub outputs: Vec<(String, String, PinKind)>,
 }
 
@@ -274,7 +274,7 @@ pub fn node_pins(node: &Node, lib: &dyn FunctionLibrary) -> NodePins {
     }
 }
 
-/// I pin che una funzione offre a chi la chiama.
+/// The pins that a function offers to whoever calls it.
 pub fn function_pins(function: &MaterialGraph) -> NodePins {
     let mut pins = NodePins::default();
     for node in &function.nodes {
@@ -308,11 +308,11 @@ fn function_input_default(node: &Node, ty: PinType) -> Option<Value> {
 }
 
 // ---------------------------------------------------------------------------
-// Emettitore
+// Emitter
 
 struct Shared<'o> {
     statics: &'o BTreeMap<String, bool>,
-    /// Slot dell'uniform concessi ai valori dal vivo (0 = nel codice).
+    /// Uniform slots granted to live values (0 = in the code).
     live_slots: usize,
     params: Vec<ParamSlot>,
     textures: Vec<TextureSlot>,
@@ -330,14 +330,14 @@ impl Shared<'_> {
     }
 }
 
-/// Dove si sta valutando: il grafo del materiale o una funzione chiamata.
+/// Where we are evaluating: the material graph or a called function.
 struct Frame<'g> {
     graph: &'g MaterialGraph,
-    /// Prefisso dei nomi dei `let` (vuoto nel grafo principale).
+    /// Prefix of the `let` names (empty in the main graph).
     prefix: String,
-    /// Gli argomenti della chiamata (`None` nel grafo principale).
+    /// The arguments of the call (`None` in the main graph).
     args: Option<HashMap<String, (String, PinType)>>,
-    /// Il nodo del grafo principale a cui attribuire gli errori di una funzione.
+    /// The node of the main graph to which the errors of a function are attributed.
     blame: Option<(NodeId, String)>,
 }
 
@@ -353,7 +353,7 @@ struct Emitter<'a, 'o> {
     temp: usize,
 }
 
-/// Quello che l'emettitore di un nodo può chiedere.
+/// What the emitter of a node can ask for.
 pub struct NodeCtx<'c, 'a, 'o, 'g> {
     em: &'c mut Emitter<'a, 'o>,
     frame: &'c Frame<'g>,
@@ -393,14 +393,14 @@ impl<'a, 'o> Emitter<'a, 'o> {
         }
     }
 
-    /// Le uscite di un nodo, emettendolo se è la prima volta.
+    /// The outputs of a node, emitting it if it is the first time.
     fn eval_node(&mut self, frame: &Frame<'_>, id: NodeId) -> R<Rc<Vec<Out>>> {
         let key = (frame.prefix.clone(), id);
         if let Some(done) = self.memo.get(&key) {
             return done.clone();
         }
         if let Some(start) = self.visiting.iter().position(|k| *k == key) {
-            // Un ciclo: lo segnala ogni nodo che ne fa parte.
+            // A cycle: every node that is part of it reports it.
             let members: Vec<NodeId> = self.visiting[start..].iter().map(|(_, node)| *node).collect();
             for member in members {
                 self.diag(frame, member, None, Severity::Error, "The node is part of a cycle: a node cannot depend on its own output");
@@ -415,7 +415,7 @@ impl<'a, 'o> Emitter<'a, 'o> {
         result
     }
 
-    /// Un'uscita di un nodo, per conto del pin `consumer` che la legge.
+    /// An output of a node, on behalf of the pin `consumer` that reads it.
     fn eval_output(&mut self, frame: &Frame<'_>, source: &PinRef, consumer: (NodeId, &str)) -> R<(String, PinType)> {
         if frame.graph.node(source.node).is_none() {
             return self.error(frame, consumer.0, Some(consumer.1), "The link comes from a node that no longer exists");
@@ -432,7 +432,7 @@ impl<'a, 'o> Emitter<'a, 'o> {
             nodes::FUNCTION_CALL => self.emit_call(frame, node)?,
             nodes::FUNCTION_INPUT => self.emit_function_input(frame, node)?,
             nodes::FUNCTION_OUTPUT => {
-                // Si valuta per trovarne gli errori; il valore lo legge chi chiama.
+                // It is evaluated to find its errors; whoever calls reads the value.
                 let def = nodes::find(nodes::FUNCTION_OUTPUT).expect("in the library");
                 NodeCtx { em: self, frame, node, def }.input("value")?;
                 Vec::new()
@@ -456,7 +456,7 @@ impl<'a, 'o> Emitter<'a, 'o> {
                 }
             }
         };
-        // Ogni uscita non banale diventa un `let`: chi la usa più volte non la ricalcola.
+        // Every non-trivial output becomes a `let`: whoever uses it more than once does not recompute it.
         let mut bound = Vec::with_capacity(outs.len());
         for out in outs {
             let simple = out.expr.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.');
@@ -499,7 +499,7 @@ impl<'a, 'o> Emitter<'a, 'o> {
             return self.error(frame, node.id, None, format!("Material function '{path}' calls itself"));
         }
         let pins = function_pins(&function);
-        // Gli argomenti collegati o scritti sul nodo; gli altri usano il default della funzione.
+        // The arguments connected or written on the node; the others use the function's default.
         let mut args = HashMap::new();
         let mut failed = false;
         for pin in &pins.inputs {
@@ -564,7 +564,7 @@ impl<'a, 'o> Emitter<'a, 'o> {
             let expr = self.convert(frame, node.id, "out", &expr, from, ty)?;
             return Ok(vec![Out { pin: "out".to_owned(), expr, ty }]);
         }
-        // Nessun argomento (o si sta guardando la funzione da sola): il default.
+        // No argument (or the function is being looked at on its own): the default.
         let expr = match function_input_default(node, ty) {
             Some(value) => value.wgsl().unwrap_or_default(),
             None => {
@@ -593,12 +593,12 @@ impl<'a, 'o> Emitter<'a, 'o> {
     }
 }
 
-/// `true` per i tipi che possono stare in un `let` (texture e sampler no).
+/// `true` for the types that can be in a `let` (not textures and samplers).
 fn can_bind(ty: PinType) -> bool {
     !matches!(ty, PinType::Texture2d | PinType::Sampler)
 }
 
-/// L'espressione che legge uno slot dell'uniform nel tipo dato.
+/// The expression that reads a uniform slot in the given type.
 fn slot_expr(slot: usize, ty: PinType) -> String {
     match ty {
         PinType::Float => format!("oxmat.v[{slot}].x"),
@@ -634,7 +634,7 @@ impl<'c, 'a, 'o, 'g> NodeCtx<'c, 'a, 'o, 'g> {
         self.em.diag(self.frame, self.node.id, None, Severity::Warning, message);
     }
 
-    /// Il valore di una proprietà (il default della definizione se manca).
+    /// The value of a property (the definition's default if missing).
     pub fn prop(&self, name: &str) -> Value {
         self.node
             .props
@@ -656,12 +656,12 @@ impl<'c, 'a, 'o, 'g> NodeCtx<'c, 'a, 'o, 'g> {
         self.frame.graph.source_of(self.node.id, pin).is_some()
     }
 
-    /// Include una funzione di supporto nel codice generato.
+    /// Includes a support function in the generated code.
     pub fn helper(&mut self, name: &'static str) {
         self.em.shared.helpers.insert(name);
     }
 
-    /// L'espressione della base tangente (matrice T, B, N in colonne).
+    /// The expression of the tangent basis (matrix T, B, N in columns).
     pub fn tbn(&mut self) -> &'static str {
         self.helper(match self.em.stage {
             Stage::Fragment => "tbn_fs",
@@ -670,7 +670,7 @@ impl<'c, 'a, 'o, 'g> NodeCtx<'c, 'a, 'o, 'g> {
         "oxmat_tbn(in)"
     }
 
-    /// Mette un'espressione in un `let` e ne restituisce il nome.
+    /// Puts an expression in a `let` and returns its name.
     pub fn bind(&mut self, ty: PinType, expr: &str) -> String {
         self.em.temp += 1;
         let name = format!("t{}{}_{}", self.frame.prefix, self.node.id, self.em.temp);
@@ -678,13 +678,13 @@ impl<'c, 'a, 'o, 'g> NodeCtx<'c, 'a, 'o, 'g> {
         name
     }
 
-    /// Un valore scritto nel grafo: un letterale, o (nell'editor) uno slot
-    /// dell'uniform, così cambiarlo non cambia lo shader. `what` distingue i
-    /// valori dello stesso nodo.
+    /// A value written in the graph: a literal, or (in the editor) a uniform
+    /// slot, so changing it does not change the shader. `what` tells apart the
+    /// values of the same node.
     pub fn value(&mut self, what: &str, value: &Value) -> String {
         let literal = value.wgsl().unwrap_or_default();
         let Some(ty) = value.pin_type().filter(|ty| ty.is_numeric()) else { return literal };
-        // Dentro una funzione di materiale i valori restano nel codice.
+        // Inside a material function the values stay in the code.
         if self.em.shared.live_slots == 0 || !self.frame.prefix.is_empty() {
             return literal;
         }
@@ -704,7 +704,7 @@ impl<'c, 'a, 'o, 'g> NodeCtx<'c, 'a, 'o, 'g> {
         slot_expr(slot, ty)
     }
 
-    /// Un ingresso così com'è: espressione e tipo di ciò che è collegato, o il default.
+    /// An input as it is: expression and type of what is connected, or the default.
     pub fn input(&mut self, pin: &str) -> R<(String, PinType)> {
         if let Some(source) = self.frame.graph.source_of(self.node.id, pin) {
             let source = source.clone();
@@ -734,13 +734,13 @@ impl<'c, 'a, 'o, 'g> NodeCtx<'c, 'a, 'o, 'g> {
         }
     }
 
-    /// Un ingresso convertito al tipo `ty`.
+    /// An input converted to type `ty`.
     pub fn input_as(&mut self, pin: &str, ty: PinType) -> R<String> {
         let (expr, from) = self.input(pin)?;
         self.em.convert(self.frame, self.node.id, pin, &expr, from, ty)
     }
 
-    /// Un ingresso numerico nel suo tipo (i bool diventano scalari).
+    /// A numeric input in its type (bools become scalars).
     pub fn input_numeric(&mut self, pin: &str) -> R<(String, PinType)> {
         let (expr, ty) = self.input(pin)?;
         match ty {
@@ -750,7 +750,7 @@ impl<'c, 'a, 'o, 'g> NodeCtx<'c, 'a, 'o, 'g> {
         }
     }
 
-    /// Gli ingressi dinamici elencati, portati tutti al più largo dei loro tipi.
+    /// The listed dynamic inputs, all brought to the widest of their types.
     pub fn dynamic(&mut self, pins: &[&str]) -> R<(PinType, Vec<String>)> {
         let mut raw = Vec::with_capacity(pins.len());
         let mut failed = false;
@@ -771,8 +771,8 @@ impl<'c, 'a, 'o, 'g> NodeCtx<'c, 'a, 'o, 'g> {
         Ok((ty, converted))
     }
 
-    /// Un nodo a modello: gli ingressi fissi nel loro tipo, quelli dinamici al
-    /// più largo, poi le espressioni delle uscite con i nomi sostituiti.
+    /// A template node: the fixed inputs in their type, the dynamic ones at the
+    /// widest, then the output expressions with the names substituted.
     fn emit_template(&mut self) -> R<Vec<Out>> {
         let def = self.def;
         for helper in def.helpers {
@@ -799,7 +799,7 @@ impl<'c, 'a, 'o, 'g> NodeCtx<'c, 'a, 'o, 'g> {
         if failed {
             return Err(Reported);
         }
-        // Un ingresso usato più volte nell'espressione si calcola una volta sola.
+        // An input used more than once in the expression is computed only once.
         Ok(def
             .outputs
             .iter()
@@ -817,7 +817,7 @@ impl<'c, 'a, 'o, 'g> NodeCtx<'c, 'a, 'o, 'g> {
             .collect())
     }
 
-    /// L'espressione di un parametro numerico esposto.
+    /// The expression of an exposed numeric parameter.
     pub fn param(&mut self, name: &str, ty: PinType, default: Value) -> R<String> {
         let name = name.trim();
         if name.is_empty() {
@@ -848,7 +848,7 @@ impl<'c, 'a, 'o, 'g> NodeCtx<'c, 'a, 'o, 'g> {
         Ok(slot_expr(slot, ty))
     }
 
-    /// Il valore di uno switch statico: quello dell'istanza o il default.
+    /// The value of a static switch: the instance's or the default.
     pub fn static_switch(&mut self, name: &str, default: bool) -> R<bool> {
         let name = name.trim();
         if name.is_empty() {
@@ -859,7 +859,7 @@ impl<'c, 'a, 'o, 'g> NodeCtx<'c, 'a, 'o, 'g> {
         Ok(value)
     }
 
-    /// La variabile di una texture: un parametro esposto (`param`) o un asset fisso.
+    /// The variable of a texture: an exposed parameter (`param`) or a fixed asset.
     pub fn texture(&mut self, param: Option<&str>, path: &str) -> R<String> {
         if let Some(name) = param {
             let name = name.trim();
@@ -876,7 +876,7 @@ impl<'c, 'a, 'o, 'g> NodeCtx<'c, 'a, 'o, 'g> {
 }
 
 // ---------------------------------------------------------------------------
-// Compilazione
+// Compilation
 
 const BODY_HEADER: &str = r#"// Surface data for the graph functions: the entry point fills it in.
 struct OxIn {
@@ -929,12 +929,12 @@ struct OxParams {
 @group(OXMAT_GROUP) @binding(122) var oxmat_sampler_clamp: sampler;
 "#;
 
-/// Compila un grafo di materiale. Con errori restituisce le diagnostiche
-/// (errori e avvisi), ognuna sul nodo che la causa.
+/// Compiles a material graph. With errors it returns the diagnostics
+/// (errors and warnings), each on the node that causes it.
 pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &CompileOptions) -> Result<Compiled, Vec<Diagnostic>> {
     let mut shared = Shared {
         statics: &options.static_overrides,
-        // I parametri esposti del grafo hanno la precedenza sui valori dal vivo.
+        // The exposed parameters of the graph take precedence over the live values.
         live_slots: if options.live_values { LIVE_SLOTS.saturating_sub(graph.parameters().len()) } else { 0 },
         params: Vec::new(),
         textures: Vec::new(),
@@ -967,7 +967,7 @@ pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &Compi
     let output_def = nodes::find(nodes::MATERIAL_OUTPUT).expect("in the library");
     let connected = |pin: &str| output.is_some_and(|o| graph.source_of(o.id, pin).is_some() || o.inputs.contains_key(pin));
 
-    // ----- superficie (fragment)
+    // ----- surface (fragment)
     let mut surface_lines = Vec::new();
     let mut surface = BTreeMap::new();
     let mut uses_normal = false;
@@ -983,7 +983,7 @@ pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &Compi
             for (cell, pin) in options.previews.iter().enumerate() {
                 let before = em.shared.diagnostics.len();
                 let Ok((expr, ty)) = em.eval_output(&frame, pin, (pin.node, &pin.pin)) else {
-                    // Un nodo con un errore ha la miniatura nera: gli altri si vedono.
+                    // A node with an error has a black thumbnail: the others are visible.
                     em.shared.diagnostics.truncate(before);
                     continue;
                 };
@@ -1023,12 +1023,12 @@ pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &Compi
         surface_lines.append(&mut em.lines);
         pin_types.append(&mut em.types);
     }
-    // Senza luce e senza Base Color collegato si vede solo Emissive.
+    // Without light and without Base Color connected only Emissive is seen.
     if settings.shading == ShadingModel::Unlit && !surface.contains_key("base_color") {
         surface.insert("base_color", "vec3<f32>(0.0)".to_owned());
     }
 
-    // ----- sola opacità (prepass di profondità e ombre)
+    // ----- opacity only (depth prepass and shadows)
     let mut opacity_lines = Vec::new();
     let mut opacity_expr = "1.0".to_owned();
     if options.previews.is_empty()
@@ -1071,10 +1071,10 @@ pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &Compi
         return Err(shared.diagnostics);
     }
 
-    // ----- assemblaggio
+    // ----- assembly
     let field = |name: &str, default: &str| surface.get(name).cloned().unwrap_or_else(|| default.to_owned());
-    // Le due versioni della base tangente hanno lo stesso nome: se servono
-    // tutte e due (fragment e vertex) quella del vertex prende un suffisso.
+    // The two versions of the tangent basis have the same name: if both are
+    // needed (fragment and vertex) the vertex one takes a suffix.
     let both_tbn = shared.helpers.contains("tbn_fs") && shared.helpers.contains("tbn_vs");
     let mut helpers = wgsl_lib::collect(shared.helpers.iter().copied().filter(|name| !(both_tbn && *name == "tbn_vs")));
     if both_tbn {
@@ -1142,9 +1142,9 @@ pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &Compi
     })
 }
 
-/// Controlla tutto il grafo, anche i nodi non collegati all'uscita: cicli,
-/// tipi incompatibili, pin obbligatori, collegamenti orfani, parametri in
-/// conflitto. Vale per i materiali e per le funzioni.
+/// Checks the whole graph, even the nodes not connected to the output: cycles,
+/// incompatible types, required pins, orphan links, conflicting
+/// parameters. It applies to materials and functions.
 pub fn validate(graph: &MaterialGraph, lib: &dyn FunctionLibrary) -> Validation {
     let statics = BTreeMap::new();
     let mut shared = Shared {
@@ -1162,7 +1162,7 @@ pub fn validate(graph: &MaterialGraph, lib: &dyn FunctionLibrary) -> Validation 
         shared.push(Diagnostic { node, pin: pin.map(str::to_owned), severity: Severity::Error, message });
     };
 
-    // Struttura: collegamenti orfani o doppi.
+    // Structure: orphan or duplicate links.
     for (index, link) in graph.links.iter().enumerate() {
         let Some(target) = graph.node(link.to.node) else {
             error(&mut shared, None, None, format!("A link goes to node {}, which does not exist", link.to.node));
@@ -1219,7 +1219,7 @@ pub fn validate(graph: &MaterialGraph, lib: &dyn FunctionLibrary) -> Validation 
         }
     }
 
-    // Ogni nodo si valuta nel fragment: tipi, pin obbligatori, cicli.
+    // Every node is evaluated in the fragment: types, required pins, cycles.
     let mut pin_types = BTreeMap::new();
     {
         let mut em = Emitter::new(lib, Stage::Fragment, &mut shared);
@@ -1228,7 +1228,7 @@ pub fn validate(graph: &MaterialGraph, lib: &dyn FunctionLibrary) -> Validation 
         }
         pin_types.append(&mut em.types);
     }
-    // World Position Offset si valuta nel vertex: lì alcuni nodi non valgono.
+    // World Position Offset is evaluated in the vertex: there some nodes are not valid.
     if let Some(output) = graph.output_node()
         && graph.source_of(output.id, "world_position_offset").is_some()
     {

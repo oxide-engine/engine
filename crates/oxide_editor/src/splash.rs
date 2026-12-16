@@ -1,16 +1,16 @@
-//! La splash di avvio: una finestra 960×540 senza bordi che resta aperta
-//! mentre l'editor avvia il gioco e ne carica la scena. Le finestre
-//! dell'editor intanto si aprono nascoste e compaiono quando la scena è
-//! pronta (o il gioco fallisce, o dopo un tempo massimo).
+//! The startup splash: a borderless 960×540 window that stays open
+//! while the editor starts the game and loads its scene. Meanwhile the editor
+//! windows open hidden and appear when the scene is
+//! ready (or the game fails, or after a maximum time).
 //!
-//! Il disegno segue `docs/brand/README.md` (sezione Splash): fondo, bagliore e
-//! logo sono immagini esportate da EffectCraft (`assets/brand/splash-*.png`),
-//! mentre bagliore che respira, scie, versione, stato e barra di avanzamento
-//! li anima e scrive l'editor. Le scie rifanno gli stessi numeri del video
-//! (`docs/brand/motion/splash.jsx`): stesso generatore, stesso seme.
+//! The design follows `docs/brand/README.md` (Splash section): background, glow and
+//! logo are images exported from EffectCraft (`assets/brand/splash-*.png`),
+//! while the breathing glow, streaks, version, status and progress bar
+//! are animated and written by the editor. The streaks redo the same numbers as the video
+//! (`docs/brand/motion/splash.jsx`): same generator, same seed.
 //!
-//! Si disattiva da Editor Preferences › Startup oppure, per un solo avvio,
-//! con `--nosplash`.
+//! It is turned off from Editor Preferences › Startup or, for a single start,
+//! with `--nosplash`.
 
 use crate::i18n::{tr, trf};
 use crate::session::{Loading, Session};
@@ -24,7 +24,7 @@ use gpui::{
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// Dimensione della finestra in pixel logici; le immagini sono al doppio.
+/// Size of the window in logical pixels; the images are at double.
 const WIDTH: f32 = 960.;
 const HEIGHT: f32 = 540.;
 
@@ -34,30 +34,30 @@ const PAPER: u32 = 0xF2EEEA;
 const TEXT_DIM: u32 = 0x8A817A;
 const TRACK: u32 = 0x2A2522;
 
-/// Barra di avanzamento: x, y, larghezza, altezza.
+/// Progress bar: x, y, width, height.
 const BAR: (f32, f32, f32, f32) = (90., 489., 780., 2.);
-/// Testo di stato: x e linea di base, corpo.
+/// Status text: x and baseline, size.
 const STATUS: (f32, f32, f32) = (90., 478., 13.);
-/// Versione sotto la scritta: x e linea di base, corpo.
+/// Version under the wordmark: x and baseline, size.
 const VERSION: (f32, f32, f32) = (228., 310., 20.);
-/// Lato: ascendente e discendente in em (hhea 1974 e 426 su 2000). Con
-/// un'interlinea pari alla loro somma la linea di base cade a `ascent` dal
-/// bordo superiore della riga.
+/// Lato: ascent and descent in em (hhea 1974 and 426 over 2000). With
+/// a line height equal to their sum the baseline falls at `ascent` from the
+/// top edge of the row.
 const LATO_ASCENT: f32 = 0.987;
 const LATO_LINE: f32 = 1.2;
 
-/// Durata del loop delle animazioni, come nel video.
+/// Duration of the animation loop, as in the video.
 const LOOP: f32 = 4.;
-/// La splash resta almeno questo, per non lampeggiare quando tutto è veloce.
+/// The splash stays at least this long, so as not to flash when everything is fast.
 const MIN_TIME: Duration = Duration::from_millis(1200);
-/// Dopo un errore del gioco resta il tempo di leggerlo, poi l'editor compare
-/// (l'errore è anche nella barra di stato e nell'Output Log).
+/// After a game error it stays long enough to read it, then the editor appears
+/// (the error is also in the status bar and in the Output Log).
 const PROBLEM_TIME: Duration = Duration::from_millis(2500);
-/// Oltre questo l'editor compare comunque.
+/// Beyond this the editor appears anyway.
 const MAX_TIME: Duration = Duration::from_secs(90);
 
-/// Apre la splash. Restituisce falso se la finestra non si apre: allora le
-/// finestre dell'editor vanno mostrate subito.
+/// Opens the splash. Returns false if the window does not open: then the
+/// editor windows must be shown right away.
 pub fn open(cx: &mut App) -> bool {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(WIDTH), px(HEIGHT)), cx))),
@@ -90,9 +90,9 @@ struct SplashView {
     streaks: Vec<Streak>,
     started: Instant,
     last_frame: Instant,
-    /// L'avanzamento disegnato: insegue quello vero con un'andatura morbida.
+    /// The drawn progress: it chases the real one with a soft pace.
     shown: f32,
-    /// Il passo in corso e da quando.
+    /// The current step and since when.
     step: Option<(Loading, Instant)>,
     problem_since: Option<Instant>,
     closing: bool,
@@ -100,7 +100,7 @@ struct SplashView {
 
 impl SplashView {
     fn new(cx: &mut Context<Self>) -> Self {
-        // Ridisegna subito quando il caricamento avanza (oltre al ciclo dell'animazione).
+        // Redraws right away when loading advances (besides the animation cycle).
         cx.observe(&Session::global(cx), |_, _, cx| cx.notify()).detach();
         let now = Instant::now();
         Self {
@@ -117,7 +117,7 @@ impl SplashView {
         }
     }
 
-    /// Avanzamento obiettivo e testo di stato dal punto in cui è la sessione.
+    /// Target progress and status text from the point the session is at.
     fn progress(&mut self, cx: &App) -> (f32, SharedString, bool) {
         let session = Session::global(cx);
         let session = session.read(cx);
@@ -134,7 +134,7 @@ impl SplashView {
             }
         };
         let (from, to, label) = match loading {
-            // La compilazione può durare minuti: la riga di cargo dice a che punto è.
+            // Compilation can last minutes: the cargo line says how far along it is.
             Loading::Building => (0.02, 0.45, session.status().0),
             Loading::Assets => (0.45, 0.5, tr("Importing assets…")),
             Loading::Game => (0.5, 0.7, tr("Loading the level…")),
@@ -142,20 +142,20 @@ impl SplashView {
             Loading::Scene => (0.8, 0.95, tr("Loading the scene…")),
             Loading::Done => (1., 1., tr("Ready")),
         };
-        // Dentro un passo l'obiettivo si avvicina alla fine senza mai arrivarci:
-        // la barra non si ferma mentre si aspetta il gioco.
+        // Within a step the target gets closer to the end without ever reaching it:
+        // the bar does not stop while waiting for the game.
         let waited = since.elapsed().as_secs_f32();
         (from + (to - from) * (1. - (-waited / 3.).exp()), label, false)
     }
 
-    /// Chiude la splash e mostra l'editor, una volta sola.
+    /// Closes the splash and shows the editor, only once.
     fn finish(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.closing {
             return;
         }
         self.closing = true;
         cx.defer_in(window, |_, window, cx| {
-            // Prima l'editor e poi la chiusura: l'app non resta mai senza finestre.
+            // First the editor and then the close: the app is never left without windows.
             Workspace::reveal(cx);
             window.remove_window();
         });
@@ -180,8 +180,8 @@ impl Render for SplashView {
         }
         let done = self.shown >= 1. && elapsed >= MIN_TIME;
         let failed = self.problem_since.is_some_and(|since| now - since >= PROBLEM_TIME);
-        // Mentre si compila il gioco il tempo massimo non conta: la splash si
-        // chiude a gioco pronto o all'errore di compilazione.
+        // While the game compiles the maximum time does not count: the splash
+        // closes when the game is ready or on the compilation error.
         let building = Session::global(cx).read(cx).is_building();
         if done || failed || (elapsed >= MAX_TIME && !building) {
             self.finish(window, cx);
@@ -226,7 +226,7 @@ impl Render for SplashView {
     }
 }
 
-/// Una riga di Lato con la linea di base in `(x, baseline)`.
+/// A row of Lato with the baseline at `(x, baseline)`.
 fn text((x, baseline, size): (f32, f32, f32), content: String, color: u32) -> impl IntoElement {
     div()
         .absolute()
@@ -239,9 +239,9 @@ fn text((x, baseline, size): (f32, f32, f32), content: String, color: u32) -> im
         .child(content)
 }
 
-/// Una scia: un rettangolo arrotondato che attraversa la finestra da sinistra
-/// a destra e ricomincia, con periodo che divide il loop. Misure in pixel
-/// della composizione 1920×1080 (la finestra è a metà).
+/// A streak: a rounded rectangle that crosses the window from left
+/// to right and starts over, with a period that divides the loop. Measures in pixels
+/// of the 1920×1080 composition (the window is half).
 #[derive(Debug, Clone, PartialEq)]
 struct Streak {
     row: f32,
@@ -253,7 +253,7 @@ struct Streak {
     x0: f32,
 }
 
-/// Percorso di una scia prima di ripartire: oltre la larghezza più la scia più lunga.
+/// Path of a streak before restarting: beyond the width plus the longest streak.
 const STREAK_TRAVEL: f32 = 2400.;
 
 impl Streak {
@@ -274,15 +274,15 @@ impl Streak {
     }
 }
 
-/// Le scie del video, con il generatore di `splash.jsx` (Park–Miller, seme 7)
-/// e le estrazioni nello stesso ordine.
+/// The streaks of the video, with the generator of `splash.jsx` (Park–Miller, seed 7)
+/// and the draws in the same order.
 fn streaks() -> Vec<Streak> {
     let mut seed: u64 = 7;
     let mut random = move || {
         seed = seed * 16807 % 2_147_483_647;
         (seed - 1) as f64 / 2_147_483_646.
     };
-    // Le prime quattro righe ricalcano le feritoie del segno fantasma (centro 560, scala 640/237).
+    // The first four rows retrace the slits of the ghost sign (center 560, scale 640/237).
     let ghost_k = 640. / 237.;
     let slot_rows = [-113., -44., 44., 113.];
     let mut rows: Vec<f64> = slot_rows.iter().map(|s| 560. + s * ghost_k).collect();
@@ -320,8 +320,8 @@ mod tests {
     fn streaks_match_the_video() {
         let streaks = streaks();
         assert_eq!(streaks.len(), 14);
-        // Il terzo livello del video: `var dx = (1938 + 1800 * time) % 2400`
-        // (letto da docs/brand/motion/splash.ecproj).
+        // The third level of the video: `var dx = (1938 + 1800 * time) % 2400`
+        // (read from docs/brand/motion/splash.ecproj).
         assert_eq!(streaks[2].x0, 1938.);
         assert_eq!(streaks[2].speed, 1800.);
     }

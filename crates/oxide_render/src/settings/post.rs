@@ -1,11 +1,11 @@
-//! Effetti di lente e di schermo delle [`RenderSettings`](super::RenderSettings):
-//! profondità di campo, motion blur, aberrazione cromatica, vignettatura,
-//! distorsione della lente, grana della pellicola, riflessi in screen space e
+//! Lens and screen effects of the [`RenderSettings`](super::RenderSettings):
+//! depth of field, motion blur, chromatic aberration, vignette,
+//! lens distortion, film grain, screen-space reflections and
 //! contact shadows.
 //!
-//! Ognuno è un gruppo di dati semplici, salvabile nella scena (niente `Range` né
-//! `Handle`), che diventa il componente di Bevy sulla camera solo se è acceso.
-//! Le scene salvate prima di questi gruppi li prendono spenti
+//! Each one is a group of plain data, saveable in the scene (no `Range` or
+//! `Handle`), that becomes Bevy's component on the camera only if it is on.
+//! Scenes saved before these groups take them off
 //! (`#[reflect(default)]` in `RenderSettings`).
 
 use bevy::pbr::{ContactShadows, ScreenSpaceReflections};
@@ -14,34 +14,34 @@ use bevy::post_process::effect_stack::{ChromaticAberration, LensDistortion, Vign
 use bevy::post_process::motion_blur::MotionBlur;
 use bevy::prelude::*;
 
-/// Come si sfoca ciò che non è a fuoco.
+/// How what is out of focus is blurred.
 #[derive(Reflect, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[reflect(Default, Clone, PartialEq)]
 pub enum DepthOfFieldStyle {
-    /// Sfocatura gaussiana: veloce, morbida.
+    /// Gaussian blur: fast, soft.
     #[default]
     Gaussian,
-    /// Bokeh: i punti luminosi fuori fuoco diventano dischi, come in un obiettivo vero.
+    /// Bokeh: out-of-focus bright points become discs, as in a real lens.
     Bokeh,
 }
 
-/// Profondità di campo di una camera fisica: a fuoco a `focal_distance`,
-/// sfocato davanti e dietro tanto più quanto l'apertura è grande (f basso).
+/// Depth of field of a physical camera: in focus at `focal_distance`,
+/// blurred in front and behind the more the larger the aperture (low f).
 #[derive(Reflect, Clone, PartialEq, Debug)]
 #[reflect(Default, Clone, PartialEq)]
 pub struct DepthOfFieldSettings {
     pub enabled: bool,
     pub style: DepthOfFieldStyle,
-    /// Distanza a fuoco, in metri.
+    /// Focus distance, in metres.
     pub focal_distance: f32,
-    /// Apertura del diaframma in stop (f/1.4 sfoca molto, f/16 quasi niente).
+    /// Aperture of the diaphragm in stops (f/1.4 blurs a lot, f/16 almost nothing).
     pub aperture_f_stops: f32,
-    /// Altezza del sensore in millimetri: con il campo visivo dà la focale
-    /// (18,66 mm è il Super 35 del cinema).
+    /// Height of the sensor in millimetres: with the field of view it gives the focal length
+    /// (18.66 mm is the cinema Super 35).
     pub sensor_height_mm: f32,
-    /// Sfocatura massima, in pixel di diametro.
+    /// Maximum blur, in pixels of diameter.
     pub max_blur: f32,
-    /// Oltre questa distanza (cielo compreso) la sfocatura non cresce più, in metri.
+    /// Beyond this distance (sky included) the blur no longer grows, in metres.
     pub max_depth: f32,
 }
 
@@ -59,15 +59,15 @@ impl Default for DepthOfFieldSettings {
     }
 }
 
-/// Scia degli oggetti in movimento (e della camera), dai motion vector.
+/// Trail of moving objects (and of the camera), from the motion vectors.
 #[derive(Reflect, Clone, PartialEq, Debug)]
 #[reflect(Default, Clone, PartialEq)]
 pub struct MotionBlurSettings {
     pub enabled: bool,
-    /// Quanto dell'intervallo fra due frame l'otturatore resta aperto: 0,5 è
-    /// il 180° del cinema; sopra 1 la scia è più lunga del movimento.
+    /// How much of the interval between two frames the shutter stays open: 0.5 is
+    /// the cinema 180°; above 1 the trail is longer than the movement.
     pub shutter_angle: f32,
-    /// Campioni per lato: più sono, più la scia è liscia e costa.
+    /// Samples per side: the more there are, the smoother the trail and the higher the cost.
     pub samples: u32,
 }
 
@@ -77,14 +77,14 @@ impl Default for MotionBlurSettings {
     }
 }
 
-/// Frange colorate sui bordi, più forti verso i lati dello schermo.
+/// Colored fringes on the edges, stronger towards the sides of the screen.
 #[derive(Reflect, Clone, PartialEq, Debug)]
 #[reflect(Default, Clone, PartialEq)]
 pub struct ChromaticAberrationSettings {
     pub enabled: bool,
-    /// Larghezza delle frange, in frazione dello schermo.
+    /// Width of the fringes, as a fraction of the screen.
     pub intensity: f32,
-    /// Campioni al massimo: più sono, più le frange sono lisce.
+    /// Samples at most: the more there are, the smoother the fringes.
     pub max_samples: u32,
 }
 
@@ -94,22 +94,22 @@ impl Default for ChromaticAberrationSettings {
     }
 }
 
-/// Bordi dello schermo scuriti (o colorati) verso gli angoli.
+/// Screen edges darkened (or colored) towards the corners.
 #[derive(Reflect, Clone, PartialEq, Debug)]
 #[reflect(Default, Clone, PartialEq)]
 pub struct VignetteSettings {
     pub enabled: bool,
-    /// 0 niente, 1 angoli del tutto del colore.
+    /// 0 none, 1 corners entirely of the color.
     pub intensity: f32,
-    /// Grandezza della parte centrale libera (0 piccola, 2 grande).
+    /// Size of the free central part (0 small, 2 large).
     pub radius: f32,
-    /// Morbidezza del passaggio.
+    /// Softness of the transition.
     pub smoothness: f32,
-    /// 1 è un cerchio.
+    /// 1 is a circle.
     pub roundness: f32,
-    /// Centro in coordinate dello schermo (0,5; 0,5 è il centro).
+    /// Center in screen coordinates (0.5; 0.5 is the center).
     pub center: Vec2,
-    /// Quanto la forma segue le proporzioni dello schermo (0..1).
+    /// How much the shape follows the proportions of the screen (0..1).
     pub edge_compensation: f32,
     pub color: Color,
 }
@@ -129,17 +129,17 @@ impl Default for VignetteSettings {
     }
 }
 
-/// Grana della pellicola: rumore fine che cambia a ogni frame (pass di Oxide,
+/// Film grain: fine noise that changes on every frame (Oxide pass,
 /// `film_grain.rs`).
 #[derive(Reflect, Clone, PartialEq, Debug)]
 #[reflect(Default, Clone, PartialEq)]
 pub struct FilmGrainSettings {
     pub enabled: bool,
-    /// 0 niente, 1 molto forte.
+    /// 0 none, 1 very strong.
     pub intensity: f32,
-    /// Lato di un grano, in pixel.
+    /// Side of a grain, in pixels.
     pub size: f32,
-    /// Quanta grana resta nelle luci (0 niente, 1 come nelle ombre).
+    /// How much grain is left in the highlights (0 none, 1 as in the shadows).
     pub highlights: f32,
 }
 
@@ -149,18 +149,18 @@ impl Default for FilmGrainSettings {
     }
 }
 
-/// Linee dritte curvate dall'obiettivo: a barile (positiva) o a cuscinetto (negativa).
+/// Straight lines curved by the lens: barrel (positive) or pincushion (negative).
 #[derive(Reflect, Clone, PartialEq, Debug)]
 #[reflect(Default, Clone, PartialEq)]
 pub struct LensDistortionSettings {
     pub enabled: bool,
     pub intensity: f32,
-    /// Ingrandisce l'immagine per tagliare i bordi stirati.
+    /// Enlarges the image to crop the stretched edges.
     pub scale: f32,
-    /// Quanto vale su X e su Y (diversi = anamorfico).
+    /// How much it applies on X and on Y (different = anamorphic).
     pub multiplier: Vec2,
     pub center: Vec2,
-    /// Curvatura in più verso i bordi.
+    /// Extra curvature towards the edges.
     pub edge_curvature: f32,
 }
 
@@ -170,21 +170,21 @@ impl Default for LensDistortionSettings {
     }
 }
 
-/// Riflessi di ciò che è sullo schermo sulle superfici lucide. Solo nelle
-/// camere deferred (quelle di Facet e Patina lo sono); sulle altre non fa niente.
+/// Reflections of what is on the screen on glossy surfaces. Only in
+/// deferred cameras (those of Facet and Patina are); on the others it does nothing.
 #[derive(Reflect, Clone, PartialEq, Debug)]
 #[reflect(Default, Clone, PartialEq)]
 pub struct ScreenSpaceReflectionsSettings {
     pub enabled: bool,
-    /// Spessore presunto delle superfici, in metri.
+    /// Assumed thickness of the surfaces, in metres.
     pub thickness: f32,
-    /// Passi della ricerca: più sono, meno riflessi mancati e più costo.
+    /// Steps of the search: the more there are, the fewer missed reflections and the higher the cost.
     pub steps: u32,
-    /// Passi di affinamento dopo aver trovato la superficie.
+    /// Refinement steps after finding the surface.
     pub refine_steps: u32,
-    /// Rugosità sotto la quale il riflesso c'è tutto.
+    /// Roughness below which the reflection is complete.
     pub max_roughness: f32,
-    /// Rugosità oltre la quale non c'è più.
+    /// Roughness beyond which there is none any more.
     pub fade_roughness: f32,
 }
 
@@ -194,15 +194,15 @@ impl Default for ScreenSpaceReflectionsSettings {
     }
 }
 
-/// Ombre fini dove gli oggetti toccano le superfici, cercate sullo schermo.
-/// Valgono per le luci con `contact_shadows_enabled` (pannello Lights).
+/// Fine shadows where objects touch surfaces, searched on the screen.
+/// They apply to lights with `contact_shadows_enabled` (Lights panel).
 #[derive(Reflect, Clone, PartialEq, Debug)]
 #[reflect(Default, Clone, PartialEq)]
 pub struct ContactShadowsSettings {
     pub enabled: bool,
-    /// Lunghezza dell'ombra cercata, in metri.
+    /// Length of the shadow searched, in metres.
     pub length: f32,
-    /// Spessore presunto delle superfici, in metri.
+    /// Assumed thickness of the surfaces, in metres.
     pub thickness: f32,
     pub steps: u32,
 }
@@ -214,14 +214,14 @@ impl Default for ContactShadowsSettings {
     }
 }
 
-/// Toglie tutti gli effetti di questo modulo (i prepass aggiunti restano).
+/// Removes all the effects of this module (the added prepasses stay).
 pub(super) fn clear(camera: &mut EntityCommands) {
     camera.remove::<(DepthOfField, MotionBlur, ChromaticAberration, Vignette, LensDistortion)>();
     camera.remove::<(ScreenSpaceReflections, ContactShadows)>();
 }
 
-/// Mette sulla camera gli effetti accesi. `deferred`: la camera ha il prepass
-/// deferred (i riflessi in screen space lo vogliono).
+/// Puts the enabled effects on the camera. `deferred`: the camera has the deferred
+/// prepass (screen-space reflections want it).
 pub(super) fn apply(camera: &mut EntityCommands, s: &super::RenderSettings, deferred: bool) {
     let d = &s.depth_of_field;
     if d.enabled {
@@ -276,7 +276,7 @@ pub(super) fn apply(camera: &mut EntityCommands, s: &super::RenderSettings, defe
         let full = r.max_roughness.clamp(0.0, 1.0);
         let gone = r.fade_roughness.clamp(full, 1.0).max(full + 1e-3);
         camera.insert(ScreenSpaceReflections {
-            // Il riflesso entra subito: anche gli specchi perfetti lo vogliono.
+            // The reflection enters right away: perfect mirrors want it too.
             min_perceptual_roughness: 0.0..0.0,
             max_perceptual_roughness: full..gone,
             thickness: r.thickness.max(1e-3),
@@ -298,7 +298,7 @@ pub(super) fn apply(camera: &mut EntityCommands, s: &super::RenderSettings, defe
 #[cfg(test)]
 mod tests {
     #[test]
-    fn i_default_sono_spenti() {
+    fn defaults_are_off() {
         let s = super::super::RenderSettings::default();
         assert!(!s.depth_of_field.enabled);
         assert!(!s.motion_blur.enabled);

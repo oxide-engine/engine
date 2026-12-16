@@ -1,10 +1,10 @@
-//! Audio Mixer: i bus del gioco come canali di un mixer (fader, VU, mute,
-//! solo), gli effetti del bus scelto e gli emitter della scena.
+//! Audio Mixer: the game's buses as channels of a mixer (fader, VU, mute,
+//! solo), the effects of the chosen bus and the emitters of the scene.
 //!
-//! Lo stato arriva da `oxide.audio.state` circa dieci volte al secondo (i VU
-//! si muovono); le modifiche passano dai metodi `oxide.audio.*` e valgono
-//! subito nel gioco. "Save Mixer" le scrive nel file `.oxmixer` del Content,
-//! che l'editor reimporta come ogni altro asset.
+//! The state arrives from `oxide.audio.state` about ten times a second (the VUs
+//! move); the edits go through the `oxide.audio.*` methods and take effect
+//! right away in the game. "Save Mixer" writes them to the `.oxmixer` file of the Content,
+//! which the editor reimports like any other asset.
 
 use gpui_component::scroll::ScrollableElement as _;
 use super::{PanelKind, bounds_tracker, panel_presentation};
@@ -19,17 +19,17 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-/// Ogni quanto si rilegge lo stato (VU compresi).
+/// How often the state is read again (VUs included).
 const STATE_REFRESH: Duration = Duration::from_millis(100);
-/// Fra due invii durante un trascinamento.
+/// Between two sends during a drag.
 const SEND_INTERVAL: Duration = Duration::from_millis(40);
 const STRIP_WIDTH: f32 = 112.;
-/// Altezza dei fader e dei meter: si adatta al pannello, fra questi limiti,
-/// così i canali stanno interi anche in un gruppo basso del dock.
+/// Height of the faders and meters: it adapts to the panel, within these limits,
+/// so the channels fit whole even in a short group of the dock.
 const METER_HEIGHT: f32 = 84.;
 const MIN_METER_HEIGHT: f32 = 40.;
 const MAX_METER_HEIGHT: f32 = 220.;
-/// Quanto occupano, oltre al fader, la barra in alto e il resto del canale.
+/// How much the top bar and the rest of the channel take, besides the fader.
 const STRIP_OVERHEAD: f32 = 150.;
 
 struct Fader {
@@ -44,7 +44,7 @@ pub struct AudioMixerPanel {
     state: Option<AudioState>,
     error: Option<String>,
     in_flight: bool,
-    /// L'ultima lettura non è arrivata: si mostra l'ultimo stato valido.
+    /// The last read did not arrive: the last valid state is shown.
     stale: bool,
     last: Option<Instant>,
     selected_bus: String,
@@ -95,8 +95,8 @@ impl AudioMixerPanel {
                         this.stale = false;
                         this.error = None;
                     }
-                    // Gioco lento: si tiene l'ultimo stato e si riprova; l'errore
-                    // diventa contenuto solo se non si è mai letto niente.
+                    // Slow game: the last state is kept and it tries again; the error
+                    // becomes content only if nothing was ever read.
                     Err(err) => {
                         if this.state.is_some() {
                             this.stale = true;
@@ -117,7 +117,7 @@ impl AudioMixerPanel {
         .detach();
     }
 
-    /// Manda un metodo al gioco; a risposta arrivata rilegge lo stato.
+    /// Sends a method to the game; when the answer arrives it reads the state again.
     fn send(&mut self, method: &'static str, params: Value, cx: &mut Context<Self>) {
         let Some(client) = Session::global(cx).read(cx).client() else { return };
         cx.spawn(async move |this, cx| {
@@ -138,7 +138,7 @@ impl AudioMixerPanel {
         self.state.as_ref()?.buses.iter().find(|bus| bus.config.name == name)
     }
 
-    /// Un fader (slider) per una chiave; nasce alla prima richiesta.
+    /// A fader (slider) for a key; it is created at the first request.
     fn fader(&mut self, key: &str, min: f32, max: f32, step: f32, value: f32, window: &mut Window, cx: &mut Context<Self>) -> Entity<SliderState> {
         if !self.faders.contains_key(key) {
             let state = cx.new(|_| SliderState::new().min(min).max(max).step(step).default_value(value));
@@ -153,7 +153,7 @@ impl AudioMixerPanel {
             self.faders.insert(key.to_owned(), Fader { state, _subscription: subscription, dragging: false, last_sent: None });
         }
         let fader = self.faders.get(key).expect("created above");
-        // Il valore del gioco vince, tranne mentre lo si trascina.
+        // The game's value wins, except while it is being dragged.
         if !fader.dragging {
             let state = fader.state.clone();
             if (state.read(cx).value().start() - value).abs() > step * 0.5 {
@@ -289,14 +289,14 @@ impl AudioMixerPanel {
                     .text_color(rgb(ui::TEXT_DIM))
                     .child(bus.config.parent.clone().map_or_else(|| tr("output").to_string(), |p| format!("→ {p}"))),
             )
-            // Volume ed effetti sotto il nome: restano visibili anche
-            // quando il pannello è basso e il fader viene accorciato.
+            // Volume and effects under the name: they stay visible even
+            // when the panel is short and the fader is shortened.
             .child(div().text_xs().whitespace_nowrap().child(match bus.config.effects.len() {
                 0 => format!("{:+.1} dB", bus.config.volume_db),
                 fx => format!("{:+.1} dB · {}", bus.config.volume_db, trf("{fx} FX", &[("fx", &fx)])),
             }))
-            // I pulsanti stanno sopra il fader: si vedono e si premono anche
-            // quando il pannello è così basso da tagliare il resto.
+            // The buttons sit above the fader: they can be seen and pressed even
+            // when the panel is so short that it cuts the rest.
             .child(
                 div()
                     .flex()
@@ -437,7 +437,7 @@ impl AudioMixerPanel {
     }
 }
 
-/// I parametri modificabili di un effetto: (chiave, etichetta, min, max, passo, valore).
+/// The editable parameters of an effect: (key, label, min, max, step, value).
 fn params(effect: &BusEffect) -> Vec<(&'static str, &'static str, f32, f32, f32, f32)> {
     match *effect {
         BusEffect::LowPass { cutoff_hz, resonance, mix } | BusEffect::HighPass { cutoff_hz, resonance, mix } => vec![
@@ -480,7 +480,7 @@ fn format_param(param: &str, value: f32) -> String {
     }
 }
 
-/// Una barra del VU: riempita fino al valore efficace, con una tacca sul picco.
+/// A VU bar: filled up to the effective value, with a notch on the peak.
 fn meter_bar(rms_db: f32, peak_db: f32, silenced: bool, height: f32) -> impl IntoElement {
     let fraction = |db: f32| ((db + 60.0) / 60.0).clamp(0.0, 1.0);
     let color = if silenced {
@@ -524,7 +524,7 @@ impl Render for AudioMixerPanel {
         {
             self.selected_bus = "Master".to_owned();
         }
-        // I fader dei bus spariti se ne vanno con loro.
+        // The faders of the buses that are gone go away with them.
         if let Some(state) = &state {
             self.faders.retain(|key, _| {
                 let bus = key.split(':').nth(1).unwrap_or_default();
@@ -565,13 +565,13 @@ impl Render for AudioMixerPanel {
             )));
         }
 
-        // Un contenitore che scorre ha altezza minima zero: senza flex_shrink_0
-        // la colonna lo schiaccerebbe e le etichette sotto i fader sparirebbero
-        // invece di far scorrere il pannello.
-        // Fader alti quanto lascia il pannello (misurato al disegno precedente).
+        // A scrolling container has a minimum height of zero: without flex_shrink_0
+        // the column would squash it and the labels under the faders would vanish
+        // instead of making the panel scroll.
+        // Faders as tall as the panel allows (measured at the previous draw).
         if let Some((_, bounds)) = super::PanelBounds::of(cx, PanelKind::AudioMixer) {
-            // Lo spazio attorno al fader è testo: cresce con la dimensione del font
-            // (16 px di rem con il font predefinito).
+            // The space around the fader is text: it grows with the font size
+            // (16 px of rem with the default font).
             let overhead = STRIP_OVERHEAD * f32::from(window.rem_size()) / 16.;
             let wanted = (f32::from(bounds.size.height) - overhead).clamp(MIN_METER_HEIGHT, MAX_METER_HEIGHT).round();
             if (wanted - self.meter_height).abs() >= 1. {

@@ -1,5 +1,5 @@
-//! Le righe dell'Output Log: quelle del gioco (stdout/stderr) e quelle
-//! dell'editor stesso.
+//! The Output Log lines: those of the game (stdout/stderr) and those
+//! of the editor itself.
 
 use crate::game_process::Stream;
 use std::collections::VecDeque;
@@ -17,7 +17,7 @@ pub enum Level {
 pub enum Source {
     Game,
     Editor,
-    /// Una riga che separa: un altro progetto, l'inizio e la fine del package.
+    /// A separating line: another project, the start and the end of the package.
     Divider,
 }
 
@@ -28,40 +28,40 @@ pub struct LogEntry {
     pub text: String,
 }
 
-/// Quante righe tiene la console prima di scartare le più vecchie.
+/// How many lines the console keeps before discarding the oldest.
 const CAPACITY: usize = 10_000;
 
 #[derive(Default)]
 pub struct LogBuffer {
     entries: VecDeque<LogEntry>,
-    /// Cresce a ogni riga aggiunta, anche quando le vecchie vengono scartate:
-    /// la console lo usa per sapere se deve scorrere in fondo.
+    /// Grows with every line added, even when the old ones are discarded:
+    /// the console uses it to know whether it must scroll to the bottom.
     revision: u64,
-    /// Avvisi ed errori arrivati dall'avvio (non calano con `clear`): il
-    /// pulsante dell'Output Log li confronta con quelli già visti.
+    /// Warnings and errors arrived since startup (they do not drop with `clear`): the
+    /// Output Log button compares them with those already seen.
     warnings: u64,
     errors: u64,
-    /// Dentro un messaggio noto e innocuo (vedi [`KNOWN_NOISE`]): le sue righe
-    /// di continuazione si saltano fino alla prossima riga con l'ora.
+    /// Inside a known harmless message (see [`KNOWN_NOISE`]): its continuation
+    /// lines are skipped until the next line with the time.
     muting: bool,
-    /// Messaggi noti già nascosti, per la nota mostrata una volta sola.
+    /// Known messages already hidden, for the note shown only once.
     muted: u64,
 }
 
-/// Avvisi noti dei validation layer di Vulkan che non dipendono dal gioco:
-/// wgpu-hal crea la swapchain della finestra con un formato modificabile (per
-/// la vista sRGB) e il layer protesta per gli usi di immagine che quel formato
-/// non supporta. Bevy chiede solo RENDER_ATTACHMENT: non c'è niente da
-/// correggere qui, e il messaggio si ripete a ogni ridimensionamento.
+/// Known Vulkan validation layer warnings that do not depend on the game:
+/// wgpu-hal creates the window swapchain with a mutable format (for
+/// the sRGB view) and the layer complains about the image usages that format
+/// does not support. Bevy only asks for RENDER_ATTACHMENT: there is nothing to
+/// fix here, and the message repeats at every resize.
 const KNOWN_NOISE: &[&str] = &["VUID-VkSwapchainCreateInfoKHR-imageFormat-01778"];
 
-/// Una riga del log di Bevy comincia con l'ora (`2026-12-02T13:37:20…`).
+/// A Bevy log line begins with the time (`2026-12-02T13:37:20…`).
 fn starts_with_timestamp(text: &str) -> bool {
     let bytes = text.as_bytes();
     bytes.len() > 11 && bytes[..4].iter().all(u8::is_ascii_digit) && bytes[4] == b'-' && bytes[10] == b'T'
 }
 
-/// `2026-12-02T13:37:20Z ERROR modulo::sotto: testo` → `testo`.
+/// `2026-12-02T13:37:20Z ERROR module::sub: text` → `text`.
 fn message(text: &str) -> &str {
     if !starts_with_timestamp(text) {
         return text;
@@ -83,7 +83,7 @@ impl LogBuffer {
         self.revision += 1;
     }
 
-    /// Gli ultimi errori del gioco, senza ora e modulo.
+    /// The last game errors, without time and module.
     pub fn last_problems(&self, count: usize) -> Vec<String> {
         let mut lines: Vec<String> = self
             .entries
@@ -98,7 +98,7 @@ impl LogBuffer {
         lines
     }
 
-    /// `(avvisi, errori)` dall'avvio.
+    /// `(warnings, errors)` since startup.
     pub fn problem_counts(&self) -> (u64, u64) {
         (self.warnings, self.errors)
     }
@@ -127,7 +127,7 @@ impl LogBuffer {
         }
         let level = parse_level(&text).unwrap_or(match stream {
             Stream::Stdout => Level::Info,
-            // Su stderr finiscono anche i panic e i messaggi di Windows.
+            // On stderr also end up panics and Windows messages.
             Stream::Stderr => Level::Warn,
         });
         self.push(LogEntry {
@@ -145,7 +145,7 @@ impl LogBuffer {
         });
     }
 
-    /// Una riga di separazione, del colore di `level`.
+    /// A separator line, of the color of `level`.
     pub fn divider(&mut self, level: Level, text: impl Into<String>) {
         self.push(LogEntry { level, source: Source::Divider, text: text.into() });
     }
@@ -168,14 +168,14 @@ impl LogBuffer {
     }
 }
 
-/// Toglie le sequenze di escape ANSI (colori) dal testo.
+/// Removes the ANSI escape sequences (colors) from the text.
 pub fn strip_ansi(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
         if c == '\u{1b}' && chars.peek() == Some(&'[') {
             chars.next();
-            // I parametri finiscono con una lettera.
+            // The parameters end with a letter.
             for c in chars.by_ref() {
                 if c.is_ascii_alphabetic() {
                     break;
@@ -188,7 +188,7 @@ pub fn strip_ansi(text: &str) -> String {
     out
 }
 
-/// Il livello di una riga di `tracing` (`2026-12-01T10:00:00Z  WARN modulo: testo`).
+/// The level of a `tracing` line (`2026-12-01T10:00:00Z  WARN module: text`).
 fn parse_level(text: &str) -> Option<Level> {
     text.split_whitespace().take(3).find_map(|word| match word {
         "TRACE" => Some(Level::Trace),

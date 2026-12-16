@@ -1,19 +1,19 @@
-// Nuvole volumetriche (vedi `clouds.rs`).
+// Volumetric clouds (see `clouds.rs`).
 //
-// Il raggio di ogni pixel attraversa lo strato fra due sfere concentriche
-// alla Terra; in ogni campione:
-// - densità: copertura da una fetta larga del rumore, forma Perlin-Worley
-//   erosa dal Worley, profilo d'altezza che cambia col tipo di nuvola (bassa e
-//   piatta dove la copertura è scarsa, a torre dove è piena) e base irregolare,
-//   come il profilo e la "floor variation" di Ultra Dynamic Sky; dettagli sui
-//   bordi solo da vicino;
-// - sole: sei campioni verso il sole per l'ombra delle nuvole stesse;
-//   diffusione singola con la fase a due lobi, multipla come luce quasi
-//   uniforme (E / π) che penetra quattro volte di più;
-// - cielo: luce uniforme del suo colore in frazione del sole, più chiara in alto;
-// - atmosfera: il sole passa per la trasmittanza dell'atmosfera di Bevy (le
-//   nuvole si scaldano al tramonto, come in Unreal);
-// - integrazione: (1 - exp(-σ·dt)) · luce, come la nebbia d'altezza.
+// The ray of each pixel crosses the layer between two spheres concentric
+// with the Earth; at each sample:
+// - density: coverage from a wide slice of the noise, Perlin-Worley shape
+//   eroded by the Worley, height profile that changes with the cloud type (low and
+//   flat where the coverage is scarce, tower-like where it is full) and irregular base,
+//   like the profile and the "floor variation" of Ultra Dynamic Sky; details on the
+//   edges only up close;
+// - sun: six samples towards the sun for the shadow of the clouds themselves;
+//   single scattering with the two-lobe phase, multiple as an almost
+//   uniform light (E / π) that penetrates four times more;
+// - sky: uniform light of its color as a fraction of the sun, brighter above;
+// - atmosphere: the sun goes through the transmittance of Bevy's atmosphere (the
+//   clouds warm up at sunset, as in Unreal);
+// - integration: (1 - exp(-σ·dt)) · light, like the height fog.
 
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{globals, lights, view};
@@ -24,17 +24,17 @@ import bevy_pbr::atmosphere::functions::clamp_to_surface;
 import bevy_pbr::atmosphere::bruneton_functions::transmittance_lut_r_mu_to_uv;
 
 struct Clouds {
-    // albedo, w = estinzione per metro a densità 1
+    // albedo, w = extinction per metre at density 1
     color: vec4<f32>,
-    // quota della base, spessore, copertura, distanza massima
+    // base height, thickness, coverage, maximum distance
     layer: vec4<f32>,
-    // 1 / grandezza delle forme, 1 / grandezza dei dettagli, forza dei dettagli, campioni
+    // 1 / size of the shapes, 1 / size of the details, strength of the details, samples
     shape: vec4<f32>,
     // wind along x and y (m/s), sun intensity, multiple scattering
     lighting: vec4<f32>,
-    // colore del cielo per la sua intensità (in frazione del sole)
+    // color of the sky for its intensity (as a fraction of the sun)
     ambient: vec4<f32>,
-    // lato della mappa d'ombra (m), forza delle ombre a terra
+    // side of the shadow map (m), strength of the ground shadows
     shadow: vec4<f32>,
 }
 
@@ -53,7 +53,7 @@ const EARTH_RADIUS: f32 = 6360000.0;
 const FRAC_1_4_PI: f32 = 0.07957747154594767;
 const FRAC_1_PI: f32 = 0.3183098861837907;
 const LIGHT_STEPS: u32 = 6u;
-/// Lato in texel della mappa d'ombra (`SHADOW_MAP_SIZE` in `clouds.rs`).
+/// Side in texels of the shadow map (`SHADOW_MAP_SIZE` in `clouds.rs`).
 const SHADOW_MAP_SIZE: f32 = 512.0;
 const SHADOW_STEPS: u32 = 24u;
 
@@ -61,8 +61,8 @@ fn remap(v: f32, lo: f32, hi: f32, new_lo: f32, new_hi: f32) -> f32 {
     return new_lo + (v - lo) / max(hi - lo, 1e-5) * (new_hi - new_lo);
 }
 
-/// Le due intersezioni (ordinate) del raggio con la sfera a quota `h`, o
-/// (-1, -1). Calcolate senza R², che in f32 perderebbe i metri.
+/// The two intersections (ordered) of the ray with the sphere at height `h`, or
+/// (-1, -1). Computed without R², which in f32 would lose the metres.
 fn ray_shell(o: vec3<f32>, d: vec3<f32>, h: f32) -> vec2<f32> {
     let b = dot(o, d) + EARTH_RADIUS * d.z;
     let c = dot(o, o) + 2.0 * EARTH_RADIUS * (o.z - h) - h * h;
@@ -71,7 +71,7 @@ fn ray_shell(o: vec3<f32>, d: vec3<f32>, h: f32) -> vec2<f32> {
         return vec2(-1.0);
     }
     let s = sqrt(disc);
-    // Forma stabile: q e c / q.
+    // Stable form: q and c / q.
     let q = -(b + select(-s, s, b >= 0.0));
     if abs(q) < 1e-6 {
         return vec2(0.0);
@@ -81,14 +81,14 @@ fn ray_shell(o: vec3<f32>, d: vec3<f32>, h: f32) -> vec2<f32> {
     return vec2(min(t0, t1), max(t0, t1));
 }
 
-/// Quota sopra la superficie della Terra.
+/// Height above the surface of the Earth.
 fn altitude(p: vec3<f32>) -> f32 {
     let r = length(vec3(p.x, p.y, p.z + EARTH_RADIUS));
     return (dot(p, p) + 2.0 * EARTH_RADIUS * p.z) / (r + EARTH_RADIUS);
 }
 
-/// Densità in [0, 1] a `p`, con `h` la quota relativa nello strato; `detail`
-/// è il peso dei dettagli (0 = solo la forma, per l'ombra e da lontano).
+/// Density in [0, 1] at `p`, with `h` the relative height in the layer; `detail`
+/// is the weight of the details (0 = only the shape, for the shadow and from afar).
 fn density(p: vec3<f32>, h: f32, detail: f32) -> f32 {
     if h <= 0.0 || h >= 1.0 {
         return 0.0;
@@ -101,20 +101,20 @@ fn density(p: vec3<f32>, h: f32, detail: f32) -> f32 {
     let map = textureSampleLevel(noise, noise_sampler, vec3(q.xy, 0.0) * clouds.shape.x * 0.25 + vec3(0.0, 0.0, 0.5), 0.0);
     let weather = map.r;
     let coverage = saturate(clouds.layer.z * mix(0.5, 1.5, weather));
-    // Tipo di nuvola: dove la zona è più nuvolosa i cumuli salgono fino in
-    // cima allo strato, altrove restano bassi; la base non è tutta alla
-    // stessa quota.
+    // Cloud type: where the area is cloudier the cumulus rise up to the
+    // top of the layer, elsewhere they stay low; the base is not all at the
+    // same height.
     let top = mix(0.4, 1.0, saturate(weather * 1.5 - 0.25));
     let base_height = saturate(map.g) * 0.1;
     let profile = saturate(remap(h, base_height, base_height + 0.12, 0.0, 1.0)) * saturate(remap(h, top * 0.3, top, 1.0, 0.0));
-    // R è la forma già erosa ed equalizzata: la soglia 1 - copertura lascia
-    // nuvoloso circa `coverage` del volume.
+    // R is the shape already eroded and equalized: the threshold 1 - coverage leaves
+    // about `coverage` of the volume cloudy.
     let base = textureSampleLevel(noise, noise_sampler, q * clouds.shape.x, 0.0).r * profile;
     var d = saturate(remap(base, 1.0 - coverage, 1.0, 0.0, 1.0)) * coverage;
     if detail <= 0.0 || d <= 0.0 {
         return d;
     }
-    // Dettagli: in basso sfilacciati, in alto a cavolfiore.
+    // Details: frayed at the bottom, cauliflower-like at the top.
     let dn = textureSampleLevel(noise, noise_sampler, (q + wind * 0.5) * clouds.shape.y, 0.0);
     let fine = dn.g * 0.625 + dn.b * 0.25 + dn.a * 0.125;
     let erosion = mix(fine, 1.0 - fine, saturate(h * 4.0)) * clouds.shape.z * detail;
@@ -125,7 +125,7 @@ fn relative_height(p: vec3<f32>) -> f32 {
     return (altitude(p) - clouds.layer.x) / clouds.layer.y;
 }
 
-/// Spessore ottico dal punto verso il sole, dentro lo strato.
+/// Optical thickness from the point towards the sun, inside the layer.
 fn light_optical_depth(p: vec3<f32>, l: vec3<f32>) -> f32 {
     var tau = 0.0;
     var distance = 0.0;
@@ -138,8 +138,8 @@ fn light_optical_depth(p: vec3<f32>, l: vec3<f32>) -> f32 {
     return tau * clouds.color.w;
 }
 
-/// Quanto della luce del sole arriva a `p` attraverso l'atmosfera: arancione
-/// al tramonto, zero sotto l'orizzonte. Senza l'atmosfera di Bevy vale 1.
+/// How much of the sun light reaches `p` through the atmosphere: orange
+/// at sunset, zero below the horizon. Without Bevy's atmosphere it is 1.
 fn sun_transmittance(p: vec3<f32>, l: vec3<f32>) -> vec3<f32> {
     var transmittance = vec3(1.0);
     @if(ATMOSPHERE) {
@@ -156,7 +156,7 @@ fn henyey_greenstein(cos_theta: f32, g: f32) -> f32 {
     return FRAC_1_4_PI * (1.0 - g * g) / (denom * sqrt(denom));
 }
 
-/// Due lobi: molto in avanti (l'alone attorno al sole) e un po' indietro.
+/// Two lobes: strongly forward (the halo around the sun) and a little backward.
 fn phase(cos_theta: f32, scale: f32) -> f32 {
     return mix(henyey_greenstein(cos_theta, 0.8 * scale), henyey_greenstein(cos_theta, -0.3 * scale), 0.3);
 }
@@ -204,7 +204,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let ndc = frag_coord_to_ndc(vec4(frag.xy, 1.0, 1.0)).xy;
     let direction = normalize(position_ndc_to_world(vec3(ndc, 1.0)) - camera);
 
-    // Il tratto del raggio dentro lo strato.
+    // The stretch of the ray inside the layer.
     let bottom = clouds.layer.x;
     let top = bottom + clouds.layer.y;
     let height = altitude(camera);
@@ -222,7 +222,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         t_end = select(outer.y, inner.x, inner.x > 0.0);
     }
     t_start = max(t_start, 0.0);
-    // Davanti alla geometria vicina non ci sono nuvole.
+    // In front of nearby geometry there are no clouds.
     let depth = textureLoad(depth_texture, vec2<i32>(frag.xy), 0);
     if depth > 0.0 {
         t_end = min(t_end, distance(position_ndc_to_world(vec3(ndc, depth)), camera));
@@ -240,7 +240,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let has_sun = lights.n_directional_lights > 0u;
     var sun_color = vec3(0.0);
     var sun_direction = vec3(0.0, 0.0, 1.0);
-    // Il cielo come radianza uniforme: una frazione dell'illuminamento del sole / π.
+    // The sky as uniform radiance: a fraction of the sun illuminance / π.
     var sky = vec3(0.0);
     if has_sun {
         let light = &lights.directional_lights[0];
@@ -250,9 +250,9 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         sky = sun * clouds.ambient.rgb * FRAC_1_PI;
     }
     let cos_theta = dot(direction, sun_direction);
-    // L'atmosfera fra il sole e lo strato, presa all'ingresso del raggio: il
-    // cielo che illumina le nuvole si spegne con lo stesso ritmo, senza
-    // cambiare colore.
+    // The atmosphere between the sun and the layer, taken at the ray entry: the
+    // sky that lights the clouds fades at the same rate, without
+    // changing color.
     let entry = camera + direction * t_start;
     let atmosphere = sun_transmittance(entry, sun_direction);
     sun_color *= atmosphere;
@@ -261,9 +261,9 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     var transmittance = 1.0;
     var light = vec3(0.0);
     var weighted_distance = 0.0;
-    // Nel vuoto passi doppi e solo la forma (la "conservative density" delle
-    // nuvole di Unreal); appena si entra in una nuvola un passo indietro e poi
-    // passi fini con i dettagli.
+    // In the void double steps and only the shape (the "conservative density" of
+    // Unreal's clouds); as soon as a cloud is entered one step back and then
+    // fine steps with the details.
     var t = t_start + jitter * dt;
     var empty = 0u;
     for (var i = 0u; i < steps * 2u && t < t_end; i += 1u) {
@@ -278,7 +278,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
             t = max(t - dt, t_start);
             continue;
         }
-        // I dettagli si vedono solo da vicino: da lontano farebbero rumore.
+        // The details are seen only up close: from afar they would make noise.
         let d = density(p, h, 1.0 - smoothstep(0.2 * max_distance, 0.5 * max_distance, t));
         if d <= 0.001 {
             empty += 1u;
@@ -290,10 +290,10 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         var incoming = sky * mix(0.5, 1.0, saturate(h));
         if has_sun {
             let tau = light_optical_depth(p, sun_direction);
-            // Diffusione singola: la fase a due lobi, attenuata da tutta la nuvola.
+            // Single scattering: the two-lobe phase, attenuated by the whole cloud.
             let single = phase(cos_theta, 1.0) * exp(-tau);
-            // Multipla: dentro una nuvola spessa la luce arriva quasi uniforme
-            // (radianza dell'ordine di E / π) e si spegne molto più lentamente.
+            // Multiple: inside a thick cloud the light arrives almost uniform
+            // (radiance of the order of E / π) and fades much more slowly.
             let multiple = clouds.lighting.w * FRAC_1_PI * exp(-tau * 0.25);
             incoming += sun_color * (single + multiple);
         }
@@ -311,7 +311,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     if coverage <= 0.0 {
         return vec4(0.0);
     }
-    // Lontano le nuvole sfumano nel cielo invece di finire di colpo.
+    // Far away the clouds fade into the sky instead of ending abruptly.
     let fade = 1.0 - smoothstep(0.5 * max_distance, max_distance, weighted_distance / coverage);
     return vec4(light * clouds.color.rgb * fade, coverage * fade);
 }

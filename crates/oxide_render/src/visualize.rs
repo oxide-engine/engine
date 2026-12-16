@@ -1,9 +1,9 @@
-//! Infrastruttura comune dei visualizer del viewport.
+//! Common infrastructure of the viewport visualizers.
 //!
-//! Ogni sottosistema del renderer (Patina, Facet) registra i modi che sa
-//! disegnare in [`VisualizationRegistry`] e li disegna da sé quando
-//! [`ActiveVisualization`] li sceglie. Chi sceglie il modo (l'editor via BRP, un
-//! argomento da riga di comando) scrive solo [`ActiveVisualization`].
+//! Each subsystem of the renderer (Patina, Facet) registers the modes it knows how to
+//! draw in [`VisualizationRegistry`] and draws them itself when
+//! [`ActiveVisualization`] picks them. Whoever picks the mode (the editor via BRP, a
+//! command-line argument) writes only [`ActiveVisualization`].
 
 use bevy::prelude::*;
 use bevy::render::RenderApp;
@@ -13,7 +13,7 @@ use oxide_protocol::visualization::{Visualization, VisualizationInfo};
 
 use crate::settings::RenderInternal;
 
-/// I visualizer disponibili in questo gioco, nell'ordine del menu.
+/// The visualizers available in this game, in the order of the menu.
 #[derive(Resource, Default, Clone, Debug)]
 pub struct VisualizationRegistry {
     modes: Vec<VisualizationInfo>,
@@ -41,8 +41,8 @@ impl VisualizationRegistry {
     }
 }
 
-/// Il visualizer da disegnare al posto dell'immagine finale; `None` per
-/// l'immagine normale. Vale per le camere 3D, tranne quelle interne (anteprime).
+/// The visualizer to draw in place of the final image; `None` for
+/// the normal image. It applies to 3D cameras, except the internal ones (previews).
 #[derive(Resource, Default, Clone, Copy, Debug, PartialEq, Eq, ExtractResource)]
 #[extract_app(RenderApp)]
 pub struct ActiveVisualization(pub Option<Visualization>);
@@ -62,8 +62,8 @@ impl Plugin for VisualizePlugin {
     }
 }
 
-/// `--oxide-view <id>` sceglie un visualizer all'avvio: serve per gli
-/// screenshot e i benchmark senza editor.
+/// `--oxide-view <id>` picks a visualizer at start: it is used for
+/// screenshots and benchmarks without the editor.
 fn visualization_from_args(mut active: ResMut<ActiveVisualization>, registry: Res<VisualizationRegistry>) {
     let args: Vec<String> = std::env::args().collect();
     let Some(id) = args.iter().position(|a| a == "--oxide-view").and_then(|i| args.get(i + 1)) else {
@@ -75,13 +75,13 @@ fn visualization_from_args(mut active: ResMut<ActiveVisualization>, registry: Re
     }
 }
 
-/// Uscita dopo lo screenshot: il salvataggio avviene qualche frame dopo la richiesta.
+/// Exit after the screenshot: the saving happens a few frames after the request.
 #[derive(Resource, Default)]
 struct ScreenshotSaved(std::sync::Arc<std::sync::atomic::AtomicBool>);
 
-/// `--oxide-screenshot <file.png>`: dopo `--oxide-screenshot-delay` secondi (5 di
-/// default) salva uno screenshot della finestra; con `--oxide-exit-after-screenshot`
-/// chiude appena il file è scritto. Serve a verificare i visualizer senza editor.
+/// `--oxide-screenshot <file.png>`: after `--oxide-screenshot-delay` seconds (5 by
+/// default) saves a screenshot of the window; with `--oxide-exit-after-screenshot`
+/// it closes as soon as the file is written. It is used to check the visualizers without the editor.
 fn screenshot_from_args(
     mut commands: Commands,
     time: Res<Time<Real>>,

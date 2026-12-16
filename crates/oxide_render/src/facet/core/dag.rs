@@ -1,16 +1,16 @@
-//! Costruzione del DAG di livelli di dettaglio (spec §3.2–3.3).
+//! Construction of the DAG of levels of detail (spec §3.2–3.3).
 //!
-//! 1. I triangoli si dividono in cluster foglia da al più 128 triangoli.
-//! 2. A ogni livello i cluster si raggruppano (gruppi da ~16), ogni gruppo si
-//!    fonde, si semplifica a metà con **bloccati i vertici condivisi con altri
-//!    gruppi** e si ridivide in cluster genitori.
-//! 3. Ogni genitore riceve `errore = max(errore di semplificazione, errori dei
-//!    figli)` e una sfera che contiene le sfere dei figli: errori e sfere sono
-//!    monotoni salendo nel DAG (invarianti I1 e I2).
+//! 1. The triangles are split into leaf clusters of at most 128 triangles.
+//! 2. At each level the clusters are grouped (groups of ~16), each group is
+//!    merged, simplified to half with **the vertices shared with other
+//!    groups locked** and split again into parent clusters.
+//! 3. Each parent receives `error = max(simplification error, errors of the
+//!    children)` and a sphere that contains the spheres of the children: errors and spheres are
+//!    monotonic going up the DAG (invariants I1 and I2).
 //!
-//! La semplificazione restituisce indici nel buffer dei vertici originale:
-//! nessun vertice viene spostato, quindi i vertici bloccati restano identici
-//! bit per bit (invariante I3) e tutti i livelli condividono gli stessi vertici.
+//! The simplification returns indices into the original vertex buffer:
+//! no vertex is moved, so the locked vertices stay bit-for-bit
+//! identical (invariant I3) and all the levels share the same vertices.
 
 use std::collections::HashMap;
 
@@ -20,31 +20,31 @@ use rayon::prelude::*;
 
 use super::math::{Aabb, Sphere};
 
-/// Al più tanti triangoli per cluster (spec §3.2).
+/// At most this many triangles per cluster (spec §3.2).
 pub const MAX_CLUSTER_TRIANGLES: usize = 128;
-/// Al più tanti vertici per cluster: gli indici locali stanno in un byte.
+/// At most this many vertices per cluster: local indices fit in a byte.
 pub const MAX_CLUSTER_VERTICES: usize = 255;
-/// Dimensione obiettivo di un gruppo, in cluster (spec: 8–32).
+/// Target size of a group, in clusters (spec: 8–32).
 pub const GROUP_TARGET: usize = 16;
-/// Fino a tanti cluster il livello diventa un gruppo solo.
+/// Up to this many clusters the level becomes a single group.
 pub const GROUP_MAX: usize = 32;
-/// Un gruppo che non scende sotto questa frazione dei triangoli non è
-/// semplificato: i suoi cluster passano al livello successivo così come sono.
+/// A group that does not drop below this fraction of the triangles is not
+/// simplified: its clusters move on to the next level as they are.
 pub const STALL_RATIO: f32 = 0.85;
-/// Errore del genitore dei cluster radice: "infinito" (spec §3.3).
+/// Error of the parent of the root clusters: "infinity" (spec §3.3).
 pub const ROOT_PARENT_ERROR: f32 = f32::INFINITY;
-/// Indice di gruppo assente.
+/// Absent group index.
 pub const NO_GROUP: u32 = u32::MAX;
 
-/// Mesh in ingresso: lista di triangoli indicizzata.
+/// Input mesh: indexed list of triangles.
 #[derive(Clone, Debug, Default)]
 pub struct SourceMesh {
     pub positions: Vec<[f32; 3]>,
-    /// Vuoto oppure uno per vertice.
+    /// Empty or one per vertex.
     pub normals: Vec<[f32; 3]>,
-    /// Vuoto oppure uno per vertice.
+    /// Empty or one per vertex.
     pub uvs: Vec<[f32; 2]>,
-    /// Colori per vertice (RGBA lineare): vuoto oppure uno per vertice.
+    /// Per-vertex colors (linear RGBA): empty or one per vertex.
     pub colors: Vec<[f32; 4]>,
     pub indices: Vec<u32>,
 }
@@ -66,8 +66,8 @@ impl SourceMesh {
         self.indices.len() / 3
     }
 
-    /// Controlla la forma dei dati e sostituisce i valori non finiti con zero
-    /// (un NaN in un vertice renderebbe inutilizzabili errori e sfere).
+    /// Checks the shape of the data and replaces non-finite values with zero
+    /// (a NaN in a vertex would make errors and spheres unusable).
     pub fn validate(&mut self) -> Result<(), SourceError> {
         if self.indices.is_empty() {
             return Err(SourceError::Empty);
@@ -103,13 +103,13 @@ impl SourceMesh {
     }
 }
 
-/// Normali lisce per vertice, somma delle normali dei triangoli pesate per
-/// area (per le mesh che non ne hanno).
+/// Smooth per-vertex normals, sum of the triangle normals weighted by
+/// area (for meshes that have none).
 pub fn smooth_normals(positions: &[[f32; 3]], indices: &[u32]) -> Vec<[f32; 3]> {
     let mut sums = vec![Vec3::ZERO; positions.len()];
     for t in indices.chunks_exact(3) {
         let [a, b, c] = [t[0], t[1], t[2]].map(|i| Vec3::from_array(positions[i as usize]));
-        // Il prodotto vettoriale è lungo il doppio dell'area: il peso viene da sé.
+        // The cross product is twice the area long: the weight comes for free.
         let n = (b - a).cross(c - a);
         for &i in t {
             sums[i as usize] += n;
@@ -118,27 +118,27 @@ pub fn smooth_normals(positions: &[[f32; 3]], indices: &[u32]) -> Vec<[f32; 3]> 
     sums.iter().map(|n| n.try_normalize().unwrap_or(Vec3::Z).to_array()).collect()
 }
 
-/// Un cluster di un livello qualsiasi del DAG.
+/// A cluster of any level of the DAG.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cluster {
-    /// Lista di triangoli, indici nei vertici della [`SourceMesh`].
+    /// List of triangles, indices into the vertices of the [`SourceMesh`].
     pub indices: Vec<u32>,
-    /// Box e sfera dei triangoli: servono al culling.
+    /// Box and sphere of the triangles: needed for culling.
     pub aabb: Aabb,
     pub bounds: Sphere,
-    /// Errore e sfera di questo cluster: si disegna quando l'errore proiettato
-    /// è al più un pixel.
+    /// Error and sphere of this cluster: it is drawn when the projected error
+    /// is at most one pixel.
     pub lod_error: f32,
     pub lod_sphere: Sphere,
-    /// Errore e sfera del gruppo che lo semplifica: si disegna solo se quelli
-    /// proiettati superano un pixel. Per le radici l'errore è infinito.
+    /// Error and sphere of the group that simplifies it: it is drawn only if those
+    /// projected exceed one pixel. For the roots the error is infinite.
     pub parent_error: f32,
     pub parent_sphere: Sphere,
-    /// Livello a cui è nato (0 = foglie).
+    /// Level at which it was born (0 = leaves).
     pub level: u32,
-    /// Gruppo di cui è figlio, o [`NO_GROUP`] per le radici.
+    /// Group it is a child of, or [`NO_GROUP`] for the roots.
     pub group: u32,
-    /// Gruppo che lo ha prodotto, o [`NO_GROUP`] per le foglie.
+    /// Group that produced it, or [`NO_GROUP`] for the leaves.
     pub generating_group: u32,
 }
 
@@ -152,26 +152,26 @@ impl Cluster {
     }
 }
 
-/// Un gruppo: figli fusi, semplificati e ridivisi nei genitori.
+/// A group: children merged, simplified and split again into the parents.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Group {
     pub level: u32,
     pub children: Vec<u32>,
     pub parents: Vec<u32>,
-    /// Errore e sfera condivisi da tutti i genitori (invariante I2).
+    /// Error and sphere shared by all the parents (invariant I2).
     pub error: f32,
     pub sphere: Sphere,
-    /// Errore restituito dal semplificatore, prima del massimo con i figli.
+    /// Error returned by the simplifier, before the maximum with the children.
     pub simplify_error: f32,
 }
 
-/// Numeri di un livello del DAG.
+/// Numbers of a level of the DAG.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LevelStats {
     pub clusters: usize,
     pub triangles: usize,
     pub groups: usize,
-    /// Gruppi che non si sono semplificati abbastanza: passano oltre.
+    /// Groups that did not simplify enough: they move on.
     pub stalled: usize,
 }
 
@@ -192,9 +192,9 @@ impl Dag {
     }
 }
 
-/// Mappa ogni vertice al primo vertice con la stessa posizione (bit per bit,
-/// con -0 uguale a +0). Adiacenze e blocchi si calcolano su questi indici, non
-/// su quelli originali, così le cuciture di UV e normali non separano i gruppi.
+/// Maps every vertex to the first vertex with the same position (bit for bit,
+/// with -0 equal to +0). Adjacencies and locks are computed on these indices, not
+/// on the original ones, so the seams of UVs and normals do not separate the groups.
 pub fn position_remap(positions: &[[f32; 3]]) -> Vec<u32> {
     let key = |p: &[f32; 3]| p.map(|v| if v == 0.0 { 0u32 } else { v.to_bits() });
     let mut first: HashMap<[u32; 3], u32> = HashMap::with_capacity(positions.len());
@@ -227,8 +227,8 @@ fn cluster_from_indices(mesh: &SourceMesh, indices: Vec<u32>, level: u32) -> Clu
     }
 }
 
-/// Divide una lista di triangoli in cluster. Restituisce le liste di indici
-/// nella numerazione di `positions`.
+/// Splits a list of triangles into clusters. Returns the lists of indices
+/// in the numbering of `positions`.
 fn split_into_clusters(indices: &[u32], positions: &[[f32; 3]]) -> Vec<Vec<u32>> {
     let meshlets = meshopt::build_meshlets(
         indices,
@@ -243,7 +243,7 @@ fn split_into_clusters(indices: &[u32], positions: &[[f32; 3]]) -> Vec<Vec<u32>>
         .collect()
 }
 
-/// Costruisce il DAG di una mesh.
+/// Builds the DAG of a mesh.
 pub fn build(mesh: &SourceMesh) -> Dag {
     let remap = position_remap(&mesh.positions);
     let mut dag = Dag::default();
@@ -306,14 +306,14 @@ pub fn build(mesh: &SourceMesh) -> Dag {
         let progress = stats.stalled < stats.groups;
         dag.levels.push(stats);
         if !progress {
-            // Nessun gruppo scende ancora: i cluster rimasti sono radici.
+            // No group goes down yet: the remaining clusters are roots.
             break;
         }
         current = next;
         level += 1;
     }
 
-    // Radici: errore del genitore infinito, sfera del genitore = la propria.
+    // Roots: infinite parent error, parent sphere = its own.
     for cluster in dag.clusters.iter_mut().filter(|c| c.group == NO_GROUP) {
         cluster.parent_error = ROOT_PARENT_ERROR;
         cluster.parent_sphere = cluster.lod_sphere;
@@ -321,8 +321,8 @@ pub fn build(mesh: &SourceMesh) -> Dag {
     dag
 }
 
-/// Raggruppa i cluster di un livello. L'ordine dei gruppi e dei cluster
-/// all'interno è deterministico.
+/// Groups the clusters of a level. The order of the groups and of the clusters
+/// inside is deterministic.
 fn partition(dag: &Dag, current: &[u32], remap: &[u32], positions: &[[f32; 3]]) -> Vec<Vec<u32>> {
     if current.len() <= GROUP_MAX {
         return vec![current.to_vec()];
@@ -350,8 +350,8 @@ fn partition(dag: &Dag, current: &[u32], remap: &[u32], positions: &[[f32; 3]]) 
     groups
 }
 
-/// Vertici (nella numerazione per posizione) usati da più di un gruppo del
-/// livello: il loro bordo resta fermo.
+/// Vertices (in the per-position numbering) used by more than one group of the
+/// level: their border stays still.
 fn locked_vertices(dag: &Dag, groups: &[Vec<u32>], remap: &[u32]) -> Vec<bool> {
     const FREE: u32 = u32::MAX;
     let mut owner = vec![FREE; remap.len()];
@@ -378,13 +378,13 @@ struct Reduced {
     simplify_error: f32,
 }
 
-/// Peso degli attributi nella semplificazione, rispetto alla posizione.
+/// Weight of the attributes in the simplification, relative to the position.
 const NORMAL_WEIGHT: f32 = 0.5;
 const UV_WEIGHT: f32 = 0.1;
 const COLOR_WEIGHT: f32 = 0.25;
 
-/// Fonde un gruppo, lo semplifica a metà dei triangoli con il bordo bloccato
-/// e lo ridivide. `None` se non si è ridotto abbastanza.
+/// Merges a group, simplifies it to half the triangles with the border locked
+/// and splits it again. `None` if it did not shrink enough.
 fn reduce_group(
     mesh: &SourceMesh,
     dag: &Dag,
@@ -392,8 +392,8 @@ fn reduce_group(
     locked: &[bool],
     remap: &[u32],
 ) -> Option<Reduced> {
-    // Vertici locali al gruppo: meshoptimizer alloca per numero di vertici,
-    // e su una mesh da milioni di vertici farlo per ogni gruppo costerebbe troppo.
+    // Local vertices of the group: meshoptimizer allocates by number of vertices,
+    // and on a mesh of millions of vertices doing it for every group would cost too much.
     let mut global: Vec<u32> = Vec::new();
     let mut local_of: HashMap<u32, u32> = HashMap::new();
     let mut indices = Vec::new();
@@ -408,7 +408,7 @@ fn reduce_group(
     }
     let triangles = indices.len() / 3;
     let positions: Vec<[f32; 3]> = global.iter().map(|&i| mesh.positions[i as usize]).collect();
-    // Normale e UV; i colori per vertice solo se la mesh li ha.
+    // Normal and UV; per-vertex colors only if the mesh has them.
     let stride = if mesh.colors.is_empty() { 5 } else { 9 };
     let mut attributes = Vec::with_capacity(global.len() * stride);
     for &i in &global {
@@ -453,16 +453,16 @@ fn reduce_group(
     let (mut simplified, mut simplify_error) =
         simplify(SimplifyOptions::ErrorAbsolute | SimplifyOptions::Prune);
     if simplified.is_empty() {
-        // La potatura ha tolto tutto: senza potatura il gruppo resta visibile.
+        // Pruning removed everything: without pruning the group stays visible.
         (simplified, simplify_error) = simplify(SimplifyOptions::ErrorAbsolute);
     }
     let stalled = |s: &Vec<u32>| s.is_empty() || s.len() / 3 > (triangles as f32 * STALL_RATIO) as usize;
     if stalled(&simplified) {
-        // Ripiego (spec §3.3, "il builder deve terminare"): semplificazione
-        // per raggruppamento di vertici, che non conserva la topologia ma
-        // raggiunge l'obiettivo anche con tanti pezzi piccoli e chiusi. I
-        // vertici bloccati restano dove sono. L'errore è relativo
-        // all'estensione: lo riportiamo in unità della mesh.
+        // Fallback (spec §3.3, "the builder must terminate"): simplification
+        // by vertex clustering, which does not preserve the topology but
+        // reaches the target even with many small closed pieces. The
+        // locked vertices stay where they are. The error is relative
+        // to the extent: we report it in mesh units.
         let mut relative = 0.0f32;
         let sloppy = meshopt::simplify_sloppy_with_locks(
             &indices,

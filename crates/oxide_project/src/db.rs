@@ -33,14 +33,14 @@ pub struct AssetRecord {
     pub path: ContentPath,
     pub kind: AssetKind,
     pub size: u64,
-    /// Data di modifica in nanosecondi dall'epoca Unix.
+    /// Modification time in nanoseconds since the Unix epoch.
     pub modified: u64,
-    /// BLAKE3 del contenuto, in esadecimale.
+    /// BLAKE3 of the content, in hexadecimal.
     pub hash: String,
-    /// Asset da cui questo dipende (per un glTF: buffer e immagini).
+    /// Assets this one depends on (for a glTF: buffers and images).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dependencies: Vec<AssetGuid>,
-    /// Riferimenti che non corrispondono a nessun file in `Content`.
+    /// References that match no file in `Content`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub missing: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -49,10 +49,10 @@ pub struct AssetRecord {
     pub gltf: Option<GltfSettings>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub splat: Option<SplatSettings>,
-    /// glTF: le animazioni (clip) contenute.
+    /// glTF: the animations (clips) it contains.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub animations: Vec<gltf::AnimationInfo>,
-    /// glTF: ossa della prima pelle (0 = niente scheletro).
+    /// glTF: bones of the first skin (0 = no skeleton).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub joints: u32,
 }
@@ -433,9 +433,9 @@ impl AssetDatabase {
             record.animations = gltf::animations(&doc);
             record.joints = gltf::joint_count(&doc);
         }
-        // Le macchine a stati dipendono dai glTF che nominano (modello e clip);
-        // terreni, livelli, materiali, effetti e documenti della UI dagli asset
-        // che nominano: il pacchetto li porta con sé.
+        // State machines depend on the glTFs they name (model and clips);
+        // terrains, levels, materials, effects and UI documents on the assets
+        // they name: the package carries them along.
         let graphs: Vec<_> = self
             .assets
             .values()
@@ -467,8 +467,8 @@ impl AssetDatabase {
                 match self.by_path.get(&target) {
                     Some(dep) if *dep != guid && !dependencies.contains(dep) => dependencies.push(*dep),
                     Some(_) => {}
-                    // Un testo che sembra un file ma non lo è (un nome, una
-                    // chiave): solo i formati con riferimenti certi lo segnalano.
+                    // A text that looks like a file but is not (a name, a
+                    // key): only the formats with certain references report it.
                     None if matches!(kind, AssetKind::Terrain | AssetKind::Scene) => missing.push(target),
                     None => {}
                 }
@@ -527,9 +527,9 @@ fn fts_query(query: &str) -> Option<String> {
     (!words.is_empty()).then(|| words.join(" "))
 }
 
-/// I glTF nominati da un `.oxanim`: le stringhe tra virgolette che finiscono
-/// in `.glb`/`.gltf` (prima di un `#`). Stessa regola di
-/// `oxide_protocol::animation::scan_dependencies`, senza dipendere da quel crate.
+/// The glTFs named by an `.oxanim`: the quoted strings that end in
+/// `.glb`/`.gltf` (before a `#`). Same rule as
+/// `oxide_protocol::animation::scan_dependencies`, without depending on that crate.
 pub fn anim_graph_dependencies(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     for (index, part) in text.split('"').enumerate() {
@@ -545,8 +545,8 @@ pub fn anim_graph_dependencies(text: &str) -> Vec<String> {
     out
 }
 
-/// Gli asset nominati in un testo (terreni, livelli, materiali, UI): le
-/// stringhe tra virgolette con l'estensione di un asset (prima di un `#`).
+/// The assets named in a text (terrains, levels, materials, UI): the quoted
+/// strings with an asset's extension (before a `#`).
 pub fn named_assets(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for part in text.split('"').skip(1).step_by(2) {
@@ -610,20 +610,20 @@ mod tests {
     }
 
     #[test]
-    fn scansione_guid_e_dipendenze() {
+    fn scan_guids_and_dependencies() {
         let project = temp_project("deps");
         populate(&project);
         let (db, report) = AssetDatabase::scan(&project).unwrap();
         assert_eq!(report.added.len(), 3);
-        let scena = db.by_path("scene.gltf").unwrap();
-        let colore = db.by_path("tex/color.png").unwrap().guid;
+        let scene = db.by_path("scene.gltf").unwrap();
+        let color = db.by_path("tex/color.png").unwrap().guid;
         let bin = db.by_path("scene.bin").unwrap().guid;
-        assert_eq!(scena.dependencies, vec![bin, colore]);
-        assert_eq!(scena.missing, vec!["tex/missing.png".to_string()]);
-        assert_eq!(db.dependents(colore), vec![scena.guid]);
-        assert_eq!(db.closure([scena.guid]).len(), 3);
+        assert_eq!(scene.dependencies, vec![bin, color]);
+        assert_eq!(scene.missing, vec!["tex/missing.png".to_string()]);
+        assert_eq!(db.dependents(color), vec![scene.guid]);
+        assert_eq!(db.closure([scene.guid]).len(), 3);
         let registry = AssetRegistry::load(&project.content_dir()).unwrap();
-        assert_eq!(registry.get("tex/color.png").unwrap().guid, colore);
+        assert_eq!(registry.get("tex/color.png").unwrap().guid, color);
         assert_eq!(registry.assets.len(), 3);
 
         // Second scan: nothing to redo, same GUIDs.
@@ -631,11 +631,11 @@ mod tests {
         let (again, report) = AssetDatabase::scan(&project).unwrap();
         assert_eq!(report.unchanged, 3);
         assert_eq!(report.hashed_bytes, 0);
-        assert_eq!(again.by_path("tex/color.png").unwrap().guid, colore);
+        assert_eq!(again.by_path("tex/color.png").unwrap().guid, color);
     }
 
     #[test]
-    fn un_livello_porta_con_se_cio_che_usa() {
+    fn a_level_carries_what_it_uses() {
         let project = temp_project("level");
         populate(&project);
         let content = project.content_dir();
@@ -647,8 +647,8 @@ mod tests {
         .unwrap();
         let (db, _) = AssetDatabase::scan(&project).unwrap();
         let level = db.by_path("levels/main.scn.ron").unwrap();
-        let scena = db.by_path("scene.gltf").unwrap().guid;
-        assert_eq!(level.dependencies, vec![scena]);
+        let scene = db.by_path("scene.gltf").unwrap().guid;
+        assert_eq!(level.dependencies, vec![scene]);
         assert_eq!(level.missing, vec!["tex/gone.wav".to_string()]);
         // The package with only the level as its root also has the glTF, buffer and texture.
         assert_eq!(db.closure([level.guid]).len(), 4);
@@ -660,7 +660,7 @@ mod tests {
         populate(&project);
         let (db, _) = AssetDatabase::scan(&project).unwrap();
         db.save(&project).unwrap();
-        let colore = db.by_path("tex/color.png").unwrap().guid;
+        let color = db.by_path("tex/color.png").unwrap().guid;
 
         // Moved in Explorer: the registry still has the old path.
         let content = project.content_dir();
@@ -669,10 +669,10 @@ mod tests {
 
         let (db, report) = AssetDatabase::scan(&project).unwrap();
         assert_eq!(report.moved, vec![("tex/color.png".into(), "other/color.png".into())]);
-        assert_eq!(db.by_path("other/color.png").unwrap().guid, colore);
+        assert_eq!(db.by_path("other/color.png").unwrap().guid, color);
         let registry = AssetRegistry::load(&content).unwrap();
         assert!(registry.get("tex/color.png").is_none());
-        assert_eq!(registry.get("other/color.png").unwrap().guid, colore);
+        assert_eq!(registry.get("other/color.png").unwrap().guid, color);
         // The glTF still points to the old path: it is a reference of the source format.
         assert_eq!(db.by_path("scene.gltf").unwrap().missing.len(), 2);
     }

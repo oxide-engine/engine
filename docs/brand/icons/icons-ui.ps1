@@ -1,25 +1,25 @@
-﻿# Icone dell'interfaccia (pannelli, tipi di asset, toolbar del viewport, menu):
-# incluse da build.ps1. Stesse regole: tela 64x64, forme piene e arrotondate.
-# Move/Rotate/Scale sono a colori (gli assi rossi, verdi, blu come i gizmo):
-# l'editor le mostra come immagini, non come maschere.
+﻿# Interface icons (panels, asset types, viewport toolbar, menus):
+# included by build.ps1. Same rules: 64x64 canvas, filled and rounded shapes.
+# Move/Rotate/Scale are coloured (red, green, blue axes like the gizmos):
+# the editor shows them as images, not as masks.
 
-# Colori degli assi, come ui::AXIS_X/Y/Z dell'editor.
+# Axis colours, as ui::AXIS_X/Y/Z of the editor.
 $script:AxisX = '#C83A3A'; $script:AxisY = '#4AA83A'; $script:AxisZ = '#3A6AD8'
 function Color([string[]]$ids, $color) { foreach ($i in $ids) { Add 'paint.setFill' @{ ids = @($i); color = $color } | Out-Null; Add 'paint.setStroke' @{ ids = @($i); none = $true } | Out-Null } }
-# Un anello (cerchio o ellisse svuotati).
+# A ring (a hollowed circle or ellipse).
 function Ring($cx, $cy, $rx, $ry, $w) {
     $o = Shapes @((Ell ($cx - $rx) ($cy - $ry) (2 * $rx) (2 * $ry)))
     $i = Shapes @((Ell ($cx - $rx + $w) ($cy - $ry + $w) (2 * ($rx - $w)) (2 * ($ry - $w))))
     Minus @($o[0], $i[0])
 }
-# Un contorno di rettangolo arrotondato.
+# The outline of a rounded rectangle.
 function Frame($x, $y, $w, $h, $r, $t) {
     $o = Shapes @((Box $x $y $w $h $r))
     $i = Shapes @((Box ($x + $t) ($y + $t) ($w - 2 * $t) ($h - 2 * $t) ([math]::Max(0, $r - $t))))
     Minus @($o[0], $i[0])
 }
 
-# ---- pannelli ----------------------------------------------------------------
+# ---- panels ----------------------------------------------------------------
 function Icon-viewport {
     $f = Frame 4 10 56 44 7 6
     $l = Shapes @((Circ 32 32 9))
@@ -39,7 +39,7 @@ function Icon-output-log {
     $c = Shapes @((Strip 15 24 25 32 5), (Strip 25 32 15 40 5), (Box 30 38 18 5 2.5))
     Unite (@($f) + $c) | Out-Null
 }
-# Console variables: la console (cornice e prompt) con due cursori.
+# Console variables: the console (frame and prompt) with two sliders.
 function Icon-console-variables {
     $f = Frame 4 8 56 48 7 5
     $c = Shapes @((Strip 14 20 22 27 5), (Strip 22 27 14 34 5), (Box 28 22 22 5 2.5), (Circ 44 24.5 5.5), (Box 14 41 36 5 2.5), (Circ 24 43.5 5.5))
@@ -101,7 +101,7 @@ function Icon-project-browser {
     Minus @($b, $slot[0]) | Out-Null
 }
 
-# ---- tipi di asset ----------------------------------------------------------
+# ---- asset types ----------------------------------------------------------
 function Icon-folder {
     $all = Shapes @((Path 'M4 12 L24 12 L30 18 L60 18 L60 54 L4 54 Z'))
     $tab = Shapes @((Box 4 24 56 4))
@@ -114,7 +114,7 @@ function Icon-texture {
 }
 function Icon-hdr {
     $f = Frame 4 4 56 56 7 5
-    # Metà più luminosa: il triangolo pieno, con il sole.
+    # The brighter half: the filled triangle, with the sun.
     $c = Shapes @((Path 'M9 55 L55 9 L55 55 Z'))
     $sun = Shapes @((Circ 22 22 8))
     Unite (@($f, $c[0], $sun[0])) | Out-Null
@@ -126,7 +126,7 @@ function Icon-buffer {
     Unite (Shapes @((Box 6 8 52 12 6), (Box 6 26 52 12 6), (Box 6 44 52 12 6))) | Out-Null
 }
 
-# ---- toolbar del viewport ---------------------------------------------------
+# ---- viewport toolbar ---------------------------------------------------
 function Icon-play { Shapes @((Path 'M16 8 L54 32 L16 56 Z')) | Out-Null }
 function Icon-pause { Unite (Shapes @((Box 14 8 13 48 3), (Box 37 8 13 48 3))) | Out-Null }
 function Icon-stop { Shapes @((Box 10 10 44 44 6)) | Out-Null }
@@ -137,7 +137,7 @@ function Icon-restart {
     $head = Shapes @((Path 'M44 4 L60 20 L40 24 Z'))
     Unite @($arc, $head[0]) | Out-Null
 }
-# Frecce degli assi: X a destra, Y in alto, Z verso chi guarda (in basso a sinistra).
+# Axis arrows: X to the right, Y up, Z towards the viewer (bottom left).
 function Icon-move {
     $x = Shapes @((Strip 26 38 48 38 6), (Path 'M46 30 L60 38 L46 46 Z')); Color $x $AxisX
     $y = Shapes @((Strip 26 38 26 16 6), (Path 'M18 18 L26 4 L34 18 Z')); Color $y $AxisY
@@ -192,7 +192,7 @@ function Icon-visualize {
     $pupil = Shapes @((Circ 32 32 7))
     Unite @($e, $pupil[0]) | Out-Null
 }
-# Velocità della camera: un tachimetro con la lancetta.
+# Camera speed: a speedometer with its needle.
 function Icon-camera-speed {
     $r = Ring 32 38 28 28 7
     $cut = Shapes @((Path 'M0 50 L64 50 L64 70 L0 70 Z'))
@@ -200,17 +200,17 @@ function Icon-camera-speed {
     $n = Shapes @((Strip 32 38 48 20 6), (Circ 32 38 6.5))
     Unite (@($arc) + $n) | Out-Null
 }
-# Qualità della vista: uno schermo con i pixel da grandi a piccoli.
+# View quality: a screen with pixels from large to small.
 function Icon-view-quality {
     $f = Frame 3 6 58 42 7 5
     $c = Shapes @((Box 24 48 16 6), (Box 16 53 32 6 3), (Box 13 16 14 14), (Box 13 32 7 7), (Box 30 16 9 9), (Box 30 28 6 6), (Box 42 16 5 5), (Box 42 24 4 4))
     Unite (@($f) + $c) | Out-Null
 }
-# Facet: la geometria a cluster di triangoli.
+# Facet: geometry as clusters of triangles.
 function Icon-facet {
     Unite (Shapes @((Path 'M32 4 L46 28 L18 28 Z'), (Path 'M16 32 L30 56 L2 56 Z'), (Path 'M48 32 L62 56 L34 56 Z'), (Path 'M20 30 L44 30 L32 52 Z'))) | Out-Null
 }
-# Patina: la luce che rimbalza (sole e onde).
+# Patina: bouncing light (sun and waves).
 function Icon-patina {
     $sun = Shapes @((Circ 18 46 10))
     $a = Ring 18 46 26 26 5; $b = Ring 18 46 40 40 5
@@ -221,7 +221,7 @@ function Icon-patina {
     Unite (@($sun[0], "`$$ia.ids.0", "`$$ib.ids.0")) | Out-Null
 }
 
-# ---- preferenze e Help --------------------------------------------------------
+# ---- preferences and Help --------------------------------------------------------
 function Icon-appearance {
     $p = Shapes @((Circ 32 32 28))
     $holes = Shapes @((Circ 20 22 5), (Circ 34 16 5), (Circ 46 26 5), (Circ 40 44 9))

@@ -1,5 +1,5 @@
-//! Prove dell'audio su un'app vera, col backend muto di kira (niente scheda
-//! audio): emitter spaziali, mixer, VU, colpi singoli, salvataggio.
+//! Audio tests on a real app, with kira's silent backend (no sound
+//! card): spatial emitters, mixer, VU, one-shot sounds, saving.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -17,7 +17,7 @@ fn temp_content(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("oxide_audio_test_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("audio")).unwrap();
-    // Un tono a 440 Hz, mezzo secondo, ampiezza 0.5.
+    // A 440 Hz tone, half a second, amplitude 0.5.
     let rate = 8_000;
     let frames: Vec<kira::Frame> = (0..rate / 2)
         .map(|i| {
@@ -39,7 +39,7 @@ fn app(content: &std::path::Path) -> App {
     ))
     .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(16)))
     .insert_resource(AudioContent { content_dir: Some(content.to_path_buf()), exists: None });
-    // Il listener: una camera finta non serve, basta un AudioListener.
+    // The listener: a fake camera is not needed, an AudioListener is enough.
     app.world_mut().spawn((crate::AudioListener, Transform::default()));
     app.finish();
     app.cleanup();

@@ -1,15 +1,15 @@
-//! Il nucleo dei materiali a grafo, senza Bevy: lo usano il gioco (per
-//! compilare gli `.oxmat` al caricamento), l'import e l'editor.
+//! The core of the graph materials, without Bevy: used by the game (to
+//! compile the `.oxmat` files on load), the importer and the editor.
 //!
-//! - [`types`]: tipi dei pin, valori, conversioni implicite;
-//! - [`graph`]: il modello e il formato RON (`.oxmat`, `.oxmatfn`), con
-//!   versione e migrazione;
-//! - [`nodes`]: la libreria dei nodi;
-//! - [`codegen`]: validazione e generazione del WGSL;
-//! - [`wesl`]: il modulo WESL per le passate di Bevy;
-//! - [`instance`]: le istanze di materiale (`.oxmatinst`);
-//! - [`usage`]: le texture usate da un grafo, per l'import;
-//! - [`examples`]: i materiali d'esempio del template.
+//! - [`types`]: pin types, values, implicit conversions;
+//! - [`graph`]: the model and the RON format (`.oxmat`, `.oxmatfn`), with
+//!   version and migration;
+//! - [`nodes`]: the node library;
+//! - [`codegen`]: validation and WGSL generation;
+//! - [`wesl`]: the WESL module for Bevy's passes;
+//! - [`instance`]: material instances (`.oxmatinst`);
+//! - [`usage`]: the textures used by a graph, for the import;
+//! - [`examples`]: the template's example materials.
 
 pub mod codegen;
 pub mod examples;

@@ -1,7 +1,7 @@
-//! La finestra Editor Preferences (Edit › Editor Preferences…).
+//! The Editor Preferences window (Edit › Editor Preferences…).
 //!
-//! Non fa parte del dock né del layout salvato: è una finestra a sé, come
-//! quella di Unreal, e se è già aperta viene portata in primo piano.
+//! It is not part of the dock or of the saved layout: it is a window of its own, like
+//! Unreal's, and if it is already open it is brought to the front.
 
 use gpui_component::scroll::ScrollableElement as _;
 use crate::actions;
@@ -48,15 +48,15 @@ pub fn open(cx: &mut App) {
 }
 
 struct PreferencesView {
-    /// Una casella per comando, creata al primo disegno.
+    /// A box per command, created at the first draw.
     shortcuts: HashMap<&'static str, (Entity<InputState>, Subscription)>,
-    /// L'editor che apre i file `.oxideprj` (letto all'apertura).
+    /// The editor that opens `.oxideprj` files (read on opening).
     project_files: Option<std::path::PathBuf>,
 }
 
 impl PreferencesView {
-    /// Chi apre i file di progetto con un doppio clic, e il pulsante per
-    /// prenderne il posto.
+    /// Whoever opens project files with a double click, and the button to
+    /// take its place.
     fn project_files(&self, cx: &mut Context<Self>) -> (String, AnyElement) {
         let me = std::env::current_exe().ok();
         let is_me = match (&self.project_files, &me) {
@@ -143,7 +143,7 @@ impl Render for PreferencesView {
             })
             .when(!enabled, |this| this.opacity(0.4))
         };
-        // Barra con i valori possibili: un click sceglie quella dimensione.
+        // Bar with the possible values: a click chooses that size.
         let mut scale = div().flex().gap(px(2.));
         let mut value = MIN_FONT_SIZE;
         while value <= MAX_FONT_SIZE {
@@ -335,8 +335,8 @@ impl Render for PreferencesView {
     }
 }
 
-/// Debug / Development / Release: come l'editor compila il gioco. Cambiarla
-/// ricompila e riavvia il gioco, a meno che il progetto non la fissi.
+/// Debug / Development / Release: how the editor compiles the game. Changing it
+/// recompiles and restarts the game, unless the project fixes it.
 fn build_configuration(cx: &App) -> impl IntoElement {
     let current = Settings::global(cx).game_build;
     let mut buttons = div().flex().gap_1();
@@ -360,8 +360,8 @@ fn build_configuration(cx: &App) -> impl IntoElement {
     buttons
 }
 
-/// Accende o spegne Tracy: il gioco si ricompila (la prima volta ricompila
-/// Bevy con la feature `trace_tracy`).
+/// Turns Tracy on or off: the game is recompiled (the first time it recompiles
+/// Bevy with the `trace_tracy` feature).
 pub fn set_tracy(enabled: bool, cx: &mut App) {
     if Settings::global(cx).game_tracy == enabled {
         return;
@@ -380,9 +380,9 @@ fn build_hint(cx: &App) -> String {
 }
 
 impl PreferencesView {
-    /// La tabella delle scorciatoie: ogni comando con la sua casella. Invio
-    /// salva (sintassi di GPUI: `ctrl-shift-d`, `f2`); una casella vuota toglie
-    /// la scorciatoia; "Default" torna alla predefinita.
+    /// The shortcuts table: every command with its box. Enter
+    /// saves (GPUI syntax: `ctrl-shift-d`, `f2`); an empty box removes
+    /// the shortcut; "Default" returns to the default one.
     fn render_shortcuts(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut table = div().flex().flex_col().mx_2().gap(px(2.));
         for command in actions::COMMANDS {

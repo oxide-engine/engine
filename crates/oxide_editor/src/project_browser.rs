@@ -121,25 +121,25 @@ pub fn fill_form(template: Option<&str>, name: Option<&str>, location: Option<&s
         .map_err(|err| anyhow::anyhow!("the Project Browser window is closed: {err}"))?
 }
 
-/// La finestra del browser, se è aperta.
+/// The browser window, if it is open.
 pub fn window(cx: &App) -> Option<AnyWindowHandle> {
     let handle = cx.try_global::<OpenBrowser>()?.0;
     Some(handle.into())
 }
 
-/// Chiude il browser (dopo aver aperto un progetto).
+/// Closes the browser (after opening a project).
 pub fn close(cx: &mut App) {
     if let Some(handle) = cx.try_global::<OpenBrowser>().map(|open| open.0) {
         cx.remove_global::<OpenBrowser>();
-        // Rimandata: la chiusura arriva spesso da un click dentro il browser
-        // stesso, mentre la sua finestra sta gestendo l'evento.
+        // Deferred: the close often comes from a click inside the browser
+        // itself, while its window is handling the event.
         cx.defer(move |cx| {
             let _ = handle.update(cx, |_, window, _| window.remove_window());
         });
     }
 }
 
-/// La cartella proposta per i progetti nuovi: `Documenti\OxideProjects`.
+/// The folder proposed for new projects: `Documents\OxideProjects`.
 pub fn default_location() -> PathBuf {
     std::env::var_os("USERPROFILE")
         .map(|home| PathBuf::from(home).join("Documents").join("OxideProjects"))
@@ -240,8 +240,8 @@ impl ProjectBrowser {
         if self.busy.is_some() {
             return;
         }
-        // Prima si chiede delle modifiche del progetto aperto: con Cancel non
-        // resta un progetto nuovo a metà.
+        // First it asks about the changes of the open project: with Cancel no
+        // half-made new project is left.
         let this = cx.weak_entity();
         let create = move |cx: &mut App| {
             let _ = this.update(cx, |this, cx| this.create_now(cx));
@@ -272,18 +272,18 @@ impl ProjectBrowser {
         .detach();
     }
 
-    /// Passa al progetto, chiedendo prima delle modifiche non salvate di
-    /// quello aperto.
+    /// Moves to the project, first asking about the unsaved changes of
+    /// the open one.
     fn enter(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let this = cx.weak_entity();
         confirm_leaving(Leaving::Project, move |cx| enter(&path, &this, cx), cx);
     }
 
     fn open_from_disk(&mut self, cx: &mut Context<Self>) {
-        // Un selettore di file, come per il .uproject di Unreal: si sceglie
-        // il `.oxideprj` del progetto. Su Windows lo stesso dialogo non può
-        // scegliere sia file sia cartelle (con le cartelle diventa un
-        // selettore di sole cartelle).
+        // A file picker, as for Unreal's .uproject: the project's
+        // `.oxideprj` is chosen. On Windows the same dialog cannot
+        // choose both files and folders (with folders it becomes a
+        // folders-only picker).
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -296,7 +296,7 @@ impl ProjectBrowser {
                 let path = match result {
                     Ok(Ok(Some(paths))) => paths.into_iter().next(),
                     Ok(Ok(None)) => None,
-                    // Prima gli errori del dialogo si perdevano: ora si vedono.
+                    // Before, the dialog errors were lost: now they are seen.
                     Ok(Err(err)) => {
                         this.error = Some(trf("Cannot show the file picker: {error}", &[("error", &format!("{err:#}"))]));
                         None

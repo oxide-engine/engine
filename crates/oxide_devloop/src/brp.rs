@@ -1,4 +1,4 @@
-//! Client BRP minimo (JSON-RPC su HTTP locale), bloccante.
+//! Minimal BRP client (JSON-RPC over local HTTP), blocking.
 
 use anyhow::{Result, anyhow};
 use serde_json::{Value, json};

@@ -1,42 +1,42 @@
-//! Che cosa l'editor disegna sopra il viewport: menu, sottomenu, avvisi.
+//! What the editor draws over the viewport: menus, submenus, notices.
 //!
-//! La finestra del gioco è nativa e copre ciò che GPUI disegna, quindi va
-//! ritagliata dove c'è qualcosa dell'editor. Nessuno deve dichiararlo: dopo
-//! ogni disegno si guarda dove il viewport non è più in cima (tutto ciò che sta
-//! sopra usa `occlude()`) e da lì si ricavano i rettangoli esatti.
+//! The game window is native and covers what GPUI draws, so it must be
+//! clipped where there is something of the editor. Nobody has to declare it: after
+//! every draw we look at where the viewport is no longer on top (everything above
+//! it uses `occlude()`) and the exact rectangles are derived from there.
 
 use super::Workspace;
 use gpui::{App, Bounds, Hitbox, HitboxBehavior, Pixels, Window, point, px, size};
 
-/// Passo della ricerca: più piccolo di qualunque menu.
+/// Search step: smaller than any menu.
 const STEP_X: f32 = 40.;
 const STEP_Y: f32 = 20.;
-/// Passo dove c'è già qualcosa sopra: più piccolo dello spazio fra due avvisi.
+/// Step where something is already on top: smaller than the space between two notices.
 const FINE_STEP_Y: f32 = 5.;
-/// Precisione dei bordi, in pixel logici.
+/// Precision of the edges, in logical pixels.
 const PRECISION: f32 = 0.1;
-/// I separatori del dock sporgono di qualche pixel sul viewport: non contano.
+/// The dock separators stick out a few pixels over the viewport: they do not count.
 const MARGIN: f32 = 6.;
 
 type Runs = Vec<(f32, f32)>;
 
 impl Workspace {
-    /// Da chiamare quando si disegna un viewport: ne segna il posto.
+    /// To call when a viewport is drawn: marks its place.
     pub fn track_viewport(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         let id = window.window_handle().window_id();
         Self::global(cx).update(cx, |this, _| this.viewports.insert(id, hitbox));
     }
 
-    /// Da chiamare a ogni disegno della finestra: appena finito, ritaglia il
-    /// gioco dove qualcosa lo copre.
+    /// To call at every window draw: as soon as it is done, it clips the
+    /// game where something covers it.
     pub(super) fn watch_overlays(window: &Window, cx: &mut App) {
         window.defer(cx, |window, cx| {
             let id = window.window_handle().window_id();
             let Some(hitbox) = Self::global(cx).read(cx).viewports.get(&id).cloned() else { return };
             let Some(hwnd) = crate::win32::hwnd_of(window) else { return };
             let mut area = hitbox.bounds;
-            // Il cassetto dell'Output Log ha il suo ritaglio, già dall'apertura.
+            // The Output Log drawer has its own clip, from the moment it opens.
             if let Some(top) = super::OutputDrawer::cover_top(window, cx) {
                 area.size.height = area.size.height.min(top - area.origin.y);
             }
@@ -55,14 +55,14 @@ fn covered(area: Bounds<Pixels>, hitbox: &Hitbox, window: &Window) -> Vec<Bounds
         .collect()
 }
 
-/// I rettangoli (sinistra, alto, destra, basso) di `area` in cui `covered` è vero.
+/// The rectangles (left, top, right, bottom) of `area` where `covered` is true.
 fn covered_rects(area: [f32; 4], covered: &dyn Fn(f32, f32) -> bool) -> Vec<[f32; 4]> {
     let [left, top, right, bottom] = area;
     let inner = [left + MARGIN, top + MARGIN, right - MARGIN, bottom - MARGIN];
     if inner[2] <= inner[0] || inner[3] <= inner[1] {
         return Vec::new();
     }
-    // Fasce orizzontali in cui i tratti coperti sono gli stessi.
+    // Horizontal bands in which the covered runs are the same.
     let mut bands: Vec<(f32, Runs)> = vec![(top, row(&inner, inner[1], covered))];
     let mut y = inner[1];
     while y < inner[3] {
@@ -84,7 +84,7 @@ fn covered_rects(area: [f32; 4], covered: &dyn Fn(f32, f32) -> bool) -> Vec<[f32
     rects
 }
 
-/// Aggiunge le fasce che cominciano fra `y0` e `y1`.
+/// Adds the bands that begin between `y0` and `y1`.
 fn split(area: &[f32; 4], y0: f32, y1: f32, last: Runs, covered: &dyn Fn(f32, f32) -> bool, bands: &mut Vec<(f32, Runs)>) {
     if bands.last().is_some_and(|(_, runs)| same(runs, &last)) {
         return;
@@ -102,7 +102,7 @@ fn same(a: &Runs, b: &Runs) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(a, b)| (a.0 - b.0).abs() <= PRECISION * 2. && (a.1 - b.1).abs() <= PRECISION * 2.)
 }
 
-/// I tratti coperti della riga `y`.
+/// The covered runs of row `y`.
 fn row(area: &[f32; 4], y: f32, covered: &dyn Fn(f32, f32) -> bool) -> Runs {
     let [left, _, right, _] = *area;
     let mut runs = Runs::new();
@@ -140,7 +140,7 @@ mod tests {
     fn check(menus: &[[f32; 4]]) {
         let inside = |rects: &[[f32; 4]], x: f32, y: f32| rects.iter().any(|r| x >= r[0] && x < r[2] && y >= r[1] && y < r[3]);
         let found = covered_rects(AREA, &|x, y| inside(menus, x, y));
-        // Ogni pixel dell'area è coperto se e solo se c'è un menu, salvo i bordi.
+        // Every pixel of the area is covered if and only if there is a menu, except the edges.
         for y in (50..850).step_by(3) {
             for x in (100..1300).step_by(3) {
                 let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);

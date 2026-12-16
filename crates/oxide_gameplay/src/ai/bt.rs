@@ -1,24 +1,24 @@
 //! Behavior tree.
 //!
-//! Si scrive annidato ([`BtNode`], da codice o da RON) e si compila in un
-//! vettore piatto in pre-ordine ([`BehaviorTree`]): ogni nodo sa dove finisce
-//! il suo sottoalbero, così interrompere un ramo è un intervallo di indici.
+//! It is written nested ([`BtNode`], from code or RON) and compiled into a
+//! flat pre-order vector ([`BehaviorTree`]): each node knows where its subtree
+//! ends, so interrupting a branch is a range of indices.
 //!
-//! Semantica:
+//! Semantics:
 //!
-//! - `Sequence`: i figli in ordine finché uno fallisce. Ricorda il figlio in
-//!   corso, ma le condizioni (`Check`) prima di lui si rivalutano a ogni tick:
-//!   se una diventa falsa la sequenza si interrompe (come gli "observer
-//!   abort" di Unreal).
-//! - `Selector`: il primo figlio che non fallisce. È reattivo: a ogni tick
-//!   riparte dal primo, e se un ramo più importante diventa valido quello in
-//!   corso viene interrotto.
-//! - `Action(nome)`: la fa il gioco (vedi il modulo `ai`). Resta `Running`
-//!   finché un sistema non chiama `succeed()` o `fail()` sul runner.
-//! - `Check(condizione)`, `Wait(secondi)`, `Set { key, value }` sul
-//!   blackboard; decoratori `Invert`, `Succeed`, `Repeat`, `Cooldown`.
+//! - `Sequence`: the children in order until one fails. It remembers the running
+//!   child, but the conditions (`Check`) before it are re-evaluated on every tick:
+//!   if one becomes false the sequence is interrupted (like Unreal's "observer
+//!   abort").
+//! - `Selector`: the first child that does not fail. It is reactive: on every tick
+//!   it restarts from the first, and if a more important branch becomes valid the
+//!   running one is interrupted.
+//! - `Action(name)`: done by the game (see the `ai` module). It stays `Running`
+//!   until a system calls `succeed()` or `fail()` on the runner.
+//! - `Check(condition)`, `Wait(seconds)`, `Set { key, value }` on the
+//!   blackboard; decorators `Invert`, `Succeed`, `Repeat`, `Cooldown`.
 //!
-//! Esempio in RON:
+//! Example in RON:
 //!
 //! ```ron
 //! Selector([
@@ -35,17 +35,17 @@ use serde::{Deserialize, Serialize};
 
 use super::{BbValue, Blackboard, Condition};
 
-/// Un nodo dell'albero come lo si scrive (codice o RON).
+/// A tree node as it is written (code or RON).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub enum BtNode {
     Sequence(Vec<BtNode>),
     Selector(Vec<BtNode>),
     Invert(Box<BtNode>),
-    /// Riesce sempre (un fallimento diventa successo).
+    /// Always succeeds (a failure becomes success).
     Succeed(Box<BtNode>),
-    /// Ripete il figlio `count` volte (0 = per sempre); fallisce se il figlio fallisce.
+    /// Repeats the child `count` times (0 = forever); fails if the child fails.
     Repeat { count: u32, child: Box<BtNode> },
-    /// Dopo un successo del figlio, fallisce per `secs` secondi senza eseguirlo.
+    /// After a success of the child, fails for `secs` seconds without running it.
     Cooldown { secs: f32, child: Box<BtNode> },
     Check(Condition),
     Action(String),
@@ -87,7 +87,7 @@ impl BtNode {
     }
 }
 
-/// Tipo di un nodo compilato.
+/// Type of a compiled node.
 #[derive(Reflect, Clone, Debug, PartialEq)]
 pub enum BtKind {
     Sequence,
@@ -102,18 +102,18 @@ pub enum BtKind {
     Set(String, BbValue),
 }
 
-/// Un nodo compilato.
+/// A compiled node.
 #[derive(Reflect, Clone, Debug, PartialEq)]
 pub struct BtFlatNode {
     pub kind: BtKind,
     pub children: Vec<u32>,
-    /// Fine (esclusa) del sottoalbero.
+    /// End (exclusive) of the subtree.
     pub end: u32,
     pub depth: u32,
 }
 
 impl BtFlatNode {
-    /// Testo leggibile del nodo.
+    /// Readable text of the node.
     pub fn label(&self) -> String {
         match &self.kind {
             BtKind::Sequence => "Sequence".into(),
@@ -131,7 +131,7 @@ impl BtFlatNode {
     }
 }
 
-/// Un behavior tree compilato, condiviso fra tutti gli agenti che lo usano.
+/// A compiled behavior tree, shared among all the agents that use it.
 #[derive(Reflect, Clone, Debug, PartialEq)]
 pub struct BehaviorTree {
     pub name: String,
@@ -145,13 +145,13 @@ impl BehaviorTree {
         Self { name: name.into(), nodes }
     }
 
-    /// Legge l'albero da testo RON (il nodo radice).
+    /// Reads the tree from RON text (the root node).
     pub fn from_ron(name: impl Into<String>, text: &str) -> Result<Self, String> {
         let root: BtNode = ron::from_str(text).map_err(|err| err.to_string())?;
         Ok(Self::new(name, &root))
     }
 
-    /// Legge l'albero da un file RON; il nome è quello del file senza estensioni.
+    /// Reads the tree from a RON file; the name is the file's without extensions.
     pub fn load(path: impl AsRef<std::path::Path>) -> Result<Self, String> {
         let path = path.as_ref();
         let text = std::fs::read_to_string(path).map_err(|err| format!("{}: {err}", path.display()))?;
@@ -182,7 +182,7 @@ fn compile(node: &BtNode, depth: u32, out: &mut Vec<BtFlatNode>) -> u32 {
     index
 }
 
-/// Gli alberi registrati, per nome.
+/// The registered trees, by name.
 #[derive(Resource, Default, Clone)]
 pub struct BehaviorTrees(pub HashMap<String, Arc<BehaviorTree>>);
 
@@ -196,10 +196,10 @@ impl BehaviorTrees {
     }
 }
 
-/// Risultato di un nodo a un tick.
+/// Result of a node at a tick.
 #[derive(Reflect, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BtStatus {
-    /// Non toccato in questo tick.
+    /// Not touched in this tick.
     #[default]
     Idle,
     Running,
@@ -207,7 +207,7 @@ pub enum BtStatus {
     Failure,
 }
 
-/// Come sta andando l'azione in corso (lo scrive il gioco).
+/// How the running action is going (written by the game).
 #[derive(Reflect, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ActionOutcome {
     #[default]
@@ -216,42 +216,42 @@ pub enum ActionOutcome {
     Failure,
 }
 
-/// Memoria di un nodo fra un tick e l'altro.
+/// Memory of a node between one tick and the next.
 #[derive(Reflect, Clone, Copy, Debug, Default, PartialEq)]
 pub struct NodeMemory {
-    /// Sequence: il figlio in corso.
+    /// Sequence: the running child.
     pub child: u32,
-    /// Wait: secondi passati.
+    /// Wait: seconds elapsed.
     pub timer: f32,
-    /// Repeat: ripetizioni fatte.
+    /// Repeat: repetitions done.
     pub count: u32,
-    /// Cooldown: pronto da quest'istante (tempo del runner).
+    /// Cooldown: ready from this instant (runner time).
     pub ready_at: f32,
 }
 
-/// Esegue un behavior tree su questa entità.
+/// Runs a behavior tree on this entity.
 #[derive(Component, Reflect, Clone, Debug, PartialEq)]
 #[reflect(Component, Default)]
 #[require(super::Blackboard)]
 pub struct BehaviorTreeRunner {
-    /// Nome dell'albero in [`BehaviorTrees`]. Cambiarlo riparte da capo.
+    /// Name of the tree in [`BehaviorTrees`]. Changing it restarts from scratch.
     pub tree: String,
     pub enabled: bool,
-    /// Risultato della radice all'ultimo tick.
+    /// Result of the root at the last tick.
     pub status: BtStatus,
-    /// L'azione in corso (nome e indice del nodo).
+    /// The running action (name and node index).
     pub action: Option<String>,
     pub action_node: Option<u32>,
-    /// Lo scrive il gioco con `succeed()` / `fail()`.
+    /// Written by the game with `succeed()` / `fail()`.
     pub outcome: ActionOutcome,
-    /// Da quanti secondi è in corso l'azione.
+    /// For how many seconds the action has been running.
     pub action_secs: f32,
-    /// Esito di ogni nodo all'ultimo tick (per debug e inspector).
+    /// Outcome of each node at the last tick (for debug and inspector).
     pub node_status: Vec<BtStatus>,
     pub memory: Vec<NodeMemory>,
-    /// Tempo del runner (secondi di gioco da quando è partito).
+    /// Runner time (game seconds since it started).
     pub time: f32,
-    /// L'albero con cui sono state preparate le memorie.
+    /// The tree the memories were prepared with.
     loaded: String,
 }
 
@@ -278,22 +278,22 @@ impl BehaviorTreeRunner {
         }
     }
 
-    /// È in corso l'azione `name`, e il gioco non ha ancora detto com'è andata?
+    /// Is the action `name` running, and has the game not yet said how it went?
     pub fn is_running(&self, name: &str) -> bool {
         self.action.as_deref() == Some(name) && self.outcome == ActionOutcome::Running
     }
 
-    /// L'azione in corso è riuscita.
+    /// The running action succeeded.
     pub fn succeed(&mut self) {
         self.outcome = ActionOutcome::Success;
     }
 
-    /// L'azione in corso è fallita.
+    /// The running action failed.
     pub fn fail(&mut self) {
         self.outcome = ActionOutcome::Failure;
     }
 
-    /// Riparte da capo (memorie azzerate, nessuna azione in corso).
+    /// Restarts from scratch (memories cleared, no action running).
     pub fn reset(&mut self) {
         let tree = std::mem::take(&mut self.tree);
         let enabled = self.enabled;
@@ -302,7 +302,7 @@ impl BehaviorTreeRunner {
     }
 }
 
-/// Un tick dell'albero su un agente.
+/// One tick of the tree on an agent.
 pub fn tick(tree: &BehaviorTree, runner: &mut BehaviorTreeRunner, blackboard: &mut Blackboard, dt: f32) -> BtStatus {
     if runner.loaded != tree.name || runner.memory.len() != tree.nodes.len() {
         runner.reset();
@@ -318,7 +318,7 @@ pub fn tick(tree: &BehaviorTree, runner: &mut BehaviorTreeRunner, blackboard: &m
     let mut ctx = Ctx { tree, runner, blackboard, dt };
     let status = ctx.tick(0);
     if status != BtStatus::Running {
-        // La radice ha finito: al prossimo tick si riparte da capo.
+        // The root has finished: at the next tick it restarts from scratch.
         ctx.abort(0);
     }
     ctx.runner.status = status;
@@ -405,8 +405,8 @@ impl Ctx<'_> {
     fn sequence(&mut self, index: u32) -> BtStatus {
         let children = &self.tree.nodes[index as usize].children;
         let current = self.runner.memory[index as usize].child as usize;
-        // Le condizioni già superate si rivalutano: se una è diventata falsa
-        // il ramo in corso si interrompe.
+        // The conditions already passed are re-evaluated: if one became false
+        // the running branch is interrupted.
         for &child in &children[..current.min(children.len())] {
             if matches!(self.tree.nodes[child as usize].kind, BtKind::Check(_)) && self.tick(child) == BtStatus::Failure {
                 self.abort(index);
@@ -435,7 +435,7 @@ impl Ctx<'_> {
         for (i, &child) in children.iter().enumerate() {
             let status = self.tick(child);
             if status != BtStatus::Failure {
-                // I rami meno importanti in corso si interrompono.
+                // The less important running branches are interrupted.
                 for &later in &children[i + 1..] {
                     self.abort(later);
                 }
@@ -456,7 +456,7 @@ impl Ctx<'_> {
                 }
             };
         }
-        // Nuova azione (quella vecchia, se c'era, è interrotta).
+        // New action (the old one, if there was one, is interrupted).
         self.runner.action = Some(name.to_owned());
         self.runner.action_node = Some(index);
         self.runner.outcome = ActionOutcome::Running;
@@ -471,7 +471,7 @@ impl Ctx<'_> {
         self.runner.action_secs = 0.0;
     }
 
-    /// Azzera la memoria di un sottoalbero e interrompe la sua azione.
+    /// Clears the memory of a subtree and interrupts its action.
     fn abort(&mut self, index: u32) {
         let end = self.tree.nodes[index as usize].end;
         for memory in &mut self.runner.memory[index as usize..end as usize] {
@@ -483,11 +483,11 @@ impl Ctx<'_> {
     }
 }
 
-/// Aggiorna tutti gli alberi, un agente per task.
+/// Updates all the trees, one agent per task.
 pub(crate) fn tick_trees(time: Res<Time>, trees: Res<BehaviorTrees>, mut agents: Query<(&mut BehaviorTreeRunner, &mut Blackboard)>) {
     let dt = time.delta_secs();
     if dt <= 0.0 {
-        return; // in pausa
+        return; // paused
     }
     agents.par_iter_mut().for_each(|(mut runner, mut blackboard)| {
         if !runner.enabled {
@@ -536,12 +536,12 @@ mod tests {
         run(&tree, &mut runner, &mut bb);
         assert!(runner.is_running("move_to"), "{:?}", runner.action);
 
-        // Il giocatore compare: il ramo di caccia interrompe la pattuglia.
+        // The player appears: the chase branch interrupts the patrol.
         bb.set("sees_player", true);
         run(&tree, &mut runner, &mut bb);
         assert!(runner.is_running("chase"));
-        // Lo perde di vista: la sequenza di caccia si interrompe e si riparte
-        // dalla pattuglia, dall'inizio.
+        // It loses sight of him: the chase sequence is interrupted and it restarts
+        // from the patrol, from the beginning.
         bb.set("sees_player", false);
         run(&tree, &mut runner, &mut bb);
         assert!(runner.is_running("pick_point"), "{:?}", runner.action);
@@ -549,14 +549,14 @@ mod tests {
         runner.succeed();
         run(&tree, &mut runner, &mut bb);
         runner.succeed();
-        // move_to riuscito → Wait 0.5 s.
+        // move_to succeeded → Wait 0.5 s.
         for _ in 0..4 {
             assert_eq!(run(&tree, &mut runner, &mut bb), BtStatus::Running);
             assert!(runner.action.is_none());
         }
         assert_eq!(run(&tree, &mut runner, &mut bb), BtStatus::Success);
         assert_eq!(bb.get("patrols"), Some(&BbValue::Int(1)));
-        // La radice ha finito: si riparte da capo.
+        // The root has finished: it restarts from scratch.
         run(&tree, &mut runner, &mut bb);
         assert!(runner.is_running("pick_point"));
     }
@@ -571,14 +571,14 @@ mod tests {
         let tree = BehaviorTree::new("deco", &root);
         let mut runner = BehaviorTreeRunner::new("deco");
         let mut bb = Blackboard::default();
-        // Repeat ×3: due tick in corso, al terzo riesce e si passa avanti.
+        // Repeat ×3: two ticks running, at the third it succeeds and moves on.
         assert_eq!(run(&tree, &mut runner, &mut bb), BtStatus::Running);
         assert_eq!(run(&tree, &mut runner, &mut bb), BtStatus::Running);
         assert_eq!(run(&tree, &mut runner, &mut bb), BtStatus::Running);
         assert!(runner.is_running("shoot"));
         runner.succeed();
         assert_eq!(run(&tree, &mut runner, &mut bb), BtStatus::Success);
-        // In cooldown: la sequenza fallisce finché non passa 1 s.
+        // In cooldown: the sequence fails until 1 s passes.
         let mut failures = 0;
         for _ in 0..20 {
             if run(&tree, &mut runner, &mut bb) == BtStatus::Failure {

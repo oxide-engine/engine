@@ -1,9 +1,9 @@
-//! I componenti di fisica di Oxide e la loro traduzione nei tipi del motore.
+//! Oxide's physics components and their translation into the engine's types.
 //!
-//! Il gioco e le scene vedono solo questi tipi: sono `Reflect`, si salvano
-//! nelle scene e si modificano dall'inspector. Un sistema li traduce nei
-//! componenti di Rapier ogni volta che cambiano; il motore resta un dettaglio
-//! di questo crate.
+//! The game and scenes see only these types: they are `Reflect`, they are saved
+//! in scenes and edited from the inspector. A system translates them into
+//! Rapier's components every time they change; the engine stays a detail
+//! of this crate.
 
 use crate::character::CharacterController;
 use bevy::prelude::*;
@@ -12,22 +12,22 @@ use bevy_transform_interpolation::prelude::{TransformInterpolation, TranslationI
 use oxide_axes::{over_ground, y_up};
 use std::f32::consts::TAU;
 
-/// Come si muove un corpo.
+/// How a body moves.
 #[derive(Component, Reflect, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[reflect(Component, Default)]
 pub enum RigidBody {
-    /// Mosso dalla simulazione: gravità, urti, forze.
+    /// Moved by the simulation: gravity, collisions, forces.
     #[default]
     Dynamic,
-    /// Non si muove mai (pavimenti, muri). Il più economico.
+    /// Never moves (floors, walls). The cheapest.
     Static,
-    /// Lo muove il gioco attraverso il `Transform` (o il
-    /// [`CharacterController`]); spinge i corpi dinamici ma non ne è spinto.
+    /// Moved by the game through the `Transform` (or the
+    /// [`CharacterController`]); it pushes dynamic bodies but is not pushed by them.
     Kinematic,
 }
 
-/// La forma usata per urti e interrogazioni, nello spazio locale dell'entità
-/// (la scala del `Transform` si applica).
+/// The shape used for collisions and queries, in the entity's local space
+/// (the `Transform` scale applies).
 #[derive(Component, Reflect, Clone, Copy, Debug, PartialEq)]
 #[reflect(Component, Default)]
 pub enum Collider {
@@ -38,9 +38,9 @@ pub enum Collider {
     Capsule { radius: f32, height: f32 },
     /// Standing cylinder (along Z).
     Cylinder { radius: f32, height: f32 },
-    /// Inviluppo convesso della `Mesh3d` dell'entità. Buono per oggetti dinamici.
+    /// Convex hull of the entity's `Mesh3d`. Good for dynamic objects.
     ConvexFromMesh,
-    /// I triangoli della `Mesh3d` dell'entità. Solo per corpi statici o cinematici.
+    /// The triangles of the entity's `Mesh3d`. Only for static or kinematic bodies.
     TrimeshFromMesh,
 }
 
@@ -92,13 +92,13 @@ impl Collider {
     }
 }
 
-/// Attrito e rimbalzo di una superficie.
+/// Friction and bounce of a surface.
 #[derive(Component, Reflect, Clone, Copy, Debug, PartialEq)]
 #[reflect(Component, Default)]
 pub struct PhysicsMaterial {
-    /// Coefficiente d'attrito: 0 = ghiaccio, 1 = gomma.
+    /// Friction coefficient: 0 = ice, 1 = rubber.
     pub friction: f32,
-    /// Rimbalzo: 0 = nessuno, 1 = perfettamente elastico.
+    /// Bounce: 0 = none, 1 = perfectly elastic.
     pub restitution: f32,
 }
 
@@ -108,8 +108,8 @@ impl Default for PhysicsMaterial {
     }
 }
 
-/// Massa in kg. Senza questo componente la massa si ricava dal volume del
-/// collider (densità 1).
+/// Mass in kg. Without this component the mass is derived from the volume of the
+/// collider (density 1).
 #[derive(Component, Reflect, Clone, Copy, Debug, PartialEq)]
 #[reflect(Component, Default)]
 pub struct Mass(pub f32);
@@ -120,13 +120,13 @@ impl Default for Mass {
     }
 }
 
-/// Smorzamento: quanto in fretta un corpo perde velocità da solo (1/s).
+/// Damping: how fast a body loses speed by itself (1/s).
 #[derive(Component, Reflect, Clone, Copy, Debug, PartialEq)]
 #[reflect(Component, Default)]
 pub struct Damping {
     pub linear: f32,
     pub angular: f32,
-    /// Moltiplica la gravità per questo corpo (0 = fluttua).
+    /// Multiplies gravity for this body (0 = floats).
     pub gravity_scale: f32,
 }
 
@@ -136,20 +136,20 @@ impl Default for Damping {
     }
 }
 
-/// Un collider che non blocca: registra chi entra e chi esce e lo segnala con
-/// [`TriggerEntered`] e [`TriggerExited`].
+/// A collider that does not block: it records who enters and who leaves and reports it with
+/// [`TriggerEntered`] and [`TriggerExited`].
 #[derive(Component, Reflect, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[reflect(Component, Default)]
 pub struct Sensor;
 
-/// Layer di collisione: due collider si toccano se ciascuno appartiene ad
-/// almeno un layer che l'altro filtra. Di default tutto tocca tutto.
+/// Collision layers: two colliders touch if each belongs to
+/// at least one layer that the other filters. By default everything touches everything.
 #[derive(Component, Reflect, Clone, Copy, Debug, PartialEq, Eq)]
 #[reflect(Component, Default)]
 pub struct CollisionLayers {
-    /// Bit dei layer a cui appartiene.
+    /// Bits of the layers it belongs to.
     pub memberships: u32,
-    /// Bit dei layer con cui interagisce.
+    /// Bits of the layers it interacts with.
     pub filters: u32,
 }
 
@@ -179,10 +179,10 @@ impl CollisionLayers {
     }
 }
 
-/// Velocità di un corpo, in m/s e rad/s, nello spazio del mondo.
+/// Velocity of a body, in m/s and rad/s, in world space.
 ///
-/// Dopo ogni passo riporta la velocità calcolata dalla simulazione; se il
-/// gioco la cambia, la nuova velocità vale dal passo successivo.
+/// After every step it reports the velocity computed by the simulation; if the
+/// game changes it, the new velocity applies from the next step.
 #[derive(Component, Reflect, Clone, Copy, Debug, Default, PartialEq)]
 #[reflect(Component, Default)]
 pub struct Velocity {
@@ -190,14 +190,14 @@ pub struct Velocity {
     pub angular: Vec3,
 }
 
-/// Messaggio: `other` è entrato nel sensore `sensor`.
+/// Message: `other` entered the sensor `sensor`.
 #[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TriggerEntered {
     pub sensor: Entity,
     pub other: Entity,
 }
 
-/// Messaggio: `other` è uscito dal sensore `sensor`.
+/// Message: `other` left the sensor `sensor`.
 #[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TriggerExited {
     pub sensor: Entity,
@@ -230,8 +230,8 @@ pub(crate) fn plugin(app: &mut App) {
                 cleanup_removed,
             ),
         )
-        // La velocità scritta dal gioco entra prima del passo; quella calcolata
-        // esce subito dopo, così i sistemi di `Update` e `FixedUpdate` la vedono.
+        // The velocity written by the game enters before the step; the computed one
+        // goes out right after, so `Update` and `FixedUpdate` systems see it.
         .add_systems(FixedUpdate, push_velocity.before(rp::PhysicsSet::SyncBackend))
         .add_systems(FixedUpdate, (pull_velocity, trigger_messages).after(rp::PhysicsSet::Writeback));
 }
@@ -246,13 +246,13 @@ fn sync_bodies(mut commands: Commands, bodies: Query<(Entity, &RigidBody, Has<Ch
         let mut entity = commands.entity(entity);
         entity.insert(engine);
         entity.remove::<(TransformInterpolation, TranslationInterpolation)>();
-        // Il rendering gira a frequenza libera, la fisica a passo fisso: i
-        // corpi che si muovono vengono interpolati fra gli ultimi due passi.
-        // I personaggi no: con l'interpolazione attiva (app completa, cioè dopo
-        // `App::finish`) il controller di Rapier perde circa il 40% dello
-        // spostamento a ogni passo (6 m/s diventano ~3,7). Finché non si trova
-        // il punto esatto dell'interazione fra bevy_rapier e l'interpolazione
-        // si preferisce la velocità giusta alla fluidità.
+        // Rendering runs at a free frequency, physics at a fixed step: the
+        // moving bodies are interpolated between the last two steps.
+        // Characters are not: with interpolation active (full app, that is after
+        // `App::finish`) Rapier's controller loses about 40% of the
+        // movement at every step (6 m/s become ~3.7). Until the exact
+        // point of the interaction between bevy_rapier and interpolation is found
+        // the right speed is preferred over smoothness.
         match (body, character) {
             (RigidBody::Static, _) | (_, true) => {}
             (_, false) => {
@@ -270,7 +270,7 @@ fn sync_colliders(mut commands: Commands, colliders: Query<(Entity, &Collider, H
         if let Some(shape) = collider.to_engine(character) {
             entity.remove::<rp::AsyncCollider>().insert(shape);
         } else if let Some(from_mesh) = collider.from_mesh() {
-            // Rapier costruisce il collider quando la `Mesh3d` è pronta.
+            // Rapier builds the collider when the `Mesh3d` is ready.
             entity.remove::<rp::Collider>().insert(from_mesh);
         }
     }
@@ -333,14 +333,14 @@ fn sync_layers(mut commands: Commands, layers: Query<(Entity, &CollisionLayers),
     }
 }
 
-/// La velocità di Rapier si tiene solo su chi ha la nostra.
+/// Rapier's velocity is kept only on whoever has ours.
 fn sync_velocity_components(mut commands: Commands, bodies: Query<(Entity, &Velocity), Added<Velocity>>) {
     for (entity, velocity) in &bodies {
         commands.entity(entity).insert(rp::Velocity { linear: velocity.linear, angular: velocity.angular });
     }
 }
 
-/// Se il gioco toglie un nostro componente, si toglie anche quello del motore.
+/// If the game removes one of our components, the engine's one is removed too.
 #[allow(clippy::too_many_arguments)]
 fn cleanup_removed(
     mut commands: Commands,
@@ -409,15 +409,15 @@ fn push_velocity(mut bodies: Query<(&Velocity, &mut rp::Velocity), Changed<Veloc
 
 fn pull_velocity(mut bodies: Query<(&mut Velocity, &rp::Velocity)>) {
     for (mut velocity, engine) in &mut bodies {
-        // Senza segnare il cambiamento: `push_velocity` deve vedere solo le
-        // modifiche del gioco, non le nostre.
+        // Without marking the change: `push_velocity` must see only the
+        // game's changes, not ours.
         let velocity = velocity.bypass_change_detection();
         velocity.linear = engine.linear;
         velocity.angular = engine.angular;
     }
 }
 
-/// Traduce gli eventi di collisione del motore che riguardano un [`Sensor`].
+/// Translates the engine's collision events that concern a [`Sensor`].
 fn trigger_messages(
     mut events: MessageReader<rp::CollisionEvent>,
     sensors: Query<(), With<Sensor>>,

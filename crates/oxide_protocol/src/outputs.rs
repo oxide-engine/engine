@@ -1,5 +1,5 @@
-//! Outputs of the Live module (`docs/live.md`, "Uscite e modalità
-//! spettacolo", "Phase 4 decisions"): extra game windows on monitors and
+//! Outputs of the Live module (`docs/live.md`, "Outputs and show
+//! mode", "Phase 4 decisions"): extra game windows on monitors and
 //! projectors, each with a picture (a camera of the level or a region of a
 //! larger canvas), warp and soft-edge blend, Spout sharing, recording to a
 //! video file, and show mode.

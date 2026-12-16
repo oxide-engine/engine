@@ -1,6 +1,6 @@
-//! Le cartelle dell'Outliner nella sessione: spostare entità, creare,
-//! rinominare, spostare ed eliminare cartelle, con l'annulla. Vedi
-//! `crate::folders` per le regole sui percorsi.
+//! The Outliner folders in the session: moving entities, creating,
+//! renaming, moving and deleting folders, with undo. See
+//! `crate::folders` for the rules on paths.
 
 use super::Session;
 use crate::brp::{BrpClient, EDITOR_FOLDER};
@@ -12,8 +12,8 @@ use gpui::Context;
 use std::collections::{BTreeSet, HashSet};
 
 impl Session {
-    /// Tutte le cartelle: quelle delle entità, quelle vuote e le cartelle che
-    /// le contengono.
+    /// All the folders: those of the entities, the empty ones and the folders
+    /// that contain them.
     pub fn all_folders(&self) -> BTreeSet<String> {
         let mut out = BTreeSet::new();
         let roots = self.root_folders().into_iter().map(|(_, folder)| folder);
@@ -25,7 +25,7 @@ impl Session {
         out
     }
 
-    /// Le radici che stanno in una cartella, con la cartella.
+    /// The roots that sit in a folder, with the folder.
     fn root_folders(&self) -> Vec<(u64, String)> {
         let ids: HashSet<u64> = self.entities.iter().map(|row| row.id).collect();
         self.entities
@@ -35,14 +35,14 @@ impl Session {
             .collect()
     }
 
-    /// Le radici dentro `folder` (anche nelle sottocartelle).
+    /// The roots inside `folder` (also in its subfolders).
     pub fn entities_in_folder(&self, folder: &str) -> Vec<u64> {
         self.root_folders().into_iter().filter(|(_, path)| folders::is_inside(path, folder)).map(|(id, _)| id).collect()
     }
 
-    /// Porta le entità nella cartella (`None` = fuori dalle cartelle). I figli
-    /// prima diventano radici: nelle cartelle stanno solo le radici, come in
-    /// Unreal. Le cartelle che restano vuote restano.
+    /// Moves the entities into the folder (`None` = out of the folders).
+    /// Children first become roots: only roots live in folders, as in
+    /// Unreal. Folders that are left empty stay.
     pub fn move_to_folder(&mut self, entities: Vec<u64>, folder: Option<String>, cx: &mut Context<Self>) {
         let folder = folder.map(|path| folders::normalize(&path)).filter(|path| !path.is_empty());
         let empty_before = self.empty_folders.clone();
@@ -55,7 +55,7 @@ impl Session {
                 children.push(row.id);
                 before_parent.push(Some(parent));
             }
-            // Un figlio non ha una cartella sua: quella che conta è nessuna.
+            // A child has no folder of its own: the one that counts is none.
             let before = if row.parent.is_some_and(|parent| ids.contains(&parent)) { None } else { row.folder.clone() };
             if let Some(old) = &before {
                 self.empty_folders.insert(old.clone());
@@ -99,8 +99,8 @@ impl Session {
         );
     }
 
-    /// Una cartella nuova dentro `parent`, con dentro le entità date (anche
-    /// nessuna). Restituisce il suo percorso.
+    /// A new folder inside `parent`, holding the given entities (possibly
+    /// none). Returns its path.
     pub fn new_folder(&mut self, parent: Option<String>, entities: Vec<u64>, cx: &mut Context<Self>) -> String {
         let parent = parent.map(|path| folders::normalize(&path)).filter(|path| !path.is_empty());
         let path = folders::unique_child(&self.all_folders(), parent.as_deref(), NEW_FOLDER);
@@ -113,7 +113,7 @@ impl Session {
         path
     }
 
-    /// Cambia il nome dell'ultima parte del percorso.
+    /// Changes the name of the last part of the path.
     pub fn rename_folder(&mut self, from: &str, name: &str, cx: &mut Context<Self>) -> Result<String> {
         let name = folders::normalize(name);
         if name.is_empty() || name.contains('/') {
@@ -124,7 +124,7 @@ impl Session {
         Ok(to)
     }
 
-    /// Porta la cartella dentro `into` (`None` = in cima).
+    /// Moves the folder inside `into` (`None` = to the top).
     pub fn reparent_folder(&mut self, from: &str, into: Option<&str>, cx: &mut Context<Self>) -> Result<String> {
         if into.is_some_and(|into| folders::is_inside(into, from)) {
             bail!("a folder cannot go inside itself");
@@ -135,15 +135,15 @@ impl Session {
         Ok(to)
     }
 
-    /// Elimina la cartella: quello che c'era dentro sale di un livello.
+    /// Deletes the folder: whatever was inside goes up one level.
     pub fn delete_folder(&mut self, path: &str, cx: &mut Context<Self>) -> Result<()> {
         let parent = folders::parent(path).map(str::to_owned);
-        // Le sottocartelle salgono come il resto: la cartella sparisce.
+        // Subfolders go up like the rest: the folder disappears.
         self.move_folder(path, parent.as_deref(), tr("Delete Folder").to_string(), true, cx)
     }
 
-    /// Sposta tutto quello che sta in `from` sotto `to` (con `to` = `None`
-    /// le sottocartelle salgono in cima). Senza `merge` `to` non deve esistere.
+    /// Moves everything in `from` under `to` (with `to` = `None` the
+    /// subfolders go to the top). Without `merge`, `to` must not exist.
     fn move_folder(&mut self, from: &str, to: Option<&str>, label: String, merge: bool, cx: &mut Context<Self>) -> Result<()> {
         if to == Some(from) {
             return Ok(());
@@ -194,11 +194,11 @@ impl Session {
     }
 }
 
-/// Scrive la cartella dell'entità nel gioco (`None` toglie il componente).
+/// Writes the entity's folder in the game (`None` removes the component).
 pub(crate) fn set_folder(client: &BrpClient, entity: u64, folder: Option<&str>) -> Result<()> {
     match folder {
         Some(path) => client.insert_component(entity, EDITOR_FOLDER, serde_json::json!({ "path": path })),
-        // Senza il componente non c'è niente da togliere.
+        // Without the component there is nothing to remove.
         None => client.remove_component(entity, EDITOR_FOLDER).or(Ok(())),
     }
 }

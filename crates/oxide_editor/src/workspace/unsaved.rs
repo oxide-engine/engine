@@ -1,5 +1,5 @@
-//! Prima di lasciare un livello o un progetto: se ci sono modifiche non
-//! salvate si chiede se salvarle, come in Unreal.
+//! Before leaving a level or a project: if there are unsaved
+//! changes, it asks whether to save them, as in Unreal.
 
 use super::Workspace;
 use crate::i18n::{tr, trf};
@@ -11,31 +11,31 @@ use crate::session::Session;
 use gpui::{AnyWindowHandle, App, Global, PromptButton, PromptLevel};
 use std::time::Duration;
 
-/// Che cosa si sta per lasciare.
+/// What is about to be left.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Leaving {
-    /// Il livello aperto: gli asset aperti restano.
+    /// The open level: the open assets stay.
     Level,
-    /// Tutto il progetto, o l'editor.
+    /// The whole project, or the editor.
     Project,
 }
 
-/// La domanda aperta, con la finestra che la mostra.
+/// The open question, with the window that shows it.
 struct Asking(AnyWindowHandle);
 
 impl Global for Asking {}
 
-/// Esegue `then` quando non c'è più niente da salvare: subito, o dopo la
-/// risposta (Save, Don't Save; con Cancel non succede niente).
+/// Runs `then` when there is nothing left to save: right away, or after the
+/// answer (Save, Don't Save; with Cancel nothing happens).
 pub fn confirm_leaving(leaving: Leaving, then: impl FnOnce(&mut App) + 'static, cx: &mut App) {
-    // Rimandata: chi chiama sta spesso gestendo un evento della finestra, che
-    // finché è in aggiornamento non può aprire la domanda.
+    // Deferred: the caller is often handling a window event, and a window
+    // being updated cannot open the question.
     cx.defer(move |cx| ask(leaving, then, cx));
 }
 
-/// Come [`confirm_leaving`] per chi chiude l'editor: un packaging in corso si
-/// ferma, quindi si chiede anche di quello. Si ferma solo alla fine, quando
-/// nessuna domanda può più annullare l'uscita.
+/// Like [`confirm_leaving`] for whoever closes the editor: a packaging in progress is
+/// stopped, so it is asked about too. It stops only at the end, when
+/// no question can cancel the exit any more.
 pub fn confirm_quit(then: impl FnOnce(&mut App) + 'static, cx: &mut App) {
     cx.defer(move |cx| {
         let main = Workspace::try_global(cx).and_then(|workspace| Some(workspace.read(cx).main_entry()?.handle.into()));
@@ -67,8 +67,8 @@ pub fn confirm_quit(then: impl FnOnce(&mut App) + 'static, cx: &mut App) {
     });
 }
 
-/// Ferma il packaging e aspetta che la compilazione sia davvero finita: uscendo
-/// subito resterebbe in giro da sola.
+/// Stops the packaging and waits until the compilation is really over: exiting
+/// right away it would be left running on its own.
 fn stop_packaging(then: impl FnOnce(&mut App) + 'static, cx: &mut App) {
     let packaging = Packaging::global(cx);
     packaging.update(cx, |packaging, cx| packaging.cancel(cx));
@@ -84,8 +84,8 @@ fn stop_packaging(then: impl FnOnce(&mut App) + 'static, cx: &mut App) {
     .detach();
 }
 
-/// Una domanda alla volta: le altre aspetterebbero nascoste dietro la prima,
-/// che invece torna davanti.
+/// One question at a time: the others would wait hidden behind the first,
+/// which instead comes back to the front.
 fn already_asking(cx: &mut App) -> bool {
     let open = cx.try_global::<Asking>().map(|asking| asking.0);
     open.is_some_and(|open| open.update(cx, |_, window, _| window.activate_window()).is_ok())
@@ -95,7 +95,7 @@ fn ask(leaving: Leaving, then: impl FnOnce(&mut App) + 'static, cx: &mut App) {
     let Some(workspace) = Workspace::try_global(cx) else { return then(cx) };
     let session = Session::global(cx);
     if session.read(cx).playing {
-        // Le modifiche fatte giocando non contano: prima si torna al livello.
+        // Changes made while playing do not count: first it goes back to the level.
         session.update(cx, |session, cx| session.stop(cx));
         cx.spawn(async move |cx| {
             for _ in 0..100 {
@@ -128,7 +128,7 @@ fn ask(leaving: Leaving, then: impl FnOnce(&mut App) + 'static, cx: &mut App) {
         return;
     }
     let Some(main) = workspace.read(cx).main_entry().map(|main| main.handle.into()) else { return };
-    // Chi cambia progetto guarda il Project Browser: lì la domanda si vede.
+    // Whoever changes project looks at the Project Browser: the question is visible there.
     let place: AnyWindowHandle = match leaving {
         Leaving::Level => main,
         Leaving::Project => crate::project_browser::window(cx).filter(|window| cx.windows().contains(window)).unwrap_or(main),

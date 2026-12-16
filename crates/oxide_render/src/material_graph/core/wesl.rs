@@ -1,20 +1,20 @@
-//! Il modulo WESL di un materiale a grafo: il WGSL del grafo più gli entry
-//! point che lo agganciano alle passate di `StandardMaterial` di Bevy.
+//! The WESL module of a graph material: the graph's WGSL plus the entry
+//! points that hook it into the passes of Bevy's `StandardMaterial`.
 //!
-//! Lo stesso modulo serve a tutte le pipeline in cui il materiale sostituisce
-//! lo shader di base (vedi `material_graph::runtime`):
+//! The same module serves all the pipelines in which the material replaces
+//! the base shader (see `material_graph::runtime`):
 //!
-//! | Pipeline | Def | Che cosa fa il fragment |
+//! | Pipeline | Def | What the fragment does |
 //! |---|---|---|
-//! | forward | `!PREPASS_PIPELINE` | luce di Bevy sul `PbrInput` del grafo |
-//! | G-buffer deferred | `DEFERRED_PREPASS` | `deferred_output` (poi Patina e la luce deferred) |
-//! | prepass di normali / motion vector | `PREPASS_FRAGMENT` | normale del grafo, motion vector |
-//! | prepass di sola profondità, ombre | nessuna delle tre | scarta i pixel sotto la maschera |
+//! | forward | `!PREPASS_PIPELINE` | Bevy's light on the graph's `PbrInput` |
+//! | deferred G-buffer | `DEFERRED_PREPASS` | `deferred_output` (then Patina and the deferred light) |
+//! | normal / motion vector prepass | `PREPASS_FRAGMENT` | the graph's normal, motion vector |
+//! | depth-only prepass, shadows | none of the three | discards the pixels under the mask |
 //!
-//! Il vertex (solo con World Position Offset) è quello di Bevy (`mesh.wesl`,
-//! `prepass.wesl`) con lo spostamento aggiunto alla posizione nel mondo, anche
-//! a quella del frame precedente: i motion vector seguono l'oggetto ma non
-//! l'animazione dello spostamento.
+//! The vertex (only with World Position Offset) is Bevy's (`mesh.wesl`,
+//! `prepass.wesl`) with the offset added to the world position, also to
+//! the one of the previous frame: the motion vectors follow the object but not
+//! the animation of the offset.
 
 use super::graph::{BlendMode, MaterialSettings};
 
@@ -46,8 +46,8 @@ import bevy_pbr::render::{
 import bevy_pbr::prepass::utils::prepass_depth;
 "#;
 
-/// Gli import del vertex shader (solo con World Position Offset). In WESL gli
-/// import stanno tutti in cima al modulo, prima di ogni dichiarazione.
+/// The imports of the vertex shader (only with World Position Offset). In WESL the
+/// imports are all at the top of the module, before any declaration.
 const VERTEX_IMPORTS: &str = r#"
 import bevy_pbr::render::{
     mesh_bindings::mesh,
@@ -355,10 +355,10 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
 }
 "#;
 
-/// Il modulo WESL completo di un materiale.
+/// The complete WESL module of a material.
 pub fn module(body: &str, settings: &MaterialSettings, uses_wpo: bool) -> String {
-    // L'alpha che finisce in `base_color.a`: la maschera per i Masked,
-    // l'opacità per i trasparenti (per gli opachi `alpha_discard` mette 1).
+    // The alpha that ends up in `base_color.a`: the mask for Masked,
+    // the opacity for translucent ones (for opaque ones `alpha_discard` puts 1).
     let alpha = match settings.blend {
         BlendMode::Masked => "surface.opacity_mask",
         BlendMode::Opaque | BlendMode::Translucent | BlendMode::Additive => "saturate(surface.opacity)",
@@ -372,7 +372,7 @@ pub fn module(body: &str, settings: &MaterialSettings, uses_wpo: bool) -> String
     module.push_str(VIEW_FROM_WORLD);
     module.push_str(&body.replace("@group(OXMAT_GROUP)", "@group(constants::MATERIAL_BIND_GROUP)"));
     module.push_str(&FRAGMENT.replace("OXMAT_ALPHA", alpha));
-    // Il vertex del grafo c'è solo con World Position Offset: senza, resta quello di Bevy.
+    // The graph's vertex exists only with World Position Offset: without it, Bevy's one stays.
     if uses_wpo {
         module.push_str(VERTEX);
     }

@@ -1,8 +1,8 @@
-//! I pennelli: una [`Stroke`] va dal tasto premuto al tasto rilasciato.
+//! The brushes: a [`Stroke`] goes from the button pressed to the button released.
 //!
-//! I campioni su disco sono interi; durante la pennellata i riquadri toccati
-//! tengono una copia con i decimali, così anche un pennello debolissimo, che a
-//! ogni frame sposta meno di un passo, alla fine si vede.
+//! The samples on disk are integers; during the stroke the touched tiles
+//! keep a copy with decimals, so even a very weak brush, which at
+//! every frame moves less than one step, shows in the end.
 
 use super::Rect;
 use super::data::{Scale, TerrainData, Weights};
@@ -12,19 +12,19 @@ use oxide_axes::ground;
 use oxide_protocol::terrain::MAX_LAYERS;
 use std::collections::HashMap;
 
-/// Dove e quanto forte agisce il pennello.
+/// Where and how strongly the brush acts.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Brush {
-    /// In metri.
+    /// In metres.
     pub radius: f32,
     /// 0–1.
     pub strength: f32,
-    /// Parte del raggio in cui l'effetto sfuma (0 = bordo netto, 1 = tutta).
+    /// Part of the radius where the effect fades (0 = hard edge, 1 = all of it).
     pub falloff: f32,
 }
 
 impl Brush {
-    /// L'effetto a una certa distanza dal centro, 0–1.
+    /// The effect at a given distance from the centre, 0–1.
     pub fn weight(&self, distance: f32) -> f32 {
         let d = distance / self.radius.max(1e-3);
         if d >= 1.0 {
@@ -36,17 +36,17 @@ impl Brush {
     }
 }
 
-/// Cosa fa il pennello a ogni passaggio.
+/// What the brush does on each pass.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Dab {
-    /// Alza (`sign` 1) o abbassa (-1).
+    /// Raises (`sign` 1) or lowers (-1).
     Sculpt { sign: f32 },
     Smooth,
-    /// Porta alla quota `height`, in metri.
+    /// Brings to height `height`, in metres.
     Flatten { height: f32 },
-    /// Rilievi casuali larghi circa `size` metri.
+    /// Random bumps about `size` metres wide.
     Noise { size: f32 },
-    /// Aggiunge (o toglie) peso a un layer.
+    /// Adds (or removes) weight to a layer.
     Paint { layer: usize, erase: bool },
 }
 
@@ -74,8 +74,8 @@ fn tiles(rect: Rect) -> impl Iterator<Item = UVec2> {
 }
 
 impl Stroke {
-    /// Un passaggio del pennello in `center` (metri, spazio del terreno),
-    /// lungo `dt` secondi.
+    /// One pass of the brush at `center` (metres, terrain space),
+    /// lasting `dt` seconds.
     pub fn dab(&mut self, data: &mut TerrainData, scale: &Scale, center: Vec2, brush: &Brush, dab: Dab, dt: f32) -> Dirty {
         let radius = brush.radius.max(scale.spacing * 0.5);
         let brush = Brush { radius, ..*brush };
@@ -143,7 +143,7 @@ impl Stroke {
         Dirty { heights: Some(rect), ..Default::default() }
     }
 
-    /// Le altezze correnti (coi decimali) di un rettangolo più un margine.
+    /// The current heights (with decimals) of a rectangle plus a margin.
     fn patch(&self, data: &TerrainData, rect: Rect, spread: u32) -> Patch {
         let outer = rect.grown(spread * 2, data.size);
         let mut values = Vec::with_capacity((outer.size().x * outer.size().y) as usize);
@@ -206,7 +206,7 @@ impl Stroke {
         }
     }
 
-    /// Chiude la pennellata: i riquadri davvero cambiati, prima e dopo.
+    /// Ends the stroke: the tiles that really changed, before and after.
     pub fn finish(self, data: &TerrainData) -> Edit {
         let size = data.size;
         let mut edit = Edit::default();
@@ -229,7 +229,7 @@ impl Stroke {
 struct Patch {
     rect: Rect,
     values: Vec<f32>,
-    /// Passo della media dello Smooth: i pennelli grandi levigano forme grandi.
+    /// Step of the Smooth average: large brushes smooth large shapes.
     spread: i32,
 }
 
@@ -252,7 +252,7 @@ impl Patch {
     }
 }
 
-/// Sposta `amount` del peso verso un layer, o via da lui.
+/// Moves `amount` of weight towards a layer, or away from it.
 fn blend(w: &mut [f32; MAX_LAYERS], layer: usize, erase: bool, amount: f32) {
     let old = w[layer];
     let new = if erase { old * (1.0 - amount) } else { old + (1.0 - old) * amount };
@@ -264,8 +264,8 @@ fn blend(w: &mut [f32; MAX_LAYERS], layer: usize, erase: bool, amount: f32) {
             }
         }
     } else if new < 1.0 {
-        // C'era solo lui: ciò che toglie passa al layer di base. Dal layer di
-        // base non si toglie niente, sotto non ce n'è un altro.
+        // It was the only one: what it gives up goes to the base layer. From the
+        // base layer nothing is taken, there is no other one below.
         if layer == 0 {
             return;
         }
@@ -274,7 +274,7 @@ fn blend(w: &mut [f32; MAX_LAYERS], layer: usize, erase: bool, amount: f32) {
     w[layer] = new;
 }
 
-/// Ai byte, con la somma sempre a 255.
+/// To bytes, with the sum always 255.
 fn quantize(w: &[f32; MAX_LAYERS]) -> Weights {
     let sum: f32 = w.iter().sum();
     let mut out = w.map(|v| (v / sum.max(1e-6) * 255.0).round().clamp(0.0, 255.0) as u8);
@@ -284,7 +284,7 @@ fn quantize(w: &[f32; MAX_LAYERS]) -> Weights {
     out
 }
 
-/// Rumore a ottave in [-1, 1], uguale su ogni macchina.
+/// Octave noise in [-1, 1], the same on every machine.
 pub fn fbm(p: Vec2) -> f32 {
     let (mut sum, mut scale, mut weight) = (0.0, 1.0, 0.5);
     for octave in 0..4 {
@@ -310,7 +310,7 @@ fn noise(p: Vec2) -> f32 {
     (top + (bottom - top) * u.y) * 1.4
 }
 
-/// Un numero casuale ripetibile da due coordinate.
+/// A repeatable random number from two coordinates.
 pub fn hash(x: u32, y: u32) -> u32 {
     let mut h = x.wrapping_mul(0x9E37_79B1) ^ y.wrapping_mul(0x85EB_CA77);
     h ^= h >> 15;
@@ -339,7 +339,7 @@ mod tests {
         let scale = Scale::new(&def);
         let start = data.clone();
         let mut stroke = Stroke::default();
-        // Ogni passaggio sposta meno di un passo di altezza.
+        // Each pass moves less than one height step.
         let weak = Brush { strength: 0.01, ..BRUSH };
         for _ in 0..600 {
             stroke.dab(&mut data, &scale, Vec2::ZERO, &weak, Dab::Sculpt { sign: 1.0 }, 0.002);

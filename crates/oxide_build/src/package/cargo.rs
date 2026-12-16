@@ -1,23 +1,23 @@
-//! Build di distribuzione via cargo, con diagnostica strutturata.
+//! Distribution build via cargo, with structured diagnostics.
 //!
-//! Comando, in sostanza:
+//! The command, in essence:
 //!
 //! ```text
-//! cargo rustc --manifest-path <gioco>/Cargo.toml --bin <bin> --profile dist
+//! cargo rustc --manifest-path <game>/Cargo.toml --bin <bin> --profile dist
 //!       --target x86_64-pc-windows-msvc --message-format json
 //!       -- -C link-arg=/SUBSYSTEM:WINDOWS -C link-arg=/ENTRY:mainCRTStartup
-//!          -C link-arg=/MANIFEST:NO -C link-arg=<risorse.res>
+//!          -C link-arg=/MANIFEST:NO -C link-arg=<resources.res>
 //! ```
 //!
-//! con `CARGO_ENCODED_RUSTFLAGS=-Ctarget-feature=+crt-static`.
+//! with `CARGO_ENCODED_RUSTFLAGS=-Ctarget-feature=+crt-static`.
 //!
-//! - Gli argomenti dopo `--` valgono solo per il binario finale: sottosistema
-//!   GUI (niente console) e risorse si ottengono senza toccare `main.rs`.
-//! - `+crt-static` invece deve valere per tutto il grafo (anche per il codice
-//!   C compilato dagli script di build), quindi passa da RUSTFLAGS. Con
-//!   `--target` esplicito RUSTFLAGS non tocca script di build e proc-macro, e
-//!   l'output va in `target/x86_64-pc-windows-msvc/dist`, separato dalle build
-//!   di sviluppo che così non vengono invalidate.
+//! - The arguments after `--` apply only to the final binary: GUI subsystem
+//!   (no console) and resources are obtained without touching `main.rs`.
+//! - `+crt-static` instead must apply to the whole graph (also to the C
+//!   code compiled by build scripts), so it goes through RUSTFLAGS. With an
+//!   explicit `--target` RUSTFLAGS does not touch build scripts and proc-macros, and
+//!   the output goes to `target/x86_64-pc-windows-msvc/dist`, separate from the
+//!   development builds, which are thus not invalidated.
 
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -32,7 +32,7 @@ use serde::{Deserialize, Serialize};
 pub const TARGET: &str = "x86_64-pc-windows-msvc";
 pub const PROFILE: &str = "dist";
 
-/// Il pacchetto cargo del gioco, letto da `cargo metadata`.
+/// The cargo package of the game, read from `cargo metadata`.
 #[derive(Clone, Debug)]
 pub struct GamePackage {
     pub name: String,
@@ -68,7 +68,7 @@ struct MetaTarget {
 }
 
 impl GamePackage {
-    /// `manifest` è il `Cargo.toml` del gioco.
+    /// `manifest` is the game's `Cargo.toml`.
     pub fn locate(manifest: &Path) -> anyhow::Result<Self> {
         let manifest = &std::path::absolute(manifest)?;
         let mut command = Command::new(cargo());
@@ -108,7 +108,7 @@ impl GamePackage {
         })
     }
 
-    /// Il binario da costruire: quello indicato, o l'unico del pacchetto.
+    /// The binary to build: the one given, or the only one of the package.
     pub fn pick_binary(&self, wanted: Option<&str>) -> anyhow::Result<String> {
         match wanted {
             Some(name) if self.binaries.iter().any(|b| b == name) => Ok(name.to_owned()),
@@ -121,9 +121,9 @@ impl GamePackage {
         }
     }
 
-    /// Il workspace del gioco dichiara il profilo `dist`? (Cargo ignora i
-    /// profili dei pacchetti membri, quindi conta solo il `Cargo.toml` radice.)
-    /// Se manca, [`build`] passa i valori di [`DIST_DEFAULTS`].
+    /// Does the game's workspace declare the `dist` profile? (Cargo ignores the
+    /// profiles of member packages, so only the root `Cargo.toml` counts.)
+    /// If it is missing, [`build`] passes the values of [`DIST_DEFAULTS`].
     pub fn has_dist_profile(&self) -> anyhow::Result<bool> {
         let path = self.workspace_root.join("Cargo.toml");
         let text = std::fs::read_to_string(&path)?;
@@ -132,8 +132,8 @@ impl GamePackage {
     }
 }
 
-/// Il profilo `dist` dell'engine, per i giochi che non lo dichiarano (i progetti
-/// creati prima che il template lo avesse): stessi valori del `Cargo.toml` radice.
+/// The engine's `dist` profile, for games that do not declare it (projects
+/// created before the template had it): same values as the root `Cargo.toml`.
 const DIST_DEFAULTS: [&str; 6] = [
     "profile.dist.inherits=\"release\"",
     "profile.dist.lto=\"thin\"",
@@ -142,15 +142,15 @@ const DIST_DEFAULTS: [&str; 6] = [
     "profile.dist.debug=\"line-tables-only\"",
     "profile.dist.strip=\"none\"",
 ];
-/// Un messaggio del compilatore, già separato per livello e posizione.
+/// A compiler message, already split by level and location.
 #[derive(Clone, Debug, Serialize)]
 pub struct Diagnostic {
     pub level: String,
     pub message: String,
-    /// `file:riga:colonna` dello span principale, se c'è.
+    /// `file:line:column` of the primary span, if any.
     pub location: Option<String>,
     pub package: String,
-    /// Il testo che rustc stamperebbe a terminale.
+    /// The text rustc would print to the terminal.
     #[serde(skip)]
     pub rendered: String,
 }
@@ -158,18 +158,18 @@ pub struct Diagnostic {
 #[derive(Debug)]
 pub struct BuildOutput {
     pub executable: PathBuf,
-    /// Il `.pdb`: non va distribuito, serve a simbolizzare i crash report.
+    /// The `.pdb`: it is not distributed, it serves to symbolize crash reports.
     pub pdb: Option<PathBuf>,
     pub duration: Duration,
     pub diagnostics: Vec<Diagnostic>,
 }
 
-/// Che cosa dice cargo mentre compila.
+/// What cargo says while compiling.
 #[derive(Clone, Debug, PartialEq)]
 pub enum CargoOutput {
-    /// Una riga (`Compiling ...`).
+    /// A line (`Compiling ...`).
     Line(String),
-    /// Quanto è fatto, da 0 a 100.
+    /// How much is done, from 0 to 100.
     Percent(u8),
 }
 
@@ -178,21 +178,21 @@ pub struct BuildRequest<'a> {
     pub binary: &'a str,
     pub features: &'a [String],
     pub profile: &'a str,
-    /// L'avanzamento di cargo; senza, va su stderr così com'è.
+    /// Cargo's progress; without it, it goes to stderr as it is.
     pub on_cargo: Option<&'a dyn Fn(CargoOutput)>,
-    /// Ferma la compilazione, con tutti i suoi processi.
+    /// Stops the compilation, with all its processes.
     pub cancel: &'a super::Cancel,
-    /// Argomenti per il linker, solo per il binario finale.
+    /// Arguments for the linker, only for the final binary.
     pub link_args: Vec<String>,
-    /// Riceve il testo di errori e avvisi, come lo stamperebbe rustc.
+    /// Receives the text of errors and warnings, as rustc would print it.
     pub on_diagnostic: &'a dyn Fn(&str),
 }
 
-/// Esegue la build. I messaggi di rustc vengono raccolti e restituiti.
+/// Runs the build. The rustc messages are collected and returned.
 pub fn build(request: &BuildRequest<'_>) -> anyhow::Result<BuildOutput> {
     let mut cmd = Command::new(cargo());
     oxide_devloop::cargo::no_console_window(&mut cmd);
-    // Il toolchain e `.cargo/config.toml` dipendono dalla cartella di lavoro.
+    // The toolchain and `.cargo/config.toml` depend on the working directory.
     cmd.current_dir(&request.package.dir);
     cmd.args(["rustc", "--manifest-path"])
         .arg(&request.package.manifest_path)
@@ -210,15 +210,15 @@ pub fn build(request: &BuildRequest<'_>) -> anyhow::Result<BuildOutput> {
     for arg in &request.link_args {
         cmd.arg("-C").arg(format!("link-arg={arg}"));
     }
-    // Separatore di CARGO_ENCODED_RUSTFLAGS: 0x1f.
+    // Separator of CARGO_ENCODED_RUSTFLAGS: 0x1f.
     cmd.env("CARGO_ENCODED_RUSTFLAGS", "-Ctarget-feature=+crt-static");
     cmd.env_remove("RUSTFLAGS");
-    // Il gioco legge il profilo con `option_env!`: in Shipping (`dist`) le
-    // console variables DEV sono rifiutate.
+    // The game reads the profile with `option_env!`: in Shipping (`dist`) the
+    // DEV console variables are rejected.
     cmd.env("OXIDE_PROFILE", request.profile);
     cmd.stdout(Stdio::piped());
     if request.on_cargo.is_some() {
-        // La barra di cargo, anche senza un terminale: dice quanto manca.
+        // Cargo's bar, even without a terminal: it says how much is left.
         cmd.env("CARGO_TERM_COLOR", "never").env("CARGO_TERM_PROGRESS_WHEN", "always").env("CARGO_TERM_PROGRESS_WIDTH", "80");
         cmd.stderr(Stdio::piped());
     } else {
@@ -227,16 +227,16 @@ pub fn build(request: &BuildRequest<'_>) -> anyhow::Result<BuildOutput> {
 
     let start = Instant::now();
     let mut child = cmd.spawn().context("cannot start cargo rustc")?;
-    // Chiudendo l'editor la compilazione non resta accesa da sola.
+    // If the editor is closed, the compilation does not keep running on its own.
     let job = oxide_devloop::process::bind_to_us(&child);
     let stdout = child.stdout.take().unwrap();
-    // Le due uscite arrivano insieme: l'avanzamento non aspetta rustc.
+    // The two outputs arrive together: progress does not wait for rustc.
     let (sender, lines) = std::sync::mpsc::channel();
     if let Some(stderr) = child.stderr.take() {
         let sender = sender.clone();
         std::thread::spawn(move || {
             let mut meter = Meter::default();
-            // La barra si riscrive con `\r`, senza andare a capo.
+            // The bar rewrites itself with `\r`, without a newline.
             for part in BufReader::new(stderr).split(b'\r').map_while(Result::ok) {
                 for output in String::from_utf8_lossy(&part).split('\n').filter_map(|line| parse_cargo(line, &mut meter)) {
                     if sender.send(Output::Cargo(output)).is_err() {
@@ -255,11 +255,11 @@ pub fn build(request: &BuildRequest<'_>) -> anyhow::Result<BuildOutput> {
     });
     let mut diagnostics = Vec::new();
     let mut executable = None;
-    // Un errore di cargo e non del codice: un profilo che manca, una dipendenza.
+    // An error of cargo and not of the code: a missing profile, a dependency.
     let mut cargo_error = None;
     loop {
         if request.cancel.requested() {
-            // Chiudere il job ferma cargo e i compilatori che ha lanciato.
+            // Closing the job stops cargo and the compilers it launched.
             drop(job);
             let _ = child.kill();
             let _ = child.wait();
@@ -289,8 +289,8 @@ pub fn build(request: &BuildRequest<'_>) -> anyhow::Result<BuildOutput> {
         match msg["reason"].as_str() {
             Some("compiler-message") => {
                 if let Some(diag) = parse_diagnostic(&msg) {
-                    // cargo tace già gli avvisi dei crate del registro
-                    // (--cap-lints): qui arrivano quelli del workspace.
+                    // cargo already silences the warnings of registry crates
+                    // (--cap-lints): here come the ones of the workspace.
                     if diag.level == "error" || diag.level == "warning" {
                         (request.on_diagnostic)(&diag.rendered);
                     }
@@ -322,7 +322,7 @@ pub fn build(request: &BuildRequest<'_>) -> anyhow::Result<BuildOutput> {
     Ok(BuildOutput { pdb: pdb.is_file().then_some(pdb), executable, duration, diagnostics })
 }
 
-/// Ogni quanto si guarda se la compilazione va fermata.
+/// How often to check whether the compilation must be stopped.
 const CANCEL_POLL: Duration = Duration::from_millis(200);
 
 enum Output {
@@ -330,7 +330,7 @@ enum Output {
     Cargo(CargoOutput),
 }
 
-/// Una riga di cargo, senza i codici con cui la barra si cancella.
+/// A cargo line, without the codes with which the bar erases itself.
 fn parse_cargo(line: &str, meter: &mut Meter) -> Option<CargoOutput> {
     let mut text = String::with_capacity(line.len());
     let mut chars = line.chars();
@@ -379,7 +379,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn avanzamento_di_cargo() {
+    fn cargo_progress() {
         let mut meter = Meter::default();
         let mut parse_cargo = |line| super::parse_cargo(line, &mut meter);
         assert_eq!(parse_cargo("\u{1b}[K   Compiling bevy_pbr v0.20.1"), Some(CargoOutput::Line("   Compiling bevy_pbr v0.20.1".into())));
@@ -388,7 +388,7 @@ mod tests {
     }
 
     #[test]
-    fn diagnostica_da_json() {
+    fn diagnostic_from_json() {
         let msg: serde_json::Value = serde_json::from_str(
             r#"{"reason":"compiler-message","package_id":"path+file:///x#sandbox@0.1.0",
                 "message":{"level":"warning","message":"unused variable: `a`","rendered":"warning: ...\n",

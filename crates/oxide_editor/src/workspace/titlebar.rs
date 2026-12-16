@@ -1,23 +1,23 @@
-//! La barra del titolo disegnata dall'editor, in stile Unreal: le finestre
-//! non hanno la barra di Windows, quindi trascinamento e pulsanti
-//! riduci/ingrandisci/chiudi sono elementi nostri. GPUI li consegna a
-//! Windows come aree non client (`HTCAPTION`, `HTMINBUTTON`, `HTMAXBUTTON`,
-//! `HTCLOSE`): così funzionano anche il doppio click per ingrandire, lo snap
-//! di Windows 11 sul pulsante ingrandisci e la chiusura passa da
-//! `on_window_should_close` come quella nativa.
+//! The title bar drawn by the editor, Unreal style: windows
+//! have no Windows bar, so dragging and the
+//! minimize/maximize/close buttons are elements of ours. GPUI hands them to
+//! Windows as non-client areas (`HTCAPTION`, `HTMINBUTTON`, `HTMAXBUTTON`,
+//! `HTCLOSE`): so double click to maximize, Windows 11 snap
+//! on the maximize button also work and closing goes through
+//! `on_window_should_close` like the native one.
 
 use crate::ui;
 use gpui::{Div, Stateful, Window, WindowControlArea, div, prelude::*, px, rgb};
 
-/// Altezza di una riga della testata.
+/// Height of a header row.
 pub const ROW_HEIGHT: f32 = 30.;
-/// La larghezza del logo a sinistra delle due righe della testata.
+/// The width of the logo to the left of the two header rows.
 pub const LOGO_WIDTH: f32 = 56.;
 const BUTTON_WIDTH: f32 = 46.;
-/// I glifi di Windows 11 per i pulsanti della finestra.
+/// The Windows 11 glyphs for the window buttons.
 const ICON_FONT: &str = "Segoe Fluent Icons";
 
-/// Spazio vuoto da cui si trascina la finestra.
+/// Empty space from which the window is dragged.
 pub fn drag_area(id: &'static str) -> Stateful<Div> {
     div().id(id).flex_1().h_full().window_control_area(WindowControlArea::Drag)
 }
@@ -50,9 +50,9 @@ pub fn window_controls(window: &Window) -> impl IntoElement {
         .child(control("window-close", "\u{E8BB}", WindowControlArea::Close, true))
 }
 
-/// Il progetto aperto, in alto a destra accanto ai pulsanti della finestra:
-/// una linguetta appesa al bordo, col nome in grassetto e la cartella che
-/// apre il progetto in Esplora risorse.
+/// The open project, at the top right next to the window buttons:
+/// a tab hanging from the edge, with the name in bold and the folder that
+/// opens the project in File Explorer.
 pub fn project_tab(name: &str, root: &std::path::Path) -> impl IntoElement {
     let folder = root.to_owned();
     div()
@@ -97,8 +97,8 @@ pub fn project_tab(name: &str, root: &std::path::Path) -> impl IntoElement {
         )
 }
 
-/// Il logo dell'editor (il monogramma OE, `docs/brand`), alto quanto le due
-/// righe della testata.
+/// The editor logo (the OE monogram, `docs/brand`), as tall as the two
+/// header rows.
 pub fn logo() -> impl IntoElement {
     static MARK: std::sync::OnceLock<std::sync::Arc<gpui::Image>> = std::sync::OnceLock::new();
     let mark = MARK

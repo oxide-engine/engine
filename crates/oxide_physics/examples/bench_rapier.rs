@@ -1,5 +1,5 @@
-//! Benchmark di Rapier (bevy_rapier3d), il motore usato da oxide_physics.
-//! Vedi `bench_common` per le scene e gli argomenti.
+//! Benchmark of Rapier (bevy_rapier3d), the engine used by oxide_physics.
+//! See `bench_common` for the scenes and the arguments.
 //!
 //! ```text
 //! cargo run --release -p oxide_physics --example bench_rapier -- --scene pile --threads 4
@@ -56,7 +56,7 @@ fn main() {
                 overlaps: overlap_points(args.overlaps, extent),
                 extent,
             });
-            // Dopo il passo, come per Avian le interrogazioni vedono lo stato aggiornato.
+            // After the step, as with Avian, queries see the updated state.
             app.add_systems(FixedUpdate, run_queries.after(PhysicsSet::Writeback));
         }
     }

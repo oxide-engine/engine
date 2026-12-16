@@ -1,11 +1,11 @@
-//! L'animazione delle miniature degli effetti, sotto il mouse.
+//! The animation of the effect thumbnails, under the mouse.
 //!
-//! Il riquadro di un asset dice quando il mouse ci entra e ne esce
-//! ([`set_hovered`]); chi disegna la miniatura chiede il fotogramma di adesso
-//! ([`frame`]). I fotogrammi (PNG del gioco, vedi `crate::thumbnails`) si
-//! decodificano una volta sola, su un thread a parte, e restano in memoria
-//! per le ultime animazioni viste. Finché il mouse è sopra si ridisegna a ogni
-//! frame; fuori, non costa nulla.
+//! The box of an asset says when the mouse enters and leaves it
+//! ([`set_hovered`]); whoever draws the thumbnail asks for the current frame
+//! ([`frame`]). The frames (PNG from the game, see `crate::thumbnails`) are
+//! decoded only once, on a separate thread, and stay in memory
+//! for the last animations seen. While the mouse is over it redraws at every
+//! frame; outside, it costs nothing.
 
 use crate::project::ProjectState;
 use gpui::{App, RenderImage, Window};
@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-/// Animazioni tenute in memoria (1,5 MB l'una).
+/// Animations kept in memory (1.5 MB each).
 const KEEP: usize = 12;
 
 struct Hover {
@@ -25,11 +25,11 @@ struct Hover {
 
 #[derive(Default)]
 struct Animations {
-    /// Per primo fotogramma.
+    /// As first frame.
     loaded: HashMap<PathBuf, Vec<Arc<RenderImage>>>,
     loading: HashSet<PathBuf>,
     order: VecDeque<PathBuf>,
-    /// Immagini uscite dalla memoria, da togliere dalla GPU al prossimo disegno.
+    /// Images evicted from memory, to remove from the GPU at the next draw.
     stale: Vec<Arc<RenderImage>>,
 }
 
@@ -38,7 +38,7 @@ thread_local! {
     static ANIMATIONS: RefCell<Animations> = RefCell::new(Animations::default());
 }
 
-/// Il mouse entra (o esce) dal riquadro dell'asset `path`.
+/// The mouse enters (or leaves) the box of the asset `path`.
 pub fn set_hovered(path: &str, hovered: bool, window: &mut Window) {
     HOVER.with(|hover| {
         let mut hover = hover.borrow_mut();
@@ -53,8 +53,8 @@ pub fn set_hovered(path: &str, hovered: bool, window: &mut Window) {
     window.refresh();
 }
 
-/// Il fotogramma da mostrare adesso per l'asset `path`, se il mouse è sopra e
-/// l'asset ha un'animazione pronta.
+/// The frame to show now for the asset `path`, if the mouse is over it and
+/// the asset has a ready animation.
 pub fn frame(path: &str, window: &mut Window, cx: &mut App) -> Option<Arc<RenderImage>> {
     ANIMATIONS.with(|animations| {
         for image in animations.borrow_mut().stale.drain(..) {
@@ -74,7 +74,7 @@ pub fn frame(path: &str, window: &mut Window, cx: &mut App) -> Option<Arc<Render
     frames.get(index).cloned()
 }
 
-/// Decodifica i fotogrammi su un thread a parte.
+/// Decodes the frames on a separate thread.
 fn load(first: PathBuf, files: Vec<PathBuf>, cx: &mut App) {
     let started = ANIMATIONS.with(|animations| animations.borrow_mut().loading.insert(first.clone()));
     if !started {
@@ -85,7 +85,7 @@ fn load(first: PathBuf, files: Vec<PathBuf>, cx: &mut App) {
         ANIMATIONS.with(|animations| {
             let mut animations = animations.borrow_mut();
             animations.loading.remove(&first);
-            // Un file illeggibile: l'animazione resta ferma (si riprova al prossimo passaggio).
+            // An unreadable file: the animation stays still (it is retried at the next pass).
             let Some(frames) = frames else { return };
             animations.loaded.insert(first.clone(), frames);
             animations.order.push_back(first);
@@ -101,7 +101,7 @@ fn load(first: PathBuf, files: Vec<PathBuf>, cx: &mut App) {
     .detach();
 }
 
-/// Un PNG → immagine di GPUI (BGRA).
+/// A PNG → GPUI image (BGRA).
 fn decode(file: &std::path::Path) -> Option<Arc<RenderImage>> {
     let mut rgba = image::open(file).ok()?.to_rgba8();
     for pixel in rgba.pixels_mut() {

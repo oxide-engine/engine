@@ -1,4 +1,4 @@
-//! `oxide-dev`: il ciclo di sviluppo da terminale.
+//! `oxide-dev`: the development loop from the terminal.
 //!
 //! ```text
 //! oxide-dev new <folder> [--template ID] [--name N] [--title T] [--engine ROOT]
@@ -22,7 +22,7 @@ const USAGE: &str = "usage:
   oxide-dev build <game> [--json] [--features F] [--target-dir D]
   oxide-dev run <game> [--no-restore] [--features F] [--target-dir D] [--watch DIR]... [-- ARGS]";
 
-/// Attesa dopo l'ultimo evento di un salvataggio prima di partire.
+/// Wait after the last event of a save before starting.
 const DEBOUNCE: Duration = Duration::from_millis(100);
 
 #[derive(Default)]
@@ -190,7 +190,7 @@ fn run(args: Args) -> Result<()> {
             Err(err) => println!("[oxide-dev] error: {err:#}"),
         }
 
-        // Le modifiche arrivate durante la build fanno ripartire subito il ciclo.
+        // Changes that arrived during the build restart the cycle right away.
         let pending = watcher.pending(DEBOUNCE);
         if !pending.is_empty() {
             saved_at = Some(Instant::now());
@@ -198,7 +198,7 @@ fn run(args: Args) -> Result<()> {
             continue;
         }
         let (at, changed) = loop {
-            // Il gioco chiuso dalla finestra non ferma l'osservazione.
+            // A game closed from its window does not stop the watching.
             if let Some(status) = session.poll_exit() {
                 println!("[oxide-dev] the game exited ({status}); save a file to restart it");
             }
@@ -253,7 +253,7 @@ fn print_event(event: DevEvent) {
 
 fn print_diagnostic(diagnostic: &Diagnostic) {
     if diagnostic.level == Level::Warning {
-        // I warning dei crate dell'engine non interessano a chi scrive il gioco.
+        // Warnings of the engine crates do not matter to whoever writes the game.
         if diagnostic.location.as_ref().is_none_or(|l| l.file.components().any(|c| c.as_os_str() == "crates")) {
             return;
         }

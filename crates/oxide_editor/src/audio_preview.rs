@@ -26,10 +26,10 @@ enum Command {
     Stop,
 }
 
-/// Cosa suona adesso.
+/// What is playing right now.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NowPlaying {
-    /// Percorso nel Content.
+    /// Path in the Content.
     pub path: String,
     pub duration: Option<Duration>,
     pub started: Instant,
@@ -62,9 +62,9 @@ fn preview() -> &'static Preview {
     })
 }
 
-/// Suona un file del Content (`logical`), fermando l'anteprima precedente.
+/// Plays a Content file (`logical`), stopping the previous preview.
 pub fn play(logical: &str, file: PathBuf) {
-    // Subito "in riproduzione" per l'interfaccia; il thread lo corregge se fallisce.
+    // Immediately "playing" for the interface; the thread corrects it if it fails.
     preview().shared.lock().unwrap().playing = Some(NowPlaying { path: logical.to_owned(), duration: None, started: Instant::now() });
     let _ = preview().commands.lock().unwrap().send(Command::Play { logical: logical.to_owned(), file });
 }
@@ -93,7 +93,7 @@ pub fn stop() {
     let _ = preview().commands.lock().unwrap().send(Command::Stop);
 }
 
-/// Se sta suonando `logical` lo ferma, altrimenti lo suona.
+/// If `logical` is playing it stops it, otherwise it plays it.
 pub fn toggle(logical: &str, file: PathBuf) {
     if now_playing().is_some_and(|now| now.path == logical) {
         stop();
@@ -106,7 +106,7 @@ pub fn now_playing() -> Option<NowPlaying> {
     preview().shared.lock().unwrap().playing.clone()
 }
 
-/// L'ultimo errore (file illeggibile, nessuna uscita audio).
+/// The last error (unreadable file, no audio output).
 pub fn last_error() -> Option<String> {
     preview().shared.lock().unwrap().error.clone()
 }

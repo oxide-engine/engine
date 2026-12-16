@@ -1,9 +1,9 @@
-// Il giocatore della Gameplay Demo: il manichino della Universal Animation
-// Library di Quaternius (CC0), scalato a 0,6 per stare nella capsula da 1 m.
-// Le posizioni del blend space sono le velocità del root motion delle clip
-// alla stessa scala (walk 0,975 m/s × 0,6, jog 5,26 × 0,6, sprint 8,25 × 0,6):
-// a quelle velocità i piedi non scivolano. Oltre lo sprint il gioco alza
-// `rate` per accelerare il passo. Vedi docs/animation.md di OxideEngine.
+// The player of the Gameplay Demo: the mannequin of Quaternius's Universal Animation
+// Library (CC0), scaled to 0.6 to fit in the 1 m capsule.
+// The blend space positions are the root-motion speeds of the clips
+// at the same scale (walk 0.975 m/s × 0.6, jog 5.26 × 0.6, sprint 8.25 × 0.6):
+// at those speeds the feet do not slide. Beyond sprint the game raises
+// `rate` to speed up the stride. See OxideEngine's docs/animation.md.
 (
     model: "characters/mannequin/Mannequin.glb",
     root_bone: "root",
@@ -67,7 +67,7 @@
             ],
         ),
         (
-            // Saluta con il braccio destro quando vince (o nel menu).
+            // Waves with the right arm when winning (or in the menu).
             name: "Cheer",
             weight_param: "cheer",
             fade: 0.3,
@@ -76,7 +76,7 @@
             states: [(name: "Wave", motion: Clip("wave"))],
         ),
         (
-            // Il colpo di una guardia: una reazione sommata alla corsa.
+            // A guard's hit: a reaction added on top of the run.
             name: "HitReaction",
             mode: Additive,
             default_state: "Rest",

@@ -1,9 +1,9 @@
-//! I terreni caricati.
+//! The loaded terrains.
 //!
-//! I dati stanno in una risorsa, per percorso dell'asset, e non sulle entità:
-//! due entità con lo stesso `.oxterrain` mostrano lo stesso terreno e lo
-//! modificano insieme. L'`AssetServer` serve solo a leggere i file (anche dal
-//! `.oxpak`): appena arrivati passano qui.
+//! The data lives in a resource, by asset path, and not on the entities:
+//! two entities with the same `.oxterrain` show the same terrain and
+//! edit it together. The `AssetServer` is only used to read the files (also from the
+//! `.oxpak`): as soon as they arrive they pass here.
 
 use crate::core::data::Scale;
 use crate::core::journal::{Content, Dirty, Edit, Journal};
@@ -18,19 +18,19 @@ use oxide_protocol::terrain::{self as format, TerrainDef};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-/// Un terreno nella scena. I dati (altezze, layer, vegetazione) sono nel file
-/// `.oxterrain` indicato; due entità possono condividerlo.
+/// A terrain in the scene. The data (heights, layers, vegetation) is in the given
+/// `.oxterrain` file; two entities can share it.
 #[derive(Component, Reflect, Clone, PartialEq, Debug)]
 #[reflect(Component, Default, Clone, PartialEq)]
 #[type_path = "oxide_terrain"]
 #[require(Transform, Visibility)]
 pub struct Terrain {
-    /// File `.oxterrain` del Content.
+    /// `.oxterrain` file of the Content.
     pub asset: String,
-    /// Collider (e quindi navmesh) del terreno.
+    /// Collider (and so navmesh) of the terrain.
     pub collision: bool,
     pub cast_shadows: bool,
-    /// Errore ammesso, in pixel, quando il terreno lontano si semplifica.
+    /// Allowed error, in pixels, when the distant terrain is simplified.
     pub lod_error: f32,
 }
 
@@ -46,12 +46,12 @@ impl Terrain {
     }
 }
 
-/// Il percorso come lo usa l'`AssetServer`.
+/// The path as the `AssetServer` uses it.
 pub fn normalize(path: &str) -> String {
     path.trim().replace('\\', "/").trim_start_matches('/').to_owned()
 }
 
-/// Un `.oxterrain` appena letto, con i suoi dati.
+/// A freshly read `.oxterrain`, with its data.
 #[derive(Asset, TypePath, Clone)]
 pub struct TerrainAsset {
     content: Content,
@@ -73,7 +73,7 @@ impl AssetLoader for TerrainLoader {
         let text = String::from_utf8(bytes).map_err(std::io::Error::other)?;
         let def = TerrainDef::from_ron(&text).map_err(std::io::Error::other)?;
         let path = format::data_path(&context.path().path().to_string_lossy().replace('\\', "/"));
-        // Senza dati (file scritto a mano) il terreno è piatto.
+        // Without data (hand-written file) the terrain is flat.
         let (data, hash) = match context.read_asset_bytes(path.clone()).await {
             Ok(bytes) => {
                 let data = TerrainData::decode(&bytes).map_err(|e| std::io::Error::other(format!("{path}: {e}")))?;
@@ -102,35 +102,35 @@ fn all_infos(data: &TerrainData, scale: &Scale) -> Vec<ChunkInfo> {
     (0..chunks.x * chunks.y).map(|i| chunk_info(data, scale, UVec2::new(i % chunks.x, i / chunks.x))).collect()
 }
 
-/// I file di un terreno, pronti da scrivere.
+/// The files of a terrain, ready to write.
 pub struct TerrainFiles {
     pub path: String,
     pub definition: String,
     pub data: Vec<u8>,
 }
 
-/// Un terreno caricato.
+/// A loaded terrain.
 pub struct TerrainState {
     pub path: String,
     content: Content,
     scale: Scale,
     infos: Arc<Vec<ChunkInfo>>,
     journal: Journal,
-    /// Cambiato rispetto al file.
+    /// Changed compared to the file.
     unsaved: bool,
-    /// Ciò che è cambiato da quando i sistemi l'hanno guardato l'ultima volta.
+    /// What changed since the systems last looked at it.
     pending: Dirty,
-    /// Ciò che i sistemi di questo frame devono aggiornare.
+    /// What this frame's systems must update.
     pub(crate) current: Dirty,
-    /// Cresce quando cambia la griglia: si rifanno texture e chunk.
+    /// Grows when the grid changes: textures and chunks are redone.
     pub(crate) generation: u64,
-    /// File scritti da noi: quando il reimport li ricarica non c'è niente di nuovo.
+    /// Files written by us: when the reimport reloads them there is nothing new.
     own_saves: HashSet<u64>,
-    /// Cambiato dall'ultima copia di recupero.
+    /// Changed since the last recovery copy.
     uncopied: bool,
 }
 
-/// Un terreno com'era a un certo momento, da rimettere con [`TerrainState::restore`].
+/// A terrain as it was at a given moment, to put back with [`TerrainState::restore`].
 pub struct Saved {
     path: String,
     epoch: u64,
@@ -182,13 +182,13 @@ impl TerrainState {
         self.unsaved
     }
 
-    /// La vita di questi dati: una modifica di prima di una ricarica non si
-    /// può più annullare.
+    /// The life of this data: an edit from before a reload can no
+    /// longer be undone.
     pub fn epoch(&self) -> u64 {
         self.generation >> 32
     }
 
-    /// `true` se è cambiato dall'ultima volta che lo si è chiesto.
+    /// `true` if it changed since the last time it was asked.
     pub fn take_changed_since_copy(&mut self) -> bool {
         std::mem::take(&mut self.uncopied)
     }
@@ -203,7 +203,7 @@ impl TerrainState {
         }
     }
 
-    /// Rimette il terreno com'era, qualunque cosa sia successa nel frattempo.
+    /// Puts the terrain back as it was, whatever happened in the meantime.
     pub fn restore(&mut self, saved: Saved) {
         if saved.epoch != self.epoch() {
             return;
@@ -218,14 +218,14 @@ impl TerrainState {
         self.after_change(&def, size, Dirty::all(size));
     }
 
-    /// Modifica i dati dal vivo (una pennellata in corso). La modifica entra
-    /// nell'annulla solo quando si chiude con [`Self::commit`].
+    /// Edits the data live (a stroke in progress). The edit enters
+    /// the undo only when it is closed with [`Self::commit`].
     pub fn edit(&mut self, edit: impl FnOnce(&mut TerrainData, &Scale) -> Dirty) {
         let dirty = edit(Arc::make_mut(&mut self.content.data), &self.scale);
         self.touch(dirty);
     }
 
-    /// Registra una modifica già applicata. Torna la posizione nel registro.
+    /// Records an edit already applied. Returns the position in the log.
     pub fn commit(&mut self, edit: Edit) -> Option<usize> {
         if edit.is_empty() {
             return None;
@@ -234,7 +234,7 @@ impl TerrainState {
         Some(self.journal.push(edit))
     }
 
-    /// Cambia definizione (e dati) in un colpo solo, con annulla.
+    /// Changes definition (and data) in one go, with undo.
     pub fn replace(&mut self, mut def: TerrainDef, data: Option<TerrainData>) -> Option<usize> {
         def.sanitize();
         let data = match data {
@@ -256,12 +256,12 @@ impl TerrainState {
         self.commit(edit)
     }
 
-    /// Posizione nel registro delle modifiche.
+    /// Position in the edit log.
     pub fn position(&self) -> usize {
         self.journal.position()
     }
 
-    /// Annulla o ripete fino a quella posizione.
+    /// Undoes or redoes up to that position.
     pub fn seek(&mut self, position: usize) {
         if position == self.journal.position() {
             return;
@@ -310,7 +310,7 @@ impl TerrainState {
         }
     }
 
-    /// Quota in un punto locale, se sta sul terreno.
+    /// Height at a local point, if it lies on the terrain.
     pub fn height_at(&self, local: Vec2) -> Option<f32> {
         self.content.data.height_at(&self.scale, self.scale.to_grid(local))
     }
@@ -319,19 +319,19 @@ impl TerrainState {
         self.content.data.normal_at(&self.scale, self.scale.to_grid(local))
     }
 
-    /// Distanza (in multipli di `direction`) del primo punto colpito da un
-    /// raggio nello spazio del terreno.
+    /// Distance (in multiples of `direction`) of the first point hit by a
+    /// ray in terrain space.
     pub fn raycast(&self, origin: Vec3, direction: Vec3, max: f32) -> Option<f32> {
         raycast::raycast(&self.content.data, &self.scale, origin, direction, max)
     }
 
-    /// Ciò che va scritto su disco. Costa una compressione: si può fare in un
-    /// altro thread con [`encode`].
+    /// What must be written to disk. It costs a compression: it can be done in
+    /// another thread with [`encode`].
     pub fn snapshot(&self) -> (String, Content) {
         (self.path.clone(), self.content.clone())
     }
 
-    /// I file `files` sono stati scritti: il terreno è salvato.
+    /// The files `files` have been written: the terrain is saved.
     pub fn saved(&mut self, files: &TerrainFiles) {
         self.own_saves.insert(content_hash(&files.definition, &files.data));
         self.unsaved = false;
@@ -342,7 +342,7 @@ pub fn encode((path, content): (String, Content)) -> TerrainFiles {
     TerrainFiles { path, definition: content.def.to_ron(), data: content.data.encode() }
 }
 
-/// Tutti i terreni caricati, per percorso.
+/// All the loaded terrains, by path.
 #[derive(Resource, Default)]
 pub struct Terrains {
     loaded: HashMap<String, TerrainState>,
@@ -360,15 +360,15 @@ impl Terrains {
         self.loaded.get_mut(&normalize(path))
     }
 
-    /// Dimentica tutto: i terreni della scena si rileggono dai file.
+    /// Forgets everything: the terrains of the scene are re-read from the files.
     pub fn clear(&mut self) {
         self.loaded.clear();
         self.handles.clear();
         self.failed.clear();
     }
 
-    /// La prima cambia a ogni avvio: le modifiche di un gioco già chiuso non si
-    /// scambiano per quelle di adesso.
+    /// The first changes at every start: the edits of a game already closed are not
+    /// mistaken for the current ones.
     fn next_generation(&mut self) -> u64 {
         if self.generation == 0 {
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |t| t.as_secs());
@@ -386,12 +386,12 @@ impl Terrains {
         self.loaded.values_mut()
     }
 
-    /// Il terreno non si è potuto caricare.
+    /// The terrain could not be loaded.
     pub fn failed(&self, path: &str) -> bool {
         self.failed.contains(&normalize(path))
     }
 
-    /// Aggiunge un terreno fatto dal codice o dall'editor, ancora da salvare.
+    /// Adds a terrain made by code or by the editor, still to be saved.
     pub fn insert(&mut self, path: &str, mut def: TerrainDef, data: Option<TerrainData>) -> &mut TerrainState {
         def.sanitize();
         let path = normalize(path);
@@ -421,7 +421,7 @@ impl Terrains {
     }
 }
 
-/// Carica i file dei terreni in scena e passa i dati arrivati a [`Terrains`].
+/// Loads the files of the terrains in the scene and passes the data that arrived to [`Terrains`].
 pub(crate) fn load_terrains(
     mut terrains: ResMut<Terrains>,
     scene: Query<&Terrain>,
@@ -459,8 +459,8 @@ pub(crate) fn load_terrains(
     }
 }
 
-/// Prima dei sistemi che aggiornano GPU, collider e vegetazione: da qui in poi
-/// il frame vede le modifiche fatte finora.
+/// Before the systems that update GPU, collider and vegetation: from here on
+/// the frame sees the edits made so far.
 pub(crate) fn begin_frame(mut terrains: ResMut<Terrains>) {
     for state in terrains.bypass_change_detection().loaded.values_mut() {
         state.current = std::mem::take(&mut state.pending);

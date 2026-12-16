@@ -40,13 +40,13 @@ pub enum DecalKind {
 #[require(Transform, Visibility)]
 pub struct Decal {
     pub kind: DecalKind,
-    /// Texture di colore (con alpha), percorso nel Content; vuota = solo colore.
+    /// Color texture (with alpha), path in the Content; empty = color only.
     pub image: String,
-    /// Moltiplica l'immagine (forward). L'alpha regola l'opacità.
+    /// Multiplies the image (forward). The alpha sets the opacity.
     pub color: Color,
-    /// Forward: distanza dal piano del decal (metri) a cui la superficie non
-    /// lo prende più; sfuma linearmente fino a lì. Bevy usa 8 m di default,
-    /// troppi per un decal su un muro: qui 0,5.
+    /// Forward: distance from the decal plane (metres) at which the surface no
+    /// longer takes it; fades linearly up to there. Bevy uses 8 m by default,
+    /// too much for a decal on a wall: here 0.5.
     pub depth_fade: f32,
 }
 
@@ -56,8 +56,8 @@ impl Default for Decal {
     }
 }
 
-/// Il percorso logico di una texture del Content: le immagini LDR importate
-/// diventano KTX2 con lo stesso nome.
+/// The logical path of a Content texture: imported LDR images
+/// become KTX2 with the same name.
 pub fn content_texture_path(path: &str) -> String {
     let path = path.trim().replace('\\', "/");
     let path = path.trim_start_matches('/').to_owned();
@@ -172,8 +172,8 @@ mod tests {
     }
 
     #[test]
-    fn percorsi_delle_texture() {
-        assert_eq!(content_texture_path("decals/crepa.png"), "decals/crepa.ktx2");
+    fn texture_paths() {
+        assert_eq!(content_texture_path("decals/crack.png"), "decals/crack.ktx2");
         assert_eq!(content_texture_path("\\decals\\a.JPG"), "decals/a.ktx2");
         assert_eq!(content_texture_path("probes/x.ktx2"), "probes/x.ktx2");
     }

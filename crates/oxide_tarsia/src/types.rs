@@ -1,4 +1,4 @@
-//! Sistema di tipi di Tarsia e `WorldSchema` per componenti/funzioni Rust, prefab ed entità live.
+//! Tarsia type system and `WorldSchema` for Rust components/functions, prefabs and live entities.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -18,7 +18,7 @@ pub enum Type {
     Color,
     Duration,
     Angle,
-    /// Entità ECS; `with` elenca i componenti garantiti staticamente (type-narrowing).
+    /// ECS entity; `with` lists the statically guaranteed components (type narrowing).
     Entity(Vec<String>),
     Optional(Box<Type>),
     List(Box<Type>),
@@ -29,7 +29,7 @@ pub enum Type {
     Named(String),
     Void,
     Never,
-    /// Tipo di recovery per evitare errori a cascata durante la digitazione.
+    /// Recovery type to avoid cascading errors while typing.
     Unknown,
 }
 
@@ -55,12 +55,12 @@ impl Type {
         }
         match (self, expected) {
             (Self::Entity(a), Self::Entity(b)) => {
-                // `Entity(a)` soddisfa `Entity(b)` se `a` contiene tutti i componenti di `b`,
-                // oppure se `b` è `Entity([])` (entità generica).
+                // `Entity(a)` satisfies `Entity(b)` if `a` contains all the components of `b`,
+                // or if `b` is `Entity([])` (generic entity).
                 b.iter().all(|req| a.contains(req))
             }
             (Self::Optional(a), Self::Optional(b)) => a.is_compatible_with(b),
-            // Promozione implicita T -> T?
+            // Implicit promotion T -> T?
             (a, Self::Optional(b)) => a.is_compatible_with(b),
             (Self::List(a), Self::List(b)) => a.is_compatible_with(b),
             (Self::Map(k1, v1), Self::Map(k2, v2)) => {
@@ -158,12 +158,12 @@ pub struct WorldSchema {
     pub namespaces: HashMap<String, Vec<FnSchema>>,
     pub constants: HashMap<String, Type>,
     pub prefabs: HashMap<String, PrefabSchema>,
-    /// Nomi di entità presenti nella scena attiva (per completamento/Ctrl+Click).
+    /// Entity names present in the active scene (for completion/Ctrl+Click).
     pub scene_entities: Vec<String>,
 }
 
 impl WorldSchema {
-    /// Popola i tipi, componenti e funzioni standard di OxideEngine.
+    /// Populates the standard types, components and functions of OxideEngine.
     pub fn with_oxide_builtins() -> Self {
         let mut s = Self::default();
 

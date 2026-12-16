@@ -1,16 +1,16 @@
-//! Argomenti della riga di comando dell'editor.
+//! Command-line arguments of the editor.
 //!
 //! ```text
-//! oxide_editor.exe [--nosplash] [--project <cartella>] [--set <nome>=<valore>]… [<gioco.exe> | --game <gioco.exe>]
+//! oxide_editor.exe [--nosplash] [--project <folder>] [--set <name>=<value>]… [<game.exe> | --game <game.exe>]
 //! ```
 //!
-//! `--set` (anche ripetuto) imposta una console variable del gioco a ogni suo
-//! avvio (vedi `docs/console-variables.md`).
+//! `--set` (also repeated) sets a console variable of the game at each of its
+//! starts (see `docs/console-variables.md`).
 //!
-//! `--nosplash` (anche `--no-splash`) salta la splash di avvio solo per questo
-//! avvio, senza toccare le preferenze. Il gioco da avviare è `--game` oppure il
-//! primo argomento che non è un'opzione. `--project` apre un progetto senza
-//! passare dal Project Browser; senza progetto né gioco l'editor mostra il
+//! `--nosplash` (also `--no-splash`) skips the startup splash for this start
+//! only, without touching the preferences. The game to start is `--game` or the
+//! first argument that is not an option. `--project` opens a project without
+//! going through the Project Browser; with neither a project nor a game the editor shows the
 //! Project Browser.
 
 use std::ffi::OsString;
@@ -22,7 +22,7 @@ pub struct Args {
     pub project: Option<PathBuf>,
     pub game: Option<PathBuf>,
     pub no_splash: bool,
-    /// Console variables da passare al gioco: `--set nome=valore`.
+    /// Console variables to pass to the game: `--set name=value`.
     pub cvars: Vec<(String, String)>,
 }
 
@@ -49,9 +49,9 @@ impl Args {
                     Some(path) => parsed.game = Some(PathBuf::from(path)),
                     None => eprintln!("--game needs the path of the game"),
                 },
-                // Un'opzione sconosciuta non deve diventare il percorso del gioco.
+                // An unknown option must not become the game path.
                 Some(flag) if flag.starts_with("--") => eprintln!("unknown option ignored: {flag}"),
-                // Un file di progetto da solo (trascinato sull'eseguibile).
+                // A project file alone (dragged onto the executable).
                 _ if parsed.project.is_none() && oxide_project::project::is_project_file(std::path::Path::new(&arg)) => {
                     parsed.project = Some(PathBuf::from(arg))
                 }
@@ -63,7 +63,7 @@ impl Args {
     }
 }
 
-/// Gli argomenti di questo processo, letti una volta sola.
+/// The arguments of this process, read only once.
 pub fn get() -> &'static Args {
     static ARGS: OnceLock<Args> = OnceLock::new();
     ARGS.get_or_init(|| Args::parse(std::env::args_os().skip(1)))

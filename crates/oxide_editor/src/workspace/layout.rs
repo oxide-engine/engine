@@ -1,5 +1,5 @@
-//! Il layout salvato su disco e la geometria dei drop fra finestre. Niente
-//! qui tocca GPUI a runtime: è tutto verificabile con test normali.
+//! The layout saved on disk and the geometry of drops between windows. Nothing
+//! here touches GPUI at runtime: it can all be checked with normal tests.
 
 use gpui::{Bounds, Pixels, Point, point, px, size};
 use gpui_component::Placement;
@@ -8,10 +8,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-/// Cambia quando il formato del file non è più leggibile dalla versione
-/// precedente: un file con un'altra versione viene ignorato.
+/// Changes when the file format is no longer readable by the
+/// previous version: a file with another version is ignored.
 pub const LAYOUT_VERSION: u32 = 1;
-/// Versione passata ai `DockArea` (la loro serializzazione interna).
+/// Version passed to the `DockArea`s (their internal serialization).
 pub const DOCK_VERSION: usize = 1;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -20,18 +20,18 @@ pub struct LayoutFile {
     pub main: WindowLayout,
     #[serde(default)]
     pub floating: Vec<WindowLayout>,
-    /// I documenti aperti, nell'ordine della barra.
+    /// The open documents, in the order of the bar.
     #[serde(default)]
     pub documents: Vec<SavedDocument>,
 }
 
-/// Un documento aperto, da riaprire al prossimo avvio.
+/// An open document, to reopen at the next start.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SavedDocument {
-    /// `asset` (percorso nel Content) o `tool` (nome del pannello).
+    /// `asset` (path in the Content) or `tool` (panel name).
     pub kind: String,
     pub key: String,
-    /// La finestra propria, se era staccato.
+    /// The window of its own, if it was detached.
     #[serde(default)]
     pub bounds: Option<SavedBounds>,
     #[serde(default)]
@@ -40,17 +40,17 @@ pub struct SavedDocument {
     pub origin: Option<ToolOrigin>,
 }
 
-/// Dove stava uno strumento nel dock prima di diventare un documento: ci
-/// torna quando il documento si chiude.
+/// Where a tool was in the dock before becoming a document: it
+/// returns there when the document closes.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct ToolOrigin {
-    /// Un altro pannello dello stesso gruppo di schede, e la posizione della scheda.
+    /// Another panel of the same tab group, and the position of the tab.
     #[serde(default)]
     pub sibling: Option<String>,
     #[serde(default)]
     pub index: usize,
-    /// Se era solo nel gruppo: un pannello del gruppo accanto, il lato
-    /// (`left`, `right`, `top`, `bottom`) e la dimensione.
+    /// If it was alone in the group: a panel of the neighboring group, the side
+    /// (`left`, `right`, `top`, `bottom`) and the size.
     #[serde(default)]
     pub neighbor: Option<String>,
     #[serde(default)]
@@ -61,7 +61,7 @@ pub struct ToolOrigin {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct WindowLayout {
-    /// Posizione e dimensione in pixel logici dello schermo.
+    /// Position and size in logical pixels of the screen.
     pub bounds: Option<SavedBounds>,
     #[serde(default)]
     pub maximized: bool,
@@ -113,14 +113,14 @@ pub fn write_layout(text: &str) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    // Prima su un file temporaneo, poi rinomina: un crash a metà scrittura
-    // non lascia un layout troncato.
+    // First to a temporary file, then rename: a crash halfway through writing
+    // does not leave a truncated layout.
     let temp = path.with_extension("json.tmp");
     std::fs::write(&temp, text)?;
     std::fs::rename(temp, path)
 }
 
-/// I nomi dei pannelli (foglie) presenti in un albero salvato.
+/// The names of the panels (leaves) present in a saved tree.
 pub fn panel_names(state: &PanelState) -> Vec<String> {
     let mut names = Vec::new();
     collect_names(state, &mut names);
@@ -134,10 +134,10 @@ fn collect_names(state: &PanelState, out: &mut Vec<String>) {
     }
 }
 
-/// Toglie le foglie il cui nome è già in `seen` (o non è accettato da
-/// `known`) e aggiunge a `seen` quelle che restano. Ogni pannello esiste una
-/// volta sola: un file modificato a mano o scritto male non deve farlo
-/// comparire in due posti.
+/// Removes the leaves whose name is already in `seen` (or is not accepted by
+/// `known`) and adds to `seen` those that remain. Every panel exists
+/// only once: a hand-edited or badly written file must not make it
+/// appear in two places.
 pub fn dedup_panels(state: &mut PanelState, seen: &mut HashSet<String>, known: &dyn Fn(&str) -> bool) {
     state.children.retain_mut(|child| match child.info {
         PanelInfo::Panel(_) => known(&child.panel_name) && seen.insert(child.panel_name.clone()),
@@ -146,14 +146,14 @@ pub fn dedup_panels(state: &mut PanelState, seen: &mut HashSet<String>, known: &
             !panel_names(child).is_empty()
         }
     });
-    // Le dimensioni di uno split seguono i figli rimasti.
+    // The sizes of a split follow the remaining children.
     if let PanelInfo::Stack { sizes, .. } = &mut state.info {
         sizes.truncate(state.children.len());
     }
 }
 
-/// Dove cade una scheda rilasciata sopra un pannello: su un bordo crea uno
-/// split da quella parte, al centro si unisce alle sue schede (`None`).
+/// Where a tab dropped over a panel lands: on an edge it creates a
+/// split on that side, in the center it joins its tabs (`None`).
 pub fn drop_zone(bounds: Bounds<Pixels>, at: Point<Pixels>) -> Option<Placement> {
     let width = f32::from(bounds.size.width).max(1.0);
     let height = f32::from(bounds.size.height).max(1.0);
@@ -173,8 +173,8 @@ pub fn drop_zone(bounds: Bounds<Pixels>, at: Point<Pixels>) -> Option<Placement>
         .map(|(_, placement)| placement)
 }
 
-/// Sposta (e se serve rimpicciolisce) una finestra perché stia tutta dentro
-/// l'area `area`. Tutto in pixel logici.
+/// Moves (and if needed shrinks) a window so that it fits entirely inside
+/// the `area`. All in logical pixels.
 pub fn fit_inside(bounds: Bounds<Pixels>, area: Bounds<Pixels>) -> Bounds<Pixels> {
     let width = bounds.size.width.min(area.size.width);
     let height = bounds.size.height.min(area.size.height);
@@ -185,7 +185,7 @@ pub fn fit_inside(bounds: Bounds<Pixels>, area: Bounds<Pixels>) -> Bounds<Pixels
     Bounds::new(point(x, y), size(width, height))
 }
 
-/// Il rettangolo da evidenziare per una zona di drop.
+/// The rectangle to highlight for a drop zone.
 pub fn zone_rect(bounds: Bounds<Pixels>, zone: Option<Placement>) -> Bounds<Pixels> {
     let half_w = bounds.size.width / 2.;
     let half_h = bounds.size.height / 2.;
@@ -260,10 +260,10 @@ mod tests {
     #[test]
     fn windows_are_kept_inside_the_screen() {
         let screen = Bounds::new(point(px(0.), px(0.)), size(px(1000.), px(800.)));
-        // Sporge a destra e in basso: si sposta.
+        // It sticks out to the right and bottom: it is moved.
         let moved = fit_inside(Bounds::new(point(px(900.), px(700.)), size(px(300.), px(200.))), screen);
         assert_eq!(moved, Bounds::new(point(px(700.), px(600.)), size(px(300.), px(200.))));
-        // Più grande dello schermo: si rimpicciolisce.
+        // Bigger than the screen: it is shrunk.
         let shrunk = fit_inside(Bounds::new(point(px(-50.), px(10.)), size(px(1200.), px(300.))), screen);
         assert_eq!(shrunk, Bounds::new(point(px(0.), px(10.)), size(px(1000.), px(300.))));
     }

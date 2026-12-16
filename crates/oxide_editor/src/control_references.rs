@@ -1,5 +1,5 @@
-//! Control API del Reference Viewer: aprirlo su un asset o su un'entità e
-//! leggere il grafo che mostra.
+//! Control API of the Reference Viewer: open it on an asset or an entity and
+//! read the graph it shows.
 
 use crate::panels::Panels;
 use crate::project::ProjectState;
@@ -11,7 +11,7 @@ use gpui::App;
 use oxide_protocol::editor_control::methods;
 use serde_json::{Value, json};
 
-/// `Some` se il metodo è di questo modulo.
+/// `Some` if the method belongs to this module.
 pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Value>> {
     match method {
         methods::REFERENCES_SHOW => Some(show(params, cx)),

@@ -1,18 +1,18 @@
-// Il volume di froxel della luce per traslucidi e nebbia (cap. 09 §4.1):
-// celle di 32 pixel in XY e slice esponenziali in Z,
-// `slice(d) = log2(d · S + O) · Z` con (S, O, Z) = (1/m, 1, 4) in metri.
+// The froxel volume of light for translucents and fog (ch. 09 §4.1):
+// cells of 32 pixels in XY and exponential slices in Z,
+// `slice(d) = log2(d · S + O) · Z` with (S, O, Z) = (1/m, 1, 4) in metres.
 
 import bevy_render::view::View;
 
 struct VolumeParams {
     previous_clip_from_world: mat4x4<f32>,
-    // x: frame; y: 1 se la storia è valida; z: numero di slice; w: 0.
+    // x: frame; y: 1 if the history is valid; z: number of slices; w: 0.
     info: vec4<u32>,
-    // x: pre-esposizione; y: distanza massima dei raggi; z: peso della storia; w: distanza finale.
+    // x: pre-exposure; y: maximum ray distance; z: weight of the history; w: end distance.
     values: vec4<f32>,
-    // Distribuzione in Z: S, O, Z, 0.
+    // Distribution in Z: S, O, Z, 0.
     distribution: vec4<f32>,
-    // w: radianza massima di un raggio (non pre-esposta).
+    // w: maximum radiance of a ray (not pre-exposed).
     sky: vec4<f32>,
 };
 
@@ -26,7 +26,7 @@ fn froxel_slice(params: VolumeParams, depth: f32) -> f32 {
     return log2(max(depth * d.x + d.y, 1e-6)) * d.z;
 }
 
-// Posizione nel mondo di un punto dello schermo (uv) a una profondità lineare.
+// World position of a screen point (uv) at a linear depth.
 fn froxel_world_position(view: View, uv: vec2<f32>, depth: f32) -> vec3<f32> {
     let ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
     let view_position = vec3(ndc.x / view.clip_from_view[0][0] * depth, ndc.y / view.clip_from_view[1][1] * depth, -depth);

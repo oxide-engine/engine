@@ -1,6 +1,6 @@
-//! Lettura dalla GPU dei contatori di Facet (e, con lo streaming, delle
-//! richieste di pagine): copia in un buffer di staging a fine frame, mappa
-//! dopo l'invio, risultato qualche frame dopo. Non blocca mai.
+//! GPU readback of the Facet counters (and, with streaming, of the
+//! page requests): copy into a staging buffer at the end of the frame, map
+//! after submission, result a few frames later. Never blocks.
 
 use std::sync::{Arc, Mutex};
 
@@ -8,13 +8,13 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Buffer, BufferDescriptor, BufferUsages, MapMode, PollType};
 use bevy::render::renderer::{RenderContext, RenderDevice};
 
-/// Stato di un buffer di staging.
+/// State of a staging buffer.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum State {
     Free,
-    /// Copia registrata in questo frame: va mappata dopo l'invio.
+    /// Copy recorded in this frame: it must be mapped after submission.
     Copied,
-    /// In attesa della mappatura.
+    /// Waiting for the mapping.
     Mapping,
 }
 
@@ -24,7 +24,7 @@ struct Slot {
     result: Arc<Mutex<Option<Vec<u8>>>>,
 }
 
-/// Un anello di buffer di staging della stessa dimensione.
+/// A ring of staging buffers of the same size.
 pub(crate) struct ReadbackRing {
     slots: Vec<Slot>,
     size: u64,
@@ -47,8 +47,8 @@ impl ReadbackRing {
         Self { slots, size }
     }
 
-    /// Registra le copie in un buffer libero, se c'è. `copy` riceve il buffer
-    /// di destinazione.
+    /// Records the copies into a free buffer, if there is one. `copy` receives the
+    /// destination buffer.
     pub(crate) fn copy(&mut self, ctx: &mut RenderContext, copy: impl FnOnce(&mut RenderContext, &Buffer)) -> bool {
         let Some(slot) = self.slots.iter_mut().find(|s| s.state == State::Free) else {
             return false;
@@ -58,8 +58,8 @@ impl ReadbackRing {
         true
     }
 
-    /// Dopo l'invio del frame: avvia le mappature e restituisce i risultati
-    /// arrivati (dal più vecchio).
+    /// After submission of the frame: starts the mappings and returns the results
+    /// that arrived (oldest first).
     pub(crate) fn poll(&mut self, device: &RenderDevice) -> Vec<Vec<u8>> {
         let _ = device.poll(PollType::Poll);
         let mut ready = Vec::new();

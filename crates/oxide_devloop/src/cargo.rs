@@ -1,4 +1,4 @@
-//! Compilazione del gioco con `cargo build --message-format=json`.
+//! Building the game with `cargo build --message-format=json`.
 
 use crate::diagnostics::{self, Diagnostic};
 use anyhow::{Context as _, Result, bail};
@@ -8,19 +8,19 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// Un progetto di gioco: un crate Cargo con un binario.
+/// A game project: a Cargo crate with a binary.
 #[derive(Debug, Clone)]
 pub struct Project {
-    /// Cartella che contiene il `Cargo.toml` del gioco.
+    /// Folder that holds the game's `Cargo.toml`.
     pub dir: PathBuf,
     pub manifest: PathBuf,
-    /// Cartella da cui cargo lancia rustc: base dei percorsi relativi nella diagnostica.
+    /// Folder from which cargo launches rustc: base of the relative paths in diagnostics.
     pub workspace_root: PathBuf,
     pub target_dir: PathBuf,
-    /// Cartella dei file intermedi (`build-dir` di cargo) da usare al posto di
-    /// quella del progetto: per i giochi fuori dal workspace dell'engine è quella
-    /// dell'engine, così Bevy e le altre dipendenze si compilano una volta sola
-    /// per tutti i progetti. `None`: quella che cargo sceglie da sé.
+    /// Folder of the intermediate files (cargo's `build-dir`) to use in place of
+    /// the project's one: for games outside the engine workspace it is the
+    /// engine's, so Bevy and the other dependencies are compiled only once
+    /// for all projects. `None`: the one cargo picks by itself.
     pub build_dir: Option<PathBuf>,
 }
 
@@ -127,13 +127,13 @@ fn find_cargo(path: Option<std::ffi::OsString>, cargo_home: Option<std::ffi::OsS
     in_path.chain(rustup).find(|candidate| candidate.is_file()).unwrap_or_else(|| "cargo".into())
 }
 
-/// Variabile d'ambiente che forza la cartella di build condivisa dei giochi.
+/// Environment variable that forces the shared build folder of the games.
 pub const ENV_GAMES_BUILD_DIR: &str = "OXIDE_GAMES_BUILD_DIR";
 
-/// La cartella di build condivisa dai giochi: `OXIDE_GAMES_BUILD_DIR` se c'è,
-/// altrimenti la `build-dir` del workspace dell'engine (letta una volta con
-/// `cargo metadata`). Il template ha gli stessi profili e lo stesso `Cargo.lock`
-/// dell'engine, quindi le dipendenze già compilate per l'editor si riusano.
+/// The build folder shared by the games: `OXIDE_GAMES_BUILD_DIR` if set,
+/// otherwise the `build-dir` of the engine workspace (read once with
+/// `cargo metadata`). The template has the same profiles and the same `Cargo.lock`
+/// as the engine, so dependencies already compiled for the editor are reused.
 fn shared_build_dir() -> Option<PathBuf> {
     // Kept once found; a failure (no cargo yet) is tried again next build.
     static SHARED: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
@@ -174,7 +174,7 @@ impl Project {
                 _ => anyhow::Error::new(error).context("could not run cargo metadata"),
             })?;
         if !metadata.status.success() {
-            // Senza console (editor) lo stderr ereditato andrebbe perso: lo riportiamo nell'errore.
+            // Without a console (editor) the inherited stderr would be lost: we put it in the error.
             let stderr = String::from_utf8_lossy(&metadata.stderr);
             bail!("cargo metadata failed for {}: {}", manifest.display(), stderr.trim());
         }
@@ -185,8 +185,8 @@ impl Project {
             Some(dir) => std::path::absolute(dir)?,
             None => path("target_directory").context("cargo metadata: target_directory is missing")?,
         };
-        // I giochi dentro il workspace dell'engine (games/*) usano già la sua
-        // build-dir; quelli fuori (progetti creati dal template) la condividono.
+        // Games inside the engine workspace (games/*) already use its
+        // build-dir; those outside (projects created from the template) share it.
         let in_engine = crate::template::engine_root()
             .and_then(|engine| std::fs::canonicalize(engine).ok())
             .zip(std::fs::canonicalize(&workspace_root).ok())
@@ -201,7 +201,7 @@ impl Project {
         })
     }
 
-    /// Cartella di lavoro dell'orchestratore (copie dell'eseguibile, snapshot).
+    /// Working folder of the orchestrator (executable copies, snapshots).
     pub fn devloop_dir(&self) -> PathBuf {
         self.target_dir.join("oxide-dev")
     }
@@ -211,18 +211,18 @@ impl Project {
 pub struct BuildOptions {
     pub features: Vec<String>,
     pub release: bool,
-    /// Un profilo cargo con nome (`development`); vince su `release`.
+    /// A named cargo profile (`development`); it wins over `release`.
     pub profile: Option<String>,
-    /// Il binario da costruire quando il pacchetto ne ha più di uno.
+    /// The binary to build when the package has more than one.
     pub bin: Option<String>,
 }
 
-/// Cosa succede durante una build, in ordine.
+/// What happens during a build, in order.
 #[derive(Debug, Clone)]
 pub enum BuildEvent {
-    /// Una riga di avanzamento di cargo (`Compiling ...`).
+    /// A progress line from cargo (`Compiling ...`).
     Progress(String),
-    /// Quanto manca, da 0 a 100.
+    /// How much is done, from 0 to 100.
     Percent(u8),
     Diagnostic(Diagnostic),
 }
@@ -230,7 +230,7 @@ pub enum BuildEvent {
 #[derive(Debug, Clone)]
 pub struct BuildOutcome {
     pub success: bool,
-    /// L'eseguibile del gioco, se la build è riuscita.
+    /// The game executable, if the build succeeded.
     pub executable: Option<PathBuf>,
     pub diagnostics: Vec<Diagnostic>,
     pub duration: Duration,
@@ -252,12 +252,12 @@ pub fn build(project: &Project, options: &BuildOptions, mut on_event: impl FnMut
         .arg(&project.manifest)
         .arg("--target-dir")
         .arg(&project.target_dir)
-        // La barra di cargo, anche senza un terminale: dice quanto manca.
+        // Cargo's bar, even without a terminal: it says how much is left.
         .env("CARGO_TERM_PROGRESS_WHEN", "always")
         .env("CARGO_TERM_PROGRESS_WIDTH", "80")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    // Chi ha già scelto una build-dir esplicita (variabile d'ambiente) la tiene.
+    // Whoever already chose an explicit build-dir (environment variable) keeps it.
     if let Some(dir) = &project.build_dir
         && std::env::var_os("CARGO_BUILD_BUILD_DIR").is_none()
     {
@@ -275,16 +275,16 @@ pub fn build(project: &Project, options: &BuildOptions, mut on_event: impl FnMut
         command.arg("--bin").arg(bin);
     }
     let mut child = command.spawn().context("could not start cargo")?;
-    // Chiudendo l'editor la compilazione non resta accesa da sola.
+    // If the editor is closed, the compilation does not keep running on its own.
     let job = crate::process::bind_to_us(&child);
 
-    // stderr ha solo l'avanzamento in testo libero: lo si inoltra da un thread
-    // a parte per non bloccare cargo se il buffer si riempie.
+    // stderr has only the progress as free text: it is forwarded from a separate
+    // thread so as not to block cargo if the buffer fills up.
     let stderr = child.stderr.take().expect("stderr is piped");
     let (progress_tx, progress_rx) = std::sync::mpsc::channel();
     let stderr_thread = std::thread::spawn(move || {
         let mut meter = Meter::default();
-        // La barra si riscrive con `\r`, senza andare a capo.
+        // The bar rewrites itself with `\r`, without a newline.
         for part in BufReader::new(stderr).split(b'\r').map_while(Result::ok) {
             for line in String::from_utf8_lossy(&part).split('\n') {
                 let line = strip_escapes(line);
@@ -364,20 +364,20 @@ pub fn build(project: &Project, options: &BuildOptions, mut on_event: impl FnMut
     })
 }
 
-/// Quanto ha fatto cargo, contando solo ciò che c'era davvero da compilare: i
-/// pacchetti già pronti li spunta tutti nei primi istanti, e con loro si
-/// partirebbe quasi da 100.
+/// How much cargo has done, counting only what really had to be compiled: the
+/// packages already ready it ticks off all in the first instants, and with them we
+/// would start almost at 100.
 #[derive(Debug, Default)]
 pub struct Meter {
     started: Option<Instant>,
     ready: u32,
 }
 
-/// In quanto tempo cargo spunta i pacchetti già pronti.
+/// How long cargo takes to tick off the packages already ready.
 const READY: Duration = Duration::from_millis(1500);
 
 impl Meter {
-    /// `Building [=====>      ] 120/480: bevy_pbr` → 25, senza niente di pronto.
+    /// `Building [=====>      ] 120/480: bevy_pbr` → 25, with nothing ready.
     pub fn read(&mut self, line: &str) -> Option<u8> {
         let (_, counts) = line.trim_start().strip_prefix("Building [")?.split_once("] ")?;
         let (done, rest) = counts.split_once('/')?;
@@ -396,7 +396,7 @@ impl Meter {
     }
 }
 
-/// Toglie le sequenze con cui la barra cancella la riga.
+/// Removes the sequences with which the bar erases the line.
 fn strip_escapes(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
     let mut chars = line.chars();
@@ -410,7 +410,7 @@ fn strip_escapes(line: &str) -> String {
     out
 }
 
-/// Confronto di percorsi Windows: maiuscole e separatori non contano.
+/// Comparing Windows paths: case and separators do not matter.
 fn normalize(path: &Path) -> String {
     path.to_string_lossy().replace('/', "\\").to_lowercase()
 }
@@ -425,7 +425,7 @@ mod meter_tests {
         let start = Instant::now();
         let at = |seconds| start + Duration::from_secs(seconds);
         assert_eq!(meter.advance(0, 480, at(0)), 0);
-        // 470 pacchetti erano già pronti: ne restano 10.
+        // 470 packages were already ready: 10 are left.
         assert_eq!(meter.advance(470, 480, at(1)), 0);
         assert_eq!(meter.advance(475, 480, at(40)), 50);
         assert_eq!(meter.advance(480, 480, at(90)), 100);

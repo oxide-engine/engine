@@ -1,4 +1,4 @@
-//! La control API del profiler (`profiler.*`) e di Tracy (`game.tracy`).
+//! The profiler control API (`profiler.*`) and the Tracy one (`game.tracy`).
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -14,7 +14,7 @@ use crate::control::{Step, client};
 use crate::project::ProjectState;
 use crate::session::Session;
 
-/// `Some` se il metodo è di questo modulo.
+/// `Some` if the method belongs to this module.
 pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Step>> {
     let result = match method {
         methods::GAME_TRACY => (|| {
@@ -40,7 +40,7 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
                     client.call(profiler_protocol::methods::OVERLAY, Some(json!({ "mode": mode })))?;
                     Ok(json!({ "mode": mode }))
                 }),
-                // Il menu Stats del viewport mostra la scelta.
+                // The viewport Stats menu shows the choice.
                 after: Some(Box::new(move |_: &Value, cx: &mut App| {
                     Session::global(cx).update(cx, |session, cx| {
                         session.stats_overlay = mode;
@@ -78,19 +78,19 @@ fn forward(method: &'static str, params: Option<Value>, cx: &App) -> Result<Step
     Ok(Step::Offload { work: Box::new(move || client.call(method, params)), after: None })
 }
 
-/// `Saved/Profiling/capture-<data>.csv` del progetto aperto.
+/// `Saved/Profiling/capture-<date>.csv` of the open project.
 pub fn default_capture_path(cx: &App) -> Result<PathBuf> {
     let project = ProjectState::global(cx).read(cx);
     let project = project.current.as_ref().context("no project is open: pass a `path`")?;
     Ok(project.project.profiling_dir().join(format!("capture-{}.csv", crate::win32::local_timestamp())))
 }
 
-/// Avvia la cattura e aspetta che il gioco abbia registrato tutti i frame.
-/// Gira su un thread di lavoro (control API) o in background (pannello).
+/// Starts the capture and waits until the game has recorded all the frames.
+/// Runs on a worker thread (control API) or in the background (panel).
 pub fn capture(client: &BrpClient, frames: u32) -> Result<CaptureState> {
     client.call(profiler_protocol::methods::CAPTURE, Some(json!({ "frames": frames })))?;
-    // Un frame lento (caricamento) può durare secondi: si aspetta in
-    // proporzione, con un minimo.
+    // A slow frame (loading) can last seconds: the wait is
+    // proportional, with a minimum.
     let deadline = Instant::now() + Duration::from_secs(20) + Duration::from_millis(u64::from(frames) * 200);
     loop {
         std::thread::sleep(Duration::from_millis(150));

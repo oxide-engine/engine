@@ -1,18 +1,18 @@
-//! Mesh procedurali per i test e le prove del builder.
+//! Procedural meshes for tests and builder trials.
 
 use glam::Vec3;
 
 use super::dag::SourceMesh;
 
-/// Sfera ottenuta da un cubo con `n`×`n` quadrati per faccia, con rilievo
-/// pseudo-casuale. Ogni faccia ha i suoi vertici: sugli spigoli del cubo i
-/// vertici sono duplicati con UV diverse ma posizione identica bit per bit,
-/// come le cuciture di una mesh vera. La superficie è chiusa.
+/// Sphere obtained from a cube with `n`×`n` squares per face, with
+/// pseudo-random relief. Each face has its own vertices: on the cube edges the
+/// vertices are duplicated with different UVs but a bit-for-bit identical position,
+/// like the seams of a real mesh. The surface is closed.
 pub fn cube_sphere(n: u32, center: Vec3, radius: f32, bumps: f32) -> SourceMesh {
     let mut mesh = SourceMesh::default();
-    // Faccia: (asse normale, segno). I punti sono calcolati dalle coordinate
-    // intere sul reticolo del cubo, così lo stesso punto visto da due facce
-    // dà esattamente gli stessi float.
+    // Face: (normal axis, sign). The points are computed from the integer
+    // coordinates on the cube lattice, so the same point seen from two faces
+    // gives exactly the same floats.
     let faces: [(usize, i32); 6] = [(0, 1), (0, -1), (1, 1), (1, -1), (2, 1), (2, -1)];
     for (axis, sign) in faces {
         let base = mesh.positions.len() as u32;
@@ -21,7 +21,7 @@ pub fn cube_sphere(n: u32, center: Vec3, radius: f32, bumps: f32) -> SourceMesh 
                 let mut lattice = [0i32; 3];
                 lattice[axis] = sign * n as i32;
                 let (u_axis, v_axis) = ((axis + 1) % 3, (axis + 2) % 3);
-                // Orientamento coerente: invertiamo u sulle facce negative.
+                // Consistent orientation: we flip u on the negative faces.
                 let ui = if sign > 0 { i as i32 } else { n as i32 - i as i32 };
                 lattice[u_axis] = 2 * ui - n as i32;
                 lattice[v_axis] = 2 * j as i32 - n as i32;
@@ -63,7 +63,7 @@ pub fn islands(count: u32, n: u32) -> SourceMesh {
     mesh
 }
 
-/// Rumore liscio e deterministico in [-1, 1].
+/// Smooth deterministic noise in [-1, 1].
 fn noise(p: Vec3) -> f32 {
     (p.x * 1.7 + p.y * 0.3).sin() * (p.y * 2.1 - p.z * 0.7).cos() * 0.6 + (p.z * 3.3 + p.x * 1.1).sin() * 0.4
 }

@@ -1,8 +1,8 @@
-//! Console Variables: tutte le console variables del gioco in una tabella
-//! (nome, valore modificabile, da dove viene il valore), raggruppate per
-//! prefisso, come la finestra delle Console Variables di Unreal. Un valore
-//! cambiato qui vale per la sessione dell'editor; "Save" lo tiene su questa
-//! macchina (`Saved/cvars.toml`), "Reset" lo toglie.
+//! Console Variables: all the console variables of the game in a table
+//! (name, editable value, where the value comes from), grouped by
+//! prefix, like the Console Variables window of Unreal. A value
+//! changed here holds for the editor session; "Save" keeps it on this
+//! machine (`Saved/cvars.toml`), "Reset" removes it.
 
 use gpui_component::scroll::ScrollableElement as _;
 use super::{PanelKind, bounds_tracker, panel_presentation};
@@ -19,7 +19,7 @@ use oxide_protocol::cvar::{CvarEntry, CvarKindInfo, CvarSourceName};
 use std::collections::{BTreeMap, HashSet};
 use std::time::Duration;
 
-/// Ogni quanto il pannello aperto chiede un elenco nuovo.
+/// How often the open panel asks for a new list.
 const REDRAW: Duration = Duration::from_millis(1000);
 
 const NAME_WIDTH: f32 = 300.;
@@ -30,11 +30,11 @@ pub struct ConsoleVariablesPanel {
     focus: FocusHandle,
     search: Option<(Entity<InputState>, Subscription)>,
     query: String,
-    /// I gruppi chiusi a mano.
+    /// The groups closed by hand.
     collapsed: HashSet<String>,
-    /// La variabile in modifica come testo (numeri e stringhe).
+    /// The variable being edited as text (numbers and strings).
     editing: Option<(String, Entity<InputState>, Subscription)>,
-    /// La finestra in cui sono state create le caselle di testo.
+    /// The window in which the text boxes were created.
     inputs_window: Option<WindowId>,
     redraw_scheduled: bool,
 }
@@ -80,7 +80,7 @@ impl ConsoleVariablesPanel {
         self.search.as_ref().map(|(input, _)| input.clone()).expect("created above")
     }
 
-    /// Apre il valore alla scrittura: Invio o un click fuori lo confermano.
+    /// Opens the value for typing: Enter or a click outside confirms it.
     fn start_editing(&mut self, entry: &CvarEntry, window: &mut Window, cx: &mut Context<Self>) {
         let name = entry.name.clone();
         let input = cx.new(|cx| {
@@ -106,7 +106,7 @@ impl ConsoleVariablesPanel {
         cx.notify();
     }
 
-    /// Finché il pannello si disegna, l'elenco si rilegge da solo.
+    /// While the panel is drawn, the list is read again on its own.
     fn keep_fresh(&mut self, cx: &mut Context<Self>) {
         CvarState::global(cx).update(cx, |state, cx| state.refresh(false, cx));
         if self.redraw_scheduled {
@@ -304,7 +304,7 @@ impl Render for ConsoleVariablesPanel {
             let prefix = entry.name.split('.').next().unwrap_or_default().to_owned();
             groups.entry(prefix).or_default().push(entry);
         }
-        // La qualità in cima, con `sg.overall` per primo.
+        // Quality on top, with `sg.overall` first.
         if let Some(scalability) = groups.get_mut("sg") {
             scalability.sort_by_key(|entry| (entry.name != "sg.overall", entry.name.clone()));
         }
@@ -355,7 +355,7 @@ impl Render for ConsoleVariablesPanel {
 
         let mut list = div().id("cvar-list").flex_1().min_h(px(0.)).overflow_y_scrollbar().flex().flex_col();
         for (prefix, members) in ordered {
-            // Con una ricerca i gruppi stanno aperti.
+            // With a search the groups stay open.
             let folded = query.is_empty() && self.collapsed.contains(prefix);
             let fold = prefix.clone();
             list = list.child(

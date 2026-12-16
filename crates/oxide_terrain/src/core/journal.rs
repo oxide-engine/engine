@@ -1,10 +1,10 @@
-//! Le modifiche del terreno, pennellata per pennellata.
+//! The edits of the terrain, stroke by stroke.
 //!
-//! Una [`Edit`] tiene solo i riquadri toccati (64×64 campioni), prima e dopo:
-//! annulla e ripeti li ricopiano. La usano l'annulla dell'editor e lo Stop, che
-//! riporta il terreno a com'era al Play. Le modifiche alla definizione (layer,
-//! dimensioni) e quelle che rifanno tutta la griglia (import, ridimensionamento)
-//! sono nello stesso registro.
+//! An [`Edit`] keeps only the touched tiles (64×64 samples), before and after:
+//! undo and redo copy them back. It is used by the editor's undo and by Stop, which
+//! brings the terrain back to how it was at Play. The changes to the definition (layers,
+//! size) and those that redo the whole grid (import, resizing)
+//! are in the same log.
 
 use super::Rect;
 use super::data::{PaintedPlant, TerrainData, Weights};
@@ -13,19 +13,19 @@ use oxide_protocol::terrain::TerrainDef;
 use std::collections::HashSet;
 use std::sync::Arc;
 
-/// Tutto ciò che si salva di un terreno. I dati stanno in un `Arc`: chi salva o
-/// costruisce in un altro thread ne tiene una copia senza copiarli.
+/// Everything that is saved of a terrain. The data sits in an `Arc`: whoever saves or
+/// builds in another thread keeps a copy without copying it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Content {
     pub def: TerrainDef,
     pub data: Arc<TerrainData>,
 }
 
-/// Campioni per lato di un riquadro.
+/// Samples per side of a tile.
 pub const TILE: u32 = 64;
 
-/// Un riquadro di campioni prima e dopo una modifica. I riquadri sull'ultimo
-/// bordo sono più piccoli.
+/// A tile of samples before and after an edit. The tiles on the last
+/// border are smaller.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tile<T> {
     pub tile: UVec2,
@@ -33,7 +33,7 @@ pub struct Tile<T> {
     pub after: Vec<T>,
 }
 
-/// Le piante aggiunte e tolte di un tipo.
+/// The plants added and removed of a type.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct PlantEdit {
     pub kind: String,
@@ -46,19 +46,19 @@ pub struct Edit {
     pub heights: Vec<Tile<u16>>,
     pub weights: Vec<Tile<Weights>>,
     pub plants: Vec<PlantEdit>,
-    /// La definizione, prima e dopo.
+    /// The definition, before and after.
     pub def: Option<Box<(TerrainDef, TerrainDef)>>,
-    /// Tutti i dati, prima e dopo.
+    /// All the data, before and after.
     pub replaced: Option<(Arc<TerrainData>, Arc<TerrainData>)>,
 }
 
-/// Cosa è cambiato nei dati.
+/// What changed in the data.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Dirty {
     pub heights: Option<Rect>,
     pub weights: Option<Rect>,
     pub plants: bool,
-    /// Layer, quote o vegetazione della definizione.
+    /// Layers, heights or vegetation of the definition.
     pub def: bool,
 }
 
@@ -83,7 +83,7 @@ impl Dirty {
     }
 }
 
-/// I campioni di un riquadro che stanno nella griglia.
+/// The samples of a tile that lie in the grid.
 pub fn tile_rect(tile: UVec2, size: UVec2) -> Rect {
     let min = tile * TILE;
     Rect { min, max: (min + UVec2::splat(TILE - 1)).min(size - UVec2::ONE) }
@@ -118,22 +118,22 @@ impl Edit {
             && self.replaced.is_none()
     }
 
-    /// Memoria occupata, per il tetto del registro.
+    /// Memory used, for the cap of the log.
     pub fn bytes(&self) -> usize {
         let heights: usize = self.heights.iter().map(|t| t.before.len() * 4).sum();
         let weights: usize = self.weights.iter().map(|t| t.before.len() * 16).sum();
         let plants: usize = self.plants.iter().map(|p| (p.added.len() + p.removed.len()) * 16).sum();
-        // Le copie intere sono condivise con le modifiche vicine: si conta un lato.
+        // The whole copies are shared with nearby edits: one side is counted.
         let whole = self.replaced.as_ref().map_or(0, |(before, _)| before.heights.len() * 10);
         heights + weights + plants + whole
     }
 
-    /// Annulla la modifica.
+    /// Undoes the edit.
     pub fn undo(&self, content: &mut Content) -> Dirty {
         self.apply(content, true)
     }
 
-    /// La rifà.
+    /// Redoes it.
     pub fn redo(&self, content: &mut Content) -> Dirty {
         self.apply(content, false)
     }
@@ -184,22 +184,22 @@ fn remove_plants(plants: &mut Vec<PaintedPlant>, gone: &[PaintedPlant]) {
     plants.retain(|p| !gone.contains(&key(p)));
 }
 
-/// Il registro delle modifiche di un terreno.
+/// The log of the edits of a terrain.
 #[derive(Debug, Default)]
 pub struct Journal {
     entries: Vec<Edit>,
-    /// Quante modifiche sono applicate: oltre ci sono quelle da ripetere.
+    /// How many edits are applied: beyond are those to redo.
     applied: usize,
-    /// Modifiche già buttate in fondo, per tenere stabili le posizioni.
+    /// Edits already thrown away at the bottom, to keep positions stable.
     dropped: usize,
     bytes: usize,
 }
 
-/// Memoria per l'annulla di un terreno.
+/// Memory for the undo of a terrain.
 const JOURNAL_BYTES: usize = 512 << 20;
 
 impl Journal {
-    /// Aggiunge una modifica già applicata e torna il suo numero.
+    /// Adds an edit already applied and returns its number.
     pub fn push(&mut self, edit: Edit) -> usize {
         for old in self.entries.drain(self.applied..) {
             self.bytes -= old.bytes();
@@ -214,13 +214,13 @@ impl Journal {
         self.position()
     }
 
-    /// Quante modifiche sono applicate dall'inizio.
+    /// How many edits are applied since the beginning.
     pub fn position(&self) -> usize {
         self.dropped + self.applied
     }
 
-    /// Annulla o ripete fino ad avere `position` modifiche applicate. Se il
-    /// registro non arriva così indietro si ferma dove può.
+    /// Undoes or redoes until `position` edits are applied. If the
+    /// log does not reach back that far it stops where it can.
     pub fn seek(&mut self, content: &mut Content, position: usize) -> Dirty {
         let target = position.saturating_sub(self.dropped).min(self.entries.len());
         let mut dirty = Dirty::default();
@@ -267,7 +267,7 @@ mod tests {
         let a = edit(&mut data, UVec2::ZERO, 1);
         assert_eq!(journal.push(a), 1);
         let one = data.clone();
-        // L'ultimo riquadro è largo un solo campione.
+        // The last tile is just one sample wide.
         let b = edit(&mut data, UVec2::new(2, 1), 2);
         journal.push(b);
         let two = data.clone();
@@ -279,7 +279,7 @@ mod tests {
         assert_eq!(data, two);
         journal.seek(&mut data, 1);
         assert_eq!(data, one);
-        // Una modifica nuova butta quelle da ripetere.
+        // A new edit throws away those to redo.
         let c = edit(&mut data, UVec2::ONE, 3);
         assert_eq!(journal.push(c), 2);
         journal.seek(&mut data, 99);

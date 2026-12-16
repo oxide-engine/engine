@@ -1,13 +1,13 @@
-//! Anteprima dell'Asset Editor: il modello animato in uno "studio" fuori
-//! dalla scena (sotto il livello, sul render layer 29 che solo la camera
-//! dell'anteprima vede), ripreso su un'immagine grande quanto il pannello che
-//! torna sulla CPU (readback della GPU) e passa all'editor in memoria condivisa
-//! (`oxide_protocol::shared_image`). `oxide.animation.preview.frame` dice dove.
-//! Se l'editor smette di chiedere immagini lo studio non si rende più.
+//! Asset Editor preview: the animated model in a "studio" outside
+//! the scene (below the level, on render layer 29 which only the preview
+//! camera sees), shot onto an image as large as the panel that
+//! comes back to the CPU (GPU readback) and goes to the editor in shared memory
+//! (`oxide_protocol::shared_image`). `oxide.animation.preview.frame` says where.
+//! If the editor stops asking for images the studio stops rendering.
 //!
-//! Lo studio è `EditorOnly` e i nodi del modello sono `AssetPart`: niente
-//! Outliner, niente scene salvate. Anima con il tempo reale: si vede anche con
-//! la simulazione in pausa.
+//! The studio is `EditorOnly` and the model nodes are `AssetPart`: no
+//! Outliner, no saved scenes. It animates with real time: it is seen even with
+//! the simulation paused.
 
 use crate::animator::{Animator, AnimatorRuntime, preview_clip};
 use crate::machine::ClipCursor;
@@ -26,17 +26,17 @@ use oxide_remote::{AssetPart, EditorOnly};
 use std::f32::consts::PI;
 use std::time::{Duration, Instant};
 
-/// Il render layer dello studio.
+/// The studio's render layer.
 pub const PREVIEW_LAYER: usize = 29;
 /// Far below the scene: no shadows or light of the level.
 const STUDIO_ORIGIN: Vec3 = Vec3::new(0.0, 0.0, -5000.0);
-/// Immagini al secondo inviate all'editor, al massimo.
+/// Images per second sent to the editor, at most.
 const MAX_FPS: f64 = 30.0;
-/// Dopo quanto tempo senza richieste lo studio smette di rendere.
+/// After how long without requests the studio stops rendering.
 const WATCHED_FOR: Duration = Duration::from_millis(1500);
 
-/// La camera dell'anteprima (il runtime la tiene fuori dalle impostazioni di
-/// rendering della scena).
+/// The preview camera (the runtime keeps it out of the scene's rendering
+/// settings).
 #[derive(Component)]
 pub struct AnimPreviewCamera;
 
@@ -63,18 +63,18 @@ pub struct AnimPreview {
     pub frame: u64,
     pub error: Option<String>,
     pub show: PreviewShow,
-    /// L'osso evidenziato.
+    /// The highlighted bone.
     pub bone: Option<String>,
     shared: Option<SharedImageWriter>,
-    /// Per dare un nome nuovo a ogni blocco condiviso.
+    /// To give a new name to each shared block.
     blocks: u32,
     last_readback: f64,
     last_request: Option<Instant>,
 }
 
 impl AnimPreview {
-    /// Il blocco con l'ultima immagine, se ce n'è una. Chi lo chiede la sta
-    /// guardando: lo studio continua a rendere.
+    /// The block with the latest image, if there is one. Whoever asks for it is
+    /// looking at it: the studio keeps rendering.
     pub fn watch(&mut self) -> String {
         self.last_request = Some(Instant::now());
         self.shared.as_ref().filter(|_| self.frame > 0).map(|shared| shared.name().to_owned()).unwrap_or_default()
@@ -117,14 +117,14 @@ pub(crate) fn plugin(app: &mut App) {
 
 pub const DEFAULT_SIZE: UVec2 = UVec2::new(960, 600);
 
-/// L'immagine su cui rende la camera e il blocco condiviso che la porta
-/// all'editor, della dimensione chiesta.
+/// The image the camera renders to and the shared block that carries it
+/// to the editor, of the requested size.
 fn new_target(world: &mut World, size: UVec2) -> Handle<Image> {
     let size = size.clamp(UVec2::splat(64), UVec2::splat(4096));
-    // BGRA come la vuole l'interfaccia dell'editor: nessuna conversione.
+    // BGRA as the editor's interface wants it: no conversion.
     let mut image = Image::new_target_texture(size.x, size.y, TextureFormat::Bgra8UnormSrgb, None);
     image.asset_usage = RenderAssetUsages::default();
-    // Il readback copia la texture in un buffer: serve COPY_SRC.
+    // The readback copies the texture into a buffer: COPY_SRC is needed.
     image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
     let image = world.resource_mut::<Assets<Image>>().add(image);
     let mut preview = world.resource_mut::<AnimPreview>();
@@ -140,7 +140,7 @@ fn new_target(world: &mut World, size: UVec2) -> Handle<Image> {
     image
 }
 
-/// Cambia la dimensione dell'immagine (il pannello è stato ridimensionato).
+/// Changes the image size (the panel was resized).
 pub fn resize(world: &mut World, size: UVec2) {
     let preview = world.resource::<AnimPreview>();
     let Some(camera) = preview.camera else { return };
@@ -153,7 +153,7 @@ pub fn resize(world: &mut World, size: UVec2) {
     }
 }
 
-/// Apre (o riapre) lo studio con un grafo o un modello.
+/// Opens (or reopens) the studio with a graph or a model.
 pub fn open(world: &mut World, key: String, model_path: String, size: UVec2) {
     close(world);
     let image = new_target(world, size);
@@ -203,7 +203,7 @@ pub fn open(world: &mut World, key: String, model_path: String, size: UVec2) {
         .spawn((
             Name::new("Preview Camera"),
             Camera3d::default(),
-            // Le impostazioni di rendering della scena non toccano lo studio.
+            // The scene's rendering settings do not touch the studio.
             bevy::anti_alias::smaa::Smaa::default(),
             Camera { order: -20, clear_color: ClearColorConfig::Custom(Color::srgb(0.13, 0.135, 0.145)), ..default() },
             RenderTarget::Image(image.into()),
@@ -242,8 +242,8 @@ pub fn close(world: &mut World) {
     preview.shared = None;
 }
 
-/// I nodi della scena del modello vanno sul layer dello studio e restano
-/// fuori da Outliner e scene.
+/// The scene nodes of the model go on the studio layer and stay
+/// out of the Outliner and scenes.
 fn mark_preview_parts(
     ready: On<WorldInstanceReady>,
     models: Query<(), With<AnimPreviewModel>>,
@@ -262,21 +262,21 @@ fn mark_preview_parts(
 fn receive_frame(frame: On<ReadbackComplete>, mut preview: ResMut<AnimPreview>) {
     let UVec2 { x: width, y: height } = preview.size;
     let stride = frame.data.len() / height as usize;
-    // Lo sfondo è opaco: con alpha 0 la camera non ha ancora reso (primo frame
-    // dopo l'apertura o un ridimensionamento) e l'editor tiene l'immagine che ha.
+    // The background is opaque: with alpha 0 the camera has not rendered yet (first frame
+    // after opening or a resize) and the editor keeps the image it has.
     if !preview.open || frame.data.get(3).is_none_or(|alpha| *alpha == 0) {
         return;
     }
     let number = preview.frame + 1;
-    // Una lettura della dimensione di prima non ci sta: si scarta.
+    // A read of the previous size does not fit: it is discarded.
     let fits = frame.data.len() % height as usize == 0 && (stride == (width as usize * 4).next_multiple_of(256) || stride == width as usize * 4);
     if fits && preview.shared.as_mut().is_some_and(|shared| shared.write(number, width, height, stride, &frame.data)) {
         preview.frame = number;
     }
 }
 
-/// Chiede alla GPU un'immagine ogni tanto (il componente resta per un solo
-/// frame) e spegne la camera se l'editor non guarda.
+/// Asks the GPU for an image every so often (the component stays for a single
+/// frame) and turns the camera off if the editor is not looking.
 fn request_frames(
     time: Res<Time<Real>>,
     mut preview: ResMut<AnimPreview>,
@@ -298,7 +298,7 @@ fn request_frames(
     }
 }
 
-/// "Show › Mesh": nasconde le mesh del modello, non le ossa.
+/// "Show › Mesh": hides the model's meshes, not the bones.
 fn show_mesh(preview: Res<AnimPreview>, mut meshes: Query<(&AssetPart, &mut Visibility), With<Mesh3d>>) {
     let Some(model) = preview.model else { return };
     let wanted = if preview.show.mesh { Visibility::Inherited } else { Visibility::Hidden };
@@ -317,7 +317,7 @@ fn orbit_transform(orbit: Vec3) -> Transform {
     Transform::from_translation(focus + from_focus * distance.max(0.5)).looking_at(focus, UP)
 }
 
-/// La camera gira intorno al personaggio (che resta sul posto).
+/// The camera orbits around the character (which stays in place).
 fn frame_camera(preview: Res<AnimPreview>, mut cameras: Query<&mut Transform, With<AnimPreviewCamera>>) {
     let Some(camera) = preview.camera else { return };
     let Ok(mut transform) = cameras.get_mut(camera) else { return };
@@ -327,7 +327,7 @@ fn frame_camera(preview: Res<AnimPreview>, mut cameras: Query<&mut Transform, Wi
     }
 }
 
-/// Tempo reale, sul posto, clip singola, pausa: dallo stato dell'anteprima.
+/// Real time, in place, single clip, pause: from the preview state.
 fn follow_preview_settings(preview: Res<AnimPreview>, mut models: Query<(&mut Animator, &mut AnimatorRuntime), With<AnimPreviewModel>>) {
     for (mut animator, mut runtime) in &mut models {
         runtime.real_time = true;
@@ -343,7 +343,7 @@ fn follow_preview_settings(preview: Res<AnimPreview>, mut models: Query<(&mut An
         if current.as_deref() != wanted {
             preview_clip(&mut runtime, wanted);
         }
-        // Una clip in anteprima senza loop si ferma alla fine (o riparte).
+        // A clip in preview without loop stops at the end (or restarts).
         if let (Some((index, cursor)), Some(compiled)) = (runtime.machine.preview, runtime.compiled.clone()) {
             let duration = compiled.clips[index].duration;
             if preview.looping && !compiled.machine.clips[index].looping && cursor.time >= duration && preview.playing {

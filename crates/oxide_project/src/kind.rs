@@ -1,28 +1,28 @@
 use serde::{Deserialize, Serialize};
 
-/// Tipo di sorgente, deciso dall'estensione. Determina l'importer.
+/// Kind of source, decided by the extension. It determines the importer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AssetKind {
-    /// Scena o modello glTF (`.gltf` con buffer esterni, oppure `.glb`).
+    /// glTF scene or model (`.gltf` with external buffers, or `.glb`).
     Gltf,
-    /// Buffer binario referenziato da un glTF.
+    /// Binary buffer referenced by a glTF.
     Buffer,
-    /// Immagine LDR (PNG, JPEG): diventa KTX2 BCn.
+    /// LDR image (PNG, JPEG): becomes KTX2 BCn.
     Texture,
-    /// Immagine HDR (`.hdr`, `.exr`) o già pronta per la GPU (`.ktx2`, come
-    /// le cubemap del bake delle probe): copiata così com'è.
+    /// HDR image (`.hdr`, `.exr`) or already GPU-ready (`.ktx2`, like the
+    /// cubemaps of the probe bake): copied as it is.
     HdrTexture,
-    /// Shader WESL o WGSL (materiali custom): copiato così com'è, e ricaricato
-    /// a caldo dal gioco quando cambia.
+    /// WESL or WGSL shader (custom materials): copied as it is, and hot-reloaded
+    /// by the game when it changes.
     Shader,
-    /// Suono (OGG Vorbis, WAV, FLAC, MP3): copiato così com'è; il gioco lo
-    /// decodifica al caricamento (clip brevi) o in streaming (musica).
+    /// Sound (OGG Vorbis, WAV, FLAC, MP3): copied as it is; the game decodes
+    /// it at load time (short clips) or streams it (music).
     Audio,
-    /// Configurazione del mixer audio (`.oxmixer`, RON): bus, volumi, effetti.
+    /// Audio mixer configuration (`.oxmixer`, RON): buses, volumes, effects.
     AudioMixer,
-    /// Effetto di particelle (`.oxfx`, RON): copiato così com'è, ricaricato a
-    /// caldo dal gioco quando cambia.
+    /// Particle effect (`.oxfx`, RON): copied as it is, hot-reloaded by the
+    /// game when it changes.
     Effect,
     /// Vector field of particle effects (`.fga`, text: grid size, box and one
     /// vector per cell): copied as it is.
@@ -30,33 +30,34 @@ pub enum AssetKind {
     /// Gaussian splat (`.ply` from 3DGS training, `.spz`): imported to the
     /// runtime `.oxsplat` (`<source>.oxsplat`).
     Splat,
-    /// Documento della UI di gioco (`.oxui`, RON): albero di widget, stili,
-    /// binding. Copiato così com'è, ricaricato a caldo dal gioco.
+    /// In-game UI document (`.oxui`, RON): widget tree, styles, bindings.
+    /// Copied as it is, hot-reloaded by the game.
     Ui,
-    /// Tema della UI (`.oxtheme`, RON): colori, font, classi di stile.
+    /// UI theme (`.oxtheme`, RON): colours, fonts, style classes.
     UiTheme,
-    /// Tabella di stringhe di una lingua (`.oxloc`, RON).
+    /// String table of one language (`.oxloc`, RON).
     Locale,
-    /// Font (`.ttf`, `.otf`): copiato così com'è.
+    /// Font (`.ttf`, `.otf`): copied as it is.
     Font,
-    /// Scena salvata dall'editor (`.scn.ron`): un livello, che si apre nel
-    /// viewport con un doppio click nel Content Browser.
+    /// Scene saved by the editor (`.scn.ron`): a level, opened in the
+    /// viewport with a double click in the Content Browser.
     Scene,
-    /// Macchina a stati di animazione (`.oxanim`, RON): clip dei glTF, stati,
-    /// transizioni, layer. Copiata così com'è, ricaricata a caldo dal gioco.
+    /// Animation state machine (`.oxanim`, RON): glTF clips, states,
+    /// transitions, layers. Copied as it is, hot-reloaded by the game.
     AnimGraph,
-    /// Materiale a grafo (`.oxmat`, RON): copiato così com'è; il gioco lo
-    /// compila in uno shader e lo ricarica a caldo quando cambia.
+    /// Graph material (`.oxmat`, RON): copied as it is; the game compiles it
+    /// into a shader and hot-reloads it when it changes.
     Material,
-    /// Funzione di materiale (`.oxmatfn`, RON): un sotto-grafo riusabile.
+    /// Material function (`.oxmatfn`, RON): a reusable subgraph.
     MaterialFunction,
-    /// Istanza di materiale (`.oxmatinst`, RON): un genitore più i parametri
-    /// che cambiano.
+    /// Material instance (`.oxmatinst`, RON): a parent plus the parameters
+    /// that change.
     MaterialInstance,
-    /// Terreno (`.oxterrain`, RON): dimensioni, layer e vegetazione. Altezze e
-    /// pesi stanno nel file accanto (`.oxterraindata`), che non è un asset a sé.
+    /// Terrain (`.oxterrain`, RON): size, layers and vegetation. Heights and
+    /// weights live in the file next to it (`.oxterraindata`), which is not an
+    /// asset on its own.
     Terrain,
-    /// Script di gameplay Tarsia (`.ox`).
+    /// Tarsia gameplay script (`.ox`).
     Script,
 }
 
@@ -94,7 +95,7 @@ impl AssetKind {
         )
     }
 
-    /// `None` per i file che il database ignora (licenze, `desktop.ini`...).
+    /// `None` for the files the database ignores (licences, `desktop.ini`...).
     pub fn from_path(path: &str) -> Option<Self> {
         if path.to_ascii_lowercase().ends_with(".scn.ron") {
             return Some(Self::Scene);

@@ -1,16 +1,16 @@
-//! Profiler, lato gioco: tempi di CPU per schedule, storia dei frame, cattura
-//! di N frame, memoria, conteggi e overlay delle statistiche nel viewport.
-//! L'editor lo legge con `oxide.profiler.*` (pannello Profiler); i tempi GPU
-//! e le fasi del mondo di render vengono da `oxide_render::profiler`.
+//! Profiler, game side: CPU times per schedule, frame history, capture
+//! of N frames, memory, counts and statistics overlay in the viewport.
+//! The editor reads it with `oxide.profiler.*` (Profiler panel); GPU times
+//! and the phases of the render world come from `oxide_render::profiler`.
 //!
-//! Le schedule del frame (First, PreUpdate, Update, PostUpdate, Last…) si
-//! misurano con delle schedule "segnaposto" inserite fra una e l'altra in
-//! `MainScheduleOrder`: ognuna prende l'ora, e la differenza fra due
-//! segnaposto è il tempo della schedule in mezzo. Non servono feature di
-//! Bevy né Tracy.
+//! The frame schedules (First, PreUpdate, Update, PostUpdate, Last…) are
+//! measured with "marker" schedules inserted between one and the other in
+//! `MainScheduleOrder`: each takes the time, and the difference between two
+//! markers is the time of the schedule in between. No Bevy
+//! features and no Tracy needed.
 //!
-//! Fuori dall'editor si accende con `--oxide-profiler` (o mostrando subito
-//! l'overlay con `--oxide-stat unit|gpu`).
+//! Outside the editor it is turned on with `--oxide-profiler` (or by showing the
+//! overlay right away with `--oxide-stat unit|gpu`).
 
 use std::collections::VecDeque;
 use std::time::Instant;
@@ -26,11 +26,11 @@ use oxide_protocol::profiler::{
 use oxide_remote::{EditorOnly, OxideRemotePlugin, internal_error, parse_params};
 use serde_json::Value;
 
-/// Frame tenuti nella storia (il grafico del pannello).
+/// Frames kept in the history (the panel's graph).
 const HISTORY: usize = 1200;
-/// Frame su cui si fanno medie e massimi dello snapshot.
+/// Frames over which averages and maxima of the snapshot are computed.
 const WINDOW: usize = 30;
-/// La cattura più lunga che si accetta.
+/// The longest capture that is accepted.
 const MAX_CAPTURE: u32 = 10_000;
 
 pub fn register(remote: OxideRemotePlugin) -> OxideRemotePlugin {
@@ -43,7 +43,7 @@ pub fn register(remote: OxideRemotePlugin) -> OxideRemotePlugin {
 }
 
 pub struct ProfilerPlugin {
-    /// Il gioco gira nell'editor: il profiler è sempre acceso.
+    /// The game runs in the editor: the profiler is always on.
     pub hosted: bool,
 }
 
@@ -72,7 +72,7 @@ impl Plugin for ProfilerPlugin {
         app.add_plugins(oxide_render::profiler::RenderProfilerPlugin);
     }
 
-    /// Dopo tutti i plugin, quando l'ordine delle schedule è deciso.
+    /// After all the plugins, when the order of the schedules is decided.
     fn cleanup(&self, app: &mut App) {
         if !self.enabled() {
             return;
@@ -107,11 +107,11 @@ fn schedule_name(label: InternedScheduleLabel) -> String {
     format!("{label:?}")
 }
 
-/// Segnaposto fra le schedule del frame.
+/// Marker between the frame schedules.
 #[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
 struct Mark(u8);
 
-/// Un frame registrato, completo.
+/// A recorded frame, complete.
 #[derive(Clone, Default)]
 struct Row {
     sample: FrameSample,
@@ -152,12 +152,12 @@ impl Profiler {
         }
     }
 
-    /// Le colonne della cattura: le schedule e, se il renderer c'è, le sue fasi.
+    /// The columns of the capture: the schedules and, if the renderer is there, its phases.
     fn cpu_columns(&self, render_phases: usize) -> Vec<String> {
         self.schedules.iter().cloned().chain(Self::render_phase_names().into_iter().take(render_phases)).collect()
     }
 
-    /// Medie e massimi sugli ultimi frame.
+    /// Averages and maxima over the latest frames.
     fn timings(&self) -> (Vec<Timing>, Vec<Timing>) {
         let rows: Vec<&Row> = self.rows.iter().rev().take(WINDOW).collect();
         let summarize = |names: &[String], pick: &dyn Fn(&Row) -> &Vec<f32>| -> Vec<Timing> {
@@ -181,7 +181,7 @@ impl Profiler {
     }
 }
 
-/// L'ultimo segnaposto: chiude il frame e lo mette nella storia.
+/// The last marker: closes the frame and puts it in the history.
 fn finish_frame(world: &mut World) {
     let now = Instant::now();
     #[cfg(feature = "render")]
@@ -208,7 +208,7 @@ fn finish_frame(world: &mut World) {
     if let Some(last) = main.last_mut()
         && let Some(Some(start)) = marks.get(count.saturating_sub(2))
     {
-        // L'ultimo intervallo finisce adesso (il segnaposto finale è questo sistema).
+        // The last interval ends now (the final marker is this system).
         *last = now.saturating_duration_since(*start).as_secs_f32() * 1000.0;
     }
     let start = marks.first().copied().flatten();
@@ -327,7 +327,7 @@ fn counts(world: &mut World) -> Counts {
     counts
 }
 
-/// Working set e memoria privata del processo (Windows).
+/// Working set and private memory of the process (Windows).
 fn process_memory() -> MemoryStats {
     #[cfg(windows)]
     {
@@ -337,8 +337,8 @@ fn process_memory() -> MemoryStats {
             cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
             ..Default::default()
         };
-        // SAFETY: la struttura è inizializzata e `cb` ne dice la dimensione;
-        // lo pseudo-handle del processo corrente non va chiuso.
+        // SAFETY: the structure is initialized and `cb` gives its size;
+        // the pseudo-handle of the current process must not be closed.
         let ok = unsafe {
             GetProcessMemoryInfo(
                 GetCurrentProcess(),
@@ -396,18 +396,18 @@ fn overlay_method(In(params): In<Option<Value>>, overlay: Option<ResMut<Overlay>
     Ok(Value::Null)
 }
 
-/// Le modalità che leggono i tempi del profiler (`Fps` basta il tempo del frame).
+/// The modes that read the profiler times (`Fps` needs only the frame time).
 pub fn needs_profiler(mode: OverlayMode) -> bool {
     matches!(mode, OverlayMode::Unit | OverlayMode::Gpu)
 }
 
-/// L'overlay delle statistiche nel viewport.
+/// The statistics overlay in the viewport.
 #[derive(Resource, Default)]
 pub struct Overlay {
     pub mode: OverlayMode,
     node: Option<Entity>,
     last_update: Option<Instant>,
-    /// Durata media del frame in secondi, per `stat fps`.
+    /// Average frame duration in seconds, for `stat fps`.
     frame_secs: f32,
 }
 
@@ -422,7 +422,7 @@ fn update_overlay(world: &mut World) {
     }
     let mode = world.resource::<Overlay>().mode;
     let node = world.resource::<Overlay>().node;
-    // Una entità tolta da fuori (cambio di scena) si ricrea.
+    // An entity removed from outside (scene change) is recreated.
     let node = node.filter(|entity| world.get_entity(*entity).is_ok());
     if mode == OverlayMode::Off {
         if let Some(entity) = node {

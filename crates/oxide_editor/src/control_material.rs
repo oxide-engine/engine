@@ -1,7 +1,7 @@
-//! Control API dei materiali a grafo (`material.*`): un agente legge e
-//! modifica il grafo aperto come farebbe l'utente con il mouse. Ogni modifica
-//! passa dal documento dell'editor (annulla, validazione, anteprima, versione
-//! dal vivo nel gioco): niente scritture dirette sui file, tranne `material.new`.
+//! Control API of the graph materials (`material.*`): an agent reads and
+//! edits the open graph the way the user would with the mouse. Every change
+//! goes through the editor document (undo, validation, preview, live version
+//! in the game): no direct writes to files, except `material.new`.
 
 use crate::material::editor::MaterialEditor;
 use crate::material::instance::InstanceEditor;
@@ -17,7 +17,7 @@ use oxide_render::material_graph::core::nodes::{self, PinDefault, PinKind};
 use oxide_render::material_graph::core::{BlendMode, NodeId, PinRef, ShadingModel, Value as GraphValue};
 use serde_json::{Value, json};
 
-/// `Some` se il metodo è di questo modulo.
+/// `Some` if the method belongs to this module.
 pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Value>> {
     method.starts_with("material.").then(|| run(method, params, cx))
 }
@@ -30,7 +30,7 @@ fn node_param(params: &Value, key: &str) -> Result<NodeId> {
     params.get(key).and_then(Value::as_u64).map(NodeId).with_context(|| format!("{key} required (a node id)"))
 }
 
-/// `[nodo, "pin"]` oppure `{ "node": id, "pin": "nome" }`.
+/// `[node, "pin"]` or `{ "node": id, "pin": "name" }`.
 fn pin_param(params: &Value, key: &str) -> Result<PinRef> {
     let value = params.get(key).with_context(|| format!("{key} required: [node id, \"pin\"]"))?;
     let (node, pin) = match value {
@@ -44,7 +44,7 @@ fn pin_param(params: &Value, key: &str) -> Result<PinRef> {
     }
 }
 
-/// Un valore JSON nel tipo di `like` (il valore corrente della proprietà o del pin).
+/// A JSON value of the type of `like` (the current value of the property or pin).
 pub fn value_from_json(value: &Value, like: Option<&GraphValue>) -> Result<GraphValue> {
     let numbers = |items: &[Value]| items.iter().map(|item| item.as_f64().map(|x| x as f32)).collect::<Option<Vec<f32>>>();
     Ok(match (value, like) {
@@ -89,7 +89,7 @@ fn kind_name(kind: PinKind) -> &'static str {
     }
 }
 
-/// L'editor a nodi del percorso; apre il documento se serve.
+/// The node editor of the path; opens the document if needed.
 fn graph_editor(params: &Value, cx: &mut App) -> Result<Entity<MaterialEditor>> {
     let path = str_param(params, "path")?.replace('\\', "/");
     open_document(&path, cx)?;
@@ -116,11 +116,11 @@ fn open_document(path: &str, cx: &mut App) -> Result<()> {
     }
     let workspace = Workspace::try_global(cx).context("no project is open")?;
     workspace.update(cx, |workspace, cx| workspace.open_asset_document(path.to_owned(), cx)).with_context(|| format!("{path} is not in the Content folder"))?;
-    // Il pannello crea l'editor al primo disegno: qui serve subito.
+    // The panel creates the editor on the first draw: here it is needed right away.
     material::ensure_open(path, cx).map_err(|error| anyhow::anyhow!(error))
 }
 
-/// Cambia la vista dell'anteprima con i parametri dati e la riporta.
+/// Changes the preview view with the given parameters and returns it.
 fn preview_view(preview: &mut Preview, params: &Value) -> Result<Value> {
     let number = |key: &str| params.get(key).and_then(Value::as_f64).map(|x| x as f32);
     if params.get("reset").and_then(Value::as_bool) == Some(true) {
@@ -277,7 +277,7 @@ fn run(method: &str, params: &Value, cx: &mut App) -> Result<Value> {
                 other => bail!("unknown kind '{other}': material, function or instance"),
             };
             let project = crate::project::ProjectState::global(cx);
-            // La cartella e (per un'istanza) il genitore sono quelli del Content Browser.
+            // The folder and (for an instance) the parent are those of the Content Browser.
             if let Some(folder) = params.get("folder").and_then(Value::as_str) {
                 let folder = folder.trim_matches('/').replace('\\', "/");
                 project.update(cx, |state, _| state.folder = folder);
@@ -376,7 +376,7 @@ fn run(method: &str, params: &Value, cx: &mut App) -> Result<Value> {
                         let value = value.clone().context("value required")?;
                         let default = nodes::find(&current.kind).and_then(|def| def.props.iter().find(|p| p.name == prop)).map(|p| p.default.clone());
                         let like = current.props.get(prop).cloned().or(default).with_context(|| format!("the node has no property '{prop}'"))?;
-                        // Il default di un parametro ha il tipo del parametro.
+                        // The default of a parameter has the type of the parameter.
                         let value = value_from_json(&value, Some(&like))?;
                         let value = like.pin_type().and_then(|ty| value.coerce(ty)).unwrap_or(value);
                         editor.doc.edit("Edit Property", |graph| graph.set_prop(node, prop, value));
@@ -506,7 +506,7 @@ fn run(method: &str, params: &Value, cx: &mut App) -> Result<Value> {
                 if let Some(name) = name {
                     let parameter = editor.inherited().parameters.iter().find(|p| p.name == name).cloned().with_context(|| format!("the parent has no parameter '{name}'"))?;
                     match value {
-                        // `null` (o nessun valore) toglie l'override.
+                        // `null` (or no value) removes the override.
                         None | Some(Value::Null) => editor.edit(|instance| {
                             instance.overrides.remove(&name);
                         }),

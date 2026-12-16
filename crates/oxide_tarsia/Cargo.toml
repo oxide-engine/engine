@@ -7,8 +7,8 @@ publish.workspace = true
 
 [features]
 default = []
-# Integrazione Bevy (TarsiaPlugin, TarsiaRegistry, sistemi dinamici, BRP).
-# Senza questa feature resta il nucleo puro usato da oxide_editor, oxide_cli e LSP.
+# Bevy integration (TarsiaPlugin, TarsiaRegistry, dynamic systems, BRP).
+# Without this feature the pure core remains, used by oxide_editor, oxide_cli and the LSP.
 bevy = ["dep:bevy", "dep:oxide_cvar"]
 
 [dependencies]

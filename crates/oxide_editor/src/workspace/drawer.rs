@@ -1,16 +1,16 @@
-//! L'Output Log come cassetto (drawer) che sale dal basso nella finestra
-//! principale, come il drawer della console di Unreal.
+//! The Output Log as a drawer that rises from the bottom of the main
+//! window, like the Unreal console drawer.
 //!
-//! - Il pulsante "Output Log" nella barra di stato lo apre e lo chiude; il
-//!   doppio click stacca l'Output Log in una finestra flottante.
-//! - L'altezza si cambia trascinando il bordo superiore e resta fra una
-//!   sessione e l'altra (preferenze). Esc o un click fuori lo chiudono.
-//! - Il pannello è uno solo: se l'Output Log è già nel layout, il pulsante lo
-//!   porta in primo piano lì invece di aprire il cassetto; "Dock in Layout"
-//!   lo rimette nel dock.
-//! - La finestra nativa del gioco non si può coprire: se il cassetto copre il
-//!   viewport, il gioco si restringe alla parte che resta scoperta (vedi
-//!   [`OutputDrawer::cover_top`] e il pannello Viewport).
+//! - The "Output Log" button in the status bar opens and closes it; a
+//!   double click detaches the Output Log into a floating window.
+//! - The height is changed by dragging the top edge and is kept between
+//!   sessions (preferences). Esc or a click outside closes it.
+//! - There is only one panel: if the Output Log is already in the layout, the button
+//!   brings it to the front there instead of opening the drawer; "Dock in Layout"
+//!   puts it back in the dock.
+//! - The native game window cannot be covered: if the drawer covers the
+//!   viewport, the game shrinks to the part that stays uncovered (see
+//!   [`OutputDrawer::cover_top`] and the Viewport panel).
 
 use super::Workspace;
 use crate::panels::PanelKind;
@@ -18,26 +18,26 @@ use crate::settings::{self, Settings};
 use gpui::{App, AppContext as _, Context, Entity, Global, Pixels, Window, px};
 use std::time::{Duration, Instant};
 
-/// Durata dell'animazione di apertura e chiusura.
+/// Duration of the open and close animation.
 pub const ANIMATION: Duration = Duration::from_millis(150);
 pub const MIN_HEIGHT: f32 = 120.;
 pub const MAX_FRACTION: f32 = 0.8;
 pub const DEFAULT_FRACTION: f32 = 0.33;
-/// Altezza della barra di stato, sopra cui il cassetto si appoggia.
+/// Height of the status bar, on which the drawer rests.
 pub const STATUS_BAR_HEIGHT: f32 = 26.;
-/// Altezza della testata della finestra principale, che resta sempre visibile.
+/// Height of the main window header, which is always visible.
 pub const HEADER_HEIGHT: f32 = 61.;
 
 pub struct OutputDrawer {
     open: bool,
-    /// Quando è cambiato `open`, per l'animazione.
+    /// When `open` changed, for the animation.
     changed_at: Option<Instant>,
-    /// Il bordo superiore è trascinato in questo momento.
+    /// The top edge is being dragged right now.
     pub resizing: bool,
-    /// Quando un click fuori l'ha chiuso: il click sul pulsante che arriva
-    /// subito dopo non deve riaprirlo.
+    /// When a click outside closed it: the click on the button that arrives
+    /// right after must not reopen it.
     closed_by_click_at: Option<Instant>,
-    /// Avvisi ed errori già visti (vedi `LogBuffer::problem_counts`).
+    /// Warnings and errors already seen (see `LogBuffer::problem_counts`).
     seen: (u64, u64),
 }
 
@@ -45,16 +45,16 @@ struct GlobalDrawer(Entity<OutputDrawer>);
 
 impl Global for GlobalDrawer {}
 
-/// L'altezza del cassetto per una finestra alta `window_height`: la frazione
-/// scelta, non meno di [`MIN_HEIGHT`], non più dell'80% della finestra e mai
-/// sopra la testata e la barra di stato.
+/// The height of the drawer for a window `window_height` tall: the chosen
+/// fraction, not less than [`MIN_HEIGHT`], not more than 80% of the window and never
+/// above the header and the status bar.
 pub fn clamp_height(fraction: f32, window_height: f32) -> f32 {
     let available = (window_height - HEADER_HEIGHT - STATUS_BAR_HEIGHT).max(0.);
     let max = (window_height * MAX_FRACTION).min(available);
     (fraction * window_height).max(MIN_HEIGHT).min(max).max(0.)
 }
 
-/// Uscita morbida: veloce all'inizio, lenta alla fine.
+/// Soft exit: fast at the start, slow at the end.
 fn ease_out(t: f32) -> f32 {
     1. - (1. - t.clamp(0., 1.)).powi(3)
 }
@@ -69,7 +69,7 @@ impl OutputDrawer {
             seen: (0, 0),
         });
         cx.set_global(GlobalDrawer(drawer.clone()));
-        // Esc chiude il cassetto, ovunque sia il focus nell'editor.
+        // Esc closes the drawer, wherever the focus is in the editor.
         cx.observe_keystrokes(move |event, _, cx| {
             if event.keystroke.key == "escape" && drawer.read(cx).open {
                 drawer.update(cx, |drawer, cx| drawer.set_open(false, cx));
@@ -86,7 +86,7 @@ impl OutputDrawer {
         self.open
     }
 
-    /// Quanto è aperto, da 0 a 1, contando l'animazione.
+    /// How open it is, from 0 to 1, counting the animation.
     pub fn progress(&self) -> f32 {
         let t = self
             .changed_at
@@ -100,7 +100,7 @@ impl OutputDrawer {
         self.changed_at.is_some_and(|at| at.elapsed() < ANIMATION)
     }
 
-    /// Da disegnare: aperto, o ancora in chiusura.
+    /// To draw: open, or still closing.
     pub fn is_visible(&self) -> bool {
         self.open || self.is_animating()
     }
@@ -114,9 +114,9 @@ impl OutputDrawer {
         self.resizing = false;
         cx.notify();
         cx.refresh_windows();
-        // A fine animazione serve un ridisegno completo: il dock tiene in
-        // cache le viste dei pannelli, e senza il viewport non ridirebbe al
-        // gioco la sua nuova dimensione.
+        // At the end of the animation a full redraw is needed: the dock caches
+        // the panel views, and without it the viewport would not tell the
+        // game its new size.
         cx.spawn(async move |_, cx| {
             cx.background_executor().timer(ANIMATION + Duration::from_millis(20)).await;
             cx.update(|cx| cx.refresh_windows());
@@ -124,7 +124,7 @@ impl OutputDrawer {
         .detach();
     }
 
-    /// Un click fuori dal cassetto lo chiude.
+    /// A click outside the drawer closes it.
     pub fn close_by_click(&mut self, cx: &mut Context<Self>) {
         if self.open && !self.resizing {
             self.closed_by_click_at = Some(Instant::now());
@@ -136,18 +136,18 @@ impl OutputDrawer {
         self.seen = counts;
     }
 
-    /// Avvisi ed errori arrivati da quando l'Output Log è stato guardato.
+    /// Warnings and errors that arrived since the Output Log was looked at.
     pub fn unseen(&self, counts: (u64, u64)) -> (u64, u64) {
         (counts.0.saturating_sub(self.seen.0), counts.1.saturating_sub(self.seen.1))
     }
 
-    /// Dove comincia il cassetto (coordinate della finestra, alla sua altezza
-    /// piena), se la finestra è la principale e il cassetto è visibile. Il viewport la usa per
-    /// restringere il gioco alla parte scoperta.
+    /// Where the drawer begins (window coordinates, at its full
+    /// height), if the window is the main one and the drawer is visible. The viewport uses it to
+    /// shrink the game to the uncovered part.
     pub fn cover_top(window: &Window, cx: &App) -> Option<Pixels> {
         let drawer = Self::global(cx);
-        // Anche durante la chiusura: il gioco torna intero solo quando il
-        // cassetto è sparito del tutto.
+        // Also while closing: the game returns whole only when the
+        // drawer has vanished completely.
         if !drawer.read(cx).is_visible() {
             return None;
         }
@@ -161,8 +161,8 @@ impl OutputDrawer {
         Some(px(window_height - STATUS_BAR_HEIGHT - height))
     }
 
-    /// Click sul pulsante "Output Log". Il primo click di un doppio click apre
-    /// (o chiude) il cassetto; il secondo lo annulla e stacca il pannello.
+    /// Click on the "Output Log" button. The first click of a double click opens
+    /// (or closes) the drawer; the second cancels it and detaches the panel.
     pub fn on_button_click(click_count: usize, cx: &mut App) {
         let drawer = Self::global(cx);
         let workspace = Workspace::global(cx);
@@ -174,7 +174,7 @@ impl OutputDrawer {
         Self::toggle(cx);
     }
 
-    /// Mostra l'Output Log, dov'è.
+    /// Shows the Output Log, wherever it is.
     pub fn reveal(cx: &mut App) {
         let workspace = Workspace::global(cx);
         if workspace.read(cx).locate(PanelKind::OutputLog, cx).is_some() {
@@ -184,7 +184,7 @@ impl OutputDrawer {
         }
     }
 
-    /// Apre o chiude il cassetto; se l'Output Log è nel layout lo mostra lì.
+    /// Opens or closes the drawer; if the Output Log is in the layout it shows it there.
     pub fn toggle(cx: &mut App) {
         let drawer = Self::global(cx);
         let workspace = Workspace::global(cx);
@@ -200,12 +200,12 @@ impl OutputDrawer {
         drawer.update(cx, |drawer, cx| drawer.set_open(open, cx));
     }
 
-    /// Nuova altezza, come frazione dell'altezza della finestra principale.
+    /// New height, as a fraction of the main window height.
     pub fn set_fraction(fraction: f32, cx: &mut App) {
         settings::update(cx, |settings| settings.output_drawer_height = fraction);
     }
 
-    /// "Dock in Layout": il pannello torna nel dock sotto il viewport.
+    /// "Dock in Layout": the panel returns to the dock below the viewport.
     pub fn dock_in_layout(cx: &mut App) {
         let drawer = Self::global(cx);
         drawer.update(cx, |drawer, cx| drawer.set_open(false, cx));
@@ -220,13 +220,13 @@ mod tests {
 
     #[test]
     fn height_respects_the_limits() {
-        // Un terzo di 900 px.
+        // A third of 900 px.
         assert_eq!(clamp_height(0.33, 900.), 297.);
-        // Mai meno di 120 px.
+        // Never less than 120 px.
         assert_eq!(clamp_height(0.05, 900.), MIN_HEIGHT);
-        // Mai più dell'80%.
+        // Never more than 80%.
         assert_eq!(clamp_height(0.95, 900.), 720.);
-        // In una finestra bassa vince lo spazio fra testata e barra di stato.
+        // In a short window the space between header and status bar wins.
         assert_eq!(clamp_height(0.8, 200.), 200. - HEADER_HEIGHT - STATUS_BAR_HEIGHT);
     }
 

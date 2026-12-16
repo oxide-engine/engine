@@ -1,35 +1,35 @@
-//! Miniature degli asset rese dal gioco, e il visualizzatore dei modelli.
+//! Asset thumbnails rendered by the game, and the model viewer.
 //!
-//! Le miniature di materiali, effetti e glTF le disegna il gioco in uno studio
-//! fuori dalla scena e le scrive come PNG nella cache del progetto: l'editor
-//! le chiede in coda ([`methods::RENDER`]) e le mostra appena il file c'è. Gli
-//! effetti hanno anche i fotogrammi di un'animazione breve, che il Content
-//! Browser fa girare quando ci si passa sopra col mouse.
+//! The thumbnails of materials, effects and glTFs are drawn by the game in a
+//! studio outside the scene and written as PNG in the project cache: the editor
+//! asks for them in a queue ([`methods::RENDER`]) and shows them as soon as the
+//! file is there. The effects also have the frames of a short animation, which
+//! the Content Browser plays when the mouse passes over them.
 //!
-//! Il visualizzatore dei modelli ([`methods::MODEL_PREVIEW`]) è lo studio di
-//! un glTF aperto in un documento: la camera gira intorno al modello e
-//! l'immagine arriva in memoria condivisa, come l'anteprima degli effetti.
+//! The model viewer ([`methods::MODEL_PREVIEW`]) is the studio of
+//! a glTF open in a document: the camera turns around the model and
+//! the image arrives in shared memory, like the effects preview.
 
 use serde::{Deserialize, Serialize};
 
 pub mod methods {
-    /// [`super::RenderParams`] → [`super::RenderReply`]. Si richiama finché
-    /// ci sono lavori in corso: ogni chiamata ripete quelli non ancora finiti
-    /// (il gioco ignora quelli che ha già), così un gioco riavviato riparte.
+    /// [`super::RenderParams`] → [`super::RenderReply`]. Called again as long
+    /// as there are jobs in progress: each call repeats the ones not yet finished
+    /// (the game ignores those it already has), so a restarted game starts again.
     pub const RENDER: &str = "oxide.thumbnail.render";
-    /// [`super::ModelPreviewParams`] → [`super::ModelPreviewReply`]. Va
-    /// richiamato a intervalli: senza richieste il gioco smonta lo studio.
+    /// [`super::ModelPreviewParams`] → [`super::ModelPreviewReply`]. Must be
+    /// called again at intervals: without requests the game tears down the studio.
     pub const MODEL_PREVIEW: &str = "oxide.model.preview";
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum ThumbnailKind {
-    /// Un materiale o un'istanza (`.oxmat`, `.oxmatinst`) su una sfera.
+    /// A material or an instance (`.oxmat`, `.oxmatinst`) on a sphere.
     Material,
-    /// Un effetto di particelle (`.oxfx`): un fotogramma più l'animazione.
+    /// A particle effect (`.oxfx`): one frame plus the animation.
     Effect,
-    /// La prima scena di un glTF, inquadrata per intero.
+    /// The first scene of a glTF, framed whole.
     Model,
     /// A Gaussian splat (`.ply`, `.spz`), framed whole.
     Splat,
@@ -37,31 +37,31 @@ pub enum ThumbnailKind {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ThumbnailJob {
-    /// Distingue i lavori: cambia quando cambiano l'asset o ciò che usa.
+    /// Tells jobs apart: changes when the asset or what it uses changes.
     pub key: String,
     pub kind: ThumbnailKind,
-    /// Percorso nel Content.
+    /// Path in the Content.
     pub path: String,
-    /// Il PNG da scrivere (percorso assoluto). I fotogrammi di un effetto
-    /// vanno in [`frames_dir`] e si scrivono prima: quando c'è questo file
-    /// c'è tutto.
+    /// The PNG to write (absolute path). The frames of an effect
+    /// go to [`frames_dir`] and are written first: when this file is there
+    /// everything is there.
     pub out: String,
-    /// Lato dell'immagine in pixel.
+    /// Side of the image in pixels.
     pub size: u32,
-    /// Fotogrammi dell'animazione (solo effetti; 0 = nessuna).
+    /// Frames of the animation (effects only; 0 = none).
     #[serde(default)]
     pub frames: u32,
 }
 
-/// La cartella dei fotogrammi dell'animazione di una miniatura (`<out>.frames`,
-/// file `00.png`, `01.png`...).
+/// The folder of the animation frames of a thumbnail (`<out>.frames`,
+/// files `00.png`, `01.png`...).
 pub fn frames_dir(out: &std::path::Path) -> std::path::PathBuf {
     let mut name = out.file_name().unwrap_or_default().to_os_string();
     name.push(".frames");
     out.with_file_name(name)
 }
 
-/// Il file del fotogramma `index` in [`frames_dir`].
+/// The file of frame `index` in [`frames_dir`].
 pub fn frame_file(dir: &std::path::Path, index: u32) -> std::path::PathBuf {
     dir.join(format!("{index:02}.png"))
 }
@@ -74,54 +74,54 @@ pub struct RenderParams {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ThumbnailDone {
     pub key: String,
-    /// `None` se il file è scritto.
+    /// `None` if the file is written.
     #[serde(default)]
     pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct RenderReply {
-    /// I lavori chiesti che sono finiti (anche in una chiamata precedente).
+    /// The requested jobs that are finished (also in a previous call).
     pub finished: Vec<ThumbnailDone>,
-    /// Quanti lavori il gioco ha ancora da fare.
+    /// How many jobs the game still has to do.
     pub working: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ModelPreviewParams {
-    /// Il documento che chiede: ognuno ha il suo studio.
+    /// The document that asks: each has its own studio.
     pub session: String,
-    /// Il glTF, percorso nel Content.
+    /// The glTF, path in the Content.
     pub path: String,
-    /// Pixel dell'immagine.
+    /// Pixels of the image.
     pub size: [u32; 2],
-    /// Orbita: gradi intorno all'asse verticale e sopra l'orizzonte.
+    /// Orbit: degrees around the vertical axis and above the horizon.
     pub yaw: f32,
     pub pitch: f32,
-    /// Distanza come multiplo di quella che inquadra tutto il modello.
+    /// Distance as a multiple of the one that frames the whole model.
     pub zoom: f32,
-    /// Spostamento del punto guardato dal centro del modello, in raggi.
+    /// Displacement of the looked-at point from the centre of the model, in radii.
     pub pan: [f32; 3],
     pub floor: bool,
-    /// Quando cambia, il modello si ricarica.
+    /// When it changes, the model reloads.
     #[serde(default)]
     pub reload: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct ModelPreviewReply {
-    /// Il blocco con l'ultima immagine (BGRA, vedi [`crate::shared_image`]);
-    /// vuoto finché non ce n'è una.
+    /// The block with the latest image (BGRA, see [`crate::shared_image`]);
+    /// empty until there is one.
     pub shared: String,
-    /// Cambia a ogni immagine nuova.
+    /// Changes with every new image.
     pub frame: u64,
-    /// Il modello si sta ancora caricando.
+    /// The model is still loading.
     pub loading: bool,
     #[serde(default)]
     pub error: Option<String>,
-    /// Dimensioni del modello in metri (larghezza, altezza, profondità).
+    /// Dimensions of the model in metres (width, height, depth).
     pub size: [f32; 3],
-    /// Raggio della sfera che lo contiene, in metri.
+    /// Radius of the sphere that contains it, in metres.
     pub radius: f32,
     pub meshes: u32,
     pub triangles: u64,

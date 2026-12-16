@@ -1,9 +1,9 @@
-//! Durante il Play: staccarsi dalla camera del gioco (F8, "Eject") e liberare
-//! il mouse (Shift+F1), come in Unreal.
+//! During Play: detaching from the game camera (F8, "Eject") and freeing
+//! the mouse (Shift+F1), as in Unreal.
 //!
-//! Il gioco e gli strumenti dell'editor leggono la stessa tastiera. Qui
-//! l'editor tiene uno stato dei tasti suo ([`EditorInput`]), e quando l'input
-//! non è per il gioco quello di Bevy si svuota prima che il gioco lo legga.
+//! The game and the editor tools read the same keyboard. Here
+//! the editor keeps a key state of its own ([`EditorInput`]), and when the input
+//! is not for the game Bevy's is emptied before the game reads it.
 
 use super::{EditorCamera, EditorOnly, EditorState};
 use bevy::input::ButtonState;
@@ -14,8 +14,8 @@ use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use oxide_protocol::editing::{PlayView, ViewHint};
 
-/// La tastiera e il mouse per gli strumenti dell'editor: ci sono anche quando
-/// il gioco non li riceve.
+/// The keyboard and mouse for the editor tools: they are there even when
+/// the game does not receive them.
 #[derive(Resource, Default)]
 pub struct EditorInput {
     pub keys: ButtonInput<KeyCode>,
@@ -24,7 +24,7 @@ pub struct EditorInput {
     pub scroll: Vec2,
 }
 
-/// Come era il cursore del gioco prima di liberarlo.
+/// How the game's cursor was before freeing it.
 #[derive(Resource, Default)]
 struct GameCursor(Option<(CursorGrabMode, bool)>);
 
@@ -46,21 +46,21 @@ pub(super) fn plugin(app: &mut App) {
         .add_systems(Last, free_cursor);
 }
 
-/// Un nodo di primo livello disegnato sopra il viewport dall'editor: sta sulla
-/// camera che si sta guardando, del gioco o dell'editor.
+/// A top-level node drawn over the viewport by the editor: it sits on the
+/// camera being looked through, the game's or the editor's.
 #[derive(Component)]
 pub struct ViewportOverlay;
 
-/// Una scritta breve nel viewport, che sparisce da sola.
+/// A short caption in the viewport, which disappears by itself.
 #[derive(Component)]
 pub(super) struct Hint(Timer);
 
 const HINT_SECONDS: f32 = 4.0;
 const HINT_FADE: f32 = 0.5;
-/// Lo stesso carattere dell'editor.
+/// The same font as the editor.
 const HINT_FONT: &[u8] = include_bytes!("../../../oxide_ui/builtin/ui/fonts/Roboto-Regular.ttf");
 
-/// Dice che cosa si controlla e come tornare; una sola per volta. Testo vuoto: via.
+/// Says what is being controlled and how to go back; only one at a time. Empty text: away.
 pub(super) fn show_hint(
     In(params): In<Option<serde_json::Value>>,
     old: Query<Entity, With<Hint>>,
@@ -74,7 +74,7 @@ pub(super) fn show_hint(
         commands.entity(entity).despawn();
     }
     if !request.text.is_empty() {
-        // L'interfaccia del gioco può essere scalata: la scritta no.
+        // The game's interface may be scaled: the caption is not.
         let px = |size: f32| size / scale.as_ref().map_or(1.0, |scale| scale.0.max(0.01));
         let font = font.get_or_insert_with(|| fonts.add(Font::from_bytes(HINT_FONT.to_vec()))).clone();
         commands.spawn((
@@ -173,8 +173,8 @@ fn read_input(
     input.scroll = scroll.delta;
 }
 
-/// A camera staccata o a mouse libero il gioco non vede né tasti né mouse. Un
-/// click nel viewport a mouse libero lo restituisce (e non arriva al gioco).
+/// With the camera detached or the mouse free the game sees neither keys nor mouse. A
+/// click in the viewport with the mouse free gives it back (and does not reach the game).
 fn mask_game_input(
     mut state: ResMut<EditorState>,
     input: Res<EditorInput>,
@@ -191,7 +191,7 @@ fn mask_game_input(
             keys.reset_all();
             buttons.reset_all();
         } else {
-            // Il gioco vede i rilasci dei tasti che teneva premuti.
+            // The game sees the releases of the keys it was holding pressed.
             keys.release_all();
             buttons.release_all();
         }
@@ -201,7 +201,7 @@ fn mask_game_input(
     if mask != *masked
         && let Some(mut pointer) = pointer
     {
-        // I pulsanti della UI di gioco non reagiscono al mouse dell'editor.
+        // The game UI buttons do not react to the editor's mouse.
         pointer.is_mouse_enabled = !mask;
     }
     *masked = mask;
@@ -210,7 +210,7 @@ fn mask_game_input(
     }
 }
 
-/// Stop: si torna all'editor normale, con la camera dov'era prima di staccarsi.
+/// Stop: back to the normal editor, with the camera where it was before detaching.
 fn leave_after_stop(mut state: ResMut<EditorState>, mut camera: Query<(&mut Transform, &mut EditorCamera)>) {
     if state.playing || !(state.ejected || state.mouse_released || state.camera_before_eject.is_some()) {
         return;
@@ -224,8 +224,8 @@ fn leave_after_stop(mut state: ResMut<EditorState>, mut camera: Query<(&mut Tran
     }
 }
 
-/// Un gioco che cattura il mouse lo riprende a ogni frame: lo si tiene libero
-/// e si ricorda com'era.
+/// A game that captures the mouse takes it back at every frame: it is kept free
+/// and how it was is remembered.
 fn free_cursor(state: Res<EditorState>, mut game: ResMut<GameCursor>, mut window: Query<&mut CursorOptions, With<PrimaryWindow>>) {
     let Ok(mut cursor) = window.single_mut() else { return };
     if state.input_is_for_editor() {
@@ -242,11 +242,11 @@ fn free_cursor(state: Res<EditorState>, mut game: ResMut<GameCursor>, mut window
     }
 }
 
-/// La camera del gioco che disegna sulla finestra, quella con l'ordine più alto.
+/// The game camera that draws on the window, the one with the highest order.
 type GameCameras<'w, 's> =
     Query<'w, 's, (&'static Camera, &'static bevy::camera::RenderTarget, &'static GlobalTransform), (Without<EditorCamera>, Without<EditorOnly>)>;
 
-/// Cambia chi guarda e chi riceve l'input durante il Play.
+/// Changes who looks and who receives input during Play.
 pub(super) fn set(
     In(params): In<Option<serde_json::Value>>,
     state: Option<ResMut<EditorState>>,
@@ -269,7 +269,7 @@ pub(super) fn set(
                 if state.camera_before_eject.is_none() {
                     state.camera_before_eject = Some(*transform);
                 }
-                // Senza camera di gioco si parte da dove era quella dell'editor.
+                // Without a game camera, it starts from where the editor's was.
                 if let Some(game) = game {
                     camera.look_from(&mut transform, game);
                 }
@@ -277,7 +277,7 @@ pub(super) fn set(
             state.ejected = true;
             state.mouse_released = false;
         }
-        // Senza una camera di gioco non c'è dove tornare: si resta staccati.
+        // Without a game camera there is nowhere to go back to: it stays detached.
         Some(false) if state.ejected => state.ejected = game.is_none(),
         _ => {}
     }

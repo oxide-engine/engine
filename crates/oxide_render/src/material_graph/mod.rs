@@ -1,11 +1,11 @@
-//! Materiali a grafo: un grafo di nodi (`.oxmat`) che diventa uno shader WESL
-//! agganciato alle passate di `StandardMaterial` (vedi `docs/material-graph.md`).
+//! Graph materials: a graph of nodes (`.oxmat`) that becomes a WESL shader
+//! hooked into the passes of `StandardMaterial` (see `docs/material-graph.md`).
 //!
-//! - [`core`]: modello, libreria di nodi, validazione e generazione del
-//!   codice. Niente Bevy.
-//! - `runtime` (feature `bevy`): gli asset, il componente [`GraphMaterial`] e
-//!   il materiale di Bevy che usa lo shader generato.
-//! - [`preview`] (feature `bevy`): l'anteprima per l'editor, renderizzata dal gioco.
+//! - [`core`]: model, node library, validation and code
+//!   generation. No Bevy.
+//! - `runtime` (feature `bevy`): the assets, the [`GraphMaterial`] component and
+//!   the Bevy material that uses the generated shader.
+//! - [`preview`] (feature `bevy`): the preview for the editor, rendered by the game.
 
 pub mod core;
 

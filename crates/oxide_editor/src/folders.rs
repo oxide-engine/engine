@@ -1,43 +1,43 @@
-//! Le cartelle dell'Outliner, come quelle di Unreal: solo ordine nell'editor.
-//! Un'entità radice ha la sua cartella nel componente `EditorFolder` del
-//! gioco (salvato con il livello); le cartelle sono i percorsi con `/` che
-//! ne vengono fuori, più quelle vuote create in questa sessione dell'editor.
-//! Le operazioni (spostare, rinominare, eliminare) sono in
-//! `session::folders`, con l'annulla.
+//! The Outliner folders, like Unreal's: only order in the editor.
+//! A root entity has its folder in the game's `EditorFolder` component
+//! (saved with the level); the folders are the paths with `/` that
+//! come out of them, plus the empty ones created in this editor session.
+//! The operations (move, rename, delete) are in
+//! `session::folders`, with undo.
 
 use std::collections::BTreeSet;
 
-/// Il nome proposto per una cartella nuova.
+/// The name proposed for a new folder.
 pub const NEW_FOLDER: &str = "New Folder";
 
-/// Un percorso pulito: niente spazi ai bordi dei pezzi, niente pezzi vuoti,
-/// `\` come `/`.
+/// A clean path: no spaces at the edges of the pieces, no empty pieces,
+/// `\` as `/`.
 pub fn normalize(path: &str) -> String {
     path.split(['/', '\\']).map(str::trim).filter(|part| !part.is_empty()).collect::<Vec<_>>().join("/")
 }
 
-/// La cartella che contiene `path` (`None` per quelle in cima).
+/// The folder that contains `path` (`None` for the top ones).
 pub fn parent(path: &str) -> Option<&str> {
     path.rsplit_once('/').map(|(parent, _)| parent)
 }
 
-/// L'ultimo pezzo del percorso: il nome mostrato.
+/// The last piece of the path: the name shown.
 pub fn leaf(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
-/// `path` e tutte le cartelle che lo contengono.
+/// `path` and all the folders that contain it.
 pub fn with_ancestors(path: &str) -> impl Iterator<Item = &str> {
     path.match_indices('/').map(|(at, _)| &path[..at]).chain(std::iter::once(path))
 }
 
-/// `path` è `folder` o sta dentro.
+/// `path` is `folder` or is inside it.
 pub fn is_inside(path: &str, folder: &str) -> bool {
     path == folder || path.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'))
 }
 
-/// Il percorso di `path` dopo che la cartella `from` diventa `to`
-/// (`None` = la radice); `None` se `path` non è dentro `from`.
+/// The path of `path` after the folder `from` becomes `to`
+/// (`None` = the root); `None` if `path` is not inside `from`.
 pub fn moved(path: &str, from: &str, to: Option<&str>) -> Option<Option<String>> {
     if !is_inside(path, from) {
         return None;
@@ -52,8 +52,8 @@ pub fn moved(path: &str, from: &str, to: Option<&str>) -> Option<Option<String>>
     })
 }
 
-/// Un nome libero per una cartella nuova dentro `parent`: "New Folder",
-/// poi "New Folder 2"…
+/// A free name for a new folder inside `parent`: "New Folder",
+/// then "New Folder 2"…
 pub fn unique_child(existing: &BTreeSet<String>, parent: Option<&str>, base: &str) -> String {
     let join = |name: &str| parent.map_or_else(|| name.to_owned(), |parent| format!("{parent}/{name}"));
     let mut candidate = join(base);
@@ -65,8 +65,8 @@ pub fn unique_child(existing: &BTreeSet<String>, parent: Option<&str>, base: &st
     candidate
 }
 
-/// L'id di riga di una cartella nell'Outliner: il bit alto acceso, che negli
-/// id delle entità di Bevy (indice e generazione) non c'è.
+/// The row id of a folder in the Outliner: the high bit on, which is not in
+/// the Bevy entity ids (index and generation).
 pub fn row_id(path: &str) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -132,7 +132,7 @@ mod tests {
     fn moving_and_renaming_folders() {
         assert_eq!(moved("A/B/C", "A/B", Some("X")), Some(Some("X/C".into())));
         assert_eq!(moved("A/B", "A/B", Some("X/Y")), Some(Some("X/Y".into())));
-        // Eliminare una cartella porta il contenuto un livello su.
+        // Deleting a folder brings the content up one level.
         assert_eq!(moved("A/B/C", "A/B", Some("A")), Some(Some("A/C".into())));
         assert_eq!(moved("A/C", "A", None), Some(Some("C".into())));
         assert_eq!(moved("A", "A", None), Some(None));

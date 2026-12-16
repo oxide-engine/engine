@@ -1,6 +1,6 @@
-//! I pannelli dell'editor. Ognuno esiste una volta sola: il dock lo sposta
-//! fra gruppi e finestre, chiuderlo lo toglie dal layout ma non lo distrugge,
-//! e il menu Finestra lo rimette dentro.
+//! The editor panels. Each exists only once: the dock moves it
+//! between groups and windows, closing it removes it from the layout but does not destroy it,
+//! and the Window menu puts it back.
 
 use gpui::{App, AppContext as _, Bounds, Entity, Global, IntoElement, Pixels, Styled as _, Window, WindowId, canvas};
 use gpui_component::dock::{BasePanelView, DockArea, PanelId, panel_handle, register_panel};
@@ -103,7 +103,7 @@ impl PanelKind {
         Self::LevelSettings,
     ];
 
-    /// Nome nel layout salvato. Una volta scelto non si cambia.
+    /// Name in the saved layout. Once chosen it never changes.
     pub fn name(self) -> &'static str {
         match self {
             Self::Viewport => "oxide.viewport",
@@ -154,7 +154,7 @@ impl PanelKind {
         }
     }
 
-    /// L'icona del pannello (schede, menu Window), da `icons.rs`.
+    /// The panel icon (tabs, Window menu), from `icons.rs`.
     pub fn icon(self) -> &'static str {
         match self {
             Self::Viewport => "viewport",
@@ -185,7 +185,7 @@ impl PanelKind {
     }
 }
 
-/// I pannelli, creati una volta all'avvio.
+/// The panels, created once at startup.
 pub struct Panels {
     pub viewport: Entity<ViewportPanel>,
     pub outliner: Entity<OutlinerPanel>,
@@ -237,8 +237,8 @@ impl Panels {
         };
         cx.set_global(panels);
         cx.set_global(PanelBounds::default());
-        // Il dock ricostruisce i pannelli di un layout salvato per nome: qui
-        // il "costruttore" restituisce sempre l'unica istanza.
+        // The dock rebuilds the panels of a saved layout by name: here
+        // the "constructor" always returns the one instance.
         asset_document::register(cx);
         ui_editor::register(cx);
         for kind in PanelKind::ALL {
@@ -303,7 +303,7 @@ impl Panels {
         PanelKind::ALL.into_iter().find(|kind| Self::id(*kind, cx) == id)
     }
 
-    /// Toglie il pannello da un'area (che gli notifica la rimozione).
+    /// Removes the panel from an area (which notifies it of the removal).
     pub fn remove_from(kind: PanelKind, area: &mut DockArea, window: &mut Window, cx: &mut gpui::Context<DockArea>) {
         let panels = cx.global::<Panels>();
         match kind {
@@ -391,9 +391,9 @@ impl Panels {
     }
 }
 
-/// Dove è stato disegnato per l'ultima volta il contenuto di ogni pannello.
-/// Serve a capire su quale pannello cade una scheda trascinata da un'altra
-/// finestra (GPUI non consegna il trascinamento alla finestra di arrivo).
+/// Where the content of each panel was last drawn.
+/// It is used to tell which panel a tab dragged from another
+/// window lands on (GPUI does not deliver the drag to the destination window).
 #[derive(Default)]
 pub struct PanelBounds {
     entries: HashMap<PanelKind, (WindowId, Bounds<Pixels>, Instant)>,
@@ -402,9 +402,9 @@ pub struct PanelBounds {
 impl Global for PanelBounds {}
 
 impl PanelBounds {
-    /// Il pannello disegnato più di recente sotto `point` nella finestra
-    /// `window`. Le schede non attive non vengono disegnate, quindi vince
-    /// quella visibile del gruppo.
+    /// The most recently drawn panel under `point` in the window
+    /// `window`. Inactive tabs are not drawn, so the visible
+    /// one of the group wins.
     pub fn panel_at(cx: &App, window: WindowId, point: gpui::Point<Pixels>) -> Option<(PanelKind, Bounds<Pixels>)> {
         cx.global::<PanelBounds>()
             .entries
@@ -419,8 +419,8 @@ impl PanelBounds {
     }
 }
 
-/// L'ultima lettura dal gioco non è arrivata (gioco lento o occupato): il
-/// pannello mostra ancora l'ultimo stato valido e riprova da solo.
+/// The last read from the game did not arrive (slow or busy game): the
+/// panel still shows the last valid state and retries by itself.
 pub fn stale_badge() -> impl IntoElement {
     use gpui::{ParentElement as _, StatefulInteractiveElement as _, InteractiveElement as _};
     gpui::div()
@@ -435,7 +435,7 @@ pub fn stale_badge() -> impl IntoElement {
         )))
 }
 
-/// Elemento invisibile che registra i bounds del pannello che lo contiene.
+/// Invisible element that records the bounds of the panel that contains it.
 pub fn bounds_tracker(kind: PanelKind) -> impl IntoElement {
     canvas(
         move |bounds, window, cx| {
@@ -452,7 +452,7 @@ pub fn bounds_tracker(kind: PanelKind) -> impl IntoElement {
     .size_full()
 }
 
-/// Implementa la parte di presentazione comune a tutti i pannelli.
+/// Implements the presentation part shared by all panels.
 macro_rules! panel_presentation {
     ($ty:ty, $kind:expr) => {
         impl gpui::EventEmitter<gpui_component::dock::PanelEvent> for $ty {}
@@ -478,8 +478,8 @@ macro_rules! panel_presentation {
                 _: &mut gpui::Window,
                 _: &mut gpui::Context<Self>,
             ) -> gpui_component::menu::PopupMenu {
-                // Come in Unreal: uno strumento può diventare un documento di
-                // primo livello, accanto alla scena.
+                // As in Unreal: a tool can become a top-level
+                // document, next to the scene.
                 let kind = $kind;
                 if kind == crate::panels::PanelKind::Viewport {
                     return menu;

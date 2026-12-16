@@ -1,29 +1,29 @@
-//! Generazione della navmesh dalla geometria dei collider.
+//! Navmesh generation from the colliders' geometry.
 //!
-//! È la prima metà di Recast, semplificata:
+//! It is the first half of Recast, simplified:
 //!
-//! 1. **Heightfield**: per ogni colonna della griglia (lato `cell_size`) si
-//!    calcolano gli intervalli verticali occupati dai collider (`spans`),
-//!    con la normale della faccia superiore. Le colonne sono indipendenti e
-//!    si calcolano in parallelo sul pool di calcolo.
-//! 2. **Superfici calpestabili**: la cima di uno span è calpestabile se la
-//!    pendenza è entro `max_slope_degrees` e sopra c'è spazio per l'agente
-//!    (`agent_height`). Una colonna può avere più superfici (ponti, piani).
-//! 3. **Collegamenti**: due superfici in colonne vicine sono collegate se il
-//!    dislivello non supera `step_height`.
-//! 4. **Erosione**: si tolgono le superfici più vicine di `agent_radius` a un
-//!    bordo (muro, burrone), così il centro dell'agente può stare ovunque
-//!    resti qualcosa.
-//! 5. **Regioni e poligoni**: componenti connesse (per rifiutare subito i
-//!    percorsi impossibili) e quadrilateri fusi per il debug draw.
+//! 1. **Heightfield**: for each column of the grid (side `cell_size`) the
+//!    vertical intervals occupied by colliders (`spans`) are computed,
+//!    with the normal of the top face. Columns are independent and
+//!    are computed in parallel on the compute pool.
+//! 2. **Walkable surfaces**: the top of a span is walkable if the
+//!    slope is within `max_slope_degrees` and above it there is room for the agent
+//!    (`agent_height`). A column can have several surfaces (bridges, floors).
+//! 3. **Links**: two surfaces in neighbouring columns are linked if the
+//!    height difference does not exceed `step_height`.
+//! 4. **Erosion**: surfaces closer than `agent_radius` to an
+//!    edge (wall, cliff) are removed, so the agent's centre can be anywhere
+//!    something is left.
+//! 5. **Regions and polygons**: connected components (to reject impossible
+//!    paths right away) and merged quadrilaterals for the debug draw.
 //!
-//! Le superfici delle colonne restano nella [`NavCache`]: quando cambia una
-//! forma (per esempio un chunk di terreno scolpito) si ricalcolano solo le
-//! colonne che tocca o toccava. Su livelli enormi la cella cresce quanto basta
-//! per restare sotto [`MAX_COLUMNS`].
+//! The surfaces of the columns stay in the [`NavCache`]: when a
+//! shape changes (for example a sculpted terrain chunk) only the
+//! columns it touches or used to touch are recomputed. On huge levels the cell grows just enough
+//! to stay under [`MAX_COLUMNS`].
 //!
-//! Tutto lavora su una copia della geometria ([`NavGeometry`]), quindi gira
-//! in un thread di lavoro senza toccare il mondo.
+//! Everything works on a copy of the geometry ([`NavGeometry`]), so it runs
+//! in a worker thread without touching the world.
 
 use std::collections::{BinaryHeap, HashSet};
 
@@ -36,27 +36,27 @@ use std::sync::Arc;
 
 use super::{NavMesh, NavMeshSettings, NavPolygon, NO_LINK};
 
-/// Una forma della geometria, già nello spazio del mondo.
+/// A shape of the geometry, already in world space.
 #[derive(Clone, Debug)]
 pub enum NavShape {
     Box { center: Vec3, rotation: Quat, half: Vec3 },
     Sphere { center: Vec3, radius: f32 },
-    /// Segmento `a`-`b` con raggio.
+    /// Segment `a`-`b` with radius.
     Capsule { a: Vec3, b: Vec3, radius: f32 },
     /// A cylinder along its local Z.
     Cylinder { center: Vec3, rotation: Quat, half_height: f32, radius: f32 },
-    /// Triangoli (mesh), nello spazio del mondo.
+    /// Triangles (mesh), in world space.
     Triangles(Vec<[Vec3; 3]>),
-    /// Un pezzo di terreno. Sotto è pieno: non ci si cammina dentro.
+    /// A piece of terrain. Below it is solid: you cannot walk into it.
     Heightfield { field: Arc<Heightfield>, world_from_local: Affine3A, local_from_world: Affine3A, aabb: (Vec3, Vec3) },
 }
 
-/// Colonne della navmesh, al massimo: 2048×2048 metri diventano celle da un metro.
+/// Columns of the navmesh, at most: 2048×2048 metres become one-metre cells.
 pub const MAX_COLUMNS: f32 = 4.2e6;
 
 impl NavShape {
-    /// Un campo di altezze nel mondo. `None` se è inclinato: la verticale non
-    /// lo incontrerebbe in un punto solo.
+    /// A height field in the world. `None` if it is tilted: the vertical would not
+    /// meet it at a single point.
     pub fn heightfield(field: Arc<Heightfield>, world_from_local: Affine3A) -> Option<Self> {
         let up = world_from_local.transform_vector3(Vec3::Z);
         if up.xy().length() > 1e-3 * up.length() || up.z <= 0.0 {
@@ -73,7 +73,7 @@ impl NavShape {
         Some(Self::Heightfield { field, world_from_local, local_from_world: world_from_local.inverse(), aabb })
     }
 
-    /// Cambia quando cambia la forma.
+    /// Changes when the shape changes.
     fn fingerprint(&self) -> u64 {
         let mut hasher = std::hash::DefaultHasher::new();
         let mut put = |values: &[f32]| values.iter().for_each(|v| v.to_bits().hash(&mut hasher));
@@ -111,11 +111,11 @@ impl NavShape {
         hasher.finish()
     }
 
-    /// Bounding box nel mondo.
+    /// Bounding box in the world.
     pub fn aabb(&self) -> (Vec3, Vec3) {
         match self {
             NavShape::Box { center, rotation, half } => {
-                // Proiezione degli assi ruotati: |R| * half.
+                // Projection of the rotated axes: |R| * half.
                 let m = Mat3::from_quat(*rotation);
                 let extent = m.x_axis.abs() * half.x + m.y_axis.abs() * half.y + m.z_axis.abs() * half.z;
                 (*center - extent, *center + extent)
@@ -135,8 +135,8 @@ impl NavShape {
         }
     }
 
-    /// Distanza con segno dalla superficie (negativa dentro), per le forme
-    /// convesse senza formula diretta.
+    /// Signed distance from the surface (negative inside), for convex
+    /// shapes without a direct formula.
     fn sdf(&self, p: Vec3) -> f32 {
         match self {
             NavShape::Capsule { a, b, radius } => {
@@ -154,7 +154,7 @@ impl NavShape {
     }
 }
 
-/// Uno span: intervallo verticale occupato, con la normale della cima.
+/// A span: vertical interval occupied, with the normal of the top.
 #[derive(Clone, Copy, Debug)]
 struct Span {
     bottom: f32,
@@ -162,7 +162,7 @@ struct Span {
     normal: Vec3,
 }
 
-/// La geometria da cui si genera la navmesh (una copia, senza ECS).
+/// The geometry the navmesh is generated from (a copy, without ECS).
 #[derive(Clone, Debug, Default)]
 pub struct NavGeometry {
     pub shapes: Vec<NavShape>,
@@ -174,7 +174,7 @@ impl NavGeometry {
     }
 }
 
-/// Quali forme e triangoli toccano ogni riquadro di una griglia grossolana.
+/// Which shapes and triangles touch each cell of a coarse grid.
 struct Buckets {
     origin: Vec2,
     size: f32,
@@ -227,7 +227,7 @@ impl Buckets {
 fn shape_spans(shape: &NavShape, x: f32, y: f32, z_range: (f32, f32), out: &mut Vec<Span>) {
     match shape {
         NavShape::Box { center, rotation, half } => {
-            // Retta verticale nello spazio locale della scatola: metodo delle lastre.
+            // Vertical line in the box's local space: slab method.
             let inv = rotation.inverse();
             let origin = inv * (Vec3::new(x, y, 0.0) - *center);
             let dir = inv * Vec3::Z;
@@ -248,7 +248,7 @@ fn shape_spans(shape: &NavShape, x: f32, y: f32, z_range: (f32, f32), out: &mut 
                 if far < t1 {
                     t1 = far;
                     exit_axis = axis;
-                    // La faccia da cui si esce salendo.
+                    // The face it exits from going up.
                     exit_sign = if b > a { 1.0 } else { -1.0 };
                 }
             }
@@ -267,9 +267,9 @@ fn shape_spans(shape: &NavShape, x: f32, y: f32, z_range: (f32, f32), out: &mut 
             }
         }
         NavShape::Capsule { .. } | NavShape::Cylinder { .. } => {
-            // Forme convesse: la distanza con segno lungo la verticale è
-            // convessa, quindi ha un solo minimo. Si cerca il minimo (ternaria)
-            // e poi i due zeri (bisezione).
+            // Convex shapes: the signed distance along the vertical is
+            // convex, so it has a single minimum. The minimum is searched (ternary)
+            // and then the two zeros (bisection).
             let (lo, hi) = shape.aabb();
             if x < lo.x || x > hi.x || y < lo.y || y > hi.y {
                 return;
@@ -310,7 +310,7 @@ fn shape_spans(shape: &NavShape, x: f32, y: f32, z_range: (f32, f32), out: &mut 
             let local = local_from_world.transform_point3(Vec3::new(x, y, 0.0));
             if let Some((height, normal)) = field.sample(local.xy()) {
                 let top = world_from_local.transform_point3(Vec3::new(local.x, local.y, height)).z;
-                // La normale si trasforma con l'inversa trasposta.
+                // The normal is transformed with the inverse transpose.
                 let normal = local_from_world.matrix3.transpose() * Vec3A::from(normal);
                 out.push(Span { bottom: aabb.0.z - 1.0, top, normal: Vec3::from(normal).normalize_or(Vec3::Z) });
             }
@@ -319,13 +319,13 @@ fn shape_spans(shape: &NavShape, x: f32, y: f32, z_range: (f32, f32), out: &mut 
     }
 }
 
-/// Intersezione della verticale per `p` con un triangolo: (altezza, normale).
+/// Intersection of the vertical through `p` with a triangle: (height, normal).
 fn triangle_hit(tri: &[Vec3; 3], p: Vec2) -> Option<(f32, Vec3)> {
     let [a, b, c] = *tri;
     let (a2, b2, c2) = (a.xy(), b.xy(), c.xy());
     let denom = (b2 - a2).perp_dot(c2 - a2);
     if denom.abs() < 1e-9 {
-        return None; // triangolo verticale
+        return None; // vertical triangle
     }
     let u = (p - a2).perp_dot(c2 - a2) / denom;
     let v = (b2 - a2).perp_dot(p - a2) / denom;
@@ -337,7 +337,7 @@ fn triangle_hit(tri: &[Vec3; 3], p: Vec2) -> Option<(f32, Vec3)> {
     Some((z, normal))
 }
 
-/// La griglia della navmesh: origine e dimensioni in celle.
+/// The navmesh grid: origin and size in cells.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Grid {
     pub origin: Vec2,
@@ -346,32 +346,32 @@ pub(crate) struct Grid {
     pub cell: f32,
 }
 
-/// Le superfici di una riga di colonne.
+/// The surfaces of a row of columns.
 #[derive(Clone, Default)]
 struct Row {
     counts: Vec<u8>,
     heights: Vec<f32>,
 }
 
-/// Ciò che una generazione lascia alla successiva.
+/// What one generation leaves to the next.
 #[derive(Default)]
 pub struct NavCache {
     key: Option<(Grid, NavMeshSettings)>,
-    /// Impronta e ingombro delle forme.
+    /// Footprint and bounds of the shapes.
     shapes: Vec<(u64, (Vec3, Vec3))>,
     rows: Vec<Row>,
-    /// Colonne ricalcolate nell'ultima generazione.
+    /// Columns recomputed in the last generation.
     pub recomputed: usize,
 }
 
-/// Genera la navmesh da zero. Può girare in qualunque thread; usa il pool di
-/// calcolo di Bevy per le colonne.
+/// Generates the navmesh from scratch. It can run on any thread; it uses Bevy's
+/// compute pool for the columns.
 pub fn build(geometry: &NavGeometry, settings: &NavMeshSettings) -> NavMesh {
     build_cached(geometry, settings, &mut NavCache::default())
 }
 
-/// Genera la navmesh ricalcolando solo le colonne toccate da ciò che è
-/// cambiato dalla generazione che ha riempito `cache`.
+/// Generates the navmesh recomputing only the columns touched by what has
+/// changed since the generation that filled `cache`.
 pub fn build_cached(geometry: &NavGeometry, settings: &NavMeshSettings, cache: &mut NavCache) -> NavMesh {
     let started = std::time::Instant::now();
     let (lo, hi) = if settings.auto_bounds {
@@ -396,7 +396,7 @@ pub fn build_cached(geometry: &NavGeometry, settings: &NavMeshSettings, cache: &
     let buckets = Buckets::new(geometry, origin, extent, cell * 8.0);
     let max_slope_cos = settings.max_slope_degrees.to_radians().cos();
 
-    // Cosa è cambiato: le forme nuove o sparite, con il loro ingombro.
+    // What changed: the new or vanished shapes, with their footprint.
     let shapes: Vec<_> = geometry.shapes.iter().map(|shape| (shape.fingerprint(), shape.aabb())).collect();
     let reuse = cache.key.as_ref().is_some_and(|(g, s)| *g == grid && *s == *settings);
     let dirty: Vec<(Vec3, Vec3)> = if reuse {
@@ -408,7 +408,7 @@ pub fn build_cached(geometry: &NavGeometry, settings: &NavMeshSettings, cache: &
         Vec::new()
     };
 
-    // 1-2. Superfici calpestabili per colonna, una riga di colonne per volta.
+    // 1-2. Walkable surfaces per column, one row of columns at a time.
     let rows: Vec<usize> = (0..grid.depth).collect();
     let pool = ComputeTaskPool::get();
     let chunk = (grid.depth / (pool.thread_num().max(1) * 4)).max(1);
@@ -418,7 +418,7 @@ pub fn build_cached(geometry: &NavGeometry, settings: &NavMeshSettings, cache: &
         rows.iter()
             .map(|&y| {
                 let center = |x: usize| grid.origin + (Vec2::new(x as f32, y as f32) + 0.5) * cell;
-                // Le colonne da rifare in questa riga.
+                // The columns to redo in this row.
                 let mut again = vec![!reuse; grid.width];
                 let py = center(0).y;
                 for (lo, hi) in &dirty {
@@ -481,11 +481,11 @@ pub fn build_cached(geometry: &NavGeometry, settings: &NavMeshSettings, cache: &
         build_ms: 0.0,
         generation: 0,
     };
-    // 3. Collegamenti.
+    // 3. Links.
     mesh.links = compute_links(&mesh, pool);
-    // 4. Erosione.
+    // 4. Erosion.
     erode(&mut mesh, settings.agent_radius);
-    // 5. Regioni e poligoni.
+    // 5. Regions and polygons.
     mesh.regions = regions(&mesh);
     mesh.polygons = polygons(&mesh);
     mesh.build_ms = started.elapsed().as_secs_f32() * 1000.0;
@@ -511,7 +511,7 @@ fn column_surfaces(
     for &(s, t) in &buckets.triangles[bucket] {
         let NavShape::Triangles(triangles) = &geometry.shapes[s as usize] else { continue };
         if let Some((z, normal)) = triangle_hit(&triangles[t as usize], p) {
-            // Un triangolo è una superficie sottile: lo span ha lo spessore di una cella.
+            // A triangle is a thin surface: the span has the thickness of one cell.
             spans.push(Span { bottom: z - settings.cell_size, top: z, normal });
         }
     }
@@ -520,7 +520,7 @@ fn column_surfaces(
     }
     let start = surfaces.len();
     spans.sort_by(|a, b| a.bottom.total_cmp(&b.bottom));
-    // Fonde gli span che si toccano; la normale è quella della cima più alta.
+    // Merges the spans that touch; the normal is that of the highest top.
     let mut merged: Vec<Span> = Vec::with_capacity(spans.len());
     for span in spans.iter() {
         match merged.last_mut() {
@@ -565,7 +565,7 @@ fn compute_links(mesh: &NavMesh, pool: &ComputeTaskPool) -> Vec<[u32; 4]> {
                         if nx < 0 || ny < 0 || nx as usize >= grid.width || ny as usize >= grid.depth {
                             continue;
                         }
-                        // La superficie vicina con il dislivello minore, se entro il gradino.
+                        // The neighbouring surface with the smallest height difference, if within the step.
                         links[d] = mesh
                             .column_nodes(nx as usize, ny as usize)
                             .filter(|&n| (mesh.heights[n as usize] - h).abs() <= step)
@@ -581,8 +581,8 @@ fn compute_links(mesh: &NavMesh, pool: &ComputeTaskPool) -> Vec<[u32; 4]> {
         .collect()
 }
 
-/// Toglie i nodi entro `radius` da un bordo, con una distanza a chamfer
-/// (1 e √2 celle) calcolata da tutti i nodi di bordo insieme.
+/// Removes the nodes within `radius` of an edge, with a chamfer distance
+/// (1 and √2 cells) computed from all the edge nodes together.
 fn erode(mesh: &mut NavMesh, radius: f32) {
     let count = mesh.heights.len();
     if radius <= 0.0 || count == 0 {
@@ -594,20 +594,20 @@ fn erode(mesh: &mut NavMesh, radius: f32) {
     impl Eq for Item {}
     impl Ord for Item {
         fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-            // Heap minimo sulla distanza.
+            // Min heap on the distance.
             other.0.total_cmp(&self.0).then(other.1.cmp(&self.1))
         }
     }
     let mut dist = vec![f32::MAX; count];
     let mut heap = BinaryHeap::new();
     for node in 0..count {
-        // Bordo: manca un collegamento (muro, burrone o fine della griglia).
+        // Edge: a link is missing (wall, cliff or end of the grid).
         if mesh.links[node].contains(&NO_LINK) {
             dist[node] = 0.0;
             heap.push(Item(0.0, node as u32));
         }
     }
-    // Distanza oltre cui non serve propagare.
+    // Distance beyond which there is no need to propagate.
     let limit = radius / cell + 1.0;
     while let Some(Item(d, node)) = heap.pop() {
         if d > dist[node as usize] || d > limit {
@@ -619,7 +619,7 @@ fn erode(mesh: &mut NavMesh, radius: f32) {
                 continue;
             }
             relax(&mut dist, &mut heap, next, d + 1.0, &Item);
-            // Diagonale: passando per due lati consecutivi.
+            // Diagonal: going through two consecutive sides.
             let side = mesh.links[next as usize][(dir + 1) % 4];
             if side != NO_LINK {
                 relax(&mut dist, &mut heap, side, d + std::f32::consts::SQRT_2, &Item);
@@ -632,7 +632,7 @@ fn erode(mesh: &mut NavMesh, radius: f32) {
             heap.push(item(d, node));
         }
     }
-    // Il bordo vero sta mezza cella oltre il centro del nodo di bordo.
+    // The real edge is half a cell past the edge node's centre.
     let removed: Vec<bool> = dist.iter().map(|&d| (d + 0.5) * cell < radius).collect();
     for node in 0..count {
         if removed[node] {
@@ -648,7 +648,7 @@ fn erode(mesh: &mut NavMesh, radius: f32) {
     mesh.removed = removed;
 }
 
-/// Componente connessa di ogni nodo (`NO_LINK` per i nodi tolti).
+/// Connected component of each node (`NO_LINK` for removed nodes).
 fn regions(mesh: &NavMesh) -> Vec<u32> {
     let mut region = vec![NO_LINK; mesh.heights.len()];
     let mut next = 0;
@@ -680,7 +680,7 @@ const POLYGON_TOLERANCE: f32 = 0.15;
 /// merged along y when they cover the same columns at the same height.
 fn polygons(mesh: &NavMesh) -> Vec<NavPolygon> {
     let Some(grid) = mesh.grid else { return Vec::new() };
-    // (x0, x1, h0, h1) per riga.
+    // (x0, x1, h0, h1) per row.
     let mut strips: Vec<Vec<(usize, usize, u32, u32)>> = vec![Vec::new(); grid.depth];
     for y in 0..grid.depth {
         for x in 0..grid.width {
@@ -688,13 +688,13 @@ fn polygons(mesh: &NavMesh) -> Vec<NavPolygon> {
                 if mesh.is_removed(node) {
                     continue;
                 }
-                // Inizio di una fila: nessun vicino a -x collegato.
+                // Start of a run: no neighbour at -x linked.
                 if mesh.links[node as usize][2] != NO_LINK {
                     continue;
                 }
-                // La fila si spezza in strisce quasi diritte: una sola striscia
-                // fra i due capi taglierebbe colline e valli (e il disegno
-                // mostrerebbe bordi dritti che la navmesh non ha).
+                // The run breaks into nearly straight strips: a single strip
+                // between the two ends would cut hills and valleys (and the drawing
+                // would show straight edges that the navmesh does not have).
                 let (mut start, mut x0) = (node, x);
                 let (mut end, mut x1) = (node, x);
                 let (mut low, mut high) = (f32::MIN, f32::MAX);
@@ -727,8 +727,8 @@ fn polygons(mesh: &NavMesh) -> Vec<NavPolygon> {
         let mut still_open = Vec::new();
         let mut used = vec![false; row.len()];
         for mut item in open.drain(..) {
-            // La striscia sotto continua il quadrilatero se ha gli stessi capi
-            // e le loro quote restano vicine alla retta che parte dalla prima.
+            // The strip below continues the quadrilateral if it has the same ends
+            // and their heights stay close to the line starting from the first.
             let run = (y - item.y0) as f32;
             let corridor = |side: &[f32; 2], from: u32, to: u32| {
                 let rise = height(to) - height(from);
@@ -766,7 +766,7 @@ struct Open {
     x0: usize,
     x1: usize,
     y0: usize,
-    /// Nodi ai capi della prima striscia e dell'ultima.
+    /// Nodes at the ends of the first strip and the last one.
     a: u32,
     b: u32,
     last_a: u32,

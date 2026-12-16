@@ -1,39 +1,39 @@
-//! Radici UI: un documento `.oxui` messo in scena.
+//! UI roots: a `.oxui` document staged.
 //!
-//! [`UiRoot`] è un componente di dati (si salva nelle scene, l'editor lo mette
-//! con Add > UI Root). L'albero dei nodi di `bevy_ui` è un'entità a parte
-//! ([`UiTree`]) che si rifà quando il documento o il tema cambiano (hot
-//! reload) e sparisce con la radice. Le radici con [`UiScreen`] sono
-//! schermate: si aprono una sopra l'altra (azione `Open`), quella sotto si
-//! nasconde, `Close` torna indietro.
+//! [`UiRoot`] is a data component (it is saved in scenes, the editor adds it
+//! with Add > UI Root). The `bevy_ui` node tree is a separate entity
+//! ([`UiTree`]) that is rebuilt when the document or the theme change (hot
+//! reload) and disappears with the root. Roots with [`UiScreen`] are
+//! screens: they open one on top of another (`Open` action), the one below
+//! hides, `Close` goes back.
 
 use bevy::prelude::*;
 use oxide_protocol::ui::{UiDocument, WidgetKind};
 
 use crate::assets::{UiContent, UiDocumentAsset, UiThemeAsset};
 
-/// Strati predefiniti (`GlobalZIndex`) delle radici.
+/// Default layers (`GlobalZIndex`) of the roots.
 pub mod layers {
-    /// UI nel mondo (barre della vita).
+    /// UI in the world (health bars).
     pub const WORLD: i32 = -100;
     /// HUD.
     pub const HUD: i32 = 0;
-    /// Menu e schermate.
+    /// Menus and screens.
     pub const SCREEN: i32 = 100;
-    /// Anteprima dell'editor: sopra tutto.
+    /// Editor preview: above everything.
     pub const PREVIEW: i32 = 10_000;
-    /// Tendine dei dropdown: sopra la loro radice.
+    /// Dropdown lists: above their root.
     pub const POPUP: i32 = 1_000_000;
 }
 
-/// Un documento della UI in scena.
+/// A UI document on stage.
 #[derive(Component, Reflect, Clone, Debug, PartialEq)]
 #[reflect(Component, Default, Clone)]
 #[require(UiRootState)]
 pub struct UiRoot {
-    /// Percorso del `.oxui` nel Content.
+    /// Path of the `.oxui` in the Content.
     pub document: String,
-    /// Ordine di disegno fra le radici (più alto sopra). Vedi [`layers`].
+    /// Draw order among roots (higher is on top). See [`layers`].
     pub layer: i32,
     pub visible: bool,
 }
@@ -55,81 +55,81 @@ impl UiRoot {
     }
 }
 
-/// Una schermata (menu): riceve il focus, risponde al tasto indietro, si
-/// chiude con `Close`. `opened_by` è la schermata che l'ha aperta: si
-/// nasconde finché questa resta aperta e la riprende quando si chiude.
+/// A screen (menu): it receives focus, answers the back key, and
+/// closes with `Close`. `opened_by` is the screen that opened it: it
+/// hides while that one stays open and resumes when it closes.
 #[derive(Component, Clone, Debug, Default)]
 pub struct UiScreen {
     pub opened_by: Option<Entity>,
 }
 
-/// Una schermata coperta da un'altra aperta sopra.
+/// A screen covered by another opened on top.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct UiCovered;
 
-/// Stato di lavoro di una radice (non si salva).
+/// Working state of a root (not saved).
 #[derive(Component, Default)]
 pub struct UiRootState {
     pub handle: Handle<UiDocumentAsset>,
     pub loaded_path: String,
     pub theme: Option<(String, Handle<UiThemeAsset>)>,
-    /// L'albero dei nodi attuale.
+    /// The current node tree.
     pub tree: Option<Entity>,
-    /// Da ricostruire.
+    /// To rebuild.
     pub dirty: bool,
-    /// Ultimo errore (sintassi, stili): l'albero resta quello di prima.
+    /// Last error (syntax, styles): the tree stays the previous one.
     pub error: Option<String>,
-    /// Il documento costruito.
+    /// The built document.
     pub document: Option<UiDocument>,
-    /// Documento da mostrare al posto del file (anteprima dell'editor).
+    /// Document to show in place of the file (editor preview).
     pub override_document: Option<UiDocument>,
-    /// Lingua dei testi di questa radice (anteprima); `None`: quella del gioco.
+    /// Language of this root's texts (preview); `None`: the game's.
     pub language: Option<String>,
-    /// Widget che possono avere il focus.
+    /// Widgets that can have focus.
     pub focusable: usize,
-    /// Ordine di creazione: a parità di strato vince l'ultima schermata.
+    /// Creation order: at equal layer the last screen wins.
     pub order: u64,
-    /// Nascosta dall'anteprima dell'editor.
+    /// Hidden by the editor preview.
     pub hidden_by_preview: bool,
-    /// Nascosta perché si sta modificando il livello nell'editor (fuori dal
-    /// Play contano solo le radici messe nella scena).
+    /// Hidden because the level is being edited in the editor (outside
+    /// Play only the roots placed in the scene count).
     pub hidden_by_editor: bool,
 }
 
 impl UiRootState {
-    /// Nascosta per l'anteprima o per l'editor.
+    /// Hidden for the preview or for the editor.
     pub fn suppressed(&self) -> bool {
         self.hidden_by_preview || self.hidden_by_editor
     }
 }
 
-/// L'entità con i nodi di una radice.
+/// The entity with a root's nodes.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct UiTree {
     pub root: Entity,
 }
 
-/// Un widget del documento, sull'entità del suo nodo.
+/// A widget of the document, on its node's entity.
 #[derive(Component, Clone, Debug)]
 pub struct UiWidget {
     pub root: Entity,
     pub tree: Entity,
-    /// Indirizzo nel documento (indici dei figli).
+    /// Address in the document (indices of the children).
     pub path: Vec<usize>,
     pub id: String,
     pub kind: WidgetKind,
-    /// Nelle liste generate dai dati: il percorso dell'elemento (`SaveStatus.slots[2]`).
+    /// In lists generated from data: the path of the element (`SaveStatus.slots[2]`).
     pub item: Option<String>,
 }
 
-/// Contatore per [`UiRootState::order`].
+/// Counter for [`UiRootState::order`].
 #[derive(Resource, Default)]
 pub(crate) struct RootOrder(pub u64);
 
 pub trait UiCommandsExt {
-    /// Apre una schermata (menu) sopra le altre.
+    /// Opens a screen (menu) above the others.
     fn open_screen(&mut self, document: impl Into<String>) -> EntityCommands<'_>;
-    /// Mette un documento come HUD (senza focus, sotto le schermate).
+    /// Sets a document as the HUD (without focus, below the screens).
     fn spawn_hud(&mut self, document: impl Into<String>) -> EntityCommands<'_>;
 }
 
@@ -156,7 +156,7 @@ pub(crate) fn plugin(app: &mut App) {
         );
 }
 
-/// Documenti da caricare (radici nuove o col percorso cambiato).
+/// Documents to load (new roots or with a changed path).
 fn load_documents(
     mut roots: Query<(&UiRoot, &mut UiRootState), Changed<UiRoot>>,
     content: Res<UiContent>,
@@ -176,7 +176,7 @@ fn load_documents(
     }
 }
 
-/// Documenti e temi ricaricati: le radici che li usano si rifanno.
+/// Documents and themes reloaded: the roots that use them are rebuilt.
 fn watch_assets(
     mut documents: MessageReader<AssetEvent<UiDocumentAsset>>,
     mut themes: MessageReader<AssetEvent<UiThemeAsset>>,
@@ -202,8 +202,8 @@ fn watch_assets(
     }
 }
 
-/// Alberi senza radice, schermate senza chi le ha aperte, schermate coperte
-/// da nessuno.
+/// Trees without a root, screens without whoever opened them, screens covered
+/// by none.
 fn cleanup(
     mut commands: Commands,
     trees: Query<(Entity, &UiTree)>,
@@ -228,9 +228,9 @@ fn cleanup(
     }
 }
 
-/// Nell'editor, fuori dal Play, si vedono solo le radici della scena (con
-/// `Transform`, messe con Add > UI Root) e l'anteprima del UI Editor: menu e
-/// HUD aperti dal codice del gioco coprirebbero il livello.
+/// In the editor, outside Play, only the scene's roots are seen (with
+/// `Transform`, added with Add > UI Root) and the UI Editor preview: menus and
+/// HUDs opened by the game's code would cover the level.
 fn editor_visibility(
     editor: Option<Res<oxide_remote::editor::EditorState>>,
     mut roots: Query<(&mut UiRootState, Has<Transform>, Has<crate::preview::UiPreviewRoot>)>,
@@ -262,14 +262,14 @@ fn update_tree_visibility(
     }
 }
 
-/// Un nodo di primo livello della UI che non è un albero (riquadri
-/// dell'anteprima): segue la stessa camera.
+/// A top-level UI node that is not a tree (frames
+/// of the preview): it follows the same camera.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct UiOverlay;
 
-/// La UI va sulla camera attiva con l'ordine più alto che disegna nella
-/// finestra principale. Senza, `bevy_ui` sceglie la camera con l'ordine più
-/// alto anche se spenta: nell'editor, in Play, quella dell'editor.
+/// The UI goes on the active camera with the highest order that draws into the
+/// main window. Without this, `bevy_ui` picks the camera with the highest order
+/// even if it is off: in the editor, in Play, the editor's.
 fn target_camera(
     cameras: Query<(Entity, &Camera, &bevy::camera::RenderTarget)>,
     primary: Query<(), With<bevy::window::PrimaryWindow>>,
@@ -277,7 +277,7 @@ fn target_camera(
     editor: Option<Res<oxide_remote::editor::EditorState>>,
     mut commands: Commands,
 ) {
-    // Staccati dalla camera del gioco (F8) la UI resta sulla sua.
+    // Detached from the game camera (F8) the UI stays on its own.
     if editor.is_some_and(|editor| editor.playing && editor.ejected) {
         return;
     }
@@ -307,8 +307,8 @@ fn target_camera(
     }
 }
 
-/// La schermata che riceve l'input di navigazione: visibile, non coperta, con
-/// widget attivabili, strato più alto (poi la più recente).
+/// The screen that receives navigation input: visible, not covered, with
+/// activatable widgets, topmost layer (then the most recent).
 pub fn active_screen(world: &mut World) -> Option<Entity> {
     let mut query = world.query::<(Entity, &UiRoot, &UiRootState, Has<UiCovered>)>();
     query
@@ -322,13 +322,13 @@ pub fn active_screen(world: &mut World) -> Option<Entity> {
         .map(|(entity, ..)| entity)
 }
 
-/// Il widget con questo indirizzo in una radice.
+/// The widget with this address in a root.
 pub fn widget_at(world: &mut World, root: Entity, path: &[usize]) -> Option<Entity> {
     let mut query = world.query::<(Entity, &UiWidget)>();
     query.iter(world).find(|(_, w)| w.root == root && w.path == path && w.item.is_none()).map(|(e, _)| e)
 }
 
-/// I widget con questo `id` (prima quelli della radice data).
+/// The widgets with this `id` (first those of the given root).
 pub fn widgets_with_id(world: &mut World, id: &str, root: Option<Entity>) -> Vec<Entity> {
     let mut query = world.query::<(Entity, &UiWidget)>();
     let mut found: Vec<(bool, Entity)> =

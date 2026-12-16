@@ -43,7 +43,7 @@ component Ticker {
         })
         .id();
 
-    // Avanza il tempo fisso di 3 tick (0.25s ciascuno)
+    // Advances fixed time by 3 ticks (0.25s each)
     for _ in 0..3 {
         app.world_mut().run_schedule(FixedUpdate);
     }
@@ -54,14 +54,14 @@ component Ticker {
         assert_eq!(rt.history.len(), 3);
     }
 
-    // Time-travel indietro di 2 tick -> ticks deve tornare a 1!
+    // Time-travel back by 2 ticks -> ticks must go back to 1!
     {
         let mut rt = app.world_mut().resource_mut::<TarsiaRuntime>();
         assert!(rt.rewind(2));
         assert_eq!(rt.instances[&entity].fields["ticks"], Value::Int(1));
     }
 
-    // Hot-reload v2: preserva il campo `ticks` esistente!
+    // Hot-reload v2: preserves the existing `ticks` field!
     let script_v2 = r#"
 component Ticker {
     ticks: int = 0
@@ -149,16 +149,16 @@ component Hero {
         ))
         .id();
 
-    // Tick 1: Hero si sposta a x=1.0 (entro 3.0 da Coin a x=2.0), esegue `ask Claim() from c` e sospende
+    // Tick 1: Hero moves to x=1.0 (within 3.0 of Coin at x=2.0), runs `ask Claim() from c` and suspends
     app.world_mut().run_schedule(FixedUpdate);
     assert_eq!(
         app.world().entity(hero_entity).get::<Transform>().unwrap().translation,
         Vec3::new(1.0, 0.0, 0.0)
     );
-    // Alla fine del tick 1 (fase 2), Coin ha risposto 5 e ha emesso `despawn(self)` (applicato al tick)
+    // At the end of tick 1 (phase 2), Coin answered 5 and emitted `despawn(self)` (applied at the tick)
     assert!(app.world().get_entity(coin_entity).is_err());
 
-    // Tick 2: Hero riceve la risposta 5 dell'`ask` e aggiorna `score` a 5!
+    // Tick 2: Hero receives the answer 5 of the `ask` and updates `score` to 5!
     app.world_mut().run_schedule(FixedUpdate);
     let rt = app.world().resource::<TarsiaRuntime>();
     assert_eq!(rt.instances[&hero_entity].fields["score"], Value::Int(5));
@@ -260,9 +260,9 @@ component Scout {
         ))
         .id();
 
-    // Tick 1: Patrol sposta Scout da x=0.0 a x=1.0; `when Transform.position.x >= 1.0` scatta -> defer + become Alerted -> send Alert
+    // Tick 1: Patrol moves Scout from x=0.0 to x=1.0; `when Transform.position.x >= 1.0` fires -> defer + become Alerted -> send Alert
     app.world_mut().run_schedule(FixedUpdate);
-    // Tick 2: assicura il completamento di eventuali transizioni in sospeso
+    // Tick 2: ensures completion of any pending transitions
     app.world_mut().run_schedule(FixedUpdate);
 
     let rt = app.world().resource::<TarsiaRuntime>();
@@ -349,9 +349,9 @@ component CvarReader {
 
     let rt = app.world().resource::<TarsiaRuntime>();
     assert_eq!(rt.instances[&e].fields["scale"], Value::Float(2.5));
-    // `DEV` cvar escluso dagli script: `god_mode = true` non trapela!
+    // `DEV` cvar excluded from scripts: `god_mode = true` does not leak!
     assert_eq!(rt.instances[&e].fields["dev_flag"], Value::Bool(false));
-    // Time-travel cappato da `tarsia.time_travel_ticks = 2`
+    // Time-travel capped by `tarsia.time_travel_ticks = 2`
     assert_eq!(rt.history.len(), 2);
 }
 
@@ -382,7 +382,7 @@ component Walker requires NavAgent {
         .reload_source("scripts/walker.ox", src)
         .unwrap();
 
-    // Muro fisico su x=2.0
+    // Physical wall at x=2.0
     app.world_mut().spawn((
         Transform::from_xyz(2.0, 0.0, 0.0),
         TarsiaCollider {
@@ -390,7 +390,7 @@ component Walker requires NavAgent {
         },
     ));
 
-    // Walker con override per-istanza `move_speed = 4.0` (1.0 m/tick a 0.25s -> 2 tick per x=2.0)
+    // Walker with per-instance override `move_speed = 4.0` (1.0 m/tick at 0.25s -> 2 ticks for x=2.0)
     let walker = app
         .world_mut()
         .spawn((
@@ -407,7 +407,7 @@ component Walker requires NavAgent {
         ))
         .id();
 
-    // Tick 1: raycast verifica muro, NavAgent.move_to sposta a x=1.0 e sospende (`arrived` ancora false)
+    // Tick 1: raycast checks the wall, NavAgent.move_to moves to x=1.0 and suspends (`arrived` still false)
     app.world_mut().run_schedule(FixedUpdate);
     {
         let rt = app.world().resource::<TarsiaRuntime>();
@@ -420,12 +420,12 @@ component Walker requires NavAgent {
         );
     }
 
-    // Tick 2: NavAgent.move_to raggiunge x=2.0, riprende e imposta `arrived = true`
+    // Tick 2: NavAgent.move_to reaches x=2.0, resumes and sets `arrived = true`
     app.world_mut().run_schedule(FixedUpdate);
     {
         let rt = app.world().resource::<TarsiaRuntime>();
         assert_eq!(rt.instances[&walker].fields["arrived"], Value::Bool(true));
-        // Colonna ECS dinamica registrata con `ComponentDescriptor::new_with_layout` e popolata!
+        // Dynamic ECS column registered with `ComponentDescriptor::new_with_layout` and populated!
         let dyn_col = rt
             .read_dynamic_component(app.world(), walker, "Walker")
             .expect("dynamic ECS column Walker presente");
@@ -449,7 +449,7 @@ fn bevy_at_cvar_registers_reads_writes_system_fields() {
 
     let src = r#"
 system WaveDirector {
-    /// Tempo di attesa tra le ondate.
+    /// Waiting time between waves.
     @cvar("game.waves.rest_time") @unit("s") @range(1.0..60.0)
     rest_time: float = 8.0
 
@@ -467,7 +467,7 @@ system WaveDirector {
         .unwrap();
     register_tarsia_cvars(app.world_mut());
 
-    // Metadati `@cvar`, `@unit` e `@range` popolati in TarsiaRegistry
+    // `@cvar`, `@unit` and `@range` metadata populated in TarsiaRegistry
     {
         let rt = app.world().resource::<TarsiaRuntime>();
         let sys_schema = rt.registry.systems.get("WaveDirector").unwrap();
@@ -492,7 +492,7 @@ system WaveDirector {
         Some("1")
     );
 
-    // Modifica tramite `oxide_cvar` -> applicata sul `FixedFirst` / tick fisso su `system_instances`
+    // Change through `oxide_cvar` -> applied on `FixedFirst` / fixed tick on `system_instances`
     set_cvar(
         app.world_mut(),
         "game.waves.rest_time",
@@ -553,9 +553,9 @@ system Director {
         .reload_source("scripts/director.ox", src)
         .unwrap();
 
-    // Tick 1: Intro -> spawna Marker a x=3.0 + handler tick porta ticks=1
+    // Tick 1: Intro -> spawns Marker at x=3.0 + tick handler brings ticks=1
     app.world_mut().run_schedule(FixedUpdate);
-    // Tick 2: transition Active + ticks=2; Marker esiste con override `score=7`
+    // Tick 2: transition Active + ticks=2; Marker exists with override `score=7`
     app.world_mut().run_schedule(FixedUpdate);
     // Tick 3: ticks=3
     app.world_mut().run_schedule(FixedUpdate);
@@ -573,7 +573,7 @@ system Director {
     // Check TarsiaRegistry sync
     assert!(app.world().resource::<TarsiaRegistry>().systems.contains_key("Director"));
 
-    // Time-travel indietro di 2 tick -> `ticks` del system torna a 1
+    // Time-travel back by 2 ticks -> the system's `ticks` goes back to 1
     {
         let mut rt = app.world_mut().resource_mut::<TarsiaRuntime>();
         assert!(rt.rewind(2));

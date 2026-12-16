@@ -1,29 +1,29 @@
-//! Dove si usano le chiavi: i testi `"@chiave"` nei file del Content (UI,
-//! livelli, script Tarsia) e nel codice Rust del gioco. Un testo costruito dal
-//! codice (`format!("@action.{name}")`) rende usate tutte le chiavi che
-//! cominciano così.
+//! Where the keys are used: the `"@key"` texts in the Content files (UI,
+//! levels, Tarsia scripts) and in the game's Rust code. A text built by the
+//! code (`format!("@action.{name}")`) makes every key that starts like that
+//! count as used.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// Dove sta un riferimento.
+/// Where a reference is.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Place {
-    /// Un asset, con il percorso nel Content.
+    /// An asset, with its path in the Content.
     Content(String),
-    /// Un file del codice del gioco, con il percorso completo.
+    /// A file of the game's code, with the full path.
     Code(PathBuf),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Reference {
     pub place: Place,
-    /// Da 1.
+    /// From 1.
     pub line: usize,
 }
 
 impl Reference {
-    /// Il nome breve da mostrare (`ui/screens/hud.oxui:12`, `src/combat.rs:150`).
+    /// The short name to show (`ui/screens/hud.oxui:12`, `src/combat.rs:150`).
     pub fn label(&self, game: Option<&Path>) -> String {
         let file = match &self.place {
             Place::Content(path) => path.clone(),
@@ -40,14 +40,14 @@ impl Reference {
 #[derive(Debug, Clone, Default)]
 pub struct References {
     pub keys: BTreeMap<String, Vec<Reference>>,
-    /// Prefissi di chiavi composte dal codice.
+    /// Prefixes of keys composed by the code.
     pub prefixes: BTreeMap<String, Vec<Reference>>,
-    /// Il crate del gioco, per i nomi brevi.
+    /// The game's crate, for the short names.
     pub game: Option<PathBuf>,
 }
 
 impl References {
-    /// I riferimenti a una chiave, anche attraverso un prefisso.
+    /// The references to a key, also through a prefix.
     pub fn of(&self, key: &str) -> Vec<&Reference> {
         let mut found: Vec<&Reference> = self.keys.get(key).map(|list| list.iter().collect()).unwrap_or_default();
         for (prefix, list) in &self.prefixes {
@@ -63,15 +63,15 @@ impl References {
     }
 }
 
-/// I file del Content che possono contenere testi.
+/// The Content files that can contain texts.
 fn is_text_asset(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     [".oxui", ".scn.ron", ".ox", ".oxanim", ".oxfx"].iter().any(|ext| lower.ends_with(ext))
 }
 
-/// Cerca `"@chiave"` e `"@prefisso{` in un testo. Restituisce (chiave o
-/// prefisso, riga, è un prefisso). Le sorgenti dei menu a tendina
-/// (`source: "@languages"`) non sono chiavi.
+/// Looks for `"@key"` and `"@prefix{` in a text. Returns (key or
+/// prefix, line, is a prefix). The sources of dropdown menus
+/// (`source: "@languages"`) are not keys.
 pub fn scan(text: &str) -> Vec<(String, usize, bool)> {
     let mut found = Vec::new();
     for (index, line) in text.lines().enumerate() {
@@ -95,7 +95,7 @@ pub fn scan(text: &str) -> Vec<(String, usize, bool)> {
     found
 }
 
-/// Sostituisce `"@old"` con `"@new"`. `None` se non c'era.
+/// Replaces `"@old"` with `"@new"`. `None` if it was not there.
 pub fn rename_in(text: &str, renames: &[(String, String)]) -> Option<String> {
     let mut out = text.to_owned();
     for (old, new) in renames {
@@ -120,7 +120,7 @@ fn walk(dir: &Path, skip_hidden: bool, keep: &dyn Fn(&str) -> bool, out: &mut Ve
     }
 }
 
-/// I file da guardare: (dove, file su disco).
+/// The files to look at: (where, file on disk).
 pub fn files(content: &Path, game: Option<&Path>) -> Vec<(Place, PathBuf)> {
     let mut assets = Vec::new();
     walk(content, true, &is_text_asset, &mut assets);
@@ -139,7 +139,7 @@ pub fn files(content: &Path, game: Option<&Path>) -> Vec<(Place, PathBuf)> {
     list
 }
 
-/// Legge tutto: si chiama fuori dal thread dell'interfaccia.
+/// Reads everything: call it off the interface thread.
 pub fn collect(content: &Path, game: Option<&Path>) -> References {
     let mut references = References { game: game.map(Path::to_path_buf), ..Default::default() };
     for (place, file) in files(content, game) {

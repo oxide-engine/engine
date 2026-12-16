@@ -1,5 +1,5 @@
-# Creato con `oxide-dev new` dal template di OxideEngine, poi reso membro del
-# workspace dell'engine: dipendenze e profili vengono dal workspace.
+# Created with `oxide-dev new` from the OxideEngine template, then made a member of
+# the engine workspace: dependencies and profiles come from the workspace.
 
 [package]
 name = "gameplay_demo"
@@ -9,11 +9,11 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-# Hotpatching dei sistemi con `dx serve --hot-patch` (vedi docs/gameplay.md).
+# Hot-patching of systems with `dx serve --hot-patch` (see docs/gameplay.md).
 hotpatching = ["oxide_runtime/hotpatching"]
 
 [dependencies]
 oxide_runtime.workspace = true
-# Diretta, non solo tramite oxide_runtime: i derive (`Component`, `Reflect`)
-# cercano il crate `bevy` tra le dipendenze del gioco.
+# Direct, not only through oxide_runtime: the derives (`Component`, `Reflect`)
+# look for the `bevy` crate among the game's dependencies.
 bevy.workspace = true

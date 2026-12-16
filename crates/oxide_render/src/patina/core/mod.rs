@@ -1,5 +1,5 @@
-//! Nucleo di Patina senza Bevy: costanti e algoritmi CPU che si possono
-//! provare senza GPU e che usa anche la pipeline degli asset.
+//! Patina core without Bevy: constants and CPU algorithms that can be
+//! tested without a GPU and that the asset pipeline also uses.
 
 pub mod atlas;
 pub mod bvh;

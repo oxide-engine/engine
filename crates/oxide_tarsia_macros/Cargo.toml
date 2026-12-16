@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "Macro #[tarsia_fn] per esporre funzioni Rust sicure al linguaggio Tarsia"
+description = "Macro #[tarsia_fn] to expose safe Rust functions to the Tarsia language"
 
 [lib]
 proc-macro = true

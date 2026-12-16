@@ -1,9 +1,9 @@
-//! I visualizer di Patina: una passata a schermo intero, dopo il post-processing
-//! e prima dell'upscaling, che sostituisce l'immagine con il buffer scelto.
+//! The Patina visualizers: a full-screen pass, after post-processing
+//! and before upscaling, that replaces the image with the chosen buffer.
 //!
-//! Gira dopo il tonemapping, quindi scrive valori lineari già in [0, 1] (colori di
-//! debug, non luce). Il nome del modo e delle tile della Overview li disegna
-//! un'etichetta UI nel mondo principale.
+//! It runs after tonemapping, so it writes linear values already in [0, 1] (debug
+//! colours, not light). The name of the mode and the Overview tiles are drawn
+//! by a UI label in the main world.
 
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::core_pipeline::upscaling::upscaling;
@@ -28,7 +28,7 @@ use super::radiance_cache::{RadianceCache, RadianceCachePipelines};
 use super::surface_cache::CardCaptureCamera;
 use bevy::core_pipeline::prepass::DeferredPrepass;
 
-/// Risorse vuote per le camere senza Patina.
+/// Empty resources for the cameras without Patina.
 struct VisualizeDummies {
     cull: BindGroup,
     texture: TextureView,
@@ -41,7 +41,7 @@ impl VisualizeDummies {
         let buffer = |label: &'static str, usage: BufferUsages, data: &[u8]| {
             device.create_buffer_with_data(&BufferInitDescriptor { label: Some(label), contents: data, usage })
         };
-        // Cull grid di una cella vuota: (1, 1, 1 slice, tile 64).
+        // Cull grid of an empty cell: (1, 1, 1 slice, tile 64).
         let info = buffer("patina_visualize_dummy_cull_info", BufferUsages::UNIFORM, &[1u32, 1, 1, 64].map(u32::to_le_bytes).concat());
         let cells = buffer("patina_visualize_dummy_cull_cells", BufferUsages::STORAGE, &[0u8; 16]);
         let objects = buffer("patina_visualize_dummy_cull_objects", BufferUsages::STORAGE, &[0u8; 16]);
@@ -90,7 +90,7 @@ const GROUP_REFLECTIONS: &str = "Patina / Reflections";
 const GROUP_HARDWARE_RT: &str = "Patina / Hardware RT";
 const GROUP_PATINA: &str = "Patina";
 
-/// I modi che questa passata sa disegnare e il loro indice nello shader.
+/// The modes this pass knows how to draw and their index in the shader.
 fn shader_mode(mode: Visualization) -> Option<u32> {
     Some(match mode {
         Visualization::PatinaOverview => 0,
@@ -128,12 +128,12 @@ fn shader_mode(mode: Visualization) -> Option<u32> {
     })
 }
 
-/// I modi oltre il G-buffer leggono risorse che esistono solo per le camere Patina.
+/// The modes beyond the G-buffer read resources that exist only for Patina cameras.
 fn needs_patina(mode: Visualization) -> bool {
     shader_mode(mode).is_some_and(|index| index == 0 || index >= 7)
 }
 
-/// Le etichette delle tile della Overview, riga per riga (3 × 2).
+/// The labels of the Overview tiles, row by row (3 × 2).
 const OVERVIEW_TILES: [&str; 6] = ["Final", "Indirect Diffuse", "Screen Probes", "Global SDF", "Card Placement", "Patina Scene"];
 
 pub(super) fn build(app: &mut App) {
@@ -233,7 +233,7 @@ pub(super) fn build(app: &mut App) {
             init_pipeline.after(super::sdf_gpu::init_sdf_gpu).after(super::radiance_cache::init_radiance_cache),
         )
         .add_systems(Render, prepare_pipelines.in_set(RenderSystems::Prepare))
-        // Prima del pass UI: le etichette e l'interfaccia del gioco restano sopra il visualizer.
+        // Before the UI pass: the labels and the game interface stay above the visualizer.
         .add_systems(Core3d, patina_visualize.after(Core3dSystems::PostProcess).before(bevy::ui_render::ui_pass).before(upscaling));
 }
 
@@ -296,12 +296,12 @@ fn init_pipeline(
                 texture_depth_2d(),
                 texture_2d(TextureSampleType::Float { filterable: false }),
                 uniform_buffer::<VisualizeParams>(false),
-                // Final gather: irradianza, radianza dei probe, probe.
+                // Final gather: irradiance, probe radiance, probes.
                 texture_2d(TextureSampleType::Float { filterable: false }),
                 texture_2d(TextureSampleType::Float { filterable: false }),
                 storage_buffer_read_only_sized(false, None),
                 texture_2d(TextureSampleType::Float { filterable: false }),
-                // Volume per traslucidi e nebbia (F8).
+                // Volume for translucents and fog (F8).
                 texture_3d(TextureSampleType::Float { filterable: false }),
             ),
         ),
@@ -332,7 +332,7 @@ fn prepare_pipelines(
 ) {
     let Some(pipeline) = pipeline else { return };
     for (entity, target, patina) in &views {
-        // Il G-buffer si visualizza su ogni camera deferred; il resto solo con Patina.
+        // The G-buffer is visualized on every deferred camera; the rest only with Patina.
         let wanted = active.0.filter(|mode| shader_mode(*mode).is_some() && (patina || !needs_patina(*mode)));
         if wanted.is_none() {
             commands.entity(entity).remove::<VisualizePipelineId>();
@@ -368,8 +368,8 @@ fn patina_visualize(
     let (Some(scene), Some(global)) = (&sdf.scene_bind_group, &sdf.global_bind_group) else {
         return;
     };
-    // Camere senza Patina (solo i modi del G-buffer): segnaposti per il cull grid
-    // e il gather, che lo shader non legge in quei modi.
+    // Cameras without Patina (only the G-buffer modes): placeholders for the cull grid
+    // and the gather, which the shader does not read in those modes.
     let device_for_dummies = ctx.render_device().clone();
     let dummies = dummies.get_or_insert_with(|| VisualizeDummies::new(&device_for_dummies, &pipeline_cache, &sdf));
     let cull_group = cull.map(|c| &c.bind_group).unwrap_or(&dummies.cull);
@@ -396,7 +396,7 @@ fn patina_visualize(
     };
     let params = device.create_buffer_with_data(&BufferInitDescriptor {
         label: Some("patina_visualize_params"),
-        // `VisualizeParams`: quattro u32.
+        // `VisualizeParams`: four u32.
         contents: &[mode, 0u32, 0, 0].iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>(),
         usage: BufferUsages::UNIFORM,
     });
@@ -440,8 +440,8 @@ fn patina_visualize(
     pass.draw(0..3, 0..1);
 }
 
-/// Etichetta in sovrimpressione con il nome del visualizer (e delle tile
-/// della Overview).
+/// Overlay label with the name of the visualizer (and of the tiles
+/// of the Overview).
 #[derive(Component)]
 struct VisualizeLabel;
 
@@ -455,7 +455,7 @@ fn update_labels(
     mut shown: Local<Option<(Visualization, &'static str)>>,
 ) {
     let current = active.0.filter(|mode| shader_mode(*mode).is_some());
-    // `rt_compare` dice se il ray tracing hardware non c'è o sta preparando le mesh.
+    // `rt_compare` says whether hardware ray tracing is missing or is preparing the meshes.
     let note = match current {
         Some(Visualization::RtCompare) if !hardware.supported => " (hardware RT not supported by this GPU)",
         Some(Visualization::RtCompare) if hardware.pending > 0 || hardware.meshes == 0 => " (preparing ray tracing meshes)",
@@ -494,7 +494,7 @@ fn update_labels(
             commands.spawn(label((*name).to_owned(), column as f32 * 100.0 / 3.0, row as f32 * 50.0));
         }
     } else if let Some(info) = registry.modes().iter().find(|info| info.id == mode) {
-        // Solo caratteri ASCII: il font del gioco può non avere i simboli.
+        // ASCII characters only: the game font may not have the symbols.
         let mut text = format!("{} / {}", info.group, info.label);
         if needs_patina(mode) && patina_cameras.is_empty() {
             text.push_str(" (needs Patina on the camera)");

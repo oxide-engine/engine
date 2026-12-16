@@ -1,13 +1,13 @@
-//! Gizmo di traslazione, rotazione e scala sulle entità selezionate, con
-//! snapping, e la griglia del mondo.
+//! Translation, rotation and scale gizmo on the selected entities, with
+//! snapping, and the world grid.
 //!
-//! Si disegna con i gizmo di Bevy, sopra la scena, attorno all'entità
-//! principale della selezione. Le maniglie si colpiscono in spazio schermo;
-//! trascinandole si modificano i `Transform` di tutta la selezione: stessa
-//! traslazione, rotazione attorno al pivot (l'entità principale), stessa
-//! scala relativa. A fine trascinamento le modifiche finiscono in
-//! [`EditorState::pending_edits`], da dove l'editor le legge e le registra per
-//! l'annulla.
+//! It is drawn with Bevy's gizmos, over the scene, around the main
+//! entity of the selection. The handles are hit in screen space;
+//! dragging them modifies the `Transform`s of the whole selection: same
+//! translation, rotation around the pivot (the main entity), same
+//! relative scale. At the end of the drag the changes end up in
+//! [`EditorState::pending_edits`], from where the editor reads them and records them for
+//! undo.
 
 use super::{EditorCamera, EditorState, transform_data};
 use bevy::prelude::*;
@@ -18,15 +18,15 @@ use oxide_protocol::{GizmoMode, TransformEdit};
 #[derive(Default, Reflect, GizmoConfigGroup)]
 pub struct EditorGizmos;
 
-/// La griglia sta dietro alla geometria, a differenza del gizmo.
+/// The grid sits behind the geometry, unlike the gizmo.
 #[derive(Default, Reflect, GizmoConfigGroup)]
 pub struct GridGizmos;
 
-/// Quanto lontano dal cursore (pixel logici) si colpisce una maniglia.
+/// How far from the cursor (logical pixels) a handle is hit.
 const HANDLE_TOLERANCE: f32 = 9.0;
-/// Dimensione del gizmo rispetto alla distanza dalla camera: resta costante a schermo.
+/// Gizmo size relative to the distance from the camera: it stays constant on screen.
 const SCREEN_SIZE: f32 = 0.16;
-/// Metà del numero di celle della griglia per lato.
+/// Half the number of grid cells per side.
 const GRID_HALF_CELLS: u32 = 20;
 
 #[derive(Resource, Default)]
@@ -41,7 +41,7 @@ impl GizmoDrag {
     }
 }
 
-/// Un'entità trascinata: come era alla presa.
+/// A dragged entity: as it was at the grab.
 struct Held {
     entity: Entity,
     start: Transform,
@@ -51,10 +51,10 @@ struct Held {
 struct ActiveDrag {
     axis: usize,
     mode: GizmoMode,
-    /// La principale per prima: dà il pivot e gli assi.
+    /// The main one first: it gives the pivot and the axes.
     held: Vec<Held>,
-    /// Parametro lungo l'asse (traslazione, scala) o angolo a schermo (rotazione)
-    /// al momento della presa.
+    /// Parameter along the axis (translation, scale) or screen angle (rotation)
+    /// at the moment of the grab.
     start_param: f32,
 }
 
@@ -67,7 +67,7 @@ pub fn plugin(app: &mut App) {
 
 fn configure(mut store: ResMut<GizmoConfigStore>) {
     let (config, _) = store.config_mut::<EditorGizmos>();
-    // Sempre sopra la geometria, come nei gizmo di Unreal.
+    // Always over the geometry, as in Unreal's gizmos.
     config.depth_bias = -1.0;
     config.line.width = 3.0;
     config.render_layers = bevy::camera::visibility::RenderLayers::layer(super::EDITOR_RENDER_LAYER);
@@ -83,7 +83,7 @@ const AXIS_COLORS: [Color; 3] = [
 ];
 const ACTIVE_COLOR: Color = Color::srgb(1.0, 0.9, 0.2);
 
-/// La geometria del gizmo per un'entità, vista da una camera.
+/// The gizmo geometry for an entity, seen from a camera.
 struct Frame {
     origin: Vec3,
     size: f32,
@@ -95,7 +95,7 @@ impl Frame {
         let origin = global.translation();
         let size = (camera.translation() - origin).length().max(0.01) * SCREEN_SIZE;
         let axes = match mode {
-            // La scala lavora negli assi locali; traslazione e rotazione in quelli del mondo.
+            // Scale works in local axes; translation and rotation in world ones.
             GizmoMode::Scale => {
                 let (_, rotation, _) = global.to_scale_rotation_translation();
                 [rotation * Vec3::X, rotation * Vec3::Y, rotation * Vec3::Z]
@@ -114,7 +114,7 @@ fn color(axis: usize, highlighted: bool) -> Color {
     if highlighted { ACTIVE_COLOR } else { AXIS_COLORS[axis] }
 }
 
-/// Arrotonda `value` al multiplo più vicino di `step`, se c'è uno step.
+/// Rounds `value` to the nearest multiple of `step`, if there is a step.
 pub fn snap_to(value: f32, step: Option<f32>) -> f32 {
     match step {
         Some(step) if step > 0.0 => (value / step).round() * step,
@@ -135,7 +135,7 @@ pub fn draw(
     let (Some(entity), Ok(camera)) = (state.primary(), camera.single()) else {
         return;
     };
-    // Un riquadro attorno alle altre entità selezionate, per vederle.
+    // A box around the other selected entities, to see them.
     for other in state.selection.iter().filter(|other| **other != entity) {
         if let Ok(global) = targets.get(*other) {
             let size = (camera.translation() - global.translation()).length().max(0.01) * 0.03;
@@ -212,7 +212,7 @@ pub fn interact(
     };
     let cursor = window.cursor_position();
 
-    // Trascinamento in corso.
+    // Drag in progress.
     if let Some(active) = &drag.active {
         if keys.just_pressed(KeyCode::Escape) {
             for held in &active.held {
@@ -259,7 +259,7 @@ pub fn interact(
         return;
     }
 
-    // Nessun trascinamento: cosa c'è sotto il cursore?
+    // No drag: what is under the cursor?
     drag.hovered = None;
     let (Some(primary), Some(cursor)) = (state.primary(), cursor) else {
         return;
@@ -281,7 +281,7 @@ pub fn interact(
             GizmoMode::Rotate => screen_angle(&frame, cursor, camera, camera_transform),
             _ => axis_param(&frame, axis, cursor, camera, camera_transform),
         };
-        // La principale per prima, poi le altre selezionate.
+        // The main one first, then the other selected ones.
         let order = std::iter::once(primary).chain(state.selection.iter().copied().filter(|entity| *entity != primary));
         let held: Vec<Held> = order
             .filter_map(|entity| {
@@ -350,13 +350,13 @@ fn distance_to_segment(point: Vec2, a: Vec2, b: Vec2) -> f32 {
     point.distance(a + ab * t)
 }
 
-/// Il punto dell'asse più vicino al raggio sotto il cursore, come parametro lungo l'asse.
+/// The point of the axis nearest to the ray under the cursor, as a parameter along the axis.
 fn axis_param(frame: &Frame, axis: usize, cursor: Vec2, camera: &Camera, camera_transform: &GlobalTransform) -> Option<f32> {
     let ray = camera.viewport_to_world(camera_transform, cursor).ok()?;
     closest_param_on_line(frame.origin, frame.axes[axis], ray.origin, *ray.direction)
 }
 
-/// Parametro `s` del punto di `origin + direction * s` più vicino alla retta `ray_origin + ray_direction * t`.
+/// Parameter `s` of the point `origin + direction * s` nearest to the line `ray_origin + ray_direction * t`.
 fn closest_param_on_line(origin: Vec3, direction: Vec3, ray_origin: Vec3, ray_direction: Vec3) -> Option<f32> {
     let w0 = origin - ray_origin;
     let a = direction.dot(direction);
@@ -365,7 +365,7 @@ fn closest_param_on_line(origin: Vec3, direction: Vec3, ray_origin: Vec3, ray_di
     let d = direction.dot(w0);
     let e = ray_direction.dot(w0);
     let denominator = a * c - b * b;
-    // Asse quasi parallelo al raggio: il trascinamento non è definito.
+    // Axis almost parallel to the ray: the drag is not defined.
     if denominator.abs() < 1e-6 {
         return None;
     }
@@ -378,7 +378,7 @@ fn screen_angle(frame: &Frame, cursor: Vec2, camera: &Camera, camera_transform: 
     Some(offset.y.atan2(offset.x))
 }
 
-/// Il nuovo `Transform` (locale) di un'entità trascinata.
+/// The new (local) `Transform` of a dragged entity.
 fn apply_drag(
     active: &ActiveDrag,
     held: &Held,
@@ -446,7 +446,7 @@ mod tests {
 
     #[test]
     fn closest_point_on_axis() {
-        // Asse X dall'origine, raggio che scende lungo -Y passando per x = 2.
+        // X axis from the origin, ray going down along -Y passing through x = 2.
         let param = closest_param_on_line(Vec3::ZERO, Vec3::X, Vec3::new(2.0, 5.0, 0.0), Vec3::NEG_Y);
         assert!((param.unwrap() - 2.0).abs() < 1e-5);
     }

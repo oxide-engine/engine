@@ -1,5 +1,5 @@
-//! `oxide_tarsia`: compilatore, VM capability-based e motore IDE per il
-//! linguaggio di gameplay Tarsia (`.ox`).
+//! `oxide_tarsia`: compiler, capability-based VM and IDE engine for the
+//! Tarsia gameplay language (`.ox`).
 
 pub mod ast;
 pub mod bytecode;

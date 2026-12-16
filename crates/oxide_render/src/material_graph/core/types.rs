@@ -1,15 +1,15 @@
-//! Tipi dei pin, valori e conversioni implicite.
+//! Pin types, values and implicit conversions.
 
 use serde::{Deserialize, Serialize};
 
-/// Il tipo di un pin.
+/// The type of a pin.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum PinType {
     Float,
     Vec2,
     Vec3,
     Vec4,
-    /// RGBA lineare: in WGSL è un `vec4<f32>`, ma l'editor lo mostra come colore.
+    /// Linear RGBA: in WGSL it is a `vec4<f32>`, but the editor shows it as a color.
     Color,
     Bool,
     Texture2d,
@@ -20,7 +20,7 @@ impl PinType {
     pub const ALL: [PinType; 8] =
         [Self::Float, Self::Vec2, Self::Vec3, Self::Vec4, Self::Color, Self::Bool, Self::Texture2d, Self::Sampler];
 
-    /// Il tipo WGSL.
+    /// The WGSL type.
     pub fn wgsl(self) -> &'static str {
         match self {
             Self::Float => "f32",
@@ -33,7 +33,7 @@ impl PinType {
         }
     }
 
-    /// Numero di componenti dei tipi numerici (`None` per bool, texture, sampler).
+    /// Number of components of the numeric types (`None` for bool, texture, sampler).
     pub fn components(self) -> Option<usize> {
         match self {
             Self::Float => Some(1),
@@ -48,7 +48,7 @@ impl PinType {
         self.components().is_some()
     }
 
-    /// Il tipo numerico con `n` componenti.
+    /// The numeric type with `n` components.
     pub fn with_components(n: usize) -> PinType {
         match n {
             0 | 1 => Self::Float,
@@ -58,7 +58,7 @@ impl PinType {
         }
     }
 
-    /// Nome mostrato dall'editor.
+    /// Name shown by the editor.
     pub fn label(self) -> &'static str {
         match self {
             Self::Float => "Float",
@@ -72,8 +72,8 @@ impl PinType {
         }
     }
 
-    /// Il più largo fra due tipi numerici (per i nodi dal tipo dinamico): con
-    /// lo stesso numero di componenti il colore vince sul vettore.
+    /// The widest of two numeric types (for the nodes with a dynamic type): with
+    /// the same number of components the color wins over the vector.
     pub fn widest(a: PinType, b: PinType) -> PinType {
         match (a.components(), b.components()) {
             (Some(x), Some(y)) if y > x => b,
@@ -85,29 +85,29 @@ impl PinType {
     }
 }
 
-/// Come un valore di un tipo diventa un altro senza un nodo di conversione.
+/// How a value of one type becomes another without a conversion node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Conversion {
-    /// Stesso tipo WGSL.
+    /// Same WGSL type.
     Identity,
-    /// Scalare ripetuto su tutte le componenti (`vec3(x)`).
+    /// Scalar repeated on all the components (`vec3(x)`).
     Splat,
-    /// Le prime componenti (`.xy`, `.xyz`, `.x`): uno swizzle implicito.
+    /// The first components (`.xy`, `.xyz`, `.x`): an implicit swizzle.
     Truncate,
-    /// `vec3` → `vec4`/colore, con `w = 1`.
+    /// `vec3` → `vec4`/color, with `w = 1`.
     ExtendOne,
-    /// `bool` → `f32` (1 o 0) e poi, se serve, ripetuto.
+    /// `bool` → `f32` (1 or 0) and then, if needed, repeated.
     BoolToNumber,
-    /// Numero → `bool`: la prima componente oltre 0,5.
+    /// Number → `bool`: the first component above 0.5.
     NumberToBool,
 }
 
-/// La conversione implicita da `from` a `to`, se esiste.
+/// The implicit conversion from `from` to `to`, if it exists.
 ///
-/// Regole: uno scalare va in qualunque vettore; un vettore va in uno più
-/// corto (prime componenti) e `vec3` va in `vec4`/colore con alpha 1;
-/// `vec2` non si allarga da solo (serve un Append); bool e numeri si
-/// convertono fra loro; texture e sampler solo in se stessi.
+/// Rules: a scalar goes into any vector; a vector goes into a shorter
+/// one (first components) and `vec3` goes into `vec4`/color with alpha 1;
+/// `vec2` does not widen by itself (an Append is needed); bool and numbers
+/// convert among themselves; textures and samplers only into themselves.
 pub fn conversion(from: PinType, to: PinType) -> Option<Conversion> {
     use PinType::*;
     if from.wgsl() == to.wgsl() {
@@ -125,7 +125,7 @@ pub fn conversion(from: PinType, to: PinType) -> Option<Conversion> {
     }
 }
 
-/// L'espressione WGSL di `expr` (di tipo `from`) convertita in `to`.
+/// The WGSL expression of `expr` (of type `from`) converted to `to`.
 pub fn convert_expr(expr: &str, from: PinType, to: PinType) -> Option<String> {
     Some(match conversion(from, to)? {
         Conversion::Identity => expr.to_owned(),
@@ -145,26 +145,26 @@ pub fn convert_expr(expr: &str, from: PinType, to: PinType) -> Option<String> {
     })
 }
 
-/// Un valore: il default di un pin non collegato, una proprietà di un nodo,
-/// il valore di un parametro.
+/// A value: the default of an unconnected pin, a property of a node,
+/// the value of a parameter.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Value {
     Float(f32),
     Vec2([f32; 2]),
     Vec3([f32; 3]),
     Vec4([f32; 4]),
-    /// RGBA lineare.
+    /// Linear RGBA.
     Color([f32; 4]),
     Bool(bool),
     Int(i32),
-    /// Testo libero o il nome di una scelta (maschere, modalità).
+    /// Free text or the name of a choice (masks, modes).
     Text(String),
-    /// Percorso di una texture nel Content (vuoto = nessuna).
+    /// Path of a texture in the Content (empty = none).
     Texture(String),
 }
 
 impl Value {
-    /// Il tipo di pin del valore (`None` per interi e testo, che sono solo proprietà).
+    /// The pin type of the value (`None` for integers and text, which are only properties).
     pub fn pin_type(&self) -> Option<PinType> {
         Some(match self {
             Self::Float(_) => PinType::Float,
@@ -178,7 +178,7 @@ impl Value {
         })
     }
 
-    /// Il valore di default di un tipo.
+    /// The default value of a type.
     pub fn default_for(ty: PinType) -> Value {
         match ty {
             PinType::Float => Self::Float(0.0),
@@ -191,7 +191,7 @@ impl Value {
         }
     }
 
-    /// Le componenti numeriche, completate a quattro (`None` per testo e texture).
+    /// The numeric components, completed to four (`None` for text and textures).
     pub fn as_vec4(&self) -> Option<[f32; 4]> {
         Some(match self {
             Self::Float(x) => [*x, 0.0, 0.0, 0.0],
@@ -222,8 +222,8 @@ impl Value {
         }
     }
 
-    /// Il valore portato al tipo `ty` con le stesse regole dei collegamenti
-    /// (per gli override delle istanze e i default dei pin).
+    /// The value brought to type `ty` with the same rules as the links
+    /// (for the instance overrides and the pin defaults).
     pub fn coerce(&self, ty: PinType) -> Option<Value> {
         if let Self::Int(i) = self {
             return Value::Float(*i as f32).coerce(ty);
@@ -254,9 +254,9 @@ impl Value {
         })
     }
 
-    /// Il letterale WGSL di un valore numerico o booleano. Gli scalari hanno
-    /// il tipo esplicito (`f32(0.5)`): un'espressione di soli letterali
-    /// astratti, come `mix(0.0, 1.0, 0.5)`, naga non la accetta.
+    /// The WGSL literal of a numeric or boolean value. Scalars have
+    /// the explicit type (`f32(0.5)`): an expression of only abstract
+    /// literals, like `mix(0.0, 1.0, 0.5)`, naga does not accept.
     pub fn wgsl(&self) -> Option<String> {
         Some(match self {
             Self::Float(x) => format!("f32({})", float_literal(*x)),
@@ -276,10 +276,10 @@ impl Value {
     }
 }
 
-/// Un `f32` come letterale WGSL: sempre con il punto, mai NaN o infinito.
+/// An `f32` as a WGSL literal: always with the dot, never NaN or infinity.
 pub fn float_literal(x: f32) -> String {
     let x = if x.is_finite() { x } else { 0.0 };
     let text = format!("{x:?}");
-    // `{:?}` di f32 dà sempre un punto o un esponente ("1.0", "1e-7").
+    // `{:?}` of f32 always gives a dot or an exponent ("1.0", "1e-7").
     if text.contains('.') || text.contains('e') { text } else { format!("{text}.0") }
 }

@@ -1,6 +1,6 @@
-//! Che cosa si fa con gli asset del Content Browser: crearli, duplicarli,
-//! rinominarli, mandarli nel Cestino. L'interfaccia sta in
-//! `panels/content_browser.rs` e in [`crate::create_asset`].
+//! What is done with the Content Browser assets: create them, duplicate them,
+//! rename them, send them to the Recycle Bin. The interface is in
+//! `panels/content_browser.rs` and in [`crate::create_asset`].
 
 use crate::i18n::{tr, trf};
 use crate::material;
@@ -13,7 +13,7 @@ use gpui::{App, PromptButton, PromptLevel, Window};
 use oxide_project::{AssetKind, AssetRegistry};
 use std::path::{Path, PathBuf};
 
-/// Gli asset che l'editor sa creare.
+/// The assets the editor knows how to create.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NewAsset {
     Level,
@@ -60,7 +60,7 @@ impl NewAsset {
         }
     }
 
-    /// Nome e una riga di spiegazione.
+    /// Name and a line of explanation.
     pub fn describe(self) -> (&'static str, &'static str) {
         match self {
             Self::Level => ("Level", "A new place to build: it starts with a light and a camera."),
@@ -108,7 +108,7 @@ impl NewAsset {
         }
     }
 
-    /// `clips`: le animazioni del personaggio scelto, per una macchina a stati.
+    /// `clips`: the animations of the chosen character, for a state machine.
     fn text(self, name: &str, parent: Option<&str>, clips: &[String]) -> Result<String> {
         Ok(match self {
             Self::Level => include_str!("../assets/new/level.scn.ron").to_owned(),
@@ -169,7 +169,7 @@ fn open(cx: &App) -> Result<PathBuf> {
     Ok(ProjectState::global(cx).read(cx).current.as_ref().context(tr("No project open"))?.content_dir())
 }
 
-/// Il nome scritto dall'utente va bene per un file?
+/// Is the name written by the user fine for a file?
 pub fn check_name(name: &str) -> Result<()> {
     if name.is_empty() {
         bail!("{}", tr("Type a name"));
@@ -180,7 +180,7 @@ pub fn check_name(name: &str) -> Result<()> {
     Ok(())
 }
 
-/// Nome, cartella e tutto il resto vanno bene? Altrimenti, perché no.
+/// Are name, folder and everything else fine? Otherwise, why not.
 pub fn check_new(what: NewAsset, folder: &str, name: &str, parent: Option<&str>, cx: &App) -> Result<()> {
     check_name(name)?;
     match what {
@@ -194,7 +194,7 @@ pub fn check_new(what: NewAsset, folder: &str, name: &str, parent: Option<&str>,
     Ok(())
 }
 
-/// Crea l'asset e lo apre appena l'import l'ha visto.
+/// Creates the asset and opens it as soon as the import has seen it.
 pub fn create(what: NewAsset, folder: &str, name: &str, parent: Option<&str>, cx: &mut App) -> Result<String> {
     check_new(what, folder, name, parent, cx)?;
     let path = join(folder, &format!("{name}.{}", what.extension()));
@@ -217,19 +217,19 @@ pub fn create(what: NewAsset, folder: &str, name: &str, parent: Option<&str>, cx
     Ok(path)
 }
 
-/// Apre un asset nel suo editor; una scena nel livello.
+/// Opens an asset in its editor; a scene in the level.
 pub fn open_asset(path: &str, cx: &mut App) {
     if AssetKind::from_path(path) == Some(AssetKind::Scene) {
         crate::panels::asset_document::open_scene_in_level(path, cx);
         return;
     }
-    // Un terreno si modifica nel livello.
+    // A terrain is edited in the level.
     if AssetKind::from_path(path) == Some(AssetKind::Terrain) {
         Workspace::global(cx).update(cx, |workspace, cx| workspace.show_panel(crate::panels::PanelKind::Landscape, cx));
         return;
     }
-    // Fuori dall'evento: il documento si crea nella finestra principale, che
-    // potrebbe essere quella in aggiornamento.
+    // Outside the event: the document is created in the main window, which
+    // might be the one being updated.
     let (path, workspace) = (path.to_owned(), Workspace::global(cx));
     cx.defer(move |cx| {
         workspace.update(cx, |workspace, cx| {
@@ -238,7 +238,7 @@ pub fn open_asset(path: &str, cx: &mut App) {
     });
 }
 
-/// Una copia accanto all'originale, con le stesse impostazioni d'import.
+/// A copy next to the original, with the same import settings.
 pub fn duplicate(path: &str, cx: &mut App) -> Result<String> {
     let source = open(cx)?.join(path);
     let dir = source.parent().context("no folder")?.to_owned();
@@ -267,7 +267,7 @@ fn companions(from: &Path, to: &Path) -> Vec<(PathBuf, PathBuf)> {
     data(from).zip(data(to)).filter(|(from, _)| from.is_file()).collect()
 }
 
-/// Un'istanza accanto al suo materiale, con il nome del materiale.
+/// An instance next to its material, with the material's name.
 pub fn create_instance(parent: &str, cx: &mut App) -> Result<String> {
     let folder = parent_folder(parent).unwrap_or_default().to_owned();
     let stem = format!("{}_Inst", split_extension(file_name(parent)).0);
@@ -276,7 +276,7 @@ pub fn create_instance(parent: &str, cx: &mut App) -> Result<String> {
     create(what, &folder, split_extension(&file).0, Some(parent), cx)
 }
 
-/// Chi nomina questo asset: altri asset e il codice del gioco.
+/// Who names this asset: other assets and the game code.
 pub fn users(project: &OpenProject, path: &str) -> Vec<String> {
     let mut users = project.record(path).map(|record| project.used_by(record)).unwrap_or_default();
     let content = project.content_dir();
@@ -332,7 +332,7 @@ pub fn fix_moved_references(content: &Path, db: &oxide_project::AssetDatabase, m
     fixed
 }
 
-/// `"percorso"` o `"percorso#parte"` fra virgolette.
+/// `"path"` or `"path#part"` in quotes.
 fn mentions(text: &str, path: &str) -> bool {
     text.contains(&format!("\"{path}\"")) || text.contains(&format!("\"{path}#"))
 }
@@ -350,7 +350,7 @@ fn source_files(dir: &Path, visit: &mut dyn FnMut(&Path, &str)) {
     }
 }
 
-/// Chiede conferma e manda l'asset nel Cestino.
+/// Asks for confirmation and sends the asset to the Recycle Bin.
 pub fn ask_delete(path: String, window: &mut Window, cx: &mut App) {
     let Some(users) = ProjectState::global(cx).read(cx).current.as_ref().map(|project| users(project, &path)) else { return };
     let detail = if users.is_empty() {
@@ -378,20 +378,20 @@ pub fn ask_delete(path: String, window: &mut Window, cx: &mut App) {
     .detach();
 }
 
-/// Manda l'asset e il suo file di accompagnamento nel Cestino di Windows. Un
-/// errore del Cestino arriva dopo, con un avviso.
+/// Sends the asset and its companion file to the Windows Recycle Bin. A
+/// Recycle Bin error arrives later, with a notice.
 pub fn delete(path: &str, cx: &mut App) -> Result<()> {
     let source = open(cx)?.join(path);
     // The next scan drops it from the asset registry.
-    // Prima la scheda: il suo testo non deve poter riscrivere il file.
+    // First the tab: its text must not be able to rewrite the file.
     crate::panels::asset_document::discard_draft(path);
     Workspace::global(cx).update(cx, |workspace, cx| workspace.close_asset_document(path, cx));
     let data = oxide_project::companions(&source.to_string_lossy()).into_iter().map(PathBuf::from);
     let files: Vec<PathBuf> = [source].into_iter().chain(data).filter(|file| file.exists()).collect();
     let path = path.to_owned();
     let level = Session::global(cx).read(cx).scene_path.clone().filter(|level| files.first() == Some(level));
-    // Fuori dal thread dell'interfaccia: con un disco occupato il Cestino può
-    // metterci parecchio, e l'editor resterebbe fermo.
+    // Outside the interface thread: with a busy disk the Recycle Bin can
+    // take a long time, and the editor would freeze.
     let recycled = cx.background_executor().spawn(async move { crate::win32::recycle(&files) });
     cx.spawn(async move |cx| {
         let recycled = recycled.await;
@@ -415,7 +415,7 @@ pub fn delete(path: &str, cx: &mut App) -> Result<()> {
     Ok(())
 }
 
-/// Cambia nome a un asset, e il nome in chi lo usa.
+/// Renames an asset, and the name in whoever uses it.
 pub fn rename(path: &str, name: &str, cx: &mut App) -> Result<String> {
     let name = name.trim();
     let (stem, extension) = split_extension(file_name(path));
@@ -449,7 +449,7 @@ pub fn rename(path: &str, name: &str, cx: &mut App) -> Result<String> {
     }
     // Same asset under a new name: it keeps its GUID and settings.
     AssetRegistry::rename(&content, path, &new_path)?;
-    // Il codice del gioco e i glTF restano com'erano: li cambia chi li ha scritti.
+    // The game code and the glTFs stay as they were: whoever wrote them changes them.
     let mut left = Vec::new();
     for user in &users {
         let file = content.join(user);
@@ -478,16 +478,16 @@ pub fn rename(path: &str, name: &str, cx: &mut App) -> Result<String> {
     Ok(new_path)
 }
 
-/// Porta all'asset nel Content Browser: il pannello davanti, la sua cartella,
-/// l'asset selezionato e messo in evidenza.
+/// Takes to the asset in the Content Browser: the panel in front, its folder,
+/// the asset selected and highlighted.
 pub fn show_in_content_browser(path: &str, cx: &mut App) {
     use crate::panels::PanelKind;
     ProjectState::global(cx).update(cx, |state, cx| state.reveal(path, cx));
     let workspace = Workspace::global(cx);
-    // A fine evento: il click può venire da una finestra che va aggiornata.
+    // At the end of the event: the click may come from a window that needs updating.
     cx.defer(move |cx| {
         workspace.update(cx, |workspace, cx| {
-            // Il documento aperto copre i pannelli della scena.
+            // The open document covers the scene panels.
             if workspace.active_document().is_some() && workspace.locate(PanelKind::ContentBrowser, cx).is_none_or(|entry| entry.main) {
                 workspace.focus_document(None, cx);
             }
@@ -496,8 +496,8 @@ pub fn show_in_content_browser(path: &str, cx: &mut App) {
     });
 }
 
-/// L'asset del Content da cui viene un file caricato dal gioco (una texture
-/// importata ha un altro nome).
+/// The Content asset a file loaded by the game comes from (an imported
+/// texture has another name).
 pub fn source_of(path: &str, project: &OpenProject) -> Option<String> {
     if project.record(path).is_some() {
         return Some(path.to_owned());
@@ -506,8 +506,8 @@ pub fn source_of(path: &str, project: &OpenProject) -> Option<String> {
     project.db.get(entry.source).map(|record| record.path.clone())
 }
 
-/// Gli asset usati dall'entità selezionata: prima quelli indicati nei suoi
-/// componenti, poi quelli che il gioco ha caricato per lei.
+/// The assets used by the selected entity: first those indicated in its
+/// components, then those the game loaded for it.
 pub fn assets_of_selected(cx: &App) -> Vec<String> {
     let session = Session::global(cx).read(cx);
     let Some(details) = session.details.as_ref().filter(|details| Some(details.entity) == session.selected) else { return Vec::new() };
@@ -530,7 +530,7 @@ pub fn assets_of_selected(cx: &App) -> Vec<String> {
     found
 }
 
-/// Tutti i testi dentro un valore JSON.
+/// All the texts inside a JSON value.
 pub fn strings(value: &serde_json::Value, visit: &mut dyn FnMut(&str)) {
     match value {
         serde_json::Value::String(text) => visit(text),
@@ -540,7 +540,7 @@ pub fn strings(value: &serde_json::Value, visit: &mut dyn FnMut(&str)) {
     }
 }
 
-/// Un'azione non riuscita si vede: non finisce solo nel log.
+/// A failed action is visible: it does not only end up in the log.
 pub fn report<T>(result: Result<T>, title: impl Into<gpui::SharedString>, cx: &mut App) {
     if let Err(err) = result {
         Toast::error(title).text(format!("{err:#}")).show(cx);

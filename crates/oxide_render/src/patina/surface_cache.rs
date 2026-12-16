@@ -1,13 +1,13 @@
-//! Surface cache, lato mondo principale (cap. 03): risoluzione desiderata di
-//! ogni card, allocazione nell'atlas e cattura con camere ortografiche.
+//! Surface cache, main world side (ch. 03): desired resolution of
+//! each card, allocation in the atlas and capture with orthographic cameras.
 //!
-//! Cattura: ogni card si disegna con una camera ortografica lungo il suo asse,
-//! che vede solo l'entità della card. Per isolarla, l'entità riceve per un frame
-//! un `RenderLayers` in più, quello della camera di cattura. Le luci restano sul
-//! layer 0, quindi le camere di cattura non calcolano ombre. Il G-buffer deferred
-//! della camera viene poi copiato nell'atlas (`surface_cache_gpu`): così la
-//! cattura usa i materiali di Bevy (texture, emissivo, normal map) senza
-//! shader propri.
+//! Capture: each card is drawn with an orthographic camera along its axis,
+//! which sees only the entity of the card. To isolate it, the entity gets for one frame
+//! one extra `RenderLayers`, that of the capture camera. Lights stay on
+//! layer 0, so the capture cameras do not compute shadows. The deferred G-buffer
+//! of the camera is then copied into the atlas (`surface_cache_gpu`): so the
+//! capture uses Bevy's materials (textures, emissive, normal map) without
+//! shaders of its own.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::RenderLayers;
@@ -29,26 +29,26 @@ use super::settings::Patina;
 use crate::material_graph::GraphMaterialAsset;
 use crate::materials::CustomMaterial;
 
-/// Lato dell'atlas in texel: 16 × 16 pagine da 128.
+/// Side of the atlas in texels: 16 × 16 pages of 128.
 pub const ATLAS_SIZE: u32 = 2048;
-/// Camere di cattura: ognuna costa una vista intera di CPU finché è accesa.
+/// Capture cameras: each one costs a whole view of CPU while it is on.
 pub const CAPTURE_CAMERAS: usize = 16;
-/// Camere usate quando le card da catturare sono poche: sparse nei frame, non si notano.
+/// Cameras used when the cards to capture are few: spread over the frames, they go unnoticed.
 const CAPTURE_CAMERAS_STEADY: usize = 4;
-/// Card in attesa oltre le quali si usano tutte le camere: all'apertura di una
-/// scena la luce indiretta manca finché le card non sono catturate.
+/// Pending cards beyond which all the cameras are used: when a scene
+/// opens the indirect light is missing until the cards are captured.
 const CAPTURE_BACKLOG: usize = 64;
-/// Frame fra due ricatture periodiche, quando nessuna card ne ha bisogno subito.
+/// Frames between two periodic recaptures, when no card needs one right away.
 const REFRESH_INTERVAL: u64 = 8;
-/// Primo layer di render delle camere di cattura.
+/// First render layer of the capture cameras.
 const CAPTURE_LAYER_BASE: usize = 24;
 
-/// Segna le entità interne di Patina (camere di cattura): l'editor non le
-/// mostra e le scene non le salvano.
+/// Marks the internal entities of Patina (capture cameras): the editor does not
+/// show them and scenes do not save them.
 #[derive(Component, Default, Clone, Copy)]
 pub struct PatinaInternal;
 
-/// Una camera di cattura e il lavoro che sta facendo in questo frame.
+/// A capture camera and the work it is doing in this frame.
 #[derive(Component, Clone, ExtractComponent)]
 #[extract_app(RenderApp)]
 pub struct CardCaptureCamera {
@@ -61,28 +61,28 @@ pub struct CaptureJob {
     pub entity: Entity,
     pub card: u32,
     pub rect: AtlasRect,
-    /// Assi della card nel mondo (x, y, normale), normalizzati.
+    /// Axes of the card in the world (x, y, normal), normalized.
     pub axes: [Vec3; 3],
-    /// I primi frame preparano (layer di render, visibilità e fasi di render
-    /// della camera); la copia nell'atlas avviene quando `ready` diventa vero.
+    /// The first frames prepare (render layer, visibility and render phases
+    /// of the camera); the copy into the atlas happens when `ready` becomes true.
     pub ready: bool,
     pub waited: u8,
 }
 
-/// Frame di attesa prima della copia: le fasi di render di Bevy si aggiornano
-/// con un frame di ritardo rispetto alla visibilità.
+/// Frames to wait before the copy: Bevy's render phases update
+/// one frame late with respect to visibility.
 const CAPTURE_WAIT_FRAMES: u8 = 2;
 
 #[derive(Clone, Copy, Debug)]
 pub struct CardState {
     pub rect: Option<AtlasRect>,
-    /// Il contenuto dell'atlas è valido (cattura completata).
+    /// The contents of the atlas are valid (capture completed).
     pub captured: bool,
-    /// Numero della cattura che l'ha scritta: le più vecchie si rifanno per prime.
+    /// Number of the capture that wrote it: the oldest ones are redone first.
     pub captured_at: u64,
 }
 
-/// Lo stato di tutte le card, copiato nel render world quando cambia.
+/// The state of all the cards, copied into the render world when it changes.
 #[derive(Resource, Default, Clone, ExtractResource)]
 #[extract_app(RenderApp)]
 pub struct SurfaceCacheSnapshot {
@@ -94,8 +94,8 @@ pub struct SurfaceCacheSnapshot {
 pub struct SurfaceCache {
     allocator: PageAllocator,
     cards: HashMap<Entity, Vec<(Card, CardState)>>,
-    /// Il layer di render originale delle entità in cattura, da rimettere quando
-    /// nessuna camera di cattura le usa più.
+    /// The original render layer of the entities being captured, to restore when
+    /// no capture camera uses them any more.
     original_layers: HashMap<Entity, Option<RenderLayers>>,
     dirty: bool,
     revision: u64,
@@ -133,9 +133,9 @@ pub(super) fn build(app: &mut App) {
         .add_systems(Startup, spawn_capture_cameras)
         .add_systems(
             PostUpdate,
-            // Prima della propagazione: la camera di cattura deve avere la
-            // trasformazione giusta nel frame in cui disegna. Usa lo snapshot
-            // della scena del frame prima (le istanze statiche non cambiano).
+            // Before propagation: the capture camera must have the right
+            // transform in the frame it draws in. It uses the snapshot
+            // of the scene of the previous frame (static instances do not change).
             (
                 recapture_edited_materials::<StandardMaterial>.run_if(resource_exists::<Messages<AssetEvent<StandardMaterial>>>),
                 recapture_edited_materials::<CustomMaterial>.run_if(resource_exists::<Messages<AssetEvent<CustomMaterial>>>),
@@ -189,7 +189,7 @@ fn spawn_capture_cameras(mut commands: Commands, mut images: ResMut<Assets<Image
     }
 }
 
-/// Le dimensioni di una card nel mondo: semi-estensioni lungo i suoi assi.
+/// The dimensions of a card in the world: half-extents along its axes.
 fn world_axes(card: &Card, world_from_local: &Mat4) -> ([Vec3; 3], Vec3) {
     let axes = card.axes();
     let mut out = [Vec3::ZERO; 3];
@@ -203,7 +203,7 @@ fn world_axes(card: &Card, world_from_local: &Mat4) -> ([Vec3; 3], Vec3) {
     (out, extent)
 }
 
-/// Un materiale modificato o cambiato: le card delle sue entità si ricatturano subito.
+/// A material that was modified or changed: the cards of its entities are recaptured right away.
 fn recapture_edited_materials<M: Material>(
     mut events: MessageReader<AssetEvent<M>>,
     entities: Query<(Entity, &MeshMaterial3d<M>)>,
@@ -232,8 +232,8 @@ fn update_surface_cache(
     mut commands: Commands,
 ) {
     let cache = cache.as_mut();
-    // 1. Le catture copiate nel frame scorso sono valide; quelle appena preparate
-    //    passano alla copia. Poi i layer tornano com'erano.
+    // 1. The captures copied in the previous frame are valid; the ones just prepared
+    //    move on to the copy. Then the layers go back as they were.
     let mut busy = Vec::new();
     for (mut capture, mut camera, _, _) in &mut capture_cameras {
         if let Some(job) = capture.job.as_mut()
@@ -249,8 +249,8 @@ fn update_surface_cache(
                 && let Some((_, state)) = states.get_mut(job.card as usize)
                 && state.rect == Some(job.rect)
             {
-                // Una ricattura riscrive gli stessi texel: le card sulla GPU non
-                // cambiano, e rifare la tabella a ogni frame costava 1 ms di CPU.
+                // A recapture rewrites the same texels: the cards on the GPU do not
+                // change, and rebuilding the table every frame cost 1 ms of CPU.
                 cache.dirty |= !state.captured;
                 state.captured = true;
                 cache.captured_total += 1;
@@ -264,7 +264,7 @@ fn update_surface_cache(
         return;
     };
 
-    // 2. Card delle istanze: nuove, sparite, risoluzione desiderata.
+    // 2. Cards of the instances: new, gone, desired resolution.
     let alive: HashMap<Entity, usize> = scene.instances.iter().enumerate().map(|(i, inst)| (inst.entity, i)).collect();
     let gone: Vec<Entity> = cache.cards.keys().filter(|e| !alive.contains_key(*e)).copied().collect();
     for entity in gone {
@@ -275,7 +275,7 @@ fn update_surface_cache(
         }
         cache.dirty = true;
     }
-    // (priorità, entità, card, dimensioni volute)
+    // (priority, entity, card, wanted size)
     let mut requests: Vec<(f32, Entity, u32, Option<(u32, u32)>)> = Vec::new();
     for instance in &scene.instances {
         let Some(data) = library.get(instance.mesh) else { continue };
@@ -285,7 +285,7 @@ fn update_surface_cache(
         for (index, (card, state)) in states.iter().enumerate() {
             let (axes, extent) = world_axes(card, &instance.world_from_local);
             let center = instance.world_from_local.transform_point3(Vec3::from_array(card.center));
-            // Distanza dal box della card (0 dentro).
+            // Distance from the card box (0 inside).
             let local = camera - center;
             let outside = Vec3::new(
                 (local.dot(axes[0]).abs() - extent.x).max(0.0),
@@ -296,14 +296,14 @@ fn update_surface_cache(
             let wanted = atlas::desired_resolution([extent.x, extent.y], distance, atlas::PAGE_SIZE);
             let current = state.rect.map(|r| (r.w, r.h));
             if wanted != current || (wanted.is_some() && !state.captured) {
-                // Prima quelle che contano di più per la luce: grandi e vicine.
+                // First those that matter most for the light: large and near.
                 let priority = distance * distance / (extent.x * extent.y).max(1e-4);
                 requests.push((priority, instance.entity, index as u32, wanted));
             }
         }
     }
 
-    // 3. Richieste in ordine di priorità: prima libera, poi alloca e cattura entro il budget.
+    // 3. Requests in priority order: first free, then allocate and capture within the budget.
     requests.sort_by(|a, b| a.0.total_cmp(&b.0));
     let in_flight: Vec<(Entity, u32)> =
         capture_cameras.iter().filter_map(|(c, ..)| c.job.map(|job| (job.entity, job.card))).collect();
@@ -337,10 +337,10 @@ fn update_surface_cache(
         jobs.push(CaptureJob { entity, card, rect, axes, ready: false, waited: 0 });
     }
 
-    // 3b. Ricattura (R03-20) della card catturata da più tempo. Costa una vista
-    //     intera di CPU, quindi ogni frame solo finché serve: le card del primo
-    //     giro (quando le pipeline di cattura non erano ancora compilate) e quelle
-    //     col materiale cambiato. Le altre ogni `REFRESH_INTERVAL` frame.
+    // 3b. Recapture (R03-20) of the card captured longest ago. It costs a whole view
+    //     of CPU, so every frame only while needed: the cards of the first
+    //     round (when the capture pipelines were not yet compiled) and those
+    //     with a changed material. The others every `REFRESH_INTERVAL` frames.
     cache.frame = cache.frame.wrapping_add(1);
     if !free_cameras.is_empty() {
         let mut captured = 0u64;
@@ -364,7 +364,7 @@ fn update_surface_cache(
         }
     }
 
-    // 4. Le camere di cattura per questo frame.
+    // 4. The capture cameras for this frame.
     let mut jobs = jobs.into_iter();
     for (mut capture, mut camera, mut transform, mut projection) in &mut capture_cameras {
         if capture.job.is_some() {
@@ -375,7 +375,7 @@ fn update_surface_cache(
         let card = cache.cards[&job.entity][job.card as usize].0;
         let (axes, extent) = world_axes(&card, &instance.world_from_local);
         let center = instance.world_from_local.transform_point3(Vec3::from_array(card.center));
-        // Occhio davanti alla card, sguardo verso l'interno della mesh (−normale).
+        // Eye in front of the card, looking towards the inside of the mesh (−normal).
         *transform = Transform::from_translation(center + axes[2] * extent.z)
             .looking_to(-axes[2], axes[1]);
         if let Projection::Orthographic(ortho) = projection.as_mut() {
@@ -383,9 +383,9 @@ fn update_surface_cache(
             ortho.far = 2.0 * extent.z;
             ortho.scaling_mode = ScalingMode::Fixed { width: 2.0 * extent.x, height: 2.0 * extent.y };
         }
-        // Niente viewport: la camera disegna tutta l'immagine 128×128 e la copia
-        // ricampiona nel rettangolo della card. Con un viewport parziale gli
-        // screenshot della finestra di Bevy 0.20 smettono di arrivare.
+        // No viewport: the camera draws the whole 128×128 image and the copy
+        // resamples into the card rectangle. With a partial viewport the
+        // screenshots of the Bevy 0.20 window stop arriving.
         camera.is_active = true;
         trace!(
             "patina: capturing card {} of {:?}: center {center}, extent {extent}, axes {axes:?}, {}×{}",
@@ -417,10 +417,10 @@ fn update_surface_cache(
     }
 }
 
-/// I layer di render delle entità in cattura, decisi una volta per frame: il
-/// layer originale più quelli delle camere che le stanno catturando (in
-/// preparazione o in copia). Le entità che nessuna camera usa più tornano al
-/// layer originale.
+/// The render layers of the entities being captured, decided once per frame: the
+/// original layer plus those of the cameras capturing them (in
+/// preparation or in copy). Entities that no camera uses any more go back to the
+/// original layer.
 fn apply_capture_layers(
     cache: &mut SurfaceCache,
     capture_cameras: &Query<(&mut CardCaptureCamera, &mut Camera, &mut Transform, &mut Projection)>,

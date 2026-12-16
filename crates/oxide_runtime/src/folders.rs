@@ -1,12 +1,12 @@
-//! Le cartelle dell'Outliner, come quelle di Unreal: servono solo a tenere in
-//! ordine il livello nell'editor. Un'entità radice ricorda la sua cartella
-//! ([`EditorFolder`], salvato con il livello); gerarchia, trasformazioni e
-//! gioco non cambiano. Le cartelle vuote vivono solo nell'editor.
+//! The Outliner folders, like Unreal's: they serve only to keep the
+//! level tidy in the editor. A root entity remembers its folder
+//! ([`EditorFolder`], saved with the level); hierarchy, transforms and
+//! game do not change. Empty folders live only in the editor.
 
 use bevy::prelude::*;
 
-/// La cartella dell'Outliner in cui sta un'entità radice: un percorso con `/`
-/// (`Enemies/Guards`). Sui figli non conta: seguono il genitore.
+/// The Outliner folder an entity root is in: a path with `/`
+/// (`Enemies/Guards`). It does not count on children: they follow the parent.
 #[derive(Component, Reflect, Clone, Default, Debug, PartialEq, Eq)]
 #[reflect(Component, Default, Clone, PartialEq)]
 pub struct EditorFolder {

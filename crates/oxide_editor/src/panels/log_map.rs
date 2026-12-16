@@ -1,24 +1,24 @@
-//! La barra di scorrimento dell'Output Log con l'anteprima di tutto il log:
-//! una lineetta per riga, gialla o rossa per avvisi ed errori, così si vede
-//! subito dove sono. Si clicca e si trascina come una barra normale.
+//! The scrollbar of the Output Log with a preview of the whole log:
+//! one dash per line, yellow or red for warnings and errors, so you can see
+//! at once where they are. It is clicked and dragged like a normal bar.
 
 use crate::log::Level;
 use crate::ui;
 use gpui::{Bounds, Pixels, Window, fill, point, px, rgb, size};
 use gpui_component::scroll::ScrollbarHandle;
 
-/// Larghezza dell'anteprima e della barra alla sua destra.
+/// Width of the preview and of the bar to its right.
 pub const WIDTH: f32 = 74.;
 const BAR: f32 = 10.;
-/// Altezza di una riga quando ci stanno tutte.
+/// Height of a line when they all fit.
 const LINE: f32 = 3.;
-/// Passo con cui si disegna quando sono troppe.
+/// Step used to draw when there are too many.
 const STEP: f32 = 2.;
 const MIN_THUMB: f32 = 16.;
-/// Caratteri di una riga che riempie l'anteprima.
+/// Characters of a line that fills the preview.
 const FULL_LINE: f32 = 160.;
 
-/// Una riga del log nell'anteprima.
+/// A log line in the preview.
 #[derive(Debug, Clone, Copy)]
 pub struct Mark {
     pub level: Level,
@@ -26,19 +26,19 @@ pub struct Mark {
     pub divider: bool,
 }
 
-/// La parte in vista: dove comincia e quanto è alta, in pixel della barra.
+/// The part in view: where it starts and how tall it is, in pixels of the bar.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Thumb {
     pub top: f32,
     pub height: f32,
 }
 
-/// Quanto è alta l'anteprima di `count` righe in una barra alta `height`.
+/// How tall the preview of `count` lines is in a bar `height` tall.
 fn map_height(count: usize, height: f32) -> f32 {
     (count as f32 * LINE).min(height)
 }
 
-/// `None` se si vede già tutto.
+/// `None` if everything is already in view.
 pub fn thumb(count: usize, height: f32, view: f32, content: f32, scrolled: f32) -> Option<Thumb> {
     if view <= 0. || content <= view + 1. {
         return None;
@@ -49,14 +49,14 @@ pub fn thumb(count: usize, height: f32, view: f32, content: f32, scrolled: f32) 
     Some(Thumb { top: progress * (map - tall), height: tall })
 }
 
-/// Di quanto scorrere perché la parte in vista cominci a `top`.
+/// How far to scroll so that the part in view starts at `top`.
 pub fn scroll_for(top: f32, count: usize, height: f32, view: f32, content: f32) -> f32 {
     let Some(thumb) = thumb(count, height, view, content, 0.) else { return 0. };
     let free = map_height(count, height) - thumb.height;
     if free <= 0. { 0. } else { (top / free).clamp(0., 1.) * (content - view) }
 }
 
-/// Vista, contenuto e quanto si è già fatto scorrere.
+/// View, content and how far it has already been scrolled.
 pub fn measure(handle: &dyn ScrollbarHandle) -> (f32, f32, f32) {
     (f32::from(handle.viewport_bounds().size.height), f32::from(handle.content_size().height), -f32::from(handle.offset().y))
 }

@@ -1,10 +1,10 @@
-//! Final gather a screen probe e composite (cap. 07 e cap. 01 §1.5),
-//! versione semplificata: vedi `docs/patina.md`.
+//! Final gather with screen probes and composite (ch. 07 and ch. 01 §1.5),
+//! simplified version: see `docs/patina.md`.
 //!
-//! Per vista: probe ogni 16×16 pixel, 64 raggi ciascuno (mesh SDF vicine, poi
-//! global SDF, poi cielo; luce dalla surface cache), SH L1, interpolazione per
-//! pixel e accumulo temporale. Il composite somma l'irradianza × colore diffuso
-//! alla scena dopo la luce diretta di Bevy.
+//! Per view: a probe every 16×16 pixels, 64 rays each (nearby mesh SDFs, then
+//! global SDF, then sky; light from the surface cache), SH L1, per-pixel
+//! interpolation and temporal accumulation. The composite adds the irradiance × diffuse colour
+//! to the scene after Bevy's direct light.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -38,9 +38,9 @@ use super::settings::{Patina, PatinaQuality, PatinaSettings};
 use crate::visualize::ActiveVisualization;
 
 pub const PROBE_TILE: u32 = 16;
-/// Peso del frame nuovo nell'accumulo temporale.
+/// Weight of the new frame in the temporal accumulation.
 const HISTORY_WEIGHT: f32 = 0.1;
-/// Roughness sotto cui si tracciano riflessioni dedicate (`gi.Reflections.MaxRoughnessToTrace`).
+/// Roughness below which dedicated reflections are traced (`gi.Reflections.MaxRoughnessToTrace`).
 pub const MAX_ROUGHNESS_TO_TRACE: f32 = 0.4;
 
 #[repr(C)]
@@ -66,7 +66,7 @@ struct GpuCompositeParams {
     values: [f32; 4],
 }
 
-/// Risorse del final gather di una vista.
+/// Resources of the final gather of a view.
 #[derive(Component)]
 pub struct GatherTextures {
     size: UVec2,
@@ -75,14 +75,14 @@ pub struct GatherTextures {
     sh_buffer: Buffer,
     pub probe_radiance: (Texture, TextureView),
     history: [(Texture, TextureView); 2],
-    /// Riflessioni: raggi a metà risoluzione e storia a piena risoluzione.
+    /// Reflections: half-resolution rays and full-resolution history.
     reflection_rays: (Texture, TextureView),
     reflection_history: [(Texture, TextureView); 2],
     frame: AtomicU32,
 }
 
 impl GatherTextures {
-    /// L'irradianza indiretta di questo frame (dopo il gather).
+    /// The indirect irradiance of this frame (after the gather).
     pub fn irradiance_view(&self) -> &TextureView {
         let frame = self.frame.load(Ordering::Relaxed);
         &self.history[(frame as usize + 1) % 2].1
@@ -92,7 +92,7 @@ impl GatherTextures {
         &self.probe_buffer
     }
 
-    /// Le riflessioni di questo frame (dopo la ricostruzione).
+    /// The reflections of this frame (after the reconstruction).
     pub fn reflections_view(&self) -> &TextureView {
         let frame = self.frame.load(Ordering::Relaxed);
         &self.reflection_history[(frame as usize + 1) % 2].1
@@ -104,11 +104,11 @@ pub(crate) struct GatherPipelines {
     layout: BindGroupLayoutDescriptor,
     place: CachedComputePipelineId,
     trace: CachedComputePipelineId,
-    /// Varianti con le ray query (F7), se la GPU ha le feature di Solari.
+    /// Variants with ray queries (F7), if the GPU has the Solari features.
     trace_hw: Option<CachedComputePipelineId>,
     reflect_trace_hw: Option<CachedComputePipelineId>,
     integrate: CachedComputePipelineId,
-    /// Gather a irradiance field (qualità Low).
+    /// Gather as an irradiance field (Low quality).
     integrate_field: CachedComputePipelineId,
     reflect_layouts: [BindGroupLayoutDescriptor; 2],
     reflect_trace: CachedComputePipelineId,
@@ -143,8 +143,8 @@ pub(super) fn build(app: &mut App) {
         );
 }
 
-/// La luce ambiente di Bevy è costante: con Patina la luce indiretta arriva
-/// dal gather. Una camera Patina senza `AmbientLight` propria la riceve a zero.
+/// Bevy's ambient light is constant: with Patina the indirect light comes
+/// from the gather. A Patina camera without its own `AmbientLight` receives it at zero.
 fn no_ambient_on_patina_cameras(mut commands: Commands, cameras: Query<Entity, (With<Patina>, Without<AmbientLight>)>) {
     for camera in &cameras {
         commands.entity(camera).insert(AmbientLight { brightness: 0.0, ..default() });
@@ -394,8 +394,8 @@ pub(super) fn patina_gather(
     };
     let (Some(scene), Some(global)) = (&sdf.scene_bind_group, &sdf.global_bind_group) else { return };
     let frame = gather.frame.fetch_add(1, Ordering::Relaxed) + 1;
-    // Ray tracing hardware (F7): una decisione per tutta la vista; servono la
-    // TLAS di questo frame e la variante della pipeline.
+    // Hardware ray tracing (F7): one decision for the whole view; the TLAS of
+    // this frame and the pipeline variant are needed.
     let rt_group = raytracing.as_ref().and_then(|r| r.bind_group.as_ref());
     let trace_hw = pipelines.trace_hw.and_then(|id| pipeline_cache.get_compute_pipeline(id));
     let rt_mode = match (rt_group, trace_hw) {
@@ -406,7 +406,7 @@ pub(super) fn patina_gather(
     let trace_scale = settings.as_ref().map(|s| s.trace_distance_scale).unwrap_or(1.0);
     let params = GpuGatherParams {
         size: [gather.probes.x, gather.probes.y, frame, rt_mode],
-        // Medium e Low: niente mesh SDF, solo global SDF (R01-29 c).
+        // Medium and Low: no mesh SDFs, global SDF only (R01-29 c).
         values: [
             pre_exposure,
             if quality >= PatinaQuality::High { units::MESH_SDF_TRACE_DISTANCE } else { 0.0 },
@@ -421,7 +421,7 @@ pub(super) fn patina_gather(
         contents: bytemuck::bytes_of(&params),
         usage: BufferUsages::UNIFORM,
     });
-    // Scrive nella storia di indice (frame % 2), legge l'altra.
+    // Writes to the history at index (frame % 2), reads the other.
     let (read, write) = (&gather.history[frame as usize % 2].1, &gather.history[(frame as usize + 1) % 2].1);
     let bind_group = device.create_bind_group(
         "patina_gather",
@@ -440,8 +440,8 @@ pub(super) fn patina_gather(
         )),
     );
     let size = gather.size;
-    // Radiance cache: l'update tra il piazzamento e il trace degli screen probe,
-    // il lookup (group 4) nel trace.
+    // Radiance cache: the update between placement and the trace of the screen probes,
+    // the lookup (group 4) in the trace.
     let screen_probe_count = gather.probes.x * gather.probes.y;
     let update = cache.and_then(|cache| {
         radiance_cache
@@ -474,7 +474,7 @@ pub(super) fn patina_gather(
             .command_encoder()
             .begin_compute_pass(&ComputePassDescriptor { label: Some("patina_radiance_cache"), timestamp_writes: None });
         let span = diagnostics.pass_span(&mut pass, "patina_radiance_cache");
-        // I probe della cache con le ray query solo in modalità hardware piena.
+        // The cache probes with ray queries only in full hardware mode.
         let hardware = (rt_mode == 1).then(|| (&cull.bind_group, &lookup, rt_group.expect("rt_mode > 0")));
         radiance_cache.record_update(&mut pass, &pipeline_cache, update, cache, scene, global, hardware);
         span.end(&mut pass);
@@ -484,7 +484,7 @@ pub(super) fn patina_gather(
         .begin_compute_pass(&ComputePassDescriptor { label: Some("patina_final_gather"), timestamp_writes: None });
     let span = diagnostics.pass_span(&mut pass, "patina_final_gather");
     bind_all(&mut pass);
-    // Low: niente raggi degli screen probe, l'irradianza viene dalla cache.
+    // Low: no screen probe rays, the irradiance comes from the cache.
     if quality != PatinaQuality::Low {
         match (rt_mode, trace_hw, rt_group) {
             (1 | 2, Some(trace_hw), Some(rt)) => {
@@ -500,8 +500,8 @@ pub(super) fn patina_gather(
     span.end(&mut pass);
     drop(pass);
 
-    // Riflessioni: raggi a metà risoluzione, poi ricostruzione e accumulo.
-    // Da Medium in giù niente raggi: il composite usa la speculare ruvida.
+    // Reflections: half-resolution rays, then reconstruction and accumulation.
+    // From Medium down no rays: the composite uses the rough specular.
     if quality < PatinaQuality::High {
         return;
     }
@@ -588,7 +588,7 @@ pub(crate) fn patina_composite(
     mut ctx: RenderContext,
 ) {
     let (target, prepass, view_offset, gather, patina) = view.into_inner();
-    // Senza raggi di riflessione (Medium, Low) la speculare è tutta ruvida.
+    // Without reflection rays (Medium, Low) the specular is all rough.
     let max_roughness = if patina.quality >= PatinaQuality::High { MAX_ROUGHNESS_TO_TRACE } else { 0.0 };
     let Some(pipelines) = pipelines else { return };
     let format = target.main_texture_format();
@@ -601,7 +601,7 @@ pub(crate) fn patina_composite(
                 shader: pipelines.composite_shader.clone(),
                 targets: vec![Some(ColorTargetState {
                     format,
-                    // Additivo: la luce indiretta si somma a quella diretta.
+                    // Additive: the indirect light adds to the direct light.
                     blend: Some(BlendState {
                         color: BlendComponent { src_factor: BlendFactor::One, dst_factor: BlendFactor::One, operation: BlendOperation::Add },
                         alpha: BlendComponent { src_factor: BlendFactor::Zero, dst_factor: BlendFactor::One, operation: BlendOperation::Add },

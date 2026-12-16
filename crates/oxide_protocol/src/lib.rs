@@ -1,7 +1,7 @@
-//! Contratto tra l'editor e il processo di gioco.
+//! Contract between the editor and the game process.
 //!
-//! Questo crate non dipende né da Bevy né da GPUI: è l'unica cosa che i due
-//! processi condividono.
+//! This crate depends neither on Bevy nor on GPUI: it is the only thing the two
+//! processes share.
 
 use serde::{Deserialize, Serialize};
 
@@ -33,42 +33,42 @@ pub mod wave;
 /// sources, computed at build time ([`fingerprint`]). Never bumped by hand.
 pub const PROTOCOL_VERSION: u32 = fingerprint::parse_u32(env!("OXIDE_PROTOCOL_FINGERPRINT"));
 
-/// Porta BRP (HTTP su localhost) usata quando l'editor non ne indica una.
+/// BRP port (HTTP on localhost) used when the editor does not name one.
 pub const DEFAULT_BRP_PORT: u16 = 15702;
 
-/// Metodi BRP aggiunti da Oxide a quelli standard di `bevy_remote`.
+/// BRP methods added by Oxide to the standard ones of `bevy_remote`.
 pub mod methods {
-    /// Nessun parametro. Risponde con [`super::Hello`].
+    /// No parameters. Replies with [`super::Hello`].
     pub const HELLO: &str = "oxide.hello";
-    /// Parametri: [`super::ViewportBounds`]. Sposta e ridimensiona la finestra
-    /// di gioco dentro la finestra che la ospita in quel momento.
+    /// Parameters: [`super::ViewportBounds`]. Moves and resizes the game window
+    /// inside the window that hosts it at that moment.
     pub const VIEWPORT_SET_BOUNDS: &str = "oxide.viewport.set_bounds";
-    /// Parametri: [`super::ViewportAttach`]. Rende la finestra di gioco figlia
-    /// di `parent_hwnd` (se non lo è già), la posiziona e la mostra o nasconde.
-    /// Serve quando il viewport passa in una finestra flottante.
+    /// Parameters: [`super::ViewportAttach`]. Makes the game window a child
+    /// of `parent_hwnd` (if it is not already), positions it and shows or hides it.
+    /// Needed when the viewport moves to a floating window.
     pub const VIEWPORT_ATTACH: &str = "oxide.viewport.attach";
-    /// Parametri: [`super::PickRequest`]. Raycast dalla camera dell'editor.
-    /// Risponde con [`super::PickResult`] e aggiorna la selezione del runtime.
+    /// Parameters: [`super::PickRequest`]. Raycast from the editor camera.
+    /// Replies with [`super::PickResult`] and updates the runtime selection.
     pub const PICK: &str = "oxide.pick";
-    /// Parametri: [`super::Selection`]. La selezione decisa dall'editor.
+    /// Parameters: [`super::Selection`]. The selection decided by the editor.
     pub const EDITOR_SELECT: &str = "oxide.editor.select";
-    /// Nessun parametro. Risponde con [`super::EditorPoll`]: quello che è
-    /// successo nel viewport (selezione, modifiche col gizmo) dall'ultima volta.
+    /// No parameters. Replies with [`super::EditorPoll`]: what happened in
+    /// the viewport (selection, gizmo edits) since the last time.
     pub const EDITOR_POLL: &str = "oxide.editor.poll";
     /// Parametri: [`super::GizmoMode`].
     pub const GIZMO_SET_MODE: &str = "oxide.gizmo.set_mode";
-    /// Parametri: [`super::Simulation`]. Mette in pausa o riprende il tempo di gioco.
+    /// Parameters: [`super::Simulation`]. Pauses or resumes game time.
     pub const SIMULATION_SET: &str = "oxide.simulation.set";
-    /// Parametri: [`super::ScenePath`]. Risponde con [`super::SceneSaved`].
+    /// Parameters: [`super::ScenePath`]. Replies with [`super::SceneSaved`].
     pub const SCENE_SAVE: &str = "oxide.scene.save";
-    /// Parametri: [`super::ScenePath`]. Risponde con [`super::SceneLoaded`].
+    /// Parameters: [`super::ScenePath`]. Replies with [`super::SceneLoaded`].
     pub const SCENE_LOAD: &str = "oxide.scene.load";
-    /// Nessun parametro. Al posto della scena ne mette una vuota, con una luce
-    /// e una camera. Risponde con [`super::SceneLoaded`].
+    /// No parameters. Replaces the scene with an empty one, with a light
+    /// and a camera. Replies with [`super::SceneLoaded`].
     pub const SCENE_NEW: &str = "oxide.scene.new";
-    /// Parametri facoltativi: [`super::PhysicsDebugDraw`]; senza parametri
-    /// inverte lo stato. Risponde con [`super::PhysicsDebugDraw`]: il disegno
-    /// dei collider attivo o no. Esiste solo nei giochi con la fisica.
+    /// Optional parameters: [`super::PhysicsDebugDraw`]; without parameters it
+    /// toggles the state. Replies with [`super::PhysicsDebugDraw`]: whether the
+    /// collider drawing is on. Exists only in games with physics.
     pub const PHYSICS_DEBUG_DRAW: &str = "oxide.physics.debug_draw";
 }
 
@@ -77,8 +77,8 @@ pub struct Hello {
     pub protocol_version: u32,
 }
 
-/// Rettangolo del viewport in pixel fisici, relativo all'area client della
-/// finestra che lo ospita.
+/// Rectangle of the viewport in physical pixels, relative to the client area of
+/// the window that hosts it.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct ViewportBounds {
     pub x: i32,
@@ -87,28 +87,28 @@ pub struct ViewportBounds {
     pub height: u32,
 }
 
-/// Dove deve stare la finestra di gioco.
+/// Where the game window must be.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ViewportAttach {
-    /// Finestra dell'editor (principale o flottante) che ospita il viewport.
+    /// Editor window (main or floating) that hosts the viewport.
     pub parent_hwnd: isize,
     pub bounds: ViewportBounds,
-    /// Falso quando qualcosa dell'editor deve comparire sopra il viewport
-    /// (trascinamenti, menu) o quando la scheda del viewport non è visibile.
+    /// False when something of the editor must appear over the viewport
+    /// (drags, menus) or when the viewport tab is not visible.
     pub visible: bool,
-    /// Quanti pixel fisici, dall'alto, restano visibili. Il resto è ritagliato
-    /// (senza cambiare la dimensione del gioco) perché lì l'editor disegna
-    /// qualcosa sopra, come il cassetto dell'Output Log. `None`: tutto visibile.
+    /// How many physical pixels, from the top, stay visible. The rest is clipped
+    /// (without changing the size of the game) because the editor draws
+    /// something over it there, like the Output Log drawer. `None`: all visible.
     #[serde(default)]
     pub clip_height: Option<u32>,
-    /// I rettangoli (x, y, larghezza, altezza in pixel fisici, relativi al
-    /// viewport) da ritagliare: lì l'editor mostra menu e avvisi sopra il
-    /// gioco, che resta visibile tutto attorno.
+    /// The rectangles (x, y, width, height in physical pixels, relative to the
+    /// viewport) to clip: there the editor shows menus and notices over the
+    /// game, which stays visible all around.
     #[serde(default)]
     pub holes: Vec<[i32; 4]>,
 }
 
-/// Coordinate in pixel fisici, relative all'angolo del viewport.
+/// Coordinates in physical pixels, relative to the corner of the viewport.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 pub struct PickRequest {
     pub x: f32,
@@ -117,16 +117,16 @@ pub struct PickRequest {
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PickResult {
-    /// L'entità colpita, nel formato bit di `Entity` usato dal BRP.
+    /// The entity hit, in the `Entity` bit format used by BRP.
     pub entity: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct Selection {
-    /// L'entità principale (quella del gizmo e del pannello Details).
+    /// The main entity (that of the gizmo and of the Details panel).
     pub entity: Option<u64>,
-    /// Tutta la selezione, principale compresa (ultima). Vuota con un solo
-    /// elemento: vale `entity`.
+    /// The whole selection, main one included (last). Empty with a single
+    /// element: `entity` applies.
     #[serde(default)]
     pub entities: Vec<u64>,
 }
@@ -144,23 +144,23 @@ pub struct Simulation {
     pub paused: bool,
 }
 
-/// Disegno di debug della fisica (collider, contatti) nel viewport.
+/// Physics debug drawing (colliders, contacts) in the viewport.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PhysicsDebugDraw {
     pub enabled: bool,
 }
 
-/// Un `Transform` in forma neutra, senza dipendere da Bevy.
+/// A `Transform` in a neutral form, without depending on Bevy.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 pub struct TransformData {
     pub translation: [f32; 3],
-    /// Quaternione `[x, y, z, w]`.
+    /// Quaternion `[x, y, z, w]`.
     pub rotation: [f32; 4],
     pub scale: [f32; 3],
 }
 
-/// Una modifica fatta nel viewport (col gizmo), che l'editor registra nel
-/// suo log di comandi per poterla annullare.
+/// An edit made in the viewport (with the gizmo), which the editor records in
+/// its command log so it can be undone.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 pub struct TransformEdit {
     pub entity: u64,
@@ -170,49 +170,49 @@ pub struct TransformEdit {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct EditorPoll {
-    /// Cresce a ogni cambio di selezione fatto nel viewport.
+    /// Grows at every selection change made in the viewport.
     pub selection_revision: u64,
     pub selected: Option<u64>,
     pub transform_edits: Vec<TransformEdit>,
     pub gizmo_mode: GizmoMode,
     pub paused: bool,
-    /// Cresce quando cambia l'insieme delle entità (spawn, despawn, gerarchia,
-    /// caricamento di una scena): l'editor allora rilegge l'outliner.
+    /// Grows when the set of entities changes (spawn, despawn, hierarchy,
+    /// loading of a scene): the editor then re-reads the outliner.
     pub world_revision: u64,
-    /// Tutta la selezione del viewport, principale compresa (ultima).
+    /// The whole selection of the viewport, main one included (last).
     #[serde(default)]
     pub selection: Vec<u64>,
-    /// Play-In-Editor in corso.
+    /// Play-In-Editor running.
     #[serde(default)]
     pub playing: bool,
-    /// Cresce a ogni Play e a ogni Stop: le entità di prima non esistono più.
+    /// Grows at every Play and every Stop: the earlier entities no longer exist.
     #[serde(default)]
     pub play_revision: u64,
-    /// In Play ma staccati dalla camera del gioco.
+    /// In Play but detached from the game camera.
     #[serde(default)]
     pub ejected: bool,
-    /// In Play con il mouse libero: l'input non va al gioco.
+    /// In Play with the mouse free: input does not go to the game.
     #[serde(default)]
     pub mouse_released: bool,
     #[serde(default)]
     pub snap: editing::Snap,
     #[serde(default)]
     pub view_mode: editing::ViewMode,
-    /// Tasti premuti nel viewport e non usati dal gioco, nella sintassi delle
-    /// scorciatoie (`ctrl-z`, `delete`): il focus è della finestra del gioco,
-    /// quindi l'editor non li riceve da sé.
+    /// Keys pressed in the viewport and not used by the game, in the syntax of
+    /// the shortcuts (`ctrl-z`, `delete`): focus belongs to the game window,
+    /// so the editor does not receive them by itself.
     #[serde(default)]
     pub keystrokes: Vec<String>,
-    /// Dov'è la camera dell'editor: ci torna se il gioco riparte.
+    /// Where the editor camera is: it returns there if the game restarts.
     #[serde(default)]
     pub camera: Option<editing::CameraPose>,
-    /// La velocità della camera, se la rotellina l'ha cambiata dall'ultima volta.
+    /// The camera speed, if the scroll wheel changed it since the last time.
     #[serde(default)]
     pub camera_speed: Option<f32>,
-    /// Pennellate sul terreno finite dall'ultima volta.
+    /// Terrain brush strokes finished since the last time.
     #[serde(default)]
     pub terrain_edits: Vec<terrain::TerrainEdit>,
-    /// Gli shader di ciò che si vede sono compilati (o ci mettono troppo).
+    /// The shaders of what is seen are compiled (or take too long).
     #[serde(default)]
     pub ready: bool,
 }
@@ -225,7 +225,7 @@ pub struct ScenePath {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SceneSaved {
     pub entities: usize,
-    /// Componenti non serializzabili, lasciati fuori dal file.
+    /// Non-serializable components, left out of the file.
     pub skipped_components: Vec<String>,
 }
 
@@ -234,11 +234,11 @@ pub struct SceneLoaded {
     pub entities: usize,
 }
 
-/// Argomenti con cui l'editor avvia il processo di gioco.
+/// Arguments with which the editor starts the game process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct LaunchArgs {
-    /// HWND della finestra dell'editor che ospita il viewport.
-    /// `None` quando il gioco parte da solo, con una finestra normale.
+    /// HWND of the editor window that hosts the viewport.
+    /// `None` when the game starts on its own, with a normal window.
     pub parent_hwnd: Option<isize>,
     pub brp_port: Option<u16>,
     /// Show mode (`--oxide-show`, Live module): the game opens its outputs
@@ -267,7 +267,7 @@ impl LaunchArgs {
         args
     }
 
-    /// Gli argomenti sconosciuti o malformati vengono ignorati: appartengono al gioco.
+    /// Unknown or malformed arguments are ignored: they belong to the game.
     pub fn parse(args: impl IntoIterator<Item = String>) -> Self {
         let mut out = Self::default();
         let mut args = args.into_iter();

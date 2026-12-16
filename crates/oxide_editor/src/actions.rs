@@ -1,7 +1,7 @@
-//! I comandi dell'editor. Ogni comando è un'azione GPUI con un id stabile, un
-//! nome e una scorciatoia predefinita: menu, palette dei comandi (Ctrl+P),
-//! scorciatoie personalizzate (Editor Preferences) e controllo esterno passano
-//! tutti da qui, così fanno la stessa cosa.
+//! The editor commands. Every command is a GPUI action with a stable id, a
+//! name and a default shortcut: menus, command palette (Ctrl+P),
+//! custom shortcuts (Editor Preferences) and external control all go
+//! through here, so they do the same thing.
 
 use crate::i18n::tr;
 use crate::session::Session;
@@ -97,11 +97,11 @@ actions!(
     ]
 );
 
-/// Un comando dell'editor.
+/// An editor command.
 pub struct CommandDef {
-    /// Id stabile, usato nelle preferenze e dal controllo esterno.
+    /// Stable id, used in the preferences and by external control.
     pub id: &'static str,
-    /// Nome inglese (tradotto con `tr`).
+    /// English name (translated with `tr`).
     pub label: &'static str,
     pub category: &'static str,
     pub default_key: Option<&'static str>,
@@ -120,7 +120,7 @@ macro_rules! command {
     };
 }
 
-/// Tutti i comandi, nell'ordine della palette.
+/// All the commands, in palette order.
 pub const COMMANDS: &[CommandDef] = &[
     command!("file.open_project", "Open Project…", "File", None, OpenProject),
     command!("file.import_assets", "Import All Assets", "File", None, ImportAssets),
@@ -199,8 +199,8 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("window.level_settings", "Level Settings", "Window", None, ShowLevelSettings),
     command!("window.output_log", "Output Log", "Window", Some("ctrl-space"), ToggleOutputLog),
     command!("window.reset_layout", "Reset Layout", "Window", None, ResetLayout),
-    // Editor dei materiali a grafo: valgono con il grafo a fuoco. Lì Undo,
-    // Redo, Copy, Paste, Duplicate, Delete, Select All e Save agiscono sul grafo.
+    // Graph materials editor: they apply with the graph in focus. There Undo,
+    // Redo, Copy, Paste, Duplicate, Delete, Select All and Save act on the graph.
     command!("graph.add_node", "Material Graph: Add Node", "Material Graph", Some("tab"), GraphAddNode),
     command!("graph.frame", "Material Graph: Frame Selection", "Material Graph", Some("f"), GraphFrame),
     command!("graph.comment", "Material Graph: Add Comment", "Material Graph", Some("c"), GraphComment),
@@ -211,7 +211,7 @@ pub fn find(id: &str) -> Option<&'static CommandDef> {
     COMMANDS.iter().find(|command| command.id == id)
 }
 
-/// La scorciatoia in vigore per un comando: quella personalizzata, o la predefinita.
+/// The shortcut in force for a command: the custom one, or the default.
 pub fn keystroke_for(command: &CommandDef, cx: &App) -> Option<String> {
     let custom = crate::settings::Settings::global(cx).keybindings.get(command.id).cloned();
     match custom {
@@ -221,7 +221,7 @@ pub fn keystroke_for(command: &CommandDef, cx: &App) -> Option<String> {
     }
 }
 
-/// Testo di un tooltip: che cosa fa il pulsante e la scorciatoia in vigore.
+/// Text of a tooltip: what the button does and the shortcut in force.
 pub fn tip(text: &str, command: &str, cx: &App) -> String {
     match find(command).and_then(|command| keystroke_for(command, cx)) {
         Some(key) => format!("{text} ({})", crate::workspace::display_keystroke(&key)),
@@ -229,8 +229,8 @@ pub fn tip(text: &str, command: &str, cx: &App) -> String {
     }
 }
 
-/// Il comando per un tasto premuto nel viewport (la tastiera lì è del gioco).
-/// Durante il Play valgono solo i comandi di Play: il resto è del gioco.
+/// The command for a key pressed in the viewport (the keyboard there belongs to the game).
+/// During Play only the Play commands apply: the rest belongs to the game.
 pub fn for_viewport_keystroke(text: &str, playing: bool, cx: &App) -> Option<&'static CommandDef> {
     let pressed = gpui::Keystroke::parse_with_os(text, gpui::OperatingSystem::Windows).ok()?;
     let matches = |key: &str| gpui::Keystroke::parse_with_os(key, gpui::OperatingSystem::Windows).is_ok_and(|key| key.key == pressed.key && key.modifiers == pressed.modifiers);
@@ -239,20 +239,20 @@ pub fn for_viewport_keystroke(text: &str, playing: bool, cx: &App) -> Option<&'s
     }
     COMMANDS
         .iter()
-        // I comandi del grafo dei materiali condividono i tasti con altri (Tab, F, C, P).
+        // The graph materials commands share keys with others (Tab, F, C, P).
         .filter(|command| command.category != "Material Graph" && (!playing || command.category == "Play"))
         .find(|command| keystroke_for(command, cx).is_some_and(|key| matches(&key)))
 }
 
-/// Esegue un comando come se fosse stato scelto da menu.
+/// Runs a command as if it had been chosen from the menu.
 pub fn run(id: &str, cx: &mut App) -> bool {
     match find(id) {
         Some(command) => {
             let action = (command.action)();
-            // Rimandata a fine evento: chiamata dal click su una voce di menu
-            // (o dalla palette) la finestra attiva è già in aggiornamento, e
-            // `dispatch_action` fallirebbe in silenzio provando ad aggiornarla
-            // di nuovo (File › Open Project e Edit › Preferences non si aprivano).
+            // Deferred to the end of the event: called from a click on a menu entry
+            // (or from the palette) the active window is already being updated, and
+            // `dispatch_action` would fail silently trying to update it
+            // again (File › Open Project and Edit › Preferences did not open).
             cx.defer(move |cx| cx.dispatch_action(action.as_ref()));
             true
         }
@@ -260,9 +260,9 @@ pub fn run(id: &str, cx: &mut App) -> bool {
     }
 }
 
-/// Registra le scorciatoie: le predefinite, poi quelle personalizzate. Una
-/// predefinita sostituita viene disattivata con `NoAction`. Si può
-/// richiamare dopo ogni modifica: i binding aggiunti dopo vincono.
+/// Registers the shortcuts: the default ones, then the custom ones. A
+/// replaced default is deactivated with `NoAction`. It can be
+/// called again after every change: bindings added later win.
 pub fn apply_keybindings(cx: &mut App) {
     let mut bindings = Vec::new();
     for command in COMMANDS {
@@ -278,15 +278,15 @@ pub fn apply_keybindings(cx: &mut App) {
             bindings.push(binding);
         }
     }
-    // Ctrl+Shift+Z come secondo Ripeti, come in molti editor.
+    // Ctrl+Shift+Z as a second Redo, as in many editors.
     bindings.push(KeyBinding::new("ctrl-shift-z", Redo, None));
     cx.bind_keys(bindings);
 }
 
-/// Le scorciatoie senza Ctrl, Alt o Cmd (W/E/R, Canc, F2…) valgono solo
-/// fuori dai campi di testo, altrimenti ruberebbero i tasti a chi scrive.
-/// I tasti funzione non scrivono niente: F8 torna al gioco da ovunque. F2
-/// resta fuori, rinominerebbe qualcosa mentre si sta già scrivendo un nome.
+/// Shortcuts without Ctrl, Alt or Cmd (W/E/R, Del, F2…) apply only
+/// outside text fields, otherwise they would steal keys from whoever is typing.
+/// Function keys write nothing: F8 returns to the game from anywhere. F2
+/// stays out, it would rename something while a name is already being typed.
 fn binding_context(command_id: &str, key: &str) -> Option<&'static str> {
     if matches!(
         command_id,
@@ -308,7 +308,7 @@ fn binding_predicate(command_id: &str, key: &str) -> Option<std::rc::Rc<gpui::Ke
     binding_context(command_id, key).and_then(|context| gpui::KeyBindingContextPredicate::parse(context).ok()).map(std::rc::Rc::new)
 }
 
-/// Una scorciatoia nella sintassi di GPUI (`ctrl-shift-d`, `f2`, `alt-p`).
+/// A shortcut in GPUI syntax (`ctrl-shift-d`, `f2`, `alt-p`).
 pub fn is_valid_keystroke(text: &str) -> bool {
     const MODIFIERS: [&str; 5] = ["ctrl", "shift", "alt", "cmd", "fn"];
     !text.trim().is_empty()
@@ -369,7 +369,7 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &ShowReferenceViewer, cx| {
         Workspace::global(cx).update(cx, |this, cx| this.show_panel(crate::panels::PanelKind::ReferenceViewer, cx))
     });
-    // L'asset scelto nel Content Browser, altrimenti l'entità selezionata.
+    // The asset chosen in the Content Browser, otherwise the selected entity.
     cx.on_action(|_: &ShowReferences, cx| {
         if let Some(path) = crate::project::ProjectState::global(cx).read(cx).selected.clone() {
             crate::panels::reference_viewer::show_references(crate::references::RefNode::asset(path), cx);
@@ -473,8 +473,8 @@ pub fn laser_stop(cx: &mut App) {
     crate::toasts::Toast::info(tr("Lasers stopped: arm them again in the Live panel")).show(cx);
 }
 
-/// Le voci Add creano l'entità davanti alla camera, figlia della selezione
-/// se c'è (come in Unreal con "Add Child").
+/// The Add entries create the entity in front of the camera, child of the selection
+/// if there is one (as in Unreal with "Add Child").
 fn register_add(kind: EntityKind, cx: &mut App) {
     let create = move |cx: &mut App| {
         Session::global(cx).update(cx, |session, cx| session.create_entity(kind, None, cx));
@@ -511,8 +511,8 @@ fn register_add(kind: EntityKind, cx: &mut App) {
 }
 
 
-/// Cartella proposta nei dialoghi: quella della scena corrente o `scenes`
-/// nella cartella di lavoro.
+/// Folder proposed in the dialogs: that of the current scene or `scenes`
+/// in the working folder.
 fn scenes_dir(cx: &App) -> PathBuf {
     Session::global(cx)
         .read(cx)
@@ -540,7 +540,7 @@ fn open_scene(cx: &mut App) {
     .detach();
 }
 
-/// Salva il livello (la prima volta chiede dove), poi `then`.
+/// Saves the level (the first time it asks where), then `then`.
 pub fn save_scene(then: impl FnOnce(&mut App) + 'static, cx: &mut App) {
     match Session::global(cx).read(cx).scene_path.clone() {
         Some(path) => Session::global(cx).update(cx, |session, cx| session.save_scene_then(path, then, cx)),

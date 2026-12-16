@@ -1,38 +1,38 @@
-//! Console variables del gioco via BRP. I valori viaggiano come testo; il
-//! formato delle risposte è quello di `oxide_cvar` (`CvarInfo`,
-//! `CvarSetReport`). Vedi `docs/console-variables.md`.
+//! Console variables of the game over BRP. Values travel as text; the
+//! format of the replies is that of `oxide_cvar` (`CvarInfo`,
+//! `CvarSetReport`). See `docs/console-variables.md`.
 
 pub mod methods {
-    /// `{ "prefix"?: string }` → `{ "cvars": [CvarInfo], "text": <elenco leggibile> }`.
+    /// `{ "prefix"?: string }` → `{ "cvars": [CvarInfo], "text": <readable list> }`.
     pub const LIST: &str = "oxide.cvar.list";
     /// `{ "name" }` → `CvarInfo`.
     pub const GET: &str = "oxide.cvar.get";
     /// `{ "name", "value": string | number | bool, "save"?: bool }` → `CvarSetReport`.
-    /// Con `save` il valore va in `Saved/cvars.toml` (sorgente `user`) e resta
-    /// fra un avvio e l'altro; senza, è un valore di runtime.
+    /// With `save` the value goes into `Saved/cvars.toml` (source `user`) and
+    /// persists between launches; without it, it is a runtime value.
     pub const SET: &str = "oxide.cvar.set";
-    /// `{ "name", "save"?: bool }` → `CvarInfo`. Toglie i valori di runtime e
-    /// della riga di comando; con `save` anche quello di `Saved/cvars.toml`.
+    /// `{ "name", "save"?: bool }` → `CvarInfo`. Removes the runtime and
+    /// command-line values; with `save` also the one in `Saved/cvars.toml`.
     pub const RESET: &str = "oxide.cvar.reset";
-    /// `{}` → `{ "commands": [CommandInfo] }`: i comandi della console.
+    /// `{}` → `{ "commands": [CommandInfo] }`: the console commands.
     pub const COMMANDS: &str = "oxide.command.list";
-    /// `{ "line": string }` → `{ "text": string }`: esegue una riga della
-    /// console (un comando o una variabile). Un errore torna come errore BRP.
+    /// `{ "line": string }` → `{ "text": string }`: runs one line of the
+    /// console (a command or a variable). An error comes back as a BRP error.
     pub const RUN: &str = "oxide.command.run";
 }
 
-/// Argomento con cui si imposta una console variable all'avvio del gioco:
-/// `--set nome=valore`, anche ripetuto.
+/// Argument that sets a console variable when the game starts:
+/// `--set name=value`, may be repeated.
 pub const ARG_SET: &str = "--set";
 
 use serde::{Deserialize, Serialize};
 
-/// Una console variable come la descrive il gioco (`CvarInfo` di
-/// `oxide_cvar`), per chi non linka Bevy (editor, CLI).
+/// A console variable as the game describes it (`CvarInfo` of
+/// `oxide_cvar`), for those who do not link Bevy (editor, CLI).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CvarEntry {
     pub name: String,
-    /// Valore attuale come testo; `None` se il gioco non riesce a leggerlo.
+    /// Current value as text; `None` if the game cannot read it.
     pub value: Option<String>,
     pub default: String,
     pub source: CvarSourceName,
@@ -47,7 +47,7 @@ pub struct CvarEntry {
     pub pending_restart: bool,
 }
 
-/// Da dove viene il valore che vale.
+/// Where the effective value comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CvarSourceName {
@@ -59,7 +59,7 @@ pub enum CvarSourceName {
     Runtime,
 }
 
-/// Il tipo di una console variable.
+/// The type of a console variable.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum CvarKindInfo {
@@ -84,7 +84,7 @@ pub struct CvarRangeInfo {
     pub max: f64,
 }
 
-/// Risposta di [`methods::LIST`].
+/// Response of [`methods::LIST`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CvarList {
     pub cvars: Vec<CvarEntry>,
@@ -92,18 +92,18 @@ pub struct CvarList {
     pub text: String,
 }
 
-/// Un comando della console, come lo descrive `oxide.command.list`.
+/// A console command, as `oxide.command.list` describes it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CommandInfo {
     pub name: String,
-    /// Gli argomenti, per l'aiuto (`[file]`).
+    /// The arguments, for help (`[file]`).
     #[serde(default)]
     pub usage: String,
     #[serde(default)]
     pub help: String,
 }
 
-/// La risposta di `oxide.command.list`.
+/// The response of `oxide.command.list`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct CommandList {
     pub commands: Vec<CommandInfo>,

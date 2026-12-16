@@ -1,11 +1,11 @@
-//! Interrogazioni sul mondo fisico: raycast, shape cast e overlap.
+//! Queries on the physics world: raycast, shape cast and overlap.
 //!
-//! [`PhysicsQuery`] è una `SystemParam` di sola lettura: più sistemi possono
-//! interrogare insieme, e dentro un sistema le chiamate si possono dividere
-//! sui thread del `ComputeTaskPool` (per esempio con `par_chunk_map`, come fa
-//! il benchmark).
+//! [`PhysicsQuery`] is a read-only `SystemParam`: several systems can
+//! query together, and inside a system the calls can be split
+//! across the threads of the `ComputeTaskPool` (for example with `par_chunk_map`, as
+//! the benchmark does).
 //!
-//! Le interrogazioni vedono il mondo com'era all'ultimo passo di fisica.
+//! Queries see the world as it was at the last physics step.
 
 use crate::components::{Collider, CollisionLayers};
 use crate::heightfield::ColliderOf;
@@ -14,15 +14,15 @@ use bevy::prelude::*;
 use bevy_rapier3d::prelude as rp;
 use bevy_rapier3d::rapier::geometry::Collider as RapierCollider;
 
-/// Quali collider considerare.
+/// Which colliders to consider.
 #[derive(Clone, Debug, Default)]
 pub struct QueryFilter {
-    /// Bit dei layer da colpire (vedi [`CollisionLayers::memberships`]).
-    /// `None` = tutti.
+    /// Bits of the layers to hit (see [`CollisionLayers::memberships`]).
+    /// `None` = all.
     pub layers: Option<u32>,
-    /// Entità da ignorare, di solito chi interroga.
+    /// Entities to ignore, usually the one querying.
     pub exclude: Vec<Entity>,
-    /// Ignora i [`Sensor`](crate::Sensor).
+    /// Ignores the [`Sensor`](crate::Sensor)s.
     pub exclude_sensors: bool,
 }
 
@@ -41,7 +41,7 @@ impl QueryFilter {
         self
     }
 
-    /// Il filtro del motore; il predicato per le esclusioni vive quanto `predicate`.
+    /// The engine's filter; the predicate for exclusions lives as long as `predicate`.
     fn with_engine<T>(&self, run: impl FnOnce(rp::QueryFilter) -> T) -> T {
         let exclude = |entity: Entity, _: &RapierCollider| !self.exclude.contains(&entity);
         let mut filter = rp::QueryFilter::default();
@@ -58,30 +58,30 @@ impl QueryFilter {
     }
 }
 
-/// Il primo collider colpito da un raggio.
+/// The first collider hit by a ray.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RayHit {
     pub entity: Entity,
-    /// Distanza dall'origine lungo la direzione.
+    /// Distance from the origin along the direction.
     pub distance: f32,
     pub point: Vec3,
-    /// Normale della superficie colpita, verso l'esterno.
+    /// Normal of the surface hit, pointing outwards.
     pub normal: Vec3,
 }
 
-/// Il primo collider toccato da una forma in movimento.
+/// The first collider touched by a moving shape.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ShapeHit {
     pub entity: Entity,
-    /// Quanto la forma ha viaggiato prima del contatto.
+    /// How far the shape travelled before the contact.
     pub distance: f32,
-    /// Punto di contatto sul collider colpito.
+    /// Contact point on the collider hit.
     pub point: Vec3,
-    /// Normale del collider colpito nel punto di contatto.
+    /// Normal of the collider hit at the contact point.
     pub normal: Vec3,
 }
 
-/// Raycast, shape cast e overlap sul mondo fisico.
+/// Raycast, shape cast and overlap on the physics world.
 #[derive(SystemParam)]
 pub struct PhysicsQuery<'w, 's> {
     context: rp::ReadRapierContext<'w, 's>,
@@ -89,13 +89,13 @@ pub struct PhysicsQuery<'w, 's> {
 }
 
 impl PhysicsQuery<'_, '_> {
-    /// L'entità del gioco a cui appartiene un collider.
+    /// The game entity a collider belongs to.
     fn owner(&self, entity: Entity) -> Entity {
         self.owners.get(entity).map_or(entity, |of| of.0)
     }
 
-    /// Il primo collider lungo il raggio, entro `max_distance`. Un raggio che
-    /// parte dentro un collider lo colpisce a distanza zero.
+    /// The first collider along the ray, within `max_distance`. A ray that
+    /// starts inside a collider hits it at distance zero.
     pub fn raycast(&self, origin: Vec3, direction: Dir3, max_distance: f32, filter: &QueryFilter) -> Option<RayHit> {
         let context = self.context.single().ok()?;
         let (entity, hit) = filter
@@ -103,7 +103,7 @@ impl PhysicsQuery<'_, '_> {
         Some(RayHit { entity: self.owner(entity), distance: hit.time_of_impact, point: hit.point, normal: hit.normal })
     }
 
-    /// Tutti i collider lungo il raggio (al più `max_hits`), dal più vicino.
+    /// All the colliders along the ray (at most `max_hits`), from the nearest.
     pub fn raycast_all(
         &self,
         origin: Vec3,
@@ -127,9 +127,9 @@ impl PhysicsQuery<'_, '_> {
         hits
     }
 
-    /// Fa scorrere `shape` (ruotata di `rotation`) da `origin` lungo
-    /// `direction` e restituisce il primo contatto. Le forme da mesh non sono
-    /// ammesse: restituisce `None`.
+    /// Slides `shape` (rotated by `rotation`) from `origin` along
+    /// `direction` and returns the first contact. Mesh shapes are not
+    /// allowed: it returns `None`.
     pub fn shape_cast(
         &self,
         shape: &Collider,
@@ -153,7 +153,7 @@ impl PhysicsQuery<'_, '_> {
         Some(ShapeHit { entity: self.owner(entity), distance: hit.time_of_impact, point: details.witness1, normal: details.normal1 })
     }
 
-    /// I collider che si sovrappongono a `shape` posta in `position`.
+    /// The colliders that overlap `shape` placed at `position`.
     pub fn overlap(&self, shape: &Collider, position: Vec3, rotation: Quat, filter: &QueryFilter) -> Vec<Entity> {
         let (Some(shape), Ok(context)) = (shape.to_engine(false), self.context.single()) else {
             return Vec::new();
@@ -168,7 +168,7 @@ impl PhysicsQuery<'_, '_> {
         found
     }
 
-    /// I collider che contengono il punto.
+    /// The colliders that contain the point.
     pub fn point(&self, point: Vec3, filter: &QueryFilter) -> Vec<Entity> {
         let Ok(context) = self.context.single() else {
             return Vec::new();
