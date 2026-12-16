@@ -136,6 +136,8 @@ const ICONS: &[(&str, &[u8])] = &[
     ("update", include_bytes!("../assets/icons/update.svg")),
     ("export", include_bytes!("../assets/icons/export.svg")),
     ("import", include_bytes!("../assets/icons/import.svg")),
+    // The OxideEngine Link add-on for Blender (icons-blender.ps1).
+    ("blender-link", include_bytes!("../assets/icons/blender-link.svg")),
     // Particle effects editor (handwritten, not from icons-ui.ps1).
     ("loop", include_bytes!("../assets/icons/loop.svg")),
     ("fx-emission", include_bytes!("../assets/icons/fx-emission.svg")),

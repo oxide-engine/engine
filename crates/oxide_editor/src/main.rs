@@ -22,6 +22,7 @@ mod audio_preview;
 mod cli;
 mod control;
 mod control_assets;
+mod control_blender;
 mod control_track;
 mod control_live;
 mod control_profiler;

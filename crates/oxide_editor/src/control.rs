@@ -205,6 +205,10 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
     if let Some(step) = crate::control_assets::dispatch(method, &params, cx) {
         return step;
     }
+    // The Blender add-on: also from the Project Browser.
+    if let Some(step) = crate::control_blender::dispatch(method, &params, cx) {
+        return step;
+    }
     // The analysis of the music tracks (files of the Content).
     if let Some(step) = crate::control_track::dispatch(method, &params, cx) {
         return step;

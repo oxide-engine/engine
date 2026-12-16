@@ -5,10 +5,12 @@
 //! - [`session`]: hot-restart (snapshot via BRP → restart → restore);
 //! - [`watch`]: watching the sources;
 //! - [`template`]: project templates (`templates/<id>/`) and new games;
-//! - [`engine`]: the copy of the engine used by a game.
+//! - [`engine`]: the copy of the engine used by a game;
+//! - [`blender`]: the OxideEngine Link add-on for Blender.
 //!
 //! It is used by the `oxide-dev` binary and, after the merge, by the editor and the CLI.
 
+pub mod blender;
 pub mod brp;
 pub mod cargo;
 pub mod diagnostics;
